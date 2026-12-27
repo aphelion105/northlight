@@ -463,6 +463,15 @@ struct HostState {
         char map[64]={};            // where the kept colours were seen, empty until a submitted recording filled them
         bool logged=false;
     } tideglassSky;
+    struct HiddenWaterQueries {   // under hostLock
+        static constexpr uint32_t Slots=nlvk::TimerSlots;
+        struct Slot {VkEvent reset=VK_NULL_HANDLE;VkCommandBuffer owner=VK_NULL_HANDLE;unsigned epoch=0;bool pending=false;};
+        VkQueryPool pool=VK_NULL_HANDLE;
+        Slot slots[Slots];
+        nlvk::HiddenWater state;
+        std::string map;
+        bool tried=false,logged=false;
+    } hiddenWater;
     bool splashFormat=false;
     struct RainImpacts {
         std::mutex lock;

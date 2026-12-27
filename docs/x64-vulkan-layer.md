@@ -344,6 +344,8 @@ Working:
   The shared water shader uses the color and depth captured before the first
   liquid draw. It applies to verified ordinary-water draws seen from above
   and preserves later effects, dry pixels, and destination alpha.
+  After 30 frames without a visible liquid pixel its passes stop, until one is visible or more
+  liquid is drawn. Stock water can show for a few frames then.
   The wave, foam, clarity and blur keys act through the shared shader. Shore foam, shore
   waves and slime folds need `northlight-liquids-d3d11.bin`. World-cache terrain fills in
   ground heights it lacks, up to 320 yards above or below the camera as on D3D9: the ground

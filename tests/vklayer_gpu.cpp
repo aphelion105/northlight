@@ -1187,9 +1187,12 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
                 // Column 75 starts the verified pool. Column 74 shares its half-size sample.
                 const bool boundary=receiverPools&&std::strstr(waterScene,"-boundary");
                 const float split=2.f*75.f/320.f-1.f;
-                const Quad q=ceiling?Quad{{-.94f,-.98f,.94f,-.18f},{.12f,.4f,.42f,.625f},-4.f}
+                Quad q=ceiling?Quad{{-.94f,-.98f,.94f,-.18f},{.12f,.4f,.42f,.625f},-4.f}
                                             :reflectionScene?Quad{{-.94f,.18f,boundary?split:poolSeam?.00625f:receiverPools?-.08f:.94f,.98f},{.12f,.4f,.42f,.625f},boundary?.98f:1.f}
                                             :Quad{{0.f,-.5f,1.f,1.f},{.75f,.25f,.5f,surface?.625f:1.f},distantWater?.99945f:.35f};
+                // NORTHLIGHT_TEST_WATER_HIDDEN_FRAMES: for that many frames the water is drawn behind the ground.
+                static int hiddenFrames=std::getenv("NORTHLIGHT_TEST_WATER_HIDDEN_FRAMES")?std::atoi(std::getenv("NORTHLIGHT_TEST_WATER_HIDDEN_FRAMES")):0;
+                if(hiddenFrames>0){--hiddenFrames;q.depth=LiquidPrefixDepth+.1f;}
                 vkCmdBindPipeline(secondaries[i],VK_PIPELINE_BIND_POINT_GRAPHICS,liquidPipe);
                 setFixtureDepth(secondaries[i],VK_TRUE);
                 if(!mixedWater)vkCmdBindIndexBuffer(secondaries[i],model.buffer,ModelData::IndexOffset,VK_INDEX_TYPE_UINT16);

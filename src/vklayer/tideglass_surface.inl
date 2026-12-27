@@ -157,7 +157,7 @@ bool clearTideglassNeutral(Device* dev,VkCommandBuffer cb,HostFrame& frame,const
 }
 
 const HostTarget* drawExactDepthMask(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPass& pass,
-                                    ReplayMask kind,bool inspection,unsigned& draws,bool emptyAllowed);
+                                    ReplayMask kind,bool inspection,unsigned& draws,bool emptyAllowed,int waterQuery=-1);
 
 // The effects in front of the liquids, apart from the stock liquid behind them. Null keeps the stock liquid under every effect.
 const HostTarget* tideglassForeground(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPass& world,const HostTarget& effect){

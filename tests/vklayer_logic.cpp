@@ -15,6 +15,7 @@
 #include "frame_pacing.h"
 #include "gpu_stage_window.h"
 #include "gpu_timer_slots.h"
+#include "hidden_water.h"
 #include "sky_state.h"
 #include "fog_state.h"
 #include "sky_textures.h"
@@ -1302,6 +1303,44 @@ static void gpuTimerSlots(){
     CHECK(nlvk::timerSlot(true,false,false,false)==TimerSlot::Busy);
     CHECK(nlvk::timerSlot(true,false,true,false)==TimerSlot::Partial&&nlvk::timerSlot(true,false,false,true)==TimerSlot::Partial);
     CHECK(nlvk::timerSlot(false,false,false,false)==TimerSlot::Busy&&nlvk::timerSlot(false,false,true,false)==TimerSlot::Abandoned);
+}
+
+// Tideglass is left out only after a run of hidden answers, and any sign of water draws it again.
+static void hiddenWater(){
+    using W=nlvk::HiddenWater;
+    const auto hide=[](W& water,unsigned draws){for(unsigned i=0;i<W::Confirm;++i)water.answer(water.frame(draws),false);};
+    W water;
+    CHECK(!water.skip());
+    for(unsigned i=1;i<W::Confirm;++i)water.answer(water.frame(4),false);
+    CHECK(!water.skip());
+    water.answer(water.frame(4),false);
+    // One frame in between is drawn, then the skipping goes on.
+    for(unsigned round=0;round<2;++round){
+        for(unsigned i=0;i<W::Refresh;++i)CHECK(water.skip());
+        CHECK(!water.skip());
+    }
+    CHECK(water.skip());
+    water.answer(water.frame(4),true);
+    CHECK(!water.skip());
+
+    // More water in view: answers about the older frames do not hide it.
+    hide(water,4);
+    CHECK(water.skip());
+    const unsigned old=water.frame(4);
+    water.frame(5);
+    CHECK(!water.skip());
+    for(unsigned i=0;i<W::Confirm;++i)water.answer(old,false);
+    CHECK(!water.skip());
+    hide(water,5);
+    CHECK(water.skip());
+    water.frame(3);
+    CHECK(water.skip());
+    // A visible answer counts however old it is.
+    water.answer(old,true);
+    CHECK(!water.skip());
+    hide(water,3);
+    water.restart();
+    CHECK(!water.skip());
 }
 
 // GPU stage times land in the window they were recorded in, whenever the results arrive.
@@ -3212,6 +3251,7 @@ static void mixedDynamicDepthBatch(){
 int main(int argc,char** argv){
     mappedBlocks();
     gpuTimerSlots();
+    hiddenWater();
     dynamicDepthKeys();
     mixedDynamicDepthBatch();
     NorthlightEffectRows::LastUpload<2> upload;

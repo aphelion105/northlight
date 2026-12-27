@@ -387,6 +387,36 @@ def check_tideglass_surface_light(run_parallel, write_world_geometry, fixture_di
     print(f'Tideglass surface light: {len(exposed)} exposed pixels, sky colour difference {warm - cold}, added bed light {extra}')
 
 
+def check_tideglass_hidden_water(run_parallel, fixture_dir, root):
+    """Water that is drawn but fully covered soon costs no Tideglass passes, and looks the same once it is back in view."""
+    frames = 81
+
+    def case(name, hidden, surface=1):
+        home = root / name
+        home.mkdir(parents=True, exist_ok=True)
+        (home / 'water.ini').write_text(SURFACE_INI, encoding='ascii')
+        return 3, dict(directory=fixture_dir, settings_root=home, water_scene='surface', haze_scene='tideglass-surface',
+                       tideglass_surface=surface, tideglass_ripples=surface, ao_strength=0, haze=0, depth_max=1,
+                       extra_frames=frames - 1, test_env={'NORTHLIGHT_TEST_WATER_HIDDEN_FRAMES': str(hidden)})
+
+    cases = dict(hidden=case('hidden', frames), stock=case('stock', frames, 0), visible=case('visible', 0),
+                 revealed=case('revealed', 60))
+    seen = dict(zip(cases, run_parallel(list(cases.values()))))
+    image = {name: result[0] for name, result in seen.items()}
+    # The ripples step once in every frame that draws Tideglass.
+    steps = {name: result[1].count('TIDEGLASS ripple step liquid=water') for name, result in seen.items()}
+    assert steps['visible'] >= frames - 2, steps
+    assert 0 < steps['hidden'] < frames // 2, f"Tideglass ran in {steps['hidden']} of {frames} frames without visible water"
+    # 21 frames show the water again. The GPU's answer may take a few of them.
+    assert steps['hidden'] + 14 <= steps['revealed'] < steps['visible'], steps
+    assert image['hidden'] == image['stock'], 'hidden water changed the picture'
+    assert image['visible'] != image['hidden'], 'this scene does not show Tideglass'
+    # The remembered sky colours need a moment to settle.
+    off = max(abs(p - q) for row_a, row_b in zip(image['revealed'], image['visible']) for u, v in zip(row_a, row_b) for p, q in zip(u, v))
+    assert off <= 3, f'water that came back into view is {off} levels off'
+    print(f'Tideglass hidden water: {steps}')
+
+
 def check_tideglass_ripples(run, run_parallel, fixture_dir, root):
     layer = root / 'layer'
     stage_layer(fixture_dir, layer)

@@ -1302,6 +1302,8 @@ void hostDeviceGone(Device* dev){
     dev->DestroyShaderModule(device,dev->maskWaterModule,nullptr);
     for(auto reset:host.timer.reset)if(reset)dev->DestroyEvent(device,reset,nullptr);
     dev->DestroyQueryPool(device,host.timer.pool,nullptr);
+    for(auto& slot:host.hiddenWater.slots)if(slot.reset)dev->DestroyEvent(device,slot.reset,nullptr);
+    if(host.hiddenWater.pool)dev->DestroyQueryPool(device,host.hiddenWater.pool,nullptr);
     for(const auto pool:host.pools)dev->DestroyDescriptorPool(device,pool,nullptr);
     dev->DestroyPipelineLayout(device,host.staticMirror.pipelineLayout,nullptr);
     dev->DestroyPipelineLayout(device,host.staticMirror.shipPipelineLayout,nullptr);

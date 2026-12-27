@@ -119,6 +119,7 @@ void hostForgetReadbacks(Device* dev, VkCommandPool pool, uint32_t count, const 
         if (cb && std::find(list, list + count, cb) != list + count) cb = VK_NULL_HANDLE;
     };
     for (auto& owner : dev->host.timer.owner) forget(owner);
+    for (auto& slot : dev->host.hiddenWater.slots) forget(slot.owner);
     for (auto& slot : dev->skyTextures.flashSlots) forget(slot.recordedCb);
     for (auto& slot : dev->skyTextures.visReadback) forget(slot.recordedCb);
     forget(dev->host.tideglassSky.recording.cb);

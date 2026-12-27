@@ -154,6 +154,7 @@
 #include "../water/water_fog_range.h"
 #include "frame_pacing.h"   // present interval and hook-time diagnostics (tested alone)
 #include "gpu_timer_slots.h"
+#include "hidden_water.h"
 #include "gpu_stage_window.h"   // GPU stage time per pacing window (tested alone)
 #include "vklayer_logic.h"   // projection, settings and effect-row helpers (tested alone)
 #include "blob_shadow.h"       // blob decal filter logic (tested alone)
@@ -4068,8 +4069,10 @@ NorthlightWeather::State outdoorWeather(Device* dev,const nlvk::FrameState& stat
     return dev->climate.state();
 }
 
+#include "hidden_water_query.inl"
+
 const HostTarget* drawExactDepthMask(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPass& pass,
-                                    ReplayMask kind,bool inspection,unsigned& draws,bool emptyAllowed=false){
+                                    ReplayMask kind,bool inspection,unsigned& draws,bool emptyAllowed=false,int waterQuery){
     const bool stock=kind==ReplayMask::StockLiquid;
     const char* name=stock?"stock liquid colour":kind==ReplayMask::Name?"name mask":kind==ReplayMask::Actor?"actor mask":kind==ReplayMask::FelMagma?"visible fel magma mask":(kind==ReplayMask::Magma||kind==ReplayMask::MagmaProjected)?"visible magma mask":"visible water mask";
     const auto& world=frame.world;
@@ -4094,7 +4097,9 @@ const HostTarget* drawExactDepthMask(Device* dev,VkCommandBuffer cb,HostFrame& f
     begin.renderPass=rp;begin.framebuffer=fb;begin.renderArea={{0,0},{w,h}};
     begin.clearValueCount=1;begin.pClearValues=&clear;
     dev->CmdBeginRenderPass(cb,&begin,VK_SUBPASS_CONTENTS_INLINE);
+    if(waterQuery>=0)dev->CmdBeginQuery(cb,dev->host.hiddenWater.pool,uint32_t(waterQuery),0);
     const auto replay=replayMasks(dev,cb,pass.secondaries,kind,w,h);
+    if(waterQuery>=0)dev->CmdEndQuery(cb,dev->host.hiddenWater.pool,uint32_t(waterQuery));
     dev->CmdEndRenderPass(cb);
     if(replay.indirectActor){
         if(!dev->indirectActorLogged.exchange(true))logf("AOACTOR indirect replay batches=%u",replay.indirectActor);
@@ -4389,15 +4394,17 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         if(clouds)mirrorClouds.emplace(FogCloudInputs{*local,climate,fogCloudFrame,fog,fog?&mirrorShafts:nullptr});
         if(r.broken||r.missing)rejectSurface(6,fmt("effect mask incomplete (%u missing, %u unsupported)",r.missing,r.broken).c_str());
         else{
-            unsigned waterDraws=0;
-            const auto* visible=drawExactDepthMask(dev,cb,*f,pass,ReplayMask::Surface,false,waterDraws,s.wantsMagmaShaders());
+            unsigned waterDraws=0,magmaDraws=0;
+            const int waterQuery=openWaterQuery(dev,cb);
+            const auto* visible=drawExactDepthMask(dev,cb,*f,pass,ReplayMask::Surface,false,waterDraws,s.wantsMagmaShaders(),waterQuery);
+            const HostTarget* magma=nullptr;
+            if(visible&&s.wantsMagmaShaders())
+                magma=drawExactDepthMask(dev,cb,*f,pass,pass.magmaBracket?ReplayMask::MagmaProjected:ReplayMask::Magma,false,magmaDraws);
+            // The query does not count magma, so a frame with magma is always drawn.
+            const bool hidden=visible&&waterHidden(dev,state.map,waterDraws,waterQuery)&&!magmaDraws;
             if(!visible)rejectSurface(7,"liquid pipeline or exact-depth replay unavailable");
-            else{
-                unsigned magmaDraws=0;
-                const HostTarget* magma=nullptr;
+            else if(!hidden){
                 const auto* foreground=r.effect&&(s.tideglassSurface||s.tideglassSlime)?tideglassForeground(dev,cb,*f,pass,*effect):nullptr;
-                if(s.wantsMagmaShaders())
-                    magma=drawExactDepthMask(dev,cb,*f,pass,pass.magmaBracket?ReplayMask::MagmaProjected:ReplayMask::Magma,false,magmaDraws);
                 const auto media=tideglassLiquidMedia(dev,state);
                 TideglassLiquids liquids;
                 const bool mixed=media&&(media->slime||media->magma);
