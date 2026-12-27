@@ -4,13 +4,14 @@
 struct CulledDraws {
     const ReplayIndirect* call=nullptr;
     uint32_t limit=UINT32_MAX;   // draws wanted
-    struct Draw {uint32_t indices,instances,firstIndex;int32_t vertexOffset;uint32_t firstInstance,commandBase,countSlot;};
+    struct Draw {float low[4],high[4];   // world bounds
+                 uint32_t indices,instances,firstIndex;int32_t vertexOffset;uint32_t firstInstance,commandBase,countSlot;};
     std::vector<Draw> draws;
     bool searched=false;
 };
 // Finds the draws of calls[first] and of every other call with the same buffers. Returns the items read. Under objectLock.
 uint32_t readCulledDraws(Device* dev,std::vector<CulledDraws>& calls,size_t first){
-    constexpr VkDeviceSize DrawOffset=32,ItemStride=64;
+    constexpr VkDeviceSize ItemStride=64;
     constexpr uint32_t MaxItems=8192;   // this frame's items come first, older frames' after them
     const auto& wanted=*calls[first].call;
     for(auto& item:calls)if(item.call->args==wanted.args&&item.call->count==wanted.count)item.searched=true;
@@ -52,7 +53,7 @@ uint32_t readCulledDraws(Device* dev,std::vector<CulledDraws>& calls,size_t firs
             NorthlightMappedRead::copy(page,bytes,size_t(count*ItemStride));
             start=i;read=i+count;
         }
-        CulledDraws::Draw draw;std::memcpy(&draw,page+(i-start)*ItemStride+DrawOffset,sizeof draw);
+        CulledDraws::Draw draw;std::memcpy(&draw,page+(i-start)*ItemStride,sizeof draw);
         if(!draw.indices||!draw.instances)continue;   // a free item keeps its old slot numbers
         const auto slot=slots.find(uint64_t(draw.countSlot)<<32|draw.commandBase);
         if(slot==slots.end())continue;

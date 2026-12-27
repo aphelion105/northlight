@@ -257,6 +257,14 @@ struct ModelData {
                 uint32_t first=0,instances=0;
                 if(actorRange(first,instances)){std::memset(items,0,sizeof items);items[1][0]=4;items[1][1]=instances;items[1][4]=first;}
                 for(size_t i=0;i<std::size(items);++i)std::memcpy(bytes+CullOffset+64*i+32,items[i],sizeof items[i]);
+                // NORTHLIGHT_TEST_CULL_BOXES=<x,y,z;...>: the centres of the boxes from the second item on. Without it they are empty.
+                if(const char* boxes=std::getenv("NORTHLIGHT_TEST_CULL_BOXES"))for(size_t i=1;boxes&&i<std::size(items);++i){
+                    float at[3];
+                    if(std::sscanf(boxes,"%f,%f,%f",at,at+1,at+2)!=3)break;
+                    const float box[8]={at[0]-1,at[1]-1,at[2]-1,3,at[0]+1,at[1]+1,at[2]+1,0};
+                    std::memcpy(bytes+CullOffset+64*i,box,sizeof box);
+                    if((boxes=std::strchr(boxes,';')))++boxes;
+                }
                 if(createCullSet(device))return 1;
             }else if(std::strstr(scene,"-nonindexed")){
                 const VkDrawIndirectCommand draws[]={{valid,1,0,1},{4,1,0,2},{4,1,0,0},{4,1,0,3}};

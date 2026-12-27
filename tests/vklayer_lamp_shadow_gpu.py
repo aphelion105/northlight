@@ -155,6 +155,13 @@ def check_lamp_shadows(run, write_world_geometry, fixture_dir, out, actor_shader
         jobs[('a3_cull', side, dynamic)] = actor_call(a3, 1, (-8.7, 3, 24), 'static-sun-actor-indirect-indexed',
                                                       env={'NORTHLIGHT_TEST_ACTOR_CULL': side, 'NORTHLIGHT_TEST_DYNAMIC_DEPTH': dynamic})
 
+    # The game's culling input has a box for every draw. Only draws whose box comes near a lamp and the camera are read.
+    near, far = '24,-8.7,3', '24,300,3'
+    boxes = {'near': [near] * 4, 'mixed': [near] + [far] * 3, 'far': [far] * 4}
+    for name, centres in boxes.items():
+        jobs[('a3_boxes', name)] = actor_call(a3, 1, (-8.7, 3, 24), 'static-sun-actor-indirect-culled',
+                                              env={'NORTHLIGHT_TEST_CULL_BOXES': ';'.join(centres)})
+
     # One draw of several instances. In a batch instance 2 has no bones, so a draw that holds it has no position.
     ranges = {'0,2': True, '1,2': False, '2,2': False}
     range_poses = ('static-sun-actor-indirect-indexed', 'static-sun-actor-indirect-culled')
@@ -272,6 +279,16 @@ def check_lamp_shadows(run, write_world_geometry, fixture_dir, out, actor_shader
                 assert re.search(r'POINTSHADOW actors active .* draws=1 ', log), (pose, re.findall('POINTSHADOW actors.*', log))
             else:
                 assert image == range_plain and 'POINTSHADOW actors active' not in log, f'{pose} drew instances {span} without a position'
+    def culled_draws(log):
+        return re.findall(r'POINTSHADOW actors active .* draws=(\d+) culled=(\d+) of', log)
+    unboxed, unboxed_log = results[('a3_cast', 'culled')]
+    boxed = {name: results[('a3_boxes', name)] for name in boxes}
+    assert culled_draws(unboxed_log) == culled_draws(boxed['near'][1]) == [('3', '4')], culled_draws(boxed['near'][1])
+    assert boxed['near'][0] == unboxed, 'boxes near the lamp changed its shadow'
+    assert culled_draws(boxed['mixed'][1]) == [('1', '1')], ('draws far from the lamp were read', culled_draws(boxed['mixed'][1]))
+    verify_shaded(results[('a3_plain', 'culled')][0], *boxed['mixed'], 'the draw whose box is near')
+    assert boxed['far'][0] == results[('a3_plain', 'culled')][0] and not culled_draws(boxed['far'][1]), 'draws far from the lamp were read'
+    print('lamp actor boxes: 3 of 4 culled draws are skipped by their box, the near one still casts')
     batched_plain, _ = results[('a3_plain', 'indexed')]
     for side, dynamic in cull_combos:
         culled = verify_shaded(batched_plain, *results[('a3_cull', side, dynamic)], f'static-sun-actor-indirect-indexed {side}/{dynamic}')

@@ -87,6 +87,67 @@ template<class Cubes> void dropUnreachable(Casters& casters,const Cubes& lit){
         return std::none_of(casters.roots.begin()+draw.first,casters.roots.begin()+draw.first+draw.count,inRange);
     }),casters.draws.end());
 }
+struct Box {NorthlightGI::Vec3 low,high;};
+// Marks the boxes that may hold a body limitRadius and dropUnreachable keep, or one that limitRadius counts from. `roots` are the
+// bodies already read. A box may miss its body's root, so it is grown first. One unusable box keeps them all: its body may be
+// one that others are counted from.
+template<class Cubes> std::vector<char> nearBoxes(const std::vector<Box>& boxes,const std::vector<NorthlightGI::Vec3>& roots,const NorthlightGI::Vec3& eye,
+                                                  const NorthlightGI::Vec3& forward,float radius,const Cubes& lit){
+    using NorthlightGI::Vec3;
+    namespace S=NorthlightActorShadowSelection;
+    constexpr float RootMargin=3.f;
+    const auto grow=[](const Box& box,float below,float side,float above){
+        return Box{Vec3(box.low.x-side,box.low.y-side,box.low.z-below),Vec3(box.high.x+side,box.high.y+side,box.high.z+above)};
+    };
+    std::vector<Box> grown;
+    grown.reserve(boxes.size());
+    for(const auto& box:boxes){
+        const float x=box.high.x-box.low.x,y=box.high.y-box.low.y,z=box.high.z-box.low.z,longest=std::max({x,y,z});
+        const float reach=std::fabs(box.low.x)+std::fabs(box.low.y)+std::fabs(box.low.z)+longest;
+        if(!(x>=0&&y>=0&&z>=0&&longest>0&&std::isfinite(reach)))return std::vector<char>(boxes.size(),1);
+        const float margin=RootMargin+longest/2;
+        grown.push_back(grow(box,margin,margin,margin));
+    }
+    // Slab test of the camera's line of sight, over the bodies inSight() accepts.
+    const auto watched=[&](const Box& box){
+        const auto wide=grow(box,S::SelfRay,S::SelfRay,S::SelfRay+S::SelfAxis);
+        const float from[3]={eye.x,eye.y,eye.z},along[3]={forward.x,forward.y,forward.z};
+        const float low[3]={wide.low.x,wide.low.y,wide.low.z},high[3]={wide.high.x,wide.high.y,wide.high.z};
+        float first=0,last=S::SelfMaxT;
+        for(unsigned k=0;k<3;++k){
+            if(std::fabs(along[k])<1e-6f){if(from[k]<low[k]||from[k]>high[k])return false;continue;}
+            const float a=(low[k]-from[k])/along[k],b=(high[k]-from[k])/along[k];
+            first=std::max(first,std::min(a,b));last=std::min(last,std::max(a,b));
+        }
+        return first<=last;
+    };
+    std::vector<char> out(boxes.size(),0);
+    std::vector<Box> centres{{eye,eye}};
+    if(radius>0){
+        for(const auto& root:roots)if(inSight(root,eye,forward))centres.push_back({root,root});
+        for(std::size_t i=0;i<grown.size();++i)if(watched(grown[i])){out[i]=1;centres.push_back(grown[i]);}
+    }
+    const auto closeBy=[&](const Box& box){
+        return std::any_of(centres.begin(),centres.end(),[&](const Box& centre){
+            const float x=std::max({box.low.x-centre.high.x,centre.low.x-box.high.x,0.f}),y=std::max({box.low.y-centre.high.y,centre.low.y-box.high.y,0.f}),
+                        z=std::max({box.low.z-centre.high.z,centre.low.z-box.high.z,0.f});
+            return x*x+y*y+z*z<=radius*radius;
+        });
+    };
+    for(std::size_t i=0;i<grown.size();++i){
+        if(out[i])continue;
+        const auto body=grow(grown[i],BodyBelow,BodyRadius,BodyAbove);
+        bool reached=false,carried=false;
+        for(const auto& cube:lit){
+            const auto& at=cube.light.position;
+            reached=reached||!NorthlightPointShadow::recordOutsideSphere(body.low,body.high,cube.light,NorthlightPointShadow::FaceContentSphereMargin);
+            carried=carried||((cube.light.flags&NorthlightLocalLights::Attached)&&at[0]>=body.low.x&&at[0]<=body.high.x&&
+                              at[1]>=body.low.y&&at[1]<=body.high.y&&at[2]>=body.low.z&&at[2]<=body.high.z);
+        }
+        out[i]=reached&&(radius<=0||carried||closeBy(grown[i]));
+    }
+    return out;
+}
 using Placements=std::vector<NorthlightGI::WorldPlacementCoverage>;
 // Adds the number of models it looked at to `tests`.
 inline bool placed(const Placements& models,const NorthlightGI::Vec3& root,const Axes& axes,const NorthlightGI::Vec3& lamp,size_t& tests){

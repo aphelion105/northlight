@@ -41,6 +41,11 @@ nlvk::lamp_actors::Casters lampActorCasters(Device* dev,const OpenPass& world,co
     std::vector<const unsigned char*> bones;
     std::vector<const SetBinding*> palettes;
     A::PaletteReads reads;
+    const auto readPoses=[&]{
+        return A::readPalettes(bones,state.inverseView,[&](size_t instance,uint32_t bone){
+            return actorBinding(dev,*palettes[instance],VkDeviceSize(bone)*16,48);
+        });
+    };
     {
         std::lock_guard<std::mutex> guard(objectLock);
         const auto want=[&](size_t command,uint32_t sub,const ActorRows& set,uint32_t first,uint32_t count){
@@ -58,7 +63,39 @@ nlvk::lamp_actors::Casters lampActorCasters(Device* dev,const OpenPass& world,co
             if(set.records&&set.rows)want(commands.size()-1,0,set,op.actor.instance,op.instances);
         };
         std::vector<A::IndirectCommand> indirect;
-        size_t nextCulled=0;
+        // Reading a position is slow, so most culled draws are left out by their box first.
+        std::vector<nlvk::lamp_actors::Box> boxes;
+        for(const auto& item:culled)for(const auto& draw:item.draws)
+            boxes.push_back({{draw.low[0],draw.low[1],draw.low[2]},{draw.high[0],draw.high[1],draw.high[2]}});
+        std::vector<char> kept;
+        if(!boxes.empty()){
+            std::vector<NorthlightGI::Vec3> others;   // the bodies that are not in the culling input
+            if(radius>0){
+                const auto add=[&](const ActorRows& set,uint32_t first,uint32_t count){
+                    for(uint32_t i=0;i<count;++i){
+                        bones.push_back(actorBinding(dev,*set.records,(VkDeviceSize(first)+i)*160+148,4));
+                        palettes.push_back(set.rows);
+                    }
+                };
+                size_t next=0;
+                for(const auto& [command,rigid]:visited){
+                    if(!command.op||command.op->kind!=ReplayOp::Actor)continue;
+                    const auto& op=*command.op;
+                    if(!op.instances&&next<culled.size()&&culled[next].call==&op.indirect){++next;continue;}
+                    const auto set=actorRows(dev,op);
+                    if(!set.records||!set.rows)continue;
+                    if(op.instances)add(set,op.actor.instance,op.instances);
+                    else if(op.indirect.args&&indirectCommands(dev,op.indirect,indirect))
+                        for(const auto& sub:indirect)if(sub.instances<=64)add(set,sub.firstInstance,sub.instances);
+                }
+                const auto poses=readPoses();
+                for(size_t i=0;i<bones.size();++i)if(const auto* pose=poses.pose(i))others.push_back({pose->root[0],pose->root[1],pose->root[2]});
+                bones.clear();palettes.clear();
+            }
+            kept=nlvk::lamp_actors::nearBoxes(boxes,others,{state.position[0],state.position[1],state.position[2]},
+                                              {state.inverseView[8],state.inverseView[9],state.inverseView[10]},radius,cubes);
+        }
+        size_t nextCulled=0,nextBox=0;
         for(const auto& [command,rigid]:visited){
             if(!command.op||command.op->kind!=ReplayOp::Actor){commands.push_back(command);subDraws.push_back(0);continue;}
             const auto& op=*command.op;
@@ -69,12 +106,13 @@ nlvk::lamp_actors::Casters lampActorCasters(Device* dev,const OpenPass& world,co
             }
             if(nextCulled<culled.size()&&culled[nextCulled].call==&op.indirect){
                 for(const auto& draw:culled[nextCulled++].draws){
-                    if(draw.instances>64)continue;
+                    if(!kept[nextBox++]||draw.instances>64)continue;
                     auto& single=direct.emplace_back();
                     single.kind=ReplayOp::Actor;single.pipeline=op.pipeline;single.actor={op.actor.set,draw.firstInstance};
                     single.instances=draw.instances;single.primitives=draw.indices/3;
-                    single.run=[draw](Device* d,VkCommandBuffer c){
-                        d->CmdDrawIndexed(c,draw.indices,draw.instances,draw.firstIndex,draw.vertexOffset,draw.firstInstance);
+                    const VkDrawIndexedIndirectCommand call{draw.indices,draw.instances,draw.firstIndex,draw.vertexOffset,draw.firstInstance};
+                    single.run=[call](Device* d,VkCommandBuffer c){
+                        d->CmdDrawIndexed(c,call.indexCount,call.instanceCount,call.firstIndex,call.vertexOffset,call.firstInstance);
                     };
                     ActorCommand one=command;one.op=&single;
                     addDirect(one);
@@ -88,9 +126,7 @@ nlvk::lamp_actors::Casters lampActorCasters(Device* dev,const OpenPass& world,co
             for(uint32_t i=0;i<indirect.size();++i)
                 if(const auto& sub=indirect[i];sub.instances>=1&&sub.instances<=64)want(commands.size()-1,i,set,sub.firstInstance,sub.instances);
         }
-        reads=A::readPalettes(bones,state.inverseView,[&](size_t instance,uint32_t bone){
-            return actorBinding(dev,*palettes[instance],VkDeviceSize(bone)*16,48);
-        });
+        reads=readPoses();
     }
     size_t instance=0;
     for(const auto& draw:wanted){

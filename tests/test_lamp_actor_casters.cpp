@@ -199,4 +199,62 @@ static void projection(){
         }
     }
 }
-int main(){reaching();radius();carriers();unreachable();budget();projection();std::puts("PASS lamp actor casters: reach, placed models, radius, carriers, lamp range, face budget, projection");}
+// Whatever the exact limits keep, the test on the boxes must keep too. Returns how many of the draws it reads.
+static size_t boxed(const std::vector<Vec3>& roots,const std::vector<Box>& boxes,const std::vector<Vec3>& known,const Vec3& eye,
+                    const Vec3& forward,float yards,const std::vector<Lit>& lamps){
+    Casters all;
+    for(const auto* list:{&known,&roots})for(const auto& root:*list){
+        all.draws.push_back({all.draws.size(),0,all.roots.size(),1});all.roots.push_back(root);all.axes.push_back(Upright);
+    }
+    limitRadius(all,eye,forward,yards,lamps);
+    dropUnreachable(all,lamps);
+    const auto keep=nearBoxes(boxes,known,eye,forward,yards,lamps);
+    assert(keep.size()==boxes.size());
+    for(const auto& draw:all.draws)assert(draw.command<known.size()||keep[draw.command-known.size()]);
+    return size_t(std::count(keep.begin(),keep.end(),1));
+}
+static void boxes(){
+    const Vec3 eye(0,0,6),forward(.95f,0,-.3122f),player(14.25f,0,0);
+    const auto around=[](const Vec3& root,float size){return Box{Vec3(root.x-size,root.y-size,root.z),Vec3(root.x+size,root.y+size,root.z+2*size)};};
+    const std::vector<Lit> lamps={{lamp(14,4,2,20)}};
+    const auto one=[&](const Vec3& root,float yards,const std::vector<Vec3>& known={}){
+        return boxed({root},{around(root,1)},known,eye,forward,yards,lamps);
+    };
+    assert(one({3,6,0},12)==1&&one({3,60,0},12)==0);
+    // Near the player, who is or is not in the culling input, and past the radius around the camera.
+    const Vec3 beside(20,9,0);
+    assert(one(beside,12)==0&&one(beside,12,{player})==1);
+    assert(boxed({beside,player},{around(beside,1),around(player,1)},{},eye,forward,12,lamps)==2);
+    // No radius limit: only the lamp's range counts.
+    assert(one(beside,0)==1&&one({14,-60,0},0)==0);
+    // Inside the radius, but out of every lamp's range.
+    assert(boxed({{-3,10,0}},{around({-3,10,0},1)},{},eye,forward,12,{{lamp(60,60,0)}})==0);
+    // A torch's carrier stays at any distance.
+    auto torch=lamp(20,60,2);torch.flags|=NorthlightLocalLights::Attached;
+    assert(boxed({{20.8f,60,0}},{around({20.8f,60,0},1)},{},eye,forward,12,{{torch}})==1);
+    // A box that says nothing about the place keeps every draw.
+    const float bad=std::numeric_limits<float>::quiet_NaN();
+    for(const Box& unusable:{Box{},Box{Vec3(5,5,5),Vec3(4,6,6)},Box{Vec3(bad,0,0),Vec3(1,1,1)}})
+        assert(nearBoxes({around({3,60,0},1),unusable},{},eye,forward,12,lamps)==std::vector<char>({1,1}));
+    // Random crowds, with origins at the edge of their box.
+    unsigned seed=7;
+    const auto random=[&](float low,float high){seed=seed*1664525u+1013904223u;return low+(high-low)*float(seed>>8)/16777216.f;};
+    size_t read=0,total=0;
+    for(unsigned crowd=0;crowd<400;++crowd){
+        std::vector<Vec3> roots,known;std::vector<Box> bounds;std::vector<Lit> lit;
+        for(unsigned i=0;i<60;++i){
+            const Vec3 root(random(-90,90),random(-90,90),random(-5,10));
+            const float size=random(.2f,6);
+            roots.push_back(root);bounds.push_back(around(root,size));
+            auto& box=bounds.back();const float shift=random(-size,size);
+            box.low.x+=shift;box.high.x+=shift;
+        }
+        for(unsigned i=0;i<3;++i)known.push_back({random(-20,40),random(-10,10),random(-2,4)});
+        for(unsigned i=0;i<4;++i){lit.push_back({lamp(random(-50,50),random(-50,50),random(0,8),random(4,25))});if(i==3)lit[i].light.flags|=NorthlightLocalLights::Attached;}
+        read+=boxed(roots,bounds,known,eye,forward,12,lit);total+=roots.size();
+    }
+    assert(read*2<total);
+    std::printf("boxes: %zu of %zu draws read\n",read,total);
+}
+
+int main(){boxes();reaching();radius();carriers();unreachable();budget();projection();std::puts("PASS lamp actor casters: reach, placed models, radius, carriers, lamp range, face budget, projection, boxes");}
