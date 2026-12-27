@@ -25,6 +25,7 @@ struct ProbeRequest {
     NorthlightMoonClouds::Field moonClouds;
     std::shared_ptr<const NorthlightAuroraSource::Snapshot> aurora;
     unsigned rays=32,bounces=2,threads=1;
+    unsigned geometryBuildLanes=0;
     float radius=288.f;
     bool fast=true;
     std::vector<V> actors;
@@ -83,7 +84,10 @@ struct ProbeRequest {
     bool sameActors(const ProbeRequest& o)const{return actorHash==o.actorHash;}
     // True when `submitted` already covers this request: same solve, same actors, geometry centre moved less than `geometryReuse`.
     bool redundantAfter(const ProbeRequest& submitted,float geometryReuse)const{
-        if(!sameSolve(submitted)||!sameActors(submitted))return false;
+        // A scheduling change needs a worker update even at a stationary camera.
+        // It does not change the lighting or invalidate already solved probes.
+        if(threads!=submitted.threads||geometryBuildLanes!=submitted.geometryBuildLanes||
+           !sameSolve(submitted)||!sameActors(submitted))return false;
         const auto moved=geometryCentre-submitted.geometryCentre;
         return NorthlightGI::dot(moved,moved)<geometryReuse*geometryReuse;
     }

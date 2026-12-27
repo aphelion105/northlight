@@ -129,7 +129,7 @@
             return eligible;
         };
         const size_t count=replays.size();
-#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+#if defined(NORTHLIGHT_WINDOWS_WORKERS)
         size_t cuts[NorthlightJobs::MaxWorkers+2]={};
         size_t pieces=1;
         if(count>=1024&&jobsOn()&&!memoryPressure){

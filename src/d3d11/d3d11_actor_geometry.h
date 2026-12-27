@@ -1,5 +1,6 @@
 #pragma once
 #include "d3d11_actor.h"
+#include "d3d11_actor_packet.h"
 #include "ActorProbeCapture.h"
 #include "../world/menu_backdrop_bvh.h"
 #include <future>
@@ -9,15 +10,16 @@ namespace nl11 {
 // which samples survive the native pixel shader. Only completed copies reach the CPU.
 class ActorGeometry {
     static constexpr unsigned Side=256,Capacity=Side*Side/4;
-    struct Vertex { NorthlightGI::Vec3 p; uint32_t rgb; };
-    struct Batch { unsigned first,count; };
-    struct Packet { std::vector<Vertex> vertices; std::vector<uint16_t> coverage; std::vector<Batch> batches; };
+    using Vertex=ActorPacket::Vertex;
+    using Batch=ActorPacket::Batch;
     ComPtr<ID3D11GeometryShader> captureGS;
     ComPtr<ID3D11Buffer> stream,staging,constants;
     ComPtr<ID3D11Texture2D> samples,copy;
     ComPtr<ID3D11DepthStencilView> depth;
     ComPtr<ID3D11RasterizerState> raster;
     ComPtr<ID3D11Query> fence;
+    // Future destruction joins the capture before releasing its worker pool.
+    std::shared_ptr<GeometryJobs> geometryJobs;
     std::future<std::shared_ptr<const NorthlightGI::BVH>> pending;
     std::shared_ptr<const NorthlightGI::BVH> published;
     std::string packetMap,residentMap;
@@ -26,36 +28,9 @@ class ActorGeometry {
     bool reading=false,recording=false;
     ULONGLONG due=0;
 
-    static std::shared_ptr<const NorthlightGI::BVH> build(Packet packet) {
-        using namespace NorthlightGI;
+    static std::shared_ptr<const NorthlightGI::BVH> build(ActorPacket packet,NorthlightJobs::System *pool) {
         SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_BELOW_NORMAL);
-        WorldScene scene;
-        const unsigned indices[4][3]={{0,3,5},{3,1,4},{5,4,2},{3,4,5}};
-        for (const auto batch:packet.batches) {
-            WorldMaterial mat;
-            mat.width=std::min(256u,batch.count*4); mat.height=(batch.count*4+mat.width-1)/mat.width;
-            mat.rgba.resize(size_t(mat.width)*mat.height*4,255);
-            mat.alphaCutoff=0; mat.addressU=mat.addressV=3; mat.albedo={1,1,1};
-            unsigned material=unsigned(scene.materials.size()),before=unsigned(scene.triangles.size());
-            for (unsigned i=0;i<batch.count;++i) {
-                const auto *v=packet.vertices.data()+4*(batch.first+i);
-                const auto *coverage=packet.coverage.data()+4*(batch.first+i);
-                if (std::all_of(coverage,coverage+4,[](uint16_t z){return z==65535;})) continue;
-                const Vec3 normal=normalized(cross(v[1].p-v[0].p,v[2].p-v[0].p));
-                if (!std::isfinite(dot(normal,normal)) || dot(normal,normal)<.5f) continue;
-                Vec3 points[]={v[0].p,v[1].p,v[2].p,(v[0].p+v[1].p)*.5f,(v[1].p+v[2].p)*.5f,(v[2].p+v[0].p)*.5f};
-                for (unsigned j=0;j<4;++j) if (coverage[j]!=65535) {
-                    unsigned pixel=4*i+j; auto *rgba=mat.rgba.data()+pixel*4;
-                    rgba[0]=uint8_t(v[j].rgb); rgba[1]=uint8_t(v[j].rgb>>8); rgba[2]=uint8_t(v[j].rgb>>16);
-                    float u=(float(pixel%mat.width)+.5f)/mat.width,w=(float(pixel/mat.width)+.5f)/mat.height;
-                    unsigned start=unsigned(scene.vertices.size());
-                    for (unsigned index:indices[j]) scene.vertices.push_back({points[index],normal,u,w});
-                    scene.triangles.push_back({start,start+1,start+2,material});
-                }
-            }
-            if (scene.triangles.size()!=before) scene.materials.push_back(std::move(mat));
-        }
-        return NorthlightMenuBackdrop::buildBvh(std::move(scene));
+        return NorthlightMenuBackdrop::buildBvh(packet.decode(pool));
     }
     void poll(ID3D11DeviceContext1 *ctx,const char *map) {
         if (pending.valid() && pending.wait_for(std::chrono::seconds(0))==std::future_status::ready) {
@@ -67,7 +42,7 @@ class ActorGeometry {
         if (!reading || ctx->GetData(fence.Get(),nullptr,0,D3D11_ASYNC_GETDATA_DONOTFLUSH)!=S_OK) return;
         reading=false;
         if (packetMap!=map) return;
-        Packet packet; packet.batches=std::move(batches);
+        ActorPacket packet; packet.batches=std::move(batches);
         packet.vertices.resize(used*4); packet.coverage.resize(used*4);
         D3D11_MAPPED_SUBRESOURCE data{};
         if (FAILED(ctx->Map(staging.Get(),0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&data))) return;
@@ -77,9 +52,11 @@ class ActorGeometry {
             std::memcpy(packet.coverage.data()+i,static_cast<const char*>(data.pData)+size_t(i/Side)*data.RowPitch,
                         std::min(Side,used*4-i)*sizeof(uint16_t));
         ctx->Unmap(copy.Get(),0);
-        try { pending=std::async(std::launch::async,build,std::move(packet)); } catch (const std::system_error &) {}
+        auto *pool=geometryJobs?geometryJobs->acquire(used,ActorPacket::Grain):nullptr;
+        try { pending=std::async(std::launch::async,build,std::move(packet),pool); } catch (const std::system_error &) {}
     }
 public:
+    explicit ActorGeometry(std::shared_ptr<GeometryJobs> jobs={}):geometryJobs(std::move(jobs)) {}
     bool init(ID3D11Device *dev) {
         D3D11_SO_DECLARATION_ENTRY fields[]={{0,"ACTORWORLD",0,0,3,0},{0,"ACTORCOLOR",0,0,1,0}};
         const UINT stride=sizeof(Vertex);

@@ -1,16 +1,18 @@
 # Northlight 0.4.1 commit index
 
-[Fork history by day](northlight-0.4.1-commit-history.md) · [Feature and package comparison](northlight-0.4.1-vs-lepola-0.3.218.md) · [Package manifest](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json)
+[Fork history by day](northlight-0.4.1-commit-history.md) · [Feature and package comparison](northlight-0.4.1-vs-lepola-0.3.218.md) · [Latest package manifest](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json)
+
+**December 25, 2026 snapshot.** The counts below refer to [`22a33717`](https://github.com/aphelion105/northlight/commit/22a33717d19c7a4f9e6aa6bff15960dab8c0dd3b). See the [0.4.1 release notes](release-0.4.1.md) for later updates under the same tag.
 
 The December 25 packages add [rain puddles, shoreline ripples and underwater lighting](../changelog.md#rain-puddles-and-underwater-lighting-2026-12-25). The December 24 packages include [Dalaran shadows, moving water and x86 memory changes](../changelog.md#dalaran-shadows-and-moving-water-2026-12-24). The earlier December 24 update covers [Dalaran lighting, water and lamp shadows](../changelog.md#dalaran-lighting-water-and-shadow-updates-2026-12-24). The December 22 packages include [ghost, shadow and x64 fixes](../changelog.md#ghosts-and-lighting-2026-12-22). Earlier updates cover [weather and Vulkan compatibility](../changelog.md#weather-and-vulkan-compatibility-2026-12-21), [first launch and settings](../changelog.md#first-launch-and-settings-2026-12-21), [crowds and capture stability](../changelog.md#crowds-and-capture-stability-2026-12-21) and [client optimizations and Vulkan fog](../changelog.md#client-optimizations-and-vulkan-fog-2026-12-20).
 
 The index covers public GitHub releases with downloadable packages in both repositories, including prereleases. The linked fork history and the upstream lists below each include merge commits and count every exclusive commit once. Counts use Git commit IDs. Two commits can carry equivalent changes.
 
-The two release trees share a common ancestor, [`e19ffee6`](https://github.com/aphelion105/northlight/commit/e19ffee601acbad2b991917109bcb6d8b2f7d5ca). The [v0.4.1](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) tag and all seven archives in the [package manifest](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) use the same revision. The manifest records its full SHA. The comparison uses lepola’s [0.3.218 beta](https://github.com/lepola/northlight/releases/tag/v0.3.218-tideglass-0.2.0) at [`6d69aef5`](https://github.com/lepola/northlight/commit/6d69aef57f87516dca806f4459b865f21861e611).
+The two release trees share a common ancestor, [`e19ffee6`](https://github.com/aphelion105/northlight/commit/e19ffee601acbad2b991917109bcb6d8b2f7d5ca). All seven December 25 archives used the same revision. The comparison uses lepola’s [0.3.218 beta](https://github.com/lepola/northlight/releases/tag/v0.3.218-tideglass-0.2.0) at [`6d69aef5`](https://github.com/lepola/northlight/commit/6d69aef57f87516dca806f4459b865f21861e611).
 
 | Published release history | Exclusive commits |
 | --- | ---: |
-| aphelion105 releases through the refreshed 0.4.1 packages | 1,715 |
+| aphelion105 releases through the December 25 build of 0.4.1 | 1,715 |
 | lepola releases through the 0.3.218 + Tideglass 0.2.0 beta | 140 |
 
 The two release trees account for all 1,715 aphelion105 commits and 133 lepola commits. The seven remaining lepola commits come from the separate 0.3.189 prerelease branch.
@@ -18,16 +20,16 @@ The two release trees account for all 1,715 aphelion105 commits and 133 lepola c
 This command compares the complete source trees of these two releases.
 
 ```text
-git diff 6d69aef57f87516dca806f4459b865f21861e611 v0.4.1
+git diff 6d69aef57f87516dca806f4459b865f21861e611 22a33717d19c7a4f9e6aa6bff15960dab8c0dd3b
 ```
 
 ## Published release revisions
 
-Each row counts commits reachable from that release tag and absent from every published release of the other repository. The counts overlap across tags, so adding the rows would count some commits more than once.
+Each row counts commits reachable from the listed revision and absent from every published release of the other repository as of December 25. The counts overlap across tags, so adding the rows would count some commits more than once.
 
 | Published release | Source revision | Exclusive commits |
 | --- | --- | ---: |
-| [aphelion105 v0.4.1](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) | [v0.4.1](https://github.com/aphelion105/northlight/tree/v0.4.1) | 1,715 |
+| aphelion105 v0.4.1 (December 25) | [`22a33717`](https://github.com/aphelion105/northlight/tree/22a33717d19c7a4f9e6aa6bff15960dab8c0dd3b) | 1,715 |
 | [aphelion105 v0.3.218.17](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.17) | [`b0845f3f`](https://github.com/aphelion105/northlight/commit/b0845f3f4206388267046d496824116e378eda88) | 852 |
 | [aphelion105 v0.3.218.16](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.16) | [`af5c8ff9`](https://github.com/aphelion105/northlight/commit/af5c8ff96ae91fc801f598bc86738e6a7f09d8ee) | 851 |
 | [aphelion105 v0.3.218.15](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.15) | [`79bee966`](https://github.com/aphelion105/northlight/commit/79bee966a979fb998db8b984da1d95cc03580ee7) | 835 |

@@ -147,7 +147,7 @@ int main(){
     std::puts("job queue sequence wrap ok");
     for(auto count:{1u,5u,6u,8u})concurrentOwners(count);
     std::puts("concurrent range owners ok");
-#if defined(_WIN32) && defined(__i386__) && defined(__SSE2__)
+#if defined(NORTHLIGHT_WINDOWS_CPU) && (defined(__SSE2__) || defined(_M_X64))
     {
         using NorthlightJobs::FloatMode;
         System pool;
@@ -155,10 +155,17 @@ int main(){
         const auto owner=std::this_thread::get_id();
         const auto caller=FloatMode::current();
         auto alternate=caller;
+#if defined(__i386__)
         alternate.x87^=0x0400u;
+#endif
         alternate.sse^=0xa000u;
+        auto unmasked=caller;
+        unmasked.sse&=~0x80u;
+        assert(caller.exceptionsMasked()&&!unmasked.exceptionsMasked());
         auto set=[](FloatMode mode){
+#if defined(__i386__)
             asm volatile("fldcw %0"::"m"(mode.x87):"memory");
+#endif
             _mm_setcsr(mode.sse);
         };
         auto worker=[&](auto task){
@@ -237,6 +244,29 @@ int main(){
         assert(gi("",{16,6})==1&&gi("",{})==1&&gi("GI=0",{32,16})==1);
         assert(gi("ReplayJobs=0",{32,16})==1&&gi("GIThreads=1",{32,16})==1);
         assert(gi("GIThreads=2",{32,16})==2&&gi("Preset=Balanced",{16,8})==3);
+        auto budget=[](const char* text,NorthlightJobs::Topology t,unsigned cores=32u){
+            std::istringstream file(std::string("[Quality]\n")+text);
+            std::vector<std::string> problems;
+            const auto q=NorthlightQuality::load(&file,nullptr,problems);
+            assert(problems.empty());
+            return NorthlightJobs::workerBudget(q,cores,t);
+        };
+        const auto deep=budget("",{32,16});
+        assert(deep.replayWorkers==8&&deep.solverThreads==4&&deep.geometryBuildLanes==12);
+        const auto narrow=budget("",{16,8});
+        assert(narrow.replayWorkers==6&&narrow.solverThreads==3&&narrow.geometryBuildLanes==8);
+        const auto unknown=budget("",{});
+        assert(unknown.replayWorkers==4&&unknown.solverThreads==1&&!unknown.geometryBuildLanes);
+        const auto disabled=budget("ReplayJobs=0",{32,16});
+        assert(!disabled.replayWorkers&&disabled.solverThreads==1&&!disabled.geometryBuildLanes);
+        const auto noGi=budget("GI=0",{32,16});
+        assert(noGi.replayWorkers==8&&!noGi.solverThreads&&!noGi.geometryBuildLanes);
+        const auto serial=budget("GIThreads=1",{32,16});
+        assert(serial.replayWorkers==8&&serial.solverThreads==1&&!serial.geometryBuildLanes);
+        const auto forced=budget("GIThreads=3\nReplayJobs=0",{32,16});
+        assert(!forced.replayWorkers&&forced.solverThreads==3&&!forced.geometryBuildLanes);
+        assert(budget("GIThreads=4",{2,2}).solverThreads==1);
+        assert(budget("GIThreads=4",{32,16},3).solverThreads==2);
         System pool;
         assert(!pool.startWithWorkers(0)&&pool.workers()==0);
         static std::atomic<unsigned> initialized{0};

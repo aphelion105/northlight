@@ -118,6 +118,22 @@ the same register capacity calculation. The optional Windows DXVK mode
 requires a compatible stream and `NORTHLIGHT_DXVK_INSTANCING=1`.
 D3D11 and Vulkan have no D3D9 packet pool, register bank or stream gate.
 
+### CPU work across renderers
+
+The Windows renderers share the core and thread limits in
+`replay_worker_budget.h`. D3D9 accounts for its command stream. D3D11
+and both Vulkan hosts use the process layout directly. Explicit
+`GIThreads` values take precedence. Only a geometry worker may raise
+the parallel tree build limit within a `GeometrySahScope`.
+
+The GI solver shares one pool between successive phases of a solve.
+Helpers trace independent probes. The owner applies results in grid order
+and publishes the atlas. D3D11 and the Vulkan layer also share
+`point_shadow_masks.h`. Workers classify immutable inputs into disjoint
+mask ranges. The owner consumes masks in source order and keeps the
+original draw limits. Vulkan caster builds share one pool per device.
+GPU work and resource lifetime stay with the host renderer.
+
 ### Crowd submission and static depth
 
 The D3D9 proxies, linked renderer, D3D11 add-on and Vulkan layer classify

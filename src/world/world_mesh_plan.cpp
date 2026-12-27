@@ -1,5 +1,6 @@
 #include "world_mesh_plan.h"
-#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+#include "windows_worker_policy.h"
+#if defined(NORTHLIGHT_WINDOWS_WORKERS)
 #include <windows.h>
 #include <atomic>
 #endif
@@ -182,7 +183,7 @@ uint32_t spatialCell(Vec3 a,Vec3 b,Vec3 c,unsigned cellChunks,int x,int y,bool f
 static inline void hashVertex(NorthlightLocalShadowSignature::Hasher& h,const NorthlightGI::WorldVertex& v){
     h.scalar(v.position.x);h.scalar(v.position.y);h.scalar(v.position.z);h.scalar(v.u);h.scalar(v.v);
 }
-#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+#if defined(NORTHLIGHT_WINDOWS_WORKERS)
 // One owner assigns cells and batches in original order. Workers only read
 // validated, resident triangle ranges. File-backed arrays have a mutable
 // cursor and must stay on the serial path. No D3D calls on these workers.
@@ -336,11 +337,11 @@ template<class Scene> static bool buildCore(const Scene& scene,WorldMeshUploadPl
             next.batches.push_back({offset,g.count,material,x,y,scene.materials[material].terrain});next.batches.back().pointOnly=scene.materials[material].pointOnly;next.batches.back().lampSourceId=scene.materials[material].lampSourceId;if(batchCells)batchCells->push_back(uint32_t(g.key>>42));offset+=g.count*3;
         }
         uint32_t groupIndex=0;
-#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+#if defined(NORTHLIGHT_WINDOWS_WORKERS)
         ShadowDigests<Scene> prepared(scene,*identities,first,triangleCount,admit,order.fastCells);
 #endif
         for(size_t i=0;i<triangleCount;++i){
-#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+#if defined(NORTHLIGHT_WINDOWS_WORKERS)
             const auto* digest=prepared.get(i);
 #else
             constexpr const NorthlightLocalShadowSignature::Digest* digest=nullptr;
@@ -387,7 +388,7 @@ template<class Scene> static bool buildCore(const Scene& scene,WorldMeshUploadPl
             }
             if(record)record->content.add(digest?*digest:content.finish(1));
         }
-#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+#if defined(NORTHLIGHT_WINDOWS_WORKERS)
         prepared.finish();
 #endif
         next.localShadowRecords=std::move(records);

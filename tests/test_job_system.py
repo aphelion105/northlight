@@ -83,7 +83,9 @@ check('JOBS line on RenderProfile sample frames only',r.count('logf("JOBS frame=
 configs=[('O2',['-O2']),('asan+ubsan',['-O1','-g','-fsanitize=address,undefined','-fno-sanitize-recover=all']),('tsan',['-O1','-g','-fsanitize=thread','-DNORTHLIGHT_TEST_TSAN=1'])]
 compiler=['clang++'];env=None
 if sys.platform=='win32':
-    compiler=[str(fp.zig()),'c++','-target','x86-windows-gnu'];env=fp.zig_env();configs=[('O0',['-O0']),('O2',['-O2'])]
+    compiler=[str(fp.zig()),'c++'];env=fp.zig_env()
+    configs=[('O0',['-target','x86-windows-gnu','-O0']),('O2',['-target','x86-windows-gnu','-O2']),
+             ('x64-O2',['-target','x86_64-windows-gnu','-O2'])]
 with tempfile.TemporaryDirectory(prefix='northlight-jobs-') as tmp:
     for label,flags in configs:
         exe=Path(tmp)/(f'jobs-{label.replace("+","_")}' + ('.exe' if sys.platform=='win32' else ''))

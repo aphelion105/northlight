@@ -1,7 +1,8 @@
 #pragma once
 #include "shadow_terrain.h"
 #include "world_mesh_pages.h"
-#if defined(_WIN32) && defined(__i386__)
+#include "windows_worker_policy.h"
+#if defined(NORTHLIGHT_WINDOWS_WORKER_TARGET)
 #include "shadow_bounds.h"
 #include "parallel_ranges.h"
 #endif
@@ -18,7 +19,7 @@ class NorthlightDirectionalCacheMesh {
     uint64_t generation_=0;
     size_t count_=0;
 
-#if defined(_WIN32) && defined(__i386__)
+#if defined(NORTHLIGHT_WINDOWS_WORKER_TARGET)
     // Retained only by the published mesh. At most four 128 KiB arrays.
     // The detached plan worker is the sole writer until its per-frame join.
     struct Projection {
@@ -41,7 +42,7 @@ class NorthlightDirectionalCacheMesh {
 public:
     void invalidate(){
         indices_.clear();fixed_=nullptr;
-#if defined(_WIN32) && defined(__i386__)
+#if defined(NORTHLIGHT_WINDOWS_WORKER_TARGET)
         publishedData_=nullptr;releaseDirtyProjections();
 #endif
     }
@@ -55,12 +56,12 @@ public:
         for(size_t i=0;i<batches.size();++i)
             if(eligible(batches[i],fixed,bits,useBits))indices_.push_back(uint32_t(i));
         count_=batches.size();generation_=generation;fixed_=&fixed;
-#if defined(_WIN32) && defined(__i386__)
+#if defined(NORTHLIGHT_WINDOWS_WORKER_TARGET)
         publishedData_=batches.data();
 #endif
     }
 
-#if defined(_WIN32) && defined(__i386__)
+#if defined(NORTHLIGHT_WINDOWS_WORKER_TARGET)
     void releaseDirtyProjections()noexcept{
         for(auto& p:projections_){p.size=0;std::vector<Projection::Box>().swap(p.boxes);}
     }
@@ -77,7 +78,7 @@ public:
            indices_.size()<512||indices_.size()>16384||size<=0||size>=Projection::Unknown||margin<0||
            !affineLightMatrix(matrix))return false;
         auto& p=projections_[slot];
-        // Match the exact FP controls used for a projection, including x87.
+        // Match the exact projection controls, including x87 on x86.
         const auto control=NorthlightJobs::FloatMode::current();
         if(p.size!=size||p.margin!=margin||p.control!=control||std::memcmp(p.matrix,matrix,sizeof p.matrix)){
             p.size=0;

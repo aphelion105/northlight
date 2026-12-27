@@ -115,7 +115,7 @@ public:
     struct Stats {uint64_t built=0,reused=0,failed=0;};
 private:
     Stats stats_;
-#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+#if defined(NORTHLIGHT_WINDOWS_GI_WORKERS)
     template<class> friend struct StaticProbeSolve;
     bool reuseGroup(const BVH& source,unsigned n,const unsigned* outputs,const ProbeGridKey* keys,
                     std::array<Probe,8>& result){

@@ -1,8 +1,10 @@
 #include "utf8_path.h"
 #include "../core/color_transfer.h"
 #include "world_gi.h"
-#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+#if defined(NORTHLIGHT_WINDOWS_GI_WORKERS)
+#if defined(__i386__)
 #include "native_engine_mode.h"
+#endif
 #include "parallel_ranges.h"
 #include "gi_solve_pool.h"
 #endif
@@ -599,13 +601,13 @@ static bool validateBVHScene(WorldScene& s,std::string& error){
     return true;
 }
 bool BVH::build(WorldScene&& s,std::string& error,bool fast,const AllocationAdmission& admit) {return buildImpl(std::move(s),error,fast,{},{},admit);}
-#if defined(_WIN32) && defined(__i386__) && defined(__SSE2__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+#if defined(NORTHLIGHT_WINDOWS_GI_WORKERS)
 bool BVH::buildActor(WorldScene&& s,std::string& error,bool fast,SolvePool* pool){
     return buildImpl(std::move(s),error,fast,{},{},{},pool);
 }
 #endif
 bool BVH::buildImpl(WorldScene&& s,std::string& error,bool fast,std::shared_ptr<const MaterialBank> bank,std::vector<uint32_t> sources,const AllocationAdmission& admit
-#if defined(_WIN32) && defined(__i386__) && defined(__SSE2__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+#if defined(NORTHLIGHT_WINDOWS_GI_WORKERS)
         ,SolvePool* actorPool
 #endif
     ) {
@@ -627,7 +629,7 @@ bool BVH::buildImpl(WorldScene&& s,std::string& error,bool fast,std::shared_ptr<
         }
         if constexpr(TracePairNodes){
             if(next.sah_){
-#if defined(_WIN32) && defined(__i386__) && defined(__SSE2__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+#if defined(NORTHLIGHT_WINDOWS_GI_WORKERS)
                 if(!actorPool||!next.actorSah(*actorPool))
 #endif
                 next.buildSahTree(admit);
@@ -662,7 +664,7 @@ void BVH::buildSahTree(const AllocationAdmission& admit){
     }
     const auto cached=boxes.empty()?nullptr:boxes.data();
     BuildBox box;
-#if defined(_WIN32) && !defined(_WIN64) && defined(__SSE2__)
+#if defined(NORTHLIGHT_PARALLEL_SAH)
     if(!parallelSah(box,cached,admit))
 #endif
     {
@@ -727,7 +729,7 @@ struct BVH::WideBins {
 // from the bins, so each level makes one binning and one partition pass. Depth
 // is capped; below the cap a median split guarantees progress (depth < 80).
 uint32_t BVH::sahSplit(uint32_t start,uint32_t count,const BuildBox& box,BuildBox (&child)[2],const TriangleBox* cached,uint32_t depth,uint8_t* labels
-#if defined(_WIN32) && !defined(_WIN64) && defined(__SSE2__)
+#if defined(NORTHLIGHT_PARALLEL_SAH)
         ,const WideBins* prepared
 #endif
     ) {
@@ -752,7 +754,7 @@ uint32_t BVH::sahSplit(uint32_t start,uint32_t count,const BuildBox& box,BuildBo
     if(depth<48&&(scale[0]>0||scale[1]>0||scale[2]>0)){
         // Only axes considered below can be read by binning or cost evaluation.
         for(unsigned ax=0;ax<3;++ax)if(scale[ax]>0&&(allAxes||ax==widest))for(unsigned k=0;k<B;++k)bins[ax][k]={{inf,inf,inf},{-inf,-inf,-inf},0};
-#if defined(_WIN32) && !defined(_WIN64) && defined(__SSE2__)
+#if defined(NORTHLIGHT_PARALLEL_SAH)
         if(prepared){
             std::copy_n(prepared->bins,B,bins[widest]);
             if(labels)std::copy_n(prepared->range,B,range);
@@ -842,7 +844,7 @@ uint32_t BVH::makeSah(uint32_t start,uint32_t count,const BuildBox& box,const Tr
     const auto right=makeSah(mid,start+count-mid,child[1],cached,depth+1,out);
     out[result]=branch(child,left,right);return result;
 }
-#if defined(_WIN32) && !defined(_WIN64) && defined(__SSE2__)
+#if defined(NORTHLIGHT_PARALLEL_SAH)
 // Plan each upper level before splitting its children. Workers partition disjoint index
 // ranges and emit small private trees. Only the builder allocates geometry
 // pages or calls the address-space admission callback.
@@ -882,7 +884,7 @@ struct BVH::SahBatch {
         Pair arena[Width*Limit-2];
         Slice slices[2*Width];
     };
-    static_assert(sizeof(Trees)==Width*(sizeof(Pair)*Limit+sizeof(Part*)+sizeof(uint32_t)));
+    static_assert(sizeof(void*)!=4||sizeof(Trees)==Width*(sizeof(Pair)*Limit+sizeof(Part*)+sizeof(uint32_t)));
     static_assert(sizeof(Scratch)<=sizeof(Trees));
     union { Scratch scratch; Trees trees; };
     // A paged tree deliberately has no scene-sized center or bounds array.
@@ -929,7 +931,7 @@ struct BVH::SahBatch {
         }catch(const std::bad_alloc&){}
     }
     std::atomic<unsigned> next{0};
-#if defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+#if defined(NORTHLIGHT_WINDOWS_GI_WORKERS)
     NorthlightJobs::FloatMode precision=NorthlightJobs::FloatMode::current();
 #else
     unsigned precision=_mm_getcsr();
@@ -1044,7 +1046,7 @@ struct BVH::SahBatch {
     }
     static void CALLBACK worker(PTP_CALLBACK_INSTANCE,void* context,PTP_WORK){
         auto& batch=*static_cast<SahBatch*>(context);
-#if defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+#if defined(NORTHLIGHT_WINDOWS_GI_WORKERS)
         NorthlightJobs::ScopedFloatMode restore(batch.precision);
         batch.drain();
 #else
@@ -1131,7 +1133,7 @@ struct BVH::SahBatch {
         }
     }
 };
-#if defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+#if defined(NORTHLIGHT_WINDOWS_GI_WORKERS)
 // The actor solver owns a small, flat tree. Keep the existing split and
 // preorder traversal, with independent terminal trees on its idle helpers.
 bool BVH::actorSah(SolvePool& pool){
@@ -1222,18 +1224,25 @@ bool BVH::actorSah(SolvePool& pool){
 #endif
 bool BVH::parallelSah(BuildBox& box,TriangleBox* cached,const AllocationAdmission& admit){
     if(order_.size()<65536||order_.spooled()||scene_.vertices.spooled()||scene_.triangles.spooled())return false;
+#if defined(_WIN64)
+    // On x64 a build outside the dedicated geometry worker stays serial.
+    // No paged scratch or x86 client engine mode is needed for flat trees.
+    constexpr bool accelerate=false;
+    const unsigned lanes=std::min(NorthlightJobs::geometrySahLanes,order_.size()>=131072?12u:4u);
+#else
     SYSTEM_INFO system{};GetSystemInfo(&system);
-#if defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+#if defined(NORTHLIGHT_WINDOWS_GI_WORKERS)
     const bool accelerate=order_.chunked()&&!cached&&NorthlightEngine::accelerated();
 #else
     constexpr bool accelerate=false;
 #endif
     auto lanes=std::min(accelerate?6u:4u,unsigned(system.dwNumberOfProcessors)/2);
-#if defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+#if defined(NORTHLIGHT_WINDOWS_GI_WORKERS)
     // Below 128K the fixed dispatch cost leaves little useful work per
     // helper. The scene owner chooses a process-aware cap at startup.
-    if(order_.size()>=131072&&NorthlightEngine::geometrySahLanes>lanes&&NorthlightEngine::accelerated())
-        lanes=std::min(NorthlightEngine::geometrySahLanes,12u);
+    if(order_.size()>=131072&&NorthlightJobs::geometrySahLanes>lanes&&NorthlightEngine::accelerated())
+        lanes=std::min(NorthlightJobs::geometrySahLanes,12u);
+#endif
 #endif
     if(lanes<2||(admit&&!admit(sizeof(SahBatch))))return false;
     std::unique_ptr<SahBatch> batch(new(std::nothrow) SahBatch(*this,cached));
@@ -2176,11 +2185,11 @@ namespace {
 // on each solver thread; a probe only rotates it by its seeded global azimuth.
 struct ProbeSphere {
     unsigned count=0;std::array<Vec3,64> directions;
-#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+#if defined(NORTHLIGHT_WINDOWS_GI_WORKERS)
     NorthlightJobs::FloatMode mode;
 #endif
     void prepare(unsigned rays){
-#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+#if defined(NORTHLIGHT_WINDOWS_GI_WORKERS)
         // A reused helper may have populated the direction table under
         // another submitter's rounding or denormal mode.
         const auto current=NorthlightJobs::FloatMode::current();

@@ -2358,6 +2358,7 @@ int wmain(int argc,wchar_t **argv) try {
         try { fixture(dev.Get(),ctx.Get(),args...); }
         catch (const std::exception &e) { fprintf(stderr,"GPU check failed: %s\n",e.what()); ++failed; ctx->ClearState(); }
     };
+    run(testActorPacketRanges);
     run(testActorPenumbra,contact);
     run(testStaticCutouts,contact);
     run(testPointTransmission);

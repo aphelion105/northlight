@@ -1,6 +1,7 @@
 #pragma once
 #include "point_light_shadow.h"
-#if defined(_WIN32) && defined(__i386__)
+#include "windows_worker_policy.h"
+#if defined(NORTHLIGHT_WINDOWS_WORKER_TARGET)
 #include "parallel_ranges.h"
 #endif
 #include <vector>
@@ -68,7 +69,7 @@ public:
         }
         return counts;
     }
-#if defined(_WIN32) && defined(__i386__)
+#if defined(NORTHLIGHT_WINDOWS_WORKER_TARGET)
     template<class Append> Counts classify(const FaceClip& clip,unsigned faces,NorthlightJobs::System* pool,Append append)const{
         constexpr size_t capacity=4096,width=ReplayGroup::Width;
         const size_t count=casters_.size();

@@ -1671,6 +1671,19 @@ static void lightsGiSettings(){
     nlvk::applySharedQuality(s,q,w,Evidence{});
     CHECK(s.lights.on&&s.lights.limit==64&&s.lights.shadowLimit==64&&s.lights.pointShadows&&s.lights.equipment);   // accepted: on without evidence
     CHECK(s.gi.on&&s.gi.rays==64&&s.gi.bounces==3&&s.gi.distance==76&&s.gi.threads>=1&&s.catalogueFog==(q.worldFog!=0)&&s.equipmentFog==(q.worldFog!=0));
+    const auto budget=NorthlightJobs::hostWorkerBudget(q);
+    CHECK(s.gi.threads==budget.solverThreads&&s.gi.geometryBuildLanes==budget.geometryBuildLanes);
+    CHECK(s.lights.casterWorkers==budget.replayWorkers&&s.lights.casterWorkers>0);
+    {
+        std::istringstream overrides("[Quality]\nPreset=Quality\nGIThreads=1\nReplayJobs=0\n");
+        const auto serial=NorthlightQuality::load(&overrides,nullptr,problems);
+        CHECK(problems.empty());
+        nlvk::applySharedQuality(s,serial,w,Evidence{});
+        CHECK(s.gi.threads==1&&!s.gi.geometryBuildLanes&&!s.lights.casterWorkers);
+        auto off=q;off.effects=0;
+        nlvk::applySharedQuality(s,off,w,Evidence{});
+        CHECK(!s.gi.threads&&!s.gi.geometryBuildLanes&&!s.lights.casterWorkers);
+    }
     // Evidence Lights adds nothing to the accepted Lights: fields at D3D9 Quality values.
     nlvk::applySharedQuality(s,q,w,lightsOnly);
     CHECK(s.lights.on&&s.lights.limit==64&&s.lights.equipment&&s.lights.pointShadows&&s.lights.shadowLimit==64&&s.lights.shadowDistance==48);
@@ -1988,6 +2001,9 @@ static void dynamicProbeRoots(){
     ProbeRequest a;a.map="Eastern Kingdoms";a.actors=roots;a.actorHash=actorRootsHash(roots);
     ProbeRequest b=a;
     CHECK(b.redundantAfter(a,32.f));
+    b.threads=4;CHECK(!b.redundantAfter(a,32.f)&&b.sameSolve(a));
+    b=a;b.geometryBuildLanes=8;CHECK(!b.redundantAfter(a,32.f)&&b.sameSolve(a));
+    b=a;
     b.actors.clear();b.actorHash=0;                      // the key switched off: empty roots, hash 0
     CHECK(!b.redundantAfter(a,32.f)&&b.sameSolve(a)&&!b.sameActors(a));
     b=a;b.geometryCentre.x=40.f;CHECK(!b.redundantAfter(a,32.f));

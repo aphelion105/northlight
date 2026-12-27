@@ -1,8 +1,8 @@
 # Effect Parity
 
-**Northlight 0.4.1 · Tideglass 0.2.0 · December 25, 2026**
+**Northlight 0.4.1 · Tideglass 0.2.0 · December 27, 2026**
 
-The tables cover [the December 25 release](release%20notes/release-0.4.1.md#choose-your-download) at `22a33717`. **Next** marks [unreleased changes](changelog.md#unreleased) on `main`.
+The tables cover the [December 27 packages](release%20notes/release-0.4.1.md#choose-your-download). The [manifest](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) identifies the exact build.
 
 [Lighting](#lighting-and-shadows) · [Sky and weather](#sky-fog-and-weather) · [Surfaces](#surfaces-and-foliage) · [Water](#water-and-reflections) · [Display](#colour-display-and-menus) · [Settings](#controls-and-presets)
 
@@ -13,7 +13,7 @@ The tables cover [the December 25 release](release%20notes/release-0.4.1.md#choo
 | **D3D9 x86** | Original `Wow.exe` on Windows | The original renderer, including optional Accelerated mode on build 12340. Memory pressure can temporarily pause water and lens effects. |
 | **D3D9 x64** | `WowClient64.exe -d3d` | Broad effect coverage, live draw distance and a choice of HDR10 or scRGB on Windows. |
 | **D3D11** | `WowClient64.exe -d3d11` | Use ReShade with full add-on support. Includes material displacement, Tideglass and windowed scRGB. |
-| **VK layer** | Stock `WowClient64.exe -vulkan` | Lighting, weather and colour grading work in SDR. Tideglass and some material effects need [a launch option](#stock-vulkan-preview). |
+| **VK layer** | Stock `WowClient64.exe -vulkan` | Lighting, weather and colour grading work in SDR. Tideglass runs by default. Some material effects need [a launch option](#stock-vulkan-preview). |
 | **Native VK** | Source-linked `WowClientNorthlight64.exe -vulkan` | Build the client yourself. Includes material relief and scRGB support. Embedded water needs matching shader inputs. |
 
 **Using DXVK?** Read the D3D9 column for your game executable, even when DXVK sends the finished work to Vulkan. System D3D9, DXVK 3.2 and DXVK 2.7.1 share Northlight's D3D9 effects. The source-linked client's D3D9 and D3D9Ex modes also use the x64 D3D9 renderer. The last three columns all require a 64-bit client.
@@ -25,7 +25,6 @@ The tables cover [the December 25 release](release%20notes/release-0.4.1.md#choo
 | **Yes** | Implemented and available in this edition with the relevant settings and data. Some effects start off or appear only in certain scenes. |
 | **Limited** | Available with the restriction described below the table. |
 | **Preview** | Implemented behind an experimental launch option on stock Vulkan. |
-| **Next** | Implemented on `main` after the December 25 build. The 0.4.1 downloads do not include it. |
 | **—** | No Northlight implementation available for this path in this build. The game may still draw its own effect. |
 | **?** | Support could not be established for this specific path. |
 
@@ -42,14 +41,14 @@ This compares what each renderer can do. Two **Yes** entries can still look diff
 | Preserve baked room lighting | Yes | Yes | Yes | Limited | Yes |
 | Night brightness adjustment | Yes | Yes | Yes | Yes | Yes |
 | Street lamps and indoor fixtures illuminate surfaces | Yes | Yes | Yes | Yes | Yes |
-| Glowing windows light nearby surfaces at night | **Next** | **Next** | **Next** | Yes | — |
+| Glowing windows light nearby surfaces at night | Yes | Yes | Yes | Yes | — |
 | Weapons and equipment emit light | Yes | Yes | Yes | Limited | Yes |
 | Spells and particles illuminate nearby surfaces | Yes | Yes | Yes | — | Yes |
 | Lightning flashes illuminate the world | Yes | Yes | Yes | Yes | Yes |
 
-**Light from windows** fades in at dusk and out at dawn. It needs an up-to-date lights cache. The December 25 D3D9 and D3D11 downloads can show bright windows without the extra light on nearby stone. Street lamps take priority when the local light budget fills up.
+**Light from windows** fades in at dusk and out at dawn, even when the camera stays still. It needs an up-to-date lights cache. Street lamps take priority when the local light budget fills up.
 
-**Stock Vulkan** preserves baked light on recognised indoor surfaces. Equipment lights depend on the game's fog data for the model. A weapon can glow without lighting its surroundings when that data is missing. Both local lights and GI run without a preview switch.
+**Stock Vulkan** preserves baked light on recognised indoor surfaces. Torches and lanterns carried by NPCs can light the ground and cast shadows as the carrier walks. The layer still needs the game to draw nearby models with the light data. Both local lights and GI run without a preview switch.
 
 | Shadows | D3D9 x86 | D3D9 x64 | D3D11 | VK layer | Native VK |
 | --- | --- | --- | --- | --- | --- |
@@ -113,40 +112,41 @@ These rows assume **Tideglass 0.2.0** is installed and enabled. A D3D9 install w
 
 | Effect | D3D9 x86 | D3D9 x64 | D3D11 | VK layer | Native VK |
 | --- | --- | --- | --- | --- | --- |
-| Waves, refraction, shore and crest foam | Yes | Yes | Yes | Preview | Yes |
-| Sky reflections | Yes | Yes | Yes | Preview | Yes |
-| Reflections of terrain and buildings outside the view | Yes | Yes | Yes | Preview | Yes |
-| Moving characters in reflections | Yes | Yes | Yes | Preview | Yes |
-| Moving ships and zeppelins in reflections | Yes | Yes | ? | Preview | Yes |
-| Ship wakes | Yes | Yes | Yes | Preview | Yes |
-| Contact ripples from swimmers and objects | Yes | Yes | Yes | Preview | Yes |
-| Rain rings on water | Yes | Yes | Yes | Preview | Yes |
-| Nearby rings follow individual rain impacts | ? | Yes | Yes | Preview | Yes |
-| Reflective puddles that fill and dry on land | Yes | Yes | Yes | Preview | Yes |
-| Fine highlights from the sky and lamps | Yes | Yes | Yes | Preview | Yes |
-| Underwater scenery, visibility and daylight | Yes | Yes | Yes | Preview | Yes |
-| Regional slime colour and strength | Yes | Yes | Yes | Preview | Yes |
-| Magma surface and glow | Yes | Yes | Yes | Preview | Yes |
-| Tideglass edge smoothing | Yes | Yes | — | Preview | Yes |
+| Waves, refraction, shore and crest foam | Yes | Yes | Yes | Yes | Yes |
+| Sky reflections | Yes | Yes | Yes | Yes | Yes |
+| Reflections of terrain and buildings outside the view | Yes | Yes | Yes | Yes | Yes |
+| Moving characters in reflections | Yes | Yes | Yes | Yes | Yes |
+| Moving ships and zeppelins in reflections | Yes | Yes | ? | Yes | Yes |
+| Ship wakes | Yes | Yes | Yes | Yes | Yes |
+| Contact ripples from swimmers and objects | Yes | Yes | Yes | Yes | Yes |
+| Rain rings on water | Yes | Yes | Yes | Yes | Yes |
+| Nearby rings follow individual rain impacts | ? | Yes | Yes | Yes | Yes |
+| Reflective puddles that fill and dry on land | Yes | Yes | Yes | Yes | Yes |
+| Fine highlights from the sky and lamps | Yes | Yes | Yes | Yes | Yes |
+| Underwater scenery, visibility and daylight | Yes | Yes | Yes | Yes | Yes |
+| Regional slime colour and strength | Yes | Yes | Yes | Yes | Yes |
+| Magma surface and glow | Yes | Yes | Yes | Yes | Yes |
+| Tideglass edge smoothing | Yes | Yes | — | Yes | Yes |
 
 **When water looks different**
 
 - **Only the sky reflects.** Check **Reflect scenery** and the graphics preset. On the VK layer, choose **World** for cached scenery outside the camera view. **Host view** uses the current scene. **Sky** skips scenery. Ships need models in `world-cache/transports`.
+- **Fog banks are missing from reflections.** On the VK layer, enable `ScreenReflections` to see drifting fog banks reflected in water. Slime skips these reflections.
 - **A ship leaves a wake but has no reflection.** Wakes use a track of positions. Reflecting the hull requires its model and pose. D3D11 has the wake path. A separate transport mirror could not be confirmed.
 - **Some ripples are missing.** D3D11 uses visible depth crossings. D3D9 x64 and the layer compare moving actors with nearby liquid tiles. The x86 water core samples the client directly. Turn on **Contact ripples** to restore the saved strength. Distant rain rings can still be simulated.
 - **A puddle loses a reflection when you turn.** Puddles trace the visible scene and fade towards the sky at the edge. A river can still reflect a building behind you.
-- **Shorelines or liquid types are wrong.** The VK layer uses `northlight-liquids-d3d11.bin` beside the executable for shore distances, liquid types and the water plane used by character reflections. The D3D11 installer and the x64 D3D9 installer with Tideglass can build this file from your game archives.
+- **Shorelines or liquid types are wrong.** The VK layer uses `northlight-liquids-d3d11.bin` beside the executable for shore distances, contact ripples, slime, magma and the water plane used by character reflections. The D3D11 installer and the x64 D3D9 installer with Tideglass can build this file from your game archives.
 
 ### Stock Vulkan preview
 
-Use the [stock Vulkan installer](x64-vulkan-layer.md#build-and-install) and keep `gxDxgiPresent` at `0`. To try both previews, open PowerShell in the game folder and launch the game from that window.
+Use the [stock Vulkan installer](x64-vulkan-layer.md#build-and-install) and keep `gxDxgiPresent` at `0`. Tideglass follows `water.ini` without a launch option. To preview building cavities and terrain sheen, open PowerShell in the game folder and launch the game from that window.
 
 ```powershell
-$env:NORTHLIGHT_VKLAYER_EVIDENCE = 'Materials,Tideglass'
+$env:NORTHLIGHT_VKLAYER_EVIDENCE = 'Materials'
 .\WowClient64.exe -vulkan
 ```
 
-Use just `Tideglass` for water or `Materials` for building cavities and terrain sheen. Keep `Effects=1` and the individual effects enabled. Changing `water.ini` alone leaves the preview closed. To return to the regular path, close the game and start it from a new shell without the variable.
+Keep `Effects=1` and the individual effects enabled. To return to the regular path, close the game and start it from a new shell without the variable.
 
 ## Colour, display and menus
 
@@ -171,14 +171,16 @@ Use just `Tideglass` for water or `Materials` for building cavities and terrain 
 | Control | D3D9 x86 | D3D9 x64 | D3D11 | VK layer | Native VK |
 | --- | --- | --- | --- | --- | --- |
 | Settings | Ctrl+Shift+F11 | Ctrl+Shift+F11 | ReShade | Ctrl+Shift+F11 | Ctrl+Shift+F11 |
-| Preview changes and hold Compare | Yes | Yes | — | Yes | Yes |
+| Hold Compare to see saved settings | Yes | Yes | — | Yes | Yes |
 | Change draw distance in game | Yes | Yes | — | — | Yes |
 | Edit individual light emitters in the panel | — | — | — | Yes | — |
 | Expand the client's light slots per model or terrain chunk | — | — | — | — | Limited |
+| [Automatic CPU scaling for indirect lighting](development.md#cpu-workers-on-windows) | Yes | Yes | Yes | Yes | Yes |
 | Accelerated client engine mode | Limited | — | — | — | — |
 
 - **Index** opens on **Overview**. Search by label or INI key with **Ctrl+K**. **Advanced** reveals more controls. Use **Revert** to discard edits or **Save** to keep them. An **R** means restart. See the [settings guide](../renderer/docs/settings-menu.md).
-- **D3D11** uses **Northlight → Save and apply** in ReShade. Restart after changing HDR output.
+- **First launch.** In **Sky & lighting**, try **Default** or **Forever** with a **Colour correction** profile. **Vibrant** and **Atmospheric** appear when their preset files are installed and valid. **Save and continue** saves the quality preset, sky and profile together.
+- **D3D11** previews setup choices in ReShade. Leaving the **Northlight** tab cancels the preview. For later edits, use **Northlight → Save and apply**. Restart after changing HDR output.
 - **D3D9** offers **Game default** or 250 to 10,000 yards in steps of 250. **Accelerated** is optional on the original Windows build 12340. Select it under **Overview → Game engine**, save and restart.
 - **Stock Vulkan** offers **Advanced → Light & shadows → Light emitters** for individual fixtures with matching metadata. Adjust intensity and distance or exclude the emitter's own model.
 - **Native VK** offers **Expand native light slots** for models, buildings and terrain where the installed shader package supports them. **Keep off-screen lights** lets a source keep lighting the scene after it leaves the view.

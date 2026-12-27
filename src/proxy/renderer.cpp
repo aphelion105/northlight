@@ -35,7 +35,8 @@
 #include "mirror_guarded_device.h"
 #include "mirror_resources.h"
 #include "tracked_buffers.h"
-#if !defined(_WIN64) && !defined(NORTHLIGHT_REPLAY_STAND)
+#include "windows_worker_policy.h"
+#if defined(NORTHLIGHT_WINDOWS_WORKERS)
 #include "stream_cache_placement.h"
 #endif
 #include "game_particle_pair.h"
@@ -699,7 +700,7 @@ public:
     // so the replay does it: before each Present it waits until the graphics card finished the previous frame (one EVENT query issued
     // right after every Present). The game thread is not involved; it stays its frames ahead.
     bool limitGpuLatency=false;
-#if !defined(_WIN64) && !defined(NORTHLIGHT_REPLAY_STAND)
+#if defined(NORTHLIGHT_WINDOWS_WORKERS)
     NorthlightStream::CachePlacement cachePlacement;
 #endif
     void startBufferedLog(){
@@ -2751,7 +2752,7 @@ private:
     LONGLONG cpuDrawHooks=0; /* RenderProfile sample frames: per-draw work outside prepareDraw (CPU profile drawHooks=) */
     LONGLONG* hookTimer=nullptr; /* &cpuDrawHooks on a timed RenderProfile sample frame (frame: set before the latch) */
     void latchDrawGates(){
-#if defined(_WIN32) && defined(__i386__)
+#if defined(NORTHLIGHT_WINDOWS_WORKER_TARGET)
         if(autoBump)autoBump->setGeometryJobs(world&&enabled&&!failed?world->geometryJobs():nullptr);
 #endif
         const bool waterEffects=world&&world->wantsWaterMask(
@@ -7042,17 +7043,23 @@ public:
 #if defined(_WIN64) && !defined(NORTHLIGHT_REPLAY_STAND)
         if(selectedBackend==NorthlightBackend::Kind::Native)target->startBufferedLog();
 #endif
-#if !defined(_WIN64) && !defined(NORTHLIGHT_REPLAY_STAND)
+#if defined(NORTHLIGHT_WINDOWS_WORKERS)
         // The large shared L3 also helps the packaged DXVK stream when the
         // engine workers and the replay thread exchange dense model data.
-        const bool preferCache=selectedBackend==NorthlightBackend::Kind::Native||
-            (NorthlightEngine::accelerated()&&NorthlightBackend::isPackagedDxvk(selectedBackend));
-        if(NorthlightEngine::enabled()&&preferCache&&!useWineVirtualMemoryBias()){
-            const auto mask=target->cachePlacement.start(NorthlightStream::gameTid.load(),NorthlightStream::replayTid.load(),
-                NorthlightEngine::accelerated()&&NorthlightBackend::isPackagedDxvk(selectedBackend));
-            if(mask&&(NorthlightDiagnostics::enabled()||NorthlightEngine::accelerated()))
-                logf("CSTREAM preferred L3 mask=0x%lx scope=process-default laneMask=0x%lx",
-                     static_cast<unsigned long>(mask),static_cast<unsigned long>(target->cachePlacement.laneMask()));
+#ifdef _WIN64
+        // EngineMode controls only the original 32-bit client.
+        const bool cacheEnabled=true,preferReplay=NorthlightBackend::isPackagedDxvk(selectedBackend);
+        const bool reportPlacement=NorthlightDiagnostics::enabled();
+#else
+        const bool cacheEnabled=NorthlightEngine::enabled();
+        const bool preferReplay=NorthlightEngine::accelerated()&&NorthlightBackend::isPackagedDxvk(selectedBackend);
+        const bool reportPlacement=NorthlightDiagnostics::enabled()||NorthlightEngine::accelerated();
+#endif
+        if(cacheEnabled&&(selectedBackend==NorthlightBackend::Kind::Native||preferReplay)&&!useWineVirtualMemoryBias()){
+            const auto mask=target->cachePlacement.start(NorthlightStream::gameTid.load(),NorthlightStream::replayTid.load(),preferReplay);
+            if(mask&&reportPlacement)
+                logf("CSTREAM preferred L3 mask=0x%llx scope=process-default laneMask=0x%llx",
+                     static_cast<unsigned long long>(mask),static_cast<unsigned long long>(target->cachePlacement.laneMask()));
         }
 #endif
         target->streamStats=&stream->streamCore().q.stats; /* task 45: read-only (relaxed loads) by the CPU budget */

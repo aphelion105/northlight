@@ -1,4 +1,5 @@
 #include "point_light_shadow.h"
+#include "point_shadow_masks.h"
 #include "point_shadow_schedule.h"
 #include <algorithm>
 #include <cassert>
@@ -250,6 +251,24 @@ int main(){
      assert(staticCasterFaces(projection,lamp,bad,{1,1,1})==63);
      assert(staticCasterFaces(projection,lamp,{2,2,2},{3,3,3})==((1u<<0)|(1u<<2)|(1u<<4)));
      assert(!staticCasterFaces(projection,lamp,{8,8,8},{9,9,9}));
+     // D3D11 placement bounds and Vulkan triangle bounds both preserve input
+     // order through a partial final range, a serial pass and buffer reuse.
+     {
+         NorthlightJobs::System jobs;
+         std::vector<uint8_t> expected,masks;
+         const auto classify=[&](size_t i){
+             const auto& r=records[i%records.size()];
+             return staticCasterFaces(projection,lamp,r.low,r.high);
+         };
+         constexpr size_t count=4099;
+         for(size_t i=0;i<count;++i)expected.push_back(uint8_t(classify(i)));
+         assert(classifyMasks(nullptr,count,1024,masks,classify)&&masks==expected);
+         assert(jobs.startWithWorkers(3));
+         std::fill(masks.begin(),masks.end(),255);
+         assert(classifyMasks(&jobs,count,1024,masks,classify)&&masks==expected);
+         assert(classifyMasks(&jobs,1,1024,masks,classify)&&masks.size()==1&&masks[0]==expected[0]);
+         assert(!classifyMasks(&jobs,SIZE_MAX,1024,masks,classify)&&masks.empty());
+     }
      // LocalShadowPS keeps a fragment iff |offset|^2 <= R^2, offset rebuilt from the face clip
      // position in float (x+h*w, y-h*w, w). Every kept fragment's record meets the digest sphere,
      // and the digest margin is tight (1%).

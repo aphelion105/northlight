@@ -4,6 +4,7 @@
 
 #include "probe_request.h"
 #include "../gi/gi_solve_pool.h"
+#include "../gi/moving_probe_group.h"
 #include "../gi/probe_atlas_layout.h"
 #include "../gi/probe_centre.h"
 #include "../gi/probe_cascade.h"

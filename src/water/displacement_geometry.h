@@ -4,7 +4,8 @@
 #include <unordered_map>
 #include <type_traits>
 #include <memory_resource>
-#if defined(_WIN32) && defined(__i386__) && defined(__SSE2__)
+#include "windows_worker_policy.h"
+#if defined(NORTHLIGHT_WINDOWS_WORKER_TARGET) && defined(__SSE2__)
 #include <emmintrin.h>
 #include "parallel_ranges.h"
 #endif
@@ -39,7 +40,7 @@ struct Height {
 };
 inline bool encode(unsigned char* p,unsigned type,const Four& v){
     if(type<=3){std::memcpy(p,v.data(),(type+1)*4);return true;}
-#if defined(_WIN32) && defined(__i386__) && defined(__SSE2__)
+#if defined(NORTHLIGHT_WINDOWS_WORKER_TARGET) && defined(__SSE2__)
     if(type==4||type==5||type==8){
         // Round nonnegative channels to the nearest byte, taking half ties
         // upward. Adding 0.5 before truncation would misround nextafter(0.5,0).
@@ -131,7 +132,7 @@ inline bool build(const Mesh& in,const D3DVERTEXELEMENT9* elements,UINT elementC
     // Both maps are scratch data for this build. Free their nodes together.
     std::pmr::monotonic_buffer_resource scratch;
     std::pmr::unordered_map<uint64_t,unsigned> edges(&scratch);edges.reserve(triangles.size()*3);
-#if defined(_WIN32) && defined(__i386__)
+#if defined(NORTHLIGHT_WINDOWS_WORKER_TARGET)
     // Node addresses survive unordered_map rehashes. Each index is the edge opposite that corner.
     std::vector<std::array<unsigned*,3>> edgeRefs(triangles.size());
     for(size_t i=0;i<triangles.size();++i){const auto& t=triangles[i];
@@ -189,7 +190,7 @@ inline bool build(const Mesh& in,const D3DVERTEXELEMENT9* elements,UINT elementC
         skinDecoded[i]=1;return true;
     };
     const bool byteCorners=influences&&weights&&bones&&normal&&weights->Type==D3DDECLTYPE_UBYTE4N&&bones->Type==D3DDECLTYPE_UBYTE4&&normal->Type==D3DDECLTYPE_FLOAT3;
-#if defined(_WIN32) && defined(__i386__) && defined(__SSE2__)
+#if defined(NORTHLIGHT_WINDOWS_WORKER_TARGET) && defined(__SSE2__)
     const bool pinnedOnly=byteCorners&&!refined&&!color;
 #else
     constexpr bool pinnedOnly=false;
@@ -217,7 +218,7 @@ inline bool build(const Mesh& in,const D3DVERTEXELEMENT9* elements,UINT elementC
         uniqueFaces=std::adjacent_find(faces.begin(),faces.end())==faces.end();
     }
     std::pmr::unordered_map<Key,unsigned,Hash> vertices(&scratch);
-#if defined(_WIN32) && defined(__i386__)
+#if defined(NORTHLIGHT_WINDOWS_WORKER_TARGET)
     // Counts have served the seam and skin tests. Assign each edge its own
     // sample interval and keep the original boundary decision in bit zero.
     // The existing 32768-vertex cap leaves UINT16_MAX free as a sentinel.
@@ -275,7 +276,7 @@ inline bool build(const Mesh& in,const D3DVERTEXELEMENT9* elements,UINT elementC
         }
         Four direction={0,0,1,0};
         for(UINT e=0;e<elementCount&&elements[e].Stream!=0xff;++e){const auto& element=elements[e];if(&element==weights||&element==bones)continue;Four value={};
-#if defined(_WIN32) && defined(__i386__) && defined(__SSE2__)
+#if defined(NORTHLIGHT_WINDOWS_WORKER_TARGET) && defined(__SSE2__)
             auto sum=_mm_setzero_ps();
             const auto* source=decoded.data()+size_t(e)*in.vertexCount;
             for(unsigned k=0;k<3;++k)
@@ -335,7 +336,7 @@ inline bool build(const Mesh& in,const D3DVERTEXELEMENT9* elements,UINT elementC
         float delta[3];for(unsigned k=0;k<3;++k)delta[k]=pinned?0:relief*(gpuHeight?1.f:h-.5f)*direction[k]/length;std::memcpy(dst+stride,delta,12);
         if(gpuHeight){const float coordinates[]={u,v};std::memcpy(dst+stride+12,coordinates,8);}return n;
     };
-#if defined(_WIN32) && defined(__i386__) && defined(__SSE2__)
+#if defined(NORTHLIGHT_WINDOWS_WORKER_TARGET) && defined(__SSE2__)
     // Assign shared vertices on the owner in native order. The first face
     // determines the seam mask and WMO colour, even across reversed edges.
     // 13 bits for the face, three for seams and one byte for each coordinate.
@@ -358,7 +359,7 @@ inline bool build(const Mesh& in,const D3DVERTEXELEMENT9* elements,UINT elementC
         if(original!=UINT_MAX){
             auto& known=originalVertices[original];if(known!=UINT_MAX)return known;
             if(out.vertexCount>=32768)return UINT_MAX;known=out.vertexCount;
-#if defined(_WIN32) && defined(__i386__)
+#if defined(NORTHLIGHT_WINDOWS_WORKER_TARGET)
         }else if(!w[0]||!w[1]||!w[2]){
             // A non-corner edge sample has exactly two positive weights.
             // Index it by the higher numbered endpoint's weight, so opposite
@@ -380,7 +381,7 @@ inline bool build(const Mesh& in,const D3DVERTEXELEMENT9* elements,UINT elementC
         }
         if(out.vertexCount>=32768)return UINT_MAX;
         const unsigned n=out.vertexCount++;
-#if defined(_WIN32) && defined(__i386__) && defined(__SSE2__)
+#if defined(NORTHLIGHT_WINDOWS_WORKER_TARGET) && defined(__SSE2__)
         if(staged){
             // Preserve first-use validation. Duplicate samples, unreferenced
             // vertices and pinned-only faces must not force a skin decode.
@@ -406,7 +407,7 @@ inline bool build(const Mesh& in,const D3DVERTEXELEMENT9* elements,UINT elementC
         }
         return false;
     };
-#if defined(_WIN32) && defined(__i386__) && defined(__SSE2__)
+#if defined(NORTHLIGHT_WINDOWS_WORKER_TARGET) && defined(__SSE2__)
     // All corners are pinned on meshes with no refinable face. The native
     // vertex bytes, the zero relief and the original triangle order suffice.
     // Keep the same first-use validation and barycentric texture coordinates.
@@ -431,11 +432,11 @@ inline bool build(const Mesh& in,const D3DVERTEXELEMENT9* elements,UINT elementC
     std::array<std::array<unsigned,129>,129> rows;
     for(size_t ti=0;ti<triangles.size();++ti){auto t=triangles[ti];
         singleByteSkin=singleBone(ti);
-#if defined(_WIN32) && defined(__i386__) && defined(__SSE2__)
+#if defined(NORTHLIGHT_WINDOWS_WORKER_TARGET) && defined(__SSE2__)
         skinReady=false;
 #endif
         for(unsigned k=0;k<3;++k){
-#if defined(_WIN32) && defined(__i386__)
+#if defined(NORTHLIGHT_WINDOWS_WORKER_TARGET)
             const auto value=*edgeRefs[ti][k];
             edgeBase[k]=value>>1;
             triangleBoundary[k]=edgeSamples.empty()?value!=2:value&1;
@@ -443,7 +444,7 @@ inline bool build(const Mesh& in,const D3DVERTEXELEMENT9* elements,UINT elementC
             triangleBoundary[k]=edges[edge(t[(k+1)%3],t[(k+2)%3])]!=2;
 #endif
         }
-#if defined(_WIN32) && defined(__i386__) && defined(__SSE2__)
+#if defined(NORTHLIGHT_WINDOWS_WORKER_TARGET) && defined(__SSE2__)
         if(staged)face=(unsigned(ti)<<19)|(unsigned(triangleBoundary[0])<<16)|
             (unsigned(triangleBoundary[1])<<17)|(unsigned(triangleBoundary[2])<<18);
         else
@@ -454,7 +455,7 @@ inline bool build(const Mesh& in,const D3DVERTEXELEMENT9* elements,UINT elementC
             if(!subdivide)out.indices.insert(out.indices.end(),{a,b,c});
             else{unsigned center=vertex(t,1,1);if(center==UINT_MAX){out={};return false;}out.indices.insert(out.indices.end(),{a,b,center,b,c,center,c,a,center});}continue;}
         for(unsigned i=0;i<=factor;++i)for(unsigned j=0;j<=factor-i;++j){unsigned v=vertex(t,i,j);if(v==UINT_MAX){out={};return false;}rows[i][j]=v;}
-#if defined(_WIN32) && defined(__i386__)
+#if defined(NORTHLIGHT_WINDOWS_WORKER_TARGET)
         const auto start=out.indices.size();
         out.indices.resize(start+3*factor*factor);
         auto* write=out.indices.data()+start;
@@ -466,7 +467,7 @@ inline bool build(const Mesh& in,const D3DVERTEXELEMENT9* elements,UINT elementC
         for(unsigned i=0;i<factor;++i)for(unsigned j=0;j<factor-i;++j){out.indices.insert(out.indices.end(),{rows[i][j],rows[i+1][j],rows[i][j+1]});if(j+1<factor-i)out.indices.insert(out.indices.end(),{rows[i+1][j],rows[i+1][j+1],rows[i][j+1]});}
 #endif
     }
-#if defined(_WIN32) && defined(__i386__) && defined(__SSE2__)
+#if defined(NORTHLIGHT_WINDOWS_WORKER_TARGET) && defined(__SSE2__)
     if(staged){
         // No skin validation, allocation or topology mutations in a job.
         // Each range owns complete vertex records and is safe to retry.

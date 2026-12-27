@@ -1,6 +1,6 @@
     // Moving shadow casters are selected every frame, independently of environment cadence.
     NorthlightActorShadowSelection::Tuning selectionTuning()const{return NorthlightActorShadowSelection::active();}
-#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND)
+#if defined(NORTHLIGHT_WINDOWS_WORKERS)
     bool requestActorChoice(){
         if(!crowdBounds||!jobsOn()||memoryPressure||captureSampled||shadowSelectionDone||
            menuDomain||!pipelineActive||!effects.shadows||!quality.actorShadows||!actorShadowOriginValid||
@@ -279,7 +279,7 @@
         // draw in replays order, the same function the prepare worker runs.
         const bool preparedChoice=crowdChoice&&prepareOutputsReady&&tuning.stableIdentity&&!captureSampled;
         bool deferred=false;
-#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND)
+#if defined(NORTHLIGHT_WINDOWS_WORKERS)
         if(preparedChoice&&crowdChoice->readyFor(prepareFrameSerial,replays.size()))
             deferred=prepareStable(distanceTests,distanceReused,true);
         else

@@ -6,7 +6,8 @@
 #include <chrono>
 #include <memory>
 #include <type_traits>
-#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+#include "windows_worker_policy.h"
+#if defined(NORTHLIGHT_WINDOWS_WORKERS)
 #include "gi_solve_pool.h"
 #endif
 #if defined(__SSE2__)
@@ -91,7 +92,7 @@ struct ActorJob {
     std::vector<Packet> packets;
     bool menu=false;
     Result resolve(const NorthlightGI::WorldScene* previous=nullptr,const TexelKeys* previousKeys=nullptr
-#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+#if defined(NORTHLIGHT_WINDOWS_WORKERS)
                    ,NorthlightGI::SolvePool* pool=nullptr
 #endif
                    )const{
@@ -179,7 +180,7 @@ struct ActorJob {
             }
             for(unsigned i=0;i<positions.size();++i)vertices[i].normal=normalized(vertices[i].normal);
         };
-#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+#if defined(NORTHLIGHT_WINDOWS_WORKERS)
         auto parallel=[&](){
             if(!pool||!pool->helpers()||menu||packets.size()<8||packets.size()>64)return false;
             // Spend the vertex budget in capture order, before pose/alpha rejection.

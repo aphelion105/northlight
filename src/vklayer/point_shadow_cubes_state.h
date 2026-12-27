@@ -2,6 +2,7 @@
 
 #include "../lights/point_light_shadow.h"
 #include "../lights/point_shadow_schedule.h"
+#include "../core/point_shadow_masks.h"
 #include "catalogue_lamps_state.h"
 #include "point_caster_library.h"
 #include "../gi/scene_source_cache.h"
@@ -16,6 +17,10 @@ namespace nlvk {
 // separate spatial tree and RGBA image set for every light.
 struct PointCasterGeometry {
     NorthlightGI::SceneSourceCache sources{8ull*1024*1024,NorthlightGI::loadSceneWithoutTexels};
+    // All outstanding cube builds hold this same owner until their ranges join.
+    // Start at most one helper pool per device, never one per light.
+    std::once_flag startMasks;
+    NorthlightJobs::System maskPool;
 };
 
 // D3D9's point-shadow cubes (lights-gi plan step 13): one 256x256 R32F cube per selected light slot, six faces each, drawn with the
