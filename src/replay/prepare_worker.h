@@ -243,7 +243,7 @@ public:
     bool rearm(){if(!abandoned_||!thread_.joinable()||!settled())return false;abandoned_=false;return true;}
     void setWatchdogMs(double ms){watchdogMs_=ms;}
     void setWakeBatch(std::uint32_t n){wakeBatch_=n?n:1;} /* tests (the wake stress at 1) */
-    std::uint32_t done()const{return done_.load(std::memory_order_acquire);} /* records the worker finished (tests) */
+    std::uint32_t done()const{return done_.load(std::memory_order_acquire);} /* acquire the immutable output prefix */
     bool open()const{return open_;}
     Process& process(){return process_;}
     // Opens a frame: the caches belong to the worker until stop() returns.
@@ -266,6 +266,9 @@ public:
         return true;
     }
     std::uint32_t published()const{return published_.load(std::memory_order_relaxed);}
+    // A scene boundary can leave the final partial publication batch asleep.
+    // Wake without closing the arena or waiting for the worker.
+    void requestTail(){if(open_&&done()!=published())notify(true);}
     // Ends the frame: the worker finishes at most its record in flight (a blocked one is claimed at
     // once). After it returns the caches and out[0, done) belong to the caller. timedOut: the worker
     // did not acknowledge within the watchdog; it is abandoned for the session and may still be inside

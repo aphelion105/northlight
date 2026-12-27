@@ -137,4 +137,43 @@ int main(){
         replay.reset(nullptr);assert(replay.pathRecords()==0&&replay.pathBytes()==0);
     }
     std::puts("PASS layer record-aware solve equals direct solve across poses; records bounded, aged and reset");
+    // Compare ordered commits with helper jobs on changing poses. Cover partial
+    // publication, cancellation, stale path records and a one-probe budget.
+    {
+        SolvePool pool(2,{});
+        BVH bvh=build(world(r));Lighting l;l.maxBounces=2;const auto light=prepareLighting(l);
+        ProbeCache cache;
+        for(int z=0;z<3;++z)for(int y=-4;y<=4;++y)for(int x=-4;x<=4;++x){
+            ProbeGridKey key{x,y,z};Vec3 p{float(x*8),float(y*8),float(z*8)};
+            cache.put(key,solveProbePrepared(bvh,p,light,32,probeSeed(key)));
+        }
+        DynamicProbeLayer serial,grouped;
+        for(unsigned step=0;step<7;++step){
+            const BVH moving=build(actors(r,12));
+            serial.observe(&moving.scene());grouped.observe(&moving.scene());
+            auto a=cache.atlas(),b=a;
+            const unsigned generation=1+step/4,budget=step==6?1:DynamicSolveBudget;
+            MovingSolveStats sa,sb;
+            const auto solve=[&](ProbeGridKey key,Vec3 p,StaticPathRecord* record){
+                assert(record);return solveProbeMoving(bvh,p,light,32,probeSeed(key),moving,*record,generation,&sa);
+            };
+            MovingProbeGroup jobs(bvh,&moving,light,32,generation,sb,&pool);
+            const auto apply=[&](DynamicProbeLayer& layer,auto& atlas,auto fn,unsigned& reused,unsigned& computed,unsigned& visits){
+                auto cancel=[&]{return ++visits==3&&step==2;};
+                if(step==1)return layer.applyNear(atlas,{2,1,0},fn,cancel,reused,computed,budget);
+                return layer.apply(atlas,fn,cancel,reused,computed,budget);
+            };
+            unsigned ra=0,ca=0,va=0,rb=0,cb=0,vb=0;
+            assert(apply(serial,a,solve,ra,ca,va)==(step!=2));
+            assert(apply(grouped,b,std::ref(jobs),rb,cb,vb)==(step!=2));
+            assert(ra==rb&&ca==cb&&va==vb&&ca>0);
+            assert(sa.recorded==sb.recorded&&sa.replayed==sb.replayed&&sa.retraced==sb.retraced);
+            assert(serial.retained()==grouped.retained()&&serial.pathRecords()==grouped.pathRecords()&&serial.pathBytes()==grouped.pathBytes());
+            for(size_t i=0;i<a.size();++i){
+                assert(a[i].occupied==b[i].occupied&&a[i].key==b[i].key);
+                same(a[i].probe,b[i].probe);assert(a[i].probe.localVisibility==b[i].probe.localVisibility);
+            }
+        }
+        std::puts("PASS parallel moving probe groups match serial atlas, replay counters, record bytes and cancellation");
+    }
 }

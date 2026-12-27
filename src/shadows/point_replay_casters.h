@@ -1,5 +1,8 @@
 #pragma once
 #include "point_light_shadow.h"
+#if defined(_WIN32) && defined(__i386__)
+#include "parallel_ranges.h"
+#endif
 #include <vector>
 
 namespace NorthlightPointShadow {
@@ -65,5 +68,49 @@ public:
         }
         return counts;
     }
+#if defined(_WIN32) && defined(__i386__)
+    template<class Append> Counts classify(const FaceClip& clip,unsigned faces,NorthlightJobs::System* pool,Append append)const{
+        constexpr size_t capacity=4096,width=ReplayGroup::Width;
+        const size_t count=casters_.size();
+        // Preparing spatial groups already removes many per-packet plane
+        // tests. Amortize the dispatch over a larger batch in that case.
+        const size_t minimum=groups_.empty()?2048:3072;
+        if(!pool||!pool->workers()||faces!=63||count<minimum||count>capacity)
+            return classify(clip,faces,append);
+        // Sphere misses and unknown boxes need very little clipping. Sample
+        // dispersed entries to estimate the work before waking any workers.
+        // This only chooses a schedule. Both paths test every packet group.
+        constexpr size_t probes=16;
+        const size_t minVisible=count<3072?probes/2:probes/4;
+        size_t visible=0;
+        for(size_t n=0;n<probes&&visible<minVisible;++n){
+            const auto& caster=casters_[n*count/probes+n];
+            visible+=caster.known&&clip.mask(caster.bounds,faces)!=0;
+        }
+        if(visible<minVisible)return classify(clip,faces,append);
+        // The capture limit bounds this scratch array even under pressure.
+        // Keep each 16-packet rejection group intact. Only the owner may
+        // change the lamp shell cache or append packets to the face lists.
+        unsigned char masks[capacity];
+        NorthlightJobs::parallelFloatRanges(*pool,(count+width-1)/width,16,[&](size_t begin,size_t end){
+            for(size_t group=begin;group<end;++group){
+                const size_t first=group*width,last=std::min(count,first+width);
+                const unsigned groupFaces=groups_.empty()?faces:clip.mask(groups_[group],faces);
+                if(!groupFaces){std::fill(masks+first,masks+last,0);continue;}
+                for(size_t i=first;i<last;++i)masks[i]=static_cast<unsigned char>(clip.mask(casters_[i].bounds,groupFaces));
+            }
+        });
+        Counts counts;
+        const unsigned faceCount=unsigned(__builtin_popcount(faces));
+        for(size_t i=0;i<count;++i){
+            const unsigned mask=masks[i];
+            if(!mask){counts.culled+=faceCount;continue;}
+            const auto& caster=casters_[i];
+            if(!caster.known)(caster.skinned?counts.unboundedSkinned:counts.unboundedRigid)+=unsigned(__builtin_popcount(mask));
+            append(caster.index,mask);
+        }
+        return counts;
+    }
+#endif
 };
 }

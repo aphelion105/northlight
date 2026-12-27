@@ -137,7 +137,8 @@ struct Base {
  unsigned worldDebug=0,drawCalls=0,frame=120;LONGLONG ticks=0;float worldMinDepth=0,worldMaxDepth=.9f,nearZ=.22f;void* worldDepth=nullptr;
  void* depthTex=nullptr;D3DFORMAT depthSnapshotFormat=D3DFMT_UNKNOWN;bool captured=false;struct{bool valid=false;}waterPending;
  struct{bool active=false,dxvk=false,stream=false,nativeOutput=false;D3DPRESENT_PARAMETERS logical{};}hdr;
- bool hdrUiPhase=false;IDirect3DSurface9* hdrLegacyBack=nullptr;
+ bool hdrUiPhase=false,hdrAtUiBoundary=false,hdrSkyReplaying=false,backendX86Dxvk32=false;
+ IDirect3DSurface9* hdrLegacyBack=nullptr;
  struct WaterState{bool bound=false;bool isMrtBound()const{return bound;}}waterStorage;WaterState* water=&waterStorage;
  struct {bool sky=true,blob=false;}drawGates;
  bool streamStats=false,nativeLocalDomain=false,terrain=false,debugMode=false;
@@ -205,7 +206,7 @@ struct Base {
 template<class T>static HRESULT dispatch(T& d,unsigned form,unsigned count){const auto* v=reinterpret_cast<const void*>(0x12340);const auto* i=reinterpret_cast<const void*>(0x56780);switch(form){case 0:return d.DrawPrimitive(D3DPT_TRIANGLELIST,13,count);case 1:return d.DrawIndexedPrimitive(D3DPT_TRIANGLELIST,-3,7,19,13,count);case 2:return d.DrawPrimitiveUP(D3DPT_TRIANGLELIST,count,v,48);default:return d.DrawIndexedPrimitiveUP(D3DPT_TRIANGLELIST,7,19,count,i,count&1?D3DFMT_INDEX16:D3DFMT_INDEX32,v,48);}}
 static void normalize(std::vector<Record>& rows){for(size_t i=1;i<rows.size();++i)if(rows[i-1][0]==DropBlob&&rows[i][0]==First){auto b=i;while(b+1<rows.size()&&rows[b+1][0]!=DropTerrain)++b;if(b+1<rows.size()){auto value=rows[i-1];rows.erase(rows.begin()+i-1);rows.insert(rows.begin()+b+1,value);}}}
 int main(int argc,char**){unsigned checked=0;
- for(bool defer:{false,true}){
+ for(bool defer:{false,true})for(bool hdrPath:{false,true}){
   Current d;Config config;config.diagnostics=false;config.spell=true;config.defer=defer;d.configure(config);
   d.selectedBackend=NorthlightBackend::Kind::Native;
   d.streamStats=d.nativeLocalDomain=d.terrain=true;
@@ -226,10 +227,27 @@ int main(int argc,char**){unsigned checked=0;
   d.waterPending.valid=true;assert(!allowed());d.waterPending.valid=false;
   d.waterStorage.bound=true;assert(!allowed());d.waterStorage.bound=false;
   m.viewportKnown=false;assert(!allowed());m.viewportKnown=true;
+  d.hdr.active=true;assert(!allowed());
+  d.selectedBackend=NorthlightBackend::Kind::Dxvk;
+  d.backendX86Dxvk32=d.hdr.dxvk=d.hdr.stream=true;
+  assert(allowed());
+  for(bool* gate:{&d.backendX86Dxvk32,&d.hdr.dxvk,&d.hdr.stream,&d.hdrUiPhase,&d.hdrAtUiBoundary,
+                  &d.hdrSkyReplaying,&m.viewportKnown,&d.nativeLocalDomain,&d.terrain}){
+   *gate=!*gate;assert(!allowed());*gate=!*gate;
+  }
+  d.hdr.logical.MultiSampleType=D3DMULTISAMPLE_2_SAMPLES;assert(!allowed());
+  d.hdr.logical.MultiSampleType=D3DMULTISAMPLE_NONE;
+  d.hdr.active=hdrPath;
   assert(SUCCEEDED(dispatch(d,1,128)));
   auto events=[&](Event e){unsigned n=0;for(const auto& row:d.env.trace)n+=row[0]==e;return n;};
   assert(events(Prepare)==1&&events(Spell)==1&&!events(SkyBefore)&&!events(Particle)&&!events(WaterMrt));
   assert(events(NameMask)==unsigned(!defer)&&events(Raw)==unsigned(!defer));
+  assert(events(HdrAdmission)==unsigned(hdrPath));
+  if(hdrPath&&!defer){
+   d.env.trace.clear();d.env.cfg.linearSky=true;d.env.cfg.hdrReplay=true;
+   assert(SUCCEEDED(dispatch(d,1,128)));
+   assert(events(HdrAdmission)==1&&events(SkyBefore)==1&&events(HdrReplay)==1);
+  }
  }
  for(bool reject:{false,true}){
   Current draw;draw.configure(Config{});draw.indexedPairGate=true;draw.indexedPair.rejected=reject;

@@ -1,7 +1,8 @@
 #include <cstdlib>
 #include <new>
 #include <cstdio>
-static unsigned allocations=0;
+#include <atomic>
+static std::atomic<unsigned> allocations{0};
 void* operator new(size_t n){++allocations;if(void* p=std::malloc(n?n:1))return p;throw std::bad_alloc();}
 void operator delete(void* p)noexcept{std::free(p);}
 void operator delete(void* p,size_t)noexcept{std::free(p);}
@@ -103,7 +104,7 @@ static void hashBenchmark(){
         (sample[0][16]+sample[0][17])*.5,(sample[1][16]+sample[1][17])*.5,(unsigned long long)consumed);
     double hashUs[2]={},resolveUs[2]={};volatile std::uint64_t checksum=0;unsigned hashAllocations=0;
     constexpr unsigned Rounds=8;
-    for(unsigned round=0;round<Rounds;++round)for(unsigned turn=0;turn<2;++turn){const unsigned mode=(round+turn)&1;auto count=allocations;
+    for(unsigned round=0;round<Rounds;++round)for(unsigned turn=0;turn<2;++turn){const unsigned mode=(round+turn)&1;auto count=allocations.load();
         auto start=std::chrono::steady_clock::now();auto h=mode?NorthlightActorGeometry::sceneHash(*now.scene):ActorHashReference::sceneHash(*now.scene);
         hashUs[mode]+=std::chrono::duration<double,std::micro>(std::chrono::steady_clock::now()-start).count();hashAllocations+=allocations-count;checksum^=h;
         start=std::chrono::steady_clock::now();if(mode){auto x=current.resolve();assert(x.hash==now.hash);checksum^=x.hash;}else{auto x=previous.resolve();assert(x.hash==old.hash);checksum^=x.hash;}
@@ -111,7 +112,47 @@ static void hashBenchmark(){
     }
     assert(!hashAllocations);std::printf("PASS actor hash ABBA: materials=53 textureBytes=3473408 vertices=15900 hashAllocations=0 oldHashUs=%.3f newHashUs=%.3f oldResolveUs=%.3f newResolveUs=%.3f checksum=%llu\n",hashUs[0]/Rounds,hashUs[1]/Rounds,resolveUs[0]/Rounds,resolveUs[1]/Rounds,(unsigned long long)checksum);
 }
+#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+static void actorSolvers(){
+    using namespace NorthlightActorGeometry;
+    ActorJob job;job.center={102,13,4};
+    for(unsigned i=0;i<29;++i){
+        auto p=packet();p.mesh.vertexCount=i<12?640:512;
+        auto& bytes=p.mesh.streams[0].bytes;bytes.resize(p.mesh.vertexCount*24);
+        for(unsigned v=3;v<p.mesh.vertexCount;++v)std::memcpy(bytes.data()+v*24,bytes.data()+(v%3)*24,24);
+        p.constants[34*4+3]+=float(i)*.125f;
+        p.texture.width=p.texture.height=128;
+        p.texture.format=i<10?NorthlightActorTexture::Format::BC3:NorthlightActorTexture::Format::BC1;
+        p.texture.pitch=i<10?512:256;p.texture.bytes.resize(p.texture.pitch*32,uint8_t(i*7+1));
+        if(i==28)p.texture.bytes.clear();
+        job.packets.push_back(std::move(p));
+    }
+    TexelKeys empty;auto first=job.resolve(nullptr,&empty);
+    assert(first.scene->vertices.size()==16384&&first.texturesDecoded==28&&first.textureEncodedBytes==311296);
+    NorthlightGI::SolvePool pool(3,[]{
+#if defined(__SSE2__)
+        _mm_setcsr((_mm_getcsr()&~0x6000u)|0x2000u);
+#endif
+    });
+    auto check=[&]{
+        auto a=job.resolve(first.scene.get(),&first.texelKeys);
+        auto b=job.resolve(first.scene.get(),&first.texelKeys,&pool);
+        equal(*a.scene,*b.scene);
+        assert(a.hash==b.hash&&a.texelKeys==b.texelKeys&&a.texturesDecoded==b.texturesDecoded&&a.textureEncodedBytes==b.textureEncodedBytes);
+    };
+    check();
+    // Spend the full budget even if pose/UV/alpha checks drop earlier packets.
+    job.packets[1].elements.clear();job.packets[3].alphaTest=true;job.packets[3].texture.bytes.resize(2);
+    job.packets[4].mesh.indices[0]=999;job.packets[5].hasUV=false;job.packets[5].alphaTest=true;
+    job.packets[6].mesh.topology=D3DPT_TRIANGLESTRIP;job.packets[8].texture.bytes.back()^=1;
+    std::swap(job.packets[9],job.packets[15]);job.packets.push_back(packet());check();
+    assert(job.resolve(nullptr,nullptr,&pool).scene->materials.size()==25);
+}
+#endif
 int main(){
+#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+    actorSolvers();
+#endif
     hashSemantics();hashBenchmark();
     NorthlightActorGeometry::ActorJob job;ActorJobReference::ActorJob before;job.center=before.center={102,13,4};
     for(unsigned i=0;i<128;++i){auto p=packet();p.constants[34*4+3]+=float(i%8);switch(i%13){case 0:p.hasUV=false;p.alphaTest=true;break;case 1:p.mesh.indices[0]=999;break;case 2:p.mesh.primitiveCount=0;break;case 3:p.constants[34*4+3]=999;break;case 4:p.mesh.topology=D3DPT_TRIANGLESTRIP;break;case 5:p.texture.bytes.clear();break;case 6:p.mesh.streams[0].bytes.resize(1);break;case 7:p.material.rgba={50,60,70,255};p.texture.bytes.clear();p.material.width=p.material.height=1;break;}

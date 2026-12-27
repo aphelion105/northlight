@@ -31,7 +31,63 @@ template<class Solve> static unsigned window(ProbeCache& cache,Vec3 camera,Solve
     }
     return solved;
 }
+#if defined(_WIN32) && defined(__i386__) && defined(__SSE2__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+#include "parallel_ranges.h"
+#include <chrono>
+static void checkSolveFloatMode(){
+    using NorthlightJobs::FloatMode;
+    const auto saved=_mm_getcsr();
+    const auto original=FloatMode::current();
+    BVH scene;std::string error;assert(scene.build({},error));
+    Lighting l;l.skyRadiance={.123f,.556f,.987f};
+    const auto light=prepareLighting(l);
+    const auto solve=[&]{return solveProbePrepared(scene,{8,8,8},light,64,173);};
+    unsigned mismatchedModes=0,mismatchedProbes=0;
+    {
+        // Keep the native x87 control word. Make every worker round SSE
+        // down on entry. Its original mode must survive retirement.
+        SolvePool pool(3,[&]{
+            _mm_setcsr((saved&~0x603fu)|0x2000u);
+            struct Check {FloatMode mode;~Check(){assert(FloatMode::current()==mode);}};
+            thread_local Check check{FloatMode::current()};(void)check;
+        });
+        for(unsigned round:{0u,0x4000u,0x6000u,0u}){
+            _mm_setcsr((saved&~0x603fu)|round|0x20u);
+            const auto caller=FloatMode::current();
+            // The serial oracle has a fresh thread-local direction table.
+            Probe expected;
+            std::thread oracle([&]{NorthlightJobs::ScopedFloatMode apply(caller);expected=solve();});
+            oracle.join();
+            std::array<Probe,4> probes;
+            std::array<FloatMode,4> modes;
+            std::atomic<unsigned> arrived{0};
+            const auto limit=std::chrono::steady_clock::now()+std::chrono::seconds(10);
+            pool.run(4,[&](size_t i){
+                ++arrived;
+                while(arrived!=4){assert(std::chrono::steady_clock::now()<limit);std::this_thread::yield();}
+                modes[i]=FloatMode::current();probes[i]=solve();
+            });
+            assert(FloatMode::current()==caller&&(_mm_getcsr()&0x20u));
+            for(unsigned i=0;i<4;++i){
+                mismatchedModes+=modes[i]!=caller;
+                mismatchedProbes+=!same(probes[i],expected);
+            }
+        }
+        bool caught=false;
+        const auto caller=FloatMode::current();
+        try{pool.run(1,[](size_t){_mm_setcsr(0x5f80u);throw 7;});}
+        catch(int e){caught=e==7;}
+        assert(caught&&FloatMode::current()==caller);
+    }
+    _mm_setcsr(saved);assert(FloatMode::current()==original);
+    std::printf("GI pool modes: mismatches=%u probes=%u\n",mismatchedModes,mismatchedProbes);
+    assert(!mismatchedModes&&!mismatchedProbes);
+}
+#endif
 int main(){
+#if defined(_WIN32) && defined(__i386__) && defined(__SSE2__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+    checkSolveFloatMode();
+#endif
     // An empty tree returns a miss for zero and nonfinite ray directions too.
     {WorldScene scene;BVH tree;std::string error;assert(tree.build(std::move(scene),error,true));
      for(Vec3 direction: {Vec3(0,0,0),Vec3(0,0,-1),Vec3(std::numeric_limits<float>::infinity(),0,0)}){

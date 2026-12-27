@@ -24,7 +24,7 @@ for name in ('auto_bump_renderer.h','auto_displacement_renderer.h','displacement
  (control/name).write_bytes(data)
 def build_one(name):
  exe=out/(name+'.exe')
- fp.build_fixture([str(fp.zig()),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec','-DNORTHLIGHT_MATERIAL_MIRROR','-DNORTHLIGHT_OBLIQUE_WIDTH=320','-DNORTHLIGHT_OBLIQUE_HEIGHT=200',*(['-I'+str(control)] if name=='control' else []),*fp.test_include_flags(),str(fp.TESTS/'auto_normal_oblique_gpu.cpp'),'-luser32','-luuid','-o',str(exe)])
+ fp.build_fixture([str(fp.zig()),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec','-DNORTHLIGHT_MATERIAL_MIRROR','-DNORTHLIGHT_OBLIQUE_WIDTH=320','-DNORTHLIGHT_OBLIQUE_HEIGHT=200',*(['-DNORTHLIGHT_FROZEN_GRASS_CONTROL','-I'+str(control)] if name=='control' else []),*fp.test_include_flags(),str(fp.TESTS/'auto_normal_oblique_gpu.cpp'),'-luser32','-luuid','-o',str(exe)])
  return name,exe
 with ThreadPoolExecutor(max_workers=2) as pool:
  executables=dict(pool.map(build_one,('control','current')))

@@ -19,6 +19,7 @@
 #endif
 #include "../proxy/mirror_guard.h"
 #include "stream_proxies.h"
+#include "worker_description_windows.h"
 #include "stream_state.h"
 #include "shader_row_copy.h"
 #include "snapshot_store.h"
@@ -277,6 +278,7 @@ public:
                 if(!context.entered()){imported->reject();ready.store(-1);return;}
                 try{
 #endif
+                NorthlightWorker::describe(L"Northlight replay");
                 applyFpu(cw,csr);if(threadStart)threadStart();replayTid.store(currentTid());
                 raisePriority();diag_=diagnostics&&diagnostics();idleProfile_.enable(idleTracking_&&diag_);
 #ifdef NORTHLIGHT_REPLAY_STAND

@@ -68,61 +68,98 @@
 #endif
             return reinterpret_cast<uintptr_t>(resource);
         };
-        for(size_t i=0;i<replays.size();++i){
-            pointReplayOrder[i]=i;
-            const auto& replay=*replays[i];
-            const unsigned span=pointPaletteSpan(replay);
-            pointReplayPalette[i]={i,span,span?pointPaletteGeometry(replay):PointPaletteGeometry{}};
+        // Each range owns all order, palette and sort-key slots it reads
+        // or writes. A retry initializes them again before sorting.
+        const auto orderRange=[&](size_t begin,size_t limit){
+            unsigned eligible=0;
+            for(size_t i=begin;i<limit;++i){
+                pointReplayOrder[i]=i;
+                const auto& replay=*replays[i];
+                const unsigned span=pointPaletteSpan(replay);
+                pointReplayPalette[i]={i,span,span?pointPaletteGeometry(replay):PointPaletteGeometry{}};
 #ifdef NORTHLIGHT_REPLAY_STAND
-            if(span&&NorthlightFrameParityClock::fixedProfileWork()){
-                auto& geometry=pointReplayPalette[i].geometry;
-                std::get<0>(geometry)=orderKey(replay.index);
-                std::get<4>(geometry)=orderKey(replay.stream[0]);
-            }
+                if(span&&NorthlightFrameParityClock::fixedProfileWork()){
+                    auto& geometry=pointReplayPalette[i].geometry;
+                    std::get<0>(geometry)=orderKey(replay.index);
+                    std::get<4>(geometry)=orderKey(replay.stream[0]);
+                }
 #endif
-            pointCold.orderEligible+=span!=0;
-        }
-        pointCold.orderPackets+=unsigned(replays.size());
-        const auto opaque=[&](size_t i){const auto& p=*replays[i];return p.pointBounds.valid&&p.cutoff<=-1.f&&!p.alphaMode;};
-        const auto replayKey=[&](size_t i)->PointReplaySortKey{const auto& p=*replays[i];
-            // Bias D3D's signed 32-bit base vertex so unsigned key order
-            // agrees with the signed order used by DrawIndexedPrimitive.
-            return {orderKey(p.originalShader),orderKey(p.shader),orderKey(p.decl),orderKey(p.index),
-                orderKey(p.stream[0]),p.offset[0],p.stride[0],orderKey(p.stream[1]),p.offset[1],p.stride[1],
-                orderKey(p.stream[2]),p.offset[2],p.stride[2],orderKey(p.stream[3]),p.offset[3],p.stride[3],
-                static_cast<uintptr_t>(p.type),p.indexed,uint32_t(p.base)^0x80000000u,p.constantGroup,p.start,i};
-        };
-        const auto less=[&](size_t a,size_t b){
-            const bool pa=pointReplayPalette[a].span!=0,pb=pointReplayPalette[b].span!=0;
-            if(pa!=pb)return pa;
-            if(!pa)return pointReplaySortKeys[a]<pointReplaySortKeys[b];
-            const auto& ga=pointReplayPalette[a].geometry;
-            const auto& gb=pointReplayPalette[b].geometry;
-            return ga!=gb?ga<gb:a<b;
-        };
-        for(size_t first=0;first<pointReplayOrder.size();){
-            if(!opaque(first)){++first;continue;}
-            size_t end=first+1;while(end<pointReplayOrder.size()&&opaque(end))++end;
-            if(end-first>1){
-                for(size_t i=first;i<end;++i)
-                    if(!pointReplayPalette[i].span)pointReplaySortKeys[i]=replayKey(i);
-                std::sort(pointReplayOrder.begin()+first,pointReplayOrder.begin()+end,less);
+                eligible+=span!=0;
             }
-            first=end;
+            const auto opaque=[&](size_t i){const auto& p=*replays[i];return p.pointBounds.valid&&p.cutoff<=-1.f&&!p.alphaMode;};
+            const auto replayKey=[&](size_t i)->PointReplaySortKey{const auto& p=*replays[i];
+                // Bias D3D's signed 32-bit base vertex so unsigned key order
+                // agrees with the signed order used by DrawIndexedPrimitive.
+                return {orderKey(p.originalShader),orderKey(p.shader),orderKey(p.decl),orderKey(p.index),
+                    orderKey(p.stream[0]),p.offset[0],p.stride[0],orderKey(p.stream[1]),p.offset[1],p.stride[1],
+                    orderKey(p.stream[2]),p.offset[2],p.stride[2],orderKey(p.stream[3]),p.offset[3],p.stride[3],
+                    static_cast<uintptr_t>(p.type),p.indexed,uint32_t(p.base)^0x80000000u,p.constantGroup,p.start,i};
+            };
+            const auto less=[&](size_t a,size_t b){
+                const bool pa=pointReplayPalette[a].span!=0,pb=pointReplayPalette[b].span!=0;
+                if(pa!=pb)return pa;
+                if(!pa)return pointReplaySortKeys[a]<pointReplaySortKeys[b];
+                const auto& ga=pointReplayPalette[a].geometry;
+                const auto& gb=pointReplayPalette[b].geometry;
+                return ga!=gb?ga<gb:a<b;
+            };
+            for(size_t first=begin;first<limit;){
+                if(!opaque(first)){++first;continue;}
+                size_t end=first+1;while(end<limit&&opaque(end))++end;
+                if(end-first>1){
+                    for(size_t i=first;i<end;++i)
+                        if(!pointReplayPalette[i].span)pointReplaySortKeys[i]=replayKey(i);
+                    std::sort(pointReplayOrder.begin()+first,pointReplayOrder.begin()+end,less);
+                }
+                first=end;
+            }
+            // Certify repeated geometry once after sorting. Each cube face then
+            // compares packet identities without re-reading the bone rows.
+            for(size_t n=begin+1;n<limit;++n){
+                const size_t index=pointReplayOrder[n],previous=pointReplayOrder[n-1];
+                auto& packet=pointReplayPalette[index];
+                const auto& prior=pointReplayPalette[previous];
+                if(!packet.span||packet.span!=prior.span||packet.geometry!=prior.geometry)continue;
+                const auto& a=*replays[index];
+                const auto& b=*replays[previous];
+                const unsigned offset=4*(31+3*a.boundsWork.paletteFirst);
+                if(a.constants==b.constants||!std::memcmp(a.constants+offset,b.constants+offset,packet.span*48))
+                    packet.pose=prior.pose;
+            }
+            return eligible;
+        };
+        const size_t count=replays.size();
+#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+        size_t cuts[NorthlightJobs::MaxWorkers+2]={};
+        size_t pieces=1;
+        if(count>=1024&&jobsOn()&&!memoryPressure){
+            // A cut must stop both sorting and pose inheritance. A negative
+            // fractional cutoff can stop the sort but still have a palette.
+            const size_t lanes=std::min<size_t>(replayJobs_.workers()+1,count/256);
+            for(size_t lane=1;lane<lanes;++lane){
+                const size_t target=count/lanes*lane;
+                for(size_t i=target;i<target+32;++i){
+                    const auto& p=*replays[i];
+                    if(!p.pointBounds.valid||p.alphaMode||!(p.cutoff<0)){
+                        cuts[pieces++]=i+1;
+                        break;
+                    }
+                }
+            }
         }
-        // Certify repeated geometry once after sorting. Each cube face then
-        // compares packet identities without re-reading the bone rows.
-        for(size_t n=1;n<pointReplayOrder.size();++n){
-            const size_t index=pointReplayOrder[n],previous=pointReplayOrder[n-1];
-            auto& packet=pointReplayPalette[index];
-            const auto& prior=pointReplayPalette[previous];
-            if(!packet.span||packet.span!=prior.span||packet.geometry!=prior.geometry)continue;
-            const auto& a=*replays[index];
-            const auto& b=*replays[previous];
-            const unsigned offset=4*(31+3*a.boundsWork.paletteFirst);
-            if(a.constants==b.constants||!std::memcmp(a.constants+offset,b.constants+offset,packet.span*48))
-                packet.pose=prior.pose;
+        if(pieces>1){
+            cuts[pieces]=count;
+            unsigned eligible[NorthlightJobs::MaxWorkers+1];
+            NorthlightJobs::parallelFloatRanges(replayJobs_,pieces,1,[&](size_t first,size_t end){
+                for(size_t i=first;i<end;++i)eligible[i]=orderRange(cuts[i],cuts[i+1]);
+            });
+            for(size_t i=0;i<pieces;++i)pointCold.orderEligible+=eligible[i];
+        }else
+#endif
+        {
+            pointCold.orderEligible+=orderRange(0,count);
         }
+        pointCold.orderPackets+=unsigned(count);
         pointReplayCasters.invalidate();
         pointReplayOrderReady=true;if(timed)pointCold.order+=QpcClock::now()-started;
     }

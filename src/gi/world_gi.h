@@ -311,6 +311,9 @@ struct RayHit {
     uint32_t triangle = UINT32_MAX;
 };
 
+#if defined(_WIN32) && defined(__i386__) && defined(__SSE2__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+class SolvePool;
+#endif
 class BVH {
 public:
     struct PieceReference {
@@ -329,6 +332,9 @@ public:
     // every RayHit and Probe is then bit-identical to 0.3.137. fast=true builds
     // the SAH tree: equal-distance ties go to the lowest triangle index.
     bool build(WorldScene&& scene, std::string& error, bool fast = true,const AllocationAdmission& admit = {});
+#if defined(_WIN32) && defined(__i386__) && defined(__SSE2__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+    bool buildActor(WorldScene&& scene,std::string& error,bool fast,SolvePool* pool);
+#endif
     // Direction is normalized internally, so distances are in world units.
     // Surfaces are double-sided; texture alpha cutouts apply to every ray type.
     RayHit trace(Vec3 origin, Vec3 direction, float minDistance = .001f,
@@ -366,7 +372,11 @@ private:
     std::vector<PieceReference> pieces_;
     std::vector<uint32_t> regionOrder_;
     bool region_=false;size_t regionTriangles_=0;
-    bool buildImpl(WorldScene&&,std::string&,bool,std::shared_ptr<const MaterialBank>,std::vector<uint32_t>,const AllocationAdmission& admit={});
+    bool buildImpl(WorldScene&&,std::string&,bool,std::shared_ptr<const MaterialBank>,std::vector<uint32_t>,const AllocationAdmission& admit={}
+#if defined(_WIN32) && defined(__i386__) && defined(__SSE2__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+        ,SolvePool* actorPool=nullptr
+#endif
+    );
     bool buildRegion(WorldScene&&,std::vector<PieceReference>&&,std::string&,const AllocationAdmission&,const std::shared_ptr<SceneMemoryBudget>&);
     void buildSahTree(const AllocationAdmission&);
     template<bool PlaneOnly=false> void shadeHit(RayHit&,Vec3 origin,Vec3 direction,uint32_t triangle,float u,float v,float distance)const;
@@ -401,10 +411,20 @@ private:
     }
     BuildBox bounds(uint32_t start, uint32_t count,const TriangleBox* cached) const;
     struct SahBatch;
+    struct WideBins;
     static Pair branch(const BuildBox (&child)[2],uint32_t left,uint32_t right);
-    uint32_t sahSplit(uint32_t start,uint32_t count,const BuildBox&,BuildBox (&child)[2],const TriangleBox*,uint32_t depth,uint8_t* labels=nullptr);
+    uint32_t sahSplit(uint32_t start,uint32_t count,const BuildBox&,BuildBox (&child)[2],const TriangleBox*,uint32_t depth,uint8_t* labels=nullptr
+#if defined(_WIN32) && !defined(_WIN64) && defined(__SSE2__)
+        ,const WideBins* prepared=nullptr
+#endif
+    );
     template<class Output> uint32_t makeSah(uint32_t start,uint32_t count,const BuildBox&,const TriangleBox*,uint32_t depth,Output&);
-    bool parallelSah(const BuildBox&,const TriangleBox*,const AllocationAdmission&);
+#if defined(_WIN32) && !defined(_WIN64) && defined(__SSE2__)
+#if defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+    bool actorSah(SolvePool&);
+#endif
+    bool parallelSah(BuildBox&,TriangleBox*,const AllocationAdmission&);
+#endif
     uint32_t makeNode(uint32_t start, uint32_t count);
     uint32_t makePair(uint32_t start, uint32_t count, Vec3& low, Vec3& high);
 };
@@ -570,6 +590,10 @@ struct StaticPathRecord {
     std::vector<Ray> rays;
     std::vector<Query> queries;
     uint64_t generation = 0; const BVH* bvh = nullptr; Vec3 position; unsigned rayCount = 0; uint32_t seed = 0;
+    bool matches(const BVH& scene,Vec3 p,unsigned count,uint32_t key,uint64_t serial)const{
+        return generation==serial&&bvh==&scene&&rayCount==count&&seed==key&&
+            std::memcmp(&position,&p,sizeof position)==0&&rays.size()==count;
+    }
     size_t retainedBytes() const { return rays.capacity()*sizeof(Ray)+queries.capacity()*sizeof(Query); }
 };
 struct MovingSolveStats { uint64_t recorded = 0, replayed = 0, retraced = 0; };

@@ -73,7 +73,7 @@ public:
         lanes_={};
     }
     DWORD_PTR laneMask()const noexcept{return lanes_.Mask;}
-    DWORD_PTR start(DWORD game,DWORD replay)noexcept{
+    DWORD_PTR start(DWORD game,DWORD replay,bool preferReplay=false)noexcept{
         if(!game||!replay||game==replay||game!=GetCurrentThreadId()||preferred_.Mask)return 0;
         // "cores" keeps producer, replay and workers on the large L3 while
         // asking Windows to avoid scheduling two of them on SMT siblings.
@@ -81,7 +81,8 @@ public:
         const auto length=GetEnvironmentVariableW(L"NORTHLIGHT_CACHE_PLACEMENT",setting,8);
         if(length==1&&setting[0]==L'0')return 0;
         using Policy=NorthlightCacheTopology::Policy;
-        auto policy=Policy::Shared;
+        auto policy=preferReplay&&!length?Policy::Replay:Policy::Shared;
+        if(length==6&&!std::memcmp(setting,L"replay",6*sizeof(wchar_t)))policy=Policy::Replay;
         if(length==5&&!std::memcmp(setting,L"cores",5*sizeof(wchar_t)))policy=Policy::Cores;
         if(length==5&&!std::memcmp(setting,L"split",5*sizeof(wchar_t)))policy=Policy::Split;
         auto kernel=GetModuleHandleW(L"kernel32.dll");
@@ -99,9 +100,10 @@ public:
         if(plan.lanes){
             threadSelect_=cpuSetFunction<Select>(kernel,"SetThreadSelectedCpuSetMasks");
             lanes_.Mask=plan.lanes;
-            if(!threadSelect_||!placeLane(laneThreads_[0],game)||!placeLane(laneThreads_[1],replay)){
+            if(!threadSelect_||(policy==Policy::Split&&!placeLane(laneThreads_[0],game))||
+               !placeLane(laneThreads_[1],replay)){
                 reset();
-                return 0;
+                if(policy!=Policy::Replay)return 0;
             }
         }
         GROUP_AFFINITY preference{};

@@ -47,9 +47,23 @@
         const bool sceneSplit=gpuSceneProfile&&!gpuSceneSplit;
         if(sceneSplit){gpuSceneProfile->mark("GameScene");if(materialProfile)materialProfile->sceneBoundary();}
         if (!fullViewport(desc) || !resources(desc.Width, desc.Height, desc.Format)) return;
+#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND)
+        const bool requestChoice=world&&!debugMode&&!worldDebug&&world->requestActorChoice();
+#endif
         submitSceneBeforeEffects();
         if (!resolveDepth()) return;
         if(sceneSplit)gpuSceneProfile->mark("DepthResolve");
+#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND)
+        // Retry only unfinished preparation. A failed allocation or dispatch
+        // is final for this attempt. No additional work in the draw path.
+        bool pendingChoice=requestChoice;
+        const auto tryChoice=[&]{
+            if(!pendingChoice||!world||!world->actorChoiceReady())return;
+            pendingChoice=false;
+            world->startActorChoice();
+        };
+        tryChoice();
+#endif
         SavedState saved(ext,&stateBlocks);
         if (!saved.ok) return;
         const bool normalsView=worldDebug==NormalsView;
@@ -65,6 +79,9 @@
             if(!autoBump->finishFusedM2(worldDepth,depthTex,nearZ,farZ,worldMinDepth,worldMaxDepth))return;
         }
         if(sceneSplit)gpuSceneProfile->mark("MaterialCapture");
+#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND)
+        tryChoice();
+#endif
         if(modelNormals){const NorthlightModelNormals::DepthSeed seed{depthTex,nearZ,farZ,worldMinDepth,worldMaxDepth};
             const bool timed=sceneSplit&&NorthlightRenderThreadProbe::sampleFrame(frame)&&cpuFrequency.QuadPart>0;
             const auto started=timed?qpcNow():0;
@@ -83,6 +100,9 @@
                 [](const char* format,auto... args){logf(format,args...);});
         }
         if(sceneSplit){gpuSceneProfile->mark("ModelNormals");gpuSceneSplit=true;}
+#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND)
+        tryChoice();
+#endif
         // 0.3.200 (gpu budget): the frame timer brackets every effect pass (closed on every return path by the guard, after the profile's end).
         if(diagnostics())gpuProfile->beginFrame(frame,NorthlightRenderThreadProbe::sampleFrame(frame)); // otherwise no queries; mark/endFrame are no-ops
         effectsBuckets.mark(Bucket::Setup);

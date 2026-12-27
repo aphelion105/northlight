@@ -580,6 +580,9 @@ public:
         displacement.shareCaptureSources(deferredSnapshots);
         deferredSnapshots.setDeclarationProvider(&deferredDeclarations,[](void* c,IDirect3DVertexDeclaration9* v,const D3DVERTEXELEMENT9*& e,UINT& n){return static_cast<NorthlightVertexDeclarations::Cache*>(c)->get(v,e,n);});
         deferredSnapshots.setLayoutProvider(&deferredDeclarations,[](void* c,IDirect3DVertexDeclaration9* v,UINT* e){return static_cast<NorthlightVertexDeclarations::Cache*>(c)->captureLayout(v,e);});}
+#if defined(_WIN32) && defined(__i386__)
+    void setGeometryJobs(NorthlightJobs::System* pool){displacement.setGeometryJobs(pool);}
+#endif
     void setDeferredCapture(bool on,bool readOnlyDepthSafe=false){deferredAllowed=on;equalDepthBatchAllowed=readOnlyDepthSafe;if(!on)sparePackets.clear();}
     // Enabled only by the serialized game-resource writer, never from a backend
     // guess. Source writes drain matching packets before changing bytes.
@@ -841,6 +844,16 @@ public:
             logf("MATERIAL_MEMORY_POLICY episode=%u critical=%u replayLimitMiB=%zu packetLimit=%u packetMiB=%zu",unsigned(episode),unsigned(critical),deferredGPU.limit()>>20,packets,bytes>>20);}
     }
 #if defined(NORTHLIGHT_M2_RECEIVER) && defined(__i386__)
+    // All the inputs the opaque geometry check can consume must be known.
+    // The retained pair keeps both targets alive until the usual commit.
+    bool heldModelGeometry(const DeviceMirror& m)const{
+        if(!directInputs||!retainFusedM2Target||!useSceneDepthScratch||!allowFusedM2||
+           !m.m2Receiver||fusedM2.normal||!spareColor.p||sceneColor.owner!=spareColor.p||
+           sceneColor.desc.Width!=width||sceneColor.desc.Height!=heightPixels||
+           sceneColor.desc.MultiSampleType!=D3DMULTISAMPLE_NONE)return false;
+        DWORD u,v;
+        return m.heldSceneDiffuse(spareColor.p,width,heightPixels)&&m.heldOpaqueMaterial(spareDepth.p,u,v);
+    }
     bool heldModelRefusal(const DeviceMirror& m,DWORD alphaFunc)const{
         if(sceneColor.desc.MultiSampleType!=D3DMULTISAMPLE_NONE||width!=sceneColor.desc.Width||
            heightPixels!=sceneColor.desc.Height||width<8||heightPixels<8)return false;
@@ -866,10 +879,13 @@ public:
 #ifndef NORTHLIGHT_REPLAY_STAND
     // A read-only depth pass can still prepare displacement on an overlay.
     // Leave missing shaders to recoverVertex if the registry overflowed.
-    bool readOnlyMaterialEmpty(IDirect3DVertexShader9* vs)const{
+    bool readOnlyMaterialEmpty(IDirect3DVertexShader9* vs,const NorthlightDrawSnapshot::Draw* draw=nullptr)const{
         if(!active())return true;
         const auto v=vertices.find(vs);
         if(v==vertices.end())return !vertexOverflow;
+        if(draw&&v->second.kind==4&&modes[3]==3&&v->second.patched&&!displacement.possibleOverlay(*draw)){
+            return true;
+        }
         return v->second.kind!=1&&(v->second.kind!=4||modes[3]!=3);
     }
     bool normalOnlyCaptureEmpty(IDirect3DVertexShader9* vs,const NorthlightAutoDisplacement::Args& geometry,const DeviceMirror& mirror){
@@ -890,21 +906,24 @@ public:
 #endif
 #endif
 #ifndef NORTHLIGHT_REPLAY_STAND
-    bool plainLayer(IDirect3DVertexShader9* original)const{
+    bool plainLayer(IDirect3DVertexShader9* original,bool allowGeometryMode=false)const{
         if(parallax.shared()||displacement.prepared()||nativeMaterialPending()||
            (singleSampleBatch&&!deferred.empty()&&!drawDeferred))return false;
         const auto v=vertices.find(original);
         if(v==vertices.end())return false;
         // Wall POM requires material 3, 5 or 6. All three require depth writes.
         return (v->second.kind==2&&v->second.patched)||
-            (v->second.kind==4&&modes[3]==1);
+            (v->second.kind==4&&(modes[3]==1||(allowGeometryMode&&modes[3]==3)));
     }
-    bool ordinaryModel(IDirect3DVertexShader9* original)const{
+    bool ordinaryModel(IDirect3DVertexShader9* original,bool allowGeometryMode=false)const{
         // A planned normal-only MRT still uses the original geometry. In
         // direct replay its material binds inside submitGameMaterial, after
         // the native light pass. Do not admit a plan for another shader.
         const auto v=vertices.find(original);
-        return v!=vertices.end()&&v->second.kind==4&&modes[3]==1&&!parallax.shared()&&
+        // Model geometry mode has no parallax fallback. A draw using the
+        // original mesh may use this plan only if no replacement was prepared.
+        return v!=vertices.end()&&v->second.kind==4&&(modes[3]==1||(allowGeometryMode&&modes[3]==3))&&
+               !parallax.shared()&&
                !displacement.prepared()&&(!nativeMaterialPending()||
                    (directInputs&&fusedM2.originalVertex==original))&&
                (!singleSampleBatch||deferred.empty()||drawDeferred);
@@ -1389,6 +1408,26 @@ public:
             return;
         }
 #endif
+        bool geometryChecked=false;
+#if defined(NORTHLIGHT_M2_RECEIVER) && defined(__i386__)
+        // Only move the normal geometry check ahead of the replay-state save.
+        // A failed fast plan keeps its pose, range and source for the slow path.
+        if(domain==4&&geometryMode&&knownRaster&&needsCapture&&!stencil&&
+           geometry&&geometry->draw.indexed&&geometry->draw.topology==D3DPT_TRIANGLELIST&&
+           !userMemory&&!geometry->vertices&&pixel&&!nativeSource.p&&sourceMirror&&
+           privateDepthSupported(zfunc)&&(!profile||!profile->recording())&&heldModelGeometry(*sourceMirror)){
+            const NorthlightAutoDisplacement::Admission opaque{z,depthWrite,FALSE,FALSE,0,0,alphaFunc};
+            if(!prepareGeometry(opaque,false))return;
+            geometryChecked=true;
+            // Do not bypass a pending range query that could enable deferred capture.
+            if(!displacement.prepared()&&(!deferredAllowed||!depthScratch||!v->second.deferredSafe||
+               rangeAttempted||std::isfinite(farthestDepth)||displacement.rangeCannotPublish(original,*geometry,sourceMirror,true))&&
+               planResidentM2(geometry->draw,original,v->second,pixel,*sourceMirror,zfunc,
+                              nearestDepth,farthestDepth,materialRange)){
+                materialAttempt.result=P::PlannedFused;return;
+            }
+        }
+#endif
         // Admission above reads state and may create resources. The first
         // replay binding change needs an owned copy of the original shader.
         if(pixel&&!nativeSource.p){pixel->AddRef();nativeSource.p=pixel;}
@@ -1451,7 +1490,7 @@ public:
         // A distant proof needs no capture constants, samplers or private depth.
         // Resolve the target size first: reset() would discard prepared geometry.
         const NorthlightAutoDisplacement::Admission geometryAdmission{z,depthWrite,s[5].value,s[1].value,s[7].value,s[8].value,alphaFunc};
-        if(!prepareGeometry(geometryAdmission,false))return;
+        if(!geometryChecked&&!prepareGeometry(geometryAdmission,false))return;
         if(!needsCapture){materialAttempt.result=P::NoContributionExit;++noCaptureRequired;if(profile)profile->count(P::NoContribution);return;}
         // Mode 3 can still replace the native geometry. Keep its preparation
         // and same-draw geometry/pose/bank handoff even if capture is refused.

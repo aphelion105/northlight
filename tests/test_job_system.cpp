@@ -1,6 +1,8 @@
 // 0.3.200 (jobs): native test of job_system.h (built by test_job_system.py at -O2, ASan+UBSan and TSan).
+#define NORTHLIGHT_TEST_JOB_WRAP 1
 #include "job_system.h"
 #include "parallel_ranges.h"
+#include "replay_worker_budget.h"
 #include <cassert>
 #include <chrono>
 #include <cstdio>
@@ -20,7 +22,170 @@ void operator delete(void* p,std::size_t)noexcept{std::free(p);}
 using NorthlightJobs::System;using NorthlightJobs::Counter;
 struct Add {std::atomic<long>* sum;long value;void operator()(){sum->fetch_add(value,std::memory_order_relaxed);}};
 
+// The static builder and replay can each run the other's ranges while waiting.
+static void concurrentOwners(unsigned workers){
+    using namespace NorthlightJobs;
+    System s;assert(s.startWithWorkers(workers)&&s.workers()==workers);
+    Counter held,full;
+    std::atomic<unsigned> arrived{0};
+    std::atomic<bool> release{false},blocked{false},helped{false};
+    auto hold=[&]{++arrived;while(!release.load())std::this_thread::yield();};
+    for(unsigned i=0;i<workers;++i)assert(s.kick(held,hold));
+    while(arrived!=workers)std::this_thread::yield();
+    std::atomic<long> sum{0};Add add{&sum,1};
+    for(unsigned i=0;i<Capacity;++i)assert(s.kick(full,add));
+
+    auto owner=[&](unsigned role){
+#if defined(_WIN32) && defined(__i386__) && defined(__SSE2__)
+        // Mask exceptions, with distinct rounding, precision and FTZ per submitter.
+        const unsigned short cw=role?0x067f:0x0b7f;
+        const unsigned csr=role?0xbf81u:0x5f81u;
+        // Seed masked invalid flags in both units before borrowing another mode.
+        asm volatile("fnclex; fldcw %0; fldz; fldz; fdivp; fstp %%st(0)"::"m"(cw):"memory","st","st(1)");
+        _mm_setcsr(csr);
+        const auto mode=FloatMode::current();
+#endif
+        const auto thread=std::this_thread::get_id();
+        auto batch=[&](unsigned pass){
+            const unsigned count=257-pass%31;
+            unsigned output[257]={},attempts=0,foreign=0;
+            auto work=[&](size_t first,size_t end){
+                assert(first<end&&end<=count);
+#if defined(_WIN32) && defined(__i386__) && defined(__SSE2__)
+                assert(FloatMode::current()==mode);
+                const unsigned short dirty=0x037f;
+                asm volatile("fldcw %0"::"m"(dirty):"memory");
+                _mm_setcsr(0x1f80);
+#endif
+                if(!pass&&!role){
+                    // The first caller is busy. The second caller must help it
+                    // before reaching its own ranges at the back of the FIFO.
+                    if(!first){blocked=true;while(!helped.load())std::this_thread::yield();}
+                    else if(end==count){
+                        if(!foreign++){assert(std::this_thread::get_id()!=thread);throw 2;}
+                        assert(std::this_thread::get_id()==thread);
+                    }else assert(std::this_thread::get_id()!=thread);
+                }
+                if(!first){
+                    if(!attempts++){output[0]=99;throw 1;}
+                    assert(std::this_thread::get_id()==thread);
+                }
+                for(size_t i=first;i<end;++i){assert(!i||!output[i]);output[i]=1+role+pass+unsigned(i);}
+            };
+#if defined(_WIN32) && defined(__i386__) && defined(__SSE2__)
+            auto result=parallelFloatRanges(s,count,1,work);
+            unsigned short status;
+            asm volatile("fnstsw %0":"=m"(status)::"memory");
+            assert(FloatMode::current()==mode&&(_mm_getcsr()&1)&&(status&1));
+#else
+            auto result=parallelRanges(s,count,1,work);
+#endif
+            assert(result.parallel&&attempts==2);
+            if(!pass&&!role)assert(foreign==2&&result.onWorkers==count-(count+workers)/(workers+1)-count/(workers+1));
+            for(unsigned i=0;i<count;++i)assert(output[i]==1+role+pass+i);
+        };
+        if(!role){
+            batch(1); // The ring is full, including for the failed range.
+            assert(s.take().inlineJobs==workers+1&&s.wait(full)&&sum==Capacity);
+            batch(0);
+        }else{
+            while(!blocked.load())std::this_thread::yield();
+            batch(0);helped=true;
+        }
+        while(!release.load())std::this_thread::yield();
+        for(unsigned pass=2;pass<130;++pass)batch(pass);
+    };
+    std::thread replay(owner,0),builder(owner,1);
+    while(!helped.load())std::this_thread::yield();
+    release=true;
+    replay.join();builder.join();
+    assert(s.wait(held)&&s.wait(full));
+    s.shutdown();
+}
+
+namespace NorthlightJobs {
+struct WrapTest {
+    static void run(std::size_t start){
+        System pool;
+        pool.head_.store(start);
+        pool.tail_.store(start);
+        for(unsigned i=0;i<Capacity;++i){
+            const auto pos=start+i;
+            pool.cells_[pos&(Capacity-1)].sequence.store(pos);
+        }
+        // Check the empty consumer, then hold the only worker to force
+        // a full producer queue and a synchronous fallback across wrap.
+        System::Job empty;
+        assert(!pool.pop(empty));
+        assert(pool.start(3)&&pool.workers()==1);
+        std::atomic<bool> entered{false},release{false};
+        Counter held,queued;
+        auto pause=[&]{entered=true;while(!release.load())std::this_thread::yield();};
+        assert(pool.kick(held,pause));
+        while(!entered.load())std::this_thread::yield();
+        std::atomic<long> sum{0};
+        Add add{&sum,1};
+        for(unsigned pass=0;pass<3;++pass){
+            for(unsigned i=0;i<Capacity;++i)assert(pool.kick(queued,add));
+            assert(!pool.kick(queued,add)&&sum==long(pass*(Capacity+1)+1));
+            assert(pool.wait(queued)&&sum==long((pass+1)*(Capacity+1)));
+            assert(!pool.pop(empty));
+        }
+        release=true;
+        assert(pool.wait(held));
+        pool.shutdown();
+    }
+};
+}
+
 int main(){
+    constexpr std::size_t sign=~std::size_t{0}/2+1;
+    for(const auto boundary:{sign,std::size_t{0}}){
+        NorthlightJobs::WrapTest::run(boundary-1);
+        NorthlightJobs::WrapTest::run(boundary-NorthlightJobs::Capacity/2);
+    }
+    std::puts("job queue sequence wrap ok");
+    for(auto count:{1u,5u,6u,8u})concurrentOwners(count);
+    std::puts("concurrent range owners ok");
+#if defined(_WIN32) && defined(__i386__) && defined(__SSE2__)
+    {
+        using NorthlightJobs::FloatMode;
+        System pool;
+        assert(pool.startWithWorkers(1));
+        const auto owner=std::this_thread::get_id();
+        const auto caller=FloatMode::current();
+        auto alternate=caller;
+        alternate.x87^=0x0400u;
+        alternate.sse^=0xa000u;
+        auto set=[](FloatMode mode){
+            asm volatile("fldcw %0"::"m"(mode.x87):"memory");
+            _mm_setcsr(mode.sse);
+        };
+        auto worker=[&](auto task){
+            Counter done;
+            assert(pool.kick(done,task));
+            while(!done.done())std::this_thread::yield();
+            assert(!done.failed());
+        };
+        worker([&]{set(alternate);assert(FloatMode::current()==alternate);});
+        for(bool fail:{false,true}){
+            std::atomic<int> entered{0};
+            unsigned seen[2]={};
+            auto batch=NorthlightJobs::parallelFloatRanges(pool,2,1,[&](size_t first,size_t end){
+                assert(first<2&&end==first+1&&FloatMode::current()==caller);
+                // One blocked range forces the other participant to join.
+                ++entered;
+                while(entered.load()<2)std::this_thread::yield();
+                if(fail&&std::this_thread::get_id()!=owner)throw std::runtime_error("recover mode");
+                set(alternate);
+                ++seen[first];
+            });
+            assert(batch.parallel&&batch.onWorkers==(fail?0u:1u)&&entered==(fail?3:2));
+            assert(seen[0]==1&&seen[1]==1&&FloatMode::current()==caller);
+            worker([&]{assert(FloatMode::current()==alternate);});
+        }
+    }
+#endif
     {
         System pool;
         std::vector<unsigned> seen(2051);
@@ -52,6 +217,40 @@ int main(){
     // worker count from the cores left after the replay thread (hardware-1 with the stream): clamp(cores-2,1,4) = clamp(hw-3,1,4); 0 (unknown) -> 1
     assert(NorthlightJobs::workerCount(0)==1&&NorthlightJobs::workerCount(1)==1&&NorthlightJobs::workerCount(3)==1&&NorthlightJobs::workerCount(4)==2
         &&NorthlightJobs::workerCount(5)==3&&NorthlightJobs::workerCount(6)==4&&NorthlightJobs::workerCount(63)==4);
+    {   // The default budget remains conservative. SMT alone cannot qualify.
+        using NorthlightJobs::replayWorkers;
+        assert(replayWorkers(0,{})==1&&replayWorkers(31,{})==4);
+        assert(replayWorkers(31,{4,4})==1&&replayWorkers(31,{6,6})==3);
+        assert(replayWorkers(31,{8,4})==4&&replayWorkers(31,{8,0})==4);
+        assert(replayWorkers(7,{8,8})==5&&replayWorkers(15,{16,8})==6);
+        assert(replayWorkers(31,{32,16})==8&&replayWorkers(31,{16,6})==4);
+        assert(replayWorkers(3,{32,16})==1&&replayWorkers(31,{8,16})==4);
+        auto gi=[](const char* text,NorthlightJobs::Topology t){
+            std::istringstream file(std::string("[Quality]\n")+text);
+            std::vector<std::string> problems;
+            auto s=NorthlightQuality::load(&file,nullptr,problems);
+            assert(problems.empty());
+            NorthlightJobs::defaultSolverThreads(s,t);
+            return s.giThreads;
+        };
+        assert(gi("",{32,16})==4&&gi("",{16,8})==3&&gi("",{8,8})==2);
+        assert(gi("",{16,6})==1&&gi("",{})==1&&gi("GI=0",{32,16})==1);
+        assert(gi("ReplayJobs=0",{32,16})==1&&gi("GIThreads=1",{32,16})==1);
+        assert(gi("GIThreads=2",{32,16})==2&&gi("Preset=Balanced",{16,8})==3);
+        System pool;
+        assert(!pool.startWithWorkers(0)&&pool.workers()==0);
+        static std::atomic<unsigned> initialized{0};
+        assert(pool.startWithWorkers(99,[]() noexcept{++initialized;})&&pool.workers()==NorthlightJobs::MaxWorkers);
+        std::vector<unsigned> records(8193,0);
+        const auto batch=NorthlightJobs::parallelRanges(pool,records.size(),128,[&](size_t first,size_t end){
+            for(auto i=first;i<end;++i)++records[i];
+        });
+        assert(batch.parallel&&pool.take().jobs==NorthlightJobs::MaxWorkers+1);
+        for(auto count:records)assert(count==1);
+        pool.shutdown();
+        assert(initialized==NorthlightJobs::MaxWorkers);
+        assert(pool.startWithWorkers(2)&&pool.workers()==2);
+    }
     {   // no workers: every kick runs inline, results identical
         System s;Counter c;std::atomic<long> sum{0};Add a{&sum,3};
         for(int i=0;i<10;++i)assert(!s.kick(c,a));

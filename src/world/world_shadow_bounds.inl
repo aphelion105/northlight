@@ -17,10 +17,10 @@
         if(!NorthlightDiagnostics::enabled()||!pointDiagnosticFrame()||(replayBoundsLogSeen&&replayBoundsLogFrame==frames))return false;
         replayBoundsLogSeen=true;replayBoundsLogFrame=frames;return true;
     }
-    void replayBoundsBegin(){
+    void replayBoundsBegin(bool preserveChoice=false){
         pointReplayOrderReady=false;
         pointReplayCasters.invalidate();
-        replayBoundsAbandon();replayBoundsRuns=0;pointBoundsValid=pointMaterialBoundsUsed=0;pointBoundVertices=pointBoundOperations=0;
+        replayBoundsAbandon(preserveChoice);replayBoundsRuns=0;pointBoundsValid=pointMaterialBoundsUsed=0;pointBoundVertices=pointBoundOperations=0;
     }
     unsigned replayBoundsPointShadowCount()const{
         // The previous selection is only a budget hint on the same map.
@@ -155,8 +155,8 @@
     }
     // Before the bounds cache or the packets change outside render(): the job's
     // results are discarded (the packets still hold cleared bounds).
-    void replayBoundsAbandon(){
-        if(crowdChoice){
+    void replayBoundsAbandon(bool preserveChoice=false){
+        if(crowdChoice&&!preserveChoice){
             crowdChoice->cancel(replayJobs_);
             if(memoryPressure)crowdChoice.reset();
         }

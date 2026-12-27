@@ -261,7 +261,35 @@ public:
             shape_=l;rays_=rays;mask_=mask;++epoch_;++stats_.resets;stats_.bytes=entries_.capacity()*sizeof(Entry)+angular_.capacity()*sizeof(AngularSkyResponse);ready_=true;
         }catch(...){std::vector<Entry>().swap(entries_);std::vector<AngularSkyResponse>().swap(angular_);stats_.bytes=0;ready_=false;} // allocation failure keeps the ordinary solver
     }
+#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+private:
+    template<class> friend struct StaticProbeSolve;
+    // A group is eligible only when every requested response is already
+    // current. A failed check must not change counters or consume any hit.
+    bool relightGroup(const PreparedLighting& light,unsigned count,const unsigned* outputs,
+                      const ProbeGridKey* keys,const Vec3* points,std::array<Probe,8>& result){
+        std::lock_guard<std::mutex> lock(mutex_);
+        if(!ready_||count>result.size())return false;
+        size_t slots[8];
+        for(unsigned i=0;i<count;++i){
+            if(outputs[i]>=result.size())return false;
+            slots[i]=slotIndex(keys[i]);
+            const auto& e=entries_[slots[i]];
+            if(e.epoch!=epoch_||!(e.key==keys[i])||e.seed!=probeSeed(keys[i])||!same(e.response.fixed.position,points[i]))return false;
+        }
+        for(unsigned i=0;i<count;++i){
+            const auto slot=slots[i];
+            result[outputs[i]]=relightProbe(entries_[slot].response,light,angularStorage_?&angular_[slot]:nullptr);
+        }
+        stats_.hits+=count;
+        return true;
+    }
+public:
+#endif
     Probe solve(const BVH& bvh,ProbeGridKey key,Vec3 position,const PreparedLighting& prepared,unsigned rays,uint32_t seed){
+#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+        uint64_t generation=0;bool needsAngular=false;
+#endif
         bool cached=false;
         {std::lock_guard<std::mutex> lock(mutex_);cached=ready_;
          if(cached){const auto& e=entries_[slotIndex(key)];
@@ -272,12 +300,25 @@ public:
                  // valid. Keep its exact moments without tracing it again.
                  if(e.geometryEpoch==geometryEpoch_&&!e.response.fixed.valid&&e.response.fixed.samples==rays&&
                     e.response.fixed.maxDistance==prepared.values().maxDistance){++stats_.hits;++stats_.invalidHits;return e.response.fixed;}
-             }}++stats_.misses;}
+             }
+#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+             generation=epoch_;needsAngular=angularStorage_;
+#endif
+         }++stats_.misses;}
         if(!cached)return solveProbePrepared(bvh,position,prepared,rays,seed);
         ProbeResponse response;std::optional<AngularSkyResponse> angular;
+#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+        if(needsAngular)angular.emplace();
+#else
         if(angularStorage_)angular.emplace();
+#endif
         Probe result=solveProbeResponse(bvh,position,prepared,rays,seed,response,angular?&*angular:nullptr);
         {std::lock_guard<std::mutex> lock(mutex_);
+#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+         // An in-flight trace belongs to its original configuration only.
+         // A trim may also have freed every slot before this lock was taken.
+         if(!ready_||epoch_!=generation)return result;
+#endif
          const auto slot=slotIndex(key);auto& e=entries_[slot];e.key=key;e.seed=seed;e.response=response;e.epoch=epoch_;e.geometryEpoch=geometryEpoch_;if(angular)angular_[slot]=*angular;}
         return result;
     }

@@ -2143,14 +2143,34 @@ private:
         return hybridNormalDraw&&hybridNormalDraw->emptyLayer&&
             hybridNormalDraw->emptyLayer==mirrorState.vertexShader&&mirrorState.vertexShaderKnown&&
             mirrorState.active()&&!mirrorState.targetWrites&&mirrorState.renderStateKnown[D3DRS_ZWRITEENABLE]&&
-            !mirrorState.renderStates[D3DRS_ZWRITEENABLE]&&autoBump->plainLayer(mirrorState.vertexShader);
+            !mirrorState.renderStates[D3DRS_ZWRITEENABLE]&&autoBump->plainLayer(mirrorState.vertexShader,hdr.active&&sizeof(void*)==4);
     }
     bool submitPlainLayer(){
-        if(indexedPairGate||particlePairGate||hdr.active||hdrSkyReplaying||hdrUiPhase||auroraDrawProven||
+        if(indexedPairGate||particlePairGate||(hdr.active&&sizeof(void*)!=4)||hdrSkyReplaying||hdrUiPhase||auroraDrawProven||
            skyPlanet.ready()||questMarkerDraw||spellTraceFrame||!enabled||applied||failed||!nativeLocalDomain||
            !projectionValid||debugMode||worldDebug||diagnostics()||!plainLayer())return false;
         const auto& tag=classifyVs(mirrorState.vertexShader);
+        if(hdr.active){
+            if(!tag.skinned||!ordinaryHdrActor())return false;
+        }
         return tag.wmo||tag.skinned;
+    }
+    bool ordinaryHdrActor(){
+#if defined(_WIN32) && defined(__i386__)
+        // The first world shader still has to publish hdrWorldSeen. The
+        // caller has proved a bound skinned program and the world domain.
+        if(!backendX86Dxvk32||!hdr.dxvk||!hdr.stream||!hdrWorldSeen||hdrAtUiBoundary||gateFrame||
+           !hdrLegacyBack||hdr.logical.MultiSampleType!=D3DMULTISAMPLE_NONE||hdrRainDraw||drawUiHashVS||
+           !knownWorldViewport())return false;
+        IDirect3DSurface9* target=nullptr;
+        if(!ext->peekRenderTarget(0,target)||target!=hdrLegacyBack)return false;
+        const auto* vs=mirrorState.vertexShader;
+        const auto& tag=classifyVs(mirrorState.vertexShader);
+        return (tag.entry&kTagMask)!=2&&!(tag.entry&kWaterTag)&&
+            !uiFallback.isBoundary(reinterpret_cast<std::uintptr_t>(vs),0);
+#else
+        return false;
+#endif
     }
     bool ordinaryActor(){
         // This is a per-draw proof. Recheck it at submission after the
@@ -2158,13 +2178,15 @@ private:
         return hybridNormalDraw&&hybridNormalDraw->shader.p&&NorthlightBackend::supportsStreamedDraws(selectedBackend)&&
             streamStats&&mirrorState.active()&&!mirrorState.targetWrites&&
             mirrorState.vertexShaderKnown&&mirrorState.vertexShader==hybridNormalDraw->shader.p&&
-            !indexedPairGate&&!particlePairGate&&!hdr.active&&!hdrSkyReplaying&&!hdrUiPhase&&
+            !indexedPairGate&&!particlePairGate&&!hdrSkyReplaying&&!hdrUiPhase&&
             !auroraDrawProven&&!skyPlanet.ready()&&!questMarkerDraw&&!spellTraceFrame&&
             !failed&&enabled&&!applied&&terrain&&nativeLocalDomain&&projectionValid&&!debugMode&&!worldDebug&&
-            !diagnostics()&&world&&autoBump&&autoBump->ordinaryModel(mirrorState.vertexShader)&&classifyVs(mirrorState.vertexShader).skinned&&
+            !diagnostics()&&world&&autoBump&&autoBump->ordinaryModel(mirrorState.vertexShader,hdr.active)&&
+            classifyVs(mirrorState.vertexShader).skinned&&
             !effectCoverage.active()&&
             mirrorState.renderStateKnown[D3DRS_ZWRITEENABLE]&&mirrorState.renderStates[D3DRS_ZWRITEENABLE]&&
-            mirrorState.renderStateKnown[D3DRS_ALPHABLENDENABLE]&&!mirrorState.renderStates[D3DRS_ALPHABLENDENABLE];
+            mirrorState.renderStateKnown[D3DRS_ALPHABLENDENABLE]&&!mirrorState.renderStates[D3DRS_ALPHABLENDENABLE]&&
+            (!hdr.active||ordinaryHdrActor());
     }
 #endif
     template<class Draw> HRESULT materialNativeDraw(Draw draw,IDirect3DVertexShader9* vs=nullptr,IDirect3DPixelShader9* ps=nullptr){
@@ -2444,7 +2466,7 @@ private:
         const auto& a=geometry.draw;
         if(!a.indexed||a.topology!=D3DPT_TRIANGLELIST||!vs||!world||!autoBump||!modelNormals||
            !NorthlightBackend::orderedDraws(selectedBackend,bool(streamStats))||drawWaterVS||applied||!enabled||failed||
-           hdr.active||diagnostics()||worldDebug||debugMode||indexedPairGate||particlePairGate||
+           (hdr.active&&sizeof(void*)!=4)||diagnostics()||worldDebug||debugMode||indexedPairGate||particlePairGate||
            !mirrorState.active()||!mirrorState.heldByThisThread()||mirrorState.targetWrites||
            !mirrorState.renderStateKnown[D3DRS_ZWRITEENABLE]||!mirrorState.renderStateKnown[D3DRS_ALPHABLENDENABLE]||
            !mirrorState.renderStateKnown[D3DRS_COLORWRITEENABLE])
@@ -2452,8 +2474,11 @@ private:
         const bool write=mirrorState.renderStates[D3DRS_ZWRITEENABLE]!=0;
         const bool blend=mirrorState.renderStates[D3DRS_ALPHABLENDENABLE]!=0;
         const auto surface=NorthlightActorDraw::surface(write,blend,mirrorState.renderStates[D3DRS_COLORWRITEENABLE]);
+        // Keep HDR UI, weather and all non-model shaders on their original path.
+        if(hdr.active&&(surface!=NorthlightActorDraw::Surface::Overlay||mirrorState.vertexShader!=vs||
+           !hybridNormalDraw||!classifyVs(vs).skinned||!nativeLocalDomain||!terrain||!ordinaryHdrActor()))return NativeCapture::Full;
         if(surface==NorthlightActorDraw::Surface::Overlay&&(!hybridNormalDraw||!modelNormalsNeeded||modelNormals->hybridStarted())&&
-           autoBump->readOnlyMaterialEmpty(vs)&&world->blendedCaptureEmpty(vs,a.primitives)){
+           autoBump->readOnlyMaterialEmpty(vs,hdr.active?&a:nullptr)&&world->blendedCaptureEmpty(vs,a.primitives)){
             if(hybridNormalDraw)hybridNormalDraw->emptyLayer=vs;
             return NativeCapture::Empty;
         }
@@ -2726,6 +2751,9 @@ private:
     LONGLONG cpuDrawHooks=0; /* RenderProfile sample frames: per-draw work outside prepareDraw (CPU profile drawHooks=) */
     LONGLONG* hookTimer=nullptr; /* &cpuDrawHooks on a timed RenderProfile sample frame (frame: set before the latch) */
     void latchDrawGates(){
+#if defined(_WIN32) && defined(__i386__)
+        if(autoBump)autoBump->setGeometryJobs(world&&enabled&&!failed?world->geometryJobs():nullptr);
+#endif
         const bool waterEffects=world&&world->wantsWaterMask(
             autoBump&&autoBump->active(),worldDebug!=0||world->needsDiagnosticFallback());
         if(water)water->setMaskDemand(enabled&&!failed&&(waterEffects
@@ -3399,9 +3427,20 @@ private:
     // Both blob actions require blending. Keep particle admission independent
     // since an unknown or changing blend state must reach the full route.
     bool opaqueWorldPacket(D3DPRIMITIVETYPE type,bool sky,bool weather)const{
+        // During the streamed DXVK world pass, native sky and the UI still
+        // take the complete draw route. The fast path keeps shadow, spell,
+        // stencil, material, coverage and native submission ownership.
+        if(hdr.active){
+#if defined(_WIN32) && defined(__i386__)
+            if(!backendX86Dxvk32||!hdr.dxvk||!hdr.stream||hdrUiPhase||hdrAtUiBoundary||
+               hdrSkyReplaying||hdr.logical.MultiSampleType!=D3DMULTISAMPLE_NONE)return false;
+#else
+            return false;
+#endif
+        }
         if(type!=D3DPT_TRIANGLELIST||sky||weather||
            !NorthlightBackend::orderedDraws(selectedBackend,bool(streamStats))||!nativeLocalDomain||!terrain||
-           applied||failed||!enabled||diagnostics()||worldDebug||debugMode||hdr.active||
+           applied||failed||!enabled||diagnostics()||worldDebug||debugMode||
            waterPending.valid||(water&&water->isMrtBound())||rainMrtBound||
            shadowSwapOriginal||blobOriginal||!knownWorldViewport())return false;
         if(!mirrorState.renderStateKnown[D3DRS_ALPHABLENDENABLE]||mirrorState.renderStates[D3DRS_ALPHABLENDENABLE])return false;
@@ -3542,6 +3581,11 @@ private:
     }
     bool hdrSkyAdmission(){
         if(!hdr.active||hdrUiPhase||hdrSkyRejected||!celestialEnabled())return false;
+#ifndef _WIN64
+        // The gate excludes pending viewport and target writes. A world
+        // viewport cannot admit a sky layer, even before the first capture.
+        if(backendX86Dxvk32&&!gateFrame&&knownWorldViewport())return false;
+#endif
         D3DVIEWPORT9 viewport{};
         if(FAILED(ext->GetViewport(&viewport))||
            NorthlightWorldDrawDomain::classify(worldMinDepth,worldMaxDepth,viewport.MinZ,viewport.MaxZ)!=NorthlightWorldDrawDomain::Band::Sky||
@@ -3947,7 +3991,13 @@ private:
         case Kind::Defer:{
             facts.loadRt();facts.loadDs();IDirect3DSurface9* const rt=facts.rt;IDirect3DSurface9* const ds=facts.ds;
             if(rt){spellArgs.psMajor=0;spellArgs.psReads=nullptr;spellArgs.psFor=nullptr;spellArgs.psFogReg=-1;spellPixelShader(&spellArgs.psMajor,nullptr,&spellArgs.psReads,&spellArgs.psFor,&spellArgs.psFogReg);spellArgs.vsReads=vs?spellReads(static_cast<void*>(vs)):nullptr;spellArgs.vsFor=static_cast<const void*>(vs);spellArgs.vsFog=0;spellArgs.vsHash=0;if(vs){auto pit=vsFogProven.find(vs);if(pit!=vsFogProven.end())spellArgs.vsFog=pit->second;if(diagnostics()&&spell.fogSampleRoom()){auto hit=vsHashes.find(vs);if(hit!=vsHashes.end())spellArgs.vsHash=hit->second;}} /* the hash only for a SPELLFOG sample that will be logged */CpuScope record(timed?&spellRecordTicks:nullptr); /* sampled frames only */if(timed)++spellRecords;bool attempted=false;
-                if(autoBump)deferred=autoBump->deferModelOverlay([&](unsigned vertices,unsigned primitives){attempted=true;auto displaced=spellArgs;displaced.deviceStateOnly=true;displaced.type=NorthlightSpellLayer::DrawType::Indexed;displaced.prim=D3DPT_TRIANGLELIST;displaced.baseVertex=0;displaced.minIndex=0;displaced.numVertices=vertices;displaced.first=0;displaced.primCount=primitives;return spell.defer(displaced,rt,ds,r.sub);});
+                if(autoBump)deferred=autoBump->deferModelOverlay([&](unsigned vertices,unsigned primitives,IDirect3DTexture9* height,unsigned sampler){
+                    attempted=true;auto displaced=spellArgs;displaced.deviceStateOnly=true;
+                    displaced.type=NorthlightSpellLayer::DrawType::Indexed;displaced.prim=D3DPT_TRIANGLELIST;
+                    displaced.baseVertex=0;displaced.minIndex=0;displaced.numVertices=vertices;
+                    displaced.first=0;displaced.primCount=primitives;
+                    return spell.defer(displaced,rt,ds,r.sub,{height,sampler});
+                });
                 if(!attempted)deferred=spell.defer(spellArgs,rt,ds,r.sub);}
             break;}
         case Kind::Hazard:{CpuScope flush(timed?&spellFlushTicks:nullptr); /* sampled frames only */if(timed)++spellFlushes;spellInDraw=true;spellFlush(r.reason,true,r.inPlace);spellInDraw=false;break;} /* r.inPlace: water, rain or a name drawn after a deferred draw */
@@ -6998,7 +7048,8 @@ public:
         const bool preferCache=selectedBackend==NorthlightBackend::Kind::Native||
             (NorthlightEngine::accelerated()&&NorthlightBackend::isPackagedDxvk(selectedBackend));
         if(NorthlightEngine::enabled()&&preferCache&&!useWineVirtualMemoryBias()){
-            const auto mask=target->cachePlacement.start(NorthlightStream::gameTid.load(),NorthlightStream::replayTid.load());
+            const auto mask=target->cachePlacement.start(NorthlightStream::gameTid.load(),NorthlightStream::replayTid.load(),
+                NorthlightEngine::accelerated()&&NorthlightBackend::isPackagedDxvk(selectedBackend));
             if(mask&&(NorthlightDiagnostics::enabled()||NorthlightEngine::accelerated()))
                 logf("CSTREAM preferred L3 mask=0x%lx scope=process-default laneMask=0x%lx",
                      static_cast<unsigned long>(mask),static_cast<unsigned long>(target->cachePlacement.laneMask()));

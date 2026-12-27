@@ -59,7 +59,13 @@ check('renderer: settled before static updates, device release, key invalidation
       and 'void invalidateShadowCache(bool retainPointStatic=false){\n        resetShadowTransitions();staticCasters.settle();dropStaticDirtyJobs();' in w and 'void clearMesh(bool keepMaterials=false){committedBuildId=0;staticCasters.settle();dropStaticDirtyJobs();' in w)
 check('renderer: worker dirty rects for eligible slots, used only when current',
       'StaticCacheDirtyRects&&staticScissorCaps==1&&!placements[slot].reason&&key.valid&&key.staticContent.valid' in w
-      and 'if(job.ready&&job.frame==staticFrame&&staticCasters.kickedModeCurrent()&&' in w and 'dirtyRectsFrom(job.work(),shadowCacheKey[slot],staticSlotMatrix[slot],true,false,Traced{view,threw})' in w)
+      and 'if(job.ready&&job.frame==staticFrame&&staticCasters.kickedModeCurrent()&&' in w and 'auto work=job.work();' in w and 'dirtyRectsFrom(work,shadowCacheKey[slot],staticSlotMatrix[slot],true,false,Traced{view,threw})' in w)
+check('dirty projections: scoped to detached plans, trimmed after pressure and reset',
+      'jobs=staticDirtyPool()' in w and 'work.slot=unsigned(slot);work.jobs=jobs;' in w
+      and 'return jobsOn()&&!memoryPressure&&!recoveryCacheLimits&&!geometryMemoryDemand.load(std::memory_order_relaxed)?&replayJobs_:nullptr;' in w
+      and 'if(!staticDirtyPool())directionalCacheMesh.releaseDirtyProjections();' in w
+      and release.index('staticCasters.settle();')<release.index('directionalCacheMesh.releaseDirtyProjections();')
+      and '++meshGeneration;rebuildTerrainLists();' in w)
 check('PLAN COST log: split and worker fields','reuseMs=%.3f rebuildMs=%.3f walkMs=%.3f asyncKicks=%llu asyncBuilds=%llu stolen=%llu asyncFailures=%llu waitMs=%.3f workerMs=%.3f asyncDirtyRects=%llu kickMs=%.3f' in w)
 
 # --- native proofs --------------------------------------------------------------------------

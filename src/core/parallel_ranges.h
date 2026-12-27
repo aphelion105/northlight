@@ -1,6 +1,9 @@
 #pragma once
 #include "job_system.h"
 #include <cstddef>
+#if defined(_WIN32) && defined(__i386__) && defined(__SSE2__)
+#include <xmmintrin.h>
+#endif
 
 namespace NorthlightJobs {
 struct RangeResult {
@@ -47,4 +50,54 @@ template<class Work> RangeResult parallelRanges(System& pool,std::size_t count,s
     }
     return result;
 }
+
+#if defined(_WIN32) && defined(__i386__)
+struct FloatMode {
+    // Retain only MXCSR control bits 6..15. This keeps both control words
+    // within the existing Win32 geometry plan's four-byte field.
+    unsigned short x87=0,sse=0;
+    static FloatMode current() noexcept{
+        FloatMode mode;
+        asm volatile("fnstcw %0":"=m"(mode.x87));
+#if defined(__SSE2__)
+        mode.sse=static_cast<unsigned short>(_mm_getcsr()&0xffc0u);
+#endif
+        return mode;
+    }
+    bool operator==(const FloatMode& m)const{return x87==m.x87&&sse==m.sse;}
+    bool operator!=(const FloatMode& m)const{return !(*this==m);}
+};
+
+// Reused pool threads can have different rounding, precision and denormal
+// modes. Apply the submitting thread's mode for each independent range and
+// restore the worker's state even when a failed range needs a serial retry.
+class ScopedFloatMode {
+    unsigned char environment[28];
+#if defined(__SSE2__)
+    unsigned saved=_mm_getcsr();
+#endif
+public:
+    explicit ScopedFloatMode(const FloatMode& mode)noexcept{
+        asm volatile("fnstenv %0; fnclex; fldcw %1":"=m"(environment):"m"(mode.x87):"memory");
+#if defined(__SSE2__)
+        _mm_setcsr(mode.sse);
+#endif
+    }
+    ScopedFloatMode(const ScopedFloatMode&)=delete;
+    ScopedFloatMode& operator=(const ScopedFloatMode&)=delete;
+    ~ScopedFloatMode(){
+#if defined(__SSE2__)
+        _mm_setcsr(saved);
+#endif
+        asm volatile("fldenv %0"::"m"(environment):"memory");
+    }
+};
+template<class Work> RangeResult parallelFloatRanges(System& pool,std::size_t count,std::size_t grain,const Work& work){
+    const auto mode=FloatMode::current();
+    return parallelRanges(pool,count,grain,[&](std::size_t first,std::size_t end){
+        ScopedFloatMode restore(mode);
+        work(first,end);
+    });
+}
+#endif
 }

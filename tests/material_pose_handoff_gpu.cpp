@@ -12,7 +12,10 @@ bool northlightLocalPoseHandoff=true; // Only the test overlay adds a policy con
 struct DisplacementStateTestAccess {
     static void frame(NorthlightAutoDisplacement& p,uint64_t frame){p.gpuScene->setFrame(frame);}
     static void refuseShared(NorthlightAutoDisplacement& p){p.envelopeBudget.maxOperations=0;p.poseEnvelopes.chargeCheapPreparation(UINT64_MAX);}
-    static bool registered(const NorthlightAutoDisplacement& p,IDirect3DVertexShader9* s){return p.materials.find(s)!=p.materials.end()&&p.materials.at(s).envelopeSkin&&p.materials.at(s).rangeKind==NorthlightModelNormalRange::Envelope;}
+    static bool registered(const NorthlightAutoDisplacement& p,IDirect3DVertexShader9* s){
+        const auto shader=p.materials.find(s);
+        return shader!=p.materials.end()&&shader->second.envelopeSkin&&shader->second.rangeKind==NorthlightModelNormalRange::Envelope;
+    }
     static unsigned scan(const NorthlightAutoDisplacement& p){return p.poseVerticesThisFrame;}
     static auto& sources(NorthlightAutoDisplacement& p){return p.snapshots;}
     static auto* geometry(NorthlightAutoDisplacement& p){return &p.gpuScene->materials;}

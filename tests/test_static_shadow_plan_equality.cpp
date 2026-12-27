@@ -81,34 +81,37 @@ static std::shared_ptr<Snapshot> finish(std::shared_ptr<Snapshot> s,bool prepare
  if(prepared){for(size_t i=0;i<s->placements.size();++i)s->placementGroups[s->placements[i].modelKey].push_back(i);s->preparedIdentity=s.get();s->geometryRevision=geometry;}
  return s;
 }
-struct Pair {IDirect3DDevice9 fd,rd;GpuCache fast,reference;Pair(GpuCache::Limits l,bool strict):fast(l),reference(l){reference.referencePlans();if(strict)fast.roundRobinPlans();else fast.selfCheckPlans();fd.captureTransforms=rd.captureTransforms=true;}};
-// The generator emits one triangle per section. The fast plan can share
-// an instance span and draw adjacent opaque sections in one indexed call.
-// Recover the original section-major order without sorting any records.
-using Records=std::vector<IDirect3DDevice9::DrawRecord>;
-static Records sectionRecords(const Records& draws){
- Records result;
- for(size_t begin=0;begin<draws.size();){
-  const auto& first=draws[begin];assert(first.primitives);
-  size_t end=begin+1;
+// Every batch in model() is exactly one triangle. Shared instance data can
+// combine adjacent opaque batches into a single draw. Expand the physical
+// commands in batch order first, then instance order. Neither a missing
+// instance nor an unrelated join may be hidden by sorting the results.
+static size_t expandOpaque(IDirect3DDevice9& device,const std::vector<unsigned>& counts,uint64_t merged){
+ const auto& records=device.drawnRecords;
+ size_t cursor=0,expanded=0;
+ std::vector<IDirect3DDevice9::DrawRecord> logical;
+ for(unsigned count:counts){
+  assert(count&&cursor+count<=records.size());
+  const auto& first=records[cursor];
+  assert(first.primitives&&first.primitives<=6);
   if(first.primitives>1){
-   assert(first.pixel==kStaticCasterOpaquePSShader[0]||first.pixel==kStaticCasterOpaqueFastPSShader[0]);
-   while(end<draws.size()){
-    const auto& next=draws[end];
-    if(next.vertices!=first.vertices||next.indices!=first.indices||next.pixel!=first.pixel||
-       next.firstIndex!=first.firstIndex||next.primitives!=first.primitives)break;
-    ++end;
-   }
+   assert(!first.scissorTest&&(first.pixel==kStaticCasterOpaquePSShader[0]||first.pixel==kStaticCasterOpaqueFastPSShader[0]));
+   expanded+=first.primitives-1;
   }
-  for(unsigned section=0;section<first.primitives;++section)for(size_t i=begin;i<end;++i){
-   auto record=draws[i];record.firstIndex+=section*3;record.primitives=1;result.push_back(record);
+  for(unsigned p=0;p<first.primitives;++p)for(unsigned j=0;j<count;++j){
+   auto row=records[cursor+j];
+   assert(row.vertices==first.vertices&&row.indices==first.indices);
+   assert(row.firstIndex==first.firstIndex&&row.primitives==first.primitives&&row.pixel==first.pixel);
+   row.firstIndex+=p*3;row.primitives=1;logical.push_back(row);
   }
-  begin=end;
+  cursor+=count;
  }
- return result;
+ assert(cursor==records.size()&&expanded==merged);
+ device.drawnRecords.swap(logical);
+ return expanded;
 }
+struct Pair {IDirect3DDevice9 fd,rd;GpuCache fast,reference;Pair(GpuCache::Limits l,bool strict):fast(l),reference(l){reference.referencePlans();if(strict)fast.roundRobinPlans();else fast.selfCheckPlans();fd.captureTransforms=rd.captureTransforms=true;}};
 int main(){
- size_t bounds=0;
+ size_t bounds=0,expanded=0;
  for(unsigned trial=0;trial<2000000;++trial){float m[16];const float e=random(1,89)*.01745329252f,z=random(-3.14f,3.14f);const Vec3 c{random(-17000,17000),random(-17000,17000),random(-3000,3000)};
   NorthlightWorldMath::shadowMatrix(c,{std::cos(e)*std::cos(z),std::cos(e)*std::sin(z),std::sin(e)},random(10,300),m);
   const unsigned bad=pick(64);if(bad==0)m[pick(16)]=NAN;else if(bad==1)m[pick(16)]=INFINITY;else if(bad==2)m[3+4*pick(3)]=1e-7f;else if(bad==3)m[15]=.999f;
@@ -164,11 +167,18 @@ int main(){
     if(x!=y){size_t k=0;while(k<x.size()&&k<y.size()&&x[k]==y[k])++k;std::cerr<<"DBG trial="<<trial<<" strict="<<strict<<" op="<<op<<" byte="<<k<<" sizes="<<x.size()<<"/"<<y.size()<<"\n";}
     assert(x==y);assert(pair.fast.planReady(m));assert(pair.fast.signature(m)==pair.reference.signature(m));++compared;planBytes+=x.size();}
    if(!pick(3)){const float* m=matrices[pick(unsigned(matrices.size()))].data();pair.fd.drawnRecords.clear();pair.rd.drawnRecords.clear();
+    std::vector<unsigned> fastCounts,referenceCounts;
+    pair.fd.instanceCounts=&fastCounts;pair.rd.instanceCounts=&referenceCounts;
+    const auto fastPrev=pair.fast.stats().mergedDraws,referencePrev=pair.reference.stats().mergedDraws;
     assert(pair.fast.draw(&pair.fd,m)==pair.reference.draw(&pair.rd,m));
-    const auto sections=sectionRecords(pair.fd.drawnRecords);
+    pair.fd.instanceCounts=pair.rd.instanceCounts=nullptr;
+    physicalRecords+=pair.fd.drawnRecords.size();
+    expanded+=expandOpaque(pair.fd,fastCounts,pair.fast.stats().mergedDraws-fastPrev);
+    expanded+=expandOpaque(pair.rd,referenceCounts,pair.reference.stats().mergedDraws-referencePrev);
+    const auto& sections=pair.fd.drawnRecords;
     assert(sections.size()==pair.rd.drawnRecords.size());
     for(size_t i=0;i<sections.size();++i){const auto& a=sections[i];const auto& b=pair.rd.drawnRecords[i];assert(a.transform==b.transform&&a.firstIndex==b.firstIndex&&a.pixel==b.pixel&&a.primitives==b.primitives);}
-    drawRecords+=sections.size();physicalRecords+=pair.fd.drawnRecords.size();
+    drawRecords+=sections.size();
     GpuCache::ContentRecord ra,rb;pair.fast.record(m,ra);pair.reference.record(m,rb);assert(ra.valid==rb.valid&&ra.slices.size()==rb.slices.size());
     for(size_t i=0;i<ra.slices.size();++i)assert(ra.slices[i].key==rb.slices[i].key&&ra.slices[i].signature==rb.slices[i].signature&&ra.slices[i].revision==rb.slices[i].revision);}
   }
@@ -176,6 +186,6 @@ int main(){
   ++scenes;pair.fast.reset();pair.reference.reset();
  }
  assert(physicalRecords<drawRecords); // Ensure the randomized run exercised a merged span.
- assert(FakeResource::alive==0);
+ assert(FakeResource::alive==0&&expanded>0);
  std::cout<<"plan equality: "<<bounds<<" bounds tests equal to 0.3.136, "<<scenes<<" randomized scenes, "<<compared<<" field-identical plans ("<<planBytes/1024<<" KiB), "<<drawRecords<<" identical section records from "<<physicalRecords<<" submitted instances, "<<selfChecks<<" in-cache self-checks without mismatch; builds fast="<<fastBuilds<<" reference="<<referenceBuilds<<" ms fast="<<fastMs<<" reference="<<referenceMs<<"\n";
 }

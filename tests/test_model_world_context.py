@@ -31,7 +31,7 @@ def method(file, signature):
 MODEL = method('src/world/world_renderer.h', 'bool modelContext(')
 MENU = method('src/world/world_renderer.h', 'bool menuContext(')
 BEFORE = method('src/proxy/renderer.cpp', 'void beforeDraw(')
-ORDINARY = method('src/proxy/renderer.cpp', 'bool ordinaryActor(')
+ORDINARY = method('src/proxy/renderer.cpp', 'bool ordinaryHdrActor(') + '\n' + method('src/proxy/renderer.cpp', 'bool ordinaryActor(')
 MATERIAL = method('src/water/auto_bump_renderer.h', 'bool ordinaryModel(')
 TERRAIN_DEPTH = method('src/proxy/renderer.cpp', 'void beginTerrainDepth(')
 PROJECTION = method('src/proxy/renderer.cpp', 'bool readProjection(')
@@ -86,7 +86,8 @@ struct Ext {
     HRESULT GetViewport(D3DVIEWPORT9* p){*p=vp;return S_OK;}
     HRESULT GetRenderState(D3DRENDERSTATETYPE t,DWORD* p){*p=t==D3DRS_ZENABLE?z:t==D3DRS_ZFUNC?zf:0;return states?S_OK:E_FAIL;}
     bool peekPixelShader(IDirect3DPixelShader9*& p){p=nullptr;return true;}
-    bool peekRenderTarget(DWORD,IDirect3DSurface9*&){return false;}
+    IDirect3DSurface9* target=nullptr;
+    bool peekRenderTarget(DWORD,IDirect3DSurface9*& out){out=target;return target!=nullptr;}
     HRESULT GetPixelShader(IDirect3DPixelShader9** p){*p=nullptr;return E_FAIL;}
 };
 struct World {
@@ -147,7 +148,7 @@ struct Device {
     static constexpr unsigned SsaoView=6;
     unsigned worldDebug=0;
     bool contactAO=true;
-    bool ortho=false,uiInputs=false,backTarget=true;struct {bool active=false;} hdr;
+    bool ortho=false,uiInputs=false,backTarget=true;struct {bool active=false,dxvk=false,stream=false;D3DPRESENT_PARAMETERS logical{};} hdr;
     bool orthographicUiGeometry(){return ortho;}bool hdrUiInputs(){return uiInputs;}
     bool hdrBackTarget(){return backTarget;}
     unsigned terrainDraws=0,projectionRejects=0,earlyResolveUndone=0,earlyResolveUndoneTotal=0,uiDraws=0,uiAfterTerrain=0,frame=0,drawCalls=0,binds=0,allocations=0;
@@ -180,6 +181,10 @@ struct OpaqueTest : Device {
     bool streamStats=true,indexedPairGate=false,particlePairGate=false,hdrSkyReplaying=false,hdrUiPhase=false;
     bool auroraDrawProven=false,questMarkerDraw=false,spellTraceFrame=false,failed=false,enabled=true;
     bool nativeLocalDomain=true,debugMode=false,diagnostic=false;
+    bool backendX86Dxvk32=false,hdrWorldSeen=false,hdrRainDraw=false,worldBand=false;
+    IDirect3DSurface9* hdrLegacyBack=nullptr;
+    struct {bool learned=false;bool isBoundary(std::uintptr_t,unsigned)const{return learned;}} uiFallback;
+    bool knownWorldViewport()const{return worldBand;}
     bool diagnostics()const{return diagnostic;}
     struct Gate {bool on=false;bool ready()const{return on;}bool active()const{return on;}} skyPlanet,effectCoverage;
     struct Draw {struct {IDirect3DVertexShader9* p=nullptr;} shader;} draw,*hybridNormalDraw=&draw;
@@ -229,7 +234,29 @@ struct OpaqueTest : Device {
                         &hdr.active,&indexedPairGate,&particlePairGate,&questMarkerDraw}){
             *gate=true;assert(!ordinaryActor());*gate=false;
         }
-        material.modes[3]=3;assert(!ordinaryActor());material.modes[3]=1;
+        material.modes[3]=3;assert(!ordinaryActor());
+        hdr.active=hdr.dxvk=hdr.stream=backendX86Dxvk32=hdrWorldSeen=worldBand=true;
+        selectedBackend=Kind::Dxvk;
+        state.target=hdrLegacyBack=reinterpret_cast<IDirect3DSurface9*>(1);
+#if defined(_WIN32) && defined(__i386__)
+        assert(ordinaryActor());
+        for(bool* gate:{&hdr.dxvk,&hdr.stream,&hdrWorldSeen,&hdrAtUiBoundary,&hdrSkyReplaying,&hdrUiPhase,
+                        &uiFallback.learned,&backendX86Dxvk32,&hdrRainDraw,&worldBand,&drawUiHashVS,&gateFrame,
+                        &material.displacement.on,&material.parallax.on,&material.directInputs,&effectCoverage.on,
+                        &mirrorState.vertexShaderKnown,&mirrorState.valid,&vc.skinned,&diagnostic}){
+            *gate=!*gate;assert(!ordinaryActor());*gate=!*gate;
+        }
+        for(unsigned tag:{2u,4u}){vc.entry=tag;assert(!ordinaryActor());}vc.entry=0;
+        hdr.logical.MultiSampleType=D3DMULTISAMPLE_2_SAMPLES;assert(!ordinaryActor());
+        hdr.logical.MultiSampleType=D3DMULTISAMPLE_NONE;
+        state.target=nullptr;assert(!ordinaryActor());
+        state.target=reinterpret_cast<IDirect3DSurface9*>(2);assert(!ordinaryActor());state.target=hdrLegacyBack;
+        material.fusedM2.originalVertex=nullptr;assert(!ordinaryActor());material.fusedM2.originalVertex=vs;
+        material.modes[3]=2;assert(!ordinaryActor());material.modes[3]=1;assert(ordinaryActor());
+#else
+        assert(!ordinaryActor());
+#endif
+        hdr.active=false;material.modes[3]=1;
         material.singleSampleBatch=true;material.deferred.insert(1);assert(!ordinaryActor());
         material.drawDeferred=true;assert(ordinaryActor());
     }

@@ -53,6 +53,11 @@ class NorthlightAutoDisplacement {
     NorthlightMaterialProfile* profile=nullptr;
     friend struct DisplacementStateTestAccess;
     using Program=NorthlightActorDeformation::Program;
+#if defined(_WIN32) && defined(__i386__)
+    NorthlightJobs::System* geometryJobs=nullptr;
+#else
+    static constexpr NorthlightJobs::System* geometryJobs=nullptr;
+#endif
     using Mesh=NorthlightDrawSnapshot::Mesh;
     using Height=NorthlightDisplacementGeometry::Height;
     struct Shader {IDirect3DVertexShader9* patched=nullptr,*source=nullptr,*gpu=nullptr;NorthlightDisplacementPatch::Binding binding,gpuBinding;NorthlightWmoVertexColor::Layout color;bool pending=false,skinned=false;std::vector<uint32_t> modelPosition;std::vector<unsigned> modelRows;unsigned modelInfluences=0;};
@@ -114,7 +119,39 @@ class NorthlightAutoDisplacement {
     NorthlightShaderLookup::MaterialTable<IDirect3DVertexShader9*,Material> materials;
     std::vector<Texture>& textures=geometry.textures;
     std::unordered_map<const Mesh*,Bounds> bounds;
+#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+    // Upper nibble counts residents, lower nibble XORs four-bit address tags.
+    // Only empty buckets or singletons with a different tag prove absence.
+    // Saturation is sticky until clear. No owner or address is retained.
+    // A possible hit still needs the map and weak-owner check. The LRU links
+    // and unlinks exactly once per map entry. Touch only changes the order.
+    struct BoundsOrder {
+        NorthlightIntrusiveLRU::List<Bounds> order;
+        static constexpr unsigned Bits=14;
+        std::array<uint8_t,1u<<Bits> counts{};
+        static unsigned bucket(const Mesh* key)noexcept{
+            return (uint32_t(uintptr_t(key)>>3)*0x9e3779b9u)>>(32-Bits);
+        }
+        static unsigned tag(const Mesh* key)noexcept{return (uintptr_t(key)>>5)&15;}
+        bool absent(const Mesh* key)const noexcept{
+            const unsigned v=counts[bucket(key)];
+            return v<32&&v!=(16|tag(key));
+        }
+        void append(Bounds& b)noexcept{
+            auto& count=counts[bucket(b.key)];if(count<240)count=uint8_t((count+16)^tag(b.key));
+            order.append(b);
+        }
+        void remove(Bounds& b)noexcept{
+            auto& count=counts[bucket(b.key)];if(count<240)count=uint8_t((count-16)^tag(b.key));
+            order.remove(b);
+        }
+        void clear()noexcept{order.clear();counts.fill(0);}
+        Bounds* oldest()const noexcept{return order.oldest();}
+        void touch(Bounds& b)noexcept{order.touch(b);}
+    } boundsLRU;
+#else
     NorthlightIntrusiveLRU::List<Bounds> boundsLRU;
+#endif
     NorthlightReplayBounds::EnvelopeCache poseEnvelopes{true,[] {
         const char* value=std::getenv("NORTHLIGHT_TEST_POSE_CERTIFICATES");
         return value&&std::strcmp(value,"512")==0;
@@ -248,6 +285,9 @@ class NorthlightAutoDisplacement {
     unsigned earlyPoseBudgetRejects=0;
     unsigned poseKernelVertices[4]={},poseByteIndexVertices=0; // Completed fallback vertices, by evaluator (not budget refusals).
     auto cachedBounds(const std::shared_ptr<const Mesh>& source){
+#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+        if(boundsLRU.absent(source.get())){++boundsMisses;return bounds.end();}
+#endif
         auto found=bounds.find(source.get());
         // Weak ownership avoids charging/retaining full geometry for a tiny bound.
         // Control-block identity still rejects expired snapshots and address reuse.
@@ -564,6 +604,9 @@ class NorthlightAutoDisplacement {
         const float a=range*range,b=a*.5625f;controls[3][0]=strength;controls[3][1]=-1/(a-b);controls[3][2]=a/(a-b);controls[3][3]=0;return true;
     }
 public:
+#if defined(_WIN32) && defined(__i386__)
+    void setGeometryJobs(NorthlightJobs::System* pool){geometryJobs=pool;}
+#endif
 #ifdef NORTHLIGHT_M2_RECEIVER
     void indexReplayShaders(bool active,unsigned& probes,unsigned& hits){
         shaders.enableIndex(active,probes,hits);materials.enableIndex(active,probes,hits);
@@ -1315,7 +1358,7 @@ public:
             Mesh output;
             {
                 P::Scope subdivide(profile,P::Subdivide);
-                if(!NorthlightDisplacementGeometry::build(*source,elements,count,uv,first,factor,domain==1,u==D3DTADDRESS_CLAMP,v==D3DTADDRESS_CLAMP,output,second,second?&uv1:nullptr,second?&weights:nullptr,shader->second.influences,gpuHeight!=nullptr,color,preferMidpoints)){++meshRejected;return false;}
+                if(!NorthlightDisplacementGeometry::build(*source,elements,count,uv,first,factor,domain==1,u==D3DTADDRESS_CLAMP,v==D3DTADDRESS_CLAMP,output,second,second?&uv1:nullptr,second?&weights:nullptr,shader->second.influences,gpuHeight!=nullptr,color,preferMidpoints,geometryJobs)){++meshRejected;return false;}
                 subdivide.work(output.primitiveCount,output.byteSize());
             }
             if(profile)profile->count(P::GeometryBuilt);
@@ -1344,14 +1387,25 @@ public:
         entry->height=gpuHeight;if(gpuHeight)gpuHeight->AddRef();
         entry->source=source;entry->sourceDecl=decl.p;entry->sourceDecl->AddRef();entry->texture=static_cast<IDirect3DTexture9*>(tex.p);entry->texture->AddRef();entry->texture1=static_cast<IDirect3DTexture9*>(tex1.p);if(entry->texture1)entry->texture1->AddRef();entry->detail=detail;entry->program=shader->second.id;entry->domain=domain;entry->material=material;entry->uvConstants=uvScratch;entry->address=address;entry->heightVersion=revision;entry->heightVersion1=revision1;entry->used=++clock;entry->baseFrame=uint64_t(frames)+1;current=entry.get();userDraw=args.vertices!=nullptr;indexedUserDraw=userDraw&&args.draw.indexed;retain(std::move(entry));if(!shared)++builds;return true;
     }
+    static bool sameOverlayRange(const NorthlightDrawSnapshot::Draw& a,const NorthlightDrawSnapshot::Draw& b){
+        return a.primitives==b.primitives&&a.start==b.start&&a.vertices==b.vertices&&
+               a.minimum==b.minimum&&a.base==b.base&&a.topology==b.topology;
+    }
+    // A synchronized overlay requires the same indexed range. A possible
+    // match still needs the original program, source and pose checks.
+    bool possibleOverlay(const NorthlightDrawSnapshot::Draw& draw)const{
+        return std::any_of(modelOverlays.rbegin(),modelOverlays.rend(),
+            [&](const auto& item){return sameOverlayRange(item->draw,draw);});
+    }
     bool prepareModelOverlay(IDirect3DVertexShader9* original,const Args& args){
         if(modelOverlays.empty()||args.vertices||!args.draw.indexed||args.draw.topology!=D3DPT_TRIANGLELIST)return false;
         auto shader=shaders.find(original);if(shader==shaders.end()||shader->second.modelPosition.empty())return false;
         DWORD z=0,write=0,blend=0;
         // Blend factors change colour, not the surface an attached effect follows.
         if(FAILED(d->GetRenderState(D3DRS_ZENABLE,&z))||FAILED(d->GetRenderState(D3DRS_ZWRITEENABLE,&write))||FAILED(d->GetRenderState(D3DRS_ALPHABLENDENABLE,&blend))||!z||write||!blend)return false;
-        const auto matches=[&](const std::unique_ptr<ModelOverlay>& item){const auto& a=item->draw;const auto& b=args.draw;
-            return a.topology==b.topology&&a.base==b.base&&a.minimum==b.minimum&&a.vertices==b.vertices&&a.start==b.start&&a.primitives==b.primitives&&item->position==shader->second.modelPosition;};
+        const auto matches=[&](const std::unique_ptr<ModelOverlay>& item){
+            return sameOverlayRange(item->draw,args.draw)&&item->position==shader->second.modelPosition;
+        };
         const auto first=std::find_if(modelOverlays.rbegin(),modelOverlays.rend(),matches);
         if(first==modelOverlays.rend()){++modelOverlayPreflightRejected;return false;}
         NorthlightDrawSnapshot::Ref<IDirect3DVertexDeclaration9> decl;if(FAILED(d->GetVertexDeclaration(decl.out()))||!decl.p)return false;
@@ -1404,5 +1458,15 @@ public:
         return hr;
     }
     template<class Draw> HRESULT draw(Draw original,bool native=false){return drawBound(original,native,[&](unsigned vertices,unsigned primitives,IDirect3DVertexShader9*){return d->DrawIndexedPrimitive(D3DPT_TRIANGLELIST,0,0,vertices,0,primitives);});}
-    template<class Submit> bool deferModelOverlay(Submit submit){if(!preparedModelOverlay())return false;bool called=false,accepted=false;drawBound([]{return D3D_OK;},false,[&](unsigned vertices,unsigned primitives,IDirect3DVertexShader9*){called=true;accepted=submit(vertices,primitives);return D3D_OK;});if(called&&accepted)++modelOverlayDeferred;return called&&accepted;}
+    template<class Submit> bool deferModelOverlay(Submit submit){
+        if(!preparedModelOverlay())return false;
+        bool accepted=false;
+        drawBound([]{return D3D_OK;},false,[&](unsigned vertices,unsigned primitives,IDirect3DVertexShader9*){
+            // drawBound holds the exact binding until submit returns.
+            accepted=submit(vertices,primitives,current->height,activeNativeDisplacement->sampler);
+            return D3D_OK;
+        });
+        if(accepted)++modelOverlayDeferred;
+        return accepted;
+    }
 };

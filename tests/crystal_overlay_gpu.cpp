@@ -58,19 +58,19 @@ int main(int argc,char** argv){
             ok(d->SetRenderState(D3DRS_ZWRITEENABLE,FALSE));ok(d->SetRenderState(D3DRS_ZFUNC,D3DCMP_EQUAL));const auto reference=count([&]{return g.draw(native);});assert(reference>100);
             ok(d->SetRenderState(D3DRS_ALPHABLENDENABLE,TRUE));ok(d->SetRenderState(D3DRS_SRCBLEND,D3DBLEND_SRCALPHA));ok(d->SetRenderState(D3DRS_DESTBLEND,D3DBLEND_INVSRCALPHA));
             for(unsigned j=1;j<3;++j){ok(d->SetVertexShader(shaders[j]));ok(d->SetRenderState(D3DRS_DESTBLEND,j==2&&variant==11?D3DBLEND_ONE:D3DBLEND_INVSRCALPHA));const auto unsynced=count(native);negative+=unsynced!=reference;bump.beginDraw();bump.capture(shaders[j],native,false,&args);assert(g.preparedModelOverlay());const auto synced=count([&]{return bump.geometryDraw(native,true);});assert(synced==reference);layer.beginFrame(false);const auto deferred=count([&]{
-                const bool queued=bump.deferModelOverlay([&](unsigned vertices,unsigned primitives){
+                const bool queued=bump.deferModelOverlay([&](unsigned vertices,unsigned primitives,IDirect3DTexture9* height,unsigned sampler){
                     auto draw=NorthlightSpellLayer::DrawArgs::indexed(D3DPT_TRIANGLELIST,0,0,vertices,0,primitives);
                     draw.psMajor=3;draw.deviceStateOnly=true;
-                    return layer.defer(draw,target,depth,NorthlightSpellLayer::SubAdditive);
+                    assert(bool(height)==bool(gpu));
+                    if(height){
+                        // Without the exact private binding, a render target still stays in place.
+                        const auto rejected=layer.frameCounters().rtInPlace;
+                        assert(!layer.defer(draw,target,depth,NorthlightSpellLayer::SubAdditive));
+                        assert(layer.frameCounters().rtInPlace==rejected+1&&layer.armed()&&layer.pending()==0);
+                    }
+                    return layer.defer(draw,target,depth,NorthlightSpellLayer::SubAdditive,{height,sampler});
                 });
-                assert(mirrorEntries==0);
-                if(!queued){
-                    // GPU displacement samples a mutable height render target.
-                    // SpellLayer must keep this draw in place while staying armed.
-                    assert(gpu&&layer.frameCounters().rtInPlace==1&&layer.armed()&&layer.pending()==0);
-                    return bump.geometryDraw(native,true);
-                }
-                assert(layer.pending()==1);
+                assert(queued&&mirrorEntries==0&&layer.pending()==1);
                 layer.replay();
                 assert(layer.pending()==0&&layer.frameCounters().replaySkipped==0);
                 return D3D_OK;

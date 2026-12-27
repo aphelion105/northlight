@@ -154,6 +154,10 @@
 #include "fog_cloud_noise.h"
 #include "gpu_budget.h" // 0.3.200 (gpu budget)
 #include "job_system.h" // 0.3.200 (jobs)
+#include "worker_description_windows.h"
+#if defined(_WIN32) && defined(__i386__)
+#include "replay_worker_budget.h"
+#endif
 #include "parallel_ranges.h"
 #include "point_shadow_tags.h"
 #include "crowd_shadow_choice.h"
@@ -1025,6 +1029,9 @@ private:
     std::vector<NorthlightReplayShadowPolicy::Candidate> shadowCandidates;
     unsigned minSkinnedShadowTriangles=0,captureBudgetMiB=32,actorShadowBudgetMiB=0;bool shadowFateDiagnostics=false;
     NorthlightActorDeformation::RigidBoneCache smallShadowBones{256}; // Render-thread owner; preparation has its own cache.
+#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+    unsigned geometryBuildLanes=0; // Written by loadQuality before the worker starts.
+#endif
     NorthlightQuality::Settings quality; /* northlight-quality.ini; Settings{} is the full-quality default */
     std::unique_ptr<NorthlightWeatherShelter::Worker> weatherShelter;
     bool weatherShelterUnavailable=false;
@@ -1743,6 +1750,15 @@ private:
         try{std::istringstream a(NorthlightQuality::narrow(own)),b(NorthlightQuality::narrow(old));quality=NorthlightQuality::load(hasOwn?&a:nullptr,hasOld?&b:nullptr,problems);}
         catch(...){quality=NorthlightQuality::Settings{};problems.assign(1,"allocation failure; full-quality defaults");}
         if(NorthlightQuality::bigEndianUtf16(own)||NorthlightQuality::bigEndianUtf16(old))problems.push_back("UTF-16 big-endian file not supported; save as UTF-8 or ANSI");
+#if defined(_WIN32) && defined(__i386__)
+        if(problems.empty()){
+            const auto topology=NorthlightJobs::processTopology();
+#if !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+            geometryBuildLanes=NorthlightJobs::geometryBuildLanes(quality,topology);
+#endif
+            NorthlightJobs::defaultSolverThreads(quality,topology);
+        }
+#endif
         logf("QUALITY %s file=%s legacyShadowExperiment=%s problems=%zu",NorthlightQuality::describe(quality).c_str(),hasOwn?"northlight-quality.ini":"absent",hasOld?"read":"absent",problems.size());
         for(size_t i=0;i<problems.size()&&i<32;++i)logf("QUALITY warning %s",problems[i].c_str());
         // 0.3.158: ActorShadows=0 forces the replay-derived keys off before anything reads them.
@@ -1892,6 +1908,9 @@ public:
 
         // Drain workers before invalidating the replay inputs they can read.
         staticCasters.settle();
+#if defined(_WIN32) && defined(__i386__)
+        directionalCacheMesh.releaseDirtyProjections();
+#endif
         rigidMemoryClear();
         admission.reset();admissionOn=false;gatedBodies.clear();
         prepareQuiesce();
@@ -2263,6 +2282,9 @@ public:
         }
         reclaimInactiveCasters();
         updateRecoveryCacheLimits();
+#if defined(_WIN32) && defined(__i386__)
+        if(!staticDirtyPool())directionalCacheMesh.releaseDirtyProjections();
+#endif
         if(++resourceMemoryProfileFrames%600==1)profileResourceMemory();
     }
     bool screenReady()const{return valid&&!failed&&!workerFault();}
@@ -4684,10 +4706,21 @@ public:
     NorthlightJobs::System replayJobs_;bool replayJobsTried_=false;
     struct JobJoin {NorthlightJobs::System& s;NorthlightJobs::Counter& c;~JobJoin(){s.wait(c);c.clearFailure();}}; /* every kicked job is joined before render() returns */
     bool jobsOn()const{return quality.replayJobs!=0&&replayJobs_.started();}
+#if defined(_WIN32) && defined(__i386__)
+    // Borrowed only for synchronous CPU preparation. Device destroys its
+    // material owner before this world, and relatches on settings changes.
+    NorthlightJobs::System* geometryJobs(){return jobsOn()?&replayJobs_:nullptr;}
+#endif
     bool jobsStart(){
         if(quality.replayJobs&&!replayJobsTried_){replayJobsTried_=true;
             const unsigned cores=NorthlightStream::cores(); /* the replay thread excluded while the stream runs */
-            if(replayJobs_.start(cores))logf("JOBS workers=%u cores=%u",replayJobs_.workers(),cores);
+#if defined(_WIN32) && defined(__i386__)
+            const auto workers=NorthlightJobs::replayWorkers(cores,NorthlightJobs::processTopology());
+            const bool started=replayJobs_.startWithWorkers(workers,[]() noexcept{NorthlightWorker::describe(L"Northlight effects");});
+#else
+            const bool started=replayJobs_.start(cores);
+#endif
+            if(started)logf("JOBS workers=%u cores=%u",replayJobs_.workers(),cores);
             else logf("JOBS unavailable: no worker thread; the per-frame work stays on the renderer thread");}
         return jobsOn();
     }
@@ -4700,7 +4733,56 @@ public:
     // 0.3.217 (jobs): the first rendering slot's own job may be kicked earlier, before its static and terrain draws, but only when the
     // bounds worker has already finished (replayCullKickOwn): the join then does not wait, and the later slots still go at the old join.
     struct ReplayCull {WorldRenderer* r=nullptr;int slot=0;bool kicked=false;float matrix[16]={},cached[16]={};std::vector<uint8_t> flags;NorthlightJobs::Counter done;
-        void operator()(){r->replayCullWork(*this);}};
+#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+        // Optional work after culling. Publish only a finished prefix, through the same job counter.
+        struct ActorInset {
+            std::vector<float> extents;
+            size_t count=0,ready=0;
+            float matrix[16]={};
+            bool prepared=false;
+            NorthlightJobs::FloatMode mode;
+            std::thread::id owner;
+            std::atomic<bool> stop{false};
+            void capture(const float* current,bool fast,size_t n,unsigned workers){
+                count=ready=0;
+                // On pressure or a disabled source the owner passes no matrix.
+                // The preceding frame has already joined every cull.
+                if(!current){std::vector<float>().swap(extents);return;}
+                if(workers<2||n<1024||n>16384)return;
+                mode=NorthlightJobs::FloatMode::current();
+                // Some projected replays may be discarded by static proofs before the serial test.
+                if((mode.x87&63)!=63||(mode.sse&0x1f80)!=0x1f80)return;
+                count=n;prepared=fast;std::memcpy(matrix,current,sizeof matrix);
+                owner=std::this_thread::get_id();stop.store(false,std::memory_order_relaxed);
+            }
+            template<class Packets> void project(const Packets& packets){
+                if(!count||count!=packets.size()||stop.load(std::memory_order_relaxed)||owner==std::this_thread::get_id())return;
+                try{extents.resize(count);}catch(const std::bad_alloc&){return;}
+                NorthlightJobs::ScopedFloatMode restore(mode);
+                const NorthlightActorShadowMap::InsetProjection projection(matrix,prepared);
+                while(ready<count&&!stop.load(std::memory_order_relaxed)){
+                    const size_t end=std::min(count,ready+64);
+                    for(size_t i=ready;i<end;++i){
+                        const auto& b=packets[i]->pointBounds;
+                        extents[i]=projection.extent(b.valid,b.low,b.high,NorthlightActorShadowMap::Stay);
+                    }
+                    ready=end;
+                }
+            }
+            void cancel(){if(count)stop.store(true,std::memory_order_relaxed);}
+            size_t available(const float* current,bool fast,size_t n)const{
+                return ready&&count==n&&prepared==fast&&mode==NorthlightJobs::FloatMode::current()&&
+                       !std::memcmp(matrix,current,sizeof matrix)?ready:0;
+            }
+        } inset;
+#endif
+        void operator()(){
+            r->replayCullWork(*this);
+#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+            inset.project(r->replays);
+#endif
+        }
+    };
     ReplayCull replayCulls[4];
     void replayCullWork(ReplayCull& job){
         const size_t n=replays.size();job.flags.resize(n);const bool affine=NorthlightShadowBounds::affineLightMatrix(job.matrix);
@@ -4729,7 +4811,12 @@ public:
         job.kicked=false;const bool ok=replayJobs_.wait(job.done);job.done.clearFailure();
         return ok&&job.flags.size()==replays.size()&&!std::memcmp(job.matrix,matrix,sizeof job.matrix)&&!std::memcmp(job.cached,cached,sizeof job.cached)?job.flags.data():nullptr;
     }
-    void replayCullSettle(){for(auto& job:replayCulls)if(job.kicked){job.kicked=false;replayJobs_.wait(job.done);job.done.clearFailure();}}
+    void replayCullSettle(){for(auto& job:replayCulls)if(job.kicked){
+#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+        job.inset.cancel();
+#endif
+        job.kicked=false;replayJobs_.wait(job.done);job.done.clearFailure();
+    }}
     template<class Draw> HRESULT shadowReplayDraw(const Replay& p,Draw submit){
         return shadowReplayAlpha.draw(p.alphaMode,[&](size_t bytes){
             return admitsGrowth("shadow alpha target",bytes);
@@ -4787,7 +4874,14 @@ public:
             replayBoundsWorker.pending()&&crowdBounds->matches(rendererFrame,replays.size(),context.inverseView);
         if(!overlap){
             if(crowdBounds)crowdBounds->cancel();
+#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND)
+            // A completed preparation snapshot can drive selection even on
+            // frames where a predicted bounds pass was unavailable.
+            replayBoundsBegin(!memoryPressure&&jobsOn()&&!replayBoundsWorker.pending()&&
+                crowdChoice&&crowdChoice->pendingFor(prepareFrameSerial,replays.size()));
+#else
             replayBoundsBegin();
+#endif
         }
         if(!pipelineActive)return debug?emptyDiagnosticView(targetSurface,w,h,debug):false;
         const bool hdrMode=hdrBase&&debug==0;

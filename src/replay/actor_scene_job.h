@@ -5,6 +5,10 @@
 #include "mesh_page_key.h"
 #include <chrono>
 #include <memory>
+#include <type_traits>
+#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+#include "gi_solve_pool.h"
+#endif
 #if defined(__SSE2__)
 #include <emmintrin.h>
 #endif
@@ -86,27 +90,47 @@ struct ActorJob {
     NorthlightGI::Vec3 center;
     std::vector<Packet> packets;
     bool menu=false;
-    Result resolve(const NorthlightGI::WorldScene* previous=nullptr,const TexelKeys* previousKeys=nullptr)const{
+    Result resolve(const NorthlightGI::WorldScene* previous=nullptr,const TexelKeys* previousKeys=nullptr
+#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+                   ,NorthlightGI::SolvePool* pool=nullptr
+#endif
+                   )const{
         using namespace NorthlightGI;
         const auto resolveStart=std::chrono::steady_clock::now();double decodeMs=0;
         auto scene=std::make_unique<WorldScene>();
-        // One bounded, metadata-only cache per worker; it keeps no jobs or
-        // mutable resources alive and does not memoize any evaluated pose.
-        thread_local NorthlightActorDeformation::PreparedBindingCache bindingCache;
         const unsigned vertexLimit=menu?262144u:16384u;const float radius=menu?1024.f:48.f;
-        unsigned evaluated=0,texturesDecoded=0;std::size_t textureEncodedBytes=0;
-        std::vector<NorthlightActorDeformation::Position> positions;
-        std::vector<std::array<float,2>> uvs;
-        std::vector<WorldTriangle> triangles;
-        for(auto& packet:packets){
-            const auto& mesh=packet.meshView();if(mesh.primitiveCount==0||mesh.primitiveCount>87380||mesh.vertexCount>vertexLimit-evaluated)continue;
-            if(mesh.topology!=D3DPT_TRIANGLELIST&&mesh.topology!=D3DPT_TRIANGLESTRIP)continue;
+        unsigned texturesDecoded=0;std::size_t textureEncodedBytes=0;
+        auto admit=[&](const Packet& packet,unsigned& evaluated){
+            const auto& mesh=packet.meshView();if(mesh.primitiveCount==0||mesh.primitiveCount>87380||mesh.vertexCount>vertexLimit-evaluated)return false;
+            if(mesh.topology!=D3DPT_TRIANGLELIST&&mesh.topology!=D3DPT_TRIANGLESTRIP)return false;
             unsigned required=mesh.topology==D3DPT_TRIANGLELIST?mesh.primitiveCount*3:mesh.primitiveCount+2;
-            if(mesh.indexed?mesh.indices.size()<required:mesh.vertexCount<required)continue;
-            evaluated+=mesh.vertexCount;
+            if(mesh.indexed?mesh.indices.size()<required:mesh.vertexCount<required)return false;
+            evaluated+=mesh.vertexCount;return true;
+        };
+        auto decode=[](const NorthlightActorTexture::Snapshot& texture,WorldMaterial& m){
+            const bool decoded=NorthlightActorTexture::decode(texture.bytes.data(),texture.bytes.size(),texture.width,texture.height,texture.pitch,texture.format,m.rgba);
+            if(decoded){m.width=texture.width;m.height=texture.height;m.albedo=Vec3(1,1,1);}
+            else{m.rgba.clear();m.width=m.height=0;m.albedo=Vec3(.35f,.35f,.35f);}
+            return decoded;
+        };
+        struct Scratch {
+            std::vector<NorthlightActorDeformation::Position> positions;
+            std::vector<std::array<float,2>> uvs;
+            std::vector<WorldTriangle> triangles;
+        };
+        struct Slot {
+            const Packet* packet;
+            unsigned offset,first,count;
+            bool pending,decoded;
+        };
+        auto pose=[&](const Packet& packet,Scratch& scratch,Slot* slot){
+            // A bounded metadata cache per solver. Evaluated poses stay local.
+            thread_local NorthlightActorDeformation::PreparedBindingCache bindingCache;
+            auto& [positions,uvs,triangles]=scratch;
+            const auto& mesh=packet.meshView();
             const auto& position=packet.positionView();const auto& uv=packet.uvView();
             auto positionBindings=bindingCache.acquire(position,mesh,packet.elements.data(),packet.elements.size());
-            if(!positionBindings||!NorthlightActorDeformation::worldPositionsPrepared(position,mesh,*positionBindings,packet.constants.data(),packet.inverseView.data(),positions))continue;
+            if(!positionBindings||!NorthlightActorDeformation::worldPositionsPrepared(position,mesh,*positionBindings,packet.constants.data(),packet.inverseView.data(),positions))return;
             triangles.clear();triangles.reserve(mesh.primitiveCount);
             auto index=[&](UINT i){return mesh.indexed?mesh.indices[i]:i;};
             for(UINT triangle=0;triangle<mesh.primitiveCount;++triangle){UINT a,b,c;
@@ -116,34 +140,113 @@ struct ActorJob {
                 auto& pa=positions[a];auto& pb=positions[b];auto& pc=positions[c];
                 if(std::max({pa.x,pb.x,pc.x})<center.x-radius||std::min({pa.x,pb.x,pc.x})>center.x+radius||std::max({pa.y,pb.y,pc.y})<center.y-radius||std::min({pa.y,pb.y,pc.y})>center.y+radius||std::max({pa.z,pb.z,pc.z})<center.z-radius||std::min({pa.z,pb.z,pc.z})>center.z+radius)continue;
                 triangles.push_back({a,b,c,0});}
-            if(triangles.empty())continue;
+            if(triangles.empty())return;
             auto uvBindings=packet.hasUV?bindingCache.acquire(uv,mesh,packet.elements.data(),packet.elements.size()):nullptr;
             bool exactUV=uvBindings&&NorthlightActorDeformation::textureUVsPrepared(uv,mesh,*uvBindings,packet.constants.data(),uvs);
-            if(packet.alphaTest&&!exactUV)continue;
-            unsigned offset=unsigned(scene->vertices.size()),material=unsigned(scene->materials.size());WorldMaterial m=packet.material;
-            if(exactUV&&!packet.texture.bytes.empty()){
-                const auto& texture=packet.texture;
+            if(packet.alphaTest&&!exactUV)return;
+            WorldMaterial m=packet.material;
+            const bool pending=exactUV&&!packet.texture.bytes.empty();
+            if(slot&&pending&&packet.alphaTest&&!packet.texture.valid())return;
+            if(pending&&!slot){
                 const auto decodeStart=std::chrono::steady_clock::now();
-                const bool decoded=NorthlightActorTexture::decode(texture.bytes.data(),texture.bytes.size(),texture.width,texture.height,texture.pitch,texture.format,m.rgba);
+                const bool decoded=decode(packet.texture,m);
                 decodeMs+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-decodeStart).count();
-                if(decoded){
-                    m.width=texture.width;m.height=texture.height;m.albedo=Vec3(1,1,1);
-                    ++texturesDecoded;textureEncodedBytes+=texture.bytes.size();
-                }else{m.rgba.clear();m.width=m.height=0;m.albedo=Vec3(.35f,.35f,.35f);}
+                if(decoded){++texturesDecoded;textureEncodedBytes+=packet.texture.bytes.size();}
             }
-            if(packet.alphaTest&&m.rgba.empty())continue;
+            if(packet.alphaTest&&m.rgba.empty()&&!(slot&&pending))return;
             if(!exactUV){m.rgba.clear();m.width=m.height=0;m.albedo=Vec3(.35f,.35f,.35f);}
-            scene->materials.push_back(std::move(m));
-            const size_t vertexCount=offset+positions.size();
-            if(vertexCount>scene->vertices.capacity())scene->vertices.reserve(std::min<size_t>(vertexLimit,std::max(vertexCount,scene->vertices.capacity()*2)));
-            scene->vertices.resize(vertexCount);
-            for(unsigned j=0;j<positions.size();++j){auto& p=positions[j];auto& v=scene->vertices[offset+j];v.position=Vec3(p.x,p.y,p.z);if(exactUV){v.u=uvs[j][0];v.v=uvs[j][1];}}
-            const size_t triangleCount=scene->triangles.size()+triangles.size();
-            if(triangleCount>scene->triangles.capacity())scene->triangles.reserve(std::max(triangleCount,scene->triangles.capacity()*2));
-            for(auto t:triangles){t.v0+=offset;t.v1+=offset;t.v2+=offset;t.material=material;
-                auto& a=scene->vertices[t.v0];auto& b=scene->vertices[t.v1];auto& c=scene->vertices[t.v2];Vec3 normal=cross(b.position-a.position,c.position-a.position);
-                a.normal=a.normal+normal;b.normal=b.normal+normal;c.normal=c.normal+normal;scene->triangles.push_back(t);}
-            for(unsigned i=offset;i<scene->vertices.size();++i)scene->vertices[i].normal=normalized(scene->vertices[i].normal);
+            const unsigned offset=slot?slot->offset:unsigned(scene->vertices.size());
+            const unsigned material=slot?unsigned(&packet-packets.data()):unsigned(scene->materials.size());
+            if(slot){
+                scene->materials[material]=std::move(m);
+                slot->count=unsigned(triangles.size());slot->pending=pending;
+            }else{
+                scene->materials.push_back(std::move(m));
+                const size_t vertexCount=offset+positions.size();
+                if(vertexCount>scene->vertices.capacity())scene->vertices.reserve(std::min<size_t>(vertexLimit,std::max(vertexCount,scene->vertices.capacity()*2)));
+                scene->vertices.resize(vertexCount);
+                const size_t triangleCount=scene->triangles.size()+triangles.size();
+                if(triangleCount>scene->triangles.capacity())scene->triangles.reserve(std::max(triangleCount,scene->triangles.capacity()*2));
+            }
+            auto* vertices=scene->vertices.data()+offset;
+            for(unsigned j=0;j<positions.size();++j){auto& p=positions[j];auto& v=vertices[j];v.position=Vec3(p.x,p.y,p.z);if(exactUV){v.u=uvs[j][0];v.v=uvs[j][1];}}
+            auto* output=slot?scene->triangles.data()+slot->first:nullptr;
+            for(auto t:triangles){
+                auto& a=vertices[t.v0];auto& b=vertices[t.v1];auto& c=vertices[t.v2];Vec3 normal=cross(b.position-a.position,c.position-a.position);
+                a.normal=a.normal+normal;b.normal=b.normal+normal;c.normal=c.normal+normal;
+                t.v0+=offset;t.v1+=offset;t.v2+=offset;t.material=material;
+                if(output)*output++=t;else scene->triangles.push_back(t);
+            }
+            for(unsigned i=0;i<positions.size();++i)vertices[i].normal=normalized(vertices[i].normal);
+        };
+#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+        auto parallel=[&](){
+            if(!pool||!pool->helpers()||menu||packets.size()<8||packets.size()>64)return false;
+            // Spend the vertex budget in capture order, before pose/alpha rejection.
+            // Reserve disjoint slices in the final flat scene, not a second scene.
+            std::array<Slot,64> slots;
+            unsigned vertices=0,triangles=0,count=0;
+            for(const auto& p:packets){
+                const unsigned base=vertices;
+                if(!admit(p,vertices))continue;
+                const auto& mesh=p.meshView();
+                if(mesh.primitiveCount>32768-triangles)return false;
+                slots[count++]={&p,base,triangles,0,false,false};
+                triangles+=mesh.primitiveCount;
+            }
+            if(vertices<8192||count<8)return false;
+            scene->vertices.resize(vertices);scene->triangles.resize(triangles);scene->materials.resize(packets.size());
+            std::atomic<unsigned> next{0};
+            auto lane=[&](size_t){
+                Scratch scratch;
+                for(unsigned i;(i=next.fetch_add(1,std::memory_order_relaxed))<count;)
+                    pose(*slots[i].packet,scratch,&slots[i]);
+            };
+            pool->run(std::min(4u,pool->helpers()+1),lane);
+            std::array<unsigned,64> pending;
+            unsigned ready=0;
+            for(unsigned i=0;i<count;++i)if(slots[i].pending)pending[ready++]=i;
+            if(ready){
+                const auto start=std::chrono::steady_clock::now();
+                auto work=[&](size_t i){
+                    auto& slot=slots[pending[i]];
+                    slot.decoded=decode(slot.packet->texture,scene->materials[slot.packet-packets.data()]);
+                };
+                if(ready>1)pool->run(ready,work);else work(0);
+                decodeMs=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
+            }
+            // Only invalid packets and culled triangles leave holes. Compact
+            // forwards in capture order before hashing or publishing anything.
+            static_assert(std::is_trivially_copyable_v<WorldVertex>);
+            unsigned v=0,t=0,m=0;
+            for(unsigned i=0;i<count;++i){
+                const auto& slot=slots[i];if(!slot.count)continue;
+                const auto& p=*slot.packet;const unsigned index=unsigned(&p-packets.data());
+                if(slot.decoded){++texturesDecoded;textureEncodedBytes+=p.texture.bytes.size();}
+                if(p.alphaTest&&scene->materials[index].rgba.empty())continue;
+                if(m!=index)scene->materials[m]=std::move(scene->materials[index]);
+                const auto n=p.meshView().vertexCount;
+                if(v!=slot.offset)std::memmove(scene->vertices.data()+v,scene->vertices.data()+slot.offset,n*sizeof(WorldVertex));
+                if(v!=slot.offset||t!=slot.first||m!=index)for(unsigned j=0;j<slot.count;++j){
+                    auto tri=scene->triangles[slot.first+j];const unsigned gap=slot.offset-v;
+                    tri.v0-=gap;tri.v1-=gap;tri.v2-=gap;tri.material=m;scene->triangles[t+j]=tri;
+                }
+                v+=n;t+=slot.count;++m;
+            }
+            scene->vertices.resize(v);scene->triangles.resize(t);scene->materials.resize(m);
+            return true;
+        };
+        bool done=false;
+        try{done=parallel();}catch(const std::bad_alloc&){
+            // SolvePool joins before rethrow. Drop speculative allocations and
+            // retry the ordinary growing scene on a fragmented Win32 heap.
+            *scene={};decodeMs=0;texturesDecoded=0;textureEncodedBytes=0;
+        }
+        if(!done)
+#endif
+        {
+            unsigned evaluated=0;Scratch scratch;
+            for(const auto& packet:packets)if(admit(packet,evaluated))pose(packet,scratch,nullptr);
         }
         const auto hashStart=std::chrono::steady_clock::now();const double geometryMs=std::chrono::duration<double,std::milli>(hashStart-resolveStart).count()-decodeMs;
         TexelKeys keys;

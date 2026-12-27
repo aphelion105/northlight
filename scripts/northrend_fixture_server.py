@@ -521,11 +521,14 @@ def world(sock, session, scene, crowd_size=DEFAULT_CROWD_SIZE, return_to_menu=No
           flying=False, camera_route=None, camera_updates=None, mesh_travel=None, gameplay_benchmark=False,
           rain=False, snow=False, sand=False,
           world_minute=WORLD_MINUTE, menu_race=1, weather=None, spell_visual_kit=None, photo_mode=False,
-          stress_roster=None, stress_laps=1):
-    roster = {} if photo_mode or stress_roster is not None else scene_roster(scene, crowd_size)
+          stress_roster=None, stress_laps=1, westfall=None):
+    roster = {} if photo_mode or stress_roster is not None or westfall else scene_roster(scene, crowd_size)
     quests = QUEST_STATUS if scene == QUEST else {}
     spawn = spawn_for(scene)
     map_id, zone, _ = map_for(scene)
+    if westfall:
+        from stress_route import creature_name
+        spawn, map_id, zone = westfall.observer, 0, 40
     precipitation = weather or ('sand' if sand else 'snow' if snow else 'rain' if rain or scene in ('rain', 'shoreline') else None)
     outgoing = incoming_cipher = lambda data: data
     with sock.makefile('rb') as incoming:
@@ -656,10 +659,11 @@ def world(sock, session, scene, crowd_size=DEFAULT_CROWD_SIZE, return_to_menu=No
 
         def arm_benchmark():
             nonlocal benchmark_armed
-            if benchmark_requested and not benchmark_armed and len(named) == len(roster):
+            ready = len(named) == (len(westfall.templates) if westfall else len(roster))
+            if benchmark_requested and not benchmark_armed and ready:
                 system_message('NorthlightBenchReady')
                 benchmark_armed = True
-                print(f'BENCH_ARM actors={len(named)}', flush=True)
+                print(f'BENCH_ARM actors={westfall.count if westfall else len(named)}', flush=True)
 
         def send_camera_updates(sequence):
             if camera_updates:
@@ -726,15 +730,15 @@ def world(sock, session, scene, crowd_size=DEFAULT_CROWD_SIZE, return_to_menu=No
                 if flying:
                     send(0x343, packed_guid(1) + struct.pack('<I', 0))  # SMSG_MOVE_SET_CAN_FLY
                     print('PLAYER_FLIGHT_ENABLED', flush=True)
-                if roster:
-                    crowd = crowd_packets(roster, quests)
+                if roster or westfall:
+                    crowd = westfall.packets if westfall else crowd_packets(roster, quests)
                     for index, packet in enumerate(crowd):
                         # Give the client an update interval between bursts while
                         # the loading UI and first scene resources are active.
                         if index:
                             time.sleep(.2)
                         send(0x0A9, packet)
-                    print(spawn_record(roster, b''.join(crowd)), flush=True)
+                    print(westfall.stamp if westfall else spawn_record(roster, b''.join(crowd)), flush=True)
                 send(0x390, bytes(4))  # Time sync request.
                 if photo_mode:
                     system_message('Northlight Photo Mode. Enter .photo help in Say chat.')
@@ -786,6 +790,14 @@ def world(sock, session, scene, crowd_size=DEFAULT_CROWD_SIZE, return_to_menu=No
                     body[:6] == packed_guid(1) + struct.pack('<I', stress.visit + 1)):
                 spawn = spawn_for(stress.stop.scene)
                 stress.arrive()
+            elif westfall and opcode == 0x060 and len(body) == 12:
+                entry = little(body[:4])
+                if entry in westfall.templates:
+                    send(0x061, creature_name(entry, westfall.templates[entry]))
+                    if entry not in named:
+                        named.add(entry)
+                        print(f'NPC_TEMPLATE entry={entry}', flush=True)
+                        arm_benchmark()
             elif stress and opcode == 0x060 and len(body) == 12:
                 stress.query(little(body[:4]))
             elif stress and in_world and (opcode, len(body)) in ((0x1F4, 4), (0x391, 8)):
@@ -871,9 +883,17 @@ def main():
                         metavar='0..1439', help='Frozen world clock, in minutes after midnight')
     parser.add_argument('--menu-race', type=int, choices=(1, 3, 4), default=1,
                         help='Human, dwarf or night elf character-menu backdrop, before entering the human gameplay fixture')
+    parser.add_argument('--westfall-npcs', type=Path, help='Use a 512-creature Forever Westfall scene.json')
     parser.add_argument('--stress-roster', type=Path, help='Private stress route asset catalog')
     parser.add_argument('--stress-laps', type=int, choices=(1, 2), default=1)
     args = parser.parse_args()
+    westfall = None
+    if args.westfall_npcs:
+        if (not args.gameplay_benchmark or args.scene != 'm2-stress' or args.photo_mode
+                or args.spell_visual_kit is not None or args.stress_roster or args.flying):
+            parser.error('Westfall NPCs require the stationary m2-stress gameplay benchmark')
+        from forever_m2_fixture import WestfallCrowd
+        westfall = WestfallCrowd(args.westfall_npcs)
     stress_roster = None
     if args.stress_roster:
         if not (args.gameplay_benchmark and args.flying and args.scene == RATCHET_PAN):
@@ -898,7 +918,7 @@ def main():
                                        world_minute=args.world_minute, menu_race=args.menu_race,
                                        weather=args.weather, spell_visual_kit=args.spell_visual_kit,
                                        photo_mode=args.photo_mode, stress_roster=stress_roster,
-                                       stress_laps=args.stress_laps))
+                                       stress_laps=args.stress_laps, westfall=westfall))
 
 
 if __name__ == '__main__':

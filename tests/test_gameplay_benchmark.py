@@ -247,6 +247,60 @@ class GameplayBenchmarkTests(unittest.TestCase):
             self.assertEqual(bench.startup_display_failure(42), message)
             windows.assert_called_once_with(42, '#32770')
 
+    def test_westfall_uses_512_creatures_with_eight_shared_templates(self):
+        import forever_m2_fixture as forever
+        with TemporaryDirectory() as folder, patch.object(forever, 'terrain_height', return_value=37.4):
+            path = Path(folder) / 'scene.json'
+            _, manifest = forever.build_scene(None, 512)
+            path.write_text(json.dumps(manifest), encoding='ascii')
+            scene = forever.WestfallCrowd(path)
+        self.assertEqual(scene.observer, tuple(manifest['observer']))
+        self.assertEqual(scene.count, 512)
+        self.assertEqual(sorted(scene.templates.values()), sorted(forever.MODELS))
+        self.assertEqual(sum(struct.unpack_from('<I', packet)[0] for packet in scene.packets), 512)
+        # Compare every position, orientation and weapon. The high GUID and
+        # type ID distinguish creatures from the normal equipped player fixture.
+        blocks = []
+        for i, (_, entry, display, *position) in enumerate(manifest['actors']):
+            guid = (0xf130 << 48) | (entry << 24) | (i + 1)
+            actor = dict(display=display, item=manifest['weapons'][display], scale=1.)
+            block = bench.stress_route.creature_block(entry, guid, position, actor)
+            self.assertTrue(block.startswith(b'\x03' + fixture.packed_guid(guid) + b'\x03'))
+            blocks.append(block)
+        self.assertEqual(b''.join(p[4:] for p in scene.packets), b''.join(blocks))
+        queries = [f'NPC_TEMPLATE entry={e}' for e in reversed(scene.templates)]
+        lines = [scene.stamp, *queries, *events('crowd512')[1:]]
+        info, _ = bench.read_timing(lines, 'crowd512', westfall=scene)
+        self.assertEqual((info['actors_spawned'], info['npc_templates_queried']), (512, 8))
+        self.assertEqual(info['scene_variant'], 'westfall-npcs')
+        self.assertNotIn('actors_queried', info)
+        for invalid in (events('crowd512'), lines[:1] + lines[2:],
+                        lines[:2] + lines[1:], [scene.stamp + '0', *lines[1:]], lines[:1] + lines[2:] + [lines[1]]):
+            with self.assertRaises(ValueError):
+                bench.read_timing(invalid, 'crowd512', westfall=scene)
+        with self.assertRaises(ValueError):
+            bench.read_timing(lines, 'crowd512')
+
+    def test_westfall_rejects_modified_rosters(self):
+        import forever_m2_fixture as forever
+        with TemporaryDirectory() as folder, patch.object(forever, 'terrain_height', return_value=37.4):
+            path = Path(folder) / 'scene.json'
+            _, manifest = forever.build_scene(None, 512)
+            data = json.dumps(manifest)
+            for key, index, value in (('observer', 0, 0), ('observer', 2, math.inf),
+                                      ('weapons', str(forever.MODELS[0]), 1), ('display_ids', 0, 0)):
+                invalid = json.loads(data)
+                invalid[key][index] = value
+                path.write_text(json.dumps(invalid), encoding='ascii')
+                with self.assertRaises(ValueError):
+                    forever.WestfallCrowd(path)
+            for index in range(7):
+                invalid = json.loads(data)
+                invalid['actors'][-1][index] = math.nan if index >= 3 else 0
+                path.write_text(json.dumps(invalid), encoding='ascii')
+                with self.assertRaises(ValueError):
+                    forever.WestfallCrowd(path)
+
     def test_all_scene_receipts_match_the_fixture_roster(self):
         for scene, (_, count) in bench.SCENES.items():
             with self.subTest(scene=scene):
@@ -2051,6 +2105,16 @@ class StressRouteTests(unittest.TestCase):
         shared = 'CSTREAM preferred L3 mask=0xffff scope=process-default laneMask=0x0'
         self.assertEqual(bench.cache_placement_evidence([split, split], 'split')['lane_mask'], '0x5000')
         self.assertEqual(bench.cache_placement_evidence([shared], 'shared')['worker_mask'], '0xffff')
+        replay = shared.replace('laneMask=0x0', 'laneMask=0xfffc')
+        self.assertEqual(bench.cache_placement_evidence([replay], 'replay')['lane_mask'], '0xfffc')
+        non_adjacent = replay.replace('0xfffc', '0x7ffe')
+        self.assertEqual(bench.cache_placement_evidence([non_adjacent], 'replay')['lane_mask'], '0x7ffe')
+        for bad in [shared, split, replay.replace('0xfffc', '0xffff'), replay.replace('0xfffc', '0xfff8'),
+                    replay.replace('0xfffc', '0x1fffc'), replay.replace('0xfffc', '0xfff9')]:
+            with self.assertRaises(ValueError):
+                bench.cache_placement_evidence([bad], 'replay')
+        with self.assertRaises(ValueError):
+            bench.cache_placement_evidence([replay], 'shared')
         for lines in ([], [shared], [shared, split], [split.replace('5000', '4000')],
                       [split.replace('5000', '4001')], [split.split(' laneMask')[0]]):
             with self.assertRaises(ValueError):

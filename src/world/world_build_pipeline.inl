@@ -2,14 +2,28 @@
     void work() {
       // Below-normal priority: the solve competes with the single game thread
       // for the same performance cores under Rosetta; it is latency-tolerant.
+      NorthlightWorker::describe(L"Northlight GI");
       SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_BELOW_NORMAL);
       try {
         // GIThreads>1: helpers at the same below-normal priority; probe values are scheduling-independent.
         std::unique_ptr<NorthlightGI::SolvePool> solvePool;
         NorthlightQuality::Settings solverQuality;solverQuality.giThreads=quality.giThreads;
         const unsigned solverThreads=NorthlightQuality::giSolverThreads(solverQuality,NorthlightStream::cores());
-        if(solverThreads>1)solvePool=std::make_unique<NorthlightGI::SolvePool>(solverThreads-1,[]{SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_BELOW_NORMAL);});
-        if(quality.giThreads>1)logf("QUALITY GI solver threads requested=%u effective=%u cores=%u priority=below-normal",quality.giThreads,solverThreads,NorthlightStream::cores());
+        if(solverThreads>1){
+#if defined(_WIN32) && !defined(_WIN64)
+            try {
+#endif
+                solvePool=std::make_unique<NorthlightGI::SolvePool>(solverThreads-1,[]{
+                    NorthlightWorker::describe(L"Northlight GI helper");
+                    SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_BELOW_NORMAL);
+                });
+#if defined(_WIN32) && !defined(_WIN64)
+            }catch(...){
+                // Failed helper startup joins any started helpers. Keep the serial worker alive.
+            }
+#endif
+        }
+        if(quality.giThreads>1||solverThreads>1)logf("QUALITY GI solver threads requested=%u effective=%u cores=%u priority=below-normal",quality.giThreads,solvePool?solverThreads:1u,NorthlightStream::cores());
         // 0.3.153: geometry regions are built on their own below-normal thread
         // while this worker keeps solving camera moves against the published
         // previous generation. The builder alone owns the local geometry cache,
@@ -26,6 +40,10 @@
         struct BuilderJoin {std::mutex& mutex;std::condition_variable& wake;bool& exit;std::thread& thread;
             ~BuilderJoin(){{std::lock_guard<std::mutex> lock(mutex);exit=true;}wake.notify_all();if(thread.joinable())thread.join();}} builderJoin{mutex,buildWake,builderExit,builder};
         builder=std::thread([&]{
+          NorthlightWorker::describe(L"Northlight geometry");
+#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+          NorthlightEngine::GeometrySahScope sahScope(geometryBuildLanes);
+#endif
           SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_BELOW_NORMAL);
           try {
           NorthlightGeometryMemory::Generations<NorthlightGI::BVH> generations;
@@ -515,7 +533,11 @@
             bool actorsChanged=false;
             if(!r.menu&&!actorMemo.matches(r.actorJob)){
               NorthlightActorGeometry::Result resolvedActors;
-              if(r.actorJob)resolvedActors=r.actorJob->resolve(actors?&actors->scene():nullptr,&actorTexelKeys);
+              if(r.actorJob)resolvedActors=r.actorJob->resolve(actors?&actors->scene():nullptr,&actorTexelKeys
+#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+                  ,solvePool.get()
+#endif
+              );
               result->actorTexturesDecoded=resolvedActors.texturesDecoded;result->actorTextureEncodedBytes=resolvedActors.textureEncodedBytes;
               result->actorDecodeMs=resolvedActors.decodeMs;result->actorPoseMs=resolvedActors.geometryMs;result->actorHashMs=resolvedActors.hashMs;
               actorsChanged=resolvedActors.hash!=solvedActorHash;
@@ -524,7 +546,12 @@
                 actors.reset();std::string actorError;
                 if(resolvedActors.scene&&!resolvedActors.scene->triangles.empty()){
                     auto next=std::make_shared<NorthlightGI::BVH>();auto scene=std::move(*resolvedActors.scene);
-                    if(next->build(std::move(scene),actorError,quality.giFastBVH!=0))actors=next; /* GIFastBVH=0: 0.3.137 tracer */
+#if defined(_WIN32) && defined(__i386__) && defined(__SSE2__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+                    const bool built=next->buildActor(std::move(scene),actorError,quality.giFastBVH!=0,solvePool.get());
+#else
+                    const bool built=next->build(std::move(scene),actorError,quality.giFastBVH!=0);
+#endif
+                    if(built)actors=next; /* GIFastBVH=0: 0.3.137 tracer */
                     else logf("GI actor BVH rejected: %s",actorError.c_str());
                 }
                 actorTexelKeys=std::move(resolvedActors.texelKeys);
@@ -566,11 +593,15 @@
                 // This atlas never enters the new geometry's solve caches.
                 dynamicProbes.reset(actors?&actors->scene():nullptr);
             }
+#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+            const NorthlightGI::StaticProbeSolve<decltype(relightCache)> solveStatic{relightCache,visibilityCache,*bvh,preparedLight,quality.giRays};
+#else
             const auto solveStatic=[&](NorthlightGI::ProbeGridKey key,V p){
                 auto value=relightCache.solve(*bvh,key,p,preparedLight,quality.giRays,NorthlightGI::probeSeed(key));
                 if(value.valid)value.localVisibility=visibilityCache.get(*bvh,key,p);
                 return value;
             };
+#endif
             // Geometry was already handed off before actor work. A second
             // request-ID gate here discarded useful work on every camera move.
             result->fogField=sceneFog;result->bvh=bvh;result->meshPlan=scenePlan;result->prepared=scenePrepared;result->retirementBytes=bvh->retainedBytes()+scenePlan->cpuBytes()+sizeof(Snapshot);result->localLights=rawSceneLights;result->lightAttachments=sceneLightAttachments;result->origin=NorthlightGI::probeWindowOrigin(r.probeCenter);
@@ -609,6 +640,15 @@
                 else next.atlasDelta={};
             };
             const float coarseRadius=result->geometryRadius>0?result->geometryRadius:NorthlightQuality::giGeometryRadius(quality);
+            NorthlightGI::SolvePool *coarsePool=nullptr,*coarseSlicePool=nullptr;
+#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+            // Waking a pool for cheap geometry costs more than tracing the cells.
+            if(solvePool&&solvePool->helpers()>=2&&bvh->triangleCount()>=200000u){
+                coarsePool=solvePool.get();
+                // A 32-cell progress slice has much less work per wake-up.
+                if(bvh->triangleCount()>=1000000u)coarseSlicePool=coarsePool;
+            }
+#endif
             const auto refineCovered=[&](unsigned budget){
                 if(r.menu)return;
                 result->detailAtlas=detailProbes.refine(r.camera,lightingGeneration,r.map,solvePool.get(),
@@ -619,9 +659,15 @@
             };
             unsigned movingRemaining=NorthlightGI::DynamicSolveBudget;
             movingStats={};
+#if defined(_WIN32) && !defined(_WIN64)
+            NorthlightGI::MovingProbeGroup movingGroup(*bvh,actors.get(),preparedLight,quality.giRays,
+                                                       lightingGeneration,movingStats,solvePool.get());
+            const auto solveMoving=std::ref(movingGroup);
+#else
             const auto solveMoving=[&](NorthlightGI::ProbeGridKey key,V p,NorthlightGI::StaticPathRecord* paths){
                     if(paths&&actors)return NorthlightGI::solveProbeMoving(*bvh,p,preparedLight,quality.giRays,NorthlightGI::probeSeed(key),*actors,*paths,lightingGeneration,&movingStats);
                     return NorthlightGI::solveProbePrepared(*bvh,p,preparedLight,quality.giRays,NorthlightGI::probeSeed(key),actors.get());};
+#endif
             auto publishProgress=[&](){
                 if(fixedGi||!publicationCadence.due(GetTickCount(),result->processedProbes))return;
                 {std::lock_guard<std::mutex> lock(mutex);if(stopping||!compatiblePublication())return;}
@@ -635,7 +681,7 @@
                             std::lock_guard<std::mutex> lock(mutex);
                             return stopping||builtGeometry!=nullptr||!compatiblePublication();
                         },[&](auto atlas){result->coarseAtlas=std::move(atlas);},
-                        [](){return GetTickCount();},32);
+                        [](){return GetTickCount();},32,coarseSlicePool);
                 }
                 // Every export owns its storage. Neither subsequent solves nor
                 // cancellation can modify an atlas already seen by rendering.
@@ -737,7 +783,7 @@
                     prepareDelta(*progress);
                     std::lock_guard<std::mutex> lock(mutex);if(stopping||!compatiblePublication())return;
                     publishProbesLocked(std::move(progress),serial);
-                },[&](){return fixedGi?DWORD(0):GetTickCount();});
+                },[&](){return fixedGi?DWORD(0):GetTickCount();},0,coarsePool);
             if(fixedGi&&!publishObsolete){
                 std::lock_guard<std::mutex> lock(mutex);
                 if(stopping)return;

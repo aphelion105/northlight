@@ -41,7 +41,7 @@ struct DisplacementStateTestAccess {
     static void structure(const NorthlightAutoDisplacement& cache){
         std::unordered_set<const void*> seen;const NorthlightAutoDisplacement::Bounds* previous=nullptr;size_t bytes=0;
         for(auto* node=cache.boundsLRU.oldest();node;node=node->lru.newer){
-            assert(seen.insert(node).second&&node->lru.older==previous&&cache.bounds.at(node->key).key==node->key);
+            assert(seen.insert(node).second&&node->lru.older==previous&& &cache.bounds.at(node->key)==node);
             if(previous)assert(previous->used<node->used);
             bytes+=node->bytes;previous=node;
         }
@@ -56,8 +56,48 @@ struct DisplacementStateTestAccess {
         if(!current.bounds.empty()){auto old=std::min_element(frozen.bounds.begin(),frozen.bounds.end(),[](const auto& a,const auto& b){return a.second.used<b.second.used;});assert(old->first==current.boundsLRU.oldest()->key);}
         structure(current);
     }
+    static void collisionProof(){
+#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+        // Find real, aligned addresses in one bucket. Seventeen distinct tags
+        // are impossible, so at least one pair must also collide on the tag.
+        auto owner=std::make_unique<NorthlightAutoDisplacement>(nullptr);
+        auto& cache=*owner;auto& filter=cache.boundsLRU;
+        constexpr size_t bytes=8u<<20;std::unique_ptr<unsigned char[]> arena(new unsigned char[bytes]);
+        const auto bucket=filter.bucket(reinterpret_cast<const Mesh*>(arena.get()));
+        std::vector<Owner> keys;
+        for(size_t offset=0;offset+sizeof(Mesh)<=bytes&&keys.size()<20;){
+            auto* p=reinterpret_cast<Mesh*>(arena.get()+offset);
+            if(filter.bucket(p)!=bucket){offset+=alignof(Mesh);continue;}
+            keys.emplace_back(new(p) Mesh{},[](const Mesh* m){m->~Mesh();});offset+=sizeof(Mesh);
+        }
+        assert(keys.size()==20);
+        const auto tag=[&](const Owner& k){return filter.tag(k.get());};
+        std::sort(keys.begin(),keys.end(),[&](const Owner& a,const Owner& b){return tag(a)<tag(b);});
+        auto pair=std::adjacent_find(keys.begin(),keys.end(),[&](const Owner& a,const Owner& b){return tag(a)==tag(b);});
+        assert(pair!=keys.end()&&tag(keys.front())!=tag(keys.back()));
+        const auto& a=*pair;const auto& same=pair[1];const auto& other=tag(a)==tag(keys.front())?keys.back():keys.front();
+        insert(cache,a,1);const auto hits=cache.boundsHits,misses=cache.boundsMisses;
+        assert(!filter.absent(same.get())&&cache.cachedBounds(same)==cache.bounds.end());
+        assert(filter.absent(other.get())&&cache.cachedBounds(other)==cache.bounds.end());
+        insert(cache,other,2);const auto before=filter.counts[bucket];
+        auto found=cache.cachedBounds(a);assert(found!=cache.bounds.end()&&found==cache.bounds.find(a.get()));
+        touch(cache,found->second);assert(filter.oldest()->key==other.get()&&filter.counts[bucket]==before);
+        // Same address, unrelated live control block. Unlink only that owner.
+        assert(cache.cachedBounds(Owner(a,other.get()))==cache.bounds.end()&&!cache.bounds.count(other.get()));
+        assert(cache.boundsHits==hits+1&&cache.boundsMisses==misses+3&&filter.absent(other.get())&&!filter.absent(a.get()));
+        cache.reset();
+        for(unsigned i=0;i<keys.size();++i)insert(cache,keys[i],float(i));
+        const auto saturated=filter.counts[bucket];assert((saturated>>4)==15);
+        for(unsigned i=1;i<keys.size();++i)assert(cache.cachedBounds(Owner(keys[0],keys[i].get()))==cache.bounds.end());
+        assert(filter.counts[bucket]==saturated&&cache.bounds.size()==1);
+        assert(cache.cachedBounds(keys[0])!=cache.bounds.end());structure(cache);
+        cache.reset();assert(!filter.counts[bucket]&&filter.absent(a.get()));
+        std::puts("BOUNDS_FILTER_PASS collisions saturation touch remove clear owner");
+#endif
+    }
     static void differential(){
         NorthlightAutoDisplacement current(nullptr);NorthlightAutoDisplacementFrozen frozen(nullptr);
+        collisionProof();
         std::vector<Owner> owners;for(unsigned i=0;i<7000;++i)owners.push_back(std::make_shared<Mesh>());
         std::mt19937 random(9134);size_t checked=0,misses=0;
         for(unsigned frame=0;frame<50;++frame){

@@ -104,6 +104,10 @@ class PointReferenceTests(unittest.TestCase):
         self.assertLess(correction.index('if(submerged&&(!glint||LocalDepthInfo.y>.5))return 0;'),
                         correction.index('if(glint&&!submerged)'))
         self.assertLess(correction.index('if(glint&&!submerged)'),correction.index('corrected+='))
+        glint=correction.split('if(glint&&!submerged){',1)[1].split('}',1)[0]
+        self.assertIn('materialLampResponse(',glint)
+        self.assertIn('corrected+=',glint)
+        self.assertEqual(correction.count('corrected+='),1)
         self.assertIn('return float4(corrected,0);',correction)
         import random
         rng=random.Random(43);skipped=kept=0

@@ -21,6 +21,9 @@ source=source_text(fp.src('world_renderer.h'))
 work=source[source.index('    void work() {'):source.index('\n    bool check(HRESULT h,const char* s)')]
 begin=work.index('            // BEGIN REGION BUILD');end=work.index('            // END REGION BUILD')
 work=work[:begin]+'''            // FIXTURE REGION BUILD
+#if defined(_WIN32) && defined(__i386__)
+            assert(NorthlightEngine::geometrySahLanes==geometryBuildLanes);
+#endif
             {
                 if(!generations.canAdmit()){{std::lock_guard<std::mutex> lock(mutex);generationStall.deferred(GetTickCount());}deferBuild("generation-deferred",NorthlightGeometryMemory::Sample{},20);continue;}
                 {std::lock_guard<std::mutex> lock(mutex);generationStall.admitted();} /* mirrors production (test_pending_release_wiring.py) */
@@ -58,6 +61,7 @@ fixture=r'''
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include "native_engine_mode.h"
 #endif
 #include "world_probe_progress.h"
 #include "probe_atlas_delta.h"
@@ -67,6 +71,7 @@ fixture=r'''
 #include "world_dynamic_probes.h"
 #include "world_streaming.h"
 #include "gi_solve_pool.h"
+#include "worker_description_windows.h"
 #include "quality_settings.h"
 #include "stream_hooks.h"
 #include "geometry_memory.h"
@@ -113,7 +118,7 @@ namespace NorthlightMemMap {inline std::atomic<bool> deferredRequest{false};}
 namespace NorthlightLightAttachments {struct Records {};struct Cache {explicit Cache(const std::string&){}};}
 namespace NorthlightActorGeometry {using TexelKeys=std::vector<int>;
  struct Result {std::shared_ptr<NorthlightGI::WorldScene> scene;uint64_t hash=0;unsigned texturesDecoded=0;size_t textureEncodedBytes=0;double decodeMs=0,geometryMs=0,hashMs=0;TexelKeys texelKeys;};
- struct ActorJob {mutable int transient=-1;Result resolve(const NorthlightGI::WorldScene* = nullptr,const TexelKeys* = nullptr)const{if(transient>0){--transient;throw std::bad_alloc();}if(!transient)return {};throw std::runtime_error("fixture actor failure");}};}
+ struct ActorJob {mutable int transient=-1;Result resolve(const NorthlightGI::WorldScene* = nullptr,const TexelKeys* = nullptr,NorthlightGI::SolvePool* = nullptr)const{if(transient>0){--transient;throw std::bad_alloc();}if(!transient)return {};throw std::runtime_error("fixture actor failure");}};}
 static NorthlightGI::WorldScene fixtureScene(V c){
  // Ground under the whole build box and a roof over the build centre whose
  // height changes every 32 units: generations differ near every window.
@@ -138,6 +143,9 @@ WORKER_METHODS
  void workerMeshEvent(const char*,uint64_t,uint64_t,unsigned,DWORD){}
  NorthlightGeometryMemory::StallWatch generationStall;
  bool boundedSceneEntry=false;
+#if defined(_WIN32) && defined(__i386__)
+ unsigned geometryBuildLanes=8;
+#endif
  NorthlightQuality::Settings quality;std::string root="fixture/";
  std::shared_ptr<NorthlightGI::SceneSourceCache> sharedSceneSources=std::make_shared<NorthlightGI::SceneSourceCache>();
  std::mutex mutex;std::condition_variable wake,giSettled;Request request;bool stopping=false,pending=false,geometryRebuild=false;std::shared_ptr<const Snapshot> payloadRebuildSource;

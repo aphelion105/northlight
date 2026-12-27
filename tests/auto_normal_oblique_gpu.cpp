@@ -592,7 +592,8 @@ int NORTHLIGHT_OBLIQUE_ENTRY(int argc,char** argv){
         }
         const float preserved[16]={.13f,.24f,.35f,.46f,.57f,.68f,.79f,.81f,.92f,.12f,.23f,.34f,.45f,.56f,.67f,.78f};ok(d->SetVertexShaderConstantF(252,preserved,4));
         float allConstants[256*4];ok(d->GetVertexShaderConstantF(0,allConstants,256));
-#ifdef NORTHLIGHT_MATERIAL_MIRROR
+// The frozen grass reference has no model overlay API. Its grass draws never enter this block.
+#if defined(NORTHLIGHT_MATERIAL_MIRROR) && !defined(NORTHLIGHT_FROZEN_GRASS_CONTROL)
         if(model&&mode==5){
             MaterialConstantMeter reads(d);NorthlightAutoDisplacement probe(&reads);probe.configure(settings);
             // Buffered fixtures need the same immutable source identity contract as the host.
@@ -617,6 +618,12 @@ int NORTHLIGHT_OBLIQUE_ENTRY(int argc,char** argv){
                 ok(d->SetRenderState(D3DRS_ZWRITEENABLE,FALSE));ok(d->SetRenderState(D3DRS_ALPHABLENDENABLE,TRUE));ok(d->SetRenderState(D3DRS_SRCBLEND,D3DBLEND_SRCALPHA));ok(d->SetRenderState(D3DRS_DESTBLEND,D3DBLEND_ONE));
                 ok(d->SetVertexShader(glow));probe.beginDraw();
                 auto unrelatedDraw=geometry;unrelatedDraw.draw.start+=3;reads.calls=reads.registers=0;
+                assert(probe.possibleOverlay(geometry.draw)&&!probe.possibleOverlay(unrelatedDraw.draw));
+                auto miss=geometry.draw;miss.base++;assert(!probe.possibleOverlay(miss));
+                miss=geometry.draw;miss.minimum++;assert(!probe.possibleOverlay(miss));
+                miss=geometry.draw;miss.vertices++;assert(!probe.possibleOverlay(miss));
+                miss=geometry.draw;miss.primitives++;assert(!probe.possibleOverlay(miss));
+                miss=geometry.draw;miss.topology=D3DPT_TRIANGLESTRIP;assert(!probe.possibleOverlay(miss));
                 assert(!probe.prepareModelOverlay(glow,unrelatedDraw)&&!reads.calls&&!reads.registers);
                 std::puts("M2_OVERLAY_PREFLIGHT_PASS unrelated_draw_zero_constant_reads");
                 const bool overlayPrepared=probe.prepareModelOverlay(glow,geometry);if(!overlayPrepared)DisplacementStateTestAccess::overlayDiagnostic(probe,vs,glow);assert(overlayPrepared);
@@ -636,7 +643,28 @@ int NORTHLIGHT_OBLIQUE_ENTRY(int argc,char** argv){
                 }
                 ok(d->SetRenderState(D3DRS_SRCBLEND,D3DBLEND_SRCALPHA));ok(d->SetRenderState(D3DRS_DESTBLEND,D3DBLEND_ONE));
                 for(unsigned stage=2;stage<16;++stage)ok(d->SetTexture(stage,nullptr));ok(d->SetRenderState(D3DRS_ZFUNC,D3DCMP_EQUAL));NorthlightSpellLayer::Layer layer;layer.attach(d);NorthlightSpellLayer::Config config;config.on=true;unsigned mirrorEntries=0;NorthlightSpellLayer::MirrorView mirror{};mirror.ctx=&mirrorEntries;mirror.enter=[](void* ctx){++*static_cast<unsigned*>(ctx);return true;};mirror.leave=[](void*){};config.source=&mirror;SyncedSlots synced{};synced.vsF[0]=~0ull;config.synced=&synced;layer.configure(config);layer.beginFrame(false);synced.vsF[0]=~0ull;
-                bool recorded=false;assert(probe.deferModelOverlay([&](unsigned vertices,unsigned primitives){recorded=true;assert(vertices>sourceVertices&&primitives>sourcePrimitives);auto args=NorthlightSpellLayer::DrawArgs::indexed(D3DPT_TRIANGLELIST,0,0,vertices,0,primitives);args.psMajor=3;args.deviceStateOnly=true;bool admitted=layer.defer(args,drawSurface,zbuffer,NorthlightSpellLayer::SubAdditive);if(!admitted)std::printf("M2_DEFER_FAIL event=%u reason=%s pending=%u armed=%u prim=%u verts=%u mode=%u\n",layer.eventSeq(),NorthlightSpellLayer::reasonName(layer.lastEvent().reason),layer.pending(),unsigned(layer.armed()),primitives,vertices,unsigned(layer.mode()));return admitted;}));assert(recorded&&layer.pending()==1&&mirrorEntries==0&&synced.vsF[0]==0);
+                bool recorded=false;
+                assert(probe.deferModelOverlay([&](unsigned vertices,unsigned primitives,IDirect3DTexture9* height,unsigned sampler){
+                    recorded=true;assert(vertices>sourceVertices&&primitives>sourcePrimitives);
+                    auto args=NorthlightSpellLayer::DrawArgs::indexed(D3DPT_TRIANGLELIST,0,0,vertices,0,primitives);
+                    args.psMajor=3;args.deviceStateOnly=true;
+                    if(height){
+                        using namespace NorthlightSpellLayer;
+                        assert(sampler<4&&isRenderTargetTexture(height));
+                        const auto rejected=layer.frameCounters().rtInPlace;
+                        assert(!layer.defer(args,drawSurface,zbuffer,SubAdditive));
+                        assert(!layer.defer(args,drawSurface,zbuffer,SubAdditive,{height,sampler^1u}));
+                        assert(!layer.defer(args,drawSurface,zbuffer,SubAdditive,{white,sampler}));
+                        // Another resource bound for reading can still be overwritten.
+                        ok(d->SetTexture(3,base));
+                        assert(!layer.defer(args,drawSurface,zbuffer,SubAdditive,{height,sampler}));
+                        ok(d->SetTexture(3,nullptr));
+                        assert(layer.armed()&&!layer.pending()&&layer.frameCounters().rtInPlace==rejected+4);
+                        std::puts("M2_OVERLAY_HEIGHT_PASS protected_render_targets=4");
+                    }
+                    return layer.defer(args,drawSurface,zbuffer,NorthlightSpellLayer::SubAdditive,{height,sampler});
+                }));
+                assert(recorded&&layer.pending()==1&&mirrorEntries==0&&synced.vsF[0]==0);
                 float unrelated[4];ok(d->GetVertexShaderConstantF(100,unrelated,1));float other[4];std::copy(unrelated,unrelated+4,other);other[3]+=.125f;ok(d->SetVertexShaderConstantF(100,other,1));probe.beginDraw();assert(probe.prepareModelOverlay(glow,geometry));ok(d->SetVertexShaderConstantF(100,unrelated,1));
                 float old[4];ok(d->GetVertexShaderConstantF(31,old,1));float changed[4];std::copy(old,old+4,changed);changed[3]+=.125f;ok(d->SetVertexShaderConstantF(31,changed,1));probe.beginDraw();assert(!probe.prepareModelOverlay(glow,geometry));ok(d->SetVertexShaderConstantF(31,old,1));
                 if(std::strcmp(argv[5],"model4")==0){ok(d->GetVertexShaderConstantF(40,old,1));std::copy(old,old+4,changed);changed[3]+=.125f;ok(d->SetVertexShaderConstantF(40,changed,1));probe.beginDraw();assert(!probe.prepareModelOverlay(glow,geometry));ok(d->SetVertexShaderConstantF(40,old,1));}
@@ -644,7 +672,7 @@ int NORTHLIGHT_OBLIQUE_ENTRY(int argc,char** argv){
                 for(size_t at=1;at<altered.size()/4;){auto* words=reinterpret_cast<DWORD*>(altered.data());const unsigned op=words[at]&65535;if(op==65535)break;const unsigned size=op==65534?(words[at]>>16)&32767:(words[at]>>24)&15;
                     if(op==81&&NorthlightShadowShader::regIndex(words[at+1])==0){for(unsigned lane=0;lane<4;++lane){float value;std::memcpy(&value,words+at+2+lane,4);value+=.125f;std::memcpy(words+at+2+lane,&value,4);}changedLiteral=true;break;}at+=size+1;}
                 assert(changedLiteral);IDirect3DVertexShader9* different=nullptr;ok(d->CreateVertexShader(reinterpret_cast<DWORD*>(altered.data()),&different));probe.registerMaterial(different,reinterpret_cast<DWORD*>(altered.data()),altered.size()/4,4);ok(d->SetVertexShader(different));probe.beginDraw();assert(!probe.prepareModelOverlay(different,geometry));ok(d->SetVertexShader(glow));drop(different);
-                probe.beginDraw();assert(probe.prepareModelOverlay(glow,geometry));probe.endFrame();probe.beginDraw();assert(!probe.prepareModelOverlay(glow,geometry));
+                probe.beginDraw();assert(probe.prepareModelOverlay(glow,geometry));probe.endFrame();probe.beginDraw();assert(!probe.possibleOverlay(geometry.draw)&&!probe.prepareModelOverlay(glow,geometry));
                 ok(d->SetRenderState(D3DRS_ZFUNC,D3DCMP_EQUAL));ok(d->CreateQuery(D3DQUERYTYPE_OCCLUSION,&query));ok(query->Issue(D3DISSUE_BEGIN));layer.replay();ok(query->Issue(D3DISSUE_END));DWORD replayPixels=0;HRESULT replayStatus=S_FALSE;for(unsigned i=0;i<5000&&replayStatus==S_FALSE;++i){replayStatus=query->GetData(&replayPixels,sizeof replayPixels,D3DGETDATA_FLUSH);if(replayStatus==S_FALSE)Sleep(1);}ok(replayStatus);assert(replayPixels==synchronizedPixels&&layer.pending()==0&&layer.frameCounters().replaySkipped==0);drop(query);ok(d->SetRenderState(D3DRS_ZFUNC,D3DCMP_LESSEQUAL));
                 ok(d->SetRenderState(D3DRS_ZWRITEENABLE,TRUE));ok(d->SetRenderState(D3DRS_ALPHABLENDENABLE,FALSE));ok(d->SetVertexShader(vs));drop(glow);std::printf("M2_OVERLAY_SYNC_GPU_PASS originalPixels=%lu synchronizedPixels=%lu changed_pose_refused frame_reset\n",(unsigned long)originalPixels,(unsigned long)synchronizedPixels);
             }

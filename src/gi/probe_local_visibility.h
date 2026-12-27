@@ -115,6 +115,26 @@ public:
     struct Stats {uint64_t built=0,reused=0,failed=0;};
 private:
     Stats stats_;
+#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+    template<class> friend struct StaticProbeSolve;
+    bool reuseGroup(const BVH& source,unsigned n,const unsigned* outputs,const ProbeGridKey* keys,
+                    std::array<Probe,8>& result){
+        std::lock_guard<std::mutex> lock(mutex_);
+        if(source_!=&source)return false;
+        size_t slots[8];
+        for(unsigned i=0;i<n;++i){
+            if(!result[outputs[i]].valid)continue;
+            slots[i]=probeAtlasIndex(keys[i])%entries_.size();
+            const auto& e=entries_[slots[i]];
+            if(!e.occupied||!(e.key==keys[i]))return false;
+        }
+        for(unsigned i=0;i<n;++i){
+            auto& p=result[outputs[i]];
+            if(p.valid){p.localVisibility=entries_[slots[i]].value;++stats_.reused;}
+        }
+        return true;
+    }
+#endif
 public:
     explicit ProbeVisibilityCache(size_t count=probeLayout().atlasSize()):entries_(std::max<size_t>(1,count)){}
     void reset(){std::lock_guard<std::mutex> lock(mutex_);source_=nullptr;++generation_;for(auto& e:entries_)e=Entry{};}

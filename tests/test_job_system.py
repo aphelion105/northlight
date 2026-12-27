@@ -30,9 +30,17 @@ check('wait helps (pops and runs) instead of sleeping','while(!counter.done()){J
 # --- renderer wiring ------------------------------------------------------------------------
 render=world_render_path(w)
 check('lazy start on the renderer thread during bounded mesh staging; jobs still start after upload',w.count('replayJobs_.start(')==1 and w.count('jobsStart()')==3
-      and 'const unsigned cores=NorthlightStream::cores();' in w and 'if(replayJobs_.start(cores))logf("JOBS workers=%u cores=%u"' in w and 'jobs=jobsStart();' in render
+      and 'const unsigned cores=NorthlightStream::cores();' in w and 'const bool started=replayJobs_.start(cores);' in w
+      and 'const auto workers=NorthlightJobs::replayWorkers(cores,NorthlightJobs::processTopology());' in w
+      and 'const bool started=replayJobs_.startWithWorkers(workers,' in w
+      and 'if(started)logf("JOBS workers=%u cores=%u"' in w and 'jobs=jobsStart();' in render
       and 'if(geometryWanted&&screenResourcesReady&&pendingMesh&&!replayJobsTried_&&streamBudget.available())jobsStart();' in render
       and render.index('jobs=jobsStart();')>render.index('bucket(NorthlightEffectsBuckets::Upload);'))
+check('material geometry only borrows a started pool for the active frame',
+      'NorthlightJobs::System* geometryJobs(){return jobsOn()?&replayJobs_:nullptr;}' in w and
+      'autoBump->setGeometryJobs(world&&enabled&&!failed?world->geometryJobs():nullptr);' in r and
+      'displacement.setGeometryJobs(pool);' in fp.src('auto_bump_renderer.h').read_text() and
+      r.index('autoBump.reset();')<r.index('world.reset();'))
 check('ReplayJobs=0 or no worker: nothing kicked','bool jobsOn()const{return quality.replayJobs!=0&&replayJobs_.started();}' in w
       and w.count('replayJobs_.kick(')==4 and all('if(jobs)replayJobs_.kick(' in l or 'job.kicked=true;replayJobs_.kick(' in l or 'if(spellAsync)replayJobs_.kick(' in l or 'if(terrainAsync)replayJobs_.kick(' in l for l in w.splitlines() if 'replayJobs_.kick(' in l)
       and 'const bool spellAsync=spellUpdate.has_value();' in render and 'if(jobs&&(spellWanted||spellFogHold.out.active))' in render and 'if(!spellUpdate->environmentKnown)spellUpdate.reset();' in render

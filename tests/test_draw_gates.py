@@ -294,6 +294,7 @@ struct MockExt{
     HRESULT DrawPrimitive(D3DPRIMITIVETYPE t,UINT s,UINT c){env->call("DrawPrimitive "+drawName(t,s,c));return env->bit("draw failure",6)?HRESULT(-2005530516):D3D_OK;}
 };
 struct MockWorld{
+    void* geometryJobs(){return this;}
     bool wantsWaterMask(bool,bool)const{return false;}
     bool authoredLightingShader(IDirect3DVertexShader9*,bool,bool)const{return false;}
     bool nativeExtra=false,fullModel=false;
@@ -370,7 +371,9 @@ namespace NorthlightDrawSnapshot{struct Draw{};}
 namespace NorthlightAutoDisplacement{struct Args{struct{D3DPRIMITIVETYPE t;INT base;UINT min,vertices,start,count;bool indexed;}draw;};}
 struct ExtensionDevice{struct RawScope{explicit RawScope(MockExt&){}};};
 namespace NorthlightM2Draw {inline std::atomic<bool> requested{false};}
-struct BumpMock{bool nativeMaterialPending()const{return false;}bool materialDetail=false;bool active()const{return materialDetail;}void beginDraw(){}void beforeNativeDraw(){}template<class... A> void capture(A&&...){}template<class Draw> HRESULT geometryDraw(Draw draw,bool){return draw();}template<class Draw,class Submit> HRESULT geometryDraw(Draw draw,bool,Submit){return draw();}template<class Draw> HRESULT nativeDraw(Draw draw,IDirect3DVertexShader9*,IDirect3DPixelShader9*){return draw();}
+struct BumpMock{
+    void* jobs=nullptr;void setGeometryJobs(void* value){jobs=value;}
+    bool nativeMaterialPending()const{return false;}bool materialDetail=false;bool active()const{return materialDetail;}void beginDraw(){}void beforeNativeDraw(){}template<class... A> void capture(A&&...){}template<class Draw> HRESULT geometryDraw(Draw draw,bool){return draw();}template<class Draw,class Submit> HRESULT geometryDraw(Draw draw,bool,Submit){return draw();}template<class Draw> HRESULT nativeDraw(Draw draw,IDirect3DVertexShader9*,IDirect3DPixelShader9*){return draw();}
     void endNativeMaterialDraw(){}
     const void* nativePOM()const{return nullptr;}bool nativeDisplacement()const{return false;}};
 using NorthlightAutoBump=BumpMock;
@@ -560,7 +563,14 @@ int main(){
      d.autoBump->materialDetail=true;assert(d.indexedPairAutoAllowed);
      d.latchDrawGates();assert(!d.indexedPairAutoAllowed&&d.modelNormalsNeeded);
      d.autoBump->materialDetail=false;d.latchDrawGates();assert(d.indexedPairAutoAllowed);
-     d.enabled=false;d.latchDrawGates();assert(!d.indexedPairAutoAllowed);}
+     #if defined(_WIN32) && defined(__i386__)
+     assert(d.autoBump->jobs==d.world);
+     d.failed=true;d.latchDrawGates();assert(!d.autoBump->jobs);
+     d.failed=false;d.latchDrawGates();assert(d.autoBump->jobs==d.world);
+     d.world=nullptr;d.latchDrawGates();assert(!d.autoBump->jobs);
+     d.world=&d.worldObj;d.latchDrawGates();assert(d.autoBump->jobs==d.world);
+#endif
+     d.enabled=false;d.latchDrawGates();assert(!d.indexedPairAutoAllowed&&!d.autoBump->jobs);}
     {NewDevice d;MoreLightsMock more;d.nativeMoreLights=&more;bool sky=false;unsigned draws=0;
      for(bool enabled:{true,false}){d.enabled=enabled;assert(d.submitGameDraw(2,sky,nullptr,[&]{assert(more.draws==draws+1&&d.worldObj.nativeExtra);++draws;return HRESULT(23);})==23);}
      assert(draws==2&&more.draws==2&&d.worldObj.fullModel);

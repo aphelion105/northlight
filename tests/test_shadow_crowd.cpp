@@ -107,9 +107,11 @@ static void earlyShadowChoice(){
             outputs[i].item=item;draws.push_back(item);
         }
         assert(start(frame)&&!start(frame));
+        assert(choice.pendingFor(frame,count)&&!choice.pendingFor(frame+1,count)&&!choice.pendingFor(frame,count+1));
         auto expected=draws;
         const auto check=Policy::choose(expected,referenceScratch,65536,reference,false,pivot,Policy::active(),&radius);
         assert(take(frame,count)&&!take(frame,count));
+        assert(!choice.pendingFor(frame,count));
         assert(history.size()==reference.size()&&history.selfHold()==reference.selfHold());
         assert(result.kept==check.kept&&result.dropped==check.dropped&&result.toggles==check.toggles);
         assert(scratch.actors.size()==referenceScratch.actors.size());
@@ -127,6 +129,19 @@ static void earlyShadowChoice(){
     assert(start(65));radius.yards=20;assert(!take(65,count));
     assert(start(66));choice.cancel(jobs);assert(!take(66,count));
     assert(original==draws.data()&&history.size()==reference.size());
+    // The owner may leave its destination empty after validating joined
+    // outputs. A stale joined count must still reject the worker snapshot.
+    std::vector<Policy::Draw> empty;
+    const auto joined=[&](unsigned frame,unsigned n){
+        return choice.adopt(jobs,frame,count,65536,radius,pivot,history,empty,scratch,result,n);
+    };
+    assert(start(67)&&!joined(67,count-1)&&empty.empty());
+    assert(start(68)&&!joined(68,count+1)&&empty.empty());
+    assert(start(69));
+    const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(2);
+    while(!choice.readyFor(69,count)&&std::chrono::steady_clock::now()<deadline)std::this_thread::yield();
+    assert(choice.readyFor(69,count)&&!choice.readyFor(69,count+1)&&!choice.readyFor(68,count));
+    assert(joined(69,count)&&empty.size()==count&&!choice.readyFor(69,count));
 }
 
 static void cameraCoverage(){

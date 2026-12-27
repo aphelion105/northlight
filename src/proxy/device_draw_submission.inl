@@ -49,7 +49,7 @@
             extensionWork(stage,[&]{
                 prepareDrawImpl(capture,count);
                 composeSkyBackground();
-                opaquePacket=opaqueWorldPacket(t,sky,mist||rainBlend||nativeRain);
+                opaquePacket=!linearSky&&opaqueWorldPacket(t,sky,mist||rainBlend||nativeRain);
                 if(opaquePacket)return;
                 CpuScope hooks(sampledHookTimer());
                 stage="skybox cloud order";skyLayersBefore(t,count,skyRole,skyboxFlash,claimed);

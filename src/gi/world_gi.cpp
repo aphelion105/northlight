@@ -3,6 +3,8 @@
 #include "world_gi.h"
 #if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
 #include "native_engine_mode.h"
+#include "parallel_ranges.h"
+#include "gi_solve_pool.h"
 #endif
 #include "material_byte_ops.h"
 #include "geometry_validation.h"
@@ -597,7 +599,16 @@ static bool validateBVHScene(WorldScene& s,std::string& error){
     return true;
 }
 bool BVH::build(WorldScene&& s,std::string& error,bool fast,const AllocationAdmission& admit) {return buildImpl(std::move(s),error,fast,{},{},admit);}
-bool BVH::buildImpl(WorldScene&& s,std::string& error,bool fast,std::shared_ptr<const MaterialBank> bank,std::vector<uint32_t> sources,const AllocationAdmission& admit) {
+#if defined(_WIN32) && defined(__i386__) && defined(__SSE2__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+bool BVH::buildActor(WorldScene&& s,std::string& error,bool fast,SolvePool* pool){
+    return buildImpl(std::move(s),error,fast,{},{},{},pool);
+}
+#endif
+bool BVH::buildImpl(WorldScene&& s,std::string& error,bool fast,std::shared_ptr<const MaterialBank> bank,std::vector<uint32_t> sources,const AllocationAdmission& admit
+#if defined(_WIN32) && defined(__i386__) && defined(__SSE2__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+        ,SolvePool* actorPool
+#endif
+    ) {
     if(!validateBVHScene(s,error))return false;
     // Build into a temporary so even allocation failure preserves the old scene.
     if(bank){
@@ -616,6 +627,9 @@ bool BVH::buildImpl(WorldScene&& s,std::string& error,bool fast,std::shared_ptr<
         }
         if constexpr(TracePairNodes){
             if(next.sah_){
+#if defined(_WIN32) && defined(__i386__) && defined(__SSE2__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+                if(!actorPool||!next.actorSah(*actorPool))
+#endif
                 next.buildSahTree(admit);
             }else{
                 // Exact interior count of the median tree, so the array never regrows.
@@ -646,11 +660,17 @@ void BVH::buildSahTree(const AllocationAdmission& admit){
     if(!paged&&order_.size()>=4096&&(!admit||admit(uint64_t(scene_.triangles.size())*sizeof(TriangleBox)))){
         try{boxes.resize(scene_.triangles.size());}catch(const std::bad_alloc&){/* optional scratch: retain the original builder */}
     }
-    if(!paged)for(uint32_t i:order_){const auto&t=scene_.triangles[i];const auto a=scene_.vertices[t.v0].position,b=scene_.vertices[t.v1].position,c=scene_.vertices[t.v2].position;
-        centers_[i]=(a+b+c)/3.f;if(!boxes.empty())boxes[i]={minimum(a,minimum(b,c)),maximum(a,maximum(b,c))};}
     const auto cached=boxes.empty()?nullptr:boxes.data();
-    const auto box=bounds(0,uint32_t(order_.size()),cached);
-    if(!parallelSah(box,cached,admit))root_=makeSah(0,uint32_t(order_.size()),box,cached,0,pairs_);
+    BuildBox box;
+#if defined(_WIN32) && !defined(_WIN64) && defined(__SSE2__)
+    if(!parallelSah(box,cached,admit))
+#endif
+    {
+        if(!paged)for(uint32_t i:order_){const auto&t=scene_.triangles[i];const auto a=scene_.vertices[t.v0].position,b=scene_.vertices[t.v1].position,c=scene_.vertices[t.v2].position;
+            centers_[i]=(a+b+c)/3.f;if(cached)cached[i]={minimum(a,minimum(b,c)),maximum(a,maximum(b,c))};}
+        box=bounds(0,uint32_t(order_.size()),cached);
+        root_=makeSah(0,uint32_t(order_.size()),box,cached,0,pairs_);
+    }
     rootLow_=box.low;rootHigh_=box.high;inflate(rootLow_,rootHigh_);
     centers_.free();std::vector<TriangleBox>().swap(boxes);
     if(pairs_.capacity()>pairs_.size()+pairs_.size()/8)pairs_.shrink_to_fit();
@@ -696,13 +716,24 @@ BVH::BuildBox BVH::bounds(uint32_t start,uint32_t count,const TriangleBox* cache
     }
     return box;
 }
+struct BVH::WideBins {
+    static constexpr unsigned Count=16;
+    struct Bin {Vec3 low,high;unsigned count;};
+    struct Centers {Vec3 lo,hi;};
+    Bin bins[Count];
+    Centers range[Count];
+};
 // Binned SAH split (0 for a leaf) over triangle centroids. Child bounds come
 // from the bins, so each level makes one binning and one partition pass. Depth
 // is capped; below the cap a median split guarantees progress (depth < 80).
-uint32_t BVH::sahSplit(uint32_t start,uint32_t count,const BuildBox& box,BuildBox (&child)[2],const TriangleBox* cached,uint32_t depth,uint8_t* labels) {
+uint32_t BVH::sahSplit(uint32_t start,uint32_t count,const BuildBox& box,BuildBox (&child)[2],const TriangleBox* cached,uint32_t depth,uint8_t* labels
+#if defined(_WIN32) && !defined(_WIN64) && defined(__SSE2__)
+        ,const WideBins* prepared
+#endif
+    ) {
     if(count<=2)return 0;
     const float inf=std::numeric_limits<float>::infinity();
-    constexpr unsigned B=16;
+    constexpr unsigned B=WideBins::Count;
     const Vec3 extent=box.ch-box.cl;float scale[3];
     for(unsigned ax=0;ax<3;++ax)scale[ax]=component(extent,ax)>0?float(B)/component(extent,ax):0.f;
     auto bin=[&](Vec3 center,unsigned ax){return std::min(B-1,unsigned((component(center,ax)-component(box.cl,ax))*scale[ax]));};
@@ -713,13 +744,20 @@ uint32_t BVH::sahSplit(uint32_t start,uint32_t count,const BuildBox& box,BuildBo
     const bool allAxes=count<=TraceSahAllAxesBelow;
     unsigned activeAxes[3],axisCount=0;for(unsigned ax=0;ax<3;++ax)if(scale[ax]>0&&(allAxes||ax==widest))activeAxes[axisCount++]=ax;
     float bestCost=inf;unsigned bestAxis=0,bestSplit=0;
-    struct Bin {Vec3 low,high;unsigned count;};Bin bins[3][B];
-    struct Centers {Vec3 lo,hi;};
+    using Bin=WideBins::Bin;
+    using Centers=WideBins::Centers;
+    Bin bins[3][B];
     Centers range[B];
     if(allAxes)labels=nullptr;
     if(depth<48&&(scale[0]>0||scale[1]>0||scale[2]>0)){
         // Only axes considered below can be read by binning or cost evaluation.
         for(unsigned ax=0;ax<3;++ax)if(scale[ax]>0&&(allAxes||ax==widest))for(unsigned k=0;k<B;++k)bins[ax][k]={{inf,inf,inf},{-inf,-inf,-inf},0};
+#if defined(_WIN32) && !defined(_WIN64) && defined(__SSE2__)
+        if(prepared){
+            std::copy_n(prepared->bins,B,bins[widest]);
+            if(labels)std::copy_n(prepared->range,B,range);
+        }else
+#endif
         if(labels){
             // The upper levels only consider one axis. Cache a byte per
             // order slot and the center range of each bin. A second random
@@ -814,11 +852,11 @@ struct BVH::SahBatch {
         uint32_t start,count,depth,parent,side,ref;
         BuildBox box;
         Pair node;
-        bool split;
+        unsigned left;
     };
     struct Slice {
         // A binary tree on n triangles has at most n-1 interior nodes.
-        Pair pairs[Limit];
+        Pair* pairs;
         Part* part;
         uint32_t used;
         uint32_t size()const{return used;}
@@ -830,9 +868,23 @@ struct BVH::SahBatch {
     // Internal parts only, visited breadth first. A level contains disjoint
     // ranges of order_ and writes distinct children in the plan.
     unsigned queue[(1u<<Levels)-1],head=0,jobs=0;
-    bool planning=true;
+    enum class Phase : uint8_t { Root, Bin, Split, Solve };
+    Phase phase=Phase::Root;
+    uint8_t pieces=1,fan=1;
     std::unique_ptr<uint8_t[]> labels;
-    Slice slices[Width];
+    // No terminal tree is live during the breadth-first plan. Reuse its
+    // storage and explicitly begin the terminal array lifetime after joining.
+    static constexpr unsigned MaxLanes=16,MaxGroups=4;
+    struct Scratch { BuildBox bounds[MaxLanes];WideBins bins[MaxGroups][MaxLanes]; };
+    struct Trees {
+        // Each nonempty slice needs at most n-1 interior pairs. The
+        // metadata of the extra eight slices fits in two saved pairs.
+        Pair arena[Width*Limit-2];
+        Slice slices[2*Width];
+    };
+    static_assert(sizeof(Trees)==Width*(sizeof(Pair)*Limit+sizeof(Part*)+sizeof(uint32_t)));
+    static_assert(sizeof(Scratch)<=sizeof(Trees));
+    union { Scratch scratch; Trees trees; };
     // A paged tree deliberately has no scene-sized center or bounds array.
     // Reindex one terminal job in worker-local order so every recursive
     // level can reuse the same 3-vertex gather. The scratch never escapes
@@ -845,22 +897,25 @@ struct BVH::SahBatch {
             tree.order_.resize(Limit);
             tree.centers_.resize(Limit);
         }
-        void build(BVH& owner,Part& p,Slice& out){
-            for(uint32_t i=0;i<p.count;++i){
-                const auto index=owner.order_[p.start+i];
+        void build(BVH& owner,Part& p,Slice& out,uint32_t offset){
+            // Two smaller jobs can share this fully sized local tree. Their
+            // centers, source IDs, boxes, order and output never overlap.
+            for(uint32_t j=0;j<p.count;++j){
+                const auto i=j+offset;
+                const auto index=owner.order_[p.start+j];
                 const auto& t=owner.scene_.triangles[index];
                 const Vec3 a=owner.scene_.vertices[t.v0].position,b=owner.scene_.vertices[t.v1].position,c=owner.scene_.vertices[t.v2].position;
                 tree.order_[i]=i;source[i]=index;
                 tree.centers_[i]=(a+b+c)/3.f;
                 boxes[i]={minimum(a,minimum(b,c)),maximum(a,maximum(b,c))};
             }
-            p.ref=tree.makeSah(0,p.count,p.box,boxes,p.depth,out);
-            for(uint32_t i=0;i<p.count;++i)owner.order_[p.start+i]=source[tree.order_[i]];
+            p.ref=tree.makeSah(offset,p.count,p.box,boxes,p.depth,out);
+            for(uint32_t i=0;i<p.count;++i)owner.order_[p.start+i]=source[tree.order_[offset+i]];
             // Convert local leaf offsets to positions in the global order.
             // The serial merge will handle all interior references.
-            if(p.ref&LeafBit)p.ref+=p.start<<3;
+            if(p.ref&LeafBit)p.ref=p.ref-(offset<<3)+(p.start<<3);
             for(unsigned k=0;k<out.used;++k)
-                for(auto& child:out[k].child)if(child&LeafBit)child+=p.start<<3;
+                for(auto& child:out[k].child)if(child&LeafBit)child=child-(offset<<3)+(p.start<<3);
         }
     };
     std::unique_ptr<Local[]> local;
@@ -874,40 +929,128 @@ struct BVH::SahBatch {
         }catch(const std::bad_alloc&){}
     }
     std::atomic<unsigned> next{0};
+#if defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+    NorthlightJobs::FloatMode precision=NorthlightJobs::FloatMode::current();
+#else
     unsigned precision=_mm_getcsr();
+#endif
     BVH& tree;
-    const TriangleBox* cached;
-    SahBatch(BVH& b,const TriangleBox* c):tree(b),cached(c){}
+    TriangleBox* cached;
+    SahBatch(BVH& b,TriangleBox* c):scratch{},tree(b),cached(c){}
     void set(unsigned id,uint32_t start,uint32_t count,const BuildBox& box,uint32_t depth,unsigned parent,unsigned side){
         auto& p=parts[id];p.start=start;p.count=count;p.box=box;p.depth=depth;p.parent=parent;p.side=side;
-        p.split=count>Limit&&depth<Levels;
+        p.left=0;
     }
-    // Reserve the preorder slots of a complete tree. A terminal part skips
-    // its entire unused subtree, so the merge never reads unfilled slots.
-    unsigned right(unsigned id)const{return id+(1u<<(Levels-parts[id].depth));}
-    unsigned following(unsigned id)const{return parts[id].split?id+1:id+((1u<<(Levels+1-parts[id].depth))-1);}
-    void split(unsigned id){
+    // Allocate sibling pairs in breadth-first order. A skewed tree can
+    // reuse slots that a fixed-depth complete tree would leave empty.
+    // Once the plan fills, a large leaf still uses the serial fallback.
+    void enqueue(unsigned id,unsigned& tail){
         auto& p=parts[id];
+        if(p.count>Limit/fan&&tail<Capacity/2){
+            p.left=2*tail+1;
+            queue[tail++]=id;
+        }
+    }
+    unsigned following(unsigned id)const{
+        if(parts[id].left)return parts[id].left;
+        while(id&&parts[id].side)id=parts[id].parent;
+        return id?id+1:Capacity;
+    }
+    static uint32_t offset(uint32_t n,unsigned i,unsigned k){return uint32_t(uint64_t(n)*i/k);}
+    void initialize(unsigned i){
+        const auto n=uint32_t(tree.order_.size()),begin=offset(n,i,jobs),end=offset(n,i+1,jobs);
+        gather(tree,cached,begin,end,scratch.bounds[i]);
+    }
+    static void gather(BVH& tree,TriangleBox* cached,uint32_t begin,uint32_t end,BuildBox& b){
+        // Both normal and hybrid builders append strictly increasing IDs.
+        // Each live center and optional triangle box therefore has one writer.
+        const float inf=std::numeric_limits<float>::infinity();
+        b={{inf,inf,inf},{-inf,-inf,-inf},{inf,inf,inf},{-inf,-inf,-inf}};
+        const bool store=!tree.centers_.empty();
+        for(uint32_t k=begin;k<end;++k){
+            const auto idx=tree.order_[k];const auto& t=tree.scene_.triangles[idx];
+            const Vec3 x=tree.scene_.vertices[t.v0].position,y=tree.scene_.vertices[t.v1].position,z=tree.scene_.vertices[t.v2].position;
+            const Vec3 c=(x+y+z)/3.f,lo=minimum(x,minimum(y,z)),hi=maximum(x,maximum(y,z));
+            if(store)tree.centers_[idx]=c;
+            if(cached)cached[idx]={lo,hi};
+            b.low=minimum(b.low,lo);b.high=maximum(b.high,hi);
+            b.cl=minimum(b.cl,c);b.ch=maximum(b.ch,c);
+        }
+    }
+    void summarize(unsigned job){
+        static_assert(Limit/2>TraceSahAllAxesBelow);
+        const auto group=job/pieces,part=job%pieces;
+        const auto& p=parts[queue[head+group]];
+        auto& out=scratch.bins[group][part];
+        const float inf=std::numeric_limits<float>::infinity();
+        const Vec3 lo={inf,inf,inf},hi={-inf,-inf,-inf};
+        for(auto& bin:out.bins)bin={lo,hi,0};
+        if(labels)for(auto& c:out.range)c={lo,hi};
+        const auto e=p.box.ch-p.box.cl;
+        unsigned ax=e.y>e.x?1:0;if(e.z>component(e,ax))ax=2;
+        if(!(component(e,ax)>0))return;
+        constexpr unsigned B=WideBins::Count;
+        const float scale=float(B)/component(e,ax);
+        if(!(scale>0))return;
+        const auto start=p.start+offset(p.count,part,pieces),end=p.start+offset(p.count,part+1,pieces);
+        for(auto i=start;i<end;++i){
+            const auto index=tree.order_[i];const auto t=tree.triangleBox(index,cached);
+            const auto c=tree.triangleCenter(index);
+            const auto k=std::min(B-1,unsigned((component(c,ax)-component(p.box.cl,ax))*scale));
+            auto& bin=out.bins[k];++bin.count;
+            bin.low=minimum(bin.low,t.low);bin.high=maximum(bin.high,t.high);
+            if(labels){
+                labels[i]=uint8_t(k);
+                auto& r=out.range[k];r.lo=minimum(r.lo,c);r.hi=maximum(r.hi,c);
+            }
+        }
+    }
+    void split(unsigned group){
+        auto id=queue[head+group];auto& p=parts[id];
+        WideBins* pre=nullptr;
+        if(pieces>1){
+            // Preserve first-equal extrema (including signed zero) by folding
+            // consecutive ranges in order before the original scalar partition.
+            pre=&scratch.bins[group][0];
+            for(unsigned i=1;i<pieces;++i){
+                const auto& src=scratch.bins[group][i];
+                for(unsigned k=0;k<WideBins::Count;++k){
+                    auto& b=pre->bins[k];const auto& s=src.bins[k];
+                    b.low=minimum(b.low,s.low);b.high=maximum(b.high,s.high);b.count+=s.count;
+                    if(labels){
+                        auto& r=pre->range[k];const auto& t=src.range[k];
+                        r.lo=minimum(r.lo,t.lo);r.hi=maximum(r.hi,t.hi);
+                    }
+                }
+            }
+        }
         BuildBox child[2];
-        const auto mid=tree.sahSplit(p.start,p.count,p.box,child,cached,p.depth,labels.get());
+        const auto mid=tree.sahSplit(p.start,p.count,p.box,child,cached,p.depth,p.depth<Levels&&p.count>Limit?labels.get():nullptr,pre);
         p.node=branch(child,0,0);
-        set(id+1,p.start,mid-p.start,child[0],p.depth+1,id,0);
-        set(right(id),mid,p.start+p.count-mid,child[1],p.depth+1,id,1);
+        set(p.left,p.start,mid-p.start,child[0],p.depth+1,id,0);
+        set(p.left+1,mid,p.start+p.count-mid,child[1],p.depth+1,id,1);
     }
     void drain(){
         for(;;){
             const auto i=next.fetch_add(1,std::memory_order_relaxed);
             if(i>=jobs)return;
-            if(planning){split(queue[head+i]);continue;}
-            auto& out=slices[i];auto& p=*out.part;
-            if(local)local[i].build(tree,p,out);
+            if(phase==Phase::Root){initialize(i);continue;}
+            if(phase==Phase::Bin){summarize(i);continue;}
+            if(phase==Phase::Split){split(i);continue;}
+            auto& out=trees.slices[i];auto& p=*out.part;
+            if(local)local[i/fan].build(tree,p,out,(i%fan)*(Limit/2));
             else p.ref=tree.makeSah(p.start,p.count,p.box,cached,p.depth,out);
         }
     }
     static void CALLBACK worker(PTP_CALLBACK_INSTANCE,void* context,PTP_WORK){
         auto& batch=*static_cast<SahBatch*>(context);
+#if defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+        NorthlightJobs::ScopedFloatMode restore(batch.precision);
+        batch.drain();
+#else
         const auto saved=_mm_getcsr();_mm_setcsr(batch.precision);
         batch.drain();_mm_setcsr(saved);
+#endif
     }
     void dispatch(PTP_WORK work,unsigned lanes){
         next.store(0,std::memory_order_relaxed);
@@ -915,40 +1058,64 @@ struct BVH::SahBatch {
         drain();
         if(jobs>1)WaitForThreadpoolWorkCallbacks(work,TRUE);
     }
-    void build(PTP_WORK work,unsigned lanes,const BuildBox& box){
+    void build(PTP_WORK work,unsigned lanes,BuildBox& box){
+        fan=lanes>Width?2:1;
+        jobs=lanes;dispatch(work,lanes);
+        box=scratch.bounds[0];
+        for(unsigned i=1;i<jobs;++i){
+            const auto& b=scratch.bounds[i];
+            box.low=minimum(box.low,b.low);box.high=maximum(box.high,b.high);
+            box.cl=minimum(box.cl,b.cl);box.ch=maximum(box.ch,b.ch);
+        }
         set(0,0,uint32_t(tree.order_.size()),box,0,0,0);
         unsigned tail=0;
-        if(parts[0].split)queue[tail++]=0;
+        enqueue(0,tail);
         while(head<tail){
             const auto end=tail;
-            jobs=end-head;dispatch(work,lanes);
+            const auto groups=end-head;
+            pieces=1;
+            // Below the original depth cutoff makeSah never used labels.
+            if(groups<=MaxGroups&&groups<lanes&&parts[queue[head]].depth<Levels){
+                // Maintain at least 8K triangles per binning job on average.
+                unsigned total=0;
+                for(auto i=head;i<end;++i)total+=parts[queue[i]].count;
+                pieces=uint8_t(std::max(1u,std::min(lanes,total/8192)/groups));
+                if(pieces>1){
+                    phase=Phase::Bin;jobs=groups*pieces;dispatch(work,lanes);
+                }
+            }
+            phase=Phase::Split;jobs=groups;dispatch(work,lanes);
             while(head<end){
                 const auto id=queue[head++];
-                if(parts[id+1].split)queue[tail++]=id+1;
-                if(parts[right(id)].split)queue[tail++]=right(id);
+                enqueue(parts[id].left,tail);
+                enqueue(parts[id].left+1,tail);
             }
         }
-        planning=false;
+        phase=Phase::Solve;
+        ::new (static_cast<void*>(&trees)) Trees;
+        auto& slices=trees.slices;
         auto& output=tree.pairs_;
         unsigned cursor=0;
         while(cursor<Capacity){
             unsigned end=cursor;jobs=0;
-            while(end<Capacity&&jobs<Width){
+            while(end<Capacity&&jobs<Width*fan){
                 auto& p=parts[end];end=following(end);
-                if(!p.split&&p.count<=Limit){
-                    auto& out=slices[jobs++];out.part=&p;out.used=0;
+                if(!p.left&&p.count<=Limit/fan){
+                    auto& out=slices[jobs];out.part=&p;out.used=0;
+                    out.pairs=trees.arena+jobs*(Limit/fan-1);
+                    ++jobs;
                 }
             }
             dispatch(work,lanes);
             // Merge in serial preorder. Leaf offsets already refer to the
             // global triangle order. Only interior references need rebasing.
             unsigned job=0;
-            for(;cursor<end;cursor=following(cursor)){
+            for(;cursor!=end;cursor=following(cursor)){
                 auto& p=parts[cursor];
                 const auto base=uint32_t(output.size());
-                if(p.split){p.ref=base;output.push_back(p.node);}
-                else if(p.count>Limit){
-                    // Skewed splits at the plan depth limit need unbounded output.
+                if(p.left){p.ref=base;output.push_back(p.node);}
+                else if(p.count>Limit/fan){
+                    // Large leaves beyond the plan capacity need unbounded output.
                     p.ref=tree.makeSah(p.start,p.count,p.box,cached,p.depth,output);
                 }else{
                     auto& out=slices[job++];
@@ -964,9 +1131,96 @@ struct BVH::SahBatch {
         }
     }
 };
+#if defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+// The actor solver owns a small, flat tree. Keep the existing split and
+// preorder traversal, with independent terminal trees on its idle helpers.
+bool BVH::actorSah(SolvePool& pool){
+    const auto n=uint32_t(order_.size());
+    if(!pool.helpers()||n<4096||scene_.triangles.size()>=65536||order_.chunked())return false;
+    try{
+        const unsigned lanes=std::min(4u,pool.helpers()+1);
+        auto run=[&](unsigned count,const auto& fn){
+            if(count==1){fn(0);return;}
+            pool.run(count,[&](size_t i){
+                fn(unsigned(i));
+            });
+        };
+        centers_.resize(scene_.triangles.size());
+        std::vector<TriangleBox> boxes(scene_.triangles.size());
+        BuildBox ranges[4];
+        run(lanes,[&](unsigned i){
+            SahBatch::gather(*this,boxes.data(),n*i/lanes,n*(i+1)/lanes,ranges[i]);
+        });
+        auto& root=ranges[0];
+        for(unsigned i=1;i<lanes;++i){
+            const auto& b=ranges[i];
+            root.low=minimum(root.low,b.low);root.high=maximum(root.high,b.high);
+            root.cl=minimum(root.cl,b.cl);root.ch=maximum(root.ch,b.ch);
+        }
+        struct Part {
+            BuildBox box;
+            unsigned first=0,count=0,depth=0,ref=0;
+            bool split=false;
+            std::vector<Pair> nodes;
+        };
+        Part part[15];
+        part[0].box=root;part[0].count=n;
+        const unsigned width=lanes==2?4:8;
+        for(unsigned level=1;level<width;level*=2)run(level,[&](unsigned i){
+            const unsigned id=level-1+i;
+            auto& p=part[id];if(p.count<=TraceSahAllAxesBelow)return;
+            BuildBox child[2];
+            const unsigned mid=sahSplit(p.first,p.count,p.box,child,boxes.data(),p.depth);
+            p.split=true;
+            auto& a=part[2*id+1];auto& b=part[2*id+2];
+            a.box=child[0];a.first=p.first;a.count=mid-p.first;
+            b.box=child[1];b.first=mid;b.count=p.first+p.count-mid;
+            a.depth=b.depth=p.depth+1;
+        });
+        unsigned ready[8],jobs=0;
+        for(unsigned i=0;i<2*width-1;++i){
+            auto& p=part[i];if(!p.count||p.split)continue;
+            p.nodes.reserve(size_t(double(p.count)*TraceSahPairsPerTriangle));
+            ready[jobs++]=i;
+        }
+        std::sort(ready,ready+jobs,[&](unsigned a,unsigned b){return part[a].count>part[b].count;});
+        run(jobs,[&](unsigned i){
+            auto& p=part[ready[i]];
+            p.ref=makeSah(p.first,p.count,p.box,boxes.data(),p.depth,p.nodes);
+        });
+        // Release all triangle scratch before allocating the published nodes.
+        centers_.free();std::vector<TriangleBox>().swap(boxes);
+        size_t total=jobs-1;
+        for(unsigned i=0;i<jobs;++i)total+=part[ready[i]].nodes.size();
+        auto& out=*pairs_.flat();out.reserve(total);
+        auto merge=[&](auto& self,unsigned id)->uint32_t{
+            const auto base=uint32_t(out.size());
+            auto& p=part[id];
+            if(p.split){
+                out.emplace_back();
+                const unsigned a=2*id+1,b=a+1;
+                const auto left=self(self,a),right=self(self,b);
+                BuildBox child[2]={part[a].box,part[b].box};
+                out[base]=branch(child,left,right);return base;
+            }
+            // Only interior references are local. Leaves already address order_.
+            for(auto& node:p.nodes)for(auto& child:node.child)if(!(child&LeafBit))child+=base;
+            out.insert(out.end(),p.nodes.begin(),p.nodes.end());
+            return p.ref&LeafBit?p.ref:p.ref+base;
+        };
+        root_=merge(merge,0);
+        rootLow_=root.low;rootHigh_=root.high;inflate(rootLow_,rootHigh_);
+        return true;
+    }catch(const std::bad_alloc&){
+        // SolvePool joins first. The original filter emitted ascending unique
+        // IDs and partitioning only permutes them, even on a failed branch.
+        centers_.free();pairs_.free();
+        std::sort(order_.flat()->begin(),order_.flat()->end());
+        return false;
+    }
+}
 #endif
-bool BVH::parallelSah(const BuildBox& box,const TriangleBox* cached,const AllocationAdmission& admit){
-#if defined(_WIN32) && !defined(_WIN64) && defined(__SSE2__)
+bool BVH::parallelSah(BuildBox& box,TriangleBox* cached,const AllocationAdmission& admit){
     if(order_.size()<65536||order_.spooled()||scene_.vertices.spooled()||scene_.triangles.spooled())return false;
     SYSTEM_INFO system{};GetSystemInfo(&system);
 #if defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
@@ -974,7 +1228,13 @@ bool BVH::parallelSah(const BuildBox& box,const TriangleBox* cached,const Alloca
 #else
     constexpr bool accelerate=false;
 #endif
-    const auto lanes=std::min(accelerate?6u:4u,unsigned(system.dwNumberOfProcessors)/2);
+    auto lanes=std::min(accelerate?6u:4u,unsigned(system.dwNumberOfProcessors)/2);
+#if defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+    // Below 128K the fixed dispatch cost leaves little useful work per
+    // helper. The scene owner chooses a process-aware cap at startup.
+    if(order_.size()>=131072&&NorthlightEngine::geometrySahLanes>lanes&&NorthlightEngine::accelerated())
+        lanes=std::min(NorthlightEngine::geometrySahLanes,12u);
+#endif
     if(lanes<2||(admit&&!admit(sizeof(SahBatch))))return false;
     std::unique_ptr<SahBatch> batch(new(std::nothrow) SahBatch(*this,cached));
     if(!batch)return false;
@@ -991,10 +1251,8 @@ bool BVH::parallelSah(const BuildBox& box,const TriangleBox* cached,const Alloca
     }
     batch->build(work,lanes,box);
     return true;
-#else
-    (void)box;(void)cached;(void)admit;return false;
-#endif
 }
+#endif
 uint32_t BVH::makeNode(uint32_t start,uint32_t count) {
     Node node;uint32_t mid=partition(start,count,node.low,node.high);
     uint32_t result=uint32_t(nodes_.size());nodes_.push_back(node);
@@ -1918,8 +2176,19 @@ namespace {
 // on each solver thread; a probe only rotates it by its seeded global azimuth.
 struct ProbeSphere {
     unsigned count=0;std::array<Vec3,64> directions;
+#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+    NorthlightJobs::FloatMode mode;
+#endif
     void prepare(unsigned rays){
+#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+        // A reused helper may have populated the direction table under
+        // another submitter's rounding or denormal mode.
+        const auto current=NorthlightJobs::FloatMode::current();
+        if(count==rays&&mode==current)return;
+        mode=current;
+#else
         if(count==rays)return;
+#endif
         for(unsigned i=0;i<rays;++i){
             const float z=1.f-2.f*(float(i)+.5f)/float(rays),radius=std::sqrt(std::max(0.f,1-z*z));
             const float phi=float(i)*2.39996322972865332f;
@@ -2029,9 +2298,7 @@ Probe solveProbeMoving(const BVH& bvh,Vec3 position,const PreparedLighting& prep
     if(!prepared.valid()||!finite(position)||rays<6||rays>1048576){Probe out;out.position=position;return out;}
     const Lighting& l=prepared.values();
     const auto clouds=cloudTransmission(l,position);
-    const bool reusable=record.generation==generation&&record.bvh==&bvh&&record.rayCount==rays&&record.seed==seed&&
-        std::memcmp(&record.position,&position,sizeof position)==0&&record.rays.size()==rays;
-    if(!reusable){
+    if(!record.matches(bvh,position,rays,seed,generation)){
         // Record the static-only paths once per probe and static generation.
         // They depend on neither the moving BVH nor its signature.
         record.rays.clear();record.queries.clear();record.generation=0;

@@ -31,6 +31,37 @@ int main(){
     assert(!layer.completeFor({64,0,0}));
     layer.run({}, {},288,bvh,prepared,64,2,"B",[]{return true;},publish,[&]{return ++clock;});assert(!layer.atlas("A")&&!layer.atlas("B"));
     assert(coarseProbeSupported({224,0,256},{},288));assert(!coarseProbeSupported({225,0,0},{},288));assert(!coarseProbeSupported({0,0,257},{},288));
+    // A slice smaller than the pool still budgets actual missing probes.
+    // The solver may check cancellation on any thread. Only the owner may
+    // export or advance the publication clock.
+    SolvePool pool(3,{});
+    const auto owner=std::this_thread::get_id();
+    auto tick=[&](){assert(std::this_thread::get_id()==owner);return 0u;};
+    using Atlas=std::shared_ptr<const std::vector<ProbeAtlasEntry>>;
+    auto emit=[&](Atlas){assert(std::this_thread::get_id()==owner);};
+    CoarseProbeLayer parallel,reference;
+    auto active=[]{return false;};
+    auto occupiedCount=[](Atlas a){unsigned n=0;if(a)for(const auto& e:*a)n+=e.occupied;return n;};
+    parallel.run({}, {},288,bvh,prepared,64,1,"A",active,emit,tick,3,&pool);
+    auto first=parallel.atlas("A");
+    assert(occupiedCount(first)==3&&!parallel.completeFor({}));
+    parallel.run({}, {},288,bvh,prepared,64,1,"A",active,emit,tick,7,&pool);
+    assert(occupiedCount(first)==3&&occupiedCount(parallel.atlas("A"))==10);
+    reference.run({}, {},288,bvh,prepared,64,1,"A",active,emit,tick);
+    parallel.run({}, {},288,bvh,prepared,64,1,"A",active,emit,tick,0,&pool);
+    assert(parallel.completeFor({}));
+    for(size_t i=0;i<first->size();++i){
+        const auto& a=(*parallel.atlas("A"))[i];const auto& b=(*reference.atlas("A"))[i];
+        assert(a.occupied==b.occupied&&a.key==b.key&&a.probe.valid==b.probe.valid);
+        assert(!std::memcmp(a.probe.sh,b.probe.sh,sizeof a.probe.sh)&&!std::memcmp(a.probe.moments,b.probe.moments,sizeof a.probe.moments));
+        if(a.occupied)assert(a.probe.localVisibility->planes==b.probe.localVisibility->planes);
+    }
+    // Supersession after dispatch, before the first cache insertion.
+    std::atomic<unsigned> checks{0};
+    parallel.run({}, {},288,bvh,prepared,64,2,"B",[&]{return ++checks>8;},emit,tick,0,&pool);
+    assert(!parallel.completeFor({})&&!parallel.atlas("A")&&!parallel.atlas("B"));
+    parallel.run({}, {},288,bvh,prepared,64,2,"B",active,emit,tick,0,&pool);
+    assert(parallel.completeFor({})&&occupiedCount(parallel.atlas("B"))==count);
     // The coarse visibility must see blockers beyond the near cell's 16 units.
     WorldScene s;s.materials.emplace_back();s.vertices={{{20,-100,-100},{-1,0,0},0,0},{{20,-100,100},{-1,0,0},0,0},{{20,100,100},{-1,0,0},0,0},{{20,100,-100},{-1,0,0},0,0}};
     s.triangles={{0,1,2,0},{0,2,3,0}};BVH wall;assert(wall.build(std::move(s),error));

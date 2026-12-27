@@ -16,12 +16,66 @@ static unsigned seed=0x629ab419;
 static float random(float lo,float hi){seed=seed*1664525u+1013904223u;return lo+(hi-lo)*float(seed>>8)/16777216.f;}
 struct Box{NorthlightGI::Vec3 low,high;};
 #ifdef NORTHLIGHT_CULL_WORK_INCLUDE
+#include "parallel_ranges.h"
+#include "actor_shadow_map.h"
 struct CullWorker {
+    using WorldRenderer=CullWorker;
     using V=NorthlightGI::Vec3;
     struct Replay {unsigned staticProofMask=0,staticM2Mask=0;V staticProofLow,staticProofHigh;struct {float low[3]={},high[3]={};bool valid=false;} pointBounds;};
-    struct ReplayCull {unsigned slot=0;float matrix[16]={},cached[16]={};std::vector<uint8_t> flags;};
     std::vector<std::unique_ptr<Replay>> replays;
 #include NORTHLIGHT_CULL_WORK_INCLUDE
+    void insetProof(){
+        using namespace NorthlightActorShadowMap;
+        const int slot=0;auto& job=replayCulls[slot];job.r=this;auto& cache=job.inset;
+        float m[16]={1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1};
+        // Keep X exact at both coverage edges. Y adds 3/4 ulp at .45 to distinguish worker rounding.
+        m[5]=.9f;m[13]=0x1.8p-26f;
+        const size_t n=replays.size();
+        const float edge[]={-Stay,-Inset,0,Inset,Stay,std::nextafter(Stay,1.f),NAN,INFINITY};
+        for(size_t i=0;i<n;++i){auto& b=replays[i]->pointBounds;
+            b.low[0]=b.high[0]=edge[i%8];b.low[1]=-.2f;b.high[1]=.5f;b.low[2]=i%11?.2f:0.f;b.high[2]=i%13?.9f:1.f;}
+        // Cancel inside a chunk, deterministically, without touching production scheduling.
+        struct Stop {
+            CullWorker& r;
+            size_t size()const{return r.replays.size();}
+            const auto& operator[](size_t i)const{if(i==17)r.replayCulls[0].inset.cancel();return r.replays[i];}
+        };
+        for(unsigned workers:{0u,1u}){cache.capture(m,true,n,workers);assert(!cache.count);}
+        cache.capture(m,true,1023,2);assert(!cache.count);
+        cache.capture(m,true,16385,2);assert(!cache.count);
+        cache.capture(nullptr,true,n,2);assert(!cache.count);
+        for(bool fast:{true,false}){
+            const InsetProjection actorInset(m,fast);
+            for(unsigned pass=0;pass<3;++pass){
+                cache.capture(m,fast,n,2);assert(!cache.available(m,fast,n));
+                if(pass==0)cache.cancel();
+                std::thread([&]{
+                    auto mode=NorthlightJobs::FloatMode::current();mode.sse^=0x2000;mode.x87^=0x0800;
+                    NorthlightJobs::ScopedFloatMode restore(mode);
+                    if(pass==1)cache.project(Stop{*this});else job();
+                    assert(mode==NorthlightJobs::FloatMode::current());
+                }).join();
+                const size_t insetReady=cache.available(m,fast,n);
+                assert(insetReady==(pass==0?0:pass==1?64:n));
+                assert(!cache.available(m,!fast,n)&&!cache.available(m,fast,n-1));
+                m[15]=0;assert(!cache.available(m,fast,n));m[15]=1;
+                for(bool sse:{false,true}){
+                    auto other=NorthlightJobs::FloatMode::current();if(sse)other.sse^=0x4000;else other.x87^=0x0400;
+                    NorthlightJobs::ScopedFloatMode restore(other);assert(!cache.available(m,fast,n));
+                }
+                if(pass==1)std::fill(cache.extents.begin()+insetReady,cache.extents.end(),-1.f);
+                for(size_t index=0;index<n;++index){const auto& p=replays[index];const auto& b=p->pointBounds;
+                    const float expected=actorInset.extent(b.valid,b.low,b.high,Stay);
+#include "replay_actor_extent.inc"
+                    assert(!std::memcmp(&extent,&expected,sizeof expected));
+                }
+            }
+        }
+        assert(cache.extents.size()==n);
+        cache.capture(nullptr,true,n,2);
+        assert(!cache.extents.capacity()&&!cache.available(m,true,n));
+        std::puts("ACTOR_INSET_WORKER_PASS");
+    }
 };
 static void workerProof(){
     using namespace NorthlightGI;CullWorker worker;CullWorker::ReplayCull job;
@@ -41,6 +95,7 @@ static void workerProof(){
             const bool clipped=p.pointBounds.valid&&NorthlightShadowBounds::clipReject(Vec3(p.pointBounds.low[0],p.pointBounds.low[1],p.pointBounds.low[2]),Vec3(p.pointBounds.high[0],p.pointBounds.high[1],p.pointBounds.high[2]),job.matrix);
             assert(bool(job.flags[i]&2)==clipped);
         }}
+    worker.insetProof();
     std::puts("STATIC_COVERAGE_WORKER_PASS packets=4096 slots=4 WMO=exact M2=exact clip=exact");
 }
 #endif

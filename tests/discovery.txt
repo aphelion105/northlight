@@ -55,6 +55,7 @@ test_blp_mip_guard.py
 test_build_combo.py
 test_build_source_identity.py
 test_bvh_build_scratch.py
+test_bvh_geometry_lanes.py
 test_cache_shadow_optimizations.py
 test_cache_variant.py
 test_camera_upstream_capture.py

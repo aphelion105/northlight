@@ -331,6 +331,12 @@ inline uint32_t vertexCount(unsigned prim,uint32_t primCount){ // D3DPT_* vertex
 }
 // The arguments of the draw call, as the game made it. `first`: StartVertex (Primitive) or StartIndex (Indexed). UP data pointers are only read
 // during defer(). Indexed: baseVertex/minIndex/numVertices as in DrawIndexedPrimitive; IndexedUP: minIndex/numVertices/indexData/indexFormat/vertexData.
+// The displacement cache uploads each private R32F map once. Render-target
+// capability permits readback, but the game never owns or writes this resource.
+struct DisplacementHeight {
+    IDirect3DBaseTexture9* texture=nullptr;
+    unsigned sampler=0;
+};
 struct DrawArgs{
     DrawType type=DrawType::Primitive;D3DPRIMITIVETYPE prim=D3DPT_TRIANGLELIST;
     INT baseVertex=0;UINT minIndex=0,numVertices=0,first=0,primCount=0;
@@ -1545,7 +1551,8 @@ public:
     // Fallback, so the caller draws this draw in place AFTER them (order kept). When the layer is off, not armed (fallback/cooldown/pressure/after
     // B) or the draw is empty it returns false without any device call. A later Defer draw whose RT0/DS differs from the first entry's is a hazard
     // (Order); the integration normally keeps those out via DrawFacts::rt0IsTarget. DrawArgs::psMajor must carry the pixel shader model (see above).
-    bool defer(const DrawArgs& a,IDirect3DSurface9* rt0,IDirect3DSurface9* ds,unsigned sub=SubOther){
+    bool defer(const DrawArgs& a,IDirect3DSurface9* rt0,IDirect3DSurface9* ds,unsigned sub=SubOther,
+               DisplacementHeight height={}){
         if(!cfg_.on||!dev_||!fm_.canDefer())return false;
         const uint32_t vcount=vertexCount(a.prim,a.primCount);
         if(!vcount)return false;
@@ -1644,7 +1651,11 @@ public:
             else{dev_->GetTexture(samplerStage(t),&tx);owned=tx!=nullptr;}
             if(!tx)continue;
             Held* h=intern(tx,owned);if(!h)return capFail(3);
-            if(!(h->flags&kNotRt)){ // once per object and frame (and per object and generation in the verdict cache)
+            // Keep the COM reference. Never cache this exception as a verdict
+            // for a different slot, draw or later generation of a resource.
+            const bool immutable=t>=16&&t-16==height.sampler&&height.texture==tx&&
+                                 a.deviceStateOnly&&a.type==DrawType::Indexed;
+            if(!immutable&&!(h->flags&kNotRt)){ // once per object and frame (and per object and generation in the verdict cache)
                 if(renderTargetTexture(tx))return textureInPlace(); // the game may render into or clear it later without any call the layer sees
                 h->flags|=kNotRt;
             }

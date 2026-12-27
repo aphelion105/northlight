@@ -36,10 +36,35 @@ inline ULONG_PTR largerL3(const SYSTEM_LOGICAL_PROCESSOR_INFORMATION* records,
 struct Placement {
     ULONG_PTR workers=0,lanes=0;
 };
-enum class Policy { Shared, Cores, Split };
+enum class Policy { Shared, Cores, Split, Replay };
+
+// Keep the full cache available to the process. On an eight-core or
+// larger cache, the ordered replay thread can share its CPUs while
+// avoiding the physical core that fields processor 0's interrupts.
+inline ULONG_PTR replayMask(const SYSTEM_LOGICAL_PROCESSOR_INFORMATION* records,
+                            std::size_t count,ULONG_PTR cache) noexcept {
+    if(!records||!(cache&1))return 0;
+    ULONG_PTR covered=0,primary=0;
+    unsigned cores=0,width=0;
+    for(std::size_t i=0;i<count;++i){
+        const auto& item=records[i];
+        if(item.Relationship!=RelationProcessorCore)continue;
+        const auto mask=item.ProcessorMask;
+        if(!(mask&cache))continue;
+        if((mask&~cache)||(mask&covered))return 0;
+        const auto threads=population(mask);
+        if(threads>2||(width&&width!=threads))return 0;
+        width=threads;
+        covered|=mask;
+        if(mask&1)primary=mask;
+        ++cores;
+    }
+    return cores>=8&&covered==cache?cache&~primary:0;
+}
 inline Placement layout(const SYSTEM_LOGICAL_PROCESSOR_INFORMATION* records,
                         std::size_t count,ULONG_PTR cache,Policy policy){
     if(!cache||policy==Policy::Shared)return {cache,0};
+    if(policy==Policy::Replay)return {cache,replayMask(records,count,cache)};
     ULONG_PTR covered=0,selected=0,high=0,next=0;
     for(std::size_t i=0;i<count;++i){
         const auto& entry=records[i];

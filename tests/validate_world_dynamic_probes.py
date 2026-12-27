@@ -13,7 +13,8 @@ HERE = Path(__file__).resolve().parent
 
 
 def main():
-    sources = ['world_dynamic_probes.h', 'test_world_dynamic_probes.cpp', 'test_world_moving_replay.cpp',
+    sources = ['world_dynamic_probes.h', 'moving_probe_group.h', 'gi_solve_pool.h', 'world_probe_progress.h',
+               'test_world_dynamic_probes.cpp', 'test_world_moving_replay.cpp',
                'world_probe_cache.h', 'world_gi.h', 'world_gi.cpp']
     with tempfile.TemporaryDirectory(prefix='northlight-dynamic-probes-') as tmp:
         binary = Path(tmp) / 'test'
@@ -24,7 +25,7 @@ def main():
         subprocess.run(command, check=True)
         result = subprocess.run([str(binary)], check=True, capture_output=True, text=True)
         replay = Path(tmp) / 'replay'
-        subprocess.run(command[:5] + [*fp.test_include_flags(), str(HERE / 'test_world_moving_replay.cpp'), str(fp.src('world_gi.cpp')), '-o', str(replay)], check=True)
+        subprocess.run(command[:5] + ['-pthread', *fp.test_include_flags(), str(HERE / 'test_world_moving_replay.cpp'), str(fp.src('world_gi.cpp')), '-o', str(replay)], check=True)
         result.stdout += subprocess.run([str(replay)], check=True, capture_output=True, text=True).stdout
     report = {
         'result': 'passed', 'runtime_game_test': False,

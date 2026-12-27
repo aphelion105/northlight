@@ -162,6 +162,14 @@
         bucket(NorthlightEffectsBuckets::TerrainSelection);
         // 0.3.200 (jobs): the replay culling is kicked once (replayCullKick; 0.3.217: from the first rendering slot, before its static and terrain draws), joined per slot and here.
         bool replayCullsKicked=false,directionalPalettesReady=false;struct CullSettle {WorldRenderer& r;~CullSettle(){r.replayCullSettle();}} cullSettle{*this};
+#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+        // Snapshot both near slots before either early or normal kick. Bounds are read only after replayBoundsJoin().
+        for(int source=0;source<2;++source){
+            const bool want=jobs&&actorShadows&&sourceActive[source]&&actorFrameOn[source]&&!legacyReplay&&!memoryPressure&&
+                            !geometryMemoryDemand.load(std::memory_order_relaxed);
+            replayCulls[2*source].inset.capture(want?actorFrameMatrix[source]:nullptr,!legacyActorInset,replays.size(),replayJobs_.workers());
+        }
+#endif
         bool anyShadowCacheRender=false;
         moonFloorShadowCurrent=false;
         ++shadowPasses;
@@ -352,6 +360,10 @@
             // Original model transforms and bone palette survive; replace view->clip only.
             if(actorShadows){ /* 0.3.158: ActorShadows=0 draws no replays; terrain above and the union below stay */
             replayBoundsJoin(); /* 0.3.143: first pointBounds reader */
+#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+            // Stop before grouping to let an in-flight chunk finish before the next cascade is queued.
+            if(replayCulls[slot].kicked)replayCulls[slot].inset.cancel();
+#endif
             if(!directionalPalettesReady){
                 NorthlightReplayPoses::groupDirectionalPalettes(replays);
                 directionalPalettesReady=true;
@@ -387,6 +399,11 @@
                 try{directionalReplayCandidates.reserve(replays.size());}
                 catch(const std::bad_alloc&){groupedReplays=false;++replayFallbacks;}
             }
+#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+            // Only the grouped loop keeps device calls out of the decision span.
+            const size_t insetReady=cull&&nearSkip&&groupedReplays?
+                replayCulls[slot].inset.available(actorFrameMatrix[source],!legacyActorInset,replays.size()):0;
+#endif
             const auto replayBefore=cascadeReplayWork;
             auto replayLoop=[&](auto& split)->bool{
               using NorthlightRenderThreadProbe::Own;
@@ -416,7 +433,11 @@
                 // actor_side_hold.h). Its identity there: the palette root, or the centre of its valid bounds (a rigid attachment has no root).
                 bool inActor=false;
                 const float* position=p->shadowSkinned?p->position():nullptr; /* once per replay: the hold and the diagnostics share it */
-                if(nearSkip){const float* matrix=actorFrameMatrix[source];const float extent=actorInset.extent(p->pointBounds.valid,p->pointBounds.low,p->pointBounds.high,NorthlightActorShadowMap::Stay);
+                if(nearSkip){const float* matrix=actorFrameMatrix[source];const float extent=
+#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+                    index<insetReady?replayCulls[slot].inset.extents[index]:
+#endif
+                    actorInset.extent(p->pointBounds.valid,p->pointBounds.low,p->pointBounds.high,NorthlightActorShadowMap::Stay);
                     if(extent<=NorthlightActorShadowMap::Stay){
                         if(!p->shadowSkinned)inActor=extent<=NorthlightActorShadowMap::Inset;
                         else{const auto model=NorthlightActorSideHold::holdModel(*p);float centre[3];const float* at=position; /* a rigid attachment's model differs from a rooted caster's */

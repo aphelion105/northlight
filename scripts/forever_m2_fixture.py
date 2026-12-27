@@ -8,7 +8,7 @@ from math import floor
 from pathlib import Path
 import struct
 
-from northrend_fixture_server import M2_STRESS_SIZE, SPAWN, crowd_roster
+from northrend_fixture_server import CROWD_BATCH_SIZE, M2_STRESS_SIZE, SPAWN, crowd_roster
 
 
 MAP = 0
@@ -95,6 +95,58 @@ def build_scene(maps, count, anchor=ANCHOR):
     data = '\n'.join(statements) + '\n'
     manifest['sql_sha256'] = sha256(data.encode('ascii')).hexdigest()
     return data, manifest
+
+
+class WestfallCrowd:
+    """The eight creature templates from build_scene, transported as 12340 units."""
+
+    def __init__(self, path):
+        from stress_route import creature_block
+
+        data = Path(path).read_bytes()
+        manifest = json.loads(data)
+        self.digest = sha256(data).hexdigest()
+        weapons = {str(model): WEAPONS[i % len(WEAPONS)] for i, model in enumerate(MODELS)}
+        if (not isinstance(manifest, dict) or manifest.get('build') != 71037 or manifest.get('map') != MAP
+                or manifest.get('display_ids') != list(MODELS) or manifest.get('weapons') != weapons
+                or manifest.get('count') != M2_STRESS_SIZE or not isinstance(manifest.get('actors'), list)
+                or len(manifest['actors']) != M2_STRESS_SIZE):
+            raise ValueError('Expected the 512-actor Forever Westfall scene.json')
+        observer = manifest.get('observer')
+        if (not self.position(observer) or tuple(observer[:2]) != ANCHOR or observer[3] != SPAWN[3]):
+            raise ValueError('Unexpected Westfall observer')
+        self.observer = tuple(observer)
+        self.templates = {}
+        blocks = []
+        roster = crowd_roster(M2_STRESS_SIZE, stress=True)
+        for i, (_, (x, y, _, facing), _, _) in enumerate(roster.values()):
+            row, column = divmod(i, 32)
+            model = (column * 3 + row) % len(MODELS)
+            display, entry = MODELS[model], FIRST_ENTRY + model
+            person = manifest['actors'][i]
+            if (not isinstance(person, list) or person[:3] != [FIRST_GUID + i, entry, display]
+                    or not self.position(person[3:]) or abs(person[5] - observer[2]) > 100
+                    or abs(person[3] - (ANCHOR[0] + x - SPAWN[0])) > 1e-6
+                    or abs(person[4] - (ANCHOR[1] + y - SPAWN[1])) > 1e-6
+                    or abs(person[6] - facing) > 1e-6):
+                raise ValueError(f'Unexpected Westfall actor {i + 1}')
+            self.templates[entry] = display
+            # 12340 packs a 24-bit spawn counter below the template ID.
+            guid = (0xf130 << 48) | (entry << 24) | (i + 1)
+            actor = {'display': display, 'scale': 1., 'item': weapons[str(display)]}
+            blocks.append(creature_block(entry, guid, person[3:], actor))
+        self.count = len(blocks)
+        self.packets = []
+        for start in range(0, self.count, CROWD_BATCH_SIZE):
+            batch = blocks[start:start + CROWD_BATCH_SIZE]
+            self.packets.append(struct.pack('<I', len(batch)) + b''.join(batch))
+        fingerprint = sha256(b''.join(self.packets)).hexdigest()
+        self.stamp = f'NPC_SPAWN creatures={self.count} templates={len(self.templates)} manifest={self.digest} sha256={fingerprint}'
+
+    @staticmethod
+    def position(values):
+        return (isinstance(values, list) and len(values) == 4 and
+                all(type(v) in (float, int) and -20000 < v < 20000 for v in values))
 
 
 def main():

@@ -468,8 +468,18 @@ static void batchedWake(){
             assert(worker.done()==(k+1)*batch);
         }
         for(unsigned i=batches*batch;i<batches*batch+tail;++i)assert(worker.publish(&record,i));
+        if(round%2){
+            worker.requestTail();
+            const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(2);
+            while(worker.done()<worker.published()&&std::chrono::steady_clock::now()<deadline)
+                std::this_thread::sleep_for(std::chrono::microseconds(50));
+            assert(worker.done()==worker.published()&&worker.open());
+            for(unsigned i=0;i<worker.done();++i)assert(worker.outputs()[i].after.distanceTests==i+1);
+            // A failed scene resolve can be followed by another capture.
+            assert(worker.publish(&record,batches*batch+tail));
+        }
         const auto result=worker.stop();
-        assert(!result.failed&&!result.timedOut&&result.published==batches*batch+tail);
+        assert(!result.failed&&!result.timedOut&&result.published==batches*batch+tail+(round%2));
         assert(result.done>=batches*batch&&result.done<=result.published);
         for(unsigned i=0;i<result.done;++i)assert(worker.outputs()[i].after.distanceTests==i+1);
     }

@@ -25,7 +25,6 @@ fixture=r'''
 #include "probe_cascade.h"
 #include "probe_detail_volume.h"
 #include "probe_local_visibility.h"
-#include "world_dynamic_probes.h"
 #include "gi_solve_pool.h"
 #include "quality_settings.h"
 #include <cassert>
@@ -56,6 +55,8 @@ static Probe fixtureMoving(const BVH& bvh,Vec3 p,const PreparedLighting& light,u
 }
 #define solveProbePrepared fixtureSolve
 #define solveProbeMoving fixtureMoving
+// Count the grouped moving solves on the same deterministic clock as serial solves.
+#include "world_dynamic_probes.h"
 struct Fixture {
  struct PreparedCommit {int tag=0;};
 SNAPSHOT
@@ -222,7 +223,7 @@ int main(){
  afterSolve={};onTick={};std::puts("PASS extracted production worker: first8 before2744 completion; bounded cadence;8 camera retargets; old display coverage retained across lighting reset; no cross-map/light/distant publication; last-static and mid-dynamic cancellation; completion flags; shutdown; immutable exports; build handoff stops the old pass; concurrent solves counted; GIProbeAhead window; GIDistance=68 layout");
 }
 '''.replace('SNAPSHOT',snapshot).replace('PUBLISH_METHOD',publish).replace('BODY',body)
-report={'status':'pass','game_launched':False,'render_device_created':False,'scope':'actual production solve/publication tail; deterministic request/clock fixture; geometry and actor loaders not executed','runs':[],'sha256':{n:hashlib.sha256(fp.tracked(n).read_bytes()).hexdigest() for n in ['world_renderer.h','world_build_pipeline.inl','world_publication.h','probe_atlas_delta.h','probe_atlas_patch.h','probe_texels.h','probe_texture_upload.h','probe_blend.h','probe_activation.h','test_probe_texture_upload.cpp','world_probe_progress.h','world_dynamic_probes.h','world_probe_cache.h','world_gi.h','world_gi.cpp','test_progressive_gi_worker.py','test_world_probe_progress.cpp']}}
+report={'status':'pass','game_launched':False,'render_device_created':False,'scope':'actual production solve/publication tail; deterministic request/clock fixture; geometry and actor loaders not executed','runs':[],'sha256':{n:hashlib.sha256(fp.tracked(n).read_bytes()).hexdigest() for n in ['world_renderer.h','world_build_pipeline.inl','world_publication.h','probe_atlas_delta.h','probe_atlas_patch.h','probe_texels.h','probe_texture_upload.h','probe_blend.h','probe_activation.h','test_probe_texture_upload.cpp','world_probe_progress.h','world_dynamic_probes.h','moving_probe_group.h','gi_solve_pool.h','world_probe_cache.h','world_gi.h','world_gi.cpp','test_progressive_gi_worker.py','test_world_probe_progress.cpp']}}
 path=fp.output_dir();(path/'worker.cpp').write_text(fixture)
 for target in ['worker','helpers','activation','packing','no-final-fallback','clear-after-final','drop-visibility']:
  negative=target in ('no-final-fallback','clear-after-final','drop-visibility')
