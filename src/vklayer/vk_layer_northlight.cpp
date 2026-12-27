@@ -3509,7 +3509,19 @@ nlvk::SkyFrame resolveLayerSkyFrame(Device* dev,const nlvk::FrameState& state,co
             sky.sourceWeights[1]=0.f;sky.sourceActive[1]=false;
         }
     }
-    if(sky.valid&&getenv("NORTHLIGHT_TEST_SKY_TWILIGHT_OVERLAP")){
+    if(sky.valid&&getenv("NORTHLIGHT_TEST_CONTACT_MOON")){
+        const float moon=std::clamp(float(std::atof(getenv("NORTHLIGHT_TEST_CONTACT_MOON"))),0.f,1.f);
+        for(unsigned source=0;source<2;++source){
+            const float weight=source?moon:1.f-moon;
+            sky.sourceActive[source]=weight>0;
+            sky.sourceWeights[source]=weight;
+            for(unsigned i=0;i<3;++i){
+                sky.sourceColors[source][i]=state.direct[i]*weight;
+                const float direction=state.lightDirection[i]*(source&&i==1?-1.f:1.f);
+                sky.rawSourceDirections[source][i]=sky.sourceDirections[source][i]=direction;
+            }
+        }
+    }else if(sky.valid&&getenv("NORTHLIGHT_TEST_SKY_TWILIGHT_OVERLAP")){
         sky.sourceWeights[0]=.5f;sky.sourceWeights[1]=.5f;
         sky.sourceActive[0]=sky.sourceActive[1]=true;
         for(unsigned i=0;i<3;++i){sky.sourceColors[0][i]=state.direct[i]*.5f;sky.sourceColors[1][i]=state.direct[i]*.5f;}
@@ -4152,7 +4164,14 @@ double cloudAnimationSeconds(const Device* dev){
 #endif
     return double(now-start)*.001;
 }
-void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const nlvk::FrameState& state,const nlvk::AoSettings& s){
+void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const nlvk::FrameState& state,const nlvk::AoSettings& configured){
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+    auto s=configured;
+    if(getenv("NORTHLIGHT_TEST_CONTACT_TOGGLE")&&dev->host.lightHistory.produced==3)
+        s.contactShadows=!s.contactShadows;
+#else
+    const auto& s=configured;
+#endif
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
     // Measure the spell draw before a second fog composite can saturate its receiver.
     if(std::getenv("NORTHLIGHT_TEST_SPELL_FOG_BLEND"))return;
@@ -4487,7 +4506,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     bool sunResolved=false;
     const auto sunApplied=[&]{
         sunResolved=true;
-        if(!dev->staticSunActive.exchange(true))logf("STATICSUN active map=%s strength=%u afterPreAo=%d",state.map,s.staticShadows,int(preAo!=nullptr));
+        if(!dev->staticSunActive.exchange(true))logf("STATICSUN active map=%s strength=%u afterPreAo=%d contacts=%d",state.map,s.staticShadows,int(preAo!=nullptr),int(s.contactShadows));
         record(cb,"NORTHLIGHT_STATIC_SUN_PASS");
         // The AO composite replaces the colour from a copy; it must hold the shadow (the kernels keep the pre-shadow copy).
         if(ao&&preAo)aoShadowed=hostSceneCopy(dev,cb,*f,nlvk::Family::AoBloom,"ao shadowed scene","ao shadowed copy");
@@ -4497,7 +4516,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     bool localView=false;   // fixture: the local-lighting debug view owns the frame, no composite over it
     if(worldLighting&&!r.broken&&!r.missing&&drawWorldLighting(dev,cb,*f,state,s,sunShadows,
                                                                    probeGiFrame(dev,cb,state,s,float(GetTickCount64()%1000000ull)*.001f),
-                                                                   skyFrame,climate,underwaterScale,moonClouds,lighting)){
+                                                                   skyFrame,climate,underwaterScale,moonClouds,*water,lighting)){
         record(cb,"NORTHLIGHT_WORLD_LIGHTING_PASS");
         drawLightHistory(dev,cb,*f,state,s,skyFrame,lighting);
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
@@ -4518,6 +4537,9 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         }
     }
     bool composited=false;
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+    if(getenv("NORTHLIGHT_TEST_DEFERRED_SUN"))lighting.light=nullptr;
+#endif
     if(lighting.light&&preAo&&!localView&&(s.lights.on||s.gi.on)&&drawWorldComposite(dev,cb,*f,lighting,*preAo,receiverMarks,state.fog,effect)){
         composited=true;
         if(!dev->worldCompositeActive.exchange(true))

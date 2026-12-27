@@ -57,7 +57,7 @@ inline bool availableVulkanSetting(Field& field, const NorthlightNativeClient::V
     constexpr std::string_view keys[]={"Preset","Effects","WorldShadows","WorldFog","LocalLights","LocalLightLimit","EquipmentLights",
         "PointShadows","PointShadowLimit","PointShadowDistance","PointShadowFacesPerFrame",
         "PointShadowRefreshMs","PointShadowAdaptiveRefresh","AttachedLightShadows","AttachedShadowInner",
-        "ShadowProvider","ShadowStrength","SoftShadows","ShadowSoftness","ShadowContactRadius",
+        "ShadowProvider","ContactShadows","ShadowStrength","SoftShadows","ShadowSoftness","ShadowContactRadius",
         "NearShadowInterval","FarShadowInterval","ShadowDirectionSteps","ShadowRefreshCpuMs","StaticCacheSlices","ShadowPivotCorrection",
         "ActorShadows","ActorShadowDetail","ActorShadowRadius","ActorShadowCpuMs","ActorShadowBudgetMiB","MinSkinnedTriangles","GrassShadows","CaptureBudgetMiB",
         "BlobShadows","BlobShadowStrength","DisableOriginalTerrainShadows",

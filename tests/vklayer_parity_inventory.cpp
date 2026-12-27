@@ -39,6 +39,7 @@ Expected expectedKeys() {
     for (const auto& f : fields) {
         if (f.key.empty() || retired.count(f.key)) continue;
         auto copy = f;
+        copy.hidden = false;
         nlvk::availableLayerSetting(copy, nlvk::Evidence{});
         const std::string where = std::string(FileNames[f.file]) + (f.section.empty() ? "" : " [" + f.section + "]");
         // Per-area RegionalSlime fields use the area id as key: the unit is the section name, counted once.

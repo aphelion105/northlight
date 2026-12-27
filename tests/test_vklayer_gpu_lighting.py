@@ -126,6 +126,116 @@ assert weather_pixels(sand_dry) == 0 and 'SANDLENS active' not in sand_dry_log
 write_world_geometry([(24, -4, 0), (24, 4, 0), (24, 4, 12), (24, -4, 12)],
                      [(0, 1, 2, 0), (0, 2, 3, 0)])
 shadow_options = dict(directory=fixture_dir, haze_scene='static-sun', ao_strength=0, haze=0)
+
+
+def contact_frame(label, **options):
+    settings = dict(shadow_options, haze_scene='static-sun-contact', static_shadows=125,
+                    actor_detail=0, sun_direction='0.18,0.9165,0.357')
+    settings.update(options)
+    frame, log = run(3, **settings)
+    route = 'WORLDLIGHTING entry=' if settings.get('catalogue_lamps') else 'STATICSUN active'
+    assert any(route in line and f"contacts={settings.get('contact_shadows', 0)}" in line
+               for line in log.splitlines()), log[-1500:]
+    assert frame[130][160] != frame[130][140], 'missing upright'
+    crop = bytes(c for row in frame[100:170] for pixel in row[110:210] for c in pixel[2::-1])
+    (out / f'{label}.ppm').write_bytes(b'P6\n100 70\n255\n' + crop)
+    def mean(x):
+        return sum(sum(pixel[2::-1]) for pixel in frame[151][x:x+7]) / 21
+    levels = [mean(x) for x in (147, 166, 120)]
+    (out / f'{label}.json').write_text(json.dumps(levels))
+    if settings.get('catalogue_lamps'):
+        assert ('STATICSUN active' if 'deferred' in label else 'WORLDCOMPOSITE active') in log
+    return levels, frame
+
+
+for route, lamps in [('fallback', 0), ('primary', 1)]:
+    base, contact_base = contact_frame(route, catalogue_lamps=lamps)
+    repeat, disabled = contact_frame(route+'-repeat', catalogue_lamps=lamps, contact_shadows=0)
+    assert contact_base == disabled
+    noise = max(abs(a-b) for a, b in zip(base, repeat))
+    enabled, shaded = contact_frame(route+'-enabled', catalogue_lamps=lamps, contact_shadows=1)
+    assert base[0] - enabled[0] > noise, (route, base, enabled, noise)
+    assert max(abs(a-b) for a, b in zip(base[1:], enabled[1:])) <= noise, (route, base, enabled)
+
+    assert contact_base[:90] == shaded[:90]
+    print(route, base, enabled, noise)
+    for weight in (0, .25, .5, .75, 1):
+        args = dict(catalogue_lamps=lamps, skyclouds=0, soft_shadows=0,
+                    test_env={'NORTHLIGHT_TEST_CONTACT_MOON': str(weight)})
+        off, _ = contact_frame(f'{route}-{weight}-off', contact_shadows=0, **args)
+        on, _ = contact_frame(f'{route}-{weight}-on', contact_shadows=1, **args)
+        change = [a-b for a, b in zip(off, on)]
+        assert abs(change[2]) <= noise, (route, weight, change)
+        for side in (0, 1):
+            active = (weight > 0 if side else weight < 1) if lamps else side == int(weight > .5)
+            assert (change[side] > noise) == active, (route, weight, change)
+    for variant, override in [('detail', dict(actor_shadows=1, actor_detail=1)),
+                              ('coarse', dict(shadow_direction_steps=256, static_shadow_far=0)),
+                              ('weak', dict(static_shadows=60))]:
+        args = dict(override, catalogue_lamps=lamps, sun_direction='0.18,-0.9165,0.357')
+        off, _ = contact_frame(f'{route}-{variant}-off', contact_shadows=0, **args)
+        on, _ = contact_frame(f'{route}-{variant}-on', contact_shadows=1, **args)
+        assert off[1] - on[1] > noise and off[0] == on[0] and off[2] == on[2], (variant, off, on)
+        if variant == 'weak':
+            assert off[1] - on[1] < base[0] - enabled[0]
+    # At actual cascade distances the post is subpixel. Isolate coverage on the same receivers.
+    for near, far, fraction in [(.81, .4, 1), (.81, -1, .5), (.95, -1, 0), (1.1, .94, .5), (1.1, 1.1, 0)]:
+        args = dict(catalogue_lamps=lamps, test_env={'NORTHLIGHT_TEST_CONTACT_COVERAGE': f'{near},{far}'})
+        key = f'{route}-coverage-{near}-{far}'
+        off, _ = contact_frame(key+'-off', contact_shadows=0, **args)
+        on, _ = contact_frame(key+'-on', contact_shadows=1, **args)
+        drop = off[0] - on[0]
+        expected = fraction * (base[0] - enabled[0])
+        assert abs(drop - expected) <= (1 if fraction else noise), (key, drop, expected)
+    if not lamps:
+        for flag, reference in [(0, contact_base), (1, shaded)]:
+            _, deferred = contact_frame(f'deferred-{flag}', catalogue_lamps=1, contact_shadows=flag,
+                                        test_env={'NORTHLIGHT_TEST_DEFERRED_SUN': '1'})
+            assert deferred == reference, 'deferred fallback applied lighting twice'
+
+
+contact_options = dict(shadow_options, haze_scene='static-sun-contact', static_shadows=125,
+                       actor_detail=0, sun_direction='0.18,0.9165,0.357', catalogue_lamps=1)
+for initial in (0, 1):
+    frames = {}
+    _, toggle_log = run(3, **contact_options, contact_shadows=initial, sun_step='contact', sun_frames_out=frames,
+                        test_env={'NORTHLIGHT_TEST_CONTACT_TOGGLE': '1'})
+    resets = [line.split('LIGHTHISTORY ')[1].split()[0] for line in toggle_log.splitlines() if 'LIGHTHISTORY ' in line]
+    assert resets == ['reset', 'accepted', 'reset'], resets
+    fresh = contact_base if initial else shaded
+    assert frames['.sunend'] == bytes(c for row in fresh for pixel in row for c in pixel), initial
+
+for off_options in [dict(static_shadows=0), dict(shadow_provider=0), dict(native_shadow_on=1)]:
+    args = dict(contact_options, **off_options)
+    before, _ = run(3, **args, contact_shadows=0)
+    after, _ = run(3, **args, contact_shadows=1)
+    assert before == after, off_options
+
+for tide in (0, 1):
+    root = out / f'contact-water-{tide}'
+    root.mkdir(exist_ok=True)
+    (root / 'water.ini').write_text('[Water]\nEnable=1\nSurface=1\nAnimationSeconds=2.75\nTestRain=0\n')
+    args = dict(contact_options, settings_root=root, water_scene='surface-contact', tideglass_surface=tide)
+    before, wet_log = run(3, **args, contact_shadows=0)
+    after, _ = run(3, **args, contact_shadows=1)
+    assert before[151][148] != contact_base[151][148], 'missing water strip'
+    assert all(before[y][148:150] == after[y][148:150] for y in range(143, 160)), tide
+    assert before[151][152:156] != after[151][152:156], tide
+    if tide:
+        assert 'TIDEGLASS surface active' in wet_log, wet_log[-1200:]
+
+contact_layer, contact_cache = private_layer('contact-lamp')
+write_world_geometry([(24, -4, 0), (24, 4, 0), (24, 4, 12), (24, -4, 12)],
+                     [(0, 1, 2, 0), (0, 2, 3, 0)], cache_root=contact_cache)
+(contact_cache / 'lights').mkdir(exist_ok=True)
+(contact_cache / 'lights/Kalimdor.fgl').write_bytes(
+    b'FGL1' + struct.pack('<3I', 2, 48, 1) + struct.pack('<8fQII', 4, -.2, 0, .8, .2, .08, 1, 6, 1, 3, 0))
+lamp_args = dict(contact_options, directory=contact_layer, local_lighting_view=1)
+lamp_off, lamp_contact_log = run(3, **lamp_args, contact_shadows=0)
+lamp_on, _ = run(3, **lamp_args, contact_shadows=1)
+assert 'LOCALLIGHTS active' in lamp_contact_log and any(pixel[2] > 0 for pixel in lamp_off[151][147:154])
+assert lamp_off == lamp_on, 'contact shading changed lamp attenuation'
+
 ao_options = dict(shadow_options, ao_strength=100)
 tall_layer, tall_cache = private_layer('sun-fade-tall')
 write_world_geometry([(24, -4, -60), (24, 4, -60), (24, 4, 18), (24, -4, 18)],

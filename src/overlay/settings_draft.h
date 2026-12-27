@@ -183,7 +183,7 @@ inline std::vector<std::string> dependencies(const Field& f){
         {"AutoCavity",{"AutoBump"}},{"AutoCavityStrength",{"AutoBump","AutoCavity"}},
         {"AOMethod",{"ContactAO"}},{"AOQuality",{"ContactAO"}},{"AOStrength",{"ContactAO"}},{"AORadius",{"ContactAO"}},
         {"ActorShadowBudgetMiB",{"ActorShadows"}},{"ActorShadowRadius",{"ActorShadows"}},{"ActorShadowCpuMs",{"ActorShadows"}},{"ActorShadowDetail",{"ActorShadows"}},
-        {"BlobShadowStrength",{"BlobShadows"}},
+        {"ContactShadows",{"WorldShadows","ShadowProvider"}},{"BlobShadowStrength",{"BlobShadows"}},
         {"LocalLightLimit",{"LocalLights"}},{"EquipmentLights",{"LocalLights"}},{"PointShadows",{"LocalLights","WorldShadows"}},
         {"ShadowRefreshCpuMs",{"WorldShadows","LocalLights","PointShadows","ActorShadows"}},
         {"PointShadowDistance",{"LocalLights","WorldShadows","PointShadows"}},{"PointShadowLimit",{"LocalLights","WorldShadows","PointShadows"}},{"PointShadowRefreshMs",{"LocalLights","WorldShadows","PointShadows"}},{"PointShadowFacesPerFrame",{"LocalLights","WorldShadows","PointShadows"}},{"PointShadowAdaptiveRefresh",{"LocalLights","WorldShadows","PointShadows"}},{"AttachedLightShadows",{"LocalLights","WorldShadows","PointShadows","EquipmentLights"}},{"AttachedShadowInner",{"LocalLights","WorldShadows","PointShadows","EquipmentLights","AttachedLightShadows"}},

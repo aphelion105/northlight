@@ -74,7 +74,7 @@ const std::map<std::string,const char*> ShortLabels={
     {"CelestialStyle","Sky style"},{"ReflectionDistance","Reflection distance"},{"ReflectionResolution","Reflection resolution"},
     {"FineHighlights","Fine highlights"},{"SurfaceBlur","Reflection blur"},
     {"GIStrength","GI influence"},{"GIBrightness","Brightness adjustment (%)"},{"GIPrelitMix","Baked lighting blend (%)"},{"AuroraStrength","Northrend aurora (%)"},{"GIDistance","GI distance (yd)"},{"GIBounces","Light bounces"},{"AOStrength","Strength (%)"},{"AORadius","Radius (0.01 yd)"},
-    {"ActorShadowRadius","Character shadow distance (yd)"},{"ActorShadowDetail","Detailed character shadows"},{"EquipmentLights","Equipment lights"},{"FogCloudDensity","Fog bank density (%)"},
+    {"ActorShadowRadius","Character shadow distance (yd)"},{"ContactShadows","Contact Shadows"},{"ActorShadowDetail","Detailed character shadows"},{"EquipmentLights","Equipment lights"},{"FogCloudDensity","Fog bank density (%)"},
     {"HDRMaxNits","Manual peak (nits)"},{"AutoBumpDistance","Relief distance (yd)"},
 };
 const std::map<std::string,const char*> CelestialLabels={
@@ -120,6 +120,7 @@ const std::map<std::string,std::vector<const char*>> Help={
     {"PointShadows",{"Torches, candles, lamps and compact fires cast shadows. Diffuse glows and short-lived effects do not.","Only nearby eligible sources allocate maps (about 3.5 MiB each). More sources increase rendering cost."}},
     {"ShadowStrength",{"Controls sun and moon shadow contrast. 100% keeps physical visibility; higher values darken partial coverage and allow deeper shadow removal. GI and local lights retain their illumination."}},
     {"ShadowSoftness",{"Scales contact-hardening penumbrae for directional and character shadows. Zero keeps the contact filter. Distant cascades use a compact fixed filter."}},
+    {"ContactShadows",{"Trace short sun and moon shadows against visible surfaces near feet and props. Objects outside the view cannot cast these shadows."}},
     {"ShadowContactRadius",{"Minimum directional filter radius in hundredths of a shadow texel. Lower values preserve leaves and thin branches; higher values reduce shimmer."}},
     {"SoftShadows",{"Softens sun, moon and local-light shadow edges with distance from the caster. Covers captured characters, grass and world geometry. Off keeps ordinary filtered shadows and their existing range."}},
     {"BlobShadows",{"Shows the game's round shadow directly below characters, creatures and mounts. Off removes only this decal; detailed sun, moon and local light shadows remain enabled. Takes effect immediately while Northlight effects are on."}},

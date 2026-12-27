@@ -923,7 +923,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     std::string frameOutput=output;
     if(sunStepMode){
         const auto& at=sunSequence[sunFrame];
-        _putenv_s("NORTHLIGHT_TEST_SUN_DIRECTION",std::strcmp(sunStepMode,"step")==0?at.direction:sunSequence[0].direction);
+        if(std::strcmp(sunStepMode,"contact"))_putenv_s("NORTHLIGHT_TEST_SUN_DIRECTION",std::strcmp(sunStepMode,"step")==0?at.direction:sunSequence[0].direction);
         _putenv_s("NORTHLIGHT_TEST_SUN_CLOCK_MS",at.clock);
         frameOutput+=at.suffix;
     }else if(!resolutions.empty())_putenv_s("NORTHLIGHT_TEST_REFLECTION_RESOLUTION",resolutions[sunFrame].c_str());
@@ -1058,7 +1058,18 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
             VkClearRect box{{{W*3/8,H*3/8},{W/4,H/3}},0,1};
             const bool flatShadowPlane=shadowActor||(hazePose&&
                 (!std::strcmp(hazePose,"static-sun-far")||!std::strcmp(hazePose,"static-sun-blend")));
-            if(!flatShadowPlane)vkCmdClearAttachments(secondaries[i],1,&clear,1,&box);
+            if(hazePose&&!std::strcmp(hazePose,"static-sun-contact")){
+                // Flat floor below the horizon and a post four yards away, absent from the caster cache.
+                VkClearAttachment surface[2]{clear,{VK_IMAGE_ASPECT_COLOR_BIT,0,{}}};
+                const auto paint=[&](VkRect2D area,float distance,float red){
+                    surface[0].clearValue.depthStencil={.94f*2500.f/(2500.f-.2f)*(1.f-.2f/distance),0};
+                    surface[1].clearValue.color={{red,.45f,.35f,.375f}};
+                    const VkClearRect rect{area,0,1};
+                    vkCmdClearAttachments(secondaries[i],2,surface,1,&rect);
+                };
+                for(int y=91;y<int(H);++y)paint({{0,y},{W,1}},244.f/(y-90),.5f);
+                paint({{156,107},{8,44}},3.98f,.25f);
+            }else if(!flatShadowPlane)vkCmdClearAttachments(secondaries[i],1,&clear,1,&box);
             if(std::getenv("NORTHLIGHT_TEST_AO_GROOVE")){
                 clear.clearValue.depthStencil={Background,0};
                 VkClearRect groove{{{W/2-6,H*3/8},{12,H/3}},0,1};
@@ -1148,9 +1159,10 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
                 vkCmdDraw(secondaries[i],4,1,0,0);
             }
         }
-        const bool prefix=waterScene&&i==(mixedWater?2u:1u);
+        const bool contactStrip=waterScene&&!std::strcmp(waterScene,"surface-contact");
+        const bool prefix=waterScene&&!contactStrip&&i==(mixedWater?2u:1u);
         const bool water=waterScene&&i==2;
-        const bool afterWater=waterScene&&i==3&&!reflectionScene;
+        const bool afterWater=waterScene&&!contactStrip&&i==3&&!reflectionScene;
         if(ceiling&&i==3&&std::getenv("NORTHLIGHT_TEST_WATER_OVERLAY")){
             // A see-through draw between a diving camera and the ground, like an air bubble.
             const Quad bubble{{-.3f,.1f,-.1f,.25f},{.9f,.5f,.1f,.45f},.25f};
@@ -1210,6 +1222,8 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
                 Quad q=ceiling?Quad{{-.94f,-.98f,.94f,-.18f},{.12f,.4f,.42f,.625f},-4.f}
                                             :reflectionScene?Quad{{-.94f,.18f,boundary?split:poolSeam?.00625f:receiverPools?-.08f:.94f,.98f},{.12f,.4f,.42f,.625f},boundary?.98f:1.f}
                                             :Quad{{0.f,-.5f,1.f,1.f},{.75f,.25f,.5f,surface?.625f:1.f},distantWater?.99945f:.35f};
+                // A two-pixel strip touches the shadow on one bank and continues onto unshadowed ground.
+                if(contactStrip)q=Quad{{-.075f,.58f,-.0625f,.78f},{.5f,.45f,.35f,.625f},.8926f};
                 // NORTHLIGHT_TEST_WATER_HIDDEN_FRAMES: for that many frames the water is drawn behind the ground.
                 static int hiddenFrames=std::getenv("NORTHLIGHT_TEST_WATER_HIDDEN_FRAMES")?std::atoi(std::getenv("NORTHLIGHT_TEST_WATER_HIDDEN_FRAMES")):0;
                 if(hiddenFrames>0){--hiddenFrames;q.depth=LiquidPrefixDepth+.1f;}

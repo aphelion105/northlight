@@ -97,6 +97,7 @@ inline void applySharedQuality(AoSettings& s,const NorthlightQuality::Settings& 
     const bool provider=shadows&&q.shadowProvider;   // ShadowProvider=0 leaves the client's own shadows alone
     s.staticShadows=provider&&q.worldShadows?q.shadowStrength:0;
     s.staticShadowSoftness=shadows?q.shadowSoftness:50;
+    s.contactShadows=s.staticShadows&&q.contactShadows;
     s.staticShadowContactRadius=shadows?q.shadowContactRadius:100;
     s.staticShadowFar=true;
     s.actorShadows=provider&&q.worldShadows&&q.actorShadows;

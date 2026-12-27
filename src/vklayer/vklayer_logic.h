@@ -377,6 +377,7 @@ struct AoSettings {float nearZ=.2f,farZ=2500.f,fov=92.2f,depthMax=.94f,radius=2.
     bool tideglassWetness=false;   // follows the rain with Puddles at 0 too, so they fit the weather once they're turned on
     std::shared_ptr<const WaterFrame> water;   // the water.ini values these switches came from
     unsigned method=0,quality=0,nightBrightness=50,aurora=0;
+    bool contactShadows=false;
     unsigned staticShadows=0,staticShadowSoftness=50,staticShadowContactRadius=100;
     bool staticShadowFar=true;
     bool actorShadows=false;

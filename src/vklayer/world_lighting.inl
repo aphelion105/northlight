@@ -68,7 +68,7 @@ const HostTarget* worldLightingNormals(Device* dev,VkCommandBuffer cb,HostFrame&
 bool drawWorldLighting(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk::FrameState& state,const nlvk::AoSettings& settings,
                        const StaticSunFrame& sun,const ProbeGiFrame& probes,const nlvk::SkyFrame& sky,
                        const NorthlightWeatherEffects::Frame& climate,float underwaterScale,
-                       const NorthlightMoonClouds::Field& moonClouds,WorldLightingFrame& out){
+                       const NorthlightMoonClouds::Field& moonClouds,const HostTarget& water,WorldLightingFrame& out){
     using namespace nlvk::worldlighting::lighting;
     const uint32_t width=frame.world.key.w,height=frame.world.key.h,half_w=std::max(1u,width/2),half_h=std::max(1u,height/2);
     {
@@ -157,9 +157,13 @@ bool drawWorldLighting(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlv
         }
         std::copy_n(dir,3,rows[16]);rows[16][3]=source==1u?1.f:0.f;
         std::copy_n(color,3,rows[17]);rows[17][3]=sourceShadowed?1.f:0.f;
+        rows[164][2]=sourceShadowed&&settings.contactShadows?1.f:0.f;
         rows[27][0]=first?(skyDual?(1.f-sky.authoredFill):1.f):0.f;
         rows[27][1]=skyDual?sky.sourceWeights[source]:1.f;
 
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+        nlvk::contactFixtureCoverage(rows,true);
+#endif
         const auto entry=sourceShadowed?nlvk::worldLightingSoft():nlvk::worldLightingUnshadowed();
         HostPass pass;
         pass.name=source==1u?"world lighting moon":"world lighting";
@@ -176,7 +180,7 @@ bool drawWorldLighting(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlv
         for(auto& texture:pass.textures)texture={out.zero->view};
         // Tideglass has already lit the bed under its water, so the sun must skip it. Lamps and GI don't.
         rows[30][0]=out.bottom?2.f:0.f;
-        if(out.bottom)pass.textures[WaterMask]={out.bottom->view};
+        if(out.bottom||rows[164][2]>0)pass.textures[WaterMask]={out.bottom?out.bottom->view:water.view};
         pass.textures[Depth]=out.receiverDepth(frame);
         pass.textures[NormalBuffer]={out.normals->view};
         pass.textures[ActorVisibility]={out.white->view};
@@ -218,7 +222,7 @@ bool drawWorldLighting(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlv
     std::memcpy(out.rows,rows,sizeof out.rows);
     const unsigned present=unsigned(presents.load(std::memory_order_relaxed));
     if(!dev->worldLightingLogged.exchange(true)||(present%600==0&&NorthlightDiagnostics::enabled()))
-        logf("WORLDLIGHTING entry=%s sun=%d moon=%d sources=%u size=%ux%u",out.shadowed?"WorldLightingSoft":"WorldLightingUnshadowed",
-             int(sun.sources[0].mapsReady&&sun.visibility),int(sun.sources[1].mapsReady&&sun.visibility),drawnSources,half_w,half_h);
+        logf("WORLDLIGHTING entry=%s sun=%d moon=%d sources=%u size=%ux%u contacts=%d",out.shadowed?"WorldLightingSoft":"WorldLightingUnshadowed",
+             int(sun.sources[0].mapsReady&&sun.visibility),int(sun.sources[1].mapsReady&&sun.visibility),drawnSources,half_w,half_h,int(settings.contactShadows));
     return true;
 }

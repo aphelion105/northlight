@@ -258,6 +258,40 @@ Working:
   `shadow_contrast`, rain/underwater shadow softening, and 2D `NorthlightMoonClouds`
   cloud shadows from the accepted Sky family). The layer draws only while the client's own shadow quality is 0 on a verified,
   readable build. Otherwise the layer logs `STATICSUN native owned=0`. Set `WorldShadows = 0` to disable both.
+- **Contact Shadows** (Vulkan, off by default). Set `ContactShadows = 1` in
+  `northlight-quality.ini` or use World shadows in the overlay. With Northlight
+  world shadows active, six depth samples trace up to 0.35 yards or 12 pixels
+  toward each contributing light. The fallback uses only the dominant light.
+  The darker visibility wins before shadow strength is applied. Lamp attenuation
+  keeps its original sunlight estimate. Changing the switch resets lighting history.
+  No additional draw or texture is needed. Only visible depth can block light,
+  so hidden, off-screen and subpixel casters still rely on shadow maps. Thin
+  objects between samples can be missed. The effect fades near view and map edges
+  and avoids the water boundary where half-size lighting blends onto water.
+
+  GPU time in milliseconds, median / 95th percentile, on a GeForce RTX 3080
+  in a fixed outdoor city view with crates and a lamp post. These are total
+  times for the affected lighting passes, including both draws for two sources.
+  The timing build varied the loop count at runtime, forced a second light
+  opposite the first horizontally for the two-source case, and disabled local
+  lights and GI for fallback. Each block skipped 60 warm-up recordings, then
+  measured 120. Each count ran twice in reverse order with interleaved off
+  blocks. Some high percentiles varied substantially between blocks.
+
+  | Resolution and path | Off | 6 | 8 | 12 |
+  | --- | --- | --- | --- | --- |
+  | 1080p primary, one | .031 / .032 | .050 / .052 | .055 / .293 | .065 / .307 |
+  | 1080p primary, two | .056 / .355 | .095 / .358 | .104 / .407 | .121 / .124 |
+  | 1080p fallback | .067 / .068 | .152 / .152 | .169 / .172 | .204 / .208 |
+  | 1440p primary, one | .048 / .049 | .082 / .083 | .090 / .091 | .107 / .108 |
+  | 1440p primary, two | .085 / .087 | .153 / .158 | .169 / .175 | .199 / .206 |
+  | 1440p fallback | .114 / .198 | .247 / .527 | .502 / .549 | .638 / .647 |
+
+  Six samples had the lowest enabled median in every case. In the 1440p
+  post crop, 315, 319 and 318 pixels respectively darkened by more than three
+  RGB levels on average at 6, 8 and 12 samples, counting only pixels stable
+  to within one level across two off captures. Idle animation made a similar
+  comparison at the boots unreliable. The six-sample movement review passed.
 - **Animated caster shadows.** Set `ActorShadows = 1` before launch and enable
   `WorldShadows`. Compatible direct and indirect M2 draws keep their stock
   skinning and alpha tests. The layer checks the projection against the current

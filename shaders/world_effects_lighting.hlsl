@@ -221,6 +221,66 @@ float3 worldGIValue(float3 p,float4 smoothNormal,uniform bool localOnly,out floa
     prelitGI=float4(max(correction,shelteredBounce),saturate(occlusion*GridInfo.y))*(probe.a*GIResponse.x);
     return correction;
 }
+#ifdef NORTHLIGHT_VK_CONTACT_SHADOWS
+// Tideglass packs surface depth in green alongside opaque depth. Native masks use red.
+bool contactWater(float2 at) {
+    float4 mask=tex2Dlod(WaterMask,float4(at,0,0));
+    return (WaterInfo.x>1.5?mask.g:mask.r)>0;
+}
+float2 contactPixel(float3 v) {
+    return (.5+float2(.5,-.5)*v.xy*Projection.xy/(v.z*Projection.z))*ScreenSize.xy+.5;
+}
+float contactVisibility(float2 uv,float distance,float3 p,float4 normal) {
+    float3 light=SunDirection.xyz;
+    float len2=dot(light,light);
+    if(!(len2>.001&&len2<4&&normal.w>.25&&dot(normal.xyz,light)>0&&distance>0))return 1;
+    float3 q=affinePoint(p,NearMatrix),farQ=affinePoint(p,FarMatrix);
+    float coverage=lerp(fogShadowCoverage(q),fogShadowCoverage(farQ),shadowNearBlend(q));
+    if(coverage<=0)return 1;
+    light*=rsqrt(len2);
+    float3 dir=float3(dot(light,InverseView[0].xyz),dot(light,InverseView[1].xyz),dot(light,InverseView[2].xyz));
+    float3 start=viewPositionDistance(uv,distance);
+    float2 origin=uv*ScreenSize.xy;
+    float reach=.35;
+    float endZ=distance+dir.z*Projection.z*reach;
+    if(endZ<=0)return 1;
+    float span=length(contactPixel(start+dir*reach)-origin);
+    if(span<=1)return 1;
+    if(span>12)reach*=12*distance/((span-12)*endZ+12*distance);
+
+    // Invert the composite's bilinear tent. Even a one-pixel strip between
+    // adjacent half-resolution samples must not pick up their shadows.
+    float2 cell=floor(uv*ScreenSize.zw);
+    float2 scale=ScreenSize.xy/ScreenSize.zw;
+    float2 lo=max(0,floor((cell-.5)*scale+.5));
+    float2 hi=min(ScreenSize.xy,ceil((cell+1.5)*scale-.5));
+    [loop]for(float y=lo.y;y<hi.y;++y)
+        [loop]for(float x=lo.x;x<hi.x;++x)
+            if(contactWater((float2(x,y)+.5)*ImageClip.xy))return 1;
+
+    float footprint=distance*2*ImageClip.y/abs(Projection.y);
+    float bias=.005+min(.02,footprint*(1-abs(dot(normal.xyz,InverseView[2].xyz)))*.25);
+    float hit=0;
+    const int samples=6;
+    [loop]for(int i=1;i<=samples;++i){
+        float t=float(i)/float(samples);
+        float3 ray=start+dir*(reach*t);
+        float z=ray.z*Projection.z;
+        if(z<=0)break;
+        float2 px=contactPixel(ray);
+        if(any(px<0)||any(px>=ScreenSize.xy))break;
+        if(all(floor(px)==floor(origin)))continue;
+        float2 at=(floor(px)+.5)*ImageClip.xy;
+        float d=normalizedDepth(at);
+        if(d>=.99999||contactWater(at))continue;
+        float gap=z-viewDistance(d);
+        float2 edge=min(px,ScreenSize.xy-px);
+        float weight=smoothstep(bias,bias+.01,gap)*(1-smoothstep(.06,.08,gap));
+        hit=max(hit,weight*saturate((1-t)*4)*saturate(min(edge.x,edge.y)*.25));
+    }
+    return 1-.35*coverage*hit*saturate(span-1);
+}
+#endif
 LightingOutput worldLightingValue(float2 uv,bool soft,bool shadows,bool gi=false,bool separateActors=true,uniform bool clouds=true) {
     float2 halfUV=uv;
     uv=halfDepthUV(uv);float d=normalizedDepth(uv);
@@ -245,6 +305,12 @@ LightingOutput worldLightingValue(float2 uv,bool soft,bool shadows,bool gi=false
         else {float4 receiver=shadowReceiver(halfUV,d,smoothNormal);
             shadow=directionalShadowFiltered(p+n*(.08*saturate(receiver.w)),n,saturate(receiver.w),false,receiver.w);}
         if(separateActors){float2 actor=tex2Dlod(ActorVisibility,float4(halfUV,0,0)).rg;shadow=min(shadow,SunDirection.w>.5?actor.g:actor.r);}}
+#ifdef NORTHLIGHT_VK_CONTACT_SHADOWS
+    float lampShadow=1-saturate((1-shadow)*shadowParameters().x);
+    float lampVisibility=lerp(1,lampShadow,GridInfo.z);
+    [branch]if(MoonNativeOcclusion.z>.5&&DirectLight.w>.5&&shadow>0&&dot(DirectLight.rgb,1)>0)
+        shadow=min(shadow,contactVisibility(uv,viewDistance(d),p,smoothNormal));
+#endif
     shadow=1-saturate((1-shadow)*shadowParameters().x);
     float visibility=lerp(1,shadow,GridInfo.z);
     // Sun retains the authored angular response, with the regional light color.
@@ -260,6 +326,10 @@ LightingOutput worldLightingValue(float2 uv,bool soft,bool shadows,bool gi=false
     if(shadows&&WeatherInfo.z>0){moonShadow=lerp(1,shadow,1-WeatherInfo.z);sunVisibility=lerp(1,shadow,GridInfo.z*(1-WeatherInfo.z));}
     if(clouds){float cloudVisibility=moonCloudVisibility(p,SurfaceMoonCloudAtlas)*
             (1-lerp(MoonNativeOcclusion.y,MoonNativeOcclusion.x,SunDirection.w));
+#ifdef NORTHLIGHT_VK_CONTACT_SHADOWS
+        lampShadow*=cloudVisibility;
+        lampVisibility*=cloudVisibility;
+#endif
         moonShadow*=cloudVisibility;
         sunVisibility*=cloudVisibility;
         visibility*=cloudVisibility;
@@ -275,7 +345,11 @@ LightingOutput worldLightingValue(float2 uv,bool soft,bool shadows,bool gi=false
     // dim lamps as if this receiver had proven direct daylight.
     float3 cover=affinePoint(p,FarMatrix);
     float known=max(abs(cover.x),abs(cover.y))<=1&&cover.z>=0&&cover.z<=1?1:0;
+#ifdef NORTHLIGHT_VK_CONTACT_SHADOWS
+    o.baseline=float4(max(old+AmbientLight.rgb,.15),known?lerp(lampVisibility,lampShadow,SunDirection.w):-1);
+#else
     o.baseline=float4(max(old+AmbientLight.rgb,.15),known?lerp(visibility,shadow,SunDirection.w):-1);
+#endif
     // Prelit WMO has no native sunlight to subtract. Publish incoming daylight
     // separately from the outdoor correction and GI's ambient replacement.
     // Uncovered receivers retain authored lighting rather than leaking sun.

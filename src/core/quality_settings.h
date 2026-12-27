@@ -135,6 +135,7 @@ struct Settings {
     // 0.3.209 (task 29) ActorShadowDetail: 1 = a dedicated 4x finer shadow map around the player holds the moving casters (characters, mounts) and a
     // contact-hardening soft filter pass reads it (sharp at the feet, softer further from the caster); 0 = the 0.3.207 shadows (near cascade, 5x5 tent). ActorShadows=0 disables it too.
     unsigned actorShadowDetail=1;
+    unsigned contactShadows=0;
     unsigned shadowStrength=125,shadowSoftness=50,shadowContactRadius=100;
     unsigned softShadows=1; // PCSS filtering only; does not change caster capture or shadow-map updates.
     // task 34 SpellLayer: 1 = translucent M2 draws without a depth write (particles, ribbons, spell batches, projected ground effects) are deferred and
@@ -169,7 +170,7 @@ struct Settings {
     unsigned autoNormalFilter=1;
     unsigned coldLampBounds=0;
     unsigned modelNormalSampleGrid=0;
-    char origin[141]={'d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d'};
+    char origin[142]={'d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d'};
 };
 struct Key {
     const char* name;unsigned Settings::*field=nullptr;int Settings::*signedField=nullptr;
@@ -322,6 +323,7 @@ inline const Key Keys[]={
     {"ModelNormalSampleGrid",&Settings::modelNormalSampleGrid,0,1,{0,0,0}},
     {"QaSceneCapture",&Settings::qaSceneCapture,0,1,{0,0,0}},
     {"PointLightFogScatter",&Settings::pointLightFogScatter,0,200,{100,100,100}},
+    {"ContactShadows",&Settings::contactShadows,0,1,{0,0,0}},
 };
 // Sky replacement is a consumer in its own right. Godrays need the fog medium.
 // Presentation/HDR and the settings overlay remain available like F10.

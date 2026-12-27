@@ -66,8 +66,9 @@ bool drawLightHistory(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk
     // Test knob: the camera jumps by this many yards (along x) on the fourth published frame, for the reset case.
     if(const char* jump=getenv("NORTHLIGHT_TEST_LIGHT_HISTORY_JUMP");jump&&history.produced==3)camera[0]+=float(std::atof(jump));
 #endif
-    const bool accepted=nlvk::lightHistoryAccepts(history.valid,history.lighting,true,!std::strcmp(history.map,state.map),
-                                                  history.camera,camera,settings.debug);
+    const bool accepted=history.contactShadows==settings.contactShadows&&
+        nlvk::lightHistoryAccepts(history.valid,history.lighting,true,!std::strcmp(history.map,state.map),
+                                  history.camera,camera,settings.debug);
     const bool skyDual=settings.skyParity&&sky.valid;
     const float w0=skyDual?std::max(sky.sourceWeights[0],0.f):1.f;
     const float w1=skyDual?std::max(sky.sourceWeights[1],0.f):0.f;
@@ -159,6 +160,7 @@ bool drawLightHistory(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk
 
     // publish: the slot just written is the produced one.
     history.distanceFrame[pending]=dev->skyTextures.worldPasses.load(std::memory_order_relaxed);
+    history.contactShadows=settings.contactShadows;
     history.next=1-pending;history.valid=true;history.lighting=true;++history.produced;
     std::memcpy(history.view,state.view,sizeof history.view);
     std::copy(camera,camera+3,history.camera);

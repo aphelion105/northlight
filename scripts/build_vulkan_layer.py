@@ -949,6 +949,8 @@ def compile_world_lighting(tool, generated):
     for name, entry, table, wrapper in WORLD_LIGHTING_ENTRIES:
         extra = wide_rows if wrapper is WIDE else []
         source = rebind_source(world, tables[table], extra)
+        if entry in ('WorldLightingSoft', 'WorldLightingShared'):
+            source = '#define NORTHLIGHT_VK_CONTACT_SHADOWS 1\n' + source
         if entry == 'WorldPrelitCompositeDistance':
             source = '#define NORTHLIGHT_SEPARATE_ROOM_FOG 1\n' + source
         if table in ('Composite', 'Lighting'):

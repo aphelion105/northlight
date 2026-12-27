@@ -412,7 +412,7 @@ struct HostState {
         HostTarget light[2],distance[2];
         std::vector<HostTarget> retired;
         unsigned next=0,produced=0;uint32_t w=0,h=0;
-        bool valid=false,lighting=false,logged=false;int logKey=-1;
+        bool valid=false,lighting=false,contactShadows=false,logged=false;int logKey=-1;
         float view[16]{},camera[3]{};char map[64]{};
         uint64_t distanceFrame[2]{};   // the world pass index each distance slot was written in (0: never)
     } lightHistory;

@@ -1,5 +1,6 @@
 // Panel filter of the Vulkan layer (src/vklayer/layer_settings_fields.h).
 #include <cstdio>
+#include "../src/vklayer/shared_quality.h"
 #include "../src/vklayer/layer_settings_fields.h"
 
 static int failures = 0;
@@ -25,6 +26,29 @@ int main() {
     auto running = field(0, "AOStrength");
     CHECK(nlvk::availableLayerSetting(running, nlvk::Evidence{}));
     CHECK(!running.hidden);
+    NorthlightQuality::Settings quality{};
+    nlvk::AoSettings applied{};
+    auto apply = [&] { nlvk::applySharedQuality(applied, quality, {}, nlvk::Evidence::all()); };
+    apply();
+    CHECK(!applied.contactShadows);
+    quality.contactShadows = 1;
+    quality.actorShadowDetail = 0;
+    quality.shadowContactRadius = 140;
+    apply();
+    CHECK(applied.contactShadows && applied.staticShadowContactRadius == 140);
+    for (auto key : {&NorthlightQuality::Settings::worldShadows, &NorthlightQuality::Settings::shadowProvider,
+                     &NorthlightQuality::Settings::effects, &NorthlightQuality::Settings::shadowStrength,
+                     &NorthlightQuality::Settings::contactShadows}) {
+        const auto saved = quality.*key;
+        quality.*key = 0;
+        apply();
+        CHECK(!applied.contactShadows);
+        quality.*key = saved;
+        apply();
+        CHECK(applied.contactShadows);
+    }
+    auto contact = field(0, "ContactShadows");
+    CHECK(nlvk::availableLayerSetting(contact, nlvk::Evidence{}));
     auto gated = field(0, "ShadowStrength");
     CHECK(nlvk::availableLayerSetting(gated, nlvk::Evidence{}));   // Directional shadows are accepted
     CHECK(nlvk::availableLayerSetting(gated, nlvk::Evidence::all()));
@@ -68,7 +92,7 @@ int main() {
     }
     const nlvk::Evidence shadows{1u << unsigned(nlvk::Family::Shadows)};
     for (const char* key : {"ShadowProvider", "SoftShadows", "ShadowDirectionSteps", "StaticCacheSlices", "FarShadowInterval", "NearShadowInterval",
-                            "ShadowPivotCorrection", "ActorShadowDetail", "ActorShadowRadius", "ActorShadowBudgetMiB", "ActorShadowCpuMs",
+                            "ShadowPivotCorrection", "ContactShadows", "ActorShadowDetail", "ActorShadowRadius", "ActorShadowBudgetMiB", "ActorShadowCpuMs",
                             "MinSkinnedTriangles", "BlobShadows", "BlobShadowStrength", "DisableOriginalTerrainShadows", "terrain_radius"}) {
         auto f = field(0, key);
         CHECK(nlvk::availableLayerSetting(f, nlvk::Evidence{}));

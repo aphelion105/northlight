@@ -278,16 +278,68 @@ vec3 receiverPosition(vec2 at, float z) {
 }
 
 #ifdef EXTERNAL_DIRECTIONAL_VISIBILITY
+// Match the compiled receiver's blend and edge fade, including absent far maps.
+float contactEdge(vec3 q) {
+    if (q.z <= 0.0 || q.z >= 1.0) return 0.0;
+    return clamp((1.0 - max(abs(q.x), abs(q.y))) / 0.12, 0.0, 1.0);
+}
+vec2 contactPixel(vec3 v) {
+    return (0.5 + vec2(0.5, -0.5) * v.xy * regs.c[1].xy / v.z) * regs.c[33].xy;
+}
+float contactVisibility(vec3 relative, vec3 normal, float z) {
+    vec3 light = regs.c[16].xyz;
+    float len2 = dot(light, light);
+    if (!(len2 > 0.001 && len2 < 4.0 && z > 0.0)) return 1.0;
+    vec3 q = shadowProject(vec4(relative + regs.c[6].xyz, 1.0), 7);
+    float blend = q.z <= 0.0 || q.z >= 1.0 ? 1.0 : clamp((max(abs(q.x), abs(q.y)) - 0.72) / 0.18, 0.0, 1.0);
+    float farEdge = regs.c[39].x > 0.5 ? contactEdge(shadowProject(vec4(relative + regs.c[37].xyz, 1.0), 34)) : 0.0;
+    float coverage = mix(contactEdge(q), farEdge, blend);
+    if (coverage <= 0.0) return 1.0;
+    light *= inversesqrt(len2);
+    vec3 dir = vec3(dot(light, regs.c[3].xyz), dot(light, regs.c[4].xyz), dot(light, regs.c[5].xyz));
+    vec3 start = vec3((uv * vec2(2.0, -2.0) + vec2(-1.0, 1.0)) / regs.c[1].xy, 1.0) * z;
+    vec2 size = regs.c[33].xy;
+    vec2 origin = uv * size;
+    float reach = 0.35;
+    float endZ = z + dir.z * reach;
+    if (endZ <= 0.0) return 1.0;
+    float span = length(contactPixel(start + dir * reach) - origin);
+    if (span <= 1.0) return 1.0;
+    if (span > 12.0) reach *= 12.0 * z / ((span - 12.0) * endZ + 12.0 * z);
+    float footprint = z * 2.0 / (size.y * abs(regs.c[1].y));
+    float bias = 0.005 + min(0.02, footprint * (1.0 - abs(dot(normal, regs.c[5].xyz))) * 0.25);
+    vec2 clip = regs.c[0].zw;
+    float hit = 0.0;
+    const int samples = 6;
+    for (int i = 1; i <= samples; ++i) {
+        float t = float(i) / float(samples);
+        vec3 ray = start + dir * (reach * t);
+        if (ray.z <= 0.0) break;
+        vec2 px = contactPixel(ray);
+        if (any(lessThan(px, vec2(0.0))) || any(greaterThanEqual(px, size))) break;
+        ivec2 tap = ivec2(px);
+        if (tap == ivec2(origin) || texelFetch(waterMask, tap, 0).r > 0.0) continue;
+        float d = clamp((texelFetch(depth, tap, 0).r - regs.c[1].w) * regs.c[2].x, 0.0, 1.0);
+        if (d >= 0.99999) continue;
+        float gap = ray.z - clip.x * clip.y / max(clip.y - d * (clip.y - clip.x), 0.00001);
+        vec2 edge = min(px, size - px);
+        float weight = smoothstep(bias, bias + 0.01, gap) * (1.0 - smoothstep(0.06, 0.08, gap));
+        hit = max(hit, weight * clamp((1.0 - t) * 4.0, 0.0, 1.0) * clamp(min(edge.x, edge.y) * 0.25, 0.0, 1.0));
+    }
+    return 1.0 - 0.35 * coverage * hit * clamp(span - 1.0, 0.0, 1.0);
+}
 // Visibility resolved by D3D9's compiled receiver (binding 15, 1 = lit, r sun, g moon). Only these lines are
 // shadow math taken into GLSL, because D3D9 applies them inline in lighting (world_effects_lighting.hlsl:186-187):
 // the strength curve and the GridInfo lerp. c115.x = ShadowStrength/100, c20.z = GridInfo.z.
-SunVisibility externalVisibility(bool moon, vec3 relative, vec3 normal) {
+SunVisibility externalVisibility(bool moon, vec3 relative, vec3 normal, float confidence, float z) {
     vec2 vis = textureLod(resolvedShadows, uv, 0.0).rg;
     float v = moon ? vis.g : vis.r;
     if (regs.c[14].y > 0.5 && v > 0.001) {
         vec3 projected = shadowProject(vec4(relative + regs.c[13].xyz + normal * 0.15, 1.0), 10);
         v = min(v, visibility(m2Map, projected, normal, 10, 0.12 / 4000.0, false, regs.c[14].w > 0.5, false));
     }
+    if (regs.c[76].w > 0.5 && confidence > 0.25 && v > 0.0 && moon == (regs.c[76].z > 0.5))
+        v = min(v, contactVisibility(relative, normal, z));
     float lit = 1.0 - clamp((1.0 - v) * regs.c[115].x, 0.0, 1.0);
     lit = mix(1.0, lit, regs.c[20].z);
     return SunVisibility(1.0 - lit, lit);
@@ -412,7 +464,7 @@ void main() {
             bool cached = false;
             vec4 filtered = vec4(0.0);
 #ifdef EXTERNAL_DIRECTIONAL_VISIBILITY
-            if (mapsEnabled && primaryNdotL > 0.0) shadow = externalVisibility(primaryMoon, relative, facing);
+            if (mapsEnabled && primaryNdotL > 0.0) shadow = externalVisibility(primaryMoon, relative, facing, confidence, z);
 #else
 #ifndef INSPECT_SHADOWS
             if (mapsEnabled && regs.c[109].x > 0.5)
@@ -428,7 +480,7 @@ void main() {
                 SunVisibility second = SunVisibility(0.0, 0.0);
 #ifdef EXTERNAL_DIRECTIONAL_VISIBILITY
                 if (mapsEnabled && any(greaterThan(alternate, vec3(0.0))))
-                    second = externalVisibility(!primaryMoon, relative, facing);
+                    second = externalVisibility(!primaryMoon, relative, facing, confidence, z);
 #else
                 if (mapsEnabled && regs.c[100].w > 0.5 && any(greaterThan(alternate, vec3(0.0))))
                     second = cached ? SunVisibility(filtered.b, filtered.a) : resolveAlternate(relative, facing, authored);

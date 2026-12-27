@@ -318,6 +318,7 @@ bool drawStaticSunVisibility(Device* dev,VkCommandBuffer cb,HostFrame& frame,con
         std::copy_n(dom.farOffset,3,rows[37]);
         rows[39][0]=1.f;
     }
+    rows[76][3]=settings.contactShadows?1.f:0.f;
     rows[76][0]=sunFade;rows[76][1]=domIdx==1u?sunFade:1.f;rows[76][2]=domIdx==1u?1.f:0.f;
     // D3D9's inline lighting terms for the receiver's visibility: ShadowStrength/100 (c115.x) and GridInfo.z (c20.z),
     // with per-zone shadow_contrast and rain/underwater direct softening when Sky parity is active.
@@ -347,6 +348,9 @@ bool drawStaticSunResolve(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
     const HostTarget *nearMap=dom.nearMap,*farMap=dom.farMap,*normals=output.normals,*visibility=output.visibility;
     if(!nearMap||!normals||!visibility)return false;
     HostPass& resolve=work.resolve;
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+    nlvk::contactFixtureCoverage(work.rows,false);
+#endif
     resolve.name="static sun resolve";resolve.code=StaticSunCompositeExternal_frag_spv;resolve.bytes=sizeof StaticSunCompositeExternal_frag_spv;
     resolve.target=nullptr;resolve.textures[2]={water.view};resolve.textures[3]={effect.view};
     // The shared resolver statically declares every cascade. Disabled cascades

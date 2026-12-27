@@ -8,6 +8,25 @@
 
 // Supplies the game camera for the offscreen test. Draw rows use the real descriptor path.
 namespace nlvk {
+// Hold the post at a resolvable size while crossing the map edges. Only
+// change the consumer matrices, after ordinary visibility has been drawn.
+inline void contactFixtureCoverage(float (*rows)[4],bool primary){
+    const auto* value=std::getenv("NORTHLIGHT_TEST_CONTACT_COVERAGE");
+    float nearX=0,farX=0;
+    if(!value||std::sscanf(value,"%f,%f",&nearX,&farX)!=2)return;
+    if(primary){
+        std::memset(rows[7],0,8*sizeof rows[0]);
+        rows[10][0]=nearX;rows[10][2]=.5f;
+        rows[14][0]=farX;rows[14][2]=farX<0?2.f:.5f;
+    }else{
+        std::memset(rows[7],0,3*sizeof rows[0]);
+        std::memset(rows[34],0,3*sizeof rows[0]);
+        rows[7][3]=nearX;rows[9][3]=.5f;
+        rows[34][3]=farX;rows[36][3]=.5f;
+        rows[39][0]=farX<0?0.f:1.f;
+    }
+}
+
 inline void applyGpuFixture(FrameState& frame) {
     const char* pose = std::getenv("NORTHLIGHT_TEST_HAZE_SCENE");
     if (!pose) return;
