@@ -23,6 +23,12 @@ static_assert(!NorthlightForeground::fadedModel(true,3,NorthlightForeground::Ble
 static_assert(!NorthlightForeground::fadedModel(false,7,NorthlightForeground::Blend::Straight));
 static_assert(!NorthlightForeground::fadedModel(true,7,NorthlightForeground::Blend::Additive));
 static_assert(!NorthlightForeground::fadedModel(true,7,NorthlightForeground::Blend::Other));
+static_assert(NorthlightForeground::distantReceiver(true, 280.f, 35.f, -55.f));
+static_assert(NorthlightForeground::distantReceiver(true, 0.f, 0.f, -285.f));
+static_assert(!NorthlightForeground::distantReceiver(false, 0.f, 0.f, -285.f));
+static_assert(!NorthlightForeground::distantReceiver(true, 0.f, 0.f, -128.f));
+static_assert(!NorthlightForeground::distantReceiver(true, 5.f, -2.f, 1.f));
+static_assert(!NorthlightForeground::distantReceiver(true, 0.f, 0.f, 1.e8f));
 
 static bool previousAuthoredSlot(const NorthlightLocalLights::Light& light,const NorthlightEquipmentLights::Native& point){
     using namespace NorthlightNativeDirect;

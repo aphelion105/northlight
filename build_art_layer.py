@@ -55,6 +55,7 @@ fp.use_source_modules()
 import client_archives  # noqa: E402
 from mpq import Archive, ReadError  # noqa: E402
 import native_model_lights  # noqa: E402
+from ordered_doodads import ordered_doodads  # noqa: E402
 import emission_catalog  # noqa: E402
 import world_emitter_index  # noqa: E402
 from world_scene_builder import Assets, decode_blp  # noqa: E402
@@ -323,7 +324,7 @@ def build(client, output, world_cache, locale=None, letter='z', archives='all', 
         textures.update(build_weather_textures.mist_textures(assets.read, decode_blp))   # 0.3.199 (rain mist)
         payload.update(textures)
         report['steps'].append({'step': 'weather_textures', 'files': sorted(textures)})
-        for art_edit in (atrium_flower_tint, sethekk_green_rug_tint, pinnacle_small_rug_tint, nexus_white_bush_material):
+        for art_edit in (atrium_flower_tint, sethekk_green_rug_tint, pinnacle_small_rug_tint, nexus_white_bush_material, ordered_doodads):
             edit_payload, edit_step = art_edit(assets)
             payload.update(edit_payload)
             report['steps'].append(edit_step)

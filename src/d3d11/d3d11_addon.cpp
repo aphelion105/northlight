@@ -1163,6 +1163,8 @@ void observeWorld(Device &s) {
     }
     NorthlightCelestialProfiles::Profile profile;
     NorthlightCelestial::Context resolvedOrbit;
+    nlvk::Fog fog;
+    if (constantRows(ps.Get(),pf,pc,p)) nlvk::fogFromRows(v.c[terrain?12:30],p.c[2],fog);
     frame.probeDirectScale=1;
     if (frame.hasScene && s.environment && !s.settings.debug) {
         frame.fogField.Reset(); frame.authoredFog={}; frame.fogBanks={}; frame.fogLighting={};
@@ -1176,7 +1178,8 @@ void observeWorld(Device &s) {
         if (s.water) s.water->zone=current?NorthlightRegionalFog::zoneAt(resident.areas,eye[0],eye[1]):0;
         if (s.sky && frame.hasSky && frame.camera) {
             const float storm=s.weather?NorthlightWeather::stormWeight(s.weather->tracker.state(),true):0;
-            s.sky->update(frame.scene,frame.sky,frame.world[1],current?&resident.areas:nullptr,storm);
+            const float nativeFog[]={fog.r,fog.g,fog.b};
+            s.sky->update(frame.scene,frame.sky,frame.world[1],current?&resident.areas:nullptr,storm,fog.on?nativeFog:nullptr);
             if (s.sky->lighting.skyValid) {
                 std::copy_n(s.sky->lighting.direct,3,frame.sky.direct); std::copy_n(s.sky->lighting.ambient,3,frame.sky.ambient);
             }
@@ -1320,8 +1323,6 @@ void observeWorld(Device &s) {
                 selectWorldLights(s,false);
         }
     }
-    nlvk::Fog fog;
-    if (constantRows(ps.Get(),pf,pc,p)) nlvk::fogFromRows(v.c[terrain?12:30],p.c[2],fog);
     NorthlightEffectRegisters::contactRows(screen,s.contactAO?s.settings.strength:0,
         s.contactAO && !s.settings.debug?NorthlightEffectRegisters::ContactBounce:0,s.settings.radius,s.frame.rows);
     s.frame.rows[2][0]=s.settings.debug || s.hdr?0:NorthlightEffectRegisters::ContactBloom;

@@ -131,7 +131,10 @@ def model_checks(view, folder, result):
             view_files.add(asset)
         else:
             assert asset not in result['files']
-    view_files |= sky_files
+    ordered, = [s for s in result['steps'] if s['step'] == 'ordered_doodads']
+    profiles = set(ordered['profiles'])
+    assert all(n.startswith('world\\') and n.endswith('.skin') for n in profiles)
+    view_files |= sky_files | profiles
     models = set(result['files']) - view_files - metadata
     assert metadata <= set(result['files']), result['files']
     assert all(n.lower().startswith(('item\\', 'spells\\', 'creature\\', 'interface\\', 'world\\')) and n.lower().endswith('.m2')
@@ -147,6 +150,15 @@ def model_checks(view, folder, result):
                 dropped=set(result['dropped_unchanged'])
                 assert {n for n in archive.names() if not n.startswith('(')} == ((view_files | models | metadata)-dropped) | {build_art_layer.OWNER_FILE}
                 assert build_art_layer.owns_archive(folder / target)
+                for name in profiles:
+                    before, after = assets.read(name), archive.read(name)
+                    count, start = struct.unpack_from('<II', before, 36)
+                    assert count == 2 and len(before) == len(after)
+                    expected = bytearray(before)
+                    for offset in (start, start + 24):
+                        assert expected[offset] & 16
+                        expected[offset] &= ~16
+                    assert after == expected
                 for name in sky_files:
                     blob = assets.read(name) if name in dropped else archive.read(name)
                     assert hashlib.sha256(blob).hexdigest() == result['files'][name]

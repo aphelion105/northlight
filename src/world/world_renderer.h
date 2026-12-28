@@ -952,6 +952,7 @@ private:
     UINT width=0,height=0,vertexCount=0;
     struct Replay {
         std::shared_ptr<const NorthlightLightAttachments::Attachment> attachment;
+        std::unique_ptr<NorthlightLightAttachments::AttachmentBatch> attachmentBatch;
         IDirect3DVertexShader9* shader=nullptr,*originalShader=nullptr;
         NorthlightReplayBounds::Bounds pointBounds,materialViewBounds;
 #if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
@@ -984,7 +985,7 @@ private:
         }
         void dropConstantBank() noexcept{constantBank.reset();constants=emptyConstants.data();constantStamp={};}
         void resetConstantCapture() noexcept{
-            attachment.reset();
+            attachment.reset();attachmentBatch.reset();
             if(constantBank.use_count()!=1)dropConstantBank();
             bools=boolStorage;ints=intStorage;constantStamp={};
         }
@@ -3216,8 +3217,8 @@ public:
         if(NorthlightDiagnostics::enabled()&&nativeDirectTraces<16){const DWORD now=GetTickCount();++nativeDirectTraces;logf("NATIVE_DIRECT draw rendererFrame=%u supported=%u nativeSlots=%u shadowedSlot=%u shadowedCount=%u otherMatchedKept=%u nativeId=%llu sourceId=%llu cubeAgeMs=%lu visibility=pcf4 cubeUsable=1 rendererDirect=unchanged",rendererFrame,unsigned(corrected!=0),shader->second,corrected?planned.slot:~0u,corrected,matched-corrected,(unsigned long long)(selected->native?selected->native->id:0),(unsigned long long)selected->selected->sourceId,(unsigned long)uint32_t(now-*selected->updated));}
         return result;
     }
-    void observeLightAttachments(Replay& replay,const CaptureShader& metadata){
-        replay.attachment.reset();
+    void observeLightAttachments(Replay& replay,const CaptureShader& metadata,D3DPRIMITIVETYPE type){
+        replay.attachment.reset();replay.attachmentBatch.reset();
         if(!quality.localLights||!quality.localLightLimit||!active||!active->lightAttachments||active->lightAttachments->empty()||!metadata.program||!metadata.program->skinned||
            !(metadata.program->kernel.skin||metadata.program->kernel.commutedSkin()||NorthlightRigidGeometry::oneBoneTemplate(*metadata.program))||metadata.program->paletteBase<0)return;
         lightAttachments.bind(active->lightAttachments);
@@ -3232,8 +3233,26 @@ public:
                 const size_t offset=size_t(index)*stream.stride+e.Offset;
                 if(offset>stream.bytes.size()||12>stream.bytes.size()-offset)return;
                 std::memcpy(witness.data()+3*v,stream.bytes.data()+offset,12);}
-            const auto* attachment=lightAttachments.observe(witness,replay.constants,unsigned(metadata.program->paletteBase),context.inverseView);
+            const unsigned paletteBase=unsigned(metadata.program->paletteBase);
+            bool recognized=false;
+            const auto* attachment=lightAttachments.observe(witness,replay.constants,paletteBase,context.inverseView,75,&recognized);
             if(attachment)replay.attachment={active->lightAttachments,attachment};
+            if(!recognized||type!=D3DPT_TRIANGLELIST||e.Offset||stream.stride<sizeof(NorthlightLightAttachments::SkinVertex))return;
+            bool weights=false,bones=false;
+            for(UINT j=0;j<count&&elements[j].Stream!=0xff;++j){
+                const auto& a=elements[j];
+                if(a.Stream!=e.Stream||a.UsageIndex||a.Method!=D3DDECLMETHOD_DEFAULT)continue;
+                weights|=a.Usage==D3DDECLUSAGE_BLENDWEIGHT&&a.Type==D3DDECLTYPE_UBYTE4N&&a.Offset==12;
+                bones|=a.Usage==D3DDECLUSAGE_BLENDINDICES&&a.Type==D3DDECLTYPE_UBYTE4&&a.Offset==16;
+            }
+            if(weights&&bones)replay.attachmentBatch=lightAttachments.observeBatch(witness,replay.constants,paletteBase,context.inverseView,
+                mesh.primitiveCount,[&](unsigned corner,NorthlightLightAttachments::SkinVertex& vertex){
+                    if(mesh.indexed&&corner>=mesh.indices.size())return false;
+                    const unsigned at=mesh.indexed?mesh.indices[corner]:corner;
+                    const uint64_t offset=uint64_t(at)*stream.stride;
+                    if(at>=mesh.vertexCount||offset+sizeof vertex>stream.bytes.size())return false;
+                    std::memcpy(&vertex,stream.bytes.data()+size_t(offset),sizeof vertex);return true;
+                });
             return;
         }
     }
@@ -3567,7 +3586,9 @@ public:
         if(!skyEnvironment.valid&&(!std::strcmp(map,"Expansion01")||!std::strcmp(map,"Northrend"))){
             std::shared_ptr<const PaletteRegion> region;
             {std::lock_guard<std::mutex> lock(mutex);region=publishedPaletteRegion;}
-            if(region&&region->map==map)skyEnvironment=NorthlightExpansionAtmosphere::sample(region->region,map,context.camera,atmosphereDay,storm,context.direct,context.ambient);
+            const auto& horizon=horizonHazeState;
+            if(region&&region->map==map)skyEnvironment=NorthlightExpansionAtmosphere::sample(region->region,map,context.camera,atmosphereDay,storm,context.direct,context.ambient,
+                horizon.colorKnown&&horizon.map==map?horizon.color:nullptr);
         }
         const auto atmosphereTick=NorthlightFrameParityClock::enabled()?visualTime():GetTickCount64();
         skyEnvironment=foreverTransition.update(skyEnvironment,map,context.camera,double(atmosphereTick)*.001);
@@ -4597,7 +4618,7 @@ public:
             p->materialViewBounds=pose->bounds;
         if(sample){capturedSM1Draws+=metadata.sm1;capturedRelativeDraws+=usage.relativeFloat;}
         phase.next(CaptureMaterial);fate.reason=NorthlightShadowFate::Material;
-        observeLightAttachments(*p,metadata);
+        observeLightAttachments(*p,metadata,type);
         // Opaque shadows do not sample stage 0. GI still needs its actual albedo
         // and addressing on actor-update frames; float alpha retains the guard.
         const bool captureActor=!metadata.detailDoodad&&actorCaptureEnabled();

@@ -65,9 +65,9 @@ void auroraAtSubmit(Device* dev,VkCommandBuffer cb){
                 logf("AURORA probe upload mip=%u %ux%u hash=%016llx image=%llx",upload.mip,upload.width,upload.height,
                      static_cast<unsigned long long>(bytes?hash:0),hid(upload.image));
             if(upload.mip!=target.mip)continue;
-            const unsigned identity=bytes?material(hash):0;
+            const unsigned identity=bytes?material(hash,target.bytes):0;
             if(auroraCaptureEnabled&&identity&&target.material!=identity)
-                logf("AURORA texture mip=%u 32x16 BC3 hash=%016llx image=%llx",target.mip,
+                logf("AURORA texture mip=%u 32x16 BC%u hash=%016llx image=%llx",target.mip,target.bytes==8?1u:3u,
                      static_cast<unsigned long long>(hash),hid(upload.image));
             target.material=identity;
             target.proofHash=bytes?hash:0;
