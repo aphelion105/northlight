@@ -648,6 +648,10 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
             const bool blended=std::getenv("NORTHLIGHT_TEST_WMO_BLEND")!=nullptr;
             blend.blendEnable=blended;
             ds.depthWriteEnable=!blended;
+            if(std::getenv("NORTHLIGHT_TEST_WMO_GEOMETRY")){
+                ia.topology=VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+                ds.depthCompareOp=VK_COMPARE_OP_LESS_OR_EQUAL;
+            }
             if(blobDecal){   // the client's decal blend: DST_COLOR*ZERO, a modulate
                 blend.blendEnable=VK_TRUE;ds.depthWriteEnable=VK_FALSE;
                 blend.srcColorBlendFactor=blend.srcAlphaBlendFactor=VK_BLEND_FACTOR_DST_COLOR;
@@ -1028,7 +1032,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
                     vkCmdDrawIndexedIndirectCount(secondaries[i],material.buffer,
                         StockMaterialData::IndirectOffset+draw*sizeof(VkDrawIndexedIndirectCommand),
                         material.buffer,StockMaterialData::CountOffset,1,sizeof(VkDrawIndexedIndirectCommand));
-                else vkCmdDraw(secondaries[i],4,1,0,draw);
+                else vkCmdDraw(secondaries[i],std::getenv("NORTHLIGHT_TEST_WMO_GEOMETRY")?3:4,1,0,draw);
             }
         }
         if(groundPlane&&i==0){

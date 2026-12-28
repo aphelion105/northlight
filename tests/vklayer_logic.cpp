@@ -1647,7 +1647,7 @@ static void sharedQuality(){
         nlvk::applySharedQuality(isolated,input,dry,nlvk::Evidence::all());
         CHECK(isolated.worldFog==(input.effects&&input.worldFog));
         CHECK(isolated.celestialEffects==(input.effects&&input.celestialEffects));
-        CHECK(isolated.skyClouds==(input.effects&&input.skyClouds));
+        CHECK(!isolated.skyClouds&&!isolated.skyCloudVolume);
         CHECK(isolated.aurora==(input.effects?input.auroraStrength:0));
         CHECK(isolated.nightBrightness==(input.effects?input.nightBrightness:0));
         CHECK((isolated.strength>0)==(input.effects&&input.contactAO));
@@ -2772,12 +2772,12 @@ static void skyFrameState(){
     cloudSettings.skyParity=true;
     const auto twilightClouds=updateLayerMoonClouds(state,cloudSettings,twilightSky,10.0);
     CHECK(nearly(twilightClouds.moon[3],.5f,1e-5f));
-    // 3D volumetric clouds remain default when SkyClouds=1 under Sky evidence.
+    // Legacy opt-ins cannot enable visible clouds or suppress projected shadows.
     NorthlightQuality::Settings qSky;
     qSky.effects=1;qSky.skyClouds=1;qSky.skyCloudCoverage=50;
     AoSettings appliedSky;
     applySharedQuality(appliedSky,qSky,SharedWater{},Evidence{1u<<unsigned(Family::Sky)});
-    CHECK(appliedSky.skyClouds&&appliedSky.skyCloudVolume&&appliedSky.skyCloudCoverage==50);
+    CHECK(!appliedSky.skyClouds&&!appliedSky.skyCloudVolume&&appliedSky.skyCloudCoverage==50);
 
     // Step 5: Moon source activation, shadow_contrast clamping, rain/underwater shadow softening, and firstSource selection.
     CHECK(resolveFirstLightSource(noon)==0u);

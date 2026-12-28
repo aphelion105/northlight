@@ -227,6 +227,7 @@ inline std::vector<Field> schema(const Documents& docs,const Documents& initial,
             for(unsigned i=0;i<3;++i)f.presetNames[i]=canonicalOption(std::to_string(k.preset[i]),f.options);
             f.inherited=f.presetNames[unsigned(saved.quality.preset)];
         }
+        if(f.key=="SkyClouds")f.available=false;
         if(f.key=="QaSceneCapture"){
             f.available=!embeddedRenderer;
 #if defined(_WIN64) || defined(NORTHLIGHT_REPLAY_STAND)

@@ -145,7 +145,7 @@ struct SettingsOverlay : Index::PanelUI {
             "Effects GI GIStrength ContactAO AOStrength LocalLights PointShadows WorldShadows ContactShadows ShadowStrength "
             "ActorShadows DisableOriginalTerrainShadows BlobShadows BlobShadowStrength AutoBump AutoBumpStrength "
             "AutoCavity AutoCavityStrength AutoMaterialOcclusionDistance SpellFog Weather RainLens SnowLens "
-            "CelestialEffects CelestialStyle SkyClouds SkyCloudCoverage WorldFog PointLightFogScatter FogClouds Godrays");
+            "CelestialEffects CelestialStyle SkyCloudCoverage WorldFog PointLightFogScatter FogClouds Godrays");
         for(const auto& item:Index::Pages)for(const auto& key:Index::qualityKeys(item.page)){
             if(std::find(supported.begin(),supported.end(),key)==supported.end())continue;
             for(const auto& f:NorthlightQuality::Keys)if(key==f.name){

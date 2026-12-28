@@ -199,7 +199,7 @@ const std::map<std::string,std::vector<const char*>> Help={
     {"AutoModelDisplacementDistance",{"Distance within which model geometry receives displacement. A larger distance includes more characters and props, increasing geometry work and memory use."}},
     {"AutoModelDisplacementDetail",{"Subdivides model geometry for finer displacement. Higher levels add more triangles, increasing CPU, GPU and memory costs, especially around many characters."}},
     {"AutoHeightPolarity",{"How texture brightness becomes height: 0 uses automatic interpretation, 1 raises bright areas, 2 raises dark areas. Try the opposite polarity if relief looks inverted; this also changes the polarity of model relief."}},
-    {"AutoHeightDetails",{"Contribution of colored texture accents to automatic height interpretation. 0 uses brightness alone; higher values include more accent detail. Only applies with Height interpretation set to 0; does not change model displacement."}},
+    {"AutoHeightDetails",{"Adjusts the depth of muted surface details and colored accents in automatic mode. Set to 0 for a linear brightness response. Model relief is unaffected."}},
     {"AutoHeightBalance",{"Offsets the generated height profile: 50 is neutral, higher values raise it and lower values recess it. Does not change model displacement."}},
     {"AutoParallaxShadowStrength",{"Darkness of shadows cast by POM relief onto itself. Lower values soften the effect if painted textures look too dark. Requires POM self-shadowing and a material using POM."}},
     {"AutoParallaxShadowSteps",{"Samples used to trace sunlight or moonlight across texture relief. More steps improve self-shadow detail and reduce missed blockers, at a higher GPU cost."}},

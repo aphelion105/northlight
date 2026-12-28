@@ -361,19 +361,10 @@ assert 'REGIONALFOG active' not in imported_log, 'regional fog stacked with impo
 assert sum(a != b for line, other in zip(imported_clouds, imported_only) for a, b in zip(line, other)) > W * H // 16
 assert imported_clouds_zero == imported_only
 
-# The independent sky-cloud pass shades clear-sky depth with the D3D11 atlas.
-assert 'SKYCLOUDS active map=Kalimdor coverage=100 style=Default' in sky_log
-assert sum(a != b for line, bare in zip(cloud_sky[:SKY_ROWS], bare_sky) for a, b in zip(line, bare)) > W
-assert cloud_sky[SKY_ROWS:] == bare_sky[SKY_ROWS:], 'sky clouds changed an opaque receiver'
-assert cloud_sky != moving_sky and all(a[3] == b[3] == 96 for first, second in zip(cloud_sky, moving_sky)
-                                      for a, b in zip(first, second))
-for x in (10, W - 11):
-    assert cloud_sky[10][x] != bare_sky[10][x] and covered_sky[10][x] == cover_control[10][x], x
-assert covered_sky[10][W//2] == cloud_sky[10][W//2] != cover_control[10][W//2]
-assert sky_zero == bare_sky
-assert sky_no_masks == bare_sky
-assert sky_indoors == bare_sky
-assert sky_long_uptime == cloud_sky, 'the clouds depend on how long the PC has been on'
+# Neither legacy cloud mode may paint over sky, masks or opaque pixels.
+assert 'SKYCLOUDS active' not in sky_log
+assert cloud_sky == moving_sky == sky_zero == sky_no_masks == sky_indoors == sky_long_uptime == bare_sky
+assert covered_sky == cover_control
 
 volume_options = dict(sky_options, skycloudvolume=1)
 authored_options = dict(volume_options, skycloudcoverage=32)
@@ -390,24 +381,13 @@ authored_options = dict(volume_options, skycloudcoverage=32)
     (fog_frame, ('sky-clouds',), dict(authored_options, skycloud_source='red')),
     (fog_frame, ('sky-clouds',), dict(authored_options, skycloud_source='rain')),
 ])
-assert 'SKYCLOUDS volumetric active shape=64 detail=32' in volume_log
-assert sum(a != b for line, bare in zip(volume_sky[:SKY_ROWS], bare_sky) for a, b in zip(line, bare)) > W
-assert volume_sky != volume_later and volume_sky != cloud_sky
-assert volume_sky[SKY_ROWS:] == bare_sky[SKY_ROWS:], 'volumetric clouds changed opaque pixels'
-assert all(a[3] == b[3] == 96 for first, second in zip(volume_sky, volume_later) for a, b in zip(first, second))
-for x in (10, W - 11):
-    assert volume_covered[10][x] == cover_control[10][x], x
-assert fallback == cloud_sky and 'SKYCLOUDS volumetric active' not in fallback_log
-for source, no_source, no_source_log in (('missing', no_source_missing, no_source_missing_log),
-                                         ('stale', no_source_stale, no_source_stale_log)):
-    assert no_source == cloud_sky and 'SKYCLOUDS volumetric active' not in no_source_log, source
-assert 'authored=1 weather=none cover=0.5625' in clear_weather_log
-assert 'authored=1 weather=rain cover=0.8125' in overcast_log
-assert blue != overcast and red != blue
-assert sum(red[y][x][2] for y in range(SKY_ROWS) for x in range(W)) > sum(blue[y][x][2] for y in range(SKY_ROWS) for x in range(W))
-assert red[SKY_ROWS:] == blue[SKY_ROWS:] == overcast[SKY_ROWS:] == bare_sky[SKY_ROWS:]
+for log in (volume_log, fallback_log, no_source_missing_log, no_source_stale_log, clear_weather_log, overcast_log):
+    assert 'SKYCLOUDS active' not in log and 'SKYCLOUDS volumetric active' not in log
+assert volume_sky == volume_later == fallback == no_source_missing == no_source_stale == bare_sky
+assert volume_covered == cover_control
+assert blue == red == overcast == bare_sky
 
-# World fog covers the clouds, so it lowers the contrast between two cloud colours. The thin fog leaves some of it.
+# World fog remains visible with either sky source.
 thin_fog = dict(enabled=1, sun_fog_density=.0005)
 ((fogged_blue, fogged_log), (fogged_red, _), (fogged_bare, _), (clear_red, _)) = run_parallel([
     (fog_frame, ('sky-clouds',), volume_options | thin_fog),
@@ -422,10 +402,9 @@ def sky_contrast(first, second):
                for a, b in zip(p[:3], q))
 
 
-assert 'WORLDFOG active' in fogged_log and 'SKYCLOUDS volumetric active' in fogged_log
+assert 'WORLDFOG active' in fogged_log and 'SKYCLOUDS volumetric active' not in fogged_log
 assert sky_contrast(fogged_bare, bare_sky) > W * SKY_ROWS, 'the fixture fog does not reach the sky'
-clear_contrast, fogged_contrast = sky_contrast(clear_red, volume_sky), sky_contrast(fogged_red, fogged_blue)
-assert 0 < fogged_contrast < clear_contrast * .9, ('world fog does not cover the clouds', fogged_contrast, clear_contrast)
+assert fogged_blue == fogged_red == fogged_bare and clear_red == bare_sky
 
 # Test the shared solar shaders on both sides of the clear-sky depth boundary.
 sun_art = fixture_dir.parent / 'world-cache' / 'celestial' / 'sun.fct'

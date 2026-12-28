@@ -47,6 +47,27 @@ int main(int argc,char**argv){
  }
  assert(leaf[0]>.5f&&crack[0]<.5f&&leaf[0]>crack[0]);assert(leaf[1]<.5f&&leaf[2]>.5f);
 
+ // A muted joint and the adjacent face should produce distinct normals and
+ // signed height, while manual bright-high retains its linear calibration.
+ Image stone=fixture;
+ for(unsigned y=0;y<128;++y)for(unsigned x=0;x<128;++x){
+     auto* p=stone.pixels.data()+(y*128+x)*4;
+     p[0]=p[1]=p[2]=x<64?102:153;
+ }
+ auto* masonry=texture(d,stone);
+ auto generatedStone=[&](unsigned mode){
+     settings.autoHeightPolarity=mode;cache.configure(settings);cache.endFrame();
+     ok(d->BeginScene());auto* result=cache.resolve(masonry);assert(result);ok(d->EndScene());
+     return rgbaPixels(d,result);
+ };
+ const auto linearStone=generatedStone(1),automaticStone=generatedStone(0);
+ const auto span=[](const auto& map){return (int(map[96*4])-int(map[32*4]))/255.f;};
+ const auto slope=[](const auto& map){return std::abs(int(map[63*4+2])-128);};
+ assert(std::fabs(span(linearStone)-.14f)<.005f);
+ assert(std::fabs(span(automaticStone)-.3275f)<.005f&&slope(automaticStone)>slope(linearStone));
+ std::printf("MASONRY_PASS linearSpan=%g automaticSpan=%g slope=%d/%d\n",span(linearStone),span(automaticStone),slope(linearStone),slope(automaticStone));
+ drop(masonry);
+
  // The actual Silvermoon cobble mip with its painted orange leaves.
  auto silvermoon=image(std::string(argv[2])+"/silvermoon-source.fgr");auto* silvermoonTexture=texture(d,silvermoon);settings.autoHeightPolarity=0;cache.configure(settings);cache.endFrame();ok(d->BeginScene());auto* silvermoonMap=cache.resolve(silvermoonTexture);assert(silvermoonMap);ok(d->EndScene());auto silvermoonPixels=rgbaPixels(d,silvermoonMap);unsigned raised=0,orange=0;float minLeaf=1;
  for(unsigned i=0;i<silvermoon.width*silvermoon.height;++i){auto*p=silvermoon.pixels.data()+i*4;float r=p[2]/255.f,g=p[1]/255.f,b=p[0]/255.f;if(r>g*1.4f&&g>b*1.4f&&r>.12f){++orange;float h=silvermoonPixels[i*4]/255.f;if(h>.5f)++raised;minLeaf=std::min(minLeaf,h);}}assert(orange>10&&raised==orange);IDirect3DSurface9* silvermoonSurface=nullptr;ok(silvermoonMap->GetSurfaceLevel(0,&silvermoonSurface));save(d,silvermoonSurface,std::string(argv[2])+"/silvermoon-height.fgr");drop(silvermoonSurface);std::printf("SILVERMOON_LEAVES_PASS orangePixels=%u raised=%u minHeight=%g authoredPlane=.5\n",orange,raised,minLeaf);

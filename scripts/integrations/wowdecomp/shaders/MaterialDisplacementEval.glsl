@@ -1,3 +1,7 @@
+#define NORTHLIGHT_GLSL
+#include "wmo_subdivision.hlsli"
+#include "auto_material_height.hlsl"
+
 const vec3 nlLuma = vec3(0.299, 0.587, 0.114);
 
 float nlDisplacementHeight(sampler2D source, vec2 uv, int layer) {
@@ -12,8 +16,11 @@ float nlDisplacementHeight(sampler2D source, vec2 uv, int layer) {
     return clamp(dot(texel - low, nlLuma) * slope, -0.12, 0.12);
 #else
     float pivot = lastMip > 0.0 ? dot(textureLod(source, vec2(0.5), lastMip).rgb, nlLuma) : 0.5;
-    float height = 0.5 + (dot(texel, nlLuma) - pivot) * slope;
+    float delta = dot(texel, nlLuma) - pivot;
+    float height = 0.5 + delta * slope;
     if (nl.height.x == 0.0 && nl.height.y > 0.0) {
+        float chroma = max(texel.r,max(texel.g,texel.b)) - min(texel.r,min(texel.g,texel.b));
+        height = 0.5 + nlWorldDetail(delta, chroma, nl.height.y);
         float edge = clamp(abs(texel.r - texel.g) / max(max(texel.r, texel.g), 0.05) * 4.0 - 0.1, 0.0, 1.0);
         float accent = edge * clamp((texel.g - texel.b) / max(texel.g, 0.05) * 4.0 - 0.1, 0.0, 1.0) * nl.height.y;
         height = max(height, mix(height, 0.5 + 0.35 * accent, accent));
@@ -33,8 +40,13 @@ void main() {
     NL_INTERPOLATE_OUTPUTS
     if (gl_Position.w <= 0.01 || gl_Position.w >= nl.geometry.y) return;
     // Pin every original edge. A patch never pulls apart a UV, skin or material seam.
+#ifdef NORTHLIGHT_WALL
+    float edgeFade = nlWallEdge(min(bary.x, min(bary.y, bary.z)), gl_TessLevelInner[0]);
+    if (edgeFade == 0.0) return;
+#else
     float edgeFade = smoothstep(0.0, 0.16, min(bary.x, min(bary.y, bary.z)));
     if (edgeFade == 0.0 || min(gl_in[0].gl_Position.w, min(gl_in[1].gl_Position.w, gl_in[2].gl_Position.w)) <= 0.01) return;
+#endif
     vec3 a = nlViewPosition(gl_in[0].gl_Position);
     vec3 b = nlViewPosition(gl_in[1].gl_Position);
     vec3 c = nlViewPosition(gl_in[2].gl_Position);
@@ -44,7 +56,11 @@ void main() {
     vec3 position = a * bary.x + b * bary.y + c * bary.z;
     normal *= (dot(normal, -position) < 0.0 ? -1.0 : 1.0) * inversesqrt(normalSq);
     NL_SAMPLE_HEIGHT
+#ifdef NORTHLIGHT_WALL
+    float rangeFade = nlWallFade(position.z, nl.geometry.y);
+#else
     float rangeFade = 1.0 - smoothstep(nl.geometry.y * 0.65, nl.geometry.y, position.z);
+#endif
     vec3 move = normal * (height * nl.geometry.x * edgeFade * rangeFade);
     vec2 projected = move.xy / nl.projection.xy + nl.projection.zw * move.z;
     gl_Position += vec4(projected.x, -projected.y, nl.geometry.w * move.z, move.z);

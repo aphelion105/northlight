@@ -86,7 +86,7 @@ inline void applySharedQuality(AoSettings& s,const NorthlightQuality::Settings& 
     s.spellTrace=s.fogParity?q.spellTrace:0;
     // Gated: Sky
     s.skyParity=on(Family::Sky);
-    s.skyClouds=on(Family::Sky)&&q.skyClouds;
+    s.skyClouds=on(Family::Sky)&&NorthlightQuality::visibleSkyClouds(q);
     s.skyCloudCoverage=q.skyCloudCoverage;
     s.skyCloudVolume=s.skyClouds;
     s.celestialEffects=on(Family::Sky)&&q.celestialEffects;

@@ -9033,10 +9033,10 @@ index adf32cc..08bc8f8 100644
 +    copied = "\n    ".join(f"nlOut{slot}[gl_InvocationID] = nlIn{slot}[gl_InvocationID];" for _, slot, _ in varyings)
 +    mixed = "\n    ".join(f"{sem} = nlIn{slot}[0] * bary.x + nlIn{slot}[1] * bary.y + nlIn{slot}[2] * bary.z;"
 +                          for sem, slot, _ in varyings)
-+    control_source = ("#version 450\nlayout(vertices = 3) out;\n" + push + "\n" + attributes(True) + "\n" +
++    control_source = ("#version 450\nlayout(vertices = 3) out;\n" + ("#define NORTHLIGHT_WALL 1\n" if category == "relief" else "") + push + "\n" + attributes(True) + "\n" +
 +                      control.replace("NL_COPY_OUTPUTS", copied))
 +    declarations = [f"layout(set = 0, binding = {slot}) uniform sampler2D s{slot};" for slot in sorted(samplers)]
-+    defines = "#define NORTHLIGHT_MODEL_DISPLACEMENT 1\n" if category == "model_relief" else ""
++    defines = "#define NORTHLIGHT_MODEL_DISPLACEMENT 1\n" if category == "model_relief" else ("#define NORTHLIGHT_WALL 1\n" if category == "relief" else "")
 +    evaluation_source = ("#version 450\nlayout(triangles, fractional_odd_spacing, cw) in;\n" + defines + push + "\n" +
 +                         attributes(False) + "\n" + "\n".join(declarations) + "\n" +
 +                         evaluation.replace("NL_INTERPOLATE_OUTPUTS", mixed).replace("NL_SAMPLE_HEIGHT", "\n    ".join(height)))
@@ -9058,23 +9058,23 @@ index adf32cc..08bc8f8 100644
          print('no glslang.exe found (--glslang PATH or $GLSLANG)', file=sys.stderr)
          return 2
  
-+    relief_source = args.material_relief.read_text(encoding="utf-8") if args.material_relief else None
-+    spell_source = None
-+    canopy = None
-+    model_normal_source = None
-+    point_shadow_source = None
++    def read_material(path):
++        source = path.read_text(encoding="utf-8")
++        for name in ("world_effects_transfer.hlsl", "auto_material_height.hlsl",
++                     "wmo_subdivision.hlsli", "point_shadow_taps.hlsli"):
++            directive = f'#include "{name}"'
++            if directive in source:
++                shared = args.material_relief.resolve().parents[4] / "shaders"
++                source = source.replace(directive, (shared / name).read_text(encoding="utf-8"))
++        return source
++
++    relief_source = read_material(args.material_relief) if args.material_relief else None
++    spell_source = canopy = model_normal_source = point_shadow_source = None
 +    if relief_source:
-+        # The BLS compiler consumes generated text outside the Northlight include path.
-+        transfer = '#include "world_effects_transfer.hlsl"'
-+        if transfer in relief_source:
-+            common = args.material_relief.resolve().parents[4] / "shaders" / "world_effects_transfer.hlsl"
-+            relief_source = relief_source.replace(transfer, common.read_text(encoding="utf-8"))
 +        native_shader = args.material_relief.with_name("NativePointShadow.glsl")
 +        if native_shader.is_file():
-+            shared = args.material_relief.resolve().parents[4] / "shaders"
-+            point_shadow_source = native_shader.with_name("PointShadowFaces.glsl").read_text(encoding="utf-8")
-+            point_shadow_source = point_shadow_source.replace('#include "point_shadow_taps.hlsli"', (shared / "point_shadow_taps.hlsli").read_text(encoding="utf-8"))
-+            point_shadow_source += "\n" + native_shader.read_text(encoding="utf-8")
++            point_shadow_source = read_material(native_shader.with_name("PointShadowFaces.glsl"))
++            point_shadow_source += "\n" + read_material(native_shader)
 +        engine = Path(__file__).resolve().parents[3]
 +        spell_source = (engine / "Engine/Source/Gx/CGxDeviceVulkan/Shaders/SpellFog.glsl").read_text(encoding="utf-8")
 +        file = args.material_relief.parent / "MaterialCanopy.glsl"
@@ -9092,7 +9092,7 @@ index adf32cc..08bc8f8 100644
 +        evaluation = shaders / "MaterialDisplacementEval.glsl"
 +        if control.is_file() and evaluation.is_file() and "vec4 geometry;" in relief_source:
 +            push, _, _ = relief_source.partition("} nl;")
-+            displacement = (push + "} nl;", control.read_text(encoding="utf-8"), evaluation.read_text(encoding="utf-8"))
++            displacement = (push + "} nl;", read_material(control), read_material(evaluation))
      only = set(args.names.split(',')) if args.names else None
      out = args.out
      scratch = None

@@ -161,6 +161,7 @@
 #include "vklayer_logic.h"   // projection, settings and effect-row helpers (tested alone)
 #include "blob_shadow.h"       // blob decal filter logic (tested alone)
 #include "shared_quality.h"
+#include "../core/material_relief_parameters.h"
 #include "../settings/settings_service.h"
 #include "layer_settings_fields.h"
 #include "water_frame_settings.h"
@@ -328,7 +329,7 @@ std::atomic<bool> equipmentFogTraceWanted{false};
 
 #define NL_DEVICE_FUNCS(X) \
     X(DestroyDevice) X(GetDeviceQueue) X(GetDeviceQueue2) X(CreateSwapchainKHR) X(DestroySwapchainKHR) \
-    X(CreateShaderModule) X(DestroyShaderModule) X(CreateGraphicsPipelines) X(CreatePipelineLayout) X(DestroyPipelineLayout) X(CreateDescriptorSetLayout) \
+    X(CreateShaderModule) X(DestroyShaderModule) X(CreateGraphicsPipelines) X(CreatePipelineLayout) X(DestroyPipelineLayout) X(CreateDescriptorSetLayout) X(DestroyDescriptorSetLayout) \
     X(CreateRenderPass) X(DestroyRenderPass) X(CreateRenderPass2) X(CreateRenderPass2KHR) X(CreateFramebuffer) X(CreateImage) \
     X(AllocateMemory) X(FreeMemory) X(MapMemory) X(UnmapMemory) X(CreateBuffer) X(DestroyBuffer) X(BindBufferMemory) X(UpdateDescriptorSets) \
     X(CreateDescriptorUpdateTemplate) X(CreateDescriptorUpdateTemplateKHR) X(DestroyDescriptorUpdateTemplate) X(DestroyDescriptorUpdateTemplateKHR) \
@@ -359,7 +360,7 @@ std::atomic<bool> equipmentFogTraceWanted{false};
 
 // Functions the layer calls for its own passes but does not intercept.
 #define NL_DEVICE_EXTRA(X) X(CreatePipelineCache) X(CreateComputePipelines) X(GetPipelineCacheData) X(DestroyPipelineCache) X(CreateSampler) X(CreateDescriptorPool) X(AllocateDescriptorSets) X(GetImageMemoryRequirements) X(BindImageMemory) X(GetBufferMemoryRequirements) X(DeviceWaitIdle) X(FreeDescriptorSets) \
-    X(DestroySampler) X(DestroyDescriptorPool) X(DestroyDescriptorSetLayout) X(DestroyQueryPool) \
+    X(DestroySampler) X(DestroyDescriptorPool) X(DestroyQueryPool) \
     X(CreateQueryPool) X(CmdResetQueryPool) X(GetQueryPoolResults) \
     X(CreateEvent) X(DestroyEvent) X(GetEventStatus) X(ResetEvent) X(CreateSemaphore) X(DestroySemaphore) \
     X(CreateFence) X(DestroyFence) X(ResetFences) X(CreateCommandPool) X(GetSwapchainImagesKHR)
@@ -396,7 +397,17 @@ struct DynamicDepthRegistry {
     std::unordered_map<VkShaderModule,std::shared_ptr<const std::vector<uint32_t>>> shaders;
 };
 
+// Read once before the loader can create devices. The pipeline and layout
+// are immutable for the life of each device.
+struct WallStartup {
+    float reach=0,detail=0,strength=0,polarity=0,details=0,balance=0;
+};
+WallStartup wallStartup;
+
 struct Device {
+    bool wallTessellation=false;
+    std::unordered_map<VkDescriptorSetLayout,unsigned> wallSets;
+    std::unordered_set<VkPipelineLayout> wallLayouts;
     DynamicDepthRegistry dynamicDepth;
     bool depthBoundsFeature=false;
     OverlayDevice* overlay=nullptr;
@@ -1005,17 +1016,22 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical,const VkDe
     const VkDeviceCreateInfo* createInfo=info;
     const bool wantIndependent=!independentBlend&&supported.independentBlend==VK_TRUE;
     const bool wantGeometry=!geometryShader&&supported.geometryShader==VK_TRUE;
-    if(wantIndependent||wantGeometry){
+    bool tessellation=appFeatures2?appFeatures2->features.tessellationShader==VK_TRUE:
+        info->pEnabledFeatures&&info->pEnabledFeatures->tessellationShader==VK_TRUE;
+    const bool wantWalls=wallStartup.strength>0&&!tessellation&&supported.tessellationShader;
+    if(wantIndependent||wantGeometry||wantWalls){
         if(!appFeatures2){
             if(info->pEnabledFeatures)patchedFeatures=*info->pEnabledFeatures;
             if(wantIndependent){patchedFeatures.independentBlend=VK_TRUE;independentBlend=true;}
             if(wantGeometry){patchedFeatures.geometryShader=VK_TRUE;geometryShader=true;}
+            if(wantWalls){patchedFeatures.tessellationShader=VK_TRUE;tessellation=true;}
             patchedInfo.pEnabledFeatures=&patchedFeatures;
             createInfo=&patchedInfo;
         }else if(prefixOnlyLoader){
             for(auto* s=static_cast<const VkBaseInStructure*>(info->pNext);s&&s!=reinterpret_cast<const VkBaseInStructure*>(appFeatures2);s=s->pNext)
                 patchedLoaderNodes.push_back(*reinterpret_cast<const VkLayerDeviceCreateInfo*>(s));
             patchedFeatures2=*appFeatures2;
+            if(wantWalls){patchedFeatures2.features.tessellationShader=VK_TRUE;tessellation=true;}
             if(wantIndependent){patchedFeatures2.features.independentBlend=VK_TRUE;independentBlend=true;}
             if(wantGeometry){patchedFeatures2.features.geometryShader=VK_TRUE;geometryShader=true;}
             for(size_t i=0;i<patchedLoaderNodes.size();++i)
@@ -1031,6 +1047,8 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical,const VkDe
     auto* dev=new Device;
     dev->handle=*out;dev->gdpa=nextD;dev->setDeviceLoaderData=setLoaderData;dev->independentBlend=independentBlend;
     dev->physical=physical;
+    dev->wallTessellation=wallStartup.strength>0&&tessellation;
+    if(wallStartup.strength>0)logf("WMO displacement tessellation=%d range=%.1f detail=%.0f",int(tessellation),wallStartup.reach,wallStartup.detail);
     const auto* coreFeatures=appFeatures2?&appFeatures2->features:info->pEnabledFeatures;
     dev->depthBoundsFeature=coreFeatures&&coreFeatures->depthBounds==VK_TRUE;
     dev->getSurfaceFormats=inst->GetPhysicalDeviceSurfaceFormatsKHR;
@@ -1539,6 +1557,12 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateGraphicsPipelines(VkDevice device,VkPipelin
 VKAPI_ATTR VkResult VKAPI_CALL CreatePipelineLayout(VkDevice device,const VkPipelineLayoutCreateInfo* info,const VkAllocationCallbacks* alloc,VkPipelineLayout* out){
     auto* dev=deviceOf(device);
     const VkResult r=dev->CreatePipelineLayout(device,info,alloc,out);
+    if(r==VK_SUCCESS&&dev->wallTessellation&&info->setLayoutCount==4){
+        std::lock_guard<std::mutex> guard(objectLock);
+        auto textures=dev->wallSets.find(info->pSetLayouts[2]),rows=dev->wallSets.find(info->pSetLayouts[3]);
+        if(textures!=dev->wallSets.end()&&textures->second==2&&rows!=dev->wallSets.end()&&rows->second==3)
+            dev->wallLayouts.insert(*out);
+    }
     if(r==VK_SUCCESS){auroraLayout(dev,*out,*info);actorShadowLayout(dev,*out,*info);terrainAutoLayout(dev,*out,*info);
         spellConsumerLayout(dev,*out,*info);
         auto& registry=dev->dynamicDepth;
@@ -1562,6 +1586,7 @@ VKAPI_ATTR void VKAPI_CALL DestroyPipelineLayout(VkDevice device,VkPipelineLayou
             std::unique_lock<std::shared_mutex> guard(dev->dynamicDepth.objects);
             dev->dynamicDepth.layouts.erase(layout);
         }
+        if(dev->wallTessellation){std::lock_guard<std::mutex> guard(objectLock);dev->wallLayouts.erase(layout);}
         auroraForgetLayout(dev,layout);
         terrainAutoForgetLayout(dev,layout);
         spellConsumerForgetLayout(dev,layout);
@@ -1573,13 +1598,37 @@ VKAPI_ATTR void VKAPI_CALL DestroyPipelineLayout(VkDevice device,VkPipelineLayou
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL CreateDescriptorSetLayout(VkDevice device,const VkDescriptorSetLayoutCreateInfo* info,const VkAllocationCallbacks* alloc,VkDescriptorSetLayout* out){
-    const VkResult r=deviceOf(device)->CreateDescriptorSetLayout(device,info,alloc,out);
+    Device* dev=deviceOf(device);
+    // Only the two exact stock bindless/draw layouts are read by evaluation.
+    // Keep application ownership, descriptor counts and binding flags intact.
+    const auto set=dev->wallTessellation?wallSetIndex(*info):0;
+    VkResult r=VK_ERROR_INITIALIZATION_FAILED;
+    if(set){
+        auto changed=*info;
+        VkDescriptorSetLayoutBinding bindings[2];
+        std::copy_n(info->pBindings,info->bindingCount,bindings);
+        for(unsigned i=0;i<info->bindingCount;++i)bindings[i].stageFlags|=VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT;
+        changed.pBindings=bindings;
+        r=dev->CreateDescriptorSetLayout(device,&changed,alloc,out);
+        if(r==VK_SUCCESS){
+            std::lock_guard<std::mutex> guard(objectLock);
+            dev->wallSets.emplace(*out,set);
+        }
+    }
+    if(r!=VK_SUCCESS)r=dev->CreateDescriptorSetLayout(device,info,alloc,out);
     if(!NorthlightDiagnostics::enabled())return r;
     std::string s;
     for(uint32_t i=0;i<info->bindingCount;++i)
         s+=fmt(" b%u(type=%d n=%u stages=%x)",info->pBindings[i].binding,int(info->pBindings[i].descriptorType),info->pBindings[i].descriptorCount,info->pBindings[i].stageFlags);
     logf("SET_LAYOUT %llx flags=%x%s",r==VK_SUCCESS?hid(*out):0ull,info->flags,s.c_str());
     return r;
+}
+
+VKAPI_ATTR void VKAPI_CALL DestroyDescriptorSetLayout(VkDevice device,VkDescriptorSetLayout layout,const VkAllocationCallbacks* alloc){
+    auto* dev=deviceOf(device);
+    if(!dev||!layout)return;
+    if(dev->wallTessellation){std::lock_guard<std::mutex> guard(objectLock);dev->wallSets.erase(layout);}
+    dev->DestroyDescriptorSetLayout(device,layout,alloc);
 }
 
 std::string attachmentText(VkFormat format,VkSampleCountFlagBits samples,VkAttachmentLoadOp load,VkAttachmentStoreOp store,VkImageLayout initial,VkImageLayout final){
@@ -5958,7 +6007,14 @@ VKAPI_ATTR void VKAPI_CALL CmdPipelineBarrier(VkCommandBuffer cb,VkPipelineStage
         for(uint32_t k=0;k<in&&k<4;++k)s2+=fmt(" %llx:%d->%d",hid(i[k].image),int(i[k].oldLayout),int(i[k].newLayout));
         record(cb,std::move(s2));
     }
-    deviceOf(cb)->CmdPipelineBarrier(cb,s,d,f,mn,m,bn,b,in,i);
+    auto* dev=deviceOf(cb);
+    if(dev->wallTessellation&&(bn||in||mn)){
+        // Include the additional reader on both upload and reuse transitions.
+        constexpr auto readers=VK_PIPELINE_STAGE_VERTEX_SHADER_BIT|VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+        if(s&readers)s|=VK_PIPELINE_STAGE_TESSELLATION_EVALUATION_SHADER_BIT;
+        if(d&readers)d|=VK_PIPELINE_STAGE_TESSELLATION_EVALUATION_SHADER_BIT;
+    }
+    dev->CmdPipelineBarrier(cb,s,d,f,mn,m,bn,b,in,i);
 }
 VKAPI_ATTR void VKAPI_CALL CmdExecuteCommands(VkCommandBuffer cb,uint32_t n,const VkCommandBuffer* list){
     Device* dev=deviceOf(cb);
@@ -6614,6 +6670,12 @@ NL_EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkNegotiateLoaderLayerInterfaceVersion(
         actorMirrorStartup=replayEnabled&&capability.actorMirror;
         std::call_once(stockSurfaceStartupOnce,[startupWeather]{
             wmoCavityStartup.store(replayEnabled&&aoSettings.wmoCavity,std::memory_order_relaxed);
+            const auto& q=layerSettings.quality;
+            if(replayEnabled&&q.effects&&q.autoBump&&q.autoBumpWalls==3){
+                const auto wall=NorthlightMaterialRelief::displacement(q,false);
+                wallStartup={wall.distance,float(wall.detail),wall.strength,float(q.autoHeightPolarity),
+                             .01f*q.autoHeightDetails,NorthlightMaterialRelief::heightOffset(q.autoHeightBalance)};
+            }
             configureTerrainWeatherStartup(startupWeather);
         });
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE

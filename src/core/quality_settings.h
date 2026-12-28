@@ -127,7 +127,7 @@ struct Settings {
     unsigned contactAO=1;
     unsigned aoMethod=4,aoQuality=0,aoStrength=100,aoRadius=200; // Live AO method/quality, percent, hundredths of a yard.
     unsigned autoBump=1,autoBumpStrength=75,autoBumpDistance=48,autoBumpTerrain=3,autoBumpWalls=3,autoBumpGrass=3;
-    unsigned autoParallaxDepth=100,autoParallaxDistance=16,autoParallaxSteps=16;
+    unsigned autoParallaxDepth=100,autoParallaxDistance=20,autoParallaxSteps=16;
     unsigned autoParallaxShadows=1,autoParallaxShadowStrength=70,autoParallaxShadowSteps=8,autoCavity=1,autoCavityStrength=35;
     unsigned autoMaterialOcclusionDistance=8;
     // NightBrightness (0..100): how much of the art layer's darker night ambient is given back, as added light; 0 = Northlight's night, 100 = the original game's night ambient (shadows stay); default 50. Ramped by the sun below the horizon.
@@ -163,7 +163,7 @@ struct Settings {
     // WeatherMemory: 1 = the game's own weather state (kind incl. sand, intensity), read from memory, drives the weather effects on frames where the world drew a sky-band draw (the client skips weather
     // while the viewer is inside a building); 0 = the texture/draw detector only, as before.
     unsigned weatherMemory=1;
-    unsigned autoDisplacementStrength=100,autoDisplacementDistance=12,autoDisplacementDetail=4;
+    unsigned autoDisplacementStrength=100,autoDisplacementDistance=16,autoDisplacementDetail=4;
     unsigned autoBumpModelMinPixels=0;
     unsigned autoBumpModels=3,autoModelDisplacementStrength=25,autoModelDisplacementDistance=8,autoModelDisplacementDetail=2;
     unsigned autoHeightPolarity=0,autoHeightDetails=75,autoHeightBalance=50;
@@ -263,10 +263,10 @@ inline const Key Keys[]={
     {"AutoBumpWalls",&Settings::autoBumpWalls,0,3,{3,2,0}},
     {"AutoBumpGrass",&Settings::autoBumpGrass,0,3,{3,2,0}},
     {"AutoParallaxDepth",&Settings::autoParallaxDepth,0,200,{100,75,50}},
-    {"AutoParallaxDistance",&Settings::autoParallaxDistance,4,32,{16,12,8}},
+    {"AutoParallaxDistance",&Settings::autoParallaxDistance,4,32,{20,12,8}},
     {"AutoParallaxSteps",&Settings::autoParallaxSteps,8,32,{16,12,8}},
     {"AutoDisplacementStrength",&Settings::autoDisplacementStrength,0,1000,{100,75,50}},
-    {"AutoDisplacementDistance",&Settings::autoDisplacementDistance,4,24,{12,8,6}},
+    {"AutoDisplacementDistance",&Settings::autoDisplacementDistance,4,24,{16,8,6}},
     {"AutoDisplacementDetail",&Settings::autoDisplacementDetail,1,5,{4,3,2}},
     {"AutoBumpModels",&Settings::autoBumpModels,0,3,{3,2,0}},
     {"AutoBumpModelMinPixels",&Settings::autoBumpModelMinPixels,0,256,{0,0,0}},
@@ -340,7 +340,8 @@ inline const Key Keys[]={
 };
 // Sky replacement is a consumer in its own right. Godrays need the fog medium.
 // Presentation/HDR and the settings overlay remain available like F10.
-inline bool visibleSkyClouds(const Settings& s){return s.skyClouds&&s.skyCloudCoverage;}
+// Keep accepting legacy INIs. SkyCloudCoverage still drives projected shadows.
+inline constexpr bool visibleSkyClouds(const Settings&){return false;}
 inline bool pipelineWork(const Settings& s){return s.effects&&(s.gi||s.worldShadows||s.worldFog||(s.localLights&&s.localLightLimit)||s.contactAO||s.autoBump||s.weather||s.celestialEffects||
     visibleSkyClouds(s)||s.nightBrightness||s.auroraStrength);}
 inline bool foreverCelestial(const Settings& s){return s.celestialEffects&&s.celestialStyle;}
@@ -483,7 +484,7 @@ inline void apply(const std::vector<Entry>& entries,Settings& s,const char* sour
         else {valid=match->field==&Settings::celestialStyle?celestialStyleNumber(e.value,u):match->field==&Settings::aoMethod?aoNumber(e.value,u):match->field==&Settings::aoQuality?aoQualityNumber(e.value,u):number(e.value,u);v=int(u);}
         if(!valid||v<match->low||v>match->high){
             problems.push_back(where+e.key+"="+e.value+" invalid (allowed "+std::to_string(match->low)+".."+std::to_string(match->high)+"); kept "+std::to_string(match->get(s)));continue;}
-        match->set(s,v);s.origin[index]=origin;
+        match->set(s,match->field==&Settings::skyClouds?0:v);s.origin[index]=origin;
     }
 }
 inline Preset presetOf(const std::vector<Entry>& entries,std::vector<std::string>& problems){

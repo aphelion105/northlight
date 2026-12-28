@@ -153,6 +153,11 @@ consumers("SolarSamples=16", "celestial_halo_visibility.h", "celestial_glare_pro
 consumers("solarTapVisibility(", "celestial_disc_effects.hlsl", "d3d11_glare.hlsl")
 consumers("solarVisibility(visible)", "celestial_disc_effects.hlsl", "d3d11_glare.hlsl")
 consumers("NorthlightMaterialRelief::Parameters", "auto_bump_renderer.h", addon, native)
+consumers("nlWallLimit(", "displacement_geometry.h")
+for stage, symbol in (("Control", "nlWallLevel("), ("Eval", "nlWallEdge("), ("Eval", "nlWallFade(")):
+    consumers(symbol, "d3d11_displacement.hlsl", "stock_wall.tesc" if stage == "Control" else "stock_wall.tese")
+    shader = fp.SCRIPTS / "integrations/wowdecomp/shaders" / f"MaterialDisplacement{stage}.glsl"
+    assert symbol in shader.read_text(encoding="utf-8"), f"{shader.name} must use {symbol}"
 consumers("NorthlightMaterialRelief::displacement", "auto_displacement_renderer.h", addon, native)
 consumers("TideglassUnderwater::lighting", "d3d11_water.h", "tideglass_underwater.inl", native)
 consumers("TideglassUnderwater::skyWeight", "d3d11_water_under.h", native)

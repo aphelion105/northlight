@@ -68,7 +68,7 @@ proxy, through the same settings service, and no longer from `northlight.debug.i
   methods, bloom, Horizon Haze, World Fog, fog banks, god rays, night
   brightness, rain, snow and sand on the lens, weather wind) keep running and
   follow the shared keys. The accepted families run without the evidence switch too:
-  AO and bloom, Sky, haze, celestial and colour (sky clouds,
+  AO and bloom, Sky, haze, celestial and colour (cloud shadows,
   celestial effects, Forever sky dome, Aurora, regional appearance and sky lightning),
   Fog and atmosphere (World Fog, regional fog, fog clouds,
   god rays, lamp and equipment fog, spell fog), Directional shadows (only while the
@@ -228,6 +228,13 @@ Working:
   stock Vulkan instance and each swapchain's first successful Present. The
   `scrgb` field requires both an FP16 image format and extended linear sRGB
   colour space. The stock client's chosen swapchain settings pass through.
+- **Wall displacement.** Set `Effects = 1`, `AutoBump = 1` and `AutoBumpWalls = 3`
+  and restart the game. The layer subdivides compatible opaque WMO surfaces
+  near the camera and offsets the new vertices using the diffuse texture.
+  The original edges stay fixed. Strength, distance and detail follow
+  `AutoDisplacementStrength`, `AutoDisplacementDistance` and `AutoDisplacementDetail`.
+  The layer keeps the original geometry on devices without tessellation
+  and for unsupported shaders or descriptor layouts.
 - **WMO texture cavity.** Set `AutoCavity = 1` (with `Effects` on) and restart for verified opaque
   `MapObjDiffuse:0` and `MapObjDiffuse:3` pipelines. This effect is gated (Materials), so it needs
   `NORTHLIGHT_VKLAYER_EVIDENCE=1`. The setting is
@@ -362,13 +369,9 @@ Working:
   shared ambient lift (`renderAmbient`) at dusk. Half-resolution world normals come
   from the captured depth. `NightBrightness` sets the strength; the pass treats sky,
   water and transparent coverage as protected.
-- **Sky clouds.** Set `SkyClouds = 1` for sky clouds over clear outdoor sky; the
-  layer keeps its 3D raymarched volumetric cloud pass as default when stock cloud
-  bands are readable (falling back to D3D9's 2D `WorldMoonCloudSky` otherwise,
-  signed off as Approximated). Either pass draws before the fog passes, as on
-  D3D9, so fog covers the clouds. `SkyCloudCoverage` sets coverage in percent and also
-  casts D3D9's 2D `NorthlightMoonClouds` cloud shadows into `WorldLighting` and
-  probe GI. `CelestialStyle = 1` selects the Forever orbit and sky dome.
+- **Sky clouds.** The layer ignores legacy `SkyClouds=1` requests for both
+  visible cloud passes. `SkyCloudCoverage` still sets projected cloud coverage
+  in `WorldLighting` and probe GI. `CelestialStyle = 1` selects the Forever orbit and sky dome.
 - **Celestial discs, glare, Forever sky and regional appearance.** Set
   `CelestialEffects = 1` to replace stock sun and moon billboards with mipmapped
   `world-cache/celestial/{sun,moon}.fct` discs, profile-tuned glare occluded by the

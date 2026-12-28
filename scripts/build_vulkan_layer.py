@@ -87,7 +87,7 @@ def compile_shaders(tool, generated):
     local_fog = [haze.with_name(name) for name in ('LocalFog.frag', 'LocalFogComposite.frag')]
     static_sun = haze.with_name('StaticSunComposite.frag')
     prepare_stock_wmo_cavity(haze.with_name('MaterialRelief.glsl'), generated)
-    sources = [*sorted(layer.glob('*.vert')), *sorted(layer.glob('*.frag')), haze, lens, bloom, static_sun,
+    sources = [layer / 'stock_wall.tesc', layer / 'stock_wall.tese', *sorted(layer.glob('*.vert')), *sorted(layer.glob('*.frag')), haze, lens, bloom, static_sun,
                *atmosphere, *regional_fog, *local_fog, haze.with_name('RegionalAppearance.frag')]
     variants = [
         (atmosphere[1], 'DepthBlur', ['-DATMOSPHERE_DEPTH_BLUR=1']),
