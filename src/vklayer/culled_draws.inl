@@ -44,9 +44,11 @@ uint32_t readCulledDraws(Device* dev,std::vector<CulledDraws>& calls,size_t firs
     constexpr uint32_t PageItems=64;
     alignas(64) unsigned char page[PageItems*ItemStride];
     uint32_t i=0,start=0,read=0;
-    for(;i<MaxItems&&!slots.empty();++i){
+    // The buffer can retain draws from previous frames beyond the bound input range.
+    const auto itemCount=uint32_t(std::min<VkDeviceSize>(MaxItems,items->range/ItemStride));
+    for(;i<itemCount&&!slots.empty();++i){
         if(i==read){
-            uint32_t count=PageItems;
+            uint32_t count=std::min(PageItems,itemCount-i);
             const unsigned char* bytes=nullptr;
             while(count&&!(bytes=bufferBytes(dev,items->buffer,items->offset+i*ItemStride,count*ItemStride)))count/=2;
             if(!bytes)break;

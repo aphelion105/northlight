@@ -130,7 +130,7 @@ struct ModelData {
         VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
         ai.descriptorPool=cullPool;ai.descriptorSetCount=1;ai.pSetLayouts=&cullLayout;
         VkDescriptorSet cull;VKCHECK(vkAllocateDescriptorSets(device,&ai,&cull));
-        const VkDescriptorBufferInfo ranges[3]={{buffer,CullOffset,VK_WHOLE_SIZE},{buffer,IndirectOffset,80},{buffer,CountOffset,4}};
+        const VkDescriptorBufferInfo ranges[3]={{buffer,CullOffset,std::getenv("NORTHLIGHT_TEST_OLD_TORCH")?64:VK_WHOLE_SIZE},{buffer,IndirectOffset,80},{buffer,CountOffset,4}};
         VkWriteDescriptorSet writes[3]{};
         for(uint32_t i=0;i<3;++i){
             writes[i].sType=VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
@@ -1446,7 +1446,9 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     }
     if(shadowActor&&!reflectionScene)clears[1].depthStencil.depth=hazePose&&!std::strcmp(hazePose,"static-sun-actor-far")?.9388f:.9334f;
     if(hazePose&&!std::strcmp(hazePose,"static-sun-blend"))clears[1].depthStencil.depth=.9364f;
-    if(hazePose&&!std::strncmp(hazePose,"catalogue-",10)){
+    // A white surface would hide added torch light in the indirect actor scene.
+    const char* torchBank=std::getenv("NORTHLIGHT_TEST_EQUIPMENT_FOG_BANK");
+    if((hazePose&&!std::strncmp(hazePose,"catalogue-",10))||(shadowIndirect&&torchBank&&!std::strcmp(torchBank,"indirect"))){
         clears[0].color={{.24f,.24f,.24f,.375f}};
         clears[1].depthStencil.depth=.9334f;
     }
