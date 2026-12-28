@@ -953,6 +953,10 @@ static void testActorLighting(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Conta
     LightingFixture f(dev,ctx);
     ActorCasters casters;
     check(casters.init(dev) && casters.pointProject && casters.fineProject,"Animated caster initialization");
+    D3D11_RASTERIZER_DESC plain{},nearState{},fineState{};
+    casters.raster->GetDesc(&plain); casters.nearRaster->GetDesc(&nearState); casters.fineRaster->GetDesc(&fineState);
+    check(!plain.SlopeScaledDepthBias && nearState.SlopeScaledDepthBias==2.5f && fineState.SlopeScaledDepthBias==6.f &&
+          nearState.CullMode==D3D11_CULL_NONE && fineState.CullMode==D3D11_CULL_NONE,"Directional actor slope and open seams");
     // A quad two yards above the receiver; the native pixel shader discards its left half.
     const char fixture[]=R"(
     cbuffer Pose { float4 offset; };
@@ -1199,7 +1203,7 @@ static void testActorLighting(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Conta
     }
     const auto verifyFog=[&](float shift) {
         auto bound=fog;
-        for (auto &source:bound.source) casters.bindFog(source,f.world,sun,1);
+        for (auto &source:bound.source) casters.bindFog(source,sun,1);
         const auto &solar=bound.source[0],&lunar=bound.source[1];
         check(solar.actorDepth==casters.fineMap.view.Get() && !casters.fogCasters[0].active &&
               lunar.actorDepth && lunar.actorDepth!=solar.actorDepth && solar.actorDraws==1 && lunar.actorDraws==1 &&
@@ -1238,7 +1242,9 @@ static void testActorLighting(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Conta
         ctx->VSSetConstantBuffers(0,1,pose.GetAddressOf());
         ctx->OMSetRenderTargets(1,f.scene.rtv.GetAddressOf(),f.depth.Get());
         check(casters.capture(ctx,f.scene.rtv.Get(),f.depth.Get(),{6,1,0,0,0,false},f.world,"fixture",sun,&lamp,picks,
-              true,nullptr,local?nullptr:&fog),"Animated draw capture");
+              true,f.world[6],local?nullptr:&fog),"Animated draw capture");
+        check(f.world[72][0]==1 && !std::memcmp(f.world+68,casters.fineRows,sizeof casters.fineRows),
+              "Daytime camera publishes the complete actor projection");
         check(casters.cubeCount==1 && casters.fineActive,"Fine map and complete cube");
         ComPtr<ID3D11DepthStencilView> restored; ctx->OMGetRenderTargets(0,nullptr,&restored);
         check(restored==f.depth,"Animated capture state restoration");
@@ -1289,7 +1295,8 @@ static void testActorLighting(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Conta
             ActorCasters::Batch batch(state);
             check(casters.capture(batch,call,"fixture",sun,lampsForView,selected,true,f.world[6]),"Primary projection after GI");
             check(casters.cubeCount==2 && casters.capturedLights[1].position[0]==12,"Only disjoint point cubes are culled");
-            check(twilight.capture(batch,call,"fixture",alternate,nullptr,{},true,f.world[6]),"Second projection shares original state");
+            check(twilight.capture(batch,call,"fixture",alternate,nullptr,{},true,f.world[6],nullptr,nullptr,false),"Second projection shares original state");
+            check(!std::memcmp(f.world+68,casters.fineRows,sizeof casters.fineRows),"Twilight preserves primary detail rows");
         }
         ComPtr<ID3D11RenderTargetView> color; ComPtr<ID3D11DepthStencilView> depth;
         ComPtr<ID3D11Buffer> constants; ComPtr<ID3D11GeometryShader> gs;
@@ -1346,6 +1353,10 @@ static void testActorLighting(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Conta
                           "new map",sun,nullptr,{},true),"Animated caster resize");
     D3D11_TEXTURE2D_DESC actual; casters.visibility.texture->GetDesc(&actual);
     check(casters.fineActive && actual.Width==40 && actual.Height==26 && !casters.cubeCount,"Resize and stale cube invalidation");
+    ActorCasters coarse;
+    check(coarse.init(dev,false,false) && coarse.capture(ctx,resized.scene.rtv.Get(),resized.depth.Get(),{6,1,0,0,0,false},
+          resized.world,"new map",sun,nullptr,{},true,resized.world[6]) && !coarse.fineActive && !resized.world[72][0],
+          "Disabling detail clears the primary matrix flag for a non-null camera");
     ctx->ClearState();
 }
 

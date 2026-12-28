@@ -1661,7 +1661,7 @@ void apply(Device &s) {
                 source.previousWeight=directionWeight[3];
             }
             if (source.farMap && frame.actorDraws)
-                s.actors->bindFog(source,frame.world,frame.shadowDirection,frame.actorDraws);
+                s.actors->bindFog(source,frame.shadowDirection,frame.actorDraws);
         }
         if (shadow && frame.pointPicks.count) {
             s.context->ClearState();
@@ -2621,7 +2621,7 @@ bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
                 }
                 if (auto *casters=s->twilightActors[body].get(); casters &&
                     casters->capture(batch,call,frame.scene.map,
-                        direction,nullptr,{},!frame.twilightActorDraws[body],frame.scene.pose)) ++frame.twilightActorDraws[body];
+                        direction,nullptr,{},!frame.twilightActorDraws[body],frame.scene.pose,nullptr,nullptr,false)) ++frame.twilightActorDraws[body];
             }
         }
     }

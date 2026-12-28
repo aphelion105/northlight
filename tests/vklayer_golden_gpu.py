@@ -1,7 +1,7 @@
-"""Lights-gi AC-6 on the GPU fixture: with the Lights and Gi gates off the layer's output equals the build from before the
-Lights/Gi split (commit b022a169, the parent of 6075cad0), with Directional shadows, AO and bloom as accepted.
+"""With Lights and Gi disabled, compare with the accepted directional shadow build f3d1c7c9.
+Static sun, AO and bloom still match b022a169. The actor scene includes the slope bias and joint coverage fixes.
 
-The reference is a digest of the raw frame per scene (tests/fixtures/vklayer_gates_off_sha256.json), taken from that commit's fixture
+The reference is a digest of the raw frame per scene (tests/fixtures/vklayer_gates_off_sha256.json), taken from the reference fixture
 layer run by the current vklayer-gpu.exe and shaders. Frames come from this machine's GPU and driver: if a different device
 rounds differently, regenerate the digests from the old layer, as follows. Build that commit's layer with
 NORTHLIGHT_VKLAYER_GPU_FIXTURE (scripts/build_vulkan_layer.py `build(out, cxx_flags=...)` in a `git worktree`) and run the suite
@@ -64,16 +64,16 @@ def check_gates_off(run, write_world_geometry, fixture_dir):
         if reference:
             old, _ = old_pair
             diff = [abs(a - b) for ra, rb in zip(now, old) for pa, pb in zip(ra, rb) for a, b in zip(pa, pb)]
-            print(f'gates off {name}: current vs pre-split build max {max(diff)}, mean {sum(diff)/len(diff):.6f}, '
+            print(f'gates off {name}: current vs reference build max {max(diff)}, mean {sum(diff)/len(diff):.6f}, '
                   f'{sum(d > 0 for d in diff)} of {len(diff)} channels differ')
             written[name] = hashlib.sha256(frame_bytes(old)).hexdigest()
         else:
             assert hashlib.sha256(frame_bytes(now)).hexdigest() == digests[name], \
-                f'gates off {name}: the frame differs from the pre-split build'
+                f'gates off {name}: the frame differs from the reference build'
     if reference:
         with open(DIGESTS, 'w', newline='\n', encoding='ascii') as f:
             json.dump({'about': 'sha256 of the raw BGRA fixture frames (tests/vklayer_golden_gpu.py) rendered by the '
-                                'Vulkan layer built from 6bdb5e0c (the four Lights/Gi scenes equal those of b022a169), with the Lights and Gi gates off. Fog is accepted, so it has no golden scenes.', 'frames': written}, f, indent=1)
+                                'Vulkan layer built from f3d1c7c9 with the Lights and Gi gates off. Only actor shadows changed since b022a169.', 'frames': written}, f, indent=1)
             f.write('\n')
     else:
-        print(f'gates off: {len(scenes)} scenes equal the pre-split build')
+        print(f'gates off: {len(scenes)} scenes equal the reference build')

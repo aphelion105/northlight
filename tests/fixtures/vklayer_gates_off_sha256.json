@@ -1,9 +1,9 @@
 {
- "about": "sha256 of the raw BGRA fixture frames (tests/vklayer_golden_gpu.py) rendered by the Vulkan layer built from 6bdb5e0c (the four Lights/Gi scenes equal those of b022a169), with the Lights and Gi gates off. Fog is accepted, so it has no golden scenes.",
+ "about": "sha256 of the raw BGRA fixture frames (tests/vklayer_golden_gpu.py) rendered by the Vulkan layer built from f3d1c7c9 with the Lights and Gi gates off. Only actor shadows changed since b022a169.",
  "frames": {
   "static-sun": "ffa8c884048af7064ab12d553021b5ec54e27a47fddc421172b053be62b65f17",
   "ao-groove": "1a7773a0531e185b72157cd64134fba153da4c2e23836a047a77611172e5e6cd",
   "bloom-ao": "3e5b2089b663deaa09f5da0892f28dba34cbc1a2d15aba92ed4dc90d282dd257",
-  "actor-shadows": "8c2cb2af9c5e5c3f45ac2c1629c56937ed8ec76c0ebfe459f672162f78d91d0c"
+  "actor-shadows": "b19ba560b01316c7adf4533d841c2c50587f948ed3940577a4244f0db9bc0f94"
  }
 }

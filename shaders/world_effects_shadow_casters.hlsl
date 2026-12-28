@@ -13,9 +13,14 @@ float4 Material:register(c0); // rgb unused in depth pass, w alpha cutoff
 float4 ShadowPS(float2 uv:TEXCOORD0,float depth:TEXCOORD1):COLOR0 {
     clip(tex2D(Scene,uv).a-Material.w);return depth.xxxx;
 }
-struct ShadowReplayOutput {float4 native:COLOR0;float4 depth:COLOR1;};
+// The receiver samples colour depth. Match the hardware depth test to the
+// stored value so a steep triangle cannot hide a closer biased surface.
+float4 ReplayBias:register(c2);
+struct ShadowReplayOutput {float4 native:COLOR0;float4 depth:COLOR1;float z:DEPTH;};
 ShadowReplayOutput ShadowReplayPS(float2 uv:TEXCOORD0,float4 lightClip:TEXCOORD7,float4 diffuse:COLOR0) {
-    ShadowReplayOutput output;output.native=lightClip.zzzz;output.depth=lightClip.z;
+    float slope=max(abs(ddx(lightClip.z)),abs(ddy(lightClip.z)));
+    float z=lightClip.z+ReplayBias.x*slope;
+    ShadowReplayOutput output;output.native=z.xxxx;output.depth=z.xxxx;output.z=z;
     float alpha=1;
     if(Material.w>=0){
         alpha=Material.x==2?diffuse.a:tex2D(Scene,uv).a;

@@ -46,13 +46,15 @@ static void cascadeAndActor(){
     auto cleared=preserved;
     cleared.insert(cleared.begin()+4,{Op::Clear,D3DCLEAR_TARGET|D3DCLEAR_ZBUFFER,0xffffffff});
     assert(device.calls==cleared);
+    pass.bindReplayShader(pixel(9));
+    assert(device.replaySlope==2.5f);
 
     device.calls.clear();
     assert(pass.beginActor(surface(8)));
     pass.bindActorProjection(matrix,pixel(9));
     const std::vector<Call> actors{{Depth},{Target,0,8},{Depth,1},{Viewport,1024,1024},
-        {Op::Clear,D3DCLEAR_TARGET|D3DCLEAR_ZBUFFER,0xffffffff},{VertexRows,0,4},{Pixel,9}};
-    assert(device.calls==actors);
+        {Op::Clear,D3DCLEAR_TARGET|D3DCLEAR_ZBUFFER,0xffffffff},{VertexRows,0,4},{PixelRows,2,1},{Pixel,9}};
+    assert(device.calls==actors&&device.replaySlope==6.f);
     device.calls.clear();
     assert(pass.beginActor(surface(8),false));
     assert(device.calls==std::vector<Call>(actors.begin(),actors.begin()+4));

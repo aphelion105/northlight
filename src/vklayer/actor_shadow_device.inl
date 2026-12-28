@@ -127,7 +127,7 @@ void actorShadowPipeline(Device* dev,VkPipeline original,const VkGraphicsPipelin
     raster.depthBiasEnable=VK_TRUE;
     raster.depthBiasConstantFactor=0.f;
     raster.depthBiasClamp=0.f;
-    raster.depthBiasSlopeFactor=2.5f;
+    raster.depthBiasSlopeFactor=NorthlightActorShadowMap::slopeBias(false);
     std::vector<VkDynamicState> shadowDynamic(dynamic,end);
     if(std::find(shadowDynamic.begin(),shadowDynamic.end(),VK_DYNAMIC_STATE_DEPTH_BIAS)==shadowDynamic.end())
         shadowDynamic.push_back(VK_DYNAMIC_STATE_DEPTH_BIAS);

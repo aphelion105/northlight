@@ -56,7 +56,11 @@ public:
             return check(device_->DrawIndexedPrimitive(D3DPT_TRIANGLELIST,0,0,terrain.vertexCount,terrain.start,terrain.count),"live terrain");
         }
 
-        void bindReplay(){device_->SetPixelShader(replay_);}
+        void bindReplay(){
+            const float noBias[4]={};
+            device_->SetPixelShaderConstantF(2,noBias,1);
+            device_->SetPixelShader(replay_);
+        }
     };
 
 private:

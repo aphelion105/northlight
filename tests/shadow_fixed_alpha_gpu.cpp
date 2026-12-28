@@ -90,6 +90,22 @@ int main(int argc,char** argv){
     ok(d->SetRenderState(D3DRS_COLORWRITEENABLE,1));ok(d->SetRenderState(D3DRS_COLORWRITEENABLE1,4));
     float zeros[4]={};ok(d->SetPixelShaderConstantF(2,zeros,1));
     Vertex quad[4]={};for(unsigned i=0;i<4;++i){quad[i].position[0]=(i&1?1.f:-1.f)-1.f/W;quad[i].position[1]=(i&2?-1.f:1.f)+1.f/H;quad[i].position[2]=.25f;quad[i].position[3]=1;quad[i].uv[0]=i&1?1.f:0;quad[i].uv[1]=i&2?1.f:0;std::fill_n(quad[i].color,4,1.f);}
+    // A half-unit depth ramp has a constant slope of 0.5/W per texel.
+    // Read the R32F map used by the receiver, including the zero-bias path.
+    ok(d->SetRenderTarget(0,shadowTarget));ok(d->SetViewport(&vp));
+    ok(d->SetVertexShader(shadowVS));ok(d->SetPixelShader(directionalPS));
+    const float opaque[]={0,0,0,-1};ok(d->SetPixelShaderConstantF(0,opaque,1));
+    for(auto& v:quad)v.position[2]=.25f+.5f*v.uv[0];
+    for(float scale:{2.5f,6.f,0.f}){
+        const float bias[]={scale,0,0,0};ok(d->SetPixelShaderConstantF(2,bias,1));
+        ok(d->BeginScene());ok(d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,quad,sizeof(Vertex)));ok(d->EndScene());
+        ok(d->GetRenderTargetData(shadowTarget,shadowStage));
+        D3DLOCKED_RECT pixels{};ok(shadowStage->LockRect(&pixels,nullptr,D3DLOCK_READONLY));
+        const auto* row=static_cast<const float*>(pixels.pBits);
+        for(unsigned x=8;x<W-8;++x)assert(std::abs(row[x]-(.25f+.5f*(x+.5f+scale)/W))<1e-5f);
+        ok(shadowStage->UnlockRect());
+    }
+    for(auto& v:quad)v.position[2]=.25f;
     auto draw=[&](bool native,float cutoff,unsigned recipe){
         ok(d->SetRenderTarget(0,native?target:shadowTarget));ok(d->Clear(0,nullptr,D3DCLEAR_TARGET,0,1,0));ok(d->SetVertexShader(native?nativeVS:shadowVS));ok(d->SetPixelShader(native?nativePS:shadowPS));
         ok(d->SetViewport(&vp));const RECT scissor={37,1,211,3};ok(d->SetScissorRect(&scissor));

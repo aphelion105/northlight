@@ -157,7 +157,7 @@ ActorProjectionDraws replayActorProjection(Device* dev,VkCommandBuffer cb,HostFr
             dev->CmdBindDescriptorSets(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,4,1,&frame.actorSunSet,0,nullptr);
             dev->CmdSetViewport(cb,0,1,&viewport);
             dev->CmdSetScissor(cb,0,1,&scissor);
-            if(!colour)dev->CmdSetDepthBias(cb,0.f,0.f,splitPass==SplitPass::Detail?6.f:2.5f);
+            if(!colour)dev->CmdSetDepthBias(cb,0.f,0.f,NorthlightActorShadowMap::slopeBias(splitPass==SplitPass::Detail));
         }
         if(!flags){op.run(dev,cb);return;}
         // Preserve the original offsets and firstInstance of every sub-draw.

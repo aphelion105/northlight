@@ -14,6 +14,7 @@
 #include "../replay/palette_root.h"
 #include "../replay/replay_shadow_policy.h"
 #include "../shadows/actor_shadow_map.h"
+#include "../shadows/actor_shadow_bias.h"
 #include "../shadows/actor_shadow_selection.h"
 
 // Skinned caster selection for the Vulkan layer: D3D9's NorthlightActorShadowSelection::choose (radius, memory

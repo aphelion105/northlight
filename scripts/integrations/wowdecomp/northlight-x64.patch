@@ -14669,7 +14669,7 @@ new file mode 100644
 index 0000000..b41921f
 --- /dev/null
 +++ b/WoW/Source/WorldClient/Northlight/VulkanEffects.cpp
-@@ -0,0 +1,6341 @@
+@@ -0,0 +1,6345 @@
 +#ifdef WOWDECOMP_NORTHLIGHT
 +#include "color_transfer.h"
 +#include "benchmark_present_windows.h"
@@ -14752,6 +14752,7 @@ index 0000000..b41921f
 +#include "ao_actor_receiver.h"
 +#include "effect_registers.h"
 +#include "directional_shadow_parameters.h"
++#include "src/shadows/actor_shadow_bias.h"
 +#include "material_relief_parameters.h"
 +#include "atmosphere_parameters.h"
 +#include "vulkan_native_receivers.h"
@@ -16250,6 +16251,9 @@ index 0000000..b41921f
 +    std::fill_n(constants[19], 3, 0.0f);
 +    if (night) NorthlightNightFloor::nightAmbient(quality.nightBrightness, frameNightWeight, constants[18], constants[19]);
 +    SetDirectionalVisibilityConstants(constants);
++    constants[109][1] = NorthlightActorShadowMap::slopeBias(false);
++    constants[109][2] = NorthlightActorShadowMap::slopeBias(true);
++    constants[109][3] = state.materialNormalsCaptured ? 1.f : 0.f;
 +
 +    const bool legacyFogEnabled = g_theGxDevicePtr->MasterEnable(GxMasterEnable_Fog);
 +    const auto fogRange = [&constants, legacyFogEnabled](const DNFogInfo& fog, float* range) {
@@ -19224,7 +19228,7 @@ index 0000000..b41921f
 +    const bool material = surfaceWeather.gain != 0.0f || localMaterialSpecular > 0.0f;
 +    const bool local = quality.localLights && quality.localLightLimit && OptionCVars::Bool(pointLights, false);
 +    const bool inspect = GxEffects::DiagnosticsRequested(Diagnostic::Materials);
-+    const bool skinnedNormals = (probe || local || inspect || inspectNormals) && GxEffects::SupportsSkinnedNormalCapture();
++    const bool skinnedNormals = (sunlight || probe || local || inspect || inspectNormals) && GxEffects::SupportsSkinnedNormalCapture();
 +    const bool reliefNormals = (material || probe || inspect || inspectNormals) && quality.autoBump && quality.autoBumpStrength &&
 +        (quality.autoBumpTerrain || quality.autoBumpWalls) && GxEffects::SupportsMaterialNormalCapture();
 +    const bool nativeLights = inspection == WorldView::SceneView && local && quality.equipmentLights;

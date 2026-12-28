@@ -64,6 +64,8 @@ for name in ("point_shadow_ownership.h", "native_fixture_shadow.h", "capture_rea
 consumers("tagEmitter(material.lampSourceId", "VulkanStaticSun.cpp")
 consumers("excludeEmitter(source", "VulkanPointLights.cpp")
 consumers("cubeDepthScale(", "point_shadow_face_pass.h", "point_shadow_cubes.inl")
+consumers("NorthlightActorShadowMap::slopeBias(", "directional_gpu_pass.h", "d3d11_actor.h",
+          "actor_shadow_draw.inl", "VulkanEffects.cpp")
 consumers("point_shadow_filter.hlsli", "local_light_effects.hlsl", "d3d11_world.hlsl")
 directional = (fp.SCRIPTS / "integrations/wowdecomp/shaders/DirectionalVisibility.frag").read_text(encoding="utf-8")
 for source in (directional, fp.src("world_effects_shadow_sampling.hlsl").read_text()):
