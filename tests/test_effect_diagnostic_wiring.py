@@ -21,7 +21,10 @@ assert 'captureSkippedDiagnostic(frame,w,h)' in capture and 'fpsEligible=0' in c
 finish=r[r.index('    void finishFrameImpl()'):r.index('bool k12=')]
 assert finish.index('captureEffectDiagnostics();')<finish.index('bool diagnosticFrame=')<finish.index('frameIntervals.sample(')
 assert 'if(!diagnosticFrame&&frameIntervalsEnabled()' in finish
-assert 'focus&&!diagnosticFrame,sample' in finish
+assert 'monitorFamilies->eligible=focus&&!diagnosticFrame;' in finish
+publish=r[r.index('    void finishFrame(bool implicitChain'):r.index('    void finishFrameImpl()')]
+assert publish.index('finishFrameImpl();')<publish.index('costs.finish();')<publish.index('costs.eligible,costs.sample)')
+assert 'auto& costs=*monitorFamilies;' in publish
 hotkey=r[r.index('bool k12='):r.index('key12=k12;')]
 assert 'effects-off' not in hotkey and 'requestNormalGpuDiagnosticCapture()' in hotkey
 assert hotkey.index('captureLimitedDiagnostic(')<hotkey.index('!limited&&world->requestNormalGpuDiagnosticCapture()')<hotkey.index('if(accepted)NorthlightDiagnosticCapture::request')

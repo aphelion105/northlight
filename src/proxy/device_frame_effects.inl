@@ -32,6 +32,7 @@
         // Game captures remain outside; the device gate stays held throughout.
         rainMrtUnbind(); /* 0.3.202 (rain mask MRT) */
         ExtensionDevice::RawScope rawEffects(*ext);
+        NorthlightD3D9Timing::Recorder::Scope monitor(monitorFamilies.get(),"EffectsFinish",gpuProfile.get());
         // Every early return must leave a blank diagnostic view, including
         // missing depth/context and device-call failures. Never clear an
         // intermediate effect target: retain the original frame target here.
@@ -53,6 +54,7 @@
         submitSceneBeforeEffects();
         if (!resolveDepth()) return;
         if(sceneSplit)gpuSceneProfile->mark("DepthResolve");
+        monitor.mark("DepthResolve");
 #if defined(NORTHLIGHT_WINDOWS_WORKERS)
         // Retry only unfinished preparation. A failed allocation or dispatch
         // is final for this attempt. No additional work in the draw path.
@@ -79,6 +81,7 @@
             if(!autoBump->finishFusedM2(worldDepth,depthTex,nearZ,farZ,worldMinDepth,worldMaxDepth))return;
         }
         if(sceneSplit)gpuSceneProfile->mark("MaterialCapture");
+        monitor.mark("MaterialCapture");
 #if defined(NORTHLIGHT_WINDOWS_WORKERS)
         tryChoice();
 #endif
@@ -100,6 +103,7 @@
                 [](const char* format,auto... args){logf(format,args...);});
         }
         if(sceneSplit){gpuSceneProfile->mark("ModelNormals");gpuSceneSplit=true;}
+        monitor.mark("ModelNormals");
 #if defined(NORTHLIGHT_WINDOWS_WORKERS)
         tryChoice();
 #endif
@@ -112,6 +116,7 @@
         if(lightAudit)atmosphereAudit.emplace(ext,*lightAudit,frame,frame,frame,width,height,"frame-parity-atmosphere");
         IDirect3DTexture9* rainMaskTex=world&&debugMode==0&&!normalsView&&!ssaoView?rainMaskPrepare(atmosphereAudit?&*atmosphereAudit:nullptr):nullptr;
         IDirect3DTexture9* rainColorTex=resolveRainColor(rainMaskTex);
+        if(rainMaskTex||rainColorTex)monitor.mark("RainMask");
         IDirect3DTexture9 *waterMask=nullptr,*waterDiffuse=nullptr,*lavaMask=nullptr;
         if(water&&water->maskRequested()&&debugMode==0&&!normalsView){
             if(atmosphereAudit){
@@ -122,6 +127,7 @@
                 if(!recorded)atmosphereAudit->bindingSkip("WaterMaskResolve",resolved?"no-resolve-draw":"resolve-failed");
             }else water->resolveMask();
             waterMask=water->maskTextureForDepth(worldMinDepth,worldMaxDepth);
+            monitor.mark("WaterMask");
         }else if(atmosphereAudit)atmosphereAudit->bindingSkip("WaterMaskResolve","mask-not-requested");
         IDirect3DTexture9* hdrDecodeDepth=depthTex;
         bool hdrWaterShaded=false,hdrWaterFinalized=false,hdrSkyOccluded=false,deferHdrWater=false;
@@ -150,6 +156,7 @@
                 const DWORD waterNameStencil=nameMask.armed()&&nameMask.hasMarks()&&maskStencil&&worldDepth
                     ?NorthlightNameStencil::kBit:0;
                 supplyTideglassEnvironment();
+                monitor.mark("WaterMask");
                 // Apply wet ground once to encoded scene colour, before deferred
                 // liquids and HDR decode. A land-only frame has no liquid snapshot.
                 if(wetGround){
@@ -297,6 +304,7 @@
 #ifdef _WIN64
                 else reportTideglassSurface();
 #endif
+                monitor.mark("WaterMask");
             }
         }
 #endif
@@ -329,6 +337,7 @@
         auto copyScene=[&]{
             if(error(ext->StretchRect(saved.targets[0],nullptr,sceneSurface.get(),nullptr,D3DTEXF_NONE),"copy scene"))return false;
             if(atmosphereAudit)atmosphereAudit->image("scene-input-color",sceneSurface.get());
+            monitor.mark("SceneCopy");
             return true;
         };
         // HDR contact AO reads depth only. SDR bloom needs the completed

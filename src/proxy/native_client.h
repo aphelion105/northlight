@@ -101,7 +101,9 @@ void setVulkanTideglassFineHighlights(bool available) noexcept;
 void setVulkanTideglassExtendedConfig(bool available) noexcept;
 enum class VulkanEffectStage : unsigned {
     DirectionalShadows, OpaqueLighting, LocalLighting, ContactAO, Atmosphere,
-    LiquidCapture, LiquidSurface, Underwater, WeatherLens, Bloom, HDR, Count
+    LiquidCapture, LiquidSurface, Underwater, WeatherLens, Bloom, HDR,
+    SkyDiscs, ProbeGI, ShadowResolve, SurfaceWeather, LocalShadows, HorizonHaze,
+    RegionalFog, LocalFog, HdrBloom, HdrGrade, HdrAppearance, HdrInterface, Count
 };
 struct VulkanEffectTiming {
     double cpuMs = 0.0;

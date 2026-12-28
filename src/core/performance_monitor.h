@@ -6,7 +6,8 @@
 #include <cmath>
 #include <cstdint>
 #include <mutex>
-#include "effect_gpu_costs.h"
+#include "effect_cpu_costs.h"
+#include "effect_detail_costs.h"
 
 // Presentation intervals, not GPU busy time. No device calls or allocations in
 // publish(). Collection is leased by the visible monitor/HUD and otherwise off.
@@ -19,6 +20,50 @@ struct Frame {
     bool effectFamilyTiming=false;
     bool effectsGpuPartial=false;
     FamilyTimes effectsGpuByFamilyMs{},effectsCpuByFamilyMs{};
+    bool familyCpuAvailable=false,familyGpuAvailable=false;
+    EffectDetails details;
+};
+inline void setFamilyCosts(Frame& frame,const EffectCpuCosts* cpu,const EffectGpuCosts* gpu){
+    frame.effectFamilyTiming=true;
+    frame.familyCpuAvailable=cpu&&EffectDetails::valid(cpu->totalMs);
+    frame.familyGpuAvailable=gpu&&EffectDetails::valid(gpu->totalMs);
+    frame.effectsCpuMs=frame.familyCpuAvailable?cpu->totalMs:-1;
+    frame.effectsGpuMs=frame.familyGpuAvailable?gpu->totalMs:-1;
+    frame.effectsGpuPartial=gpu&&gpu->partial;
+    frame.effectsCpuByFamilyMs=frame.familyCpuAvailable?cpu->byFamilyMs:FamilyTimes{};
+    frame.effectsGpuByFamilyMs=frame.familyGpuAvailable?gpu->byFamilyMs:FamilyTimes{};
+}
+
+// Each panel owns its peaks. Current values remain independent of missing
+// samples and of other windows, resets and renderer changes.
+struct FamilyPanel {
+    FamilyTimes cpuMax{},gpuMax{};
+    EffectDetails peaks;
+    bool hasMax=false;
+    FamilyPanel(){reset();}
+    void reset(){cpuMax.fill(-1);gpuMax.fill(-1);peaks.clear();hasMax=false;}
+    void observe(const Frame& frame,bool fresh){
+        if(!fresh||!frame.effectFamilyTiming)return;
+        const auto track=[&](double& peak,double value){
+            if(EffectDetails::valid(value)){peak=std::max(peak,value);hasMax|=value>0;}
+        };
+        for(unsigned i=0;i<FamilyCostCount;++i){
+            if(frame.familyCpuAvailable)track(cpuMax[i],frame.effectsCpuByFamilyMs[i]);
+            if(frame.familyGpuAvailable)track(gpuMax[i],frame.effectsGpuByFamilyMs[i]);
+        }
+        for(unsigned i=0;i<frame.details.count;++i){
+            const auto& item=frame.details.rows[i];
+            const double cpu=frame.familyCpuAvailable?item.cpuMs:-1;
+            const double gpu=frame.familyGpuAvailable?item.gpuMs:-1;
+            if(const auto* found=peaks.find(item.family,item.name)){
+                auto& peak=peaks.rows[found-peaks.rows];
+                track(peak.cpuMs,cpu);track(peak.gpuMs,gpu);
+            }else{
+                peaks.add(item.family,item.name,cpu,gpu);
+                hasMax|=cpu>0||gpu>0;
+            }
+        }
+    }
 };
 struct Timing {
     static constexpr unsigned GraphSize=240;

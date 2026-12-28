@@ -8,6 +8,7 @@
 static std::vector<std::string> logs;
 static void logf(const char* f,...){char b[2000];va_list a;va_start(a,f);vsnprintf(b,sizeof b,f,a);va_end(a);logs.emplace_back(b);}
 #include "gpu_profile.h"
+#include "d3d9_effect_timing.h"
 HRESULT IDirect3DDevice9::CreateQuery(D3DQUERYTYPE t,IDirect3DQuery9** out){++creates;if(failCreate){*out=nullptr;return E_FAIL;}*out=new IDirect3DQuery9{this,t};++live;return S_OK;}
 HRESULT IDirect3DQuery9::Issue(DWORD flags){++d->issues;if(d->failIssue)return E_FAIL;assert(flags==D3DISSUE_BEGIN||flags==D3DISSUE_END);if(type!=D3DQUERYTYPE_TIMESTAMPDISJOINT&&type!=D3DQUERYTYPE_OCCLUSION)assert(flags==D3DISSUE_END);ended=flags==D3DISSUE_END;if(type==D3DQUERYTYPE_TIMESTAMP){d->time+=1000;stamp=d->time;}return S_OK;}
 HRESULT IDirect3DQuery9::GetData(void* out,DWORD size,DWORD flags){assert(flags==0);++d->reads;if(d->failRead)return E_FAIL;if(!ended||!d->ready)return S_FALSE;
@@ -15,6 +16,68 @@ HRESULT IDirect3DQuery9::GetData(void* out,DWORD size,DWORD flags){assert(flags=
 unsigned IDirect3DQuery9::Release(){--d->live;delete this;return 0;}
 static void findLog(const char* s){bool found=false;for(auto& l:logs)if(l.find(s)!=std::string::npos)found=true;assert(found);}
 int main(){
+    {
+        using NorthlightD3D9Timing::Recorder;
+        using NorthlightPerformance::Family;
+        static uint64_t ns=0;
+        const auto clock=[]()->uint64_t{return ns;};
+        IDirect3DDevice9 device;
+        {
+            NorthlightGpuProfile passes(&device);
+            Recorder monitor(&device,clock);
+            {Recorder::Scope off(nullptr,"Overlay",&passes);passes.mark("AO");}
+            assert(!device.issues&&!device.creates);
+            {
+                Recorder::Scope effects(&monitor,"EffectsFinish",&passes);
+                assert(!passes.recording()&&!passes.timing());
+                ns+=2000000;passes.mark("AO");
+                ns+=3000000;passes.mark("WorldLightingGI");
+                ns+=1000000;passes.mark("FogAtlasPrefix1");
+                ns+=1000000;passes.mark("FogAtlasPrefix2");
+                ns+=4000000;passes.mark("FogAtlasResolve","FogMarch",3);
+                ns+=1000000;
+            }
+            const auto issues=device.issues;
+            ns+=500000000;passes.mark("WorldLighting");
+            assert(device.issues==issues);
+            {Recorder::Scope hud(&monitor,"Overlay");ns+=2000000;}
+            monitor.sample.effectsCpuMs=17;monitor.sample.effectsGpuMs=13;
+            monitor.finish();
+            auto& frame=monitor.sample;
+            assert(device.reads==1&&logs.empty());
+            assert(frame.effectFamilyTiming&&frame.familyCpuAvailable&&!frame.familyGpuAvailable);
+            assert(frame.effectsCpuMs==17&&frame.effectsGpuMs==13);
+            assert(frame.effectsCpuByFamilyMs[unsigned(Family::Gi)]==3);
+            assert(frame.effectsCpuByFamilyMs[unsigned(Family::Fog)]==6);
+            assert(frame.effectsCpuByFamilyMs[unsigned(Family::Settings)]==2);
+            assert(frame.effectsCpuByFamilyMs[unsigned(Family::Other)]==1);
+            assert(frame.details.find(Family::Fog,"Fog volume integration")->cpuMs==2);
+            assert(frame.details.find(Family::Gi,"Directional lighting + GI (fused)")->gpuMs<0);
+            frame={};device.ready=true;monitor.finish();
+            assert(frame.familyGpuAvailable&&!frame.familyCpuAvailable&&logs.empty());
+            assert(frame.effectsGpuByFamilyMs[unsigned(Family::Fog)]==3);
+            assert(frame.effectsGpuByFamilyMs[unsigned(Family::Gi)]==1);
+            assert(frame.effectsGpuByFamilyMs[unsigned(Family::Other)]==1);
+            assert(frame.effectsGpuByFamilyMs[unsigned(Family::Settings)]==1);
+            assert(frame.details.find(Family::Fog,"Fog volume integration")->gpuMs==2);
+            double total=0;for(double ms:frame.effectsGpuByFamilyMs)total+=ms;
+            assert(total==7); // no aggregate, tail or native game gap
+            ns+=1000000000;frame={};monitor.finish();assert(!frame.familyGpuAvailable);
+            {Recorder::Scope effects(&monitor,"EffectsFinish",&passes);
+                for(unsigned i=0;i<100;++i){ns+=1000000;passes.mark("AO");}}
+            monitor.finish();
+            assert(frame.effectsGpuPartial&&frame.effectsCpuByFamilyMs[unsigned(Family::AoBloom)]==100);
+            assert(frame.details.find(Family::AoBloom,"Ambient occlusion")->gpuMs>0);
+        }
+        assert(!device.live);
+        device.failCreate=true;
+        {Recorder monitor(&device,clock);
+            {Recorder::Scope scope(&monitor,"HDRInterface");ns+=2000000;}
+            monitor.finish();assert(monitor.sample.familyCpuAvailable&&!monitor.sample.familyGpuAvailable);
+            assert(monitor.sample.effectsCpuByFamilyMs[unsigned(Family::Hdr)]==2);
+        }
+        assert(logs.empty()&&!device.live);
+    }
     {
         IDirect3DDevice9 test;
         NorthlightGpuProfile p(&test);

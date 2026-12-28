@@ -686,6 +686,7 @@ void settingsOverlay(api::effect_runtime *runtime) {
             if (get_config_value(runtime,"INPUT","KeyOverlay",keys,&length))
                 s->overlay->shortcut=SettingsOverlay::overlayShortcut(keys,length);
         }
+        FamilyPass timing(s->contact.costs.get(),CostFamily::Settings,"ReShade settings panel",false);
         s->overlay->draw();
     }
 }
@@ -943,6 +944,7 @@ void observeScene(Device &s) {
     if (frame.hasScene && s.skyEmission) s.skyEmission->angular.begin(s.context.Get(),frame.scene.map);
 }
 void selectWorldLights(Device &s,bool includeSky) {
+    FamilyPass timing(s.contact.costs.get(),CostFamily::Lights,"Light selection",false);
     auto &frame=s.frame;
     const auto &env=*s.environment;
     const auto &resident=env.resident;
@@ -1370,6 +1372,7 @@ void observeWorld(Device &s) {
         s.actorGeometry->startFrame(ctx,frame.scene.map,GetTickCount64());
 }
 void drawHeatShimmer(Device &s) {
+    FamilyPass timing(s.contact.costs.get(),CostFamily::ScreenWeather,"Heat shimmer");
     auto &frame=s.frame;
     auto &renderer=s.contact;
     auto &env=*s.environment;
@@ -1471,6 +1474,7 @@ void apply(Device &s) {
     auto &light=frame.sky;
     std::copy_n(s.shadowTuning,4,frame.world[115]);
     if (s.skyEmission && frame.camera && frame.hasScene) {
+        FamilyPass timing(s.contact.costs.get(),CostFamily::Sky,"Sky emission resolve");
         auto &emitter=*s.skyEmission;
         // The game can submit the sky after its first opaque world draw.
         emitter.angular.finish(s.context.Get(),frame.scene.pose);
@@ -1485,6 +1489,7 @@ void apply(Device &s) {
     ID3D11ShaderResourceView *fogNoise=nullptr;
     if (frame.fogField && s.environment && s.environment->resident.fog && s.environment->fogMap==frame.fogField &&
         s.environment->resident.map==frame.scene.map) {
+        FamilyPass timing(s.contact.costs.get(),CostFamily::Fog,"Fog bank and lamp preparation",false);
         if (frame.authoredFog.valid) {
             if (frame.world[150][0]>0 || frame.world[150][1]>0 || frame.world[150][2]>0)
                 fogNoise=s.environment->noiseMap.Get();
@@ -1519,6 +1524,7 @@ void apply(Device &s) {
     if (s.probes && (s.probeLighting || wetGround || (s.weather && s.weather->tracker.state().blend>0) ||
                      (s.water && s.water->lastWaterDraw && s.water->wantsMirror())) &&
         frame.hasScene && frame.camera && frame.hasSky && !s.settings.debug) {
+        FamilyPass timing(s.contact.costs.get(),CostFamily::Gi,"Probe updates and uploads");
         // The native key can still cast a shadow while both discs are down.
         // Keep it out of the probe bounce without changing ambient or lamps.
         auto probeLight=light;
@@ -1562,6 +1568,7 @@ void apply(Device &s) {
     ID3D11ShaderResourceView *nearMap=nullptr;
     if (s.shadows && frame.hasScene && frame.camera && !s.settings.debug &&
         (frame.pointPicks.count || frame.dualSurface || light.direct[0]>0 || light.direct[1]>0 || light.direct[2]>0)) {
+        FamilyPass timing(s.contact.costs.get(),CostFamily::Shadows,"Directional shadow maps");
         StaticShadow::Request request;
         request.map=frame.scene.map;
         request.recordCoverage=frame.dualSurface || frame.fogLighting.count>0;
@@ -1631,6 +1638,7 @@ void apply(Device &s) {
                 s.actors->bindFog(source,frame.shadowDirection,frame.actorDraws);
         }
         if (shadow && frame.pointPicks.count) {
+            FamilyPass pointTiming(s.contact.costs.get(),CostFamily::Lights,"Lamp shadow cubes");
             s.context->ClearState();
             pointCount=s.shadows->renderPoints(s.device.Get(),s.context.Get(),frame.pointLights.data(),frame.pointPicks,frame.lamps.cube,request,transmissionDraws);
         }
@@ -1834,6 +1842,7 @@ void apply(Device &s) {
             log::message(log::level::info,msg);
         }
         if (s.planets && !s.settings.debug) {
+            FamilyPass timing(s.contact.costs.get(),CostFamily::Sky,"Celestial glare");
             auto &planets=*s.planets;
             const float gain=s.weather?NorthlightWeatherEffects::derive(s.weather->tracker.state(),1,s.weather->rainFog).discGain():1;
             const float glare=gain*s.submersion.scale();
@@ -1938,6 +1947,7 @@ void finishBackdrop(Device &s) {
     std::shared_ptr<const NorthlightGI::BVH> geometry;
     const ComPtr<ID3D11ShaderResourceView> *probes=nullptr;
     if (s.menuGeometry) {
+        FamilyPass timing(s.contact.costs.get(),CostFamily::Gi,"Backdrop probes");
         s.menuGeometry->finish(s.context.Get());
         if (verified && proof.lit && !proof.key.empty()) geometry=s.menuGeometry->sceneFor(proof.key.c_str());
         if (geometry && s.probeLighting)
@@ -1948,7 +1958,10 @@ void finishBackdrop(Device &s) {
     else if (!s.backdropGIStarted) s.backdropGIStarted=now;
     const bool recordGI=probes && !s.reportedBackdropGI && now-s.backdropGIStarted>=500;
     MenuLighting::Inputs menu;
-    if (verified && s.menuLighting) menu=s.menuLighting->prepare(s.context.Get(),s.contact,proof,proof.casterDraws>0,s.shadowStrength);
+    if (verified && s.menuLighting) {
+        FamilyPass timing(s.contact.costs.get(),CostFamily::Shadows,"Backdrop shadows and lighting");
+        menu=s.menuLighting->prepare(s.context.Get(),s.contact,proof,proof.casterDraws>0,s.shadowStrength);
+    }
     if (s.menuLighting) {
         const auto diagnostic=s.menuLighting->diagnosePoints(s.context.Get(),s.contact,proof,menu,verified);
         if (!diagnostic.empty()) log::message(log::level::info,diagnostic.c_str());
@@ -2003,6 +2016,7 @@ void finishBackdrop(Device &s) {
                 s.reportedBackdropAtmosphere=true;
             }
             if (precipitation) {
+                FamilyPass timing(s.contact.costs.get(),CostFamily::ScreenWeather,"Backdrop precipitation");
                 auto &t=s.contact.targets;
                 auto *z=t.samples.Count>1?t.resolved.srv.Get():t.depth.srv.Get();
                 auto &weather=*s.weather;const auto &climate=weather.menuClimate;
@@ -2051,6 +2065,7 @@ bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
     auto *s=cmd->get_device()->get_private_data<Device>();
     if (!s || !s->ready || !s->enabled ||
         reinterpret_cast<ID3D11DeviceContext *>(cmd->get_native())->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE) return false;
+    FamilyPass drawTiming(s->contact.costs.get(),CostFamily::Other,"Draw inspection and world state",false);
     auto &frame=s->frame;
     // Keep stock glow out of the authored medium if Northlight owns bloom.
     if (s->pixel==Shader::WorldGlow && frame.worldRendered && !frame.lensChecked &&
@@ -2087,6 +2102,7 @@ bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
         }
     }
     if (s->planets && s->planets->skyBand && !frame.done) {
+        FamilyPass timing(s->contact.costs.get(),CostFamily::Sky,"Sky and celestial draws");
         observeScene(*s);
         if (s->skyEmission && frame.hasScene && frame.hasSky) {
             auto &emitter=*s->skyEmission;
@@ -2228,6 +2244,7 @@ bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
     }
     const bool possibleSnow=s->weather && s->weather->potentialStockSnow && frame.camera && frame.hasScene;
     if (s->weather && !frame.lensChecked && (s->weather->bound!=NorthlightWeather::Kind::None || nativeRain || nativeSnow || possibleSnow)) {
+        FamilyPass timing(s->contact.costs.get(),CostFamily::ScreenWeather,"Native precipitation");
         observeScene(*s);
         ComPtr<ID3D11DepthStencilView> z;ComPtr<ID3D11RenderTargetView> color;
         s->context->OMGetRenderTargets(1,&color,&z);
@@ -2358,6 +2375,7 @@ bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
             frame.camera && frame.hasScene && frame.hasSky && !s->settings.debug && !s->water->submerged() &&
             (!frame.waterDraws || s->water->material==liquid) &&
             canDeferMagma(s->context.Get(),frame.color.Get(),s->contact.targets,!frame.waterDraws,frame.magmaWritesDepth)) {
+            FamilyPass timing(s->contact.costs.get(),CostFamily::Tideglass,"Magma capture");
             s->water->material=liquid;
             if (s->water->capture(s->device.Get(),s->context.Get(),s->contact,frame.color.Get(),frame.depth.Get(),
                                   call,!frame.waterDraws)) {
@@ -2368,6 +2386,7 @@ bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
         apply(*s);
         frame.magmaWritesDepth=false;
         if (s->water && frame.worldRendered && frame.camera && frame.hasSky && !s->settings.debug) {
+            FamilyPass timing(s->contact.costs.get(),CostFamily::Tideglass,"Liquid capture");
             const bool first=!frame.waterDraws || frame.waterFinished || s->water->material!=liquid;
             s->water->material=liquid;
             if (s->water->capture(s->device.Get(),s->context.Get(),s->contact,frame.color.Get(),frame.depth.Get(),call,first)) {
@@ -2466,6 +2485,7 @@ bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
         s->capture.save(s->device.Get(),s->context.Get(),frame.color.Get(),"pre-ui.frame");
     }
     if (s->hdr && s->pixel==Shader::UI) {
+        FamilyPass timing(s->contact.costs.get(),CostFamily::Hdr,"Encoded HUD draws");
         auto *back=reinterpret_cast<ID3D11Resource *>(s->chain->get_current_back_buffer().handle);
         if (s->hdr->hud.draw(s->context.Get(),
                             frame.color?frame.color.Get():frame.backdropColor.Get(),back,call)) {
@@ -2553,7 +2573,10 @@ bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
         s->reportedHdrEmission=true;
         return true;
     }
-    if (spell.context) {call.submit(s->context.Get()); return true;}
+    if (spell.context) {
+        FamilyPass timing(s->contact.costs.get(),CostFamily::Fog,"Spell fog");
+        call.submit(s->context.Get()); return true;
+    }
     if (frame.hasScene && !frame.lensChecked && !s->settings.debug &&
         s->nativeBlob.draw(s->device.Get(),s->context.Get(),call,frame.color.Get(),frame.depth.Get(),bool(s->actors))) {
         if (!s->nativeBlob.reported) {
@@ -2568,8 +2591,10 @@ bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
     if (frame.done && !grass) return false;
     const bool grassCaster=s->grassShadows && s->vertex==Shader::Grass && s->pixel==Shader::Grass;
     if (!frame.done && frame.camera && frame.hasScene && !s->settings.debug && (s->vertex==Shader::Actor || grassCaster)) {
+        FamilyPass timing(s->contact.costs.get(),CostFamily::Shadows,"Actor and grass casters");
         ActorDrawState state{s->context.Get(),frame.color.Get(),frame.depth.Get(),frame.world,grassCaster};
         if (s->actorGeometry && !grassCaster) {
+            FamilyPass geometryTiming(s->contact.costs.get(),CostFamily::Gi,"Moving probe geometry");
             const auto *material=s->boundMaterial;
             s->actorGeometry->capture(state,call,material?material->layout.uv[0]:0,!material || (material->layout.active&1));
         }
@@ -2605,6 +2630,7 @@ bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
         finalCall.normalOwner=s;
         finalCall.normalDraw=[](void *data,ID3D11DeviceContext *ctx,const DrawCall &draw) {
             auto &state=*static_cast<Device *>(data);
+            FamilyPass timing(state.contact.costs.get(),CostFamily::Materials,"Receiver normals");
             ID3D11VertexShader *vs=nullptr;
             ID3D11PixelShader *ps=nullptr;
             if (!draw.materialNormal) {
@@ -2644,6 +2670,7 @@ bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
             finalCall.observer=&receiver;
             finalCall.observe=[](void *data,ID3D11DeviceContext *ctx,const DrawCall &draw) {
                 auto &record=*static_cast<ReceiverSubmission *>(data);auto &s=*record.owner;
+                FamilyPass timing(s.contact.costs.get(),CostFamily::Materials,"Prelit receiver capture");
                 s.prelit.observe(s.device.Get(),ctx,draw,s.frame.color.Get(),s.frame.depth.Get(),record.level>=0,s.receiverReplay,
                     record.level>=0?unsigned(record.level):0,false,s.receiver);
             };
@@ -2652,6 +2679,7 @@ bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
     ComPtr<ID3D11Buffer> nativeRestore;
     UINT nativeFirst=0,nativeCount=0;
     if (s->equipmentLights && s->nativeSlots && frame.camera && frame.hasScene && !frame.done && !s->settings.debug) {
+        FamilyPass timing(s->contact.costs.get(),CostFamily::Lights,"Native lamp bindings",false);
         ComPtr<ID3D11DepthStencilView> depth; ComPtr<ID3D11Buffer> buffer;
         Rows values{};
         s->context->OMGetRenderTargets(0,nullptr,&depth);
@@ -2668,6 +2696,7 @@ bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
     const bool suppressTerrain=s->hideTerrainShadows && frame.hasScene && s->vertex==Shader::Terrain &&
         s->boundMaterial && !s->boundMaterial->neutral.stock.empty();
     if (s->boundMaterial && frame.camera && (frame.hasSky || suppressTerrain) && (!frame.done || grass) && !s->settings.debug) {
+        FamilyPass timing(s->contact.costs.get(),CostFamily::Materials,"Material replacement");
         ComPtr<ID3D11RenderTargetView> color;ComPtr<ID3D11DepthStencilView> depth;
         const auto before=s->materials->seen;
         s->context->OMGetRenderTargets(1,&color,&depth);
@@ -2774,6 +2803,23 @@ void present(api::command_queue *,api::swapchain *chain,const api::rect *,const 
         s->contact.targets.fogHistory.endFrame();
         if (!s->frame.checkedScene) s->outdoorLightHistory={};
         s->frame={};
+        auto &costs=s->contact.costs;
+        if (s->overlay && s->overlay->performanceDrawn && s->context && s->device) {
+            s->overlay->performanceDrawn=false;
+            if (costs) {
+                NorthlightPerformance::Frame sample;
+                const auto tick=std::chrono::steady_clock::now().time_since_epoch();
+                costs->present(sample);
+                s->overlay->history.add(std::chrono::duration_cast<std::chrono::nanoseconds>(tick).count(),1000000000,true,sample);
+            } else {
+                s->overlay->history.reset();
+                s->overlay->statsAt=0;
+                costs=std::make_unique<FamilyProfile>(s->device.Get(),s->context.Get(),!s->fogProfile && !s->colorChainTimer);
+            }
+        } else if (costs) {
+            costs.reset();
+            if (s->overlay) s->overlay->history.reset();
+        }
         if (s->overlay) s->overlay->endFrame();
         if (s->overlay && s->overlay->reload) {
             auto panel=std::move(s->overlay);

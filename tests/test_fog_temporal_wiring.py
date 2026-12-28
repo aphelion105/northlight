@@ -3,7 +3,7 @@
 """0.3.199 (fog temporal): wiring of the temporal accumulation of the half-resolution fog - source checks, no compiler.
 The FogTemporal shader (own entry after FogClouds; every other entry byte-identical), c64.y as its only constant, the FogTemporal key,
 the pass and the fogBlurred<->fogHistory rotation guarded by the fog effect, the shader and the history target (no key since the game tests), the composite on the
-final buffer, and nothing in the stream or proxy files."""
+final buffer, and no per-draw implementation in the stream or proxy files."""
 import sys; from pathlib import Path; sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # repo root
 import northlight_paths as fp
 from scripts.shaders.shader_sources import world_source_text
@@ -113,7 +113,11 @@ checks['host: history target created with the others, dropped and invalidated in
     and 'image(D3DFMT_A16B16G16R16F,history_.texture,history_.surface)' in screen
     and 'releaseScreenColorTargets();' in w and 'fogScreen.reset()' in resources and 'historyValid_=rawNeutral_=historyNeutral_=false;' in screen
     and 'fogScreen.createOptionalHistory(d)' in resources and 'CreatePixelShader(kFogTemporalShader,&temporalShader_)' in screen)
-checks['host: no per-draw work (nothing in src/stream or src/proxy mentions it)']=all(
-    not re.search(r'fogTemporal|FogTemporal|fogHistory',p.read_text(errors='ignore')) for d in ('stream','proxy') for p in (fp.REPO/'src'/d).rglob('*') if p.is_file())
+# The timing table names the existing pass. Only that passive label is allowed.
+mentions = [(p.name, line.strip()) for d in ('stream','proxy')
+            for p in (fp.REPO/'src'/d).rglob('*') if p.is_file()
+            for line in p.read_text(errors='ignore').splitlines() if re.search(r'fogTemporal|FogTemporal|fogHistory',line)]
+checks['host: the proxy only labels the timed pass and the stream does no per-draw work']=(
+    mentions == [('d3d9_effect_timing.h','{"FogTemporal",Family::Fog,"Temporal fog"},')])
 for k,ok in checks.items():print(('PASS ' if ok else 'FAIL ')+k)
 sys.exit(0 if all(checks.values()) else 1)

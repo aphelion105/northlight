@@ -1,5 +1,6 @@
 #include "performance_monitor.h"
 #include "effect_cpu_costs.h"
+#include "native_vulkan_timing.h"
 #include <cassert>
 #include <cmath>
 #include <cstdio>
@@ -36,7 +37,42 @@ static void familyCpuTimes(){
     assert(std::abs(sum-costs.totalMs)<1e-6);
     assert(takeCpuCosts(totals).totalMs==0);
 }
+static void nativeVulkanTimes(){
+    namespace N=NorthlightNativeClient;
+    namespace P=NorthlightPerformance;
+    using F=P::Family;
+    using S=N::VulkanEffectStage;
+    N::VulkanEffectsTiming measured;
+    measured.serial=7;
+    measured.cpuMs=10;measured.gpuMs=16;
+    // Intervals are already summed by the native frame slot.
+    measured.stages[unsigned(S::ContactAO)]={1,3,2};
+    measured.stages[unsigned(S::HdrBloom)]={2,4,1};
+    measured.stages[unsigned(S::ProbeGI)]={3,4,2};
+    measured.stages[unsigned(S::OpaqueLighting)]={2,1,1};
+    measured.stages[unsigned(S::HdrInterface)]={1,1,1};
+    P::Frame sample;
+    N::publishVulkanCosts(sample,measured);
+    assert(sample.effectsCpuMs==10&&sample.effectsGpuMs==16);
+    assert(sample.effectsCpuByFamilyMs[unsigned(F::AoBloom)]==3&&sample.effectsGpuByFamilyMs[unsigned(F::AoBloom)]==7);
+    assert(sample.effectsCpuByFamilyMs[unsigned(F::Gi)]==3&&sample.effectsGpuByFamilyMs[unsigned(F::Gi)]==4);
+    assert(sample.effectsCpuByFamilyMs[unsigned(F::Other)]==3&&sample.effectsGpuByFamilyMs[unsigned(F::Other)]==4);
+    assert(sample.effectsCpuByFamilyMs[unsigned(F::Settings)]<0&&sample.effectsGpuByFamilyMs[unsigned(F::Settings)]<0);
+    assert(sample.details.count==5);
+    const auto* bloom=sample.details.find(F::AoBloom,"HDR bloom");
+    assert(bloom&&bloom->cpuMs==2&&bloom->gpuMs==4);
+    measured.gpuMs=-1;
+    P::Frame cpuOnly;
+    N::publishVulkanCosts(cpuOnly,measured);
+    assert(cpuOnly.familyCpuAvailable&&!cpuOnly.familyGpuAvailable&&cpuOnly.effectsGpuMs<0);
+    const auto* ui=cpuOnly.details.find(F::Hdr,"HDR interface and presentation");
+    assert(ui&&ui->cpuMs==1&&ui->gpuMs<0);
+    P::Frame empty;
+    N::publishVulkanCosts(empty,{});
+    assert(!empty.familyCpuAvailable&&!empty.familyGpuAvailable&&!empty.details.count);
+}
 int main(){
+    nativeVulkanTimes();
     familyCpuTimes();
     using namespace NorthlightPerformance;History h;Frame f;f.at=1;f.streamed=true;
     h.add(0,1000,true,f);for(unsigned i=1;i<=1000;++i)h.add(i*10,1000,true,f);
@@ -69,19 +105,58 @@ int main(){
     double total=0;
     for(double ms:costs.byFamilyMs)total+=ms;
     assert(total==costs.totalMs);
+    EffectDetails detail,delayed;
+    char name[]="Lamp fog";
+    detail.add(Family::Fog,name,.125);name[0]='?';
+    detail.add(Family::Fog,"Lamp fog",.25);
+    detail.add(Family::Lights,"Lamp fog",0);
+    delayed.add(Family::Fog,"Lamp fog",-1,.75);
+    detail.merge(delayed);
+    assert(detail.count==2&&!detail.partial);
+    const auto* fog=detail.find(Family::Fog,"Lamp fog");
+    assert(fog&&fog->cpuMs==.375&&fog->gpuMs==.75);
+    assert(detail.find(Family::Lights,"Lamp fog")->gpuMs<0);
+    for(unsigned i=0;i<EffectDetails::Capacity;++i){
+        char label[32];std::snprintf(label,sizeof label,"stage %u",i);
+        delayed.add(Family::Other,label,.01);
+    }
+    assert(delayed.count==EffectDetails::Capacity&&delayed.partial);
+    delayed.clear();assert(!delayed.count&&!delayed.partial);
+    FamilyCpuTotals totals{};CpuDetailCollector collector;
+    {
+        FamilyCpuClock clock(totals,true,&collector);
+        CpuFamilyScope pass(Family::Fog,"Fog");
+        {CpuFamilyScope shadow(Family::Shadows,"Shadow");}
+    }
+    collector.take(delayed);
+    assert(delayed.find(Family::Fog,"Fog")&&delayed.find(Family::Shadows,"Shadow"));
+    const auto cpu=takeCpuCosts(totals);
+    double measured=0;
+    for(unsigned i=0;i<delayed.count;++i)measured+=delayed.rows[i].cpuMs;
+    assert(std::abs(cpu.totalMs-measured)<1e-6);
+    collector.take(delayed);assert(!delayed.count);
     Frame vk;
     assert(!vk.effectFamilyTiming&&!vk.effectsGpuPartial&&vk.effectsCpuMs<0&&vk.effectsGpuMs<0);
-    vk.effectFamilyTiming=true;
-    vk.effectsCpuMs=.75;
-    vk.effectsGpuMs=costs.totalMs;
-    vk.effectsGpuByFamilyMs=costs.byFamilyMs;
-    vk.effectsGpuPartial=true;
-    vk.effectsCpuByFamilyMs[unsigned(Family::Sky)]=.5;
+    EffectCpuCosts host;host.totalMs=.75;host.byFamilyMs[unsigned(Family::Sky)]=.5;
+    vk.details=detail;costs.partial=true;
+    FamilyPanel panel;
+    setFamilyCosts(vk,&host,nullptr);panel.observe(vk,true);
+    assert(vk.familyCpuAvailable&&!vk.familyGpuAvailable&&panel.peaks.find(Family::Fog,"Lamp fog")->gpuMs<0);
+    setFamilyCosts(vk,nullptr,&costs);panel.observe(vk,false);
+    assert(panel.gpuMax[unsigned(Family::Fog)]<0);
+    panel.observe(vk,true);
+    assert(panel.peaks.find(Family::Fog,"Lamp fog")->gpuMs==.75);
+    assert(panel.peaks.find(Family::Fog,"Lamp fog")->cpuMs==.375);
+    Frame missing;setFamilyCosts(missing,nullptr,nullptr);panel.observe(missing,true);
+    assert(panel.hasMax&&panel.gpuMax[unsigned(Family::Fog)]==1.5);
+    panel.reset();assert(!panel.hasMax&&!panel.peaks.count&&panel.gpuMax[unsigned(Family::Fog)]<0);
+    setFamilyCosts(vk,&host,&costs);
     h.add(tick+=10,1000,true,vk);
     h.graph(t);
     assert(t.frame.effectFamilyTiming&&t.frame.effectsCpuMs==.75&&t.frame.effectsGpuMs==1.875);
     assert(t.frame.effectsGpuByFamilyMs==costs.byFamilyMs);
     assert(t.frame.effectsGpuPartial);
+    assert(t.frame.details.count==2&&t.frame.details.find(Family::Fog,"Lamp fog")->gpuMs==.75);
     assert(t.frame.effectsCpuByFamilyMs==vk.effectsCpuByFamilyMs);
     assert(t.frame.eventWaitMs<0&&t.frame.queueIdleMs<0);
     h.add(tick+=2001,1000,true,f);assert(h.read().fps<0);

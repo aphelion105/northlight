@@ -291,6 +291,8 @@ struct Weather {
         if (snowing && n) loadArt(dev,SnowArt);
         if (coating && !loadArt(dev,FrostArt)) coating=0;
         if (!n && !coating && !sandy) return false;
+        FamilyPass timing(renderer.costs.get(),CostFamily::ScreenWeather,
+            snowing?"Snow lens":sandy?"Sand lens":"Rain lens");
         float c[256][4]{};
         const float visibility=strength[kind]*amount;
         const auto params=sandy?sand.parameters(visibility,weather.intensity):

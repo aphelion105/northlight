@@ -66,6 +66,7 @@
 #include "backend_policy.h"
 #ifdef NORTHLIGHT_NATIVE_GX
 #include "native_client.h"
+#include "native_vulkan_timing.h"
 #endif
 #include "native_device_caps.h"
 #include "upload_lock.h"
@@ -278,6 +279,7 @@ template<class T> static uint64_t shaderHash(T* shader, std::vector<DWORD>& word
 #include "hdr_frame.h"
 
 #include "gpu_profile.h"
+#include "d3d9_effect_timing.h"
 #include "gpu_frame_timer.h" // 0.3.200 (gpu budget)
 #include "gpu_budget.h"
 #include "water_renderer.h"
@@ -535,6 +537,7 @@ class Device final : public GuardedMirrorDevice, private NorthlightDeviceEffectT
 #endif
 #endif
     std::unique_ptr<NorthlightGpuProfile> gpuProfile,gpuSceneProfile;
+    std::unique_ptr<NorthlightD3D9Timing::Recorder> monitorFamilies;
     std::unique_ptr<NorthlightMaterialProfile> materialProfile;
     bool gpuFrameStarted=false,gpuSceneSplit=false,gpuEffectsSplit=false;
     void gpuEffectsEnd(){
@@ -952,8 +955,9 @@ private:
     HRESULT hdrBegin(bool present,const char* boundary="present"){
         if(!hdr.active||hdrUiPhase)return S_FALSE;
         const bool sampledHdr=gateFrame;CpuScope hdrTimer(sampledHdr?&cpuHdrFinish:nullptr);
-        auto* const hdrProfile=gpuSceneProfile&&gpuSceneProfile->timing()?gpuSceneProfile.get():nullptr;
+        auto* const hdrProfile=gpuSceneProfile&&(gpuSceneProfile->timing()||monitorFamilies)?gpuSceneProfile.get():nullptr;
         if(hdrProfile)hdrProfile->mark("LateScene");
+        NorthlightD3D9Timing::Recorder::Scope monitor(monitorFamilies.get(),"HDRFinish",hdrProfile);
         if(!hdrLegacyBack||!hdrPresentBack)return E_FAIL;
         D3DSURFACE_DESC desc{};HRESULT hr=hdrLegacyBack->GetDesc(&desc);
         if(SUCCEEDED(hr)&&!resources(desc.Width,desc.Height,desc.Format,true))hr=E_FAIL;
@@ -1467,6 +1471,7 @@ private:
     }
     HRESULT hdrResolveUi(IDirect3DSurface9* destination){
         ExtensionDevice::RawScope raw(*ext);
+        NorthlightD3D9Timing::Recorder::Scope monitor(monitorFamilies.get(),"HDRInterface");
         const bool ownScene=SUCCEEDED(ext->BeginScene());
         const HRESULT hr=hdrFrame.resolveNativeUi(ext,hdrPresentBack,destination,&stateBlocks);
         if(ownScene)ext->EndScene();
@@ -1822,6 +1827,7 @@ private:
         const bool exposed=(cameraWanted||menuWeather)&&world->supplementalWeatherOutdoors();
         const bool cameraExposed=cameraWanted&&exposed;
         if(!exposed&&!diagnostic){skip("camera-sheltered");return;}
+        NorthlightD3D9Timing::Recorder::Scope monitor(monitorFamilies.get(),"WeatherFinish",gpuProfile.get());
         ExtensionDevice::RawScope raw(*ext);SavedState saved(ext,&stateBlocks);if(!saved.ok){if(diagnostic)captureWeatherDiagnostics(nullptr,nullptr,nullptr,"state-save-failed");skip("state-save-failed");return;}
         IDirect3DSurface9* nameDepth=nameMask.armed()&&nameMask.hasMarks()&&maskStencil?worldDepth:nullptr;
         auto* weatherTarget=hdrSceneReady?hdrPresentBack:saved.targets[0];
@@ -1846,6 +1852,7 @@ private:
         if(menuWeather&&exposed){
             context.c[3][2]=float(snow?q.snowFlakeSize:q.rainDropSize)*.01f-1.f;
             surface->precipitation(weatherTarget,depthTex,width,height,context,q.preset,nameDepth,&saved,{},weatherAudit);
+            monitor.mark("Precipitation");
         }
         if(cameraExposed){
             if(sand)surface->sandLens(weatherTarget,width,height,surfaceTime,context.c[3][0]*float(q.sandLensStrength)*.01f,nameDepth,weather.intensity,float(q.sandLensSize)*.01f,&saved,weatherAudit);
@@ -4079,7 +4086,10 @@ private:
             CpuScope timer(sampledOnce()?&spellReplayTicks:nullptr);
             const unsigned n=spell.pending();replayed=n;
             if(spellTraceFrame)logf("SPELLTRACE frame=%u event=boundary draw=%u pending=%u",frame,drawCalls,n);
-            if(n){ExtensionDevice::RawScope raw(*ext);spell.replay();}else spell.replay();
+            if(n){ExtensionDevice::RawScope raw(*ext);
+                NorthlightD3D9Timing::Recorder::Scope monitor(monitorFamilies.get(),"Spells");
+                spell.replay();
+            }else spell.replay();
             if(spellTraceFrame&&n)logf("SPELLTRACE frame=%u event=replay count=%u replayed=%u skipped=%u",frame,n,spell.frameCounters().replayedDraws,spell.frameCounters().replaySkipped);
         });
         spellSync();
@@ -5048,6 +5058,7 @@ public:
 #ifdef NORTHLIGHT_PROFILE_BUILD
         crowdVisibility.reset();crowdMovie.reset();
 #endif
+        monitorFamilies.reset();
         dropBlobFaint();shadowBlobs.reset();celestialDiscs.reset();gpuProfile.reset();gpuSceneProfile.reset();materialProfile.reset();gpuTimer.reset();drop(sceneEvent);drop(latencyQuery);water.reset();world.reset();gpuScene.reset();releaseResources();
         // Release cached aurora shader references before the device's last
         // backend Release, just as on Reset. The member destructor runs later.
@@ -5208,6 +5219,7 @@ public:
 #ifdef NORTHLIGHT_PROFILE_BUILD
         crowdVisibility.reset();crowdMovie.reset();
 #endif
+        monitorFamilies.reset();
         NorthlightParticleTextures::cache().reset();NorthlightMaterialTextures::cache().reset();NorthlightTrackedBuffers::invalidateAll(true);gpuProfile->reset();gpuSceneProfile->reset();if(materialProfile)materialProfile->reset();gpuFrameStarted=gpuSceneSplit=gpuEffectsSplit=false;gpuTimer->reset();gpuBudgetQpc=0;boundQpc=0;cpuBudgetQpc=0;cpuEffectsQpc=0;gpuBound.reset();replayWait.reset();replaySkipPrev=0;replayWaitPrevNs=0;eventGpuWaitPrevNs=0;drop(latencyQuery);latencyPending=false;latencyFailed=false;
         drop(sceneEvent);scenePending=sceneFailed=false;terrainSubmitFrame=~0u;
         terrainSubmitFrame=~0u;resetMark(2);
@@ -5329,6 +5341,7 @@ public:
             shaderWarmupCompleted,ShaderObjectCount,shaderWarmupFailed};
         const auto* status=((warming&&shaderWarmupEnabled)||warmupReady())?&progress:nullptr;
         if(!overlay||(!status&&!overlay->visible()))return;
+        NorthlightD3D9Timing::Recorder::Scope monitor(monitorFamilies.get(),"Overlay");
         SavedState saved(ext,&stateBlocks);
         if(saved.ok){reportHdrStatus(false);overlay->draw(hdr.active?effectiveHdrSettings().uiWhite:0,hdr.active?hdrPresentBack:nullptr,status);}
     }
@@ -5345,7 +5358,7 @@ public:
             if(FAILED(hr)&&hdrFailuresLogged++<8)logf("HDR native UI resolve failed frame=%u HRESULT=0x%08lx",frame,(unsigned long)hr);
         });
         struct InvalidateOnReturn {DeviceMirror& state;~InvalidateOnReturn(){state.invalidate();}} invalidate{mirrorState};
-        if(extensionFault){clearFrame();drawOverlay(implicitChain);return;}
+        if(extensionFault){monitorFamilies.reset();clearFrame();drawOverlay(implicitChain);return;}
         const unsigned finishedFrame=frame;const bool effectsApplied=applied,worldSeen=terrain;
         using namespace NorthlightDiagnosticCapture;
         const bool hdrCapture=implicitChain&&(pending().load(std::memory_order_relaxed)&Hdr)&&take(Hdr);
@@ -5372,6 +5385,14 @@ public:
         monitorPrimary=implicitChain;extensionWork("frame finish",[&]{finishFrameImpl();});
         if(hdr.active&&!hdrUiPhase)extensionWork("HDR frame finish",[&]{if(SUCCEEDED(hdrBegin(true)))hdrBoundaryLog("present",finishedFrame,effectsApplied,worldSeen);});
         drawOverlay(implicitChain);
+        if(monitorFamilies){
+            // Keep the original frame timestamp while including the current
+            // settings draw. Query reads never flush or wait for the GPU.
+            auto& costs=*monitorFamilies;
+            costs.finish();
+            NorthlightPerformance::store().publish(reinterpret_cast<uintptr_t>(ext),costs.tick,cpuFrequency.QuadPart,costs.eligible,costs.sample);
+            costs.sample={};
+        }
 #ifdef NORTHLIGHT_PROFILE_BUILD
         if(implicitChain&&(diagnostics()||(!earlyCrowd.automatic()&&earlyCrowd.full())))
             crowdMovie.record(real,finishedFrame,earlyCrowd.dense(),[](const char* format,auto... args){logf(format,args...);});
@@ -5583,13 +5604,14 @@ public:
         const auto monitorCpuTicks=cpuEffectsQpc;
         gpuBudgetFrame();cpuBudgetFrame(); /* task 45 */
         if(monitorPrimary&&NorthlightPerformance::store().wanted(reinterpret_cast<uintptr_t>(ext))){
+            if(!monitorFamilies)monitorFamilies=std::make_unique<NorthlightD3D9Timing::Recorder>(ext,NorthlightStream::nowNs);
             LARGE_INTEGER monitorTick{};QueryPerformanceCounter(&monitorTick);
-            NorthlightPerformance::Frame sample;sample.at=NorthlightPerformance::nowMs();sample.sceneWidth=width;sample.sceneHeight=height;
+            auto& sample=monitorFamilies->sample;sample.at=NorthlightPerformance::nowMs();sample.sceneWidth=width;sample.sceneHeight=height;
             if(gpuBudgetQpc&&cpuFrequency.QuadPart>0&&monitorTick.QuadPart-gpuBudgetQpc<cpuFrequency.QuadPart)sample.effectsGpuMs=gpuBudgetLastMs;
             if(monitorCpuTicks>0&&cpuFrequency.QuadPart>0)sample.effectsCpuMs=double(monitorCpuTicks)*1000/double(cpuFrequency.QuadPart);
             if(streamStats){sample.streamed=true;sample.eventWaitNs=NorthlightStream::get(streamStats->eventGpuWaitNs);sample.queueIdleNs=NorthlightStream::get(streamStats->replayIdleNs);}
-            NorthlightPerformance::store().publish(reinterpret_cast<uintptr_t>(ext),monitorTick.QuadPart,cpuFrequency.QuadPart,focus&&!diagnosticFrame,sample);
-        }
+            monitorFamilies->tick=monitorTick.QuadPart;monitorFamilies->eligible=focus&&!diagnosticFrame;
+        }else monitorFamilies.reset();
         // Poll only while this game owns foreground focus.
         const bool ctrl=(GetAsyncKeyState(VK_CONTROL)&0x8000)!=0;
         const bool shift=(GetAsyncKeyState(VK_SHIFT)&0x8000)!=0;
@@ -7731,17 +7753,14 @@ void vulkanPresented(void* window,unsigned width,unsigned height,bool eligible,
                 return fixture&&std::strcmp(fixture,"1")==0?31u:NorthlightRenderThreadProbe::ProfilePeriod;
             }();
             if(effects.serial%period==0){
-                constexpr const char* labels[]={"directional-shadows","opaque-lighting","local-lighting","contact-ao",
-                    "atmosphere","liquid-capture","liquid-surface","underwater","weather-lens","bloom","hdr"};
-                static_assert(std::size(labels)==static_cast<unsigned>(VulkanEffectStage::Count));
                 LARGE_INTEGER observed{};
                 QueryPerformanceCounter(&observed);
                 logf("VULKAN_PROFILE effectsFrame=%llu totalCpuMs=%.3f totalGpuMs=%.3f cpuGpuAdditive=0 observedQpc=%lld qpcHz=%lld",
                     (unsigned long long)effects.serial,effects.cpuMs,effects.gpuMs,observed.QuadPart,frequency);
-                for(unsigned i=0;i<std::size(labels);++i){
-                    const auto& stage=effects.stages[i];
+                for(const auto& label:vulkanTimingLabels){
+                    const auto& stage=effects.stages[unsigned(label.stage)];
                     if(stage.intervals)logf("VULKAN_EFFECT effectsFrame=%llu pass=%s cpuMs=%.3f gpuMs=%.3f intervals=%u",
-                        (unsigned long long)effects.serial,labels[i],stage.cpuMs,effects.gpuMs>=0.0?stage.gpuMs:-1.0,stage.intervals);
+                        (unsigned long long)effects.serial,label.key,stage.cpuMs,effects.gpuMs>=0.0?stage.gpuMs:-1.0,stage.intervals);
                 }
             }
         }
@@ -7754,8 +7773,7 @@ void vulkanPresented(void* window,unsigned width,unsigned height,bool eligible,
     sample.at=NorthlightPerformance::nowMs();
     sample.sceneWidth=width;
     sample.sceneHeight=height;
-    sample.effectsCpuMs=effects.cpuMs;
-    sample.effectsGpuMs=effects.gpuMs;
+    publishVulkanCosts(sample,effects);
     monitor.publish(owner,presentQpc,frequency,
         eligible&&presentQpc&&width&&height&&GetForegroundWindow()==static_cast<HWND>(window),sample);
 }

@@ -102,6 +102,7 @@ struct WorldEmission {
         }
         ID3D11BlendState *capture=nullptr,*output=nullptr;
         if (alpha && (!alphaShader[0] || !alphaShader[1] || !prepareAlpha(dev,bs,squared,&capture,&output))) return false;
+        FamilyPass timing(renderer.costs.get(),CostFamily::Hdr,"World emission");
         if (desc.Width!=next.Width || desc.Height!=next.Height || desc.SampleDesc.Count!=next.SampleDesc.Count ||
             desc.SampleDesc.Quality!=next.SampleDesc.Quality) {
             Texture saved,drawn;

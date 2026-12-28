@@ -200,8 +200,10 @@ struct TideglassGroundHeights {
     bool liquid=false,slime=false;
 };
 
+struct HdrWsiTimer;
 struct HostFrame {
     bool ok=false;HostWorld world;
+    HdrWsiTimer* presentationTimer=nullptr;   // only the frame owned by a scRGB swapchain image
     VkDescriptorSet actorSunSet=VK_NULL_HANDLE;
     VkDescriptorSet lampMergeSet=VK_NULL_HANDLE;
     VkDescriptorPool lampMergePool=VK_NULL_HANDLE;   // the pool lampMergeSet came from
@@ -321,6 +323,8 @@ struct HostTimer {
     std::vector<Total> totals;unsigned long long frames=0;
     // Completed queries since the last present and the latest published group, under hostLock.
     NorthlightPerformance::EffectGpuCosts pendingGpu,lastGpu;
+    NorthlightPerformance::EffectDetails pendingPasses,lastPasses;
+    NorthlightPerformance::CpuDetailCollector cpuPasses;
     unsigned long long lastGpuTick=0;
     NorthlightPerformance::FamilyCpuTotals pendingCpu{};
     NorthlightGpuBudget::Controller budget;unsigned long long lastQpc=0,budgetChanges=0,budgetPresents=0;double budgetMsSum=0;unsigned budgetSamples=0;

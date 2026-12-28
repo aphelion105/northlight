@@ -183,6 +183,47 @@ static bool checkReShadeIndex(const char* root){
         if(panel.navigation.has(item.page)!=available)return false;
         if(available){panel.navigation.visit(item.page);frame(780);frame(350);}
     }
+    {
+        namespace Perf=NorthlightPerformance;
+        panel.navigation.setAdvanced(true);
+        if(!panel.navigation.has(I::Page::Performance))return false;
+        panel.navigation.visit(I::Page::Performance);
+        frame(780);
+        if(!panel.performanceDrawn||panel.familyPanel.hasMax)return false;
+        Perf::Frame sample;
+        Perf::EffectCpuCosts cpu;
+        cpu.totalMs=cpu.byFamilyMs[unsigned(Perf::Family::Hdr)]=.5;
+        Perf::EffectGpuCosts gpu;
+        gpu.add(Perf::Family::Hdr,1.25);
+        Perf::setFamilyCosts(sample,&cpu,&gpu);
+        sample.at=Perf::nowMs();
+        sample.details.add(Perf::Family::Hdr,"Tone mapping and UI transfer",.5,1.25);
+        for(int i=0;i<5;++i)panel.history.add(10*i,1000,true,sample);
+        panel.statsAt=0;
+        const auto openPass=[&](float width,const char* id,const char* label,int columns){
+            frame(width);frame(width);
+            ImGuiWindow* page=nullptr;
+            for(auto* child:welcome->DC.ChildWindows)if(child->Active&&child->ChildId!=welcome->GetID("nav"))page=child;
+            if(!page)return false;
+            const auto key=page->GetID(id);
+            const auto* table=ImGui::TableFindByID(key);
+            if(!table||table->ColumnsCount!=columns||table->CurrentRow!=int(Perf::FamilyCostCount)){
+                std::fprintf(stderr,"%s missing or unexpected table at %.0f px (%d columns, %d rows)\n",
+                             id,width,table?table->ColumnsCount:-1,table?table->CurrentRow:-1);
+                return false;
+            }
+            ImGui::ActivateItemByID(ImHashStr(label,0,key));frame(width);frame(width);
+            table=ImGui::TableFindByID(key);
+            if(table&&table->CurrentRow==int(Perf::FamilyCostCount)+1)return true;
+            std::fprintf(stderr,"%s did not reveal the HDR pass (%d rows)\n",id,table?table->CurrentRow:-1);
+            return false;
+        };
+        if(!openPass(1200,"monitor-families",Perf::familyName(Perf::Family::Hdr),5)||
+           !openPass(350,"monitor-families-compact","HDR",3))return false;
+        const auto* peak=panel.familyPanel.peaks.find(Perf::Family::Hdr,"Tone mapping and UI transfer");
+        if(panel.timing.fps!=100||!peak||peak->gpuMs!=1.25||peak->cpuMs!=.5)return false;
+        panel.navigation.setAdvanced(false);
+    }
     if(std::any_of(panel.controls.begin(),panel.controls.end(),[](const auto& c){
         return std::strcmp(c.key,"SkyClouds")==0;
     }))return false;

@@ -42,11 +42,11 @@ struct Passes {
         auto* reduced=target("hdr reduced",ReduceSide,ReduceSide);
         auto* result=target("hdr statistics",1,1);
         meterRow(rows[2],encoded);
-        if(!draw("hdr meter",nlvk::hdrMeter(),meter,input))return nullptr;
+        if(!draw(encoded?"hdr meter":"hdr exposure meter",nlvk::hdrMeter(),meter,input))return nullptr;
         meterRow(rows[2],encoded,MeterSide);
-        if(!draw("hdr reduce",nlvk::hdrReduceLinear(),reduced,*meter))return nullptr;
+        if(!draw(encoded?"hdr reduce":"hdr exposure reduce",nlvk::hdrReduceLinear(),reduced,*meter))return nullptr;
         meterRow(rows[2],encoded,ReduceSide);
-        return draw("hdr statistics",nlvk::hdrReduceLinear(),result,*reduced)?result:nullptr;
+        return draw(encoded?"hdr statistics":"hdr exposure statistics",nlvk::hdrReduceLinear(),result,*reduced)?result:nullptr;
     }
     bool decode(const HostTarget& scene,const HostTarget* out,float expansion){
         const auto* stats=expansion>0?measure(scene,true):nullptr;

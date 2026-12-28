@@ -4906,7 +4906,7 @@ index c5708f2..21aad52 100644
      constexpr uint64_t kAcquireTimeoutNs = 1000000000ull;
  
 +#ifdef WOWDECOMP_NORTHLIGHT
-+    constexpr uint32_t kEffectsScopesPerSlot = 16;
++    constexpr uint32_t kEffectsScopesPerSlot = 48;
 +    struct EffectsInterval {
 +        EffectStage stage;
 +        double cpuMs;
@@ -7238,7 +7238,7 @@ index 99cfc3f..1517102 100644
  
      // Blocks until the frame so far has run, then reads a rectangle of a BGRA8 or float target, as its texels
      // lie. For tests and rare probes only.
-@@ -167,6 +209,144 @@ class Device {
+@@ -167,6 +209,152 @@ class Device {
  // the stage; the texture must not be a target of the draw. mips: filter between its mip levels (trilinear).
  void SetDrawTexture(uint32_t stage, Texture* texture, bool linear = false, bool wrap = false, bool mips = false);
  
@@ -7270,8 +7270,16 @@ index 99cfc3f..1517102 100644
 +void EndEffectsTiming(uint64_t serial);
 +class EffectsTimingScope {
 +    uint64_t serial;
++    EffectStage current;
 +public:
-+    explicit EffectsTimingScope(EffectStage stage, bool active = true) : serial(active ? BeginEffectsTiming(stage) : 0) {}
++    explicit EffectsTimingScope(EffectStage stage, bool active = true) : serial(active ? BeginEffectsTiming(stage) : 0), current(stage) {}
++    // Keep one active interval so a shared pass is charged exactly once.
++    void select(EffectStage stage) {
++        if (!serial || current == stage) return;
++        finish();
++        serial = BeginEffectsTiming(stage);
++        current = stage;
++    }
 +    ~EffectsTimingScope() { finish(); }
 +    void finish() { if (serial) EndEffectsTiming(serial); serial = 0; }
 +    EffectsTimingScope(const EffectsTimingScope&) = delete;
@@ -7383,7 +7391,7 @@ index 99cfc3f..1517102 100644
  // While on, the engine's draws write depth whatever their own state says (Lumenveil turns it on through the liquid
  // pass, which the client draws without depth writes, so the water surface is in the depth the passes read).
  void ForceDepthWrite(bool on);
-@@ -174,6 +354,7 @@ bool DepthWriteForced();
+@@ -174,6 +362,7 @@ bool DepthWriteForced();
  
  // The active backend's device, or null when it has none (or it is not up yet).
  Device* Get();
@@ -14756,10 +14764,10 @@ index 0000000..dc6c618
 +}
 diff --git a/WoW/Source/WorldClient/Northlight/VulkanEffects.cpp b/WoW/Source/WorldClient/Northlight/VulkanEffects.cpp
 new file mode 100644
-index 0000000..10485e3
+index 0000000..5f6eee2
 --- /dev/null
 +++ b/WoW/Source/WorldClient/Northlight/VulkanEffects.cpp
-@@ -0,0 +1,6558 @@
+@@ -0,0 +1,6574 @@
 +#ifdef WOWDECOMP_NORTHLIGHT
 +#include "color_transfer.h"
 +#include "benchmark_present_windows.h"
@@ -15636,11 +15644,12 @@ index 0000000..10485e3
 +    return true;
 +}
 +
-+bool DrawSkyboxDiscs(bool depthReady, bool submerged) {
++bool DrawSkyboxDiscs(bool depthReady, bool submerged, GxEffects::EffectsTimingScope& timing) {
 +    if (submerged || frameNativePlanetsDrawn || frameSkyboxScissor[2] <= frameSkyboxScissor[0] ||
 +        GxEffects::PreservesSkyboxArtwork() ||
 +        !framePaletteValid || !frameCelestialResolved || !frameCelestial.lunarBody || !quality.celestialEffects)
 +        return depthReady;
++    timing.select(GxEffects::EffectStage::SkyDiscs);
 +    auto* device = Prepare();
 +    CelestialRegisters regs = {};
 +    if (!device || !CelestialCamera(regs, false)) return depthReady;
@@ -16445,9 +16454,11 @@ index 0000000..10485e3
 +
 +bool DrawOpaqueLighting(GxEffects::Device& device, const char* map, bool sunRequested, bool lunarSurface, bool probeRequested,
 +                        bool night, const NorthlightVulkan::PointLights& lights, bool depthReady,
-+                        NorthlightBenchmark::Witness& applied) {
++                        NorthlightBenchmark::Witness& applied, GxEffects::EffectsTimingScope& timing) {
++    if (probeRequested) timing.select(GxEffects::EffectStage::ProbeGI);
 +    const auto probes = probeRequested ? NorthlightVulkan::AcquireProbes(device, map, &lights, quality) :
 +        NorthlightVulkan::Probes{};
++    timing.select(GxEffects::EffectStage::OpaqueLighting);
 +    const bool hasProbes = probes.local.atlas || probes.coarse.atlas;
 +    const bool response = surfaceWeather.gain != 0.0f && GxEffects::ReceiverStencilHasMarks();
 +    const bool exterior = DayNight::GetInfo()->m_showSky;
@@ -16469,7 +16480,9 @@ index 0000000..10485e3
 +    // The proxy keeps the analytic hemisphere contribution while the first atlas is being solved.
 +    const bool sampleProbes = wantsProbes && (exterior || state.receiverStencil);
 +    GxEffects::Texture* probeLighting = nullptr;
++    if (sampleProbes) timing.select(GxEffects::EffectStage::ProbeGI);
 +    const bool probe = sampleProbes && RenderProbeIrradiance(device, probes, constants, false, nullptr, &probeLighting);
++    timing.select(GxEffects::EffectStage::OpaqueLighting);
 +    if (sampleProbes) {
 +        if (probes.local.visibility)
 +            GxEffects::CaptureDiagnostic(Diagnostic::World, "probe-local-visibility", probe ? probes.local.visibility : nullptr);
@@ -16484,7 +16497,12 @@ index 0000000..10485e3
 +    GxEffects::Pass pass;
 +    BindOpaqueLighting(pass, constants, night);
 +    if (directional) BindSurfaceDirectional(pass, constants, sun);
-+    if (sun && quality.softShadows) ResolveSurfaceShadows(device, pass, constants);
++    if (sun && quality.softShadows) {
++        timing.select(GxEffects::EffectStage::ShadowResolve);
++        ResolveSurfaceShadows(device, pass, constants);
++        timing.select(GxEffects::EffectStage::OpaqueLighting);
++    }
++    if (weatherReady && !directional && !probe && !night) timing.select(GxEffects::EffectStage::SurfaceWeather);
 +    if (probe) pass.textures[4].texture = probeLighting;
 +
 +    const auto direct = state.receiverStencil ? ApplyStaticSunReceivers : ApplyStaticSun;
@@ -19432,7 +19450,7 @@ index 0000000..10485e3
 +    return result;
 +}
 +
-+bool DrawHorizonHaze(const char* map, bool submerged, bool depthReady) {
++bool DrawHorizonHaze(const char* map, bool submerged, bool depthReady, GxEffects::EffectsTimingScope& timing) {
 +    if (!FogEnabled() || !OptionCVars::Bool(hazeEnabled, false) || !quality.horizonHaze) {
 +        Status(hazeStatus, "horizon haze", "disabled");
 +        return false;
@@ -19442,6 +19460,7 @@ index 0000000..10485e3
 +        Status(hazeStatus, "horizon haze", "outdoor fog unavailable");
 +        return false;
 +    }
++    timing.select(GxEffects::EffectStage::HorizonHaze);
 +    auto* device = Prepare();
 +    if (!device) return false;
 +    float constants[WorldRegisterRows][4] = {};
@@ -19556,7 +19575,7 @@ index 0000000..10485e3
 +        return;
 +    const unsigned sources = CaptureNativeReceiverLights(DayNight::GetInfo()->m_lightRefPos);
 +    if (!sources || !ShadowsEnabled() || !quality.pointShadows) return;
-+    const GxEffects::EffectsTimingScope timing(GxEffects::EffectStage::LocalLighting);
++    const GxEffects::EffectsTimingScope timing(GxEffects::EffectStage::LocalShadows);
 +    if (auto* device = Prepare()) {
 +        framePointLights = PreparePointLights(*device, CMap::mapName, true, sources);
 +        const auto& lamps = *framePointLights;
@@ -19611,7 +19630,8 @@ index 0000000..10485e3
 +    }
 +    Status(normalStatus, "world normals", "inactive");
 +    GxEffects::EffectsTimingScope timing(GxEffects::EffectStage::OpaqueLighting);
-+    const bool legacyDepthReady = DrawSkyboxDiscs(NormalizeLegacyOpaqueColour(), submerged);
++    const bool legacyDepthReady = DrawSkyboxDiscs(NormalizeLegacyOpaqueColour(), submerged, timing);
++    timing.select(GxEffects::EffectStage::OpaqueLighting);
 +    const bool sunRequested = frameStaticSun.nearMap.map &&
 +        (CShadowCache::NorthlightSuppressesMaps() || GxEffects::ReceiverStencilHasMarks());
 +    const bool lunarSurface = !submerged && LunarSurfaceActive();
@@ -19677,7 +19697,7 @@ index 0000000..10485e3
 +    if (parallel) effectPrepJobs.kick(preparation.done, prepareEmitters);
 +    NorthlightBenchmark::Witness applied{};
 +    const bool probeNormalsReady = lightingDevice && DrawOpaqueLighting(*lightingDevice, map, sunRequested, lunarSurface, probeRequested,
-+                                                                       night, lights, legacyDepthReady, applied);
++                                                                       night, lights, legacyDepthReady, applied, timing);
 +    if (NorthlightBenchmark::enabled()) {
 +        const float position[] = {eye.x, eye.y, eye.z};
 +        NorthlightBenchmark::trace().world(map, position,
@@ -19706,7 +19726,7 @@ index 0000000..10485e3
 +    GxEffects::CaptureDiagnostic(Diagnostic::AO, "ao-denoised", nullptr);
 +    GxEffects::CaptureDiagnosticScene(Diagnostic::Fog, "fog-before-composite");
 +    const bool outdoorFog = FogEnabled() && !submerged && DayNight::GetInfo()->m_showSky;
-+    const GxEffects::EffectsTimingScope atmosphereTiming(GxEffects::EffectStage::Atmosphere, outdoorFog || quality.horizonHaze);
++    GxEffects::EffectsTimingScope atmosphereTiming(GxEffects::EffectStage::Atmosphere, outdoorFog || quality.horizonHaze);
 +    const bool atmosphereRequested = outdoorFog && OptionCVars::Bool(atmosphere, false);
 +    const bool imported = atmosphereRequested && AtmosphereProfile().valid;
 +    auto* volumeDevice = atmosphereRequested ? Prepare() : nullptr;
@@ -19717,16 +19737,20 @@ index 0000000..10485e3
 +        depthReady |= importedDraw.depthReady;
 +    }
 +    // The distant haze is behind the regional medium, fog clouds and lamp scattering.
-+    if (!importedDraw.drawn) depthReady |= DrawHorizonHaze(map, submerged, depthReady);
++    if (!importedDraw.drawn) depthReady |= DrawHorizonHaze(map, submerged, depthReady, atmosphereTiming);
 +    else Status(hazeStatus, "horizon haze", "imported atmosphere active");
++    atmosphereTiming.select(GxEffects::EffectStage::Atmosphere);
 +    if (OptionCVars::Bool(regionalFog, false) && outdoorFog && !importedDraw.drawn) {
++        atmosphereTiming.select(GxEffects::EffectStage::RegionalFog);
 +        if (auto* device = Prepare()) depthReady = DrawRegionalFog(*device, map, depthReady) || depthReady;
++        atmosphereTiming.select(GxEffects::EffectStage::Atmosphere);
 +    } else {
 +        Status(regionalFogStatus, "regional fog", "inactive");
 +        Status(fogShaftStatus, "fog shafts", "inactive");
 +    }
 +    if (volumeDevice && !imported) depthReady |= DrawAtmosphereVolume(*volumeDevice, map, false, depthReady).depthReady;
 +    if (!atmosphereRequested) Status(atmosphereStatus, "atmosphere", "inactive");
++    if (outdoorFog && localRequested && lightingDevice) atmosphereTiming.select(GxEffects::EffectStage::LocalFog);
 +    const bool localGlow = outdoorFog && localRequested && lightingDevice &&
 +        DrawLocalFog(*lightingDevice, map, direct, importedDraw.drawn, depthReady);
 +    Status(localFogStatus, "local fog", localGlow ? "lamp glow active" : "inactive");
@@ -21404,10 +21428,10 @@ index 0000000..4ce0840
 +}
 diff --git a/WoW/Source/WorldClient/Northlight/VulkanHdr.cpp b/WoW/Source/WorldClient/Northlight/VulkanHdr.cpp
 new file mode 100644
-index 0000000..1d0ad5c
+index 0000000..6f289a2
 --- /dev/null
 +++ b/WoW/Source/WorldClient/Northlight/VulkanHdr.cpp
-@@ -0,0 +1,481 @@
+@@ -0,0 +1,485 @@
 +#ifdef WOWDECOMP_NORTHLIGHT
 +#include "WoW/Source/WorldClient/Northlight/VulkanHdr.h"
 +#include "WoW/Source/WorldClient/Northlight/VulkanEffects.h"
@@ -21735,7 +21759,7 @@ index 0000000..1d0ad5c
 +{
 +    auto* device = GxEffects::Get();
 +    if (!device || !state.linear || !state.graded) return;
-+    const GxEffects::EffectsTimingScope timing(GxEffects::EffectStage::HDR);
++    const GxEffects::EffectsTimingScope timing(GxEffects::EffectStage::HdrInterface);
 +    Registers regs = {};
 +    regs[0][0] = state.uiWhiteScale;
 +    GxEffects::Binding interface;
@@ -21856,7 +21880,7 @@ index 0000000..1d0ad5c
 +    auto* device = GxEffects::Get();
 +    uint32_t width = 0, height = 0;
 +    if (!device || !device->TargetSize(width, height)) return;
-+    const GxEffects::EffectsTimingScope timing(GxEffects::EffectStage::HDR);
++    GxEffects::EffectsTimingScope timing(GxEffects::EffectStage::HDR);
 +    LoadStartupSettings();
 +    ResetForTarget(*device, width, height);
 +    if (!state.encoded) state.encoded = device->CreateTexture(width, height, state.encodedFormat, false);
@@ -21873,16 +21897,20 @@ index 0000000..1d0ad5c
 +    if (state.metered)
 +        GxEffects::CaptureDiagnostic(NorthlightDiagnosticCapture::Hdr, "hdr-auto-exposure", state.history[state.currentHistory]);
 +    NorthlightBloom::Layout halo;
++    if (settings[Config::BloomStrength] > 0.0f) timing.select(GxEffects::EffectStage::HdrBloom);
 +    auto* bloom = Bloom(*device, halo);
++    timing.select(GxEffects::EffectStage::HdrGrade);
 +    const auto output = Config::outputNits(settings, GxGetVulkanHdrPeakNits());
 +    state.uiWhiteScale = Pipeline::scRgb(output.uiWhite);
 +    Pipeline::presentation(controls, output, state.metered, bloom != nullptr, halo, regs);
 +    if (!Draw(*device, state.graded, Grade, regs, {{ {state.linear}, {state.history[state.currentHistory]},
 +              {bloom, nullptr, true} }})) return;
 +    if (!backdrop && WorldAppearanceEnabled()) {
++        timing.select(GxEffects::EffectStage::HdrAppearance);
 +        GxEffects::CaptureDiagnostic(NorthlightDiagnosticCapture::Hdr, "hdr-before-regional-appearance", state.graded);
 +        if (DrawAppearance(*device, state.graded, state.linear, true)) std::swap(state.linear, state.graded);
 +        GxEffects::CaptureDiagnostic(NorthlightDiagnosticCapture::Hdr, "hdr-after-regional-appearance", state.graded);
++        timing.select(GxEffects::EffectStage::HdrGrade);
 +    }
 +    GxEffects::CaptureDiagnostic(NorthlightDiagnosticCapture::World, "hdr-linear-scene", state.graded);
 +    if (Draw(*device, nullptr, Transmission, regs, {}, 0x8))

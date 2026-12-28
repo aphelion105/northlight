@@ -2370,6 +2370,41 @@ static void testHdr(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &render
     float paper=measure(1,true),ui=measure(1,false),high=measure(2,true);
     printf("scRGB readback: world white %.2f nits, UI white %.2f nits, highlight %.2f nits\n",paper,ui,high);
     check(std::abs(paper-200)<1 && std::abs(ui-120)<1 && high>paper && high<=800,"HDR reference white and headroom");
+    {
+        namespace Perf=NorthlightPerformance;
+        Perf::Frame timing;
+        renderer.costs=std::make_unique<FamilyProfile>(dev,ctx,true);
+        measure(1,true);
+        renderer.costs->present(timing);
+        check(timing.familyCpuAvailable && !timing.familyGpuAvailable &&
+              timing.details.find(CostFamily::Hdr,"World decode and expansion"),"CPU timing before the first GPU read");
+        // The normal test readback drains the previous frame, even on a
+        // device that buffers queries until the next command submission.
+        for (int attempt=0;attempt<4 && !timing.familyGpuAvailable;++attempt) {
+            measure(1,true);
+            renderer.costs->present(timing);
+        }
+        const auto *grade=timing.details.find(CostFamily::Hdr,"Tone mapping and UI transfer");
+        check(timing.familyGpuAvailable && !timing.effectsGpuPartial && grade &&
+              grade->cpuMs>=0 && grade->gpuMs>=0 &&
+              timing.effectsGpuByFamilyMs[unsigned(CostFamily::Hdr)]>=grade->gpuMs &&
+              timing.effectsGpuByFamilyMs[unsigned(CostFamily::Hdr)]==timing.effectsGpuMs &&
+              timing.effectsGpuByFamilyMs[unsigned(CostFamily::Sky)]<0,"Delayed D3D11 GPU timing by family and pass");
+        renderer.costs.reset();
+        FamilyProfile cpu(dev,ctx,false);
+        {
+            FamilyPass parent(&cpu,CostFamily::Other,"Draw inspection");
+            FamilyPass child(&cpu,CostFamily::Gi,"Probe updates");
+            child.next(CostFamily::Gi,"Probe updates");
+        }
+        cpu.present(timing);
+        const auto *probes=timing.details.find(CostFamily::Gi,"Probe updates");
+        const auto *draw=timing.details.find(CostFamily::Other,"Draw inspection");
+        check(timing.familyCpuAvailable && !timing.familyGpuAvailable && timing.details.count==2 &&
+              probes && draw && probes->gpuMs<0 && probes->cpuMs==timing.effectsCpuByFamilyMs[unsigned(CostFamily::Gi)] &&
+              std::abs(draw->cpuMs+probes->cpuMs-timing.effectsCpuMs)<1e-6,
+              "CPU-only mode charges nested stages once and sums repeated passes");
+    }
     hdr.settings[BloomStrength]=1;
     for (float wide:{0.f,1.f}) {
         hdr.settings[WideBloom]=wide;

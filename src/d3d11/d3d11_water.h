@@ -370,6 +370,7 @@ struct Water {
         underwaterAirWeight=0;
         if (!cfg.underwater || weather.kind!=air.weather) air.capturedAt=0;
         if (!cfg.enable || (under && !cfg.underwater) || !targets.prepare(dev,renderer.targets)) return false;
+        FamilyPass timing(renderer.costs.get(),CostFamily::Tideglass,"Liquid inputs, ground and caustics");
         const bool magma=!under && (material==LiquidSurface::Lava || material==LiquidSurface::Fel);
         const bool reflect=!under && !magma && wantsMirror() && targets.prepareMirror(dev,cfg.reflectionResolution);
         const bool slime=under?cameraKind==WaterHostLiquidSlime:material==LiquidSurface::Slime;
@@ -522,6 +523,7 @@ struct Water {
         if (groundReady) {inputs[7]=ground.bed.srv.Get();inputs[8]=ground.shore.srv.Get();}
         if (farReady) {inputs[25]=farGround.bed.srv.Get();ctx->PSSetSamplers(4,1,renderer.linear.GetAddressOf());}
         if (hasSurface && (cfg.ripples || magma || (!under && !slime && !splashes.packets.empty()))) {
+            timing.next(CostFamily::Tideglass,"Ripples, contacts and splashes");
             const double now=GetTickCount64()*.001;
             const auto medium=magma?2u:slime?1u:0u;
             const bool field=contacts.update(dev,ctx,renderer,c,inputs,medium,now,cfg.ripples?cfg.rippleStrength*style.rippleResponse:0.f,
@@ -579,6 +581,7 @@ struct Water {
             ctx->PSSetShaderResources(20,10,sceneViews);
         }
         if (under) {
+            timing.next(CostFamily::Tideglass,"Underwater shading and scenery");
             inputs[4]=level.srv.Get();inputs[17]=c[67][2]>0?waterDepth:nullptr;
             if (c[67][3]>0) inputs[5]=air.observation.srv.Get();
             if (!hasSurface) inputs[2]=inputs[3];
@@ -613,10 +616,12 @@ struct Water {
             return true;
         }
         if (regular && shadeBase) {
+            timing.next(CostFamily::Tideglass,"Wave detail");
             waves.drawDetail(ctx,targets.detail.rtv.Get(),targets.slopes.rtv.Get(),inputs,detail,moments);
             inputs[10]=targets.detail.srv.Get(); inputs[11]=targets.slopes.srv.Get();
         }
         if (reflect) {
+            timing.next(CostFamily::Tideglass,"Water reflections");
             D3D11_VIEWPORT reduced{0,0,float(targets.mirrorWidth),float(targets.mirrorHeight),0,1};
             ctx->RSSetViewports(1,&reduced);
             ID3D11RenderTargetView *outputs[]={targets.reflection.rtv.Get(),targets.hit.rtv.Get()};
@@ -643,6 +648,7 @@ struct Water {
                 }
             }
         }
+        timing.next(CostFamily::Tideglass,magma?"Magma surface":slime?"Slime surface":"Surface shading and refraction");
         if (regular && shadeBase && refraction.draw(dev,ctx,renderer,targets.w,targets.h,inputs)) {
             c[46][2]+=2;
             ctx->UpdateSubresource(renderer.constants.Get(),0,nullptr,c,0,0);ctx->RSSetViewports(1,&vp);
@@ -715,6 +721,7 @@ struct Water {
             ctx->OMSetBlendState(rgb.Get(),nullptr,~0u);
         }
         if (hostFog) {
+            timing.next(CostFamily::Tideglass,"Water fog");
             // The opaque world was integrated before liquid draws. Resolve the same
             // current-frame volume with the water receiver endpoint for this surface.
             float fogRows[256][4];std::memcpy(fogRows,world,sizeof fogRows);
@@ -746,6 +753,7 @@ struct Water {
             ctx->PSSetShaderResources(2,3,coverage); ctx->PSSetShader(samples.Get(),nullptr,0); ctx->Draw(3,0);
         }
         if (lavaHalo && (!ms || targets.captureHaloSamples(dev,ctx,color))) {
+            timing.next(CostFamily::Tideglass,"Magma glow");
             set(9,1.f/haloView.Width,1.f/haloView.Height,4,.5f*vp.Height*world[1][1]);
             set(91,c[101][0],0,0,0);ctx->UpdateSubresource(renderer.constants.Get(),0,nullptr,c,0,0);
             ctx->PSSetSamplers(3,1,lava.haloFilter.GetAddressOf());

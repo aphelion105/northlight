@@ -65,6 +65,7 @@ void hdrWsiFree(Device* dev,HdrWsiSwap& swap){
     for(auto& image:swap.images){
         const VkImageView view=image.frame.world.key.color;
         hostFreeFrame(dev,image.frame);
+        if(image.timer.pool)dev->DestroyQueryPool(h,image.timer.pool,nullptr);
         if(view)dev->DestroyImageView(h,view,nullptr);
         hostFreeImage(dev,image.proxy);
         if(image.done)dev->DestroySemaphore(h,image.done,nullptr);
@@ -92,6 +93,7 @@ bool hdrWsiBuild(Device* dev,const VkSwapchainCreateInfoKHR& info,VkSwapchainKHR
     for(uint32_t i=0;i<count;++i){
         auto& image=swap.images[i];
         auto& f=image.frame;
+        f.presentationTimer=&image.timer;
         auto& w=f.world;
         w.key.w=info.imageExtent.width;
         w.key.h=info.imageExtent.height;
@@ -221,19 +223,55 @@ VKAPI_ATTR VkResult VKAPI_CALL GetSwapchainImagesKHR(VkDevice device,VkSwapchain
     return dev->GetSwapchainImagesKHR(device,chain,count,images);
 }
 
+// Called only after the existing submission fence signals. Never wait for a
+// query or read one from a recording that did not make it onto the queue.
+void hdrWsiHarvest(Device* dev,const HdrWsiTimer& timer){
+    if(!timer.count||nlvk::freshGpuMs(0,timer.issuedAt,GetTickCount64())<0)return;
+    uint64_t ticks[2*HdrWsiTimer::Capacity];
+    const VkResult result=dev->GetQueryPoolResults(dev->handle,timer.pool,0,2*timer.count,
+        sizeof ticks,ticks,sizeof ticks[0],VK_QUERY_RESULT_64_BIT);
+    std::lock_guard<std::mutex> guard(hostLock);
+    auto& output=dev->hdrWsi.timings;
+    output.partial|=timer.overflow||result!=VK_SUCCESS;
+    if(result!=VK_SUCCESS)return;
+    const auto& clock=dev->host.timer;
+    for(unsigned i=0;i<timer.count;++i){
+        const double ms=double((ticks[2*i+1]-ticks[2*i])&clock.mask)*clock.msPerTick;
+        output.add(nlvk::Family::Hdr,timer.names[i],-1,ms);
+    }
+}
+
+void hdrWsiStartTimer(Device* dev,HdrWsiImage& slot,bool active){
+    auto& timer=slot.timer;
+    timer.issuedAt=0;timer.count=0;timer.overflow=false;
+    if(!active||dev->host.timer.msPerTick<=0)return;
+    if(!timer.attempted){
+        timer.attempted=true;
+        VkQueryPoolCreateInfo info{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+        info.queryType=VK_QUERY_TYPE_TIMESTAMP;info.queryCount=2*HdrWsiTimer::Capacity;
+        if(dev->CreateQueryPool(dev->handle,&info,nullptr,&timer.pool)!=VK_SUCCESS)timer.pool=VK_NULL_HANDLE;
+    }
+    if(!timer.pool)return;
+    dev->CmdResetQueryPool(slot.command,timer.pool,0,2*HdrWsiTimer::Capacity);
+    timer.issuedAt=GetTickCount64();
+}
+
 VkResult hdrWsiRecord(Device* dev,HdrWsiImage& slot,float peak){
     const VkDevice h=dev->handle;
     const VkCommandBuffer cb=slot.command;
+    const bool active=NorthlightPerformance::store().active();
     if(slot.submitted){
         const VkResult waited=dev->WaitForFences(h,1,&slot.fence,VK_TRUE,UINT64_MAX);
         if(waited!=VK_SUCCESS)return waited;
         slot.submitted=false;
+        if(active)hdrWsiHarvest(dev,slot.timer);
     }
     VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     begin.flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     VkResult result=dev->ResetCommandBuffer(cb,0);
     if(result==VK_SUCCESS)result=dev->BeginCommandBuffer(cb,&begin);
     if(result!=VK_SUCCESS)return result;
+    hdrWsiStartTimer(dev,slot,active);
     VkImageMemoryBarrier barriers[2]{};
     for(auto& barrier:barriers){
         barrier.sType=VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
@@ -253,7 +291,11 @@ VkResult hdrWsiRecord(Device* dev,HdrWsiImage& slot,float peak){
     display.dstAccessMask=VK_ACCESS_COLOR_ATTACHMENT_READ_BIT|VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
     constexpr VkPipelineStageFlags stages=VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT|VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
     dev->CmdPipelineBarrier(cb,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,stages,0,0,nullptr,0,nullptr,2,barriers);
-    if(!recordHdrOutput(dev,cb,slot.frame,slot.proxy,peak))return VK_ERROR_INITIALIZATION_FAILED;
+    {
+        EffectCpuScope cpu(dev,active);
+        const nlvk::CpuFamilyScope family(nlvk::Family::Hdr,"HDR presentation preparation");
+        if(!recordHdrOutput(dev,cb,slot.frame,slot.proxy,peak))return VK_ERROR_INITIALIZATION_FAILED;
+    }
     proxy.oldLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     proxy.newLayout=VK_IMAGE_LAYOUT_GENERAL;
     proxy.srcAccessMask=VK_ACCESS_SHADER_READ_BIT;

@@ -22,6 +22,7 @@
 #include "settings_index_catalog.h"
 #include "memory_profile_snapshot.h"
 #include "performance_hardware.h"
+#include "performance_family_ui.h"
 #include "build_identity.h"
 
 namespace NorthlightOverlay {
@@ -599,7 +600,7 @@ struct SettingsPanel::State : Index::PanelUI {
     NorthlightPerformance::Hardware hardware;
     NorthlightPerformance::Timing timing;
     std::array<std::string,6> monitorSummary;bool monitorBoardMemory=false;
-    uint64_t monitorReadAt=0;bool monitoringHud=false;NorthlightPerformance::FamilyTimes familyGpuMaxMs{},familyCpuMaxMs{};
+    uint64_t monitorReadAt=0;bool monitoringHud=false;NorthlightPerformance::FamilyPanel familyPanel;
 
     bool locked()const{return saving||awaitingSnapshot||deletingAppearancePreset||!snapshot;}
     // ---- Service ----
@@ -1418,13 +1419,6 @@ struct SettingsPanel::State : Index::PanelUI {
         P::store().graph(monitorAdapter.owner,timing);
         const bool fresh=hardware.at&&now>=hardware.at&&now-hardware.at<=3000;
         const bool frameFresh=timing.frame.at&&now>=timing.frame.at&&now-timing.frame.at<=2000;
-        const bool familyFresh=frameFresh&&timing.frame.effectFamilyTiming;
-        const bool familyGpuFresh=familyFresh&&timing.frame.effectsGpuMs>=0,familyCpuFresh=familyFresh&&timing.frame.effectsCpuMs>=0;
-        const auto trackMax=[](P::FamilyTimes& highest,const P::FamilyTimes& times){
-            for(unsigned i=0;i<P::FamilyCostCount;++i)if(std::isfinite(times[i]))highest[i]=std::max(highest[i],times[i]);
-        };
-        if(familyGpuFresh)trackMax(familyGpuMaxMs,timing.frame.effectsGpuByFamilyMs);
-        if(familyCpuFresh)trackMax(familyCpuMaxMs,timing.frame.effectsCpuByFamilyMs);
         auto metric=[](double v,const char* suffix="",unsigned precision=0){char text[64];if(v<0||!std::isfinite(v))return std::string("--")+suffix;std::snprintf(text,sizeof text,"%.*f%s",int(precision),v,suffix);return std::string(text);};
         const auto gib=[&](uint64_t bytes){return metric(double(bytes)/1073741824.," GiB",1);};
         const auto row=[](const char* name,const ImVec4& color,const std::string& text){ImGui::TableNextRow();ImGui::TableSetColumnIndex(0);ImGui::TextColored(color,"%s",name);ImGui::TableSetColumnIndex(1);ImGui::TextUnformatted(text.c_str());};
@@ -1451,7 +1445,7 @@ struct SettingsPanel::State : Index::PanelUI {
             ImGui::TableSetupColumn("label",ImGuiTableColumnFlags_WidthStretch,1.45f);ImGui::TableSetupColumn("value",ImGuiTableColumnFlags_WidthStretch);
             row("Effects CPU",Color::Heading,metric(frameFresh?timing.frame.effectsCpuMs:-1," ms",2));
             auto gpu=metric(frameFresh?timing.frame.effectsGpuMs:-1," ms",2);
-            if(vulkan&&frameFresh&&timing.frame.effectsGpuPartial)gpu+=" (Partial)";
+            if(frameFresh&&timing.frame.effectsGpuPartial)gpu+=" (Partial)";
             row(vulkan?"GPU pass time (sum)":"Effects GPU interval",Color::Heading,gpu);
             if(vulkan&&ImGui::IsItemHovered())
                 ImGui::SetTooltip("Pass timings can overlap. Partial samples omit some passes.");
@@ -1465,40 +1459,8 @@ struct SettingsPanel::State : Index::PanelUI {
             if(!vulkan)row("D3D presentation",Color::Muted,monitorAdapter.interval==D3DPRESENT_INTERVAL_IMMEDIATE?"Immediate":monitorAdapter.interval?"Interval "+std::to_string(monitorAdapter.interval):"Driver default");
             ImGui::EndTable();
         }
-        if(!compact&&timing.frame.effectFamilyTiming){
-            bool showFamilies=false;
-            if(ImGui::BeginTable("monitor-family-header",2,ImGuiTableFlags_SizingStretchProp)){
-                ImGui::TableSetupColumn("header",ImGuiTableColumnFlags_WidthStretch);
-                ImGui::TableSetupColumn("reset",ImGuiTableColumnFlags_WidthFixed,buttonWidth("Reset"));
-                ImGui::TableNextRow();
-                ImGui::TableSetColumnIndex(0);
-                showFamilies=ImGui::CollapsingHeader("Cost by family");
-                ImGui::TableSetColumnIndex(1);
-                bool hasMax=false;
-                for(unsigned i=0;i<P::FamilyCostCount;++i)if(familyGpuMaxMs[i]>0||familyCpuMaxMs[i]>0)hasMax=true;
-                ImGui::BeginDisabled(!hasMax);
-                if(ImGui::Button("Reset##family-max")){familyGpuMaxMs={};familyCpuMaxMs={};}
-                ImGui::EndDisabled();
-                Index::hint("Reset GPU MAX and CPU MAX values.");
-                ImGui::EndTable();
-            }
-            if(showFamilies&&ImGui::BeginTable("monitor-families",5,ImGuiTableFlags_SizingStretchProp)){
-                ImGui::TableSetupColumn("Family",ImGuiTableColumnFlags_WidthStretch);
-                const float valueWidth=ImGui::CalcTextSize("000.00 ms").x;
-                const auto column=[&](const char* name){ImGui::TableSetupColumn(name,ImGuiTableColumnFlags_WidthFixed,valueWidth);};
-                column("GPU");column("CPU");column("GPU MAX");column("CPU MAX");
-                ImGui::TableHeadersRow();
-                for(unsigned i=0;i<P::FamilyCostCount;++i){
-                    const auto cost=[&](bool known,double ms){return known&&ms>=0&&std::isfinite(ms)?metric(ms," ms",2):std::string("n/a");};
-                    const auto cell=[](int index,const std::string& text){ImGui::TableSetColumnIndex(index);ImGui::TextUnformatted(text.c_str());};
-                    row(P::familyName(P::Family(i)),Color::Muted,cost(familyGpuFresh,timing.frame.effectsGpuByFamilyMs[i]));
-                    cell(2,cost(familyCpuFresh,timing.frame.effectsCpuByFamilyMs[i]));
-                    cell(3,cost(familyGpuMaxMs[i]>0,familyGpuMaxMs[i]));
-                    cell(4,cost(familyCpuMaxMs[i]>0,familyCpuMaxMs[i]));
-                }
-                ImGui::EndTable();
-            }
-        }
+        if(compact)familyPanel.observe(timing.frame,frameFresh);
+        else P::drawFamilyPanel(familyPanel,timing.frame,frameFresh);
         if(hardware.gpuName[0])ImGui::TextWrapped("%s",hardware.gpuName);if(hardware.cpuName[0])ImGui::TextWrapped("%s",hardware.cpuName);
         if(!compact){
             ImGui::TextDisabled("%u frame intervals | hardware 1 Hz",timing.samples);
@@ -1515,7 +1477,7 @@ struct SettingsPanel::State : Index::PanelUI {
     void performanceMonitor(){
         engineLink();
         ImGui::Checkbox("Show compact HUD while settings are closed (this session)",&monitoringHud);
-        ImGui::SameLine();if(ImGui::Button("Reset samples")){NorthlightPerformance::store().reset(monitorAdapter.owner);timing={};monitorReadAt=0;}
+        ImGui::SameLine();if(ImGui::Button("Reset samples")){NorthlightPerformance::store().reset(monitorAdapter.owner);familyPanel.reset();timing={};monitorReadAt=0;}
         monitorContents(false);
         namespace M=NorthlightMemoryProfile;
         const uint64_t now=M::nowMs();
@@ -2501,7 +2463,7 @@ void SettingsPanel::performanceDevice(IDirect3DDevice9* device){
 }
 void SettingsPanel::performanceAdapter(const NorthlightPerformance::Adapter& info){
     if(s->monitorAdapter.owner==info.owner&&s->monitorAdapter.luid==info.luid&&s->monitorAdapter.vendor==info.vendor&&s->monitorAdapter.device==info.device&&s->monitorAdapter.window==info.window){s->monitorAdapter=info;return;}
-    s->hardwareSampler.reset();s->monitorAdapter=info;s->monitorReadAt=0;s->hardware={};s->timing={};
+    s->hardwareSampler.reset();s->monitorAdapter=info;s->monitorReadAt=0;s->hardware={};s->timing={};s->familyPanel.reset();
 }
 bool SettingsPanel::hudEnabled()const{return s->monitoringHud;}
 void SettingsPanel::calibrationAvailable(bool available){s->calibrationBackendReady=available;}

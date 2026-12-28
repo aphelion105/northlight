@@ -1,8 +1,27 @@
+// Presentation has a separate command buffer and a fence per image. Keep the
+// queries on that same lifetime, outside the world's budget and trace slots.
+struct HdrWsiTimer {
+    static constexpr unsigned Capacity=16;
+    VkQueryPool pool=VK_NULL_HANDLE;
+    const char* names[Capacity]{};   // stockhdr pass names are string literals
+    uint64_t issuedAt=0;
+    unsigned count=0;
+    bool attempted=false,overflow=false;
+
+    int reserve(const char* name){
+        if(!issuedAt)return -1;
+        if(count==Capacity){overflow=true;return -1;}
+        names[count]=name;
+        return int(2*count++);
+    }
+};
+
 // The display swapchain and the client's SDR images have the same indices.
 // Only the driver-owned images may ever enter PRESENT_SRC_KHR.
 struct HdrWsiImage {
     HostTarget proxy;
     HostFrame frame;
+    HdrWsiTimer timer;
     VkCommandBuffer command=VK_NULL_HANDLE;
     VkSemaphore done=VK_NULL_HANDLE;
     VkFence fence=VK_NULL_HANDLE;
@@ -21,6 +40,7 @@ struct HdrWsiState {
     uint32_t family=VK_QUEUE_FAMILY_IGNORED;
     std::atomic<float> peak{0.f};
     std::atomic<bool> failed{false};
+    NorthlightPerformance::EffectDetails timings;   // hostLock, consumed on the next present
     // The client may present on index 1 of the same graphics family.
     bool multipleQueues=false;
     std::atomic<VkSemaphore> timeline{VK_NULL_HANDLE};
