@@ -436,7 +436,9 @@ float3 WithCaustics(float2 pixel, float3 color, float3 spot, float4 level)
         return color;
     float reaches = CausticFacing(pixel);
 #if !defined(NORTHLIGHT_D3D11_REGISTERS) && !defined(SLIME_UNDERSIDE)
-    if (cCausticMaps.x != 0.0)
+    if (cCausticMaps.w > 0.5)
+        reaches *= tex2Dlod(sBounceNear, float4((pixel + 0.5) * cTexelGrid.xy, 0, 0)).r;
+    else if (cCausticMaps.x != 0.0)
         reaches *= lerp(1.0, CausticVisibility(spot - cViewToWorld3.xyz, 1.0), cCausticMaps.z);
 #endif
     return color + color * reaches * CausticsAt(spot, level.r - spot.z, level.r, cGroundInfo.w) * cSunColor.rgb;

@@ -1,5 +1,6 @@
 // Ground-field hosts keep the nearest liquid level in B and its validity in A.
 // Caster rows transform camera-relative positions to clip coordinates.
+#define CAUSTIC_ACTOR_MAP
 #include "water_common.hlsli"
 
 float4 cCausticField : register(c57);  // origin, reciprocal width, unused
@@ -46,7 +47,7 @@ float CausticCoverage(float2 pixel)
 
 float SourceVisibility(float3 here)
 {
-    return CausticVisibility(here, 0.0);
+    return min(CausticVisibility(here, 0.0), ActorCausticVisibility(here));
 }
 
 #include "caustic_bounce.hlsli"

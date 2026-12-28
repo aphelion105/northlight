@@ -1357,14 +1357,59 @@ float3 OpaqueNormal(float2 pixel, float3 here)
     return normal.x * cViewToWorld0.xyz + normal.y * cViewToWorld1.xyz + normal.z * cViewToWorld2.xyz;
 }
 
+#if defined(NORTHLIGHT_WATER_SHADOWS) || defined(CAUSTIC_ACTOR_MAP)
+// The near cascade may omit characters replayed into the fine map.
+#ifdef NORTHLIGHT_WATER_SHADOWS
+Texture2D<float> actorCausticDepth : register(t32);
+#define cActorX nlRegisters[187]
+#define cActorY nlRegisters[188]
+#define cActorZ nlRegisters[189]
+#define cActorSign nlRegisters[186].y
+#else
+sampler2D sBounceActor : register(s5);
+float4 cActorX : register(c66);
+float4 cActorY : register(c67);
+float4 cActorZ : register(c68);
+float4 cActorInfo : register(c69);
+#define cActorSign cActorInfo.x
+#endif
+
+float ActorCausticVisibility(float3 here)
+{
+    if (cActorSign == 0.0)
+        return 1.0;
+    float4 v = float4(here, 1.0);
+    float3 q = float3(dot(v, cActorX), dot(v, cActorY), dot(v, cActorZ));
+    if (any(abs(q.xy) >= 0.99) || q.z <= 0.0 || q.z >= 1.0)
+        return 1.0;
+    float bias = (0.15 + 3.0 / (1024.0 * length(cActorX.xyz))) * length(cActorZ.xyz);
+    float2 at = (q.xy * 0.5 + 0.5) * 1024.0 - 0.5;
+    float lit = 0.0;
+    [unroll] for (int i = 0; i < 4; ++i)
+    {
+        float2 offset = float2(i % 2, i / 2);
+        float2 tap = floor(at) + offset;
+#ifdef NORTHLIGHT_WATER_SHADOWS
+        float depth = actorCausticDepth.Load(int3(tap, 0));
+#else
+        float depth = tex2Dlod(sBounceActor, float4((tap + 0.5) / 1024.0, 0, 0)).r;
+#endif
+        float2 weight = 1.0 - abs(frac(at) - offset);
+        lit += (depth - q.z) * cActorSign > bias ? 0.0 : weight.x * weight.y;
+    }
+    return lit;
+}
+#endif
+
 #ifdef NORTHLIGHT_WATER_SHADOWS
 Texture2D<float> nearCausticDepth : register(t30);
 Texture2D<float> farCausticDepth : register(t31);
 
 float CausticShadow(float3 world)
 {
+    float actor = ActorCausticVisibility(world - cViewToWorld3.xyz);
     if (nlRegisters[186].x < 0.5)
-        return 1.0;
+        return actor;
     float4 v = float4(world - cViewToWorld3.xyz, 1);
     [unroll] for (int i = 0; i < 2; ++i)
     {
@@ -1375,10 +1420,10 @@ float CausticShadow(float3 world)
             int3 texel = int3((p.xy * 0.5 + 0.5) * 1024, 0);
             float caster = i == 0 ? nearCausticDepth.Load(texel) : farCausticDepth.Load(texel);
             float bias = (0.15 + 3.0 / (1024 * length(nlRegisters[base].xyz))) * length(nlRegisters[base+2].xyz);
-            return caster + bias >= p.z;
+            return caster + bias >= p.z ? actor : 0.0;
         }
     }
-    return 1.0;
+    return actor;
 }
 #endif
 
