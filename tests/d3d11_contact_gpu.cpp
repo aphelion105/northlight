@@ -1366,7 +1366,7 @@ static void testTerrainPuddles(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Cont
     c[16][0]=c[17][1]=1;c[18][2]=-1;c[19][2]=4;c[19][3]=1;
     c[14][2]=1;c[43][0]=c[43][1]=-32;c[43][2]=1.f/64;c[43][3]=GroundMap::kCellSize;c[45][3]=-1;
     constexpr float alpha=77.f/255.f;
-    const float clear[]={.5f,.5f,.5f,alpha};
+    const float clear[]={128.f/255.f,128.f/255.f,128.f/255.f,alpha};
     const D3D11_VIEWPORT viewport{0,0,float(w),float(h),0,1};
     auto measure=[&](float wetness,ID3D11ShaderResourceView *shadow=nullptr) {
         ctx->ClearRenderTargetView(out.rtv.Get(),clear);
@@ -1399,6 +1399,10 @@ static void testTerrainPuddles(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Cont
     // Look up at a pier from just above the water, with no water visible.
     shader={};
     check(shader.init(dev,bytes_TideglassCausticBounce),"Caustic bounce shader");
+    auto &rt=blend.RenderTarget[0];
+    rt.BlendEnable=TRUE;rt.SrcBlend=D3D11_BLEND_DEST_COLOR;rt.DestBlend=D3D11_BLEND_ONE;
+    rt.SrcBlendAlpha=rt.DestBlendAlpha=D3D11_BLEND_ONE;rt.BlendOp=rt.BlendOpAlpha=D3D11_BLEND_OP_ADD;
+    check(SUCCEEDED(dev->CreateBlendState(&blend,rgb.ReleaseAndGetAddressOf())),"Modulate pier lighting");
     const float cell[]={0,1,3.8f,1};
     ctx->UpdateSubresource(ground.texture.Get(),0,nullptr,cell,sizeof cell,0);
     c[6][2]=c[11][2]=c[11][3]=c[15][2]=c[15][3]=1;
@@ -1408,7 +1412,9 @@ static void testTerrainPuddles(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Cont
     c[20][3]=0;
     check(!measure(0,depth.srv.Get()),"Zero caustic gain preserves the pier");
     c[20][3]=1;
-    check(measure(0,depth.srv.Get())>32,"Offscreen water lights the pier");
+    const auto lit=measure(0,depth.srv.Get());
+    std::printf("Caustic bounce: %u pier pixels lit by offscreen water\n",lit);
+    check(lit>32,"Offscreen water lights the pier");
     check(!measure(0,ground.srv.Get()),"Shadowed water cannot light the pier");
 }
 
