@@ -4,6 +4,7 @@
 #include "tideglass_reflection_cell.hlsli"
 #include "reflection_visibility.hlsli"
 #include "water_screen_reflection.hlsli"
+#include "tideglass_cloud_reach.hlsli"
 #ifdef NORTHLIGHT_STATIC_MIRROR
 #include "tideglass_static_mirror.hlsli"
 #endif
@@ -97,6 +98,16 @@ bool actorCovered(float3 origin, float3 direction, float reach)
 }
 #endif
 
+#ifdef NORTHLIGHT_STATIC_MIRROR
+// Where ReflectionVisibility reaches zero, with a yard to spare. Fog clouds still need every hit within their own reach.
+float visibleReach(LiquidSurface surface)
+{
+    if (!(cFogRange.y > cFogRange.x && cFogRange.y > 0.0)) return cReflectionTuning.w;
+    const float along = abs(dot(surface.toCamera, cViewToWorld2.xyz));
+    return max(kCloudReach, cFogRange.y / max(along, 1.0e-4) - surface.distance + 1.0);
+}
+#endif
+
 float4 packedReflection(float3 color, float producer, float distance, float visibility)
 {
     const uint3 rgb = uint3(saturate(color) * 255.0 + .5);
@@ -124,7 +135,8 @@ float4 main(float4 raster : SV_Position) : SV_Target0
 #ifdef NORTHLIGHT_STATIC_MIRROR
     const float sceneReach = cReflectionTuning.w;
     float3 cached;
-    float cachedDistance = sceneReach;
+    float cachedDistance = min(sceneReach, visibleReach(surface));
+    if (screenHit) cachedDistance = min(cachedDistance, distance);
     bool shipsComplete;
     const bool shipHit = traceShips(origin, direction, cachedDistance, cached, shipsComplete);
     if (shipHit && cachedDistance + .12 < distance) screenNearest = false;

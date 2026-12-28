@@ -506,6 +506,7 @@ unsigned hostTimingPeriod(){
 }
 void hostLogTiming(Device* dev,const char* when){
     auto& t=dev->host.timer;
+    if(!NorthlightDiagnostics::enabled()&&!hostTimingRequested()){t.totals.clear();t.frames=0;}
     if(t.totals.empty())return;
     std::string line;char item[96];
     for(const auto& e:t.totals){snprintf(item,sizeof item,"%s%s %.3f",line.empty()?"":", ",e.name,e.ms/double(e.n));line+=item;}
@@ -593,10 +594,7 @@ void hostBeginFrame(Device* dev,VkCommandBuffer cb){
     dev->CmdResetQueryPool(cb,t.pool,t.slot*HostTimer::Stages*2,HostTimer::Stages*2);
     dev->CmdSetEvent(cb,reset,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
     t.used[t.slot]=0;t.overflow[t.slot]=false;t.open=true;
-    if(++t.frames>=hostTimingPeriod()){
-        if(NorthlightDiagnostics::enabled()||hostTimingRequested())hostLogTiming(dev,"periodic");
-        else{t.totals.clear();t.frames=0;}
-    }
+    if(++t.frames>=hostTimingPeriod())hostLogTiming(dev,"periodic");
 }
 // Returns the stage's query index, or -1 when timing is off or the slot is full. Under hostLock.
 int hostStageBegin(Device* dev,VkCommandBuffer cb,const char* name,nlvk::Family family){

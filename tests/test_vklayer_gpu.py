@@ -64,8 +64,8 @@ assert (fresh_root / 'northlight-renderer.ini').is_file()
 assert 'GATE evidence=none accepted=AO and bloom, Sky, haze, celestial and colour, Fog and atmosphere, Directional shadows' in log, log[-800:]
 assert pixels[47][47] == WHITE and pixels[100][208] == WHITE and pixels[10][300] == WHITE
 
-# Diagnostics=0 leaves the per-object and repeated trace lines out of the log. Startup, settings and one-off lines stay.
-TRACES = ('PIPELINE ', 'PIPELINE_LAYOUT ', 'RENDER_PASS ', 'FRAMEBUFFER ', 'IMAGE ')
+# Diagnostics=0 leaves the per-object, repeated trace and timing lines out of the log. Startup, settings and one-off lines stay.
+TRACES = ('PIPELINE ', 'PIPELINE_LAYOUT ', 'RENDER_PASS ', 'FRAMEBUFFER ', 'IMAGE ', 'EFFECTS gpu ms ', 'PACING ')
 _, quiet_log = run(3, True, quality={'Diagnostics': 0})
 _, traced_log = run(3, True, quality={'Diagnostics': 1})
 quiet, traced = ([line.split('] ', 1)[-1] for line in text.splitlines()] for text in (quiet_log, traced_log))

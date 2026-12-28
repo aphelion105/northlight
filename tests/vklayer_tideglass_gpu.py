@@ -1624,9 +1624,9 @@ def check_tideglass_reflection_sources(run_parallel, write_world_geometry, fixtu
 
 
 def check_tideglass_reflection_scenery(run_parallel, write_world_geometry, fixture_dir, root):
-    """Cached scenery off the screen: how far it reaches, and indoor models only on request."""
-    def case(name, wall, category=2, geometry=None, **settings):
-        """A cached wall this many yards ahead. The visible one stands too far off to reflect."""
+    """Cached scenery off the screen: how far it reaches, also in fog, and indoor models only on request."""
+    def case(name, wall, category=2, geometry=None, fog=5000, **settings):
+        """A cached wall this many yards ahead. The visible one stands too far off to reflect. Fog hides all beyond `fog` yards."""
         home = root / name
         stage_layer(fixture_dir, home / 'layer')
         write_world_geometry(*(geometry or ([(wall, -wall, -.8), (wall, wall, -.8), (wall, wall, wall), (wall, -wall, wall)],
@@ -1636,7 +1636,8 @@ def check_tideglass_reflection_scenery(run_parallel, write_world_geometry, fixtu
         (home / 'water.ini').write_text('[Water]\n' + ''.join(f'{k} = {v}\n' for k, v in settings.items()), encoding='ascii')
         return 3, dict(directory=home / 'layer', settings_root=home, water_scene='reflection-pools', haze_scene='tideglass-surface', ao_strength=0,
                        haze=0, depth_max=1, actor_occlusion=False,
-                       test_env={'NORTHLIGHT_VKLAYER_EVIDENCE': 'Tideglass', 'NORTHLIGHT_TEST_REFLECTION_WALL': '900'})
+                       test_env={'NORTHLIGHT_VKLAYER_EVIDENCE': 'Tideglass', 'NORTHLIGHT_TEST_REFLECTION_WALL': '900',
+                                 'NORTHLIGHT_TEST_FOG_END': str(fog)})
 
     reaches = {470: (True, True, True), 520: (True, False, True), 700: (False, False, True), 860: (False, False, False)}
     cases = {(wall, reach): case(f'wall-{wall}-{reach}', wall, ReflectionDistance=reach) for wall in reaches for reach in (0, 1, 2)}
@@ -1648,6 +1649,8 @@ def check_tideglass_reflection_scenery(run_parallel, write_world_geometry, fixtu
         return ([(x, -10 - .005 * i, z) for i in range(count) for x, z in ((-400, -200), (400, -200), (0, 500))],
                 [(3 * i, 3 * i + 1, 3 * i + 2, 0) for i in range(count)])
     cases |= {('walls', count): case(f'walls-{count}', 38, geometry=walls(count)) for count in (1, 12000)}
+    cases |= {('fog', wall, debug): case(f'fog-{wall}-{debug}', wall, fog=300, ReflectionDebug=debug)
+              for wall in (240, 470, 860) for debug in (0, 1)}
     results = dict(zip(cases, run_parallel(list(cases.values()))))
     image = {name: result[0] for name, result in results.items()}
 
@@ -1662,6 +1665,10 @@ def check_tideglass_reflection_scenery(run_parallel, write_world_geometry, fixtu
     # Walls hidden behind the first one must not use up the steps a ray may take.
     found = {count: hits(('walls', count)) for count in (1, 12000)}
     assert found[1] > 200 and image['walls', 1] == image['walls', 12000], (found, results['walls', 12000][1][-2400:])
+    # Rays end where the fog hides everything they could still meet, and the picture stays the same.
+    found = {wall: hits(('fog', wall, 1)) for wall in (240, 470)}
+    assert found[240] > 200 and not found[470], (found, results['fog', 470, 1][1][-2400:])
+    assert image['fog', 240, 0] != image['fog', 860, 0] and image['fog', 470, 0] == image['fog', 860, 0]
     log = results[470, 1][1]
     assert 'reach=480 of 480 details=0' in log and 'details=1' in results['indoor', 38, 1][1], log[-2400:]
     print('Tideglass reflection scenery: cached walls reached to 480, 528 and 816 yards; indoor models only nearby and on request; '
@@ -1745,18 +1752,24 @@ def check_tideglass_budget(run_parallel, write_world_geometry, fixture_dir, root
               for percent, level in ((100, 1), (100, 2), (100, 3), (75, 3), (50, 2))}
     cases['busy'] = case('busy', ao_strength=60, haze=50, bloom=1, worldfog=1, fogclouds=1, godrays=1, catalogue_lamps=1,
                          static_shadows=60)
+    cases['debug'] = case('debug', tideglass_reflection_view=1)
     results = dict(zip(cases, run_parallel(list(cases.values()))))
     image = {name: result[0] for name, result in results.items()}
     assert image[100, 0] != image[75, 0] != image[50, 0] != image[100, 0], 'ReflectionResolution does not change this scene'
     for (percent, level), traced in {(100, 1): 100, (100, 2): 75, (100, 3): 50, (75, 3): 50, (50, 2): 50}.items():
         assert image[percent, level] == image[traced, 0], f'budget level {level} at {percent}% does not trace at {traced}%'
 
+    def passes(log):
+        timed = re.search(r'EFFECTS gpu ms per pass \(device destroyed, .*?\): (.*)', log)[1]
+        return {item.rsplit(' ', 1)[0] for item in timed.split(', ')}
+
     log = results['busy'][1]
-    timed = re.search(r'EFFECTS gpu ms per pass \(device destroyed, .*?\): (.*)', log)[1]
-    names = {item.rsplit(' ', 1)[0] for item in timed.split(', ')}
+    names = passes(log)
     missing = {'Tideglass static mirror', 'atmosphere composite', 'horizon haze', 'bloom composite'} - names
     assert not missing, f'{sorted(missing)} not timed among {len(names)} passes'
     assert 'EFFECTS gpu timing is full' not in log, log[-2400:]
+    hit = 'Tideglass reflection hit'
+    assert hit not in names and hit in passes(results['debug'][1]), 'only the reflection debug views read what the rays met'
     print(f'Tideglass budget: levels 2 and 3 trace at 75 and 50 percent; all {len(names)} kinds of pass in a busy frame are timed')
 
 
