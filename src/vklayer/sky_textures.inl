@@ -637,6 +637,8 @@ SkyLayersFrameResult drawSkyLayersAndForeverDome(
             rows[1][2] = 1.f;
             std::memcpy(&rows[2], state.inverseView, sizeof state.inverseView);
             rows[10][3] = 1.f; // DiscPolicy.w = 1: sky-depth guard (rawDepth >= 1 - 1/16777216)
+            const auto ribbon = NorthlightAurora::style(state.map, s.aurora, state.sky, state.dayFraction, s.foreverCelestial);
+            rows[49][0] = ribbon.gain > 0.f ? 1.f : 0.f;
             for (unsigned i = 0; i < 6; ++i) {
                 rows[51 + i][0] = sky.environment.sky.color[i][0];
                 rows[51 + i][1] = sky.environment.sky.color[i][1];

@@ -3230,7 +3230,7 @@ private:
         auto* layers=skyLayers.texture(frame);if(!layers&&!menu)return;
         D3DSURFACE_DESC desc{};D3DVIEWPORT9 vp{};
         if(!fullViewport(desc,&vp,true)||!hdrBackTarget()||
-           NorthlightWorldDrawDomain::classify(worldMinDepth,worldMaxDepth,vp.MinZ,vp.MaxZ)==NorthlightWorldDrawDomain::Band::Sky)return;
+           (!auroraDrawProven&&NorthlightWorldDrawDomain::classify(worldMinDepth,worldMaxDepth,vp.MinZ,vp.MaxZ)==NorthlightWorldDrawDomain::Band::Sky))return;
         // Close the sky before the first native foreground draw. Never replace
         // its background underneath names, particles or native scene grading.
         // Menu backdrops can draw last without depth writes (Death Knight ice).
@@ -3314,16 +3314,17 @@ private:
         }
     }
     void auroraObserve(){
-        // The baseline HDR fix does not depend on the twilight gate or a GI
-        // publication. The added E requires a complete proven source family.
+        // The visible pass requires a proven asset batch. Only the light field
+        // needs a complete family from the asynchronous geometry collector.
         float identity[16]{};for(unsigned i=0;i<4;++i)identity[i*5]=1;
         NorthlightAuroraNative::Packet packet;
         const bool geometry=auroraCameraValid&&auroraSources.collecting();
         if(!NorthlightAuroraNative::Reader::read(ext,spellArgs,geometry?auroraInverse:identity,packet,geometry)||
            packet.assetBatch==~0u||!auroraRenderer.prepare(ext))return;
         auroraDrawProven=true;
-        auroraDrawIntensity=auroraStyle.intensity;
-        if(auroraSources.owns(packet.assetBatch,packet.drawGroup))auroraDrawScale=NorthlightAuroraSource::emissionScale(auroraStyle);
+        const auto display=NorthlightAuroraSource::display(auroraStyle);
+        auroraDrawIntensity=display.intensity;
+        auroraDrawScale=display.emission;
         if(geometry){const auto group=packet.drawGroup;auroraSources.observe(group,std::move(packet));}
     }
     template<class Draw> HRESULT auroraNativeDraw(Draw submit){
@@ -3559,6 +3560,13 @@ private:
         }
         requireRaw();
         if(!skyLayers.prepare(ext,&stateBlocks))role=Role::Unknown;
+        else if(auroraDrawProven&&!menuScene){
+            // Preserve the additive ribbon even when a procedural gradient
+            // supplied only transmission. A later replacement would blend
+            // the already saturated foreground back into the palette.
+            composeSkyBackground();
+            role=Role::Foreground;
+        }
     }
     template<class Draw> void skyLayersReplay(NorthlightSkyComposition::Role role,bool accepted,Draw draw){
         if(role==NorthlightSkyComposition::Role::Unknown||role==NorthlightSkyComposition::Role::Native||!accepted)return;

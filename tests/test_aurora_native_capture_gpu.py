@@ -97,8 +97,8 @@ def stage(assets, target, external, hal):
     pixel = next(code for i, _, code in variants(bls) if i == 0)
     declaration = b''.join(struct.pack('<HH4B', *values) for values in reference['declaration'])
     assert digest(pixel) == reference['ps_sha256'] and digest(declaration) == reference['declaration_sha256']
-    # The x86 control uses the historical rigid program. x64 must admit both
-    # layouts in a single process, including the captured indexed program.
+    # Both architectures verify both layouts. Start with the rigid control
+    # on x86 and with the captured indexed program on x64.
     vertex = programs[18 if fp.test_arch() == 'x64' else 8]
     if external:
         vertex = (external / 'aurora-0-vs.bin').read_bytes()
@@ -203,7 +203,7 @@ try:
                 (folder / 'run.log').write_text(run.stdout + run.stderr)
                 print(label, name, run.returncode, run.stdout + run.stderr, flush=True)
                 run.check_returncode()
-                n = 2220 if fp.test_arch() == 'x64' else 0
+                n = 2220
                 assert f'AURORA_GEOMETRY_PASS vertices=6888 nonzeroIndices={n} ' in run.stdout
                 assert f'AURORA_FILTER_PASS mag={2 if hal else 3} mismatchesRejected=10 ' in run.stdout
                 assert 'AURORA_PIXEL_PASS cases=1152 ' in run.stdout
@@ -213,7 +213,7 @@ try:
                     mean = float(re.search(r'greenHemisphereMean=(\S+)', run.stdout)[1])
                     # With the HAL constant banks and the original equal-filter
                     # state the pre-fix reader produced .299659759 on all backends.
-                    expected = .299659759 if hal else .299668461 if n else .279004782
+                    expected = .299659759 if hal else .299668461 if fp.test_arch() == 'x64' else .279004782
                     assert abs(mean - expected) < 1e-6
                 results.append(dict(source=label, backend=name, result=run.stdout))
 finally:

@@ -1,7 +1,7 @@
 {
-  "source_sha256": "802dc88f79fcfe594de57e53f66c2806333b592001cc907078917df98b18864c",
+  "source_sha256": "5329ba6d09b31ed9191ba582c7f8ee9e32a4c59bd0e803a75f1c083ce5f9c37e",
   "sources": {
-    "celestial_disc_effects.hlsl": "802dc88f79fcfe594de57e53f66c2806333b592001cc907078917df98b18864c",
+    "celestial_disc_effects.hlsl": "5329ba6d09b31ed9191ba582c7f8ee9e32a4c59bd0e803a75f1c083ce5f9c37e",
     "celestial_glare_profile.hlsli": "87a83e1ad2179e2aa6f5958aa7da06bd0a4622fc7d8bffeb0dccd0af1a37e79d"
   },
   "compiler": "Microsoft d3dcompiler_47 10.0.26100.9457 IEEE strict",

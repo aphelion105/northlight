@@ -4552,13 +4552,26 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     const bool worldFog=s.worldFog&&outdoorFog;
     const auto tracked=[&]{return outdoorWeather(dev,state,weather,s.weatherMemory);};
     const float fogStorm=worldFog?NorthlightWeather::stormWeight(tracked(),s.weather):0.f;
-    const auto atmosphere=worldFog?atmosphereProfile(dev,state,fogStorm):NorthlightForever::Frame{};
+    auto atmosphere=worldFog?atmosphereProfile(dev,state,fogStorm):NorthlightForever::Frame{};
+    // Resolve expansion fog before selecting the regional fallback. The table
+    // contains no authored volume for Outland or Northrend. The sky resolver
+    // already samples their area tiles and owns the cross-zone transition.
+    const bool resolveEarly=worldFog&&s.skyParity&&s.fogParity&&!atmosphere.valid&&
+        (!std::strcmp(state.map,"Expansion01")||!std::strcmp(state.map,"Northrend"));
+    nlvk::SkyFrame skyFrame;
+    if(resolveEarly){
+        skyFrame=resolveLayerSkyFrame(dev,state,s,fogStorm);
+        if(skyFrame.valid&&skyFrame.environment.valid)atmosphere=skyFrame.environment;
+    }
     const bool cloudsWanted=s.fogClouds&&s.fogCloudDensity;
     const bool skyClouds=s.skyClouds&&s.skyCloudCoverage&&outdoorSky;
     const bool celestial=s.celestialEffects&&outdoorSky&&submerged.depth<=0.f;
     const bool regionalWanted=s.regionalFog&&!atmosphere.valid;
     const auto local=(regionalWanted||cloudsWanted)&&outdoorFog?fogTerrain(dev,state):nullptr;
-    const bool regional=regionalWanted&&local,clouds=cloudsWanted&&local;
+    // The expansion fallback already describes these local banks. Preserve
+    // independent banks on table-driven maps, including their reflections.
+    const bool expansionVolume=resolveEarly&&atmosphere.valid;
+    const bool regional=regionalWanted&&local,clouds=cloudsWanted&&local&&!expansionVolume;
     const bool catalogueMedium=s.catalogueFog&&s.lights.limit&&(atmosphere.valid||regional);
     // Equipment lights (step 10) and sky lightning flashes (sky slice step 8): read outside hostLock before selection.
     EquipmentRead equipmentRead;
@@ -4574,7 +4587,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     // Lamp fog (Fog family only) takes the whole selection; drawCatalogueFog draws it in chunks of CatalogueLamps::Capacity.
     NorthlightCelestial::Context orbit;
     if((probeGiEnabled||atmosphere.valid)&&s.foreverCelestial&&s.celestialEffects&&
-       NorthlightCelestial::fromWorldClock(state.dayFraction,state.map,orbit))
+       NorthlightCelestial::fromWorldClock(state.dayFraction,state.map,orbit,atmosphere.valid))
         NorthlightCelestial::resolveRendererSky(orbit,state.direct,true,state.map);
     const float probeDirectScale=NorthlightCelestial::probeDirectWeight(orbit);
     // Also without water in view: a wall can show the light of a canal behind the camera.
@@ -4584,7 +4597,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         (s.skyParity&&(worldLighting||(s.staticShadows&&outdoorFog)))?
         tracked():NorthlightWeather::State{};
     const auto climate=NorthlightWeatherEffects::derive(trackedWeather,1,s.rainFog);
-    nlvk::SkyFrame skyFrame=s.skyParity?resolveLayerSkyFrame(dev,state,s,NorthlightWeather::stormWeight(trackedWeather,s.weather)):nlvk::SkyFrame{};
+    if(s.skyParity&&!resolveEarly)skyFrame=resolveLayerSkyFrame(dev,state,s,NorthlightWeather::stormWeight(trackedWeather,s.weather));
     const double skyNowSec=GetTickCount64()*.001;
     if(s.skyParity&&skyFrame.valid)pollSkyVisibility(dev,skyFrame,skyNowSec,NorthlightWeather::stormWeight(trackedWeather,s.weather&&s.rainFog));
     const bool shadowSourceReady=s.skyParity&&skyFrame.valid?(skyFrame.sourceActive[0]||skyFrame.sourceActive[1]):(state.lightDirection[2]>.15f);
@@ -4910,8 +4923,12 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
                                                          localFog?&lampField:nullptr,fog,&skyFrame,
                                                          shafts.cloud,&lampScaled)){
         if(lampField){
-            lampProfile=fog?&lampScaled:&atmosphere;
             lampMedium.night=NorthlightRegionalFog::nightFactor(state.dayFraction);
+            if(!fog){
+                lampScaled=atmosphere;
+                NorthlightImportedFog::scaleLayers(lampScaled,NorthlightImportedFog::Medium{1.f,1.f,1.f},1.f-lampMedium.night);
+            }
+            lampProfile=&lampScaled;
         }
         if(!dev->worldFogActive.exchange(true))logf("WORLDFOG active map=%s ground=%.2f weather=%.3f",state.map,state.fogGround,fogStorm);
         record(cb,"NORTHLIGHT_WORLD_FOG_PASS");

@@ -45,7 +45,6 @@
 #if defined(_WIN32) && defined(__i386__)
         a.projected=false;
 #endif
-        for(auto& layer:a.imported.layer)layer.p[1]*=1+(std::max(layer.p[2],0.f)-1)*layer.flag[0]*(1-(celestialValid?celestial.sunWeight:1.f));
         if(quality.localLights&&quality.localLightLimit){
         // 0.3.197: tracked selection. A camera jump (teleport), a long gap (F10 off, loading) or F12 debug snap the
         // factors without fades; a different map (and a rebuilt device, releasePointGPU) forgets the tracker.
@@ -119,7 +118,7 @@
         const float volumeHeightScale=importedMedium.heightScale;
         const float airFloor=NorthlightAtmosphere::air(c[31][3],airDensity,volumeHeightScale,c[32],c[22][3],wx.airExtinction()*denseDamp);
         a.airFloor=airFloor;
-        NorthlightImportedFog::scaleLayers(a.imported,importedMedium);
+        NorthlightImportedFog::scaleLayers(a.imported,importedMedium,celestialValid?celestial.sunWeight:1.f);
         // Extinction at each picked light for its glow in the fog: same ground
         // and air policy as the shader, evaluated at the light's own position.
         // 0.3.199 (fog clouds): the wind advances on the render thread's own clock (a gap or the first frame counts as 0, advance() clamps), the frame's

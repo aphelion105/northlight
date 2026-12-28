@@ -19,11 +19,7 @@ bool drawCatalogueFog(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk
     std::copy_n(state.position,3,inverseView+12);
 
     NorthlightForever::Frame profile;
-    if(imported){
-        profile=*imported;
-        for(auto& layer:profile.layer)
-            layer.p[1]*=1.f+(std::max(layer.p[2],0.f)-1.f)*layer.flag[0]*medium.night;
-    }
+    if(imported)profile=*imported; // Already scaled for the current solar weight.
     const float gain=NorthlightLocalLightSelection::lampGains(medium.night).fog*climate.lampFogGain();
     const auto view=Scissor::view(inverseView,rows[1],rows[0][2],medium.nearStart,width,height);
     unsigned count=0,drawn=0;

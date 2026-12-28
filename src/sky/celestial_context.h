@@ -211,11 +211,15 @@ inline float surfaceKeyWeight(const Context& c,bool localSky){
     return coverage>0?coverage*belowHorizonFade(c):0.f;
 }
 
-inline bool fromWorldClock(float day,const char* map,Context& out){
-    if(!map||(std::strcmp(map,"Azeroth")&&std::strcmp(map,"Kalimdor")&&std::strcmp(map,"Northrend")))return false;
+inline bool fromWorldClock(float day,const char* map,Context& out,bool outlandProfile=false){
+    // Map 530 also hosts non-Outland starting areas. Require a matching
+    // atmospheric region before supplying the Outland solar clock.
+    const bool outland=outlandProfile&&map&&!std::strcmp(map,"Expansion01");
+    if(!map||(!outland&&std::strcmp(map,"Azeroth")&&std::strcmp(map,"Kalimdor")&&std::strcmp(map,"Northrend")))return false;
     const auto orbit=NorthlightCelestialOrbit::evaluateNative(day);
     if(!orbit.valid)return false;
     Context next;next.dayFraction=day;next.clockOnly=true;
+    if(outland){next.nativePlanets=false;next.lunarBody=false;}
     std::copy_n(orbit.sun.direction,3,next.sun.direction);
     std::copy_n(orbit.moon.direction,3,next.moon.direction);
     next.sun.nativeAngularRadius=float(NorthlightCelestialOrbit::kSunAngularRadius);

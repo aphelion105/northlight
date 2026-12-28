@@ -1,11 +1,11 @@
 #pragma once
 // The imported-fog medium and per-source constant bank, shared by every backend
 // that draws the Forever atmosphere. The profile scales the authored layers, then
-// each light source overwrites its own rows. D3D9 and the Vulkan layer both call
-// these so the two images agree.
+// each light source overwrites its own rows. All backends use the same medium.
 #include "forever_atmosphere.h"
 #include "celestial_profiles.h"
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 
 namespace NorthlightImportedFog {
@@ -20,9 +20,13 @@ inline Medium medium(const NorthlightCelestialProfiles::Profile& profile,float n
     return m;
 }
 
-inline void scaleLayers(NorthlightForever::Frame& frame,const Medium& m){
+// The layer's night response follows the resolved sun. The clock separately
+// interpolates the regional density and height in medium(). Apply each once.
+inline void scaleLayers(NorthlightForever::Frame& frame,const Medium& m,float sunWeight=1.f){
     if(!frame.valid)return;
+    const float night=std::isfinite(sunWeight)?1.f-std::clamp(sunWeight,0.f,1.f):0.f;
     for(auto& layer:frame.layer){
+        layer.p[1]*=1.f+(std::max(layer.p[2],0.f)-1.f)*layer.flag[0]*night;
         layer.p[1]*=m.airDensity;
         layer.p[3]/=m.heightScale;
         layer.p[6]/=m.heightScale;

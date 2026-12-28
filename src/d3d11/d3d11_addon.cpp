@@ -4,6 +4,7 @@
 #include "d3d11_contact.h"
 #include "d3d11_constant_ring.h"
 #include "atmosphere_parameters.h"
+#include "imported_fog_bank.h"
 #include "directional_shadow_parameters.h"
 #include "moon_cloud_field.h"
 #include "d3d11_shader_warmup.h"
@@ -1196,8 +1197,9 @@ void observeWorld(Device &s) {
             NorthlightNightFloor::nightAmbient(s.nightBrightness,weight,frame.sky.ambient,frame.world[19]);
         }
         if (s.planets) s.planets->profile=profile;
+        const bool profileReady=current && s.sky && s.sky->map==frame.scene.map && s.sky->lighting.valid;
         const bool celestial=s.fogCelestial && frame.hasSky && frame.camera &&
-            NorthlightCelestial::fromWorldClock(frame.sky.dayFraction,frame.scene.map,resolvedOrbit);
+            NorthlightCelestial::fromWorldClock(frame.sky.dayFraction,frame.scene.map,resolvedOrbit,profileReady);
         if (celestial) {
             NorthlightCelestial::resolveRendererSky(resolvedOrbit,frame.sky.direct,s.fogForever,frame.scene.map);
             NorthlightCelestialProfiles::applyDiscSize(profile,frame.sky.direct,resolvedOrbit);
@@ -1268,8 +1270,8 @@ void observeWorld(Device &s) {
             if (env.fogMap && resident.fog) {
                 frame.fogField=env.fogMap;
                 frame.fogLighting.froxels=s.fogFroxels;
-                const float density=NorthlightCelestialProfiles::fogDensity(profile,night)*profile.fogStrength;
-                const float height=NorthlightCelestialProfiles::fogHeightScale(profile,night);
+                const auto medium=NorthlightImportedFog::medium(profile,night);
+                const float density=medium.airDensity,height=medium.heightScale;
                 frame.world[21][0]=1; frame.world[21][1]=s.godrays?NorthlightAtmosphere::ShaftGain*profile.fogGain[0]:0; frame.world[21][2]=.38f; frame.world[21][3]=128;
                 std::fill_n(frame.world[22],3,1.f);
                 frame.world[27][0]=frame.world[27][3]=1;
@@ -1284,16 +1286,11 @@ void observeWorld(Device &s) {
                 const float sun=celestial?orbit.sunWeight:1.f,moon=celestial?orbit.moonWeight:0.f;
                 if (s.sky && s.sky->lighting.valid) {
                     frame.authoredFog=s.sky->lighting;
-                    for (auto &layer:frame.authoredFog.layer) {
-                        layer.p[1]*=density*(1+(std::max(layer.p[2],0.f)-1)*layer.flag[0]*(1-sun));
-                        layer.p[3]/=height; layer.p[6]/=height;
-                        if (layer.flag[1]>0) {layer.p[5]*=height; layer.p[7]*=height;}
-                    }
+                    NorthlightImportedFog::scaleLayers(frame.authoredFog,medium,sun);
                     float fogRows[38][4];
-                    NorthlightForever::constants(frame.authoredFog,fogRows,std::clamp(screen.farZ,128.f,4000.f),0);
-                    for (unsigned i=0;i<3;++i) fogRows[9][i]*=climate.discGain()*(1.f-climate.shadowSoften());
-                    NorthlightForever::rainAmbient(fogRows,climate.rain);
-                    fogRows[0][3]=NorthlightSpellFog::fieldAt(*resident.fog,eye[0],eye[1]).ground;
+                    NorthlightImportedFog::base(frame.authoredFog,screen.farZ,0.f,climate.rain,
+                        NorthlightSpellFog::fieldAt(*resident.fog,eye[0],eye[1]).ground,
+                        climate.discGain()*(1.f-climate.shadowSoften()),true,fogRows);
                     std::memcpy(frame.world[116],fogRows,sizeof fogRows);
                     frame.world[21][0]=2;
                 }

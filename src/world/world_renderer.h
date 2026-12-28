@@ -3609,6 +3609,10 @@ public:
         // The world clock remains authoritative when a skybox hides one of the native billboards.
         if(atmosphereDay<0&&global)atmosphereDay=global->dayFraction;
 #endif
+#if defined(_WIN64) && !defined(NORTHLIGHT_NATIVE_GX) && !defined(NORTHLIGHT_REPLAY_STAND)
+        const bool outlandClock=!celestialValid&&global&&!std::strcmp(map,"Expansion01");
+        if(outlandClock)atmosphereDay=global->dayFraction;
+#endif
         skyEnvironment=foreverAtmosphere.sample(map,context.camera,atmosphereDay,storm);
         if(!skyEnvironment.valid&&(!std::strcmp(map,"Expansion01")||!std::strcmp(map,"Northrend"))){
             std::shared_ptr<const PaletteRegion> region;
@@ -3616,6 +3620,10 @@ public:
             const auto& horizon=horizonHazeState;
             if(region&&region->map==map)skyEnvironment=NorthlightExpansionAtmosphere::sample(region->region,map,context.camera,atmosphereDay,storm,context.direct,context.ambient,
                 horizon.colorKnown&&horizon.map==map?horizon.color:nullptr);
+#if defined(_WIN64) && !defined(NORTHLIGHT_NATIVE_GX) && !defined(NORTHLIGHT_REPLAY_STAND)
+            if(outlandClock&&skyEnvironment.valid)
+                celestialValid=NorthlightCelestial::fromWorldClock(atmosphereDay,map,celestial,true);
+#endif
         }
         const auto atmosphereTick=NorthlightFrameParityClock::enabled()?visualTime():GetTickCount64();
         skyEnvironment=foreverTransition.update(skyEnvironment,map,context.camera,double(atmosphereTick)*.001);

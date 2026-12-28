@@ -257,6 +257,20 @@ float4 CelestialSkyPS(float2 uv:TEXCOORD0):COLOR0 {
     float3 replacement=any(layers.rgb>0)
         ? max(native-layers.rgb,0)+sky*transmission
         : lerp(native,sky,transmission);
+#ifdef NORTHLIGHT_LATE_SDR_SKY
+    // A late UNORM resolve can only recover the lower bound of a clipped
+    // additive channel. Subtracting the old gradient from a saturated green
+    // channel turns the ribbon magenta. Retain the highlight at the limit,
+    // tapering the correction below saturation and excluding the dome itself.
+    if(DiscSkyComposition.x>.5){
+        float3 added=saturate(native-layers.rgb);
+        // Use the other two components as evidence for the missing light.
+        // A flat saturated channel alone carries no ribbon detail.
+        float3 support=added.yzx+added.zxy;
+        float3 clipped=smoothstep(.80,1.0,native)*smoothstep(.0,1.0,support);
+        replacement+=max(native-replacement,0)*clipped;
+    }
+#endif
     // A menu sky is an early background fill. Write absolute linear colour in
     // HDR: subtracting resolved native colour would mix covered MSAA samples
     // into the uncovered samples at an existing silhouette.

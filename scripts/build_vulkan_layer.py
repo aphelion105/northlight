@@ -411,7 +411,7 @@ def compile_celestial_sky(tool, generated):
     adapter = '[[vk::binding(16, 0)]] cbuffer Regs {\n' + '\n'.join(
         f'    {decl} : packoffset({slot});' for decl, slot in registers
     ) + '\n};\n'
-    shared = adapter + source
+    shared = '#define NORTHLIGHT_LATE_SDR_SKY 1\n' + adapter + source
     compile_hlsl_fragment(tool, generated, 'celestial_sky_bg', shared, 'CelestialSkyPS', 'float4')
     compile_hlsl_fragment(tool, generated, 'moon_skybox_transmission', shared, 'MoonSkyboxTransmissionPS', 'float4')
     (generated / 'celestial_sky.h').write_text(
