@@ -40,6 +40,17 @@ static void check(bool valid,const char *message) { if (!valid) throw std::runti
 #include "d3d11_sky_cases.inl"
 #include "d3d11_native_shadow_case.inl"
 static void testConstantRing(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx) {
+    D3D11_BUFFER_DESC small{}; small.BindFlags=D3D11_BIND_CONSTANT_BUFFER; small.ByteWidth=256*16;
+    ComPtr<ID3D11Buffer> constants;
+    check(SUCCEEDED(dev->CreateBuffer(&small,nullptr,&constants)),"Create model constants");
+    Rows bank{},snapshot{};
+    bank.c[17][0]=1; bank.c[21][0]=7;
+    updateRows(constants.Get(),&bank,0,sizeof bank);
+    const float off[4]={};
+    updateRows(constants.Get(),off,17*16,16);
+    check(constantRows(constants.Get(),0,28,snapshot) && !snapshot.c[17][0] && snapshot.c[21][0]==7,
+          "Partial update removes a torch without altering neighbouring rows");
+    check(constantRows(constants.Get(),0,16,snapshot) && !snapshot.c[21][0],"A short binding cannot read an older bank");
     D3D11_FEATURE_DATA_D3D11_OPTIONS options{};
     if (FAILED(dev->CheckFeatureSupport(D3D11_FEATURE_D3D11_OPTIONS,&options,sizeof options)) ||
         !options.MapNoOverwriteOnDynamicConstantBuffer || !options.ConstantBufferOffsetting) return;
@@ -73,6 +84,11 @@ static void testConstantRing(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx) {
     ctx->Unmap(readback.Get(),0);
     check(valid,"Preserve independent and cross-page constant slices");
     write(0,13,true);
+    check(ring->read(32,32,data.data(),data.size()) && std::all_of(data.begin(),data.end(),[](auto b){return b==0;}),
+          "Discard clears the previous torch on a partially reused page");
+    write(32,17,false);
+    check(ring->read(32,32,data.data(),data.size()) && data.front()==17 && data.back()==17,
+          "Current torch constants survive a same-page update");
     check(!ring->read(256,16,data.data(),data.size()),"Discard previous ring generation");
 }
 

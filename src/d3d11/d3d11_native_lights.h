@@ -82,7 +82,8 @@ struct NativeLighting {
     template<class Rows> ComPtr<ID3D11Buffer> bind(ID3D11Device1 *d,ID3D11DeviceContext1 *ctx,ID3D11Buffer *native,
             const Rows &rows,unsigned count,const float (*world)[4],const NorthlightLocalLights::Light *lights,unsigned lightCount,
             UINT constantCount=4096,Source source=Source::Tracked,UINT nativeFirst=0) {
-        if (!partial) return {};
+        if (!partial || !native || !count || count>4 || constantCount>4096 ||
+            constantCount<NorthlightEquipmentLights::BankEnd) return {};
         float rgb[4][4]; std::memcpy(rgb,rows.c[17],sizeof rgb);
         bool changed=false;
         const auto now=GetTickCount();
@@ -108,9 +109,9 @@ struct NativeLighting {
             if (FAILED(d->CreateBuffer(&upload,nullptr,&patch))) return {};
         }
         D3D11_BUFFER_DESC desc; native->GetDesc(&desc);
-        if (nativeFirst>desc.ByteWidth/16 || constantCount>4096 || constantCount<21) return {};
+        if (nativeFirst>desc.ByteWidth/16) return {};
         const UINT range=std::min(constantCount,desc.ByteWidth/16-nativeFirst)*16;
-        if (range<21*16) return {};
+        if (range<NorthlightEquipmentLights::BankEnd*16) return {};
         if (range!=bytes) {
             desc.ByteWidth=range;
             desc.Usage=D3D11_USAGE_DEFAULT; desc.CPUAccessFlags=desc.MiscFlags=desc.StructureByteStride=0;

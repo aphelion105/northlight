@@ -130,7 +130,10 @@ struct ModelData {
         VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
         ai.descriptorPool=cullPool;ai.descriptorSetCount=1;ai.pSetLayouts=&cullLayout;
         VkDescriptorSet cull;VKCHECK(vkAllocateDescriptorSets(device,&ai,&cull));
-        const VkDescriptorBufferInfo ranges[3]={{buffer,CullOffset,std::getenv("NORTHLIGHT_TEST_OLD_TORCH")?64:VK_WHOLE_SIZE},{buffer,IndirectOffset,80},{buffer,CountOffset,4}};
+        const bool oldTorch=std::getenv("NORTHLIGHT_TEST_OLD_TORCH")!=nullptr;
+        const bool shortOutput=std::getenv("NORTHLIGHT_TEST_SHORT_TORCH_OUTPUT")!=nullptr;
+        const VkDescriptorBufferInfo ranges[3]={{buffer,CullOffset,oldTorch?64:VK_WHOLE_SIZE},
+            {buffer,IndirectOffset,shortOutput?sizeof(VkDrawIndexedIndirectCommand)-1:80},{buffer,CountOffset,4}};
         VkWriteDescriptorSet writes[3]{};
         for(uint32_t i=0;i<3;++i){
             writes[i].sType=VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;

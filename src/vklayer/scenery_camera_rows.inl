@@ -31,9 +31,9 @@ void readSceneryRows(Device* dev,const OpenPass& pass){
         }
         if(!records||!rows)return;
         uint32_t bones=0;
-        if(const auto* record=bufferBytes(dev,records->buffer,records->offset+VkDeviceSize(instance)*160+148,sizeof bones))std::memcpy(&bones,record,sizeof bones);
+        if(const auto* record=actorBinding(dev,*records,VkDeviceSize(instance)*160+148,sizeof bones))std::memcpy(&bones,record,sizeof bones);
         nlvk::BuildingRows row;
-        const auto* palette=bones?bufferBytes(dev,rows->buffer,rows->offset+VkDeviceSize(bones)*16,sizeof row):nullptr;
+        const auto* palette=bones?actorBinding(dev,*rows,VkDeviceSize(bones)*16,sizeof row):nullptr;
         if(!palette)return;
         std::memcpy(&row,palette,sizeof row);
         scenery.add(row);

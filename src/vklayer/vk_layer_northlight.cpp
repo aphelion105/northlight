@@ -1991,12 +1991,27 @@ VkDeviceSize mappedBytes(const Memory& m){
 // Host pointer to bytes [offset, offset+need) of a buffer, or null.
 const unsigned char* bufferBytes(Device* dev,VkBuffer buffer,VkDeviceSize offset,VkDeviceSize need){
     auto bi=dev->buffers.find(buffer);
-    if(bi==dev->buffers.end()||offset+need>bi->second.size)return nullptr;
+    if(bi==dev->buffers.end()||offset>bi->second.size||need>bi->second.size-offset)return nullptr;
     auto mi=dev->memories.find(bi->second.memory);
     if(mi==dev->memories.end()||!mi->second.mapped)return nullptr;
     const VkDeviceSize at=bi->second.memoryOffset+offset;
     if(at<mi->second.mapOffset||at+need>mi->second.mapOffset+mappedBytes(mi->second))return nullptr;
     return static_cast<const unsigned char*>(mi->second.mapped)+(at-mi->second.mapOffset);
+}
+const unsigned char* actorBinding(Device* dev,const SetBinding& binding,VkDeviceSize offset,size_t size){
+    if(offset>binding.range||size>binding.range-offset||offset>UINT64_MAX-binding.offset)return nullptr;
+    return bufferBytes(dev,binding.buffer,binding.offset+offset,size);
+}
+
+// Count buffers and indirect argument buffers are reused between submissions.
+bool readIndirectCount(Device* dev,const ReplayIndirect& in,uint32_t& n){
+    n=in.max;
+    if(in.count){
+        const unsigned char* c=bufferBytes(dev,in.count,in.countOffset,4);
+        if(!c)return false;
+        uint32_t written;std::memcpy(&written,c,4);n=std::min(n,written);
+    }
+    return true;
 }
 // Runs use(bytes) on a copy of an upload's mapped bytes, false when they cannot be read. The read is slow (uploads sit in
 // write-combined memory) and every object the game creates needs objectLock, so both run without it.
@@ -2036,11 +2051,11 @@ bool updateLiveProjection(Device* dev,Projection& out,float (&viewRows)[2][4],co
         for(uint32_t k=0;k<16&&records&&rows&&!drawn;++k){
             const uint32_t instance=dev->recentInstances[(newest-1-k)&15].load(std::memory_order_relaxed);
             if(!instance)continue;
-            const unsigned char* record=bufferBytes(dev,records->buffer,records->offset+VkDeviceSize(instance)*160+152,4);
+            const unsigned char* record=actorBinding(dev,*records,VkDeviceSize(instance)*160+152,4);
             if(!record)continue;
             uint32_t block;std::memcpy(&block,record,4);
             // Vertex c0, c1 (rows +17, +18: the view rows) and the projection c2..c5 in one read.
-            const unsigned char* row=bufferBytes(dev,rows->buffer,rows->offset+(VkDeviceSize(block)+ProjectionRow-2)*16,96);
+            const unsigned char* row=actorBinding(dev,*rows,(VkDeviceSize(block)+ProjectionRow-2)*16,96);
             float m[16];Projection candidate;
             if(!row||(std::memcpy(m,row+32,64),!projectionAt(m,candidate)))continue;
             if(!found){l.value=candidate;found=true;}
@@ -2092,12 +2107,12 @@ void updateLiveFog(Device* dev,nlvk::Fog& out){
         for(uint32_t k=0;k<16&&records&&rows&&!found;++k){
             const uint32_t instance=dev->recentModelInstances[(newest-1-k)&15].load(std::memory_order_relaxed);
             if(!instance)continue;
-            const unsigned char* record=bufferBytes(dev,records->buffer,records->offset+VkDeviceSize(instance)*160+152,4);
+            const unsigned char* record=actorBinding(dev,*records,VkDeviceSize(instance)*160+152,4);
             if(!record)continue;
             uint32_t block;std::memcpy(&block,record,4);
             if(!block)continue;
-            const unsigned char* ramp=bufferBytes(dev,rows->buffer,rows->offset+(VkDeviceSize(block)+FogRampRow)*16,16);
-            const unsigned char* colour=bufferBytes(dev,rows->buffer,rows->offset+(VkDeviceSize(block)+FogColourRow)*16,16);
+            const unsigned char* ramp=actorBinding(dev,*rows,(VkDeviceSize(block)+FogRampRow)*16,16);
+            const unsigned char* colour=actorBinding(dev,*rows,(VkDeviceSize(block)+FogColourRow)*16,16);
             if(!ramp||!colour)continue;
             float r[4],c[4];std::memcpy(r,ramp,16);std::memcpy(c,colour,16);
             nlvk::Fog f;
@@ -2468,11 +2483,11 @@ unsigned readBuildingRows(Device* dev,const OpenPass& pass,nlvk::BuildingRows (&
         }
         if(!records||!rows)return;
         uint32_t blocks[2];   // bone palette, registers
-        const auto* record=bufferBytes(dev,records->buffer,records->offset+VkDeviceSize(instance)*160+148,sizeof blocks);
+        const auto* record=actorBinding(dev,*records,VkDeviceSize(instance)*160+148,sizeof blocks);
         if(!record)return;
         std::memcpy(blocks,record,sizeof blocks);
         if(blocks[0]||!blocks[1])return;   // with a palette, c31 and up are bones
-        const auto* matrix=bufferBytes(dev,rows->buffer,rows->offset+(VkDeviceSize(blocks[1])+BuildingRow)*16,sizeof out[0]);
+        const auto* matrix=actorBinding(dev,*rows,(VkDeviceSize(blocks[1])+BuildingRow)*16,sizeof out[0]);
         if(matrix)std::memcpy(&out[count++],matrix,sizeof out[0]);
     };
     constexpr uint32_t BatchDraws=2;
@@ -2486,7 +2501,9 @@ unsigned readBuildingRows(Device* dev,const OpenPass& pass,nlvk::BuildingRows (&
         for(unsigned n=0;n<list.buildingBatchCount;++n){
             const auto& [set,call]=list.buildingBatches[n];
             if(culledOnGpu(dev,call)){culled.push_back({&call,BatchDraws});culledSets.push_back(set);continue;}
-            for(uint32_t i=0;i<std::min(call.max,BatchDraws);++i){
+            uint32_t written;
+            if(!readIndirectCount(dev,call,written))continue;
+            for(uint32_t i=0;i<std::min(written,BatchDraws);++i){
                 VkDrawIndexedIndirectCommand draw;
                 const auto* bytes=bufferBytes(dev,call.args,call.argsOffset+VkDeviceSize(i)*call.stride,sizeof draw);
                 if(!bytes)break;

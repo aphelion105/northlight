@@ -89,6 +89,9 @@ constexpr float DetailRootMargin=2.f;
 struct IndirectCommand {std::uint32_t instances=0,firstInstance=0;};
 inline IndirectCommand indirectCommand(const unsigned char* bytes,bool indexed){
     IndirectCommand c;
+    std::uint32_t elements;
+    std::memcpy(&elements,bytes,4);
+    if(!elements)return c; // an empty command may retain an old firstInstance
     std::memcpy(&c.instances,bytes+4,4);
     std::memcpy(&c.firstInstance,bytes+(indexed?16:12),4);
     return c;

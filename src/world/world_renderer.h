@@ -2859,15 +2859,16 @@ public:
         if(!mainDepth||(cached?mirror->depth!=mainDepth:FAILED(d->GetDepthStencilSurface(ds.out()))||ds.p!=mainDepth)){++equipmentCapture.domainRejected;return;}
         // The proven constants are view-space: require the current main-world
         // projection before using this frame's inverse view (portraits excluded).
-        float readProjection[16],readBank[44];const float* q=cached?mirror->vsFloat[2]:readProjection;
+        namespace Equipment=NorthlightEquipmentLights;
+        float readProjection[16],readBank[4*Equipment::BankRows];const float* q=cached?mirror->vsFloat[2]:readProjection;
         if(!cached&&FAILED(d->GetVertexShaderConstantF(2,readProjection,4))){++equipmentCapture.domainRejected;return;}
         for(unsigned i=0;i<16;++i)if(!std::isfinite(q[i])){++equipmentCapture.domainRejected;return;}
         if(std::fabs(q[0]-projection[0])>.005f||std::fabs(q[5]-projection[1])>.005f||std::fabs(q[14]-projection[2])>.005f||std::fabs(q[15])>.001f){++equipmentCapture.domainRejected;return;}
 #ifdef NORTHLIGHT_M2_RECEIVER
         if(cached&&mirror->m2Receiver)mirror->m2Receiver->camera(*mirror,q,projection);
 #endif
-        const float* bank=cached?mirror->vsFloat[17]:readBank;
-        if((!cached&&FAILED(d->GetVertexShaderConstantF(17,readBank,11)))||!equipmentLights.admit(bank,it->second,actor))return;
+        const float* bank=cached?mirror->vsFloat[Equipment::BankFirst]:readBank;
+        if((!cached&&FAILED(d->GetVertexShaderConstantF(Equipment::BankFirst,readBank,Equipment::BankRows)))||!equipmentLights.admit(bank,it->second,actor))return;
         const auto now=visualTime();
         NorthlightEquipmentLights::Native values[4];bool valid[4];
         if(equipmentLights.fastBanks)

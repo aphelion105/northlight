@@ -54,14 +54,12 @@ using namespace nl11;
 namespace {
 enum class Shader { Other, Terrain, Model, Actor, Water, Boundary, UI, Magma, RainSplash, WorldGlow, Grass, RainStreak, SnowPoint, DistanceFieldText };
 constexpr GUID shaderClass={0xd24334b2,0xec6f,0x4432,{0xa2,0x5c,0x52,0xc3,0x89,0xe3,0xce,0x71}};
-constexpr GUID bufferRows={0x1afca730,0xb081,0x44e7,{0xac,0x77,0xeb,0x2d,0x58,0xb5,0xa0,0x4e}};
 constexpr GUID weatherTexture={0xb62eb79b,0x26cf,0x4ba7,{0xab,0x3c,0xf5,0x46,0xca,0xca,0x0f,0x18}};
 constexpr GUID shaderFingerprint={0x8bc98e5d,0xaa7b,0x42c8,{0xb7,0x94,0x3f,0xdd,0x81,0xcf,0x96,0x64}};
 constexpr GUID shaderLights={0xc7579096,0xba56,0x4efa,{0x98,0xe4,0x91,0x28,0x8a,0x12,0xa6,0x44}};
 constexpr GUID receiverShader={0x49ccc441,0x18b6,0x4064,{0x91,0xf5,0xa2,0xdb,0x20,0xad,0x61,0xfc}};
 constexpr GUID normalDerivativeId={0x09d0b1c2,0xd730,0x44b7,{0x8e,0xb7,0xd9,0xa0,0x01,0x47,0xe3,0x8a}};
 constexpr GUID receiverPixel={0x70cd4643,0x4a2c,0x49fa,{0x91,0xdd,0xc3,0x0b,0x50,0x71,0xe7,0x94}};
-struct Rows { float c[31][4]; };
 struct ColorChainTimer {
     struct Sample {
         ComPtr<ID3D11Query> disjoint,begin,end;
@@ -257,13 +255,6 @@ void mapConstants(api::device *d,api::resource res,uint64_t offset,uint64_t size
 void unmapConstants(api::device *d,api::resource res) {
     if (d->get_api()==api::device_api::d3d11 && res.handle)
         ConstantRing::unmap(reinterpret_cast<ID3D11Buffer *>(res.handle));
-}
-bool constantRows(ID3D11Buffer *buffer,UINT first,UINT count,Rows &rows) {
-    if (!buffer || !count) return false;
-    UINT size=sizeof rows;
-    if (!first && SUCCEEDED(buffer->GetPrivateData(bufferRows,&size,&rows))) return true;
-    const auto ring=ConstantRing::find(buffer);
-    return ring && ring->read(first,count,&rows,sizeof rows);
 }
 bool vertexRows(ID3D11DeviceContext1 *ctx,Rows &rows) {
     ComPtr<ID3D11Buffer> buffer;
@@ -929,13 +920,13 @@ void textures(api::command_list *cmd,api::shader_stage stage,api::pipeline_layou
 bool update(api::device *d,const void *data,api::resource res,uint64_t offset,uint64_t size) {
     if (d->get_api()!=api::device_api::d3d11 || !res.handle || !data) return false;
     auto *s=d->get_private_data<Device>();
-    const bool constant=offset==0 && size>=sizeof(Rows);
+    const bool constant=offset<sizeof(Rows) && size;
     if (!constant && (!s || !s->questMarkers)) return false;
     auto *buffer=reinterpret_cast<ID3D11Buffer *>(res.handle);
     D3D11_BUFFER_DESC desc;
     buffer->GetDesc(&desc);
     if (constant && desc.BindFlags==D3D11_BIND_CONSTANT_BUFFER && (desc.ByteWidth==256*16 || desc.ByteWidth==1024*16))
-        buffer->SetPrivateData(bufferRows,sizeof(Rows),data);
+        updateRows(buffer,data,offset,size);
     else if (s && s->questMarkers)
         QuestMarkers::upload(buffer,desc,data,offset,size);
     return false;
@@ -2076,6 +2067,7 @@ void finishBackdrop(Device &s) {
         s.hdr->process(s.device.Get(),s.context.Get(),s.contact,frame.backdropColor.Get(),true);
 }
 bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
+    if (!call.count || !call.instances) return false;
     auto *s=cmd->get_device()->get_private_data<Device>();
     if (!s || !s->ready || !s->enabled ||
         reinterpret_cast<ID3D11DeviceContext *>(cmd->get_native())->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE) return false;
@@ -2354,7 +2346,7 @@ bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
                 if (color==backdrop.color && depth==backdrop.depth)
                     s->context->VSGetConstantBuffers1(0,1,&buffer,&offset,&constantCount);
             }
-            const unsigned slots=constantCount>=28 && constantRows(buffer.Get(),offset,constantCount,rows)?s->nativeSlots:0;
+            const unsigned slots=constantCount>=NorthlightEquipmentLights::BankEnd && constantRows(buffer.Get(),offset,constantCount,rows)?s->nativeSlots:0;
             if (s->menuLighting && s->menuLighting->capture(s->device.Get(),s->context.Get(),backdrop,call,
                 !backdrop.casterDraws,slots?buffer.Get():nullptr,rows,slots,constantCount,offset))
                 ++backdrop.casterDraws;
@@ -2684,7 +2676,7 @@ bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
         Rows values{};
         s->context->OMGetRenderTargets(0,nullptr,&depth);
         s->context->VSGetConstantBuffers1(0,1,&buffer,&nativeFirst,&nativeCount);
-        if (depth==frame.depth && nativeCount>=28 && constantRows(buffer.Get(),nativeFirst,nativeCount,values)) {
+        if (depth==frame.depth && nativeCount>=NorthlightEquipmentLights::BankEnd && constantRows(buffer.Get(),nativeFirst,nativeCount,values)) {
             static const std::vector<NorthlightLocalLights::Light> empty;
             const auto &fixed=s->environment && s->environment->resident.map==frame.scene.map?s->environment->resident.lamps:empty;
             s->nativeLights.observe(values,s->nativeSlots,frame.world,fixed);

@@ -2211,6 +2211,8 @@ static void actorSelection(){
     auto cmd=A::indirectCommand(command,true);CHECK(cmd.instances==3&&cmd.firstInstance==41);
     std::memcpy(command,plain,sizeof plain);
     cmd=A::indirectCommand(command,false);CHECK(cmd.instances==5&&cmd.firstInstance==29);
+    std::memset(command,0,4);
+    CHECK(!A::indirectCommand(command,false).instances&&!A::indirectCommand(command,true).instances);
     // The detail test with clip == root (identity matrix): Inset-margin to enter, Stay-margin to remain, depth in (0,1).
     const float matrix[16]={1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
     const float margin=A::DetailRootMargin/NorthlightActorShadowMap::Radius,edge=NorthlightActorShadowMap::Inset-margin;
