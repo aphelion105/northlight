@@ -2997,7 +2997,8 @@ class StressRouteTests(unittest.TestCase):
                 with self.subTest(forbidden=forbidden), self.assertRaisesRegex(ValueError, 'Effects=0'):
                     bench.backend_evidence(ev_args, ev_root)
 
-    def test_custom_spawn_cli_staging_and_server_passthrough(self):
+    @unittest.skipUnless(sys.platform == 'win32', 'Windows benchmark main() required')
+    def test_custom_spawn_main_accepts_coordinates_and_map(self):
         custom = (-9470.717, 34.201702, 56.96626, 5.1194916)
         with TemporaryDirectory(dir=bench.live.fp.output_dir()) as temporary:
             root = Path(temporary)
@@ -3021,7 +3022,6 @@ class StressRouteTests(unittest.TestCase):
 
                 with (self.subTest(spawn_argv=spawn_argv),
                       patch.object(sys, 'argv', argv),
-                      patch.object(bench.os, 'name', 'nt'),
                       patch.object(bench.live.fp, 'is_client', return_value=True),
                       patch.object(bench, 'primary_display_pixels', return_value=(3840, 2160)),
                       patch.object(bench, 'run_scenes', side_effect=fake_run)):
@@ -3034,13 +3034,22 @@ class StressRouteTests(unittest.TestCase):
                             '--explore', '--client', str(client_src), '--output', str(explore_out),
                             '--spawn=-9470.717,34.201702,56.96626,5.1194916', '--spawn-map', 'Outland']
             with (patch.object(sys, 'argv', explore_argv),
-                  patch.object(bench.os, 'name', 'nt'),
                   patch.object(bench.live.fp, 'is_client', return_value=True),
                   patch.object(bench, 'primary_display_pixels', return_value=(3840, 2160)),
                   patch.object(bench, 'run_scenes', return_value=[{'status': 'EXPLORED'}]) as run_scenes):
                 self.assertEqual(bench.main(), 0)
             self.assertEqual(run_scenes.call_args.args[0].spawn, custom)
             self.assertEqual(run_scenes.call_args.args[0].spawn_map, (530, 3483, 'Expansion01'))
+
+    def test_custom_spawn_validation_staging_and_server_passthrough(self):
+        custom = (-9470.717, 34.201702, 56.96626, 5.1194916)
+        with TemporaryDirectory(dir=bench.live.fp.output_dir()) as temporary:
+            root = Path(temporary)
+            client_src = root / 'client-src'
+            data_dir = client_src / 'Data' / 'enUS'
+            data_dir.mkdir(parents=True)
+            (client_src / 'Wow.exe').write_bytes(b'MZ' + b'\x00' * 64)
+            (data_dir / 'locale-enUS.MPQ').write_bytes(b'mpq')
 
             # Reject invalid spawn inputs and incompatible flags.
             for bad_args in (
@@ -3113,6 +3122,7 @@ class StressRouteTests(unittest.TestCase):
             with (patch.object(bench, 'stage', side_effect=fake_stage),
                   patch.object(bench, 'write_runtime'),
                   patch.object(bench.live, 'graphics_profile', return_value=''),
+                  patch.object(bench.subprocess, 'CREATE_NO_WINDOW', 0, create=True),
                   patch.object(bench.subprocess, 'Popen', side_effect=stop_popen),
                   patch.object(sys, 'stdout', new_callable=StringIO)):
                 report = bench.attempt(attempt_args, 'stormwind')
