@@ -661,7 +661,7 @@ def carried_light_edit(name, override):
  (inv_clear, _), (inv_dark, inv_log), (unex_clear, _), (unex_dark, unex_log),
  (eq_inline_off, _), (eq_inline_on, eq_inline_log), (eqf_inline_off, _), (eqf_inline_on, eqf_inline_log),
  (eq_second_off, _), (eq_second_on, eq_second_log), (eq_second_one, eq_second_one_log),
- (_, eq_ind_log), (_, eq_cull_log),
+ (_, eq_ind_log), (current_lit, eq_cull_log), (old_clear, _), (old_lit, old_log),
  (eq_edit_dark, _), (eq_edit_near, _), (eqf_edit_dark, _)) = run_parallel([
     (3, dict(catalogue_lamps=0, **lamp_options)),
     (3, dict(catalogue_lamps=0, local_lighting_view=1, **lamp_options)),
@@ -706,6 +706,12 @@ def carried_light_edit(name, override):
                **dict(equipment_lamp_options, haze_scene=f'static-sun-actor-indirect-{kind}',
                       equipment_fog_hash=shader_hash('actor-shadow.vert.spv'))))
       for kind in ('indexed', 'culled')],
+    # Only the first (empty) item belongs to this frame. The next still references a torch.
+    *[(3, dict(catalogue_lamps=1, equipment_lights=enabled, equipment_fog_bank='indirect',
+               test_env={'NORTHLIGHT_TEST_OLD_TORCH': '1'},
+               **dict(equipment_lamp_options, haze_scene='static-sun-actor-indirect-culled',
+                      equipment_fog_hash=shader_hash('actor-shadow.vert.spv'))))
+      for enabled in (0, 1)],
     (3, dict(catalogue_lamps=1, equipment_lights=1, equipment_fog_bank='valid',
              settings_root=carried_light_edit('dark', {'intensity': 0}), **equipment_lamp_options)),
     (3, dict(catalogue_lamps=1, equipment_lights=1, equipment_fog_bank='valid',
@@ -804,6 +810,10 @@ print(f'equipment lights in an inline world pass: {eq_inline_lit} receiver pixel
 assert 'EQUIPMENTLIGHTS active map=Kalimdor banks=1' in eq_second_log, ('a two-light shader lost its second light', eq_second_log[-2400:])
 assert sum(px[2] > ref[2] + 4 for row, control in zip(eq_second_on, eq_second_off) for px, ref in zip(row, control)) == eq_lit
 assert 'EQUIPMENTLIGHTS' not in eq_second_one_log and eq_second_one == eq_second_off, 'a one-light shader read a light it does not use'
+assert sum(px[2] > ref[2] + 4 for row, control in zip(current_lit[SKY_ROWS:], old_clear[SKY_ROWS:])
+           for px, ref in zip(row, control)) > 100, 'the current torch did not light the test scene'
+assert old_lit == old_clear, 'a torch outside the current culling range still lit the ground'
+assert 'EQUIPMENTLIGHTS active' not in old_log, 'a stale torch was published'
 for kind, i_log in (('indexed', eq_ind_log), ('culled', eq_cull_log)):
     assert 'EQUIPMENTLIGHTS active map=Kalimdor banks=1' in i_log, (f'an {kind} indirect draw lost its equipment light', i_log[-2400:])
 assert eq_edit_dark == eq_off, 'a carried light that was turned off still lit the scene'
