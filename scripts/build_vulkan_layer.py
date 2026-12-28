@@ -1120,7 +1120,9 @@ float3 viewPositionDistance(float2 uv,float z) {
     include = '#include "native_cloud_density.hlsli"'
     if volume.count(include) != 1:
         raise SystemExit('sky_cloud_volume.hlsl: expected the shared cloud density')
-    compile_hlsl_fragment(tool, generated, 'sky_cloud_volume', volume.replace(include, density, 1), 'LayerSkyCloudVolume', 'float4')
+    volume = volume.replace(include, density, 1)
+    compile_hlsl_fragment(tool, generated, 'sky_cloud_volume', volume, 'LayerSkyCloudVolume', 'float4')
+    compile_hlsl_fragment(tool, generated, 'sky_cloud_light', volume, 'LayerSkyCloudLight', 'float4')
 
 
 def compile_tideglass_fragment(tool, generated, source, shader, stage="frag"):

@@ -3,7 +3,7 @@
 // Sunlight the waves throw back up onto undersides and walls. Only where the shadow maps can tell that the water is lit.
 bool drawTideglassCausticBounce(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk::FrameState& state,const nlvk::AoSettings& settings,
                                 const nlvk::SkyFrame& sky,const TideglassGroundMap& ground,const HostTarget& liquids,const HostTarget& effect,
-                                const StaticSunFrame& sun,float storm){
+                                const StaticSunFrame& sun,float storm,const TideglassCloudLight& clouds){
     using NorthlightLiquidArchive::LiquidMedia;
     const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Tideglass);
     const unsigned w=frame.world.key.w,h=frame.world.key.h;
@@ -41,7 +41,7 @@ bool drawTideglassCausticBounce(Device* dev,VkCommandBuffer cb,HostFrame& frame,
     HostPass pass;
     pass.name="Tideglass caustic bounce";pass.code=tideglass_caustic_bounce_spv;pass.bytes=sizeof tideglass_caustic_bounce_spv;
     std::fill(std::begin(pass.textures),std::end(pass.textures),HostTexture{neutral->view});
-    tideglassCausticShadowRows(c,pass,sun,moon,*neutral);
+    tideglassCausticShadowRows(c,pass,sun,moon,*neutral,clouds);
     // A fading sun dims the bounce instead of its shadows, which would light water indoors.
     c[67][0]=1;
     c[71][0]=float(media->startX);c[71][1]=float(media->startY);c[71][2]=float(LiquidMedia::Side);c[71][3]=float(LiquidMedia::Zero);

@@ -2,8 +2,18 @@
 #include "tideglass_caustics.h"
 #include "tideglass_caustic_visibility.h"
 
-// Rows 58 to 70 and textures 3 to 7. Without maps the light stays unshadowed.
-void tideglassCausticShadowRows(float (&c)[96][4],HostPass& pass,const StaticSunFrame& sun,bool moon,const HostTarget& neutral){
+// The share of the sun or moon that the procedural clouds let through: a texel for the volumetric ones, a number for the flat ones.
+struct TideglassCloudLight {
+    HostTexture volume;
+    float share=1;
+    bool dims()const{return volume.view||share<1;}
+};
+
+// Rows 58 to 70 and 73, textures 3 to 7 and 10. Without maps the light stays unshadowed.
+void tideglassCausticShadowRows(float (&c)[96][4],HostPass& pass,const StaticSunFrame& sun,bool moon,const HostTarget& neutral,
+                                const TideglassCloudLight& clouds){
+    c[73][0]=clouds.share;c[73][1]=clouds.volume.view?1.f:0.f;
+    pass.textures[10]=clouds.volume.view?clouds.volume:HostTexture{neutral.view};
     for(unsigned i=58;i<=70;++i)std::fill_n(c[i],4,0.f);
     for(unsigned i=3;i<=7;++i)pass.textures[i]={neutral.view};
     const auto& source=sun.sources[moon?1:0];
@@ -32,7 +42,8 @@ void tideglassCausticShadowRows(float (&c)[96][4],HostPass& pass,const StaticSun
 
 // Adds the light the surface pass set aside. After AO and the lighting composite, which redraw the scene from older copies.
 bool drawTideglassCaustics(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk::FrameState& state,const nlvk::SkyFrame& sky,
-                           const VkViewport& liquidViewport,const HostTarget& light,const HostTarget& effect,const StaticSunFrame& sun){
+                           const VkViewport& liquidViewport,const HostTarget& light,const HostTarget& effect,const StaticSunFrame& sun,
+                           const TideglassCloudLight& clouds){
     const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Tideglass);
     const unsigned w=frame.world.key.w,h=frame.world.key.h;
     const HostTarget* neutral;
@@ -46,7 +57,7 @@ bool drawTideglassCaustics(Device* dev,VkCommandBuffer cb,HostFrame& frame,const
     HostPass pass;
     pass.name="Tideglass caustics";pass.code=tideglass_caustics_spv;pass.bytes=sizeof tideglass_caustics_spv;
     std::fill(std::begin(pass.textures),std::end(pass.textures),HostTexture{neutral->view});
-    tideglassCausticShadowRows(c,pass,sun,tideglassSkyLight(state,sky).moon,*neutral);
+    tideglassCausticShadowRows(c,pass,sun,tideglassSkyLight(state,sky).moon,*neutral,clouds);
     pass.rows=c;pass.rowCount=std::size(c);
     pass.textures[2]={light.view};pass.textures[8]={effect.view};
     pass.blend={VK_TRUE,VK_BLEND_FACTOR_ONE,VK_BLEND_FACTOR_ONE,VK_BLEND_OP_ADD,VK_BLEND_FACTOR_ZERO,VK_BLEND_FACTOR_ONE,VK_BLEND_OP_ADD,
@@ -61,8 +72,9 @@ bool drawTideglassCaustics(Device* dev,VkCommandBuffer cb,HostFrame& frame,const
 
 // Where the sun or moon reaches the scene below the surface. Null leaves the caustics there unshadowed.
 const HostTarget* tideglassCausticVisibility(Device* dev,VkCommandBuffer cb,HostFrame& frame,const float (&water)[96][4],const HostTexture& depth,
-                                             const StaticSunFrame& sun,bool moon,const HostTarget& neutral){
-    if(!sun.sources[moon?1:0].mapsReady)return nullptr;
+                                             const StaticSunFrame& sun,bool moon,const HostTarget& neutral,
+                                             const TideglassCloudLight& clouds){
+    if(!sun.sources[moon?1:0].mapsReady&&!clouds.dims())return nullptr;
     float c[96][4];
     std::memcpy(c,water,sizeof c);
     HostPass pass;
@@ -73,7 +85,7 @@ const HostTarget* tideglassCausticVisibility(Device* dev,VkCommandBuffer cb,Host
     }
     if(!pass.target)return nullptr;
     std::fill(std::begin(pass.textures),std::end(pass.textures),HostTexture{neutral.view});
-    tideglassCausticShadowRows(c,pass,sun,moon,neutral);
+    tideglassCausticShadowRows(c,pass,sun,moon,neutral,clouds);
     pass.textures[1]=depth;
     pass.rows=c;pass.rowCount=std::size(c);
     return hostDraw(dev,cb,frame,pass,nlvk::Family::Tideglass)?pass.target:nullptr;

@@ -12,11 +12,14 @@
 [[vk::binding(5, 0)]] sampler2D sNearActors;
 [[vk::binding(6, 0)]] sampler2D sFarActors;
 [[vk::binding(7, 0)]] sampler2D sActorDetail;
+[[vk::binding(10, 0)]] sampler2D sCloudLight;    // one texel: the share of sunlight that passes the clouds
 
 // The caller's rows, see tideglassCausticShadowRows.
 static const int kNearRows = 58;
 static const int kFarRows = 62;
 static const int kDetailRows = 68;
+static const int kCloudRow = 73;   // x: the share that passes the flat clouds, y: 1 when sCloudLight holds it instead
+static const float kUnderCloud = 0.15;   // what a thick cloud leaves
 static const float kMapSize = 1024.0;
 // Nothing in the map this close (yards) shades a point: the refracted bed is only roughly where the view meets it.
 static const float kBias = 0.15;
@@ -92,6 +95,12 @@ float SourceVisibility(float3 fromCamera)
     return lerp(1.0, lit, drawn.x);
 }
 
+float CloudLight()
+{
+    float4 clouds = nlRegisters[kCloudRow];
+    return lerp(kUnderCloud, 1.0, clouds.y > 0.5 ? tex2Dlod(sCloudLight, float4(0.5, 0.5, 0, 0)).r : clouds.x);
+}
+
 float3 FromCamera(float3 view)
 {
     return view.x * cViewToWorld0.xyz + view.y * cViewToWorld1.xyz + view.z * cViewToWorld2.xyz;
@@ -105,7 +114,7 @@ float4 main(float4 raster : SV_Position) : SV_Target0
     float raw = SampleRawDepth(sOpaqueDepth, pixel);
     if (BeyondFarClip(raw))
         return 1.0;
-    return SourceVisibility(FromCamera(ViewPosition(pixel, ViewZ(raw))));
+    return CloudLight() * SourceVisibility(FromCamera(ViewPosition(pixel, ViewZ(raw))));
 #else
     float4 at = float4(raster.xy * cTexelGrid.xy, 0, 0);
     float4 light = tex2Dlod(sCausticLight, at);
@@ -114,7 +123,7 @@ float4 main(float4 raster : SV_Position) : SV_Target0
     if (max(light.r, max(light.g, light.b)) * uncovered < 0.0005)
         discard;
     float3 ray = normalize(ViewPosition(pixel, 1.0));
-    return float4(light.rgb * (uncovered * SourceVisibility(FromCamera(ray * light.a))), 0.0);
+    return float4(light.rgb * (uncovered * CloudLight() * SourceVisibility(FromCamera(ray * light.a))), 0.0);
 #endif
 }
 #endif

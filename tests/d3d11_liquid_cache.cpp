@@ -29,7 +29,8 @@ int main(int argc,char **argv) {
     assert(waitForTile(cache,"fixture",-1,0,105,depth).kind==0);
     assert(waitForTile(cache,"fixture",0,-5,98,depth).kind==0);
     assert(waitForTile(cache,"fixture",15,0,100,depth).kind==1);
-    assert(waitForTile(cache,"fixture",29,0,100,depth).kind==0);
+    assert(waitForTile(cache,"fixture",29,0,100,depth).kind==1);
+    assert(waitForTile(cache,"fixture",43,0,100,depth).kind==0);
     assert(waitForTile(cache,"instance",0,0,100,depth).kind==3);
     const auto ocean=waitForTile(cache,"styles",1,6,10,depth);
     const auto river=waitForTile(cache,"styles",1,1,10,depth);
