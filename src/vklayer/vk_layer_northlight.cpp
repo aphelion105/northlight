@@ -184,6 +184,7 @@
 #include "tideglass_contact_spread.h"
 #include "tideglass_static_mirror_state.h"
 #include "tideglass_ships_state.h"
+#include "static_mirror_pair_tree.h"
 #include "../../tideglass/src/reflection/owned_fixture_scene.h"
 #include "../../tideglass/src/world/owned_world_region.h"
 #include "../shadows/caster_coverage.h"

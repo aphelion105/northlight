@@ -13,7 +13,7 @@ struct MirrorArenaMaterial {
     uint32_t offset,width,height,address;
     NorthlightGI::Vec3 room;
 };
-static_assert(sizeof(MirrorArenaHeader)==32&&sizeof(MirrorArenaMaterial)==44&&sizeof(NorthlightGI::BVH::RayNode)==36&&
+static_assert(sizeof(MirrorArenaHeader)==32&&sizeof(MirrorArenaMaterial)==44&&
               sizeof(NorthlightGI::WorldVertex)==32&&sizeof(NorthlightGI::WorldTriangle)==16);
 
 std::vector<std::string> casterTileFiles(const std::filesystem::path& root,const Location& here,
@@ -81,15 +81,20 @@ Arena buildStaticMirror(const std::filesystem::path& root,const Request& wanted,
 Arena packStaticMirror(Location here,const NorthlightGI::BVH& tree,bool lit,VkDeviceSize limit){
     using namespace NorthlightGI;
     const auto& scene=tree.scene();
-    std::vector<BVH::RayNode> nodes;
+    std::vector<BVH::RayNode> boxes;
     std::vector<uint32_t> order;
-    tree.exportRayTree(nodes,order);
-    const uint64_t fixed=sizeof(MirrorArenaHeader)+nodes.size()*sizeof(BVH::RayNode)+order.size()*sizeof(WorldTriangle)+
+    tree.exportRayTree(boxes,order);
+    const auto pairs=nlvk::static_mirror::pairTree(boxes);
+    // Nodes start on a multiple of 16 words.
+    constexpr size_t NodesAt=16;
+    const uint64_t fixed=NodesAt*4+pairs.nodes.size()*sizeof(nlvk::static_mirror::PairNode)+order.size()*sizeof(WorldTriangle)+
                          scene.vertices.size()*sizeof(WorldVertex)+scene.materials.size()*sizeof(MirrorArenaMaterial);
-    if(nodes.empty()||order.empty())return refuseStaticMirror(here,"no casters in range");
+    if(boxes.empty()||order.empty())return refuseStaticMirror(here,"no casters in range");
     if(fixed+sizeof(uint32_t)>limit)return refuseStaticMirror(here,"arena byte limit exceeded");
+    // The shader's stack holds 32 waiting children. A search that needs more gives up.
+    if(pairs.depth>32)logf("TIDEGLASS static mirror tree deeper than the search stack depth=%u stack=32 map=%s",pairs.depth,here.map.c_str());
 
-    Arena result{std::move(here),{},uint32_t(nodes.size())};
+    Arena result{std::move(here),{},uint32_t(pairs.nodes.size())};
     auto& words=result.words;
     words.reserve(size_t(fixed/4));
     words.resize(sizeof(MirrorArenaHeader)/4);
@@ -99,7 +104,8 @@ Arena packStaticMirror(Location here,const NorthlightGI::BVH& tree,bool lit,VkDe
         std::memcpy(words.data()+start,&value,sizeof value);
     };
     MirrorArenaHeader head{};
-    head.nodes=uint32_t(words.size());for(const auto& n:nodes)append(n);
+    words.resize(NodesAt);
+    head.nodes=uint32_t(words.size());for(const auto& n:pairs.nodes)append(n);
     head.faces=uint32_t(words.size());for(auto i:order)append(scene.triangles[i]);
     head.vertices=uint32_t(words.size());for(const auto& v:scene.vertices)append(v);
     head.materials=uint32_t(words.size());
@@ -124,7 +130,7 @@ Arena packStaticMirror(Location here,const NorthlightGI::BVH& tree,bool lit,VkDe
         append(value);
     }
     head.texels=uint32_t(words.size());words.insert(words.end(),texels.begin(),texels.end());
-    head.nodeCount=result.nodes;head.faceCount=uint32_t(order.size());head.version=1;
+    head.nodeCount=result.nodes;head.faceCount=uint32_t(order.size());head.version=2;
     std::memcpy(words.data(),&head,sizeof head);
     return result;
 }

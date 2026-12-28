@@ -181,16 +181,16 @@ checks. Keep it only if it helps on top of A.
 - *Try it* a lake view in game with "Reflection source" set to "World": same picture, less ray pass GPU time (after 1.3)
 - *Merge* only if layout A alone meets "Keep or drop"; otherwise hold the PR until 2.1 has measured A and B together
 
-- [ ] **1.1 Measure the baseline and cost split** — step 0, plus the "before" images from Checks
+- [x] **1.1 Measure the baseline and cost split** — step 0, plus the "before" images from Checks
   - *Done when* three runs per setting are recorded with mean and spread in a short new file in `docs/investigations/`,
     and the "before" images are saved. Stop and report if the scenery search costs less than 1 ms
   - *Commit* `Record the Tideglass scenery search baseline and cost split`
-- [ ] **1.2 Convert the box list to 64-byte nodes on the CPU** — step 1
+- [x] **1.2 Convert the box list to 64-byte nodes on the CPU** — step 1
   - *Needs* the earlier uncommitted water changes committed by the user first, so they stay out of the task commits
   - *Done when* the new `test_vklayer_logic` cases failed first and now pass, including the random-ray comparison of both
     layouts
   - *Commit* `Convert the static mirror tree to two-box nodes and check it against the original`
-- [ ] **1.3 Use layout A in the packer and shader** — step 2, plus the stack-depth log from "Rules that keep the picture
+- [x] **1.3 Use layout A in the packer and shader** — step 2, plus the stack-depth log from "Rules that keep the picture
   the same", and the step 4 docs update and report for layout A
   - *Done when* the image, test, speed, and memory and load checks are done and the result is judged by "Keep or drop"
   - *Commit* `Search Tideglass scenery reflections through two-box nodes`
@@ -199,7 +199,7 @@ checks. Keep it only if it helps on top of A.
 
 - *Depends on* Group 1 (its code; the PR may still be unmerged)
 
-- [ ] **2.1 Split positions from normals and UVs, then finish** — step 3, plus the rest of step 4
+- [x] **2.1 Split positions from normals and UVs, then finish** — step 3, plus the rest of step 4
   - *Done when* the same checks are done, B is kept only if it helps on top of A, both layouts are reverted if together
     they save less than 0.3 ms, the results are reported and the user is asked whether to install
   - *Commit* `Read only triangle positions while searching Tideglass scenery reflections`
