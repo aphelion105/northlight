@@ -37,7 +37,7 @@ inline NorthlightForever::Frame at(const std::string& map,uint32_t zone,float da
     // Map 530 also contains blood elf/draenei starting areas. Never apply an
     // Outland fallback to an unknown zone, missing tile or another continent.
     if(!p)return f;
-    f.valid=f.skyValid=true;storm=std::isfinite(storm)?std::clamp(storm,0.f,1.f):0;
+    f.valid=f.skyValid=f.regional=true;storm=std::isfinite(storm)?std::clamp(storm,0.f,1.f):0;
     const float daylight=std::clamp(float(std::sin((day-.25f)*6.28318530718f))*4,0.f,1.f);
     const float dusk=std::max(0.f,1-std::fabs(day-.76f)/.075f)*(1-storm);
     const float density=(p->night+(1-p->night)*daylight)*(1+(p->storm-1)*storm);

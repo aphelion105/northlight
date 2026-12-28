@@ -285,7 +285,7 @@ static void testSkyEmission(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact
         D3D11_TEXTURE2D_DESC stagingDesc{}; resolve.texture->GetDesc(&stagingDesc);
         stagingDesc.BindFlags=0; stagingDesc.Usage=D3D11_USAGE_STAGING; stagingDesc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
         ComPtr<ID3D11Texture2D> staging; check(SUCCEEDED(dev->CreateTexture2D(&stagingDesc,nullptr,&staging)),"Emitter staging");
-        auto capture=[&](float gain,bool hdr,unsigned family=1) {
+        auto capture=[&](float gain,bool hdr,unsigned family=1,unsigned draws=1,float ev=0.f) {
             ctx->ClearState(); const float background[]={.125f,.125f,.125f,.6f}; ctx->ClearRenderTargetView(color.rtv.Get(),background);
             ctx->VSSetShader(renderer.vs.Get(),nullptr,0); ctx->PSSetShader(native.Get(),nullptr,0);
             ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
@@ -293,7 +293,9 @@ static void testSkyEmission(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact
             ctx->OMSetRenderTargets(1,color.rtv.GetAddressOf(),nullptr); ctx->OMSetBlendState(blend.Get(),nullptr,5);
             NorthlightAurora::Style style; style.enabled=true; style.gain=gain; style.intensity=1;
             const DrawCall triangle{3,1,0,0,0,false};
-            const bool transformed=emitter.render(dev,ctx,renderer,triangle,style,hdr,family);
+            const bool transformed=emitter.render(dev,ctx,renderer,triangle,style,hdr,family,ev);
+            for(unsigned n=1;n<draws;++n)
+                check(emitter.render(dev,ctx,renderer,triangle,style,hdr,family,ev),"Overlapping aurora draw");
             check(transformed==((family==1 && gain>0) || hdr),"Native sky emission transfer gate");
             if (!transformed) triangle.submit(ctx);
             ComPtr<ID3D11PixelShader> restored; ComPtr<ID3D11BlendState> restoredBlend; UINT mask=0;
@@ -314,8 +316,18 @@ static void testSkyEmission(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact
         const float baseline=capture(0,false),twilight=capture(1,false),hdr=capture(0,true),lightning=capture(0,true,2);
         const float expected=.125f+.5f*.5f*(samples==4?.5f:1.f);
         std::printf("Sky emission %ux MSAA: native %.4f, twilight %.4f, HDR %.4f\n",samples,baseline,twilight,hdr);
-        check(std::abs(baseline-expected)<.002f && twilight>baseline+.03f && hdr>baseline+.03f && lightning==hdr,
-              "Sky emission native baseline, twilight, lightning and HDR response");
+        const float coverage=samples==4?.5f:1.f;
+        const float expectedFlash=.125f+.5f*coverage*NorthlightColor::encode(.5f);
+        check(std::abs(baseline-expected)<.002f && twilight>baseline+.03f && hdr>baseline &&
+              std::abs(lightning-expectedFlash)<.002f,"Native sky, twilight and independent lightning response");
+        // Four half-alpha draws equal a pair of full contributions. Compare
+        // their resolved sum against the native sky plus linear excess.
+        for(float ev:{0.f,1.f}){
+            const float pair=capture(0,true,1,4,ev);
+            const float linear=1.f+2.f*(.5f*std::exp2(ev)-NorthlightColor::decode(.5f));
+            check(std::abs(pair-(.125f+coverage*NorthlightColor::encode(linear)))<.004f,
+                  "Additive aurora HDR headroom and legacy expansion");
+        }
     }
 }
 

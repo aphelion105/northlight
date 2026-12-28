@@ -1,6 +1,7 @@
 #include "aurora_source.h"
 #include "aurora_source_projector.h"
 #include "aurora_emission.h"
+#include <limits>
 #include "aurora_emission_patch.h"
 #include <cassert>
 #include <limits>
@@ -26,6 +27,8 @@ int main(){
     const auto light=additional({1,1,1,.5f},scale,true);assert(std::fabs(light[1]-2)<1e-6);
     assert(additional({1,1,1,0},scale,true)==RGB{});assert(additional({1,1,1,0},scale,false)[1]>3.99f);
     assert(emissionScale({})==RGB{});
+    assert(hdrGain(0)==1&&hdrGain(1)==2&&hdrGain(3)==4&&hdrGain(-1)==1);
+    assert(hdrGain(std::numeric_limits<float>::quiet_NaN())==1);
     for(unsigned major:{2u,3u}){
         // Minimal native COLOR material. The emitted transfer must preserve
         // the shader model, fit its budget and allocate runtime style away

@@ -38,7 +38,7 @@ bool fogVolumeBankMedium(const NorthlightForever::Frame& scaled,const nlvk::FogF
                          const nlvk::FrameState& state,const nlvk::AoSettings& s,const NorthlightWeatherEffects::Frame& climate,
                          unsigned source,float underwaterScale,float cloud,float (&bank)[38][4]){
     nlvk::fogImportedBank(fog,sky,scaled,source,state.projection.farZ,climate.rain,state.fogGround,
-                          s.godrays?1.f-climate.shadowSoften():0.f,s.fogNoise,s.godrays,underwaterScale,cloud,bank);
+                          s.godrays?1.f-climate.shadowSoften():0.f,s.fogNoise,s.godrays,underwaterScale,cloud,bank,climate.discGain());
     return std::any_of(bank[0],bank[0]+3,[](float density){return density>0.f;});
 }
 

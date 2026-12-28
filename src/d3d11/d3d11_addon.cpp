@@ -1290,7 +1290,7 @@ void observeWorld(Device &s) {
                     float fogRows[38][4];
                     NorthlightImportedFog::base(frame.authoredFog,screen.farZ,0.f,climate.rain,
                         NorthlightSpellFog::fieldAt(*resident.fog,eye[0],eye[1]).ground,
-                        climate.discGain()*(1.f-climate.shadowSoften()),true,fogRows);
+                        1.f-climate.shadowSoften(),true,fogRows);
                     std::memcpy(frame.world[116],fogRows,sizeof fogRows);
                     frame.world[21][0]=2;
                 }
@@ -1310,7 +1310,7 @@ void observeWorld(Device &s) {
                     if (!(frame.authoredFog.valid?source.authoredGain:source.gain)) continue;
                     std::copy_n(profile.glow[body],3,source.tint);source.tintMix=profile.glowMix[body];
                     for (unsigned i=0;i<3;++i)
-                        source.anisotropy[i]=NorthlightForever::fogAnisotropy(frame.authoredFog.layer[i].p[10],celestial && orbit.clockOnly && !body);
+                        source.anisotropy[i]=NorthlightImportedFog::anisotropy(frame.authoredFog,i,body,celestial && orbit.clockOnly);
                     frame.fogLighting.source[frame.fogLighting.count++]=source;
                 }
                 if (!frame.fogLighting.count) frame.fogLighting.count=1;
@@ -2125,7 +2125,8 @@ bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
                         frame.scene.map,style,p,camera.inverseView);
                 }
             }
-            if (emitter.render(s->device.Get(),s->context.Get(),s->contact,call,style,bool(s->hdr),family)) {
+            if (emitter.render(s->device.Get(),s->context.Get(),s->contact,call,style,bool(s->hdr),family,
+                               s->hdr?s->hdr->settings[NorthlightHdrSettingsContract::LegacyExpansion]:0.f)) {
                 if (!(emitter.reported&family)) log::message(log::level::info,family==1?
                     "Northlight D3D11 native aurora emission":"Northlight D3D11 native sky lightning emission");
                 emitter.reported|=family; return true;

@@ -10,6 +10,21 @@
 int main(){
     using namespace NorthlightExpansionAtmosphere;
     unsigned cases=0;
+    // The offset dome must sample the same gradient as a screen-space ray.
+    NorthlightForever::SkyKey gradient{};
+    for(unsigned i=0;i<8;++i)for(unsigned c=0;c<3;++c)gradient.color[i][c]=float(i+c);
+    constexpr float heights[]={.866025f,.5f,.258819f,.087156f,0.f,-.1f};
+    for(unsigned i=0;i<6;++i){
+        float rgb[3];
+        NorthlightForever::skyAtHeight(gradient,heights[i],rgb);
+        for(unsigned c=0;c<3;++c)assert(std::abs(rgb[c]-float(i+c))<1e-5f);
+        if(i==5)continue;
+        NorthlightForever::skyAtHeight(gradient,(heights[i]+heights[i+1])*.5f,rgb);
+        for(unsigned c=0;c<3;++c)assert(std::abs(rgb[c]-float(i+c)-.5f)<1e-5f);
+    }
+    float ends[3];
+    NorthlightForever::skyAtHeight(gradient,1.f,ends);assert(ends[0]==0.f);
+    NorthlightForever::skyAtHeight(gradient,-1.f,ends);assert(ends[0]==5.f);
     assert(NorthlightForever::fogAnisotropy(.9f)==.9f);
     assert(NorthlightForever::fogAnisotropy(.9f,true)==.68f);
     assert(NorthlightForever::fogAnisotropy(-.6f,true)==-.6f);
