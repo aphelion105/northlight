@@ -9038,10 +9038,10 @@ index adf32cc..08bc8f8 100644
 +    copied = "\n    ".join(f"nlOut{slot}[gl_InvocationID] = nlIn{slot}[gl_InvocationID];" for _, slot, _ in varyings)
 +    mixed = "\n    ".join(f"{sem} = nlIn{slot}[0] * bary.x + nlIn{slot}[1] * bary.y + nlIn{slot}[2] * bary.z;"
 +                          for sem, slot, _ in varyings)
-+    control_source = ("#version 450\nlayout(vertices = 3) out;\n" + push + "\n" + attributes(True) + "\n" +
++    control_source = ("#version 450\nlayout(vertices = 3) out;\n" + ("#define NORTHLIGHT_WALL 1\n" if category == "relief" else "") + push + "\n" + attributes(True) + "\n" +
 +                      control.replace("NL_COPY_OUTPUTS", copied))
 +    declarations = [f"layout(set = 0, binding = {slot}) uniform sampler2D s{slot};" for slot in sorted(samplers)]
-+    defines = "#define NORTHLIGHT_MODEL_DISPLACEMENT 1\n" if category == "model_relief" else ""
++    defines = "#define NORTHLIGHT_MODEL_DISPLACEMENT 1\n" if category == "model_relief" else ("#define NORTHLIGHT_WALL 1\n" if category == "relief" else "")
 +    evaluation_source = ("#version 450\nlayout(triangles, fractional_odd_spacing, cw) in;\n" + defines + push + "\n" +
 +                         attributes(False) + "\n" + "\n".join(declarations) + "\n" +
 +                         evaluation.replace("NL_INTERPOLATE_OUTPUTS", mixed).replace("NL_SAMPLE_HEIGHT", "\n    ".join(height)))
@@ -9063,23 +9063,23 @@ index adf32cc..08bc8f8 100644
          print('no glslang.exe found (--glslang PATH or $GLSLANG)', file=sys.stderr)
          return 2
  
-+    relief_source = args.material_relief.read_text(encoding="utf-8") if args.material_relief else None
-+    spell_source = None
-+    canopy = None
-+    model_normal_source = None
-+    point_shadow_source = None
++    def read_material(path):
++        source = path.read_text(encoding="utf-8")
++        for name in ("world_effects_transfer.hlsl", "auto_material_height.hlsl",
++                     "wmo_subdivision.hlsli", "point_shadow_taps.hlsli"):
++            directive = f'#include "{name}"'
++            if directive in source:
++                shared = args.material_relief.resolve().parents[4] / "shaders"
++                source = source.replace(directive, (shared / name).read_text(encoding="utf-8"))
++        return source
++
++    relief_source = read_material(args.material_relief) if args.material_relief else None
++    spell_source = canopy = model_normal_source = point_shadow_source = None
 +    if relief_source:
-+        # The BLS compiler consumes generated text outside the Northlight include path.
-+        transfer = '#include "world_effects_transfer.hlsl"'
-+        if transfer in relief_source:
-+            common = args.material_relief.resolve().parents[4] / "shaders" / "world_effects_transfer.hlsl"
-+            relief_source = relief_source.replace(transfer, common.read_text(encoding="utf-8"))
 +        native_shader = args.material_relief.with_name("NativePointShadow.glsl")
 +        if native_shader.is_file():
-+            shared = args.material_relief.resolve().parents[4] / "shaders"
-+            point_shadow_source = native_shader.with_name("PointShadowFaces.glsl").read_text(encoding="utf-8")
-+            point_shadow_source = point_shadow_source.replace('#include "point_shadow_taps.hlsli"', (shared / "point_shadow_taps.hlsli").read_text(encoding="utf-8"))
-+            point_shadow_source += "\n" + native_shader.read_text(encoding="utf-8")
++            point_shadow_source = read_material(native_shader.with_name("PointShadowFaces.glsl"))
++            point_shadow_source += "\n" + read_material(native_shader)
 +        engine = Path(__file__).resolve().parents[3]
 +        spell_source = (engine / "Engine/Source/Gx/CGxDeviceVulkan/Shaders/SpellFog.glsl").read_text(encoding="utf-8")
 +        file = args.material_relief.parent / "MaterialCanopy.glsl"
@@ -9097,7 +9097,7 @@ index adf32cc..08bc8f8 100644
 +        evaluation = shaders / "MaterialDisplacementEval.glsl"
 +        if control.is_file() and evaluation.is_file() and "vec4 geometry;" in relief_source:
 +            push, _, _ = relief_source.partition("} nl;")
-+            displacement = (push + "} nl;", control.read_text(encoding="utf-8"), evaluation.read_text(encoding="utf-8"))
++            displacement = (push + "} nl;", read_material(control), read_material(evaluation))
      only = set(args.names.split(',')) if args.names else None
      out = args.out
      scratch = None
@@ -14710,10 +14710,10 @@ index 0000000..dc6c618
 +}
 diff --git a/WoW/Source/WorldClient/Northlight/VulkanEffects.cpp b/WoW/Source/WorldClient/Northlight/VulkanEffects.cpp
 new file mode 100644
-index 0000000..8e4bfbd
+index 0000000..dc2ea58
 --- /dev/null
 +++ b/WoW/Source/WorldClient/Northlight/VulkanEffects.cpp
-@@ -0,0 +1,6395 @@
+@@ -0,0 +1,6505 @@
 +#ifdef WOWDECOMP_NORTHLIGHT
 +#include "color_transfer.h"
 +#include "benchmark_present_windows.h"
@@ -14785,6 +14785,7 @@ index 0000000..8e4bfbd
 +#include "celestial_profiles.h"
 +#include "aurora_emission.h"
 +#include "fog_clouds.h"
++#include "caustic_cloud_light.h"
 +#include "forever_atmosphere.h"
 +#include "atmosphere_froxels.h"
 +#include "twilight_fill.h"
@@ -15311,6 +15312,9 @@ index 0000000..8e4bfbd
 +    bool merged = false;
 +};
 +AlternateDirectionalLight alternateLight;
++// The submerged pass borrows casters without replacing the client's world shadows.
++NorthlightSunCasterMap submergedCasters;
++bool submergedMoon = false;
 +bool lastFrameOwnedDirectionalShadows = false;
 +NorthlightGpuBudget::Controller actorShadowBudget;
 +NorthlightGpuBudget::Controller effectsGpuBudget;
@@ -15761,10 +15765,11 @@ index 0000000..8e4bfbd
 +// Keep a world-space depth tolerance for quantization and sub-texel slopes.
 +constexpr float regionalTerrainBias = 1.0f;
 +
-+void BindStaticCascadeCoverage(GxEffects::Pass& pass, float (&constants)[WorldRegisterRows][4], const C3Vector& eye) {
-+    const auto& nearMap = frameStaticSun.nearMap;
-+    const auto& farMap = frameStaticSun.farMap;
-+    const auto& regional = frameStaticSun.regionalMap;
++void BindStaticCascadeCoverage(GxEffects::Pass& pass, float (&constants)[WorldRegisterRows][4], const C3Vector& eye,
++                               const NorthlightVulkan::StaticSunCascades& maps = frameStaticSun) {
++    const auto& nearMap = maps.nearMap;
++    const auto& farMap = maps.farMap;
++    const auto& regional = maps.regionalMap;
 +    constants[38][0] = nearMap.fadeStart;
 +    constants[38][1] = nearMap.fadeEnd;
 +    if (regional.map) {
@@ -15792,19 +15797,21 @@ index 0000000..8e4bfbd
 +    constants[39][0] = 1.0f;
 +}
 +
-+void BindStaticSun(GxEffects::Pass& pass, float (&constants)[WorldRegisterRows][4]) {
-+    const auto& shadow = frameStaticSun.nearMap;
++void BindStaticSun(GxEffects::Pass& pass, float (&constants)[WorldRegisterRows][4],
++                   const NorthlightVulkan::StaticSunCascades& maps = frameStaticSun,
++                   const NorthlightSunCasterMap& casters = sunCasterMap, bool merged = sunCastersMerged) {
++    const auto& shadow = maps.nearMap;
 +    const auto& eye = DayNight::GetInfo()->m_cameraPos;
 +    constants[6][0] = eye.x - shadow.origin[0];
 +    constants[6][1] = eye.y - shadow.origin[1];
 +    constants[6][2] = eye.z - shadow.origin[2];
 +    std::memcpy(constants[7], shadow.projection, sizeof(shadow.projection));
-+    std::memcpy(constants[10], sunCasterMap.rows, sizeof(sunCasterMap.rows));
-+    constants[13][0] = eye.x - sunCasterMap.origin.x;
-+    constants[13][1] = eye.y - sunCasterMap.origin.y;
-+    constants[13][2] = eye.z - sunCasterMap.origin.z;
++    std::memcpy(constants[10], casters.rows, sizeof(casters.rows));
++    constants[13][0] = eye.x - casters.origin.x;
++    constants[13][1] = eye.y - casters.origin.y;
++    constants[13][2] = eye.z - casters.origin.z;
 +    constants[14][0] = 1.0f;
-+    const bool separateCasterMap = sunCasterMap.texture && !sunCastersMerged;
++    const bool separateCasterMap = casters.texture && !merged;
 +    constants[14][1] = separateCasterMap ? 1.0f : 0.0f;
 +    constants[14][2] = CShadowCache::NorthlightSuppressesMaps() ? 1.0f : 0.0f;
 +    constants[14][3] = quality.actorShadowDetail || !quality.actorShadows ? 1.0f : 0.0f;
@@ -15815,8 +15822,8 @@ index 0000000..8e4bfbd
 +    constants[21][1] = quality.softShadows ? tuning.softness : 0.0f;
 +    constants[21][2] = tuning.radius;
 +    pass.textures[5].texture = shadow.map;
-+    pass.textures[6].engine = separateCasterMap ? sunCasterMap.texture : nullptr;
-+    BindStaticCascadeCoverage(pass, constants, eye);
++    pass.textures[6].engine = separateCasterMap ? casters.texture : nullptr;
++    BindStaticCascadeCoverage(pass, constants, eye, maps);
 +}
 +
 +void BindAlternateDirectional(GxEffects::Pass& pass, float (&rows)[WorldRegisterRows][4], const C3Vector& eye) {
@@ -17387,7 +17394,17 @@ index 0000000..8e4bfbd
 +    std::copy_n(light.direction, 3, toLight);
 +    toLight[3] = light.visibility;
 +    std::copy_n(light.colour, 3, constants[WATER_SLOT_cSunColor]);
-+    constants[WATER_SLOT_cSunColor][3] = waterQuality.caustics;
++    // Use the outdoor camera validated by UpdateAtmosphere, including its
++    // submerged path. Clouds affect focused light, leaving reflections alone.
++    float caustics = waterQuality.caustics;
++    if (caustics > 0.0f && quality.celestialEffects && quality.skyCloudCoverage &&
++        (framePaletteValid || frameResolveUnderwaterCelestial) && !day.m_flashBlend) {
++        static const uint32_t cloudEpoch = FrameTime::s_curTimeMs;
++        const auto seconds = NorthlightFrameParityClock::animationSeconds(celestialFrame, FrameTime::s_curTimeMs - cloudEpoch);
++        const float eye[] = {day.m_cameraPos.x, day.m_cameraPos.y, day.m_cameraPos.z};
++        caustics *= NorthlightCaustics::cloudGain(quality.skyCloudCoverage, CMap::mapName, seconds, eye, light.direction);
++    }
++    constants[WATER_SLOT_cSunColor][3] = caustics;
 +    constants[WATER_SLOT_cSurface][1] = float(light.moon);
 +    constants[WATER_SLOT_cStyleExtras][3] = celestial ? frameCelestial.sunWeight :
 +        std::clamp(toLight[2] * 4.0f, 0.0f, 1.0f);
@@ -17713,26 +17730,9 @@ index 0000000..8e4bfbd
 +    }
 +}
 +
-+bool DrawCausticBounce(bool submerged, bool depthReady) {
-+    if (submerged || !EffectsEnabled() || !waterHostEnabled || !waterQuality.enable ||
-+        !waterQuality.surface || waterQuality.caustics <= 0 || !frameStaticSun.nearMap.map ||
-+        !DayNight::GetInfo()->m_showSky) return false;
-+    auto* device = Prepare();
-+    float c[96][4] = {};
-+    if (!device || !TideglassCamera(c)) return false;
-+    PrepareSeabed(*device);
-+    if (!state.seabed.heights || !state.seabed.wet) return false;
-+    TideglassLight(c);
-+    const auto& maps = (c[WATER_SLOT_cSurface][1] > .5f) != framePrimaryMoon && alternateLight.maps.nearMap.map
-+        ? alternateLight.maps : frameStaticSun;
-+    GxEffects::Pass pass;
-+    pass.program = Program(*device, ApplyCausticBounce);
-+    if (!pass.program || !CopyWorld(*device, depthReady)) return false;
-+    c[WATER_SLOT_cFogRange][3] = waterQuality.waveSpeed;
-+    c[57][0] = state.seabed.origin[0];
-+    c[57][1] = state.seabed.origin[1];
-+    c[57][2] = 1.0f / NorthlightVulkan::seabedArea;
-+    c[57][3] = NorthlightVulkan::seabedCellSize;
++void BindCausticShadows(GxEffects::Pass& pass, float (&c)[96][4], const NorthlightVulkan::StaticSunCascades& maps,
++                         unsigned nearSlot, unsigned farSlot) {
++    if (!maps.nearMap.map) return;
 +    const auto& eye = DayNight::GetInfo()->m_cameraPos;
 +    const auto bind = [&](unsigned slot, unsigned row, const NorthlightVulkan::StaticSun& map) {
 +        if (!map.map) return;
@@ -17742,14 +17742,115 @@ index 0000000..8e4bfbd
 +            c[i][3] += c[i][0] * (eye.x - map.origin[0]) + c[i][1] * (eye.y - map.origin[1]) +
 +                       c[i][2] * (eye.z - map.origin[2]);
 +    };
-+    bind(3, 58, maps.nearMap);
-+    bind(4, 61, maps.farMap);
++    bind(nearSlot, 58, maps.nearMap);
++    bind(farSlot, 61, maps.farMap);
 +    c[64][0] = 1.0f; // Native world maps store reversed depth.
 +    c[64][1] = maps.farMap.map ? 1.0f : 0.0f;
 +    c[64][2] = 1.0f;
++}
++
++float WaterLightFade(bool moon, float elevation) {
++    if (frameCelestialResolved && !DayNight::GetInfo()->m_flashBlend)
++        return std::clamp(moon ? frameCelestial.moonWeight : frameCelestial.sunWeight, 0.0f, 1.0f);
++    return std::clamp((elevation - 0.15f) * 10.0f, 0.0f, 1.0f);
++}
++
++// RG holds the surface response, BA the pre-liquid receiver for sun and moon.
++// While swimming only the selected source is evaluated and read through R.
++bool ResolveWaterVisibility(GxEffects::Device& device, GxEffects::Texture* mask, GxEffects::Texture* opaque,
++                            const NorthlightVulkan::StaticSunCascades& maps, bool moon, float elevation) {
++    if (!maps.nearMap.map || !quality.shadowStrength || (!mask && !opaque)) return false;
++    GxEffects::Pass pass;
++    pass.program = Program(device, RenderWaterVisibility);
++    float rows[WorldRegisterRows][4] = {};
++    if (!pass.program || !WorldCamera(rows)) return false;
++    if (!state.waterVisibility)
++        state.waterVisibility = device.CreateTexture(state.width, state.height, GxEffects::Format::RGBA16F, true);
++    if (!state.waterVisibility) return false;
++    SetDirectionalVisibilityConstants(rows);
++    if (mask) {
++        BindStaticSun(pass, rows);
++        BindAlternateDirectional(pass, rows, DayNight::GetInfo()->m_cameraPos);
++        rows[109][1] = opaque ? 1.0f : 0.0f;
++        rows[109][2] = WaterLightFade(false, elevation);
++        rows[109][3] = WaterLightFade(true, elevation);
++    } else {
++        const NorthlightSunCasterMap empty{};
++        BindStaticSun(pass, rows, maps, moon == submergedMoon ? submergedCasters : empty, false);
++        rows[109][0] = 1.0f;
++        rows[109][2] = WaterLightFade(moon, elevation);
++    }
++    pass.target = state.waterVisibility;
++    pass.textures[0].texture = opaque ? opaque : mask;
++    pass.textures[1].texture = mask ? mask : opaque;
++    pass.constants = rows;
++    pass.constantRows = std::size(rows);
++    return device.Draw(pass);
++}
++
++void BindUnderwaterCausticShadows(GxEffects::Device& device, GxEffects::Pass& pass, float (&c)[96][4]) {
++    if (!frameResolveUnderwaterCelestial || !ShadowsEnabled() || !quality.shadowProvider || !quality.shadowStrength ||
++        !OptionCVars::Bool(staticSun, false) || !(c[WATER_SLOT_cSunColor][3] > 0.0f)) return;
++    const auto& light = c[WATER_SLOT_cToLight];
++    if (!(light[2] > 0.025f && light[3] > 0.0f && c[WATER_SLOT_cFogRange][2] > 0.0f)) return;
++    // The opaque shadow pass deliberately leaves the game's shadows alone
++    // while swimming. Borrow only the static cascades for this water draw.
++    const C3Vector ray(-light[0], -light[1], -light[2]);
++    const bool moon = c[WATER_SLOT_cSurface][1] > 0.5f;
++    const auto focus = NorthlightVulkan::DirectionalShadowFocus(CMap::mapName, quality.shadowPivotCorrection != 0);
++    const auto maps = NorthlightVulkan::AcquireStaticSun(device, CMap::mapName, focus, ray, Program(device, StaticSunVertices),
++        Program(device, RenderStaticSun), quality.nearShadowInterval, quality.farShadowInterval, quality.shadowDirectionSteps,
++        quality.staticCacheSlices, moon, 0.0f, celestialFrame, false);
++    if (ResolveWaterVisibility(device, nullptr, state.underwaterDepth, maps, moon, light[2])) {
++        pass.textures[9].texture = state.waterVisibility;
++        c[64][0] = 0.0f;
++        c[64][3] = 1.0f;
++    } else {
++        BindCausticShadows(pass, c, maps, 9, 15);
++        c[64][2] = WaterLightFade(moon, light[2]);
++    }
++}
++
++bool DrawCausticBounce(bool submerged, bool depthReady) {
++    if (submerged || !EffectsEnabled() || !waterHostEnabled || !waterQuality.enable ||
++        !waterQuality.surface || waterQuality.caustics <= 0 || !frameStaticSun.nearMap.map ||
++        !DayNight::GetInfo()->m_showSky) return false;
++    auto* device = Prepare();
++    float c[96][4] = {};
++    if (!device || !TideglassCamera(c)) return false;
++    PrepareSeabed(*device);
++    if (!state.seabed.waterReady || !state.seabed.wet) return false;
++    TideglassLight(c);
++    const bool moon = c[WATER_SLOT_cSurface][1] > 0.5f;
++    const bool alternate = moon != framePrimaryMoon;
++    const auto& maps = alternate ? alternateLight.maps : frameStaticSun;
++    const float fade = WaterLightFade(moon, c[WATER_SLOT_cToLight][2]);
++    if (!maps.nearMap.map || fade <= 0.0f) return false;
++    GxEffects::Pass pass;
++    pass.program = Program(*device, ApplyCausticBounce);
++    if (!pass.program || !CopyWorld(*device, depthReady)) return false;
++    c[WATER_SLOT_cFogRange][3] = waterQuality.waveSpeed;
++    c[57][0] = state.seabed.origin[0];
++    c[57][1] = state.seabed.origin[1];
++    c[57][2] = 1.0f / NorthlightVulkan::seabedArea;
++    c[57][3] = NorthlightVulkan::seabedCellSize;
++    BindCausticShadows(pass, c, maps, 3, 4);
++    // Merged actor silhouettes already live in the near map. A separate
++    // detailed projection uses forward depth relative to its own origin.
++    const auto& casters = alternate ? alternateLight.casters : sunCasterMap;
++    if (casters.texture && !(alternate ? alternateLight.merged : sunCastersMerged)) {
++        const auto& eye = DayNight::GetInfo()->m_cameraPos;
++        pass.textures[5].engine = casters.texture;
++        std::memcpy(c[66], casters.rows, sizeof(casters.rows));
++        for (unsigned i = 66; i < 69; ++i)
++            c[i][3] += c[i][0] * (eye.x - casters.origin.x) + c[i][1] * (eye.y - casters.origin.y) +
++                       c[i][2] * (eye.z - casters.origin.z);
++        c[69][0] = -1.0f;
++    }
++    c[64][2] = fade;
 +    c[64][3] = c[WATER_SLOT_cGroundInfo][3];
 +    pass.textures[WATER_SLOT_sOpaqueDepth].texture = state.depth;
-+    pass.textures[WATER_SLOT_sSeabed].texture = state.seabed.heights;
++    pass.textures[WATER_SLOT_sSeabed].texture = state.seabed.waterOnly;
 +    pass.constants = c;
 +    pass.constantRows = std::size(c);
 +    pass.blend = GxEffects::Blend::ModulateAdd;
@@ -18017,29 +18118,13 @@ index 0000000..8e4bfbd
 +}
 +
 +void BindWaterVisibility(GxEffects::Device& device, GxEffects::Pass& water,
-+                         float (&constants)[96][4], GxEffects::Texture* mask) {
-+    if (!mask || !frameStaticSun.nearMap.map || !quality.shadowStrength) return;
-+    GxEffects::Pass visibility;
-+    visibility.program = Program(device, RenderWaterVisibility);
-+    float rows[WorldRegisterRows][4] = {};
-+    if (!visibility.program || !WorldCamera(rows)) return;
-+    if (!state.waterVisibility) {
-+        state.waterVisibility = device.CreateTexture(state.width, state.height, GxEffects::Format::RG16F, true);
-+        if (!state.waterVisibility)
-+            state.waterVisibility = device.CreateTexture(state.width, state.height, GxEffects::Format::RGBA16F, true);
-+    }
-+    if (!state.waterVisibility) return;
-+    BindStaticSun(visibility, rows);
-+    BindAlternateDirectional(visibility, rows, DayNight::GetInfo()->m_cameraPos);
-+    SetDirectionalVisibilityConstants(rows);
-+    visibility.target = state.waterVisibility;
-+    visibility.textures[1].texture = mask;
-+    visibility.constants = rows;
-+    visibility.constantRows = std::size(rows);
-+    if (!device.Draw(visibility)) return;
-+
++                         float (&constants)[96][4], GxEffects::Texture* mask, GxEffects::Texture* opaque) {
++    if (constants[WATER_SLOT_cSunColor][3] <= 0.0f) opaque = nullptr;
++    if (!mask || !ResolveWaterVisibility(device, mask, opaque, frameStaticSun, framePrimaryMoon,
++                                         constants[WATER_SLOT_cToLight][2])) return;
 +    water.textures[WATER_SLOT_sSurfaceVisibility].texture = state.waterVisibility;
 +    constants[WATER_SLOT_cSurfaceVisibility][0] = 1.0f;
++    constants[WATER_SLOT_cSurfaceVisibility][2] = opaque ? 1.0f : 0.0f;
 +    GxEffects::CaptureDiagnostic(Diagnostic::Weather, "tideglass-water-visibility", state.waterVisibility);
 +    GxEffects::CaptureDiagnostic(Diagnostic::Weather, "tideglass-water-visibility-mask", mask);
 +}
@@ -18692,6 +18777,7 @@ index 0000000..8e4bfbd
 +    framePrimaryMoon = false;
 +    frameSkyLightRay.reset();
 +    frameResolveUnderwaterCelestial = false;
++    submergedCasters = {};
 +    if (g_theGxDevicePtr && g_theGxDevicePtr->DeviceApi() == GxApi_Vulkan) {
 +        const bool gameplay = EffectsEnabled() && InspectionView() == WorldView::SceneView &&
 +            !OptionCVars::Bool(viewNormals, false) &&
@@ -18974,6 +19060,26 @@ index 0000000..8e4bfbd
 +    const auto inspection = InspectionView();
 +    if (inspection == WorldView::GIView || inspection == WorldView::NormalsView || inspection == WorldView::SsaoView)
 +        return keepGame("inspection");
++    // Collect the current pose here while the game's caster batches are available.
++    // The following keepGame path still permits the normal CShadowQuery::Update.
++    submergedCasters = {};
++    if (submerged && frameResolveUnderwaterCelestial && quality.shadowStrength && waterQuality.caustics > 0 &&
++        OptionCVars::Bool(staticSun, false) && ShadowsEnabled() && World::s_m2Scene &&
++        Visuals::Current() == Visuals::Stock && OptionCVars::Bool(sunCasters, true) &&
++        NorthlightQuality::actorShadowWork(quality, true)) {
++        float water[96][4] = {};
++        TideglassCelestialLight(water, false);
++        const auto& light = water[WATER_SLOT_cToLight];
++        if (light[2] > 0.025f && light[3] > 0.0f && Prepare()) {
++            const C3Vector ray(-light[0], -light[1], -light[2]);
++            const auto focus = DirectionalShadowFocus(map, quality.shadowPivotCorrection != 0);
++            const float radius = quality.actorShadowRadius ? std::max(12.0f, float(quality.actorShadowRadius)) : 40.0f;
++            const float actors = float(NorthlightGpuBudget::actorShadowRadius(quality.actorShadowRadius, actorShadowBudget.level));
++            submergedMoon = water[WATER_SLOT_cSurface][1] > 0.5f;
++            submergedCasters = CShadowQuery::RenderNorthlightCasters(ray, focus, focus, radius, actors, true,
++                NorthlightQuality::grassShadowWork(quality, true), quality.minSkinnedTriangles, ActorShadowPolicy(), false, false);
++        }
++    }
 +    if (!OptionCVars::Bool(staticSun, false) || !EffectsEnabled() || !ShadowsEnabled() || submerged ||
 +        !World::s_m2Scene || Visuals::Current() != Visuals::Stock || OptionCVars::Bool(viewSunShadows, false) ||
 +        OptionCVars::Bool(viewProbeGI, false) || OptionCVars::Bool(viewNormals, false)) {
@@ -20300,7 +20406,7 @@ index 0000000..8e4bfbd
 +        if (detailReady || PrepareSurfaceDetail(*device, water, constants)) {
 +            BindSceneryReflection(*device, water, constants, capture, false);
 +            PrepareRefractionScene(*device, water, constants);
-+            BindWaterVisibility(*device, water, constants, capture.mask);
++            BindWaterVisibility(*device, water, constants, capture.mask, capture.opaqueDepth);
 +            water.program = surface;
 +            if (water.program && device->Draw(water)) {
 +                if (constants[WATER_SLOT_cRippleArea][3] > 0.0f) state.ripples[0].lastDraw = celestialFrame;
@@ -20613,6 +20719,10 @@ index 0000000..8e4bfbd
 +
 +    pass.target = nullptr;
 +    pass.program = underwaterMirror ? mirrorShader : Program(*device, foam ? ApplyUnderwaterShared : ApplyUnderwater);
++    // The final shader reconstructs the receiver from the pre-liquid depth.
++    // The preceding foam pass owns s15 only until its draw completes.
++    pass.textures[WATER_SLOT_sFoamPoints] = {};
++    if (pass.program && !slime) BindUnderwaterCausticShadows(*device, pass, constants);
 +    pass.textures[WATER_SLOT_sDepth].texture = state.depth;
 +    if (nativeSurface) pass.textures[!slime && (underwaterMirror || foam) ? 10 : 11].texture = liquid.mask;
 +    if (foam) pass.textures[11].texture = state.underwaterFoam;
@@ -26581,10 +26691,10 @@ index 0000000..0318cea
 +}
 diff --git a/WoW/Source/WorldClient/Northlight/VulkanSeabed.cpp b/WoW/Source/WorldClient/Northlight/VulkanSeabed.cpp
 new file mode 100644
-index 0000000..b088db3
+index 0000000..acef17b
 --- /dev/null
 +++ b/WoW/Source/WorldClient/Northlight/VulkanSeabed.cpp
-@@ -0,0 +1,231 @@
+@@ -0,0 +1,251 @@
 +#ifdef WOWDECOMP_NORTHLIGHT
 +#include "WoW/Source/WorldClient/Northlight/VulkanSeabed.h"
 +
@@ -26635,7 +26745,8 @@ index 0000000..b088db3
 +
 +void Reset(GxEffects::Device& device) {
 +    for (auto* texture : {state.raw, state.vertices, state.seeds[0], state.seeds[1], state.shoreScratch,
-+                          state.current.heights, state.current.shore, state.staging.heights, state.staging.shore})
++                          state.current.heights, state.current.shore, state.staging.heights, state.staging.shore,
++                          state.current.waterOnly, state.staging.waterOnly})
 +        device.Destroy(texture);
 +    state = {};
 +    state.generation = GxEffects::DeviceGeneration();
@@ -26655,14 +26766,14 @@ index 0000000..b088db3
 +    box.b = {x, y, z - 400.0f};
 +    box.t = {x + tileSpan, y + tileSpan, z + 400.0f};
 +
-+    // The proxy queries these two collision categories. Keep the collection
-+    // on the game thread, amortized over the atlas tiles.
++    // Preserve the combined liquid field for the normal water, shore and lava passes.
++    // Only wet tiles need a second query for the same water-only category as D3D9.
 +    constexpr uint32_t terrain = 0x100;
 +    constexpr uint32_t liquid = 0x30000;
 +    static std::vector<C3Vector> facets(maxTriangles * 3);
 +    static std::vector<std::array<float, 4>> texels(maxTriangles * 3);
 +    unsigned vertices = 0;
-+    for (uint32_t flags : {terrain, liquid}) {
++    const auto gather = [&](uint32_t flags) {
 +        uint32_t status = 0;
 +        const unsigned triangles = World::GatherCollisionTriangles(box, facets.data(), maxTriangles - vertices / 3,
 +                                                                   nullptr, flags, &status);
@@ -26673,13 +26784,17 @@ index 0000000..b088db3
 +            const auto& c = facets[i + 2];
 +            const float facing = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
 +            if (!(facing > 1e-6f)) continue;
-+            state.wet |= flags == liquid;
 +            for (const auto* p : {&a, &b, &c})
-+                texels[vertices++] = {p->x, p->y, p->z, flags == liquid ? 1.0f : 0.0f};
++                texels[vertices++] = {p->x, p->y, p->z, flags == terrain ? 0.0f : (flags == liquid ? 1.0f : 2.0f)};
 +        }
-+    }
++    };
++    gather(terrain);
++    const unsigned terrainVertices = vertices;
++    gather(liquid);
 +    if (!vertices) return true;
-+    if (!device.Upload(state.vertices, texels.data())) return false;
++    const bool wet = vertices > terrainVertices;
++    state.wet |= wet;
++    if (!device.UploadRows(state.vertices, 0, (vertices + uploadWidth - 1) / uploadWidth, texels.data())) return false;
 +    const float rows[2][4] = {{x, y, 2.0f / tileSpan, 0.0f}, {box.b.z, box.t.z, 0.0f, 0.0f}};
 +    GxEffects::Pass pass;
 +    pass.target = state.raw;
@@ -26693,7 +26808,19 @@ index 0000000..b088db3
 +    pass.textures[15].texture = state.vertices;
 +    pass.constants = rows;
 +    pass.constantRows = std::size(rows);
-+    return device.Draw(pass);
++    if (!device.Draw(pass)) return false;
++    if (wet && state.staging.waterReady) {
++        vertices = 0;
++        gather(0x10000);
++        if (vertices) {
++            pass.target = state.staging.waterOnly;
++            pass.textures[0].texture = state.raw;
++            pass.triangleVertices = vertices;
++            state.staging.waterReady = device.UploadRows(state.vertices, 0, (vertices + uploadWidth - 1) / uploadWidth,
++                                                         texels.data()) && device.Draw(pass);
++        }
++    }
++    return true;
 +}
 +
 +bool BuildStep(GxEffects::Device& device, const GxEffects::Program& program) {
@@ -26789,6 +26916,9 @@ index 0000000..b088db3
 +            clear.constantRows = 1;
 +            state.building = state.raw && state.seeds[0] && state.seeds[1] && state.staging.heights &&
 +                state.staging.shore && state.shoreScratch && device.Draw(clear);
++            if (!state.staging.waterOnly) state.staging.waterOnly = device.CreateTexture(cells, cells, Format::RGBA32F, true);
++            clear.target = state.staging.waterOnly;
++            state.staging.waterReady = state.building && clear.target && device.Draw(clear);
 +            state.retry = !state.building;
 +            if (state.retry) state.finished = now;
 +        }
@@ -26818,10 +26948,10 @@ index 0000000..b088db3
 +#endif
 diff --git a/WoW/Source/WorldClient/Northlight/VulkanSeabed.h b/WoW/Source/WorldClient/Northlight/VulkanSeabed.h
 new file mode 100644
-index 0000000..3af1305
+index 0000000..b59449a
 --- /dev/null
 +++ b/WoW/Source/WorldClient/Northlight/VulkanSeabed.h
-@@ -0,0 +1,21 @@
+@@ -0,0 +1,23 @@
 +#pragma once
 +
 +namespace GxEffects { class Device; struct Program; struct Texture; }
@@ -26833,6 +26963,8 @@ index 0000000..3af1305
 +inline constexpr float seabedArea = seabedCellSize * seabedCells;
 +
 +struct Seabed {
++    GxEffects::Texture* waterOnly = nullptr;
++    bool waterReady = false;
 +    GxEffects::Texture* heights = nullptr;
 +    GxEffects::Texture* shore = nullptr;
 +    float origin[2] = {};
@@ -26848,7 +26980,7 @@ new file mode 100644
 index 0000000..638be6d
 --- /dev/null
 +++ b/WoW/Source/WorldClient/Northlight/VulkanStaticSun.cpp
-@@ -0,0 +1,914 @@
+@@ -0,0 +1,915 @@
 +#ifdef WOWDECOMP_NORTHLIGHT
 +#include "WoW/Source/WorldClient/Northlight/VulkanStaticSun.h"
 +
@@ -27726,7 +27858,7 @@ index 0000000..638be6d
 +
 +NorthlightVulkan::StaticSunCascades NorthlightVulkan::AcquireStaticSun(GxEffects::Device& device, const char* map, const C3Vector& focus, const C3Vector& ray,
 +    const GxEffects::Program* vertex, const GxEffects::Program* fragment, unsigned nearInterval,
-+    unsigned farInterval, unsigned directionSteps, unsigned cacheSlices, bool moon, float terrainReach, uint64_t frame) {
++    unsigned farInterval, unsigned directionSteps, unsigned cacheSlices, bool moon, float terrainReach, uint64_t frame, bool includeRegional) {
 +    if (!vertex || !fragment) return {Unavailable("shadow raster unavailable"), {}};
 +    auto sun = NorthlightGI::normalized({-ray.x, -ray.y, -ray.z});
 +    if (!(sun.z > 0.025f)) return {Unavailable("sun unavailable"), {}};
@@ -27751,7 +27883,8 @@ index 0000000..638be6d
 +        if (!std::equal(std::begin(outerTerrain.origin), std::end(outerTerrain.origin), farGeometry.origin)) outerTerrain = {};
 +    }
 +    auto& regional = regionalBanks[moon];
-+    const auto regionalGeometry = UpdateCasters(device, map, focus, regional, regionalConfig, terrainReach, sun);
++    const auto regionalGeometry = includeRegional
++        ? UpdateCasters(device, map, focus, regional, regionalConfig, terrainReach, sun) : StaticCasters{};
 +    const auto& prior = farBank.rasters[moon];
 +    auto farSun = sun;
 +    if (prior.rendered.map && !prior.nextSlice &&
@@ -27817,7 +27950,7 @@ index 0000000..1c112ec
 +StaticSunCascades AcquireStaticSun(GxEffects::Device& device, const char* map, const C3Vector& focus, const C3Vector& ray,
 +                                   const GxEffects::Program* vertex, const GxEffects::Program* fragment,
 +                                   unsigned nearInterval, unsigned farInterval, unsigned directionSteps,
-+                                   unsigned cacheSlices, bool moon, float terrainReach, uint64_t frame);
++                                   unsigned cacheSlices, bool moon, float terrainReach, uint64_t frame, bool includeRegional = true);
 +}
 diff --git a/WoW/Source/WorldClient/TideglassLogMsvc.h b/WoW/Source/WorldClient/TideglassLogMsvc.h
 new file mode 100644

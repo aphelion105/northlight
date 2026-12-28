@@ -602,7 +602,7 @@ def check_tideglass_caustic_clouds(run_parallel, write_world_geometry, fixture_d
         env, options = views[view]
         env = env | {'NORTHLIGHT_TEST_LIQUID_MEDIA_WAIT': '5000', 'NORTHLIGHT_TEST_CLOUD_SECONDS': str(seconds)}
         return 3, dict(directory=root / view / 'layer', settings_root=home, haze_scene='static-sun', static_shadows=125, sun_direction='-.6,0,.8',
-                       ao_strength=0, haze=0, depth_max=1, skyclouds=1, skycloudcoverage=coverage, skycloudvolume=volume, skycloud_source='blue',
+                       ao_strength=0, haze=0, depth_max=1, skyclouds=0, celestialeffects=1, skycloudcoverage=coverage, skycloudvolume=volume, skycloud_source='blue',
                        test_env=env, **options)
     case.count = 0
 

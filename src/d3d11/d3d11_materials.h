@@ -247,6 +247,11 @@ struct Materials {
         for (int i=0;i<3;++i) for(int j=0;j<3;++j) c[3][i]+=world[3+i][j]*sky.lightDirection[j];
         c[3][3]=shadow; std::copy_n(sky.ambient,3,c[4]);c[4][3]=cavity;std::copy_n(sky.direct,3,c[5]);c[5][3]=shadowSteps;
         std::copy_n(displacement.settings[group==3],3,c[7]);
+        const bool geometryCandidate=mode==3 && c[7][0]>0 && available==layout.active && variant.kind!=2;
+        c[7][3]=group==1?1.f:0.f;
+        // A displaced wall already moves the sample positions. Only pay
+        // for the parallax walk when native geometry has to be retained.
+        if (group==1 && geometryCandidate) c[1][0]=0;
         if (group==2) c[7][2]=std::min(3.f,c[7][2]);
         for (unsigned i=0;i<layout.layers;++i) c[8][i]=layout.uv[i];
         c[9][0]=float(layout.layers); c[9][1]=float(layout.blend); c[9][2]=float(layout.uv[layout.layers]);
@@ -285,9 +290,15 @@ struct Materials {
         DrawCall materialDraw=draw;
         materialDraw.materialNormal=available && !variant.receiverCode.empty() && (layout.layers==1 || (layout.blend>=1 && layout.blend<=3));
         if (!materialDraw.materialNormal) materialDraw.normalDraw=nullptr;
-        const bool tessellated=mode==3 && c[7][0]>0 && available==layout.active && variant.kind!=2 &&
+        const bool tessellated=geometryCandidate &&
             displacement.draw(ctx,materialDraw,constants.Get(),mapsForDraw,layout);
-        if (!tessellated) materialDraw.submit(ctx);
+        if (!tessellated) {
+            if (group==1 && geometryCandidate && pom>0) {
+                c[1][0]=pom;
+                ctx->UpdateSubresource(constants.Get(),0,nullptr,c,0,0);
+            }
+            materialDraw.submit(ctx);
+        }
         if (available&(available-1)) seen|=Layered;
         if (group==2) seen|=Grass;
         if (tessellated) seen|=Tessellated;

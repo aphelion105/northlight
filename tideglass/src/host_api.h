@@ -47,7 +47,11 @@ struct WaterHostWorldFrame
     uint32_t reflectionObjectCount = 0;
     WaterHostReflectionObject reflectionObjects[kWaterHostMaxReflectionObjects] = {};
     WaterHostGround ground{};
+    // Optional side*side byte mask, borrowed for copy_frame just like ground.bed.
+    // Revisions cover the mask too. Older hosts supplied only the ground record.
+    const uint8_t* nonWater = nullptr;
 };
+constexpr uint32_t kWaterHostGroundSize = offsetof(WaterHostWorldFrame, nonWater);
 constexpr uint32_t kWaterHostTransportSize = offsetof(WaterHostWorldFrame, ground);
 constexpr uint32_t kWaterHostWorldFrameBaseSize = offsetof(WaterHostWorldFrame, reflectionObjectCount);
 struct WaterHostReflection
@@ -68,6 +72,9 @@ enum WaterHostPass : uint32_t
     WaterHostCompositeWater,
     WaterHostWorldDone,
     WaterHostCausticBounce,
+    WaterHostCausticLight,
+    WaterHostWantsUnderwaterShadows, // Optional query before supplying maps to WorldDone.
+    WaterHostHasCausticDetail, // Accepts the fine-map tail and shadowed surface input.
 };
 // Native is the default each frame. Enhanced coverage must be confirmed by the
 // host for this exact frame; DLL presence is never a readiness signal.
@@ -126,6 +133,12 @@ struct WaterHostPuddleResources
     float origin[2], wetness, rain;
     uint32_t nameStencil, emission;
 };
+// Optional frame input. Earlier hosts and cores keep full transmission.
+struct WaterHostCausticLightResources
+{
+    WaterHostResources base;
+    float sun, moon;
+};
 // Borrowed only for the current draw, after the host has built its shadow maps.
 struct WaterHostCausticResources
 {
@@ -134,6 +147,14 @@ struct WaterHostCausticResources
     IDirect3DTexture9 *nearMap, *farMap, *effects, *rainMask;
     float projection[6][4];
     uint32_t nameStencil, emission;
+    // Optional tail, queried before submitting to an older core.
+    IDirect3DTexture9* actorMap;
+    float actorProjection[3][4];
+};
+struct WaterHostShadowedSurface
+{
+    WaterHostLightingResources lighting;
+    const WaterHostCausticResources* shadows;
 };
 struct WaterHostAPI
 {

@@ -79,7 +79,7 @@ On **D3D9, D3D11 and Vulkan**, props and characters that share a room’s baked 
 | Forever sky and atmosphere profiles | Yes | Yes | Yes | Yes | Yes |
 | Aurora glow | Yes | Yes | Yes | Yes | Yes |
 | Moving cloud shadows on the ground | Yes | Yes | Yes | Yes | ? |
-| Extra procedural clouds in the sky | Yes | Yes | Yes | Yes | Yes |
+| Extra procedural clouds in the sky | — | — | — | — | Yes |
 | Regional fog and horizon haze | Yes | Yes | Yes | Yes | Yes |
 | Low drifting fog banks | Yes | Yes | Yes | Yes | Yes |
 | Sun and moon shafts through fog | Yes | Yes | Yes | Yes | Yes |
@@ -90,7 +90,7 @@ On **D3D9, D3D11 and Vulkan**, props and characters that share a room’s baked 
 | Snow, frost and blowing sand on the lens | Yes | Yes | Yes | Yes | Yes |
 | Wind and camera movement affect lens weather | Yes | Yes | Yes | Yes | Yes |
 
-**Clouds and fog banks have separate switches.** On D3D9 and D3D11, compatible skybox clouds still shade the landscape with **Show procedural sky clouds** off. Turn on `SkyClouds` to add the visible procedural layer. `FogClouds` controls the low banks. Native VK uses the client's own `skyClouds` console variable for volumetric clouds. Their shadows on the ground remain unconfirmed.
+**Clouds and fog banks have separate switches.** Northlight ignores legacy `SkyClouds=1` on D3D9, D3D11 and the Vulkan layer. Compatible skybox clouds can still shade the landscape. `FogClouds` controls the low banks. Native VK uses the client's own `skyClouds` console variable for volumetric clouds. Their shadows on the ground remain unconfirmed.
 
 **Heat shimmer** has seven switches under **Surfaces & water**. Model fires require local lights and a nonzero light limit. Fixed scenery works with local lights off. The lava switch affects visible Tideglass magma, including fel lava. Edit [northlight-heat-shimmer.json](../client-config/northlight-heat-shimmer.json) beside the executable to change model names, fixed positions or ranges in yards. Restart the client after editing. Missing or invalid JSON disables model and fixed sources while lava keeps its default range.
 
@@ -103,14 +103,14 @@ On **D3D9, D3D11 and Vulkan**, props and characters that share a room’s baked 
 | Generated normal detail on terrain and buildings | Yes | Yes | Yes | — | Yes |
 | Surface detail on grass and models | Yes | Yes | Yes | — | Yes |
 | Parallax relief and texture self-shadowing | Yes | Yes | Yes | — | Yes |
-| Geometry displacement on eligible surfaces | Yes | Yes | Yes | — | Yes |
+| Geometry displacement on eligible surfaces | Yes | Yes | Yes | Limited | Yes |
 | Darkening in cracks and recesses | Yes | Yes | Yes | Preview | Yes |
 | Tree canopy lighting and light through crowns | Yes | Yes | Yes | — | Yes |
 | Weather-dependent terrain sheen | Yes | Yes | Yes | Preview | Yes |
 | Sun, moon and local lamp glints on solid surfaces | Yes | Yes | Yes | — | Yes |
 | Wet stone, snow and ice highlights | Yes | Yes | Yes | — | Yes |
 
-Use **Surfaces & water** for relief. The active material mode, distance and type of surface determine how much detail appears. Displacement can change a silhouette. Parallax changes the apparent depth within a texture. Native VK needs compatible tessellation shaders for displacement.
+Use **Surfaces & water** for relief. The active material mode, distance and type of surface determine how much detail appears. Displacement can change a silhouette. Parallax changes the apparent depth within a texture. Stock Vulkan can displace supported opaque building surfaces when the device and pipeline support tessellation. Set `AutoBumpWalls = 3` and restart the game. Native VK needs compatible tessellation shaders for displacement.
 
 On x64 D3D9 and D3D11, tree lighting follows the active sun and moon with either **Default** or **Forever**. Keep **Enhanced sun, moon & sky** enabled. On x86, tree lighting still requires **Forever**. The **Forever** profiles supply surface highlights. D3D11 also needs matching material data. On the VK layer, the **Materials** preview covers building cavities and terrain sheen. Water highlights have their own switch under Tideglass.
 
@@ -131,13 +131,18 @@ These rows assume **Tideglass 0.2.0** is installed and enabled. A D3D9 install w
 | Nearby rings follow individual rain impacts | ? | Yes | Yes | Yes | Yes |
 | Reflective puddles that fill and dry on land | Yes | Yes | Yes | Yes | Yes |
 | Fine highlights from the sky and lamps | Yes | Yes | Yes | Yes | Yes |
+| Moving caustics on the bottom, walls and the underside of bridges | Yes | Yes | Yes | Yes | Yes |
 | Underwater scenery, visibility and daylight | Yes | Yes | Yes | Yes | Yes |
 | Regional slime colour and strength | Yes | Yes | Yes | Yes | Yes |
 | Magma surface and glow | Yes | Yes | Yes | Yes | Yes |
 | Heat shimmer above fire and lava | Yes | Yes | Yes | Yes | Yes |
 | Tideglass edge smoothing | Yes | Yes | — | Yes | Yes |
 
+**Light reflected from water.** Set `Caustics` in `water.ini` from 0 to 4. With `CelestialEffects` enabled, `SkyCloudCoverage` can dim this light by up to 85% even when the cloud artwork is hidden. Shadows on the bottom require current shadow maps. Light reflected onto walls and bridges needs both maps and measured water levels. The underside of a bridge directly over water can catch light from sunlit water up to 10 yards to either side.
+
 **When water looks different**
+
+- **Stormwind canal walls stay dark.** Rebuild `northlight-liquids-d3d11.bin` with `scripts/build_d3d11_liquids.py` for D3D9 x64, D3D11 and the VK layer. Older files omit outdoor building water. D3D9 x86 and Native VK query the client for water levels.
 
 - **Only the sky reflects.** Check **Reflect scenery** and the graphics preset. On the VK layer, choose **World** for cached scenery outside the camera view. **Host view** uses the current scene. **Sky** skips scenery. Ships need models in `world-cache/transports`.
 - **Fog banks are missing from reflections.** On the VK layer, enable `ScreenReflections` to see drifting fog banks reflected in water. Slime skips these reflections.

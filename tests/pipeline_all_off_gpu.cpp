@@ -24,6 +24,9 @@ struct PipelineOffTest {
 #ifdef NORTHLIGHT_PIPELINE_BASELINE
         d.world->quality=q;d.enabled=mode!=0;d.world->setEffects({false,false,false});
 #else
+        // Burning scenery and lava can keep the pipeline active without local lights.
+        q.heatShimmerCampfires=q.heatShimmerForges=q.heatShimmerBonfires=q.heatShimmerBurningScenery=0;
+        q.heatShimmerVolcanic=q.heatShimmerBraziers=q.heatShimmerLava=0;
         q.effects=mode!=1;q.worldShadows=q.worldFog=q.localLights=mode!=2;
         NorthlightSettings::Config next;next.quality=q;next.celestial=d.world->celestialProfiles;d.world->applyLiveSettings(next);
         d.masterEnabled=mode!=0;d.refreshPipeline();assert(!d.enabled&&!d.world->pipelineActive&&!d.particleOn);

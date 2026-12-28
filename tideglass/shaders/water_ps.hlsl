@@ -173,7 +173,7 @@ float FoamRelief(float3 normal)
 #if !defined(DEFERRED_SLIME) && defined(READS_SURFACE_DETAIL)
 // s9's rain-ring field has already been resolved into surface detail for this pass.
 sampler2D sSurfaceVisibility : WATER_S_REGISTER(WATER_SLOT_sSurfaceVisibility);
-float4 cSurfaceVisibility : WATER_C_REGISTER(WATER_SLOT_cSurfaceVisibility); // x: current sun/moon map; y: the resolved mirror includes an enclosed water receiver
+float4 cSurfaceVisibility : WATER_C_REGISTER(WATER_SLOT_cSurfaceVisibility); // x: surface RG, y: enclosed receiver, z: independent bottom BA
 #endif
 
 // The indoor bit belongs to the actual wet pixel. A single level may contain
@@ -187,13 +187,15 @@ float ExteriorWater(float2 pixel)
     return 1.0;
 }
 
-float DirectLightVisibility(float2 pixel, float exterior)
+float DirectLightVisibility(float2 pixel, float exterior, bool bottom = false)
 {
     float visibility = 1.0;
 #if !defined(DEFERRED_SLIME) && defined(READS_SURFACE_DETAIL)
-    [branch] if (cSurfaceVisibility.x > 0.5)
+    bool bed = bottom && cSurfaceVisibility.z > 0.5;
+    [branch] if (bed || cSurfaceVisibility.x > 0.5)
     {
-        float2 sources = tex2Dlod(sSurfaceVisibility, float4((pixel + 0.5) * cTexelGrid.xy, 0, 0)).rg;
+        float4 visibilityMap = tex2Dlod(sSurfaceVisibility, float4((pixel + 0.5) * cTexelGrid.xy, 0, 0));
+        float2 sources = bed ? visibilityMap.ba : visibilityMap.rg;
         visibility = saturate(lerp(sources.r, sources.g, cSurface.y));
     }
 #endif
@@ -609,7 +611,7 @@ float3 WithCaustics(float3 refracted, float3 world, float3 toCamera, float bentT
     float depth = bentThickness * saturate(-viewDirection.z);
     float3 bottom = world + viewDirection * bentThickness;
     float caustics = CausticsAt(bottom, depth, world.z, Overcast()) * saturate(thickness / kShoreFade);
-    caustics *= CausticFacing(pixel) * DirectLightVisibility(pixel, ExteriorWater(pixel));
+    caustics *= CausticFacing(pixel) * DirectLightVisibility(pixel, ExteriorWater(pixel), true);
     return refracted + refracted * caustics * cSunColor.rgb;
 }
 

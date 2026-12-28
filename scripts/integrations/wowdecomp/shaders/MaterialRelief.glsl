@@ -12,6 +12,7 @@ layout(push_constant) uniform MaterialRelief {
 
 #define NORTHLIGHT_GLSL
 #include "world_effects_transfer.hlsl"
+#include "auto_material_height.hlsl"
 
 #ifdef NORTHLIGHT_CAPTURE_RELIEF_NORMAL
 layout(location = 1) out vec4 nlMaterialNormal;
@@ -32,8 +33,11 @@ float nlHeight(sampler2D source, vec2 at, vec2 dx, vec2 dy, float mean) {
     vec3 low = textureGrad(source, at, dx * footprintScale, dy * footprintScale).rgb;
     return 0.5 + clamp(dot(colour - low, nlLuma) * slope, -0.12, 0.12);
 #else
-    float base = 0.5 + (dot(colour, nlLuma) - mean) * slope;
+    float delta = dot(colour, nlLuma) - mean;
+    float base = 0.5 + delta * slope;
     if (nl.height.x == 0.0 && nl.height.y > 0.0) {
+        float chroma = max(colour.r,max(colour.g,colour.b)) - min(colour.r,min(colour.g,colour.b));
+        base = 0.5 + nlWorldDetail(delta, chroma, nl.height.y);
         float edge = nlSat(abs(colour.r - colour.g) / max(max(colour.r, colour.g), 0.05) * 4.0 - 0.1);
         float accent = edge * nlSat((colour.g - colour.b) / max(colour.g, 0.05) * 4.0 - 0.1) * nl.height.y;
         base = max(base, mix(base, 0.5 + 0.35 * accent, accent));

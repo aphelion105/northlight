@@ -410,6 +410,38 @@ bool readShadowVisibility(float z, vec3 encoded, out vec4 resolved) {
 }
 #endif
 
+#ifdef WATER_SURFACE_VISIBILITY
+float waterDepthUnit(float raw) {
+    return clamp((raw - regs.c[1].w) * regs.c[2].x, 0.0, 1.0);
+}
+
+vec3 waterPosition(float d) {
+    vec2 clip = regs.c[0].zw;
+    float z = clip.x * clip.y / max(clip.y - d * (clip.y - clip.x), 0.00001);
+    return receiverPosition(uv, z);
+}
+
+vec3 waterNormal(vec3 p) {
+    vec3 n = cross(dFdx(p), dFdy(p));
+    n *= inversesqrt(max(dot(n, n), 1e-12));
+    if (n.z < 0.0) n = -n;
+    return n.z <= 0.5 ? vec3(0.0, 0.0, 1.0) : n;
+}
+
+vec2 waterVisibility(vec3 p, vec3 normal, bool bed) {
+    bool moon = regs.c[76].z > 0.5;
+    SunVisibility primary = resolveSun(p, normal, false);
+    float a = bed ? primary.outdoorOcclusion : outdoorOcclusion(primary, moon);
+    float b = 0.0;
+    if (regs.c[100].w > 0.5) {
+        SunVisibility other = resolveAlternate(p, normal, false);
+        b = bed ? other.outdoorOcclusion : outdoorOcclusion(other, !moon);
+    }
+    vec2 occlusion = moon ? vec2(b, a) : vec2(a, b);
+    return 1.0 - occlusion * (bed ? regs.c[109].zw : vec2(1.0));
+}
+#endif
+
 void main() {
 #ifdef NORTHLIGHT_VKLAYER_MASKS
     ivec2 pixel = ivec2(gl_FragCoord.xy);
@@ -432,27 +464,30 @@ void main() {
         colour.ba = vec2(alternate.outdoorOcclusion, alternate.authoredLight);
     }
 #elif defined(WATER_SURFACE_VISIBILITY)
-    const vec2 liquid = texelFetch(depth, ivec2(gl_FragCoord.xy), 0).rg;
-    float d = clamp((liquid.x - regs.c[1].w) * regs.c[2].x, 0.0, 1.0);
-    vec2 clip = regs.c[0].zw;
-    float z = clip.x * clip.y / max(clip.y - d * (clip.y - clip.x), 0.00001);
-    vec3 view = vec3((uv * vec2(2.0, -2.0) + vec2(-1.0, 1.0)) / regs.c[1].xy, 1.0) * z;
-    vec3 relative = view.x * regs.c[3].xyz + view.y * regs.c[4].xyz + view.z * regs.c[5].xyz;
-    vec3 normal = cross(dFdx(relative), dFdy(relative));
-    normal *= inversesqrt(max(dot(normal, normal), 1e-12));
-    if (normal.z < 0.0) normal = -normal;
-    if (normal.z <= 0.5) normal = vec3(0.0, 0.0, 1.0);
-    vec2 visible = vec2(1.0);
-    const float liquidMaterial = floor(liquid.y);
-    if (liquidMaterial >= 1.0 && liquidMaterial <= 2.0 && d < 0.99999) {
-        bool primaryMoon = regs.c[76].z > 0.5;
-        float primary = 1.0 - outdoorOcclusion(resolveSun(relative, normal, false), primaryMoon);
-        float alternate = 1.0;
-        if (regs.c[100].w > 0.5)
-            alternate -= outdoorOcclusion(resolveAlternate(relative, normal, false), !primaryMoon);
-        visible = primaryMoon ? vec2(alternate, primary) : vec2(primary, alternate);
+    // Surface RG uses the liquid mask. BA follows the receiver captured
+    // before water, including actor depth. A swimmer needs only the latter.
+    ivec2 pixel = ivec2(gl_FragCoord.xy);
+    bool swimming = regs.c[109].x > 0.5;
+    vec2 liquid = texelFetch(depth, pixel, 0).rg;
+    float surfaceDepth = waterDepthUnit(liquid.x);
+    float bedDepth = waterDepthUnit(texelFetch(scene, pixel, 0).r);
+    vec3 surface = waterPosition(surfaceDepth);
+    vec3 bottom = waterPosition(bedDepth);
+    // Evaluate derivatives across the quad before testing coverage.
+    vec3 surfaceNormal = waterNormal(surface);
+    vec3 bottomNormal = waterNormal(bottom);
+    colour = vec4(1.0);
+    if (swimming) {
+        if (bedDepth < 0.99999)
+            colour.r = 1.0 - resolveSun(bottom, bottomNormal, false).outdoorOcclusion * regs.c[109].z;
+        return;
     }
-    colour = vec4(visible, 0.0, 1.0); // Tideglass selects the active light in the water shader.
+    float material = floor(liquid.y);
+    if (material >= 1.0 && material <= 2.0 && surfaceDepth < 0.99999) {
+        colour.rg = waterVisibility(surface, surfaceNormal, false);
+        if (regs.c[109].y > 0.5 && bedDepth > surfaceDepth && bedDepth < 0.99999)
+            colour.ba = waterVisibility(bottom, bottomNormal, true);
+    }
 #else
     uint material = 0u;
 #ifdef AUTHORED_RECEIVERS

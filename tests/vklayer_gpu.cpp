@@ -342,6 +342,7 @@ struct ModelData {
 #include "vklayer_wmo_gpu.inl"
 #include "vklayer_blob_gpu.inl"
 #include "vklayer_hdr_gpu.inl"
+#include "native_water_visibility.inl"
 #include "vklayer_spell_fog_consumer.inl"
 
 bool indirectActorFixture(){
@@ -411,6 +412,8 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
         }
         return vkCreateImageView(device,&vi,nullptr,&view)==VK_SUCCESS;
     };
+    if(const char* cases=std::getenv("NORTHLIGHT_TEST_NATIVE_WATER_VISIBILITY"))
+        return nativeWaterVisibility(device,queue,family,image,shaderDir,cases,output);
     VkDeviceMemory colorMemory,depthMemory;
     VkImage color,depth;VkImageView colorView,depthView;
     if(!image(VK_FORMAT_B8G8R8A8_UNORM,VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
@@ -651,6 +654,10 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
             const bool blended=std::getenv("NORTHLIGHT_TEST_WMO_BLEND")!=nullptr;
             blend.blendEnable=blended;
             ds.depthWriteEnable=!blended;
+            if(std::getenv("NORTHLIGHT_TEST_WMO_GEOMETRY")){
+                ia.topology=VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+                ds.depthCompareOp=VK_COMPARE_OP_LESS_OR_EQUAL;
+            }
             if(blobDecal){   // the client's decal blend: DST_COLOR*ZERO, a modulate
                 blend.blendEnable=VK_TRUE;ds.depthWriteEnable=VK_FALSE;
                 blend.srcColorBlendFactor=blend.srcAlphaBlendFactor=VK_BLEND_FACTOR_DST_COLOR;
@@ -1031,7 +1038,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
                     vkCmdDrawIndexedIndirectCount(secondaries[i],material.buffer,
                         StockMaterialData::IndirectOffset+draw*sizeof(VkDrawIndexedIndirectCommand),
                         material.buffer,StockMaterialData::CountOffset,1,sizeof(VkDrawIndexedIndirectCommand));
-                else vkCmdDraw(secondaries[i],4,1,0,draw);
+                else vkCmdDraw(secondaries[i],std::getenv("NORTHLIGHT_TEST_WMO_GEOMETRY")?3:4,1,0,draw);
             }
         }
         if(groundPlane&&i==0){

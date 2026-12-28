@@ -9,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import northlight_paths as fp
 sys.path.insert(0, str(fp.REPO / 'scripts'))
 import build_vulkan_layer as layer  # noqa: E402
+from vklayer_fixture_files import scene_command  # noqa: E402
 
 out = fp.output_dir()
 layer_dir = out / 'layer'
@@ -41,9 +42,7 @@ shaders = out / 'vklayer-shaders'
 shaders.mkdir(exist_ok=True)
 _glslang = str(layer.glslang(None))
 _setup_commands = [
-    ([str(fp.zig()), 'c++', '-target', 'x86_64-windows-gnu', '-std=c++17', '-O1', '-g0', '-Wall', '-Werror',
-      '-I', str(layer.headers(None)), str(fp.TESTS / 'vklayer_gpu.cpp'), '-o', str(exe), '-lversion'],
-     fp.zig_env(), False),
+    (scene_command(fp, layer.headers(None), exe), fp.zig_env(), False),
     *[([_glslang, '-V', '--target-env', 'vulkan1.2', '-o', str(shaders / name), str(fp.TESTS / source)], None, True)
       for source, name in (('vklayer_quad.vert', 'quad.vert.spv'), ('vklayer_quad.frag', 'quad.frag.spv'),
                            ('vklayer_actor.frag', 'actor.frag.spv'),

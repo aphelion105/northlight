@@ -170,7 +170,7 @@ settings are appended commented out, so the preset's values apply.
 northlight-renderer.log shows the values in use (QUALITY).
 Individual settings (Quality / Balanced / Performance):
   CelestialEffects         1 / 1 / 1    Independent sun, moon, glare and sky replacement; off preserves native sky.
-  SkyClouds               0 / 0 / 0     Show procedural sky clouds. Cloud shadows stay active when off.
+  SkyClouds               0 / 0 / 0     Legacy key, always off. Cloud shadows stay active.
   SkyCloudCoverage      32 / 32 / 32    Sky cloud cover (0..100). Clouds attenuate direct sunlight and moonlight.
   Godrays                  1 / 1 / 0    Directional scattering in WorldFog; off keeps the fog medium and ambient light.
   CelestialStyle            0 / 0 / 0    Sun & moon placement: 0/Default or 1/Forever; live in Sun & moon.
@@ -296,10 +296,10 @@ Individual settings (Quality / Balanced / Performance):
   AutoBumpWalls 3 / 2 / 0   See the quality INI for the allowed range.
   AutoBumpGrass 3 / 2 / 0   See the quality INI for the allowed range.
   AutoParallaxDepth 100 / 75 / 50   See the quality INI for the allowed range.
-  AutoParallaxDistance 16 / 12 / 8   See the quality INI for the allowed range.
+  AutoParallaxDistance 20 / 12 / 8   See the quality INI for the allowed range.
   AutoParallaxSteps 16 / 12 / 8   See the quality INI for the allowed range.
   AutoDisplacementStrength 100 / 75 / 50   See the quality INI for the allowed range.
-  AutoDisplacementDistance 12 / 8 / 6   See the quality INI for the allowed range.
+  AutoDisplacementDistance 16 / 8 / 6   See the quality INI for the allowed range.
   AutoDisplacementDetail 4 / 3 / 2   See the quality INI for the allowed range.
   AutoBumpModels 3 / 2 / 0   See the quality INI for the allowed range.
   AutoBumpModelMinPixels 0 / 0 / 0   Screen-size cutoff for distant skinned material detail, relative to 1080p. 0 disables the cutoff.

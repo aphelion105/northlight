@@ -71,6 +71,7 @@ public:
             g.revision=revision;g.side=GroundMap::kCells;g.nearby=resident.nearby;g.range=resident.range;
             std::copy_n(resident.origin,2,g.origin);
             g.bed=resident.bed.data();g.shore=resident.shore.data();g.liquid=resident.rawLiquid.data();
+            out.nonWater=resident.nonWater.empty()?nullptr:resident.nonWater.data();
         }
         world.tideglassRoots(roots);
         contacts.sampleWindow(roots.data(),roots.size()/3,eye,unsigned(now),tiles.window);

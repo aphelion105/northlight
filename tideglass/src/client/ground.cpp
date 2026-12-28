@@ -70,7 +70,7 @@ uint64_t NextGroundIdentity()
     return identity.fetch_add(1, std::memory_order_relaxed) + 1;
 }
 }
-GroundMap::GroundMap(const WaterHostGround& field) : GroundMap()
+GroundMap::GroundMap(const WaterHostGround& field, const uint8_t* nonWater) : GroundMap()
 {
     std::copy_n(field.origin, 2, m_origin);
     m_nearbyWater = field.nearby;
@@ -83,7 +83,7 @@ GroundMap::GroundMap(const WaterHostGround& field) : GroundMap()
     m_packed.assign(field.bed, field.bed + 4 * m_filled);
     for (int i = 0; i < m_filled; ++i) {
         m_looked[i] = true;
-        m_hot[i] = false;
+        m_hot[i] = nonWater && nonWater[i];
         m_height[i] = field.bed[4*i+1] ? field.bed[4*i] : kUnknown;
         m_liquidNear[i] = field.bed[4*i+2];
         m_liquidTrust[i] = field.bed[4*i+3];

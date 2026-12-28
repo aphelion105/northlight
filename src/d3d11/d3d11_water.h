@@ -15,6 +15,7 @@
 #include "d3d11_liquid_tiles.h"
 #include "d3d11_water_ground.h"
 #include "../water/caustic_projection.h"
+#include "../sky/caustic_cloud_light.h"
 #include "TideglassCausticBounce.h"
 #include "d3d11_water_mirror.h"
 #include "d3d11_water_program.h"
@@ -156,7 +157,8 @@ struct Water {
     ComPtr<ID3D11PixelShader> depth,samples;
     ComPtr<ID3D11BlendState> nearest,rgb,add,slimeBlend,bounceBlend;
     WaterProgram bounce;
-    ComPtr<ID3D11ShaderResourceView> causticMaps[2];
+    ComPtr<ID3D11ShaderResourceView> causticMaps[2],causticActor;
+    float causticProjection[6][4]{},causticFine[3][4]{};
     struct Coverage {ComPtr<ID3D11Query> query;bool waiting=false;UINT64 visible=0;};
     Coverage coverage[unsigned(LiquidSurface::Fel)+1];
     Coverage regionalCoverage;
@@ -204,7 +206,7 @@ struct Water {
             SUCCEEDED(device->CreatePixelShader(bytes_WaterSamples,sizeof bytes_WaterSamples,nullptr,&samples));
     }
     void observe(const char *world,const float *eye) {
-        causticMaps[0].Reset();causticMaps[1].Reset();
+        causticMaps[0].Reset();causticMaps[1].Reset();causticActor.Reset();
         using namespace NorthlightTideglassX64;
         if (map!=world) { wakes.reset(); contacts.reset();splashes.packets.clear(); scenery.reset(); actors.reset(); skyRead=-1; air.capturedAt=0; lastWaterDraw=0; map=world; }
         const auto now=GetTickCount64();
@@ -292,16 +294,37 @@ struct Water {
         ctx->OMSetRenderTargets(1,&color,worldDepth);
         return true;
     }
+    void bindCausticActor(ID3D11DeviceContext1 *ctx,float (*c)[4]) const {
+        if (!causticActor) return;
+        c[186][1]=-1;
+        std::memcpy(c+187,causticFine,sizeof(causticFine));
+        ctx->PSSetShaderResources(32,1,causticActor.GetAddressOf());
+    }
     void drawCaustics(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &renderer,ID3D11RenderTargetView *color,
                       const float (*world)[4],const NorthlightWmoContext::Lighting &sky,const NorthlightWeather::State &weather,
                       const std::shared_ptr<const NorthlightGI::BVH> &geometry,ID3D11ShaderResourceView *nearMap,
-                      ID3D11ShaderResourceView *farMap) {
+                      ID3D11ShaderResourceView *farMap,const ActorLighting &actors) {
+        const auto &twilight=actors.celestialSurface;
         const auto &cfg=settings.Get();
         if (!cfg.enable || cfg.caustics<=0 || !nearMap || !farMap) return;
-        causticMaps[0]=nearMap;causticMaps[1]=farMap;
+        const float storm=std::clamp(NorthlightWeather::stormWeight(weather,true),0.f,1.f);
+        const auto light=directionalLight(sky,1-storm);
+        // A twilight cascade must travel with the matrix for the same body.
+        const unsigned first=light.moon?2:0;
+        const bool dual=world[205][0]>.5f && twilight[first] && twilight[first+1];
+        causticMaps[0]=dual?twilight[first]:nearMap;
+        causticMaps[1]=dual?twilight[first+1]:farMap;
+        const unsigned row=dual?208+4*first:7;
+        for (unsigned i=0;i<2;++i) NorthlightCaustics::projection(causticProjection+3*i,world[row+4*i],world[6]);
+        // A shared twilight near map reuses the primary inset. An independent
+        // cascade without fine casters must never borrow the other body's map.
+        const auto &fine=actors.celestialFine[first/2];
+        causticActor=dual ? (fine.visibility ? (fine.rows ? fine.depth : actors.depth) : nullptr) : actors.depth;
+        if (causticActor)
+            NorthlightCaustics::actorProjection(causticFine,dual && fine.rows ? fine.rows[0] : world[68],world[6]);
         if (!cfg.surface || submerged() || !liquids.window.cells || !bounce.shader) return;
         float c[256][4]{};
-        if (!ground.update(dev,ctx,map,world[6],liquids.window,geometry,c)) return;
+        if (!ground.update(dev,ctx,map,world[6],liquids.window,geometry,c) || !ground.causticBed()) return;
         auto &t=renderer.targets;
         auto *depthView=t.samples.Count>1?t.resolved.srv.Get():t.depth.srv.Get();
         if (!depthView) return;
@@ -311,12 +334,11 @@ struct Water {
         c[3][0]=minZ+span*f/(f-n);c[3][1]=-n*span*f/(f-n);c[3][2]=minZ+span;c[3][3]=1;
         std::memcpy(c[4],world[3],64);c[8][3]=1;
         c[9][0]=cfg.testSeconds>=0?cfg.testSeconds:float((GetTickCount64()-startedAt)%3600000)*.001f;
-        const float storm=std::clamp(NorthlightWeather::stormWeight(weather,true),0.f,1.f);
-        const auto light=directionalLight(sky,1-storm);
         std::copy_n(light.direction,3,c[11]);c[11][3]=light.visibility;
-        c[15][2]=1;c[15][3]=cfg.waveSpeed;c[20][3]=cfg.caustics;
+        c[15][2]=1;c[15][3]=cfg.waveSpeed;
+        c[20][3]=cfg.caustics*NorthlightCaustics::cloudGain(world[160],world[6],light.direction);
         std::copy_n(c[26],3,c[57]);
-        for (int i=0;i<2;++i) NorthlightCaustics::projection(c+58+3*i,world[7+4*i],world[6]);
+        std::memcpy(c+58,causticProjection,sizeof(causticProjection));
         c[64][0]=-1;c[64][1]=1;c[64][2]=1;
         const auto range=NorthlightWater::fogRange(world[25][0],world[25][1],f);
         c[64][3]=(1-(1-storm)*std::clamp((range.end-200.f)/600.f,0.f,1.f))*cfg.overcastWater;
@@ -325,12 +347,13 @@ struct Water {
         const D3D11_VIEWPORT viewport{0,0,float(t.w),float(t.h),0,1};
         ctx->RSSetViewports(1,&viewport);ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         ctx->VSSetShader(renderer.vs.Get(),nullptr,0);
+        bindCausticActor(ctx,c);
         ctx->UpdateSubresource(renderer.constants.Get(),0,nullptr,c,0,0);
         ctx->PSSetConstantBuffers(0,1,renderer.constants.GetAddressOf());
         ID3D11SamplerState *samplers[16];std::fill_n(samplers,16,renderer.point.Get());
         ctx->PSSetSamplers(0,16,samplers);
-        ID3D11ShaderResourceView *inputs[29]={nullptr,depthView,nullptr,nearMap,farMap};
-        inputs[7]=ground.bed.srv.Get();
+        ID3D11ShaderResourceView *inputs[29]={nullptr,depthView,nullptr,causticMaps[0].Get(),causticMaps[1].Get()};
+        inputs[7]=ground.causticBed();
         ctx->OMSetRenderTargets(1,&color,nullptr);ctx->OMSetBlendState(bounceBlend.Get(),nullptr,~0u);
         bounce.bind(ctx,inputs);ctx->Draw(3,0);
         ctx->ClearState();ctx->SwapDeviceContextState(previous.Get(),nullptr);
@@ -386,6 +409,9 @@ struct Water {
         // The Tideglass palette and wave moments belong to its own atmosphere.
         const bool palette=!under && cfg.waterAtmosphere && skyPalette && !hostFog;
         const auto light=directionalLight(sky,palette?1-storm:1.f);
+        // Surface and submerged caustics share cSunColor.w, including frames without shadow maps.
+        const float caustics=regular && cfg.caustics>0
+            ? cfg.caustics*NorthlightCaustics::cloudGain(world[160],world[6],light.direction) : cfg.caustics;
         const float daylight=lightWeights[0];
         surfaceLight=light;
         colorRow(11,light.direction,light.visibility);
@@ -395,7 +421,7 @@ struct Water {
         const auto style=magma?cfg.slimeStyle:slime?ConfigFile::SlimeStyle(cfg,zone):weathered(ConfigFile::WaterStyle(cfg),c[14],overcast);
         auto surfaceStyle=[&](const LiquidStyle &s,bool isSlime,bool groundReady) {
             set(9,time,s.waveStrength,s.foamStrength,s.clarity);set(10,s.reflection,cfg.specular,s.stockTint,float(cfg.screenReflections));
-            set(15,start,end,palette?1.f:1-storm,s.waveSpeed);colorRow(20,light.colour,cfg.caustics);
+            set(15,start,end,palette?1.f:1-storm,s.waveSpeed);colorRow(20,light.colour,caustics);
             colorRow(21,s.shallowColor,f);colorRow(22,s.deepColor,s.gradientDepth);
             set(23,cfg.underwaterVisibility,s.foamDepth,s.stockRelief,daylight);
             colorRow(24,s.foamColor,s.foamGlow);set(25,s.surfaceTransmission,s.insideBrightness,s.nearReflection,cfg.reflectionRamp);
@@ -479,10 +505,11 @@ struct Water {
             waterDepth=targets.nearest.srv.Get();
         }
         if (regular && cfg.caustics>0 && causticMaps[0] && causticMaps[1]) {
-            for (int i=0;i<2;++i) NorthlightCaustics::projection(c+180+3*i,world[7+4*i],world[6]);
+            std::memcpy(c+180,causticProjection,sizeof(causticProjection));
             c[186][0]=1;
             ID3D11ShaderResourceView *maps[]={causticMaps[0].Get(),causticMaps[1].Get()};
             ctx->PSSetShaderResources(30,2,maps);
+            bindCausticActor(ctx,c);
         }
         uploadBoatPaths(ctx,path,transport,c);
         ctx->UpdateSubresource(renderer.constants.Get(),0,nullptr,c,0,0); ctx->PSSetConstantBuffers(0,1,renderer.constants.GetAddressOf());

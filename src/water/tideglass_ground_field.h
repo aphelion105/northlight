@@ -25,7 +25,14 @@ template<class Tiles> struct GroundField {
     using Window=typename Tiles::Window;
     // bed holds ground height, ground known, liquid height, liquid known.
     // ground and liquid: some height of that kind is known. slime: the terrain itself holds slime.
-    struct Data {std::vector<float> bed,shore,rawLiquid;float nearby=0,range=0;float origin[2]{};bool ground=false,liquid=false,slime=false;};
+    struct Data {
+        std::vector<float> bed,shore,rawLiquid;
+        // Empty for ordinary water. Never derive the liquid kind from smoothed shore distances.
+        std::vector<uint8_t> nonWater;
+        float nearby=0,range=0;
+        float origin[2]{};
+        bool ground=false,liquid=false,slime=false;
+    };
     struct Key {
         std::string map;int x=0,y=0,z=0;Window tile;std::shared_ptr<const BVH> scene;
         bool operator==(const Key &k) const {
@@ -39,8 +46,11 @@ template<class Tiles> struct GroundField {
 
     static Data build(const Key &key,GroundFieldOptions options) {
         const float eye[]={float(key.x*12+6),float(key.y*12+6),float(key.z*16+8)};
-        Lookup samples{key,{},options.terrainOnly};lookup=&samples;
         auto map=std::make_unique<GroundMap>(GroundMap::kCellSize*(options.coarse?4:1),false);
+        Data result;
+        const bool classify=!options.coarse && (!options.terrainOnly || options.copyLiquid);
+        Lookup samples{key,{},options.terrainOnly,false,map->Origin(),classify?&result.nonWater:nullptr};
+        lookup=&samples;
         map->Update(eye,groundAt,[](float,float,float,float,float &z) {
                const auto &last=lookup->last;
                lookup->slime|=last.kind==3 && !last.wmo;
@@ -48,7 +58,6 @@ template<class Tiles> struct GroundField {
            },
            60,true,[](float,float,float,float,float&){return lookup->last.kind==2;});
         lookup=nullptr;
-        Data result;
         const unsigned count=GroundMap::kCells*GroundMap::kCells;
         const auto *heights=map->Heights();
         const auto *packed=map->PackedTexture();
@@ -110,11 +119,25 @@ template<class Tiles> struct GroundField {
     bool settled(const Key &wanted) const {return !pending.valid() && requested && submitted==wanted;}
 
 private:
-    struct Lookup {const Key &key;typename Tiles::Height last;bool terrainOnly=false,slime=false;};
+    struct Lookup {
+        const Key &key;
+        typename Tiles::Height last;
+        bool terrainOnly,slime;
+        const float* origin;
+        std::vector<uint8_t>* nonWater;
+    };
     inline static thread_local Lookup *lookup=nullptr;
 
     static bool groundAt(float x,float y,float from,float to,float &z) {
         auto &q=*lookup;q.last=q.key.tile.sample(x,y,float(q.key.z*16+8));
+        if (q.nonWater && q.last.kind>1) {
+            // Update queries cell centres in rings around the camera, not in row order.
+            constexpr unsigned side=GroundMap::kCells;
+            const unsigned col=unsigned((x-q.origin[0])/GroundMap::kCellSize);
+            const unsigned row=unsigned((y-q.origin[1])/GroundMap::kCellSize);
+            if (q.nonWater->empty()) q.nonWater->resize(side*side);
+            if (col<side && row<side) (*q.nonWater)[row*side+col]=1;
+        }
         if (q.last.floorKnown) {z=q.last.floor;return true;}
         if (!q.key.scene) return false;
         if (q.last.wmo) from=std::min(from,q.last.surface+.05f);

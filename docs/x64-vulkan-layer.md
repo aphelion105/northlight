@@ -68,7 +68,7 @@ proxy, through the same settings service, and no longer from `northlight.debug.i
   methods, bloom, Horizon Haze, World Fog, fog banks, god rays, night
   brightness, rain, snow and sand on the lens, weather wind) keep running and
   follow the shared keys. The accepted families run without the evidence switch too:
-  AO and bloom, Sky, haze, celestial and colour (sky clouds,
+  AO and bloom, Sky, haze, celestial and colour (cloud shadows,
   celestial effects, Forever sky dome, Aurora, regional appearance and sky lightning),
   Fog and atmosphere (World Fog, regional fog, fog clouds,
   god rays, lamp and equipment fog, spell fog), Directional shadows (only while the
@@ -94,7 +94,7 @@ proxy, through the same settings service, and no longer from `northlight.debug.i
   includes the HDR keys and gated keys while the evidence switch is off. The
   Diagnostics page has a "Vulkan layer" section with the debug view, `masks`
   and `hide` classes, the evidence switch state, accepted families and the
-  layer's GPU time. Ctrl+Shift+F10 switches all layer effects off and on for
+  layer's GPU time. Ctrl+Shift+F10 switches live effects off and on for
   the session (`NORTHLIGHT Vulkan layer effects ON|OFF` in the log).
   Ctrl+Shift+F12 cycles the layer debug view. Ctrl+Shift+F9 still requests a
   capture. The panel is drawn just before present, on 8-bit UNORM and sRGB
@@ -228,6 +228,14 @@ Working:
   stock Vulkan instance and each swapchain's first successful Present. The
   `scrgb` field requires both an FP16 image format and extended linear sRGB
   colour space. The stock client's chosen swapchain settings pass through.
+- **Wall displacement.** Ctrl+Shift+F10 leaves startup-created wall pipelines active.
+  Set `Effects = 1`, `AutoBump = 1` and `AutoBumpWalls = 3`
+  and restart the game. The layer subdivides compatible opaque WMO surfaces
+  near the camera and offsets the new vertices using the diffuse texture.
+  The original edges stay fixed. Strength, distance and detail follow
+  `AutoDisplacementStrength`, `AutoDisplacementDistance` and `AutoDisplacementDetail`.
+  The layer keeps the original geometry on devices without tessellation
+  and for unsupported shaders or descriptor layouts.
 - **WMO texture cavity.** Set `AutoCavity = 1` (with `Effects` on) and restart for verified opaque
   `MapObjDiffuse:0` and `MapObjDiffuse:3` pipelines. This effect is gated (Materials), so it needs
   `NORTHLIGHT_VKLAYER_EVIDENCE=1`. The setting is
@@ -362,13 +370,9 @@ Working:
   shared ambient lift (`renderAmbient`) at dusk. Half-resolution world normals come
   from the captured depth. `NightBrightness` sets the strength; the pass treats sky,
   water and transparent coverage as protected.
-- **Sky clouds.** Set `SkyClouds = 1` for sky clouds over clear outdoor sky; the
-  layer keeps its 3D raymarched volumetric cloud pass as default when stock cloud
-  bands are readable (falling back to D3D9's 2D `WorldMoonCloudSky` otherwise,
-  signed off as Approximated). Either pass draws before the fog passes, as on
-  D3D9, so fog covers the clouds. `SkyCloudCoverage` sets coverage in percent and also
-  casts D3D9's 2D `NorthlightMoonClouds` cloud shadows into `WorldLighting` and
-  probe GI. `CelestialStyle = 1` selects the Forever orbit and sky dome.
+- **Sky clouds.** The layer ignores legacy `SkyClouds=1` requests for both
+  visible cloud passes. `SkyCloudCoverage` still sets projected cloud coverage
+  in `WorldLighting` and probe GI. `CelestialStyle = 1` selects the Forever orbit and sky dome.
 - **Celestial discs, glare, Forever sky and regional appearance.** Set
   `CelestialEffects = 1` to replace stock sun and moon billboards with mipmapped
   `world-cache/celestial/{sun,moon}.fct` discs, profile-tuned glare occluded by the
@@ -402,12 +406,12 @@ Working:
   Storms, and fog that ends within 800 yards, make the water duller. `OvercastWater` sets how much,
   from 0 (off) to 1, and the default is 0.75.
   `Caustics` sets how strong the moving lines of sunlight on submerged ground, objects and characters are,
-  from 0 (off) to 4, and the default is 1. They follow the sun or moon. A procedural cloud (`SkyClouds`, `SkyCloudCoverage`)
+  from 0 (off) to 4, and the default is 1. They follow the sun or moon. A projected cloud (`CelestialEffects`, `SkyCloudCoverage`)
   between it and the camera takes up to 85% of them. Storms hide them, and so do
   world shadows (`ShadowStrength` above 0), also while swimming. The surface is painted before
   the shadow maps are drawn, so a later pass, `Tideglass caustics`, adds this light. Without
-  shadow maps the caustics are unshadowed. Direct3D 9 and 11 do not read this setting.
-  The same setting scales the light that the waves throw back up: a faint moving pattern on canal walls and hulls that face
+  shadow maps the caustics are unshadowed. The other Tideglass renderers use the same `Caustics` setting.
+  The same setting scales the light the waves reflect upward. Look for a faint moving pattern on canal walls and hulls that face
   the sun, and under docks and bridges. The pass `Tideglass caustic bounce` follows the mirrored sunlight from each surface down to
   the water it came from, and tests the shadow maps there. The foot of every wall, up to 4 yards above the water, also gets light
   from sunlit water within 4 yards, whichever way the wall faces. An underside right above water also gets
@@ -801,7 +805,7 @@ creates them on first start (see "Settings").
 
 Without `NORTHLIGHT_VKLAYER_MARKER` the layer runs contact AO (mode 3). Players
 change effects through `northlight-quality.ini` or the in-game panel; turning
-the layer's effects off means `Effects = 0` (or Ctrl+Shift+F10 for the session),
+all effects off requires restarting with `Effects = 0`,
 removing `version.dll`, or `NORTHLIGHT_DISABLE=1`.
 
 Child processes inherit the environment the stub sets. That is harmless unless

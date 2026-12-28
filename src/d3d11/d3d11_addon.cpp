@@ -453,9 +453,9 @@ void loadSwapchain(api::swapchain *chain,const SettingsOverlay *panel) {
         return int(GetPrivateProfileIntW(L"Quality",key,fallback,ini.c_str()));
     };
     s->enabled=setting(L"Effects",1)!=0;
-    if (s->enabled && (appearanceQuality.celestialEffects || appearanceQuality.skyClouds) && appearanceQuality.skyCloudCoverage && s->clouds.init(d)) {
+    if (s->enabled && (appearanceQuality.celestialEffects || NorthlightQuality::visibleSkyClouds(appearanceQuality)) && appearanceQuality.skyCloudCoverage && s->clouds.init(d)) {
         s->clouds.coverage=.01f*appearanceQuality.skyCloudCoverage;
-        s->clouds.artwork=appearanceQuality.skyClouds!=0;
+        s->clouds.artwork=NorthlightQuality::visibleSkyClouds(appearanceQuality);
         s->clouds.forever=NorthlightQuality::foreverCelestial(appearanceQuality);
     }
     const bool autoBump=setting(L"AutoBump",1)!=0;
@@ -1748,7 +1748,7 @@ void apply(Device &s) {
         frame.worldRendered=true;
         if (s.water && shadow && frame.hasScene && frame.camera && frame.hasSky && !s.settings.debug)
             s.water->drawCaustics(s.device.Get(),s.context.Get(),s.contact,frame.color.Get(),frame.world,light,weather,
-                s.probes?s.probes->sceneFor(frame.scene.map):nullptr,nearMap,s.shadows->view(1));
+                s.probes?s.probes->sceneFor(frame.scene.map):nullptr,nearMap,s.shadows->view(1),actorLighting);
         if (shadow) {
             unsigned surfaces=0,fogSources=0;float prior=0;
             for (unsigned i=0;i<(frame.dualSurface?3u:1u);++i) {

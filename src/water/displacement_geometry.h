@@ -1,5 +1,6 @@
 #pragma once
 #include "actor_deformation.h"
+#include "../../shaders/wmo_subdivision.hlsli"
 #include "wmo_vertex_color.h"
 #include <unordered_map>
 #include <type_traits>
@@ -68,7 +69,7 @@ inline bool encode(unsigned char* p,unsigned type,const Four& v){
 struct Key {std::array<uint32_t,6> v;bool operator==(const Key& b)const{return v==b.v;}};
 struct Hash {size_t operator()(const Key& k)const{size_t h=2166136261u;for(auto x:k.v)h=(h^x)*16777619u;return h;}};
 inline uint64_t edge(unsigned a,unsigned b){return (uint64_t(std::min(a,b))<<32)|std::max(a,b);}
-// All triangles use the same factor to keep shared edges conforming. Measure
+// Determine the requested factor before applying the draw budget. Measure
 // the longest UV span within a face, excluding gaps between tiles and islands.
 inline unsigned textureFactor(const Mesh& mesh,const std::vector<std::array<float,2>>& uv,const Height& height,unsigned detail,unsigned limit=128){
     if(detail<=1)return 2;
@@ -92,14 +93,126 @@ inline unsigned textureFactor(const Mesh& mesh,const std::vector<std::array<floa
     }
     return factor;
 }
-// One subdivision factor per draw makes shared edges conform. Boundary vertices
-// stay on the original surface, including authored UV/material/hard-normal seams.
+// Static WMO batches can cover an entire block. Keep a local camera anchor
+// only for meshes that actually split their subdivision budget. Turning the
+// camera does not invalidate them. Moving a few yards can change the priority.
+struct WmoFocus {
+    std::array<float,3> eye{};
+    float scale=0;
+    bool locate(const float (*view)[4]){
+        // Invert the affine position rows, including rotated WMO instances.
+        double inverse[3][3];
+        for(unsigned i=0;i<3;++i)for(unsigned j=0;j<3;++j){
+            const auto& a=view[(j+1)%3];const auto& b=view[(j+2)%3];
+            inverse[i][j]=double(a[(i+1)%3])*b[(i+2)%3]-double(a[(i+2)%3])*b[(i+1)%3];
+        }
+        double det=0;
+        for(unsigned i=0;i<3;++i)det+=view[0][i]*inverse[i][0];
+        if(!std::isfinite(det)||std::abs(det)<1e-8)return false;
+        for(unsigned i=0;i<3;++i){
+            double v=0;
+            for(unsigned j=0;j<3;++j)v-=inverse[i][j]*view[j][3];
+            eye[i]=float(v/det);
+            if(!std::isfinite(eye[i]))return false;
+        }
+        scale=float(std::cbrt(std::abs(det)));
+        return std::isfinite(scale);
+    }
+    bool matches(const float (*view)[4])const{
+        if(!scale)return true;
+        float squared=0;
+        for(unsigned i=0;i<3;++i){
+            float v=view[i][3];
+            for(unsigned j=0;j<3;++j)v+=view[i][j]*eye[j];
+            squared+=v*v;
+        }
+        return squared<=2.5f*2.5f;
+    }
+};
+
+// One factor per edge-connected island. Never separate the two sides of an
+// edge, even if a panel extends beyond the displacement fade.
+inline std::vector<unsigned> wmoFactors(const Mesh& mesh,const D3DVERTEXELEMENT9& pos,
+    const std::vector<std::array<unsigned,3>>& triangles,unsigned requested,unsigned uniform,
+    WmoFocus& focus,const std::vector<std::array<float,2>>& uv,const Height& height,unsigned detail){
+    struct Island {
+        unsigned parent=0,count=0,factor=2;
+        float distance=INFINITY,span=0;
+    };
+    std::vector<Island> islands(triangles.size());
+    std::unordered_map<uint64_t,unsigned> owner;
+    owner.reserve(3*triangles.size());
+    auto root=[&](unsigned i){
+        while(islands[i].parent!=i){
+            islands[i].parent=islands[islands[i].parent].parent;
+            i=islands[i].parent;
+        }
+        return i;
+    };
+    for(unsigned i=0;i<triangles.size();++i){
+        islands[i].parent=i;
+        const auto& t=triangles[i];
+        for(unsigned k=0;k<3;++k){
+            const auto [it,inserted]=owner.emplace(edge(t[k],t[(k+1)%3]),i);
+            if(!inserted)islands[root(it->second)].parent=i;
+        }
+    }
+    std::vector<unsigned> order;
+    const auto& stream=mesh.streams[0];
+    for(unsigned i=0;i<triangles.size();++i){
+        const unsigned id=root(i);
+        auto& island=islands[id];
+        if(!island.count++)order.push_back(id);
+        const auto& t=triangles[i];
+        float p[3][3];
+        for(unsigned k=0;k<3;++k)std::memcpy(p[k],stream.bytes.data()+size_t(t[k])*stream.stride+pos.Offset,12);
+        float squared=0;
+        for(unsigned k=0;k<3;++k){
+            const auto bounds=std::minmax({p[0][k],p[1][k],p[2][k]});
+            const float d=focus.eye[k]-std::clamp(focus.eye[k],bounds.first,bounds.second);
+            squared+=d*d;
+        }
+        island.distance=std::min(island.distance,squared*focus.scale*focus.scale);
+        for(unsigned k=0;k<2;++k){
+            const auto bounds=std::minmax({uv[t[0]][k],uv[t[1]][k],uv[t[2]][k]});
+            island.span=std::max(island.span,(bounds.second-bounds.first)*(k?height.height:height.width));
+        }
+    }
+    if(order.size()<2){focus={};return {};}
+    std::stable_sort(order.begin(),order.end(),[&](unsigned a,unsigned b){return islands[a].distance<islands[b].distance;});
+    // Respect the actual cost of the old uniform mesh, including any
+    // headroom left when its power-of-two factor was rounded down.
+    unsigned remaining=unsigned(triangles.size())*(uniform*uniform-4);
+    const unsigned texels=1u<<(6-std::min(detail,5u));
+    bool improved=false;
+    // Reserve the closest panels first. Distant islands keep at least two
+    // segments. Stop at the requested texel spacing or the distance cap.
+    for(auto id:order){
+        auto& island=islands[id];
+        const auto limit=std::min(requested,unsigned(nlWallLimit(island.distance)));
+        for(unsigned f=4;f<=limit;f*=2){
+            if(island.span<=float(f/2*texels)*1.00001f)break;
+            const unsigned cost=island.count*(f*f-f*f/4);
+            if(cost>remaining)break;
+            island.factor=f;remaining-=cost;
+            improved|=f>uniform;
+        }
+    }
+    // Even a uniform result must be reconsidered when the camera enters
+    // a distant island. Otherwise the first view permanently fixes its LOD.
+    if(!improved)return {};
+    std::vector<unsigned> factors(triangles.size());
+    for(unsigned i=0;i<triangles.size();++i)factors[i]=islands[root(i)].factor;
+    return factors;
+}
+
+// Keep authored UV, material and hard-normal boundaries on the source surface.
 inline bool build(const Mesh& in,const D3DVERTEXELEMENT9* elements,UINT elementCount,
     const std::vector<std::array<float,2>>& uv,const Height& first,unsigned factor,bool terrain,
     bool clampU,bool clampV,Mesh& out,const Height* second=nullptr,
     const std::vector<std::array<float,2>>* uv1=nullptr,const std::vector<float>* blend=nullptr,unsigned influences=4,bool gpuHeight=false,
     const NorthlightWmoVertexColor::Layout* color=nullptr,bool preferMidpoints=false,
-    [[maybe_unused]] NorthlightJobs::System* jobs=nullptr){
+    [[maybe_unused]] NorthlightJobs::System* jobs=nullptr,WmoFocus* focus=nullptr,unsigned detail=4){
     out={};if(influences>4)return false;const auto stride=in.streams[0].stride;
     if(!gpuHeight&&(first.gpuOnly()||(second&&second->gpuOnly())))return false;
     if(gpuHeight&&(second||stride>232||elementCount+2>MAXD3DDECLLENGTH))return false;
@@ -127,8 +240,13 @@ inline bool build(const Mesh& in,const D3DVERTEXELEMENT9* elements,UINT elementC
         for(auto t:triangles){Four p[3];for(unsigned k=0;k<3;++k)if(!NorthlightActorDeformation::decodeElement(in.streams[0].bytes.data()+size_t(t[k])*stride+pos->Offset,pos->Type,p[k]))return false;
             float a[3],b[3];for(unsigned k=0;k<3;++k){a[k]=p[1][k]-p[0][k];b[k]=p[2][k]-p[0][k];}Four n={a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0],0};for(auto i:t)for(unsigned k=0;k<3;++k)faceNormals[i][k]+=n[k];}}
 
+    const unsigned requested=factor;
     while(factor>2&&triangles.size()*factor*factor>32768)factor/=2;
     if(triangles.size()*factor*factor>32768)return false;
+    std::vector<unsigned> levels;
+    if(focus&&focus->scale&&!terrain&&!bones&&!second&&requested>factor&&factor>2&&factor<64)
+        levels=wmoFactors(in,*pos,triangles,requested,factor,*focus,uv,first,detail);
+    else if(focus)*focus={};
     // Both maps are scratch data for this build. Free their nodes together.
     std::pmr::monotonic_buffer_resource scratch;
     std::pmr::unordered_map<uint64_t,unsigned> edges(&scratch);edges.reserve(triangles.size()*3);
@@ -154,7 +272,7 @@ inline bool build(const Mesh& in,const D3DVERTEXELEMENT9* elements,UINT elementC
     std::vector<bool> boundary(in.vertexCount,false);for(auto e:edges)if(e.second!=2){boundary[unsigned(e.first>>32)]=true;boundary[unsigned(e.first)]=true;}
     // At two segments a regular grid preserves the sample positions of an
     // already tessellated surface. An isolated face has no movable midpoint.
-    const bool centroid=factor==2&&(!preferMidpoints||std::any_of(triangles.begin(),triangles.end(),[&](const auto& t){
+    const bool centroid=levels.empty()&&factor==2&&(!preferMidpoints||std::any_of(triangles.begin(),triangles.end(),[&](const auto& t){
         return edges.at(edge(t[0],t[1]))!=2&&edges.at(edge(t[1],t[2]))!=2&&edges.at(edge(t[2],t[0]))!=2;}));
     if(centroid)factor=3;
     const unsigned colorOffset=stride+(gpuHeight?20:12),outputStride=colorOffset+(color?color->bytes():0);
@@ -170,10 +288,15 @@ inline bool build(const Mesh& in,const D3DVERTEXELEMENT9* elements,UINT elementC
         return rigid[i]&&!(influences&&bones&&boundary[t[0]]&&boundary[t[1]]&&boundary[t[2]]);};
     size_t refined=triangles.size();
     if(influences&&bones){refined=0;for(size_t i=0;i<triangles.size();++i)refined+=refines(i);}
-    const size_t extraVertices=refined*(centroid?1:(factor+1)*(factor+2)/2-3);
+    size_t extraVertices=refined*(centroid?1:(factor+1)*(factor+2)/2-3);
+    size_t outputFaces=triangles.size()+refined*(centroid?2:factor*factor-1);
+    if(!levels.empty()){
+        extraVertices=outputFaces=0;
+        for(auto f:levels){extraVertices+=(f+1)*(f+2)/2-3;outputFaces+=f*f;}
+    }
     const size_t capacity=std::min(size_t(32768),std::min(size_t(in.vertexCount),3*triangles.size())+extraVertices);
     out.streams[0].bytes.reserve(capacity*outputStride);
-    out.indices.reserve(3*(triangles.size()+refined*(centroid?2:factor*factor-1)));
+    out.indices.reserve(3*outputFaces);
     std::vector<Four> decoded(size_t(elementCount)*in.vertexCount);
     for(UINT e=0;e<elementCount&&elements[e].Stream!=0xff;++e){if(&elements[e]==weights||&elements[e]==bones)continue;
         for(unsigned i=0;i<in.vertexCount;++i)if(!NorthlightActorDeformation::decodeElement(in.streams[0].bytes.data()+size_t(i)*stride+elements[e].Offset,elements[e].Type,decoded[size_t(e)*in.vertexCount+i]))return false;}
@@ -225,9 +348,19 @@ inline bool build(const Mesh& in,const D3DVERTEXELEMENT9* elements,UINT elementC
     std::vector<uint16_t> edgeSamples;
     std::array<unsigned,3> edgeBase{};
     if(!centroid&&refined&&factor>1){
-        edgeSamples.assign(edges.size()*(factor-1),UINT16_MAX);
         unsigned base=0;
-        for(auto& e:edges){e.second=(base<<1)|unsigned(e.second!=2);base+=factor-1;}
+        if(levels.empty()){
+            for(auto& e:edges){e.second=(base<<1)|unsigned(e.second!=2);base+=factor-1;}
+        }else{
+            // The high bit marks edges that already own a sample interval.
+            for(size_t i=0;i<triangles.size();++i)for(auto* slot:edgeRefs[i]){
+                if(*slot&0x80000000u)continue;
+                *slot=0x80000000u|(base<<1)|unsigned(*slot!=2);
+                base+=levels[i]-1;
+            }
+            for(auto& e:edges)e.second&=0x7fffffffu;
+        }
+        edgeSamples.assign(base,UINT16_MAX);
     }
     if(!uniqueFaces)vertices.reserve(std::min(capacity,extraVertices));
 #else
@@ -257,7 +390,8 @@ inline bool build(const Mesh& in,const D3DVERTEXELEMENT9* elements,UINT elementC
     auto emit=[&](const std::array<unsigned,3>& t,const unsigned (&w)[3],unsigned original,unsigned n,
                   const std::array<unsigned char,84>& cornerPayload,const std::array<bool,3>& triangleBoundary,
                   bool singleByteSkin,auto frozen)->unsigned{
-        const float bary[3]={float(w[0])/factor,float(w[1])/factor,float(w[2])/factor};
+        const unsigned segments=w[0]+w[1]+w[2];
+        const float bary[3]={float(w[0])/segments,float(w[1])/segments,float(w[2])/segments};
         auto* dst=out.streams[0].bytes.data()+size_t(n)*outputStride;
         if(color){
             std::memcpy(dst+colorOffset,cornerPayload.data(),cornerBytes);
@@ -319,8 +453,8 @@ inline bool build(const Mesh& in,const D3DVERTEXELEMENT9* elements,UINT elementC
                 while(sum<255){unsigned a=unsigned(std::max_element(fraction,fraction+4)-fraction);++dst[weights->Offset+a];fraction[a]=-1;++sum;}}
         }
         }
-        bool pinned=false;for(unsigned k=0;k<3;++k){if(w[k]==factor&&(boundary[t[k]]||influences))pinned=true;if(!w[k]&&triangleBoundary[k])pinned=true;
-            if(w[k]==factor)std::memcpy(dst,in.streams[0].bytes.data()+size_t(t[k])*stride,stride);}
+        bool pinned=false;for(unsigned k=0;k<3;++k){if(w[k]==segments&&(boundary[t[k]]||influences))pinned=true;if(!w[k]&&triangleBoundary[k])pinned=true;
+            if(w[k]==segments)std::memcpy(dst,in.streams[0].bytes.data()+size_t(t[k])*stride,stride);}
         float u=0,v=0,u1=0,v1=0,b=0;for(unsigned k=0;k<3;++k){float weight=bary[k];u+=uv[t[k]][0]*weight;v+=uv[t[k]][1]*weight;if(uv1){u1+=(*uv1)[t[k]][0]*weight;v1+=(*uv1)[t[k]][1]*weight;}if(blend)b+=(*blend)[t[k]]*weight;}
         float h=.5f;if(!gpuHeight&&!pinned){h=first.sample(u,v,clampU,clampV);if(second&&uv1&&blend)h=second->sample(u1,v1,clampU,clampV)*(1-std::clamp(b,0.f,1.f))+h*std::clamp(b,0.f,1.f);}
         const float length=std::sqrt(direction[0]*direction[0]+direction[1]*direction[1]+direction[2]*direction[2]);if(!std::isfinite(length)||length<1e-5f)return UINT_MAX;
@@ -342,7 +476,7 @@ inline bool build(const Mesh& in,const D3DVERTEXELEMENT9* elements,UINT elementC
     // 13 bits for the face, three for seams and one byte for each coordinate.
     constexpr size_t grain=768;
     const size_t interiors=centroid?triangles.size():triangles.size()*(factor-1)*(factor-2)/2;
-    const size_t uniqueLimit=in.vertexCount+edgeSamples.size()+interiors;
+    const size_t uniqueLimit=levels.empty()?in.vertexCount+edgeSamples.size()+interiors:capacity;
     std::vector<uint32_t> samples;
     const bool stageSkin=byteCorners&&extraVertices>=2*grain;
     if(jobs&&jobs->workers()&&((!bones&&!weights)||stageSkin)&&std::min(capacity,uniqueLimit)>=2*grain&&triangles.size()<=8192){
@@ -431,6 +565,7 @@ inline bool build(const Mesh& in,const D3DVERTEXELEMENT9* elements,UINT elementC
 #endif
     std::array<std::array<unsigned,129>,129> rows;
     for(size_t ti=0;ti<triangles.size();++ti){auto t=triangles[ti];
+        if(!levels.empty())factor=levels[ti];
         singleByteSkin=singleBone(ti);
 #if defined(NORTHLIGHT_WINDOWS_WORKER_TARGET) && defined(__SSE2__)
         skinReady=false;
@@ -482,8 +617,9 @@ inline bool build(const Mesh& in,const D3DVERTEXELEMENT9* elements,UINT elementC
                 const auto& t=triangles[ti];
                 if(ti!=last){if(color)copyColor(t,payload);single=singleBone(ti);last=ti;}
                 const std::array<bool,3> seam{bool(key&65536),bool(key&131072),bool(key&262144)};
-                const unsigned w[3]={factor-i-j,i,j};
-                const unsigned original=w[0]==factor?t[0]:w[1]==factor?t[1]:w[2]==factor?t[2]:UINT_MAX;
+                const unsigned segments=levels.empty()?factor:levels[ti];
+                const unsigned w[3]={segments-i-j,i,j};
+                const unsigned original=w[0]==segments?t[0]:w[1]==segments?t[1]:w[2]==segments?t[2]:UINT_MAX;
                 if(emit(t,w,original,unsigned(n),payload,seam,single,std::true_type{})==UINT_MAX){failed.store(true,std::memory_order_relaxed);break;}
             }
         });

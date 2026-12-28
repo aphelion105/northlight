@@ -173,6 +173,8 @@ private:
     std::vector<const ShaderProgram*> m_failedShaders;
     bool m_ringShaderFailed = false;
     bool EnsureStateBlock(IDirect3DDevice9* dev);
+    IDirect3DTexture9* ResolveCausticVisibility(IDirect3DDevice9* dev, IDirect3DTexture9* depth,
+        const FrameInputs& in, const float (&frame)[9][4]);
     bool EnsureSnapshotTarget(IDirect3DDevice9* dev, UINT width, UINT height);
     bool EnsureSceneTargets(IDirect3DDevice9* dev, const D3DSURFACE_DESC& desc);
     // Deferred composites need the scene after models/water, while underwater keeps the original pre-liquid scene.
@@ -259,7 +261,7 @@ private:
     static SurfacePhysics WaterPhysics(const Config& cfg);
     static SurfacePhysics SlimePhysics(const Config& cfg, float regionalStrength);
     bool EnsureRippleTargets(IDirect3DDevice9* dev, SurfaceSim& sim);
-    IDirect3DTexture9* GroundTexture(IDirect3DDevice9* dev, const GroundMap* ground);
+    IDirect3DTexture9* GroundTexture(IDirect3DDevice9* dev, const GroundMap* ground, bool waterOnly = false);
     IDirect3DTexture9* FarGroundTexture(IDirect3DDevice9* dev, const GroundMap* ground);
     static void ReleaseSurface(SurfaceSim& sim);
     static bool BindForegroundStencil(IDirect3DDevice9* dev, IDirect3DSurface9* depth, uint32_t bit);
@@ -386,6 +388,8 @@ private:
     IDirect3DPixelShader9* m_aoPs = nullptr;
     IDirect3DPixelShader9* m_aoBlurPs = nullptr;
     IDirect3DPixelShader9* m_causticPs = nullptr;
+    IDirect3DPixelShader9* m_causticVisibilityPs = nullptr;
+    IDirect3DTexture9* m_causticVisibility = nullptr;
     IDirect3DPixelShader9* m_puddlePs = nullptr;
     IDirect3DPixelShader9* m_ringPs = nullptr;
     IDirect3DPixelShader9* m_reflectionSceneryPs = nullptr;
@@ -457,6 +461,10 @@ private:
     unsigned m_farGroundRevision = 0;
     uint64_t m_groundSource = 0;
     unsigned m_groundRevision = 0;
+    IDirect3DTexture9* m_waterBed = nullptr;
+    uint64_t m_waterBedSource = 0;
+    unsigned m_waterBedRevision = 0;
+    bool m_mixedBed = false;
     IDirect3DTexture9* m_sky[2] = {};
     IDirect3DTexture9* m_observedAir = nullptr;
     int m_airMap = -1;

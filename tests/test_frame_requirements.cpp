@@ -21,7 +21,7 @@ int main() {
     q.heatShimmerBurningScenery=0;
     q.skyClouds=1;
     auto clouds=make(q,effects,false);
-    assert(clouds.sky&&!clouds.geometry&&!clouds.fog&&!clouds.waterMask);
+    assert(!clouds.sky&&!clouds.geometry&&!clouds.fog&&!clouds.waterMask);
     q.skyClouds=0;
     q.weather=1;
     assert(!make(q,effects,false).waterMask);
@@ -99,11 +99,11 @@ int main() {
         input.autoBump=bool(mask&64);input.celestialEffects=bool(mask&128);input.skyClouds=bool(mask&256);
         input.nightBrightness=input.auroraStrength=0;
         input.heatShimmerLava=bool(mask&512);input.heatShimmerBurningScenery=bool(mask&1024);
-        assert(NorthlightQuality::pipelineWork(input)==bool(mask));
+        assert(NorthlightQuality::pipelineWork(input)==bool(mask&~256u));
         auto plan=make(input,{bool(input.gi),bool(input.worldShadows),bool(input.worldFog)},input.autoBump);
         assert(plan.probes==input.gi&&plan.shadows==input.worldShadows&&plan.fog==input.worldFog);
         assert(plan.ao==input.contactAO&&plan.weather==input.weather&&plan.local==input.localLights);
-        assert(plan.materials==input.autoBump&&plan.sky==(input.celestialEffects||input.skyClouds));
+        assert(plan.materials==input.autoBump&&plan.sky==bool(input.celestialEffects));
         assert(plan.geometry==(input.gi||input.worldShadows||input.localLights));
         input.effects=0;
         assert(!NorthlightQuality::pipelineWork(input));
