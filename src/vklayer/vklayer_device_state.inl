@@ -135,7 +135,7 @@ struct ReplayList {
 };
 constexpr size_t PrimaryStateCap=16384;
 enum class MaskKind:uint8_t {Effect,Water,Actor,Inert};   // Inert: the draw writes nothing; the replay skips it (no pipeline)
-struct MaskVariant {VkPipeline pipeline=VK_NULL_HANDLE;MaskKind kind=MaskKind::Effect;bool gpuSkinned=false;};
+struct MaskVariant {VkPipeline pipeline=VK_NULL_HANDLE;MaskKind kind=MaskKind::Effect;bool gpuSkinned=false;VkPipeline distant=VK_NULL_HANDLE;};
 struct LiquidMaskVariant {VkPipeline pipeline=VK_NULL_HANDLE;nlvk::LiquidSurface material=nlvk::LiquidSurface::Unknown;
                           VkPipeline projected=VK_NULL_HANDLE,stock=VK_NULL_HANDLE;};   // stock: draws the liquid's own colour
 // Reusable readback for shot.request on this device.

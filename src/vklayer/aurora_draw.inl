@@ -7,7 +7,7 @@ extern std::mutex replayLock;
 ReplayList* replayOf(VkCommandBuffer cb);
 const unsigned char* bufferBytes(Device* dev,VkBuffer buffer,VkDeviceSize offset,VkDeviceSize need);
 uint32_t deviceMemoryType(Device* dev,uint32_t bits,VkMemoryPropertyFlags flags);
-template<class F> void replayDraw(VkCommandBuffer cb,nlvk::DrawClass cls,F&& draw,uint64_t primitives=1,bool direct=false,bool felMagma=false);
+template<class F> void replayDraw(VkCommandBuffer cb,nlvk::DrawClass cls,F&& draw,uint64_t primitives=1,bool direct=false,bool felMagma=false,uint32_t firstInstance=0,uint32_t instances=0);
 template<class F> void replayActorDraw(VkCommandBuffer cb,uint32_t first,uint32_t count,uint32_t primitives,const ReplayIndirect& indirect,F&& draw);
 
 void auroraShader(Device* dev,VkShaderModule shader,uint64_t hash){
@@ -211,10 +211,11 @@ void auroraImage(Device* dev,VkImage image,const VkImageCreateInfo& info){
     std::lock_guard<std::mutex> guard(objectLock);
     const nlvk::aurora::ImageShape shape{info.extent,info.format};
     if(auroraCaptureEnabled||(dev->aurora.maskSupported&&nlvk::aurora::failedTextureShape(shape)))dev->aurora.shapes[image]=shape;
-    if(info.format!=VK_FORMAT_BC3_UNORM_BLOCK&&info.format!=VK_FORMAT_BC3_SRGB_BLOCK)return;
+    const unsigned bytes=nlvk::aurora::blockBytes(info.format);
+    if(!bytes)return;
     for(uint32_t level=0;level<info.mipLevels&&level<32;++level)
         if((info.extent.width>>level)==32&&(info.extent.height>>level)==16){
-            dev->aurora.images[image]={level,0};
+            dev->aurora.images[image]={level,0,0,bytes};
             return;
         }
 }
@@ -223,7 +224,7 @@ void auroraView(Device* dev,VkImageView view,const VkImageViewCreateInfo& info){
     // The image-view hook holds objectLock.
     const auto image=dev->aurora.images.find(info.image);
     if(image==dev->aurora.images.end()||info.viewType!=VK_IMAGE_VIEW_TYPE_2D||
-       (info.format!=VK_FORMAT_BC3_UNORM_BLOCK&&info.format!=VK_FORMAT_BC3_SRGB_BLOCK))return;
+       nlvk::aurora::blockBytes(info.format)!=image->second.bytes)return;
     const auto& range=info.subresourceRange;
     if(range.aspectMask==VK_IMAGE_ASPECT_COLOR_BIT&&range.baseMipLevel<=image->second.mip&&
        image->second.mip-range.baseMipLevel<range.levelCount)dev->aurora.views.emplace(view,info.image);
@@ -268,8 +269,9 @@ void auroraUpload(Device* dev,VkCommandBuffer cb,VkBuffer source,VkImage image,u
         const bool full=r.imageSubresource.aspectMask==VK_IMAGE_ASPECT_COLOR_BIT&&r.imageSubresource.layerCount==1&&
             !r.imageOffset.x&&!r.imageOffset.y&&!r.imageOffset.z&&r.imageExtent.width==width&&r.imageExtent.height==height&&
             r.imageExtent.depth==1&&r.bufferRowLength<=65536&&(!r.bufferRowLength||r.bufferRowLength>=width);
-        const uint32_t pitch=full?std::max(width,r.bufferRowLength)/4*16:0;
-        dev->aurora.uploads[cb].push_back({source,image,r.bufferOffset,pitch,width,height,mip,width/4*16,height/4});
+        const uint32_t bytes=candidate->second.bytes;
+        const uint32_t pitch=full?std::max(width,r.bufferRowLength)/4*bytes:0;
+        dev->aurora.uploads[cb].push_back({source,image,r.bufferOffset,pitch,width,height,mip,width/4*bytes,height/4});
     }
 }
 
@@ -417,7 +419,8 @@ nlvk::aurora::Draw auroraDraw(Device* dev,VkCommandBuffer cb,nlvk::aurora::Indir
         indirect.records=replay->set3;
         if(capturing.load(std::memory_order_relaxed)&&indirect.records)current.witness={indirect,result.push,current.bindless};
         const bool hasPair=((materials&0x1e)&&(materials&(1u<<5)))||
-                           ((materials&(1u<<4))&&(materials&(1u<<6)));
+                           ((materials&((1u<<4)|(1u<<8)))&&(materials&(1u<<6)))||
+                           ((materials&0x700)&&(materials&(1u<<11)));
         const auto layout=variant->second.layout;
         if(probe&&dev->aurora.probeDraws<=4)logf("AURORA probe slots=%u materials=%x style=%d pushLayout=%llx bindlessLayout=%llx expected=%llx",
             count,materials,dev->aurora.enabled,hid(current.pushLayout),hid(current.bindlessLayout),hid(layout));

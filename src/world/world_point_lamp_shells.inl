@@ -95,9 +95,10 @@
             raw[i]={value[0],value[1],value[2]};}
         return true;
     }
-    static bool pointBindPositions(const Replay& p,const D3DVERTEXELEMENT9* elements,UINT count,PointPositions& positions){
+    static bool pointBindPositions(const Replay& p,const D3DVERTEXELEMENT9* elements,UINT count,PointPositions& positions,
+                                   const NorthlightLightAttachments::Attachment& owner){
         if(!pointLocalPositions(p,elements,count,positions))return false;
-        const auto& m=p.attachment->placement;
+        const auto& m=owner.placement;
         for(auto& v:positions){
             const auto axis=[&](unsigned k){return m[3*k]*v.x+m[3*k+1]*v.y+m[3*k+2]*v.z+m[9+k];};
             v={axis(0),axis(1),axis(2)};
@@ -166,7 +167,7 @@
     static void pointBuildWorld(PointWorldTriangles::Entry& out,const Replay& p,
             const NorthlightActorDeformation::Program& program,const D3DVERTEXELEMENT9* elements,UINT count,
             const float* inverse,PointPositions& positions,bool attached){
-        out.valid=(attached?pointBindPositions(p,elements,count,positions):
+        out.valid=(attached?pointBindPositions(p,elements,count,positions,*p.attachment):
             NorthlightActorDeformation::worldPositions(program,p.mesh(),elements,count,p.constants,inverse,positions))&&
             StaticM2Dedup::boundsOf(positions,out.low,out.high)&&
             StaticShadowDedup::makeTriangles(positions,p.mesh().indices,p.mesh().indexed,p.count,p.type==D3DPT_TRIANGLESTRIP,out.triangles,4096);
@@ -175,6 +176,29 @@
     bool pointOwnShell(const Replay& p,const Batch& shell,PointReplayRuns& remaining,PointWorldTriangles* world=nullptr,size_t index=0){
         if(!shell.lampTriangles||shell.count!=shell.lampTriangles->size()||(p.cutoff>=0&&p.cutoff!=.5f)||!p.count||p.count>4096||
            p.mesh().vertexCount>12288||p.count!=p.mesh().primitiveCount||(p.type!=D3DPT_TRIANGLELIST&&p.type!=D3DPT_TRIANGLESTRIP))return false;
+        // A batched draw can span several independently animated lamps.
+        // Match only the current source's palette block in bind pose. Other
+        // copies keep casting even when they share the exact same mesh.
+        if(p.attachmentBatch){
+            const auto& group=*p.attachmentBatch;
+            const auto* part=group.find(shell.lampSourceId);
+            if(!part||part->first+group.triangles>p.count)return false;
+            const D3DVERTEXELEMENT9* elements=nullptr;UINT count=0;
+            PointPositions positions;
+            Batch::LampTriangles triangles;
+            if(!declarationCache.get(p.decl,elements,count)||
+               !pointBindPositions(p,elements,count,positions,*part->attachment)||
+               !StaticShadowDedup::makeTriangles(positions,p.mesh().indices,p.mesh().indexed,p.count,false,triangles,4096)||
+               triangles.size()!=p.count)return false;
+            triangles.erase(triangles.begin()+part->first+group.triangles,triangles.end());
+            triangles.erase(triangles.begin(),triangles.begin()+part->first);
+            const auto matched=NorthlightWmoLampShadow::matching(*shell.lampTriangles,triangles,false);
+            if(std::none_of(matched.begin(),matched.end(),[](bool hit){return hit;}))return false;
+            std::vector<bool> excluded(p.count,false);
+            std::copy(matched.begin(),matched.end(),excluded.begin()+part->first);
+            NorthlightPointShadow::casterRuns(excluded,remaining);
+            return true;
+        }
         // Placed geometry is stored in bind pose. Only an exact palette and
         // triangle witness for this instance can match it before skinning.
         const bool attached=p.attachment&&p.attachment->sourceId==shell.lampSourceId;

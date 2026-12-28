@@ -31,6 +31,38 @@ int main(int argc,char** argv){
     matrix(constants,0,10,20,30);matrix(constants,1,11,21,32,true);
     const auto* owner=tracker.observe(loaded[0].witness,constants,31,inverse);
     assert(owner&&owner->sourceId==42);
+    {
+        // The last of four copies can be the only lamp near the camera.
+        // Every copy repeats a two-triangle skin with a five-bone palette.
+        Tracker group;group.bind(tracker.records);
+        float bank[1024]{};
+        std::array<SkinVertex,24> skin{};
+        for(unsigned copy=0;copy<4;++copy){
+            matrix(bank,5*copy,copy==3?100.f:10.f+copy,20,30);
+            matrix(bank,5*copy+1,copy==3?101.f:11.f+copy,21,32,true);
+            for(unsigned i=0;i<6;++i){
+                auto& v=skin[copy*6+i];
+                v.position={float(i%3==1),float(i%3==2),float(i/3)};
+                v.weights[0]=255;v.bones[0]=uint8_t(5*copy+1);
+            }
+        }
+        auto read=[&](unsigned i,SkinVertex& vertex){if(i>=skin.size())return false;vertex=skin[i];return true;};
+        auto batch=group.observeBatch(loaded[0].witness,bank,31,inverse,8,read);
+        assert(batch&&batch->triangles==2&&batch->parts.size()==2);
+        assert(batch->find(42)->first==0&&batch->find(43)->first==6&&!batch->find(44));
+        assert(group.positions.at(43)[0]==99);
+        matrix(bank,0,500,20,30);
+        batch=group.observeBatch(loaded[0].witness,bank,31,inverse,8,read);
+        assert(batch&&!batch->find(42)&&batch->find(43)->first==6);
+        matrix(bank,0,100,20,30);
+        batch=group.observeBatch(loaded[0].witness,bank,31,inverse,8,read);
+        assert(batch&&!batch->find(43)); // No ambiguous owner can lose its shadow.
+        assert(!group.observeBatch(loaded[0].witness,bank,31,inverse,10,read));
+        ++skin.back().bones[0];
+        assert(!group.observeBatch(loaded[0].witness,bank,31,inverse,8,read));
+        --skin.back().bones[0];skin.back().position[0]+=.01f;
+        assert(!group.observeBatch(loaded[0].witness,bank,31,inverse,8,read));
+    }
     assert(tracker.positions.size()==1&&tracker.positions.count(42));
     const std::array<float,3> expected={9,22,35};assert(tracker.positions.at(42)==expected);
     const NorthlightLocalLights::Light light{{1,2,3},{.2f,.5f,1},1,12,42,3,NorthlightLocalLights::CastShadow};

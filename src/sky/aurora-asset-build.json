@@ -513,11 +513,11 @@
       "archive": "Data/lichking.MPQ"
     }
   },
-  "unique_batch_signatures": 264,
-  "families": 15,
-  "ambiguous_signatures": 2,
-  "indexed_matrix_families": 11,
-  "header_sha256": "663104cea48adac7ba53f511c5f22fa8ffe83e1bc2ff47a29c6a42ae38bf9af1",
+  "unique_batch_signatures": 524,
+  "families": 24,
+  "ambiguous_signatures": 4,
+  "indexed_matrix_families": 15,
+  "header_sha256": "3db98901455cdef069ad495949276776581173afaabe8a8c90710bf3155f2352",
   "models": [
     {
       "path": "environments\\stars\\aurora.m2",
@@ -669,5 +669,135 @@
       "skin": 0,
       "emitter_batches": 2
     }
-  ]
+  ],
+  "stock_models": [
+    {
+      "path": "environments\\stars\\aurora.m2",
+      "skin": 0,
+      "emitter_batches": 40
+    },
+    {
+      "path": "environments\\stars\\auroraorange.m2",
+      "skin": 0,
+      "emitter_batches": 21
+    },
+    {
+      "path": "environments\\stars\\aurorayellowgreen.m2",
+      "skin": 0,
+      "emitter_batches": 21
+    },
+    {
+      "path": "environments\\stars\\dalaranskybox.m2",
+      "skin": 0,
+      "emitter_batches": 21
+    },
+    {
+      "path": "environments\\stars\\dalaranskybox.m2",
+      "skin": 1,
+      "emitter_batches": 21
+    },
+    {
+      "path": "environments\\stars\\icecrowncitadelsky.m2",
+      "skin": 0,
+      "emitter_batches": 18
+    },
+    {
+      "path": "environments\\stars\\icecrowncitadelsky.m2",
+      "skin": 1,
+      "emitter_batches": 18
+    },
+    {
+      "path": "environments\\stars\\icecrowndarksky.m2",
+      "skin": 0,
+      "emitter_batches": 18
+    },
+    {
+      "path": "environments\\stars\\icecrowndarksky.m2",
+      "skin": 1,
+      "emitter_batches": 18
+    },
+    {
+      "path": "environments\\stars\\icecrownstarrysky.m2",
+      "skin": 0,
+      "emitter_batches": 3
+    },
+    {
+      "path": "environments\\stars\\icecrownstarrysky.m2",
+      "skin": 1,
+      "emitter_batches": 3
+    },
+    {
+      "path": "environments\\stars\\icecrownsunsetsky.m2",
+      "skin": 0,
+      "emitter_batches": 18
+    },
+    {
+      "path": "environments\\stars\\icecrownsunsetsky.m2",
+      "skin": 1,
+      "emitter_batches": 18
+    },
+    {
+      "path": "environments\\stars\\stormpeaks_skyc_ulduar.m2",
+      "skin": 0,
+      "emitter_batches": 21
+    },
+    {
+      "path": "environments\\stars\\stormpeaks_skyc_ulduar.m2",
+      "skin": 1,
+      "emitter_batches": 21
+    },
+    {
+      "path": "environments\\stars\\uldurancloudysky.m2",
+      "skin": 0,
+      "emitter_batches": 66
+    },
+    {
+      "path": "environments\\stars\\wintergraspsmokysky.m2",
+      "skin": 0,
+      "emitter_batches": 20
+    },
+    {
+      "path": "environments\\stars\\wintergraspsmokysky.m2",
+      "skin": 1,
+      "emitter_batches": 20
+    }
+  ],
+  "stock_input_overrides": {
+    "dbfilesclient\\lightskybox.dbc": {
+      "sha256": "ed9b9c23fac25cc3d57dcea14c98026d47d2a0d23002da1b1a8fa6ebd3d68803",
+      "archive": "Data/enGB/patch-enGB-3.MPQ"
+    },
+    "environments\\stars\\auroralight_yg_b.blp": {
+      "sha256": "9f71d8ff81d50853d7315c38bf34753c82009633a8bacf4d5278bcb628d907e0",
+      "archive": "Data/patch-2.MPQ"
+    },
+    "environments\\stars\\auroramask_b_orange.blp": {
+      "sha256": "0a0fdff56ac2cfb91356586249e9956d95df6eb0ea7246dc67e75e58c4afc288",
+      "archive": "Data/patch.MPQ"
+    },
+    "environments\\stars\\auroralight_or_b.blp": {
+      "sha256": "3def8f08845a72839586b52a3cfba3cb40caf52814cc4be0933e1fd82062921c",
+      "archive": "Data/patch.MPQ"
+    },
+    "environments\\stars\\coldarrasky.m2": {
+      "sha256": "e7e937e333dbbaf62c30b78f6cdee4201b7dad18dabfe7f0b03d5d9b4dfc0de6",
+      "archive": "Data/lichking.MPQ"
+    },
+    "environments\\stars\\auroralight_palegold.blp": {
+      "sha256": "fbb36e8763d9ee488231b95105bebac142c9ad66c2f904560213e01537515e81",
+      "archive": "Data/patch.MPQ"
+    },
+    "environments\\stars\\wintergraspsmokysky.m2": {
+      "sha256": "c5f8ffd1b4b32910fe3c5392c845ed1ad8738a3a9fde8185741b81ccff454648",
+      "archive": "Data/lichking.MPQ"
+    },
+    "environments\\stars\\wintergraspsmokysky00.skin": {
+      "sha256": "1090563905c51ea4519d5744c3c36f6c6ba45ff49122d9099b6bbdfb26cdb28d",
+      "archive": "Data/lichking.MPQ"
+    },
+    "environments\\stars\\wintergraspsmokysky01.skin": {
+      "sha256": "77413246c442fe24ac4a000651443c9a28653eaf4947f84b17cbd7a35b2af3da",
+      "archive": "Data/lichking.MPQ"
+    }
+  }
 }

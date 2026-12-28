@@ -2570,7 +2570,7 @@ template<class F> void replayReceiverDraw(VkCommandBuffer cb,nlvk::DrawClass c,u
     l->ops.back().unlitReceiver=unlit;
     ++l->receiverDraws;
 }
-template<class F> void replayDraw(VkCommandBuffer cb,nlvk::DrawClass c,F&& f,uint64_t primitives,bool direct,bool felMagma){
+template<class F> void replayDraw(VkCommandBuffer cb,nlvk::DrawClass c,F&& f,uint64_t primitives,bool direct,bool felMagma,uint32_t firstInstance,uint32_t instances){
     // Whether an inline pass on the world framebuffer drew scene (its world tail) or only overlays (nlvk::FrameWorldPasses).
     if(nlvk::sceneDrawClass(c))if(ReplayList* l=replayListOf(cb)){
         if(l->active)++l->sceneDraws;
@@ -2596,6 +2596,10 @@ template<class F> void replayDraw(VkCommandBuffer cb,nlvk::DrawClass c,F&& f,uin
         l->ops.push_back({mask?ReplayOp::Draw:ReplayOp::SceneDraw,VK_NULL_HANDLE,std::forward<F>(f)});
         l->ops.back().pipeline=boundCb==cb?boundEffectPipeline:VK_NULL_HANDLE;
         l->ops.back().usesDrawPipeline=true;
+        if(mask&&c==nlvk::DrawClass::Model&&firstInstance&&instances){
+            l->ops.back().actor={l->set3,firstInstance};
+            l->ops.back().instances=instances;
+        }
         if(felMagma){l->ops.back().felMagma=true;++l->felDraws;}
         if(mask&&c==nlvk::DrawClass::FixedFunction&&boundCb==cb&&boundEffectPipeline){
             Device* dev=deviceOf(cb);
@@ -2877,6 +2881,7 @@ void createMaskVariant(Device* dev,const VkGraphicsPipelineCreateInfo& c,VkPipel
            std::find(c.pDynamicState->pDynamicStates,c.pDynamicState->pDynamicStates+c.pDynamicState->dynamicStateCount,VK_DYNAMIC_STATE_VIEWPORT)==
              c.pDynamicState->pDynamicStates+c.pDynamicState->dynamicStateCount)return;
     }
+    bool distantCandidate=false;
     VkPipelineColorBlendAttachmentState att[2]={};
     if(single){
         // Clear to one and mark zero through the native fragment shader, retaining its alpha test.
@@ -2887,6 +2892,13 @@ void createMaskVariant(Device* dev,const VkGraphicsPipelineCreateInfo& c,VkPipel
         nlvk::Blend in{bool(n.blendEnable),uint32_t(n.srcColorBlendFactor),uint32_t(n.dstColorBlendFactor),uint32_t(n.colorBlendOp),
                        uint32_t(n.srcAlphaBlendFactor),uint32_t(n.dstAlphaBlendFactor),uint32_t(n.alphaBlendOp),uint32_t(n.colorWriteMask)},out;
         if(modelEffect&&!nlvk::modelOverlay(in,depthWrite))return;
+        if(modelEffect&&depthWrite&&!surface&&!actor){
+            std::lock_guard<std::mutex> g(objectLock);
+            for(uint32_t k=0;k<c.stageCount;++k)if(c.pStages[k].stage==VK_SHADER_STAGE_VERTEX_BIT){
+                const auto module=dev->moduleClasses.find(c.pStages[k].module);
+                distantCandidate=module!=dev->moduleClasses.end()&&module->second.modelLighting==nlvk::ModelLighting::Lit;
+            }
+        }
         nlvk::Blend written=in;
         for(uint32_t k=1;k<cbs->attachmentCount;++k)written.writeMask|=cbs->pAttachments[k].colorWriteMask;
         if(nlvk::maskInert(written,depthWrite)){
@@ -2923,7 +2935,7 @@ void createMaskVariant(Device* dev,const VkGraphicsPipelineCreateInfo& c,VkPipel
         waterFs=dev->maskWaterModule;
         if(!pass||(water&&!waterFs))why="mask pass or module failed";
     }
-    VkPipeline variant=VK_NULL_HANDLE,projected=VK_NULL_HANDLE,stock=VK_NULL_HANDLE;
+    VkPipeline variant=VK_NULL_HANDLE,projected=VK_NULL_HANDLE,stock=VK_NULL_HANDLE,distant=VK_NULL_HANDLE;
     bool gpuSkinned=false;
     if(!why){
         std::vector<VkPipelineShaderStageCreateInfo> stages(c.pStages,c.pStages+c.stageCount);
@@ -2962,6 +2974,12 @@ void createMaskVariant(Device* dev,const VkGraphicsPipelineCreateInfo& c,VkPipel
         else if(!gpuSkinned&&dev->createNorthlightPipeline(v,&variant)!=VK_SUCCESS){
             variant=VK_NULL_HANDLE;why="variant creation failed";
         }
+        if(!why&&distantCandidate){
+            // A depth-writing fade attenuates the previous mask without
+            // contributing its own alpha. Keep native coverage as the fallback.
+            att[0].srcAlphaBlendFactor=VK_BLEND_FACTOR_ZERO;
+            if(dev->createNorthlightPipeline(v,&distant)!=VK_SUCCESS)distant=VK_NULL_HANDLE;
+        }
         if(!why&&surface&&material==nlvk::LiquidSurface::Magma&&magmaProjectionWanted.load(std::memory_order_relaxed)){
             depth.depthCompareOp=VK_COMPARE_OP_ALWAYS;
             if(dev->createNorthlightPipeline(v,&projected)!=VK_SUCCESS)projected=VK_NULL_HANDLE;
@@ -2991,7 +3009,7 @@ void createMaskVariant(Device* dev,const VkGraphicsPipelineCreateInfo& c,VkPipel
         logf("DYNDEPTH fixture actor mask P=%llx filtered=%d",hid(original),int(gpuSkinned));
 #endif
     if(!actor)variantsMade.fetch_add(1);
-    dev->maskVariants[original]=MaskVariant{variant,actor?MaskKind::Actor:(water?MaskKind::Water:MaskKind::Effect),gpuSkinned};
+    dev->maskVariants[original]=MaskVariant{variant,actor?MaskKind::Actor:(water?MaskKind::Water:MaskKind::Effect),gpuSkinned,distant};
 }
 
 // The name-mask variant of a world-name pipeline (AoBloom family): the stock name program (or, in the GPU fixture, a
@@ -3073,7 +3091,7 @@ void destroyGraphicsPipeline(Device* dev,VkPipeline pipeline,const VkAllocationC
             forgetActorShadow(dev->actorSun.mirrorVariants,pipeline,destroy);
             forgetActorShadow(dev->actorSun.viewVariants,pipeline,destroy);
         }
-        VkPipeline variant=VK_NULL_HANDLE,surface=VK_NULL_HANDLE,projected=VK_NULL_HANDLE,stockLiquid=VK_NULL_HANDLE,nameVariant=VK_NULL_HANDLE,modelNormalVariant=VK_NULL_HANDLE;
+        VkPipeline variant=VK_NULL_HANDLE,distant=VK_NULL_HANDLE,surface=VK_NULL_HANDLE,projected=VK_NULL_HANDLE,stockLiquid=VK_NULL_HANDLE,nameVariant=VK_NULL_HANDLE,modelNormalVariant=VK_NULL_HANDLE;
         if(waterSnapshotEnabled||terrainWeatherTrace.load(std::memory_order_relaxed)){
             std::lock_guard<std::mutex> g(objectLock);
             dev->waterReplayPipelines.erase(pipeline);
@@ -3087,7 +3105,7 @@ void destroyGraphicsPipeline(Device* dev,VkPipeline pipeline,const VkAllocationC
             std::unique_lock<std::shared_mutex> w(classLock);
             dev->pipelineClasses.erase(pipeline);dev->fogSources.erase(pipeline);dev->weatherPipelines.erase(pipeline);
             auto i=dev->maskVariants.find(pipeline);
-            if(i!=dev->maskVariants.end()){variant=i->second.pipeline;dev->maskVariants.erase(i);}
+            if(i!=dev->maskVariants.end()){variant=i->second.pipeline;distant=i->second.distant;dev->maskVariants.erase(i);}
             auto j=dev->surfaceMaskVariants.find(pipeline);
             if(j!=dev->surfaceMaskVariants.end()){surface=j->second.pipeline;projected=j->second.projected;stockLiquid=j->second.stock;dev->surfaceMaskVariants.erase(j);}
             auto n=dev->nameMaskVariants.find(pipeline);
@@ -3095,6 +3113,7 @@ void destroyGraphicsPipeline(Device* dev,VkPipeline pipeline,const VkAllocationC
             auto mn=dev->modelNormalVariants.find(pipeline);
             if(mn!=dev->modelNormalVariants.end()){modelNormalVariant=mn->second;dev->modelNormalVariants.erase(mn);}
         }
+        if(distant)dev->DestroyPipeline(device,distant,nullptr);
         if(nameVariant)dev->DestroyPipeline(device,nameVariant,nullptr);
         if(modelNormalVariant)dev->DestroyPipeline(device,modelNormalVariant,nullptr);
         if(variant)dev->DestroyPipeline(device,variant,nullptr);
@@ -3112,6 +3131,35 @@ VKAPI_ATTR void VKAPI_CALL DestroyPipeline(VkDevice device,VkPipeline pipeline,c
         {std::lock_guard<std::mutex> lock(dev->dynamicDepth.lock);dev->dynamicDepth.staticDepth.erase(pipeline);}
         destroyGraphicsPipeline(dev,pipeline,alloc);
     }
+}
+
+// Fail closed for indirect, mixed and inline draws. A live palette read is
+// necessary only for lit Z-writing source-over models, never for particles.
+bool distantModelDraw(Device* dev,const ReplayOp& op){
+    if(!op.actor.instance||!op.instances||op.instances>256||!op.actor.set)return false;
+    std::lock_guard<std::mutex> guard(objectLock);
+    const auto set=dev->sets.find(op.actor.set);
+    if(set==dev->sets.end())return false;
+    const SetBinding *records=nullptr,*palette=nullptr;
+    for(const auto& b:set->second)if(b.type==VK_DESCRIPTOR_TYPE_STORAGE_BUFFER){
+        if(b.binding==0)records=&b;
+        if(b.binding==1)palette=&b;
+    }
+    if(!records||!palette)return false;
+    const auto read=[&](const SetBinding& b,VkDeviceSize offset,void* out,size_t size){
+        if(offset>b.range||size>b.range-offset||offset>UINT64_MAX-b.offset||size>UINT64_MAX-b.offset-offset)return false;
+        const auto* data=bufferBytes(dev,b.buffer,b.offset+offset,size);
+        if(!data)return false;
+        std::memcpy(out,data,size);
+        return true;
+    };
+    for(uint32_t i=0;i<op.instances;++i){
+        uint32_t bone=0;float rows[12];
+        if(!read(*records,(VkDeviceSize(op.actor.instance)+i)*160+148,&bone,sizeof bone)||!bone||
+           !read(*palette,VkDeviceSize(bone)*16,rows,sizeof rows)||
+           !NorthlightForeground::distantReceiver(true,rows[3],rows[7],rows[11]))return false;
+    }
+    return true;
 }
 
 bool skinnedActor(Device* dev,const ReplayOp& op){
@@ -3250,7 +3298,8 @@ ReplayStats replayMasks(Device* dev,VkCommandBuffer cb,const std::vector<VkComma
             if(variant.kind==MaskKind::Inert)continue;
             if(actor&&!variant.gpuSkinned&&(!op.instances||!skinnedActor(dev,op)))continue;
             if(!variant.pipeline||(variant.kind==MaskKind::Actor)!=actor){++s.missing;continue;}
-            if(variant.pipeline!=bound){dev->CmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,variant.pipeline);bound=variant.pipeline;}
+            const auto selected=variant.distant&&distantModelDraw(dev,op)?variant.distant:variant.pipeline;
+            if(selected!=bound){dev->CmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,selected);bound=selected;}
             op.run(dev,cb);
             if(actor){++s.actor;if(!op.instances)++s.indirectActor;}
             else ++(variant.kind==MaskKind::Water?s.water:s.effect);
@@ -5701,7 +5750,7 @@ VKAPI_ATTR void VKAPI_CALL CmdDraw(VkCommandBuffer cb,uint32_t v,uint32_t inst,u
         drawWithSpellFog(dev,cb,[&]{blobDrawn(dev,cb,blob,[&]{dev->CmdDraw(cb,v,inst,fv,fi);});},"draw",v);
         if(v&&inst){
             const auto draw=[=](Device* d,VkCommandBuffer c){d->CmdDraw(c,v,inst,fv,fi);};
-            if(skyAct==SkyDrawAction::None)replayDraw(cb,cls,draw,uint64_t(v/3)*inst,true,cls==nlvk::DrawClass::Liquid&&felMagmaDraw(dev,cb,fi));
+            if(skyAct==SkyDrawAction::None)replayDraw(cb,cls,draw,uint64_t(v/3)*inst,true,cls==nlvk::DrawClass::Liquid&&felMagmaDraw(dev,cb,fi),fi,inst);
             replayActorDraw(cb,fi,inst,v/3,ReplayIndirect{},draw);
             replayReceiverDraw(cb,cls,fi,inst,ReplayIndirect{},draw);
             skyRecordLayerDraw(cb,boundEffectPipeline,skyAct,draw);
@@ -5732,7 +5781,7 @@ VKAPI_ATTR void VKAPI_CALL CmdDrawIndexed(VkCommandBuffer cb,uint32_t n,uint32_t
         drawWithSpellFog(dev,cb,[&]{blobDrawn(dev,cb,blob,[&]{dev->CmdDrawIndexed(cb,n,inst,fi,vo,finst);});},"indexed",n);
         if(n&&inst){
             const auto draw=[=](Device* d,VkCommandBuffer c){d->CmdDrawIndexed(c,n,inst,fi,vo,finst);};
-            if(skyAct==SkyDrawAction::None)replayDraw(cb,cls,draw,uint64_t(n/3)*inst,true,cls==nlvk::DrawClass::Liquid&&felMagmaDraw(dev,cb,finst));
+            if(skyAct==SkyDrawAction::None)replayDraw(cb,cls,draw,uint64_t(n/3)*inst,true,cls==nlvk::DrawClass::Liquid&&felMagmaDraw(dev,cb,finst),finst,inst);
             replayActorDraw(cb,finst,inst,n/3,ReplayIndirect{},draw);
             replayReceiverDraw(cb,cls,finst,inst,ReplayIndirect{},draw);
             skyRecordLayerDraw(cb,boundEffectPipeline,skyAct,draw);

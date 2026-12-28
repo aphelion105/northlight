@@ -1,9 +1,38 @@
 #include "aurora_illumination.h"
+#include "aurora_asset_data.h"
+#include "aurora_material_candidates.h"
 #include <cassert>
 #include <cstdio>
 #include <limits>
 using namespace NorthlightAurora;
+static void checkYellowGreen(std::uint64_t light,std::uint64_t mask){
+    using namespace NorthlightAuroraNative;
+    for(const auto& family:AssetFamilies){
+        if(family.count!=21)continue;
+        bool matches=true,first=false;
+        for(unsigned j=0;j<family.count;++j){
+            const auto index=AssetFamilyBatches[family.offset+j];
+            const auto& batch=AssetBatches[index];
+            matches&=batch.firstTexture==light&&batch.secondTexture==mask;
+            first|=batch.first==0&&batch.minimum==0&&batch.vertices==60&&batch.primitives==56;
+#if defined(_WIN64)
+            matches&=AssetPaletteOffsets[index]!=~0u;
+#endif
+        }
+        if(matches&&first)return;
+    }
+    assert(false&&"Missing complete AuroraYellowGreen draw family");
+}
 int main(){
+    // Both retail BC1 and replacement BC3 artwork use the same SKIN. The
+    // light and mask identities must come from the same archive view.
+    using NorthlightAuroraNative::candidate;
+    assert(candidate(0xb305625e67eec755ull,0x31545844,128,64));
+    assert(candidate(0x93559ac73d26da1cull,0x31545844,32,16));
+    assert(!candidate(0xb305625e67eec755ull,0x35545844,128,64));
+    assert(candidate(0x33e3fff538efedfbull,0x35545844,128,64));
+    checkYellowGreen(0x93559ac73d26da1cull,0xef49a7fc4797edccull);
+    checkYellowGreen(0xd6ed76479860b6a7ull,0x5f9b4767929f6573ull);
     assert(weight("Northrend",true,.88,-.1f,-.1f)==1);
     for(const char* map:{static_cast<const char*>(nullptr),"","Azeroth","Kalimdor","Expansion01","northrend"})
         assert(weight(map,true,.88,-.1f,-.1f)==0);

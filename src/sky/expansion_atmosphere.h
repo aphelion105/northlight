@@ -75,7 +75,22 @@ inline NorthlightForever::Frame at(const std::string& map,uint32_t zone,float da
     }
     return f;
 }
-inline NorthlightForever::Frame sample(const NorthlightRegionalFog::Region& region,const std::string& map,const float* position,float day,float storm,const float* direct,const float* ambient){
+inline void matchHorizon(NorthlightForever::Frame& result,const std::string& map,float day,const float* nativeFog){
+    // At polar night the synthetic dome gets much darker than the client's
+    // fogged terrain and sea. Meet the measured fog at and below the horizon,
+    // tapering through the 5 and 15 degree bands. Leave the upper sky, aurora,
+    // sunlight and actual medium alone. The palette transition smooths weather.
+    if(result.skyValid&&map=="Northrend"&&nativeFog&&
+       std::all_of(nativeFog,nativeFog+3,[](float c){return std::isfinite(c)&&c>=0&&c<=1;})){
+        const float night=NorthlightRegionalFog::nightFactor(day);
+        constexpr float weight[]={.20f,.65f,1.f,1.f};
+        for(unsigned band=2;band<6;++band)for(unsigned c=0;c<3;++c){
+            float& color=result.sky.color[band][c];
+            color+=(nativeFog[c]-color)*(night*weight[band-2]);
+        }
+    }
+}
+inline NorthlightForever::Frame sample(const NorthlightRegionalFog::Region& region,const std::string& map,const float* position,float day,float storm,const float* direct,const float* ambient,const float* nativeFog=nullptr){
     using namespace NorthlightRegionalFog;
     NorthlightForever::Frame result;if(map!="Expansion01"&&map!="Northrend")return result;
     for(unsigned c=0;c<3;++c)if(!std::isfinite(position[c])||std::fabs(position[c])>100000)return result;
@@ -91,6 +106,7 @@ inline NorthlightForever::Frame sample(const NorthlightRegionalFog::Region& regi
     }
     // Missing neighboring tiles taper fog density without darkening the sky.
     if(skyCoverage>0&&skyCoverage<1)for(auto& color:result.sky.color)for(float& channel:color)channel/=skyCoverage;
+    matchHorizon(result,map,day,nativeFog);
     // The gradient is authored. The client's regional light budget stays authoritative.
     if(result.valid){std::copy_n(direct,3,result.direct);std::copy_n(ambient,3,result.ambient);}
     return result;

@@ -6,10 +6,12 @@
 #include <string>
 
 namespace nlvk::aurora {
-// Authored ribbon and mask materials at the full BC3 32×16 mip.
+// Authored ribbon and mask materials at the full BC1 or BC3 32×16 mip.
 inline constexpr uint64_t textures[]={
     0x13d7cc176f264193ull,0x82f41a6a52913d56ull,0x988b099eeeba3717ull,
-    0xd6ed76479860b6a7ull,0x5f9b4767929f6573ull,0xfe2083297d18be30ull
+    0xd6ed76479860b6a7ull,0x5f9b4767929f6573ull,0xfe2083297d18be30ull,
+    0, // Slot 7 is reserved for the repaired mask.
+    0x93559ac73d26da1cull,0x1f2327669af1b93dull,0xe4af98a83b21b892ull,0xef49a7fc4797edccull
 };
 inline constexpr unsigned slotLimit=28;
 inline constexpr unsigned fallbackMask=7;
@@ -17,13 +19,23 @@ inline constexpr VkShaderStageFlags stages=VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_
 inline constexpr unsigned pushBytes=128;
 inline constexpr uint64_t stockVertex=0x54ef4453a9e4ad90ull,stockFragment=0xb6da4e7d8433321eull;
 
-inline unsigned material(uint64_t hash){
-    for(unsigned i=0;i<std::size(textures);++i)if(hash==textures[i])return i+1;
+inline unsigned blockBytes(VkFormat format){
+    if(format==VK_FORMAT_BC1_RGB_UNORM_BLOCK||format==VK_FORMAT_BC1_RGB_SRGB_BLOCK||
+       format==VK_FORMAT_BC1_RGBA_UNORM_BLOCK||format==VK_FORMAT_BC1_RGBA_SRGB_BLOCK)return 8;
+    return format==VK_FORMAT_BC3_UNORM_BLOCK||format==VK_FORMAT_BC3_SRGB_BLOCK?16:0;
+}
+inline constexpr unsigned material(uint64_t hash,unsigned bytes){
+    for(unsigned i=0;i<std::size(textures);++i)
+        if(hash&&hash==textures[i]&&bytes==(i>=7&&i<=9?8u:16u))return i+1;
     return 0;
 }
-inline bool pair(unsigned ribbon,unsigned mask){
+inline constexpr bool pair(unsigned ribbon,unsigned mask){
+    if(ribbon>=8&&ribbon<=10)return mask==11||(ribbon==8&&mask==6);
     return ribbon>=1&&ribbon<=4&&(mask==5||(ribbon==4&&mask==6));
 }
+static_assert(material(0x93559ac73d26da1cull,8)==8&&material(0x93559ac73d26da1cull,16)==0);
+static_assert(material(0xef49a7fc4797edccull,16)==11&&material(0,16)==0);
+static_assert(pair(8,6)&&pair(10,11)&&pair(4,5)&&!pair(9,6)&&!pair(7,11)&&!pair(1,11));
 inline bool skyViewport(const VkViewport& view){
     return view.minDepth>=1.f-1.f/1024.f&&view.maxDepth==1.f;
 }
@@ -79,7 +91,7 @@ struct Recording {
     size_t angularStateEnd=0;
 };
 
-struct Texture {uint32_t mip=0;unsigned material=0;uint64_t proofHash=0;};
+struct Texture {uint32_t mip=0;unsigned material=0;uint64_t proofHash=0;unsigned bytes=0;};
 struct ImageShape {VkExtent3D extent{};VkFormat format{};uint64_t hash=0;};
 inline bool failedTextureShape(const ImageShape& image){
     return image.format==VK_FORMAT_B8G8R8A8_UNORM&&image.extent.width==8&&image.extent.height==8;

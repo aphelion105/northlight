@@ -9,6 +9,7 @@ import json
 import struct
 import sys
 from pathlib import Path
+from tempfile import TemporaryDirectory
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT/'renderer')]
 import northlight_paths as fp
@@ -16,25 +17,6 @@ fp.use_source_modules()
 from world_scene_builder import Assets, array, skin_vertex_indices, blp_mips
 from build_outdoor_single_sun import texture_names
 from build_sky_material_catalog import fnv
-
-assets = Assets()
-provenance, textures, candidates, families = {}, {}, {}, []
-palettes = {}
-def read(path):
-    data = assets.read(path)
-    provenance[path] = {'sha256': hashlib.sha256(data).hexdigest(), 'archive': assets.origin(path)}
-    return data
-def texture(path):
-    if path in textures:
-        return textures[path]
-    blob = read(path)
-    if blob[8] != 2:
-        return None
-    for _, w, h, start, size in blp_mips(blob):
-        if max(w,h)==32:
-            textures[path] = fnv(blob[start:start+size])
-            return textures[path]
-    return None
 
 def skin_matrices(skin):
     # The stream uses the index within the current SKIN palette. M2 vertices
@@ -49,7 +31,7 @@ def skin_matrices(skin):
     return bytes(skin[properties + 4 * v] for v in order)
 
 
-def indexed_matrices(keys, groups):
+def indexed_matrices(keys, groups, palettes):
     # Equal position/UV streams can come from different matrix palettes.
     # Do not let a partial or ambiguous family claim an indexed sky draw.
     complete = [g for g in groups if all(len(palettes[keys[i]]) == 1 for i in g)]
@@ -73,7 +55,26 @@ def indexed_matrices(keys, groups):
     return lines + ['};', '#endif'], len(complete)
 
 
-try:
+def collect(assets, provenance, candidates, families, palettes):
+    # Pair each model, SKIN and both textures within a single archive view.
+    # The same path can refer to BC1 in stock archives and BC3 in a patch.
+    textures = {}
+    def read(path):
+        data = assets.read(path)
+        provenance[path] = {'sha256': hashlib.sha256(data).hexdigest(), 'archive': assets.origin(path)}
+        return data
+    def texture(path):
+        if path in textures:
+            return textures[path]
+        blob = read(path)
+        if blob[8] != 2:
+            return None
+        for _, w, h, start, size in blp_mips(blob):
+            if max(w,h)==32:
+                textures[path] = fnv(blob[start:start+size])
+                return textures[path]
+        return None
+
     dbc = read('dbfilesclient\\lightskybox.dbc')
     rows, fields, stride, _ = struct.unpack_from('<4I', dbc, 4)
     strings = dbc[20+rows*stride:]
@@ -109,8 +110,21 @@ try:
                 palettes.setdefault(key, set()).add(matrices[first:first+count])
                 family.append(key)
             if family:families.append((path,skin_id,family))
+def main():
+    provenance,stock={},{}
+    candidates,families,palettes={},[],{}
+    for view,inputs in [('all',provenance),('stock',stock)]:
+        assets=Assets(archives=view)
+        try:
+            collect(assets,inputs,candidates,families,palettes)
+        finally:
+            assets.close()
+        if view=='all':
+            active_keys=set(candidates)
+            active_count=len(families)
+    # Preserve existing IDs. Reject ambiguous geometry across both views.
     good={key:next(iter(values.values())) for key,values in candidates.items() if len(values)==1}
-    keys=sorted(good);key_ids={key:i for i,key in enumerate(keys)}
+    keys=sorted(good,key=lambda k:(k not in active_keys,k));key_ids={key:i for i,key in enumerate(keys)}
     # Aliases with identical emitting subsets are one supported mesh family.
     groups=sorted(set(tuple(sorted(key_ids[k] for k in family)) for _,_,family in families if all(k in good for k in family)))
     def number(value):
@@ -139,12 +153,21 @@ try:
     lines+=['};','struct AssetFamily {unsigned offset,count;};','inline constexpr unsigned AssetFamilyBatches[]={']
     lines+=['    '+','.join(map(str,g))+',' for g in groups];lines+=['};','inline constexpr AssetFamily AssetFamilies[]={'];cursor=0
     for group in groups:lines.append(f'    {{{cursor},{len(group)}}},');cursor+=len(group)
-    matrix_lines, complete = indexed_matrices(keys, groups)
+    matrix_lines, complete = indexed_matrices(keys, groups, palettes)
     lines += ['};', *matrix_lines, '}']
-    target=fp.GENERATED/'aurora_asset_data.h';target.write_text('\n'.join(lines)+'\n', encoding='utf-8', newline='\n')
+    target=fp.GENERATED/'aurora_asset_data.h'
+    with TemporaryDirectory(dir=target.parent) as stage:
+        scratch=Path(stage)/target.name
+        scratch.write_text('\n'.join(lines)+'\n', encoding='utf-8', newline='\n')
+        scratch.replace(target)
+    def models(items):
+        return [{'path':p,'skin':s,'emitter_batches':len(f)} for p,s,f in items]
     manifest={'inputs':provenance,'unique_batch_signatures':len(keys),'families':len(groups),'ambiguous_signatures':len(candidates)-len(good),
-              'indexed_matrix_families': complete, 'header_sha256':hashlib.sha256(target.read_bytes()).hexdigest(),'models':[{'path':p,'skin':s,'emitter_batches':len(f)} for p,s,f in families]}
+              'indexed_matrix_families': complete, 'header_sha256':hashlib.sha256(target.read_bytes()).hexdigest(),
+              'models':models(families[:active_count]),'stock_models':models(families[active_count:]),
+              'stock_input_overrides':{k:v for k,v in stock.items() if provenance.get(k)!=v}}
     (ROOT/'src/sky/aurora-asset-build.json').write_text(json.dumps(manifest,indent=2)+'\n', encoding='utf-8', newline='\n')
     print({k:manifest[k] for k in ['unique_batch_signatures','families','ambiguous_signatures']},'header_bytes',target.stat().st_size)
-finally:
-    assets.close()
+
+if __name__=='__main__':
+    main()
