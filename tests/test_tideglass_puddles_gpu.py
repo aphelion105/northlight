@@ -21,7 +21,11 @@ fp.build_fixture([str(fp.zig()), 'c++', '-target', fp.zig_target(), '-std=c++17'
                   *fp.test_include_flags(), '-I', str(fp.REPO / 'tideglass/src'), str(source),
                   str(fp.src('world_gi.cpp')), '-luser32', '-o', str(exe)])
 settings = out / 'water.ini'
-settings.write_text('[Water]\nEnable=1\nPuddles=1\nReflectionScenery=0\nUnderwater=1\nAnimationSeconds=2.75\nCaustics=4\n')
+settings.write_text('[Water]\nEnable=1\nPuddles=1\nReflectionScenery=0\n')
+submerged = out / 'underwater.ini'
+submerged.write_text('[Water]\nEnable=1\nUnderwater=1\nSharedUnderwaterFoam=1\nReflectionScenery=0\nAnimationSeconds=2.75\nCaustics=4\n')
+legacy = out / 'legacy-underwater.ini'
+legacy.write_text(submerged.read_text().replace('SharedUnderwaterFoam=1', 'SharedUnderwaterFoam=0'))
 for backend in (fp.system_d3d9(), runtime/'dxvk/dxvk_d3d9.dll', runtime/'dxvk2/dxvk2_d3d9.dll'):
-    subprocess.run([exe, backend.resolve(), core, settings], cwd=out, check=True, timeout=120,
+    subprocess.run([exe, backend.resolve(), core, settings, submerged, legacy], cwd=out, check=True, timeout=120,
                    env={**os.environ, 'DXVK_LOG_PATH': str(out), 'DISABLE_VULKAN_OBS_CAPTURE': '1'})

@@ -9,8 +9,9 @@ void Renderer::PrepareUnderwaterShaders(IDirect3DDevice9* dev, const Config& cfg
 {
     if (!cfg.enable || !cfg.underwater) return;
     const auto [scenery, foam] = TideglassUnderwater::passes(false, cfg.sharedUnderwaterFoam, cfg.underwaterScenery, cfg.screenReflections);
-    if (foam) EnsurePixelShader(dev, m_underwaterFoamPs);
-    EnsurePixelShader(dev, scenery ? m_underwaterSceneryPs : (foam ? m_underwaterSharedPs : m_underwaterPs));
+    if (!foam && EnsurePixelShader(dev, m_underwaterPs)) return;
+    EnsurePixelShader(dev, m_underwaterFoamPs);
+    EnsurePixelShader(dev, scenery ? m_underwaterSceneryPs : m_underwaterSharedPs);
 }
 
 // What lies under the water, for the refraction to bend into (underwater_scene_ps): the scene captured before the
@@ -131,7 +132,10 @@ void Renderer::DrawUnderwater(IDirect3DDevice9* dev, IDirect3DTexture9* depthTex
     dev->SetPixelShaderConstantF(67,nativePlane,1);
     // Generate the lookup targets before selecting the foam target, including
     // on a first frame submerged or immediately after a device reset.
-    const bool foam = wanted.foam &&
+    // Older water.ini files can request the single-pass program on hardware
+    // limited to 4096 SM3 instructions. Split foam out if that program failed.
+    const bool splitFoam = wanted.foam || (!slime && !EnsurePixelShader(dev, m_underwaterPs));
+    const bool foam = splitFoam &&
         EnsureNoiseLattice(dev) && DrawUnderwaterFoam(dev, depthTexture, desc, in, cfg, frame, water);
     dev->SetRenderTarget(0, target);
     BindPointTexture(dev, kUnderwaterFoamStage, foam ? m_surfaceDetail[0] : nullptr);

@@ -2,7 +2,7 @@
 #include "host_api.h"
 
 int main(int argc,char** argv){
-    assert(argc==4);
+    assert(argc==6);
     GPU gpu(argv[1]);
     auto* d=gpu.d;
     HMODULE core=LoadLibraryA(argv[2]);assert(core);
@@ -151,6 +151,8 @@ int main(int argc,char** argv){
     for(unsigned i=0;i<water.size();++i) bed[4*i+3]=0; // Extrapolated levels on dry ground.
     ++field.revision;assert(!caustics());
 
+    assert(api->destroy(context));
+    context=api->create(d,argv[4]);assert(context);
     // Look down from just below the surface. Alternate the two cascades and
     // finish with a legacy draw to catch shadow data leaking across frames.
     for(unsigned i=0;i<water.size();++i)bed[4*i+3]=1;
@@ -192,6 +194,13 @@ int main(int argc,char** argv){
     assert(submerged(mask,blocked)==shade);
     assert(submerged(blocked,nullptr)==lit);
     assert(submerged(nullptr,nullptr)==lit);
+    // The single-pass program exceeds the SM3 limit on 4096-slot devices.
+    // They must still draw the bottom with the older settings file.
+    assert(api->destroy(context));
+    context=api->create(d,argv[5]);assert(context);
+    bounce.projection[0][3]=0;
+    const unsigned legacyLit=submerged(mask,nullptr);
+    assert(legacyLit>submerged(blocked,nullptr)+size);
     ok(d->SetDepthStencilSurface(nullptr));z->Release();target->Release();staging->Release();
     assert(api->destroy(context));assert(api->can_unload());FreeLibrary(core);
     std::printf("PUDDLES_PASS %s\n",argv[1]);

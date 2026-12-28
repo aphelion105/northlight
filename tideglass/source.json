@@ -241,7 +241,7 @@
     "src/render/renderer_sky.cpp": "c45d01ecb6b8eb7081c8ecae2bbf8fd02fa6eae3b1002579f45baacd201409be",
     "src/render/renderer_slime_lava.cpp": "4a716fc5a0e8889b7bdb4219e551fe2e118a501e977723d6822196c4d143edc7",
     "src/render/renderer_surface.cpp": "ad1a91747ad61e149515c036500e2de4b67a3af55afa2f769c7c8c430bb2b634",
-    "src/render/renderer_underwater.cpp": "4f061a369a9bdab3e7917bb28969a375350662f107716eea21c8c86a9c7dea3f",
+    "src/render/renderer_underwater.cpp": "3e6b46fc7712f9c1e7fde553b4b29600e7450769e32181221bc11c8a124308f5",
     "src/render/ripple_grid.h": "6f4f581287d88bcde15128d04b9097d7361303ab7a81b6d6f4370e5bb4b3e1d7",
     "src/render/splash_pick.h": "38095b0f1f619f38b74ecde14047e178b22ab14aabb5d9f0aea8c992982e334d",
     "src/render/underwater_lighting.h": "b148c9180cecf8a303797e9c5558440e0768c620475903a87ad008bd56b1d2e9",
