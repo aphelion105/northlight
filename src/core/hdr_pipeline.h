@@ -59,14 +59,38 @@ inline void meterRow(float (&row)[4],bool encoded,unsigned sourceSide=0){
     row[2]=encoded?1.f:0.f;row[3]=0;
 }
 
-// c3 and c4 of HdrAdapt. A cut or invalid history snaps to the target EV.
-inline void adaptation(const Controls& controls,float seconds,float reference,bool historyReady,bool cut,
+// The host supplies linear filtering for all three draws. Stop at the first
+// failed pass so neither decoder nor exposure can consume stale statistics.
+template<class Draw>
+inline bool meterScene(float (&row)[4],bool encoded,Draw draw){
+    constexpr unsigned sides[]={MeterSide,ReduceSide,1};
+    for(unsigned stage=0;stage<3;++stage){
+        meterRow(row,encoded,stage?sides[stage-1]:0);
+        if(!draw(stage,sides[stage]))return false;
+    }
+    return true;
+}
+
+inline void decodeRows(float (&params)[4],float (&texel)[4],float expansion,unsigned w,unsigned h,
+                       float minDepth=0,float inverseRange=1,bool preserveSky=false){
+    params[0]=minDepth;params[1]=inverseRange;params[2]=preserveSky?1.f:0.f;params[3]=expansion;
+    texel[0]=1.f/w;texel[1]=1.f/h;texel[2]=texel[3]=0;
+}
+
+inline void uiRow(float (&row)[4],float white){
+    row[0]=white;row[1]=1.f/white;row[2]=row[3]=0;
+}
+
+// c3 and c4 of HdrAdapt. A cut, pause or discontinuous clock snaps to the
+// target EV. The return value also selects a safe input on the first frame.
+inline bool adaptation(const Controls& controls,float seconds,float reference,bool historyReady,bool cut,
                        float (&timing)[4],float (&limits)[4]){
-    const bool reset=!historyReady||cut;
-    timing[0]=!reset&&std::isfinite(seconds)?std::clamp(seconds,0.f,60.f):0.f;
+    const bool reset=!historyReady||cut||!(seconds>=0.f&&seconds<2.f);
+    timing[0]=reset?0.f:seconds;
     timing[1]=controls.lightT90;timing[2]=controls.darkT90;
     timing[3]=std::isfinite(reference)&&reference>0?reference:ReferenceGrey;
     limits[0]=controls.minEV;limits[1]=controls.maxEV;limits[2]=reset?1.f:0.f;limits[3]=0;
+    return !reset;
 }
 
 // c0 and c1 are also used by the legacy HdrWorld conversion.

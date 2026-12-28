@@ -23,7 +23,7 @@ EFFECTS = (
 ACTOR_AO = ("AOActorPrepare", "HBAOActorOnly", "GTAOActorOnly")
 WORLD_NORMALS = ("WorldNormalsNoDistance", "WorldNormalsView")
 HDR = (
-    "HdrMeter", "HdrReduceLinear", "HdrDecodeWorld", "HdrAdapt", "HdrBloom", "HdrBloomVertical",
+    "HdrMeter", "HdrReduceLinear", "HdrDecodeWorld", "HdrAdapt", "HdrBloomHorizontal", "HdrBloomVertical",
     "HdrBloomWideHorizontal", "HdrBloomWideVertical", "HdrBloomWideResolve", "HdrWorldLinearOnly", "HdrCalibration",
 )
 

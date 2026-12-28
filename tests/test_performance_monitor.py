@@ -10,13 +10,24 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import northlight_paths as fp
 
 root = Path(__file__).resolve().parents[1]
-panel = (root / 'src/overlay/settings_panel.cpp').read_text(encoding='utf-8')
+panel = (root / 'src/overlay/performance_monitor_ui.h').read_text(encoding='utf-8')
+settings = (root / 'src/overlay/settings_panel.cpp').read_text(encoding='utf-8')
+reshade = (root / 'src/d3d11/d3d11_settings.h').read_text(encoding='utf-8')
+addon = (root / 'src/d3d11/d3d11_addon.cpp').read_text(encoding='utf-8')
 families = (root / 'src/overlay/performance_family_ui.h').read_text(encoding='utf-8')
 monitor = (root / 'src/core/performance_monitor.h').read_text(encoding='utf-8')
 host = (root / 'src/vklayer/effect_host.inl').read_text(encoding='utf-8')
 sun = (root / 'src/vklayer/static_sun.inl').read_text(encoding='utf-8')
 sky = (root / 'src/vklayer/sky_textures.inl').read_text(encoding='utf-8')
 checks = {
+    'D3D9, Vulkan and ReShade use the same presentation history, telemetry and reset':
+        all('monitor.page(' in text and 'monitor.contents(true' in text for text in (settings, reshade)) and
+        all(token in panel for token in ('store().read(', 'store().graph(', 'store().reset(',
+                                        'familyPanel.reset()', 'timing.low1', 'timing.low01', 'hardwareSampler->read(')),
+    'D3D11 excludes background and capture frames and reports the scene target':
+        all(token in addon for token in ('GetForegroundWindow()==window', '!s->capture.active', 'sample.sceneWidth=',
+                                        'sample.sceneHeight=', 'costs->present(sample,eligible)', 'monitor.publish(owner,')) and
+        addon.index('monitor.publish(owner,') < addon.index('s->capture.advance()'),
     'Vulkan labels summed pass durations and explains overlap':
         'GPU pass time (sum)' in panel and 'Pass timings can overlap' in panel,
     'Overflow reaches the visible Vulkan sample':

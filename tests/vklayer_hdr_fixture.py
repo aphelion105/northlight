@@ -143,6 +143,10 @@ def check_stock_hdr(read_frame, width, height):
     expect(resolve, emitter, bright, a/255)
     dark = decode(102)
     expect(resolve, overlay, (bright[0]*dark, dark, dark), .6)
+    # The unmasked emitter still has headroom, but opaque white text must
+    # never acquire that excess. A half-covered stroke retains half of it.
+    expect(resolve, panel, (1, 1, 1), .6)
+    expect(resolve, (13*width//20, height//2), tuple(1 + .5*max(c-1, 0) for c in bright), .6)
 
     # Unchanged proxy pixels select the graded world, including the highlight shoulder.
     peak = 2*max(bright)

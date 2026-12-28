@@ -4,6 +4,7 @@ layout(location = 0) in vec2 uv;
 layout(location = 0) out vec4 colour;
 layout(set = 0, binding = 0) uniform sampler2D scene;
 layout(set = 0, binding = 1) uniform sampler2D radiance;
+layout(set = 0, binding = 2) uniform sampler2D nameMask;
 layout(std140, set = 0, binding = 16) uniform Regs { vec4 c[256]; } regs;
 #define NORTHLIGHT_GLSL
 #include "world_effects_transfer.hlsl"
@@ -23,6 +24,10 @@ void main() {
     // additive, so an air-light contribution cannot amplify a lamp.
     vec3 reference = hdrDecode(round(hdrEncode(min(light, vec3(1))) * 255.0) / 255.0);
     vec3 observed = hdrDecode(stock.rgb);
-    vec3 transmission = min((observed + 1e-6) / (reference + 1e-6), vec3(1));
-    colour = vec4(light * transmission + max(observed - reference, vec3(0)), stock.a);
+    // The stored colour already includes the restored glyph. Its inverse
+    // alpha bounds how much radiance lost to UNORM can still be visible,
+    // even for a white name over a saturated light of the same colour.
+    float keep = regs.c[0].y > 0.5 ? texelFetch(nameMask, ivec2(gl_FragCoord.xy), 0).r : 1.0;
+    vec3 transmission = min((observed + 1e-6) / (reference + 1e-6), vec3(keep));
+    colour = vec4(max(observed + (light - reference) * transmission, vec3(0)), stock.a);
 }

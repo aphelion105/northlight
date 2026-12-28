@@ -9,7 +9,7 @@
 #include "hdr_settings_contract.h"
 #include "../overlay/settings_index_ui.h"
 #include "../overlay/settings_index_catalog.h"
-#include "../overlay/performance_family_ui.h"
+#include "../overlay/performance_monitor_ui.h"
 #include <sstream>
 #include <optional>
 
@@ -44,11 +44,20 @@ struct SettingsOverlay : Index::PanelUI {
     NorthlightSettings::Store store;
     bool showIntroduction=true,canSkipIntroduction=false;
     bool welcomeDrawn=false;
-    bool performanceDrawn=false;
-    NorthlightPerformance::FamilyPanel familyPanel;
-    NorthlightPerformance::History history;
-    NorthlightPerformance::Timing timing;
-    uint64_t statsAt=0;
+    NorthlightPerformance::MonitorPanel monitor;
+    bool overlayOpen=false;
+    void drawHud(float scale){
+        if(!monitor.hud||overlayOpen)return;
+        Index::Theme theme(scale);
+        ImGui::SetNextWindowPos({12*scale,12*scale},ImGuiCond_Always);
+        ImGui::SetNextWindowSize({410*scale,0},ImGuiCond_Always);
+        ImGui::SetNextWindowBgAlpha(.78f);
+        const auto flags=ImGuiWindowFlags_NoDecoration|ImGuiWindowFlags_NoInputs|ImGuiWindowFlags_NoSavedSettings|
+                         ImGuiWindowFlags_NoFocusOnAppearing|ImGuiWindowFlags_NoNav|ImGuiWindowFlags_AlwaysAutoResize;
+        if(ImGui::Begin("##NorthlightPerformanceHUD",nullptr,flags))
+            monitor.contents(true,scale,false,NorthlightPerformance::GpuTiming::PassSum);
+        ImGui::End();
+    }
     std::optional<NorthlightQuality::Settings> previewQuality;
     std::optional<NorthlightCelestialProfiles::Table> previewAppearance;
     std::string savedPalette;
@@ -251,28 +260,8 @@ struct SettingsOverlay : Index::PanelUI {
     void page(){
         const auto page=navigation.page;
         if(page==Page::Performance){
-            performanceDrawn=true;
-            const auto now=NorthlightPerformance::nowMs();
-            if(!statsAt||now-statsAt>=250){
-                timing=history.read();
-                statsAt=now;
-            }else history.graph(timing);
-            const auto& frame=timing.frame;
-            if(!frame.at||now-frame.at>=2000){
-                ImGui::TextWrapped("Waiting for the first measured frame...");
-                return;
-            }
-            if(timing.fps>0)ImGui::Text("%.1f FPS   |   %.2f ms per frame",timing.fps,1000/timing.fps);
-            if(timing.graphCount>1)
-                ImGui::PlotLines("##frame-time",timing.graph.data(),int(timing.graphCount),0,
-                                 "Frame time (ms)",0,FLT_MAX,{-1,ImGui::GetFontSize()*4});
-            ImGui::Text("Effects CPU   %.2f ms",frame.effectsCpuMs);
-            if(frame.familyGpuAvailable)
-                ImGui::Text("GPU pass sum   %.2f ms%s",frame.effectsGpuMs,frame.effectsGpuPartial?" (partial)":"");
-            else ImGui::TextDisabled("GPU pass sum   n/a");
-            NorthlightPerformance::drawFamilyPanel(familyPanel,frame);
-            ImGui::TextWrapped("GPU samples arrive after the CPU frame. A partial sample includes only the recorded draws. "
-                               "Shared world shading is listed under Other.");
+            monitor.page(ImGui::GetFontSize()/16.f,navigation.advanced,NorthlightPerformance::GpuTiming::PassSum);
+            ImGui::TextWrapped("GPU samples arrive after the CPU frame. Shared world shading is listed under Other.");
             return;
         }
         const auto& list=controlGroups[unsigned(page)];

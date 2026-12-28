@@ -32,9 +32,10 @@ static bool checkReShadeIndex(const char* root){
     io.DisplaySize={1280,800};
     io.FontGlobalScale=.5f;
     io.IniFilename=nullptr;
+    float frameHeight=680;
     auto frame=[&](float width,nl11::SettingsOverlay* fresh=nullptr){
         ImGui::NewFrame();
-        ImGui::SetNextWindowSize({width,680});
+        ImGui::SetNextWindowSize({width,frameHeight});
         ImGui::Begin("Northlight");
         (fresh?*fresh:panel).draw();
         ImGui::End();
@@ -185,11 +186,15 @@ static bool checkReShadeIndex(const char* root){
     }
     {
         namespace Perf=NorthlightPerformance;
+        auto& monitor=panel.monitor;
+        Perf::Adapter adapter;
+        adapter.owner=0x1234;
+        monitor.attach(adapter);
         panel.navigation.setAdvanced(true);
         if(!panel.navigation.has(I::Page::Performance))return false;
         panel.navigation.visit(I::Page::Performance);
         frame(780);
-        if(!panel.performanceDrawn||panel.familyPanel.hasMax)return false;
+        if(!Perf::store().wanted(adapter.owner)||monitor.familyPanel.hasMax)return false;
         Perf::Frame sample;
         Perf::EffectCpuCosts cpu;
         cpu.totalMs=cpu.byFamilyMs[unsigned(Perf::Family::Hdr)]=.5;
@@ -197,9 +202,13 @@ static bool checkReShadeIndex(const char* root){
         gpu.add(Perf::Family::Hdr,1.25);
         Perf::setFamilyCosts(sample,&cpu,&gpu);
         sample.at=Perf::nowMs();
+        sample.sceneWidth=1280;sample.sceneHeight=720;
         sample.details.add(Perf::Family::Hdr,"Tone mapping and UI transfer",.5,1.25);
-        for(int i=0;i<5;++i)panel.history.add(10*i,1000,true,sample);
-        panel.statsAt=0;
+        for(int i=0;i<=1000;++i)Perf::store().publish(adapter.owner,10*i,1000,true,sample);
+        monitor.readAt=0;
+        // Keep the entire expanded table visible in both layouts.
+        io.DisplaySize.y=2000;
+        frameHeight=1900;
         const auto openPass=[&](float width,const char* id,const char* label,int columns){
             frame(width);frame(width);
             ImGuiWindow* page=nullptr;
@@ -220,8 +229,28 @@ static bool checkReShadeIndex(const char* root){
         };
         if(!openPass(1200,"monitor-families",Perf::familyName(Perf::Family::Hdr),5)||
            !openPass(350,"monitor-families-compact","HDR",3))return false;
-        const auto* peak=panel.familyPanel.peaks.find(Perf::Family::Hdr,"Tone mapping and UI transfer");
-        if(panel.timing.fps!=100||!peak||peak->gpuMs!=1.25||peak->cpuMs!=.5)return false;
+        const auto* peak=monitor.familyPanel.peaks.find(Perf::Family::Hdr,"Tone mapping and UI transfer");
+        if(monitor.timing.fps!=100||monitor.timing.low1!=100||monitor.timing.low01!=100||
+           monitor.timing.graphCount!=240||monitor.timing.frame.sceneWidth!=1280||
+           !peak||peak->gpuMs!=1.25||peak->cpuMs!=.5)return false;
+        const auto drawHud=[&](bool open){
+            panel.overlayOpen=open;
+            ImGui::NewFrame();panel.drawHud(1);ImGui::Render();
+            auto* hud=ImGui::FindWindowByName("##NorthlightPerformanceHUD");
+            return hud&&hud->Active;
+        };
+        monitor.hud=true;
+        if(drawHud(true)||!drawHud(false)||drawHud(true))return false;
+        monitor.hud=false;
+        frame(1200);
+        ImGuiWindow* page=nullptr;
+        for(auto* child:welcome->DC.ChildWindows)if(child->Active&&child->ChildId!=welcome->GetID("nav"))page=child;
+        if(!page)return false;
+        ImGui::ActivateItemByID(page->GetID("Reset samples"));frame(1200);frame(1200);
+        if(monitor.timing.samples||monitor.timing.graphCount||monitor.familyPanel.hasMax||
+           monitor.familyPanel.peaks.count)return false;
+        Perf::store().detach(adapter.owner);
+        frameHeight=680;io.DisplaySize.y=800;
         panel.navigation.setAdvanced(false);
     }
     if(std::any_of(panel.controls.begin(),panel.controls.end(),[](const auto& c){

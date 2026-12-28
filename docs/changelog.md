@@ -17,10 +17,10 @@ Keep published anchors intact. The 0.4.1 commit history is a one-time snapshot. 
 
 ## Unreleased
 
-- `[C]` HDR auto exposure gives small bright lights and black borders less influence. Bright lamps keep their extra range when legacy highlight expansion is on.
+- `[C]` HDR auto exposure gives small bright lights and black borders less influence. Bright lamps keep their extra range when legacy highlight expansion is on. After a pause of two seconds or more, exposure starts from the new scene.
 - `[F]` Translucent interface artwork now uses the game's original blend curve in HDR. The stock Vulkan layer estimates coverage for coloured overlays.
 - `[A]` The [stock Vulkan layer](x64-vulkan-layer.md#experimental-hdr-presentation) can present in scRGB on Windows HDR displays with the experimental HDR gate enabled.
-- `[A]` Open **Performance → Cost by family** on D3D9, D3D11 or either Vulkan renderer. Expand a family to see CPU and GPU timings and peaks for individual passes. Effects drawn together share one row.
+- `[A]` Open **Performance → Cost by family** on D3D9, D3D11 or either Vulkan renderer. Expand a family to see CPU and GPU timings and peaks for individual passes. Effects drawn together share one row. D3D11 also shows the frame graph, FPS lows, hardware readings and a compact HUD.
 
 <a name="041--tideglass-020-2026-11-29"></a>
 <a name="original-041-release"></a>

@@ -21428,10 +21428,10 @@ index 0000000..4ce0840
 +}
 diff --git a/WoW/Source/WorldClient/Northlight/VulkanHdr.cpp b/WoW/Source/WorldClient/Northlight/VulkanHdr.cpp
 new file mode 100644
-index 0000000..6f289a2
+index 0000000..efebe5b
 --- /dev/null
 +++ b/WoW/Source/WorldClient/Northlight/VulkanHdr.cpp
-@@ -0,0 +1,485 @@
+@@ -0,0 +1,483 @@
 +#ifdef WOWDECOMP_NORTHLIGHT
 +#include "WoW/Source/WorldClient/Northlight/VulkanHdr.h"
 +#include "WoW/Source/WorldClient/Northlight/VulkanEffects.h"
@@ -21475,7 +21475,7 @@ index 0000000..6f289a2
 +#define HDR_SHADER(Name) {k##Name, sizeof(k##Name), "Northlight " #Name}
 +constexpr Code code[] = {
 +    HDR_SHADER(HdrMeter), HDR_SHADER(HdrReduceLinear), HDR_SHADER(HdrDecodeWorld), HDR_SHADER(HdrAdapt),
-+    HDR_SHADER(HdrBloom), HDR_SHADER(HdrBloomVertical), HDR_SHADER(HdrBloomWideHorizontal),
++    HDR_SHADER(HdrBloomHorizontal), HDR_SHADER(HdrBloomVertical), HDR_SHADER(HdrBloomWideHorizontal),
 +    HDR_SHADER(HdrBloomWideVertical), HDR_SHADER(HdrBloomWideResolve), HDR_SHADER(HdrWorldLinearOnly),
 +    HDR_SHADER(HdrInterfaceTransmission), HDR_SHADER(HdrInterfaceComposite), HDR_SHADER(HdrCalibration),
 +    HDR_SHADER(RegionalAppearance), HDR_SHADER(RegionalAppearanceNames),
@@ -21557,6 +21557,7 @@ index 0000000..6f289a2
 +        state = {};
 +    }
 +    state.wideFailed = false;
++    state.metered = false;
 +    state.width = width;
 +    state.height = height;
 +    state.encodedFormat = format;
@@ -21569,7 +21570,7 @@ index 0000000..6f289a2
 +    return texture != nullptr;
 +}
 +
-+using Registers = float[5][4];
++using Registers = float[8][4];
 +using Bindings = std::array<GxEffects::Binding, 5>;
 +
 +bool Draw(GxEffects::Device& device, Texture* target, Shader shader, const Registers& regs,
@@ -21668,16 +21669,15 @@ index 0000000..6f289a2
 +
 +bool MeterScene(GxEffects::Device& device, Texture* texture, bool encoded)
 +{
-+    if (!Ensure(device, state.meter64, Pipeline::MeterSide, Pipeline::MeterSide) ||
-+        !Ensure(device, state.meter8, Pipeline::ReduceSide, Pipeline::ReduceSide) ||
-+        !Ensure(device, state.statistics, 1, 1)) return false;
 +    Registers regs = {};
-+    Pipeline::meterRow(regs[2], encoded);
-+    if (!Draw(device, state.meter64, Meter, regs, {{ {texture} }})) return false;
-+    Pipeline::meterRow(regs[2], encoded, Pipeline::MeterSide);
-+    if (!Draw(device, state.meter8, Reduce, regs, {{ {state.meter64, nullptr, true} }})) return false;
-+    Pipeline::meterRow(regs[2], encoded, Pipeline::ReduceSide);
-+    return Draw(device, state.statistics, Reduce, regs, {{ {state.meter8, nullptr, true} }});
++    Texture** targets[] = {&state.meter64, &state.meter8, &state.statistics};
++    return Pipeline::meterScene(regs[2], encoded, [&](unsigned stage, unsigned side) {
++        auto*& target = *targets[stage];
++        if (!Ensure(device, target, side, side) ||
++            !Draw(device, target, stage ? Reduce : Meter, regs, {{ {texture, nullptr, true} }})) return false;
++        texture = target;
++        return true;
++    });
 +}
 +
 +bool AdaptExposure(GxEffects::Device& device, bool backdrop, const Pipeline::Controls& controls)
@@ -21699,9 +21699,9 @@ index 0000000..6f289a2
 +    const float dt = NorthlightFrameParityClock::enabled() ? 1.0f / NorthlightFrameParityClock::Hz :
 +        std::chrono::duration<float>(now - state.previous).count();
 +    Registers regs = {};
-+    Pipeline::adaptation(controls, dt, view.reference, state.metered, state.exposureCamera.cut(view), regs[3], regs[4]);
++    const bool ready = Pipeline::adaptation(controls, dt, view.reference, state.metered, state.exposureCamera.cut(view), regs[3], regs[4]);
 +    const unsigned next = 1 - state.currentHistory;
-+    if (!Draw(device, state.history[next], Adapt, regs, {{ {state.statistics}, {state.history[state.currentHistory]} }}))
++    if (!Draw(device, state.history[next], Adapt, regs, {{ {state.statistics}, {ready ? state.history[state.currentHistory] : state.statistics} }}))
 +        return false;
 +    state.metered = true;
 +    state.previous = now;
@@ -21744,14 +21744,12 @@ index 0000000..6f289a2
 +        releaseWideTargets();
 +        state.wideFailed = true;
 +    }
-+    const uint32_t width = std::max(1u, state.width / 2);
-+    const uint32_t height = std::max(1u, state.height / 2);
++    const auto compact = NorthlightBloom::Layout::compact(state.width, state.height);
++    const auto [width, height] = compact;
 +    if (!Ensure(device, state.bloom[0], width, height) || !Ensure(device, state.bloom[1], width, height)) return nullptr;
-+    regs[2][0] = 2.0f / state.width;
-+    regs[2][1] = regs[2][2] = regs[2][3] = 0.0f;
-+    if (!Draw(device, state.bloom[0], BloomHorizontal, regs, {{ {state.linear} }})) return nullptr;
-+    regs[2][0] = 0.0f;
-+    regs[2][1] = 1.0f / height;
++    compact.horizontal(regs[2], state.width);
++    if (!Draw(device, state.bloom[0], BloomHorizontal, regs, {{ {state.linear, nullptr, true} }})) return nullptr;
++    compact.vertical(regs[2]);
 +    return Draw(device, state.bloom[1], BloomVertical, regs, {{ {state.bloom[0], nullptr, true} }}) ? state.bloom[1] : nullptr;
 +}
 +
@@ -21889,7 +21887,7 @@ index 0000000..6f289a2
 +
 +    Registers regs = {};
 +    const Pipeline::Controls controls(settings);
-+    regs[2][3] = controls.legacyExpansion;
++    Pipeline::decodeRows(regs[2], regs[7], controls.legacyExpansion, width, height);
 +    if (regs[2][3] > 0.0f && !MeterScene(*device, state.encoded, true)) return;
 +    if (!Draw(*device, state.linear, Decode, regs, {{ {state.encoded}, {}, {state.statistics} }}) ||
 +        !AdaptExposure(*device, backdrop != nullptr, controls)) return;

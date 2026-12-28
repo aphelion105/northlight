@@ -43,7 +43,13 @@ Inside the Windows sandbox, Zig 0.15.2 fails with
 Expand a row for individual passes. Repeated passes with the same name in
 one family add up within a sample. A fused shader has a single time for all
 the work it does. **Reset** clears family and pass peaks. A pass that stops
-running retains its peak until reset.
+running retains its peak until reset. HDR bloom belongs to **HDR and
+presentation** on all renderers. SDR bloom stays with AO.
+
+The shared monitor includes the frame graph, 1% and 0.1% lows, hardware
+readings when available and a compact HUD. D3D11 selects the adapter by its
+DXGI identifier and excludes background and capture frames. **Reset samples**
+clears the frame history and the current panel's peaks.
 
 The CPU column measures host work. GPU timestamps arrive asynchronously and
 can refer to an earlier frame. `n/a` means that no measurement was available.
@@ -699,7 +705,9 @@ peak shown in the menu. Auto peak uses 1000 nits when display metadata is
 unavailable.
 Auto exposure uses the authored world ambient and the Night brightness
 adjustment as its reference. Adaptation restarts after a map change, a
-camera cut or a return from a menu backdrop or inspection view. Backdrops
+camera cut, a gap of at least two seconds or a return from a menu backdrop
+or inspection view. All hosts use the same filtered 64 × 64 meter and two
+reductions to 8 × 8 and 1 × 1. Backdrops
 and inspection views use manual exposure compensation. Frames without a
 captured world use the Windows SDR reference white.
 Open **Northlight** in the in-game video settings or press

@@ -72,7 +72,8 @@ struct Hdr {
         if (!create(snapshot,w,h,false) || !create(linear,w,h) || !create(meter64,MeterSide,MeterSide) ||
             !create(meter8,ReduceSide,ReduceSide) ||
             !create(stats,1,1) || !create(history[0],1,1) || !create(history[1],1,1)) return false;
-        for (auto &t:bloom) if (!create(t,std::max(1u,w/2),std::max(1u,h/2))) return false;
+        const auto [bw,bh]=NorthlightBloom::Layout::compact(w,h);
+        for (auto &t:bloom) if (!create(t,bw,bh)) return false;
         width=w; height=h; return true;
     }
     // TexCopy uses the original 8-bit swap-chain format when copying a rectangle
@@ -129,38 +130,36 @@ struct Hdr {
         const auto output=outputNits(settings,peak);
         auto uploadUi=[&]{
             // c7 holds texel size during world decode and UI white at both UI boundaries.
-            c[7][0]=scRgb(output.uiWhite);
-            c[7][1]=1.f/c[7][0];
+            uiRow(c[7],scRgb(output.uiWhite));
             upload();
         };
         if (beforeUI) {
             const Controls controls(settings);
             auto measure=[&](ID3D11ShaderResourceView *scene,bool encoded) {
                 timing.next(CostFamily::Hdr,encoded?"Legacy highlight meter":"Exposure meter");
-                meterRow(c[2],encoded); upload();
-                meter.draw(ctx,meter64.rtv.Get(),MeterSide,MeterSide,scene,nullptr,nullptr);
-                meterRow(c[2],encoded,MeterSide); upload();
-                reduce.draw(ctx,meter8.rtv.Get(),ReduceSide,ReduceSide,meter64.srv.Get(),nullptr,nullptr);
-                meterRow(c[2],encoded,ReduceSide); upload();
-                reduce.draw(ctx,stats.rtv.Get(),1,1,meter8.srv.Get(),nullptr,nullptr);
+                Texture* targets[]={&meter64,&meter8,&stats};
+                meterScene(c[2],encoded,[&](unsigned stage,unsigned side){
+                    upload();
+                    (stage?reduce:meter).draw(ctx,targets[stage]->rtv.Get(),side,side,scene,nullptr,nullptr);
+                    scene=targets[stage]->srv.Get();
+                    return true;
+                });
             };
             // Only legacy highlight recovery needs encoded-scene statistics.
             if (controls.legacyExpansion>0) measure(snapshot.srv.Get(),true);
             timing.next(CostFamily::Hdr,"World decode and expansion");
-            c[2][0]=depthRange?depthRange[0]:0; c[2][1]=depthRange?depthRange[1]:1;
-            c[2][2]=0; c[2][3]=controls.legacyExpansion; c[7][0]=1.f/width; c[7][1]=1.f/height;
+            decodeRows(c[2],c[7],controls.legacyExpansion,width,height,depthRange?depthRange[0]:0,depthRange?depthRange[1]:1);
             upload(); decode.draw(ctx,linear.rtv.Get(),width,height,snapshot.srv.Get(),depth,stats.srv.Get());
             const bool metered=controls.meterWorld(view.valid());
             if (metered) {
                 const auto now=GetTickCount64();
                 measure(linear.srv.Get(),false);
                 timing.next(CostFamily::Hdr,"Exposure adaptation");
-                adaptation(controls,float(now-updated)*.001f,view.reference,updated!=0,exposureCamera.cut(view),c[3],c[4]);
-                upload(); adapt.draw(ctx,history[index^1].rtv.Get(),1,1,stats.srv.Get(),history[index].srv.Get(),nullptr);
+                const bool ready=adaptation(controls,float(now-updated)*.001f,view.reference,updated!=0,exposureCamera.cut(view),c[3],c[4]);
+                upload(); adapt.draw(ctx,history[index^1].rtv.Get(),1,1,stats.srv.Get(),ready?history[index].srv.Get():stats.srv.Get(),nullptr);
                 index^=1; updated=now; exposureCamera.accept(view);
             } else updated=0;
             meteredThisFrame=metered;
-            const UINT bw=std::max(1u,width/2),bh=std::max(1u,height/2);
             ID3D11ShaderResourceView *bloomView=nullptr;
             NorthlightBloom::Layout halo;
             if (NorthlightBloom::useWide(controls.bloom,controls.wideBloom)) {
@@ -185,9 +184,11 @@ struct Hdr {
             }
             if (controls.bloom>0 && !bloomView) {
                 timing.next(CostFamily::Hdr,"HDR bloom");
-                c[2][0]=2.f/width; c[2][1]=0; upload();
+                const auto compact=NorthlightBloom::Layout::compact(width,height);
+                const auto [bw,bh]=compact;
+                compact.horizontal(c[2],width); upload();
                 horizontal.draw(ctx,bloom[0].rtv.Get(),bw,bh,linear.srv.Get(),nullptr,nullptr);
-                c[2][0]=0; c[2][1]=1.f/bh; upload();
+                compact.vertical(c[2]); upload();
                 vertical.draw(ctx,bloom[1].rtv.Get(),bw,bh,bloom[0].srv.Get(),nullptr,nullptr);
                 bloomView=bloom[1].srv.Get();
             }

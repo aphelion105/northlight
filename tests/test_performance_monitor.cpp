@@ -30,10 +30,10 @@ static void familyCpuTimes(){
     const double wall=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
     const auto costs=takeCpuCosts(totals);
     assert(at(costs,Family::Sky)>=19&&at(costs,Family::Fog)>=38&&at(costs,Family::Other)>=38);
-    assert(at(costs,Family::Gi)==0);
+    assert(at(costs,Family::Gi)<0);
     assert(costs.totalMs<=wall-19); // no family counts twice and the pause is left out
     double sum=0;
-    for(double ms:costs.byFamilyMs)sum+=ms;
+    for(double ms:costs.byFamilyMs)if(ms>=0)sum+=ms;
     assert(std::abs(sum-costs.totalMs)<1e-6);
     assert(takeCpuCosts(totals).totalMs==0);
 }
@@ -54,12 +54,15 @@ static void nativeVulkanTimes(){
     P::Frame sample;
     N::publishVulkanCosts(sample,measured);
     assert(sample.effectsCpuMs==10&&sample.effectsGpuMs==16);
-    assert(sample.effectsCpuByFamilyMs[unsigned(F::AoBloom)]==3&&sample.effectsGpuByFamilyMs[unsigned(F::AoBloom)]==7);
+    assert(sample.effectsCpuByFamilyMs[unsigned(F::AoBloom)]==1&&sample.effectsGpuByFamilyMs[unsigned(F::AoBloom)]==3);
+    assert(sample.effectsCpuByFamilyMs[unsigned(F::Hdr)]==3&&sample.effectsGpuByFamilyMs[unsigned(F::Hdr)]==5);
     assert(sample.effectsCpuByFamilyMs[unsigned(F::Gi)]==3&&sample.effectsGpuByFamilyMs[unsigned(F::Gi)]==4);
     assert(sample.effectsCpuByFamilyMs[unsigned(F::Other)]==3&&sample.effectsGpuByFamilyMs[unsigned(F::Other)]==4);
     assert(sample.effectsCpuByFamilyMs[unsigned(F::Settings)]<0&&sample.effectsGpuByFamilyMs[unsigned(F::Settings)]<0);
-    assert(sample.details.count==5);
-    const auto* bloom=sample.details.find(F::AoBloom,"HDR bloom");
+    assert(sample.details.count==6);
+    const auto* shared=sample.details.find(F::Other,"Shared frame work");
+    assert(shared&&shared->cpuMs==1&&shared->gpuMs==3);
+    const auto* bloom=sample.details.find(F::Hdr,"HDR bloom");
     assert(bloom&&bloom->cpuMs==2&&bloom->gpuMs==4);
     measured.gpuMs=-1;
     P::Frame cpuOnly;
@@ -103,7 +106,12 @@ int main(){
     assert(costs.byFamilyMs[unsigned(Family::Fog)]==1.5);
     assert(costs.byFamilyMs[unsigned(Family::Other)]==.125);
     double total=0;
-    for(double ms:costs.byFamilyMs)total+=ms;
+    assert(costs.byFamilyMs[unsigned(Family::Hdr)]<0);
+    costs.add(Family::Hdr,0);
+    costs.add(Family::Hdr,NAN);
+    costs.add(Family::Hdr,-1);
+    assert(costs.byFamilyMs[unsigned(Family::Hdr)]==0);
+    for(double ms:costs.byFamilyMs)if(ms>=0)total+=ms;
     assert(total==costs.totalMs);
     EffectDetails detail,delayed;
     char name[]="Lamp fog";

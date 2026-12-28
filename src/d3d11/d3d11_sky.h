@@ -1,5 +1,6 @@
 #pragma once
 #include "SkyDome.h"
+#include "d3d11_family_profile.h"
 #include "expansion_atmosphere.h"
 
 namespace nl11 {
@@ -27,7 +28,8 @@ struct Sky {
         std::copy_n(proj,3,projection);
     }
 
-    bool draw(ID3D11DeviceContext1 *ctx,ID3D11Buffer *constants,const DrawCall &call,UINT width,UINT height) {
+    bool draw(ID3D11DeviceContext1 *ctx,ID3D11Buffer *constants,const DrawCall &call,UINT width,UINT height,
+              FamilyProfile *costs) {
         // DNSky::GenSphere builds six strips of 25 index pairs. The planet billboards
         // and the 374-index foreground cloud dome use other draws in the same viewport.
         if (!lighting.skyValid || !call.indexed || call.count!=300 || call.instances!=1) return false;
@@ -41,6 +43,7 @@ struct Sky {
         if (!readSceneWith(static_cast<bool(*)(uintptr_t,void*,size_t)>(read),worldImage(),scene) ||
             !std::memchr(scene.map,0,sizeof scene.map) || scene.transformed || map!=scene.map ||
             !NorthlightWorldCamera::decodeBasis(scene.pose,projection[2],camera,nullptr)) return false;
+        FamilyPass timing(costs,CostFamily::Sky,"Sky dome palette");
         float c[256][4]{};
         c[0][0]=1.f/width; c[0][1]=1.f/height;
         std::copy_n(projection,3,c[1]); std::memcpy(c[2],camera.inverseView,64);
