@@ -1138,7 +1138,7 @@ def compile_tideglass(tool, generated):
 
     source = northlight_paths.REPO / 'tideglass' / 'shaders'
     magma_bakes = ('cells', 'slope', 'noise', 'foam', 'flow')
-    inputs = ('underwater_ps.hlsl', 'underwater_shared_ps.hlsl', 'underwater_scenery_ps.hlsl', 'slime_underwater_scenery_ps.hlsl',
+    inputs = ('caustic_bounce.hlsli', 'underwater_ps.hlsl', 'underwater_shared_ps.hlsl', 'underwater_scenery_ps.hlsl', 'slime_underwater_scenery_ps.hlsl',
               'underwater_foam_ps.hlsl', 'underwater_surface.hlsli', 'water_common.hlsli', 'water_palette.hlsli',
               'common.hlsli', 'water_registers.hlsli', 'reflection_common.hlsli', 'rain_rings.hlsli',
               'water_ps.hlsl', 'water_lamps_ps.hlsl', 'fxaa_ps.hlsl', 'water_foam.hlsli', 'crest_light.hlsli', 'liquid_geometry.hlsli', 'reflection_lookup.hlsli',
@@ -1159,58 +1159,6 @@ def compile_tideglass(tool, generated):
             if data.count(point) != 1:
                 raise SystemExit('Tideglass: ship wake path input changed')
             data = data.replace(point, 'return nlRegisters[112 + b * kBoatTrailPoints + n];')
-        if name == 'water_common.hlsli':
-            # The layer's own addition: caustics follow the sun's slant through the water, and Caustics scales them.
-            for text, replacement in (
-                    ('float CausticsAt(float3 bottom, float depth, float surfaceHeight, float overcast)\n', '''// Towards the light, bent as the surface bends it.
-float3 SunlightInWater()
-{
-    float2 across = cToLight.xy / (1.333 * max(length(cToLight.xyz), 1.0e-4));
-    return float3(across, sqrt(1.0 - dot(across, across)));
-}
-
-// Which way the surface at this pixel faces in the world. here: its view position.
-float3 OpaqueNormal(float2 pixel, float3 here)
-{
-    float3 along[2];
-    [unroll] for (int i = 0; i < 2; ++i)
-    {
-        float2 step = i == 0 ? float2(1, 0) : float2(0, 1);
-        float before = SampleRawDepth(sOpaqueDepth, pixel - step), after = SampleRawDepth(sOpaqueDepth, pixel + step);
-        // The nearer neighbour in depth is on the same surface. Nothing is known past the edge of the view.
-        bool forward = abs(ViewZ(after) - here.z) < abs(ViewZ(before) - here.z);
-        if (any(pixel - step < cViewportPx.xy - 0.5))
-            forward = true;
-        else if (any(pixel + step + 1.0 > cViewportPx.xy + cViewportPx.zw))
-            forward = false;
-        along[i] = forward ? ViewPosition(pixel + step, ViewZ(after)) - here : here - ViewPosition(pixel - step, ViewZ(before));
-    }
-    float3 normal = cross(along[0], along[1]);
-    normal = normalize(dot(normal, here) > 0.0 ? -normal : normal);
-    return normal.x * cViewToWorld0.xyz + normal.y * cViewToWorld1.xyz + normal.z * cViewToWorld2.xyz;
-}
-
-// How squarely the light meets what the pixel shows, 1 on a level bed.
-float CausticFacing(float2 pixel)
-{
-    float raw = SampleRawDepth(sOpaqueDepth, pixel);
-    if (BeyondFarClip(raw))
-        return 1.0;
-    float3 light = SunlightInWater();
-    return saturate(dot(OpaqueNormal(pixel, ViewPosition(pixel, ViewZ(raw))), light) / light.z);
-}
-
-float CausticsAt(float3 bottom, float depth, float surfaceHeight, float overcast)
-'''),
-                    ('    float light = cToLight.w * SunVisibility() * (1.0 - kCausticOvercastLoss * overcast);\n',
-                     '    float light = cToLight.w * SunVisibility() * (1.0 - kCausticOvercastLoss * overcast) * nlRegisters[57].x;\n'),
-                    ('    float t = WaveTime() * kCausticPace;\n', '''    float3 toSurface = SunlightInWater();
-    bottom.xy += toSurface.xy / toSurface.z * depth;
-    float t = WaveTime() * kCausticPace;
-''')):
-                if data.count(text) != 1:
-                    raise SystemExit('Tideglass: caustics changed')
-                data = data.replace(text, replacement)
         if name == 'underwater_surface.hlsli':
             native_level = 'float4 level = tex2Dlod(sWaterLevel, float4(0.5, 0.5, 0, 0));'
             if data.count(native_level) != 1:
@@ -1223,14 +1171,11 @@ float CausticsAt(float3 bottom, float depth, float surfaceHeight, float overcast
                 raise SystemExit('Tideglass: underside slope changed')
             data = data.replace(slope, slope + ' - RainRings(hit, nlRegisters[32].z, distance, nlRegisters[32].w)')
             for text, count, replacement in (
-                    ('float3 WithCaustics(float3 color,', 1, '''[[vk::binding(14, 0)]] sampler2D sCausticVisibility;
-float3 WithCaustics(float2 pixel, float3 color,'''),
-                    ('    return color + color * CausticsAt(', 1, '''    float reaches = CausticFacing(pixel);
+                    ('float3 WithCaustics(float2 pixel,', 1, '''[[vk::binding(14, 0)]] sampler2D sCausticVisibility;
+float3 WithCaustics(float2 pixel,'''),
+                    ('    float reaches = CausticFacing(pixel);', 1, '''    float reaches = CausticFacing(pixel);
     if (nlRegisters[57].y > .5)
-        reaches *= tex2Dlod(sCausticVisibility, float4((pixel + .5) * cTexelGrid.xy, 0, 0)).r;
-    return color + color * reaches * CausticsAt('''),
-                    ('WithCaustics(tex2Dlod(', 1, 'WithCaustics(pixel, tex2Dlod('),
-                    ('WithCaustics(color, camera', 1, 'WithCaustics(pixel, color, camera')):
+        reaches *= tex2Dlod(sCausticVisibility, float4((pixel + .5) * cTexelGrid.xy, 0, 0)).r;''')):
                 if data.count(text) != count:
                     raise SystemExit('Tideglass: caustics seen from below changed')
                 data = data.replace(text, replacement)
@@ -1397,8 +1342,8 @@ float4 main(float4 raster : SV_Position) : SV_Target0
              '''    float3 refracted = Refracted(pixel, world, normal, thickness, surfaceDepth, bentThickness);
     float3 gathered = 0;
 '''),
-            ('        refracted = WithCaustics(refracted, world, toCamera, bentThickness, thickness);\n', '''    {
-        gathered = (WithCaustics(refracted, world, toCamera, bentThickness, thickness) - refracted) * CausticFacing(pixel);
+            ('        refracted = WithCaustics(refracted, world, toCamera, bentThickness, thickness, pixel);\n', '''    {
+        gathered = (WithCaustics(refracted, world, toCamera, bentThickness, thickness, pixel) - refracted);
         if (nlRegisters[57].y < .5)
         {
             refracted += gathered;

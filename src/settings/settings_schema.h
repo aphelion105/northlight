@@ -352,9 +352,7 @@ inline std::vector<Field> schema(const Documents& docs,const Documents& initial,
             {"Reflection",.7f,0,4,.05f},{"NearReflection",.55f,0,1,.05f},
             {"Underwater",1,0,1,1},{"UnderwaterVisibility",35,2,500,1},{"UnderwaterScenery",0,0,1,1},{"UnderwaterDaylight",1,0,1,1},
             {"Slime",1,0,1,1},{"Lava",1,0,1,1},{"AntiAliasing",1,0,1,1},
-#ifdef NORTHLIGHT_OVERLAY_VULKAN
             {"Caustics",1,0,4,.05f},
-#endif
         };
         auto addWater=[&](unsigned file,const WaterControl& control){
             Field f;f.file=file;f.section=file==WaterFile?"Water":"WaterIntegration";f.key=control.key;

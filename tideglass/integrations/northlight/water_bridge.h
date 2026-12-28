@@ -126,6 +126,8 @@ public:
         m_opaqueDepth = waterMask ? resolvedDepth : nullptr;
         return m_frameDepth != nullptr;
     }
+    bool CausticBounce(const WaterHostCausticResources& resources)
+    { return m_passes.Draw(WaterHostCausticBounce, resources.base); }
     bool Puddles(const WaterHostPuddleResources& resources)
     { return m_passes.Draw(WaterHostPuddles, resources.base); }
     bool BeforeLiquid(IDirect3DTexture9* opaqueDepth, IDirect3DSurface9* boundDepth)

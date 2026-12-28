@@ -208,6 +208,53 @@ float Renderer::RainNow(const FrameInputs& in, const Config& cfg)
     return cfg.testRain >= 0.0f ? cfg.testRain : std::clamp(in.rain, 0.0f, 1.0f);
 }
 
+bool Renderer::CausticBounce(IDirect3DDevice9* dev, IDirect3DTexture9* depthTexture, IDirect3DSurface9* boundDepth,
+                             const FrameInputs& in, const Config& cfg)
+{
+    const auto* host = in.caustics;
+    if (!host || !host->target || !host->nearMap || !cfg.surface || cfg.caustics <= 0 ||
+        in.cameraInWater || in.cameraInSlime || !in.ground || !in.ground->NearbyWaterKnown())
+        return false;
+    D3DSURFACE_DESC desc = {};
+    float frame[9][4], constants[kWaterConstants][4];
+    m_usingEnvironment = cfg.waterAtmosphere && m_environment && m_environment->Available();
+    struct Restore { bool& active; ~Restore() { active = false; } } reset{m_usingEnvironment};
+    if (FAILED(boundDepth->GetDesc(&desc)) || !BuildFrameConstants(in, cfg, desc, frame) ||
+        !BuildWaterConstants(in, cfg, ConfigFile::WaterStyle(cfg), m_waterSurface, frame, constants))
+        return false;
+    auto* ground = GroundTexture(dev, in.ground);
+    if (!ground || !m_shore) return false;
+    const auto* origin = in.ground->Origin();
+    const float field[] = {origin[0], origin[1], 1.f / GroundMap::kArea, GroundMap::kCellSize};
+    const float controls[][4] = {
+        {-1.f, host->farMap ? 1.f : 0.f, 1.f, OvercastAmount(in, cfg)},
+        {host->base.nativeWater ? 1.f : 0.f, host->effects ? (host->emission ? 2.f : 1.f) : 0.f,
+         host->rainMask ? 1.f : 0.f, 1.f}
+    };
+    SavedTargets saved(m_passRestoreFailed);
+    if (!BeginPass(dev, boundDepth, saved)) return false;
+    const D3DVIEWPORT9 vp = FullDepth(in.viewport);
+    if (FAILED(dev->SetRenderTarget(0, host->target)) || FAILED(dev->SetViewport(&vp)) ||
+        FAILED(dev->SetRenderState(D3DRS_COLORWRITEENABLE, kColorOnly)) ||
+        FAILED(dev->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE)) ||
+        FAILED(dev->SetRenderState(D3DRS_BLENDOP, D3DBLENDOP_ADD)) ||
+        FAILED(dev->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_DESTCOLOR)) ||
+        FAILED(dev->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ONE)) ||
+        (host->nameStencil && !BindForegroundStencil(dev, boundDepth, host->nameStencil)) ||
+        FAILED(dev->SetPixelShaderConstantF(0, &frame[0][0], kFrameConstants)) ||
+        FAILED(dev->SetPixelShaderConstantF(kFrameConstants, &constants[0][0], kWaterConstants)) ||
+        FAILED(dev->SetPixelShaderConstantF(57, field, 1)) ||
+        FAILED(dev->SetPixelShaderConstantF(58, &host->projection[0][0], 6)) ||
+        FAILED(dev->SetPixelShaderConstantF(64, controls[0], 2)) ||
+        FAILED(BindPixelShader(dev, m_causticPs)) || !BindPointTexture(dev, 1, depthTexture) ||
+        !BindPointTexture(dev, 3, host->nearMap) || !BindPointTexture(dev, 4, host->farMap) ||
+        !BindPointTexture(dev, 7, ground) || !BindPointTexture(dev, 8, m_shore) ||
+        !BindPointTexture(dev, 12, host->base.nativeWater) || !BindPointTexture(dev, 13, host->effects) ||
+        !BindPointTexture(dev, 15, host->rainMask)) return false;
+    const bool drawn = SUCCEEDED(DrawScreenTriangle(dev));
+    return saved.Restore() && drawn;
+}
+
 bool Renderer::Puddles(IDirect3DDevice9* dev, IDirect3DTexture9* depthTexture, IDirect3DSurface9* boundDepth,
                        const FrameInputs& in, const Config& cfg)
 {

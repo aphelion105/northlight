@@ -132,7 +132,7 @@
             WaterHostPuddleResources puddles{};
             const bool wetGround=preparePuddles(puddles);
 #ifdef _WIN64
-            if(!cooperativeWater.Attempted()&&(wetGround||tideglassSubmerged()))prepareCooperativeWater(desc,saved.viewport,false);
+            if(!cooperativeWater.Attempted()&&(wetGround||tideglassSubmerged()||(world&&world->hasContext()&&!menuScene)))prepareCooperativeWater(desc,saved.viewport,false);
 #else
             prepareCooperativeWater(desc,saved.viewport,false);
 #endif
@@ -412,6 +412,16 @@
             // celestial/mask passes bind their own state; saved restores the game.
             const bool rendered=world->render(outputTarget,depthTex,width,height,sceneFormat,nearZ,farZ,worldMinDepth,worldMaxDepth,worldDebug,gpuProfile.get(),waterMask,fold?scene.get():nullptr,fold&&!neutralAOPending?ao:nullptr,frame,linearHdr?(inlineHdrBase&&!hdrSkyValid?scene.get():hdrFrame.texture()):nullptr,inlineHdrBase&&!hdrSkyValid,hdrMaterialCombine,inlineHdrBase&&hdrSkyValid,!contactAO,&saved,lightAudit,waterDiffuse);
             diagnosticWorld=rendered;
+#ifdef NORTHLIGHT_WATER
+            WaterHostCausticResources bounce{};
+            if(rendered&&worldDebug==0&&cooperativeWaterEnabled&&cooperativeWater.Current()&&worldDepth&&
+               world->causticShadows(bounce.nearMap,bounce.farMap,bounce.projection)){
+                bounce.base={sizeof(bounce),depthTex,worldDepth,waterMask};
+                bounce.target=outputTarget;bounce.effects=coverage;bounce.emission=effectCoverage.hasEmission();
+                bounce.rainMask=rainMaskTex;bounce.nameStencil=maskOn?NorthlightNameStencil::kBit:0;
+                if(cooperativeWater.CausticBounce(bounce))gpuProfile->mark("TideglassCausticBounce");
+            }
+#endif
             if(world->diagnosticCaptureInLastRender()){
                 gpuDiagnosticFrame=true;
                 logf("WORLD GPU_DIAGNOSTIC_FRAME rendererFrame=%u device=%ld worldRendered=%u hdrSky=%u hdrInlineBase=%u excludeFromFps=1",frame,diagnosticId,unsigned(rendered),unsigned(hdrSkyValid),unsigned(inlineHdrBase));

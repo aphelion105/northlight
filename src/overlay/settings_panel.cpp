@@ -115,9 +115,7 @@ const std::map<std::string,std::vector<const char*>> Help={
     {"HeatShimmerVolcanic",{"Distorts the air above volcanic effects. Requires local lights and a nonzero light limit."}},
     {"HeatShimmerBraziers",{"Distorts the air above braziers. Requires local lights and a nonzero light limit."}},
     {"HeatShimmerLava",{"Distorts the air above visible Tideglass lava. Turning this off keeps lava shading and glow."}},
-#ifdef NORTHLIGHT_OVERLAY_VULKAN
     {"Caustics",{"Moving lines of sunlight that the waves gather on everything under water, and faintly on walls, docks and bridges beside it. World shadows and storms hide them. 0 turns them off."}},
-#endif
     {"LocalLights",{"Enables direct lighting and fog scattering from lamps, torches and equipment. Off skips their capture and selection without changing your saved light limit."}},
     {"AutoBump",{"Generates and caches normal maps from installed textures. Directional detail is applied at full screen resolution. MPQs remain unchanged. Supports MSAA."}},
     {"AutoBumpStrength",{"Higher values make details more pronounced and can exaggerate painted shadows. Start at 75%."}},

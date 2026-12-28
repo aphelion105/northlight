@@ -1,4 +1,5 @@
 #include "effect_coverage.h"
+#include "caustic_projection.h"
 #include "screen_quad.h"
 #pragma once
 #include "shader_lookup_table.h"
@@ -2611,6 +2612,14 @@ public:
         const V direction=sourceDirections[body];
         for(unsigned i=0;i<3;++i)light[i]=direction.x*context.inverseView[i*4]+direction.y*context.inverseView[i*4+1]+direction.z*context.inverseView[i*4+2];
         light[3]=float(body+1);return true;
+    }
+    bool causticShadows(IDirect3DTexture9*& nearMap,IDirect3DTexture9*& farMap,float (*rows)[4])const{
+        if(!shadowsComposited||!shadowFrameReady||menuDomain)return false;
+        const int source=NorthlightGI::dot(sourceColors[1],sourceColors[1])>NorthlightGI::dot(sourceColors[0],sourceColors[0]);
+        nearMap=directionalMaps.current(source*2).texture;
+        farMap=directionalMaps.current(source*2+1).texture;
+        for(int i=0;i<2;++i)NorthlightCaustics::projection(rows+3*i,sourceMatrices[source][i],context.camera);
+        return nearMap!=nullptr;
     }
     NorthlightHeat::Frame heatShimmer(unsigned w,unsigned h,float nearZ,float farZ,float minDepth,float maxDepth,
                                        float seconds,bool lava)const{

@@ -2246,10 +2246,14 @@ index 6a98b13..3d58bee 100644
              dep[1].dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
              VkRenderPassCreateInfo info = {};
              info.sType           = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
-@@ -393,22 +416,31 @@ namespace
+@@ -393,22 +416,35 @@ namespace
              a.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
              a.dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
              break;
++        case GxEffects::Blend::ModulateAdd:
++            a.srcColorBlendFactor = VK_BLEND_FACTOR_DST_COLOR;
++            a.dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
++            break;
 +        case GxEffects::Blend::Screen:
 +            a.srcColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_DST_COLOR;
 +            a.dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
@@ -2283,7 +2287,7 @@ index 6a98b13..3d58bee 100644
  
          VkPipelineShaderStageCreateInfo stages[2] = {};
          stages[0].sType  = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-@@ -424,7 +456,7 @@ namespace
+@@ -424,7 +460,7 @@ namespace
          vertex.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
          VkPipelineInputAssemblyStateCreateInfo assembly = {};
          assembly.sType    = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
@@ -2292,7 +2296,7 @@ index 6a98b13..3d58bee 100644
          VkPipelineViewportStateCreateInfo viewport = {};
          viewport.sType         = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
          viewport.viewportCount = 1;
-@@ -437,6 +469,11 @@ namespace
+@@ -437,6 +473,11 @@ namespace
          VkPipelineMultisampleStateCreateInfo multisample = {};
          multisample.sType                = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
          multisample.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
@@ -2304,7 +2308,7 @@ index 6a98b13..3d58bee 100644
          VkPipelineColorBlendAttachmentState attachment;
          BlendState(blend, mask, attachment);
          VkPipelineColorBlendStateCreateInfo colour = {};
-@@ -459,16 +496,20 @@ namespace
+@@ -459,16 +500,20 @@ namespace
          info.pRasterizationState = &raster;
          info.pMultisampleState   = &multisample;
          info.pColorBlendState    = &colour;
@@ -2327,7 +2331,7 @@ index 6a98b13..3d58bee 100644
          s.pipelines.push_back(e);
          return e.pipeline;
      }
-@@ -483,7 +524,7 @@ namespace
+@@ -483,7 +528,7 @@ namespace
          info.stage.module = program->module;
          info.stage.pName  = "main";
          info.layout       = s.layout;
@@ -2336,7 +2340,7 @@ index 6a98b13..3d58bee 100644
          return program->compute;
      }
 
-@@ -604,18 +645,37 @@ namespace
+@@ -604,18 +649,37 @@ namespace
              return Create(width, height, format, target, false);
          }
  
@@ -2375,7 +2379,7 @@ index 6a98b13..3d58bee 100644
              t->target  = target && format != GxEffects::Format::Depth;
              t->storage = storage && t->target;
              VkCommandBuffer cmd = frame::PrePass();
-@@ -642,14 +702,25 @@ namespace
+@@ -642,14 +706,25 @@ namespace
              }
              else if (ok)
              {
@@ -2403,7 +2407,7 @@ index 6a98b13..3d58bee 100644
                      ok = t->fb != VK_NULL_HANDLE;
                  }
              }
-@@ -754,7 +825,9 @@ namespace
+@@ -754,7 +829,9 @@ namespace
          void Destroy(GxEffects::Texture* t) override
          {
              if (!t) return;
@@ -2414,7 +2418,7 @@ index 6a98b13..3d58bee 100644
              if (t->raw != VK_NULL_HANDLE) frame::RetireRaw(VK_NULL_HANDLE, t->rawView, t->raw, t->rawBlock, t->lastUsed);
              if (t->image.handle != VK_NULL_HANDLE) frame::RetireImage(t->image, t->lastUsed);
              for (size_t i = 0; i < s.textures.size(); ++i)
-@@ -775,8 +848,14 @@ namespace
+@@ -775,8 +852,14 @@ namespace
  
          bool Upload(GxEffects::Texture* t, const void* texels) override
          {
@@ -2431,7 +2435,7 @@ index 6a98b13..3d58bee 100644
              VkBuffer buffer = VK_NULL_HANDLE;
              VkDeviceSize offset = 0;
              void* mapped = nullptr;
-@@ -784,13 +863,40 @@ namespace
+@@ -784,13 +867,40 @@ namespace
              if (!cmd || !frame::Stage(bytes, buffer, offset, mapped)) return false;
              std::memcpy(mapped, texels, static_cast<size_t>(bytes));
              texture::RegionCopy region;
@@ -2473,7 +2477,7 @@ index 6a98b13..3d58bee 100644
          GxEffects::Program* CreateProgram(const uint32_t* spirv, size_t bytes, const char* name) override
          {
              if (!Init() || !spirv || bytes < 20 || spirv[0] != 0x07230203u) return nullptr;
-@@ -820,6 +926,7 @@ namespace
+@@ -820,6 +930,7 @@ namespace
                  if (!s.blank) return VK_NULL_HANDLE;
              }
 
@@ -2481,7 +2485,7 @@ index 6a98b13..3d58bee 100644
              SlotState* slot = OpenSlot();
              VkDescriptorSet set = VK_NULL_HANDLE;
              VkDescriptorSetAllocateInfo ai = {};
-@@ -834,18 +941,27 @@ namespace
+@@ -834,18 +945,27 @@ namespace
                  return VK_NULL_HANDLE;
              }
              const VkDeviceSize constantBytes = VkDeviceSize(GxEffects::kMaxConstantRows) * 16;
@@ -2519,7 +2523,7 @@ index 6a98b13..3d58bee 100644
 
              const uint64_t serial = frame::Serial();
              VkDescriptorImageInfo images[GxEffects::kMaxTextures] = {};
-@@ -853,20 +969,32 @@ namespace
+@@ -853,20 +973,32 @@ namespace
              {
                  GxEffects::Texture* t = textures[i].texture ? textures[i].texture : s.blank;
                  t->lastUsed          = serial;
@@ -2555,7 +2559,7 @@ index 6a98b13..3d58bee 100644
                  }
              }
              VkDescriptorBufferInfo buffer = { slot->uniforms.handle, at, constantBytes };
-@@ -888,10 +1016,33 @@ namespace
+@@ -888,10 +1020,33 @@ namespace
              return set;
          }
  
@@ -2589,7 +2593,7 @@ index 6a98b13..3d58bee 100644
              VkCommandBuffer cmd = frame::Outside();
              if (!cmd) return false;
  
-@@ -912,24 +1063,66 @@ namespace
+@@ -912,24 +1067,66 @@ namespace
                  extent = image->extent;
              }
              for (const GxEffects::Binding& b : pass.textures)
@@ -2669,7 +2673,7 @@ index 6a98b13..3d58bee 100644
  
              VkViewport vp = {};
              vp.x        = static_cast<float>(pass.x);
-@@ -946,11 +1139,22 @@ namespace
+@@ -946,11 +1143,22 @@ namespace
              s.dapi->CmdSetScissor(cmd, 0, 1, &scissor);
              s.dapi->CmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
              s.dapi->CmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, s.layout, 0, 1, &set, 0, nullptr);
@@ -2694,7 +2698,7 @@ index 6a98b13..3d58bee 100644
              return true;
          }
  
-@@ -1061,6 +1265,13 @@ namespace
+@@ -1061,6 +1269,13 @@ namespace
              return width && height;
          }
  
@@ -2708,7 +2712,7 @@ index 6a98b13..3d58bee 100644
          bool CopyColor(GxEffects::Texture* dst, int32_t x, int32_t y, uint32_t width, uint32_t height, bool linear) override
          {
              uint32_t targetW, targetH;
-@@ -1079,6 +1290,19 @@ namespace
+@@ -1079,6 +1294,19 @@ namespace
              return frame::CopyFromTarget(dst->image, src, rect, linear);
          }
  
@@ -2728,7 +2732,7 @@ index 6a98b13..3d58bee 100644
          bool CopyDepth(GxEffects::Texture* dst) override
          {
              const VkExtent2D extent = frame::Extent();
-@@ -1087,6 +1311,26 @@ namespace
+@@ -1087,6 +1315,26 @@ namespace
              return frame::CopyTargetDepth(dst->raw);
          }
  
@@ -2755,7 +2759,7 @@ index 6a98b13..3d58bee 100644
          bool Read(GxEffects::Texture* t, uint32_t x, uint32_t y, uint32_t width, uint32_t height, void* out) override
          {
              // frame::ReadImage moves four bytes a texel.
-@@ -1138,22 +1382,118 @@ namespace
+@@ -1138,22 +1386,118 @@ namespace
      };
  
      VulkanEffects g_device;
@@ -2874,7 +2878,7 @@ index 6a98b13..3d58bee 100644
              if (t->rawView != VK_NULL_HANDLE) s.dapi->DestroyImageView(s.device, t->rawView, nullptr);
              if (t->raw != VK_NULL_HANDLE) s.dapi->DestroyImage(s.device, t->raw, nullptr);
              memory::Free(t->rawBlock);
-@@ -1208,6 +1548,919 @@ namespace
+@@ -1208,6 +1552,919 @@ namespace
          uint32_t            key     = 0;
      };
      DrawOverride g_drawOverride[pipelines::kTextureStages];
@@ -3794,7 +3798,7 @@ index 6a98b13..3d58bee 100644
  }
  
  void GxEffects::SetDrawTexture(uint32_t stage, Texture* texture, bool linear, bool wrap, bool mips)
-@@ -1235,3 +2488,140 @@ GxEffects::Device* GxEffects::Get()
+@@ -1235,3 +2492,140 @@ GxEffects::Device* GxEffects::Get()
  {
      return context::Live() && !s.failed && !frame::Failed() ? &g_device : nullptr;
  }
@@ -7133,15 +7137,16 @@ index 99cfc3f..1517102 100644
  };
  
  enum class Blend : uint32_t {
-@@ -58,6 +65,7 @@ enum class Blend : uint32_t {
+@@ -58,6 +65,8 @@ enum class Blend : uint32_t {
      Add,        // src + dst
      Multiply,   // src * dst
      Max,        // max(src, dst)
 +    Screen,     // src * (1 - dst) + dst
++    ModulateAdd, // src * dst + dst
  };
  
  struct Texture;
-@@ -73,25 +81,44 @@ struct Binding {
+@@ -73,25 +82,44 @@ struct Binding {
      bool linear = false;
      bool wrap = false;
      bool mips = false;      // filter between mip levels (linear); off, level 0 only
@@ -7187,7 +7192,7 @@ index 99cfc3f..1517102 100644
  };
  
  struct Compute {
-@@ -114,6 +141,9 @@ class Device {
+@@ -114,6 +142,9 @@ class Device {
      // A texture of one level. A target can be drawn into and copied into; the others are filled by Upload.
      // Its contents start as zero. Null when it cannot be made (logged).
      virtual Texture* CreateTexture(uint32_t width, uint32_t height, Format format, bool target) = 0;
@@ -7197,7 +7202,7 @@ index 99cfc3f..1517102 100644
      // A target a Compute can also write as a storage image. Null when the format cannot be (see CanStore).
      virtual Texture* CreateStorage(uint32_t width, uint32_t height, Format format) = 0;
      // Textures filled once, with `levels` mip levels: levelTexels[i] is level i, tightly packed (a volume's slice
-@@ -125,6 +155,11 @@ class Device {
+@@ -125,6 +156,11 @@ class Device {
      virtual void Size(const Texture* texture, uint32_t& width, uint32_t& height) = 0;
      // Replaces the whole level from tightly packed texels.
      virtual bool Upload(Texture* texture, const void* texels) = 0;
@@ -7209,7 +7214,7 @@ index 99cfc3f..1517102 100644
  
      // A fragment, vertex or compute module; which one is up to the pass or compute that uses it.
      virtual Program* CreateProgram(const uint32_t* spirv, size_t bytes, const char* name) = 0;
-@@ -133,6 +168,7 @@ class Device {
+@@ -133,6 +169,7 @@ class Device {
      virtual bool CanBlend(Format format) = 0;
      // Whether CreateStorage can make a texture of this format.
      virtual bool CanStore(Format format) = 0;
@@ -7217,7 +7222,7 @@ index 99cfc3f..1517102 100644
  
      virtual bool Draw(const Pass& pass) = 0;
      virtual bool Dispatch(const Compute& compute) = 0;
-@@ -141,8 +177,13 @@ class Device {
+@@ -141,8 +178,13 @@ class Device {
      // it (a zero width: all of it) onto the whole destination, scaling with a linear or point filter (D3D9's
      // StretchRect); CopyDepth needs a Format::Depth texture of exactly the target's size.
      virtual bool TargetSize(uint32_t& width, uint32_t& height) = 0;
@@ -7231,7 +7236,7 @@ index 99cfc3f..1517102 100644
  
      // Blocks until the frame so far has run, then reads a rectangle of a BGRA8 or float target, as its texels
      // lie. For tests and rare probes only.
-@@ -167,6 +208,144 @@ class Device {
+@@ -167,6 +209,144 @@ class Device {
  // the stage; the texture must not be a target of the draw. mips: filter between its mip levels (trilinear).
  void SetDrawTexture(uint32_t stage, Texture* texture, bool linear = false, bool wrap = false, bool mips = false);
  
@@ -7376,7 +7381,7 @@ index 99cfc3f..1517102 100644
  // While on, the engine's draws write depth whatever their own state says (Lumenveil turns it on through the liquid
  // pass, which the client draws without depth writes, so the water surface is in the depth the passes read).
  void ForceDepthWrite(bool on);
-@@ -174,6 +353,7 @@ bool DepthWriteForced();
+@@ -174,6 +354,7 @@ bool DepthWriteForced();
  
  // The active backend's device, or null when it has none (or it is not up yet).
  Device* Get();
@@ -10279,7 +10284,7 @@ diff --git a/WoW/Source/WorldClient/CMakeLists.txt b/WoW/Source/WorldClient/CMak
 index e92fb9f..5881d2c 100644
 --- a/WoW/Source/WorldClient/CMakeLists.txt
 +++ b/WoW/Source/WorldClient/CMakeLists.txt
-@@ -13,3 +13,178 @@ target_link_libraries(WorldClient
+@@ -13,3 +13,179 @@ target_link_libraries(WorldClient
      PRIVATE
          Extension
  )
@@ -10410,6 +10415,7 @@ index e92fb9f..5881d2c 100644
 +            "${NORTHLIGHT_SOURCE_DIR}/scripts/integrations/wowdecomp/shaders/AtmosphereFroxelHistory.comp"
 +            "${NORTHLIGHT_SOURCE_DIR}/scripts/integrations/wowdecomp/shaders/AtmosphereComposite.frag"
 +            "${NORTHLIGHT_SOURCE_DIR}/scripts/integrations/wowdecomp/shaders/WeatherLens.vert"
++            "${NORTHLIGHT_TIDEGLASS_SHADER_DIR}/generated/ps_caustic_bounce.h"
 +            "${NORTHLIGHT_TIDEGLASS_SHADER_DIR}/generated/ps_underwater.h"
 +            "${NORTHLIGHT_TIDEGLASS_SHADER_DIR}/generated/ps_underwater_shared.h"
 +            "${NORTHLIGHT_TIDEGLASS_SHADER_DIR}/generated/ps_underwater_foam.h"
@@ -14669,7 +14675,7 @@ new file mode 100644
 index 0000000..b41921f
 --- /dev/null
 +++ b/WoW/Source/WorldClient/Northlight/VulkanEffects.cpp
-@@ -0,0 +1,6345 @@
+@@ -0,0 +1,6392 @@
 +#ifdef WOWDECOMP_NORTHLIGHT
 +#include "color_transfer.h"
 +#include "benchmark_present_windows.h"
@@ -14837,7 +14843,7 @@ index 0000000..b41921f
 +    NORTHLIGHT_MODULE(SolarVisibilityPS), NORTHLIGHT_MODULE(CelestialDiscPS), NORTHLIGHT_MODULE(CelestialVeilPS),
 +    NORTHLIGHT_MODULE(TideglassWakeMapCompute), NORTHLIGHT_MODULE(TideglassRipple),
 +    NORTHLIGHT_MODULE(TideglassRainRingVertex), NORTHLIGHT_MODULE(TideglassRainRing),
-+    NORTHLIGHT_MODULE(TideglassPuddles), NORTHLIGHT_MODULE(TideglassFxaa),
++    NORTHLIGHT_MODULE(TideglassCausticBounce), NORTHLIGHT_MODULE(TideglassPuddles), NORTHLIGHT_MODULE(TideglassFxaa),
 +    NORTHLIGHT_MODULE(TideglassSeabedVertex), NORTHLIGHT_MODULE(TideglassSeabedRaster), NORTHLIGHT_MODULE(TideglassSeabedPrepare),
 +    NORTHLIGHT_MODULE(TideglassSurfaceDetailCompute),
 +    NORTHLIGHT_MODULE(TideglassRefractionSceneCompute), NORTHLIGHT_MODULE(TideglassRefractionPullCompute),
@@ -14884,7 +14890,7 @@ index 0000000..b41921f
 +                 ApplyMagma, RenderMagmaHalo, RenderMagmaHaloColours, ApplyMagmaGlow,
 +                 SampleMagmaPlane, MarkMagmaContact, SpreadMagmaContact, AdvanceMagmaStir,
 +                 ApplyUnderwaterShared, RenderUnderwaterFoam, ApplyUnderwaterScenery, MeasureSolarCoverage, ApplyCelestialGlare, ApplyCelestialVeil,
-+                 BakeShipWakes, AdvanceRippleGrid, RainRingVertices, RasterRainRings, ApplyPuddles, ApplyTideglassFxaa,
++                 BakeShipWakes, AdvanceRippleGrid, RainRingVertices, RasterRainRings, ApplyCausticBounce, ApplyPuddles, ApplyTideglassFxaa,
 +                 RasterSeabedVertices, RasterSeabed, PrepareSeabedField, BuildSurfaceDetail,
 +                 BuildRefractionScene, PullRefractionScene, PushRefractionScene, RenderWaterVisibility,
 +                 ResolveWaterMirror, ResolveSlimeMirror, SampleMirrorPlane, RasterMirrorVertices, RasterMirrorColour, CascadeVertices, CascadeColour,
@@ -17198,6 +17204,7 @@ index 0000000..b41921f
 +    settings.slime = reader.Int("Slime", settings.slime) != 0;
 +    settings.lava = reader.Int("Lava", settings.lava) != 0;
 +    settings.foamStrength = std::clamp(reader.Float("FoamStrength", settings.foamStrength), 0.0f, 4.0f);
++    settings.caustics = std::clamp(reader.Float("Caustics", settings.caustics), 0.0f, 4.0f);
 +    settings.openWaterCrestFoam = std::clamp(reader.Float("OpenWaterCrestFoam", settings.openWaterCrestFoam), 0.0f, 1.0f);
 +    settings.antiAliasing = reader.Int("AntiAliasing", settings.antiAliasing) != 0;
 +    settings.clarity = std::clamp(reader.Float("Clarity", settings.clarity), 0.05f, 10.0f);
@@ -17342,6 +17349,7 @@ index 0000000..b41921f
 +    std::copy_n(light.direction, 3, toLight);
 +    toLight[3] = light.visibility;
 +    std::copy_n(light.colour, 3, constants[WATER_SLOT_cSunColor]);
++    constants[WATER_SLOT_cSunColor][3] = waterQuality.caustics;
 +    constants[WATER_SLOT_cSurface][1] = float(light.moon);
 +    constants[WATER_SLOT_cStyleExtras][3] = celestial ? frameCelestial.sunWeight :
 +        std::clamp(toLight[2] * 4.0f, 0.0f, 1.0f);
@@ -17665,6 +17673,50 @@ index 0000000..b41921f
 +        color[2] = palette[band].b / 255.0f;
 +        color[3] = 1.0f;
 +    }
++}
++
++bool DrawCausticBounce(bool submerged, bool depthReady) {
++    if (submerged || !EffectsEnabled() || !waterHostEnabled || !waterQuality.enable ||
++        !waterQuality.surface || waterQuality.caustics <= 0 || !frameStaticSun.nearMap.map ||
++        !DayNight::GetInfo()->m_showSky) return false;
++    auto* device = Prepare();
++    float c[96][4] = {};
++    if (!device || !TideglassCamera(c)) return false;
++    PrepareSeabed(*device);
++    if (!state.seabed.heights || !state.seabed.wet) return false;
++    TideglassLight(c);
++    const auto& maps = (c[WATER_SLOT_cSurface][1] > .5f) != framePrimaryMoon && alternateLight.maps.nearMap.map
++        ? alternateLight.maps : frameStaticSun;
++    GxEffects::Pass pass;
++    pass.program = Program(*device, ApplyCausticBounce);
++    if (!pass.program || !CopyWorld(*device, depthReady)) return false;
++    c[WATER_SLOT_cFogRange][3] = waterQuality.waveSpeed;
++    c[57][0] = state.seabed.origin[0];
++    c[57][1] = state.seabed.origin[1];
++    c[57][2] = 1.0f / NorthlightVulkan::seabedArea;
++    c[57][3] = NorthlightVulkan::seabedCellSize;
++    const auto& eye = DayNight::GetInfo()->m_cameraPos;
++    const auto bind = [&](unsigned slot, unsigned row, const NorthlightVulkan::StaticSun& map) {
++        if (!map.map) return;
++        pass.textures[slot].texture = map.map;
++        std::memcpy(c[row], map.projection, sizeof(map.projection));
++        for (unsigned i = row; i < row + 3; ++i)
++            c[i][3] += c[i][0] * (eye.x - map.origin[0]) + c[i][1] * (eye.y - map.origin[1]) +
++                       c[i][2] * (eye.z - map.origin[2]);
++    };
++    bind(3, 58, maps.nearMap);
++    bind(4, 61, maps.farMap);
++    c[64][0] = 1.0f; // Native world maps store reversed depth.
++    c[64][1] = maps.farMap.map ? 1.0f : 0.0f;
++    c[64][2] = 1.0f;
++    c[64][3] = c[WATER_SLOT_cGroundInfo][3];
++    pass.textures[WATER_SLOT_sOpaqueDepth].texture = state.depth;
++    pass.textures[WATER_SLOT_sSeabed].texture = state.seabed.heights;
++    pass.constants = c;
++    pass.constantRows = std::size(c);
++    pass.blend = GxEffects::Blend::ModulateAdd;
++    pass.writeMask = 0x7;
++    return device->Draw(pass);
 +}
 +
 +bool DrawPuddles(bool submerged, bool depthReady) {
@@ -19410,6 +19462,7 @@ index 0000000..b41921f
 +    }
 +    bool depthReady = DrawContactLighting(probeDepthReady) || probeDepthReady;
 +    depthReady |= DrawPuddles(submerged, depthReady);
++    depthReady |= DrawCausticBounce(submerged, depthReady);
 +    // Declare inactive AO products when the pass returned before recording either target.
 +    GxEffects::CaptureDiagnostic(Diagnostic::AO, "ao-raw", nullptr);
 +    GxEffects::CaptureDiagnostic(Diagnostic::AO, "ao-denoised", nullptr);

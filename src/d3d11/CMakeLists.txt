@@ -240,7 +240,7 @@ foreach(water_pass IN ITEMS TideglassSurface TideglassDetail TideglassUnderwater
     TideglassFine TideglassSlimeFine TideglassRefraction TideglassPull TideglassPush
     TideglassMoments TideglassMomentsFine TideglassMomentsDetail TideglassLattice
     TideglassUnderFoam TideglassUnderShared TideglassUnderScenery TideglassSlimeUnderScenery TideglassObservedAir
-    TideglassCells TideglassSlope TideglassNoise TideglassFoam TideglassFlow TideglassContact TideglassLevel TideglassPuddles
+    TideglassCells TideglassSlope TideglassNoise TideglassFoam TideglassFlow TideglassContact TideglassLevel TideglassPuddles TideglassCausticBounce
     TideglassLamps TideglassHalo TideglassGlow)
   set(flags "")
   set(water_file water_ps.hlsl)
@@ -290,6 +290,8 @@ foreach(water_pass IN ITEMS TideglassSurface TideglassDetail TideglassUnderwater
     set(water_file lava_glow_ps.hlsl)
   elseif(water_pass STREQUAL TideglassContact)
     set(water_file contact_ps.hlsl)
+  elseif(water_pass STREQUAL TideglassCausticBounce)
+    set(water_file caustic_bounce_ps.hlsl)
   elseif(water_pass STREQUAL TideglassPuddles)
     set(water_file puddle_ps.hlsl)
   elseif(water_pass STREQUAL TideglassLevel)
@@ -299,7 +301,7 @@ foreach(water_pass IN ITEMS TideglassSurface TideglassDetail TideglassUnderwater
     set(water_file "lava_bake_${pattern}_ps.hlsl")
   endif()
   add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/${water_pass}.h" COMMAND "${FXC}" /nologo /Gec /T ps_5_0
-    /E main ${flags} /Vn bytes_${water_pass} /Fh "${CMAKE_CURRENT_BINARY_DIR}/${water_pass}.h" "${sm5}/water/${water_file}"
+    /E main /DNORTHLIGHT_WATER_SHADOWS=1 ${flags} /Vn bytes_${water_pass} /Fh "${CMAKE_CURRENT_BINARY_DIR}/${water_pass}.h" "${sm5}/water/${water_file}"
     DEPENDS "${sm5}/water/sources.stamp" VERBATIM)
   target_sources(NorthlightD3D11 PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/${water_pass}.h")
   startup_shader(${water_pass} ps_5_0)

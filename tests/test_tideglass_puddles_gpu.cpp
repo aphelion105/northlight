@@ -92,6 +92,52 @@ int main(int argc,char** argv){
     r.bed=solid({0,1,2,1});check(true,false);
     r.bed=solid({5,1,0,0});check(true,false);
     r.bed=nullptr;check(false,false);
+    // Look up at the underside of a pier. Its water lies behind the camera.
+    WaterHostWorldFrame scene{};
+    input.cameraRelativeView[10]=1;
+    input.glProjection[0]=input.glProjection[5]=1;
+    input.fogEnd=1000;
+    scene.values=input;
+    constexpr unsigned cells=256;
+    std::vector<float> bed(cells*cells*4),shore(cells*cells*2),water(cells*cells,3.8f);
+    for(unsigned i=0;i<water.size();++i){
+        bed[4*i+2]=water[i];bed[4*i+3]=1;shore[2*i]=10;
+    }
+    auto &field=scene.ground;
+    field.revision=1;field.side=cells;field.nearby=3.8f;
+    field.bed=bed.data();field.shore=shore.data();field.liquid=water.data();
+    field.origin[0]=field.origin[1]=-76.8f;
+    WaterHostCausticResources bounce{};
+    bounce.base={sizeof(bounce),flat,z};bounce.target=target;
+    bounce.nearMap=mask;
+    bounce.projection[0][0]=bounce.projection[1][1]=.02f;
+    bounce.projection[2][2]=.001f;bounce.projection[2][3]=.5f;
+    auto caustics=[&](){
+        auto* frame=api->copy_frame(&scene.values,sizeof(scene));assert(frame);
+        WaterHostStamp stamp{};
+        assert(api->begin_frame(context,frame,&stamp));api->release_frame(frame);
+        ok(d->Clear(0,nullptr,D3DCLEAR_TARGET,stock,1,0));
+        ok(d->BeginScene());
+        assert(api->draw(context,stamp,WaterHostCausticBounce,&bounce.base,1));
+        ok(d->EndScene());assert(api->end_frame(context));
+        ok(d->GetRenderTargetData(target,staging));
+        D3DLOCKED_RECT lock{};ok(staging->LockRect(&lock,nullptr,D3DLOCK_READONLY));
+        unsigned brighter=0;
+        for(unsigned y=0;y<size;++y){
+            const auto* row=reinterpret_cast<const DWORD*>(static_cast<const char*>(lock.pBits)+y*lock.Pitch);
+            for(unsigned x=0;x<size;++x){
+                assert((row[x]>>24)==(stock>>24));
+                brighter+=row[x]>stock;
+            }
+        }
+        ok(staging->UnlockRect());
+        std::printf("Caustic bounce illuminated %u pixels\n",brighter);
+        return brighter;
+    };
+    assert(caustics()>size);
+    bounce.effects=mask;assert(!caustics());bounce.effects=nullptr;
+    bounce.base.nativeWater=mask;assert(!caustics());bounce.base.nativeWater=nullptr;
+    bounce.nearMap=solid({0,0,0,0});assert(!caustics());
     ok(d->SetDepthStencilSurface(nullptr));z->Release();target->Release();staging->Release();
     assert(api->destroy(context));assert(api->can_unload());FreeLibrary(core);
     std::printf("PUDDLES_PASS %s\n",argv[1]);

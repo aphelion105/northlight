@@ -9,6 +9,7 @@
 
 class GroundMap;
 struct WaterHostPuddleResources;
+struct WaterHostCausticResources;
 using Mover = WaterMover;
 using WakePoint = WaterWakePoint;
 using Boat = WaterBoat;
@@ -45,6 +46,7 @@ struct FrameInputs : WaterFrameValues
     bool CameraUnderSurface() const { return (cameraInWater || cameraInSlime) && cameraWaterHeightKnown; }
     unsigned reflectionObjectCount=0;
     ReflectionObject reflectionObjects[kMaxReflectionObjects]={};
+    const WaterHostCausticResources* caustics = nullptr;
     const WaterHostPuddleResources* puddles = nullptr; // draw-local, never retained in a snapshot
     const GroundMap* ground = nullptr;
     // Coarser and reaching further; only while lava has been drawn lately.

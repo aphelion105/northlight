@@ -554,6 +554,7 @@ void main()
     sources["TideglassSlime"] = tideglass_glsl("ps_slime_deferred", "TideglassSlime", output=0, column_mask="water",
                                               ripple_plane=True, late_scene_depth=True)
     sources["TideglassRipple"] = tideglass_glsl("ps_ripple", "TideglassRipple", output=0)
+    sources["TideglassCausticBounce"] = tideglass_glsl("ps_caustic_bounce", "TideglassCausticBounce")
     sources["TideglassPuddles"] = tideglass_glsl("ps_puddle", "TideglassPuddles")
     sources["TideglassFxaa"] = tideglass_glsl("ps_fxaa", "TideglassFxaa")
     sources["TideglassRainRing"] = tideglass_glsl("ps_ring", "TideglassRainRing", custom_vertex=True)
