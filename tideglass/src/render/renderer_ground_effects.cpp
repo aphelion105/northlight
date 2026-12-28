@@ -222,7 +222,7 @@ bool Renderer::CausticBounce(IDirect3DDevice9* dev, IDirect3DTexture9* depthText
     if (FAILED(boundDepth->GetDesc(&desc)) || !BuildFrameConstants(in, cfg, desc, frame) ||
         !BuildWaterConstants(in, cfg, ConfigFile::WaterStyle(cfg), m_waterSurface, frame, constants))
         return false;
-    auto* ground = GroundTexture(dev, in.ground);
+    auto* ground = GroundTexture(dev, in.ground, true);
     if (!ground) return false;
     const auto* origin = in.ground->Origin();
     const float field[] = {origin[0], origin[1], 1.f / GroundMap::kArea, 0.f};

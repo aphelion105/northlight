@@ -148,6 +148,9 @@ int main(int argc,char** argv){
     auto* blocked=solid({0,0,0,0});
     bounce.nearMap=blocked;assert(!caustics());
     bounce.nearMap=mask;
+    std::vector<uint8_t> nonWater(water.size(),1);
+    scene.nonWater=nonWater.data();++field.revision;assert(!caustics());
+    scene.nonWater=nullptr;++field.revision;assert(caustics()>size);
     for(unsigned i=0;i<water.size();++i) bed[4*i+3]=0; // Extrapolated levels on dry ground.
     ++field.revision;assert(!caustics());
 

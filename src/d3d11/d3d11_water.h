@@ -311,7 +311,7 @@ struct Water {
         for (unsigned i=0;i<2;++i) NorthlightCaustics::projection(causticProjection+3*i,world[row+4*i],world[6]);
         if (!cfg.surface || submerged() || !liquids.window.cells || !bounce.shader) return;
         float c[256][4]{};
-        if (!ground.update(dev,ctx,map,world[6],liquids.window,geometry,c)) return;
+        if (!ground.update(dev,ctx,map,world[6],liquids.window,geometry,c) || !ground.causticBed()) return;
         auto &t=renderer.targets;
         auto *depthView=t.samples.Count>1?t.resolved.srv.Get():t.depth.srv.Get();
         if (!depthView) return;
@@ -339,7 +339,7 @@ struct Water {
         ID3D11SamplerState *samplers[16];std::fill_n(samplers,16,renderer.point.Get());
         ctx->PSSetSamplers(0,16,samplers);
         ID3D11ShaderResourceView *inputs[29]={nullptr,depthView,nullptr,causticMaps[0].Get(),causticMaps[1].Get()};
-        inputs[7]=ground.bed.srv.Get();
+        inputs[7]=ground.causticBed();
         ctx->OMSetRenderTargets(1,&color,nullptr);ctx->OMSetBlendState(bounceBlend.Get(),nullptr,~0u);
         bounce.bind(ctx,inputs);ctx->Draw(3,0);
         ctx->ClearState();ctx->SwapDeviceContextState(previous.Get(),nullptr);

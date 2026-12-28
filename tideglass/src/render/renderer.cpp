@@ -987,6 +987,8 @@ void Renderer::ReleaseAll()
     SafeRelease(m_slimeUnderwaterSceneryPs);
     SafeRelease(m_ripplePs);
     SafeRelease(m_ground);
+    SafeRelease(m_waterBed);
+    m_waterBedSource = 0;
     SafeRelease(m_shore);
     SafeRelease(m_farGround);
     m_farGroundSource = 0;

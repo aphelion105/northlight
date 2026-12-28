@@ -1,5 +1,6 @@
 // The moving surface: ripples from swimmers and ships, contact foam, ship wakes, and the wave detail the composite reads.
 #include "render/renderer_internal.h"
+#include <algorithm>
 
 using namespace render_detail;
 
@@ -85,26 +86,39 @@ IDirect3DTexture9* Renderer::BoatPathTexture(IDirect3DDevice9* dev, const FrameI
     return m_boatPaths;
 }
 
-IDirect3DTexture9* Renderer::GroundTexture(IDirect3DDevice9* dev, const GroundMap* ground)
+IDirect3DTexture9* Renderer::GroundTexture(IDirect3DDevice9* dev, const GroundMap* ground, bool waterOnly)
 {
     if (!ground)
         return nullptr;
-    if (!m_ground && FAILED(dev->CreateTexture(GroundMap::kCells, GroundMap::kCells, 1, 0, D3DFMT_A32B32G32R32F,
-                                               D3DPOOL_MANAGED, &m_ground, nullptr)))
+    if (waterOnly) {
+        if (ground->Identity() == m_waterBedSource && ground->Revision() == m_waterBedRevision)
+            return m_mixedBed ? m_waterBed : GroundTexture(dev, ground);
+        const auto* flags = ground->NonWater();
+        m_mixedBed = std::any_of(flags, flags + GroundMap::kCells * GroundMap::kCells, [](bool value) { return value; });
+        if (!m_mixedBed) {
+            m_waterBedSource = ground->Identity();
+            m_waterBedRevision = ground->Revision();
+            return GroundTexture(dev, ground);
+        }
+        m_waterBedSource = 0;
+    }
+    auto& texture = waterOnly ? m_waterBed : m_ground;
+    if (!texture && FAILED(dev->CreateTexture(GroundMap::kCells, GroundMap::kCells, 1, 0, D3DFMT_A32B32G32R32F,
+                                              D3DPOOL_MANAGED, &texture, nullptr)))
     {
         Skip("ground texture could not be created");
         return nullptr;
     }
-    if (!m_shore && FAILED(dev->CreateTexture(GroundMap::kCells, GroundMap::kCells, 1, 0, D3DFMT_G32R32F, D3DPOOL_MANAGED,
+    if (!waterOnly && !m_shore && FAILED(dev->CreateTexture(GroundMap::kCells, GroundMap::kCells, 1, 0, D3DFMT_G32R32F, D3DPOOL_MANAGED,
                                               &m_shore, nullptr)))
     {
         Skip("shore distance texture could not be created");
         return nullptr;
     }
-    if (ground->Identity() == m_groundSource && ground->Revision() == m_groundRevision)
+    if (!waterOnly && ground->Identity() == m_groundSource && ground->Revision() == m_groundRevision)
         return m_ground;
     D3DLOCKED_RECT shore = {};
-    if (SUCCEEDED(m_shore->LockRect(0, &shore, nullptr, 0)))
+    if (!waterOnly && SUCCEEDED(m_shore->LockRect(0, &shore, nullptr, 0)))
     {
         // r: how far water is from the land. g: how far the land is from the water.
         const float* water = ground->ShoreDistances();
@@ -121,7 +135,7 @@ IDirect3DTexture9* Renderer::GroundTexture(IDirect3DDevice9* dev, const GroundMa
         m_shore->UnlockRect(0);
     }
     D3DLOCKED_RECT locked = {};
-    if (FAILED(m_ground->LockRect(0, &locked, nullptr, 0)))
+    if (FAILED(texture->LockRect(0, &locked, nullptr, 0)))
         return nullptr;
     if(const auto* packed=ground->PackedTexture()){
         for(int y=0;y<GroundMap::kCells;++y)
@@ -148,10 +162,16 @@ IDirect3DTexture9* Renderer::GroundTexture(IDirect3DDevice9* dev, const GroundMa
         }
     }
     }
-    m_ground->UnlockRect(0);
-    m_groundSource = ground->Identity();
-    m_groundRevision = ground->Revision();
-    return m_ground;
+    if (waterOnly) {
+        for (int y = 0; y < GroundMap::kCells; ++y) {
+            auto* row = reinterpret_cast<float*>(static_cast<char*>(locked.pBits) + y * locked.Pitch);
+            GroundMap::FilterCaustics(row, ground->NonWater() + y * GroundMap::kCells, GroundMap::kCells);
+        }
+    }
+    if (FAILED(texture->UnlockRect(0))) return nullptr;
+    (waterOnly ? m_waterBedSource : m_groundSource) = ground->Identity();
+    (waterOnly ? m_waterBedRevision : m_groundRevision) = ground->Revision();
+    return texture;
 }
 
 // The far ground map for the lava's glow. r: the ground's height; g: 1 where known; b: the liquid's; a: how far the land is from lava.

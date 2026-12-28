@@ -143,7 +143,7 @@ WaterHostFrame* __cdecl CopyFrame(const WaterFrameValues* values, uint32_t size)
 {
     return Boundary([&]() -> WaterHostFrame* {
         if (!values || (size != sizeof(*values) && size != kWaterHostWorldFrameBaseSize &&
-                        size != kWaterHostTransportSize && size != sizeof(WaterHostWorldFrame))) return nullptr;
+                        size != kWaterHostTransportSize && size != kWaterHostGroundSize && size != sizeof(WaterHostWorldFrame))) return nullptr;
         FrameInputs input = {};
         static_cast<WaterFrameValues&>(input) = *values;
         if (size != sizeof(*values)) {
@@ -159,14 +159,17 @@ WaterHostFrame* __cdecl CopyFrame(const WaterFrameValues* values, uint32_t size)
             input.sceneAmbientColor = values->ambientColor;
             input.sceneDirectColor = values->directColor;
             static_assert(kWaterHostMaxReflectionObjects == kMaxReflectionObjects);
-            if (size == sizeof(WaterHostWorldFrame) && world.ground.revision) {
+            if (size >= kWaterHostGroundSize && world.ground.revision) {
                 const auto& field = world.ground;
                 if (field.side != GroundMap::kCells || !field.bed || !field.shore || !field.liquid) return nullptr;
                 // Keep the prepared revision across frames. Publish takes its immutable snapshot.
                 thread_local std::unique_ptr<GroundMap> map;
                 thread_local uint64_t revision = 0;
-                if (!map || revision != field.revision) {
-                    map = std::make_unique<GroundMap>(field);
+                const auto* excluded = size == sizeof(WaterHostWorldFrame) ? world.nonWater : nullptr;
+                thread_local bool classified = false;
+                if (!map || revision != field.revision || classified != (excluded != nullptr)) {
+                    map = std::make_unique<GroundMap>(field, excluded);
+                    classified = excluded != nullptr;
                     revision = field.revision;
                 }
                 input.ground = map.get();

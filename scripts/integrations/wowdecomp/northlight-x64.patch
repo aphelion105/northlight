@@ -14710,7 +14710,7 @@ index 0000000..dc6c618
 +}
 diff --git a/WoW/Source/WorldClient/Northlight/VulkanEffects.cpp b/WoW/Source/WorldClient/Northlight/VulkanEffects.cpp
 new file mode 100644
-index 0000000..8e4bfbd
+index 0000000..efc6a5d
 --- /dev/null
 +++ b/WoW/Source/WorldClient/Northlight/VulkanEffects.cpp
 @@ -0,0 +1,6432 @@
@@ -17767,7 +17767,7 @@ index 0000000..8e4bfbd
 +    float c[96][4] = {};
 +    if (!device || !TideglassCamera(c)) return false;
 +    PrepareSeabed(*device);
-+    if (!state.seabed.heights || !state.seabed.wet) return false;
++    if (!state.seabed.waterReady || !state.seabed.wet) return false;
 +    TideglassLight(c);
 +    const auto& maps = (c[WATER_SLOT_cSurface][1] > .5f) != framePrimaryMoon && alternateLight.maps.nearMap.map
 +        ? alternateLight.maps : frameStaticSun;
@@ -17782,7 +17782,7 @@ index 0000000..8e4bfbd
 +    BindCausticShadows(pass, c, maps, 3, 4);
 +    c[64][3] = c[WATER_SLOT_cGroundInfo][3];
 +    pass.textures[WATER_SLOT_sOpaqueDepth].texture = state.depth;
-+    pass.textures[WATER_SLOT_sSeabed].texture = state.seabed.heights;
++    pass.textures[WATER_SLOT_sSeabed].texture = state.seabed.waterOnly;
 +    pass.constants = c;
 +    pass.constantRows = std::size(c);
 +    pass.blend = GxEffects::Blend::ModulateAdd;
@@ -26618,10 +26618,10 @@ index 0000000..0318cea
 +}
 diff --git a/WoW/Source/WorldClient/Northlight/VulkanSeabed.cpp b/WoW/Source/WorldClient/Northlight/VulkanSeabed.cpp
 new file mode 100644
-index 0000000..b088db3
+index 0000000..acef17b
 --- /dev/null
 +++ b/WoW/Source/WorldClient/Northlight/VulkanSeabed.cpp
-@@ -0,0 +1,231 @@
+@@ -0,0 +1,251 @@
 +#ifdef WOWDECOMP_NORTHLIGHT
 +#include "WoW/Source/WorldClient/Northlight/VulkanSeabed.h"
 +
@@ -26672,7 +26672,8 @@ index 0000000..b088db3
 +
 +void Reset(GxEffects::Device& device) {
 +    for (auto* texture : {state.raw, state.vertices, state.seeds[0], state.seeds[1], state.shoreScratch,
-+                          state.current.heights, state.current.shore, state.staging.heights, state.staging.shore})
++                          state.current.heights, state.current.shore, state.staging.heights, state.staging.shore,
++                          state.current.waterOnly, state.staging.waterOnly})
 +        device.Destroy(texture);
 +    state = {};
 +    state.generation = GxEffects::DeviceGeneration();
@@ -26692,14 +26693,14 @@ index 0000000..b088db3
 +    box.b = {x, y, z - 400.0f};
 +    box.t = {x + tileSpan, y + tileSpan, z + 400.0f};
 +
-+    // The proxy queries these two collision categories. Keep the collection
-+    // on the game thread, amortized over the atlas tiles.
++    // Preserve the combined liquid field for the normal water, shore and lava passes.
++    // Only wet tiles need a second query for the same water-only category as D3D9.
 +    constexpr uint32_t terrain = 0x100;
 +    constexpr uint32_t liquid = 0x30000;
 +    static std::vector<C3Vector> facets(maxTriangles * 3);
 +    static std::vector<std::array<float, 4>> texels(maxTriangles * 3);
 +    unsigned vertices = 0;
-+    for (uint32_t flags : {terrain, liquid}) {
++    const auto gather = [&](uint32_t flags) {
 +        uint32_t status = 0;
 +        const unsigned triangles = World::GatherCollisionTriangles(box, facets.data(), maxTriangles - vertices / 3,
 +                                                                   nullptr, flags, &status);
@@ -26710,13 +26711,17 @@ index 0000000..b088db3
 +            const auto& c = facets[i + 2];
 +            const float facing = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
 +            if (!(facing > 1e-6f)) continue;
-+            state.wet |= flags == liquid;
 +            for (const auto* p : {&a, &b, &c})
-+                texels[vertices++] = {p->x, p->y, p->z, flags == liquid ? 1.0f : 0.0f};
++                texels[vertices++] = {p->x, p->y, p->z, flags == terrain ? 0.0f : (flags == liquid ? 1.0f : 2.0f)};
 +        }
-+    }
++    };
++    gather(terrain);
++    const unsigned terrainVertices = vertices;
++    gather(liquid);
 +    if (!vertices) return true;
-+    if (!device.Upload(state.vertices, texels.data())) return false;
++    const bool wet = vertices > terrainVertices;
++    state.wet |= wet;
++    if (!device.UploadRows(state.vertices, 0, (vertices + uploadWidth - 1) / uploadWidth, texels.data())) return false;
 +    const float rows[2][4] = {{x, y, 2.0f / tileSpan, 0.0f}, {box.b.z, box.t.z, 0.0f, 0.0f}};
 +    GxEffects::Pass pass;
 +    pass.target = state.raw;
@@ -26730,7 +26735,19 @@ index 0000000..b088db3
 +    pass.textures[15].texture = state.vertices;
 +    pass.constants = rows;
 +    pass.constantRows = std::size(rows);
-+    return device.Draw(pass);
++    if (!device.Draw(pass)) return false;
++    if (wet && state.staging.waterReady) {
++        vertices = 0;
++        gather(0x10000);
++        if (vertices) {
++            pass.target = state.staging.waterOnly;
++            pass.textures[0].texture = state.raw;
++            pass.triangleVertices = vertices;
++            state.staging.waterReady = device.UploadRows(state.vertices, 0, (vertices + uploadWidth - 1) / uploadWidth,
++                                                         texels.data()) && device.Draw(pass);
++        }
++    }
++    return true;
 +}
 +
 +bool BuildStep(GxEffects::Device& device, const GxEffects::Program& program) {
@@ -26826,6 +26843,9 @@ index 0000000..b088db3
 +            clear.constantRows = 1;
 +            state.building = state.raw && state.seeds[0] && state.seeds[1] && state.staging.heights &&
 +                state.staging.shore && state.shoreScratch && device.Draw(clear);
++            if (!state.staging.waterOnly) state.staging.waterOnly = device.CreateTexture(cells, cells, Format::RGBA32F, true);
++            clear.target = state.staging.waterOnly;
++            state.staging.waterReady = state.building && clear.target && device.Draw(clear);
 +            state.retry = !state.building;
 +            if (state.retry) state.finished = now;
 +        }
@@ -26855,10 +26875,10 @@ index 0000000..b088db3
 +#endif
 diff --git a/WoW/Source/WorldClient/Northlight/VulkanSeabed.h b/WoW/Source/WorldClient/Northlight/VulkanSeabed.h
 new file mode 100644
-index 0000000..3af1305
+index 0000000..b59449a
 --- /dev/null
 +++ b/WoW/Source/WorldClient/Northlight/VulkanSeabed.h
-@@ -0,0 +1,21 @@
+@@ -0,0 +1,23 @@
 +#pragma once
 +
 +namespace GxEffects { class Device; struct Program; struct Texture; }
@@ -26870,6 +26890,8 @@ index 0000000..3af1305
 +inline constexpr float seabedArea = seabedCellSize * seabedCells;
 +
 +struct Seabed {
++    GxEffects::Texture* waterOnly = nullptr;
++    bool waterReady = false;
 +    GxEffects::Texture* heights = nullptr;
 +    GxEffects::Texture* shore = nullptr;
 +    float origin[2] = {};

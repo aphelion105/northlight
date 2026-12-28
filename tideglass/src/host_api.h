@@ -47,7 +47,11 @@ struct WaterHostWorldFrame
     uint32_t reflectionObjectCount = 0;
     WaterHostReflectionObject reflectionObjects[kWaterHostMaxReflectionObjects] = {};
     WaterHostGround ground{};
+    // Optional side*side byte mask, borrowed for copy_frame just like ground.bed.
+    // Revisions cover the mask too. Older hosts supplied only the ground record.
+    const uint8_t* nonWater = nullptr;
 };
+constexpr uint32_t kWaterHostGroundSize = offsetof(WaterHostWorldFrame, nonWater);
 constexpr uint32_t kWaterHostTransportSize = offsetof(WaterHostWorldFrame, ground);
 constexpr uint32_t kWaterHostWorldFrameBaseSize = offsetof(WaterHostWorldFrame, reflectionObjectCount);
 struct WaterHostReflection

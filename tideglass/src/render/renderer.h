@@ -259,7 +259,7 @@ private:
     static SurfacePhysics WaterPhysics(const Config& cfg);
     static SurfacePhysics SlimePhysics(const Config& cfg, float regionalStrength);
     bool EnsureRippleTargets(IDirect3DDevice9* dev, SurfaceSim& sim);
-    IDirect3DTexture9* GroundTexture(IDirect3DDevice9* dev, const GroundMap* ground);
+    IDirect3DTexture9* GroundTexture(IDirect3DDevice9* dev, const GroundMap* ground, bool waterOnly = false);
     IDirect3DTexture9* FarGroundTexture(IDirect3DDevice9* dev, const GroundMap* ground);
     static void ReleaseSurface(SurfaceSim& sim);
     static bool BindForegroundStencil(IDirect3DDevice9* dev, IDirect3DSurface9* depth, uint32_t bit);
@@ -457,6 +457,10 @@ private:
     unsigned m_farGroundRevision = 0;
     uint64_t m_groundSource = 0;
     unsigned m_groundRevision = 0;
+    IDirect3DTexture9* m_waterBed = nullptr;
+    uint64_t m_waterBedSource = 0;
+    unsigned m_waterBedRevision = 0;
+    bool m_mixedBed = false;
     IDirect3DTexture9* m_sky[2] = {};
     IDirect3DTexture9* m_observedAir = nullptr;
     int m_airMap = -1;
