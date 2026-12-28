@@ -36,6 +36,7 @@ struct NorthlightDisplacementStorage {
         std::shared_ptr<const Mesh> source;IDirect3DTexture9* texture=nullptr,*texture1=nullptr,*height=nullptr;
         IDirect3DVertexBuffer9* vb=nullptr;IDirect3DIndexBuffer9* ib=nullptr;IDirect3DVertexDeclaration9* decl=nullptr,*sourceDecl=nullptr;
         std::vector<float> uvConstants;unsigned vertices=0,primitives=0,stride=0,detail=0,address=0,domain=0,material=0;size_t bytes=0;uint64_t used=0,program=0,baseFrame=0,heightVersion=0,heightVersion1=0,order=0,fingerprint=0,materialFingerprint=0;
+        NorthlightDisplacementGeometry::WmoFocus focus{};
         unsigned subdivisionFactor=0;float heightPeak=0;size_t geometryBytes=0;
         unsigned colorCount=0;std::array<unsigned,3> colorUsages{};std::array<unsigned,10> colorSemantics{};
         ~Entry(){drop(texture);drop(texture1);drop(height);drop(vb);drop(ib);drop(decl);drop(sourceDecl);}
@@ -494,7 +495,7 @@ class NorthlightAutoDisplacement {
     Entry* subdivisionCandidate(const std::shared_ptr<const Mesh>& source,uint64_t fingerprint,bool equivalent,IDirect3DVertexDeclaration9* declaration,uint64_t program,unsigned domain,unsigned detail,unsigned address,const std::vector<float>& uv,unsigned factor,float peak){
         return firstCandidate(source,fingerprint,equivalent,[&](const Entry& e){
             return e.height&&e.geometryBytes&&e.sourceDecl==declaration&&e.program==program&&e.domain==domain&&e.detail==detail&&e.address==address&&
-                e.subdivisionFactor==factor&&!std::memcmp(&e.heightPeak,&peak,sizeof peak)&&e.uvConstants.size()==uv.size()&&
+                e.focus.matches(controls)&&e.subdivisionFactor==factor&&!std::memcmp(&e.heightPeak,&peak,sizeof peak)&&e.uvConstants.size()==uv.size()&&
                 (uv.empty()||!std::memcmp(e.uvConstants.data(),uv.data(),uv.size()*sizeof(float)))&&sameSource(e,source,equivalent);
         });
     }
@@ -1312,8 +1313,21 @@ public:
         const auto revision=NorthlightMaterialHeight::version(static_cast<IDirect3DTexture9*>(tex.p)),revision1=tex1.p?NorthlightMaterialHeight::version(static_cast<IDirect3DTexture9*>(tex1.p)):0;
         const unsigned address=u|(v<<8);uvKey(shader->second,constants,domain==2&&material==6,uvScratch);
         Entry* overlay=domain==1&&material==2?findOverlay(source,fingerprint,decl.p):nullptr;
+        // The fingerprint selects material candidates. A camera-dependent
+        // subdivision must also cover the current eye, including on VB reuse.
+        Entry* previous=nullptr;
         Entry* hit=domain==1&&material==2?nullptr:firstMaterial(materialFingerprint(equivalent?fingerprint:retainedFingerprint(source),shader->second.id,detail,address,domain,material,tex.p,tex1.p,revision,revision1,uvScratch),[&](Entry& e){if(e.sourceDecl!=decl.p||e.domain!=domain)return false;
-            return (!e.height||gpuVariant)&&e.program==shader->second.id&&e.detail==detail&&e.address==address&&e.material==material&&e.texture==tex.p&&e.texture1==tex1.p&&e.uvConstants==uvScratch&&e.heightVersion==revision&&e.heightVersion1==revision1&&sameSource(e,source,equivalent);});
+            const bool compatible=(!e.height||gpuVariant)&&e.program==shader->second.id&&e.detail==detail&&e.address==address&&e.material==material&&e.texture==tex.p&&e.texture1==tex1.p&&e.uvConstants==uvScratch&&e.heightVersion==revision&&e.heightVersion1==revision1&&sameSource(e,source,equivalent);
+            if(!compatible)return false;
+            if(e.focus.matches(controls))return true;
+            if(!previous||e.used>previous->used)previous=&e;
+            return false;
+        });
+        if(!hit&&previous){
+            // Do not flash back to a flat wall when this frame's two builds are spent.
+            if(buildsThisFrame>=2)hit=previous;
+            else previous->used=0;
+        }
         if(hit){current=hit;userDraw=args.vertices!=nullptr;indexedUserDraw=userDraw&&args.draw.indexed;hit->used=++clock;hit->baseFrame=uint64_t(frames)+1;++hits;if(profile)profile->count(P::GeometryHit);return true;}
         if(overlay){current=overlay;userDraw=args.vertices!=nullptr;indexedUserDraw=userDraw&&args.draw.indexed;overlay->used=++clock;++hits;if(profile)profile->count(P::GeometryHit);return true;}
         if((domain==1&&material==2)||buildsThisFrame>=2){++refused;return false;}
@@ -1346,6 +1360,7 @@ public:
         const float heightPeak=gpuHeight&&shader->second.skinned?first.peak():0;
         Entry* shared=gpuHeight?subdivisionCandidate(source,fingerprint,equivalent,decl.p,shader->second.id,domain,detail,address,uvScratch,factor,heightPeak):nullptr;
         if(shared){
+            entry->focus=shared->focus;
             shareSubdivision(*entry,*shared);
             entry->geometryBytes=shared->geometryBytes;entry->bytes=entry->geometryBytes+size_t(first.width)*first.height*sizeof(float);
             MEMORYSTATUSEX memory{};memory.dwLength=sizeof memory;
@@ -1358,7 +1373,9 @@ public:
             Mesh output;
             {
                 P::Scope subdivide(profile,P::Subdivide);
-                if(!NorthlightDisplacementGeometry::build(*source,elements,count,uv,first,factor,domain==1,u==D3DTADDRESS_CLAMP,v==D3DTADDRESS_CLAMP,output,second,second?&uv1:nullptr,second?&weights:nullptr,shader->second.influences,gpuHeight!=nullptr,color,preferMidpoints,geometryJobs)){++meshRejected;return false;}
+                if(domain==2&&!second&&factor>2&&size_t(source->primitiveCount)*factor*factor>32768)
+                    entry->focus.locate(controls);
+                if(!NorthlightDisplacementGeometry::build(*source,elements,count,uv,first,factor,domain==1,u==D3DTADDRESS_CLAMP,v==D3DTADDRESS_CLAMP,output,second,second?&uv1:nullptr,second?&weights:nullptr,shader->second.influences,gpuHeight!=nullptr,color,preferMidpoints,geometryJobs,&entry->focus,detail)){++meshRejected;return false;}
                 subdivide.work(output.primitiveCount,output.byteSize());
             }
             if(profile)profile->count(P::GeometryBuilt);

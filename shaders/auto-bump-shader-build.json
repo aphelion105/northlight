@@ -3,7 +3,7 @@
   "parallax_source_sha256": {
     "auto_parallax.hlsl": "c9abf07370787498aca254bb102f3e360baaf2b18e6ecf915e550542de13adb6",
     "auto_parallax_prefix.hlsl": "5a5a6f29c2143e998602e1ae0d2687faf2158bb5db09a61b63345f238cefb6cb",
-    "auto_material_height.hlsl": "d8b2cf9d1cafc553f336bfcbb83da62eb326a0d9396a68773966ca0a8554b1bd"
+    "auto_material_height.hlsl": "56caa22a81fd8446e81239fe2db66807a418177586d9796038e852aacbe243ac"
   },
   "source_sha256": "b0709ff0331a329da28041d38ebaf8a80c877045bc8d0067ca471f47bdce02a6",
   "compiler": "Microsoft d3dcompiler_47 10.0.26100.9457 IEEE strict",
@@ -628,26 +628,22 @@
       }
     },
     "AutoNormal": {
-      "sha256": "01c827c1214eaaab181e74b834d8ebe5cab1b91cb3b6075924fb3fbacb502951",
-      "static_instruction_slots": 453,
+      "sha256": "cbcfed81b6414abe0904828935cc05b1c6440eb2fc037cbd388d8a8d4f3d556c",
+      "static_instruction_slots": 400,
       "temporary_registers": 6,
       "samplers": [
         0
       ],
       "instructions": {
-        "mov": 30,
-        "mul": 82,
-        "add": 122,
+        "mov": 23,
+        "mul": 129,
+        "add": 134,
         "texldl": 8,
-        "rcp": 16,
-        "cmp": 32,
-        "max": 40,
+        "rcp": 24,
+        "cmp": 24,
+        "max": 24,
+        "min": 16,
         "dp3": 9,
-        "if": 16,
-        "min": 24,
-        "else": 16,
-        "endif": 16,
-        "abs": 1,
         "rsq": 1
       }
     },
@@ -1069,26 +1065,22 @@
       }
     },
     "AutoNormalLegacy": {
-      "sha256": "b7ee8f559ffa72688edd680dff9596a54f6cfb09c91ee05b5a09ccac5dc41045",
-      "static_instruction_slots": 497,
-      "temporary_registers": 4,
+      "sha256": "0807f245c942321c2084ac9b708ed39b36be44c03602ef39e188fc83779b14b3",
+      "static_instruction_slots": 434,
+      "temporary_registers": 6,
       "samplers": [
         0
       ],
       "instructions": {
-        "mov": 31,
-        "mul": 92,
-        "add": 128,
+        "mov": 22,
+        "mul": 144,
+        "add": 140,
         "texldl": 9,
-        "rcp": 18,
-        "cmp": 36,
-        "max": 45,
+        "rcp": 27,
+        "cmp": 27,
+        "max": 29,
+        "min": 16,
         "dp3": 10,
-        "if": 18,
-        "min": 27,
-        "else": 18,
-        "endif": 18,
-        "abs": 1,
         "rsq": 1
       }
     },

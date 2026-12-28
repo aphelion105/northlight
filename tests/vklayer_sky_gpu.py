@@ -71,7 +71,7 @@ def check_sky_gpu(out, fixture_dir, run, width, height, sky_rows):
                          celestialeffects=0, celestialstyle=0, rainfog=2)
     cloud_light_opts = dict(directory=fixture_dir, haze_scene='static-sun', ao_strength=0, haze=0, worldfog=0,
                             static_shadows=0, catalogue_lamps=1, probe_gi=0,
-                            celestialeffects=0, celestialstyle=0, rainfog=0)
+                            celestialeffects=1, celestialstyle=0, rainfog=0)
     moon_opts = dict(directory=fixture_dir, haze_scene='static-sun', ao_strength=0, haze=0, worldfog=0,
                      catalogue_lamps=1, probe_gi=0, celestialeffects=1, celestialstyle=0, day_fraction='0.05')
     twilight_opts = dict(directory=fixture_dir, haze_scene='static-sun', ao_strength=0, haze=0, worldfog=0,
@@ -125,8 +125,8 @@ def check_sky_gpu(out, fixture_dir, run, width, height, sky_rows):
     terrain_unclouded = sum(unclouded[y][x][1] for y in range(sky_rows + 8, height - 4) for x in range(8, width - 8))
     terrain_clouded = sum(clouded[y][x][1] for y in range(sky_rows + 8, height - 4) for x in range(8, width - 8))
     assert terrain_clouded < terrain_unclouded - 500, (terrain_unclouded, terrain_clouded)
-    assert 'SKYCLOUDS volumetric active' in default_vol_log
-    print('Sky parity GPU (Step 4): WorldLighting 2D cloud shadows and 3D volumetric sky clouds verified')
+    assert 'SKYCLOUDS active' not in default_vol_log and 'SKYCLOUDS volumetric active' not in default_vol_log
+    print('Sky parity GPU (Step 4): WorldLighting 2D cloud shadows and disabled procedural sky verified')
 
     # Step 5: Moon directional shadows, dual-source WorldLighting, shadow_contrast, rain softening, and twilight overlap.
     def terrain_luma(img):

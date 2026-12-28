@@ -56,6 +56,7 @@ struct WaterHostContext
     WaterHostFrame* frame = nullptr;
     WaterHostFog fog = WaterHostNativeFog;
     float reflectedFogWeight = 0;
+    float causticLight[2] = {1.f, 1.f};
     WaterLampSamples lamps{};
     WaterSceneryPoseRequests sceneryPoses{};
     bool poseHost=false;
@@ -142,7 +143,7 @@ WaterHostFrame* __cdecl CopyFrame(const WaterFrameValues* values, uint32_t size)
 {
     return Boundary([&]() -> WaterHostFrame* {
         if (!values || (size != sizeof(*values) && size != kWaterHostWorldFrameBaseSize &&
-                        size != kWaterHostTransportSize && size != sizeof(WaterHostWorldFrame))) return nullptr;
+                        size != kWaterHostTransportSize && size != kWaterHostGroundSize && size != sizeof(WaterHostWorldFrame))) return nullptr;
         FrameInputs input = {};
         static_cast<WaterFrameValues&>(input) = *values;
         if (size != sizeof(*values)) {
@@ -158,14 +159,17 @@ WaterHostFrame* __cdecl CopyFrame(const WaterFrameValues* values, uint32_t size)
             input.sceneAmbientColor = values->ambientColor;
             input.sceneDirectColor = values->directColor;
             static_assert(kWaterHostMaxReflectionObjects == kMaxReflectionObjects);
-            if (size == sizeof(WaterHostWorldFrame) && world.ground.revision) {
+            if (size >= kWaterHostGroundSize && world.ground.revision) {
                 const auto& field = world.ground;
                 if (field.side != GroundMap::kCells || !field.bed || !field.shore || !field.liquid) return nullptr;
                 // Keep the prepared revision across frames. Publish takes its immutable snapshot.
                 thread_local std::unique_ptr<GroundMap> map;
                 thread_local uint64_t revision = 0;
-                if (!map || revision != field.revision) {
-                    map = std::make_unique<GroundMap>(field);
+                const auto* excluded = size == sizeof(WaterHostWorldFrame) ? world.nonWater : nullptr;
+                thread_local bool classified = false;
+                if (!map || revision != field.revision || classified != (excluded != nullptr)) {
+                    map = std::make_unique<GroundMap>(field, excluded);
+                    classified = excluded != nullptr;
                     revision = field.revision;
                 }
                 input.ground = map.get();
@@ -264,6 +268,7 @@ int __cdecl Begin(WaterHostContext* context, WaterHostFrame* frame, WaterHostSta
         const auto stamp = context->session.BeginFrame(context->device);
         if (!stamp.session) return 0;
         context->frame = held.release();
+        context->causticLight[0] = context->causticLight[1] = 1.f;
         context->session.Diagnostics().Capture(frame->captureEnd,frame->captureTicks,frame->captureThread);
         context->session.ConfigureReflection(context->frame->snapshot->Inputs(), context->config.Get());
         if(context->session.Diagnostics().Bypass(context->config.Get())){End(context);return 0;}
@@ -282,6 +287,7 @@ FrameInputs LiquidInputs(WaterHostContext* context)
     auto input = context->frame->snapshot->Inputs();
     input.sceneryPoses=context->poseHost?&context->sceneryPoses:nullptr;
     input.lamps=context->lamps;
+    std::copy_n(context->causticLight, 2, input.causticLight);
     input.reflectedFogWeight = context->fog == WaterHostSpatialFog ? context->reflectedFogWeight : 0;
     input.stockFogPushed = input.stockFogPushed || context->fog == WaterHostFogCoversWater;
     // Some outdoor slime uses a native water type. Keep the immutable captured
@@ -534,10 +540,25 @@ int DrawPass(WaterHostContext* context, WaterHostStamp stamp, WaterHostPass pass
 {
     return Boundary([&] {
         const bool puddles = pass == WaterHostPuddles && resources && resources->size == sizeof(WaterHostPuddleResources);
-        const bool bounce = pass == WaterHostCausticBounce && resources && resources->size == sizeof(WaterHostCausticResources);
-        if (!Current(context, stamp) || (!puddles && !bounce && !ResourcesSize(resources))) return 0;
+        const bool caustics = (pass == WaterHostCausticBounce || pass == WaterHostWorldDone) &&
+            resources && (resources->size == sizeof(WaterHostCausticResources) ||
+                          resources->size == offsetof(WaterHostCausticResources, actorMap));
+        const bool bed = pass == WaterHostCompositeWater && resources &&
+                         resources->size == sizeof(WaterHostShadowedSurface);
+        if (!Current(context, stamp)) return 0;
+        if (pass == WaterHostCausticLight) {
+            if (!resources || resources->size != sizeof(WaterHostCausticLightResources)) return 0;
+            const auto& light = *reinterpret_cast<const WaterHostCausticLightResources*>(resources);
+            if (!(light.sun >= 0 && light.sun <= 1 && light.moon >= 0 && light.moon <= 1)) return 0;
+            context->causticLight[0] = light.sun;
+            context->causticLight[1] = light.moon;
+            return 1;
+        }
+        if (!puddles && !caustics && !bed && !ResourcesSize(resources)) return 0;
+        if (pass == WaterHostHasCausticDetail) return 1;
         auto input = LiquidInputs(context);
-        if (bounce) input.caustics = reinterpret_cast<const WaterHostCausticResources*>(resources);
+        if (caustics) input.caustics = reinterpret_cast<const WaterHostCausticResources*>(resources);
+        if (bed) input.caustics = reinterpret_cast<const WaterHostShadowedSurface*>(resources)->shadows;
         if (puddles) input.puddles = reinterpret_cast<const WaterHostPuddleResources*>(resources);
         const auto& cfg = context->config.Get();
         if(pass==WaterHostWorldDone&&cfg.traceLiquids){
@@ -559,7 +580,9 @@ int DrawPass(WaterHostContext* context, WaterHostStamp stamp, WaterHostPass pass
         case WaterHostBeforeModels: result = true; break; // retired; no current host asks for it
         case WaterHostAmbientOcclusion: result = session.AmbientOcclusion(d, t, z, input, cfg); break;
         case WaterHostRainRings: result = session.DrawRainRings(d, z, input, cfg); break;
-        case WaterHostCausticBounce: result = bounce && session.CausticBounce(d, t, z, input, cfg); break;
+        case WaterHostWantsUnderwaterShadows:
+            return int(cfg.underwater && cfg.caustics > 0 && input.cameraInWater && !input.cameraInSlime);
+        case WaterHostCausticBounce: result = caustics && session.CausticBounce(d, t, z, input, cfg); break;
         case WaterHostPuddles: result = session.Puddles(d, t, z, input, cfg); break;
         case WaterHostBeforeLiquid: result = session.SnapshotBeforeLiquid(d, t, z, cfg.surface || cfg.slime); break;
         case WaterHostCompositeWater:
@@ -584,7 +607,7 @@ int DrawPass(WaterHostContext* context, WaterHostStamp stamp, WaterHostPass pass
             resources->size >= sizeof(*resources) ? resources->surfaceVisibility : nullptr, stencilBit,
             resources->size >= sizeof(WaterHostSurfaceResources) ?
                 reinterpret_cast<const WaterHostSurfaceResources*>(resources)->opaqueDepth : nullptr,
-            resources->size == sizeof(WaterHostLightingResources) ?
+            (bed || resources->size == sizeof(WaterHostLightingResources)) ?
                 reinterpret_cast<const WaterHostLightingResources*>(resources)->diffuse : nullptr); break;
         case WaterHostWorldDone: result = session.Render(d, t, z, input, cfg, stencilBit); session.CaptureFinished(d); break;
         default: break;

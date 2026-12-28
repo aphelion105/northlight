@@ -1791,6 +1791,7 @@ private:
         }
         auto skip=[&](const char* reason){if(audit){audit->bindingSkip("LateWeather",reason);audit->finish(true);}};
         if(!surface||!world||!applied||!enabled||failed||debugMode||worldDebug||!depthTex||!world->weatherSetting()||world->underwaterScale()<.9f||memoryGuard.surfacesSuspended()){weatherLayerGate=0;if(diagnostic)captureWeatherDiagnostics(nullptr,nullptr,nullptr,"weather-pass-unavailable");skip("weather-pass-unavailable");return;}
+        surface->setBackdrop(world->isMenu());
         const auto& weather=world->weather();
         if((weather.kind!=NorthlightWeather::Kind::Rain&&weather.kind!=NorthlightWeather::Kind::Snow&&weather.kind!=NorthlightWeather::Kind::Sand)||weather.blend<=0){weatherLayerGate=0;if(diagnostic)captureWeatherDiagnostics(nullptr,nullptr,nullptr,"no-active-weather");skip("no-active-weather");return;}
         // World precipitation remains native. Menu scenes use their own

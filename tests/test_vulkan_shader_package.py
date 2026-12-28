@@ -108,6 +108,21 @@ assert "regs.c[76].w > 0.5" in opaque_pass
 assert "primaryMoon ? regs.c[106].xyz : regs.c[107].xyz" in opaque_pass
 assert "primaryMoon ? regs.c[107].xyz : regs.c[106].xyz" in opaque_pass
 
+# The water mask contains the surface depth. Preserve its sun and moon
+# responses when the opaque receiver lies in a different shadow.
+assert "capture.mask, capture.opaqueDepth" in engine_patch
+water = engine_patch.split("bool ResolveWaterVisibility(", 1)[1].split("\n+}", 1)[0]
+assert "Format::RGBA16F" in water and "pass.textures[0].texture = opaque" in water
+assert "pass.textures[1].texture = mask" in water and "BindAlternateDirectional(" in water
+assert "colour.rg = waterVisibility(surface," in visibility
+assert "colour.ba = waterVisibility(bottom," in visibility
+assert "bedDepth > surfaceDepth" in visibility and "bedDepth < 0.99999" in visibility
+assert "submergedCasters = CShadowQuery::RenderNorthlightCasters(" in engine_patch
+assert "submergedCasters : empty" in water
+assert "ResolveWaterVisibility(device, nullptr, state.underwaterDepth" in engine_patch
+assert "pass.textures[5].engine = casters.texture" in engine_patch
+assert "WATER_SLOT_cSurfaceVisibility][2] = opaque" in engine_patch
+
 # Native has its own effect device. Keep both PSO types and both GI cascades
 # connected to the same cache and compact visibility representation.
 assert 'kNativePipelineSignature' in effects

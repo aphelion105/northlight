@@ -9,6 +9,7 @@
 #include "ps_probe.h"
 #include "ps_puddle_host.h"
 #include "ps_caustic_bounce.h"
+#include "ps_caustic_visibility.h"
 #include "ps_reflection_scenery.h"
 #include "ps_slime_reflection.h"
 #include "ps_noise_lattice.h"
@@ -104,6 +105,7 @@ bool Renderer::EnsurePixelShader(IDirect3DDevice9* dev, IDirect3DPixelShader9*& 
         {&m_aoPs, &p_ps_ao},
         {&m_aoBlurPs, &p_ps_ao_blur},
         {&m_causticPs, &p_ps_caustic_bounce},
+        {&m_causticVisibilityPs, &p_ps_caustic_visibility},
         {&m_puddlePs, &p_ps_puddle_host},
         {&m_ringPs, &p_ps_ring},
         {&m_surfaceDetailPs, &p_ps_surface_detail},
@@ -618,6 +620,8 @@ bool Renderer::CompositeWater(IDirect3DDevice9* dev, IDirect3DTexture9* depthTex
         // Optional refraction preparation can fail with a smaller MRT still bound.
         // Detach it before binding the native target for raw-refraction fallback.
         bool bound=SUCCEEDED(dev->SetRenderTarget(1,nullptr));
+        auto* bed = bound && !surfaceVisibility && cfg.caustics > 0
+            ? ResolveCausticVisibility(dev, m_snapshot, in, frame) : nullptr;
         bound=SUCCEEDED(dev->SetRenderTarget(0,saved.color[0]))&&bound;
         bound=SUCCEEDED(dev->SetViewport(&vp))&&bound;
         bound=SUCCEEDED(dev->SetRenderState(D3DRS_COLORWRITEENABLE,kColorOnly))&&bound;
@@ -626,12 +630,12 @@ bool Renderer::CompositeWater(IDirect3DDevice9* dev, IDirect3DTexture9* depthTex
         IDirect3DPixelShader9*& composite=m_usingWaveMoments ? m_waterMomentsPs : m_waterPs;
         IDirect3DPixelShader9*& fine=m_usingWaveMoments ? m_waterMomentsFinePs : m_waterFinePs;
         bound=SUCCEEDED(BindHighlightShader(dev,cfg,composite,fine))&&bound;
-        bound=BindWaterControls(dev,cfg,in,m_usingEnvironment,m_usingWaveMoments,surfaceVisibility!=nullptr,reflections && hasIndoorWater)&&bound;
+        bound=BindWaterControls(dev,cfg,in,m_usingEnvironment,m_usingWaveMoments,surfaceVisibility!=nullptr,reflections && hasIndoorWater,bed!=nullptr)&&bound;
         bound=BindWaterTextures(dev,depthTexture,in,cfg)&&bound;
         bound=BindSurfaceDetail(dev)&&bound;
         // Composite normals/foam already come from surface detail: s9 no longer
         // reads rain rings here. The map is borrowed only for this draw.
-        bound=BindPointTexture(dev,WATER_SLOT_sSurfaceVisibility,surfaceVisibility)&&bound;
+        bound=BindPointTexture(dev,WATER_SLOT_sSurfaceVisibility,bed ? bed : surfaceVisibility)&&bound;
         D3DSURFACE_DESC reflectionDesc = {};
         IDirect3DTexture9* const* result = m_reflections;
         const bool drawn = reflections && SUCCEEDED(result[0]->GetLevelDesc(0, &reflectionDesc));
@@ -754,7 +758,7 @@ bool Renderer::BuildWaterConstants(const FrameInputs& in, const Config& cfg, con
         row(WATER_SLOT_cToLight)[3]=source.visibility;row(WATER_SLOT_cFogRange)[2]=1; // visibility already includes weather once
         row(WATER_SLOT_cSurface)[1]=source.moon?1.f:0.f;
     }
-    row(WATER_SLOT_cSunColor)[3]=cfg.caustics;
+    row(WATER_SLOT_cSunColor)[3]=cfg.caustics*in.causticLight[row(WATER_SLOT_cSurface)[1]>.5f];
     // Ships for their wakes (rows c34..c41: position and speed, then heading and hull size; their paths are in
     // BoatPathTexture).
     for (int i = 0; i < in.boatCount && i < kMaxBoats; ++i)
@@ -909,6 +913,7 @@ void Renderer::ReleaseDefaultPool()
     EndReflectionCapture(true);
     m_reflectionCaptureRemaining = 0;
     SafeRelease(m_snapshot);
+    SafeRelease(m_causticVisibility);
     SafeRelease(m_diffuseWater);
     m_diffuseRetry=0;
     SafeRelease(m_sceneBefore);
@@ -987,6 +992,8 @@ void Renderer::ReleaseAll()
     SafeRelease(m_slimeUnderwaterSceneryPs);
     SafeRelease(m_ripplePs);
     SafeRelease(m_ground);
+    SafeRelease(m_waterBed);
+    m_waterBedSource = 0;
     SafeRelease(m_shore);
     SafeRelease(m_farGround);
     m_farGroundSource = 0;
@@ -1003,6 +1010,7 @@ void Renderer::ReleaseAll()
     SafeRelease(m_aoPs);
     SafeRelease(m_aoBlurPs);
     SafeRelease(m_causticPs);
+    SafeRelease(m_causticVisibilityPs);
     SafeRelease(m_puddlePs);
     SafeRelease(m_ringPs);
     SafeRelease(m_reflectionSceneryPs);

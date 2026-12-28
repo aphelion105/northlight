@@ -33,9 +33,9 @@ sources. Its transmission is evaluated at each GI probe. Older profiles with
 sample is held for 1.5 seconds when the disc leaves the view or the capture
 is unavailable. Opaque background art provides no cloud transmission data.
 
-**Sun & moon → Show procedural sky clouds** draws the procedural layer in the
-D3D9 sky. It is off by default. Native skybox clouds and light attenuation from
-both cloud layers remain active with the checkbox off.
+D3D9, D3D11 and the Vulkan layer ignore the legacy `SkyClouds` setting.
+The game still draws its skybox clouds. Both cloud layers continue to
+attenuate light.
 
 The original lunar calibration multiplied the base by `0.46176318`, making
 the disc about half as wide. Forever placement now omits that historical

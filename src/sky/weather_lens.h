@@ -9,6 +9,7 @@
 #include "weather_lens_clock.h"
 #include "weather_lens_frame.h"
 #include "weather_motion.h"
+#include "weather_state.h"
 
 // Bounded lens-space water/snow masses. No heap, GPU history or game particles.
 namespace NorthlightWeatherLens {
@@ -174,6 +175,12 @@ struct State {
     NorthlightWeatherLensClock clock;
     float aspect=1,spawnDebt=0,size=1,frost=0;
     bool primed=false;
+    void clear(){
+        // Spawn overwrites each slot. Discard the live ranges, including
+        // detached film and fading copies of snowflakes.
+        count=fadeCount=merges=0;
+        spawnDebt=frost=0;clock={};primed=false;
+    }
     float noise(){random^=random<<13;random^=random>>17;random^=random<<5;return float(random>>8)*(1.f/16777216);}
     void spawn(bool snowing,bool wetStart=false,const NorthlightWeatherMotion::Flow& forces={},float wetness=0.f){
         // Two pairs of running beads can each need three extra visible parts
@@ -432,8 +439,13 @@ struct State {
     void advance(double seconds,float intensity,bool snowing,float heat,float imageAspect,float sizeScale=1.f,bool rivulets=true,const NorthlightWeatherMotion::Flow& forces={}){
         if(!std::isfinite(seconds)||seconds<0)return;
         if(!std::isfinite(imageAspect)||imageAspect<.25f||imageAspect>8)return;
+        // The pass is skipped in dry weather. Check the real gap before
+        // the motion clock limits the simulation step to a tenth of a second.
+        if(clock.started&&seconds-clock.previous>NorthlightWeather::kHoldSeconds)clear();
         intensity=std::isfinite(intensity)?std::clamp(intensity,0.f,1.f):0;
         heat=std::isfinite(heat)?std::clamp(heat,0.f,1.f):0;
+        // During a continuous transition, incoming rain thaws the remaining ice.
+        if(!snowing)heat=std::max(heat,intensity);
         sizeScale=std::isfinite(sizeScale)?std::clamp(sizeScale,.25f,3.f):1.f;
         if(size!=sizeScale){const float scale=sizeScale/size,gain=scale*scale;
             for(unsigned i=0;i<count;++i){drops[i].water*=gain;drops[i].filmWater*=gain;drops[i].snow*=gain;drops[i].visualRadius*=scale;drops[i].wetRadius*=scale;}

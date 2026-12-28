@@ -1,5 +1,6 @@
 #include "celestial_context.h"
 #include "moon_cloud_field.h"
+#include "caustic_cloud_light.h"
 #include <cassert>
 #include <cstdio>
 #include <limits>
@@ -200,6 +201,12 @@ int main() {
     assert(field.transmission(eye)==1.f);
     field.layer[0]=1.f;
     assert(field.transmission(eye)<.01f);
+    const auto thick=NorthlightCaustics::cloudGain(field.layer,eye,field.moon);
+    assert(thick>=.15f&&thick<.16f);
+    assert(NorthlightCaustics::cloudGain(100,"Azeroth",0.,eye,field.moon)==thick);
+    assert(NorthlightCaustics::cloudGain(0,"Azeroth",0.,eye,field.moon)==1.f);
+    const float below[]={0,0,-1};
+    assert(NorthlightCaustics::cloudGain(field.layer,eye,below)==1.f);
     field.layer[0]=.55f;
     float darkest=1.f,brightest=0.f;
     for(int y=0;y<32;++y)for(int x=0;x<32;++x){

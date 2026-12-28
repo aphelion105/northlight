@@ -1,7 +1,33 @@
 #include "material_followup_fixture.h"
 #include "fixtures/material_height_reference.h"
+static void automaticSurfaceDetail(){
+    using namespace NorthlightMaterialHeight;
+    const auto automatic=profile({},0,75,50);
+    auto sample=[&](float gray){return value(gray,gray,gray,automatic);};
+    // Both sides of the authored plane must deepen evenly. Saturated paint
+    // and tiny fluctuations retain the linear response.
+    const float groove=sample(.4f),ridge=sample(.6f);
+    assert(std::fabs(groove+ridge-1.f)<1e-6f&&ridge-groove>.30f);
+    assert(std::fabs(sample(.505f)-.5035f)<1e-6f);
+    const float painted=value(.2f,.4f,.9f,automatic);
+    assert(std::fabs(painted-(.5f+(.2f*.299f+.4f*.587f+.9f*.114f-.5f)*.7f))<1e-6f);
+    assert(std::fabs(value(.4f,.4f,.4f,profile({},1,75,50))-.43f)<1e-6f);
+    float last=0;
+    for(unsigned i=0;i<256;++i){
+        const float h=sample(i/255.f);
+        assert(h>=last&&h>=.02f&&h<=.98f);
+        last=h;
+    }
+    // Height slopes drive normal maps, signed height moves a vertex, and
+    // only a non-normal view produces a lateral parallax offset.
+    const auto at=NorthlightMaterialRelief::Parameters(NorthlightQuality::Settings{});
+    const float du=(ridge-groove)*at.depth;
+    assert(du>.005f);
+    printf("WORLD_DETAIL_PASS heightSpan=%.6f linearSpan=0.140000 unitRayUV=%.6f\n",ridge-groove,du);
+}
 static void worldHeightKernel(){
     using namespace NorthlightMaterialHeight;
+    automaticSurfaceDetail();
     // Linear luminance makes the independent nine-tap reference exact.
     // Impulses at a corner exercise the wrap and degenerate texture axes.
     for(unsigned w:{1u,2u,7u})for(unsigned h:{1u,2u,5u}){

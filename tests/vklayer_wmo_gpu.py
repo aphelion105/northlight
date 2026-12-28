@@ -40,9 +40,11 @@ def check_wmo_cavity(out, exe, runtime, stock=None, *, validation_logs, shadowed
     settings_root = out / 'wmo-settings-root'
     settings_root.mkdir(exist_ok=True)
 
-    def render(enabled, original=True, profile=False, blended=False):
+    def render(enabled, original=True, profile=False, blended=False, geometry=None, wall_mode=3, auto_bump=1):
         control = 'profile' if enabled is None else str(int(enabled))
         name = f'wmo-{"blend" if blended else "profile" if profile else "stock" if original else "other"}-{control}'
+        if geometry is not None:
+            name += f'-geometry-{geometry}-{wall_mode}-{auto_bump}'
         active_runtime = profile_runtime if profile else runtime
         image = out / (name + '.bgra')
         call_settings = settings_root / name
@@ -63,6 +65,10 @@ def check_wmo_cavity(out, exe, runtime, stock=None, *, validation_logs, shadowed
         env.update(NORTHLIGHT_TEST_SETTINGS_ROOT=str(call_settings), NORTHLIGHT_TEST_BLOOM='0',
                    NORTHLIGHT_TEST_TERRAIN_WEATHER_MODE='none', NORTHLIGHT_TEST_REGIONAL_APPEARANCE='0',
                    NORTHLIGHT_VKLAYER_EVIDENCE='1')
+        if geometry is not None:
+            env.update(NORTHLIGHT_TEST_WMO_GEOMETRY='1', NORTHLIGHT_TEST_BACKDROP_ROWS='lit')
+            with (call_settings / 'northlight-quality.ini').open('a', encoding='ascii') as ini:
+                ini.write(f'AutoBump={auto_bump}\nAutoBumpWalls={wall_mode}\nAutoDisplacementStrength={geometry}\n')
         if blended:
             env['NORTHLIGHT_TEST_WMO_BLEND'] = '1'
         if dynamic_depth:
@@ -75,10 +81,24 @@ def check_wmo_cavity(out, exe, runtime, stock=None, *, validation_logs, shadowed
         expect_active = not blended and original and (profile if enabled is None else enabled)
         assert (f'WMOCAVITY active shader=MapObjDiffuse:{stock_index}' in log) == expect_active, log[-1500:]
         assert 'WMOCAVITY pipeline fallback' not in log, log[-1500:]
+        if geometry is not None:
+            expect_wall = bool(geometry and auto_bump and wall_mode == 3 and original and not blended)
+            assert ('WMO displacement pipeline=' in log) == expect_wall, log[-1500:]
         data = image.read_bytes()
         assert len(data) == 320 * 180 * 4
         return data, run.stdout.splitlines()[0]
 
+    if not shadowed and not dynamic_depth and stock is None:
+        flat = render(False, geometry=0)[0]
+        raised = render(False, geometry=100)[0]
+        assert flat != raised, 'WMO tessellation did not change the textured triangle'
+        both = render(True, geometry=100)[0]
+        assert both != raised, 'WMO tessellation suppressed cavity shading'
+        assert both != render(True, geometry=0)[0], 'Cavity shading suppressed WMO tessellation'
+        assert render(False, geometry=100, auto_bump=0)[0] == flat
+        assert render(False, geometry=100, wall_mode=2)[0] == flat
+        assert render(False, geometry=100, original=False)[0] == flat
+        assert render(False, geometry=100, blended=True)[0] == render(False, geometry=0, blended=True)[0]
     jobs = [
         ('baseline', (False,), {}),
         ('detailed', (True,), {}),

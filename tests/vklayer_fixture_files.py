@@ -1,6 +1,11 @@
-"""Give each Vulkan fixture a private layer directory and share only the immutable DLL."""
+"""Build the Vulkan scene and give each layer fixture its own directory."""
 import os
 from shutil import copy2
+
+
+def scene_command(fp, headers, exe):
+    return [str(fp.zig()), 'c++', '-target', 'x86_64-windows-gnu', '-std=c++17', '-O1', '-g0', '-Wall', '-Werror',
+            '-I', str(headers), str(fp.TESTS / 'vklayer_gpu.cpp'), '-o', str(exe), '-lversion']
 
 
 def stage_layer(source, target):

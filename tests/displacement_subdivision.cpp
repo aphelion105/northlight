@@ -162,6 +162,21 @@ static void parallelSubdivision(bool timing){
     for(unsigned workers:{4u,8u}){
         assert(pool.startWithWorkers(workers));
         check(grid,4,false,false,false,true);
+        // A single WMO draw with mixed island factors, private colour payloads
+        // and shared diagonal samples must agree across the job boundary.
+        for(bool gpu:{false,true}){
+            Fixture panels(16,true);
+            for(auto& coord:panels.uv)for(auto& x:coord)x*=32;
+            auto run=[&](G::Mesh& out,NorthlightJobs::System* workers){
+                G::WmoFocus focus{{.5f,.5f,1.f},1.f};
+                assert(G::build(panels.mesh,layout,5,panels.uv,panels.height,16,false,false,false,out,
+                    nullptr,nullptr,nullptr,0,gpu,&lighting,false,workers,&focus));
+                assert(out.indices[2*16*16*3]==17*17);
+            };
+            G::Mesh serial,parallel;
+            run(serial,nullptr);run(parallel,&pool);
+            equal(serial,parallel);++cases;
+        }
         check(grid,4,true,false,true,true);
         check(grid,4,true,true,false,true);
         check(Fixture(4,false),4,false,false,false,true);

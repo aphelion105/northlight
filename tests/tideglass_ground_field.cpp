@@ -57,7 +57,8 @@ template<class Tiles> void check(const char *name){
     const auto host=Field::build(key,{false,true,true,true});
     WaterHostGround input{1,GroundMap::kCells,{host.origin[0],host.origin[1]},host.nearby,host.range,
                           host.bed.data(),host.shore.data(),host.rawLiquid.data()};
-    auto map=std::make_unique<GroundMap>(input);
+    assert(!host.nonWater.empty() && host.nonWater==close.nonWater);
+    auto map=std::make_unique<GroundMap>(input,host.nonWater.data());
     const auto snapshot=map->Snapshot();
     assert(snapshot->Valid()&&snapshot->NearbyWaterKnown());
     assert(std::equal(host.bed.begin(),host.bed.end(),snapshot->PackedTexture()));
@@ -66,6 +67,10 @@ template<class Tiles> void check(const char *name){
         assert(snapshot->ShoreDistances()[i]==host.shore[2*i]);
         assert(snapshot->LandDistances()[i]==host.shore[2*i+1]);
     }
+    auto filtered=host.bed;
+    GroundMap::FilterCaustics(filtered.data(),snapshot->NonWater(),GroundMap::kCells*GroundMap::kCells);
+    assert(cellAt(host.bed,host.origin,-16,-4,4,3)>0 && cellAt(filtered,host.origin,-16,-4,4,3)==0);
+    assert(std::equal(host.bed.begin(),host.bed.end(),snapshot->PackedTexture()));
     const float floor=cellAt(close.bed,close.origin,-16,-4,4,0);
     assert(floor>1&&floor<3&&cellAt(close.bed,close.origin,-16,-4,4,1)==1&&cellAt(close.bed,close.origin,-16,-4,4,2)==5);
     assert(cellAt(close.shore,close.origin,-16,-4,2,0)>4&&cellAt(close.shore,close.origin,-16,-24,2,0)<.2f);
@@ -113,6 +118,18 @@ template<class Tiles> void check(const char *name){
     (*pools)[32*64+32][0].indoors.push_back(pool);
     const auto indoor=Field::build(Field::keyAt("shore",camera,typename Tiles::Window{pools},{}),{false,true,true});
     assert(indoor.liquid&&!indoor.ground&&!indoor.slime);
+    // A slime pool next to regular water must not light the same dock.
+    pool.kind=1;
+    for(auto &corner:pool.corners) corner[1]-=22;
+    (*pools)[32*64+32][0].indoors.push_back(pool);
+    auto mixed=Field::build(Field::keyAt("shore",camera,typename Tiles::Window{pools},{}),{});
+    assert(!mixed.nonWater.empty());
+    const float trust=cellAt(mixed.bed,mixed.origin,-16,-26,4,3);
+    assert(trust>0 && cellAt(mixed.bed,mixed.origin,-16,-4,4,3)>0);
+    GroundMap::FilterCaustics(mixed.bed.data(),mixed.nonWater.data(),GroundMap::kCells*GroundMap::kCells);
+    assert(cellAt(mixed.bed,mixed.origin,-16,-26,4,3)==trust && cellAt(mixed.bed,mixed.origin,-16,-4,4,3)==0);
+    (*pools)[32*64+32][0].indoors.erase((*pools)[32*64+32][0].indoors.begin());
+    assert(Field::build(Field::keyAt("shore",camera,typename Tiles::Window{pools},{}),{}).nonWater.empty());
     (*pools)[32*64+32][0].indoors.clear();bank.kind=3;
     (*pools)[32*64+32][0].terrain.push_back(bank);
     assert(Field::build(Field::keyAt("shore",camera,typename Tiles::Window{pools},{}),{false,true,true}).slime);

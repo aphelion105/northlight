@@ -208,6 +208,40 @@ float Renderer::RainNow(const FrameInputs& in, const Config& cfg)
     return cfg.testRain >= 0.0f ? cfg.testRain : std::clamp(in.rain, 0.0f, 1.0f);
 }
 
+static bool BindCausticMaps(IDirect3DDevice9* dev, const WaterHostCausticResources& maps)
+{
+    auto* actor = maps.base.size == sizeof(maps) ? maps.actorMap : nullptr;
+    const float options[] = {actor ? -1.f : 0.f, 0.f, 0.f, 0.f};
+    return SUCCEEDED(dev->SetPixelShaderConstantF(58, maps.projection[0], 6)) &&
+           (!actor || SUCCEEDED(dev->SetPixelShaderConstantF(66, maps.actorProjection[0], 3))) &&
+           SUCCEEDED(dev->SetPixelShaderConstantF(69, options, 1)) &&
+           BindPointTexture(dev, 3, maps.nearMap) && BindPointTexture(dev, 4, maps.farMap) &&
+           BindPointTexture(dev, 5, actor);
+}
+
+// Called inside the surface or underwater pass immediately before it rebinds
+// its final target. Never return the previous frame's result on failure.
+IDirect3DTexture9* Renderer::ResolveCausticVisibility(IDirect3DDevice9* dev, IDirect3DTexture9* depth,
+    const FrameInputs& in, const float (&frame)[9][4])
+{
+    const auto* maps = in.caustics;
+    D3DSURFACE_DESC desc{}, have{};
+    if (!maps || !maps->nearMap || !depth || FAILED(depth->GetLevelDesc(0, &desc))) return nullptr;
+    if (m_causticVisibility && (FAILED(m_causticVisibility->GetLevelDesc(0, &have)) ||
+        have.Width != desc.Width || have.Height != desc.Height)) SafeRelease(m_causticVisibility);
+    if (!m_causticVisibility && FAILED(dev->CreateTexture(desc.Width, desc.Height, 1, D3DUSAGE_RENDERTARGET,
+        D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, &m_causticVisibility, nullptr))) return nullptr;
+    const auto vp = FullDepth(in.viewport);
+    const float controls[] = {-1.f, maps->farMap ? 1.f : 0.f, 1.f, 0.f};
+    if (!SetTarget(dev, m_causticVisibility) || FAILED(dev->SetViewport(&vp)) ||
+        FAILED(dev->SetRenderState(D3DRS_COLORWRITEENABLE, 0xf)) ||
+        FAILED(dev->SetPixelShaderConstantF(0, frame[0], kFrameConstants)) ||
+        FAILED(dev->SetPixelShaderConstantF(64, controls, 1)) ||
+        FAILED(BindPixelShader(dev, m_causticVisibilityPs)) || !BindPointTexture(dev, 1, depth) ||
+        !BindCausticMaps(dev, *maps) || FAILED(DrawScreenTriangle(dev))) return nullptr;
+    return m_causticVisibility;
+}
+
 bool Renderer::CausticBounce(IDirect3DDevice9* dev, IDirect3DTexture9* depthTexture, IDirect3DSurface9* boundDepth,
                              const FrameInputs& in, const Config& cfg)
 {
@@ -222,7 +256,7 @@ bool Renderer::CausticBounce(IDirect3DDevice9* dev, IDirect3DTexture9* depthText
     if (FAILED(boundDepth->GetDesc(&desc)) || !BuildFrameConstants(in, cfg, desc, frame) ||
         !BuildWaterConstants(in, cfg, ConfigFile::WaterStyle(cfg), m_waterSurface, frame, constants))
         return false;
-    auto* ground = GroundTexture(dev, in.ground);
+    auto* ground = GroundTexture(dev, in.ground, true);
     if (!ground) return false;
     const auto* origin = in.ground->Origin();
     const float field[] = {origin[0], origin[1], 1.f / GroundMap::kArea, 0.f};
@@ -244,10 +278,9 @@ bool Renderer::CausticBounce(IDirect3DDevice9* dev, IDirect3DTexture9* depthText
         FAILED(dev->SetPixelShaderConstantF(0, &frame[0][0], kFrameConstants)) ||
         FAILED(dev->SetPixelShaderConstantF(kFrameConstants, &constants[0][0], kWaterConstants)) ||
         FAILED(dev->SetPixelShaderConstantF(57, field, 1)) ||
-        FAILED(dev->SetPixelShaderConstantF(58, &host->projection[0][0], 6)) ||
+        !BindCausticMaps(dev, *host) ||
         FAILED(dev->SetPixelShaderConstantF(64, controls[0], 2)) ||
         FAILED(BindPixelShader(dev, m_causticPs)) || !BindPointTexture(dev, 1, depthTexture) ||
-        !BindPointTexture(dev, 3, host->nearMap) || !BindPointTexture(dev, 4, host->farMap) ||
         !BindPointTexture(dev, 7, ground) ||
         !BindPointTexture(dev, 12, host->base.nativeWater) || !BindPointTexture(dev, 13, host->effects) ||
         !BindPointTexture(dev, 15, host->rainMask)) return false;

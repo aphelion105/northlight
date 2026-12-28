@@ -46,11 +46,16 @@ static void testDisplacement(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contac
     D3D11_TEXTURE2D_DESC readDesc{};out.texture->GetDesc(&readDesc);readDesc.Usage=D3D11_USAGE_STAGING;
     readDesc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;readDesc.BindFlags=0;
     ComPtr<ID3D11Texture2D> staging;check(SUCCEEDED(dev->CreateTexture2D(&readDesc,nullptr,&staging)),"Material readback");
-    for (unsigned pass=0;pass<3;++pass) {
+    for (unsigned pass=0;pass<4;++pass) {
         ctx->ClearRenderTargetView(out.rtv.Get(),clear);
         if (!pass) draw.submit(ctx);
         else {
             if (pass==2) ctx->UpdateSubresource(mask.texture.Get(),0,nullptr,clear,sizeof clear,0);
+            if (pass==3) {
+                c[7][3]=1;c[2][0]=1.f/3840;c[2][1]=1.f/2160;
+                ctx->UpdateSubresource(cb.Get(),0,nullptr,c,0,0);
+                ctx->UpdateSubresource(mask.texture.Get(),0,nullptr,useSecond,sizeof useSecond,0);
+            }
             check(tess.draw(ctx,draw,cb.Get(),maps,layout),"Displaced draw admission");
         }
         ctx->CopyResource(staging.Get(),out.texture.Get());
@@ -65,7 +70,7 @@ static void testDisplacement(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contac
         ctx->Unmap(staging.Get(),0);
         printf("Material displacement pass %u: %u covered, %u raised, %u recessed, %u alpha or varying errors\n",
                pass,coverage,raised,lowered,errors);
-        check(coverage>1600 && !errors && (pass==1?(raised>20 && lowered>20):(!raised && !lowered)),"Blended material height, packed UV and vegetation coverage");
+        check(coverage>1600 && !errors && ((pass==1 || pass==3)?(raised>20 && lowered>20):(!raised && !lowered)),"Blended material height, packed UV and vegetation coverage");
     }
     D3D11_PRIMITIVE_TOPOLOGY topology;ctx->IAGetPrimitiveTopology(&topology);
     ComPtr<ID3D11DomainShader> ds;ComPtr<ID3D11HullShader> hs;

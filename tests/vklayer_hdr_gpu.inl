@@ -1,4 +1,4 @@
-// Offscreen stock HDR boundary proof. Included by vklayer_gpu.cpp after its Vulkan dispatch.
+// Offscreen HDR boundary proof. Native water also uses its fullscreen pipeline, bindings and FP16 readback.
 struct StockHdrFixture {
     enum Target { Linear, Graded, Interface, Present, TargetCount };
     enum Draw { Decode, Emission, Grade, Copy, Transmission, Ui, Composite, DrawCount };
@@ -114,39 +114,70 @@ struct StockHdrFixture {
     }
 
     template<class MakeImage>
-    int create(VkDevice vk, const char* directory, VkImageView stock, MakeImage image, const char* reference) {
-        device = vk;
-        if (renderPass(fp16, VK_FORMAT_R16G16B16A16_SFLOAT) || renderPass(bgra, VK_FORMAT_B8G8R8A8_UNORM)) return 1;
-        for (unsigned i = 0; i < TargetCount; ++i) {
-            auto& target = targets[i];
-            const auto format = i == Interface ? VK_FORMAT_B8G8R8A8_UNORM : VK_FORMAT_R16G16B16A16_SFLOAT;
-            if (!image(format, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
-                                VK_IMAGE_USAGE_TRANSFER_SRC_BIT, VK_IMAGE_ASPECT_COLOR_BIT,
-                       target.image, target.view, target.memory)) FAIL("HDR fixture image");
-            const VkFramebufferCreateInfo info{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO, nullptr, 0,
-                i == Interface ? bgra : fp16, 1, &target.view, W, H, 1};
-            VKCHECK(vkCreateFramebuffer(device, &info, nullptr, &target.framebuffer));
-        }
+    int createTarget(unsigned i, MakeImage image) {
+        auto& target = targets[i];
+        const auto format = i == Interface ? VK_FORMAT_B8G8R8A8_UNORM : VK_FORMAT_R16G16B16A16_SFLOAT;
+        if (!image(format, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
+                            VK_IMAGE_USAGE_TRANSFER_SRC_BIT, VK_IMAGE_ASPECT_COLOR_BIT,
+                   target.image, target.view, target.memory)) FAIL("fullscreen fixture image");
+        const VkFramebufferCreateInfo info{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO, nullptr, 0,
+            i == Interface ? bgra : fp16, 1, &target.view, W, H, 1};
+        VKCHECK(vkCreateFramebuffer(device, &info, nullptr, &target.framebuffer));
+        return 0;
+    }
+
+    // Both clients use sampled images starting at zero and the same register buffer at binding 16.
+    int createBindings(unsigned sampled, unsigned count) {
+        if (sampled > 16 || count > std::size(sets)) FAIL("invalid fullscreen fixture bindings");
         VkSamplerCreateInfo si{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
         si.magFilter = si.minFilter = VK_FILTER_NEAREST;
         si.addressModeU = si.addressModeV = si.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
         VKCHECK(vkCreateSampler(device, &si, nullptr, &sampler));
 
-        constexpr unsigned sampled[] = {0, 1, 2, 16};
-        VkDescriptorSetLayoutBinding entries[4]{};
-        for (unsigned i = 0; i < 4; ++i)
-            entries[i] = {sampled[i], i == 3 ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER :
-                                              VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-                          1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
-        const VkDescriptorSetLayoutCreateInfo li{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, nullptr, 0, 4, entries};
+        VkDescriptorSetLayoutBinding entries[17]{};
+        for (unsigned i = 0; i < sampled; ++i)
+            entries[i] = {i, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
+        entries[sampled] = {16, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
+        const VkDescriptorSetLayoutCreateInfo li{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, nullptr, 0, sampled + 1, entries};
         VKCHECK(vkCreateDescriptorSetLayout(device, &li, nullptr, &bindings));
-        const VkDescriptorPoolSize counts[] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 12},
-                                               {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 4}};
-        const VkDescriptorPoolCreateInfo pi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, nullptr, 0, 4, 2, counts};
+        const VkDescriptorPoolSize counts[] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, sampled * count},
+                                               {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, count}};
+        const VkDescriptorPoolCreateInfo pi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, nullptr, 0, count, 2, counts};
         VKCHECK(vkCreateDescriptorPool(device, &pi, nullptr, &pool));
         const VkDescriptorSetLayout layouts[] = {bindings, bindings, bindings, bindings};
-        const VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, nullptr, pool, 4, layouts};
+        const VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, nullptr, pool, count, layouts};
         VKCHECK(vkAllocateDescriptorSets(device, &ai, sets));
+        constexpr auto both = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+        const VkPushConstantRange range{both, 0, sizeof(Quad)};
+        const VkPipelineLayoutCreateInfo pl{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, nullptr, 0,
+                                            1, &bindings, 1, &range};
+        VKCHECK(vkCreatePipelineLayout(device, &pl, nullptr, &layout));
+        return 0;
+    }
+
+    template<size_t N>
+    void bindInputs(unsigned i, const VkImageView (&views)[N]) const {
+        static_assert(N <= 16);
+        const VkDescriptorBufferInfo uniform{uniforms[i].buffer, 0, 256 * 4 * sizeof(float)};
+        VkDescriptorImageInfo textures[N];
+        VkWriteDescriptorSet writes[N + 1];
+        for (unsigned j = 0; j < N; ++j) {
+            textures[j] = {sampler, views[j], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+            writes[j] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, sets[i], j, 0, 1,
+                         VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &textures[j], nullptr, nullptr};
+        }
+        writes[N] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, sets[i], 16, 0, 1,
+                     VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, nullptr, &uniform, nullptr};
+        vkUpdateDescriptorSets(device, N + 1, writes, 0, nullptr);
+    }
+
+    template<class MakeImage>
+    int create(VkDevice vk, const char* directory, VkImageView stock, MakeImage image, const char* reference) {
+        device = vk;
+        if (renderPass(fp16, VK_FORMAT_R16G16B16A16_SFLOAT) || renderPass(bgra, VK_FORMAT_B8G8R8A8_UNORM)) return 1;
+        for (unsigned i = 0; i < TargetCount; ++i)
+            if (createTarget(i, image)) return 1;
+        if (createBindings(3, 4)) return 1;
 
         const VkImageView views[][3] = {{stock, stock, stock},
             {targets[Linear].view, stock, stock}, {stock, stock, stock},
@@ -160,23 +191,8 @@ struct StockHdrFixture {
             }
             if (i == 3) rows[0][0] = !std::strcmp(reference, "ui") ? 2.f : 1.f;
             if (buffer(uniforms[i], sizeof rows, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, rows)) return 1;
-            const VkDescriptorBufferInfo uniform{uniforms[i].buffer, 0, sizeof rows};
-            VkDescriptorImageInfo textures[3];
-            VkWriteDescriptorSet writes[4];
-            for (unsigned j = 0; j < 3; ++j) {
-                textures[j] = {sampler, views[i][j], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-                writes[j] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, sets[i], j, 0, 1,
-                             VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &textures[j], nullptr, nullptr};
-            }
-            writes[3] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, sets[i], 16, 0, 1,
-                         VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, nullptr, &uniform, nullptr};
-            vkUpdateDescriptorSets(device, 4, writes, 0, nullptr);
+            bindInputs(i, views[i]);
         }
-        constexpr auto both = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
-        const VkPushConstantRange range{both, 0, sizeof(Quad)};
-        const VkPipelineLayoutCreateInfo pl{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, nullptr, 0,
-                                            1, &bindings, 1, &range};
-        VKCHECK(vkCreatePipelineLayout(device, &pl, nullptr, &layout));
         const VkPipelineColorBlendAttachmentState replace{VK_FALSE, VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_ZERO,
             VK_BLEND_OP_ADD, VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_ZERO, VK_BLEND_OP_ADD, 0xf};
         const VkPipelineColorBlendAttachmentState emission{VK_TRUE, VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_ONE,
@@ -234,7 +250,10 @@ struct StockHdrFixture {
         begin(cb, Present);
         fullscreen(cb, Composite, 3);
         vkCmdEndRenderPass(cb);
+        copyToReadback(cb);
+    }
 
+    void copyToReadback(VkCommandBuffer cb) const {
         const VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
         const VkImageMemoryBarrier copy{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, nullptr,
             VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT,

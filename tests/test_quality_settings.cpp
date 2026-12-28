@@ -26,7 +26,7 @@ static void skyCloudCoverageAliases(){
     const auto defaults=parse("[Quality]\nSkyCloudCoverage=30\n");
     assert(defaults.skyClouds==0&&defaults.skyCloudCoverage==30);
     const auto visible=parse("[Quality]\nSkyClouds=1\n");
-    assert(visible.skyClouds==1&&visible.skyCloudCoverage==32);
+    assert(visible.skyClouds==0&&visible.skyCloudCoverage==32);
     assert(problems.empty());
 }
 /* Verbatim 0.3.136 code paths, for defaults-equal-today comparisons. */
@@ -122,7 +122,7 @@ int main(){
     skyCloudCoverageAliases();
     {Settings s;s.gi=s.worldShadows=s.worldFog=s.localLights=s.contactAO=s.autoBump=s.weather=s.celestialEffects=s.nightBrightness=s.auroraStrength=s.heatShimmerLava=s.heatShimmerBurningScenery=0;assert(!pipelineWork(s));
      s.skyClouds=1;s.skyCloudCoverage=0;assert(!pipelineWork(s));
-     s.skyCloudCoverage=32;assert(pipelineWork(s));s.effects=0;assert(!pipelineWork(s));s.effects=1;s.skyClouds=0;
+     s.skyCloudCoverage=32;assert(!visibleSkyClouds(s)&&!pipelineWork(s));s.effects=0;assert(!pipelineWork(s));s.effects=1;s.skyClouds=0;
      for(auto field:{&Settings::gi,&Settings::worldShadows,&Settings::worldFog,&Settings::localLights,&Settings::contactAO,&Settings::autoBump,&Settings::weather,&Settings::celestialEffects,&Settings::nightBrightness,&Settings::auroraStrength,&Settings::heatShimmerLava,&Settings::heatShimmerBurningScenery}){s.*field=1;assert(pipelineWork(s));s.effects=0;assert(!pipelineWork(s));s.effects=1;s.*field=0;}
      s.localLights=1;s.localLightLimit=0;assert(!pipelineWork(s));
      s.godrays=1;assert(!pipelineWork(s));s.celestialEffects=1;s.celestialStyle=1;assert(pipelineWork(s)&&foreverCelestial(s));s.celestialEffects=0;assert(!foreverCelestial(s));}
@@ -152,6 +152,14 @@ int main(){
         assert(describe(parsed).find("GIBrightness="+std::to_string(brightness)+"(file)")!=std::string::npos);
     }
     assert(parse("[Quality]\nGIBrightness=+100\n").giBrightness==100);
+    {
+        const auto quality=preset(Preset::Quality),balanced=preset(Preset::Balanced),fast=preset(Preset::Performance);
+        assert(quality.autoParallaxDistance==20&&quality.autoDisplacementDistance==16);
+        assert(balanced.autoParallaxDistance==12&&balanced.autoDisplacementDistance==8);
+        assert(fast.autoParallaxDistance==8&&fast.autoDisplacementDistance==6);
+        const auto old=parse("[Quality]\nAutoParallaxDistance=16\nAutoDisplacementDistance=12\n");
+        assert(old.autoParallaxDistance==16&&old.autoDisplacementDistance==12);
+    }
     for(const char* bad:{"-101","201","-","+","--1","-1.5","-1x","2147483648","-999999999999"}){
         std::vector<std::string> warnings;const auto ini=std::string("[Quality]\nGIBrightness=")+bad+"\n";
         assert(parse(ini.c_str(),nullptr,warnings)==d&&warnings.size()==1);
@@ -228,7 +236,7 @@ int main(){
     problems.clear();s=parse("[Quality]\nPreset=Ultra\n",nullptr,problems);assert(s==d&&problems.size()==1);
     for(const auto& k:Keys){ /* range edges */
         std::string lo="[Quality]\n"+std::string(k.name)+"="+std::to_string(k.low)+"\n",hi="[Quality]\n"+std::string(k.name)+"="+std::to_string(k.high)+"\n";
-        assert(k.get(parse(lo.c_str()))==k.low&&k.get(parse(hi.c_str()))==k.high);
+        assert(k.get(parse(lo.c_str()))==k.low&&k.get(parse(hi.c_str()))==(k.field==&Settings::skyClouds?0:k.high));
         std::string over="[Quality]\n"+std::string(k.name)+"="+std::to_string(k.high+1)+"\n";assert(parse(over.c_str())==d);
         if(k.low){std::string under="[Quality]\n"+std::string(k.name)+"="+std::to_string(k.low-1)+"\n";assert(parse(under.c_str())==d);}}
     /* Legacy shadow-experiment.ini: same values and fallbacks as 0.3.136's GetPrivateProfileInt path. */

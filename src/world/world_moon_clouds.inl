@@ -76,7 +76,7 @@
 
     bool renderMoonCloudSky(IDirect3DSurface9* target,IDirect3DTexture9* depth,UINT width,UINT height,
                             float minZ,float maxZ,bool hdr,IDirect3DTexture9* moonArt,IDirect3DTexture9* nativeLayers){
-        const bool showClouds=quality.skyClouds&&moonClouds.layer[0]>0;
+        const bool showClouds=NorthlightQuality::visibleSkyClouds(quality)&&moonClouds.layer[0]>0;
         if((!showClouds&&!moonArt)||!target||!depth||maxZ<=minZ)return false;
         if(!moonCloudSky&&!moonCloudSkyRefused)
             moonCloudSkyRefused=FAILED(d->CreatePixelShader(kWorldMoonCloudSkyShader,&moonCloudSky));

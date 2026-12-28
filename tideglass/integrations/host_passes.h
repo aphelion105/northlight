@@ -66,16 +66,17 @@ public:
     }
     bool AfterLiquid(const WaterHostResources& resources, bool drewWater, uint32_t stencilBit = 0,
                      water::SurfaceFog fog = {}, IDirect3DTexture9* opaqueDepth = nullptr,
-                     IDirect3DTexture9** diffuse = nullptr)
+                     IDirect3DTexture9** diffuse = nullptr, const WaterHostCausticResources* shadows = nullptr)
     {
         if (!m_liquid) return false;
         m_liquid = false;
         if (diffuse) *diffuse = nullptr;
-        WaterHostLightingResources lighting{{{resources, fog}, opaqueDepth}, diffuse};
+        WaterHostShadowedSurface receiver{{{{resources, fog}, opaqueDepth}, diffuse}, shadows};
+        auto& lighting = receiver.lighting;
         auto& input = lighting.surface;
         auto& base = input.terrain.base;
         if (m_liquidAPI && m_liquidAPI->abi >= 13 && opaqueDepth && resources.nativeWater)
-            base.size = m_liquidAPI->abi >= 14 && diffuse ? sizeof(lighting) : sizeof(input);
+            base.size = shadows ? sizeof(receiver) : m_liquidAPI->abi >= 14 && diffuse ? sizeof(lighting) : sizeof(input);
         else if (m_liquidAPI && m_liquidAPI->abi >= 12 && fog.valid())
             base.size = sizeof(input.terrain);
         if(drewWater && stencilBit && Current() && m_liquidAPI && m_liquidAPI->abi>=10)

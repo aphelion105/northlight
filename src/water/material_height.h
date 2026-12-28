@@ -8,6 +8,7 @@
 
 // One inferred height convention for the CPU mesh and GPU normal/POM maps.
 namespace NorthlightMaterialHeight {
+#include "../../shaders/auto_material_height.hlsl"
 inline float sat(float x){return std::clamp(x,0.f,1.f);}
 inline float accent(float r,float g,float b){return std::max(sat((r-g)/std::max(r,.05f)*4-.1f)*sat((g-b)/std::max(g,.05f)*4-.1f),sat((g-r)/std::max(g,.05f)*4-.1f)*sat((g-b)/std::max(g,.05f)*4-.1f));}
 struct Image {unsigned width=0,height=0;std::vector<unsigned char> rgba;float mean=.5f,accentMean=0;};
@@ -68,7 +69,8 @@ inline std::array<float,4> textureProfile(IDirect3DTexture9* source,unsigned pol
     return profile(image,polarity,details,balance);
 }
 inline float value(float r,float g,float b,const std::array<float,4>& p){
-    const float base=.5f+(r*.299f+g*.587f+b*.114f-p[0])*.7f*p[2];
+    const float chroma=std::max(r,std::max(g,b))-std::min(r,std::min(g,b));
+    const float base=.5f+nlWorldDetail(r*.299f+g*.587f+b*.114f-p[0],chroma,p[1])*p[2];
     const float a=accent(r,g,b)*p[1];return std::clamp(std::max(base,base+(.5f+.35f*a-base)*a)+p[3],.02f,.98f);
 }
 inline float valueWithoutAccent(float r,float g,float b,const std::array<float,4>& p){

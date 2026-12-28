@@ -101,6 +101,16 @@ inline bool availableLayerSetting(NorthlightSettings::Field& f, Evidence evidenc
         return layer_fields::isSkyCelestialKey(f.key) && familyOn(Family::Sky, evidence);
     }
     const auto& name = layer_fields::nameOf(f);
+    // Stock WMO tessellation is selected at device creation. Changing
+    // constants requires recreating the application's immutable pipelines.
+    static const std::set<std::string> wall = {
+        "AutoBump", "AutoBumpWalls", "AutoDisplacementStrength", "AutoDisplacementDistance",
+        "AutoDisplacementDetail", "AutoHeightPolarity", "AutoHeightDetails", "AutoHeightBalance"};
+    if (wall.count(name)) {
+        f.apply = NorthlightSettings::ApplyMode::Restart;
+        return true;
+    }
+    if (name == "AutoCavity") f.apply = NorthlightSettings::ApplyMode::Restart;
     if (layer_fields::running().count(name)) return true;
     const auto g = layer_fields::gated().find(name);
     return g != layer_fields::gated().end() && familyOn(g->second, evidence);

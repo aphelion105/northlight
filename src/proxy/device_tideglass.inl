@@ -78,7 +78,10 @@
 
     void supplyTideglassEnvironment(){
         bool wantsLamps=false;
-        if(!world||!cooperativeWater.WantsEnvironment(wantsLamps))return;
+        if(!world)return;
+        float gain[2];
+        if(world->tideglassCloudLight(gain))cooperativeWater.CausticLight(gain);
+        if(!cooperativeWater.WantsEnvironment(wantsLamps))return;
         WaterEnvironmentValues values{};
         WaterLampSamples lamps{};
         if(world->tideglassEnvironment(values,lamps,wantsLamps,farZ))

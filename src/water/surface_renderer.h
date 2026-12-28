@@ -25,6 +25,7 @@ class NorthlightSurfaceRenderer {
     std::shared_ptr<const NorthlightWeatherShelter::Roof> uploadedRoof;
     NorthlightWeatherMotion::Tracker motion;
     NorthlightWeatherLens::State lensState;
+    bool backdrop=false;
     std::array<NorthlightWeatherLens::Vertex,NorthlightWeatherLens::MaxVertices> lensVertices{};
     bool check(HRESULT hr,const char* stage){if(SUCCEEDED(hr))return true;if(!failed)logf("SURFACE disabled: %s hr=0x%08lx (native weather retained)",stage,(unsigned long)hr);failed=true;return false;}
     // The caller restores a whole batch; standalone passes own their snapshot.
@@ -70,6 +71,10 @@ public:
     explicit NorthlightSurfaceRenderer(IDirect3DDevice9* device):d(device),stateBlocks(device){}
     ~NorthlightSurfaceRenderer(){reset();for(auto& p:weatherPS)drop(p);for(auto& p:coatingPS)drop(p);for(auto& p:art)drop(p);drop(lensPS);drop(heatPS);}
     void reset(){drop(roofTexture);uploadedRoof.reset();stateBlocks.clear();failed=lensFailed=weatherUsed=false;lensState={};sandState={};motion={};coatingFailed[0]=coatingFailed[1]=false;for(auto& f:artFailed)f=false;}
+    void setBackdrop(bool menu){
+        if(backdrop==menu)return;
+        backdrop=menu;lensState.clear();sandState={};motion={};
+    }
     void setMotion(const NorthlightSurfaceFrame& context,unsigned kind,const NorthlightQuality::Settings& q,double time,float intensity=1.f){motion.update(context,kind,q.weatherWindDirection,q.weatherWindStrength,q.weatherCameraMotion!=0,time,intensity);}
     const NorthlightWeatherMotion::Flow& weatherFlow()const{return motion.flow;}
     void endFrame(){if(!weatherUsed||failed)stateBlocks.clear();weatherUsed=false;}

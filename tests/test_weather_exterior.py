@@ -82,6 +82,8 @@ struct World {
 struct Surface {
     using Audit=NorthlightSurfaceRenderer::BindingAudit;
     unsigned particles=0,lenses=0,sand=0;bool snow=false,rivulets=false;float particleAmount=0,particleSize=0,lensSize=0,frost=0,lensVisibility=0;
+    bool backdrop=false;
+    void setBackdrop(bool menu){backdrop=menu;}
     void setMotion(const NorthlightSurfaceFrame&,unsigned,const NorthlightQuality::Settings&,double,float=1.f){}
     void precipitation(IDirect3DSurface9*,Texture*,unsigned,unsigned,const NorthlightSurfaceFrame& context,NorthlightQuality::Preset,IDirect3DSurface9*,const SavedState* saved,std::shared_ptr<const NorthlightWeatherShelter::Roof>,Audit audit){assert(saved&&saved->ok);++particles;particleAmount=context.c[3][0];snow=context.c[3][1]>0;particleSize=context.c[3][2];audit("Precipitation",8);}
     void lens(IDirect3DSurface9*,Texture*,IDirect3DSurface9*,unsigned,unsigned,bool,double,float visibility,IDirect3DSurface9*,float,float,float size,bool streams,float edge,const SavedState* saved,Audit audit){assert(saved&&saved->ok);++lenses;lensSize=size;rivulets=streams;frost=edge;lensVisibility=visibility;audit("WeatherLensParticle",1);}
@@ -113,6 +115,12 @@ __METHOD__
 };
 int main(){
     Host missing;missing.surfaceWeather();assert(missing.draw.particles==0);
+    // Login and the world use different lenses, even if the first world frame is dry.
+    Host login;login.menuScene=login.instance.menu=login.instance.exposed=true;
+    login.instance.state.kind=NorthlightWeather::Kind::Snow;
+    login.surfaceWeather();assert(login.draw.backdrop&&login.draw.lenses==1);
+    login.menuScene=login.instance.menu=false;login.instance.state={};
+    login.surfaceWeather();assert(!login.draw.backdrop&&login.draw.lenses==1);
     for(auto kind:{NorthlightWeather::Kind::Rain,NorthlightWeather::Kind::Snow}){
         Host menu;menu.menuScene=menu.instance.menu=true;menu.instance.state.kind=kind;
         menu.instance.q.rainLens=menu.instance.q.snowLens=menu.instance.q.snowFrost=0;

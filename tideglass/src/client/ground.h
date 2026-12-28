@@ -17,7 +17,7 @@ public:
     static constexpr float kArea = kCells * kCellSize;
 
     GroundMap();
-    explicit GroundMap(const struct WaterHostGround& field);
+    explicit GroundMap(const struct WaterHostGround& field, const uint8_t* nonWater = nullptr);
     // A coarser map of the same size, reaching further. retryMissing: ground not yet loaded when asked about is asked about again.
     GroundMap(float cellSize, bool retryMissing);
     ~GroundMap();
@@ -78,6 +78,13 @@ public:
     // CPU RGBA upload staging, owned by this map; GPU locks/uploads stay on the
     // renderer thread. Null selects the original inline packing path.
     const float* PackedTexture() const {FinishPreparation();return m_packingEnabled && m_packedRevision==m_revision && !m_packed.empty()?m_packed.data():nullptr;}
+    // The local client tests for non-water at each hit. External frames supply the
+    // same classification independently of the already prepared shore distances.
+    const bool* NonWater() const { return m_hot; }
+    template<class Flag> static void FilterCaustics(float* bed, const Flag* nonWater, unsigned count) {
+        for (unsigned i = 0; i < count; ++i)
+            if (nonWater[i]) bed[4*i+3] = 0;
+    }
     unsigned Revision() const { return m_revision; }
     int Filled() const { return m_filled; }
 

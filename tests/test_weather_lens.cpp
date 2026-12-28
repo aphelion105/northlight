@@ -236,7 +236,30 @@ static void groupedContacts(){
     }
 }
 
+static void stormTransitions(){
+    // The lens pass does not run during a dry interval. A later storm must
+    // start with its own precipitation, including the first visible frame.
+    State lens;
+    for(unsigned frame=0;frame<=60;++frame)lens.advance(frame/60.,.3f,true,0,16.f/9);
+    assert(lens.frost>0&&lens.count>0);
+    lens.advance(120,.867f,false,0,16.f/9);
+    assert(lens.count>0&&lens.frost==0);
+    for(unsigned i=0;i<lens.fadeCount;++i)assert(lens.mergeFades[i].kind!=State::Part::IceHead);
+    for(unsigned i=0;i<lens.count;++i)
+        assert(lens.drops[i].snow==0&&lens.drops[i].visualSnow==0&&lens.drops[i].water>0);
+
+    // A continuous change from snow to rain keeps the crystal in place
+    // while transferring its mass to water, even without a nearby fire.
+    State thaw;thaw.primed=true;thaw.count=1;thaw.drops[0]=drop(.5f,.2f,true);
+    thaw.advance(0,.3f,true,0,1);
+    const double original=mass(thaw);
+    thaw.advance(.016,.867f,false,0,1);
+    assert(thaw.count==1&&thaw.drops[0].snow>0&&thaw.drops[0].water>0);
+    assert(std::abs(mass(thaw)-original)<1e-9);
+}
+
 int main(){
+    stormTransitions();
     groupedContacts();
     wetRunoff();
     cameraResponse();

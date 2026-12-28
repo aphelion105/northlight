@@ -42,6 +42,58 @@ int main(){
     assert(!build(source,decl,4,uv,h,256,false,false,false,out));assert(!build(source,decl,4,uv,h,8,false,false,false,out,&black));
     Height dense=h;dense.width=dense.height=128;dense.values.assign(128*128,.8f);
     assert(textureFactor(source,uv,dense,1)==2&&textureFactor(source,uv,dense,4)==32&&textureFactor(source,uv,dense,5)==64);
+    // A close wall and hundreds of distant faces can share a single draw.
+    // The old uniform cap gave this panel just nine movable samples.
+    {
+        Mesh block=source;
+        auto coords=uv;
+        for(unsigned i=1;i<362;++i){
+            for(auto v:data){
+                v.x+=i*20.f;
+                const auto* p=reinterpret_cast<const unsigned char*>(&v);
+                block.streams[0].bytes.insert(block.streams[0].bytes.end(),p,p+sizeof v);
+            }
+            coords.insert(coords.end(),uv.begin(),uv.end());
+            for(auto index:source.indices)block.indices.push_back(block.vertexCount+index);
+            block.vertexCount+=4;block.primitiveCount+=2;
+        }
+        for(auto& c:coords)c[0]*=2;
+        float view[3][4]={{0,-1,0,.5f},{1,0,0,-.5f},{0,0,1,-1}};
+        WmoFocus focus;
+        assert(focus.locate(view)&&focus.matches(view));
+        Mesh nearWall;
+        auto render=[&](Mesh& mesh,bool gpu){
+            assert(build(block,decl,4,coords,dense,128,false,false,false,mesh,nullptr,nullptr,nullptr,0,gpu,nullptr,false,nullptr,&focus));
+            assert(mesh.primitiveCount<=block.primitiveCount*16&&mesh.vertexCount<=32768);
+            for(auto i:mesh.indices)assert(i<mesh.vertexCount);
+        };
+        render(nearWall,false);
+        auto count=[&](const Mesh& mesh,float x){
+            unsigned displaced=0,pins=0;
+            for(unsigned i=0;i<mesh.vertexCount;++i){
+                const auto* bytes=mesh.streams[0].bytes.data()+size_t(i)*mesh.streams[0].stride;
+                V v;std::memcpy(&v,bytes,sizeof v);
+                if(v.x<x||v.x>x+1)continue;
+                float delta[3];std::memcpy(delta,bytes+sizeof v,sizeof delta);
+                if(v.x==x||v.x==x+1||v.y==0||v.y==1){assert(delta[2]==0);++pins;}
+                else{assert(delta[2]>0);++displaced;}
+            }
+            if(displaced==63*63)assert(pins==256);
+            return displaced;
+        };
+        assert(count(nearWall,0)==63*63&&count(nearWall,20)==1);
+        Mesh gpuWall;render(gpuWall,true);
+        assert(gpuWall.indices==nearWall.indices&&count(gpuWall,0)==63*63);
+        float turn[3][4]={{1,0,0,-.5f},{0,1,0,-.5f},{0,0,1,-1}};
+        assert(focus.matches(turn));
+        turn[0][3]-=20;
+        assert(!focus.matches(turn)&&focus.locate(turn));
+        render(nearWall,false);
+        assert(count(nearWall,20)==63*63&&count(nearWall,0)==1);
+        turn[2][3]=-100;
+        assert(focus.locate(turn));render(nearWall,false);
+        assert(!focus.matches(view));
+    }
     auto tiled=uv;for(auto& p:tiled)for(auto& c:p)c*=4;assert(textureFactor(source,tiled,dense,4)==128);
     // Disjoint UV islands and unused vertices do not add detail to either face.
     {Mesh islands=source;islands.vertexCount=7;islands.indices={0,1,2,3,4,5};

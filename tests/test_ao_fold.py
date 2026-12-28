@@ -165,8 +165,23 @@ checks['menu: proven scene context uses the shared pipeline; screen-only fallbac
     'indirect?NorthlightEffectRegisters::ContactBounce:0.f' in effects_cpp and
     'const bool celestial=celestialDiscs&&' in effects_cpp and
     '!menuScene' not in effects_cpp)
-checks['proxy: one shared effect-state setup, used before the AO pass and before the late legacy composite'] = (
-    renderer.count('    void effectState() {') == 1 and effects_cpp.split('world->gradeScene(', 1)[0].count('effectState();') == 2
+# SDR samples bloom from the completed water. HDR still draws depth-only AO
+# early, before the deferred scene copy and decode.
+deferred = effects_cpp.split('if(deferScene)prepareHdrWater=', 1)[1].split('hdrWaterReady=shadowState.restore();', 1)[0]
+steps = ['if(finishSurface)finishSurface(shadows);', 'if(deferHdrWater)finishHdrWater(shadows);',
+         '!copyScene()', 'if(deferSdrWater){', 'effectState();', 'if(!renderContact())return false;',
+         'else if(!decodeHdr())return false;', 'supplyCoverage();']
+checks['proxy: SDR bloom, scene copy and rain coverage follow the delayed surface exactly once'] = (
+    'const bool deferSdrWater=finishSurface&&!hdr.active;' in effects_cpp
+    and 'const bool deferScene=deferHdrWater||deferSdrWater;' in effects_cpp
+    and 'if(!deferScene&&!copyScene())return;' in effects_cpp
+    and 'if(!deferSdrWater&&!renderContact())return;' in effects_cpp
+    and 'if(!deferScene)supplyCoverage();' in effects_cpp
+    and all(effects_cpp.count(call) == 2 for call in ('copyScene()', 'renderContact()', 'supplyCoverage()'))
+    and [deferred.index(s) for s in steps] == sorted(deferred.index(s) for s in steps)
+    and 'else if(linearHdr&&fold)neutralAOPending=true;' in contact_cpp)
+checks['proxy: shared effect state before early AO, delayed SDR AO and the late legacy composite'] = (
+    renderer.count('    void effectState() {') == 1 and effects_cpp.split('world->gradeScene(', 1)[0].count('effectState();') == 3
     and effects_cpp.index('effectState();') < effects_cpp.index('bindEffects(nullptr);')
     and 'D3DRS_MULTISAMPLEANTIALIAS,TRUE' in function_text(renderer, '    void effectState() {')
     and 'kAoContactBloomShader' in renderer and 'kAoContactShader' not in renderer)

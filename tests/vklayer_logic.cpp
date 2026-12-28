@@ -2,6 +2,7 @@
 // sizes, northlight.debug.ini lines, the contact AO Regs rows, draw classes and the mask rules. Built and run by tests/test_vklayer_logic.py.
 #include "vklayer_logic.h"
 #include "dynamic_depth_key.h"
+#include "wall_upload_barriers.h"
 #include "effect_row_reuse.h"
 #include "shared_quality.h"
 #include "liquid_texture_identity.h"
@@ -1647,7 +1648,7 @@ static void sharedQuality(){
         nlvk::applySharedQuality(isolated,input,dry,nlvk::Evidence::all());
         CHECK(isolated.worldFog==(input.effects&&input.worldFog));
         CHECK(isolated.celestialEffects==(input.effects&&input.celestialEffects));
-        CHECK(isolated.skyClouds==(input.effects&&input.skyClouds));
+        CHECK(!isolated.skyClouds&&!isolated.skyCloudVolume);
         CHECK(isolated.aurora==(input.effects?input.auroraStrength:0));
         CHECK(isolated.nightBrightness==(input.effects?input.nightBrightness:0));
         CHECK((isolated.strength>0)==(input.effects&&input.contactAO));
@@ -2774,12 +2775,12 @@ static void skyFrameState(){
     cloudSettings.skyParity=true;
     const auto twilightClouds=updateLayerMoonClouds(state,cloudSettings,twilightSky,10.0);
     CHECK(nearly(twilightClouds.moon[3],.5f,1e-5f));
-    // 3D volumetric clouds remain default when SkyClouds=1 under Sky evidence.
+    // Legacy opt-ins cannot enable visible clouds or suppress projected shadows.
     NorthlightQuality::Settings qSky;
     qSky.effects=1;qSky.skyClouds=1;qSky.skyCloudCoverage=50;
     AoSettings appliedSky;
     applySharedQuality(appliedSky,qSky,SharedWater{},Evidence{1u<<unsigned(Family::Sky)});
-    CHECK(appliedSky.skyClouds&&appliedSky.skyCloudVolume&&appliedSky.skyCloudCoverage==50);
+    CHECK(!appliedSky.skyClouds&&!appliedSky.skyCloudVolume&&appliedSky.skyCloudCoverage==50);
 
     // Step 5: Moon source activation, shadow_contrast clamping, rain/underwater shadow softening, and firstSource selection.
     CHECK(resolveFirstLightSource(noon)==0u);
@@ -3349,7 +3350,34 @@ static void mixedDynamicDepthBatch(){
     CHECK(registered.size()==2&&registered[0]==pipeline(1)&&registered[1]==pipeline(4));
 }
 
+static void wallBarrierScopes(){
+    constexpr VkPipelineStageFlags frag=VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+    constexpr VkPipelineStageFlags tes=VK_PIPELINE_STAGE_TESSELLATION_EVALUATION_SHADER_BIT;
+    constexpr VkPipelineStageFlags transfer=VK_PIPELINE_STAGE_TRANSFER_BIT;
+    CHECK(nlvk::wallReaderStages(frag,frag)==frag);
+    CHECK(nlvk::wallReaderStages(frag,transfer)==(frag|tes));
+    CHECK(nlvk::wallReaderStages(transfer,frag)==transfer);
+    VkMemoryBarrier2 memory[2]={};
+    memory[0].srcStageMask=memory[0].dstStageMask=frag;
+    VkDependencyInfo info={};
+    info.memoryBarrierCount=2;info.pMemoryBarriers=memory;
+    nlvk::wallUploadDependency(info,[&](const auto* dep){CHECK(dep==&info);});
+    memory[1].srcStageMask=VK_PIPELINE_STAGE_2_COPY_BIT;
+    memory[1].dstStageMask=frag;
+    VkBufferMemoryBarrier2 buffer={};
+    buffer.srcStageMask=VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT;
+    buffer.dstStageMask=VK_PIPELINE_STAGE_2_HOST_BIT;
+    info.bufferMemoryBarrierCount=1;info.pBufferMemoryBarriers=&buffer;
+    nlvk::wallUploadDependency(info,[&](const auto* dep){
+        CHECK(dep->pMemoryBarriers[0].dstStageMask==frag);
+        CHECK(dep->pMemoryBarriers[1].dstStageMask==(frag|tes));
+        CHECK(dep->pBufferMemoryBarriers[0].srcStageMask==(buffer.srcStageMask|tes));
+    });
+    CHECK(memory[1].dstStageMask==frag&&buffer.srcStageMask==VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT);
+}
+
 int main(int argc,char** argv){
+    wallBarrierScopes();
     mappedBlocks();
     gpuTimerSlots();
     hiddenWater();

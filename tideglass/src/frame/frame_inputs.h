@@ -46,6 +46,7 @@ struct FrameInputs : WaterFrameValues
     bool CameraUnderSurface() const { return (cameraInWater || cameraInSlime) && cameraWaterHeightKnown; }
     unsigned reflectionObjectCount=0;
     ReflectionObject reflectionObjects[kMaxReflectionObjects]={};
+    float causticLight[2] = {1.f, 1.f}; // Sun and moon, reset on each host frame.
     const WaterHostCausticResources* caustics = nullptr;
     const WaterHostPuddleResources* puddles = nullptr; // draw-local, never retained in a snapshot
     const GroundMap* ground = nullptr;
