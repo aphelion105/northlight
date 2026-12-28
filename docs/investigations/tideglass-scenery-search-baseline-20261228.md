@@ -1,0 +1,71 @@
+# GPU cost of the Tideglass scenery search
+
+**28 December 2026 · Baseline for the [new search data layout](../plans/tideglass-scenery-search-layout.PLAN.md)**
+
+In the Ratchet harbour, searching the world scenery for reflections costs about **1.7 ms** of GPU time per frame.
+Reflecting characters and creatures costs about 0.14 ms more. The plan stops if the scenery search costs less than
+1 ms, so the work can continue.
+
+## Results
+
+GPU time in ms of the pass that traces the reflection rays, three runs per setting:
+
+| Setting | Layer build | Run 1 | Run 2 | Run 3 | Mean | Max minus min |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Reflection source "World" | player | 2.456 | 2.731 | 2.666 | 2.617 | 0.275 |
+| On-screen reflections only (`ReflectionProducer=0`) | player | 0.509 | 0.491 | 0.496 | 0.499 | 0.017 |
+| Reflection source "World" | test | 2.348 | 2.341 | 2.367 | 2.352 | 0.026 |
+| "World" without character reflections | test | 2.256 | 2.223 | 2.167 | 2.215 | 0.089 |
+
+The log calls this pass `Tideglass actor reflection` with character reflections, `Tideglass static mirror`
+without them and `Tideglass screen reflection` for on-screen reflections only.
+
+GPU time of all Northlight passes together:
+
+| Setting | Layer build | Mean ms | Range |
+| --- | --- | ---: | --- |
+| Reflection source "World" | player | 7.424 | 7.182 to 7.616 |
+| On-screen reflections only | player | 5.208 | 5.042 to 5.346 |
+| Reflection source "World" | test | 6.931 | 6.863 to 7.018 |
+| "World" without character reflections | test | 6.731 | 6.591 to 6.878 |
+
+How the ray pass time splits:
+
+| Part | ms | Calculated from |
+| --- | ---: | --- |
+| On-screen trace | 0.50 | measured directly |
+| Scenery search | 1.72 | "World" without character reflections (test build) minus on-screen reflections only (player build) |
+| Character reflections in the ray pass | 0.14 | the two test build settings |
+
+Drawing the characters for the reflection is a separate pass, `Tideglass actor mirror`. It costs 0.05 ms.
+The scenery part also contains the check for ships, but the view has no ship.
+
+## What this means for the next measurements
+
+The plan keeps a new layout only if it saves at least 0.3 ms and more than the spread between runs. The player build
+varied by 0.275 ms between runs with identical files, which is almost as much. Its mean was also 0.27 ms above the
+test build's mean with the same settings. The cause is not known. Use more than three runs if a saving is close to
+0.3 ms.
+
+This view is cheaper than the Azeroth lake view in the plan, where the ray pass took 3.7 ms. The harbour has 327,071
+boxes in its search data and the lake had 767,725.
+
+## How it was measured
+
+- Source: commit `a6f85b80`. GPU: RTX 3080, driver 621.01. Resolution: 2560x1440.
+- Command: `scripts/benchmark_gameplay.py --case x64-vklayer --scene harbour --resolution 2560x1440 --render-profile
+  --desktop private --effects 1 --evidence-family none --shared-settings <dir>`, plus the paths of the client, the layer
+  package and the private adapter. The camera does not move. The runs went one at a time, with the settings alternated.
+- Settings: `ReflectionResolution=75`, `ReflectionSceneryDetails=1`, `ReflectionProducer=3` for "World".
+- The logs of the "World" runs show `source=world` and an active static mirror with `bytes=59374512` and
+  `reach=528 of 528`.
+- Only a layer built with `NORTHLIGHT_VKLAYER_GPU_FIXTURE` can turn off character reflections. That is the test build,
+  compiled at `-O2`. A small wrapper around the benchmark script set `NORTHLIGHT_TEST_TIDEGLASS_ACTOR_MIRROR=0` for the
+  client, because the script removes `NORTHLIGHT_*` variables that are set outside it.
+
+## Images for the before and after comparison
+
+262 images of the reflection test cases were saved from the same commit: scenery, sources, fog clouds, sampling, slime,
+actors, ships, underwater and budget. A second capture gave identical bytes for every image, so any difference
+after a layout change comes from that change. The images are local files in `out/scenery-search/images-before`, with their
+hashes in `images-before.json`. `out/scenery-search/capture_images.py <label>` makes a new set. Git ignores this folder.

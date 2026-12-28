@@ -181,7 +181,7 @@ checks. Keep it only if it helps on top of A.
 - *Try it* a lake view in game with "Reflection source" set to "World": same picture, less ray pass GPU time (after 1.3)
 - *Merge* only if layout A alone meets "Keep or drop"; otherwise hold the PR until 2.1 has measured A and B together
 
-- [ ] **1.1 Measure the baseline and cost split** — step 0, plus the "before" images from Checks
+- [x] **1.1 Measure the baseline and cost split** — step 0, plus the "before" images from Checks
   - *Done when* three runs per setting are recorded with mean and spread in a short new file in `docs/investigations/`,
     and the "before" images are saved. Stop and report if the scenery search costs less than 1 ms
   - *Commit* `Record the Tideglass scenery search baseline and cost split`
