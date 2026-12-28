@@ -1,0 +1,411 @@
+// Stock Vulkan keeps its own UNORM final pass, UI and overlays. Present on
+// the same graphics queue family renders that image into linear scRGB.
+float hdrWsiMonitor(VkSurfaceKHR surface){
+    HWND window=nullptr;
+    {
+        std::lock_guard<std::mutex> guard(overlaySurfaceLock());
+        const auto it=overlaySurfaces().find(surface);
+        if(it==overlaySurfaces().end())return 0.f;
+        window=it->second;
+    }
+    // Load the system DLL only for the monitor query, never on a frame path.
+    const HMODULE module=LoadLibraryExW(L"dxgi.dll",nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if(!module)return 0.f;
+    using CreateFactory=HRESULT(WINAPI*)(REFIID,void**);
+    const auto create=reinterpret_cast<CreateFactory>(reinterpret_cast<void*>(GetProcAddress(module,"CreateDXGIFactory1")));
+    IDXGIFactory1* factory=nullptr;
+    float peak=0.f;
+    bool active=false;
+    if(create&&SUCCEEDED(create(__uuidof(IDXGIFactory1),reinterpret_cast<void**>(&factory)))){
+        active=NorthlightHdrDisplay::advancedOutput(factory,window,peak);
+        factory->Release();
+    }
+    FreeLibrary(module);
+    // A nonzero sentinel outside the valid range asks outputNits for its
+    // unmeasured default while keeping HDR enabled on this Windows output.
+    return active?(peak>0.f?peak:1.f):0.f;
+}
+
+float hdrWsiCandidate(Device* dev,const VkSwapchainCreateInfoKHR& info){
+    const auto& wsi=dev->hdrWsi;
+    constexpr VkImageUsageFlags allowed=VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_TRANSFER_SRC_BIT|
+        VK_IMAGE_USAGE_TRANSFER_DST_BIT|VK_IMAGE_USAGE_SAMPLED_BIT;
+    if(wsi.failed||!layerHdrRequested()||!wsi.surfaceSupport||!wsi.formatProperties||!dev->getSurfaceFormats||
+       !dev->GetSwapchainImagesKHR||wsi.family==VK_QUEUE_FAMILY_IGNORED||info.flags||info.pNext||
+       info.imageArrayLayers!=1||info.imageSharingMode!=VK_SHARING_MODE_EXCLUSIVE||(info.imageUsage&~allowed)||
+       info.imageColorSpace!=VK_COLOR_SPACE_SRGB_NONLINEAR_KHR||overlayFormatKind(info.imageFormat)!=1||
+       info.compositeAlpha!=VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR||
+       info.presentMode==VK_PRESENT_MODE_SHARED_DEMAND_REFRESH_KHR||
+       info.presentMode==VK_PRESENT_MODE_SHARED_CONTINUOUS_REFRESH_KHR)return 0.f;
+    {
+        std::lock_guard<std::mutex> guard(dev->presentationLock);
+        if(wsi.current&&wsi.current!=info.oldSwapchain)return 0.f;
+    }
+    VkBool32 supported=VK_FALSE;
+    if(wsi.surfaceSupport(dev->physical,wsi.family,info.surface,&supported)!=VK_SUCCESS||!supported)return 0.f;
+    // A compute-only family may advertise present support while all game
+    // presents use the graphics family. Validate the actual queue at submit.
+    VkFormatProperties format{};
+    wsi.formatProperties(dev->physical,info.imageFormat,&format);
+    constexpr VkFormatFeatureFlags needed=VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT|VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT|
+        VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT|VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
+    if((format.optimalTilingFeatures&needed)!=needed)return 0.f;
+    uint32_t count=0;
+    if(dev->getSurfaceFormats(dev->physical,info.surface,&count,nullptr)!=VK_SUCCESS||!count||count>256)return 0.f;
+    std::vector<VkSurfaceFormatKHR> formats(count);
+    if(dev->getSurfaceFormats(dev->physical,info.surface,&count,formats.data())!=VK_SUCCESS||
+       !std::any_of(formats.begin(),formats.begin()+count,isScrgb))return 0.f;
+    return hdrWsiMonitor(info.surface);
+}
+
+void hdrWsiFree(Device* dev,HdrWsiSwap& swap){
+    const VkDevice h=dev->handle;
+    if(swap.pool)dev->DestroyCommandPool(h,swap.pool,nullptr);
+    std::lock_guard<std::mutex> guard(hostLock);
+    for(auto& image:swap.images){
+        const VkImageView view=image.frame.world.key.color;
+        hostFreeFrame(dev,image.frame);
+        if(image.timer.pool)dev->DestroyQueryPool(h,image.timer.pool,nullptr);
+        if(view)dev->DestroyImageView(h,view,nullptr);
+        hostFreeImage(dev,image.proxy);
+        if(image.done)dev->DestroySemaphore(h,image.done,nullptr);
+        if(image.fence)dev->DestroyFence(h,image.fence,nullptr);
+    }
+}
+
+bool hdrWsiBuild(Device* dev,const VkSwapchainCreateInfoKHR& info,VkSwapchainKHR chain,HdrWsiSwap& swap){
+    const VkDevice h=dev->handle;
+    uint32_t count=0;
+    if(dev->GetSwapchainImagesKHR(h,chain,&count,nullptr)!=VK_SUCCESS||!count||count>64)return false;
+    std::vector<VkImage> images(count);
+    if(dev->GetSwapchainImagesKHR(h,chain,&count,images.data())!=VK_SUCCESS||!count)return false;
+    VkCommandPoolCreateInfo pool{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+    pool.flags=VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
+    pool.queueFamilyIndex=dev->hdrWsi.family;
+    if(dev->CreateCommandPool(h,&pool,nullptr,&swap.pool)!=VK_SUCCESS)return false;
+    VkFenceCreateInfo fence{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+    VkSemaphoreCreateInfo semaphore{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+    VkImageViewCreateInfo view{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+    view.viewType=VK_IMAGE_VIEW_TYPE_2D;
+    view.format=VK_FORMAT_R16G16B16A16_SFLOAT;
+    view.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
+    swap.images.resize(count);
+    for(uint32_t i=0;i<count;++i){
+        auto& image=swap.images[i];
+        auto& f=image.frame;
+        f.presentationTimer=&image.timer;
+        auto& w=f.world;
+        w.key.w=info.imageExtent.width;
+        w.key.h=info.imageExtent.height;
+        w.key.area=w.area={{0,0},info.imageExtent};
+        w.key.colorLayout=w.colorLayout=VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        w.colorFormat=view.format;
+        view.image=w.colorImage=images[i];
+        if(!hostImage(dev,w.key.w,w.key.h,info.imageFormat,image.proxy,info.imageUsage|VK_IMAGE_USAGE_SAMPLED_BIT)||
+           dev->CreateImageView(h,&view,nullptr,&w.key.color)!=VK_SUCCESS||
+           !hostCreateRegs(dev,f.regs,f.regsMemory)||
+           !overlayCommandBuffer(dev,swap.pool,image.command)||
+           dev->CreateFence(h,&fence,nullptr,&image.fence)!=VK_SUCCESS||
+           dev->CreateSemaphore(h,&semaphore,nullptr,&image.done)!=VK_SUCCESS)return false;
+        w.key.owner=image.command;
+        f.ok=true;
+    }
+    return true;
+}
+
+VkResult hdrWsiCreate(Device* dev,const VkSwapchainCreateInfoKHR& info,const VkAllocationCallbacks* alloc,VkSwapchainKHR* out,VkSurfaceFormatKHR& surface){
+    auto& wsi=dev->hdrWsi;
+    float peak=hdrWsiCandidate(dev,info);
+    if(peak>0.f){
+        std::lock_guard<std::mutex> guard(hostLock);
+        if(!hostInit(dev))peak=0.f;
+    }
+    if(peak>0.f&&wsi.multipleQueues&&!wsi.timeline.load()){
+        const VkSemaphoreTypeCreateInfo type{VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO,nullptr,VK_SEMAPHORE_TYPE_TIMELINE,0};
+        const VkSemaphoreCreateInfo create{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO,&type};
+        VkSemaphore timeline=VK_NULL_HANDLE,empty=VK_NULL_HANDLE;
+        if(dev->CreateSemaphore(dev->handle,&create,nullptr,&timeline)!=VK_SUCCESS)peak=0.f;
+        else if(!wsi.timeline.compare_exchange_strong(empty,timeline))dev->DestroySemaphore(dev->handle,timeline,nullptr);
+    }
+    if(info.oldSwapchain){
+        std::lock_guard<std::mutex> guard(dev->presentationLock);
+        if(wsi.current==info.oldSwapchain){wsi.current=VK_NULL_HANDLE;wsi.peak=0.f;}
+    }
+    if(peak<=0.f)return dev->CreateSwapchainKHR(dev->handle,&info,alloc,out);
+    auto real=info;
+    real.imageFormat=VK_FORMAT_R16G16B16A16_SFLOAT;
+    real.imageColorSpace=VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT;
+    real.imageUsage=VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+    VkSwapchainKHR chain=VK_NULL_HANDLE;
+    const VkResult made=dev->CreateSwapchainKHR(dev->handle,&real,alloc,&chain);
+    if(made==VK_SUCCESS){
+        auto swap=std::make_unique<HdrWsiSwap>();
+        swap->peak=peak;
+        if(hdrWsiBuild(dev,info,chain,*swap)){
+            {
+                std::lock_guard<std::mutex> guard(objectLock);
+                for(const auto& image:swap->images)wsi.proxies.insert(image.proxy.image);
+                wsi.hasProxies=true;
+            }
+            logf("HDR WSI scRGB active %ux%u images=%zu proxy=%d displayPeak=%.1f",info.imageExtent.width,
+                 info.imageExtent.height,swap->images.size(),int(info.imageFormat),peak);
+            {
+                std::lock_guard<std::mutex> guard(dev->presentationLock);
+                wsi.swaps.emplace(chain,std::move(swap));
+                wsi.current=chain;
+                wsi.peak=peak;
+            }
+            surface={real.imageFormat,real.imageColorSpace};
+            *out=chain;
+            return VK_SUCCESS;
+        }
+        hdrWsiFree(dev,*swap);
+        dev->DestroySwapchainKHR(dev->handle,chain,alloc);
+    }else if(made==VK_ERROR_DEVICE_LOST||made==VK_ERROR_SURFACE_LOST_KHR||made==VK_ERROR_OUT_OF_DATE_KHR)return made;
+    // oldSwapchain was retired by the first driver call, even on failure.
+    auto fallback=info;
+    fallback.oldSwapchain=VK_NULL_HANDLE;
+    logf("HDR WSI unavailable, retrying SDR (create result %d)",int(made));
+    return dev->CreateSwapchainKHR(dev->handle,&fallback,alloc,out);
+}
+
+void hdrWsiSwapchainGone(Device* dev,VkSwapchainKHR chain){
+    auto& wsi=dev->hdrWsi;
+    std::unique_ptr<HdrWsiSwap> swap;
+    {
+        std::lock_guard<std::mutex> guard(dev->presentationLock);
+        const auto it=wsi.swaps.find(chain);
+        if(it==wsi.swaps.end())return;
+        swap=std::move(it->second);
+        wsi.swaps.erase(it);
+        if(wsi.current==chain){wsi.current=VK_NULL_HANDLE;wsi.peak=0.f;}
+    }
+    {
+        std::lock_guard<std::mutex> guard(objectLock);
+        for(const auto& image:swap->images)wsi.proxies.erase(image.proxy.image);
+        wsi.hasProxies=!wsi.proxies.empty();
+    }
+    hdrWsiFree(dev,*swap);
+}
+
+void hdrWsiDeviceGone(Device* dev){
+    auto& wsi=dev->hdrWsi;
+    if(wsi.swaps.empty()&&wsi.passes.empty()&&!wsi.timeline.load())return;
+    dev->DeviceWaitIdle(dev->handle);
+    for(auto& entry:wsi.swaps){
+        overlaySwapchainGone(dev,entry.first);
+        hdrWsiFree(dev,*entry.second);
+    }
+    for(auto& entry:wsi.passes)dev->DestroyRenderPass(dev->handle,entry.second,nullptr);
+    if(const auto timeline=wsi.timeline.load())dev->DestroySemaphore(dev->handle,timeline,nullptr);
+    wsi.swaps.clear();
+    wsi.passes.clear();
+}
+
+bool hdrWsiProxy(Device* dev,VkSwapchainKHR chain){
+    std::lock_guard<std::mutex> guard(dev->presentationLock);
+    return dev->hdrWsi.swaps.count(chain)!=0;
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL GetSwapchainImagesKHR(VkDevice device,VkSwapchainKHR chain,uint32_t* count,VkImage* images){
+    auto* dev=deviceOf(device);
+    {
+        std::lock_guard<std::mutex> guard(dev->presentationLock);
+        const auto it=dev->hdrWsi.swaps.find(chain);
+        if(it!=dev->hdrWsi.swaps.end()){
+            const auto& slots=it->second->images;
+            const uint32_t size=uint32_t(slots.size());
+            *count=images?std::min(*count,size):size;
+            if(images)for(uint32_t i=0;i<*count;++i)images[i]=slots[i].proxy.image;
+            return *count<size?VK_INCOMPLETE:VK_SUCCESS;
+        }
+    }
+    return dev->GetSwapchainImagesKHR(device,chain,count,images);
+}
+
+// Called only after the existing submission fence signals. Never wait for a
+// query or read one from a recording that did not make it onto the queue.
+void hdrWsiHarvest(Device* dev,const HdrWsiTimer& timer){
+    if(!timer.count||nlvk::freshGpuMs(0,timer.issuedAt,GetTickCount64())<0)return;
+    uint64_t ticks[2*HdrWsiTimer::Capacity];
+    const VkResult result=dev->GetQueryPoolResults(dev->handle,timer.pool,0,2*timer.count,
+        sizeof ticks,ticks,sizeof ticks[0],VK_QUERY_RESULT_64_BIT);
+    std::lock_guard<std::mutex> guard(hostLock);
+    auto& output=dev->hdrWsi.timings;
+    output.partial|=timer.overflow||result!=VK_SUCCESS;
+    if(result!=VK_SUCCESS)return;
+    const auto& clock=dev->host.timer;
+    for(unsigned i=0;i<timer.count;++i){
+        const double ms=double((ticks[2*i+1]-ticks[2*i])&clock.mask)*clock.msPerTick;
+        output.add(nlvk::Family::Hdr,timer.names[i],-1,ms);
+    }
+}
+
+void hdrWsiStartTimer(Device* dev,HdrWsiImage& slot,bool active){
+    auto& timer=slot.timer;
+    timer.issuedAt=0;timer.count=0;timer.overflow=false;
+    if(!active||dev->host.timer.msPerTick<=0)return;
+    if(!timer.attempted){
+        timer.attempted=true;
+        VkQueryPoolCreateInfo info{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+        info.queryType=VK_QUERY_TYPE_TIMESTAMP;info.queryCount=2*HdrWsiTimer::Capacity;
+        if(dev->CreateQueryPool(dev->handle,&info,nullptr,&timer.pool)!=VK_SUCCESS)timer.pool=VK_NULL_HANDLE;
+    }
+    if(!timer.pool)return;
+    dev->CmdResetQueryPool(slot.command,timer.pool,0,2*HdrWsiTimer::Capacity);
+    timer.issuedAt=GetTickCount64();
+}
+
+VkResult hdrWsiRecord(Device* dev,HdrWsiImage& slot,float peak){
+    const VkDevice h=dev->handle;
+    const VkCommandBuffer cb=slot.command;
+    const bool active=NorthlightPerformance::store().active();
+    if(slot.submitted){
+        const VkResult waited=dev->WaitForFences(h,1,&slot.fence,VK_TRUE,UINT64_MAX);
+        if(waited!=VK_SUCCESS)return waited;
+        slot.submitted=false;
+        if(active)hdrWsiHarvest(dev,slot.timer);
+    }
+    VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+    begin.flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    VkResult result=dev->ResetCommandBuffer(cb,0);
+    if(result==VK_SUCCESS)result=dev->BeginCommandBuffer(cb,&begin);
+    if(result!=VK_SUCCESS)return result;
+    hdrWsiStartTimer(dev,slot,active);
+    VkImageMemoryBarrier barriers[2]{};
+    for(auto& barrier:barriers){
+        barrier.sType=VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+        barrier.srcQueueFamilyIndex=barrier.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
+        barrier.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
+    }
+    auto& proxy=barriers[0];
+    auto& display=barriers[1];
+    proxy.image=slot.proxy.image;
+    proxy.oldLayout=VK_IMAGE_LAYOUT_GENERAL;
+    proxy.newLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    proxy.srcAccessMask=VK_ACCESS_MEMORY_WRITE_BIT;
+    proxy.dstAccessMask=VK_ACCESS_SHADER_READ_BIT;
+    display.image=slot.frame.world.colorImage;
+    display.oldLayout=VK_IMAGE_LAYOUT_UNDEFINED;
+    display.newLayout=VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    display.dstAccessMask=VK_ACCESS_COLOR_ATTACHMENT_READ_BIT|VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    constexpr VkPipelineStageFlags stages=VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT|VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+    dev->CmdPipelineBarrier(cb,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,stages,0,0,nullptr,0,nullptr,2,barriers);
+    {
+        EffectCpuScope cpu(dev,active);
+        const nlvk::CpuFamilyScope family(nlvk::Family::Hdr,"HDR presentation preparation");
+        if(!recordHdrOutput(dev,cb,slot.frame,slot.proxy,peak))return VK_ERROR_INITIALIZATION_FAILED;
+    }
+    proxy.oldLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    proxy.newLayout=VK_IMAGE_LAYOUT_GENERAL;
+    proxy.srcAccessMask=VK_ACCESS_SHADER_READ_BIT;
+    proxy.dstAccessMask=VK_ACCESS_MEMORY_READ_BIT|VK_ACCESS_MEMORY_WRITE_BIT;
+    display.oldLayout=VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    display.newLayout=VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+    display.srcAccessMask=VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    display.dstAccessMask=0;
+    dev->CmdPipelineBarrier(cb,stages,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,0,0,nullptr,0,nullptr,2,barriers);
+    return dev->EndCommandBuffer(cb);
+}
+
+bool hdrWsiGraphicsQueue(Device* dev,VkQueue queue){
+    if(!dev->overlay)return false;
+    std::lock_guard<std::mutex> guard(dev->overlay->lock);
+    const auto q=dev->overlay->queueFamily.find(queue);
+    return q!=dev->overlay->queueFamily.end()&&q->second==dev->hdrWsi.family;
+}
+
+// The game's present waits make its world and UI writes visible to our
+// shader. For the reverse dependency, a world submit on another queue must
+// wait until this shader has finished reading the shared pre-interface pair.
+// Caller owns an HdrWsiTurn through successful submission and publication.
+VkResult hdrWsiWait(Device* dev,VkQueue queue){
+    auto& wsi=dev->hdrWsi;
+    const auto semaphore=wsi.timeline.load();
+    if(!semaphore||!wsi.lastRead||wsi.lastQueue==queue)return VK_SUCCESS;
+    if(!hdrWsiGraphicsQueue(dev,queue))return VK_ERROR_INITIALIZATION_FAILED;
+    const VkPipelineStageFlags stage=VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+    VkTimelineSemaphoreSubmitInfo timeline{VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO};
+    timeline.waitSemaphoreValueCount=1;
+    timeline.pWaitSemaphoreValues=&wsi.lastRead;
+    VkSubmitInfo wait{VK_STRUCTURE_TYPE_SUBMIT_INFO,&timeline};
+    wait.waitSemaphoreCount=1;
+    wait.pWaitSemaphores=&semaphore;
+    wait.pWaitDstStageMask=&stage;
+    return dev->QueueSubmit(queue,1,&wait,VK_NULL_HANDLE);
+}
+
+VkResult hdrWsiPresent(Device* dev,VkQueue queue,const VkPresentInfoKHR* info){
+    auto& wsi=dev->hdrWsi;
+    if(!wsi.hasProxies)return dev->QueuePresentKHR(queue,info);
+    HdrWsiTurn order(wsi,true);
+    VkPresentInfoKHR present=*info;
+    bool converted=false;
+    for(uint32_t i=0;i<info->swapchainCount;++i){
+        HdrWsiSwap* swap=nullptr;
+        {
+            std::lock_guard<std::mutex> guard(dev->presentationLock);
+            const auto it=wsi.swaps.find(info->pSwapchains[i]);
+            if(it==wsi.swaps.end())continue;
+            // The application externally synchronizes the swapchain and queue.
+            swap=it->second.get();
+        }
+        const auto index=info->pImageIndices[i];
+        const std::vector<VkPipelineStageFlags> waits(present.waitSemaphoreCount,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
+        VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+        submit.waitSemaphoreCount=present.waitSemaphoreCount;
+        submit.pWaitSemaphores=present.pWaitSemaphores;
+        submit.pWaitDstStageMask=waits.data();
+        VkResult result=VK_ERROR_INITIALIZATION_FAILED;
+        if(hdrWsiGraphicsQueue(dev,queue)&&index<swap->images.size()){
+            auto& slot=swap->images[index];
+            result=hdrWsiWait(dev,queue);
+            if(result==VK_SUCCESS)result=hdrWsiRecord(dev,slot,swap->peak);
+            if(result==VK_SUCCESS)result=dev->ResetFences(dev->handle,1,&slot.fence);
+            if(result==VK_SUCCESS){
+                const VkSemaphore signals[]={slot.done,wsi.timeline.load()};
+                const uint64_t values[]={0,wsi.lastRead+1};
+                VkTimelineSemaphoreSubmitInfo timeline{VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO};
+                submit.commandBufferCount=1;
+                submit.pCommandBuffers=&slot.command;
+                submit.signalSemaphoreCount=signals[1]?2:1;
+                submit.pSignalSemaphores=signals;
+                if(signals[1]){
+                    timeline.signalSemaphoreValueCount=2;
+                    timeline.pSignalSemaphoreValues=values;
+                    submit.pNext=&timeline;
+                }
+                result=dev->QueueSubmit(queue,1,&submit,slot.fence);
+                if(result==VK_SUCCESS&&signals[1]){
+                    wsi.lastQueue=queue;
+                    wsi.lastRead=values[1];
+                }
+            }
+            if(result==VK_SUCCESS){
+                slot.submitted=true;
+                converted=true;
+                present.waitSemaphoreCount=1;
+                present.pWaitSemaphores=&slot.done;
+                continue;
+            }
+        }
+        // Never show an unconverted image. Consume the incoming wait as a
+        // failed present would and let the client rebuild an SDR swapchain.
+        logf("HDR WSI conversion failed (result %d), requesting SDR recreation",int(result));
+        wsi.failed=true;
+        if(result!=VK_ERROR_DEVICE_LOST){
+            submit.pNext=nullptr;
+            submit.commandBufferCount=submit.signalSemaphoreCount=0;
+            submit.pCommandBuffers=nullptr;
+            submit.pSignalSemaphores=nullptr;
+            const VkResult consumed=dev->QueueSubmit(queue,1,&submit,VK_NULL_HANDLE);
+            result=consumed==VK_SUCCESS?VK_ERROR_OUT_OF_DATE_KHR:consumed;
+        }
+        if(info->pResults)std::fill_n(info->pResults,info->swapchainCount,result);
+        stockHdrPresentEnded(dev,result);
+        return result;
+    }
+    const VkResult result=dev->QueuePresentKHR(queue,&present);
+    if(converted)stockHdrPresentEnded(dev,result);
+    return result;
+}

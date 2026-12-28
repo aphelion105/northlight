@@ -6,7 +6,7 @@
 #include "hdr_units.h"
 #include "wide_bloom_layout.h"
 
-// Shared by the D3D9 proxies, D3D11 and source-linked Vulkan. The hosts own
+// Shared by the D3D9 proxies, D3D11 and both Vulkan paths. The hosts own
 // the clock, world observations, target lifetimes and draw submission.
 namespace NorthlightHdrPipeline {
 using Values=std::array<float,NorthlightHdrSettingsContract::Count>;

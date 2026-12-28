@@ -2,7 +2,7 @@
 // Included by vk_layer_northlight.cpp inside its anonymous namespace, after the effect host (deviceMemoryType).
 // Draws the shared ImGui settings panel (src/overlay) into the presented swapchain image. The panel hands this
 // file its draw lists through NorthlightNativeClient::VulkanSettingsHost (overlayHost):
-//   - per swapchain: a render pass (LOAD/STORE, the image stays PRESENT_SRC_KHR), one image view + framebuffer, command
+//   - per swapchain: a render pass (LOAD/STORE, PRESENT_SRC_KHR or the HDR proxy's GENERAL), one image view + framebuffer, command
 //     buffer, fence, semaphore and vertex/index arena per swapchain image, and a pipeline for the swapchain format;
 //   - overlayPresent() is QueuePresentKHR's hook: when the draw callback recorded something it submits the command
 //     buffer on the present queue (waiting on the present's semaphores, signalling ours) and presents waiting on ours
@@ -524,10 +524,10 @@ bool overlayWindowOf(Device* dev,const VkPresentInfoKHR* info,HWND& hwnd,VkExten
 }
 
 // QueuePresentKHR. `draw` (the panel session, step 9) calls the host callbacks for the first overlay-capable
-// swapchain of the present; with no `draw` or nothing drawn the present goes through untouched.
+// swapchain of the present. The HDR conversion follows the panel draw, including when the panel is closed.
 VkResult overlayPresent(Device* dev,VkQueue queue,const VkPresentInfoKHR* info,const OverlayDrawFn& draw=OverlayDrawFn()){
     auto* o=dev->overlay;
-    if(!draw||!o||o->disabled||!info->swapchainCount)return dev->QueuePresentKHR(queue,info);
+    if(!draw||!o||o->disabled||!info->swapchainCount)return hdrWsiPresent(dev,queue,info);
     std::lock_guard<std::mutex> frame(o->frameLock);
     OverlaySwap* swap=nullptr;VkSwapchainKHR chain=VK_NULL_HANDLE;uint32_t image=0,family=0;
     {
@@ -539,29 +539,30 @@ VkResult overlayPresent(Device* dev,VkQueue queue,const VkPresentInfoKHR* info,c
             swap=s->second.get();chain=info->pSwapchains[i];image=info->pImageIndices[i];family=q->second;
         }
     }
-    if(!swap)return dev->QueuePresentKHR(queue,info);
+    if(!swap)return hdrWsiPresent(dev,queue,info);
     if(!swap->built){
         swap->built=true;   // one try: a failure disables the overlay
         auto& t=swap->target;
-        t.format=swap->format;t.extent=swap->extent;t.family=family;t.layout=VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+        t.format=swap->format;t.extent=swap->extent;t.family=family;
+        t.layout=hdrWsiProxy(dev,chain)?VK_IMAGE_LAYOUT_GENERAL:VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
         uint32_t count=0;
         std::vector<VkImage> images;
-        VkResult r=dev->GetSwapchainImagesKHR(dev->handle,chain,&count,nullptr);
+        VkResult r=GetSwapchainImagesKHR(dev->handle,chain,&count,nullptr);
         if(r==VK_SUCCESS){
             images.resize(count);
-            r=dev->GetSwapchainImagesKHR(dev->handle,chain,&count,images.data());
+            r=GetSwapchainImagesKHR(dev->handle,chain,&count,images.data());
         }
         if(r!=VK_SUCCESS||images.empty()||family>=o->graphicsFamily.size()||!o->graphicsFamily[family]||!overlayDeviceReady(dev)||
            !overlayTargetBuild(dev,t,images)){
             overlayDisable(dev,"swapchain objects failed",r);
-            return dev->QueuePresentKHR(queue,info);
+            return hdrWsiPresent(dev,queue,info);
         }
         logf("OVERLAY ready: %ux%u format=%d images=%zu",t.extent.width,t.extent.height,int(t.format),images.size());
     }
-    if(o->disabled||family!=swap->target.family||!overlayFrameBegin(dev,swap->target,queue,image))return dev->QueuePresentKHR(queue,info);
+    if(o->disabled||family!=swap->target.family||!overlayFrameBegin(dev,swap->target,queue,image))return hdrWsiPresent(dev,queue,info);
     draw(swap->hwnd,swap->extent.width,swap->extent.height);
     const VkCommandBuffer cb=overlayFrameEnd();
-    if(!cb)return dev->QueuePresentKHR(queue,info);
+    if(!cb)return hdrWsiPresent(dev,queue,info);
     auto& slot=swap->target.slots[image];
     const std::vector<VkPipelineStageFlags> stages(info->waitSemaphoreCount,VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT);
     VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
@@ -569,11 +570,11 @@ VkResult overlayPresent(Device* dev,VkQueue queue,const VkPresentInfoKHR* info,c
     si.commandBufferCount=1;si.pCommandBuffers=&cb;si.signalSemaphoreCount=1;si.pSignalSemaphores=&slot.done;
     VkResult r=dev->ResetFences(dev->handle,1,&slot.fence);
     if(r==VK_SUCCESS)r=dev->QueueSubmit(queue,1,&si,slot.fence);
-    if(r!=VK_SUCCESS){overlayDisable(dev,"queue submit failed",r);return dev->QueuePresentKHR(queue,info);}
+    if(r!=VK_SUCCESS){overlayDisable(dev,"queue submit failed",r);return hdrWsiPresent(dev,queue,info);}
     slot.submitted=true;
     VkPresentInfoKHR ours=*info;
     ours.waitSemaphoreCount=1;ours.pWaitSemaphores=&slot.done;
-    return dev->QueuePresentKHR(queue,&ours);
+    return hdrWsiPresent(dev,queue,&ours);
 }
 
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE

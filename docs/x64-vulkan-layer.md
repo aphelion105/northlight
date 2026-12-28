@@ -36,6 +36,34 @@ SET gxDxgiPresent "0"
 If the game is open, enter `/console gxDxgiPresent 0` in the game
 console.
 
+## Experimental HDR presentation
+
+Enable Windows HDR on the monitor that contains the game window. Start the
+Vulkan launcher with `-Evidence Hdr` or set `NORTHLIGHT_VKLAYER_EVIDENCE=Hdr`
+in the process environment. Set `ExperimentalHDR=1` in the `[Renderer]`
+section of `northlight-renderer.ini` and use the native Vulkan presentation
+path described above. Restart after changing output mode. The diagnostics
+log reports `HDR WSI scRGB active` on successful setup and `HDR stock world`
+on the first world capture. A compatible FP16 format alone does not establish
+that Windows HDR is active.
+
+The layer keeps the app's single-layer UNORM image format and gives it one
+proxy per swapchain image. The real surface must advertise FP16 extended
+linear sRGB. Unsupported surfaces retain the original output. Multiple
+graphics queues require one graphics family and timeline semaphore support.
+The layer presents scRGB only. HDR10 output and in-game calibration patterns
+are unavailable here.
+
+The shared composite writes local lights, GI and shadows to FP16. An encoded
+copy keeps subsequent world effects and client draws compatible. The layer
+compares that copy against the completed pre-interface scene to attenuate
+light when later effects darken its receiver. Bloom and automatic exposure
+use the linear scene. The panel and game UI use independent UI white. The
+stock renderer supplies no reliable UI transmission texture, so the final
+pass estimates coverage from colour changes. Coloured translucent overlays,
+unchanged foreground colours and game gamma adjustments can be ambiguous.
+Menus without a world capture use the UI transfer throughout.
+
 ## Settings
 
 The layer takes its feature settings from the same files as the x64 D3D9
@@ -73,7 +101,7 @@ proxy, through the same settings service, and no longer from `northlight.debug.i
   Fog and atmosphere (World Fog, regional fog, fog clouds,
   god rays, lamp and equipment fog, spell fog), Directional shadows (only while the
   game’s shadow quality is 0), Local lights, GI, Screen weather and Tideglass. The
-  remaining gated effects are WMO cavity and terrain weather (Materials).
+  remaining gated effects include WMO cavity, terrain weather and HDR presentation.
   A gated effect stays off whatever the files say until its family is accepted
   in the [parity tracker](x64-vulkan-parity.md). To test one before then, set
   `NORTHLIGHT_VKLAYER_EVIDENCE=1` for every family, or a comma-separated list
@@ -99,7 +127,7 @@ proxy, through the same settings service, and no longer from `northlight.debug.i
   Ctrl+Shift+F12 cycles the layer debug view. Ctrl+Shift+F9 still requests a
   capture. The panel is drawn just before present, on 8-bit UNORM and sRGB
   swapchains (`B8G8R8A8` or `R8G8B8A8` with `VK_COLOR_SPACE_SRGB_NONLINEAR_KHR`);
-  float (scRGB) and other colour-space swapchains get no panel.
+  the HDR path draws the panel on its 8-bit proxy before scRGB conversion.
 - **`GpuBudgetMs`.** The layer bounds its own passes with the D3D9 budget
   controller. Tideglass reflections trace at 75% resolution or less at level 2,
   and 50% or less at level 3. Level 3 also marches the atmosphere volume in 40
@@ -227,7 +255,7 @@ Working:
 - **Presentation diagnostics.** The log records the formats exposed to the
   stock Vulkan instance and each swapchain's first successful Present. The
   `scrgb` field requires both an FP16 image format and extended linear sRGB
-  colour space. The stock client's chosen swapchain settings pass through.
+  colour space. The log reports the physical swapchain after HDR negotiation.
 - **Wall displacement.** Ctrl+Shift+F10 leaves startup-created wall pipelines active.
   Set `Effects = 1`, `AutoBump = 1` and `AutoBumpWalls = 3`
   and restart the game. The layer subdivides compatible opaque WMO surfaces

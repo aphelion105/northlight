@@ -14,6 +14,15 @@ static NorthlightSettings::Field field(unsigned file, const char* key) {
 }
 
 int main() {
+    const auto hdr = nlvk::parseEvidence("Hdr", nullptr);
+    for (const char* key : {"ExperimentalHDR", "HDRPaperWhite", "HDRUIWhite", "HDRMaxNits", "HDRPeakMode",
+                            "HDRContrast", "HDRExposure", "HDRExposureMode", "HDRLegacyExpansion",
+                            "HDRAutoMinEV", "HDRAutoMaxEV", "HDRLightAdaptation", "HDRDarkAdaptation"}) {
+        auto setting = field(1, key);
+        CHECK(!nlvk::availableLayerSetting(setting, {}));
+        CHECK(nlvk::availableLayerSetting(setting, hdr));
+        if (setting.key == "ExperimentalHDR") CHECK(setting.apply == NorthlightSettings::ApplyMode::Restart);
+    }
     auto hiddenKey = field(1, "NativeMoreLights");
     CHECK(!nlvk::availableLayerSetting(hiddenKey, nlvk::Evidence::all()));
     CHECK(hiddenKey.hidden);

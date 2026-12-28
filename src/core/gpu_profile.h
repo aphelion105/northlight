@@ -10,6 +10,18 @@
 // handler, flushes the GPU, or waits for a query. GPU timestamps measure elapsed
 // command-stream intervals, including stalls; they are not CPU execution times.
 class NorthlightGpuProfile {
+public:
+    // The live monitor observes the existing pass boundaries without enabling
+    // diagnostic capture. Its separate ring consumes only the leaf intervals.
+    struct PassObserver {
+        virtual ~PassObserver()=default;
+        virtual void stage(const char* label)=0;
+        virtual void resolved(uint64_t frame,const char (*labels)[40],const uint64_t* ticks,
+                              unsigned marks,uint64_t frequency,bool overflow)=0;
+    };
+    void observeStages(PassObserver* observer){stages_=observer;}
+private:
+    PassObserver *stages_=nullptr,*collector_=nullptr;
     // 0.3.149: 20 marks (was 16): room for DiagReplayProbe's SunNearLoop/ReplayProbe with both sources active.
     // 0.3.201 (task 18): 24 marks: the AOBlur pass adds one, and a folded frame the world did not composite adds AOComposite.
     // 0.3.209 (task 29): 32 marks: SunActor/MoonActor, ActorTiles, ActorShadow, WorldNormals and SunNearReplays/MoonNearReplays.
@@ -17,7 +29,8 @@ class NorthlightGpuProfile {
     // Task 45: PreCelestial (renderer.cpp) closes the rain/water mask preparation before the celestial passes; the worst case still fits 40.
     // AOBlurSetup and FogBlur split existing intervals without adding draws.
     // HDR decode and celestial work must not be billed to WorldSetup.
-    static constexpr unsigned RingSize=6,MaxMarks=56,StampCount=MaxMarks+2;
+    // A monitor frame can also include HDR, overlay and gaps around game draws.
+    static constexpr unsigned RingSize=6,MaxMarks=56,MonitorMarks=88,StampCount=MonitorMarks+2;
     static constexpr uint64_t SamplePeriod=120;
     struct Aggregate { char label[40]={}; unsigned begin=0,end=0; };
     // Independent inner timestamps preserve the original pass boundaries and
@@ -48,7 +61,7 @@ class NorthlightGpuProfile {
         IDirect3DQuery9* stamps[StampCount]={};
         IDirect3DQuery9* frequency=nullptr;
         IDirect3DQuery9* disjoint=nullptr;
-        char labels[MaxMarks+1][40]={};
+        char labels[MonitorMarks+1][40]={};
         Aggregate aggregates[2];
         uint64_t frame=0,submission[StampCount]={};
         unsigned marks=0,aggregateCount=0;
@@ -77,7 +90,7 @@ class NorthlightGpuProfile {
         }
     }
     void disable(const char* operation,HRESULT hr){
-        if(!disabled_)logf("%s disabled: %s HRESULT=0x%08lx (rendering unaffected)",prefix_,operation,static_cast<unsigned long>(static_cast<uint32_t>(hr)));
+        if(!disabled_&&!collector_)logf("%s disabled: %s HRESULT=0x%08lx (rendering unaffected)",prefix_,operation,static_cast<unsigned long>(static_cast<uint32_t>(hr)));
         disabled_=true;releaseAll();
     }
     bool create(D3DQUERYTYPE type,IDirect3DQuery9** output){
@@ -162,7 +175,12 @@ class NorthlightGpuProfile {
         // unsigned durations that would incorrectly implicate a rendering pass.
         const unsigned intervals=s.marks+1;
         for(unsigned i=0;i<intervals;++i)if(ticks[i+1]<ticks[i]){
-            logf("%s frame=%llu discarded: nonmonotonic timestamps",prefix_,static_cast<unsigned long long>(s.frame));return;
+            if(!collector_)logf("%s frame=%llu discarded: nonmonotonic timestamps",prefix_,static_cast<unsigned long long>(s.frame));
+            return;
+        }
+        if(collector_){
+            collector_->resolved(s.frame,s.labels,ticks,s.marks,frequency,s.overflow);
+            return;
         }
         char line[1536];
         int wrote=std::snprintf(line,sizeof line,"%s frame=%llu total=%.3fms",
@@ -194,8 +212,9 @@ class NorthlightGpuProfile {
         }
     }
 public:
-    explicit NorthlightGpuProfile(IDirect3DDevice9* device,const char* prefix="GPU profile",unsigned marks=MaxMarks)
-        :device_(device),disabled_(!device),maxMarks_(marks<MaxMarks?marks:MaxMarks){
+    explicit NorthlightGpuProfile(IDirect3DDevice9* device,const char* prefix="GPU profile",unsigned marks=MaxMarks,
+                                  PassObserver* collector=nullptr)
+        :collector_(collector),device_(device),disabled_(!device),maxMarks_(collector?MonitorMarks:marks<MaxMarks?marks:MaxMarks){
         std::snprintf(prefix_,sizeof prefix_,"%s",prefix?prefix:"GPU profile");
     }
     NorthlightGpuProfile(const NorthlightGpuProfile&)=delete;
@@ -281,6 +300,7 @@ public:
     // An optional aggregate covers the last span intervals, including this one,
     // using their existing timestamps. The two aggregates cover fog and world composition.
     void mark(const char* name,const char* aggregate=nullptr,unsigned span=0){
+        if(stages_)stages_->stage(name);
         if(active_<0||disabled_)return;
         Slot& s=slots_[active_];
         if(s.marks>=maxMarks_){s.overflow=true;return;}
@@ -315,12 +335,12 @@ public:
             HRESULT hr=s.disjoint->GetData(&disjoint,sizeof disjoint,0);
             if(hr==S_FALSE)continue;
             if(FAILED(hr)){disable("disjoint read",hr);return;}
-            if(disjoint){logf("%s frame=%llu discarded: disjoint timestamp interval",prefix_,static_cast<unsigned long long>(s.frame));s.pending=false;continue;}
+            if(disjoint){if(!collector_)logf("%s frame=%llu discarded: disjoint timestamp interval",prefix_,static_cast<unsigned long long>(s.frame));s.pending=false;continue;}
             uint64_t frequency=0;
             hr=s.frequency->GetData(&frequency,sizeof frequency,0);
             if(hr==S_FALSE)continue;
             if(FAILED(hr)){disable("frequency read",hr);return;}
-            if(!frequency){logf("%s frame=%llu discarded: zero timestamp frequency",prefix_,static_cast<unsigned long long>(s.frame));s.pending=false;continue;}
+            if(!frequency){if(!collector_)logf("%s frame=%llu discarded: zero timestamp frequency",prefix_,static_cast<unsigned long long>(s.frame));s.pending=false;continue;}
             uint64_t ticks[StampCount]={};bool complete=true;
             for(unsigned i=0;i<s.marks+2;++i){
                 hr=s.stamps[i]->GetData(&ticks[i],sizeof ticks[i],0);

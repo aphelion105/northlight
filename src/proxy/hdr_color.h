@@ -12,7 +12,7 @@
 
 namespace NorthlightHdr {
 class Color {
-    struct Entry {IDirect3DPixelShader9* original=nullptr;IDirect3DPixelShader9* shader[4]{};bool attempted[4]{};};
+    struct Entry {IDirect3DPixelShader9* original=nullptr;IDirect3DPixelShader9* shader[5]{};bool attempted[5]{};};
     std::unordered_map<IDirect3DPixelShader9*,Entry> shaderBanks[2];
     IDirect3DPixelShader9* world=nullptr;
     IDirect3DPixelShader9* fixedUi=nullptr;IDirect3DPixelShader9* multiFixedUi=nullptr;IDirect3DPixelShader9* diffuseUi=nullptr;IDirect3DPixelShader9* multiFixedSky=nullptr;IDirect3DPixelShader9* fixedAdditive=nullptr;
@@ -102,7 +102,7 @@ public:
         return drawQuad(d,desc.Width,desc.Height);
     }
     IDirect3DPixelShader9* replacement(IDirect3DDevice9* d,IDirect3DPixelShader9* original,float uiWhite,unsigned variant){
-        if(!original||variant>3||(variant==3&&uiWhite!=NorthlightHdrPipeline::ScRgbWhite))return nullptr;
+        if(!original||variant>4||(variant>=3&&uiWhite!=NorthlightHdrPipeline::ScRgbWhite))return nullptr;
         // World/sky radiance and UI white alternate every frame. Retain both
         // scales; a live UI adjustment invalidates only its own bounded bank.
         auto& shaders=shaderBanks[uiWhite==NorthlightHdrPipeline::ScRgbWhite?0:1];
@@ -121,8 +121,10 @@ public:
         NorthlightParticleLightProof::Pixel proof;
         if(particle&&!NorthlightParticleLightProof::compilePixel(code.data(),code.size(),proof))return nullptr;
         const bool sm2=code[0]==0xffff0200;
-        const auto* transfer=particle?(sm2?kHdrParticlePs2:kHdrParticlePs3):(sm2?kHdrUiPs2:kHdrUiPs3);
-        const auto count=particle?(sm2?sizeof(kHdrParticlePs2)/4:sizeof(kHdrParticlePs3)/4):(sm2?sizeof(kHdrUiPs2)/4:sizeof(kHdrUiPs3)/4);
+        const auto* transfer=variant==4?(sm2?kHdrNativeUiSourcePs2:kHdrNativeUiSourcePs3):
+            particle?(sm2?kHdrParticlePs2:kHdrParticlePs3):(sm2?kHdrUiPs2:kHdrUiPs3);
+        const auto count=variant==4?(sm2?sizeof(kHdrNativeUiSourcePs2)/4:sizeof(kHdrNativeUiSourcePs3)/4):
+            particle?(sm2?sizeof(kHdrParticlePs2)/4:sizeof(kHdrParticlePs3)/4):(sm2?sizeof(kHdrUiPs2)/4:sizeof(kHdrUiPs3)/4);
         if(!NorthlightHdrUi::patch(code.data(),code.size(),transfer,count,variant==2?NorthlightHdrPipeline::ScRgbWhite:uiWhite,variant==1,result,nullptr,particle)||
            FAILED(d->CreatePixelShader(reinterpret_cast<const DWORD*>(result.data()),&entry.shader[variant]))){++rejected;return nullptr;}
         ++patched;return entry.shader[variant];
@@ -267,6 +269,20 @@ public:
             if(mrt){HRESULT result=S_FALSE;if(skyCapture->draw(d,sky,false,submit,result)){*captured=true;++skyMrtDraws;return result;}return S_FALSE;}
             if(multi)++multiTextureDirect;if(nativeAdditive)++fixedAdditiveDirect;hr=submit();
         }return hr;
+    }
+    // Keep the native fixed pipeline, blend factors, alpha test and all shader
+    // side effects. An FP16 target needs an explicit UNORM source clamp for
+    // programmable UI, including alpha above one from animated fades.
+    template<class Draw> HRESULT drawNativeUi(IDirect3DDevice9* d,Draw submit){
+        IDirect3DPixelShader9* original=nullptr;
+        if(FAILED(d->GetPixelShader(&original))||!original)return submit();
+        struct Restore{
+            IDirect3DDevice9* d;IDirect3DPixelShader9* shader;bool replaced=false;
+            ~Restore(){if(replaced)d->SetPixelShader(shader);shader->Release();}
+        } restore{d,original};
+        auto* bounded=replacement(d,original,NorthlightHdrPipeline::ScRgbWhite,4);
+        if(bounded)restore.replaced=SUCCEEDED(d->SetPixelShader(bounded));
+        return submit();
     }
     template<class Draw> HRESULT draw(IDirect3DDevice9* d,float uiWhite,Draw submit,unsigned particleFamily=0,NorthlightStateBlockPool* pool=nullptr){
         // Preserve depth/stencil/query side effects, but no color needs transfer.

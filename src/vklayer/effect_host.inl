@@ -472,6 +472,7 @@ bool hostHarvest(Device* dev,unsigned slot,bool last=false){
         const double ms=double((q[2*i+1][0]-q[2*i][0])&t.mask)*t.msPerTick;
         t.pendingGpu.add(t.families[slot][i],ms);
         const char* name=t.names[slot][i];
+        if(NorthlightPerformance::store().active())t.pendingPasses.add(t.families[slot][i],name,-1,ms);
         if(tracked)stages.push_back({name,q[2*i][0],q[2*i+1][0]});
         auto e=std::find_if(t.totals.begin(),t.totals.end(),[&](const HostTimer::Total& x){return !strcmp(x.name,name);});
         if(e==t.totals.end())t.totals.push_back({name,ms,1});else{e->ms+=ms;++e->n;}
@@ -538,11 +539,13 @@ NorthlightPerformance::Frame gpuBudgetFrame(Device* dev,unsigned budgetMs,bool p
     gpuBudgetLevel.store(level,std::memory_order_relaxed);
     if(ms>=0){
         t.lastGpu=t.pendingGpu;
+        t.lastPasses=t.pendingPasses;
         t.lastGpuTick=GetTickCount64();
         gpuBudgetLastMs.store(ms,std::memory_order_relaxed);
         gpuBudgetLastTick.store(t.lastGpuTick,std::memory_order_relaxed);
     }
     t.pendingGpu={};
+    t.pendingPasses.clear();
     if(level!=before){
         ++t.budgetChanges;
         if(t.budgetChanges<=32||diagnostics)
@@ -556,17 +559,29 @@ NorthlightPerformance::Frame gpuBudgetFrame(Device* dev,unsigned budgetMs,bool p
         }
     }
     NorthlightPerformance::Frame sample;
-    sample.effectFamilyTiming=true;
-    if(nlvk::freshGpuMs(float(t.lastGpu.totalMs),t.lastGpuTick,GetTickCount64())>=0){
-        sample.effectsGpuMs=t.lastGpu.totalMs;
-        sample.effectsGpuByFamilyMs=t.lastGpu.byFamilyMs;
-        sample.effectsGpuPartial=t.lastGpu.partial;
-    }
     const auto cpu=NorthlightPerformance::takeCpuCosts(t.pendingCpu);
-    if(NorthlightPerformance::store().active()){
-        sample.effectsCpuMs=cpu.totalMs;
-        sample.effectsCpuByFamilyMs=cpu.byFamilyMs;
+    const bool active=NorthlightPerformance::store().active();
+    const bool gpu=nlvk::freshGpuMs(float(t.lastGpu.totalMs),t.lastGpuTick,GetTickCount64())>=0;
+    NorthlightPerformance::setFamilyCosts(sample,active?&cpu:nullptr,gpu?&t.lastGpu:nullptr);
+    t.cpuPasses.take(sample.details);
+    if(active&&gpu)sample.details.merge(t.lastPasses);
+    // The WSI command is outside the budget. Add it only to the visible sample.
+    auto& output=dev->hdrWsi.timings;
+    if(active){
+        sample.effectsGpuPartial|=output.partial;
+        if(output.count){
+            sample.details.merge(output);
+            if(!sample.familyGpuAvailable)sample.effectsGpuByFamilyMs.fill(-1);
+            sample.familyGpuAvailable=true;
+            auto& hdr=sample.effectsGpuByFamilyMs[unsigned(nlvk::Family::Hdr)];
+            for(unsigned i=0;i<output.count;++i){
+                const double elapsed=output.rows[i].gpuMs;
+                hdr=std::max(0.,hdr)+elapsed;
+                sample.effectsGpuMs=std::max(0.,sample.effectsGpuMs)+elapsed;
+            }
+        }
     }
+    output.clear();
     return sample;
 }
 
@@ -575,7 +590,7 @@ NorthlightPerformance::Frame gpuBudgetFrame(Device* dev,unsigned budgetMs,bool p
 class EffectCpuScope : public NorthlightPerformance::FamilyCpuClock {
 public:
     EffectCpuScope(Device* dev,bool effectWork=true)
-        :FamilyCpuClock(dev->host.timer.pendingCpu,effectWork&&NorthlightPerformance::store().active()){}
+        :FamilyCpuClock(dev->host.timer.pendingCpu,effectWork&&NorthlightPerformance::store().active(),&dev->host.timer.cpuPasses){}
 };
 // Starts a world pass's passes: reads the slot's last results and resets its queries. Under hostLock.
 void hostBeginFrame(Device* dev,VkCommandBuffer cb){
@@ -623,7 +638,7 @@ void hostStageEnd(Device* dev,VkCommandBuffer cb,int q){
 struct HostStage {   // no name: the caller's stage times it
     const nlvk::CpuFamilyScope cpuFamily;
     Device* dev;VkCommandBuffer cb;int q;
-    HostStage(Device* d,VkCommandBuffer c,const char* name,nlvk::Family family):cpuFamily(family),dev(d),cb(c){if(!name){q=-1;return;}std::lock_guard<std::mutex> g(hostLock);q=hostStageBegin(d,c,name,family);}
+    HostStage(Device* d,VkCommandBuffer c,const char* name,nlvk::Family family):cpuFamily(family,name),dev(d),cb(c){if(!name){q=-1;return;}std::lock_guard<std::mutex> g(hostLock);q=hostStageBegin(d,c,name,family);}
     ~HostStage(){hostStageEnd(dev,cb,q);}
 };
 
@@ -711,7 +726,7 @@ bool hostUploadImmutable(Device* dev,HostImmutableTexture& state,const void* byt
 
 HostTexture hostImmutableTexture(Device* dev,VkCommandBuffer cb,HostImmutableTexture& state,nlvk::Family family,const char* stage,
                                   const char* residentLine=nullptr){
-    const nlvk::CpuFamilyScope cpuFamily(family);
+    const nlvk::CpuFamilyScope cpuFamily(family,stage);
     const HostTexture texture{state.image.view,true,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,state.wrap};
     {
         std::lock_guard<std::mutex> guard(hostLock);
@@ -842,9 +857,11 @@ bool hostPrepareDraw(Device* dev,HostFrame& f,const HostPass& p,HostDrawState& d
     draw.pass=world?hostRenderPass(dev,w.colorFormat,VK_ATTACHMENT_LOAD_OP_LOAD,w.colorLayout,w.colorLayout)
                 :hostRenderPass(dev,p.target->format,p.clearTarget?VK_ATTACHMENT_LOAD_OP_CLEAR:p.loadTarget?VK_ATTACHMENT_LOAD_OP_LOAD:VK_ATTACHMENT_LOAD_OP_DONT_CARE,
                                 p.loadTarget&&!p.clearTarget?VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:VK_IMAGE_LAYOUT_UNDEFINED,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-    if(world&&p.stencil.on){   // the world colour with the depth-stencil bound read-only (receiver marks)
-        draw.pass=hostRenderPassStencil(dev,w.colorFormat,w.depthFormat,w.colorLayout);
-        draw.framebuffer=draw.pass&&f.depthStencil?hostFramebuffer(dev,f,draw.pass,{w.key.color,f.depthStencil},tw,th):VK_NULL_HANDLE;
+    if(p.stencil.on){   // Full-size world colour or a populated linear copy, with the same receiver marks.
+        if(!world&&(!p.loadTarget||p.clearTarget||attachments!=1||tw!=w.key.w||th!=w.key.h))return false;
+        draw.pass=hostRenderPassStencil(dev,world?w.colorFormat:p.target->format,w.depthFormat,
+                                       world?w.colorLayout:VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        draw.framebuffer=draw.pass&&f.depthStencil?hostFramebuffer(dev,f,draw.pass,{world?w.key.color:p.target->view,f.depthStencil},tw,th):VK_NULL_HANDLE;
     }else
     if(attachments==1)draw.framebuffer=draw.pass?hostFramebuffer(dev,f,draw.pass,{world?w.key.color:p.target->view},tw,th):VK_NULL_HANDLE;
     draw.pipeline=draw.framebuffer?hostPipeline(dev,p,draw.pass,world?w.colorFormat:p.target->format):VK_NULL_HANDLE;
@@ -922,16 +939,19 @@ void hostRecordDraw(Device* dev,VkCommandBuffer cb,const HostFrame& f,const Host
 
 // Records one pass. Outside a render pass; false (nothing recorded) when an object cannot be made.
 bool hostDraw(Device* dev,VkCommandBuffer cb,HostFrame& f,const HostPass& p,nlvk::Family family){
-    const nlvk::CpuFamilyScope cpuFamily(family);
+    const nlvk::CpuFamilyScope cpuFamily(family,p.name);
     HostDrawState draw;
+    auto* output=f.presentationTimer;
     int q;
     {
         std::lock_guard<std::mutex> g(hostLock);
         if(!hostPrepareDraw(dev,f,p,draw))return false;
-        q=hostStageBegin(dev,cb,p.name,family);
+        q=output?output->reserve(p.name):hostStageBegin(dev,cb,p.name,family);
     }
+    if(output&&q>=0)dev->CmdWriteTimestamp(cb,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,output->pool,uint32_t(q));
     hostRecordDraw(dev,cb,f,p,draw);
-    hostStageEnd(dev,cb,q);
+    if(!output)hostStageEnd(dev,cb,q);
+    else if(q>=0)dev->CmdWriteTimestamp(cb,VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,output->pool,uint32_t(q)+1);
     return true;
 }
 
@@ -1029,7 +1049,7 @@ bool hostStorageConfirmed(Device* dev,HostStorage& s){
 
 // Records one dispatch. Outside a render pass; false (nothing recorded) when storage images, the pipeline or a set are unavailable.
 bool hostDispatch(Device* dev,VkCommandBuffer cb,HostFrame& f,const HostCompute& c,nlvk::Family family){
-    const nlvk::CpuFamilyScope cpuFamily(family);
+    const nlvk::CpuFamilyScope cpuFamily(family,c.name);
     VkPipeline pipeline=VK_NULL_HANDLE;VkDescriptorSet set=VK_NULL_HANDLE;
     int q=-1;bool signal=false;
     {
@@ -1087,12 +1107,12 @@ void hostColorReadBarrier(Device* dev,VkCommandBuffer cb,const HostWorld& w,VkIm
 // that read the scene while they write the world colour. Null when it cannot.
 // passName: the pass is timed by name, so callers that must be told apart give their copy its own.
 const HostTarget* hostSceneCopy(Device* dev,VkCommandBuffer cb,HostFrame& f,nlvk::Family family,
-                                const char* targetName="scene",const char* passName="scene copy"){
-    const nlvk::CpuFamilyScope cpuFamily(family);
+                                const char* targetName="scene",const char* passName="scene copy",const HostTarget* destination=nullptr){
+    const nlvk::CpuFamilyScope cpuFamily(family,passName);
     const HostWorld& w=f.world;
     if(!w.sampledColor)return nullptr;
-    const HostTarget* scene;
-    {std::lock_guard<std::mutex> g(hostLock);scene=hostTarget(dev,f,targetName,w.key.w,w.key.h,w.colorFormat);}
+    const HostTarget* scene=destination;
+    if(!scene){std::lock_guard<std::mutex> g(hostLock);scene=hostTarget(dev,f,targetName,w.key.w,w.key.h,w.colorFormat);}
     if(!scene)return nullptr;
     const bool move=w.colorLayout!=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL&&w.colorLayout!=VK_IMAGE_LAYOUT_GENERAL;
     const VkImageLayout readLayout=move?VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:w.colorLayout;

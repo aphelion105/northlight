@@ -39,6 +39,19 @@ Inside the Windows sandbox, Zig 0.15.2 fails with
 
 ## In-game inspection
 
+**Performance → Cost by family** shows CPU and GPU milliseconds per family.
+Expand a row for individual passes. Repeated passes with the same name in
+one family add up within a sample. A fused shader has a single time for all
+the work it does. **Reset** clears family and pass peaks. A pass that stops
+running retains its peak until reset.
+
+The CPU column measures host work. GPU timestamps arrive asynchronously and
+can refer to an earlier frame. `n/a` means that no measurement was available.
+Do not add CPU and GPU time together. Timed GPU passes can overlap, and
+their sum can differ from an elapsed GPU interval. Partial samples indicate
+missing measurements. The panel groups each renderer's own passes, so the
+same effect can appear in different combinations on different backends.
+
 **Ctrl+Shift+F12** cycles through shadows, GI, fog volume, normals, SSAO, and
 the regular scene in the proxy and source-linked Vulkan client. Each view
 requires Northlight effects to be enabled.
@@ -675,6 +688,12 @@ Vulkan uses a linear FP16 scRGB surface when Windows HDR is active on the
 game's display and the driver offers the format. The HDR world output uses
 the proxy's tone mapping, exposure and bloom shaders. UI brightness has its
 own control and HDR calibration patches show their requested scRGB values.
+The source-linked Vulkan client records how much of the background remains
+visible through the interface. It uses that fraction to substitute the graded
+world in the game's encoded RGB blend before converting to scRGB. This keeps
+dark panels and text at their authored opacity in gameplay and on character
+screens. Translucent world layers apply the same background fraction to
+highlights beyond the range of their 8-bit colour buffer.
 Both renderers limit world and interface reference white to the effective
 peak shown in the menu. Auto peak uses 1000 nits when display metadata is
 unavailable.

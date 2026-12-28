@@ -12,7 +12,7 @@ from vklayer_fixture_files import stage_layer
 from vklayer_gpu_harness import (BLACK, BOX, H, MAGENTA, SKY_ROWS, W, WHITE, check_menu_weather_restore,
                                  exe, fixture_dir, fp, layer, layer_dir, out, run, run_parallel, shaders,
                                  validation_logs, vk_validation)
-from vklayer_hdr_fixture import check_hdr_fixture, compile_hdr_fixture  # noqa: E402
+from vklayer_hdr_fixture import check_hdr_fixture, check_stock_hdr, compile_hdr_fixture  # noqa: E402
 
 # Off: the layer loads and passes everything through.
 pixels, log = run(0)
@@ -30,6 +30,7 @@ def hdr_presentation_frame(profile):
 
 
 check_hdr_fixture(hdr_presentation_frame, W, H)
+check_stock_hdr(hdr_presentation_frame, W, H)
 
 # Stock-client installs can share the Native Vulkan quality profile beside the executable.
 profile_root = out / 'shared-quality'

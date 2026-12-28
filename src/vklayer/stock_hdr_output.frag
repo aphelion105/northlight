@@ -1,0 +1,33 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+layout(location = 0) in vec2 uv;
+layout(location = 0) out vec4 colour;
+layout(set = 0, binding = 0) uniform sampler2D presented;
+layout(set = 0, binding = 1) uniform sampler2D beforeInterface;
+layout(set = 0, binding = 2) uniform sampler2D graded;
+layout(std140, set = 0, binding = 16) uniform Regs { vec4 c[256]; } regs;
+#define NORTHLIGHT_GLSL
+#include "world_effects_transfer.hlsl"
+#include "hdr_interface_transfer.glsl"
+
+void main() {
+    vec4 finalColour = texture(presented, uv);
+    if (regs.c[0].y < 0.5) {
+        colour = vec4(hdrDecode(finalColour.rgb) * regs.c[0].x, finalColour.a);
+        return;
+    }
+    vec3 before = texture(beforeInterface, uv).rgb;
+    vec3 world = texture(graded, uv).rgb;
+    vec3 delta = finalColour.rgb - before;
+    if (all(lessThanEqual(abs(delta), vec3(1.0 / 255.0)))) {
+        colour = vec4(world, finalColour.a);
+        return;
+    }
+    // Stock alpha is not a transmission mask. Bound the background fraction
+    // using the distance to black/white in each channel. This is exact for
+    // black veils and white glyphs, an estimate for coloured translucent UI.
+    vec3 room = mix(before, 1.0 - before, greaterThan(delta, vec3(0)));
+    vec3 cover = abs(delta) / max(room, vec3(1.0 / 255.0));
+    float transmission = clamp(1.0 - max(cover.r, max(cover.g, cover.b)), 0.0, 1.0);
+    colour = vec4(hdrInterfaceTransfer(world, before, finalColour.rgb, transmission, regs.c[0].x), finalColour.a);
+}

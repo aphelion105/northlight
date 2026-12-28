@@ -30,7 +30,10 @@ checks['shader_tags.h: pure registration proof, no device or game memory']=all(x
 checks['stream_hooks.h: UP identity thread_local, innerOf null by default, core budget subtracts one only when active']=(
     'inline thread_local const void* upIdentity=nullptr;' in hooks and 'inline const void* (*innerOf)(const void*)=nullptr;' in hooks
     and 'hw>1&&streamActive.load(std::memory_order_relaxed)?hw-1:hw;' in hooks)
-checks['no hardware_concurrency left outside the one budget function']=sum(p.read_text().count('std::thread::hardware_concurrency()') for p in fp.sources({'.h','.inl','.cpp'}))==1
+# As in test_command_stream_wiring, only D3D9 reserves a stream thread.
+core_reads={p.name:p.read_text().count('std::thread::hardware_concurrency()') for p in fp.sources({'.h','.inl','.cpp'})}
+checks['only the stream and shared host budgets query hardware concurrency']=(
+    {name:n for name,n in core_reads.items() if n}=={'stream_hooks.h':1,'replay_worker_budget.h':1})
 checks['the UP cache identity uses upIdentity when set, the data still comes from the passed pointer']=('key.vb=reinterpret_cast<std::uintptr_t>(NorthlightStream::upIdentity?NorthlightStream::upIdentity:userVertices);' in wr and 'readUP(p->decl,draw,userIndices,userFormat,userVertices,userStride' in wr)
 for name,ok in checks.items():print(('PASS ' if ok else 'FAIL ')+name)
 assert all(checks.values())

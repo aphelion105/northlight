@@ -1,5 +1,5 @@
 #pragma once
-#include <dxgi1_6.h>
+#include "hdr_windows_display.h"
 #include "hdr_pipeline.h"
 #include "HdrMeter.h"
 #include "HdrReduceLinear.h"
@@ -20,20 +20,7 @@ namespace nl11 {
 inline bool advancedOutput(HWND window,float &peak) {
     ComPtr<IDXGIFactory1> factory;
     if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory)))) return false;
-    const auto monitor=MonitorFromWindow(window,MONITOR_DEFAULTTONEAREST);
-    for (UINT a=0;;++a) {
-        ComPtr<IDXGIAdapter1> adapter;
-        if (FAILED(factory->EnumAdapters1(a,&adapter))) return false;
-        for (UINT i=0;;++i) {
-            ComPtr<IDXGIOutput> out; ComPtr<IDXGIOutput6> output;
-            if (FAILED(adapter->EnumOutputs(i,&out))) break;
-            DXGI_OUTPUT_DESC1 desc{};
-            if (SUCCEEDED(out.As(&output)) && SUCCEEDED(output->GetDesc1(&desc)) && desc.Monitor==monitor) {
-                peak=desc.MaxLuminance;
-                return desc.ColorSpace==DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
-            }
-        }
-    }
+    return NorthlightHdrDisplay::advancedOutput(factory.Get(),window,peak);
 }
 struct Hdr {
     HdrHud hud;
@@ -105,6 +92,7 @@ struct Hdr {
         }
         if (src.Format!=DXGI_FORMAT_R16G16B16A16_FLOAT || src.SampleDesc.Count!=1 || dst.SampleDesc.Count!=1 ||
             sub>=dst.MipLevels*dst.ArraySize || !prepare(dev,src.Width,src.Height)) return false;
+        FamilyPass timing(renderer.costs.get(),CostFamily::Hdr,"Legacy scene copy");
         if (convertedFormat!=output) {
             Texture next;
             if (!next.create(dev,width,height,output,output,{1,0},true)) return false;
@@ -128,6 +116,7 @@ struct Hdr {
         target->GetResource(&res); if (FAILED(res.As(&tex))) return false;
         D3D11_TEXTURE2D_DESC desc{}; tex->GetDesc(&desc);
         if (desc.Format!=DXGI_FORMAT_R16G16B16A16_FLOAT || !prepare(dev,desc.Width,desc.Height)) return false;
+        FamilyPass timing(renderer.costs.get(),CostFamily::Hdr,beforeUI?"HDR world snapshot":"scRGB presentation");
         ComPtr<ID3DDeviceContextState> previous; ctx->SwapDeviceContextState(renderer.state.Get(),&previous); ctx->ClearState();
         if (desc.SampleDesc.Count>1) ctx->ResolveSubresource(snapshot.texture.Get(),0,tex.Get(),0,desc.Format);
         else ctx->CopyResource(snapshot.texture.Get(),tex.Get());
@@ -138,10 +127,16 @@ struct Hdr {
         float c[256][4]{};
         auto upload=[&]{ctx->UpdateSubresource(renderer.constants.Get(),0,nullptr,c,0,0);};
         const auto output=outputNits(settings,peak);
-        c[8][0]=scRgb(output.uiWhite);
+        auto uploadUi=[&]{
+            // c7 holds texel size during world decode and UI white at both UI boundaries.
+            c[7][0]=scRgb(output.uiWhite);
+            c[7][1]=1.f/c[7][0];
+            upload();
+        };
         if (beforeUI) {
             const Controls controls(settings);
             auto measure=[&](ID3D11ShaderResourceView *scene,bool encoded) {
+                timing.next(CostFamily::Hdr,encoded?"Legacy highlight meter":"Exposure meter");
                 meterRow(c[2],encoded); upload();
                 meter.draw(ctx,meter64.rtv.Get(),MeterSide,MeterSide,scene,nullptr,nullptr);
                 meterRow(c[2],encoded,MeterSide); upload();
@@ -151,6 +146,7 @@ struct Hdr {
             };
             // Only legacy highlight recovery needs encoded-scene statistics.
             if (controls.legacyExpansion>0) measure(snapshot.srv.Get(),true);
+            timing.next(CostFamily::Hdr,"World decode and expansion");
             c[2][0]=depthRange?depthRange[0]:0; c[2][1]=depthRange?depthRange[1]:1;
             c[2][2]=0; c[2][3]=controls.legacyExpansion; c[7][0]=1.f/width; c[7][1]=1.f/height;
             upload(); decode.draw(ctx,linear.rtv.Get(),width,height,snapshot.srv.Get(),depth,stats.srv.Get());
@@ -158,6 +154,7 @@ struct Hdr {
             if (metered) {
                 const auto now=GetTickCount64();
                 measure(linear.srv.Get(),false);
+                timing.next(CostFamily::Hdr,"Exposure adaptation");
                 adaptation(controls,float(now-updated)*.001f,view.reference,updated!=0,exposureCamera.cut(view),c[3],c[4]);
                 upload(); adapt.draw(ctx,history[index^1].rtv.Get(),1,1,stats.srv.Get(),history[index].srv.Get(),nullptr);
                 index^=1; updated=now; exposureCamera.accept(view);
@@ -176,6 +173,7 @@ struct Hdr {
                     if (ready) std::move(std::begin(next),std::end(next),std::begin(wide));
                 }
                 if (wide[2].srv) {
+                    timing.next(CostFamily::Hdr,"Wide HDR bloom");
                     layout.reduction(c[2],width,height);
                     upload(); wideHorizontal.draw(ctx,wide[0].rtv.Get(),sw,height,linear.srv.Get(),nullptr,nullptr);
                     wideVertical.draw(ctx,wide[1].rtv.Get(),sw,sh,wide[0].srv.Get(),nullptr,nullptr);
@@ -186,16 +184,18 @@ struct Hdr {
                 }
             }
             if (controls.bloom>0 && !bloomView) {
+                timing.next(CostFamily::Hdr,"HDR bloom");
                 c[2][0]=2.f/width; c[2][1]=0; upload();
                 horizontal.draw(ctx,bloom[0].rtv.Get(),bw,bh,linear.srv.Get(),nullptr,nullptr);
                 c[2][0]=0; c[2][1]=1.f/bh; upload();
                 vertical.draw(ctx,bloom[1].rtv.Get(),bw,bh,bloom[0].srv.Get(),nullptr,nullptr);
                 bloomView=bloom[1].srv.Get();
             }
+            timing.next(CostFamily::Hdr,"Tone mapping and UI transfer");
             presentation(controls,output,metered,bloomView!=nullptr,halo,c);
             const bool msaa=desc.SampleDesc.Count>1 && renderer.targets.processed.rtv;
             if (msaa) ctx->CopyResource(renderer.targets.originalSamples.texture.Get(),tex.Get());
-            upload(); world.draw(ctx,msaa?renderer.targets.processed.rtv.Get():target,width,height,linear.srv.Get(),history[index].srv.Get(),bloomView);
+            uploadUi(); world.draw(ctx,msaa?renderer.targets.processed.rtv.Get():target,width,height,linear.srv.Get(),history[index].srv.Get(),bloomView);
             if (msaa) {
                 ctx->OMSetRenderTargets(1,&target,nullptr);
                 ID3D11ShaderResourceView *src[]={renderer.targets.originalSamples.srv.Get(),renderer.targets.processed.srv.Get()};
@@ -205,7 +205,7 @@ struct Hdr {
             // Some menus reach Present without a world or backdrop pass.
             if (!meteredThisFrame) updated=0;
             meteredThisFrame=false;
-            upload(); display.draw(ctx,target,width,height,snapshot.srv.Get(),nullptr,nullptr);
+            uploadUi(); display.draw(ctx,target,width,height,snapshot.srv.Get(),nullptr,nullptr);
         }
         ctx->ClearState(); ctx->SwapDeviceContextState(previous.Get(),nullptr); return true;
     }

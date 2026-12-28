@@ -200,8 +200,10 @@ struct TideglassGroundHeights {
     bool liquid=false,slime=false;
 };
 
+struct HdrWsiTimer;
 struct HostFrame {
     bool ok=false;HostWorld world;
+    HdrWsiTimer* presentationTimer=nullptr;   // only the frame owned by a scRGB swapchain image
     VkDescriptorSet actorSunSet=VK_NULL_HANDLE;
     VkDescriptorSet lampMergeSet=VK_NULL_HANDLE;
     VkDescriptorPool lampMergePool=VK_NULL_HANDLE;   // the pool lampMergeSet came from
@@ -264,7 +266,7 @@ struct HostPass {
     VkRect2D scissor{};                              // non-zero extent: draw only inside it (a target pass; the viewport stays)
     HostTexture textures[HostTextures]{};bool weatherArt=false;
     // The world colour pass with the world's depth-stencil bound read-only and the stencil tested EQUAL ((stencil & compareMask) == reference),
-    // for the receiver marks (receiver_marks.inl). World colour passes only; the pipeline takes both values as dynamic state.
+    // for the receiver marks (receiver_marks.inl). Also valid on a populated full-size HDR target.
     struct Stencil {bool on=false;uint32_t compareMask=0,reference=0;} stencil;
     const float (*rows)[4]=nullptr;uint32_t rowCount=0;   // Regs c[0 .. rowCount-1]; the rest keep what an earlier pass wrote
     VkPipelineColorBlendAttachmentState blend{VK_FALSE,VK_BLEND_FACTOR_ONE,VK_BLEND_FACTOR_ZERO,VK_BLEND_OP_ADD,
@@ -321,6 +323,8 @@ struct HostTimer {
     std::vector<Total> totals;unsigned long long frames=0;
     // Completed queries since the last present and the latest published group, under hostLock.
     NorthlightPerformance::EffectGpuCosts pendingGpu,lastGpu;
+    NorthlightPerformance::EffectDetails pendingPasses,lastPasses;
+    NorthlightPerformance::CpuDetailCollector cpuPasses;
     unsigned long long lastGpuTick=0;
     NorthlightPerformance::FamilyCpuTotals pendingCpu{};
     NorthlightGpuBudget::Controller budget;unsigned long long lastQpc=0,budgetChanges=0,budgetPresents=0;double budgetMsSum=0;unsigned budgetSamples=0;

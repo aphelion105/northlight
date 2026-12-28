@@ -196,6 +196,7 @@ KEEP={
  'HDR boundary deferred':'capped: first eight boundary deferrals',
  'HDR boundary frame=':'capped: first verified boundaries',
  'HDR conversion failed':'capped: first eight conversion failures',
+ 'HDR native UI resolve failed':'capped: shares the first eight HDR failures with conversion and UI transfer warnings',
  'HDR unconverted UI draw':'capped: first eight rejected UI conversions',
  'HDR logical copy after UI':'gated and capped: helper returns unless diagnostics() is on, first eight logical copies after the UI boundary',
  'HDR legacy target ':'one-off per legacy target creation/reset',

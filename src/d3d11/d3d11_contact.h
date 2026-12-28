@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstring>
 #include <iterator>
+#include <memory>
 #include <string>
 #include "ScreenVS.h"
 #include "NearestDepth.h"
@@ -54,6 +55,7 @@
 #include "d3d11_froxel.h"
 #include "d3d11_water_fog_march.h"
 #include "d3d11_fog_profile.h"
+#include "d3d11_family_profile.h"
 #include "d3d11_frame_capture.h"
 namespace nl11 {
 struct LampConstants {
@@ -377,6 +379,7 @@ struct CelestialFogLighting {
 };
 
 struct Contact {
+    std::unique_ptr<FamilyProfile> costs;
     ComPtr<ID3DDeviceContextState> state;
     ComPtr<ID3D11VertexShader> vs;
     ComPtr<ID3D11PixelShader> msDepth,msColor,questRestore,questRestoreMS;
@@ -541,6 +544,7 @@ struct Contact {
                 const ActorLighting *actors=nullptr,ID3D11ShaderResourceView *prelit=nullptr,ID3D11ShaderResourceView *rigid=nullptr,
                 const CelestialFogLighting *celestialFog=nullptr,const char *fogHistoryMap=nullptr,bool witnessFogHistory=false,
                 FogGpuProfile::Sample *fogProfile=nullptr,FrameCapture *fogCapture=nullptr) {
+        FamilyPass timing(costs.get(),CostFamily::Other,"Scene and depth capture");
         fogRendered=lampFogRendered=dualFogRendered=moonFloorRendered=dualSurfaceRendered=false;
         std::fill_n(fogActorDraws,2,0u);
         froxelFogRendered=froxelFogReused=froxelFogReprojected=false;
@@ -632,22 +636,26 @@ struct Contact {
         const UINT w=cd.Width,h=cd.Height,hw=std::max(1u,w/2),hh=std::max(1u,h/2);
         if (rows[1][2]>0 || rows[1][3]>0) {
             const bool indirect=rows[1][3]>0;
+            timing.next(CostFamily::AoBloom,indirect?"Contact AO and bounce":"Contact AO");
             (indirect?bounce:ao).draw(ctx,targets.raw.rtv.Get(),hw,hh,targets.scene.srv.Get(),z,nullptr);
             if (indirect && method) {
                 ctx->OMSetBlendState(writeAlpha.Get(),nullptr,~0u);
                 ao.draw(ctx,targets.raw.rtv.Get(),hw,hh,nullptr,z,nullptr);
                 ctx->OMSetBlendState(nullptr,nullptr,~0u);
             }
+            timing.next(CostFamily::AoBloom,"AO bilateral blur");
             blur.draw(ctx,targets.blurred.rtv.Get(),hw,hh,targets.raw.srv.Get(),z,targets.raw.srv.Get());
         } else {
             const float neutral[]={0,0,0,1};
             ctx->ClearRenderTargetView(targets.blurred.rtv.Get(),neutral);
         }
+        timing.next(CostFamily::AoBloom,"AO and bloom composite");
         composite.draw(ctx,output,w,h,targets.scene.srv.Get(),z,targets.blurred.srv.Get());
         const bool night=world && (world[19][0]>0 || world[19][1]>0 || world[19][2]>0);
         const bool specular=world && actors && actors->receiverNormals && (world[199][3]>0 || world[200][3]>0 || world[204][0]>0);
         const bool dualSurface=world && actors && world[205][0]>0;
         if (world && (world[34][3]>0 || world[88][3]>0 || nearMap || probes || field || lampValues || clouds || night || specular || dualSurface)) {
+            timing.next(CostFamily::Other,"World inputs and normals");
             // Witness passes that use discard require the initialized output.
             const bool directWorld=directColor&&!(world[195][1]>.5f||world[196][1]>0||world[197][3]>0||world[204][2]>.5f);
             if (!directWorld) snapshot();
@@ -668,11 +676,13 @@ struct Contact {
             ctx->PSSetSamplers(0,D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT,worldSamplers);
             const auto &actorFilter=world[115][3]==1?actorUniform:actorShadow;
             if (actors && actors->visibility) {
+                timing.next(CostFamily::Shadows,"Actor visibility");
                 actorFilter.draw(ctx,actors->visibility->rtv.Get(),hw,hh,nullptr,z,nullptr,nullptr,maps);
                 ctx->OMSetRenderTargets(0,nullptr,nullptr);
                 ctx->PSSetShaderResources(19,1,actors->visibility->srv.GetAddressOf());
             }
             if (dualSurface) {
+                timing.next(CostFamily::Shadows,"Sun and moon visibility");
                 ID3D11ShaderResourceView *visibility[2]{};
                 bool changed=false;
                 for (unsigned body=0;body<2;++body) {
@@ -697,6 +707,7 @@ struct Contact {
                 ctx->PSSetConstantBuffers(1,1,lamps.GetAddressOf());
             }
             if (field) {
+                timing.next(CostFamily::Fog,"Fog inputs and history");
                 if (!targets.fog.texture) {
                     Texture texture;
                     if (texture.create(dev,hw,hh,DXGI_FORMAT_R16G16B16A16_FLOAT,DXGI_FORMAT_R16G16B16A16_FLOAT,{1,0},true))
@@ -772,6 +783,7 @@ struct Contact {
                         fogProfile->sources=count;
                         fogProfile->mark(ctx,FogGpuProfile::MarchBegin);
                     }
+                    timing.next(CostFamily::Fog,useFroxels?"Froxel atmosphere":authored?"Authored atmosphere":"Regional fog");
                     for (unsigned i=0;!froxelFogReused && i<count;++i) {
                         prepareSource(i,fogMaps);
                         const auto *source=separateSources?&celestialFog->source[i]:nullptr;
@@ -852,6 +864,7 @@ struct Contact {
                         ctx->OMSetBlendState(nullptr,nullptr,~0u); ctx->PSSetSamplers(14,1,point.GetAddressOf());
                     }
                     if (fogProfile) fogProfile->mark(ctx,FogGpuProfile::MarchEnd);
+                    timing.next(CostFamily::Fog,"Temporal and spatial fog filters");
                     ctx->UpdateSubresource(constants.Get(),0,nullptr,world,0,0);
                     if (clouds) ctx->PSSetSamplers(10,1,point.GetAddressOf());
                     const Texture *fogInput=&targets.fog;
@@ -885,6 +898,7 @@ struct Contact {
                     if (lampValues && world[58][2]>0 && std::any_of(std::begin(lampValues->fogExtinction),
                         std::end(lampValues->fogExtinction),[](float sigma){return sigma>0;})) {
                         if (fogProfile) fogProfile->mark(ctx,FogGpuProfile::LampBegin);
+                        timing.next(CostFamily::Fog,"Lamp scattering");
                         ctx->OMSetBlendState(lampFogBlend.Get(),nullptr,~0u);
                         lampFog.draw(ctx,targets.fog.rtv.Get(),hw,hh,nullptr,z,nullptr);
                         rememberMarch(lampFog,world);
@@ -901,6 +915,7 @@ struct Contact {
                 if (actors) ctx->PSSetShaderResources(18,1,&actors->cubes);
                 ctx->PSSetSamplers(11,1,point.GetAddressOf());
             }
+            timing.next(CostFamily::Other,"World composite (shadows, lamps, GI, fog and haze)");
             if (clouds) ctx->PSSetSamplers(12,1,wrap.GetAddressOf());
             if ((!needNormals || targets.normals.srv) && (!field || targets.fog.srv)) {
                 if (prelit) ctx->PSSetShaderResources(msaa?21:20,1,&prelit);
@@ -913,6 +928,7 @@ struct Contact {
                 if (msaa && world[198][1]>0) ctx->PSSetShaderResources(30,1,targets.depth.srv.GetAddressOf());
                 if (directWorld) nextColorTarget();
                 horizon.draw(ctx,output,w,h,worldColor,z,nullptr,nullptr,maps,probes,nullptr,clouds?clouds->atlas.Get():nullptr);
+                timing.next(CostFamily::Settings,"Receiver diagnostics",false);
                 dualSurfaceRendered=dualSurface;
                 if (actors && actors->menuPoint && !menuPointSamples) {
                     if (menuPointPending && ctx->GetData(menuPointQuery.Get(),&menuPointSamples,sizeof menuPointSamples,
@@ -927,6 +943,7 @@ struct Contact {
                             dev->CreateQuery(&query,&menuPointQuery);
                         }
                         if (menuPointQuery && prelitProbeBlend) {
+                            timing.next(CostFamily::Settings,"Backdrop lighting diagnostic");
                             float witness[256][4]; std::memcpy(witness,world,sizeof witness); witness[197][3]=1;
                             ctx->UpdateSubresource(constants.Get(),0,nullptr,witness,0,0);
                             ctx->OMSetBlendState(prelitProbeBlend.Get(),nullptr,~0u);
@@ -944,6 +961,7 @@ struct Contact {
                         if (SUCCEEDED(dev->CreateBlendState(&blend,&prelitProbeBlend))) dev->CreateQuery(&query,&prelitQuery);
                     }
                     if (prelitQuery) {
+                        timing.next(CostFamily::Settings,"Prelit diagnostic");
                         float witness[256][4];std::memcpy(witness,world,sizeof witness);witness[195][1]=1;
                         ctx->UpdateSubresource(constants.Get(),0,nullptr,witness,0,0);
                         ctx->OMSetBlendState(prelitProbeBlend.Get(),nullptr,~0u);
@@ -957,6 +975,7 @@ struct Contact {
                         ctx->GetData(normalQuery[kind].Get(),normalSamples+kind,sizeof(normalSamples[0]),D3D11_ASYNC_GETDATA_DONOTFLUSH)==S_OK)
                         normalPending[kind]=false;
                     if (!(normalWitnessFrame++%60) && (!normalSamples[0] || !normalSamples[1])) {
+                        timing.next(CostFamily::Settings,"Receiver normal diagnostic");
                         if (!prelitProbeBlend) {
                             const D3D11_BLEND_DESC blend{};
                             dev->CreateBlendState(&blend,&prelitProbeBlend);
@@ -985,6 +1004,7 @@ struct Contact {
                         dev->CreateQuery(&query,&materialSpecularQuery);
                     }
                     if (materialSpecularQuery) {
+                        timing.next(CostFamily::Settings,"Specular diagnostic");
                         float witness[256][4];std::memcpy(witness,world,sizeof witness);witness[204][2]=1;
                         ctx->UpdateSubresource(constants.Get(),0,nullptr,witness,0,0);
                         ctx->OMSetBlendState(prelitProbeBlend.Get(),nullptr,~0u);
@@ -996,6 +1016,7 @@ struct Contact {
                 fogRendered=field!=nullptr;
             }
             if (clouds && clouds->artwork) {
+                timing.next(CostFamily::Sky,"Moon clouds");
                 ctx->PSSetSamplers(0,1,wrap.GetAddressOf());
                 ctx->OMSetBlendState(cloudBlend.Get(),nullptr,~0u);
                 cloudSky.draw(ctx,output,w,h,nullptr,z,nullptr,nullptr,nullptr,nullptr,nullptr,clouds->atlas.Get());
@@ -1003,6 +1024,7 @@ struct Contact {
             }
         }
         if (luts && weights) {
+            timing.next(CostFamily::Sky,"Regional colour grading");
             if (!directColor) snapshot();
             auto *gradeColor=directColor?processed->srv.Get():targets.scene.srv.Get();
             if (directColor) nextColorTarget();
@@ -1014,12 +1036,14 @@ struct Contact {
             appearance.draw(ctx,output,w,h,gradeColor,nullptr,nullptr,luts);
         }
         if (msaa) {
+            timing.next(CostFamily::Other,"MSAA colour resolve");
             D3D11_VIEWPORT viewport{0,0,float(w),float(h),0,1};
             ctx->RSSetViewports(1,&viewport); ctx->OMSetRenderTargets(1,&rtv,nullptr);
             ID3D11ShaderResourceView *src[]={targets.originalSamples.srv.Get(),processed->srv.Get()};
             ctx->PSSetShaderResources(1,2,src); ctx->PSSetShader(msColor.Get(),nullptr,0); ctx->Draw(3,0);
         }
         if (questSource) {
+            timing.next(CostFamily::Other,"Quest marker restore");
             D3D11_VIEWPORT viewport{0,0,float(w),float(h),0,1};
             ctx->RSSetViewports(1,&viewport);ctx->OMSetRenderTargets(1,&rtv,nullptr);
             ID3D11ShaderResourceView *views[]={questSource,prelit};

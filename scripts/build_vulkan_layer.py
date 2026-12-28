@@ -784,6 +784,7 @@ WORLD_LIGHTING_TABLES = {
     'Composite': _table('Depth', 'WaterMask', 'EffectCoverage', 'Scene', 'CurrentDistance', 'LightingBuffer',
                         'BaselineLighting', 'AmbientOcclusion', 'PrelitDaylight', 'CurrentLocalLighting',
                         'HdrLinearBase', 'DitherNoise', 'FogBuffer', 'WaterDiffuse', 'WaterBounce'),
+    'Hdr': _table('HdrScene', 'HdrAux', 'HdrExtra'),
 }
 # Constants one local-light pass reads. They share rows c0-c13 with each other (own Regs upload per pass),
 # so each pass declares only its own; LocalShadowVS gets a separate vertex-stage buffer at binding 18.
@@ -863,6 +864,8 @@ WORLD_LIGHTING_ENTRIES = (
     *((name, name, 'LocalDirect', WIDE) for name in ('LocalDirect16', 'LocalDirect16Glint')),
     *((name, name, 'Composite', VPOS) for name in (
         'WorldComposite', 'WorldCompositeDistance', 'WorldPrelitComposite', 'WorldPrelitCompositeDistance',
+        'WorldCompositeHdr', 'WorldPrelitCompositeHdr', 'WorldUnlitCompositeHdr',
+        'WorldWaterCompositeHdr', 'WorldWaterPrelitCompositeHdr',
         'WorldUnlitComposite', 'WorldProbeLamps', 'WorldWaterComposite', 'WorldWaterPrelitComposite')),
 )
 LOCAL_LIGHTING_ENTRIES = ('LocalLighting', 'LocalLightingSoft', 'LocalLightingPcss', 'LocalLightingGlint',
@@ -976,6 +979,14 @@ def compile_world_lighting(tool, generated):
         if entry == 'FogTemporalKeepAlpha':
             source = fog_temporal_keep_alpha(source)
         build(name, source + wrapper.replace('{entry}', entry), 'frag', table)
+    # Compile presentation directly from the shared HDR source, with the same c0..c7
+    # rows as the proxies. The layer supplies linear FP16 targets and filtering.
+    hdr = inline_hlsl_includes((northlight_paths.SHADERS / 'hdr_effects.hlsl').read_text(encoding='utf-8'))
+    hdr = rebind_source(hdr, tables['Hdr'])
+    for entry in ('HdrDecodeWorld', 'HdrMeter', 'HdrReduceLinear', 'HdrAdapt', 'HdrWorldLinearOnly',
+                  'HdrBloomHorizontal', 'HdrBloomVertical', 'HdrBloomWideHorizontal', 'HdrBloomWideVertical',
+                  'HdrBloomWideResolve'):
+        build(entry, hdr + UV_ONLY.replace('{entry}', entry), 'frag', 'Hdr')
     for entry in LOCAL_LIGHTING_ENTRIES:
         build(entry, rebind_source(local, tables['LocalLighting'], keep=LOCAL_LIGHTING_CONSTANTS)
               + UV_ONLY.replace('{entry}', entry), 'frag', 'LocalLighting')

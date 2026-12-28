@@ -24,7 +24,10 @@ class Frame {
             if(SUCCEEDED(hr))hr=texture->GetSurfaceLevel(0,&surface);
             if(FAILED(hr))reset();return hr;
         }
-    } linear,meter64,meter8,legacyStatistics,worldStatistics,history[2],bloomTargets[2],wideTargets[3],wideCompanion;
+    } linear,ui,meter64,meter8,legacyStatistics,worldStatistics,history[2],bloomTargets[2],wideTargets[3],wideCompanion;
+    IDirect3DPixelShader9 *uiGrade=nullptr,*uiGradeOnly=nullptr,*uiOutput=nullptr;
+    float uiWhite=0;
+    bool uiUnavailable=false;
     IDirect3DPixelShader9 *wideHorizontal=nullptr,*wideVertical=nullptr,*wideResolve=nullptr;
     bool wideFailed=false,widePaired=false;
     NorthlightMemoryAdmission::Probe wideAdmission;
@@ -32,6 +35,20 @@ class Frame {
     unsigned width=0,height=0,historyIndex=0;bool historyReady=false,worldWasValid=false;
     float restoredExposure=0;bool restoredReady=false;
     bool skyResidual=false,skyResolved=false;
+
+    bool prepareNativeUi(IDirect3DDevice9* device,bool legacy,float white){
+        if(uiUnavailable||!(white>0))return false;
+        auto& grade=legacy?uiGrade:uiGradeOnly;
+        const auto* code=legacy?kHdrWorldForNativeUi:kHdrWorldForNativeUiOnly;
+        if((!grade&&FAILED(device->CreatePixelShader(reinterpret_cast<const DWORD*>(code),&grade)))||
+           (!uiOutput&&FAILED(device->CreatePixelShader(reinterpret_cast<const DWORD*>(kHdrNativeUiOutput),&uiOutput)))||
+           FAILED(ui.create(device,width,height))){
+            uiUnavailable=true;return false; // Retain the linear UI path under memory pressure.
+        }
+        const float row[]={white,1.f/white,0,0};
+        if(FAILED(device->SetPixelShaderConstantF(7,row,1)))return false;
+        uiWhite=white;return true;
+    }
 
     void resetWide(){
         for(auto& target:wideTargets)target.reset();wideCompanion.reset();release(wideHorizontal);release(wideVertical);release(wideResolve);
@@ -90,6 +107,7 @@ public:
     ~Frame(){reset();}
     void reset(){
         resetWide();
+        ui.reset();release(uiGrade);release(uiGradeOnly);release(uiOutput);uiWhite=0;uiUnavailable=false;
         linear.reset();meter64.reset();meter8.reset();legacyStatistics.reset();worldStatistics.reset();for(auto& target:history)target.reset();for(auto& target:bloomTargets)target.reset();
         release(decode);release(meter);release(reduce);release(adapt);release(bloom);release(bloomVertical);release(output);release(constant);release(copy);release(legacyComposite);release(outputOnly);release(legacyEncode);
         width=height=historyIndex=0;historyReady=worldWasValid=false;skyResidual=skyResolved=false;
@@ -103,8 +121,24 @@ public:
     void beginSkyResidual(){skyResidual=true;skyResolved=false;}
     IDirect3DSurface9* exposureSurface()const{return history[historyIndex].surface;}
     bool hasExposure()const{return historyReady&&worldWasValid;}
+    bool nativeUiActive()const{return uiWhite>0;}
+    // Sample the encoded MSAA resolve or single-sample copy once, after all
+    // native blends. A capture uses a separate destination and leaves the UI
+    // target intact so subsequent draws still see encoded artwork.
+    HRESULT resolveNativeUi(IDirect3DDevice9* device,IDirect3DSurface9* source,IDirect3DSurface9* destination,
+                            NorthlightStateBlockPool* pool=nullptr){
+        if(!nativeUiActive())return S_FALSE;
+        SavedState saved(device,pool);if(!saved.ok)return E_FAIL;
+        HRESULT hr=device->StretchRect(source,nullptr,ui.surface,nullptr,D3DTEXF_NONE);
+        const float row[]={uiWhite,1.f/uiWhite,0,0};
+        if(SUCCEEDED(hr))hr=device->SetPixelShaderConstantF(7,row,1);
+        if(SUCCEEDED(hr))hr=pass(device,destination,uiOutput,width,height,ui.texture);
+        if(SUCCEEDED(hr)&&source==destination)uiWhite=0;
+        return hr;
+    }
     std::uint64_t payloadBytes()const{
         std::uint64_t bytes=linear.texture?std::uint64_t(width)*height*8:0;
+        if(ui.texture)bytes+=std::uint64_t(width)*height*8;
         for(const auto* target:{&meter64,&meter8,&legacyStatistics,&worldStatistics,&history[0],&history[1]})if(target->texture){const unsigned size=target==&meter64?Pipeline::MeterSide:target==&meter8?Pipeline::ReduceSide:1;bytes+=size*size*8;}
         for(const auto& target:bloomTargets)if(target.texture)bytes+=std::uint64_t(std::max(1u,width/2))*std::max(1u,height/2)*8;
         const auto [bw,bh]=NorthlightBloom::Layout::reduced(width,height);
@@ -114,7 +148,7 @@ public:
     }
     HRESULT ensure(IDirect3DDevice9* device,unsigned w,unsigned h){
         if(!w||!h)return D3DERR_INVALIDCALL;
-        if(w!=width||h!=height){linear.reset();for(auto& target:bloomTargets)target.reset();resetWide();width=w;height=h;}
+        if(w!=width||h!=height){linear.reset();ui.reset();uiWhite=0;uiUnavailable=false;for(auto& target:bloomTargets)target.reset();resetWide();width=w;height=h;}
         struct Shader{const std::uint32_t* code;IDirect3DPixelShader9** shader;};
         const Shader shaders[]={{kHdrDecodeWorld,&decode},{kHdrMeter,&meter},{kHdrReduceLinear,&reduce},{kHdrAdapt,&adapt},{kHdrBloomHorizontal,&bloom},{kHdrBloomVertical,&bloomVertical},{kHdrWorldLinear,&output},{kHdrWorldLinearOnly,&outputOnly},{kHdrLegacyEncode,&legacyEncode},{kHdrCalibration,&constant},{kHdrCopy,&copy},{kHdrLegacyComposite,&legacyComposite}};
         for(const auto& shader:shaders)if(!*shader.shader){HRESULT hr=device->CreatePixelShader(reinterpret_cast<const DWORD*>(shader.code),shader.shader);if(FAILED(hr))return hr;}
@@ -228,7 +262,8 @@ public:
                    float dt,bool validWorld,bool sceneCut,float reference=Pipeline::ReferenceGrey,NorthlightStateBlockPool* pool=nullptr,
                    IDirect3DTexture9* firstBloom=nullptr,IDirect3DSurface9* firstBloomSurface=nullptr,
                    IDirect3DTexture9* secondBloom=nullptr,IDirect3DSurface9* secondBloomSurface=nullptr,IDirect3DSurface9* legacyDestination=nullptr,
-                   void (*mark)(void*,const char*)=nullptr,void* profile=nullptr,void (*part)(void*,const char*)=nullptr){
+                   void (*mark)(void*,const char*)=nullptr,void* profile=nullptr,void (*part)(void*,const char*)=nullptr,
+                   bool nativeUi=false){
         // Optional asynchronous stage boundaries. The owner supplies a callback only on sampled frames.
         SavedState saved(device,pool);if(!saved.ok||!linear.texture)return E_FAIL;
         HRESULT hr=S_OK;bool prepared=false;
@@ -301,7 +336,11 @@ public:
                                useExposure,bloomTexture!=nullptr,halo,rows);
         device->SetPixelShaderConstantF(2,rows[2],1);
         device->SetPixelShaderConstantF(0,rows[0],1);device->SetPixelShaderConstantF(1,rows[1],1);
-        device->SetPixelShader(legacyDestination?output:outputOnly);device->SetTexture(0,linear.texture);device->SetTexture(1,history[historyIndex].texture);device->SetTexture(2,bloomTexture);
+        uiWhite=0;
+        const bool encoded=nativeUi&&prepareNativeUi(device,legacyDestination!=nullptr,Pipeline::scRgb(settings.uiWhite));
+        auto* grade=encoded?(legacyDestination?uiGrade:uiGradeOnly):(legacyDestination?output:outputOnly);
+        hr=device->SetPixelShader(grade);if(FAILED(hr))return hr;
+        device->SetTexture(0,linear.texture);device->SetTexture(1,history[historyIndex].texture);device->SetTexture(2,bloomTexture);
         device->SetSamplerState(2,D3DSAMP_MINFILTER,D3DTEXF_LINEAR);device->SetSamplerState(2,D3DSAMP_MAGFILTER,D3DTEXF_LINEAR);
         hr=drawQuad(device,width,height);
         if(SUCCEEDED(hr)&&mark)mark(profile,"HDROutput");

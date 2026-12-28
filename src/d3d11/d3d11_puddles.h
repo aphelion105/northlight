@@ -24,6 +24,7 @@ struct GroundPuddles {
               const std::shared_ptr<const NorthlightGI::BVH> &terrain) {
         if (!attempted) {attempted=true;program.init(dev,bytes_TideglassPuddles);}
         if (!program.shader) return false;
+        FamilyPass timing(contact.costs.get(),CostFamily::Tideglass,"Terrain puddles");
         float c[256][4]{};
         if (!ground.update(dev,ctx,water.map,world[6],water.liquids.window,terrain,c,false,true)) return false;
         ComPtr<ID3D11Resource> colorResource,depthResource;

@@ -29,13 +29,6 @@ float3 effectWeight(float2 uv,float3 source,bool hdrMode,out float coverageTrans
     // coverage a second time would preserve some of the surface as foreground.
     return mad(remaining-source,rcp(max(source,.000001)),1);
 }
-// SDR and HDR are separate compiled variants; validate the actual slot counts.
-// A single bound preserves the inferred material's channel ratios. Clipping
-// channels independently makes neutral shadow/GI removal saturate pastel colors.
-float3 boundedAlbedo(float3 surface,float3 lighting,float transmission) {
-    float3 albedo=surface/max(lighting,.15);
-    return albedo*(transmission/max(max(albedo.r,max(albedo.g,albedo.b)),max(transmission,.00001)));
-}
 // Imported atmospheres use the final pass in place of conventional horizon
 // haze. The client's horizon has a separate perspective and depth viewport.
 // c84..87 are free here after the local lamp passes.

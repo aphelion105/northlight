@@ -55,7 +55,7 @@ One row per unique key name. Per-zone `celestial-profiles.ini` sections and per-
 | `DisableOriginalTerrainShadows` | northlight-quality.ini [Quality] | Directional shadows | running | Approximated | The stock terrain fragment SPIR-V is rewritten at pipeline creation with D3D9's shape rule (fails closed, logs `TERRAINSHADOW`); a no-shadow twin pipeline is bound while the shared `showOriginalTerrainShadows` rule says hidden. Approximated: with the key at 0 the stock shadow stays (no coverage variant, so terrain inside the maps is darkened twice). |
 | `Effects` | northlight-quality.ini [Quality] | Settings, overlay and diagnostics | running | Pending | Master switch: 0 turns every layer feature off, gated ones included. Ctrl+Shift+F10 toggles it for the session. |
 | `EquipmentLights` | northlight-quality.ini [Quality] | Local lights | running | Approximated | Approximated: sky lightning flashes are now wired into `LocalFlash`; spell and particle lights are not built; equipment lights need the draw's client fog rows, so a draw with client fog off gives none; menus follow the world rule (no menu signal in the layer); bank coverage is limited as in the decisions log (step 10). No recorded matched-run receipt yet, so no row of this family is Matched. |
-| `ExperimentalHDR` | northlight-renderer.ini [Renderer] | HDR and presentation | not built | Pending | HDR family; the layer reads no HDR value in this slice. |
+| `ExperimentalHDR` | northlight-renderer.ini [Renderer] | HDR and presentation | gated | Pending | Requests scRGB on a compatible Windows HDR output at swapchain creation. Restart to change the output mode. |
 | `FarShadowInterval` | northlight-quality.ini [Quality] | Directional shadows | running | Approximated | Cadence comes from the shared `directional_refresh.h`. Approximated: 1024 maps with a 64-texel reuse margin instead of D3D9's 1280/128, and no `local-content` reason. |
 | `FineHighlights` | water.ini [Water] | Tideglass | running | Matched | Runs the shared water shader. |
 | `FoamStrength` | water.ini [Water] | Tideglass | running | Approximated | Approximated: ground away from liquids comes from the world cache, so without that cache there is no shore foam there. Contact foam gives every body the same size. |
@@ -79,20 +79,20 @@ One row per unique key name. Per-zone `celestial-profiles.ini` sections and per-
 | `Godrays` | northlight-quality.ini [Quality] | Fog and atmosphere | running | Approximated | Drives a running layer feature through `applySharedQuality`. Sun and moon shafts are shadowed by the static maps in imported fog, regional fog and fog clouds. Approximated: fog shafts snap at a direction step; cloud shadows on fog light use one camera estimate; the alternate moon shares the sun's anisotropy. |
 | `GpuBudgetMs` | northlight-quality.ini [Quality] | Settings, overlay and diagnostics | running | Approximated | Layer uses `NorthlightGpuBudget::Controller` on its own pass time; level 3 cuts fog march steps 48 to 40, levels 2 and 3 cap `ReflectionResolution` at 75 and 50. No CPU-bound check, so only Approximated. |
 | `GrassShadows` | northlight-quality.ini [Quality] | Directional shadows | not built | Matched | D3D9 reads no `GrassShadows`; the layer matches by also ignoring it. Shown greyed on the panel. |
-| `HDRAutoMaxEV` | northlight-renderer.ini [Renderer] | HDR and presentation | not built | Pending | HDR family; the layer reads no HDR value in this slice. |
-| `HDRAutoMinEV` | northlight-renderer.ini [Renderer] | HDR and presentation | not built | Pending | HDR family; the layer reads no HDR value in this slice. |
-| `HDRBloomStrength` | northlight-renderer.ini [Renderer] | AO and bloom | running | Matched | Scales the stock SDR gain. Zero disables either bloom radius. |
-| `HDRContrast` | northlight-renderer.ini [Renderer] | HDR and presentation | not built | Pending | HDR family; the layer reads no HDR value in this slice. |
-| `HDRDarkAdaptation` | northlight-renderer.ini [Renderer] | HDR and presentation | not built | Pending | HDR family; the layer reads no HDR value in this slice. |
-| `HDRExposure` | northlight-renderer.ini [Renderer] | HDR and presentation | not built | Pending | HDR family; the layer reads no HDR value in this slice. |
-| `HDRExposureMode` | northlight-renderer.ini [Renderer] | HDR and presentation | not built | Pending | HDR family; the layer reads no HDR value in this slice. |
-| `HDRLegacyExpansion` | northlight-renderer.ini [Renderer] | HDR and presentation | not built | Pending | HDR family; the layer reads no HDR value in this slice. |
-| `HDRLightAdaptation` | northlight-renderer.ini [Renderer] | HDR and presentation | not built | Pending | HDR family; the layer reads no HDR value in this slice. |
-| `HDRMaxNits` | northlight-renderer.ini [Renderer] | HDR and presentation | not built | Pending | HDR family; the layer reads no HDR value in this slice. |
-| `HDRPaperWhite` | northlight-renderer.ini [Renderer] | HDR and presentation | not built | Pending | HDR family; the layer reads no HDR value in this slice. |
-| `HDRPeakMode` | northlight-renderer.ini [Renderer] | HDR and presentation | not built | Pending | HDR family; the layer reads no HDR value in this slice. |
-| `HDRUIWhite` | northlight-renderer.ini [Renderer] | HDR and presentation | not built | Pending | HDR family; the layer reads no HDR value in this slice. |
-| `HDRWideBloom` | northlight-renderer.ini [Renderer] | AO and bloom | running | Matched | Selects the shared wide filter for SDR highlights. Compact contact bloom remains the default. |
+| `HDRAutoMaxEV` | northlight-renderer.ini [Renderer] | HDR and presentation | gated | Pending | Upper bound of automatic scene exposure. |
+| `HDRAutoMinEV` | northlight-renderer.ini [Renderer] | HDR and presentation | gated | Pending | Lower bound of automatic scene exposure. |
+| `HDRBloomStrength` | northlight-renderer.ini [Renderer] | AO and bloom | running | Matched | Scales SDR glow or linear HDR bloom. Zero disables either radius. |
+| `HDRContrast` | northlight-renderer.ini [Renderer] | HDR and presentation | gated | Pending | Adjusts linear contrast around reference grey before display mapping. |
+| `HDRDarkAdaptation` | northlight-renderer.ini [Renderer] | HDR and presentation | gated | Pending | Time to complete 90% of a positive EV change. |
+| `HDRExposure` | northlight-renderer.ini [Renderer] | HDR and presentation | gated | Pending | Manual exposure or automatic exposure compensation in EV. |
+| `HDRExposureMode` | northlight-renderer.ini [Renderer] | HDR and presentation | gated | Pending | Automatic mode meters the pre-interface scene before bloom. |
+| `HDRLegacyExpansion` | northlight-renderer.ini [Renderer] | HDR and presentation | gated | Pending | Selectively recovers sparse highlights in the native scene before relighting. |
+| `HDRLightAdaptation` | northlight-renderer.ini [Renderer] | HDR and presentation | gated | Pending | Time to complete 90% of a negative EV change. |
+| `HDRMaxNits` | northlight-renderer.ini [Renderer] | HDR and presentation | gated | Pending | Manual display peak for the shared shoulder. |
+| `HDRPaperWhite` | northlight-renderer.ini [Renderer] | HDR and presentation | gated | Pending | Sets diffuse white in nits independently of HUD white. |
+| `HDRPeakMode` | northlight-renderer.ini [Renderer] | HDR and presentation | gated | Pending | Auto uses the active DXGI output or the shared fallback. |
+| `HDRUIWhite` | northlight-renderer.ini [Renderer] | HDR and presentation | gated | Pending | Sets white for interface changes estimated from the encoded image pair. |
+| `HDRWideBloom` | northlight-renderer.ini [Renderer] | AO and bloom | running | Matched | Selects the shared wide filter for SDR and HDR highlights. Compact bloom remains the default. |
 | `HeatShimmerBonfires` | northlight-quality.ini [Quality] | Local lights | running | Approximated | Distorts the air over bonfire models in the local light catalogue. |
 | `HeatShimmerBraziers` | northlight-quality.ini [Quality] | Local lights | running | Approximated | Distorts the air over braziers in the local light catalogue. |
 | `HeatShimmerBurningScenery` | northlight-quality.ini [Quality] | Local lights | running | Approximated | Includes fixed heat sources even with local lights off. |
