@@ -18,9 +18,18 @@ frozen = HistoricalHeaders(out, a.reference, sources=True)
 driver = out / 'pipeline-reference.cpp'
 fixture = (fp.TESTS / 'pipeline_all_off_gpu.cpp').read_text()
 quality = (frozen.root / 'src/core/quality_settings.h').read_text()
-for field in ('celestialEffects', 'nightBrightness', 'auroraStrength', 'skyClouds'):
-    if field not in quality:
-        fixture = fixture.replace('q.' + field + '=', '')
+def reference_switches(match):
+    # A whole chain can disappear when the revision predates heat shimmer.
+    # Keep every available switch and leave active-mode assignments alone.
+    fields = re.findall(r'q\.(\w+)=', match.group())
+    retained = []
+    for field in fields:
+        optional = field in ('celestialEffects', 'nightBrightness', 'auroraStrength', 'skyClouds') or field.startswith('heatShimmer')
+        if not optional or re.search(r'\b' + field + r'\b', quality):
+            retained.append('q.' + field + '=')
+    return ''.join(retained) + '0;' if retained else ''
+
+fixture = re.sub(r'\b(?:q\.\w+=)+0;', reference_switches, fixture)
 driver.write_text(fixture)
 env={**fp.zig_env(),'DISABLE_VULKAN_OBS_CAPTURE':'1','DXVK_LOG_PATH':str(out),'DXVK_CONFIG':'d3d9.customVendorId = 1002; d3d9.presentInterval = 0','PYTHONUTF8':'1'}
 runs=[];rows=[]
