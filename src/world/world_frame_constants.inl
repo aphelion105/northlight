@@ -55,13 +55,13 @@
     // Finalize the render-thread cloud admission before the spell fit chooses
     // its atmosphere sample and before the frame bank is published.
     void prepareAtmosphereConstants(float (&c)[68][4],const NorthlightWeatherEffects::Frame& wx,
-                                    NorthlightFogClouds::Frame& cf,float lampGain,int debug){
-        c[52][0]=float(std::min(localDirectCount,NorthlightLocalLightSelection::DirectBatchSize));c[52][1]=.9f*lampGain;
+                                    NorthlightFogClouds::Frame& cf,NorthlightLocalLightSelection::LampGains gains,int debug){
+        c[52][0]=float(std::min(localDirectCount,NorthlightLocalLightSelection::DirectBatchSize));c[52][1]=gains.surface;
         // Near fade: no added fog within 3.5 units of the viewer, full at 15.5.
         // Same soft ramp, shifted 0.5 world units closer.
         // Isotropic scattering is much weaker than the diffuse surface response.
         // Keep the real medium/range; do not amplify it into a luminous sphere.
-        NorthlightAtmosphere::lampRow(c[58],lampGain,wx.lampFogGain(),quality.pointLightFogScatter);
+        NorthlightAtmosphere::lampRow(c[58],gains.fog,wx.lampFogGain(),quality.pointLightFogScatter);
         const float airFloor=atmosphere.airFloor; /* atmosphereWork: .0017f plus the rain's extra, thinned in dense zones */
         c[59][2]=std::max(wx.shadowSoften(),1.f-underwaterFade.scale()); /* underwater: the sun correction goes to 0 and the shadow softens fully (the rain path), alpha and baseline keep the true visibility */ c[59][3]=airFloor; /* 0.3.198 (rain): direct shadow softening (0 when dry), air extinction floor (WorldFog) */
         if(regionalFog.field()){c[31][0]=regionalFog.field()->originX;c[31][1]=regionalFog.field()->originY;}

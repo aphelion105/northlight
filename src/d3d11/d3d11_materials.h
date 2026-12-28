@@ -253,6 +253,13 @@ struct Materials {
         c[9][3]=world[0][3]/(world[0][3]-world[0][2]);
         c[12][0]=group==0?1.f:group==1?2.f:0.f;
         c[12][1]=group==0?world[202][3]:0.f;
+        // Reciprocal eye distance is affine in device depth, including the
+        // client's restricted world viewport. Pack its intercept and slope.
+        const float nearZ=world[0][2],farZ=world[0][3];
+        if (nearZ>0 && farZ>nearZ && world[2][0]>0) {
+            c[12][3]=(1.f/farZ-1.f/nearZ)*world[2][0];
+            c[12][2]=1.f/nearZ-world[1][3]*c[12][3];
+        }
         ComPtr<ID3D11PixelShader> ps;ComPtr<ID3D11Buffer> oldCB;ComPtr<ID3D11SamplerState> oldSampler;
         ID3D11ShaderResourceView *oldViews[4]{};ctx->PSGetShader(&ps,nullptr,nullptr);
         UINT first,count;

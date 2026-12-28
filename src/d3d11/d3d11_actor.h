@@ -12,6 +12,7 @@
 #include "MergeCasters.h"
 #include "actor_shadow_map.h"
 #include "point_light_shadow.h"
+#include "static_shadow_scene.h"
 #include "shadow_pivot.h"
 #include "actor_draw_policy.h"
 #include "effect_registers.h"
@@ -145,6 +146,48 @@ struct ActorCasters {
         bool active=false,attempted=false;
     } fogCasters[2];
     static constexpr unsigned CubeSize=256,GroupSize=8,AlphaGroupSize=32;
+    struct CubeLight {
+        static constexpr unsigned MaxCorners=16;
+        float lamp[4]{},lower[4]{},upper[4]{},corners[MaxCorners][4]{};
+        void set(const NorthlightLocalLights::Light &light,const StaticShadow::Snapshot *scene) {
+            lower[3]=0;
+            std::copy_n(light.position,3,lamp);
+            lamp[3]=light.attenuationEnd;
+            if (!scene) return;
+            // The native actor replay can draw a placed lantern again after the
+            // static pass has excluded its own glass. Use the same source tag.
+            const auto owners=scene->lampOwners.find(light.sourceId);
+            unsigned count=0;
+            for (auto it=owners.first;it!=owners.second;++it) {
+                const auto [index,material]=it->second;
+                const auto &placement=scene->placements[index];
+                const auto &model=*scene->models.at(placement.modelKey);
+                for (const auto &batch:model.batches) if (batch.material==material) {
+                    if (batch.firstIndex+size_t(batch.indexCount)>model.indexCount()) return;
+                    for (size_t j=0;j<batch.indexCount;++j) {
+                        const auto id=model.indexAt(batch.firstIndex+j);
+                        if (id>=model.vertexCount()) return;
+                        const auto v=model.vertexAt(id);
+                        const auto p=StaticShadow::transformPoint(placement,{v.x,v.y,v.z});
+                        const float xyz[]={p.x,p.y,p.z};
+                        unsigned k=0;
+                        while (k<count && !std::equal(xyz,xyz+3,corners[k])) ++k;
+                        if (k<count) continue;
+                        // Keep the shadow on ambiguous or complex geometry.
+                        if (count==MaxCorners) return;
+                        for (unsigned axis=0;axis<3;++axis) {
+                            corners[count][axis]=xyz[axis];
+                            lower[axis]=count?std::min(lower[axis],xyz[axis]):xyz[axis];
+                            upper[axis]=count?std::max(upper[axis],xyz[axis]):xyz[axis];
+                        }
+                        ++count;
+                    }
+                }
+            }
+            lower[3]=float(count);
+        }
+    };
+    static_assert(sizeof(CubeLight)==19*16);
     struct CubeGroup {
         ComPtr<ID3D11Buffer> constants;
         ComPtr<ID3D11DepthStencilView> depth;
@@ -198,7 +241,7 @@ struct ActorCasters {
         D3D11_DEPTH_STENCIL_VIEW_DESC dv{}; dv.Format=DXGI_FORMAT_D16_UNORM;
         dv.ViewDimension=D3D11_DSV_DIMENSION_TEXTURE2DARRAY;
         const auto makeGroups=[&](unsigned width,std::vector<CubeGroup> &result) {
-            D3D11_BUFFER_DESC cb{}; cb.ByteWidth=width*16; cb.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
+            D3D11_BUFFER_DESC cb{}; cb.ByteWidth=width*sizeof(CubeLight); cb.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
             for (unsigned base=0;base<count;base+=width) {
                 dv.Texture2DArray.FirstArraySlice=base*6;
                 dv.Texture2DArray.ArraySize=std::min(width*6,desc.ArraySize-base*6);
@@ -218,7 +261,7 @@ struct ActorCasters {
     }
     void begin(ID3D11DeviceContext *ctx,float (*rows)[4],const char *map,const float *direction,
                const NorthlightLocalLights::Light *lights,const NorthlightPointShadow::Picks &picks,const float *cascadeCenter,
-               const CelestialFogLighting *fog,float (*fineOutput)[4]) {
+               const CelestialFogLighting *fog,float (*fineOutput)[4],const StaticShadow::Snapshot *scene=nullptr) {
         using NorthlightGI::Vec3;
         const Vec3 eye{rows[6][0],rows[6][1],rows[6][2]},sun{direction[0],direction[1],direction[2]};
         float transform[14][4]{};
@@ -292,17 +335,16 @@ struct ActorCasters {
         }
         if (!ensureGroups(ctx,cubeCount)) { cubeCount=0; return; }
         for (unsigned base=0;base<cubeCount;base+=AlphaGroupSize) {
-            float lamps[AlphaGroupSize][4]{};
+            CubeLight lamps[AlphaGroupSize]{};
             const auto count=std::min(AlphaGroupSize,cubeCount-base);
             for (unsigned j=0;j<count;++j) {
-                const auto &l=capturedLights[base+j];
-                std::copy_n(l.position,3,lamps[j]); lamps[j][3]=l.attenuationEnd;
+                lamps[j].set(capturedLights[base+j],scene);
             }
             if (!alphaGroups.empty())
                 ctx->UpdateSubresource(alphaGroups[base/AlphaGroupSize].constants.Get(),0,nullptr,lamps,0,0);
             for (unsigned j=0;j<count;j+=GroupSize) {
                 const auto &g=groups[(base+j)/GroupSize];
-                ctx->UpdateSubresource(g.constants.Get(),0,nullptr,lamps[j],0,0);
+                ctx->UpdateSubresource(g.constants.Get(),0,nullptr,&lamps[j],0,0);
                 ctx->ClearDepthStencilView(g.depth.Get(),D3D11_CLEAR_DEPTH,1,0);
             }
         }
@@ -393,11 +435,11 @@ struct ActorCasters {
     }
     bool capture(Batch &batch,const DrawCall &draw,const char *map,const float *direction,
                  const NorthlightLocalLights::Light *lights,const NorthlightPointShadow::Picks &picks,bool first,
-                 const float *cascadeCenter=nullptr,const CelestialFogLighting *fog=nullptr) {
+                 const float *cascadeCenter=nullptr,const CelestialFogLighting *fog=nullptr,const StaticShadow::Snapshot *scene=nullptr) {
         if (!batch.bind(*this)) return false;
         auto *ctx=batch.state.ctx;
         auto *rows=batch.state.rows;
-        if (first) begin(ctx,rows,map,direction,lights,picks,cascadeCenter,fog,cascadeCenter?nullptr:rows+68);
+        if (first) begin(ctx,rows,map,direction,lights,picks,cascadeCenter,fog,cascadeCenter?nullptr:rows+68,scene);
         const bool compact=batch.selectCoverage(*this);
         auto *fine=compact?alphaFine.Get():fineProject.Get();
         ctx->OMSetRenderTargets(0,nullptr,nearMap.depth.Get());

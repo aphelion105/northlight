@@ -3,6 +3,7 @@
 #include "moving_probe_group.h"
 #include "replay_worker_budget.h"
 #include "d3d11_probe_atlas.h"
+#include "d3d11_probe_lights.h"
 #include "scene_source_cache.h"
 #include "world_dynamic_probes.h"
 #include "quality_settings.h"
@@ -54,6 +55,7 @@ private:
     static constexpr size_t MiB=1024u*1024u;
     NorthlightGI::SceneSourceCache sources;
     NorthlightGI::LocalSceneCache cache;
+    ProbeLights lights;
     std::shared_ptr<const NorthlightGI::BVH> geometry,residentGeometry;
     std::string residentMap;
     std::string geometryMap;
@@ -78,6 +80,7 @@ private:
         if (r.captured) {
             geometry=r.captured; geometryMap=r.map; geometryCenter=r.eye;
             currentGeometryBuild={};
+            lights.captured(r.points);
             return true;
         }
         if (currentGeometryBuild.id && geometryMap==r.map && dot(r.eye-geometryCenter,r.eye-geometryCenter)<64*64) return true;
@@ -103,6 +106,7 @@ private:
         NorthlightJobs::GeometrySahScope lanes(budget.geometryBuildLanes);
         if (!cache.build(tiles,NorthlightFiles::pathUtf8(root/"models"),r.map,lo,hi,next,error,
                         [this](uint64_t){return !stop.load();},fast,provider,revision)) return false;
+        if (settings.giStrength) lights.world(r.map,r.eye);
         geometry=std::make_shared<BVH>(std::move(next)); geometryMap=r.map; geometryCenter=r.eye;
         const auto &stats=cache.stats();
         currentGeometryBuild={++geometrySerial,geometry->triangleCount(),stats.blasTrianglesReused+stats.chunkTrianglesReused,
@@ -119,12 +123,7 @@ private:
         result.geometry=geometry;
         result.geometryBuild=currentGeometryBuild;
         if (!settings.giStrength) return result;
-        Lighting light;
-        light.sunDirection=r.direction; light.sunIrradiance=r.direct*3.14159265f;
-        light.skyRadiance=r.ambient; light.maxBounces=settings.giBounces;
-        light.points=r.points;
-        light.aurora=r.aurora;
-        auto prepared=prepareLighting(light);
+        const auto &prepared=lights.begin(r.direction,r.direct,r.ambient,settings.giBounces,r.aurora);
         const auto layout=probeLayoutFor(NorthlightQuality::giProbeGrid(settings));
         const unsigned n=layout.atlas;
         const float radius=NorthlightQuality::giGeometryRadius(settings);
@@ -177,10 +176,7 @@ private:
         } else dynamic.observe(r.moving?&r.moving->scene():nullptr);
         const auto revision=[](const auto &source){return source?source->revision:0;};
         if (!rebuildStatic && revision(r.aurora)!=revision(staticBank.request.aurora)) {
-            Lighting relight;
-            relight.sunDirection=staticBank.request.direction;relight.sunIrradiance=staticBank.request.direct*3.14159265f;
-            relight.skyRadiance=staticBank.request.ambient;relight.maxBounces=settings.giBounces;relight.aurora=r.aurora;
-            const auto prepared=prepareLighting(relight);
+            const auto &prepared=lights.relight(r.aurora);
             for(unsigned level=0;level<staticBank.layers.size();++level)
                 solveSlots(responses[level].size(),[&](size_t i){
                     auto& slot=staticBank.layers[level][i];
@@ -191,11 +187,8 @@ private:
         }
         Bank result=staticBank; result.request=r;
         if (!result.size || !r.moving || !result.geometry) return result;
-        Lighting light;
-        light.sunDirection=staticBank.request.direction; light.sunIrradiance=staticBank.request.direct*3.14159265f;
-        light.skyRadiance=staticBank.request.ambient; light.maxBounces=settings.giBounces;
-        light.aurora=r.aurora;
-        const auto prepared=prepareLighting(light);
+        // The moving overlay must see exactly the static generation's lamps.
+        const auto &prepared=lights.current();
         unsigned reused=0,computed=0;
         MovingSolveStats stats{};
         MovingProbeGroup movingGroup(*result.geometry,r.moving.get(),prepared,settings.giRays,generation,stats,pool.get());
@@ -216,7 +209,7 @@ public:
     }
     Probes(std::filesystem::path path,const NorthlightQuality::Settings &q,NorthlightJobs::WorkerBudget limits):
         root(std::move(path)),settings(q),budget(limits),
-        sources(q.giFastBVH?8*MiB:0),cache({(q.giFastBVH?24:32)*MiB}) {}
+        sources(q.giFastBVH?8*MiB:0),cache({(q.giFastBVH?24:32)*MiB}),lights(root) {}
     ~Probes(){ stop=true; if (pending.valid()) pending.wait(); }
     const ComPtr<ID3D11ShaderResourceView> *acquire(ID3D11Device *d,const char *map,const float *eye,
         const NorthlightWmoContext::Lighting &sky,std::shared_ptr<const NorthlightAuroraSource::Snapshot> aurora,

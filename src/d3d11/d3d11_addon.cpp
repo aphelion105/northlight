@@ -1011,7 +1011,7 @@ void selectWorldLights(Device &s,bool includeSky) {
             std::rotate(first,slot,slot+1);
         }
     }
-    frame.world[52][0]=float(picked.count); frame.world[52][1]=.9f*NorthlightLocalLightSelection::nightGain(night);
+    frame.world[52][0]=float(picked.count); frame.world[52][1]=NorthlightLocalLightSelection::lampGains(night).surface;
 }
 // The D3D11 world and fog shaders loop over one dense bank. Filter only
 // their upload, after assigning shadow cubes. Water and subsequent draws
@@ -1048,7 +1048,8 @@ struct ScreenLamps {
 void prepareLampFog(Frame &frame,const NorthlightRegionalFog::Field &field,unsigned scatterPercent) {
     using namespace NorthlightSpellFog;
     auto &c=frame.world;
-    NorthlightAtmosphere::lampRow(c[58],c[52][1],1.f,scatterPercent);
+    const auto gains=NorthlightLocalLightSelection::lampGains(NorthlightRegionalFog::nightFactor(frame.sky.dayFraction));
+    NorthlightAtmosphere::lampRow(c[58],gains.fog,1.f,scatterPercent);
     const auto medium=worldMedium(c,c[59][3]);
     for (unsigned i=0;i<unsigned(c[52][0]);++i) {
         const auto *p=frame.lamps.position[i];
@@ -2567,7 +2568,8 @@ bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
         }
         ActorCasters::Batch batch(state);
         if (s->actors && frame.hasSky && s->actors->capture(batch,call,frame.scene.map,
-                frame.shadowDirection,frame.pointLights.data(),frame.pointPicks,!frame.actorDraws,frame.scene.pose,&frame.fogLighting)) {
+                frame.shadowDirection,frame.pointLights.data(),frame.pointPicks,!frame.actorDraws,frame.scene.pose,&frame.fogLighting,
+                !frame.actorDraws && s->shadows?s->shadows->lampScene(frame.scene.map):nullptr)) {
             ++frame.actorDraws;
             if (grassCaster) {
                 frame.grassDirectionalDraws+=1+unsigned(s->actors->fineActive);

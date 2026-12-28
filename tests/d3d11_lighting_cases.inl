@@ -1,6 +1,7 @@
 #include "d3d11_actor.h"
 #include "d3d11_actor_geometry.h"
 #include "d3d11_probe_atlas.h"
+#include "d3d11_probe_lights.h"
 #include "d3d11_prelit.h"
 #include "d3d11_receiver_normals.h"
 #include "d3d11_names.h"
@@ -775,6 +776,17 @@ static void testReceiverNormals(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Con
         struct MRT {float4 scene:SV_Target0;float4 normal:SV_Target1;};
         MRT Native(Vertex v) {clip(32-v.position.x);MRT o={float4(.5,.5,.5,.6),float4(v.normal,1-v.position.z)};return o;}
         MRT Material(Vertex v) {clip(v.position.x-32);MRT o={float4(.5,.5,.5,.6),float4(.82,0,0,v.position.z-1)};return o;}
+        struct FloorOut {float4 scene:SV_Target0;float4 normal:SV_Target1;float depth:SV_Depth;};
+        FloorOut Floor(Vertex v) {
+            // A floor at view y=-3 under a camera looking along +z. The
+            // left half carries an old ray/z normal, the right a ray*z one.
+            float y=1-v.position.y/32;
+            clip(-y-.04);
+            float depth=(100+10*y/3)/99.9;
+            float3 n=v.position.x<32?normalize(float3(0,-1,2*y)):float3(0,1,0);
+            FloorOut o={float4(.5,.5,.5,.6),float4(1.15*n,depth-1),depth};
+            return o;
+        }
         struct DepthOut {float4 scene:SV_Target0;float depth:SV_Depth;};
         DepthOut Cover(Vertex v) {clip(min(v.position.x-16,24-v.position.x));DepthOut o={float4(.5,.5,.5,.6),.975};return o;}
     )";
@@ -831,6 +843,24 @@ static void testReceiverNormals(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Con
     check(matching[0]==24*64 && matching[1]==32*64 && native[1]>material[1]+15,
           "Captured native and material normals change lamp angle while overwritten depth rejects previous captures");
     ctx->ClearState();
+    auto floorCode=compile("Floor","ps_5_0");
+    ComPtr<ID3D11PixelShader> floorPS;
+    check(SUCCEEDED(dev->CreatePixelShader(floorCode->GetBufferPointer(),floorCode->GetBufferSize(),nullptr,&floorPS)),"Floor normal fixture");
+    f.clear();ctx->ClearDepthStencilView(f.depth.Get(),D3D11_CLEAR_DEPTH,1,0);
+    ctx->RSSetViewports(1,&viewport);
+    ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    ID3D11RenderTargetView *targets[]={f.scene.rtv.Get(),normals.target.rtv.Get()};
+    ctx->OMSetRenderTargets(2,targets,f.depth.Get());
+    ctx->VSSetShader(vs.Get(),nullptr,0);ctx->PSSetShader(floorPS.Get(),nullptr,0);
+    ctx->Draw(3,0);
+    ctx->ClearState();
+    lamps.position[0][2]=6;
+    check(renderer.render(dev,ctx,f.scene.rtv.Get(),f.depth.Get(),f.screen,f.world,nullptr,nullptr,nullptr,nullptr,nullptr,nullptr,
+                          &lamps,nullptr,nullptr,nullptr,nullptr,&actor),"Overhead lamp on a receding floor");
+    const auto legacy=f.pixel(28,48),current=f.pixel(35,48);
+    check(current[1]>150 && std::abs(legacy[1]-current[1])<=3,
+          "A lamp above the floor lights both legacy and depth-derived material normals");
+    ctx->ClearState();
 }
 
 static void testMaterialSpecular(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &renderer,UINT samples) {
@@ -873,6 +903,50 @@ static void testMaterialSpecular(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Co
           snow[0]<terrain[0]-10 && moon[2]>wall[2]+2 && wall==base && local[1]>diffuse[1]+10,
           "Material receiver type, self-shadow, wetness, snow, terrain-only moon lobe and selected lamp reflection");
     ctx->ClearState();
+}
+
+static void testProbeLights(const NorthlightGI::BVH &floor) {
+    using namespace NorthlightLocalLights;
+    using namespace NorthlightGI;
+    namespace fs=std::filesystem;
+    wchar_t output[MAX_PATH]{};
+    const auto length=GetEnvironmentVariableW(L"NORTHLIGHT_TEST_OUTPUT_DIR",output,MAX_PATH);
+    const auto base=length && length<MAX_PATH?fs::path(output):fs::temp_directory_path();
+    const auto root=base/("probe-lights-"+std::to_string(GetCurrentProcessId()));
+    const auto file=root/"lights"/"Room.fgl";
+    check(fs::create_directories(file.parent_path()),"Probe light fixture folder");
+    const Light lamps[]={
+        {{0,0,2},{1,1,1},2,20,1,1,Baked|CastShadow},
+        {{2,0,2},{1,0,0},2,20,2,2,RequiresNative|CastShadow},
+        {{0,1,2},{0,0,1},1,10,3,3,NightOnly|CastShadow},
+        {{900,0,2},{0,1,0},1,10,4,3,CastShadow}};
+    const uint32_t header[]={2,sizeof(Light),4};
+    {
+        std::ofstream out(file,std::ios::binary);
+        out.write("FGL1",4);out.write(reinterpret_cast<const char *>(header),sizeof header);
+        out.write(reinterpret_cast<const char *>(lamps),sizeof lamps);
+        check(bool(out),"Probe light fixture write");
+    }
+    ProbeLights lights(root);
+    lights.world("Room",{180,0,0}); // Outside the direct selection, inside the geometry region.
+    fs::remove(file);fs::remove(file.parent_path());fs::remove(root);
+    auto green=[&](const PreparedLighting &bank) {
+        return evaluateIrradiance(solveProbePrepared(floor,{0,0,3},bank,256),{0,0,-1}).y;
+    };
+    const auto &lit=lights.begin({0,0,1},{},{},2,{});
+    check(lit.valid() && lit.values().points.size()==1 &&
+          std::abs(lit.values().points[0].irradiance.x-3.14159265f)<.00001f,
+          "The probe catalogue excludes native-only lamps, night windows and distant sources");
+    const auto bounce=green(lit);
+    check(bounce>.01f && green(lights.relight({}))==bounce && green(lights.current())==bounce,
+          "The same lamp lights static, relit and moving probe inputs");
+    lights.captured({{{1,2,3},{.25f,0,0},1,6}});
+    check(lights.begin({0,0,1},{},{},2,{}).values().points.at(0).irradiance.x==.25f,
+          "Captured scenes use their own point bank");
+    lights.world("Missing",{0,0,0});
+    const auto &dark=lights.begin({0,0,1},{},{},2,{});
+    check(dark.valid() && dark.values().points.empty() && green(dark)==0,
+          "Missing world lights preserve a valid sky solve without the previous scene's lamps");
 }
 
 static void testActorLighting(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &renderer) {
@@ -1040,7 +1114,7 @@ static void testActorLighting(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Conta
         check(SUCCEEDED(D3DCompile(fixture,sizeof fixture,nullptr,nullptr,nullptr,"AlphaPS","ps_5_0",0,0,&code,nullptr)) &&
               SUCCEEDED(dev->CreatePixelShader(code->GetBufferPointer(),code->GetBufferSize(),nullptr,&alpha)) &&
               SUCCEEDED(dev->CreateBuffer(&cb,nullptr,&threshold)),"Reference alpha-only depth program");
-        auto depthImages=[&](bool compact,bool enabled) {
+        auto depthImages=[&](bool compact,bool enabled,const StaticShadow::Snapshot *scene=nullptr,UINT count=6) {
             ctx->ClearState();
             D3D11_VIEWPORT vp{0,0,64,64,0,1}; ctx->RSSetViewports(1,&vp);
             ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
@@ -1053,12 +1127,12 @@ static void testActorLighting(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Conta
             alpha->SetPrivateData(actorVertexAlpha,sizeof compact,&compact);
             ActorDrawState state{ctx,f.scene.rtv.Get(),f.depth.Get(),f.world};
             unsigned calls=0;
-            DrawCall call{6,1,0,0,0,false};
+            DrawCall call{count,1,0,0,0,false};
             call.observer=&calls;
             call.observe=[](void *p,ID3D11DeviceContext *,const DrawCall &) { ++*static_cast<unsigned *>(p); };
             {
                 ActorCasters::Batch batch(state);
-                check(casters.capture(batch,call,"fixture",sun,many,selected,true) && batch.alphaBound==compact &&
+                check(casters.capture(batch,call,"fixture",sun,many,selected,true,nullptr,nullptr,scene) && batch.alphaBound==compact &&
                       casters.cubeCount==lightCount && calls==(compact?4u:7u),"Full and compact shadow draw counts");
             }
             ComPtr<ID3D11PixelShader> restored;ctx->PSGetShader(&restored,nullptr,nullptr);
@@ -1094,6 +1168,33 @@ static void testActorLighting(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Conta
         auto clipped=depthImages(false,true);
         check(full!=clipped && depthImages(true,true)==clipped,"Exact clipped directional and point depth");
         printf("Vertex alpha matches both cascades and %u point faces with and without alpha testing\n",lightCount*6);
+        // The triangles share a diagonal and the same bounds. The fixture
+        // indexes by SV_VertexID from zero, so a three-vertex reference
+        // draws just the first triangle (frame). The second is glass.
+        constexpr unsigned owner=17;
+        many[owner].sourceId=41;
+        many[owner+1].sourceId=42; // Neighbouring lamp. Other IDs stay unproven.
+        StaticShadow::Snapshot scene;
+        auto shell=std::make_shared<StaticShadow::Model>();
+        shell->positions={{-3,-3,0},{3,3,0},{-3,3,0},{3,-3,0}};
+        shell->index16=shell->uploadPrepared=true;
+        shell->uploadIndices16={0,1,2,0,3,1};
+        shell->batches={{0,3,0,{},{}},{3,3,1,{},{}}};
+        scene.models["lantern"]=shell;
+        auto &placement=scene.placements.emplace_back();
+        placement.modelKey="lantern";placement.translation={0,0,2};
+        scene.lampOwners.add(many[owner].sourceId,{0,1});
+        scene.lampOwners.seal();
+        constexpr size_t cubeBytes=6*ActorCasters::CubeSize*ActorCasters::CubeSize*sizeof(uint16_t);
+        const auto frame=depthImages(false,false,nullptr,3);
+        const auto start=frame.begin()+owner*cubeBytes;
+        const auto target=full.begin()+owner*cubeBytes;
+        check(std::count(start,start+cubeBytes,uint8_t(255))<cubeBytes &&
+              !std::equal(start,start+cubeBytes,target),"Frame and glass both cast distinct point shadows");
+        std::copy_n(start,cubeBytes,target);
+        for (bool compact:{false,true})
+            check(depthImages(compact,false,&scene)==full,
+                  "Only the owning cube loses glass, preserving its frame, other lamps, unknown owners and sunlight");
         ctx->ClearState();
     }
     const auto verifyFog=[&](float shift) {
@@ -1224,6 +1325,7 @@ static void testActorLighting(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Conta
     floor.vertices.push_back({{64,64,-2},{0,0,1},0,0}); floor.vertices.push_back({{-64,64,-2},{0,0,1},0,0});
     floor.triangles.push_back({0,1,2,0}); floor.triangles.push_back({0,2,3,0});
     std::string error; check(staticScene.build(std::move(floor),error),"Static green bounce receiver");
+    testProbeLights(staticScene);
     source.skyRadiance={.2f,.2f,.2f}; source.sunDirection={0,0,1}; source.sunIrradiance={12,12,12}; source.maxBounces=2;
     auto prepared=prepareLighting(source);
     StaticPathRecord paths;
