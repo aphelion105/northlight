@@ -58,8 +58,15 @@ rays, cancellations and geometry replacements. Measure first-hit time
 separately from total solve time. Use sampled groups and an uninstrumented
 control to expose measurement overhead.
 
-Record time to first visible lighting and completed lighting for a cold
-region, a revisit and a stationary scene. Replay identical requests with
+For a cold region, a revisit and a stationary scene, time two frames from
+the request start. First lighting is the first frame using any newly
+solved nearby probe from that request. Complete lighting is the first
+frame using its completed nearby probe set. Match the request and
+publication serial to the data used for drawing. Previously displayed
+lighting can remain visible during upload. Report unchanged cache reuse
+and distant (coarse) lighting separately, excluding both from these timings.
+
+Replay identical requests with
 previously computed first hits available immediately to estimate the best
 possible saving. Keep this replay in the test harness. **Stop before device
 changes** if even ideal reuse fails to improve completion beyond repeated
@@ -75,6 +82,20 @@ with supplied hits, misses, partial data and rejected results. Cover both
 `solveProbePrepared` and `solveProbeResponse`, including cached lighting
 responses, invalid probes, reversed faces, transparent cutouts, triangle
 edges, distance limits and more than 64 rays.
+Reuse the coincident triangles from `tests/test_world_gi.cpp:142–151`.
+Compare the winning triangle and material with each CPU mode separately.
+The fast tree picks the lower index. The legacy tree (`GIFastBVH=0`)
+keeps the first equal-distance hit it visits (`tests/test_world_gi.cpp:163`).
+With all other validity checks passing, test closest distances just below,
+at and just above `0.02f`. Only the first should invalidate the probe.
+Change only the lighting and verify that cached results match the CPU
+reference, including reuse of the invalid probe.
+
+Keep the x86 bit-for-bit comparison in `tests/test_probe_preflight.py`.
+Add an x64 run for the new cases and guard the new API and tests for x64.
+Use test-only counters for uncached eligible probes. Assert that every
+accepted hit or miss avoids a CPU first-hit search and every missing or
+rejected result triggers one. Count subsequent rays separately.
 
 In `src/gi/world_gi.cpp:2247–2277` and `src/gi/world_gi.h`, allow an
 optional read-only set of first hits for a single probe. Default to the
@@ -108,6 +129,15 @@ using existing surface logic. Include cutout geometry in the search and
 retrace on CPU when the closest candidate requires transparency testing,
 has ambiguous edges or cannot be reconstructed safely. Never skip a
 potential blocker. Reject unsupported scene formats as a whole.
+
+Run the Step 2 tie case on the GPU too. Vulkan can choose either triangle
+at equal distance, even away from edges. A single closest hit cannot rule
+out a tie. Retrace on CPU whenever the GPU path cannot establish the same
+winner as the CPU, or keep the scene on CPU if unsafe rays cannot be isolated.
+
+Repeat the Step 2 distance cases on the GPU. If numeric error could move
+a hit across the `closest >= 0.02f` validity boundary, retrace that ray
+on CPU before deciding validity or caching the result.
 
 Compare hit classification, surface orientation, probe validity and final
 lighting against the CPU fixture. Require exact discrete decisions and
@@ -177,6 +207,13 @@ Log one selection reason per device when diagnostics are enabled.
   resources until completion. Drain safely at `DestroyDevice` before
   freeing device resources. Disable RT after persistent setup or dispatch
   failures. Propagate device loss through normal Vulkan handling.
+- **Integration test.** On supported hardware, run a separate multi-frame
+  scene without the first-solve wait used by `local-probe-gi` and
+  `static-sun-actor` in `probeGiFrame`. Start cold with enough uncached
+  probes for a future batch. Submit frames normally and track a request
+  and probe from a consumed GPU hit through publication to the uploaded
+  lighting data used by a later frame. Fail if the frame budget expires
+  without that evidence. Submissions and cache hits alone do not count.
 
 ### 6. Enable only the measured winning range
 
@@ -189,7 +226,8 @@ Exercise a real unsupported adapter when available and simulated missing
 features in all builds. Run Vulkan validation through cancellation,
 allocation failure, queue changes, shutdown and device recreation.
 
-Record first and complete visible lighting, CPU time, GPU memory, index
+Use the Step 1 nearby lighting timings for both modes and the selection
+decision below. Record CPU time, GPU memory, index
 builds, batches submitted, hits consumed, late discards and frame times
 at the median, 95th and 99th percentiles. Require actual GPU results to
 reach displayed probes. Compare frames and probe data at equal quality.
@@ -217,3 +255,75 @@ and override in `docs/x64-vulkan-layer.md`.
 When a settled decision deviates from or extends this plan, append one
 line with the decision and its reason to `vulkan-ray-query.DECISIONS.md`
 beside this plan when settled.
+
+## Tasks
+
+### Group 1 — Measure static GI opportunity and replay ideal hits
+
+- *Depends on* nothing
+- *Try it* Run the opt-in measurement in-game on a cold region, a revisit, and a stationary scene, or run the test-harness replay to compare first-hit time against total solve time.
+
+- [ ] **1.1 Add opt-in static GI request and frame-arrival measurements** — step 1 (measurement)
+  - *Done when* Opt-in measurement logs uncached probe counts, eligible rays, cancellations, geometry replacements, first-hit vs total solve time, and first/complete lighting frame arrival with default runs unchanged.
+  - *Satisfies* AC-1
+  - *Commit* `Add opt-in timing and counters for static GI first hits`
+
+- [ ] **1.2 Add ideal first-hit replay to bound the speedup** — step 1 (replay & stop-gate)
+  - *Done when* Test harness replays recorded requests with precomputed first hits and reports the best possible completion gain against repeated CPU runs.
+  - *Satisfies* AC-1
+  - *Commit* `Add ideal first-hit replay harness for static GI probes`
+
+### Group 2 — Establish exact CPU fallback boundary
+
+- *Depends on* Group 1 (passing the Step 1 stop-gate)
+
+- [ ] **2.1 Accept optional precomputed first hits with exact CPU fallback** — step 2
+  - *Done when* `tests/test_probe_preflight.py` passes x86 bit-for-bit checks and new x64 cases (hits, misses, partial/rejected data, coincident triangles in fast and legacy BVH modes, `0.02f` boundary, cached relighting, and ray-search counters).
+  - *Satisfies* AC-1, AC-2, AC-3
+  - *Commit* `Accept optional static GI first hits with exact CPU fallback`
+
+### Group 3 — Prove GPU ray query against CPU reference
+
+- *Depends on* Group 2
+
+- [ ] **3.1 Add ray-query compute shader and standalone GPU verification fixture** — step 3
+  - *Done when* `scripts/build_vulkan_layer.py` compiles `src/vklayer/probe_first_hit.comp` with a shader-scoped Vulkan 1.2 target, and the GPU fixture matches CPU hit decisions and lighting (including cutouts, ties, and `0.02f` boundary fallbacks) and reports 8/32/128/512-probe and recorded-workload timings.
+  - *Satisfies* AC-1, AC-3
+  - *Commit* `Add Vulkan ray-query shader and CPU comparison fixture`
+
+### Group 4 — Negotiate optional RT support on device creation
+
+- *Depends on* Group 3 (passing the Step 3 stop-gate)
+
+- [ ] **4.1 Add opt-in Vulkan RT capability negotiation and safe fallback** — step 4
+  - *Done when* `tests/vklayer_logic.cpp` covers missing extensions/features, already-enabled features, duplicate structs, incompatible queues, opt-out, and baseline retry; unsupported devices start with GI active and no RT allocations or commands.
+  - *Satisfies* AC-2, AC-3, AC-4
+  - *Commit* `Negotiate optional Vulkan ray-query support in CreateDevice`
+
+### Group 5 — Feed static GI solver asynchronously with one GPU batch in flight
+
+- *Depends on* Groups 2, 3, 4
+
+- [ ] **5.1 Track geometry revisions and manage bounded GPU triangle index** — step 5 (Geometry)
+  - *Done when* Geometry revision advances only after `w.geometry` replacement, lighting-only changes reuse the static triangle search index, memory budget denials or oversized scenes fall back to CPU, and existing tests pass.
+  - *Satisfies* AC-2, AC-3, AC-5
+  - *Commit* `Track GI geometry revisions and bounded RT index memory`
+
+- [ ] **5.2 Schedule bounded future probe windows through a worker mailbox** — step 5 (Scheduling)
+  - *Done when* Nearest eight-probe group stays on CPU, cached/relightable probes are skipped, busy/late slots fall back to CPU immediately, stale results are discarded, and existing tests pass.
+  - *Satisfies* AC-2, AC-3
+  - *Commit* `Schedule future static GI probe batches for async RT`
+
+- [ ] **5.3 Submit async RT batches, drain safely, and verify end-to-end display** — step 5 (Submission, Lifetime, Integration test)
+  - *Done when* Queue owner submits outside render passes on both submit paths with non-blocking fence polling, `DestroyDevice`/map-change/cancellation drain safely, and the multi-frame integration test proves a consumed GPU hit reaches uploaded lighting data used by a later frame.
+  - *Satisfies* AC-2, AC-3, AC-4, AC-5
+  - *Commit* `Submit async GI ray-query batches with safe lifetime drain`
+
+### Group 6 — Enable only the measured winning batch range
+
+- *Depends on* Group 5
+
+- [ ] **6.1 Tune automatic batch threshold from live runs and document limits** — step 6
+  - *Done when* Matched NVIDIA/AMD/unsupported runs and Vulkan validation runs are recorded, automatic selection (or continued opt-in) and CPU override are wired, and `docs/x64-vulkan-layer.md` documents the measured range, fallback reasons, and override (AC-6 remains manual until live runs are completed).
+  - *Satisfies* AC-4, AC-5, AC-6
+  - *Commit* `Enable measured Vulkan ray-query batch range and document limits`
