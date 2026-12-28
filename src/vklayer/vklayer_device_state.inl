@@ -237,7 +237,7 @@ struct HostFrame {
     struct GroundUpload {
         HostImmutableTexture bed,shore;
         std::shared_ptr<const TideglassGroundHeights> source;
-    } tideglassGround;
+    } tideglassGround,tideglassFarGround;
     std::shared_ptr<MagmaBakeRecording> magmaBake;
     bool usesMagmaPatterns=false;
     HostTarget magmaGlowHalo;
@@ -492,7 +492,7 @@ struct HostState {
         std::shared_ptr<const Heights> heights;
         bool updated=false,ready=false,logged=false;
         const char* unavailable="no filtered 32-bit float textures";   // null when the device can sample the heights
-    } tideglassGround;
+    } tideglassGround,tideglassFarGround;   // far: coarse, only updated while lava is on screen
     NorthlightTideglass::GroundWetness groundWetness;   // under hostLock
     nlvk::SlimeTransition slimeTransition;   // under hostLock, like the zone below
     LayerZone slimeZone;

@@ -992,10 +992,10 @@ def check_tideglass_magma(run_parallel, fixture_dir, root):
     bracket = dict(mixed, env={'NORTHLIGHT_VKLAYER_TIDEGLASS_MAGMA_BRACKET': '1'})
     pools = dict(scene=liquids, cells=ALL_LIQUIDS)
 
-    def bank(shore):
-        """Magma at -2 all around the camera, with a wall 9.7 yards ahead. The ground comes out of the magma at `shore` yards."""
+    def bank(shore, wall=9.7):
+        """Magma at -2 all around the camera, with a wall ahead. The ground comes out of the magma at `shore` yards."""
         return dict(scene=liquids, cells=lambda path: write_banks(path, shore, shore, pools=((MAGMA, -2),) * 2),
-                    env={'NORTHLIGHT_TEST_REFLECTION_WALL': '9.7', 'NORTHLIGHT_TEST_TIDEGLASS_GROUND_WAIT': '5000'})
+                    env={'NORTHLIGHT_TEST_REFLECTION_WALL': str(wall), 'NORTHLIGHT_TEST_TIDEGLASS_GROUND_WAIT': '5000'})
     cases = dict(
         off=case(0), on=case(1), closed=case(1, family='Settings'),
         still=heat(1, True), shimmer=heat(1), fire=heat(0), cold=heat(0, True), window=heat(0, flags=0),
@@ -1005,7 +1005,8 @@ def check_tideglass_magma(run_parallel, fixture_dir, root):
         neither=case(0, **pools), lava=case(1, **pools), slime=case(0, slime=1, **pools), both=case(1, slime=1, **pools),
         ordinary_off=case(0, scene=textured), ordinary=case(1, scene=textured), fel=case(1, scene=textured, env=fel),
         fel_whole=case(1, scene=textured + '-whole', env=fel), fel_off=case(0, scene=textured, env=fel),
-        bank_off=case(0, **bank(8)), bank=case(1, **bank(8)), no_bank=case(1, **bank(None)))
+        bank_off=case(0, **bank(8)), bank=case(1, **bank(8)), no_bank=case(1, **bank(None)),
+        distant_bank_off=case(0, **bank(78, 80)), distant_bank=case(1, **bank(78, 80)))
     allowed = ('om_forge_01', 'orcbonfire', 'burningropebridge', 'lavaplug01', 'sc_brazier1', 'ancient_d_braizer')
     excluded = ('generaltorch01', 'orcbrazierlamppost01', 'bu_generator_01', 'unknown', '')
     for model in allowed + excluded:
@@ -1051,7 +1052,7 @@ def check_tideglass_magma(run_parallel, fixture_dir, root):
     def changed(a, b):
         return {(x, y) for y in range(H) for x in range(W) if image[a][y][x] != image[b][y][x]}
 
-    for name in ('on', 'bracket_plain', 'bracket_on', 'lava', 'both', 'ordinary', 'fel', 'fel_whole', 'bank', 'no_bank'):
+    for name in ('on', 'bracket_plain', 'bracket_on', 'lava', 'both', 'ordinary', 'fel', 'fel_whole', 'bank', 'no_bank', 'distant_bank'):
         assert all('TIDEGLASS ' + p in log[name] for p in passes), (name, log[name][-2400:])
     for name, base in (('closed', 'off'), ('bracket_off', 'bracket_stock'), ('unbaked', 'off'), ('fel_off', 'ordinary_off')):
         assert image[name] == image[base], (name, len(changed(name, base)))
@@ -1080,6 +1081,10 @@ def check_tideglass_magma(run_parallel, fixture_dir, root):
     assert all(b >= a for y in range(30, 60) for x in range(180, 230) for a, b in zip(image['bank_off'][y][x], image['bank'][y][x]))
     assert all(b >= a for x, y in foot for a, b in zip(image['bank_off'][y][x], image['no_bank'][y][x])), 'a wall away from any bank was painted as ground'
     print(f'Tideglass magma bank: {len(foot)} pixels of ground take the colour of the lava beside them')
+    # The fine ground map ends about 75 yards from the camera.
+    distant = {(x, y) for y in range(91, 93) for x in range(180, 230)}
+    lit = distant & changed('distant_bank_off', 'distant_bank')
+    assert lit == distant, f'{len(lit)} of {len(distant)} pixels beside a shore 78 yards away are lit'
 
     # The magma spans x 9 to 194; the part from x 96 binds the texture.
     def pool_pixels(x0, x1):

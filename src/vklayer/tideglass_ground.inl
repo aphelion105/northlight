@@ -11,9 +11,9 @@ struct TideglassGroundMap {
 };
 
 // Terrain triangles close to `at`, without the models that stand on them.
-HostState::TideglassGround::Terrain loadTideglassTerrain(const std::filesystem::path& root,const std::string& map,NorthlightGI::Vec3 at){
+HostState::TideglassGround::Terrain loadTideglassTerrain(const std::filesystem::path& root,const std::string& map,NorthlightGI::Vec3 at,bool coarse){
     using namespace NorthlightGI;
-    constexpr float Reach=GroundMap::kArea*.5f+HostState::TideglassGround::TerrainDrift+48.f;
+    const float Reach=GroundMap::kArea*(coarse?2.f:.5f)+HostState::TideglassGround::TerrainDrift+48.f;
     SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_BELOW_NORMAL);
     HostState::TideglassGround::Terrain result{map,at,{}};
     // Same height range as D3D9. Terrain far below a floating city is not the bed of its canals.
@@ -38,9 +38,8 @@ HostState::TideglassGround::Terrain loadTideglassTerrain(const std::filesystem::
 }
 
 // Takes over finished work and starts what this camera needs next. Under hostLock.
-void updateTideglassGround(Device* dev,const nlvk::FrameState& state){
+void updateTideglassGround(Device* dev,const nlvk::FrameState& state,HostState::TideglassGround& ground,bool coarse){
     using Ground=HostState::TideglassGround;
-    auto& ground=dev->host.tideglassGround;
     const NorthlightGI::Vec3 eye(state.position[0],state.position[1],state.position[2]);
     const auto now=GetTickCount64();
     if(ground.map!=state.map){
@@ -56,7 +55,7 @@ void updateTideglassGround(Device* dev,const nlvk::FrameState& state){
     const bool stale=!ground.terrain.known||std::max({std::abs(drift.x),std::abs(drift.y),std::abs(drift.z)})>Ground::TerrainDrift;
     if(stale&&!ground.loading.valid()&&now>=ground.retryAt){
         const auto root=std::filesystem::path(layerDir).parent_path()/"world-cache";
-        try {ground.loading=std::async(std::launch::async,loadTideglassTerrain,root,ground.map,eye);}
+        try {ground.loading=std::async(std::launch::async,loadTideglassTerrain,root,ground.map,eye,coarse);}
         catch(const std::exception&){ground.retryAt=now+5000;}
     }
     if(auto* archive=tideglassLiquidArchive(dev)){
@@ -66,14 +65,14 @@ void updateTideglassGround(Device* dev,const nlvk::FrameState& state){
         if(archive->window.cells)ground.window=archive->window;
     }
     ground.wanted=Ground::Field::keyAt(ground.map,state.position,ground.window,ground.terrain.scene);
-    ground.field.update(ground.wanted,{false,true,true},[]{SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_BELOW_NORMAL);},
+    ground.field.update(ground.wanted,{coarse,true,!coarse},[]{SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_BELOW_NORMAL);},
         [&](Ground::Field::Data& data){
-            if(!data.ground&&!data.liquid)return false;
+            if(!data.liquid&&(coarse||!data.ground))return false;
             try {
                 auto next=std::make_shared<Ground::Heights>();
                 next->bed=std::move(data.bed);
                 // Two channels would do, but filtering them is an optional feature of its own.
-                next->shore.resize(next->bed.size());
+                next->shore.resize(2*data.shore.size());
                 for(size_t i=0;i<data.shore.size();i+=2){
                     next->shore[2*i]=data.shore[i];next->shore[2*i+1]=data.shore[i+1];
                 }
@@ -86,9 +85,10 @@ void updateTideglassGround(Device* dev,const nlvk::FrameState& state){
 }
 
 // Call it outside a render pass. Every caller in one frame gets the same heights.
-TideglassGroundMap tideglassGroundMap(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk::FrameState& state){
+// coarse: cells four times as wide, no shore texture. The bed's alpha holds the distance to lava instead.
+TideglassGroundMap tideglassGroundMap(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk::FrameState& state,bool coarse=false){
     const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Tideglass);
-    auto& ground=dev->host.tideglassGround;
+    auto& ground=coarse?dev->host.tideglassFarGround:dev->host.tideglassGround;
     if(!state.camera||!NorthlightLocalLights::safeMap(state.map)||frame.world.key.owner!=cb||
        !std::all_of(state.position,state.position+3,[](float v){return std::isfinite(v)&&std::abs(v)<100000.f;}))return {};
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
@@ -97,7 +97,7 @@ TideglassGroundMap tideglassGroundMap(Device* dev,VkCommandBuffer cb,HostFrame& 
     if(!wait)return {};
 #endif
     std::shared_ptr<const HostState::TideglassGround::Heights> heights;
-    auto& upload=frame.tideglassGround;
+    auto& upload=coarse?frame.tideglassFarGround:frame.tideglassGround;
     {
         std::lock_guard<std::mutex> guard(hostLock);
         if(ground.unavailable){
@@ -106,9 +106,9 @@ TideglassGroundMap tideglassGroundMap(Device* dev,VkCommandBuffer cb,HostFrame& 
         }
         if(const auto frameId=worldFrame();!ground.updated||ground.frame!=frameId){
             ground.updated=true;ground.frame=frameId;
-            updateTideglassGround(dev,state);
+            updateTideglassGround(dev,state,ground,coarse);
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
-            for(const auto end=GetTickCount64()+std::strtoull(wait,nullptr,10);GetTickCount64()<end;updateTideglassGround(dev,state)){
+            for(const auto end=GetTickCount64()+std::strtoull(wait,nullptr,10);GetTickCount64()<end;updateTideglassGround(dev,state,ground,coarse)){
                 if(!ground.loading.valid()&&ground.window.cells&&ground.field.settled(ground.wanted))break;
                 Sleep(1);
             }
@@ -121,7 +121,7 @@ TideglassGroundMap tideglassGroundMap(Device* dev,VkCommandBuffer cb,HostFrame& 
             upload.source.reset();
             constexpr uint32_t cells=GroundMap::kCells,texel=4*sizeof(float);
             if(!hostUploadImmutable(dev,upload.bed,heights->bed.data(),cells,cells,VK_FORMAT_R32G32B32A32_SFLOAT,texel)||
-               !hostUploadImmutable(dev,upload.shore,heights->shore.data(),cells,cells,VK_FORMAT_R32G32B32A32_SFLOAT,texel)){
+               (!coarse&&!hostUploadImmutable(dev,upload.shore,heights->shore.data(),cells,cells,VK_FORMAT_R32G32B32A32_SFLOAT,texel))){
                 ground.unavailable="its textures could not be created";
                 return {};
             }
@@ -129,14 +129,14 @@ TideglassGroundMap tideglassGroundMap(Device* dev,VkCommandBuffer cb,HostFrame& 
         }
         if(!ground.logged){
             ground.logged=true;
-            logf("TIDEGLASS ground heights active map=%s terrain=%d liquid=%d slime=%d",state.map,int(ground.terrain.scene!=nullptr),
+            logf("TIDEGLASS %sground heights active map=%s terrain=%d liquid=%d slime=%d",coarse?"distant ":"",state.map,int(ground.terrain.scene!=nullptr),
                  int(heights->liquid),int(heights->slime));
         }
     }
     TideglassGroundMap out;
     out.bed=hostImmutableTexture(dev,cb,upload.bed,nlvk::Family::Tideglass,"Tideglass ground upload");
-    out.shore=hostImmutableTexture(dev,cb,upload.shore,nlvk::Family::Tideglass,"Tideglass shore upload");
-    if(!out.bed.view||!out.shore.view)return {};
+    if(!coarse)out.shore=hostImmutableTexture(dev,cb,upload.shore,nlvk::Family::Tideglass,"Tideglass shore upload");
+    if(!out.bed.view||(!coarse&&!out.shore.view))return {};
     std::copy_n(heights->origin,2,out.origin);
     out.liquid=heights->liquid;out.slime=heights->slime;
     record(cb,"NORTHLIGHT_TIDEGLASS_GROUND_HEIGHTS");

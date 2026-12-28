@@ -443,8 +443,8 @@ Working:
   quarter-resolution halo, but only if the shading succeeded. The `tideglassmagmabracket = 1` startup option in `northlight.debug.ini` tests
   ownership using depth captured immediately before and after the stock magma
   draws, and does nothing with `Lava` off. It is limited to a contiguous verified magma block in a compatible
-  mixed secondary command buffer. Banks and glow follow the ground heights near the
-  camera. Glow far from it and temporal stirring remain pending.
+  mixed secondary command buffer. Banks follow the ground heights near the
+  camera, glow out to about 290 yards. Temporal stirring remains pending.
 - **Tideglass ship wakes.** With `Surface` or `Underwater` on, the layer uses verified ship motion and the shared analytic wake shader. The stock
   layer retains recent paths per device and clears them when the map changes.
   Validated rain draws drive the shared surface rain rings, with their strength

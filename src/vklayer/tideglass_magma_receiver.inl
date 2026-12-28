@@ -202,6 +202,7 @@ void drawTideglassMagmaGlow(Device* dev,VkCommandBuffer cb,HostFrame& frame,cons
     const auto* neutral=tideglassMagmaNeutral(dev,cb,frame);
     const auto* scene=neutral?hostSceneCopy(dev,cb,frame,nlvk::Family::Tideglass):nullptr;
     if(!scene)return;
+    const auto farGround=tideglassGroundMap(dev,cb,frame,state,true);
 
     float rows[92][4]{};
     tideglassViewRows(rows,state,viewport,frame.world.key.w,frame.world.key.h);
@@ -210,6 +211,9 @@ void drawTideglassMagmaGlow(Device* dev,VkCommandBuffer cb,HostFrame& frame,cons
     rows[9][3]=.5f*viewport.height*state.projection.py;
     rows[91][0]=float(fel);rows[91][1]=float(mixed);
     if(ground.bed.view)NorthlightTideglass::groundFieldRows(rows,ground.origin,ground.liquid);
+    if(farGround.bed.view){
+        std::copy_n(farGround.origin,2,rows[90]);rows[90][2]=.25f/GroundMap::kArea;
+    }
     HostPass pass;
     pass.name="Tideglass magma glow";pass.code=tideglass_magma_glow_spv;pass.bytes=sizeof tideglass_magma_glow_spv;
     pass.rows=rows;pass.rowCount=std::size(rows);
@@ -219,6 +223,7 @@ void drawTideglassMagmaGlow(Device* dev,VkCommandBuffer cb,HostFrame& frame,cons
     pass.textures[3]={frame.magmaGlowMips,true,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,dev->host.magmaGlowSampler};
     for(unsigned slot:{4u,5u,7u,8u})pass.textures[slot]={neutral->view,true};
     if(ground.bed.view){pass.textures[7]=ground.bed;pass.textures[8]=ground.shore;}
+    if(farGround.bed.view)pass.textures[4]=farGround.bed;
     if(mixed)pass.textures[5]={frame.magmaGlowColourMips,true,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,dev->host.magmaGlowSampler};
     pass.textures[6]={water.view};pass.textures[15]={effect.view};
     pass.blend.colorWriteMask=VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT;

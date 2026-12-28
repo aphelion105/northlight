@@ -1095,7 +1095,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical,const VkDe
         dev->host.tideglassRipples.unavailable=(format.optimalTilingFeatures&rippleFlags)!=rippleFlags?"no filtered 32-bit float targets":
             graphicsFamilies!=1?"more than one graphics queue family":nullptr;
         constexpr VkFormatFeatureFlags heightFlags=VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT|VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
-        if((format.optimalTilingFeatures&heightFlags)==heightFlags)dev->host.tideglassGround.unavailable=nullptr;
+        if((format.optimalTilingFeatures&heightFlags)==heightFlags)dev->host.tideglassGround.unavailable=dev->host.tideglassFarGround.unavailable=nullptr;
         formats(physical,VK_FORMAT_D32_SFLOAT,&format);
         dev->depth32Format=(format.optimalTilingFeatures&VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT)!=0;
         constexpr VkFormatFeatureFlags actorFlags=VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT|VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;

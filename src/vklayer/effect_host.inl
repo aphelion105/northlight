@@ -1131,6 +1131,7 @@ void hostFreeFrame(Device* dev,HostFrame& f){
     freeStockAppearanceUpload(dev,f.appearance);
     hostFreeImmutable(dev,f.liquidMedia.texture);
     hostFreeImmutable(dev,f.tideglassGround.bed);hostFreeImmutable(dev,f.tideglassGround.shore);
+    hostFreeImmutable(dev,f.tideglassFarGround.bed);
     hostFreeImage(dev,f.terrain.image);
     dev->DestroyBuffer(dev->handle,f.terrain.buffer,nullptr);
     dev->FreeMemory(dev->handle,f.terrain.memory,nullptr);
