@@ -43,6 +43,7 @@ std::shared_ptr<const DeviceArena> tideglassReflectedScene(Device* dev,HostFrame
 
 // Consumes the same surface inputs as the Tideglass composite. The screen-space ray pass runs
 // once; the two resolves publish the shared premultiplied and typed-hit textures at s12/s13.
+// Only the reflection debug views read the hits, so other frames leave `hit` as it is.
 // ReflectionResolution reduces the rays only. The resolves give each full-size pixel the rays of its own water.
 bool drawTideglassReflections(Device* dev,VkCommandBuffer cb,HostFrame& frame,const HostPass& surfaceInputs,
                               const OpenPass& world,const nlvk::FrameState& state,const Config& config,water::ReflectionChoice choice,bool useScenery,bool movingActor,
@@ -60,15 +61,16 @@ bool drawTideglassReflections(Device* dev,VkCommandBuffer cb,HostFrame& frame,co
     const unsigned percent=tideglassReflectionPercent(config);
     const uint32_t w=frame.world.key.w,h=frame.world.key.h;
     const uint32_t width=water::ReflectionExtent(w,percent),height=water::ReflectionExtent(h,percent);
-    const HostTarget *rays,*colors,*hits;
+    const int view=tideglassReflectionView(config);
+    const HostTarget *rays,*colors,*hits=nullptr;
     {
         std::lock_guard<std::mutex> g(hostLock);
         // A frame keeps the size of its targets, so they stay full size while the setting changes.
         rays=hostTarget(dev,frame,slime?"Tideglass slime reflection rays":"Tideglass reflection rays",w,h,VK_FORMAT_R32G32B32A32_SFLOAT);
         colors=hostTarget(dev,frame,slime?"Tideglass slime reflection colors":"Tideglass reflection colors",w,h,VK_FORMAT_R16G16B16A16_SFLOAT);
-        hits=hostTarget(dev,frame,slime?"Tideglass slime reflection hits":"Tideglass reflection hits",w,h,VK_FORMAT_R16G16B16A16_SFLOAT);
+        if(view)hits=hostTarget(dev,frame,slime?"Tideglass slime reflection hits":"Tideglass reflection hits",w,h,VK_FORMAT_R16G16B16A16_SFLOAT);
     }
-    if(!rays||!colors||!hits)return false;
+    if(!rays||!colors||(view&&!hits))return false;
 
     rows[46][0]=float(width);rows[46][1]=float(height);
     rows[48][1]=config.reflectionSurfaceFlat?1.f:0.f;
@@ -131,9 +133,11 @@ bool drawTideglassReflections(Device* dev,VkCommandBuffer cb,HostFrame& frame,co
         }
     }
     if(!actorDraw&&!hostDraw(dev,cb,frame,trace,nlvk::Family::Tideglass))return false;
-    if(!hostDraw(dev,cb,frame,colorResolve,nlvk::Family::Tideglass)||!hostDraw(dev,cb,frame,hitResolve,nlvk::Family::Tideglass))return false;
-    color={colors->view};hit={hits->view};rows[46][2]=1;rows[10][3]=1;
-    rows[46][3]=float(tideglassReflectionView(config));
+    if(!hostDraw(dev,cb,frame,colorResolve,nlvk::Family::Tideglass)||(view&&!hostDraw(dev,cb,frame,hitResolve,nlvk::Family::Tideglass)))return false;
+    color={colors->view};
+    if(view)hit={hits->view};
+    rows[46][2]=1;rows[10][3]=1;
+    rows[46][3]=float(view);
     const unsigned source=!scene?0:config.reflectionProducer==1?1:2;
     static std::atomic<bool> logged[2][3]{};
     constexpr const char* sources[]{"host","fixture","world"};

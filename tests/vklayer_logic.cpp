@@ -1510,6 +1510,13 @@ static void gpuStageWindow(){
         run.resolve(run.window.begin(),{{"ao",0,Ms}});
         run.present(true);
         CHECK(has(run.take(),"frames=1 measured=1 incomplete=0 missing=0"));
+        // Switched off after the last present, so nothing paused the window before the device went.
+        run.resolve(run.window.begin(),{{"ao",0,Ms}});
+        run.present();
+        NorthlightDiagnostics::configure(false);
+        CHECK(run.window.finish(run.frame).empty());
+        NorthlightDiagnostics::configure(true);
+        CHECK(run.window.finish(run.frame).empty());
     }
 }
 

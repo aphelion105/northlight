@@ -85,6 +85,7 @@ public:
     // The device goes away: reports the unfinished windows, with missing results marked incomplete.
     std::vector<std::string> finish(unsigned long long number){
         std::vector<std::string> lines;
+        if(!NorthlightDiagnostics::enabled()){pause();return lines;}
         if(closing_){
             expire(closingEnd_);
             lines.push_back(line(closed_,closingPresent_,""));

@@ -1427,6 +1427,7 @@ float4 main(float4 raster : SV_Position) : SV_Target0
     for path in (northlight_paths.SRC / 'vklayer' / 'tideglass_receiver_plane.hlsl',
                  northlight_paths.SRC / 'vklayer' / 'tideglass_reflection.hlsl',
                  northlight_paths.SRC / 'vklayer' / 'tideglass_cloud_rays.hlsl',
+                 northlight_paths.SRC / 'vklayer' / 'tideglass_cloud_reach.hlsli',
                  northlight_paths.SRC / 'vklayer' / 'tideglass_caustics.hlsl',
                  northlight_paths.SRC / 'vklayer' / 'tideglass_caustic_bounce.hlsl',
                  northlight_paths.SRC / 'vklayer' / 'tideglass_reflection_resolve.hlsl',

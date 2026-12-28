@@ -3,9 +3,9 @@
 #undef main
 #include "tideglass_reflection_cell.hlsli"
 #include "water_screen_reflection.hlsli"
+#include "tideglass_cloud_reach.hlsli"
 
 static const float2 cRayGrid = nlRegisters[49].xy;   // the size of the scenery rays, which can be finer than this pass
-static const float kCloudReach = 128.0;              // fog clouds end this far from the eye
 
 // xyz: the reflected direction times the distance to what it meets. w: the distance from the eye to the water, 0 off it.
 float4 main(float4 raster : SV_Position) : SV_Target0
