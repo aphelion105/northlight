@@ -307,8 +307,9 @@
     ]
   },
   "gpu_vulkan": {
-    "description": "Vulkan GPU device tests for the Vulkan layer (no D3D9 or D3D11 tests). Requires Windows with the Vulkan loader, a Vulkan device, Zig, Vulkan headers and glslang; does not establish game FPS.",
+    "description": "Vulkan GPU device tests for the Vulkan layer and native shaders. Requires Windows with the Vulkan loader, a Vulkan device, Zig, Vulkan headers and glslang. Does not establish game FPS.",
     "tests": [
+      "test_vulkan_native_water_gpu.py",
       "test_vklayer_gpu.py",
       "test_vklayer_gpu_atmosphere.py",
       "test_vklayer_gpu_lighting.py",
