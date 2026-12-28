@@ -1368,12 +1368,13 @@ static void testTerrainPuddles(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Cont
     constexpr float alpha=77.f/255.f;
     const float clear[]={.5f,.5f,.5f,alpha};
     const D3D11_VIEWPORT viewport{0,0,float(w),float(h),0,1};
-    auto measure=[&](float wetness) {
+    auto measure=[&](float wetness,ID3D11ShaderResourceView *shadow=nullptr) {
         ctx->ClearRenderTargetView(out.rtv.Get(),clear);
         c[42][0]=wetness;c[42][1]=wetness;c[42][2]=1;
         ctx->UpdateSubresource(renderer.constants.Get(),0,nullptr,c,0,0);
         ctx->PSSetConstantBuffers(0,1,renderer.constants.GetAddressOf());
         ID3D11ShaderResourceView *inputs[29]={depth.srv.Get(),depth.srv.Get(),scene.srv.Get()};inputs[7]=ground.srv.Get();
+        inputs[3]=shadow;
         shader.bind(ctx,inputs);
         ID3D11SamplerState *samplers[16];std::fill_n(samplers,16,renderer.point.Get());ctx->PSSetSamplers(0,16,samplers);
         ctx->RSSetViewports(1,&viewport);ctx->OMSetRenderTargets(1,out.rtv.GetAddressOf(),nullptr);
@@ -1387,12 +1388,28 @@ static void testTerrainPuddles(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Cont
             if (std::memcmp(p,color,3)) ++(x<w/2?changed:raised);
             alphaChanged+=p[3]!=color[3];
         }
-        ctx->Unmap(staging.Get(),0);check(!raised && !alphaChanged,"Puddles preserve raised geometry and native alpha");
-        return changed;
+        ctx->Unmap(staging.Get(),0);
+        check((shadow || !raised) && !alphaChanged,"Ground passes preserve native alpha and puddles skip raised geometry");
+        return changed+raised;
     };
     const auto dry=measure(0),wet=measure(1);
     std::printf("Terrain puddles: %u dry pixels changed, %u wet ground pixels changed\n",dry,wet);
     check(!dry && wet>32,"Rain affects visible ground only");
+
+    // Look up at a pier from just above the water, with no water visible.
+    shader={};
+    check(shader.init(dev,bytes_TideglassCausticBounce),"Caustic bounce shader");
+    const float cell[]={0,1,3.8f,1};
+    ctx->UpdateSubresource(ground.texture.Get(),0,nullptr,cell,sizeof cell,0);
+    c[6][2]=c[11][2]=c[11][3]=c[15][2]=c[15][3]=1;
+    std::copy_n(c[43],4,c[57]);
+    c[58][0]=c[59][1]=.02f;c[60][2]=.001f;c[60][3]=.5f;
+    c[64][0]=-1;c[64][2]=1;
+    c[20][3]=0;
+    check(!measure(0,depth.srv.Get()),"Zero caustic gain preserves the pier");
+    c[20][3]=1;
+    check(measure(0,depth.srv.Get())>32,"Offscreen water lights the pier");
+    check(!measure(0,ground.srv.Get()),"Shadowed water cannot light the pier");
 }
 
 static void testWaterSky(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &renderer) {

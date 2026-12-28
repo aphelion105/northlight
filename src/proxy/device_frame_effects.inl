@@ -132,7 +132,11 @@
             WaterHostPuddleResources puddles{};
             const bool wetGround=preparePuddles(puddles);
 #ifdef _WIN64
-            if(!cooperativeWater.Attempted()&&(wetGround||tideglassSubmerged()||(world&&world->hasContext()&&!menuScene)))prepareCooperativeWater(desc,saved.viewport,false);
+            // Water behind the camera can still light a wall. Preparation checks
+            // the scene and projection for every consumer.
+            const bool bounce=puddleSettings.caustics>0&&world&&world->hasContext()&&world->directionalShadowWork();
+            if(!cooperativeWater.Attempted()&&(wetGround||tideglassSubmerged()||bounce))
+                prepareCooperativeWater(desc,saved.viewport,false);
 #else
             prepareCooperativeWater(desc,saved.viewport,false);
 #endif

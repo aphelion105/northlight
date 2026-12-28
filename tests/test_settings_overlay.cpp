@@ -103,7 +103,7 @@ static void indexNavigation(){
         CHECK(group&&std::string(group->id)=="heatShimmer"&&basicField(Page::Water,key));
     }
     CHECK(RendererGroups.size()==2&&CelestialGroups.size()==2&&WaterGroups.size()==3);
-    for(const auto* key:{"Ripples","FineHighlights","AntiAliasing","ReflectionScenery","ReflectionSceneryDetails",
+    for(const auto* key:{"Ripples","FineHighlights","Caustics","AntiAliasing","ReflectionScenery","ReflectionSceneryDetails",
                          "Underwater","UnderwaterScenery","UnderwaterDaylight","Slime","Lava"}){
         const auto* group=groupFor(Page::Water,key);
         CHECK(group&&(inList(group->fields,key)!=inList(group->advanced,key)));
