@@ -43,6 +43,7 @@ struct SunFade {
 };
 struct SunCascadeState {
     NorthlightCascadeAnchor::Anchor anchor;
+    NorthlightShadowPivot::OrbitEstimate<NorthlightGI::Vec3> pivotOrbit;
     NorthlightShadowPivot::State pivotState;
     float pivotDistance=12.f;
     float rawPivot[3]={};bool rawPivotValid=false; // D3D9's raw shadow pivot (the actor selection's origin), before the jump-stable anchor
@@ -54,14 +55,14 @@ struct SunCascadeState {
     float farRadius=NorthlightShadowCascades::FarRadius;
     float terrainGround=std::numeric_limits<float>::quiet_NaN(),terrainReach=0.f;
     bool logged=false;unsigned lastLog=0;
-    void reset(){anchor.reset();pivotState=NorthlightShadowPivot::State();pivotDistance=12.f;cascade[0]=cascade[1]=SunCascade();fade[0]=fade[1]=SunFade();
+    void reset(){anchor.reset();pivotOrbit.reset();pivotState=NorthlightShadowPivot::State();pivotDistance=12.f;cascade[0]=cascade[1]=SunCascade();fade[0]=fade[1]=SunFade();
         farRadius=NorthlightShadowCascades::FarRadius;}
     // True at most once per 600 presents, whichever present the sun pass happens to run on.
     bool logDue(unsigned present){if(logged&&present-lastLog<600u)return false;logged=true;lastLog=present;return true;}
 };
-// D3D9's shadowPivot() then the jump-stable anchor. selfAt is null: the layer captures no self position.
+// D3D9's shadowPivot() then the jump-stable anchor: orbit estimate, then snap/self correction when enabled.
 inline NorthlightGI::Vec3 sunCascadePivot(SunCascadeState& s,const float eye[3],const float forward[3],bool pivotCorrection,
-                                          unsigned nowMs,const char* map){
+                                          unsigned nowMs,const char* map,const float* selfAt=nullptr){
     using namespace NorthlightGI;
     const bool newMap=s.map!=map;if(newMap){s.map=map;s.reset();}
     const Vec3 camera(eye[0],eye[1],eye[2]);
@@ -70,7 +71,8 @@ inline NorthlightGI::Vec3 sunCascadePivot(SunCascadeState& s,const float eye[3],
     Vec3 pivot=camera;
     if(length>1e-6f){
         axis=axis*(1.f/length);
-        s.pivotDistance=NorthlightShadowPivot::correct(pivotCorrection,s.pivotState,&camera.x,&axis.x,s.pivotDistance,nullptr);
+        s.pivotOrbit.update(camera,axis,s.pivotDistance);
+        s.pivotDistance=NorthlightShadowPivot::correct(pivotCorrection,s.pivotState,&camera.x,&axis.x,s.pivotDistance,selfAt);
         pivot=camera+axis*s.pivotDistance;
     }
     s.rawPivot[0]=pivot.x;s.rawPivot[1]=pivot.y;s.rawPivot[2]=pivot.z;s.rawPivotValid=true;

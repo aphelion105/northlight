@@ -17,8 +17,17 @@ struct ActorSelectionDevice {
 #endif
     bool logged=false;unsigned lastLog=0;
     std::unordered_set<uint32_t> inDetail; // palette groups whose caster is in the detail map (Stay hysteresis)
+    float selfAt[3]={};unsigned selfPresent=0;bool hasSelf=false;
 };
 std::unordered_map<Device*,ActorSelectionDevice> actorSelections;
+
+bool actorSelfPosition(Device* dev,unsigned present,float (&out)[3]){
+    std::lock_guard<std::mutex> guard(hostLock);
+    const auto found=actorSelections.find(dev);
+    if(found==actorSelections.end()||!found->second.hasSelf||present-found->second.selfPresent>4u)return false;
+    std::memcpy(out,found->second.selfAt,sizeof out);
+    return true;
+}
 
 // The CPU time of one drawWorldEffects (the layer's effects and the actor replay recording they hold) feeds
 // D3D9's controller; its level lowers the actor radius. Budget 0 records nothing.
@@ -59,6 +68,7 @@ const unsigned char* actorBinding(Device* dev,const SetBinding& binding,VkDevice
 struct ActorSelection {
     std::vector<ActorCommand> commands;
     std::vector<std::vector<char>> split;
+    std::deque<ReplayOp> expanded; // direct draw ops expanded from GPU-culled indirect batches
     bool complete=true;
 };
 
@@ -123,6 +133,35 @@ bool readIndirect(Device* dev,const ReplayOp& op,const nlvk::FrameState& state,I
     }
     return true;
 }
+// Reads the roots of draws extracted from a GPU-culled indirect batch (culled_draws.inl).
+// Takes objectLock; the caller must not hold hostLock.
+bool readCulledIndirect(Device* dev,const ReplayOp& op,const std::vector<CulledDraws::Draw>& draws,const nlvk::FrameState& state,IndirectRead& out){
+    namespace A=nlvk::actor_selection;
+    std::lock_guard<std::mutex> guard(objectLock);
+    const auto [records,rows]=actorRows(dev,op);
+    if(!records||!rows)return false;
+    out.subs.assign(draws.size(),{});
+    out.roots.clear();
+    out.roots.reserve(3*draws.size());
+    for(size_t i=0;i<draws.size();++i){
+        const auto& draw=draws[i];
+        if(draw.instances<1||draw.instances>64)continue;
+        auto& sub=out.subs[i];sub.first=out.roots.size();
+        for(uint32_t k=0;k<draw.instances;++k){
+            uint32_t bone=0;float root[3];
+            if(const auto* b=actorBinding(dev,*records,(VkDeviceSize(draw.firstInstance)+k)*160+148,4))std::memcpy(&bone,b,4);
+            const auto* palette=bone?actorBinding(dev,*rows,VkDeviceSize(bone)*16,48):nullptr;
+            if(!A::paletteRoot(palette,state.inverseView,root)){
+                out.roots.resize(sub.first);
+                break;
+            }
+            if(!k)sub.bone=bone;
+            out.roots.insert(out.roots.end(),root,root+3);
+        }
+        if(out.roots.size()>sub.first)sub.instances=draw.instances;
+    }
+    return true;
+}
 // What one direct actor op's draw record holds: its texture indices, its palette block and, when the palette is readable, the root.
 // Takes objectLock. `rows` is false when the op's set bindings are unknown (the op is then not read at all).
 struct ActorRecord {bool rows=false,hasRoot=false;uint32_t bone=0,textures[4]={};float root[3]={};};
@@ -150,31 +189,89 @@ ActorSelection selectActorCasters(Device* dev,const OpenPass& world,const nlvk::
     ActorFunnel counts;
     uint32_t noRows=0,splitOps=0,detailDraws=0;
     std::vector<IndirectRead> indirects;
+    struct CulledSplit {size_t firstCommand=0;IndirectRead read;};
+    std::vector<CulledSplit> culledSplits;
+    struct Visited {ActorCommand command;VkPipeline current;bool rigid;};
+    std::vector<Visited> visited;
+    std::vector<CulledDraws> culled;
     visitActorCommands(dev,world,state,variants,[&](const ActorCommand& command,VkPipeline current,bool rigid){
+        visited.push_back({command,current,rigid});
+        if(detailMatrix&&command.op&&command.op->kind==ReplayOp::Actor&&!command.op->instances&&
+           command.op->indirect.indexed&&command.op->indirect.count)
+            culled.push_back({&command.op->indirect});
+    },counts);
+    if(!culled.empty()){
+        std::lock_guard<std::mutex> guard(objectLock);
+        culled.erase(std::remove_if(culled.begin(),culled.end(),[&](const CulledDraws& item){return !culledOnGpu(dev,*item.call);}),culled.end());
+        for(size_t i=0;i<culled.size();++i)if(!culled[i].searched)readCulledDraws(dev,culled,i);
+    }
+    size_t nextCulled=0;
+    for(const auto& [command,current,rigid]:visited){
+        if(command.op&&command.op->kind==ReplayOp::Actor&&!command.op->instances&&
+           nextCulled<culled.size()&&culled[nextCulled].call==&command.op->indirect){
+            const auto& item=culled[nextCulled++];
+            if(!item.draws.empty()){
+                IndirectRead read;
+                if(readCulledIndirect(dev,*command.op,item.draws,state,read)){
+                    const size_t firstCommand=result.commands.size();
+                    const auto& op=*command.op;
+                    for(const auto& draw:item.draws){
+                        auto& single=result.expanded.emplace_back();
+                        single.kind=ReplayOp::Actor;single.pipeline=op.pipeline;single.actor={op.actor.set,draw.firstInstance};
+                        single.instances=draw.instances;single.primitives=draw.indices/3;
+                        const VkDrawIndexedIndirectCommand call{draw.indices,draw.instances,draw.firstIndex,draw.vertexOffset,draw.firstInstance};
+                        single.run=[call](Device* d,VkCommandBuffer c){
+                            d->CmdDrawIndexed(c,call.indexCount,call.instanceCount,call.firstIndex,call.vertexOffset,call.firstInstance);
+                        };
+                        ActorCommand one=command;one.op=&single;
+                        result.commands.push_back(one);
+                    }
+                    culledSplits.push_back({firstCommand,std::move(read)});
+                    continue;
+                }
+            }
+        }
         const size_t index=result.commands.size();
         result.commands.push_back(command);
-        if(!command.op||command.op->kind!=ReplayOp::Actor)return;
+        if(!command.op||command.op->kind!=ReplayOp::Actor)continue;
         const auto& op=*command.op;
         if(detailMatrix&&op.indirect.args){
             indirects.emplace_back();indirects.back().command=index;
             if(!readIndirect(dev,op,state,indirects.back()))indirects.pop_back();
         }
-        if(!op.instances||!op.primitives)return;
+        if(!op.instances||!op.primitives)continue;
         A::Candidate candidate;
         candidate.triangles=uint32_t(std::min<uint64_t>(uint64_t(op.primitives)*op.instances,UINT32_MAX));
         const auto record=readActorRecord(dev,op,state);
-        if(!record.rows){++noRows;return;}
+        if(!record.rows){++noRows;continue;}
         const uint32_t bone=record.bone;
         if(record.hasRoot){std::memcpy(candidate.root,record.root,sizeof candidate.root);candidate.hasRoot=true;}
         candidate.group=bone?bone:unreadable++;
         candidate.rigid=rigid;
         candidate.key=A::drawKey(uint64_t(reinterpret_cast<uintptr_t>(current)),candidate.triangles,record.textures);
         candidates.push_back(candidate);ops.push_back(index);
-    },counts);
-    if(candidates.empty()&&indirects.empty())return result;
+    }
+    if(candidates.empty()&&indirects.empty()&&culledSplits.empty())return result;
+    A::SelfRayPick selfPick;
+    {
+        float fwd[3]={state.inverseView[8],state.inverseView[9],state.inverseView[10]};
+        const float len=std::sqrt(fwd[0]*fwd[0]+fwd[1]*fwd[1]+fwd[2]*fwd[2]);
+        if(len>1e-6f){
+            fwd[0]/=len;fwd[1]/=len;fwd[2]/=len;
+            for(const auto& c:candidates)if(c.hasRoot)selfPick.consider(c.root,state.position,fwd);
+            for(const auto& read:indirects)
+                for(const auto& sub:read.subs)
+                    for(uint32_t k=0;k<sub.instances;++k)selfPick.consider(&read.roots[sub.first+3*size_t(k)],state.position,fwd);
+            for(const auto& cs:culledSplits)
+                for(const auto& sub:cs.read.subs)
+                    for(uint32_t k=0;k<sub.instances;++k)selfPick.consider(&cs.read.roots[sub.first+3*size_t(k)],state.position,fwd);
+        }
+    }
     std::lock_guard<std::mutex> guard(hostLock);
     {
         auto& device=actorSelections[dev];
+        const unsigned present=unsigned(presents.load(std::memory_order_relaxed));
+        if(selfPick.found){std::memcpy(device.selfAt,selfPick.at,sizeof device.selfAt);device.selfPresent=present;device.hasSelf=true;}
         nlvk::actor_selection::Report report;
         if(!candidates.empty()){
             report=device.selector.select(candidates,device.keep,config,state.position,pivot);
@@ -206,9 +303,22 @@ ActorSelection selectActorCasters(Device* dev,const OpenPass& world,const nlvk::
                     ++splitOps;
                 }
             }
+            for(const auto& cs:culledSplits){
+                bool any=false;
+                for(size_t i=0;i<cs.read.subs.size();++i){
+                    const auto& sub=cs.read.subs[i];
+                    if(!sub.instances)continue;
+                    const bool stay=device.inDetail.count(sub.bone)!=0;
+                    bool in=true;
+                    for(uint32_t k=0;k<sub.instances&&in;++k)in=A::detailInside(&cs.read.roots[sub.first+3*size_t(k)],detailMatrix,stay);
+                    if(!in)continue;
+                    result.commands[cs.firstCommand+i].region=ActorRegion::Detail;
+                    any=true;now.insert(sub.bone);++detailDraws;
+                }
+                if(any)++splitOps;
+            }
             device.inDetail.swap(now);
         }else device.inDetail.clear();
-        const unsigned present=unsigned(presents.load(std::memory_order_relaxed));
         if(!device.logged||(present-device.lastLog>=600u&&NorthlightDiagnostics::enabled())){
             device.logged=true;device.lastLog=present;
             logf("ACTORSHADOW selected=%zu radius=%u level=%u candidates=%zu small=%zu mode=%d",

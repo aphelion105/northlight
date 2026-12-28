@@ -485,6 +485,7 @@ write_world_geometry([(150, -1, 60), (150, 1, 60), (150, 1, 62), (150, -1, 62)],
 far_scene = dict(shadow_options, directory=actor_far_layer, haze_scene='static-sun-actor-far', static_shadows=125,
                  actor_distance=100, sun_direction='-.8,0,.6')
 indirect_detail_options = dict(actor_options, haze_scene='static-sun-actor-indirect-indexed')
+culled_detail_options = dict(actor_options, haze_scene='static-sun-actor-indirect-culled')
 ind_idx_opt = dict(actor_options, haze_scene='static-sun-actor-indirect-indexed')
 ind_idx_rej = dict(ind_idx_opt, haze_scene='static-sun-actor-indirect-indexed-rejected')
 ind_non_opt = dict(actor_options, haze_scene='static-sun-actor-indirect-nonindexed')
@@ -497,6 +498,8 @@ ind_non_rej = dict(ind_non_opt, haze_scene='static-sun-actor-indirect-nonindexed
  (far_off, _), (far_on, far_actor_log), (near_off, _), (near_on, _),
  (indirect_coarse, indirect_coarse_log), (indirect_outside, indirect_outside_log),
  (indirect_fine, indirect_fine_log), (indirect_clear, _),
+ (culled_coarse, culled_coarse_log), (culled_outside, culled_outside_log),
+ (culled_fine, culled_fine_log), (culled_clear, _),
  (ind_idx_shad, ind_idx_log), (ind_idx_r_on, _), (ind_idx_r_off, _),
  (ind_non_clear, _), (ind_non_shad, ind_non_log), (ind_non_r_on, _), (ind_non_r_off, _)) = run_parallel([
     (3, dict(actor_shadows=0, **actor_options)),
@@ -521,6 +524,10 @@ ind_non_rej = dict(ind_non_opt, haze_scene='static-sun-actor-indirect-nonindexed
     (3, dict(actor_shadows=1, actor_detail=1, **indirect_detail_options)),
     (3, dict(actor_shadows=1, actor_detail=1, actor_in_detail=1, **indirect_detail_options)),
     (3, dict(actor_shadows=0, **indirect_detail_options)),
+    (3, dict(actor_shadows=1, actor_detail=0, **culled_detail_options)),
+    (3, dict(actor_shadows=1, actor_detail=1, **culled_detail_options)),
+    (3, dict(actor_shadows=1, actor_detail=1, actor_in_detail=1, **culled_detail_options)),
+    (3, dict(actor_shadows=0, **culled_detail_options)),
     (3, dict(actor_shadows=1, **ind_idx_opt)),
     (3, dict(actor_shadows=1, **ind_idx_rej)),
     (3, dict(actor_shadows=0, **ind_idx_rej)),
@@ -575,6 +582,12 @@ assert shadow_darkness(indirect_coarse, indirect_clear) > 400 and shadow_darknes
 assert indirect_fine != indirect_coarse, 'the detail map did not change the indirect actor shadow'
 assert indirect_outside == indirect_coarse, 'an indirect actor outside the detail map left the near cascade'
 print('indirect actor detail map: sub-draws split between the near cascade and the detail map')
+
+assert 'ACTORSHADOW detail map' in culled_fine_log and 'ACTORSHADOW detail map inside=0' not in culled_fine_log, culled_fine_log[-1600:]
+assert shadow_darkness(culled_coarse, culled_clear) > 400 and shadow_darkness(culled_fine, culled_clear) > 400, 'a GPU-culled indirect actor lost its shadow'
+assert culled_fine != culled_coarse, 'the detail map did not change the GPU-culled indirect actor shadow'
+assert culled_outside == culled_coarse, 'a GPU-culled indirect actor outside the detail map left the near cascade'
+print('culled indirect actor detail map: GPU-culled draws split between the near cascade and the detail map')
 
 indirect_actor_sun = []
 for indirect_kind, ind_clear, ind_shad, ind_log, ind_rej, ind_rej_ref in (

@@ -100,6 +100,26 @@ inline bool detailInside(const float root[3],const float* detailMatrix,bool stay
     const float limit=(stay?NorthlightActorShadowMap::Stay:NorthlightActorShadowMap::Inset)-DetailRootMargin/NorthlightActorShadowMap::Radius;
     return std::max(std::fabs(c[0]),std::fabs(c[1]))<=limit&&c[2]>0&&c[2]<1;
 }
+// Best actor root along the camera ray (NorthlightActorShadowSelection's SelfRay / SelfAxis / SelfMinT..SelfMaxT).
+// Feeds sunCascadePivot's selfAt so smooth camera zoom keeps the actor detail map centred on the player.
+struct SelfRayPick {
+    bool found=false;
+    float bestMiss2=0.f,bestT=0.f;
+    float at[3]={};
+    void consider(const float root[3],const float eye[3],const float forward[3]){
+        namespace S=NorthlightActorShadowSelection;
+        if(!std::isfinite(root[0])||!std::isfinite(root[1])||!std::isfinite(root[2]))return;
+        const float vx=root[0]-eye[0],vy=root[1]-eye[1],vz=root[2]+.5f*S::SelfAxis-eye[2];
+        const float t=vx*forward[0]+vy*forward[1]+vz*forward[2];
+        if(t<S::SelfMinT||t>S::SelfMaxT)return;
+        const float miss2=std::max(0.f,vx*vx+vy*vy+vz*vz-t*t);
+        if(miss2>S::SelfRay*S::SelfRay)return;
+        if(!found||miss2<bestMiss2-1e-4f||(std::fabs(miss2-bestMiss2)<=1e-4f&&t<bestT)){
+            found=true;bestMiss2=miss2;bestT=t;
+            at[0]=root[0];at[1]=root[1];at[2]=root[2];
+        }
+    }
+};
 inline std::size_t budgetBytes(const Config& c){return std::size_t(c.budgetMiB)*1048576;}
 
 class Selector {

@@ -135,6 +135,28 @@ int main(){
         CHECK(nlvk::terrainWantedReach(reach,2048.f,0.f,1400)==NorthlightTerrainReach::BaseReach);
         CHECK(nlvk::terrainWantedReach(reach,2048.f,0.f,1300+NorthlightTerrainReach::BackoffMs+1)==2048.f);
     }
+    {   // orbiting a close-up player (3 yd) must pull pivotDistance from 12 yd toward 3 yd
+        // so the actor detail map stays centred on the player instead of 9 yd past them.
+        nlvk::SunCascadeState s;
+        for(unsigned step=0;step<24;++step){
+            const float angle=float(step)*.3f;
+            const float eye[3]={3.f*std::cos(angle),3.f*std::sin(angle),2.f};
+            const float fwd[3]={-eye[0],-eye[1],-eye[2]};
+            nlvk::sunCascadePivot(s,eye,fwd,true,1000+step*16,"Azeroth");
+        }
+        CHECK(s.pivotDistance<5.f);
+    }
+    {   // smooth close-up zoom without orbiting: captured selfAt pulls pivotDistance to the player
+        nlvk::SunCascadeState s;
+        const float eye[3]={0.f,-2.5f,3.f},player[3]={0.f,0.f,0.f};
+        const float fwd[3]={0.f,2.5f,-1.5f};
+        nlvk::sunCascadePivot(s,eye,fwd,true,1000,"Azeroth",player);
+        CHECK(s.pivotDistance<4.5f&&s.pivotDistance>2.f);
+        // ShadowPivotCorrection=0 leaves pivotDistance untouched by selfAt
+        nlvk::SunCascadeState off;
+        nlvk::sunCascadePivot(off,eye,fwd,false,1000,"Azeroth",player);
+        CHECK(off.pivotDistance==12.f);
+    }
     std::printf(failures?"static sun cascades: %d failure(s)\n":"static sun cascades: all checks passed\n",failures);
     return failures?1:0;
 }

@@ -53,6 +53,7 @@ struct SunDeviceCascades {
 std::unordered_map<Device*,SunDeviceCascades> sunDeviceCascades;
 // Rasters the selected actors for one source's cascades (actor_shadow_draw.inl): the detail map, and the casters
 // merged into the near and far maps.
+bool actorSelfPosition(Device*,unsigned present,float (&out)[3]);
 void drawSunActors(Device*,VkCommandBuffer,HostFrame&,const OpenPass&,const nlvk::FrameState&,const nlvk::AoSettings&,
                    unsigned source,SunSourceCascades&,const nlvk::SunCascadeState&,const nlvk::SunMatrixRows& nearRows,const nlvk::SunMatrixRows* farRows,
                    NorthlightGI::Vec3 direction,StaticSunSource&);
@@ -141,6 +142,8 @@ bool drawStaticSun(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPas
     const float forward[3]={state.inverseView[8],state.inverseView[9],state.inverseView[10]};
     const uint32_t now=sunClockMs();
     const unsigned present=unsigned(presents.load(std::memory_order_relaxed));
+    float selfAt[3]={};
+    const bool hasSelf=actorSelfPosition(dev,present,selfAt);
 
     for(unsigned src=0;src<2;++src){
         if(!active[src])continue;
@@ -172,7 +175,7 @@ bool drawStaticSun(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPas
         auto& cascades=deviceCascades->sources[src];
         if(farCreated)cascades.targets[1]=nullptr;   // a new device image holds no kept map, even at a remembered address
         auto& sunState=cascades.state;
-        const Vec3 center=nlvk::sunCascadePivot(sunState,state.position,forward,settings.shadow.pivotCorrection!=0,now,state.map);
+        const Vec3 center=nlvk::sunCascadePivot(sunState,state.position,forward,settings.shadow.pivotCorrection!=0,now,state.map,hasSelf?selfAt:nullptr);
         ++sunState.passes;
         const bool logCascades=NorthlightDiagnostics::enabled()&&sunState.logDue(present);
         nlvk::SunCascadeInput request;

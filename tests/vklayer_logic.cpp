@@ -2218,6 +2218,18 @@ static void actorSelection(){
     CHECK(A::detailInside(inside,matrix,false)&&A::detailInside(inside,matrix,true));
     CHECK(!A::detailInside(past,matrix,false)&&A::detailInside(past,matrix,true));
     CHECK(!A::detailInside(flat,matrix,true)&&!A::detailInside(back,matrix,true));
+    // SelfRayPick selects the actor root closest to the camera ray (within SelfRay and SelfMinT..SelfMaxT).
+    {
+        A::SelfRayPick pick;
+        const float eye[3]={0,-4,1.5f},fwd[3]={0,1,0};
+        const float offRay[3]={5,0,0},behind[3]={0,-6,0},player[3]={.1f,0,0},farther[3]={.2f,6,0};
+        pick.consider(offRay,eye,fwd);
+        pick.consider(behind,eye,fwd);
+        CHECK(!pick.found);
+        pick.consider(farther,eye,fwd);
+        pick.consider(player,eye,fwd);
+        CHECK(pick.found&&pick.at[0]==player[0]&&pick.at[1]==player[1]&&pick.at[2]==player[2]);
+    }
 }
 
 // The stock terrain shadow rewrite (src/vklayer/terrain_shadow_spirv.h) on hand-built modules.
