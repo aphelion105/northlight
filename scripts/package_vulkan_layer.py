@@ -120,6 +120,8 @@ LEGACY_PACKAGE_FILES = (Path('version.dll'), *(Path('northlight') / name for nam
 PACKAGE_FILES = (*LEGACY_PACKAGE_FILES, Path('northlight') / MINIZ_NOTICE)
 
 
+SHIMMER_FILE = 'northlight-heat-shimmer.json'
+DEFAULT_FILES = {**windows.APPEARANCE_FILES, SHIMMER_FILE: 'client-config/' + SHIMMER_FILE}
 PLAYER_APP_FILES = (
     'scripts/package_vulkan_layer.py',
     'northlight_paths.py',
@@ -127,7 +129,7 @@ PLAYER_APP_FILES = (
     'renderer/northlight_install.py',
     'renderer/instance_maps.py',
     'renderer/windows-package/install.py',
-    *windows.APPEARANCE_FILES.values(),
+    *DEFAULT_FILES.values(),
 )
 PLAYER_LAUNCHER = (
     '@echo off\r\n'
@@ -206,6 +208,8 @@ def check_package_output(folder, archive_name=None, *, allow_unrelated=False, ar
                     defaults = {'app/' + name for name in windows.APPEARANCE_FILES.values()}
                     if 'Install.cmd' in previous and previous.isdisjoint(defaults):
                         previous.update(defaults)
+                    if 'Install.cmd' in previous:
+                        previous.add('app/' + DEFAULT_FILES[SHIMMER_FILE])
                     owned = previous in (
                         archive_members,
                         prior or None,
@@ -348,7 +352,7 @@ def install(package, folder, *, cache_only=False):
             paths.append('northlight/northlight.debug.ini')
         files = [(package / name, windows.safe_path(folder, name)) for name in (*paths, 'version.dll')]
         refresh_cache(folder)
-        for name, path in windows.APPEARANCE_FILES.items():
+        for name, path in DEFAULT_FILES.items():
             dest = windows.safe_path(folder, name)
             if not dest.exists():
                 files.append((windows.safe_path(northlight_paths.REPO, path), dest))

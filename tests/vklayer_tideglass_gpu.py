@@ -1,5 +1,6 @@
 """Check which visible liquid pixels the Tideglass passes may treat as water, slime or magma."""
 import re
+from pathlib import Path
 from shutil import copy2
 import struct
 import zlib
@@ -961,6 +962,32 @@ def check_tideglass_magma(run_parallel, fixture_dir, root):
                        ao_strength=0, haze=0, depth_max=1, test_env=env) | options
     case.count = 0
 
+    def heat(lava, still=False, flags=4, model="smallfirepit01", quality=None, whitelist=None):
+        env = {}
+        if still:
+            quality = {'HeatShimmerLava' if lava else 'HeatShimmerCampfires': 0}
+        if not lava:
+            lamps = root / f'case-{case.count}' / 'world-cache/lights/Kalimdor.fgl'
+            lamps.parent.mkdir(parents=True, exist_ok=True)
+            lamps.write_bytes(struct.pack('<4s3I8fQII', b'FGL1', 2, 48, 1, 4, 0, 1.12, 2, .3, .1, 1, 8, 1, 3, flags))
+            config = lamps.parents[2] / 'northlight-heat-shimmer.json'
+            if whitelist is None:
+                copy2(Path(__file__).resolve().parents[1] / 'client-config' / config.name, config)
+            else:
+                config.write_text(whitelist, encoding='utf-8')
+            if model:
+                asset = f'world\\generic\\{model}.m2'.encode()
+                lamps.with_suffix('.fgm').write_bytes(
+                    struct.pack('<4s5IB', b'FGM1', 1, 1, 1, len(asset), len(model), 5)
+                    + asset + model.encode() + struct.pack('<QIQ', 1, 0, 1))
+            env['NORTHLIGHT_TEST_HEAT_WAIT'] = '1'
+            return case(0, scene=pool + '-heat', family='Lights', catalogue_lamps=1, haze_scene='tideglass-sun', env=env, quality=quality)
+        if whitelist is not None:
+            home = root / f'case-{case.count}'
+            home.mkdir(parents=True, exist_ok=True)
+            (home / 'northlight-heat-shimmer.json').write_text(whitelist, encoding='utf-8')
+        return case(1, scene=pool + '-heat', env=env, quality=quality)
+
     mixed = dict(scene=pool + '-mixed')
     bracket = dict(mixed, env={'NORTHLIGHT_VKLAYER_TIDEGLASS_MAGMA_BRACKET': '1'})
     pools = dict(scene=liquids, cells=ALL_LIQUIDS)
@@ -971,6 +998,7 @@ def check_tideglass_magma(run_parallel, fixture_dir, root):
                     env={'NORTHLIGHT_TEST_REFLECTION_WALL': '9.7', 'NORTHLIGHT_TEST_TIDEGLASS_GROUND_WAIT': '5000'})
     cases = dict(
         off=case(0), on=case(1), closed=case(1, family='Settings'),
+        still=heat(1, True), shimmer=heat(1), fire=heat(0), cold=heat(0, True), window=heat(0, flags=0),
         bracket_stock=case(0, **mixed), bracket_off=case(0, **bracket),
         bracket_plain=case(1, **mixed), bracket_on=case(1, **bracket),
         unbaked=case(1, env={'NORTHLIGHT_TEST_NO_MAGMA_PATTERNS': '1'}),
@@ -978,9 +1006,46 @@ def check_tideglass_magma(run_parallel, fixture_dir, root):
         ordinary_off=case(0, scene=textured), ordinary=case(1, scene=textured), fel=case(1, scene=textured, env=fel),
         fel_whole=case(1, scene=textured + '-whole', env=fel), fel_off=case(0, scene=textured, env=fel),
         bank_off=case(0, **bank(8)), bank=case(1, **bank(8)), no_bank=case(1, **bank(None)))
+    allowed = ('om_forge_01', 'orcbonfire', 'burningropebridge', 'lavaplug01', 'sc_brazier1', 'ancient_d_braizer')
+    excluded = ('generaltorch01', 'orcbrazierlamppost01', 'bu_generator_01', 'unknown', '')
+    for model in allowed + excluded:
+        cases[model] = heat(0, model=model)
+    for model, category in zip(allowed, ('Forges', 'Bonfires', 'BurningScenery', 'Volcanic', 'Braziers', 'Braziers')):
+        cases[model + '-off'] = heat(0, model=model, quality={'HeatShimmer' + category: 0})
+    # No catalogue or light source. Face Ironforge's Hot Coals from four yards away.
+    def coals(map_name, enabled):
+        home = root / f'case-{case.count}'
+        home.mkdir(parents=True, exist_ok=True)
+        config = 'northlight-heat-shimmer.json'
+        copy2(Path(__file__).resolve().parents[1] / 'client-config' / config, home / config)
+        return case(0, scene=pool + '-heat', family='Lights', catalogue_lamps=0,
+                    quality={'HeatShimmerBurningScenery': enabled},
+                    env={'NORTHLIGHT_TEST_CAMERA_MAP': map_name, 'NORTHLIGHT_TEST_CAMERA_POSITION': '-4974.59,-1209.67,500.908'})
+    cases['coals'] = coals('Azeroth', 1)
+    cases['coals-off'] = coals('Azeroth', 0)
+    cases['coals-wrong-map'] = coals('Kalimdor', 1)
+    cases['lava-limit'] = heat(1, whitelist='{"lava":{"distanceYards":0}}')
+    cases['near-limit'] = heat(0, whitelist='{"campfires":{"distanceYards":3,"models":["smallfirepit01"]}}')
+    cases['far-limit'] = heat(0, whitelist='{"campfires":{"distanceYards":9,"models":["smallfirepit01"]}}')
+    cases['custom'] = heat(0, model='generaltorch01', whitelist='{"forges":["generaltorch01"]}')
+    cases['custom-off'] = heat(0, model='generaltorch01', whitelist='{"forges":["generaltorch01"]}',
+                               quality={'HeatShimmerForges': 0})
+    cases['malformed'] = heat(0, whitelist='{"campfires":["smallfirepit01"],')
+    cases['independent'] = heat(0, quality={'HeatShimmerForges': 0, 'HeatShimmerLava': 0})
     results = dict(zip(cases, run_parallel(list(cases.values()))))
     image = {name: result[0] for name, result in results.items()}
     log = {name: result[1] for name, result in results.items()}
+    for model in allowed + excluded:
+        assert ('HEATSHIMMER' in log[model]) == (model in allowed), model
+    assert 'HEATSHIMMER active lava=0 fires=1' in log['coals'], log['coals'][-1500:]
+    assert 'HEATSHIMMER' not in log['coals-off'] + log['coals-wrong-map']
+    assert image['lava-limit'] == image['still'] and 'HEATSHIMMER' not in log['lava-limit']
+    assert 'HEATSHIMMER' not in log['near-limit'] and 'HEATSHIMMER' in log['far-limit']
+    assert 'HEATSHIMMER' in log['custom'] and 'HEATSHIMMER' not in log['custom-off']
+    assert 'HEATSHIMMER' not in log['malformed']
+    assert 'HEATSHIMMER' in log['independent']
+    for name in ('still', 'cold', *(model + '-off' for model in allowed)):
+        assert 'HEATSHIMMER' not in log[name], name
     passes = 'magma receiver active', 'magma halo prepared', 'magma shade active', 'magma glow active'
 
     def changed(a, b):
@@ -994,6 +1059,14 @@ def check_tideglass_magma(run_parallel, fixture_dir, root):
         assert not any('TIDEGLASS ' + p in log[name] for p in passes) and 'native depth bracket captured' not in log[name], (name, log[name][-2400:])
     assert 'native depth bracket captured' in log['bracket_on'] and image['bracket_on'] == image['bracket_plain']
     assert 'magma glow active' not in log['unbaked'], log['unbaked'][-2400:]
+    assert 'HEATSHIMMER' in log['on'] and 'HEATSHIMMER' not in log['unbaked']
+    assert 'HEATSHIMMER active lava=0 fires=1' in log['fire'], log['fire'][-1800:]
+    assert 'HEATSHIMMER' not in log['window']
+    for base, hot in (('still', 'shimmer'), ('cold', 'fire'), ('coals-off', 'coals')):
+        moved = changed(base, hot)
+        assert any(112 <= x < 168 and y < 45 for x, y in moved), (hot, len(moved))
+        assert not any(168 <= x < 176 and y < 45 for x, y in moved), hot
+        assert all(image[base][y][x][3] == image[hot][y][x][3] for x, y in moved), hot
 
     magma, slime = changed('neither', 'lava'), changed('neither', 'slime')
     assert len(magma) > 500 and len(slime) > 1000 and not magma & slime, (len(magma), len(slime), len(magma & slime))

@@ -276,8 +276,10 @@ const HostTarget* drawTideglassMagmaReceiver(Device* dev,VkCommandBuffer cb,Host
     constexpr bool projectedOnly=false,nativeColour=false;
 #endif
     // A glow around magma that kept its stock look would be half an effect.
-    if(halo&&settings.water&&!projectedOnly&&!nativeColour&&
-       (!settings.tideglassMagmaShade||drawTideglassMagmaShade(dev,cb,frame,state,settings.water->config,viewport,*target,*halo,ground))&&settings.tideglassMagmaGlow)
+    const bool ready=halo&&settings.water&&!projectedOnly&&!nativeColour;
+    const bool shaded=ready&&settings.tideglassMagmaShade&&
+        drawTideglassMagmaShade(dev,cb,frame,state,settings.water->config,viewport,*target,*halo,ground);
+    if(ready&&(!settings.tideglassMagmaShade||shaded)&&settings.tideglassMagmaGlow)
         drawTideglassMagmaGlow(dev,cb,frame,state,settings.water->config,viewport,*target,*halo,water,effect,ground,fel!=nullptr,mixed);
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
     if(viewMode){
@@ -316,5 +318,5 @@ const HostTarget* drawTideglassMagmaReceiver(Device* dev,VkCommandBuffer cb,Host
         }
     }
 #endif
-    return target;
+    return shaded?target:nullptr;
 }

@@ -1,0 +1,121 @@
+{
+  "campfires": {
+    "distanceYards": 24,
+    "models": [
+      "blackrockorccampfire",
+      "ogrecampfire01",
+      "om_campfire_01",
+      "orcbrazier_campfire01",
+      "smallfirepit01"
+    ]
+  },
+  "forges": {
+    "distanceYards": 24,
+    "models": [
+      "forgebonfire",
+      "goblinmeltingpot",
+      "om_forge_01",
+      "smeltingcauldron"
+    ]
+  },
+  "bonfires": {
+    "distanceYards": 24,
+    "models": [
+      "bonfirenorthrend_01",
+      "orcbonfire",
+      "orcpvpbonfirelarge",
+      "orgrimmarbonfire01",
+      "stonepyre01"
+    ]
+  },
+  "burningScenery": {
+    "distanceYards": 24,
+    "models": [
+      {
+        "name": "Ironforge Hot Coals",
+        "map": "Azeroth",
+        "position": [
+          -4970.59,
+          -1209.67,
+          501.778
+        ],
+        "radius": 1.15
+      },
+      "booksonfire",
+      "borean_redplant_burningpile_01",
+      "borean_redplant_burningpile_03",
+      "burningash01",
+      "burningmidtree02",
+      "burningropebridge",
+      "burntground01",
+      "hellfire_fireparticle",
+      "lowpolyfire",
+      "stratholmefiresmokeemberm",
+      "stratholmefiresmokeembers",
+      "sunkenflame01",
+      "undeadfiresmall",
+      "vrykul_flame_particle"
+    ]
+  },
+  "volcanic": {
+    "distanceYards": 24,
+    "models": [
+      "blackrockstatuelavaflow",
+      "lavaplug01",
+      "lavaplug02",
+      "lavasink",
+      "lavasmokeemitterb",
+      "searinggorgelavashrine",
+      "shadowmoon_lavasplash01",
+      "shadowmooncracksmoke01",
+      "shadowmoonlavaplaug01",
+      "shadowmoonlavaplaug02"
+    ]
+  },
+  "braziers": {
+    "distanceYards": 24,
+    "models": [
+      "ancient_d_braizer",
+      "ancient_d_braizer_blue",
+      "ancient_d_braizer_blue_shortsmoke",
+      "ancient_d_braizer_red",
+      "bridgebrazierblue01",
+      "bridgebrazierpurple01",
+      "bu_brazier_01",
+      "centaurbrazierred01",
+      "dr_brazier_01",
+      "dr_brazier_02",
+      "dr_brazier_03",
+      "dwarvenbrazier02",
+      "g_brazierorcgreen",
+      "g_brazierorcpurple",
+      "hellfire_dw_floorbraizer",
+      "hellfire_floorbraizer",
+      "hellfire_floorbraizer_purple",
+      "hellfire_hangingbraizer",
+      "hellfire_standingbraizer_purple",
+      "humanbraziermagic",
+      "mediumbraziernoomni01",
+      "satyrfloorbrazierblue01",
+      "satyrfloorbraziergreen01",
+      "sc_brazier1",
+      "sc_brazier1_long",
+      "sc_brazier2",
+      "sc_brazier2_long",
+      "sc_brazier2_short",
+      "sc_brazier3",
+      "scholomancebrazier01orange",
+      "shadowmoonblacktemplebrazier01",
+      "smallbraziernoomni01",
+      "stormwindbrazier01",
+      "stormwinddwarfbrazier",
+      "summerfest_brazier_03",
+      "tallbraziernoomni01",
+      "ul_brazier01",
+      "vr_brazier_01"
+    ]
+  },
+  "lava": {
+    "distanceYards": 65
+  }
+}

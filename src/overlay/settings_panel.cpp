@@ -108,6 +108,15 @@ const std::map<std::string,std::vector<const char*>> Help={
     {"Effects",{"Stops scene effects, capture and background world/GI work together. Keeps your individual settings for reactivation. Uses the same bypass as Ctrl+Shift+F10. HDR output and this menu remain available."}},
     {"WorldShadows",{"Enables Northlight world and character shadows. Ctrl+Shift+F9 remains an independent temporary switch."}},
     {"WorldFog",{"Enables Northlight regional fog, atmospheric scattering, fog banks and horizon haze. Native game fog is preserved. Ctrl+Shift+F7 remains independent."}},
+#ifdef NORTHLIGHT_OVERLAY_VULKAN
+    {"HeatShimmerCampfires",{"Distorts the air above campfires. Requires local lights and a nonzero light limit."}},
+    {"HeatShimmerForges",{"Distorts the air above forges. Requires local lights and a nonzero light limit."}},
+    {"HeatShimmerBonfires",{"Distorts the air above bonfires. Requires local lights and a nonzero light limit."}},
+    {"HeatShimmerBurningScenery",{"Distorts the air above burning scenery. Fixed heat sources such as Ironforge Hot Coals also work with local lights off."}},
+    {"HeatShimmerVolcanic",{"Distorts the air above volcanic effects. Requires local lights and a nonzero light limit."}},
+    {"HeatShimmerBraziers",{"Distorts the air above braziers. Requires local lights and a nonzero light limit."}},
+    {"HeatShimmerLava",{"Distorts the air above visible Tideglass lava. Turning this off keeps lava shading and glow."}},
+#endif
     {"LocalLights",{"Enables direct lighting and fog scattering from lamps, torches and equipment. Off skips their capture and selection without changing your saved light limit."}},
     {"AutoBump",{"Generates and caches normal maps from installed textures. Directional detail is applied at full screen resolution. MPQs remain unchanged. Supports MSAA."}},
     {"AutoBumpStrength",{"Higher values make details more pronounced and can exaggerate painted shadows. Start at 75%."}},

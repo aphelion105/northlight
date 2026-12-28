@@ -56,6 +56,15 @@ inline const std::map<std::string,const char*> Labels={
     {"GIDistance","GI distance (yards)"},{"GIChunkRadius","GI geometry chunk radius"},{"GIProbeAhead","GI look-ahead (yards)"},{"GIRays","GI rays per probe"},{"GIBounces","GI light bounces"},{"GIThreads","GI solver threads"},{"GIFastBVH","Fast geometry tracing"},{"GIProbeMoveStep","GI update movement step"},{"GIDynamicProbes","Dynamic GI probes"},
     {"SpellLayer","Separate spell effects"},{"SpellLayerClasses","Spell blend types"},{"SpellFog","Fog on spell effects"},{"NameMask","Protect unit names"},{"DepthFuncAware","Respect draw depth tests"},{"terrain_radius","Terrain shadow reach (yards)"},
     {"QaSceneCapture","Record QA scene (15 seconds)"},{"Diagnostics","Diagnostic logging"},{"RenderProfile","Render profiling"},{"DiagReplayProbe","Shadow replay probe"},{"ShadowFateDiagnostics","Shadow lifetime diagnostics"},{"SpellTrace","Spell trace frames"},{"NameMaskDebug","Show name protection mask"},{"MemMap","Address space diagnostics"},
+#ifdef NORTHLIGHT_OVERLAY_VULKAN
+    {"HeatShimmerCampfires","Campfires"},
+    {"HeatShimmerForges","Forges"},
+    {"HeatShimmerBonfires","Bonfires"},
+    {"HeatShimmerBurningScenery","Burning scenery"},
+    {"HeatShimmerVolcanic","Volcanic effects"},
+    {"HeatShimmerBraziers","Braziers"},
+    {"HeatShimmerLava","Tideglass lava"},
+#endif
     {"local_surface_specular","Lamplight highlights"},
 };
 
@@ -82,6 +91,11 @@ inline const std::vector<Section> QualitySections={
         {"atmosphere","Global fog and haze",nullptr,"WorldFog Godrays PointLightFogScatter HorizonHaze",
             "FogClouds FogCloudDensity HorizonHazeStart HorizonHazeTerrain HorizonHazeBand"}}},
     {"materials",{
+#ifdef NORTHLIGHT_OVERLAY_VULKAN
+        {"heatShimmer","Heat shimmer",nullptr,
+            "HeatShimmerCampfires HeatShimmerForges HeatShimmerBonfires HeatShimmerBurningScenery "
+            "HeatShimmerVolcanic HeatShimmerBraziers HeatShimmerLava",nullptr},
+#endif
         {"bump","Material modes","AutoBump","AutoBumpStrength",
             "AutoBumpTerrain AutoBumpWalls AutoBumpGrass AutoBumpModels AutoBumpDistance AutoNormalFilter AutoBumpModelMinPixels"},
         {"parallax","Parallax mapping",nullptr,"AutoParallaxDepth",

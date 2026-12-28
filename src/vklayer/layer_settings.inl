@@ -6,6 +6,7 @@ struct LayerSettings {
     std::shared_ptr<NorthlightSettings::Service> service;
     std::string revision;
     NorthlightQuality::Settings quality;
+    std::shared_ptr<const ShimmerModels> shimmerModels;
     nlvk::WaterFrames water;   // guarded by aoLock after startup
     std::array<float,NorthlightHdrSettingsContract::Count> hdr=NorthlightHdrSettingsContract::defaults();
     std::mutex celestialLock;
@@ -60,6 +61,7 @@ void layerSettingsStartup() {
     }
     try {
         const auto root = settingsRoot();
+        L.shimmerModels=loadShimmerModels(root);
         std::error_code ec;
         std::filesystem::create_directories(root, ec);
         bool had[2];
@@ -171,6 +173,7 @@ void applyLayerSettings(nlvk::AoSettings& s) {
     NorthlightQuality::Settings quality = L.quality;
     if (layerMasterOff.load(std::memory_order_relaxed)) quality.effects = 0;   // Ctrl+Shift+F10: Effects=0 on top
     layerEffectsOn.store(quality.effects != 0, std::memory_order_relaxed);
+    s.shimmerModels = L.shimmerModels;
     s.water = L.water.current();
     nlvk::applySharedQuality(s, quality, s.water->shared, L.evidence);
     s.bloomStrength = L.hdr[NorthlightHdrSettingsContract::BloomStrength];

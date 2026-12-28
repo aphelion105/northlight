@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstring>
 #include <memory>
+#include <map>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -388,6 +389,22 @@ struct AoSettings {float nearZ=.2f,farZ=2500.f,fov=92.2f,depthMax=.94f,radius=2.
         unsigned directionSteps=0,cacheSlices=0,farInterval=0,nearInterval=0;
         unsigned actorRadius=0,actorBudgetMiB=0,actorCpuMs=0,minSkinnedTriangles=0,blobStrength=0;
     } shadow;
+    struct HeatShimmer {
+        bool campfires=true,forges=true,bonfires=true,burningScenery=true,volcanic=true,braziers=true,lava=true;
+        bool fires() const {return campfires||forges||bonfires||burningScenery||volcanic||braziers;}
+    } shimmer;
+    struct ShimmerModels {
+        struct FixedSource {
+            std::string map;
+            float position[3]{};
+            float radius=0;
+        };
+        struct Category {bool HeatShimmer::*enabled;float distance;};
+        std::map<std::string,Category,std::less<>> models;
+        float sceneryDistance=24, lavaDistance=65, catalogueDistance=24;
+        std::vector<FixedSource> fixed;
+    };
+    std::shared_ptr<const ShimmerModels> shimmerModels;
     bool tideglassMagma=false,tideglassMagmaShade=false,tideglassMagmaGlow=false,tideglassMagmaBracket=false;
     bool wantsMagmaReceiver() const {return tideglassMagma||tideglassMagmaShade||tideglassMagmaGlow;}
     // The client draws slime with the magma shaders.

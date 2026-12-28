@@ -122,6 +122,11 @@ inline void applySharedQuality(AoSettings& s,const NorthlightQuality::Settings& 
     }
     // Gated: Lights, Gi
     const bool lights=on(Family::Lights)&&q.localLights&&q.localLightLimit;
+#ifdef NORTHLIGHT_OVERLAY_VULKAN
+    s.shimmer={lights&&q.heatShimmerCampfires,lights&&q.heatShimmerForges,lights&&q.heatShimmerBonfires,
+               on(Family::Lights)&&q.heatShimmerBurningScenery,lights&&q.heatShimmerVolcanic,lights&&q.heatShimmerBraziers,
+               on(Family::Tideglass)&&q.heatShimmerLava};
+#endif
     const auto budget=NorthlightJobs::hostWorkerBudget(q);
     s.lights=AoSettings::LightSettings{};
     if(lights){

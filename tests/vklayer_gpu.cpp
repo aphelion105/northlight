@@ -1277,6 +1277,17 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
                     const Quad hole{{.35f,.35f,.42f,.55f},{.9f,.2f,.15f,.31f},.35f};
                     const Quad foreground{{.22f,.58f,.33f,.72f},{.7f,.8f,.14f,.4f},.25f};
                     vkCmdBindPipeline(secondaries[i],VK_PIPELINE_BIND_POINT_GRAPHICS,opaquePipe);
+                    if(magmaScene&&std::strstr(waterScene,"-heat")){
+                        // A striped wall above the pool and a closer post across the plume.
+                        for(int x=112;x<192;x+=8){
+                            const Quad stripe{{x/160.f-1,-1.f,(x+4)/160.f-1,-.5f},{.12f,.8f,.4f,.75f},.98f};
+                            vkCmdPushConstants(secondaries[i],quadLayout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof stripe,&stripe);
+                            vkCmdDraw(secondaries[i],4,1,0,0);
+                        }
+                        const Quad post{{.05f,-1.f,.1f,-.5f},{.9f,.7f,.2f,.5f},.25f};
+                        vkCmdPushConstants(secondaries[i],quadLayout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof post,&post);
+                        vkCmdDraw(secondaries[i],4,1,0,0);
+                    }
                     for(const auto& item:{hole,foreground}){
                         vkCmdPushConstants(secondaries[i],quadLayout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof item,&item);
                         vkCmdDraw(secondaries[i],4,1,0,0);

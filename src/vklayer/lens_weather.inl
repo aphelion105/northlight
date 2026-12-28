@@ -14,6 +14,15 @@ LensWeather lensWeather(LensWeather draws,const nlvk::FrameState& state,const nl
             climate.kind==Kind::Sand?climate.intensity:0.f};
 }
 
+void ensureLensWorld(LensWeatherState& weather){
+    if(!weather.worldTried){
+        weather.worldTried=true;
+        const auto cache=std::filesystem::path(layerDir).parent_path()/"world-cache";
+        try{weather.world=std::make_unique<nlvk::LensWeatherWorld>(NorthlightFiles::pathUtf8(cache));}
+        catch(const std::system_error&){logf("WEATHERLENS could not start the environment worker");}
+    }
+}
+
 bool drawWeatherLens(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::FrameState& state,
                   const nlvk::AoSettings& settings,NorthlightWeather::Kind kind,float intensity,const HostTarget& mask){
     const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::ScreenWeather);
@@ -26,12 +35,7 @@ bool drawWeatherLens(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::Fra
     std::lock_guard<std::mutex> guard(weather.lock);
     nlvk::LensEnvironment environment;
     if(state.camera){
-        if(!weather.worldTried){
-            weather.worldTried=true;
-            const auto cache=std::filesystem::path(layerDir).parent_path()/"world-cache";
-            try{weather.world=std::make_unique<nlvk::LensWeatherWorld>(NorthlightFiles::pathUtf8(cache));}
-            catch(const std::system_error&){logf("WEATHERLENS could not start the environment worker");}
-        }
+        ensureLensWorld(weather);
         if(weather.world){
             environment=weather.world->update(state.map,state.position,uint64_t(now*1000.));
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE

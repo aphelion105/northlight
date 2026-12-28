@@ -184,6 +184,13 @@ inline std::vector<std::string> dependencies(const Field& f){
         {"AOMethod",{"ContactAO"}},{"AOQuality",{"ContactAO"}},{"AOStrength",{"ContactAO"}},{"AORadius",{"ContactAO"}},
         {"ActorShadowBudgetMiB",{"ActorShadows"}},{"ActorShadowRadius",{"ActorShadows"}},{"ActorShadowCpuMs",{"ActorShadows"}},{"ActorShadowDetail",{"ActorShadows"}},
         {"ContactShadows",{"WorldShadows","ShadowProvider"}},{"BlobShadowStrength",{"BlobShadows"}},
+#ifdef NORTHLIGHT_OVERLAY_VULKAN
+        {"HeatShimmerCampfires",{"LocalLights"}},
+        {"HeatShimmerForges",{"LocalLights"}},
+        {"HeatShimmerBonfires",{"LocalLights"}},
+        {"HeatShimmerVolcanic",{"LocalLights"}},
+        {"HeatShimmerBraziers",{"LocalLights"}},
+#endif
         {"LocalLightLimit",{"LocalLights"}},{"EquipmentLights",{"LocalLights"}},{"PointShadows",{"LocalLights","WorldShadows"}},
         {"ShadowRefreshCpuMs",{"WorldShadows","LocalLights","PointShadows","ActorShadows"}},
         {"PointShadowDistance",{"LocalLights","WorldShadows","PointShadows"}},{"PointShadowLimit",{"LocalLights","WorldShadows","PointShadows"}},{"PointShadowRefreshMs",{"LocalLights","WorldShadows","PointShadows"}},{"PointShadowFacesPerFrame",{"LocalLights","WorldShadows","PointShadows"}},{"PointShadowAdaptiveRefresh",{"LocalLights","WorldShadows","PointShadows"}},{"AttachedLightShadows",{"LocalLights","WorldShadows","PointShadows","EquipmentLights"}},{"AttachedShadowInner",{"LocalLights","WorldShadows","PointShadows","EquipmentLights","AttachedLightShadows"}},

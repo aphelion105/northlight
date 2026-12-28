@@ -6,9 +6,11 @@
 namespace nlvk {
 enum class LensExposure { Unavailable, Checking, Sheltered, Outdoors };
 
+using LensFires=std::vector<NorthlightLocalLights::Light>;
 struct LensEnvironment {
     LensExposure exposure=LensExposure::Unavailable;
     float heat=0.f;
+    std::shared_ptr<const LensFires> fires;
 };
 
 // Build and query a narrow camera-local crop off the recording thread. The
@@ -20,6 +22,8 @@ class LensWeatherWorld {
         V eye;
         uint64_t tick=0;
         int tileX=0,tileY=0;
+        bool exposure=true;
+        float range=24.f;
         float distance2(const Location& other)const{
             const auto travel=eye-other.eye;
             return dot(travel,travel);
@@ -33,7 +37,8 @@ class LensWeatherWorld {
     NorthlightLocalLights::Cache lights;
     NorthlightGI::LocalSceneCache cache{{8u*1024u*1024u}};
     NorthlightGI::BVH geometry;
-    std::vector<NorthlightLocalLights::Light> fires;
+    std::shared_ptr<const LensFires> fires;
+    Location fireCrop;
     Location crop;
     bool cropReady=false;
     std::mutex lock;
@@ -66,27 +71,33 @@ class LensWeatherWorld {
             geometry=NorthlightGI::BVH{};
             return false;
         }
-        const float eye[]={here.eye.x,here.eye.y,here.eye.z};
-        lights.loadLights(here.map,eye,24.f,fires);
-        fires.erase(std::remove_if(fires.begin(),fires.end(),[](const auto& light){
-            return !(light.flags&NorthlightLocalLights::FirePulse);
-        }),fires.end());
         return true;
     }
     Sample query(const Location& here){
+        const float eye[]={here.eye.x,here.eye.y,here.eye.z};
+        // Dry frames and sheltered forges need only the light catalogue.
+        if(!fires||here.range>fireCrop.range||!fireCrop.sameTile(here)||fireCrop.distance2(here)>16.f*16.f){
+            auto list=std::make_shared<LensFires>();
+            lights.loadLights(here.map,eye,here.range+16.f,*list);
+            list->erase(std::remove_if(list->begin(),list->end(),[](const auto& light){
+                return !(light.flags&NorthlightLocalLights::FirePulse)||!NorthlightLocalLights::valid(light);
+            }),list->end());
+            fires=std::move(list);
+            fireCrop=here;
+        }
+        if(!here.exposure)return {here,{LensExposure::Checking,0,fires}};
         if(!crop.sameTile(here)||crop.distance2(here)>16.f*16.f){
             crop=here;
             cropReady=buildRegion(here);
         }
-        if(!cropReady)return {here,{}};
-        if(!NorthlightWeatherShelter::openSky(geometry,here.eye))return {here,{LensExposure::Sheltered}};
-        const float eye[]={here.eye.x,here.eye.y,here.eye.z};
-        const float heat=NorthlightWeatherLensHeat::sample(fires,eye,nullptr,[this](const float* start,const float* end){
+        if(!cropReady)return {here,{LensExposure::Unavailable,0,fires}};
+        if(!NorthlightWeatherShelter::openSky(geometry,here.eye))return {here,{LensExposure::Sheltered,0,fires}};
+        const float heat=NorthlightWeatherLensHeat::sample(*fires,eye,nullptr,[this](const float* start,const float* end){
             const V origin(start[0],start[1],start[2]),delta(end[0]-start[0],end[1]-start[1],end[2]-start[2]);
             const float distance=std::sqrt(dot(delta,delta));
             return distance>.1f&&geometry.occluded(origin,delta,distance-.1f);
         });
-        return {here,{LensExposure::Outdoors,heat}};
+        return {here,{LensExposure::Outdoors,heat,fires}};
     }
     void work(){
         SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_BELOW_NORMAL);
@@ -121,11 +132,11 @@ public:
         worker.join();
     }
 
-    LensEnvironment update(const std::string& map,const float* eye,uint64_t now){
+    LensEnvironment update(const std::string& map,const float* eye,uint64_t now,bool exposure=true,float range=24.f){
         if(!NorthlightLocalLights::safeMap(map)||!std::all_of(eye,eye+3,[](float x){return std::isfinite(x)&&std::abs(x)<100000.f;}))return {};
-        const Location here{map,{eye[0],eye[1],eye[2]},now,tile(eye[1]),tile(eye[0])};
+        const Location here{map,{eye[0],eye[1],eye[2]},now,tile(eye[1]),tile(eye[0]),exposure,range};
         std::lock_guard<std::mutex> guard(lock);
-        if(!here.sameTile(requested)||here.distance2(requested)>.25f||now-requested.tick>=250){
+        if(range>requested.range||(exposure&&!requested.exposure)||!here.sameTile(requested)||here.distance2(requested)>.25f||now-requested.tick>=250){
             requested=here;
             queued=searching=true;
             wake.notify_one();

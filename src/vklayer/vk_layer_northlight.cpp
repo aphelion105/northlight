@@ -107,6 +107,7 @@
 #include "world_lighting.h"
 #include "WeatherLens_vert.h"
 #include "lens_rain_frag.h"
+#include "heat_shimmer_frag.h"
 #include "lens_deposit_frag.h"
 #include "lens_grit_frag.h"
 #include "../generated/weather_texture_data.h"
@@ -3144,6 +3145,7 @@ ReplayStats replayMasks(Device* dev,VkCommandBuffer cb,const std::vector<VkComma
 #include "tideglass_puddles.inl"
 #include "tideglass_liquid_medium.inl"
 #include "tideglass_magma_receiver.inl"
+#include "heat_shimmer.inl"
 #include "tideglass_underwater.inl"
 
 // ---- contact AO --------------------------------------------------------------------------------------
@@ -4252,6 +4254,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     const bool outdoorFog=outdoorSky&&state.hazeInputs;
     bool nativeOwned=true;
     if(s.staticShadows){const auto native=readNativeShadow();nativeOwned=nlvk::nativeShadowOwned(native);static nlvk::NativeShadowChange nativeChange;if(nativeChange.update(native))logf("STATICSUN native owned=%d readable=%d",int(nativeOwned),int(native.readable));}
+    const bool fixedHeat=s.masks&&!s.debug&&s.live&&state.camera&&state.projectionLive&&fullSdr&&!belowSurface&&nearbyFixedHeat(state,s);
     // D3D9's local-lighting buffer (lights-gi plan step 7): no outdoor or underwater condition, only the input guards of outdoorSky.
     const bool localLighting=s.lights.on&&s.lights.limit&&s.masks&&!s.debug&&s.live&&state.camera&&state.sky&&state.projectionLive&&fullSdr;
     // D3D9's screen-lighting frame (lights-gi plan step 5): no outdoor or underwater condition, only the input guards of outdoorSky.
@@ -4350,7 +4353,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     }
     const bool skyLayersWanted=skyLayersRecorded&&(s.foreverCelestial||s.celestialEffects);
     if(!s.haze&&!(s.bloom&&!s.noBloom)&&!s.worldFog&&!s.regionalFog&&!cloudsWanted&&!s.skyClouds&&!s.nightBrightness&&!s.staticShadows&&!s.lights.on&&!s.gi.on&&!ao&&!underwater&&!liquidSurface&&!celestial&&!rain&&!snow&&!sand&&!appearanceWanted&&!skyLayersWanted&&!puddles&&!dev->effectsOff.exchange(true))logf("VULKAN world effects disabled");
-    if(!haze&&!atmosphere.valid&&!regional&&!clouds&&!skyClouds&&!night&&!staticSun&&!worldLighting&&!ao&&!underwater&&!liquidSurface&&!celestial&&!rain&&!snow&&!sand&&!skyLayersWanted&&!puddles&&!(namesRecorded&&(bloom||appearanceWanted))){
+    if(!fixedHeat&&!haze&&!atmosphere.valid&&!regional&&!clouds&&!skyClouds&&!night&&!staticSun&&!worldLighting&&!ao&&!underwater&&!liquidSurface&&!celestial&&!rain&&!snow&&!sand&&!skyLayersWanted&&!puddles&&!(namesRecorded&&(bloom||appearanceWanted))){
         if(bloom)if(auto* frame=hostOpen(dev,cb,pass)){
             drawContactBloomAlone(dev,cb,*frame,s);
         }
@@ -4405,6 +4408,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         logf("MASKS frame %llu: secondaries=%zu replayed=%u leftOut=%u ops=%u water=%u effect=%u name=%u noVariant=%u variants=%u skipped=%u",
              state.serial,pass.secondaries.size(),r.secondaries,r.broken,r.ops,r.water,r.effect,nameDraws,r.missing,variantsMade.load(),variantsSkipped.load());
     WorldLightingFrame lighting;
+    const HostTarget *lava=nullptr,*otherLiquids=nullptr;
     FogReceivers receivers{*water,f->depth};
     auto ground=(liquidSurface&&(s.tideglassSurface||s.tideglassSlime||s.wantsMagmaReceiver()))||underwater||puddles?tideglassGroundMap(dev,cb,*f,state):TideglassGroundMap{};
     if((puddles||(liquidSurface&&s.tideglassSurface))&&s.water&&state.camera)
@@ -4448,7 +4452,8 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
                 if(magma&&resolved&&s.wantsMagmaReceiver()){
                     unsigned felDraws=0;
                     const auto* fel=r.fel?drawExactDepthMask(dev,cb,*f,pass,ReplayMask::FelMagma,false,felDraws):nullptr;
-                    drawTideglassMagmaReceiver(dev,cb,*f,state,s,surfaceViewport,*magma,*liquids.magma,*liquids.other,*effect,magmaDraws,
+                    otherLiquids=liquids.other;
+                    lava=drawTideglassMagmaReceiver(dev,cb,*f,state,s,surfaceViewport,*magma,*liquids.magma,*liquids.other,*effect,magmaDraws,
                                                pass.magmaBracket,pass.magmaColourBracket,fel,felDraws,ground);
                 }
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
@@ -4640,6 +4645,9 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     if(matchedGlow.texture)compositeContactBloom(dev,cb,*f,matchedGlow,s);
     shotStage(7);
     if(appearanceWanted)drawStockRegionalAppearance(dev,cb,pass,world,state,s,skyFrame,fullSdr,f,false);
+    if(!s.shimmer.lava||(s.shimmerModels&&s.shimmerModels->lavaDistance<=0))lava=nullptr;
+    if((lava||localLighting||fixedHeat)&&!belowSurface&&!localView&&!r.broken&&!r.missing&&!s.debug&&state.camera&&state.projectionLive)
+        drawHeatShimmer(dev,cb,*f,state,s,surfaceViewport,lava,otherLiquids,*effect,nameMask,rain>0||snow>0||sand>0);
     shotStage(8);
     // After every world effect and before the screen weather: names keep the game's colour (D3D9 skips relight, shadows,
     // AO, fog and bloom on its name stencil and draws screen weather over names).

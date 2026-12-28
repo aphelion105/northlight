@@ -169,7 +169,7 @@ with patch.object(package, 'refresh_cache') as refresh:
     assert not (client / 'version.dll').exists() and not (client / 'WTF/Config.wtf').exists()
     assert not (client / 'appearance-presets').exists() and not (client / 'celestial-profiles.ini').exists()
 package.install(pkg, client)
-for name in ('celestial-profiles.ini', 'appearance-presets/Vibrant.ini', 'appearance-presets/Atmospheric.ini'):
+for name in package.DEFAULT_FILES:
     assert (client / name).read_bytes() == (fp.REPO / 'client-config' / name).read_bytes()
     (client / name).write_bytes(b'player edit')
 addon = client / 'Interface/AddOns/NorthlightSceneWarmup'
@@ -194,7 +194,7 @@ with patch.dict(package.windows.LEGACY_SCENE_FILES, legacy):
 for name in legacy:
     assert not (addon / name).exists() and not (client / 'northlight' / name).exists()
 assert config.stat().st_mtime_ns == config_mtime
-assert all((client / name).read_bytes() == b'player edit' for name in package.windows.APPEARANCE_FILES)
+assert all((client / name).read_bytes() == b'player edit' for name in package.DEFAULT_FILES)
 assert (client / 'northlight' / 'northlight.debug.ini').read_text(encoding='ascii') == 'strength = 50\n'
 # Install a previously built package without toolchain dependencies. Only the
 # CVar values may change, even with multiple assignments and arbitrary bytes
