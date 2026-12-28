@@ -14710,10 +14710,10 @@ index 0000000..dc6c618
 +}
 diff --git a/WoW/Source/WorldClient/Northlight/VulkanEffects.cpp b/WoW/Source/WorldClient/Northlight/VulkanEffects.cpp
 new file mode 100644
-index 0000000..efc6a5d
+index 0000000..dc2ea58
 --- /dev/null
 +++ b/WoW/Source/WorldClient/Northlight/VulkanEffects.cpp
-@@ -0,0 +1,6432 @@
+@@ -0,0 +1,6505 @@
 +#ifdef WOWDECOMP_NORTHLIGHT
 +#include "color_transfer.h"
 +#include "benchmark_present_windows.h"
@@ -15312,6 +15312,9 @@ index 0000000..efc6a5d
 +    bool merged = false;
 +};
 +AlternateDirectionalLight alternateLight;
++// The submerged pass borrows casters without replacing the client's world shadows.
++NorthlightSunCasterMap submergedCasters;
++bool submergedMoon = false;
 +bool lastFrameOwnedDirectionalShadows = false;
 +NorthlightGpuBudget::Controller actorShadowBudget;
 +NorthlightGpuBudget::Controller effectsGpuBudget;
@@ -15762,10 +15765,11 @@ index 0000000..efc6a5d
 +// Keep a world-space depth tolerance for quantization and sub-texel slopes.
 +constexpr float regionalTerrainBias = 1.0f;
 +
-+void BindStaticCascadeCoverage(GxEffects::Pass& pass, float (&constants)[WorldRegisterRows][4], const C3Vector& eye) {
-+    const auto& nearMap = frameStaticSun.nearMap;
-+    const auto& farMap = frameStaticSun.farMap;
-+    const auto& regional = frameStaticSun.regionalMap;
++void BindStaticCascadeCoverage(GxEffects::Pass& pass, float (&constants)[WorldRegisterRows][4], const C3Vector& eye,
++                               const NorthlightVulkan::StaticSunCascades& maps = frameStaticSun) {
++    const auto& nearMap = maps.nearMap;
++    const auto& farMap = maps.farMap;
++    const auto& regional = maps.regionalMap;
 +    constants[38][0] = nearMap.fadeStart;
 +    constants[38][1] = nearMap.fadeEnd;
 +    if (regional.map) {
@@ -15793,19 +15797,21 @@ index 0000000..efc6a5d
 +    constants[39][0] = 1.0f;
 +}
 +
-+void BindStaticSun(GxEffects::Pass& pass, float (&constants)[WorldRegisterRows][4]) {
-+    const auto& shadow = frameStaticSun.nearMap;
++void BindStaticSun(GxEffects::Pass& pass, float (&constants)[WorldRegisterRows][4],
++                   const NorthlightVulkan::StaticSunCascades& maps = frameStaticSun,
++                   const NorthlightSunCasterMap& casters = sunCasterMap, bool merged = sunCastersMerged) {
++    const auto& shadow = maps.nearMap;
 +    const auto& eye = DayNight::GetInfo()->m_cameraPos;
 +    constants[6][0] = eye.x - shadow.origin[0];
 +    constants[6][1] = eye.y - shadow.origin[1];
 +    constants[6][2] = eye.z - shadow.origin[2];
 +    std::memcpy(constants[7], shadow.projection, sizeof(shadow.projection));
-+    std::memcpy(constants[10], sunCasterMap.rows, sizeof(sunCasterMap.rows));
-+    constants[13][0] = eye.x - sunCasterMap.origin.x;
-+    constants[13][1] = eye.y - sunCasterMap.origin.y;
-+    constants[13][2] = eye.z - sunCasterMap.origin.z;
++    std::memcpy(constants[10], casters.rows, sizeof(casters.rows));
++    constants[13][0] = eye.x - casters.origin.x;
++    constants[13][1] = eye.y - casters.origin.y;
++    constants[13][2] = eye.z - casters.origin.z;
 +    constants[14][0] = 1.0f;
-+    const bool separateCasterMap = sunCasterMap.texture && !sunCastersMerged;
++    const bool separateCasterMap = casters.texture && !merged;
 +    constants[14][1] = separateCasterMap ? 1.0f : 0.0f;
 +    constants[14][2] = CShadowCache::NorthlightSuppressesMaps() ? 1.0f : 0.0f;
 +    constants[14][3] = quality.actorShadowDetail || !quality.actorShadows ? 1.0f : 0.0f;
@@ -15816,8 +15822,8 @@ index 0000000..efc6a5d
 +    constants[21][1] = quality.softShadows ? tuning.softness : 0.0f;
 +    constants[21][2] = tuning.radius;
 +    pass.textures[5].texture = shadow.map;
-+    pass.textures[6].engine = separateCasterMap ? sunCasterMap.texture : nullptr;
-+    BindStaticCascadeCoverage(pass, constants, eye);
++    pass.textures[6].engine = separateCasterMap ? casters.texture : nullptr;
++    BindStaticCascadeCoverage(pass, constants, eye, maps);
 +}
 +
 +void BindAlternateDirectional(GxEffects::Pass& pass, float (&rows)[WorldRegisterRows][4], const C3Vector& eye) {
@@ -17743,6 +17749,45 @@ index 0000000..efc6a5d
 +    c[64][2] = 1.0f;
 +}
 +
++float WaterLightFade(bool moon, float elevation) {
++    if (frameCelestialResolved && !DayNight::GetInfo()->m_flashBlend)
++        return std::clamp(moon ? frameCelestial.moonWeight : frameCelestial.sunWeight, 0.0f, 1.0f);
++    return std::clamp((elevation - 0.15f) * 10.0f, 0.0f, 1.0f);
++}
++
++// RG holds the surface response, BA the pre-liquid receiver for sun and moon.
++// While swimming only the selected source is evaluated and read through R.
++bool ResolveWaterVisibility(GxEffects::Device& device, GxEffects::Texture* mask, GxEffects::Texture* opaque,
++                            const NorthlightVulkan::StaticSunCascades& maps, bool moon, float elevation) {
++    if (!maps.nearMap.map || !quality.shadowStrength || (!mask && !opaque)) return false;
++    GxEffects::Pass pass;
++    pass.program = Program(device, RenderWaterVisibility);
++    float rows[WorldRegisterRows][4] = {};
++    if (!pass.program || !WorldCamera(rows)) return false;
++    if (!state.waterVisibility)
++        state.waterVisibility = device.CreateTexture(state.width, state.height, GxEffects::Format::RGBA16F, true);
++    if (!state.waterVisibility) return false;
++    SetDirectionalVisibilityConstants(rows);
++    if (mask) {
++        BindStaticSun(pass, rows);
++        BindAlternateDirectional(pass, rows, DayNight::GetInfo()->m_cameraPos);
++        rows[109][1] = opaque ? 1.0f : 0.0f;
++        rows[109][2] = WaterLightFade(false, elevation);
++        rows[109][3] = WaterLightFade(true, elevation);
++    } else {
++        const NorthlightSunCasterMap empty{};
++        BindStaticSun(pass, rows, maps, moon == submergedMoon ? submergedCasters : empty, false);
++        rows[109][0] = 1.0f;
++        rows[109][2] = WaterLightFade(moon, elevation);
++    }
++    pass.target = state.waterVisibility;
++    pass.textures[0].texture = opaque ? opaque : mask;
++    pass.textures[1].texture = mask ? mask : opaque;
++    pass.constants = rows;
++    pass.constantRows = std::size(rows);
++    return device.Draw(pass);
++}
++
 +void BindUnderwaterCausticShadows(GxEffects::Device& device, GxEffects::Pass& pass, float (&c)[96][4]) {
 +    if (!frameResolveUnderwaterCelestial || !ShadowsEnabled() || !quality.shadowProvider || !quality.shadowStrength ||
 +        !OptionCVars::Bool(staticSun, false) || !(c[WATER_SLOT_cSunColor][3] > 0.0f)) return;
@@ -17756,7 +17801,14 @@ index 0000000..efc6a5d
 +    const auto maps = NorthlightVulkan::AcquireStaticSun(device, CMap::mapName, focus, ray, Program(device, StaticSunVertices),
 +        Program(device, RenderStaticSun), quality.nearShadowInterval, quality.farShadowInterval, quality.shadowDirectionSteps,
 +        quality.staticCacheSlices, moon, 0.0f, celestialFrame, false);
-+    BindCausticShadows(pass, c, maps, 9, 15);
++    if (ResolveWaterVisibility(device, nullptr, state.underwaterDepth, maps, moon, light[2])) {
++        pass.textures[9].texture = state.waterVisibility;
++        c[64][0] = 0.0f;
++        c[64][3] = 1.0f;
++    } else {
++        BindCausticShadows(pass, c, maps, 9, 15);
++        c[64][2] = WaterLightFade(moon, light[2]);
++    }
 +}
 +
 +bool DrawCausticBounce(bool submerged, bool depthReady) {
@@ -17769,8 +17821,11 @@ index 0000000..efc6a5d
 +    PrepareSeabed(*device);
 +    if (!state.seabed.waterReady || !state.seabed.wet) return false;
 +    TideglassLight(c);
-+    const auto& maps = (c[WATER_SLOT_cSurface][1] > .5f) != framePrimaryMoon && alternateLight.maps.nearMap.map
-+        ? alternateLight.maps : frameStaticSun;
++    const bool moon = c[WATER_SLOT_cSurface][1] > 0.5f;
++    const bool alternate = moon != framePrimaryMoon;
++    const auto& maps = alternate ? alternateLight.maps : frameStaticSun;
++    const float fade = WaterLightFade(moon, c[WATER_SLOT_cToLight][2]);
++    if (!maps.nearMap.map || fade <= 0.0f) return false;
 +    GxEffects::Pass pass;
 +    pass.program = Program(*device, ApplyCausticBounce);
 +    if (!pass.program || !CopyWorld(*device, depthReady)) return false;
@@ -17780,6 +17835,19 @@ index 0000000..efc6a5d
 +    c[57][2] = 1.0f / NorthlightVulkan::seabedArea;
 +    c[57][3] = NorthlightVulkan::seabedCellSize;
 +    BindCausticShadows(pass, c, maps, 3, 4);
++    // Merged actor silhouettes already live in the near map. A separate
++    // detailed projection uses forward depth relative to its own origin.
++    const auto& casters = alternate ? alternateLight.casters : sunCasterMap;
++    if (casters.texture && !(alternate ? alternateLight.merged : sunCastersMerged)) {
++        const auto& eye = DayNight::GetInfo()->m_cameraPos;
++        pass.textures[5].engine = casters.texture;
++        std::memcpy(c[66], casters.rows, sizeof(casters.rows));
++        for (unsigned i = 66; i < 69; ++i)
++            c[i][3] += c[i][0] * (eye.x - casters.origin.x) + c[i][1] * (eye.y - casters.origin.y) +
++                       c[i][2] * (eye.z - casters.origin.z);
++        c[69][0] = -1.0f;
++    }
++    c[64][2] = fade;
 +    c[64][3] = c[WATER_SLOT_cGroundInfo][3];
 +    pass.textures[WATER_SLOT_sOpaqueDepth].texture = state.depth;
 +    pass.textures[WATER_SLOT_sSeabed].texture = state.seabed.waterOnly;
@@ -18050,29 +18118,13 @@ index 0000000..efc6a5d
 +}
 +
 +void BindWaterVisibility(GxEffects::Device& device, GxEffects::Pass& water,
-+                         float (&constants)[96][4], GxEffects::Texture* mask) {
-+    if (!mask || !frameStaticSun.nearMap.map || !quality.shadowStrength) return;
-+    GxEffects::Pass visibility;
-+    visibility.program = Program(device, RenderWaterVisibility);
-+    float rows[WorldRegisterRows][4] = {};
-+    if (!visibility.program || !WorldCamera(rows)) return;
-+    if (!state.waterVisibility) {
-+        state.waterVisibility = device.CreateTexture(state.width, state.height, GxEffects::Format::RG16F, true);
-+        if (!state.waterVisibility)
-+            state.waterVisibility = device.CreateTexture(state.width, state.height, GxEffects::Format::RGBA16F, true);
-+    }
-+    if (!state.waterVisibility) return;
-+    BindStaticSun(visibility, rows);
-+    BindAlternateDirectional(visibility, rows, DayNight::GetInfo()->m_cameraPos);
-+    SetDirectionalVisibilityConstants(rows);
-+    visibility.target = state.waterVisibility;
-+    visibility.textures[1].texture = mask;
-+    visibility.constants = rows;
-+    visibility.constantRows = std::size(rows);
-+    if (!device.Draw(visibility)) return;
-+
++                         float (&constants)[96][4], GxEffects::Texture* mask, GxEffects::Texture* opaque) {
++    if (constants[WATER_SLOT_cSunColor][3] <= 0.0f) opaque = nullptr;
++    if (!mask || !ResolveWaterVisibility(device, mask, opaque, frameStaticSun, framePrimaryMoon,
++                                         constants[WATER_SLOT_cToLight][2])) return;
 +    water.textures[WATER_SLOT_sSurfaceVisibility].texture = state.waterVisibility;
 +    constants[WATER_SLOT_cSurfaceVisibility][0] = 1.0f;
++    constants[WATER_SLOT_cSurfaceVisibility][2] = opaque ? 1.0f : 0.0f;
 +    GxEffects::CaptureDiagnostic(Diagnostic::Weather, "tideglass-water-visibility", state.waterVisibility);
 +    GxEffects::CaptureDiagnostic(Diagnostic::Weather, "tideglass-water-visibility-mask", mask);
 +}
@@ -18725,6 +18777,7 @@ index 0000000..efc6a5d
 +    framePrimaryMoon = false;
 +    frameSkyLightRay.reset();
 +    frameResolveUnderwaterCelestial = false;
++    submergedCasters = {};
 +    if (g_theGxDevicePtr && g_theGxDevicePtr->DeviceApi() == GxApi_Vulkan) {
 +        const bool gameplay = EffectsEnabled() && InspectionView() == WorldView::SceneView &&
 +            !OptionCVars::Bool(viewNormals, false) &&
@@ -19007,6 +19060,26 @@ index 0000000..efc6a5d
 +    const auto inspection = InspectionView();
 +    if (inspection == WorldView::GIView || inspection == WorldView::NormalsView || inspection == WorldView::SsaoView)
 +        return keepGame("inspection");
++    // Collect the current pose here while the game's caster batches are available.
++    // The following keepGame path still permits the normal CShadowQuery::Update.
++    submergedCasters = {};
++    if (submerged && frameResolveUnderwaterCelestial && quality.shadowStrength && waterQuality.caustics > 0 &&
++        OptionCVars::Bool(staticSun, false) && ShadowsEnabled() && World::s_m2Scene &&
++        Visuals::Current() == Visuals::Stock && OptionCVars::Bool(sunCasters, true) &&
++        NorthlightQuality::actorShadowWork(quality, true)) {
++        float water[96][4] = {};
++        TideglassCelestialLight(water, false);
++        const auto& light = water[WATER_SLOT_cToLight];
++        if (light[2] > 0.025f && light[3] > 0.0f && Prepare()) {
++            const C3Vector ray(-light[0], -light[1], -light[2]);
++            const auto focus = DirectionalShadowFocus(map, quality.shadowPivotCorrection != 0);
++            const float radius = quality.actorShadowRadius ? std::max(12.0f, float(quality.actorShadowRadius)) : 40.0f;
++            const float actors = float(NorthlightGpuBudget::actorShadowRadius(quality.actorShadowRadius, actorShadowBudget.level));
++            submergedMoon = water[WATER_SLOT_cSurface][1] > 0.5f;
++            submergedCasters = CShadowQuery::RenderNorthlightCasters(ray, focus, focus, radius, actors, true,
++                NorthlightQuality::grassShadowWork(quality, true), quality.minSkinnedTriangles, ActorShadowPolicy(), false, false);
++        }
++    }
 +    if (!OptionCVars::Bool(staticSun, false) || !EffectsEnabled() || !ShadowsEnabled() || submerged ||
 +        !World::s_m2Scene || Visuals::Current() != Visuals::Stock || OptionCVars::Bool(viewSunShadows, false) ||
 +        OptionCVars::Bool(viewProbeGI, false) || OptionCVars::Bool(viewNormals, false)) {
@@ -20333,7 +20406,7 @@ index 0000000..efc6a5d
 +        if (detailReady || PrepareSurfaceDetail(*device, water, constants)) {
 +            BindSceneryReflection(*device, water, constants, capture, false);
 +            PrepareRefractionScene(*device, water, constants);
-+            BindWaterVisibility(*device, water, constants, capture.mask);
++            BindWaterVisibility(*device, water, constants, capture.mask, capture.opaqueDepth);
 +            water.program = surface;
 +            if (water.program && device->Draw(water)) {
 +                if (constants[WATER_SLOT_cRippleArea][3] > 0.0f) state.ripples[0].lastDraw = celestialFrame;
