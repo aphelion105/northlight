@@ -110,7 +110,8 @@
             volumeHash(sourceActive,sizeof sourceActive);volumeHash(&applyDirectionalShadows,sizeof applyDirectionalShadows);
             group=Updates::Lighting;volumeHash(&moonClouds,sizeof moonClouds);
             for(unsigned source=0;source<2;++source)if(sourceActive[source]){
-                const float gain=nativeSkyVisibility[source].gain();volumeHash(&gain,sizeof gain);
+                const float gain=NorthlightImportedFog::skyTransmission(in.imported,source,nativeSkyVisibility[source].gain(),in.weather.discGain());
+                volumeHash(&gain,sizeof gain);
             }
             const float fade=underwaterFade.scale();volumeHash(&fade,sizeof fade);}
             group=Updates::Field;auto* field=regionalFog.field().get();volumeHash(&field,sizeof field);
@@ -189,7 +190,7 @@
                 float importedConstants[38][4];
                 std::memcpy(importedConstants,importedBase,sizeof importedConstants);
                 const auto& palette=paletteFrameValid?framePalette:celestialProfiles.fallback;
-                float transmission=nativeSkyVisibility[source].gain();
+                float transmission=NorthlightImportedFog::skyTransmission(in.imported,source,nativeSkyVisibility[source].gain(),in.weather.discGain());
                 // The atlas samples procedural transmission per cell. The
                 // raymarch fallback uses the existing camera estimate.
                 if(!volumeFog)transmission*=moonClouds.transmission(context.camera,source);

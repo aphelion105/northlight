@@ -1,4 +1,5 @@
 #pragma once
+#include "../core/aurora_hdr_transfer.h"
 #include "../core/color_transfer.h"
 #include "aurora_illumination.h"
 #include "aurora_source.h"

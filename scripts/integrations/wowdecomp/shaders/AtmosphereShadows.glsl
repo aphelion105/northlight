@@ -6,21 +6,31 @@ float atmosphereShadow(sampler2D map, vec3 p, float bias, bool reversed) {
     return mix(lit, 1.0, smoothstep(0.82, 0.98, border));
 }
 
-float atmosphereStaticVisibility(vec3 relative) {
-    vec3 nearLocal = relative + regs.c[23].xyz;
-    vec3 nearProjected = shadowProject(vec4(nearLocal, 1.0), 20);
-    float nearWeight = cascadeCoverage(nearLocal, nearProjected, regs.c[38].xy, true);
-    float terrain = 1.0;
-    if (nearWeight < 1.0 && regs.c[39].x > 0.5) {
-        vec3 farLocal = relative + regs.c[37].xyz;
-        vec3 farProjected = shadowProject(vec4(farLocal, 1.0), 34);
-        float farWeight = cascadeCoverage(farLocal, farProjected, regs.c[38].zw, false);
-        if (farWeight > 0.0)
-            terrain = mix(1.0, atmosphereShadow(farSun, farProjected, regs.c[37].w, true), farWeight);
+// Keep a single shadow footprint along each volume ray. As in
+// fogShadowProjected, filter four depth comparisons, never the depths.
+// A single gather returns the lower pair first, then the upper pair.
+float atmosphereCascade(vec3 relative, sampler2D closeMap, sampler2D distantMap,
+                        int nearRow, int farRow, int nearOffset, int farOffset, int fadeRow, bool hasFar) {
+    if (hasFar) {
+        vec3 local = relative + regs.c[farOffset].xyz;
+        vec3 p = shadowProject(vec4(local, 1.0), farRow);
+        float weight = cascadeCoverage(local, p, regs.c[fadeRow].zw, false);
+        if (weight <= 0.0) return 1.0;
+        vec2 uv = p.xy * 0.5 + 0.5;
+        vec2 f = fract(uv * vec2(textureSize(distantMap, 0)) - 0.5);
+        vec4 taps = step(textureGather(distantMap, uv), vec4(p.z + regs.c[farOffset].w));
+        float lit = mix(mix(taps.w, taps.z, f.x), mix(taps.x, taps.y, f.x), f.y);
+        return mix(1.0, lit, weight);
     }
-    if (nearWeight > 0.0)
-        terrain = mix(terrain, atmosphereShadow(staticSun, nearProjected, 0.10 * length(regs.c[22].xyz), true), nearWeight);
-    return terrain;
+    vec3 local = relative + regs.c[nearOffset].xyz;
+    vec3 p = shadowProject(vec4(local, 1.0), nearRow);
+    float weight = cascadeCoverage(local, p, regs.c[fadeRow].xy, true);
+    if (weight <= 0.0) return 1.0;
+    return mix(1.0, atmosphereShadow(closeMap, p, 0.10 * length(regs.c[nearRow + 2].xyz), true), weight);
+}
+
+float atmosphereStaticVisibility(vec3 relative) {
+    return atmosphereCascade(relative, staticSun, farSun, 20, 34, 23, 37, 38, regs.c[39].x > 0.5);
 }
 
 #ifndef NORTHLIGHT_VKLAYER_ATMOSPHERE
@@ -48,19 +58,7 @@ layout(set = 0, binding = 12) uniform sampler2D alternateModels;
 
 
 float alternateVisibility(vec3 relative) {
-    float lit = 1.0;
-    vec3 nearLocal = relative + regs.c[97].xyz;
-    vec3 nearProjected = shadowProject(vec4(nearLocal, 1.0), 85);
-    float nearWeight = cascadeCoverage(nearLocal, nearProjected, regs.c[101].xy, true);
-    if (nearWeight < 1.0 && regs.c[102].x > 0.5) {
-        vec3 farLocal = relative + regs.c[98].xyz;
-        vec3 farProjected = shadowProject(vec4(farLocal, 1.0), 88);
-        float farWeight = cascadeCoverage(farLocal, farProjected, regs.c[101].zw, false);
-        if (farWeight > 0.0)
-            lit = mix(lit, atmosphereShadow(alternateFar, farProjected, regs.c[98].w, true), farWeight);
-    }
-    if (nearWeight > 0.0)
-        lit = mix(lit, atmosphereShadow(alternateNear, nearProjected, 0.10 * length(regs.c[87].xyz), true), nearWeight);
+    float lit = atmosphereCascade(relative, alternateNear, alternateFar, 85, 88, 97, 98, 101, regs.c[102].x > 0.5);
     if (regs.c[102].y > 0.5) {
         vec3 local = relative + regs.c[99].xyz;
         vec3 projected = shadowProject(vec4(local, 1.0), 91);
@@ -89,19 +87,7 @@ layout(set = 0, binding = 10) uniform sampler2D alternateFar;
 
 float alternateVisibility(vec3 relative) {
     if (regs.c[103].z < 0.5) return 1.0;
-    float lit = 1.0;
-    vec3 nearLocal = relative + regs.c[97].xyz;
-    vec3 nearProjected = shadowProject(vec4(nearLocal, 1.0), 85);
-    float nearWeight = cascadeCoverage(nearLocal, nearProjected, regs.c[101].xy, true);
-    if (nearWeight < 1.0 && regs.c[102].x > 0.5) {
-        vec3 farLocal = relative + regs.c[98].xyz;
-        vec3 farProjected = shadowProject(vec4(farLocal, 1.0), 88);
-        float farWeight = cascadeCoverage(farLocal, farProjected, regs.c[101].zw, false);
-        if (farWeight > 0.0)
-            lit = mix(lit, atmosphereShadow(alternateFar, farProjected, regs.c[98].w, true), farWeight);
-    }
-    if (nearWeight > 0.0)
-        lit = mix(lit, atmosphereShadow(alternateNear, nearProjected, 0.10 * length(regs.c[87].xyz), true), nearWeight);
+    float lit = atmosphereCascade(relative, alternateNear, alternateFar, 85, 88, 97, 98, 101, regs.c[102].x > 0.5);
     return mix(lit, 1.0, regs.c[102].w);
 }
 #endif

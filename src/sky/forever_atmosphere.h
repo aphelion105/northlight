@@ -21,10 +21,10 @@ struct Light {uint32_t id=0,map=0;float position[3]={},start=0,end=0;uint32_t pa
 struct Zone {uint32_t map=0,light=0,first=0,count=0;float low=0,high=0;};
 struct Point {float x=0,y=0;};
 struct SkyKey {float color[8][3]={};}; // top, middle, band1, band2, smog, fog, sun, cloud sun
-struct Frame {Layer layer[3];float direct[3]={},ambient[3]={};SkyKey sky;bool valid=false,skyValid=false;};
+struct Frame {Layer layer[3];float direct[3]={},ambient[3]={};SkyKey sky;bool valid=false,skyValid=false,regional=false;};
 static_assert(sizeof(Layer)==160&&sizeof(Key)==520&&sizeof(Light)==60&&sizeof(Zone)==24,"NFA1 disk layout");
 inline void add(Frame& out,const Frame& in,float w){
-    if(!in.valid||w<=0)return;out.valid=true;
+    if(!in.valid||w<=0)return;out.valid=true;out.regional|=in.regional;
     if(in.skyValid){out.skyValid=true;for(unsigned i=0;i<8;++i)for(unsigned c=0;c<3;++c)out.sky.color[i][c]+=in.sky.color[i][c]*w;}
     for(unsigned c=0;c<3;++c){out.direct[c]+=in.direct[c]*w;out.ambient[c]+=in.ambient[c]*w;}
     for(unsigned i=0;i<3;++i){auto& a=out.layer[i];const auto& b=in.layer[i];
@@ -122,7 +122,7 @@ public:
 class Transition {
     Frame previous;std::string map;float position[3]={};double tick=0;
     static bool sameFrame(const Frame& a,const Frame& b){
-        return a.valid==b.valid&&a.skyValid==b.skyValid&&
+        return a.valid==b.valid&&a.skyValid==b.skyValid&&a.regional==b.regional&&
             std::memcmp(a.direct,b.direct,sizeof a.direct)==0&&
             std::memcmp(a.ambient,b.ambient,sizeof a.ambient)==0&&
             std::memcmp(a.sky.color,b.sky.color,sizeof a.sky.color)==0&&

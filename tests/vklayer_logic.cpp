@@ -2590,16 +2590,27 @@ static void fogFrameMedium(){
     bankFor(sky,clock,profile,1,1.f,clockBank);
     CHECK(nearly(clockBank[11][3],moonBank[11][3]*.06f,1e-5f));
     sky.orbit.clockOnly=false;
-    // nativeSkyVisibility halves the direct glow and the shadow weight.
+    // Native and procedural clouds attenuate incident light, never geometry.
     sky.nativeSkyVisibility[0]=.5f;
     const auto dim=resolveFogFrame(sky,state,0.f);
     float dimBank[38][4];
     bankFor(sky,dim,profile,0,1.f,dimBank);
-    CHECK(nearly(dimBank[11][3],sunBank[11][3]*.5f,1e-5f)&&nearly(dimBank[9][0],sunBank[9][0]*.5f,1e-5f));
-    // The camera cloud factor multiplies the same rows.
+    CHECK(nearly(dimBank[11][3],sunBank[11][3]*.5f,1e-5f));
     float cloudBank[38][4];
     bankFor(sky,base,profile,0,.25f,cloudBank);
     CHECK(nearly(cloudBank[11][3],sunBank[11][3]*.25f,1e-5f));
+    for(unsigned layer=0;layer<3;++layer){
+        CHECK(nearly(dimBank[9][layer],sunBank[9][layer],1e-5f));
+        CHECK(nearly(cloudBank[9][layer],sunBank[9][layer],1e-5f));
+    }
+    auto regional=profile;
+    regional.regional=true;regional.layer[0].p[10]=.72f;
+    bankFor(sky,dim,regional,0,.25f,cloudBank);
+    CHECK(nearly(cloudBank[11][3],sunBank[11][3]*.25f,1e-5f));
+    CHECK(nearly(cloudBank[6][0],.68f,1e-5f));
+    CHECK(nearly(NorthlightImportedFog::anisotropy(regional,0,1,true),.72f,1e-5f));
+    CHECK(nearly(NorthlightImportedFog::skyTransmission(regional,0,.5f,.8f),.8f,1e-5f));
+    CHECK(nearly(NorthlightImportedFog::skyTransmission(regional,1,.5f,.8f),.5f,1e-5f));
     // Dense zones damp the regional air.
     CHECK(resolveFogFrame(sky,state,1.f).denseDamp<1.f);
     // Shaft sources: the sun leads while active; the moon is the alternate only with both active and Godrays on.

@@ -120,7 +120,7 @@ struct SkyEmission {
         return batch==~0u?0:1;
     }
     bool render(ID3D11Device *dev,ID3D11DeviceContext1 *ctx,Contact &renderer,const DrawCall &call,
-                const NorthlightAurora::Style &style,bool hdr,unsigned family) {
+                const NorthlightAurora::Style &style,bool hdr,unsigned family,float legacyExpansion=0.f) {
         if (!family) return false;
         const auto display=family==1?NorthlightAuroraSource::display(style):NorthlightAuroraSource::Display{};
         if (!display.changed() && (!hdr || (family==1 && !style.enabled))) return false;
@@ -158,7 +158,9 @@ struct SkyEmission {
         ctx->OMSetRenderTargets(1,color.GetAddressOf(),depth.Get()); ctx->OMSetBlendState(blend.Get(),factors,mask);
         ComPtr<ID3DDeviceContextState> previous; ctx->SwapDeviceContextState(renderer.state.Get(),&previous); ctx->ClearState();
         float c[256][4]{}; std::copy(display.emission.begin(),display.emission.end(),c[0]);
-        c[0][3]=display.intensity; c[1][0]=1; c[1][1]=hdr?1.f:0.f;
+        c[0][3]=display.intensity;
+        c[1][0]=hdr && family==1?NorthlightAuroraSource::hdrGain(legacyExpansion):1.f;
+        c[1][1]=hdr?(family==1?NorthlightAuroraSource::AdditivePair:1.f):0.f;
         ctx->UpdateSubresource(renderer.constants.Get(),0,nullptr,c,0,0); ctx->PSSetConstantBuffers(0,1,renderer.constants.GetAddressOf());
         ctx->PSSetShaderResources(desc.SampleDesc.Count>1?1:0,1,native.srv.GetAddressOf());
         ctx->VSSetShader(renderer.vs.Get(),nullptr,0); ctx->PSSetShader(desc.SampleDesc.Count>1?multisampled.Get():shader.Get(),nullptr,0);

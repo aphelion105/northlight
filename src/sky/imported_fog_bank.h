@@ -71,13 +71,24 @@ inline void tintLayers(float (*colors)[4],const float* hue,float mix){
     }
 }
 
+// Regional skies synthesize the solar lobe from the clock. Animated native
+// sky artwork is not a measurement of that sun. Use the same weather as the
+// disc, before any separately modelled procedural cloud transmission.
+inline float skyTransmission(const NorthlightForever::Frame& frame,unsigned body,float measured,float weather){
+    return frame.regional&&body==0?weather:measured;
+}
+inline float anisotropy(const NorthlightForever::Frame& frame,unsigned layer,unsigned body,bool clockOnly){
+    return NorthlightForever::fogAnisotropy(frame.layer[layer].p[10],body==0&&(clockOnly||frame.regional));
+}
+
 // One light source's rows over a copy of the base bank. `transmission` is the
 // caller's product of every factor that dims this source before it reaches the fog.
 inline void source(const NorthlightForever::Frame& frame,const NorthlightCelestialProfiles::Profile& palette,unsigned source,bool clockOnly,bool godrays,float sourceWeight,float underwaterScale,float transmission,float (&bank)[38][4]){
     for(unsigned i=0;i<3;++i)
-        bank[6][i]=NorthlightForever::fogAnisotropy(frame.layer[i].p[10],clockOnly&&source==0);
+        bank[6][i]=anisotropy(frame,i,source,clockOnly);
     bank[11][3]=godrays?directGain(palette,source,clockOnly,sourceWeight,underwaterScale,transmission):0.f;
     tintLayers(bank+12,palette.glow[source],palette.glowMix[source]);
-    for(unsigned layer=0;layer<3;++layer)bank[9][layer]*=transmission;
+    // Keep base() shadow contrast intact. Scaling it by transmission too
+    // leaks T*(1-T) of the direct beam through a fully occluded cell.
 }
 }

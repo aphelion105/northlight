@@ -1,6 +1,6 @@
 #pragma once
 #include "aurora_emission_patch.h"
-#include "aurora_source.h"
+#include "aurora_emission.h"
 #include <d3d9.h>
 #include <unordered_map>
 #include <algorithm>
@@ -36,7 +36,7 @@ public:
             ~Restore(){if(changed){d->SetPixelShader(original);d->SetPixelShaderConstantF(constant,old,2);}original->Release();}} restore{d,original};
         const auto found=entries_.find(original);if(found==entries_.end()||!found->second.shaders[linear])return false;
         restore.constant=found->second.constants[linear];if(FAILED(d->GetPixelShaderConstantF(restore.constant,restore.old,2)))return false;
-        const float gain=std::exp2(std::isfinite(legacyExpansion)?std::clamp(legacyExpansion,0.f,2.f):0.f);
+        const float gain=NorthlightAuroraSource::hdrGain(legacyExpansion);
         const float value[]={scale[0],scale[1],scale[2],std::isfinite(intensity)?std::clamp(intensity,0.f,2.f):1.f,linear?gain:1.f,0,0,0};restore.changed=true;
         if(FAILED(d->SetPixelShaderConstantF(restore.constant,value,2))||FAILED(d->SetPixelShader(found->second.shaders[linear])))return false;
         result=submit();return true;

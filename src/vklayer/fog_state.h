@@ -49,10 +49,10 @@ inline NorthlightForever::Frame scaledFogProfile(const NorthlightForever::Frame&
 // the camera estimate of the sky-cloud shadow on that light (1 when it is not applied).
 inline void fogImportedBank(const FogFrame& fog, const SkyFrame& sky, const NorthlightForever::Frame& scaled,
                             unsigned source, float farZ, float rain, float ground, float shadowGain, bool noise,
-                            bool godrays, float underwaterScale, float cloudTransmission, float (&bank)[38][4]) {
+                            bool godrays, float underwaterScale, float cloudTransmission, float (&bank)[38][4], float weather=1.f) {
     NorthlightImportedFog::base(scaled, farZ, 1.f, rain, ground, shadowGain, noise, bank);
     NorthlightImportedFog::source(scaled, sky.profile, source, fog.clockOnly, godrays, fog.sourceWeights[source],
-                                  underwaterScale, fog.transmission[source] * cloudTransmission, bank);
+                                  underwaterScale, NorthlightImportedFog::skyTransmission(scaled,source,fog.transmission[source],weather) * cloudTransmission, bank);
 }
 
 // Which sources light the shafts. The primary is D3D9's `firstSource` (the sun while it is active, else the moon);

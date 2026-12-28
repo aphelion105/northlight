@@ -2,7 +2,7 @@ Texture2D<float4> nativeImage:register(t0);
 Texture2DMS<float4> nativeSamples:register(t1);
 cbuffer Emission:register(b0) {
     float4 twilight; // linear RGB emission, native intensity
-    float4 control; // HDR native gain, HDR enabled
+    float4 control; // HDR native gain, additive contributions (0 SDR, 1 lightning)
 };
 #include "../../shaders/world_effects_transfer.hlsl"
 struct ScreenInput {float2 uv:TEXCOORD0;float4 position:SV_Position;};
@@ -11,6 +11,11 @@ float4 transferEmission(float4 native) {
     float3 decoded=hdrDecode(control.y>.5?native.rgb:saturate(native.rgb));
     float3 radiance=(control.y>.5?max(max(native.rgb,0),decoded):decoded)*twilight.w*control.x;
     radiance+=dot(saturate(native.rgb),float3(.2126,.7152,.0722))*twilight.rgb;
+    if(control.y>1.0) {
+        float3 base=min(hdrDecode(saturate(native.rgb))*twilight.w,1.0);
+        float3 sum=hdrDecode(control.y*hdrEncode(base))+control.y*max(radiance-base,0.0);
+        return float4(hdrEncode(sum)/control.y,saturate(native.a));
+    }
     float3 encoded=hdrEncode(radiance);
     return float4(encoded,native.a);
 }
