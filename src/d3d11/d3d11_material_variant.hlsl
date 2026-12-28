@@ -15,7 +15,9 @@ float4 nlDiffuse(Texture2D diffuse,SamplerState samplerState,Texture2D height,fl
     receiver=0;
     float2 tx=ddx(uv),ty=ddy(uv);
     float4 stock=diffuse.SampleGrad(samplerState,uv,tx,ty);
-    float distance=rcp(pixel.w);
+    // Use the world viewport's depth transform for both the UV frame and
+    // distance falloff. Menu draws without a world camera keep their clip W.
+    float distance=nlReceiverInfo.z>0 ? rcp(max(1e-8, nlReceiverInfo.z+nlReceiverInfo.w*pixel.z)) : rcp(pixel.w);
     float2 ndc=pixel.xy*nlSize.xy*float2(2,-2)+float2(-1,1);
     MaterialFrame frame=materialFrame(uv,float4(ndc*distance,0,distance),nlProjection);
     if (nlLayers[slot]==0 || abs(tx.x*ty.y-tx.y*ty.x)<1e-15) return stock;
@@ -64,9 +66,9 @@ float4 nlMaterialReceiver(float4 pixel,float4 weights,float4 a,float4 b,float4 c
 
 float4 nlCanopy(float4 stock,float4 pixel) {
     if (nlCanopyLight.w==0 && nlCanopyColor.w==0 && nlProjection.w==0) return stock;
-    float distance=rcp(pixel.w);
+    float distance=nlReceiverInfo.z>0 ? rcp(max(1e-8, nlReceiverInfo.z+nlReceiverInfo.w*pixel.z)) : rcp(pixel.w);
     float2 ndc=pixel.xy*nlSize.xy*float2(2,-2)+float2(-1,1);
-    float3 p=float3(ndc*nlProjection.xy*distance,distance);
+    float3 p=float3(ndc/nlProjection.xy*distance,distance*nlProjection.z);
     float3 plane=cross(ddx(p),ddy(p));
     float planeLength=dot(plane,plane);
     float3 n=plane*rsqrt(max(planeLength,1e-12)),v=-normalize(p);

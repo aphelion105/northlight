@@ -258,6 +258,9 @@ class StaticShadows {
     }
 
 public:
+    const StaticShadow::Snapshot *lampScene(const char *scene) const {
+        return lastScene && lastScene->map==scene ? lastScene.get() : nullptr;
+    }
     static bool createCascade(ID3D11Device *d,DepthTarget &cascade) {
         D3D11_TEXTURE2D_DESC desc{}; desc.Width=desc.Height=1024;
         desc.MipLevels=desc.ArraySize=desc.SampleDesc.Count=1; desc.Format=DXGI_FORMAT_R32_TYPELESS;

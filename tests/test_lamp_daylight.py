@@ -20,11 +20,12 @@ NATIVE = r'''
 #include <cstdio>
 using namespace NorthlightLocalLightSelection;
 int main(){
-    // K4 revised: no global daylight gain. The lamp gain is exactly 0.3.164's at every hour:
-    // LocalDirect/lamp fog .9 x nightGain = .9 at noon, .72 at midnight.
-    assert(.9f*nightGain(NorthlightRegionalFog::nightFactor(.5f))==.9f&&std::fabs(.9f*nightGain(NorthlightRegionalFog::nightFactor(0))-.72f)<1e-6f);
+    const auto noon=lampGains(NorthlightRegionalFog::nightFactor(.5f)),midnight=lampGains(NorthlightRegionalFog::nightFactor(0));
+    assert(noon.surface==.81f&&noon.fog==.9f);
+    assert(std::fabs(midnight.surface-.648f)<1e-6f&&std::fabs(midnight.fog-.72f)<1e-6f);
     for(unsigned minute=0;minute<1440;++minute){const float n=NorthlightRegionalFog::nightFactor(float(minute)/1440);
-        assert(nightGain(n)==1.f-.20f*std::clamp(n,0.f,1.f));}
+        assert(nightGain(n)==1.f-.20f*std::clamp(n,0.f,1.f));
+        assert(std::fabs(lampGains(n).surface-.9f*lampGains(n).fog)<1e-6f);}
     // Sunlit cut (LocalDirect c52.z): .7 with the sun up and its visibility in the baseline; faded by
     // the sun weight (elevation) through dusk; 0 at night, without a sun pass, or with NaN.
     assert(std::fabs(sunlitCut(1,true)-.7f)<1e-6f&&sunlitCut(0,true)==0&&sunlitCut(1,false)==0&&sunlitCut(NAN,true)==0);
@@ -73,10 +74,10 @@ def main():
     assert 'float sunlit=saturate((tex2Dlod(BaselineLighting,float4(halfUV,0,0)).a-(1-GridInfo.z))/max(GridInfo.z,.001));' in local
     assert 'return float4(result*(LocalLightInfo.y*(1-LocalLightInfo.z*sunlit)),0);' in local
     # CPU: no global daylight gain (lamp fog c58 and the point lamp as in 0.3.164); c52.z per batch; s12 bound.
-    assert 'const float lampGain=.9f*NorthlightLocalLightSelection::nightGain(lampNight);' in cpu and 'daylightGain' not in cpu and 'lampDaylight' not in cpu
+    assert 'NorthlightLocalLightSelection::lampGains(lampNight)' in cpu and 'daylightGain' not in cpu and 'lampDaylight' not in cpu
     bank = fp.src('world_frame_constants.inl').read_text()
-    assert 'c[52][1]=.9f*lampGain;' in bank
-    assert 'NorthlightAtmosphere::lampRow(c[58],lampGain,wx.lampFogGain(),quality.pointLightFogScatter);' in bank
+    assert 'c[52][1]=gains.surface;' in bank
+    assert 'NorthlightAtmosphere::lampRow(c[58],gains.fog,wx.lampFogGain(),quality.pointLightFogScatter);' in bank
     assert 'NorthlightLocalLightSelection::sunlitCut(celestialValid?sourceWeights[0]:0.f,sourceActive[0]&&geometryReady&&applyDirectionalShadows);' in cpu
     passes=fp.src('world_local_lighting.inl').read_text()
     assert 'drawDirectLocalLights(w,h,localLights,rects,c[52][1],lampSunlitCut,' in passes

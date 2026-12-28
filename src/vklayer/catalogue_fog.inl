@@ -24,9 +24,8 @@ bool drawCatalogueFog(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk
         for(auto& layer:profile.layer)
             layer.p[1]*=1.f+(std::max(layer.p[2],0.f)-1.f)*layer.flag[0]*medium.night;
     }
-    const float gain=.9f*NorthlightLocalLightSelection::nightGain(medium.night)*climate.lampFogGain();
+    const float gain=NorthlightLocalLightSelection::lampGains(medium.night).fog*climate.lampFogGain();
     const auto view=Scissor::view(inverseView,rows[1],rows[0][2],medium.nearStart,width,height);
-    const auto now=uint32_t(GetTickCount64());
     unsigned count=0,drawn=0;
     bool equipmentContributed=false;
     Scissor::Bounds all,chunk;
@@ -71,8 +70,9 @@ bool drawCatalogueFog(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk
         if(!Scissor::rect(view,lamp).area())continue;
         Scissor::merge(chunk,lamp);Scissor::merge(all,lamp);
         std::copy_n(position.data(),4,rows[128+count]);
-        const float pulse=sigma*NorthlightAtmosphere::lampScatter(settings.pointLightFogScatter)*gain*NorthlightLocalLights::pulseGain(selected.sources[i],now);
-        for(unsigned c=0;c<3;++c)rows[192+count][c]=selected.color[i][c]*pulse;
+        // Tracker::update has already applied the emitter pulse to selected.color.
+        const float scatterGain=sigma*NorthlightAtmosphere::lampScatter(settings.pointLightFogScatter)*gain;
+        for(unsigned c=0;c<3;++c)rows[192+count][c]=selected.color[i][c]*scatterGain;
         equipmentContributed|=nlvk::equipment_fog::isEquipmentLight(selected.sources[i]);
         if(++count==nlvk::CatalogueLamps::Capacity&&!flush())return false;
     }

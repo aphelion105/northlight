@@ -62,6 +62,7 @@
 #include "probe_centre.h"
 #include "scene_source_cache.h"
 #include "world_local_lights.h"
+#include "catalogue_bounce.h"
 #include "model_light_attachments.h"
 #include "local_light_selection.h"
 #include "equipment_lights.h"
@@ -5217,7 +5218,7 @@ public:
         // Up to 16 authored lamps, sent through existing SM3-safe 8-light
         // direct / 4-light fog batches. Never expand the shader register bank.
         const float lampNight=NorthlightRegionalFog::nightFactor(celestialValid?celestial.dayFraction:-1.f);
-        const float lampGain=.9f*NorthlightLocalLightSelection::nightGain(lampNight);
+        const auto lampGains=NorthlightLocalLightSelection::lampGains(lampNight);
         // the first lighting pass is the sun's (with real shadows) only then: its visibility is in the
         // baseline alpha. The renderer's own orbit gives the sun weight; without it (game light only) no dimming.
         const float lampSunlitCut=NorthlightLocalLightSelection::sunlitCut(celestialValid?sourceWeights[0]:0.f,sourceActive[0]&&geometryReady&&applyDirectionalShadows);
@@ -5229,7 +5230,7 @@ public:
         recordFrameLocalSources(localLights,diagnosticCapture);
         const auto& volumePalette=paletteFrameValid?framePalette:celestialProfiles.fallback;
         auto& cf=atmosphere.cf;
-        prepareAtmosphereConstants(c,wx,cf,lampGain,debug);
+        prepareAtmosphereConstants(c,wx,cf,lampGains,debug);
         // The next frame's spell constants can fit while this frame's remaining
         // GPU passes are submitted. Publish before any reader or return.
         NorthlightSpellFog::Frame spellRaw;const bool spellWanted=quality.spellFog&&effects.fog&&regionalFog.field()&&debug==0&&atmosphere.spellValid;
@@ -5503,7 +5504,7 @@ public:
         }
         if(frames==1||frames%600==0){
             const auto& scissor=localLighting.scissor().work();
-            if(frames==1||NorthlightDiagnostics::enabled())logf("LOCAL direct lights=%u limit=%u nearestReach=%.1f visibilityEnd=%.1f fogDistance=%.1f strength=%.3f lampGain=%.3f sunlitCut=%.3f available=%zu scissor=%d batches=%u clipped=%u skipped=%u coverage=%.3f fading=%u selectUs=%.1f selectMaxUs=%.1f offscreen=%.1f arranged=%u widePasses=%u arrangedCost=%.3f",localDirectCount,quality.localLightLimit,localDirectNearest,NorthlightLocalLightSelection::VisibilityEnd,localLights.fogDistance,c[52][1],lampGain,lampSunlitCut,active?active->localLights.size():size_t(0),
+            if(frames==1||NorthlightDiagnostics::enabled())logf("LOCAL direct lights=%u limit=%u nearestReach=%.1f visibilityEnd=%.1f fogDistance=%.1f strength=%.3f lampGain=%.3f sunlitCut=%.3f available=%zu scissor=%d batches=%u clipped=%u skipped=%u coverage=%.3f fading=%u selectUs=%.1f selectMaxUs=%.1f offscreen=%.1f arranged=%u widePasses=%u arrangedCost=%.3f",localDirectCount,quality.localLightLimit,localDirectNearest,NorthlightLocalLightSelection::VisibilityEnd,localLights.fogDistance,c[52][1],lampGains.fog,lampSunlitCut,active?active->localLights.size():size_t(0),
             int(NorthlightLocalLightScissor::Enabled),scissor.batches,scissor.clipped,scissor.skipped,scissor.batches?scissor.coverage/scissor.batches:1.,
             localLightTracker.fading,localSelectFrames?localSelectUsSum/localSelectFrames:0.,localSelectUsMax,
             localSelectFrames?double(localOffscreenSum)/localSelectFrames:0.,localArranged,localLighting.widePasses(),localArrangeBefore>0?localArrangeAfter/localArrangeBefore:1.);

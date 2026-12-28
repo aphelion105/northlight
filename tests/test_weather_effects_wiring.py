@@ -40,7 +40,7 @@ checks['cpp: GridInfo.z uses shadow strength and the regional appearance adjustm
     'const auto look=NorthlightCelestialProfiles::appearance(volumePalette,horizonHazeState.color,effects.fog,appearanceTime());' in bank)
 # identity at zero weather
 checks['cpp: every coupling is a gain (x1) or an addend (+0) from the one derived Frame']=all(s in w+bank+atmosphere for s in (
-    'const auto wx=weatherEffects();','NorthlightAtmosphere::lampRow(c[58],lampGain,wx.lampFogGain(),quality.pointLightFogScatter);','c[18][3]+=wx.ambientLift();',
+    'const auto wx=weatherEffects();','NorthlightAtmosphere::lampRow(c[58],gains.fog,wx.lampFogGain(),quality.pointLightFogScatter);','c[18][3]+=wx.ambientLift();',
     'c[21][1]=NorthlightAtmosphere::ShaftGain*wx.shaftGain();','return quality.godrays?NorthlightAtmosphere::ShaftGain*volumePalette.fogGain[source]*wx.shaftGain():0.f;','hazeLift,wx.hazeTauScale());','const float airFloor=NorthlightAtmosphere::air(c[31][3],airDensity,volumeHeightScale,c[32],c[22][3],wx.airExtinction()*denseDamp);'))
 checks['cpp: no other 1.2f volume gain site']=(w+bank).count('c[21][1]=')==2
 checks['haze: tauScale defaults to 1 and multiplies the optical depth only']=('float tauScale=1.f)' in hz and '*.01f*scale*(std::isfinite(tauScale)&&tauScale>0?tauScale:1.f);' in hz)

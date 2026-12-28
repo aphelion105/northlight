@@ -5,7 +5,7 @@
 
 namespace probegi {
 using V=NorthlightGI::Vec3;
-constexpr float Pi=3.14159265f,LightRadius=520.f,GeometryReuse=32.f;
+constexpr float Pi=3.14159265f,GeometryReuse=32.f;
 
 // Solver-thread state: geometry, the shared solve caches and the pool.
 struct Worker {
@@ -108,13 +108,10 @@ bool solve(nlvk::ProbeGi& gi,Worker& w,const nlvk::ProbeGi::Request& r,std::atom
     light.additionalDirections.push_back({r.moonDirection,r.moonIrradiance});
     light.moonClouds=r.moonClouds;
     light.aurora=r.aurora;
-    // As D3D9: every cache light within 520 yards of the geometry centre that does not need the native client, diffuse x pi.
     std::vector<NorthlightLocalLights::Light> raw;
     const float eye[]={r.geometryCentre.x,r.geometryCentre.y,r.geometryCentre.z};
-    if(w.lights&&w.lights->loadLights(r.map,eye,LightRadius,raw))
-        for(const auto& l:raw)if(!(l.flags&NorthlightLocalLights::RequiresNative))
-            light.points.push_back({Vec3(l.position[0],l.position[1],l.position[2]),
-                                    Vec3(l.diffuse[0],l.diffuse[1],l.diffuse[2])*Pi,l.attenuationStart,l.attenuationEnd});
+    if(w.lights&&w.lights->loadLights(r.map,eye,NorthlightLocalLights::BounceRadius,raw))
+        NorthlightLocalLights::appendBounce(raw,light.points);
     if(geometryChanged||!w.haveLight||!sameStaticLighting(w.lastLight,light)){
         if(geometryChanged){w.relight.reset();w.visibility.reset();}
         w.probeCache.clear();

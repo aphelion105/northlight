@@ -13,7 +13,7 @@
 #include "../gi/world_dynamic_probes.h"
 #include "../gi/world_probe_cache.h"
 #include "../gi/probe_detail_volume.h"
-#include "../lights/world_local_lights.h"
+#include "../lights/catalogue_bounce.h"
 #include <atomic>
 #include <chrono>
 #include <condition_variable>

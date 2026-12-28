@@ -202,6 +202,16 @@ float4 HorizonComposite(float2 uv : TEXCOORD0) : SV_Target {
     }
     if (captured.w>0) normal=float4(captured.xyz,1);
     float3 detail=captured.w<0?captured.xyz:normal.xyz;
+    if (captured.w<0 && nlRegisters[196].z>.5) {
+        // Older material shaders can differentiate ray / z instead of ray * z.
+        // The inverse transpose of that mapping (up to scale) is an involution.
+        // Only accept the alternative when the independent depth normal agrees.
+        float3 ray=viewPositionDistance(center,1);
+        float3 direction=ray.x*InverseView[0].xyz+ray.y*InverseView[1].xyz+ray.z*InverseView[2].xyz;
+        float3 corrected=normalize(2*dot(detail,direction)*Projection.z*InverseView[2].xyz-detail);
+        float alignment=dot(corrected,normal.xyz);
+        if (alignment>.75 && alignment>dot(detail,normal.xyz)+.15) detail=corrected;
+    }
     const bool dual=nlRegisters[205].x>.5 && d<.99999;
     float2 bodyVisibility=1;
     float3 dualIrradiance=0;

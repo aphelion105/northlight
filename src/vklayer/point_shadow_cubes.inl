@@ -394,7 +394,7 @@ unsigned drawPointShadows(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
 
     // The subtract passes: one LocalLighting* per slot whose cube holds a complete draw of its light.
     const bool soft=settings.shadow.soft;
-    const float gain=.81f*NorthlightLocalLightSelection::nightGain(NorthlightRegionalFog::nightFactor(state.dayFraction));
+    const float gain=NorthlightLocalLightSelection::lampGains(NorthlightRegionalFog::nightFactor(state.dayFraction)).surface;
     const float sunlitCut=NorthlightLocalLightSelection::sunlitCut(nlvk::lampSunWeight(settings,sky),lighting.shadowed);
     const uint32_t width=frame.world.key.w,height=frame.world.key.h;
     float rows[14][4];

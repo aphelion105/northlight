@@ -79,11 +79,26 @@ void ActorAlphaProject(triangle ModelVertex v[3],inout TriangleStream<AlphaVerte
 [maxvertexcount(3)]
 void ActorAlphaFine(triangle ModelVertex v[3],inout TriangleStream<AlphaVertex> result) { alphaDirectional(v,true,result); }
 
-uint actorFaces(float4 world[3],float4 lamp) {
+struct CubeLight { float4 lamp, lower, upper, corners[16]; };
+uint actorFaces(float4 world[3],CubeLight source) {
+    float4 lamp=source.lamp;
     float3 a=world[0].xyz-lamp.xyz,b=world[1].xyz-lamp.xyz,c=world[2].xyz-lamp.xyz;
     float3 lo=min(a,min(b,c)),hi=max(a,max(b,c));
     float3 nearest=max(0,max(lo,-hi));
     if (dot(nearest,nearest)>lamp.w*lamp.w) return 0;
+    // Exclude only a complete triangle inside this emitter's tagged glass.
+    // Other lamps and both directional maps still receive its shadow.
+    const float tolerance=.04;
+    [branch] if (source.lower.w>0 && all(lo+lamp.xyz>=source.lower.xyz-tolerance) && all(hi+lamp.xyz<=source.upper.xyz+tolerance)) {
+        bool3 found=false;
+        [loop] for (uint k=0;k<uint(source.lower.w);++k) {
+            float3 p=source.corners[k].xyz;
+            found.x=found.x || all(abs(world[0].xyz-p)<=tolerance);
+            found.y=found.y || all(abs(world[1].xyz-p)<=tolerance);
+            found.z=found.z || all(abs(world[2].xyz-p)<=tolerance);
+        }
+        if (all(found)) return 0;
+    }
     // Every visible point must reach the near plane and its forward
     // coordinate must dominate both transverse axes. Bound that minimum
     // once per triangle. Ties stay on both faces at cube seams.
@@ -106,13 +121,13 @@ bool actorFace(float4 world[3],float4 lamp,uint face,out float4 clipPosition[3])
     return !(any(max(max(left.wwww+float4(left.xy,-left.xy),mid.wwww+float4(mid.xy,-mid.xy)),
                     right.wwww+float4(right.xy,-right.xy))<0) || max(left.z,max(mid.z,right.z))<0);
 }
-cbuffer CubeLamps:register(b1) { float4 lamps[8]; }
+cbuffer CubeLamps:register(b1) { CubeLight lamps[8]; }
 struct CubeVertex { ModelVertex model; uint slice:SV_RenderTargetArrayIndex; };
 [instance(8)] [maxvertexcount(18)]
 void ActorPointProject(triangle ModelVertex vertices[3],uint index:SV_GSInstanceID,inout TriangleStream<CubeVertex> output) {
-    float4 lamp=lamps[index],world[3];
+    float4 lamp=lamps[index].lamp,world[3];
     if (lamp.w<=.1 || !actorWorld(vertices,world)) return;
-    uint mask=actorFaces(world,lamp);
+    uint mask=actorFaces(world,lamps[index]);
     [loop] while (mask) {
         uint face=firstbitlow(mask);
         mask&=mask-1;
@@ -130,16 +145,16 @@ void ActorPointProject(triangle ModelVertex vertices[3],uint index:SV_GSInstance
 // Four lights per GS instance. At most 4 * 6 * 3 * 12 = 864 output
 // components and 8 * 72 = 576 vertices across instances. Keep the same
 // D16 cube slices as the full material path, including partial final groups.
-cbuffer AlphaLamps:register(b1) { float4 cluster[32]; }
+cbuffer AlphaLamps:register(b1) { CubeLight cluster[32]; }
 struct AlphaCube { AlphaVertex model; uint slice:SV_RenderTargetArrayIndex; };
 [instance(8)] [maxvertexcount(72)]
 void ActorAlphaPoint(triangle ModelVertex vertices[3],uint group:SV_GSInstanceID,inout TriangleStream<AlphaCube> output) {
     float4 world[3];
     if (!actorWorld(vertices,world)) return;
     [loop] for (uint index=group*4;index<group*4+4;++index) {
-        float4 lamp=cluster[index];
+        float4 lamp=cluster[index].lamp;
         if (lamp.w<=.1) continue;
-        uint mask=actorFaces(world,lamp);
+        uint mask=actorFaces(world,cluster[index]);
         [loop] while (mask) {
             uint face=firstbitlow(mask);
             mask&=mask-1;
