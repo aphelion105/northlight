@@ -8,7 +8,7 @@ struct Variant {
     VkPipelineLayout layout{};
     VkPipeline indirect{};
     bool rigid=false;
-    // For the lamp cubes, whose faces are mirrored to the camera: the same handles when the original culls nothing.
+    // Depth-only shadow maps (directional and lamp cubes) disable face culling: the same handles when the original culls nothing.
     VkPipeline unculled{},unculledIndirect{};
 };
 template<class Destroy> void destroyPipelines(const Variant& variant,Destroy&& destroy){

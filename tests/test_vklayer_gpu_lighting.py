@@ -500,6 +500,7 @@ ind_non_rej = dict(ind_non_opt, haze_scene='static-sun-actor-indirect-nonindexed
  (indirect_fine, indirect_fine_log), (indirect_clear, _),
  (culled_coarse, culled_coarse_log), (culled_outside, culled_outside_log),
  (culled_fine, culled_fine_log), (culled_clear, _),
+ (culled_fine_back, _), (culled_fine_front, _),
  (ind_idx_shad, ind_idx_log), (ind_idx_r_on, _), (ind_idx_r_off, _),
  (ind_non_clear, _), (ind_non_shad, ind_non_log), (ind_non_r_on, _), (ind_non_r_off, _)) = run_parallel([
     (3, dict(actor_shadows=0, **actor_options)),
@@ -528,6 +529,8 @@ ind_non_rej = dict(ind_non_opt, haze_scene='static-sun-actor-indirect-nonindexed
     (3, dict(actor_shadows=1, actor_detail=1, **culled_detail_options)),
     (3, dict(actor_shadows=1, actor_detail=1, actor_in_detail=1, **culled_detail_options)),
     (3, dict(actor_shadows=0, **culled_detail_options)),
+    (3, dict(actor_shadows=1, actor_detail=1, actor_in_detail=1, test_env={'NORTHLIGHT_TEST_ACTOR_CULL': 'back'}, **culled_detail_options)),
+    (3, dict(actor_shadows=1, actor_detail=1, actor_in_detail=1, test_env={'NORTHLIGHT_TEST_ACTOR_CULL': 'front'}, **culled_detail_options)),
     (3, dict(actor_shadows=1, **ind_idx_opt)),
     (3, dict(actor_shadows=1, **ind_idx_rej)),
     (3, dict(actor_shadows=0, **ind_idx_rej)),
@@ -587,6 +590,9 @@ assert 'ACTORSHADOW detail map' in culled_fine_log and 'ACTORSHADOW detail map i
 assert shadow_darkness(culled_coarse, culled_clear) > 400 and shadow_darkness(culled_fine, culled_clear) > 400, 'a GPU-culled indirect actor lost its shadow'
 assert culled_fine != culled_coarse, 'the detail map did not change the GPU-culled indirect actor shadow'
 assert culled_outside == culled_coarse, 'a GPU-culled indirect actor outside the detail map left the near cascade'
+assert shadow_darkness(culled_fine_back, culled_clear) > 400 and shadow_darkness(culled_fine_front, culled_clear) > 400, (
+    'face culling dropped a single-sided actor draw from the detail shadow map',
+    shadow_darkness(culled_fine_back, culled_clear), shadow_darkness(culled_fine_front, culled_clear))
 print('culled indirect actor detail map: GPU-culled draws split between the near cascade and the detail map')
 
 indirect_actor_sun = []

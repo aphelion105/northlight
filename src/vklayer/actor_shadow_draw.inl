@@ -150,8 +150,9 @@ ActorProjectionDraws replayActorProjection(Device* dev,VkCommandBuffer cb,HostFr
         const char want=splitPass==SplitPass::Detail;
         if(flags&&std::find(flags->begin(),flags->end(),want)==flags->end())return;
         if(op.instances)++draws.direct;else ++draws.indirect;
-        if(bound!=command.pipeline||layout!=command.layout){
-            bound=command.pipeline;layout=command.layout;
+        const VkPipeline pipeline=!colour&&command.unculled?command.unculled:command.pipeline;
+        if(bound!=pipeline||layout!=command.layout){
+            bound=pipeline;layout=command.layout;
             dev->CmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,bound);
             dev->CmdBindDescriptorSets(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,4,1,&frame.actorSunSet,0,nullptr);
             dev->CmdSetViewport(cb,0,1,&viewport);

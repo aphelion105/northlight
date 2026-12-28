@@ -306,8 +306,10 @@ Working:
   `MinSkinnedTriangles`.
   Unlike D3D9 they are not skipped when a static placement already covers them (the static tiles carry no
   placement index), so such a model is drawn into the map twice at the same depth.
-  Depth-only actor shadow passes apply dynamic slope-scaled depth bias (`6.0` on the fine detail map, `2.5` on
-  near/far cascades) to suppress low-poly self-shadowing while keeping feet grounded.
+  Depth-only actor shadow passes bind the unculled pipeline variant (`VK_CULL_MODE_NONE`) so open character
+  seams and joints do not leave holes in the detail shadow map, and apply dynamic slope-scaled depth bias
+  (`6.0` on the fine detail map, `2.5` on near/far cascades) to suppress low-poly self-shadowing while keeping
+  feet grounded.
 - **Posed model normals (`ModelNormals`).** Compatible lit M2 draws (`model_normal_spirv.h`) export their
   skinned view-space vertex normal at `Location 12` into an `R16G16B16A16_SFLOAT` target (`xyz` normal, `w`
   linear depth) with `VK_COMPARE_OP_EQUAL` against the world depth buffer. `world_normals.frag` reads this
@@ -1680,9 +1682,11 @@ family that gets no class.
     Because `replayableDynamic` allows `VK_DYNAMIC_STATE_DEPTH_BIAS` and `NL_REPLAY_SET(CmdSetDepthBias)`
     replays the client's zero bias, static `raster.depthBiasSlopeFactor` is ignored unless `CmdSetDepthBias`
     is issued per draw batch (`Detail = 6.0`, `Near`/`Far = 2.5`; `Detail` texels are 4x finer than `Near`,
-    so they need a larger slope factor for equivalent world-space clearance). Also, `actorMapMatrix` does not
-    negate `Y` (`det = -1` relative to the camera's `det = +1`), so `VK_CULL_MODE_BACK_BIT` already culls
-    front faces and renders back faces into the shadow map.
+    so they need a larger slope factor for equivalent world-space clearance). Because `actorMapMatrix` does not
+    negate `Y` (`det = -1` relative to the camera's `det = +1`), keeping `VK_CULL_MODE_BACK_BIT` would cull
+    front faces and leave holes at open character seams/joints; depth-only actor shadow passes (`!colour`)
+    therefore bind the unculled pipeline variant (`command.unculled`, `VK_CULL_MODE_NONE`), matching D3D9/D3D11
+    and lamp actor shadows.
 
 ## Next steps
 
