@@ -306,6 +306,13 @@ Working:
   `MinSkinnedTriangles`.
   Unlike D3D9 they are not skipped when a static placement already covers them (the static tiles carry no
   placement index), so such a model is drawn into the map twice at the same depth.
+  Depth-only actor shadow passes apply dynamic slope-scaled depth bias (`6.0` on the fine detail map, `2.5` on
+  near/far cascades) to suppress low-poly self-shadowing while keeping feet grounded.
+- **Posed model normals (`ModelNormals`).** Compatible lit M2 draws (`model_normal_spirv.h`) export their
+  skinned view-space vertex normal at `Location 12` into an `R16G16B16A16_SFLOAT` target (`xyz` normal, `w`
+  linear depth) with `VK_COMPARE_OP_EQUAL` against the world depth buffer. `world_normals.frag` reads this
+  stream at binding 13 (`c[79].x > 0.5`) before falling back to depth-derived normals, preventing faceted
+  close-up shading on characters and NPCs.
 - **World Fog.** The layer loads the optional local `forever-atmosphere.bin` from
   beside the game executable. In covered outdoor regions, the source-linked
   atmosphere shader integrates the authored layers against world depth at
@@ -1669,6 +1676,13 @@ family that gets no class.
   - Sky-viewport hooks (`[1023/1024, 1.0]`) see `GetQueryOcclusion()`
     (`vkCmdBeginQuery`/`vkCmdEndQuery`, `colorWriteMask == 0`) — exclude
     query-bracketed and zero-mask draws.
+  - **Actor shadow depth bias & winding (`actor_shadow_device.inl` / `actor_shadow_draw.inl`).**
+    Because `replayableDynamic` allows `VK_DYNAMIC_STATE_DEPTH_BIAS` and `NL_REPLAY_SET(CmdSetDepthBias)`
+    replays the client's zero bias, static `raster.depthBiasSlopeFactor` is ignored unless `CmdSetDepthBias`
+    is issued per draw batch (`Detail = 6.0`, `Near`/`Far = 2.5`; `Detail` texels are 4x finer than `Near`,
+    so they need a larger slope factor for equivalent world-space clearance). Also, `actorMapMatrix` does not
+    negate `Y` (`det = -1` relative to the camera's `det = +1`), so `VK_CULL_MODE_BACK_BIT` already culls
+    front faces and renders back faces into the shadow map.
 
 ## Next steps
 

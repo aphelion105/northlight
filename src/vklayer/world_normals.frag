@@ -1,8 +1,9 @@
 #version 450
-// Depth-derived branch of shaders/world_normals.hlsl. The stock layer has no
-// posed normals stream, so all samples come from the captured world depth.
+// Depth-derived branch of shaders/world_normals.hlsl with optional posed model
+// normals (binding 13, enabled when regs.c[79].x > 0.5).
 layout(set = 0, binding = 0) uniform sampler2D scene;
 layout(set = 0, binding = 1) uniform sampler2D depth;
+layout(set = 0, binding = 13) uniform sampler2D modelNormals;
 layout(std140, set = 0, binding = 16) uniform Regs { vec4 c[256]; } regs;
 layout(location = 0) out vec4 colour;
 
@@ -84,6 +85,16 @@ void main() {
     }
 
     float distance = distanceAtDepth(d);
+    if (regs.c[79].x > 0.5) {
+        vec4 model = textureLod(modelNormals, uv, 0.0);
+        float len2 = dot(model.xyz, model.xyz);
+        if (model.w > 0.0 && abs(model.w - distance) < max(0.05, distance * 0.02) && len2 > 0.5 && len2 < 1.5) {
+            vec3 n = normalize(model.xyz);
+            vec3 world = n.x * regs.c[3].xyz + n.y * regs.c[4].xyz + n.z * regs.c[5].xyz;
+            colour = vec4(world, 1.0);
+            return;
+        }
+    }
     vec3 centre = viewPosition(uv, distance);
     float pixels = clamp(0.75 * regs.c[1].x * regs.c[33].x / distance, 2.0, 40.0);
     float confidence = 1.0;

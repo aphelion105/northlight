@@ -50,16 +50,19 @@ const HostTarget* worldLightingNormals(Device* dev,VkCommandBuffer cb,HostFrame&
     }
     const auto* scene=normals?hostSceneCopy(dev,cb,frame,nlvk::Family::Other,"scene","world lighting copy"):nullptr;
     if(!scene)return nullptr;
-    float rows[34][4]{};
+    float rows[80][4]{};
     const auto& projection=state.projection;
     NorthlightEffectRegisters::cameraRows({width,height,projection.px,projection.py,projection.nearZ,
                                           projection.farZ,0.f,settings.depthMax},state.inverseView,rows);
     std::copy_n(state.position,3,rows[6]);
+    const HostTarget* model=lighting.bottom?nullptr:sun.modelNormals;
+    rows[79][0]=model?1.f:0.f;
     HostPass pass;
     pass.name="world normals";pass.code=world_normals_frag_spv;pass.bytes=sizeof world_normals_frag_spv;
     pass.target=normals;pass.rows=rows;pass.rowCount=std::size(rows);
     pass.textures[0]={scene->view};
     pass.textures[1]=lighting.receiverDepth(frame);
+    pass.textures[13]={model?model->view:scene->view};
     return hostDraw(dev,cb,frame,pass,nlvk::Family::Other)?normals:nullptr;
 }
 

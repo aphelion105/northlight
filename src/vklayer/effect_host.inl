@@ -1290,16 +1290,20 @@ void hostDeviceGone(Device* dev){
         if(entry.second.stock)dev->DestroyPipeline(device,entry.second.stock,nullptr);
     }
     for(const auto& entry:dev->nameMaskVariants)dev->DestroyPipeline(device,entry.second,nullptr);
+    for(const auto& entry:dev->modelNormalVariants)dev->DestroyPipeline(device,entry.second,nullptr);
     for(const auto& entry:host.passes)dev->DestroyRenderPass(device,entry.pass,nullptr);
     for(const auto& entry:host.stencilPasses)dev->DestroyRenderPass(device,entry.pass,nullptr);
     for(const auto& entry:host.multiPasses)if(entry.pass)dev->DestroyRenderPass(device,entry.pass,nullptr);
     for(const auto& entry:dev->maskPasses)dev->DestroyRenderPass(device,entry.second,nullptr);
     for(const auto& entry:dev->actorMaskPasses)dev->DestroyRenderPass(device,entry.second,nullptr);
     for(const auto& entry:dev->stockLiquidPasses)dev->DestroyRenderPass(device,entry.second,nullptr);
+    for(const auto& entry:dev->modelNormalPasses)dev->DestroyRenderPass(device,entry.second,nullptr);
     for(const auto& entry:dev->framebuffers)if(entry.second.marker)dev->DestroyFramebuffer(device,entry.second.marker,nullptr);
     for(const auto& entry:dev->markerPasses)dev->DestroyRenderPass(device,entry.second,nullptr);
     for(const auto& entry:host.modules)dev->DestroyShaderModule(device,entry.second,nullptr);
     for(const auto& entry:dev->actorFragments)dev->DestroyShaderModule(device,entry.second,nullptr);
+    for(const auto& entry:dev->modelNormalVertices)dev->DestroyShaderModule(device,entry.second,nullptr);
+    for(const auto& entry:dev->modelNormalFragments)dev->DestroyShaderModule(device,entry.second,nullptr);
     for(const auto& entry:dev->cameraFragments)dev->DestroyShaderModule(device,entry.second,nullptr);
     dev->DestroyShaderModule(device,host.vertex,nullptr);
     dev->DestroyShaderModule(device,dev->maskWaterModule,nullptr);

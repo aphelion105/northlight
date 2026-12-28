@@ -124,7 +124,16 @@ void actorShadowPipeline(Device* dev,VkPipeline original,const VkGraphicsPipelin
     auto depth=*info.pDepthStencilState;
     depth.depthCompareOp=VK_COMPARE_OP_LESS;
     auto raster=*info.pRasterizationState;
-    raster.depthBiasEnable=VK_FALSE;
+    raster.depthBiasEnable=VK_TRUE;
+    raster.depthBiasConstantFactor=0.f;
+    raster.depthBiasClamp=0.f;
+    raster.depthBiasSlopeFactor=2.5f;
+    std::vector<VkDynamicState> shadowDynamic(dynamic,end);
+    if(std::find(shadowDynamic.begin(),shadowDynamic.end(),VK_DYNAMIC_STATE_DEPTH_BIAS)==shadowDynamic.end())
+        shadowDynamic.push_back(VK_DYNAMIC_STATE_DEPTH_BIAS);
+    auto shadowDynamicInfo=*info.pDynamicState;
+    shadowDynamicInfo.dynamicStateCount=uint32_t(shadowDynamic.size());
+    shadowDynamicInfo.pDynamicStates=shadowDynamic.data();
     const VkPipelineColorBlendAttachmentState unused{};
     VkPipelineColorBlendStateCreateInfo blend{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
     blend.attachmentCount=1;blend.pAttachments=&unused;
@@ -132,6 +141,7 @@ void actorShadowPipeline(Device* dev,VkPipeline original,const VkGraphicsPipelin
     variant.flags&=~VK_PIPELINE_CREATE_DERIVATIVE_BIT;variant.basePipelineHandle=VK_NULL_HANDLE;variant.basePipelineIndex=-1;
     variant.pStages=stages;variant.layout=layout->second;variant.renderPass=state.pass;
     variant.pDepthStencilState=&depth;variant.pColorBlendState=&blend;variant.pRasterizationState=&raster;
+    variant.pDynamicState=&shadowDynamicInfo;
     const auto make=[&](){
         VkPipeline pipeline=VK_NULL_HANDLE;
         return dev->createNorthlightPipeline(variant,&pipeline)==VK_SUCCESS?pipeline:VK_NULL_HANDLE;
@@ -147,17 +157,17 @@ void actorShadowPipeline(Device* dev,VkPipeline original,const VkGraphicsPipelin
     if(state.pass)if(const auto depthPipeline=make()){
         const auto indirect=makeGuarded();
         auto unculled=depthPipeline,unculledIndirect=indirect;
-        const bool dynamicCull=std::find(dynamic,end,VK_DYNAMIC_STATE_CULL_MODE)!=end;
+        const bool dynamicCull=std::find(shadowDynamic.begin(),shadowDynamic.end(),VK_DYNAMIC_STATE_CULL_MODE)!=shadowDynamic.end();
         if(dynamicCull||raster.cullMode!=VK_CULL_MODE_NONE){
             std::vector<VkDynamicState> kept;
-            std::copy_if(dynamic,end,std::back_inserter(kept),[](VkDynamicState value){return value!=VK_DYNAMIC_STATE_CULL_MODE;});
+            std::copy_if(shadowDynamic.begin(),shadowDynamic.end(),std::back_inserter(kept),[](VkDynamicState value){return value!=VK_DYNAMIC_STATE_CULL_MODE;});
             auto keptInfo=*info.pDynamicState;
             keptInfo.dynamicStateCount=uint32_t(kept.size());keptInfo.pDynamicStates=kept.data();
             const auto cullMode=raster.cullMode;
             raster.cullMode=VK_CULL_MODE_NONE;variant.pDynamicState=&keptInfo;
             unculled=make();
             unculledIndirect=indirect?makeGuarded():VK_NULL_HANDLE;
-            raster.cullMode=cullMode;variant.pDynamicState=info.pDynamicState;
+            raster.cullMode=cullMode;variant.pDynamicState=&shadowDynamicInfo;
         }
         bool rigid=false;
         if(info.pVertexInputState){
@@ -168,6 +178,8 @@ void actorShadowPipeline(Device* dev,VkPipeline original,const VkGraphicsPipelin
         state.variants.emplace(original,nlvk::actor_shadow::Variant{depthPipeline,layout->second,indirect,rigid,unculled,unculledIndirect});
     }
     if(!state.mirrorPass)return;
+    raster=*info.pRasterizationState;
+    variant.pDynamicState=info.pDynamicState;
     auto attachment=info.pColorBlendState->pAttachments[0];
     blend.pAttachments=&attachment;
     variant.renderPass=state.mirrorPass;

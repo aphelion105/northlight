@@ -63,6 +63,7 @@
 #include "actor_AOActorPrepare.h"
 #include "actor_mask_view_frag.h"
 #include "actor_mask_spirv.h"
+#include "model_normal_spirv.h"
 #include "terrain_shadow_spirv.h"
 #include "actor_shadow_state.h"
 #include "actor_selection.h"
@@ -505,6 +506,8 @@ struct Device {
     std::unordered_map<VkShaderModule,ModuleClass> moduleClasses;
     std::unordered_set<VkShaderModule> actorVertices;
     std::unordered_map<VkShaderModule,VkShaderModule> actorFragments;
+    std::unordered_map<VkShaderModule,VkShaderModule> modelNormalVertices;
+    std::unordered_map<VkShaderModule,VkShaderModule> modelNormalFragments;
     std::unordered_map<VkShaderModule,VkShaderModule> cameraFragments;
     std::unordered_map<VkShaderModule,VkShaderModule> terrainShadowFragments;   // original -> no-shadow terrain fragment
     std::unordered_map<VkPipeline,VkPipeline> terrainShadowVariants;            // original -> no-shadow pipeline (classLock)
@@ -549,10 +552,12 @@ struct Device {
     std::unordered_map<VkPipeline,MaskVariant> maskVariants;
     std::unordered_map<VkPipeline,LiquidMaskVariant> surfaceMaskVariants;
     std::unordered_map<VkPipeline,VkPipeline> nameMaskVariants;   // world-name program pipeline -> its name-mask variant
-    std::atomic<bool> nameMaskActive{false},nameMaskFailed{false};
+    std::unordered_map<VkPipeline,VkPipeline> modelNormalVariants; // lit opaque M2 pipeline -> posed model-normal variant
+    std::atomic<bool> nameMaskActive{false},nameMaskFailed{false},modelNormalsLogged{false};
     std::unordered_map<int,VkRenderPass> maskPasses;
     std::unordered_map<int,VkRenderPass> actorMaskPasses;
     std::unordered_map<int,VkRenderPass> stockLiquidPasses;
+    std::unordered_map<int,VkRenderPass> modelNormalPasses;
     VkShaderModule maskWaterModule=VK_NULL_HANDLE;
 };
 
@@ -1226,6 +1231,7 @@ VKAPI_ATTR void VKAPI_CALL DestroySwapchainKHR(VkDevice device,VkSwapchainKHR sw
 
 // ---- shaders, pipelines, passes -------------------------------------------------------------------
 void createMaskVariant(Device* dev,const VkGraphicsPipelineCreateInfo& c,VkPipeline original,nlvk::DrawClass cls,bool surface=false);
+void createModelNormalVariant(Device* dev,const VkGraphicsPipelineCreateInfo& c,VkPipeline original,nlvk::DrawClass cls);
 std::string dynamicText(const VkPipelineDynamicStateCreateInfo* d);
 bool replayableDynamic(VkDynamicState s);
 extern bool replayEnabled;
@@ -1271,6 +1277,16 @@ void registerShaderModule(Device* dev,const VkShaderModuleCreateInfo* info,VkSha
     blobModule(dev,info,shader);
     if(actorCandidate){
         const nlvk::actor_spirv::Module code(info->pCode,info->codeSize/sizeof(uint32_t));
+        const auto makeNormalModule=[&](const std::vector<uint32_t>& words,auto& store){
+            if(words.empty())return;
+            VkShaderModuleCreateInfo derived{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+            derived.codeSize=words.size()*sizeof(uint32_t);derived.pCode=words.data();
+            VkShaderModule mod=VK_NULL_HANDLE;
+            if(dev->CreateShaderModule(device,&derived,nullptr,&mod)==VK_SUCCESS){
+                std::lock_guard<std::mutex> g(objectLock);
+                store.emplace(shader,mod);
+            }
+        };
         if(nlvk::actor_spirv::vertex(code)){
             actorShadowVertex(dev,shader,code);
             std::lock_guard<std::mutex> g(objectLock);
@@ -1287,6 +1303,9 @@ void registerShaderModule(Device* dev,const VkShaderModuleCreateInfo* info,VkSha
                 }
             }
         }
+        const auto normalVs=nlvk::model_normal_spirv::vertex(code);
+        if(!normalVs.empty())makeNormalModule(normalVs,dev->modelNormalVertices);
+        else makeNormalModule(nlvk::model_normal_spirv::fragment(code),dev->modelNormalFragments);
     }
 }
 
@@ -1306,7 +1325,8 @@ void destroyShaderModule(Device* dev,VkShaderModule shader,const VkAllocationCal
             forgetActorShadow(dev->actorSun.vertex,shader,destroy);
             forgetActorShadow(dev->actorSun.guardedVertex,shader,destroy);
         }
-        VkShaderModule derived=VK_NULL_HANDLE,terrainDerived=VK_NULL_HANDLE,camera=VK_NULL_HANDLE;
+        VkShaderModule derived=VK_NULL_HANDLE,terrainDerived=VK_NULL_HANDLE,camera=VK_NULL_HANDLE,
+            normalVs=VK_NULL_HANDLE,normalFs=VK_NULL_HANDLE;
         {
             std::lock_guard<std::mutex> g(objectLock);
             dev->modules.erase(shader);dev->moduleClasses.erase(shader);dev->dynamicDepth.shaders.erase(shader);
@@ -1314,12 +1334,18 @@ void destroyShaderModule(Device* dev,VkShaderModule shader,const VkAllocationCal
             dev->aurora.shaders.erase(shader);
             const auto found=dev->actorFragments.find(shader);
             if(found!=dev->actorFragments.end()){derived=found->second;dev->actorFragments.erase(found);}
+            const auto nvs=dev->modelNormalVertices.find(shader);
+            if(nvs!=dev->modelNormalVertices.end()){normalVs=nvs->second;dev->modelNormalVertices.erase(nvs);}
+            const auto nfs=dev->modelNormalFragments.find(shader);
+            if(nfs!=dev->modelNormalFragments.end()){normalFs=nfs->second;dev->modelNormalFragments.erase(nfs);}
             const auto early=dev->cameraFragments.find(shader);
             if(early!=dev->cameraFragments.end()){camera=early->second;dev->cameraFragments.erase(early);}
             const auto terrain=dev->terrainShadowFragments.find(shader);
             if(terrain!=dev->terrainShadowFragments.end()){terrainDerived=terrain->second;dev->terrainShadowFragments.erase(terrain);}
         }
         if(derived)dev->DestroyShaderModule(device,derived,nullptr);
+        if(normalVs)dev->DestroyShaderModule(device,normalVs,nullptr);
+        if(normalFs)dev->DestroyShaderModule(device,normalFs,nullptr);
         if(camera)dev->DestroyShaderModule(device,camera,nullptr);
         if(terrainDerived)dev->DestroyShaderModule(device,terrainDerived,nullptr);
     }
@@ -1446,6 +1472,7 @@ void registerGraphicsPipelines(Device* dev,uint32_t count,const VkGraphicsPipeli
         if(classes[i]==nlvk::DrawClass::Model){
             auroraPipeline(dev,out[i],infos[i]);
             actorShadowPipeline(dev,out[i],infos[i]);
+            createModelNormalVariant(dev,infos[i],out[i],classes[i]);
         }
         if(dev->waterSceneDevice&&classes[i]==nlvk::DrawClass::Liquid)
             createMaskVariant(dev,infos[i],out[i],classes[i],true);
@@ -2685,6 +2712,92 @@ VkRenderPass maskPassFor(Device* dev,VkFormat depthFormat,bool actor,bool stockL
 }
 VkRenderPass maskPass(Device* dev,VkFormat depthFormat,bool actor=false,bool stockLiquid=false){std::lock_guard<std::mutex> g(maskLock);return maskPassFor(dev,depthFormat,actor,stockLiquid);}
 
+constexpr VkFormat ModelNormalsFormat=VK_FORMAT_R16G16B16A16_SFLOAT;
+VkRenderPass modelNormalPassFor(Device* dev,VkFormat depthFormat){
+    auto i=dev->modelNormalPasses.find(int(depthFormat));
+    if(i!=dev->modelNormalPasses.end())return i->second;
+    VkAttachmentDescription a[2]={};
+    a[0].format=ModelNormalsFormat;a[0].samples=VK_SAMPLE_COUNT_1_BIT;
+    a[0].loadOp=VK_ATTACHMENT_LOAD_OP_CLEAR;a[0].storeOp=VK_ATTACHMENT_STORE_OP_STORE;
+    a[0].stencilLoadOp=VK_ATTACHMENT_LOAD_OP_DONT_CARE;a[0].stencilStoreOp=VK_ATTACHMENT_STORE_OP_DONT_CARE;
+    a[0].initialLayout=VK_IMAGE_LAYOUT_UNDEFINED;a[0].finalLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    a[1].format=depthFormat;a[1].samples=VK_SAMPLE_COUNT_1_BIT;
+    a[1].loadOp=a[1].stencilLoadOp=VK_ATTACHMENT_LOAD_OP_LOAD;a[1].storeOp=a[1].stencilStoreOp=VK_ATTACHMENT_STORE_OP_STORE;
+    a[1].initialLayout=a[1].finalLayout=VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
+    VkAttachmentReference color{0,VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
+    VkAttachmentReference depth{1,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
+    VkSubpassDescription sp{};sp.pipelineBindPoint=VK_PIPELINE_BIND_POINT_GRAPHICS;sp.colorAttachmentCount=1;sp.pColorAttachments=&color;sp.pDepthStencilAttachment=&depth;
+    const VkPipelineStageFlags tests=VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT|VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+    VkSubpassDependency deps[2]={
+        {VK_SUBPASS_EXTERNAL,0,tests|VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT|VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+         tests|VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT|VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+         VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT|VK_ACCESS_COLOR_ATTACHMENT_READ_BIT|VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,0},
+        {0,VK_SUBPASS_EXTERNAL,VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+         VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,VK_ACCESS_SHADER_READ_BIT,0}};
+    VkRenderPassCreateInfo rc{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
+    rc.attachmentCount=2;rc.pAttachments=a;rc.subpassCount=1;rc.pSubpasses=&sp;rc.dependencyCount=2;rc.pDependencies=deps;
+    VkRenderPass out=VK_NULL_HANDLE;
+    if(dev->CreateRenderPass(dev->handle,&rc,nullptr,&out)!=VK_SUCCESS)out=VK_NULL_HANDLE;
+    logf("MODELNORMALS pass for depth format %d: %llx",int(depthFormat),hid(out));
+    dev->modelNormalPasses[int(depthFormat)]=out;
+    return out;
+}
+VkRenderPass modelNormalPass(Device* dev,VkFormat depthFormat){std::lock_guard<std::mutex> g(maskLock);return modelNormalPassFor(dev,depthFormat);}
+
+void createModelNormalVariant(Device* dev,const VkGraphicsPipelineCreateInfo& c,VkPipeline original,nlvk::DrawClass cls){
+    const auto* ds=c.pDepthStencilState;
+    if(!replayEnabled||cls!=nlvk::DrawClass::Model||!opaqueActorPipeline(c)||ds->stencilTestEnable||
+       (c.flags&VK_PIPELINE_CREATE_LIBRARY_BIT_KHR)||!c.pMultisampleState||
+       c.pMultisampleState->rasterizationSamples!=VK_SAMPLE_COUNT_1_BIT||c.stageCount!=2)return;
+    if(c.pDynamicState)
+        for(uint32_t i=0;i<c.pDynamicState->dynamicStateCount;++i)
+            if(!replayableDynamic(c.pDynamicState->pDynamicStates[i]))return;
+    VkFormat depthFormat=VK_FORMAT_UNDEFINED;
+    VkShaderModule vs=VK_NULL_HANDLE,fs=VK_NULL_HANDLE;
+    {
+        std::lock_guard<std::mutex> g(objectLock);
+        auto si=dev->passShapes.find(c.renderPass);
+        if(!c.renderPass||si==dev->passShapes.end()||si->second.colors.size()!=1||si->second.depth<0||!si->second.simple)return;
+        for(const auto& a:si->second.attachments)if(a.samples!=VK_SAMPLE_COUNT_1_BIT)return;
+        depthFormat=si->second.attachments[uint32_t(si->second.depth)].format;
+        for(uint32_t i=0;i<c.stageCount;++i){
+            const auto& stage=c.pStages[i];
+            if(stage.stage==VK_SHADER_STAGE_VERTEX_BIT){
+                const auto it=dev->modelNormalVertices.find(stage.module);
+                if(it!=dev->modelNormalVertices.end())vs=it->second;
+            }else if(stage.stage==VK_SHADER_STAGE_FRAGMENT_BIT){
+                const auto it=dev->modelNormalFragments.find(stage.module);
+                if(it!=dev->modelNormalFragments.end())fs=it->second;
+            }
+        }
+    }
+    if(!vs||!fs)return;
+    VkRenderPass pass=modelNormalPass(dev,depthFormat);
+    if(!pass)return;
+    VkPipelineShaderStageCreateInfo stages[2]{c.pStages[0],c.pStages[1]};
+    for(auto& stage:stages){
+        if(stage.stage==VK_SHADER_STAGE_VERTEX_BIT)stage.module=vs;
+        else if(stage.stage==VK_SHADER_STAGE_FRAGMENT_BIT)stage.module=fs;
+    }
+    VkPipelineDepthStencilStateCreateInfo depth=*ds;
+    depth.depthWriteEnable=VK_FALSE;depth.stencilTestEnable=VK_FALSE;
+    depth.depthCompareOp=VK_COMPARE_OP_EQUAL;
+    VkPipelineColorBlendAttachmentState att{};
+    att.blendEnable=VK_FALSE;
+    att.colorWriteMask=VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT|VK_COLOR_COMPONENT_A_BIT;
+    VkPipelineColorBlendStateCreateInfo blend{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
+    blend.attachmentCount=1;blend.pAttachments=&att;
+    VkGraphicsPipelineCreateInfo v=c;
+    v.pNext=nullptr;v.flags&=~VkPipelineCreateFlags(VK_PIPELINE_CREATE_DERIVATIVE_BIT);
+    v.basePipelineHandle=VK_NULL_HANDLE;v.basePipelineIndex=-1;
+    v.stageCount=2;v.pStages=stages;v.pDepthStencilState=&depth;v.pColorBlendState=&blend;v.renderPass=pass;v.subpass=0;
+    VkPipeline variant=VK_NULL_HANDLE;
+    if(dev->createNorthlightPipeline(v,&variant)==VK_SUCCESS&&variant){
+        std::unique_lock<std::shared_mutex> w(classLock);
+        dev->modelNormalVariants[original]=variant;
+    }
+}
+
 // Called for every new pipeline: a mask-class pipeline of a single-sample colour + depth pass gets a variant.
 void createMaskVariant(Device* dev,const VkGraphicsPipelineCreateInfo& c,VkPipeline original,nlvk::DrawClass cls,bool surface){
     const auto* ds=c.pDepthStencilState;const auto* cbs=c.pColorBlendState;
@@ -2960,7 +3073,7 @@ void destroyGraphicsPipeline(Device* dev,VkPipeline pipeline,const VkAllocationC
             forgetActorShadow(dev->actorSun.mirrorVariants,pipeline,destroy);
             forgetActorShadow(dev->actorSun.viewVariants,pipeline,destroy);
         }
-        VkPipeline variant=VK_NULL_HANDLE,surface=VK_NULL_HANDLE,projected=VK_NULL_HANDLE,stockLiquid=VK_NULL_HANDLE,nameVariant=VK_NULL_HANDLE;
+        VkPipeline variant=VK_NULL_HANDLE,surface=VK_NULL_HANDLE,projected=VK_NULL_HANDLE,stockLiquid=VK_NULL_HANDLE,nameVariant=VK_NULL_HANDLE,modelNormalVariant=VK_NULL_HANDLE;
         if(waterSnapshotEnabled||terrainWeatherTrace.load(std::memory_order_relaxed)){
             std::lock_guard<std::mutex> g(objectLock);
             dev->waterReplayPipelines.erase(pipeline);
@@ -2979,8 +3092,11 @@ void destroyGraphicsPipeline(Device* dev,VkPipeline pipeline,const VkAllocationC
             if(j!=dev->surfaceMaskVariants.end()){surface=j->second.pipeline;projected=j->second.projected;stockLiquid=j->second.stock;dev->surfaceMaskVariants.erase(j);}
             auto n=dev->nameMaskVariants.find(pipeline);
             if(n!=dev->nameMaskVariants.end()){nameVariant=n->second;dev->nameMaskVariants.erase(n);}
+            auto mn=dev->modelNormalVariants.find(pipeline);
+            if(mn!=dev->modelNormalVariants.end()){modelNormalVariant=mn->second;dev->modelNormalVariants.erase(mn);}
         }
         if(nameVariant)dev->DestroyPipeline(device,nameVariant,nullptr);
+        if(modelNormalVariant)dev->DestroyPipeline(device,modelNormalVariant,nullptr);
         if(variant)dev->DestroyPipeline(device,variant,nullptr);
         if(surface)dev->DestroyPipeline(device,surface,nullptr);
         if(stockLiquid)dev->DestroyPipeline(device,stockLiquid,nullptr);
@@ -3024,7 +3140,7 @@ bool skinnedActor(Device* dev,const ReplayOp& op){
 }
 
 struct ReplayStats {unsigned secondaries=0,broken=0,ops=0,water=0,effect=0,missing=0,fel=0,actor=0,indirectActor=0,name=0,skyLayers=0,skyFlash=0;};
-enum class ReplayMask {Coverage,Actor,Surface,StockLiquid,Magma,MagmaProjected,FelMagma,Name,SkyLayers,SkyFlash};
+enum class ReplayMask {Coverage,Actor,ModelNormals,Surface,StockLiquid,Magma,MagmaProjected,FelMagma,Name,SkyLayers,SkyFlash};
 // Records the mask draws of these secondaries (in execution order) into cb, inside the mask pass.
 // Name replays only the world-name program's draws whose recorded viewport covers the w x h world (as the stock
 // world does, with an offset below half a pixel).
@@ -3034,14 +3150,14 @@ ReplayStats replayMasks(Device* dev,VkCommandBuffer cb,const std::vector<VkComma
     const bool name=mask==ReplayMask::Name;
     const bool skyLayers=mask==ReplayMask::SkyLayers;
     const bool skyFlash=mask==ReplayMask::SkyFlash;
-    const bool actor=mask==ReplayMask::Actor,projected=mask==ReplayMask::MagmaProjected,fel=mask==ReplayMask::FelMagma;
+    const bool actor=mask==ReplayMask::Actor,modelNormals=mask==ReplayMask::ModelNormals,projected=mask==ReplayMask::MagmaProjected,fel=mask==ReplayMask::FelMagma;
     const bool stock=mask==ReplayMask::StockLiquid;
     const bool surface=stock||mask==ReplayMask::Surface||mask==ReplayMask::Magma||projected||fel;
     const auto material=mask==ReplayMask::Magma||projected||fel?nlvk::LiquidSurface::Magma:nlvk::LiquidSurface::Water;
     for(VkCommandBuffer sc:secondaries){
         ReplayList* l=nullptr;
         {std::lock_guard<std::mutex> g(replayLock);auto i=dev->replayLists.find(sc);if(i!=dev->replayLists.end())l=i->second.get();}
-        if(!l||!l->active||(actor&&!l->actorDraws)||(surface&&!l->waterDraw)||(fel&&!l->felDraws)||(name&&!l->nameDraws)||(skyLayers&&!l->skyLayerDraws)||(skyFlash&&!l->skyFlashDraws))continue;
+        if(!l||!l->active||((actor||modelNormals)&&!l->actorDraws)||(surface&&!l->waterDraw)||(fel&&!l->felDraws)||(name&&!l->nameDraws)||(skyLayers&&!l->skyLayerDraws)||(skyFlash&&!l->skyFlashDraws))continue;
         if(l->broken){++s.broken;continue;}
         ++s.secondaries;s.fel+=l->felDraws;
         VkPipeline current=VK_NULL_HANDLE,bound=VK_NULL_HANDLE;
@@ -3099,6 +3215,20 @@ ReplayStats replayMasks(Device* dev,VkCommandBuffer cb,const std::vector<VkComma
                 if(variantPipeline!=bound){dev->CmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,variantPipeline);bound=variantPipeline;}
                 op.run(dev,cb);
                 ++s.name;
+                continue;
+            }
+            if(modelNormals){
+                if(op.kind!=ReplayOp::Actor)continue;
+                VkPipeline variantPipeline=VK_NULL_HANDLE;
+                {
+                    std::shared_lock<std::shared_mutex> r(classLock);
+                    const auto i=dev->modelNormalVariants.find(current);
+                    if(i!=dev->modelNormalVariants.end())variantPipeline=i->second;
+                }
+                if(!variantPipeline)continue;
+                if(variantPipeline!=bound){dev->CmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,variantPipeline);bound=variantPipeline;}
+                op.run(dev,cb);
+                ++s.actor;if(!op.instances)++s.indirectActor;
                 continue;
             }
             if((op.kind==ReplayOp::Actor)!=actor)continue;
@@ -3890,7 +4020,7 @@ bool drawNightBrightness(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk:
     const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Sky);
     const uint32_t w=f.world.key.w,h=f.world.key.h;
     const auto& p=state.projection;
-    float rows[34][4]{};
+    float rows[80][4]{};
     NorthlightEffectRegisters::cameraRows({w,h,p.px,p.py,p.nearZ,p.farZ,0.f,s.depthMax},state.inverseView,rows);
     const float* direct=(s.skyParity&&sky.valid)?sky.renderDirect:state.direct;
     const float* baseAmbient=(s.skyParity&&sky.valid)?sky.renderAmbient:state.ambient;
@@ -3908,8 +4038,9 @@ bool drawNightBrightness(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk:
     if(!scene)return false;
     HostPass pass;
     pass.name="world normals";pass.code=world_normals_frag_spv;pass.bytes=sizeof world_normals_frag_spv;
-    pass.target=normals;pass.rows=rows;pass.rowCount=34;
+    pass.target=normals;pass.rows=rows;pass.rowCount=80;
     pass.textures[0]={scene->view};pass.textures[1]={f.depth,false,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
+    pass.textures[13]={scene->view};
     if(!hostDraw(dev,cb,f,pass,nlvk::Family::Sky))return false;
     pass.name="night brightness";pass.code=night_floor_frag_spv;pass.bytes=sizeof night_floor_frag_spv;
     pass.target=nullptr;pass.textures[3]={water.view};pass.textures[4]={effect.view};pass.textures[14]={normals->view};
@@ -4128,6 +4259,40 @@ const HostTarget* drawExactDepthMask(Device* dev,VkCommandBuffer cb,HostFrame& f
     if(inspection||(!replay.broken&&!replay.missing&&(accepted||emptyAllowed))){
         draws=accepted;
         return mask;
+    }
+    return nullptr;
+}
+
+const HostTarget* drawModelNormals(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPass& pass){
+    {
+        std::shared_lock<std::shared_mutex> r(classLock);
+        if(dev->modelNormalVariants.empty())return nullptr;
+    }
+    const auto& world=frame.world;
+    const auto rp=modelNormalPass(dev,world.depthFormat);
+    if(!rp)return nullptr;
+    const auto w=world.key.w,h=world.key.h;
+    const HostTarget* target;
+    VkFramebuffer fb;
+    {
+        std::lock_guard<std::mutex> guard(hostLock);
+        target=hostTarget(dev,frame,"model normals",w,h,ModelNormalsFormat);
+        if(!target)return nullptr;
+        fb=hostFramebuffer(dev,frame,rp,{target->view,world.key.depth},w,h);
+        if(!fb)return nullptr;
+    }
+    HostStage timing(dev,cb,"model normals",nlvk::Family::Shadows);
+    VkClearValue clear{};
+    VkRenderPassBeginInfo begin{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
+    begin.renderPass=rp;begin.framebuffer=fb;begin.renderArea={{0,0},{w,h}};
+    begin.clearValueCount=1;begin.pClearValues=&clear;
+    dev->CmdBeginRenderPass(cb,&begin,VK_SUBPASS_CONTENTS_INLINE);
+    const auto replay=replayMasks(dev,cb,pass.secondaries,ReplayMask::ModelNormals,w,h);
+    dev->CmdEndRenderPass(cb);
+    if(!replay.broken&&replay.actor){
+        if(!dev->modelNormalsLogged.exchange(true))
+            logf("MODELNORMALS active draws=%u indirect=%u size=%ux%u",replay.actor,replay.indirectActor,w,h);
+        return target;
     }
     return nullptr;
 }
@@ -4516,6 +4681,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         // The AO composite replaces the colour from a copy; it must hold the shadow (the kernels keep the pre-shadow copy).
         if(ao&&preAo)aoShadowed=hostSceneCopy(dev,cb,*f,nlvk::Family::AoBloom,"ao shadowed scene","ao shadowed copy");
     };
+    if((sunMaps||worldLighting)&&!r.broken&&!r.missing)sunShadows.modelNormals=drawModelNormals(dev,cb,*f,pass);
     if(deferResolve)sunVisible=drawStaticSunVisibility(dev,cb,*f,state,s,skyFrame,climate,underwaterScale,*water,sunShadows,sunWork);
     else if(sunMaps&&drawStaticSunApply(dev,cb,*f,state,s,skyFrame,climate,underwaterScale,*water,*effect,sunShadows))sunApplied();
     bool localView=false;   // fixture: the local-lighting debug view owns the frame, no composite over it

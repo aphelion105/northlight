@@ -31,6 +31,7 @@
 #include "SpellFogDonor13_frag.h"
 #include "SpellFoldFixture_frag.h"
 #include "blob_shadow.h"
+#include "model_normal_spirv.h"
 #include "weather_textures.h"
 #include "../src/world/water_liquid_tiles.h"
 #include "../src/water/tideglass_liquid_media.h"
@@ -3228,6 +3229,92 @@ static void dynamicDepthKeys(){
     CHECK(bounds&&!(bounds==key)&&bakeDepthKey(fixed,*bounds).depthBoundsTestEnable);
 }
 
+static void modelNormalSpirv(){
+    using namespace nlvk::actor_spirv;
+    namespace M=nlvk::model_normal_spirv;
+    const auto word=[](uint32_t count,uint32_t op){return (count<<16)|op;};
+    // Minimal stock-like vertex shader: ReadVertexReg(12) -> shuffle.xyz -> FNegate -> OpDot(neg, normal).
+    // IDs: 1=void, 2=fn(void), 3=float, 4=v3float, 5=v4float, 6=int, 7=ptrFnInt, 8=fnRead(v4(ptrFnInt)),
+    // 9=const12, 10=inNormal(loc1), 11=ptrInV3, 12=readFn, 13=readParam, 14=readLabel, 15=zeroF, 16=zeroV4,
+    // 17=mainFn, 18=mainLabel, 19=paramVar, 20=reg12, 21=reg12xyz, 22=negReg12, 23=nrm, 24=dotVal.
+    std::vector<uint32_t> vs{0x07230203,0x10000,0,25,0,
+        word(2,17),1,word(3,14),0,1,word(6,15),0,17,0x6e69616d,0,10,
+        word(4,71),10,30,1,
+        word(2,19),1,word(3,33),2,1,word(3,22),3,32,word(4,23),4,3,3,word(4,23),5,3,4,
+        word(4,21),6,32,1,word(4,32),7,7,6,word(4,33),8,5,7,
+        word(4,43),6,9,12,word(4,32),11,1,4,word(4,59),11,10,1,
+        word(4,43),3,15,0,word(7,44),5,16,15,15,15,15,
+        word(5,54),5,12,0,8,word(3,55),7,13,word(2,248),14,word(2,254),16,word(1,56),
+        word(5,54),1,17,0,2,word(2,248),18,word(4,59),7,19,7,
+        word(3,62),19,9,word(5,57),5,20,12,19,
+        word(8,79),4,21,20,20,0,1,2,word(4,127),4,22,21,
+        word(4,61),4,23,10,word(5,148),3,24,22,23,
+        word(1,253),word(1,56)};
+    const auto outVs=M::vertex(Module(vs.data(),vs.size()));
+    CHECK(!outVs.empty());
+    if(!outVs.empty()){
+        const Module m(outVs.data(),outVs.size());
+        CHECK(m.valid&&m.entry(0)==17);
+        const auto* outVar=m.find(Variable,4,[&](const auto* op){
+            return op[3]==Output&&m.decorated(op[2],Location,M::NormalLocation);
+        });
+        CHECK(outVar!=nullptr);
+        if(outVar){
+            const auto* ep=m.find(EntryPoint,4,[](const auto* op){return op[1]==0;});
+            CHECK(ep&&entryPointHasInterface(ep,outVar[2]));
+            const auto* st=m.find(Store,3,[&](const auto* op){return op[1]==outVar[2]&&op[2]==23;});
+            CHECK(st!=nullptr);
+        }
+    }
+    // Reversed OpDot operand order: OpDot(nrm, negReg12) must also match.
+    auto vsRev=vs;
+    vsRev[vsRev.size()-4]=23;vsRev[vsRev.size()-3]=22;
+    CHECK(!M::vertex(Module(vsRev.data(),vsRev.size())).empty());
+    // Unlit vertex shader (const 11 instead of 12): must be rejected.
+    auto vsUnlit=vs;
+    for(size_t i=5;i<vsUnlit.size();){
+        const uint32_t len=vsUnlit[i]>>16,oc=vsUnlit[i]&0xffff;
+        if(oc==43&&len==4&&vsUnlit[i+2]==9)vsUnlit[i+3]=11;
+        i+=len;
+    }
+    CHECK(M::vertex(Module(vsUnlit.data(),vsUnlit.size())).empty());
+
+    // Minimal fragment shader with Location 0 vec4 output and GLSL.std.450 import.
+    float half=.5f;uint32_t halfBits;std::memcpy(&halfBits,&half,4);
+    std::vector<uint32_t> fs{0x07230203,0x10000,0,12,0,
+        word(2,17),1,word(6,11),11,0x4c534c47,0x6474732e,0x3035342e,0,
+        word(3,14),0,1,word(6,15),4,9,0x6e69616d,0,8,word(3,16),9,7,word(4,71),8,30,0,
+        word(2,19),1,word(3,33),2,1,word(3,22),3,32,word(4,23),4,3,4,word(4,32),5,3,4,word(4,43),3,6,halfBits,
+        word(7,44),4,7,6,6,6,6,word(4,59),5,8,3,
+        word(5,54),1,9,0,2,word(2,248),10,word(3,62),8,7,word(1,253),word(1,56)};
+    const auto outFs=M::fragment(Module(fs.data(),fs.size()));
+    CHECK(!outFs.empty());
+    if(!outFs.empty()){
+        const Module m(outFs.data(),outFs.size());
+        CHECK(m.valid&&m.entry(4)!=0&&m.entry(4)!=9);
+        const auto* inVar=m.find(Variable,4,[&](const auto* op){
+            return op[3]==Input&&m.decorated(op[2],Location,M::NormalLocation);
+        });
+        const auto* fcVar=m.find(Variable,4,[&](const auto* op){
+            return op[3]==Input&&m.decorated(op[2],BuiltIn,15);
+        });
+        CHECK(inVar!=nullptr&&fcVar!=nullptr);
+        if(inVar&&fcVar){
+            const auto* ep=m.find(EntryPoint,4,[](const auto* op){return op[1]==4;});
+            CHECK(ep&&entryPointHasInterface(ep,inVar[2])&&entryPointHasInterface(ep,fcVar[2]));
+            CHECK(m.find(FunctionCall,4,[](const auto* op){return op[3]==9;})!=nullptr);
+        }
+    }
+    // Missing Location 0 output: must be rejected.
+    auto fsNoOut=fs;
+    for(size_t i=5;i<fsNoOut.size();){
+        const uint32_t len=fsNoOut[i]>>16,oc=fsNoOut[i]&0xffff;
+        if(oc==71&&len==4&&fsNoOut[i+1]==8&&fsNoOut[i+2]==30)fsNoOut[i+3]=1;
+        i+=len;
+    }
+    CHECK(M::fragment(Module(fsNoOut.data(),fsNoOut.size())).empty());
+}
+
 static void mixedDynamicDepthBatch(){
     using namespace nlvk;
     const VkDynamicState state=VK_DYNAMIC_STATE_DEPTH_WRITE_ENABLE;
@@ -3270,6 +3357,7 @@ int main(int argc,char** argv){
     CHECK(!upload.reuse(words,3));
     CHECK(!upload.reuse(words,2));
     actorSelection();
+    modelNormalSpirv();
     probeAheadHandedness();
     dynamicProbeRoots();
     terrainShadow();

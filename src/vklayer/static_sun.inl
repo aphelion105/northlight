@@ -32,7 +32,7 @@ struct StaticSunSource {
 struct StaticSunFrame {
     StaticSunSource sources[2];   // 0 = sun, 1 = moon
     // Set by drawStaticSun (render maps) for drawStaticSunApply, which runs after the pre-AO copy.
-    const HostTarget *normals=nullptr;
+    const HostTarget *normals=nullptr,*modelNormals=nullptr;
     // Set by drawStaticSunVisibility: this frame's world normals and dual-channel directional visibility (.r sun, .g moon).
     const HostTarget* visibility=nullptr;
     bool normalsDrawn=false;
@@ -327,11 +327,13 @@ bool drawStaticSunVisibility(Device* dev,VkCommandBuffer cb,HostFrame& frame,con
     const float soften=nlvk::resolveShadowSoften(settings,climate.shadowSoften(),underwaterScale);
     rows[20][2]=gain*(1.f-soften);
 
+    rows[79][0]=output.modelNormals?1.f:0.f;
     HostPass& resolve=work.resolve;
     resolve.name="world normals";resolve.code=world_normals_frag_spv;resolve.bytes=sizeof world_normals_frag_spv;
     resolve.target=normals;resolve.rows=rows;resolve.rowCount=std::size(rows);
     resolve.textures[0]={scene->view};
     resolve.textures[1]={frame.depth,false,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
+    resolve.textures[13]={output.modelNormals?output.modelNormals->view:scene->view};
     if(!hostDraw(dev,cb,frame,resolve,nlvk::Family::Shadows))return false;
     output.normalsDrawn=true;
     const HostTarget* visibility=drawSunReceiver(dev,cb,frame,state,settings,water,output);
