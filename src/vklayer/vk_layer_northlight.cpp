@@ -140,6 +140,7 @@
 #include "../sky/celestial_glow.h"
 #undef NORTHLIGHT_CELESTIAL_NO_NATIVE_READER
 #include "../sky/moon_cloud_field.h"
+#include "../sky/caustic_cloud_light.h"
 #include "../sky/cloud_noise_volume.h"
 #include "../sky/native_cloud_appearance.h"
 #include "../sky/night_floor.h"
@@ -4881,7 +4882,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         record(cb,"NORTHLIGHT_NIGHT_BRIGHTNESS_PASS");
     }
     // A swimmer sees no clouds, but they still dim the light down there.
-    const bool cloudsOverhead=skyClouds||(s.skyClouds&&s.skyCloudCoverage&&swimmingOutdoors);
+    const bool cloudsOverhead=s.skyCloudCoverage&&(s.skyClouds||s.celestialEffects)&&(outdoorSky||swimmingOutdoors);
     TideglassCloudLight cloudLight;
     if(cloudsOverhead&&s.water&&s.water->config.caustics>0&&(causticLight||(causticBounce&&sunMaps)||underwater)&&!r.broken&&!r.missing)
         cloudLight=skyCloudLight(dev,cb,*f,state,s,skyFrame,cloudSeconds);
@@ -5168,7 +5169,7 @@ void injectWorld(Device* dev,VkCommandBuffer cb,const OpenPass& pass){
     const bool fogInputs=settings.haze||settings.worldFog||settings.regionalFog||(settings.fogClouds&&settings.fogCloudDensity)||
                          settings.nightBrightness||settings.staticShadows||settings.lights.on||settings.gi.on||settings.tideglassActorMirror||settings.tideglassSlime||actorMirrorForced;
     const bool skyEffects=(settings.skyClouds&&settings.skyCloudCoverage)||settings.celestialEffects;
-    const bool cloudInputs=liveEffects&&settings.skyClouds&&settings.skyCloudCoverage&&settings.skyCloudVolume;
+    const bool cloudInputs=liveEffects&&skyEffects&&settings.skyCloudCoverage&&settings.skyCloudVolume;
     const auto state=updateFrameState(dev,pass,liveEffects&&(fogInputs||skyEffects||settings.wantsWaterScene()||settings.tideglassWetness),liveEffects&&(fogInputs||skyEffects),cloudInputs);
     if(markerMode==3){
         if(!settings.wantsStaticMirror()||(settings.water&&settings.water->config.reflectionProducer!=3)){

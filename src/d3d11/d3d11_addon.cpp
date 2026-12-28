@@ -1748,7 +1748,7 @@ void apply(Device &s) {
         frame.worldRendered=true;
         if (s.water && shadow && frame.hasScene && frame.camera && frame.hasSky && !s.settings.debug)
             s.water->drawCaustics(s.device.Get(),s.context.Get(),s.contact,frame.color.Get(),frame.world,light,weather,
-                s.probes?s.probes->sceneFor(frame.scene.map):nullptr,nearMap,s.shadows->view(1));
+                s.probes?s.probes->sceneFor(frame.scene.map):nullptr,nearMap,s.shadows->view(1),actorLighting.celestialSurface);
         if (shadow) {
             unsigned surfaces=0,fogSources=0;float prior=0;
             for (unsigned i=0;i<(frame.dualSurface?3u:1u);++i) {

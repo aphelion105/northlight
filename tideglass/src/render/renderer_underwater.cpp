@@ -1,6 +1,7 @@
 // The view from under a liquid surface.
 #include "render/renderer_internal.h"
 #include "render/underwater_lighting.h"
+#include "host_api.h"
 
 using namespace render_detail;
 
@@ -188,7 +189,15 @@ void Renderer::DrawUnderwater(IDirect3DDevice9* dev, IDirect3DTexture9* depthTex
     }
     // Only the water variants using shared foam have their native surface on s10.
     BindPointTexture(dev, foam ? 10 : 11, nativeSurface);
-    if (SUCCEEDED(DrawScreenTriangle(dev))) {
+    // WorldDone borrows only this frame's cascades. Clear the shader gate on
+    // every unshadowed draw, including slime and failed sampler bindings.
+    const auto* maps = slime ? nullptr : in.caustics;
+    const bool nearReady = BindPointTexture(dev, 9, maps ? maps->nearMap : nullptr);
+    const bool farReady = BindPointTexture(dev, 15, maps ? maps->farMap : nullptr);
+    const bool shadowed = maps && maps->nearMap && nearReady &&
+        SUCCEEDED(dev->SetPixelShaderConstantF(58, maps->projection[0], 6));
+    const float options[] = {shadowed ? -1.f : 0.f, shadowed && maps->farMap && farReady ? 1.f : 0.f, 1.f, 0.f};
+    if (SUCCEEDED(dev->SetPixelShaderConstantF(64, options, 1)) && SUCCEEDED(DrawScreenTriangle(dev))) {
         ++m_underwaterFrames;
         m_drewUnderwater = true;
     }

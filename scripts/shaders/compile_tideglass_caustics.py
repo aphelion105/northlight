@@ -49,8 +49,8 @@ def build(name):
 with ThreadPoolExecutor(max_workers=3) as pool:
     list(pool.map(build, programs))
 
-for path in ('shaders/caustic_bounce_ps.hlsl', 'shaders/caustic_bounce.hlsli', 'shaders/water_common.hlsli', 'shaders/water_ps.hlsl', 'shaders/underwater_ps.hlsl',
-             'src/render/renderer.cpp', 'src/render/renderer.h', 'src/render/renderer_ground_effects.cpp',
+for path in ('shaders/caustic_shadow_maps.hlsli', 'shaders/caustic_bounce_ps.hlsl', 'shaders/caustic_bounce.hlsli', 'shaders/water_common.hlsli', 'shaders/water_ps.hlsl', 'shaders/underwater_ps.hlsl',
+             'src/render/renderer.cpp', 'src/render/renderer_underwater.cpp', 'src/render/renderer.h', 'src/render/renderer_ground_effects.cpp',
              'src/render/render_session.h', 'src/frame/frame_inputs.h', 'src/host_api.cpp', 'src/host_api.h',
              'integrations/northlight/water_bridge.h'):
     digest = export['files'][path] = sha256(root / path)

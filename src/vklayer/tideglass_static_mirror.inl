@@ -212,6 +212,11 @@ std::shared_ptr<const DeviceArena> staticMirrorScene(Device* dev,const nlvk::Fra
             return buildStaticMirror(root,request,limit,*cache,*cancelled);
         });
     };
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+    // Compare the actor and control frames only after the fixture's background
+    // build finishes. The normal scene path still handles missing tiles.
+    if(std::getenv("NORTHLIGHT_TEST_TIDEGLASS_ACTOR_OCCLUSION")&&state.pending.valid())state.pending.wait();
+#endif
     return state.scene(wanted,GetTickCount64(),start,[&](const Arena& source){
         auto next=uploadStaticMirror(dev,source);
         if(next)logf("TIDEGLASS static mirror ready map=%s nodes=%u bytes=%llu radius=%.0f reach=%.0f of %.0f details=%d",source.location.map.c_str(),

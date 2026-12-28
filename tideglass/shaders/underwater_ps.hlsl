@@ -421,12 +421,24 @@ float3 SurfaceFromBelow(float2 pixel, float3 hit, float3 direction, float distan
     return result;
 }
 
+// D3D11 uses t30/t31 in CausticsAt. The Vulkan layer supplies a visibility image.
+// SM3 and the source-linked Vulkan client can reuse the foam and ring slots here.
+#if !defined(NORTHLIGHT_D3D11_REGISTERS) && !defined(SLIME_UNDERSIDE)
+sampler2D sBounceNear : register(s9);
+sampler2D sBounceFar : register(s15);
+#include "caustic_shadow_maps.hlsli"
+#endif
+
 // The bottom seen while swimming gets the same caustics as seen from above (not under slime).
 float3 WithCaustics(float2 pixel, float3 color, float3 spot, float4 level)
 {
     if (UnderSlime() || level.g < 0.5)
         return color;
     float reaches = CausticFacing(pixel);
+#if !defined(NORTHLIGHT_D3D11_REGISTERS) && !defined(SLIME_UNDERSIDE)
+    if (cCausticMaps.x != 0.0)
+        reaches *= lerp(1.0, CausticVisibility(spot - cViewToWorld3.xyz, 1.0), cCausticMaps.z);
+#endif
     return color + color * reaches * CausticsAt(spot, level.r - spot.z, level.r, cGroundInfo.w) * cSunColor.rgb;
 }
 

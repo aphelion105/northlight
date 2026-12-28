@@ -406,12 +406,12 @@ Working:
   Storms, and fog that ends within 800 yards, make the water duller. `OvercastWater` sets how much,
   from 0 (off) to 1, and the default is 0.75.
   `Caustics` sets how strong the moving lines of sunlight on submerged ground, objects and characters are,
-  from 0 (off) to 4, and the default is 1. They follow the sun or moon. A procedural cloud (`SkyClouds`, `SkyCloudCoverage`)
+  from 0 (off) to 4, and the default is 1. They follow the sun or moon. A projected cloud (`CelestialEffects`, `SkyCloudCoverage`)
   between it and the camera takes up to 85% of them. Storms hide them, and so do
   world shadows (`ShadowStrength` above 0), also while swimming. The surface is painted before
   the shadow maps are drawn, so a later pass, `Tideglass caustics`, adds this light. Without
-  shadow maps the caustics are unshadowed. Direct3D 9 and 11 do not read this setting.
-  The same setting scales the light that the waves throw back up: a faint moving pattern on canal walls and hulls that face
+  shadow maps the caustics are unshadowed. The other Tideglass renderers use the same `Caustics` setting.
+  The same setting scales the light the waves reflect upward. Look for a faint moving pattern on canal walls and hulls that face
   the sun, and under docks and bridges. The pass `Tideglass caustic bounce` follows the mirrored sunlight from each surface down to
   the water it came from, and tests the shadow maps there. The foot of every wall, up to 4 yards above the water, also gets light
   from sunlit water within 4 yards, whichever way the wall faces. An underside right above water also gets

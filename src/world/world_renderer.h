@@ -18,8 +18,9 @@
 #include "host_scenery_pose.h"
 #include "water_environment.h"
 #include "water_fog_range.h"
-#ifdef _WIN64
 #include "host_api.h"
+#include <functional>
+#ifdef _WIN64
 #include "tideglass_x64_inputs.h"
 #endif
 #endif
@@ -43,6 +44,7 @@
 #include "directional_shadow_parameters.h"
 #include "celestial_context.h"
 #include "moon_cloud_field.h"
+#include "caustic_cloud_light.h"
 #include "native_moon_visibility.h"
 #include "celestial_sources.h"
 #include "celestial_glow.h"
@@ -2012,14 +2014,17 @@ public:
         sourceDirections[0]=NorthlightWorldMath::quantizeDirection(rawSourceDirections[0],float(quality.shadowDirectionSteps));
         sourceColors[0]=key*(.5f*skyboxFillWeight);
     }
+    bool directionalMapReady(unsigned slot)const{
+        const char action=cascadeActions[slot];
+        return directionalMaps.current(slot).texture&&(action=='R'||action=='U'||(action=='D'&&shadowTransition[slot].workingValid));
+    }
     bool nativeShadowReplacementReady()const{
         if(menuDomain||!directionalShadowWork()||!ready()||!fogGeometryReady||!shadowFrameReady||!composited)return false;
         bool activeSource=false;
         for(unsigned source=0;source<2;++source){
             if(NorthlightGI::dot(sourceColors[source],sourceColors[source])<=1e-10f)continue;
             activeSource=true;
-            for(unsigned cascade=0;cascade<2;++cascade){const unsigned slot=source*2+cascade;const char action=cascadeActions[slot];
-                if(!directionalMaps.current(slot).texture||(action!='R'&&action!='U'&&!(action=='D'&&shadowTransition[slot].workingValid)))return false;}
+            for(unsigned cascade=0;cascade<2;++cascade)if(!directionalMapReady(source*2+cascade))return false;
         }
         // A skybox alone is no guarantee that we have a replacement shadow.
         return activeSource;
@@ -2614,14 +2619,25 @@ public:
         for(unsigned i=0;i<3;++i)light[i]=direction.x*context.inverseView[i*4]+direction.y*context.inverseView[i*4+1]+direction.z*context.inverseView[i*4+2];
         light[3]=float(body+1);return true;
     }
-    bool causticShadows(IDirect3DTexture9*& nearMap,IDirect3DTexture9*& farMap,float (*rows)[4])const{
-        if(!shadowsComposited||!shadowFrameReady||menuDomain)return false;
-        const int source=NorthlightGI::dot(sourceColors[1],sourceColors[1])>NorthlightGI::dot(sourceColors[0],sourceColors[0]);
-        nearMap=directionalMaps.current(source*2).texture;
-        farMap=directionalMaps.current(source*2+1).texture;
-        for(int i=0;i<2;++i)NorthlightCaustics::projection(rows+3*i,sourceMatrices[source][i],context.camera);
-        return nearMap!=nullptr;
+#ifdef NORTHLIGHT_WATER
+private:
+    bool gatherCausticMaps(WaterHostCausticResources& maps)const{
+        if(!shadowFrameReady||menuDomain)return false;
+        // Use the same light as the water and its cloud projection at twilight.
+        const unsigned source=sourceWeights[1]>sourceWeights[0];
+        const unsigned slot=source*2;
+        if(!(NorthlightGI::dot(sourceColors[source],sourceColors[source])>1e-10f)||!directionalMapReady(slot))return false;
+        maps.nearMap=directionalMaps.current(slot).texture;
+        maps.farMap=directionalMapReady(slot+1)?directionalMaps.current(slot+1).texture:nullptr;
+        for(unsigned i=0;i<(maps.farMap?2u:1u);++i)
+            NorthlightCaustics::projection(maps.projection+3*i,sourceMatrices[source][i],context.camera);
+        return true;
     }
+public:
+    bool causticShadows(WaterHostCausticResources& maps)const{
+        return shadowsComposited&&gatherCausticMaps(maps);
+    }
+#endif
     NorthlightHeat::Frame heatShimmer(unsigned w,unsigned h,float nearZ,float farZ,float minDepth,float maxDepth,
                                        float seconds,bool lava)const{
         const auto options=NorthlightHeat::options(quality);
@@ -2642,6 +2658,12 @@ public:
         }return true;
     }
 #ifdef NORTHLIGHT_WATER
+    bool tideglassCloudLight(float (&gain)[2])const{
+        if(!hasContext()||menuDomain||!celestialValid||!moonClouds.active())return false;
+        gain[0]=NorthlightCaustics::cloudGain(moonClouds.layer,context.camera,moonClouds.sun);
+        gain[1]=NorthlightCaustics::cloudGain(moonClouds.layer,context.camera,moonClouds.moon);
+        return true;
+    }
     bool tideglassEnvironment(WaterEnvironmentValues& values,WaterLampSamples& lamps,bool wantsLamps,float farZ){
         if(!hasContext()||menuDomain||!lightSlotsValid||!celestialValid||!std::isfinite(farZ)||farZ<=1.f)return false;
         const bool moon=celestial.moonWeight>celestial.sunWeight;
@@ -4919,7 +4941,11 @@ public:
     // foldScene/foldAO (0.3.174 FOLD): the proxy's pre-AO scene copy replaces the world colour
     // copy, and its AOContactBloom target (bloom rgb, AO alpha) is applied by TemporalLight's
     // removal smoothing and WorldComposite. Null: the proxy composited already (neutral s10).
-    bool render(IDirect3DSurface9* targetSurface,IDirect3DTexture9* depth,UINT w,UINT h,D3DFORMAT fmt,float nearZ,float farZ,float minZ,float maxZ,int debug,NorthlightGpuProfile* profile,IDirect3DTexture9* waterMask,IDirect3DTexture9* foldScene=nullptr,IDirect3DTexture9* foldAO=nullptr,unsigned rendererFrame=0,IDirect3DTexture9* hdrBase=nullptr,bool hdrBaseEncoded=false,bool hdrCombineAllowed=true,bool hdrSkyBase=false,bool foldAOAlphaNeutral=false,const SavedState* enclosingState=nullptr,const std::string* lightHistoryAudit=nullptr,IDirect3DTexture9* waterDiffuse=nullptr){
+    bool render(IDirect3DSurface9* targetSurface,IDirect3DTexture9* depth,UINT w,UINT h,D3DFORMAT fmt,float nearZ,float farZ,float minZ,float maxZ,int debug,NorthlightGpuProfile* profile,IDirect3DTexture9* waterMask,IDirect3DTexture9* foldScene=nullptr,IDirect3DTexture9* foldAO=nullptr,unsigned rendererFrame=0,IDirect3DTexture9* hdrBase=nullptr,bool hdrBaseEncoded=false,bool hdrCombineAllowed=true,bool hdrSkyBase=false,bool foldAOAlphaNeutral=false,const SavedState* enclosingState=nullptr,const std::string* lightHistoryAudit=nullptr,IDirect3DTexture9* waterDiffuse=nullptr
+#ifdef NORTHLIGHT_WATER
+                ,const std::function<bool(const WaterHostCausticResources*)>& prepareHdrWater={}
+#endif
+                ){
         if(updateFrame)++updateFrame->n[Updates::WorldCalls];
         if(debug==NorthlightEffectSwitches::NormalsView||debug==NorthlightEffectSwitches::SsaoView){
             lastRenderDebug=debug;shadowsComposited=false;fogGeometryReady=false;gpuDiagnosticFrame=false;
@@ -5241,6 +5267,15 @@ public:
         if(profile)profile->endDetail("FlashAndFinish");
         if(profile)profile->mark("PointShadow");
         bucket(NorthlightEffectsBuckets::Point);
+#ifdef NORTHLIGHT_WATER
+        // HDR needs the encoded underwater pass before decoding its screen
+        // input. Borrow the current maps only after all shadow passes finish.
+        if(prepareHdrWater){
+            WaterHostCausticResources maps{};
+            const bool available=fogShadowMapsReady&&debug==0&&gatherCausticMaps(maps);
+            if(!prepareHdrWater(available?&maps:nullptr))return false;
+        }
+#endif
         double lightingSetupMs[4]={},spellFitMs=0,spellJoinMs=0;bool spellWorker=false;
         int64_t lightingClock=profileSampled()&&captureFrequency.QuadPart>0?QpcClock::now():0;
         auto lightingMark=[&](unsigned part){if(!lightingClock)return;const int64_t t=QpcClock::now();lightingSetupMs[part]=1000.*double(t-lightingClock)/double(captureFrequency.QuadPart);lightingClock=t;};

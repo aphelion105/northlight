@@ -112,12 +112,19 @@ int main(int argc,char** argv){
     bounce.nearMap=mask;
     bounce.projection[0][0]=bounce.projection[1][1]=.02f;
     bounce.projection[2][2]=.001f;bounce.projection[2][3]=.5f;
-    auto caustics=[&](){
+    auto caustics=[&](bool blockLight=false){
         auto* frame=api->copy_frame(&scene.values,sizeof(scene));assert(frame);
         WaterHostStamp stamp{};
         assert(api->begin_frame(context,frame,&stamp));api->release_frame(frame);
         ok(d->Clear(0,nullptr,D3DCLEAR_TARGET,stock,1,0));
         ok(d->BeginScene());
+        if(blockLight){
+            WaterHostCausticLightResources light{};
+            light.base.size=sizeof(light.base);
+            assert(!api->draw(context,stamp,WaterHostCausticLight,&light.base,1));
+            light.base.size=sizeof(light);
+            assert(api->draw(context,stamp,WaterHostCausticLight,&light.base,1));
+        }
         assert(api->draw(context,stamp,WaterHostCausticBounce,&bounce.base,1));
         ok(d->EndScene());assert(api->end_frame(context));
         ok(d->GetRenderTargetData(target,staging));
@@ -134,13 +141,57 @@ int main(int argc,char** argv){
         std::printf("Caustic bounce illuminated %u pixels\n",brighter);
         return brighter;
     };
-    assert(caustics()>size);
+    assert(!caustics(true));
+    assert(caustics()>size); // A frame without the optional input gets full light again.
     bounce.effects=mask;assert(!caustics());bounce.effects=nullptr;
     bounce.base.nativeWater=mask;assert(!caustics());bounce.base.nativeWater=nullptr;
-    bounce.nearMap=solid({0,0,0,0});assert(!caustics());
+    auto* blocked=solid({0,0,0,0});
+    bounce.nearMap=blocked;assert(!caustics());
     bounce.nearMap=mask;
     for(unsigned i=0;i<water.size();++i) bed[4*i+3]=0; // Extrapolated levels on dry ground.
     ++field.revision;assert(!caustics());
+
+    // Look down from just below the surface. Alternate the two cascades and
+    // finish with a legacy draw to catch shadow data leaking across frames.
+    for(unsigned i=0;i<water.size();++i)bed[4*i+3]=1;
+    ++field.revision;
+    scene.values.cameraRelativeView[10]=-1;
+    scene.values.cameraPosition[2]=2.8f;
+    scene.values.cameraInWater=scene.values.cameraWaterHeightKnown=1;
+    scene.values.cameraWaterHeight=3.8f;
+    std::memcpy(bounce.projection+3,bounce.projection,3*sizeof(bounce.projection[0]));
+    auto submerged=[&](IDirect3DTexture9* nearMap,IDirect3DTexture9* farMap){
+        bounce.nearMap=nearMap;bounce.farMap=farMap;
+        WaterHostResources plain{sizeof(plain),flat,z};
+        auto* frame=api->copy_frame(&scene.values,sizeof(scene));assert(frame);
+        WaterHostStamp stamp{};
+        assert(api->begin_frame(context,frame,&stamp));api->release_frame(frame);
+        assert(api->draw(context,stamp,WaterHostWantsUnderwaterShadows,&plain,1));
+        ok(d->Clear(0,nullptr,D3DCLEAR_TARGET,stock,1,0));
+        ok(d->BeginScene());
+        assert(api->draw(context,stamp,WaterHostWorldDone,nearMap?&bounce.base:&plain,1));
+        ok(d->EndScene());assert(api->end_frame(context));
+        ok(d->GetRenderTargetData(target,staging));
+        D3DLOCKED_RECT lock{};ok(staging->LockRect(&lock,nullptr,D3DLOCK_READONLY));
+        unsigned total=0;
+        for(unsigned y=0;y<size;++y){
+            const auto* row=reinterpret_cast<const DWORD*>(static_cast<const char*>(lock.pBits)+y*lock.Pitch);
+            for(unsigned x=0;x<size;++x){
+                assert((row[x]>>24)==(stock>>24));
+                total+=(row[x]&255)+((row[x]>>8)&255)+((row[x]>>16)&255);
+            }
+        }
+        ok(staging->UnlockRect());
+        std::printf("Submerged receiver RGB sum %u\n",total);std::fflush(stdout);
+        return total;
+    };
+    const unsigned lit=submerged(mask,blocked),shade=submerged(blocked,mask);
+    assert(lit>shade+size);
+    bounce.projection[0][3]=2; // The receiver lies outside the near map.
+    assert(submerged(blocked,mask)==lit);
+    assert(submerged(mask,blocked)==shade);
+    assert(submerged(blocked,nullptr)==lit);
+    assert(submerged(nullptr,nullptr)==lit);
     ok(d->SetDepthStencilSurface(nullptr));z->Release();target->Release();staging->Release();
     assert(api->destroy(context));assert(api->can_unload());FreeLibrary(core);
     std::printf("PUDDLES_PASS %s\n",argv[1]);

@@ -17,13 +17,13 @@ for name, record in manifest['shaders'].items():
     for path, digest in record['dependencies'].items():
         assert manifest['files'][path] == digest, (name, path)
 
-# The shared underwater programs read the noise table on s14. Only the
-# surface uses the phase table on s15. Underwater foam keeps its original sine.
+# The shared underwater programs read the noise table on s14 and the far
+# shadow on s15. The separate foam pass keeps its original sine.
 for name, samplers in (('ps_surface_depth_scalar', 2), ('ps_puddle_host', 16),
                        ('ps_caustic_bounce', 16), ('ps_water', 16), ('ps_water_fine', 16),
                        ('ps_water_moments', 16), ('ps_water_moments_fine', 16),
                        ('ps_surface_detail', 16), ('ps_underwater_foam', 15),
-                       ('ps_underwater_scenery', 15), ('ps_underwater_shared', 15)):
+                       ('ps_underwater_scenery', 16), ('ps_underwater_shared', 16)):
     record = manifest['shaders'][name]
     assert record['target'] == 'ps_3_0' and record['compiler_sha256'] == DLL_SHA256
     header = (tideglass_source.ROOT / 'generated' / f'{name}.h').read_text()

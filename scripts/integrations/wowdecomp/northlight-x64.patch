@@ -14713,7 +14713,7 @@ new file mode 100644
 index 0000000..8e4bfbd
 --- /dev/null
 +++ b/WoW/Source/WorldClient/Northlight/VulkanEffects.cpp
-@@ -0,0 +1,6395 @@
+@@ -0,0 +1,6432 @@
 +#ifdef WOWDECOMP_NORTHLIGHT
 +#include "color_transfer.h"
 +#include "benchmark_present_windows.h"
@@ -14785,6 +14785,7 @@ index 0000000..8e4bfbd
 +#include "celestial_profiles.h"
 +#include "aurora_emission.h"
 +#include "fog_clouds.h"
++#include "caustic_cloud_light.h"
 +#include "forever_atmosphere.h"
 +#include "atmosphere_froxels.h"
 +#include "twilight_fill.h"
@@ -17387,7 +17388,17 @@ index 0000000..8e4bfbd
 +    std::copy_n(light.direction, 3, toLight);
 +    toLight[3] = light.visibility;
 +    std::copy_n(light.colour, 3, constants[WATER_SLOT_cSunColor]);
-+    constants[WATER_SLOT_cSunColor][3] = waterQuality.caustics;
++    // Use the outdoor camera validated by UpdateAtmosphere, including its
++    // submerged path. Clouds affect focused light, leaving reflections alone.
++    float caustics = waterQuality.caustics;
++    if (caustics > 0.0f && quality.celestialEffects && quality.skyCloudCoverage &&
++        (framePaletteValid || frameResolveUnderwaterCelestial) && !day.m_flashBlend) {
++        static const uint32_t cloudEpoch = FrameTime::s_curTimeMs;
++        const auto seconds = NorthlightFrameParityClock::animationSeconds(celestialFrame, FrameTime::s_curTimeMs - cloudEpoch);
++        const float eye[] = {day.m_cameraPos.x, day.m_cameraPos.y, day.m_cameraPos.z};
++        caustics *= NorthlightCaustics::cloudGain(quality.skyCloudCoverage, CMap::mapName, seconds, eye, light.direction);
++    }
++    constants[WATER_SLOT_cSunColor][3] = caustics;
 +    constants[WATER_SLOT_cSurface][1] = float(light.moon);
 +    constants[WATER_SLOT_cStyleExtras][3] = celestial ? frameCelestial.sunWeight :
 +        std::clamp(toLight[2] * 4.0f, 0.0f, 1.0f);
@@ -17713,6 +17724,41 @@ index 0000000..8e4bfbd
 +    }
 +}
 +
++void BindCausticShadows(GxEffects::Pass& pass, float (&c)[96][4], const NorthlightVulkan::StaticSunCascades& maps,
++                         unsigned nearSlot, unsigned farSlot) {
++    if (!maps.nearMap.map) return;
++    const auto& eye = DayNight::GetInfo()->m_cameraPos;
++    const auto bind = [&](unsigned slot, unsigned row, const NorthlightVulkan::StaticSun& map) {
++        if (!map.map) return;
++        pass.textures[slot].texture = map.map;
++        std::memcpy(c[row], map.projection, sizeof(map.projection));
++        for (unsigned i = row; i < row + 3; ++i)
++            c[i][3] += c[i][0] * (eye.x - map.origin[0]) + c[i][1] * (eye.y - map.origin[1]) +
++                       c[i][2] * (eye.z - map.origin[2]);
++    };
++    bind(nearSlot, 58, maps.nearMap);
++    bind(farSlot, 61, maps.farMap);
++    c[64][0] = 1.0f; // Native world maps store reversed depth.
++    c[64][1] = maps.farMap.map ? 1.0f : 0.0f;
++    c[64][2] = 1.0f;
++}
++
++void BindUnderwaterCausticShadows(GxEffects::Device& device, GxEffects::Pass& pass, float (&c)[96][4]) {
++    if (!frameResolveUnderwaterCelestial || !ShadowsEnabled() || !quality.shadowProvider || !quality.shadowStrength ||
++        !OptionCVars::Bool(staticSun, false) || !(c[WATER_SLOT_cSunColor][3] > 0.0f)) return;
++    const auto& light = c[WATER_SLOT_cToLight];
++    if (!(light[2] > 0.025f && light[3] > 0.0f && c[WATER_SLOT_cFogRange][2] > 0.0f)) return;
++    // The opaque shadow pass deliberately leaves the game's shadows alone
++    // while swimming. Borrow only the static cascades for this water draw.
++    const C3Vector ray(-light[0], -light[1], -light[2]);
++    const bool moon = c[WATER_SLOT_cSurface][1] > 0.5f;
++    const auto focus = NorthlightVulkan::DirectionalShadowFocus(CMap::mapName, quality.shadowPivotCorrection != 0);
++    const auto maps = NorthlightVulkan::AcquireStaticSun(device, CMap::mapName, focus, ray, Program(device, StaticSunVertices),
++        Program(device, RenderStaticSun), quality.nearShadowInterval, quality.farShadowInterval, quality.shadowDirectionSteps,
++        quality.staticCacheSlices, moon, 0.0f, celestialFrame, false);
++    BindCausticShadows(pass, c, maps, 9, 15);
++}
++
 +bool DrawCausticBounce(bool submerged, bool depthReady) {
 +    if (submerged || !EffectsEnabled() || !waterHostEnabled || !waterQuality.enable ||
 +        !waterQuality.surface || waterQuality.caustics <= 0 || !frameStaticSun.nearMap.map ||
@@ -17733,20 +17779,7 @@ index 0000000..8e4bfbd
 +    c[57][1] = state.seabed.origin[1];
 +    c[57][2] = 1.0f / NorthlightVulkan::seabedArea;
 +    c[57][3] = NorthlightVulkan::seabedCellSize;
-+    const auto& eye = DayNight::GetInfo()->m_cameraPos;
-+    const auto bind = [&](unsigned slot, unsigned row, const NorthlightVulkan::StaticSun& map) {
-+        if (!map.map) return;
-+        pass.textures[slot].texture = map.map;
-+        std::memcpy(c[row], map.projection, sizeof(map.projection));
-+        for (unsigned i = row; i < row + 3; ++i)
-+            c[i][3] += c[i][0] * (eye.x - map.origin[0]) + c[i][1] * (eye.y - map.origin[1]) +
-+                       c[i][2] * (eye.z - map.origin[2]);
-+    };
-+    bind(3, 58, maps.nearMap);
-+    bind(4, 61, maps.farMap);
-+    c[64][0] = 1.0f; // Native world maps store reversed depth.
-+    c[64][1] = maps.farMap.map ? 1.0f : 0.0f;
-+    c[64][2] = 1.0f;
++    BindCausticShadows(pass, c, maps, 3, 4);
 +    c[64][3] = c[WATER_SLOT_cGroundInfo][3];
 +    pass.textures[WATER_SLOT_sOpaqueDepth].texture = state.depth;
 +    pass.textures[WATER_SLOT_sSeabed].texture = state.seabed.heights;
@@ -20613,6 +20646,10 @@ index 0000000..8e4bfbd
 +
 +    pass.target = nullptr;
 +    pass.program = underwaterMirror ? mirrorShader : Program(*device, foam ? ApplyUnderwaterShared : ApplyUnderwater);
++    // The final shader reconstructs the receiver from the pre-liquid depth.
++    // The preceding foam pass owns s15 only until its draw completes.
++    pass.textures[WATER_SLOT_sFoamPoints] = {};
++    if (pass.program && !slime) BindUnderwaterCausticShadows(*device, pass, constants);
 +    pass.textures[WATER_SLOT_sDepth].texture = state.depth;
 +    if (nativeSurface) pass.textures[!slime && (underwaterMirror || foam) ? 10 : 11].texture = liquid.mask;
 +    if (foam) pass.textures[11].texture = state.underwaterFoam;
@@ -26848,7 +26885,7 @@ new file mode 100644
 index 0000000..638be6d
 --- /dev/null
 +++ b/WoW/Source/WorldClient/Northlight/VulkanStaticSun.cpp
-@@ -0,0 +1,914 @@
+@@ -0,0 +1,915 @@
 +#ifdef WOWDECOMP_NORTHLIGHT
 +#include "WoW/Source/WorldClient/Northlight/VulkanStaticSun.h"
 +
@@ -27726,7 +27763,7 @@ index 0000000..638be6d
 +
 +NorthlightVulkan::StaticSunCascades NorthlightVulkan::AcquireStaticSun(GxEffects::Device& device, const char* map, const C3Vector& focus, const C3Vector& ray,
 +    const GxEffects::Program* vertex, const GxEffects::Program* fragment, unsigned nearInterval,
-+    unsigned farInterval, unsigned directionSteps, unsigned cacheSlices, bool moon, float terrainReach, uint64_t frame) {
++    unsigned farInterval, unsigned directionSteps, unsigned cacheSlices, bool moon, float terrainReach, uint64_t frame, bool includeRegional) {
 +    if (!vertex || !fragment) return {Unavailable("shadow raster unavailable"), {}};
 +    auto sun = NorthlightGI::normalized({-ray.x, -ray.y, -ray.z});
 +    if (!(sun.z > 0.025f)) return {Unavailable("sun unavailable"), {}};
@@ -27751,7 +27788,8 @@ index 0000000..638be6d
 +        if (!std::equal(std::begin(outerTerrain.origin), std::end(outerTerrain.origin), farGeometry.origin)) outerTerrain = {};
 +    }
 +    auto& regional = regionalBanks[moon];
-+    const auto regionalGeometry = UpdateCasters(device, map, focus, regional, regionalConfig, terrainReach, sun);
++    const auto regionalGeometry = includeRegional
++        ? UpdateCasters(device, map, focus, regional, regionalConfig, terrainReach, sun) : StaticCasters{};
 +    const auto& prior = farBank.rasters[moon];
 +    auto farSun = sun;
 +    if (prior.rendered.map && !prior.nextSlice &&
@@ -27817,7 +27855,7 @@ index 0000000..1c112ec
 +StaticSunCascades AcquireStaticSun(GxEffects::Device& device, const char* map, const C3Vector& focus, const C3Vector& ray,
 +                                   const GxEffects::Program* vertex, const GxEffects::Program* fragment,
 +                                   unsigned nearInterval, unsigned farInterval, unsigned directionSteps,
-+                                   unsigned cacheSlices, bool moon, float terrainReach, uint64_t frame);
++                                   unsigned cacheSlices, bool moon, float terrainReach, uint64_t frame, bool includeRegional = true);
 +}
 diff --git a/WoW/Source/WorldClient/TideglassLogMsvc.h b/WoW/Source/WorldClient/TideglassLogMsvc.h
 new file mode 100644

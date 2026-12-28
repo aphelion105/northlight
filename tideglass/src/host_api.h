@@ -68,6 +68,8 @@ enum WaterHostPass : uint32_t
     WaterHostCompositeWater,
     WaterHostWorldDone,
     WaterHostCausticBounce,
+    WaterHostCausticLight,
+    WaterHostWantsUnderwaterShadows, // Optional query before supplying maps to WorldDone.
 };
 // Native is the default each frame. Enhanced coverage must be confirmed by the
 // host for this exact frame; DLL presence is never a readiness signal.
@@ -125,6 +127,12 @@ struct WaterHostPuddleResources
     IDirect3DTexture9 *bed, *actors, *effects, *rainMask;
     float origin[2], wetness, rain;
     uint32_t nameStencil, emission;
+};
+// Optional frame input. Earlier hosts and cores keep full transmission.
+struct WaterHostCausticLightResources
+{
+    WaterHostResources base;
+    float sun, moon;
 };
 // Borrowed only for the current draw, after the host has built its shadow maps.
 struct WaterHostCausticResources

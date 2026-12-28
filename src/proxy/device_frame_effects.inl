@@ -124,8 +124,13 @@
             waterMask=water->maskTextureForDepth(worldMinDepth,worldMaxDepth);
         }else if(atmosphereAudit)atmosphereAudit->bindingSkip("WaterMaskResolve","mask-not-requested");
         IDirect3DTexture9* hdrDecodeDepth=depthTex;
-        bool hdrWaterShaded=false,hdrWaterFinalized=false;
+        bool hdrWaterShaded=false,hdrWaterFinalized=false,deferHdrWater=false;
+        const bool fold=world&&debugMode==0&&world->screenReady();
 #ifdef NORTHLIGHT_WATER
+        bool underwaterShadows=false;
+        WaterHostCausticResources bounce{};
+        const WaterHostCausticResources* sdrShadows=nullptr;
+        std::function<void(const WaterHostCausticResources*)> finishHdrWater;
         IDirect3DTexture9 *liquidMask=nullptr,*liquidForeground=nullptr;
         bool liquidShaded=false;
         if(cooperativeWaterEnabled&&debugMode==0&&worldDebug==0){
@@ -205,56 +210,65 @@
                 }
                 restoreTideglassLayers(saved.targets[0],liquidForeground,liquidShaded?liquidMask:nullptr,
                                        rainMaskTex,shadedMask,rainColorTex,keepRain,waterNameStencil,surfaceOnly);
+                underwaterShadows=worldDepth&&world&&world->directionalShadowWork()&&cooperativeWater.WantsUnderwaterShadows();
                 // Tideglass takes encoded game colour. HDR decodes that result once.
                 if(hdr.active){
+                    auto finish=[&,waterNameStencil,keepRain](const WaterHostCausticResources* shadows){
 #if defined(NORTHLIGHT_NATIVE_GX) && defined(_WIN64)
-                    std::string tideglassDirectory;
-                    std::optional<NorthlightLightingCapture::Capture> tideglassAudit;
-                    using namespace NorthlightDiagnosticCapture;
-                    if((pending().load(std::memory_order_relaxed)&Hdr)&&tideglassSubmerged()){
-                        gpuDiagnosticFrame=true;
-                        tideglassDirectory=NorthlightWorldDiagnostics::directory(NorthlightFiles::pathUtf8(rootPath));
-                        if(!tideglassDirectory.empty()){
-                            tideglassAudit.emplace(ext,tideglassDirectory,1,frame,frame,desc.Width,desc.Height,"tideglass-underwater-inputs");
-                            tideglassAudit->image("tideglass-underwater-before",saved.targets[0]);
-                            tideglassAudit->sampledDepthSaved("tideglass-underwater-depth",depthTex);
-                            IDirect3DTexture9* preLiquidColour=nullptr;
-                            IDirect3DTexture9* preLiquidDepth=nullptr;
-                            if(cooperativeWater.SceneBeforeLiquid(preLiquidColour,preLiquidDepth)){
-                                IDirect3DSurface9* colourSurface=nullptr;
-                                if(SUCCEEDED(preLiquidColour->GetSurfaceLevel(0,&colourSurface))){
-                                    tideglassAudit->image("tideglass-underwater-pre-liquid",colourSurface);
-                                    colourSurface->Release();
+                        std::string tideglassDirectory;
+                        std::optional<NorthlightLightingCapture::Capture> tideglassAudit;
+                        using namespace NorthlightDiagnosticCapture;
+                        if((pending().load(std::memory_order_relaxed)&Hdr)&&tideglassSubmerged()){
+                            gpuDiagnosticFrame=true;
+                            tideglassDirectory=NorthlightWorldDiagnostics::directory(NorthlightFiles::pathUtf8(rootPath));
+                            if(!tideglassDirectory.empty()){
+                                tideglassAudit.emplace(ext,tideglassDirectory,1,frame,frame,desc.Width,desc.Height,"tideglass-underwater-inputs");
+                                tideglassAudit->image("tideglass-underwater-before",saved.targets[0]);
+                                tideglassAudit->sampledDepthSaved("tideglass-underwater-depth",depthTex);
+                                IDirect3DTexture9* preLiquidColour=nullptr;
+                                IDirect3DTexture9* preLiquidDepth=nullptr;
+                                if(cooperativeWater.SceneBeforeLiquid(preLiquidColour,preLiquidDepth)){
+                                    IDirect3DSurface9* colourSurface=nullptr;
+                                    if(SUCCEEDED(preLiquidColour->GetSurfaceLevel(0,&colourSurface))){
+                                        tideglassAudit->image("tideglass-underwater-pre-liquid",colourSurface);
+                                        colourSurface->Release();
+                                    }
                                 }
-                            }
-                            if(auto* hostDepth=cooperativeWater.SurfaceDepth();hostDepth&&hostDepth!=depthTex){
-                                IDirect3DSurface9* depthSurface=nullptr;
-                                if(SUCCEEDED(hostDepth->GetSurfaceLevel(0,&depthSurface))){
-                                    tideglassAudit->image("tideglass-underwater-host-depth",depthSurface);
-                                    depthSurface->Release();
+                                if(auto* hostDepth=cooperativeWater.SurfaceDepth();hostDepth&&hostDepth!=depthTex){
+                                    IDirect3DSurface9* depthSurface=nullptr;
+                                    if(SUCCEEDED(hostDepth->GetSurfaceLevel(0,&depthSurface))){
+                                        tideglassAudit->image("tideglass-underwater-host-depth",depthSurface);
+                                        depthSurface->Release();
+                                    }
                                 }
+                                logf("TIDEGLASS_HDR_CAPTURE frame=%u near=%.9g far=%.9g depthRange=%.9g,%.9g directory=%s",
+                                    frame,nearZ,farZ,worldMinDepth,worldMaxDepth,tideglassDirectory.c_str());
                             }
-                            logf("TIDEGLASS_HDR_CAPTURE frame=%u near=%.9g far=%.9g depthRange=%.9g,%.9g directory=%s",
-                                frame,nearZ,farZ,worldMinDepth,worldMaxDepth,tideglassDirectory.c_str());
                         }
-                    }
 #endif
-                    hdrWaterFinalized=cooperativeWater.WorldDone(worldDepth,saved.targets[0],depthTex,&saved.viewport,waterNameStencil);
-                    WaterHostSurfaceStatus status{};
-                    if(liquidMask&&!liquidShaded&&cooperativeWater.SurfaceStatus(status)&&status.outcome==WaterHostSurfaceShaded){
-                        restoreTideglassLayers(saved.targets[0],liquidForeground,liquidMask,
-                                               rainMaskTex,liquidMask,rainColorTex,keepRain,waterNameStencil);
-                    }
+                        hdrWaterFinalized=cooperativeWater.WorldDone(worldDepth,saved.targets[0],depthTex,&saved.viewport,waterNameStencil,shadows);
+                        WaterHostSurfaceStatus status{};
+                        if(liquidMask&&!liquidShaded&&cooperativeWater.SurfaceStatus(status)&&status.outcome==WaterHostSurfaceShaded){
+                            restoreTideglassLayers(saved.targets[0],liquidForeground,liquidMask,
+                                                   rainMaskTex,liquidMask,rainColorTex,keepRain,waterNameStencil);
+                        }
 #if defined(NORTHLIGHT_NATIVE_GX) && defined(_WIN64)
-                    if(tideglassAudit){
-                        tideglassAudit->image("tideglass-underwater-composite",saved.targets[0]);
-                        tideglassAudit->finish(hdrWaterFinalized);
-                    }
+                        if(tideglassAudit){
+                            tideglassAudit->image("tideglass-underwater-composite",saved.targets[0]);
+                            tideglassAudit->finish(hdrWaterFinalized);
+                        }
 #endif
+#ifdef _WIN64
+                        if(hdrWaterFinalized&&tideglassSubmerged())reportTideglassFeature(8,"underwater view drawn");
+                        reportTideglassSurface();
+#endif
+                    };
+                    deferHdrWater=fold&&underwaterShadows;
+                    if(deferHdrWater)finishHdrWater=finish;
+                    else finish(nullptr);
                 }
 #ifdef _WIN64
-                if(hdrWaterFinalized&&tideglassSubmerged())reportTideglassFeature(8,"underwater view drawn");
-                reportTideglassSurface();
+                else reportTideglassSurface();
 #endif
             }
         }
@@ -285,8 +299,14 @@
         if(renderCelestialSky&&!hdr.active)renderCelestial(saved.targets[0]);
         gpuProfile->mark("CelestialDiscs");
         effectsBuckets.mark(Bucket::Celestial); /* discs, glare, the terrain mask prepare */
-        if (error(ext->StretchRect(saved.targets[0], nullptr, sceneSurface.get(), nullptr, D3DTEXF_NONE), "copy scene")) return;
-        if(atmosphereAudit)atmosphereAudit->image("scene-input-color",sceneSurface.get());
+        auto copyScene=[&]{
+            if(error(ext->StretchRect(saved.targets[0],nullptr,sceneSurface.get(),nullptr,D3DTEXF_NONE),"copy scene"))return false;
+            if(atmosphereAudit)atmosphereAudit->image("scene-input-color",sceneSurface.get());
+            return true;
+        };
+        // HDR contact AO reads depth only. Its colour input can wait for the
+        // underwater draw, avoiding a second full-resolution scene copy.
+        if(!deferHdrWater&&!copyScene())return;
         effectState();
         if(normalsView){
             if(world)world->setModelNormals(modelNormals?modelNormals->texture():nullptr);
@@ -297,7 +317,6 @@
             return;
         }
         const bool linearHdr=hdr.active&&debugMode==0&&worldDebug==0;
-        const bool fold=world&&debugMode==0&&world->screenReady();
         bool neutralAOPending=false;
         auto effectError=[this](HRESULT hr,const char* stage){return error(hr,stage);};
         auto clearNeutralAO=[&]{return NorthlightContactAO::clearNeutral(ext,gpuProfile.get(),aoSurface,neutralAOPending,effectError);};
@@ -345,16 +364,16 @@
         IDirect3DSurface9* outputTarget=linearHdr?hdrPresentBack:saved.targets[0];
         NorthlightWorldAppearance::Stage stagedGrade{};
         if(linearHdr)hdrFrameSettings=effectiveHdrSettings();
-        const bool inlineHdrBase=linearHdr&&!hdrWaterShaded&&!hdrWaterFinalized&&fold&&!maskOn&&!renderCelestialSky&&hdrFrameSettings.legacyExpansion==0&&
+        const bool inlineHdrBase=linearHdr&&!deferHdrWater&&!hdrWaterShaded&&!hdrWaterFinalized&&fold&&!maskOn&&!renderCelestialSky&&hdrFrameSettings.legacyExpansion==0&&
             (sceneFormat==D3DFMT_A8R8G8B8||sceneFormat==D3DFMT_X8R8G8B8);
-        if(linearHdr){
+        auto decodeHdr=[&]{
             struct HdrSkyAudit{NorthlightLightingCapture::Capture* capture;bool drew=false;} skyAudit{atmosphereAudit?&*atmosphereAudit:nullptr};
             const auto recordSky=+[](void* context,HRESULT draw,IDirect3DSurface9* source){
                 auto& audit=*static_cast<HdrSkyAudit*>(context);
                 audit.capture->bindings("HdrDecodeWorldSky",3u,draw,source);audit.drew=true;
             };
             if(error(hdrFrame.prepareLegacy(ext,scene.get(),hdrDecodeDepth,hdrSkyValid&&!hdrWaterFinalized?hdrSkyTarget():nullptr,width,height,worldMinDepth,worldMaxDepth,hdrFrameSettings,&stateBlocks,!inlineHdrBase,
-                   atmosphereAudit?recordSky:nullptr,&skyAudit),"HDR legacy decode"))return;
+                   atmosphereAudit?recordSky:nullptr,&skyAudit),"HDR legacy decode"))return false;
             if(atmosphereAudit&&!skyAudit.drew)atmosphereAudit->bindingSkip("HdrDecodeWorldSky",hdrSkyValid?"no-sky-decode-draw":"no-captured-sky");
             gpuProfile->mark("HDRBase");
             if(renderCelestialSky){renderCelestial(hdrFrame.surface());gpuProfile->mark("HDRCelestial");}
@@ -365,7 +384,7 @@
                 // World and the folded legacy fallback replace the zero-stencil
                 // region. A warm appearance pass can grade directly from this
                 // composition. No extra surface or second world pass is needed.
-                if(backendX86Dxvk32&&hdr.dxvk&&hdr.stream&&fold&&world->canSeedHdr(width,height)&&
+                if(!deferHdrWater&&backendX86Dxvk32&&hdr.dxvk&&hdr.stream&&fold&&world->canSeedHdr(width,height)&&
                    !nameMask.debug&&!frameMarkers&&!lightAudit&&!gpuDiagnosticFrame&&!frameParity.pending()&&worldDepthDescKnown&&
                    worldDepthDesc.Format==D3DFMT_D24S8&&worldDepthDesc.Width==width&&worldDepthDesc.Height==height&&
                    worldDepthDesc.MultiSampleType==D3DMULTISAMPLE_NONE&&hdr.logical.MultiSampleType==D3DMULTISAMPLE_NONE){
@@ -374,8 +393,17 @@
                     if(stagedGrade.source)outputTarget=stagedGrade.source;
                 }
 #endif
-                if(error(hdrFrame.copyBase(ext,outputTarget,&stateBlocks,markedDepth),"HDR base"))return;
+                if(error(hdrFrame.copyBase(ext,outputTarget,&stateBlocks,markedDepth),"HDR base"))return false;
             }
+            return true;
+        };
+        if(linearHdr){
+            if(deferHdrWater){
+                // Reserve the linear target for the world without decoding
+                // the scene or resolving the captured sky prematurely.
+                if(error(hdrFrame.prepareLegacy(ext,scene.get(),hdrDecodeDepth,nullptr,width,height,worldMinDepth,worldMaxDepth,
+                    hdrFrameSettings,&stateBlocks,false),"HDR water targets"))return;
+            }else if(!decodeHdr())return;
         }else if(atmosphereAudit)atmosphereAudit->bindingSkip("HdrDecodeWorldSky","sdr-frame");
         auto legacyComposite=[&]{
             if (error(ext->SetRenderTarget(0,outputTarget),"composition render target")) return false;
@@ -404,8 +432,25 @@
             // unsupported draws and for the later weather/appearance passes.
             world->setNameMask(maskOn&&(!resolvedAlpha||nameMask.alphaCaptureMissed)?worldDepth:nullptr);
             submitSceneBeforeEffects(SceneBoundary::Lighting);
-            auto* rain=packRainForeground(rainMaskTex,rainColorTex,scene.get(),coverage,effectCoverage.hasEmission(),linearHdr);
-            world->setEffectCoverage(rain?rain:coverage,rain||effectCoverage.hasEmission());
+            auto supplyCoverage=[&]{
+                auto* rain=packRainForeground(rainMaskTex,rainColorTex,scene.get(),coverage,effectCoverage.hasEmission(),linearHdr);
+                world->setEffectCoverage(rain?rain:coverage,rain||effectCoverage.hasEmission());
+            };
+            if(!deferHdrWater)supplyCoverage();
+#ifdef NORTHLIGHT_WATER
+            bool hdrWaterAttempted=false,hdrWaterReady=false;
+            std::function<bool(const WaterHostCausticResources*)> prepareHdrWater;
+            if(deferHdrWater)prepareHdrWater=[&](const WaterHostCausticResources* shadows){
+                hdrWaterAttempted=true;
+                SavedState shadowState(ext,&stateBlocks);
+                if(!shadowState.ok)return false;
+                finishHdrWater(shadows);
+                if(FAILED(ext->SetTexture(0,nullptr))||!copyScene()||!decodeHdr())return false;
+                supplyCoverage();
+                hdrWaterReady=shadowState.restore();
+                return hdrWaterReady;
+            };
+#endif
             world->setPrelitMask(prelitMarks&&maskStencil&&!nameMask.disabled&&worldDebug==0?worldDepth:nullptr);
             world->setAuthoredMask(authoredMarks&&maskStencil&&!nameMask.disabled&&worldDebug==0?worldDepth:nullptr,roomLevels);
             world->setUnlitMask(unlitMarks&&maskStencil&&!nameMask.disabled&&worldDebug==0?worldDepth:nullptr); /* 0.3.212 (task 32) */
@@ -414,16 +459,25 @@
             const bool hdrMaterialCombine=hdrFrameSettings.legacyExpansion==0||backendHdrExpandedMaterial;
             // This is the terminal world pass inside saved. Fallback and later
             // celestial/mask passes bind their own state; saved restores the game.
-            const bool rendered=world->render(outputTarget,depthTex,width,height,sceneFormat,nearZ,farZ,worldMinDepth,worldMaxDepth,worldDebug,gpuProfile.get(),waterMask,fold?scene.get():nullptr,fold&&!neutralAOPending?ao:nullptr,frame,linearHdr?(inlineHdrBase&&!hdrSkyValid?scene.get():hdrFrame.texture()):nullptr,inlineHdrBase&&!hdrSkyValid,hdrMaterialCombine,inlineHdrBase&&hdrSkyValid,!contactAO,&saved,lightAudit,waterDiffuse);
+            const bool rendered=world->render(outputTarget,depthTex,width,height,sceneFormat,nearZ,farZ,worldMinDepth,worldMaxDepth,worldDebug,gpuProfile.get(),waterMask,fold?scene.get():nullptr,fold&&!neutralAOPending?ao:nullptr,frame,linearHdr?(inlineHdrBase&&!hdrSkyValid?scene.get():hdrFrame.texture()):nullptr,inlineHdrBase&&!hdrSkyValid,hdrMaterialCombine,inlineHdrBase&&hdrSkyValid,!contactAO,&saved,lightAudit,waterDiffuse
+#ifdef NORTHLIGHT_WATER
+                ,prepareHdrWater
+#endif
+                );
             diagnosticWorld=rendered;
 #ifdef NORTHLIGHT_WATER
-            WaterHostCausticResources bounce{};
+            // A world skip before the callback still needs an encoded water
+            // draw and a decoded base for the folded legacy fallback.
+            if(deferHdrWater&&!(hdrWaterAttempted?hdrWaterReady:prepareHdrWater(nullptr)))return;
             if(rendered&&worldDebug==0&&cooperativeWaterEnabled&&cooperativeWater.Current()&&worldDepth&&
-               world->causticShadows(bounce.nearMap,bounce.farMap,bounce.projection)){
-                bounce.base={sizeof(bounce),depthTex,worldDepth,waterMask};
-                bounce.target=outputTarget;bounce.effects=coverage;bounce.emission=effectCoverage.hasEmission();
-                bounce.rainMask=rainMaskTex;bounce.nameStencil=maskOn?NorthlightNameStencil::kBit:0;
-                if(cooperativeWater.CausticBounce(bounce))gpuProfile->mark("TideglassCausticBounce");
+               (!underwaterShadows||!hdr.active)&&world->causticShadows(bounce)){
+                if(underwaterShadows)sdrShadows=&bounce;
+                else{
+                    bounce.base={sizeof(bounce),depthTex,worldDepth,waterMask};
+                    bounce.target=outputTarget;bounce.effects=coverage;bounce.emission=effectCoverage.hasEmission();
+                    bounce.rainMask=rainMaskTex;bounce.nameStencil=maskOn?NorthlightNameStencil::kBit:0;
+                    if(cooperativeWater.CausticBounce(bounce))gpuProfile->mark("TideglassCausticBounce");
+                }
             }
 #endif
             if(world->diagnosticCaptureInLastRender()){
@@ -466,7 +520,7 @@
             const DWORD waterNameStencil=maskOn?NorthlightNameStencil::kBit:0;
             const bool deferredLayers=liquidMask&&!liquidShaded&&(rainMaskTex||liquidForeground);
             const bool keepRain=deferredLayers&&!rainColorTex&&snapshotTideglassRain(outputTarget,rainMaskTex);
-            const bool tideglassDrawn=cooperativeWater.WorldDone(worldDepth,outputTarget,depthTex,&saved.viewport,waterNameStencil);
+            const bool tideglassDrawn=cooperativeWater.WorldDone(worldDepth,outputTarget,depthTex,&saved.viewport,waterNameStencil,sdrShadows);
             waterFinalDraw=tideglassDrawn;
             WaterHostSurfaceStatus status{};
             if(deferredLayers&&cooperativeWater.SurfaceStatus(status)&&status.outcome==WaterHostSurfaceShaded){

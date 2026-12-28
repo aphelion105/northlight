@@ -126,6 +126,16 @@ public:
         m_opaqueDepth = waterMask ? resolvedDepth : nullptr;
         return m_frameDepth != nullptr;
     }
+    void CausticLight(const float (&gain)[2])
+    {
+        WaterHostCausticLightResources light{};
+        light.base.size = sizeof(light);
+        light.sun = gain[0];
+        light.moon = gain[1];
+        m_passes.Draw(WaterHostCausticLight, light.base);
+    }
+    bool WantsUnderwaterShadows()
+    { return m_passes.Draw(WaterHostWantsUnderwaterShadows, {sizeof(WaterHostResources), nullptr, nullptr}); }
     bool CausticBounce(const WaterHostCausticResources& resources)
     { return m_passes.Draw(WaterHostCausticBounce, resources.base); }
     bool Puddles(const WaterHostPuddleResources& resources)
@@ -165,7 +175,8 @@ public:
     // no liquid was drawn this frame. The camera can be under a surface it cannot see (looking down from under the sea,
     // 2026-11-21), and the underwater view is drawn here, not with a surface.
     bool WorldDone(IDirect3DSurface9* boundDepth, IDirect3DSurface9* scene = nullptr,
-                   IDirect3DTexture9* sceneDepth = nullptr, const D3DVIEWPORT9* sceneViewport = nullptr, uint32_t stencilBit = 0)
+                   IDirect3DTexture9* sceneDepth = nullptr, const D3DVIEWPORT9* sceneViewport = nullptr, uint32_t stencilBit = 0,
+                   const WaterHostCausticResources* shadows = nullptr)
     {
         // Consume the deferred pass once, even if finalisation cannot bind the
         // completed scene. End never flushes it over an incomplete world or UI.
@@ -197,7 +208,13 @@ public:
         const bool composed = pending && bound && m_passes.AfterLiquid(resources, true, stencilBit, m_pendingFog, m_opaqueDepth);
         // A memory-only WorldDone can succeed internally while reporting no
         // on-screen draw. Never use its result to skip restoration or composition.
-        const bool drawn = bound && m_passes.FinishWorld(resources, stencilBit);
+        WaterHostCausticResources underwater{};
+        if (shadows) {
+            underwater = *shadows;
+            underwater.base = resources;
+            underwater.base.size = sizeof(underwater);
+        }
+        const bool drawn = bound && m_passes.FinishWorld(shadows ? underwater.base : resources, stencilBit);
         const bool restored = saved.Restore();
         return restored && (composed || drawn);
     }

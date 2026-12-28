@@ -754,7 +754,7 @@ bool Renderer::BuildWaterConstants(const FrameInputs& in, const Config& cfg, con
         row(WATER_SLOT_cToLight)[3]=source.visibility;row(WATER_SLOT_cFogRange)[2]=1; // visibility already includes weather once
         row(WATER_SLOT_cSurface)[1]=source.moon?1.f:0.f;
     }
-    row(WATER_SLOT_cSunColor)[3]=cfg.caustics;
+    row(WATER_SLOT_cSunColor)[3]=cfg.caustics*in.causticLight[row(WATER_SLOT_cSurface)[1]>.5f];
     // Ships for their wakes (rows c34..c41: position and speed, then heading and hull size; their paths are in
     // BoatPathTexture).
     for (int i = 0; i < in.boatCount && i < kMaxBoats; ++i)

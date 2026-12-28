@@ -31,6 +31,8 @@ def consumers(symbol, *files):
         assert symbol in source, f"{name} must use {symbol}"
 
 
+consumers("NorthlightCaustics::cloudGain(", "world_renderer.h", "d3d11_water.h", "VulkanEffects.cpp")
+consumers("NorthlightCaustics::cloudTransmission(", "sky_clouds.inl")
 consumers("NorthlightHeat::Frame", "world_renderer.h", "d3d11_addon.cpp", "heat_shimmer.inl", "VulkanEffects.cpp")
 consumers("NorthlightHeat::options(", "world_renderer.h", "d3d11_addon.cpp", "shared_quality.h", "VulkanEffects.cpp")
 consumers("NorthlightHeat::Catalogue", "world_build_pipeline.inl", "d3d11_environment.h", "VulkanPointLights.cpp")

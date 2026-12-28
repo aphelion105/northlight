@@ -106,10 +106,9 @@ TideglassCloudLight skyCloudLight(Device* dev,VkCommandBuffer cb,HostFrame& fram
         if(pass.target&&hostDraw(dev,cb,frame,pass,nlvk::Family::Sky))result.volume={pass.target->view};
         return result;
     }
-    NorthlightMoonClouds::Field field;
-    NorthlightMoonClouds::layer(field.layer,.01f*settings.skyCloudCoverage,state.map,seconds);
-    std::copy_n(light.direction,3,field.sun);
-    result.share=field.transmission(state.position,0);
+    float layer[4];
+    NorthlightMoonClouds::layer(layer,.01f*settings.skyCloudCoverage,state.map,seconds);
+    result.share=NorthlightCaustics::cloudTransmission(layer,state.position,light.direction);
     return result;
 }
 

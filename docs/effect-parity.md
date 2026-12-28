@@ -131,13 +131,18 @@ These rows assume **Tideglass 0.2.0** is installed and enabled. A D3D9 install w
 | Nearby rings follow individual rain impacts | ? | Yes | Yes | Yes | Yes |
 | Reflective puddles that fill and dry on land | Yes | Yes | Yes | Yes | Yes |
 | Fine highlights from the sky and lamps | Yes | Yes | Yes | Yes | Yes |
+| Moving caustics on the bottom, walls and the underside of bridges | Yes | Yes | Yes | Yes | Yes |
 | Underwater scenery, visibility and daylight | Yes | Yes | Yes | Yes | Yes |
 | Regional slime colour and strength | Yes | Yes | Yes | Yes | Yes |
 | Magma surface and glow | Yes | Yes | Yes | Yes | Yes |
 | Heat shimmer above fire and lava | Yes | Yes | Yes | Yes | Yes |
 | Tideglass edge smoothing | Yes | Yes | — | Yes | Yes |
 
+**Light reflected from water.** Set `Caustics` in `water.ini` from 0 to 4. With `CelestialEffects` enabled, `SkyCloudCoverage` can dim this light by up to 85% even when the cloud artwork is hidden. Shadows on the bottom require current shadow maps. Light reflected onto walls and bridges needs both maps and measured water levels. The underside of a bridge directly over water can catch light from sunlit water up to 10 yards to either side.
+
 **When water looks different**
+
+- **Stormwind canal walls stay dark.** Rebuild `northlight-liquids-d3d11.bin` with `scripts/build_d3d11_liquids.py` for D3D9 x64, D3D11 and the VK layer. Older files omit outdoor building water. D3D9 x86 and Native VK query the client for water levels.
 
 - **Only the sky reflects.** Check **Reflect scenery** and the graphics preset. On the VK layer, choose **World** for cached scenery outside the camera view. **Host view** uses the current scene. **Sky** skips scenery. Ships need models in `world-cache/transports`.
 - **Fog banks are missing from reflections.** On the VK layer, enable `ScreenReflections` to see drifting fog banks reflected in water. Slime skips these reflections.
