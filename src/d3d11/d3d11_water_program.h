@@ -18,7 +18,11 @@ struct WaterProgram {
         for (UINT i=0;i<desc.BoundResources;++i) {
             D3D11_SHADER_INPUT_BIND_DESC binding{}; reflection->GetResourceBindingDesc(i,&binding);
             if (binding.Type!=D3D_SIT_TEXTURE) continue;
+            // Water's caustic receivers read the two world maps directly with Load.
+            if (binding.BindPoint==30 || binding.BindPoint==31) continue;
             if (binding.BindPoint>=16) return false;
+            if (!strcmp(binding.Name,"sBounceNear")) materials[binding.BindPoint]=3;
+            if (!strcmp(binding.Name,"sBounceFar")) materials[binding.BindPoint]=4;
             if (!strcmp(binding.Name,"sLavaScene")) materials[binding.BindPoint]=2;
             if (!strcmp(binding.Name,"sFarGround")) materials[binding.BindPoint]=25;
             if (!strcmp(binding.Name,"sUpdatedSky")) materials[binding.BindPoint]=18;

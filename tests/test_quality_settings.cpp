@@ -1,4 +1,5 @@
 #include "quality_settings.h"
+#include "heat_shimmer.h"
 #include "frame_parity_clock.h"
 #include "local_light_selection.h"
 #include "point_light_shadow.h"
@@ -73,12 +74,56 @@ template<class S> static void sameAsOld(const S& n,const OldSelection& o){
     assert(direct==(o.count+7)/8&&fog==(o.count+3)/4);
 }
 static bool oldDue(const NorthlightPointShadow::RefreshSchedule& s,uint32_t now,size_t replays){return replays<256||uint32_t(now-s.updatedAt)>=33;}
+static void heatShimmer(){
+    namespace H=NorthlightHeat;
+    H::Models models;
+    assert(H::parseModels(R"({"campfires":{"models":["SmallFire"],"distanceYards":20},
+        "burningScenery":[{"map":"Azeroth","position":[0,0,4],"radius":1}],"lava":{"distanceYards":0}})",models));
+    for(auto invalid:{R"({"lava":{"distanceYards":-1}})",R"({"forges":["fire"],"campfires":["Fire"]})",
+                      R"({"braziers":["../bad"]})",R"({"unknown":[]})"}){
+        H::Models bad;
+        assert(!H::parseModels(invalid,bad));
+    }
+    NorthlightLightOverrides::Metadata meta;
+    meta.types.push_back({"world/smallfire.m2","",0});
+    meta.records.push_back({42,0,0});
+    NorthlightLocalLights::Light light{{0,0,0},{1,0,0},0,6,42,3,NorthlightLocalLights::FirePulse};
+    H::Fires fires;
+    for(int z=21;z>=1;--z){
+        light.position[2]=float(z);
+        if(auto fire=H::classify(models,meta,light))fires.push_back(*fire);
+    }
+    light.flags=0;assert(!H::classify(models,meta,light));
+    assert(fires.size()==21);
+    const float inverse[]={1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1},projection[]={1,1,1};
+    const auto view=NorthlightLocalLightScissor::view(inverse,projection,.2f,1,800,600);
+    auto frame=[&](Settings q,const char* map){
+        const auto options=H::options(q);
+        H::Frame heat(view,.2f,200,.1f,.9f,1,options.lava,&models);
+        heat.add(&models,options,map,&fires);
+        return heat;
+    };
+    Settings q;
+    auto all=frame(q,"Other");
+    assert(all.active()&&all.count==8&&all.data[2][1]==0);
+    for(unsigned i=0;i<8;++i){
+        assert(all.data[4+i][0]==400&&all.data[4+i][1]==300&&all.data[4+i][2]==i+1);
+        assert(all.data[12+i/4][i%4]==float(i+1)/20.f);
+    }
+    q.heatShimmerCampfires=0;assert(!frame(q,"Other").active());
+    q.localLights=0;q.heatShimmerCampfires=1;
+    assert(frame(q,"Azeroth").count==1&&!frame(q,"Other").active());
+    q.effects=0;assert(!frame(q,"Azeroth").active());
+    H::Frame lava(view,.2f,200,0,1,1,true,nullptr);
+    assert(lava.active()&&lava.data[3][0]==65);
+}
 int main(){
+    heatShimmer();
     skyCloudCoverageAliases();
-    {Settings s;s.gi=s.worldShadows=s.worldFog=s.localLights=s.contactAO=s.autoBump=s.weather=s.celestialEffects=s.nightBrightness=s.auroraStrength=0;assert(!pipelineWork(s));
+    {Settings s;s.gi=s.worldShadows=s.worldFog=s.localLights=s.contactAO=s.autoBump=s.weather=s.celestialEffects=s.nightBrightness=s.auroraStrength=s.heatShimmerLava=s.heatShimmerBurningScenery=0;assert(!pipelineWork(s));
      s.skyClouds=1;s.skyCloudCoverage=0;assert(!pipelineWork(s));
      s.skyCloudCoverage=32;assert(!visibleSkyClouds(s)&&!pipelineWork(s));s.effects=0;assert(!pipelineWork(s));s.effects=1;s.skyClouds=0;
-     for(auto field:{&Settings::gi,&Settings::worldShadows,&Settings::worldFog,&Settings::localLights,&Settings::contactAO,&Settings::autoBump,&Settings::weather,&Settings::celestialEffects,&Settings::nightBrightness,&Settings::auroraStrength}){s.*field=1;assert(pipelineWork(s));s.effects=0;assert(!pipelineWork(s));s.effects=1;s.*field=0;}
+     for(auto field:{&Settings::gi,&Settings::worldShadows,&Settings::worldFog,&Settings::localLights,&Settings::contactAO,&Settings::autoBump,&Settings::weather,&Settings::celestialEffects,&Settings::nightBrightness,&Settings::auroraStrength,&Settings::heatShimmerLava,&Settings::heatShimmerBurningScenery}){s.*field=1;assert(pipelineWork(s));s.effects=0;assert(!pipelineWork(s));s.effects=1;s.*field=0;}
      s.localLights=1;s.localLightLimit=0;assert(!pipelineWork(s));
      s.godrays=1;assert(!pipelineWork(s));s.celestialEffects=1;s.celestialStyle=1;assert(pipelineWork(s)&&foreverCelestial(s));s.celestialEffects=0;assert(!foreverCelestial(s));}
     {Settings s;s.celestialEffects=1;

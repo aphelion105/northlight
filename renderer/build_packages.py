@@ -78,6 +78,7 @@ APP_FILES = [
     'tests/validate_world_cache.py', 'src/sky/forest_regions.inc', 'src/sky/expansion_atmosphere.h',
 ]
 PAYLOAD_COMMON = {'celestial-profiles.ini': 'client-config/celestial-profiles.ini',
+                  'northlight-heat-shimmer.json': 'client-config/northlight-heat-shimmer.json',
                   'shadow-range-profiles.ini': 'client-config/shadow-range-profiles.ini',
                   'northlight-quality.ini': 'renderer/windows-package/northlight-quality.ini',
                   'appearance-presets/Vibrant.ini': 'client-config/appearance-presets/Vibrant.ini',
@@ -115,7 +116,7 @@ def runtime_drop(config, extra=''):
 
 # Linux also drops _dbm with its Berkeley DB (a shared module there; on macOS it is part of the runtime).
 RUNTIME_DROP = {'mac': runtime_drop('darwin'), 'linux': runtime_drop('x86_64-linux-gnu', '|lib-dynload/_dbm')}
-CACHE_MEMBER = re.compile(r"^([A-Za-z0-9_ ']{1,63}/\d+_\d+\.fg3|models/[0-9a-f]+\.fgs|lights/[A-Za-z0-9_ ']{1,63}\.fg[la]|"
+CACHE_MEMBER = re.compile(r"^([A-Za-z0-9_ ']{1,63}/\d+_\d+\.fg3|models/[0-9a-f]+\.fgs|lights/[A-Za-z0-9_ ']{1,63}\.fg[lam]|"
                           r"lights/point-transmission/([A-Za-z0-9_ ']{1,63}/\d+_\d+\.fg3|models/[0-9a-f]{64}\.fgs)|lights/world-emitters-v1\.json|lights/native-fixtures\.bin|"
                           r'fog/[A-Za-z0-9]+/\d+_\d+\.frf|celestial/(sun|moon)\.fct|transports/\d+\.fgs|northlight-cache\.json)\Z')
 MARKER = re.compile(rb'Northlight renderer (\d+\.\d+\.\d+);')

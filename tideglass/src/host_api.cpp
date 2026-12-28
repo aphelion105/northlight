@@ -534,8 +534,10 @@ int DrawPass(WaterHostContext* context, WaterHostStamp stamp, WaterHostPass pass
 {
     return Boundary([&] {
         const bool puddles = pass == WaterHostPuddles && resources && resources->size == sizeof(WaterHostPuddleResources);
-        if (!Current(context, stamp) || (!puddles && !ResourcesSize(resources))) return 0;
+        const bool bounce = pass == WaterHostCausticBounce && resources && resources->size == sizeof(WaterHostCausticResources);
+        if (!Current(context, stamp) || (!puddles && !bounce && !ResourcesSize(resources))) return 0;
         auto input = LiquidInputs(context);
+        if (bounce) input.caustics = reinterpret_cast<const WaterHostCausticResources*>(resources);
         if (puddles) input.puddles = reinterpret_cast<const WaterHostPuddleResources*>(resources);
         const auto& cfg = context->config.Get();
         if(pass==WaterHostWorldDone&&cfg.traceLiquids){
@@ -557,6 +559,7 @@ int DrawPass(WaterHostContext* context, WaterHostStamp stamp, WaterHostPass pass
         case WaterHostBeforeModels: result = true; break; // retired; no current host asks for it
         case WaterHostAmbientOcclusion: result = session.AmbientOcclusion(d, t, z, input, cfg); break;
         case WaterHostRainRings: result = session.DrawRainRings(d, z, input, cfg); break;
+        case WaterHostCausticBounce: result = bounce && session.CausticBounce(d, t, z, input, cfg); break;
         case WaterHostPuddles: result = session.Puddles(d, t, z, input, cfg); break;
         case WaterHostBeforeLiquid: result = session.SnapshotBeforeLiquid(d, t, z, cfg.surface || cfg.slime); break;
         case WaterHostCompositeWater:

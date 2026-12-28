@@ -93,7 +93,7 @@ void checkLayerWater(const Expected& expected) {
     for (const auto& [k, v] : wanted) if (!layer.count(k) || layer.at(k) != v) FAIL("the layer schema lacks `%s` (%s)", k.c_str(), v.c_str());
     for (const auto& [k, v] : layer) if (!wanted.count(k)) FAIL("the layer schema has unexpected `%s` (%s)", k.c_str(), v.c_str());
     std::printf("layer water settings: %zu\n", layer.size());
-    if (layer.size() != 33) FAIL("expected 33 water settings");
+    if (layer.size() != 34) FAIL("expected 34 water settings");
 }
 
 std::string trim(std::string s) {

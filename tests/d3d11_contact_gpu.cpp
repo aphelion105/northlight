@@ -1,4 +1,5 @@
 #include "d3d11_contact.h"
+#include "d3d11_heat_pass.h"
 #include "d3d11_constant_ring.h"
 #include "effect_registers.h"
 #include <cstdio>
@@ -39,6 +40,17 @@ static void check(bool valid,const char *message) { if (!valid) throw std::runti
 #include "d3d11_sky_cases.inl"
 #include "d3d11_native_shadow_case.inl"
 static void testConstantRing(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx) {
+    D3D11_BUFFER_DESC small{}; small.BindFlags=D3D11_BIND_CONSTANT_BUFFER; small.ByteWidth=256*16;
+    ComPtr<ID3D11Buffer> constants;
+    check(SUCCEEDED(dev->CreateBuffer(&small,nullptr,&constants)),"Create model constants");
+    Rows bank{},snapshot{};
+    bank.c[17][0]=1; bank.c[21][0]=7;
+    updateRows(constants.Get(),&bank,0,sizeof bank);
+    const float off[4]={};
+    updateRows(constants.Get(),off,17*16,16);
+    check(constantRows(constants.Get(),0,28,snapshot) && !snapshot.c[17][0] && snapshot.c[21][0]==7,
+          "Partial update removes a torch without altering neighbouring rows");
+    check(constantRows(constants.Get(),0,16,snapshot) && !snapshot.c[21][0],"A short binding cannot read an older bank");
     D3D11_FEATURE_DATA_D3D11_OPTIONS options{};
     if (FAILED(dev->CheckFeatureSupport(D3D11_FEATURE_D3D11_OPTIONS,&options,sizeof options)) ||
         !options.MapNoOverwriteOnDynamicConstantBuffer || !options.ConstantBufferOffsetting) return;
@@ -72,6 +84,11 @@ static void testConstantRing(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx) {
     ctx->Unmap(readback.Get(),0);
     check(valid,"Preserve independent and cross-page constant slices");
     write(0,13,true);
+    check(ring->read(32,32,data.data(),data.size()) && std::all_of(data.begin(),data.end(),[](auto b){return b==0;}),
+          "Discard clears the previous torch on a partially reused page");
+    write(32,17,false);
+    check(ring->read(32,32,data.data(),data.size()) && data.front()==17 && data.back()==17,
+          "Current torch constants survive a same-page update");
     check(!ring->read(256,16,data.data(),data.size()),"Discard previous ring generation");
 }
 
@@ -1088,6 +1105,54 @@ static void testMirror(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &ren
     }
     ctx->ClearState();
 }
+static void testHeatShimmer(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &renderer) {
+    constexpr UINT w=160,h=128;
+    constexpr auto fmt=DXGI_FORMAT_R8G8B8A8_UNORM,scalar=DXGI_FORMAT_R32_FLOAT;
+    Texture target,magma,names;
+    ComPtr<ID3D11PixelShader> shader;
+    check(SUCCEEDED(dev->CreatePixelShader(bytes_HeatShimmer,sizeof bytes_HeatShimmer,nullptr,&shader)) &&
+          names.create(dev,w,h,fmt,fmt,{1,0},false) &&
+          target.create(dev,w,h,fmt,fmt,{1,0},true) && magma.create(dev,w,h,scalar,scalar,{1,0},false),"Heat shimmer targets");
+    D3D11_TEXTURE2D_DESC desc{};target.texture->GetDesc(&desc);
+    auto depth=desc;depth.Format=DXGI_FORMAT_D32_FLOAT;
+    check(renderer.targets.prepare(dev,desc,fmt,depth),"Heat shimmer snapshot");
+    desc.BindFlags=0;desc.Usage=D3D11_USAGE_STAGING;desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+    ComPtr<ID3D11Texture2D> staging;
+    check(SUCCEEDED(dev->CreateTexture2D(&desc,nullptr,&staging)),"Heat shimmer staging");
+    const float inverse[]={1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1},projection[]={1,1,1};
+    const auto view=NorthlightLocalLightScissor::view(inverse,projection,.1f,1,w,h);
+    NorthlightHeat::Models models;
+    models.fixed.push_back({"Azeroth",{0,0,4},1});
+    std::vector<uint32_t> stripes(w*h);
+    for(unsigned i=0;i<w*h;++i)stripes[i]=i%2?0x78101010:0x78efefef;
+    ctx->UpdateSubresource(names.texture.Get(),0,nullptr,stripes.data(),w*4,0);
+    std::vector<float> liquid(w*h,1.f);
+    std::fill_n(liquid.begin()+w*h/2,w,.975f);
+    ctx->UpdateSubresource(magma.texture.Get(),0,nullptr,liquid.data(),w*4,0);
+    for(unsigned mode=0;mode<5;++mode){
+        std::vector<float> z(w*h,mode==1 || mode==3?.5f:1.f);
+        ctx->UpdateSubresource(renderer.targets.depth.texture.Get(),0,nullptr,z.data(),w*4,0);
+        ctx->UpdateSubresource(target.texture.Get(),0,nullptr,stripes.data(),w*4,0);
+        NorthlightHeat::Frame heat(view,.1f,100,0,1,1,mode>=2,&models);
+        if(mode<2)heat.add(&models,{},"Azeroth",nullptr);
+        renderHeatShimmer(ctx,renderer,target.rtv.Get(),shader.Get(),heat,magma.srv.Get(),
+                          mode==4?names.srv.Get():nullptr,nullptr);
+        ctx->CopyResource(staging.Get(),target.texture.Get());
+        D3D11_MAPPED_SUBRESOURCE read{};
+        check(SUCCEEDED(ctx->Map(staging.Get(),0,D3D11_MAP_READ,0,&read)),"Heat shimmer readback");
+        unsigned changed=0,alpha=0;
+        for(UINT y=0;y<h;++y){
+            const auto *pixels=reinterpret_cast<const uint32_t*>(static_cast<const BYTE*>(read.pData)+y*read.RowPitch);
+            for(UINT x=0;x<w;++x){
+                changed+=pixels[x]!=stripes[y*w+x];
+                alpha+=(pixels[x]>>24)!=0x78;
+            }
+        }
+        ctx->Unmap(staging.Get(),0);
+        check(!alpha && ((changed>0)==(mode==0 || mode==2)),"Fire and magma shimmer respect opaque depth, names and alpha");
+    }
+}
+
 static void testWeather(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &renderer) {
     Weather weather;
     check(weather.init(dev),"Weather shader initialization");
@@ -1301,14 +1366,15 @@ static void testTerrainPuddles(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Cont
     c[16][0]=c[17][1]=1;c[18][2]=-1;c[19][2]=4;c[19][3]=1;
     c[14][2]=1;c[43][0]=c[43][1]=-32;c[43][2]=1.f/64;c[43][3]=GroundMap::kCellSize;c[45][3]=-1;
     constexpr float alpha=77.f/255.f;
-    const float clear[]={.5f,.5f,.5f,alpha};
+    const float clear[]={128.f/255.f,128.f/255.f,128.f/255.f,alpha};
     const D3D11_VIEWPORT viewport{0,0,float(w),float(h),0,1};
-    auto measure=[&](float wetness) {
+    auto measure=[&](float wetness,ID3D11ShaderResourceView *shadow=nullptr) {
         ctx->ClearRenderTargetView(out.rtv.Get(),clear);
         c[42][0]=wetness;c[42][1]=wetness;c[42][2]=1;
         ctx->UpdateSubresource(renderer.constants.Get(),0,nullptr,c,0,0);
         ctx->PSSetConstantBuffers(0,1,renderer.constants.GetAddressOf());
         ID3D11ShaderResourceView *inputs[29]={depth.srv.Get(),depth.srv.Get(),scene.srv.Get()};inputs[7]=ground.srv.Get();
+        inputs[3]=shadow;
         shader.bind(ctx,inputs);
         ID3D11SamplerState *samplers[16];std::fill_n(samplers,16,renderer.point.Get());ctx->PSSetSamplers(0,16,samplers);
         ctx->RSSetViewports(1,&viewport);ctx->OMSetRenderTargets(1,out.rtv.GetAddressOf(),nullptr);
@@ -1322,12 +1388,37 @@ static void testTerrainPuddles(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Cont
             if (std::memcmp(p,color,3)) ++(x<w/2?changed:raised);
             alphaChanged+=p[3]!=color[3];
         }
-        ctx->Unmap(staging.Get(),0);check(!raised && !alphaChanged,"Puddles preserve raised geometry and native alpha");
-        return changed;
+        ctx->Unmap(staging.Get(),0);
+        check((shadow || !raised) && !alphaChanged,"Ground passes preserve native alpha and puddles skip raised geometry");
+        return changed+raised;
     };
     const auto dry=measure(0),wet=measure(1);
     std::printf("Terrain puddles: %u dry pixels changed, %u wet ground pixels changed\n",dry,wet);
     check(!dry && wet>32,"Rain affects visible ground only");
+
+    // Look up at a pier from just above the water, with no water visible.
+    shader={};
+    check(shader.init(dev,bytes_TideglassCausticBounce),"Caustic bounce shader");
+    auto &rt=blend.RenderTarget[0];
+    rt.BlendEnable=TRUE;rt.SrcBlend=D3D11_BLEND_DEST_COLOR;rt.DestBlend=D3D11_BLEND_ONE;
+    rt.SrcBlendAlpha=rt.DestBlendAlpha=D3D11_BLEND_ONE;rt.BlendOp=rt.BlendOpAlpha=D3D11_BLEND_OP_ADD;
+    check(SUCCEEDED(dev->CreateBlendState(&blend,rgb.ReleaseAndGetAddressOf())),"Modulate pier lighting");
+    const float cell[]={0,1,3.8f,1};
+    ctx->UpdateSubresource(ground.texture.Get(),0,nullptr,cell,sizeof cell,0);
+    c[6][2]=c[11][2]=c[11][3]=c[15][2]=c[15][3]=1;
+    std::copy_n(c[43],4,c[57]);
+    c[58][0]=c[59][1]=.02f;c[60][2]=.001f;c[60][3]=.5f;
+    c[64][0]=-1;c[64][2]=1;
+    c[20][3]=0;
+    check(!measure(0,depth.srv.Get()),"Zero caustic gain preserves the pier");
+    c[20][3]=1;
+    const auto lit=measure(0,depth.srv.Get());
+    std::printf("Caustic bounce: %u pier pixels lit by offscreen water\n",lit);
+    check(lit>32,"Offscreen water lights the pier");
+    check(!measure(0,ground.srv.Get()),"Shadowed water cannot light the pier");
+    const float dryCell[]={4,1,3.8f,1};
+    ctx->UpdateSubresource(ground.texture.Get(),0,nullptr,dryCell,sizeof dryCell,0);
+    check(!measure(0,depth.srv.Get()),"Water below the ground cannot light the pier");
 }
 
 static void testWaterSky(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &renderer) {
@@ -2423,6 +2514,7 @@ int wmain(int argc,wchar_t **argv) try {
     run(testUnderwaterSurface,contact);
     run(testShoreReflection,contact);
     run(testLavaBeforeWater,contact);
+    run(testHeatShimmer,contact);
     run(testWeather,contact);
     run(testSkyEmission,contact);
     run(testNativeGlare,contact);

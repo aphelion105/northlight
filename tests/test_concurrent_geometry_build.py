@@ -68,6 +68,7 @@ fixture=r'''
 #include "probe_cascade.h"
 #include "probe_detail_volume.h"
 #include "equipment_lights.h"
+#include "heat_shimmer.h"
 #include "world_dynamic_probes.h"
 #include "world_streaming.h"
 #include "gi_solve_pool.h"

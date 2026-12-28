@@ -1,4 +1,4 @@
-"""Cache authored terrain liquids, terrain floors and indoor WMO liquids for x64 D3D11."""
+"""Cache authored terrain liquids, terrain floors and WMO liquids for the x64 renderers."""
 import argparse
 from collections import defaultdict
 from functools import lru_cache
@@ -115,7 +115,7 @@ def tile(parts, kinds):
 
 def wmo_cells(group, root_flags, kinds):
     flags, = struct.unpack_from('<I', group, 8)
-    if not flags & 0x2000 or flags & 8:
+    if not flags & 0x2008:   # indoors, or outdoors like the canals of Stormwind
         return
     liquid = next((data for tag, data in chunks(group, 68) if tag == 'MLIQ'), None)
     if liquid is None:
@@ -274,7 +274,7 @@ def main():
             new = Path(tmp)/'liquids.bin'
             terrain_count, indoor_count, failures = build(assets, new, kinds, terrain_kinds)
             new.replace(output)
-        print(f'{terrain_count} terrain liquid tiles, {indoor_count} indoor WMO liquid cells, {output.stat().st_size} bytes')
+        print(f'{terrain_count} terrain liquid tiles, {indoor_count} WMO liquid cells, {output.stat().st_size} bytes')
         if failures:
             print(f'Skipped {len(failures)} unreadable WMO files: {", ".join(sorted(failures)[:8])}')
     finally:

@@ -175,7 +175,7 @@ static bool checkReShadeIndex(const char* root){
         panel.quality.preset!=NorthlightQuality::Preset::Balanced||panel.quality.celestialStyle!=0)return false;
     ImGui::ActivateItemByID(welcome->GetID("OK"));frame(350);frame(780);
     panel.reload=false;
-    if(!panel.loaded||!panel.status.empty()||panel.controls.size()!=57){
+    if(!panel.loaded||!panel.status.empty()||panel.controls.size()!=64){
         std::fprintf(stderr,"ReShade controls=%zu status=%s\n",panel.controls.size(),panel.status.c_str());return false;
     }
     for(const auto& item:I::Pages){
@@ -186,6 +186,9 @@ static bool checkReShadeIndex(const char* root){
     if(std::any_of(panel.controls.begin(),panel.controls.end(),[](const auto& c){
         return std::strcmp(c.key,"SkyClouds")==0;
     }))return false;
+    if(std::count_if(panel.controls.begin(),panel.controls.end(),[](const auto& c){
+        return std::strncmp(c.key,"HeatShimmer",11)==0&&c.page==I::Page::Water&&!c.advanced&&c.initial==1;
+    })!=7)return false;
     const auto contacts=std::find_if(panel.controls.begin(),panel.controls.end(),[](const auto& c){
         return std::strcmp(c.key,"ContactShadows")==0;
     });

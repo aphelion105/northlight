@@ -1,6 +1,7 @@
 #pragma once
 #include "regional_fog_cache.h"
 #include "local_light_selection.h"
+#include "heat_shimmer.h"
 #include "../sky/fog_clouds.h"
 #include <future>
 
@@ -20,11 +21,15 @@ struct Environment {
         float floorMin=1e20f;
         unsigned floorCells=0;
         std::vector<NorthlightLocalLights::Light> lamps,flames,windows;
+        NorthlightHeat::Fires heatFires;
         const Noise *noise=nullptr;
     };
     std::string root;
     NorthlightLocalLights::Cache lights;
     unsigned limit;
+    NorthlightHeat::Options heat;
+    std::shared_ptr<const NorthlightHeat::Models> models;
+    NorthlightHeat::Catalogue catalogue;
     bool fogEnabled,authoredFog=false,heatEnabled=false;
     unsigned bankDensity=0;
     NorthlightFogClouds::Wind wind;
@@ -60,7 +65,10 @@ struct Environment {
             }
         }
         float position[]={eye.x,eye.y,eye.z};
-        if ((limit || heatEnabled) && lights.loadLights(map,position,(limit?NorthlightLocalLightSelection::VisibilityEnd:8.f)+RefreshDistance,result.lamps,result.windows)) {
+        const bool shimmer=limit && models && heat.fires();
+        const float range=std::max(limit?NorthlightLocalLightSelection::VisibilityEnd:8.f,shimmer?models->catalogueDistance:0.f);
+        if ((limit || heatEnabled) && lights.loadLights(map,position,range+RefreshDistance,result.lamps,result.windows)) {
+            if (shimmer) result.heatFires=catalogue.select(models.get(),root+"/lights",map,result.lamps);
             if (heatEnabled) for (const auto& lamp:result.lamps)
                 if (lamp.flags&NorthlightLocalLights::FirePulse) result.flames.push_back(lamp);
             if (!limit) { result.lamps.clear(); result.windows.clear(); }

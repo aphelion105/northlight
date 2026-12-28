@@ -41,6 +41,7 @@ using DWORD=uint32_t;
 namespace NorthlightWorldMesh {struct WorldMeshUploadPlan {size_t cpuBytes()const{return 16;}};}
 namespace NorthlightRegionalFog {struct Field {};}
 namespace NorthlightLocalLights {struct Light {};}
+namespace NorthlightHeat {using Fires=std::vector<unsigned>;}
 namespace NorthlightEquipmentLights {using StaticLightIndex=std::vector<std::pair<float,size_t>>;}
 namespace NorthlightLightAttachments {struct Records {};}
 static DWORD now=0;static unsigned solveCalls=0;static std::function<void()> afterSolve,onTick;
@@ -77,6 +78,7 @@ PUBLISH_METHOD
  std::shared_ptr<const NorthlightEquipmentLights::StaticLightIndex> sceneLightIndex=std::make_shared<NorthlightEquipmentLights::StaticLightIndex>();
  std::shared_ptr<const PreparedCommit> scenePrepared=std::make_shared<PreparedCommit>();
  std::vector<NorthlightLocalLights::Light> rawSceneLights;
+ NorthlightHeat::Fires sceneFires{4,9};
  std::shared_ptr<const std::vector<NorthlightLocalLights::Light>> sceneWindows=std::make_shared<std::vector<NorthlightLocalLights::Light>>(1);
  std::vector<NorthlightGI::PointLight> sceneLights;
  std::vector<NorthlightGI::ProbeAtlasEntry> displayFallback;
@@ -121,6 +123,7 @@ int main(){
  assert(cold.published->lightAttachments==cold.sceneLightAttachments);
  assert(cold.published->localLightIndex==cold.sceneLightIndex);
  assert(cold.published->windows==cold.sceneWindows);
+ assert(cold.published->heatFires==cold.sceneFires);
  unsigned patches=0;
  for(size_t i=1;i<cold.observed.size();++i){
   const auto& next=*cold.observed[i].value;

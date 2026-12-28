@@ -8,6 +8,7 @@
 #include "ps_overlay.h"
 #include "ps_probe.h"
 #include "ps_puddle_host.h"
+#include "ps_caustic_bounce.h"
 #include "ps_reflection_scenery.h"
 #include "ps_slime_reflection.h"
 #include "ps_noise_lattice.h"
@@ -102,6 +103,7 @@ bool Renderer::EnsurePixelShader(IDirect3DDevice9* dev, IDirect3DPixelShader9*& 
         {&m_lava.bakeFlowPs, &p_ps_lava_bake_flow},
         {&m_aoPs, &p_ps_ao},
         {&m_aoBlurPs, &p_ps_ao_blur},
+        {&m_causticPs, &p_ps_caustic_bounce},
         {&m_puddlePs, &p_ps_puddle_host},
         {&m_ringPs, &p_ps_ring},
         {&m_surfaceDetailPs, &p_ps_surface_detail},
@@ -752,6 +754,7 @@ bool Renderer::BuildWaterConstants(const FrameInputs& in, const Config& cfg, con
         row(WATER_SLOT_cToLight)[3]=source.visibility;row(WATER_SLOT_cFogRange)[2]=1; // visibility already includes weather once
         row(WATER_SLOT_cSurface)[1]=source.moon?1.f:0.f;
     }
+    row(WATER_SLOT_cSunColor)[3]=cfg.caustics;
     // Ships for their wakes (rows c34..c41: position and speed, then heading and hull size; their paths are in
     // BoatPathTexture).
     for (int i = 0; i < in.boatCount && i < kMaxBoats; ++i)
@@ -999,6 +1002,7 @@ void Renderer::ReleaseAll()
     m_lava.ReleaseManaged();
     SafeRelease(m_aoPs);
     SafeRelease(m_aoBlurPs);
+    SafeRelease(m_causticPs);
     SafeRelease(m_puddlePs);
     SafeRelease(m_ringPs);
     SafeRelease(m_reflectionSceneryPs);

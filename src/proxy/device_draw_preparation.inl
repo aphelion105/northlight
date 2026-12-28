@@ -119,7 +119,7 @@
                     if(resolveDepth()){earlyDepth.success();++earlyResolves;++earlyResolveTotal;if(sampled())earlyResolveAt=censusDraws+1;}}
                 if(sampled()){const unsigned at=++censusDraws; /* 0.3.188 (task 3): read-only census before capture(vs) so no early return hides a draw; sample frames only */
                     if(!drawWaterVS&&NorthlightTranslucentDepth::opaqueZWrite(zw,ab,sb,db,cw))lastOpaqueZAt=at;}
-                if(world->equipmentLightsOn())world->captureEquipmentLights(vs,worldDepth);
+                if(count&&world->equipmentLightsOn())world->captureEquipmentLights(vs,worldDepth);
                 if(autoBump&&autoBump->active()){
                     const bool updated=autoBump->syncWorldLighting(*world);
                     if(updated){

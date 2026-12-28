@@ -113,7 +113,7 @@ void tideglassSurfaceRows(float (&c)[96][4],const nlvk::FrameState& state,const 
         c[19][j]-=state.position[i]*c[16+i][j];
     }
     c[19][3]=1;
-    color(20,light.colour,1);color(21,style.shallowColor,p.farZ);color(22,style.deepColor,style.gradientDepth);
+    color(20,light.colour,config.caustics);color(21,style.shallowColor,p.farZ);color(22,style.deepColor,style.gradientDepth);
     set(23,config.underwaterVisibility,style.foamDepth,style.stockRelief,1.f-NorthlightRegionalFog::nightFactor(state.dayFraction));
     color(24,style.foamColor,style.foamGlow);
     set(25,style.surfaceTransmission,style.insideBrightness,style.nearReflection,config.reflectionRamp);

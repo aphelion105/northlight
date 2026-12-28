@@ -35,6 +35,7 @@ layout(location = 0) out vec4 colour;
 
 #ifdef AUTHORED_RECEIVERS
 #include "MaterialNormals.glsl"
+bool posedReceiver = false;
 #endif
 #include "OpaqueSurface.glsl"
 #ifdef AUTHORED_RECEIVERS
@@ -106,6 +107,18 @@ float visibility(sampler2D map, vec3 p, vec3 normal, int firstRow, float bias, b
     facing = (facing < 0.0 ? -1.0 : 1.0) * max(abs(facing), localCascade ? 0.15 : 0.05);
     vec2 slope = -vec2(dot(normal, normalize(xRow)), dot(normal, normalize(yRow))) * (length(zRow) / facing) * texelWorld;
     if (localCascade) slope = clamp(slope, -57.3 * length(zRow), 57.3 * length(zRow));
+#ifdef AUTHORED_RECEIVERS
+    // Native caster maps store colour depth. Offset only the actor receiver
+    // in the merged near cascade or the separate forward-depth caster map.
+    if (posedReceiver) {
+        bool nearMap = firstRow == 7 || firstRow == 85;
+        bool separate = firstRow == 7 ? regs.c[14].y > 0.5 : regs.c[102].z > 0.5;
+        if (!reversed || (nearMap && !separate)) {
+            float scale = !reversed && soft ? regs.c[109].z : regs.c[109].y;
+            bias += scale * max(abs(slope.x), abs(slope.y));
+        }
+    }
+#endif
     float expected = p.z + (reversed ? bias : -bias);
     // Only the separate detailed caster map has forward depth and a
     // filterable actor projection. Merged casters use their world cascade.
@@ -467,6 +480,11 @@ void main() {
     bool primaryMoon = regs.c[76].z > 0.5;
     if (mapsEnabled || lunarRelight || night) {
         vec4 normal = textureLod(normals, uv, 0.0);
+#ifdef AUTHORED_RECEIVERS
+        vec3 posed;
+        posedReceiver = regs.c[109].w > 0.5 && hasSkinnedNormal(receiver) && readMaterialNormal(uv, posed);
+        if (posedReceiver) normal = vec4(posed, 1.0);
+#endif
         float lengthSquared = dot(normal.xyz, normal.xyz);
         vec3 facing = normal.xyz * inversesqrt(max(lengthSquared, 1e-6));
         float authoredNdotL = max(dot(facing, regs.c[16].xyz), 0.0);
@@ -484,7 +502,12 @@ void main() {
             if (mapsEnabled && primaryNdotL > 0.0) shadow = externalVisibility(primaryMoon, relative, facing, confidence, z);
 #else
 #ifndef INSPECT_SHADOWS
-            if (mapsEnabled && regs.c[109].x > 0.5)
+            bool useCache = mapsEnabled && regs.c[109].x > 0.5;
+#ifdef AUTHORED_RECEIVERS
+            // The half-resolution visibility pass sees only geometric normals.
+            useCache = useCache && !posedReceiver;
+#endif
+            if (useCache)
                 cached = readShadowVisibility(z, native.rgb, filtered);
 #endif
             bool contacts = regs.c[76].w > 0.5 && confidence > 0.25;

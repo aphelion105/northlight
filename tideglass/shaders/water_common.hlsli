@@ -1329,11 +1329,90 @@ float CausticLayer(float2 p, float t)
     return pow(saturate(ridges), kCausticSharpness);
 }
 
+// Towards the light, bent as the surface bends it.
+float3 SunlightInWater()
+{
+    float2 across = cToLight.xy / (1.333 * max(length(cToLight.xyz), 1.0e-4));
+    return float3(across, sqrt(1.0 - dot(across, across)));
+}
+
+// Which way the surface at this pixel faces in the world. here: its view position.
+float3 OpaqueNormal(float2 pixel, float3 here)
+{
+    float3 along[2];
+    [unroll] for (int i = 0; i < 2; ++i)
+    {
+        float2 step = i == 0 ? float2(1, 0) : float2(0, 1);
+        float before = SampleRawDepth(sOpaqueDepth, pixel - step), after = SampleRawDepth(sOpaqueDepth, pixel + step);
+        // The nearer neighbour in depth is on the same surface. Nothing is known past the edge of the view.
+        bool forward = abs(ViewZ(after) - here.z) < abs(ViewZ(before) - here.z);
+        if (any(pixel - step < cViewportPx.xy - 0.5))
+            forward = true;
+        else if (any(pixel + step + 1.0 > cViewportPx.xy + cViewportPx.zw))
+            forward = false;
+        along[i] = forward ? ViewPosition(pixel + step, ViewZ(after)) - here : here - ViewPosition(pixel - step, ViewZ(before));
+    }
+    float3 normal = cross(along[0], along[1]);
+    normal = normalize(dot(normal, here) > 0.0 ? -normal : normal);
+    return normal.x * cViewToWorld0.xyz + normal.y * cViewToWorld1.xyz + normal.z * cViewToWorld2.xyz;
+}
+
+#ifdef NORTHLIGHT_WATER_SHADOWS
+Texture2D<float> nearCausticDepth : register(t30);
+Texture2D<float> farCausticDepth : register(t31);
+
+float CausticShadow(float3 world)
+{
+    if (nlRegisters[186].x < 0.5)
+        return 1.0;
+    float4 v = float4(world - cViewToWorld3.xyz, 1);
+    [unroll] for (int i = 0; i < 2; ++i)
+    {
+        int base = 180 + i * 3;
+        float3 p = float3(dot(v, nlRegisters[base]), dot(v, nlRegisters[base+1]), dot(v, nlRegisters[base+2]));
+        if (all(abs(p.xy) < 0.99) && p.z > 0 && p.z < 1)
+        {
+            int3 texel = int3((p.xy * 0.5 + 0.5) * 1024, 0);
+            float caster = i == 0 ? nearCausticDepth.Load(texel) : farCausticDepth.Load(texel);
+            float bias = (0.15 + 3.0 / (1024 * length(nlRegisters[base].xyz))) * length(nlRegisters[base+2].xyz);
+            return caster + bias >= p.z;
+        }
+    }
+    return 1.0;
+}
+#endif
+
+// How squarely the light meets what the pixel shows, 1 on a level bed.
+float CausticFacing(float2 pixel)
+{
+    float raw = SampleRawDepth(sOpaqueDepth, pixel);
+    if (BeyondFarClip(raw))
+        return 1.0;
+    float3 light = SunlightInWater();
+#ifdef NORTHLIGHT_D3D11_REGISTERS
+    return saturate(dot(OpaqueNormal(pixel, ViewPosition(pixel, ViewZ(raw))), light) / light.z);
+#else
+    // SM3 has only 32 temporaries. Raw depth is affine over a projected plane.
+    // Recover its facing without keeping the four neighbouring positions live.
+    float2 delta = float2(SampleRawDepth(sOpaqueDepth, pixel + float2(1, 0)),
+                          SampleRawDepth(sOpaqueDepth, pixel + float2(0, 1))) - raw;
+    float2 slope = delta * cViewportPx.zw * cViewToNdc.xy * float2(0.5, -0.5);
+    float3 n = float3(slope, raw - cDepthMapping.x - dot(slope, ViewPosition(pixel, 1.0).xy));
+    float3 world = n.x * cViewToWorld0.xyz + n.y * cViewToWorld1.xyz + n.z * cViewToWorld2.xyz;
+    return saturate(dot(normalize(world), light) / light.z);
+#endif
+}
+
 float CausticsAt(float3 bottom, float depth, float surfaceHeight, float overcast)
 {
-    float light = cToLight.w * SunVisibility() * (1.0 - kCausticOvercastLoss * overcast);
+    float light = cToLight.w * SunVisibility() * (1.0 - kCausticOvercastLoss * overcast) * cSunColor.w;
     if (light <= 0.0 || depth <= 0.0)
         return 0.0;
+#ifdef NORTHLIGHT_WATER_SHADOWS
+    light *= CausticShadow(bottom);
+#endif
+    float3 toSurface = SunlightInWater();
+    bottom.xy += toSurface.xy / toSurface.z * depth;
     float t = WaveTime() * kCausticPace;
     float2 p = bottom.xy + LargeWaveSlope(bottom.xy) * kCausticWarp;
     float pattern = CausticLayer(p * kCausticScale, t * kCausticScale) * 0.65 +

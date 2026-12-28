@@ -1,5 +1,5 @@
 # northlight-test: requires=windows-exe,zig
-"""Round-trip authored indoor liquid coverage through the D3D11 archive loader."""
+"""Round-trip authored WMO liquid coverage through the D3D11 archive loader."""
 from pathlib import Path
 import struct
 import subprocess
@@ -42,7 +42,7 @@ def terrain_styles():
 class Fixture:
     path = r'world\wmo\pool.wmo'
     header = bytearray(64)
-    struct.pack_into('<I', header, 4, 3)
+    struct.pack_into('<I', header, 4, 4)
     struct.pack_into('<H', header, 60, 4)
     raw_position = (ZERO-1, 100, ZERO+2, 0, 90, 0)
     adt_placement = MODF.pack(0, 20, *raw_position, *([0]*10))
@@ -58,7 +58,8 @@ class Fixture:
         path: chunk('MOHD', header),
         path[:-4]+'_000.wmo': group(0, 0x2000, (0, 0, 0), b'\x03\x0f', [1, 1, 1, 1, 5, 1]),
         path[:-4]+'_001.wmo': group(50, 0x2000, (0, 16, 0), b'\x00', [3]*4),
-        path[:-4]+'_002.wmo': group(50, 0x2008, (0, 30, 0), b'\x00', [3]*4),
+        path[:-4]+'_002.wmo': group(50, 0x1809, (0, 30, 0), b'\x00', [3]*4),   # open to the sky, as Stormwind's canals
+        path[:-4]+'_003.wmo': group(50, 0x1000, (0, 44, 0), b'\x00', [3]*4),   # neither indoors nor outdoors
     }
 
     def read(self, name):
@@ -72,7 +73,7 @@ river = b'proceduralRiverDepthTex\0'
 rows = [[1, 0, 0, 1] + [0]*11 + [0], [2, 0, 0, 0] + [0]*11 + [len(ocean)]]
 kinds, terrain = liquid_kinds(rows, ocean+river)
 assert kinds == {1: 1, 2: 1} and terrain == {1: 4, 2: 5}
-assert build(Fixture(), modern, {20: 3, 50: 1}, terrain) == (1, 4, set())
+assert build(Fixture(), modern, {20: 3, 50: 1}, terrain) == (1, 6, set())
 raw = struct.pack('<8BQI3f146f', 15,15,1,7,7,1,1,1,1,0, 100/3,100/3,5, *([0]*145), 15)
 packed = zlib.compress(raw)
 legacy.write_bytes(struct.pack('<8sQI', b'NLLIQ11', 20+len(packed), 1) + packed +

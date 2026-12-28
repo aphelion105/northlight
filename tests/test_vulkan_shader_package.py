@@ -99,6 +99,10 @@ main = shadow_shader.split("void main() {", 1)[1]
 visibility, opaque_pass = main.split("uint material = 0u;", 1)
 assert "applyContact(" not in visibility and "contactVisibility(" not in visibility
 assert opaque_pass.index("readShadowVisibility(") < opaque_pass.index("applyContact(shadow,")
+assert "skinnedNormals = (sunlight ||" in engine_patch
+assert "hasSkinnedNormal(receiver) && readMaterialNormal(uv, posed)" in opaque_pass
+assert "useCache = useCache && !posedReceiver" in opaque_pass
+assert "bias += scale * max(abs(slope.x), abs(slope.y))" in shadow_shader
 assert opaque_pass.index("applyContact(second,") < opaque_pass.index("visibleDirect = fill +")
 assert "regs.c[76].w > 0.5" in opaque_pass
 assert "primaryMoon ? regs.c[106].xyz : regs.c[107].xyz" in opaque_pass

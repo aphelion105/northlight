@@ -1,5 +1,6 @@
 #pragma once
 #include "directional_shadow_batches.h"
+#include "actor_shadow_bias.h"
 #include "world_directional_targets.h"
 #include <climits>
 
@@ -214,7 +215,11 @@ public:
         return true;
     }
 
-    void bindReplayShader(IDirect3DPixelShader9* shader){device_->SetPixelShader(shader);}
+    void bindReplayShader(IDirect3DPixelShader9* shader,bool detail=false){
+        const float bias[]={NorthlightActorShadowMap::slopeBias(detail),0,0,0};
+        device_->SetPixelShaderConstantF(2,bias,1);
+        device_->SetPixelShader(shader);
+    }
 
     bool beginActor(IDirect3DSurface9* target,bool clearDepth=true){
         return bind(target,"actor shadow target")&&(!clearDepth||clear("clear actor shadow"));
@@ -222,7 +227,7 @@ public:
 
     void bindActorProjection(const float* matrix,IDirect3DPixelShader9* shader){
         device_->SetVertexShaderConstantF(0,matrix,4);
-        bindReplayShader(shader);
+        bindReplayShader(shader,true);
     }
 };
 

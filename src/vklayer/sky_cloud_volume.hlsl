@@ -20,6 +20,53 @@
 
 #include "native_cloud_density.hlsli"
 
+static const int kSteps = 16;
+static const float kExtinction = 45;
+static const float kGround = 6360, kBase = 1.6, kTop = 3.6;
+
+struct CloudSpan { float origin, b, start, end; };
+
+// Where a ray from the camera runs through the cloud layer, in km.
+CloudSpan SpanOf(float3 ray)
+{
+    CloudSpan span;
+    span.origin = kGround + cCamera.z;
+    span.b = span.origin * ray.z;
+    float nearD = (kGround + kBase - span.origin) * (kGround + kBase + span.origin);
+    float farD = (kGround + kTop - span.origin) * (kGround + kTop + span.origin);
+    span.start = nearD > 0 ? nearD / (sqrt(span.b * span.b + nearD) + span.b) : 0;
+    span.end = min(cCloudTint.w, farD > 0 ? farD / (sqrt(span.b * span.b + farD) + span.b) : 0);
+    return span;
+}
+
+// The share of light a step absorbs. h: its height in the layer.
+float Absorption(CloudSpan span, float3 ray, int i, out float h)
+{
+    float ds = (span.end - span.start) / kSteps;
+    float lodShape = clamp(log2(ds / (12.0 / 64.0)), 0, 5);
+    float lodDetail = clamp(log2(ds / (1.6 / 32.0)), 0, 4);
+    float distance = span.start + (i + 0.5) * ds;
+    float rise = 2 * span.b * distance + distance * distance;
+    float altitude = cCamera.z + rise / (sqrt(span.origin * span.origin + rise) + span.origin);
+    h = (altitude - kBase) / (kTop - kBase);
+    float3 position = float3(cCamera.xy + distance * ray.xy, altitude);
+    return 1 - exp(-Density(position, h, lodShape, lodDetail, true) * ds * kExtinction);
+}
+
+// The share of the sun or moon that the clouds in front of it let through.
+float4 LayerSkyCloudLight(float2 uv)
+{
+    float3 ray = LightDirection.xyz;
+    CloudSpan span = SpanOf(ray);
+    float transmit = 1;
+    [loop] for (int i = 0; i < kSteps && span.end > span.start; ++i)
+    {
+        float h;
+        transmit *= 1 - Absorption(span, ray, i, h);
+    }
+    return lerp(1, transmit, smoothstep(0.02, 0.09, ray.z));
+}
+
 float4 LayerSkyCloudVolume(float2 uv)
 {
     if (tex2D(Depth, uv).r < 1 || tex2D(WaterCoverage, uv).r > 0 || any(tex2D(EffectCoverage, uv) > 0)) discard;
@@ -27,32 +74,16 @@ float4 LayerSkyCloudVolume(float2 uv)
     float3 ray = normalize(mul(float4(view, 0), InverseView).xyz);
     if (ray.z <= 0.02) discard;
 
-    const float ground = 6360, base = 1.6, top = 3.6;
-    float origin = ground + cCamera.z;
-    float b = origin * ray.z;
-    float nearD = (ground + base - origin) * (ground + base + origin);
-    float farD = (ground + top - origin) * (ground + top + origin);
-    float start = nearD > 0 ? nearD / (sqrt(b * b + nearD) + b) : 0;
-    float end = min(cCloudTint.w, farD > 0 ? farD / (sqrt(b * b + farD) + b) : 0);
-    if (end <= start) discard;
+    CloudSpan span = SpanOf(ray);
+    if (span.end <= span.start) discard;
 
     // This post-world pass has a fixed step budget. Native owns its amortized panorama and scattering LUT.
-    const int steps = 16;
-    const float extinction = 45;
-    float ds = (end - start) / steps;
-    float lodShape = clamp(log2(ds / (12.0 / 64.0)), 0, 5);
-    float lodDetail = clamp(log2(ds / (1.6 / 32.0)), 0, 4);
     float transmit = 1;
     float light = 0;
-    [loop] for (int i = 0; i < steps; ++i)
+    [loop] for (int i = 0; i < kSteps; ++i)
     {
-        float distance = start + (i + 0.5) * ds;
-        float rise = 2 * b * distance + distance * distance;
-        float altitude = cCamera.z + rise / (sqrt(origin * origin + rise) + origin);
-        float h = (altitude - base) / (top - base);
-        float3 position = float3(cCamera.xy + distance * ray.xy, altitude);
-        float density = Density(position, h, lodShape, lodDetail, true);
-        float absorption = 1 - exp(-density * ds * extinction);
+        float h;
+        float absorption = Absorption(span, ray, i, h);
         light += transmit * absorption * lerp(0.35, 0.95, saturate(h + 0.25 * dot(ray, LightDirection.xyz)));
         transmit *= 1 - absorption;
         if (transmit < 0.01) break;

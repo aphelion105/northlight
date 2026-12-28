@@ -103,6 +103,8 @@ public:
                           const FrameInputs& in, const Config& cfg);
     // Wets the terrain and gathers puddles on it while it rains (and dries them after), once the solid world is drawn
     // and before the liquids.
+    bool CausticBounce(IDirect3DDevice9* dev, IDirect3DTexture9* depthTexture, IDirect3DSurface9* boundDepth,
+                       const FrameInputs& in, const Config& cfg);
     bool Puddles(IDirect3DDevice9* dev, IDirect3DTexture9* depthTexture, IDirect3DSurface9* boundDepth,
                  const FrameInputs& in, const Config& cfg);
     // Draws a ring on the ring map for each raindrop splash the game has just drawn, for the puddles and the water.
@@ -383,6 +385,7 @@ private:
     IDirect3DPixelShader9* m_ripplePs = nullptr;
     IDirect3DPixelShader9* m_aoPs = nullptr;
     IDirect3DPixelShader9* m_aoBlurPs = nullptr;
+    IDirect3DPixelShader9* m_causticPs = nullptr;
     IDirect3DPixelShader9* m_puddlePs = nullptr;
     IDirect3DPixelShader9* m_ringPs = nullptr;
     IDirect3DPixelShader9* m_reflectionSceneryPs = nullptr;

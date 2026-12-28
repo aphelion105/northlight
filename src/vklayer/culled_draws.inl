@@ -9,12 +9,26 @@ struct CulledDraws {
     std::vector<Draw> draws;
     bool searched=false;
 };
-// Finds the draws of calls[first] and of every other call with the same buffers. Returns the items read. Under objectLock.
+// A cull dispatch can target a subrange of a shared output buffer. Require
+// whole, aligned output slots before using the draw's command and count IDs.
+bool cullOutputSlot(const ReplayIndirect& call,const SetBinding& args,const SetBinding& counts,
+                    uint64_t& key,uint32_t& limit){
+    constexpr VkDeviceSize stride=sizeof(VkDrawIndexedIndirectCommand);
+    if(!call.max||call.args!=args.buffer||call.count!=counts.buffer||
+       call.argsOffset<args.offset||call.countOffset<counts.offset)return false;
+    const auto command=call.argsOffset-args.offset,count=call.countOffset-counts.offset;
+    if(command%stride||count%4||command/stride>UINT32_MAX||count/4>UINT32_MAX||
+       count>counts.range||counts.range-count<4||command>=args.range)return false;
+    limit=uint32_t(std::min<VkDeviceSize>(call.max,(args.range-command)/stride));
+    key=uint64_t(count/4)<<32|uint32_t(command/stride);
+    return limit!=0;
+}
+// Find calls sharing the same cull descriptors. Returns items read. Under objectLock.
 uint32_t readCulledDraws(Device* dev,std::vector<CulledDraws>& calls,size_t first){
     constexpr VkDeviceSize ItemStride=64;
     constexpr uint32_t MaxItems=8192;   // this frame's items come first, older frames' after them
     const auto& wanted=*calls[first].call;
-    for(auto& item:calls)if(item.call->args==wanted.args&&item.call->count==wanted.count)item.searched=true;
+    calls[first].searched=true;
     const SetBinding *items=nullptr,*args=nullptr,*counts=nullptr;
     const auto matches=[&](VkDescriptorSet handle){
         const auto set=dev->sets.find(handle);
@@ -25,7 +39,8 @@ uint32_t readCulledDraws(Device* dev,std::vector<CulledDraws>& calls,size_t firs
             if(b.binding==1&&b.buffer==wanted.args)args=&b;
             if(b.binding==2&&b.buffer==wanted.count)counts=&b;
         }
-        return items&&args&&counts;
+        uint64_t key;uint32_t limit;
+        return items&&args&&counts&&cullOutputSlot(wanted,*args,*counts,key,limit);
     };
     auto& known=dev->pointCubes.cullSets;
     if(std::none_of(known.begin(),known.end(),matches)){
@@ -36,9 +51,13 @@ uint32_t readCulledDraws(Device* dev,std::vector<CulledDraws>& calls,size_t firs
     }
     std::unordered_map<uint64_t,size_t> slots;
     for(size_t i=first;i<calls.size();++i){
-        const auto& in=*calls[i].call;
-        if(in.args!=wanted.args||in.count!=wanted.count||in.argsOffset<args->offset||in.countOffset<counts->offset||!in.max)continue;
-        slots[uint64_t((in.countOffset-counts->offset)/4)<<32|uint32_t((in.argsOffset-args->offset)/sizeof(VkDrawIndexedIndirectCommand))]=i;
+        auto& item=calls[i];
+        if(i!=first&&item.searched)continue;
+        uint64_t key;uint32_t limit;
+        if(!cullOutputSlot(*item.call,*args,*counts,key,limit))continue;
+        item.searched=true;
+        item.limit=std::min(item.limit,limit);
+        slots[key]=i;
     }
     // The game writes these items into write-combined memory, so they are read a page at a time.
     constexpr uint32_t PageItems=64;
@@ -61,7 +80,7 @@ uint32_t readCulledDraws(Device* dev,std::vector<CulledDraws>& calls,size_t firs
         if(slot==slots.end())continue;
         auto& item=calls[slot->second];
         item.draws.push_back(draw);
-        if(item.draws.size()>=std::min(item.limit,item.call->max))slots.erase(slot);
+        if(item.draws.size()>=item.limit)slots.erase(slot);
     }
     return i;
 }

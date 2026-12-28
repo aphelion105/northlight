@@ -61,7 +61,8 @@ void layerSettingsStartup() {
     }
     try {
         const auto root = settingsRoot();
-        L.shimmerModels=loadShimmerModels(root);
+        L.shimmerModels=NorthlightHeat::loadModels(root);
+        if(!L.shimmerModels)logf("Heat shimmer: missing or invalid northlight-heat-shimmer.json, model shimmer disabled");
         std::error_code ec;
         std::filesystem::create_directories(root, ec);
         bool had[2];

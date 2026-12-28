@@ -422,11 +422,12 @@ float3 SurfaceFromBelow(float2 pixel, float3 hit, float3 direction, float distan
 }
 
 // The bottom seen while swimming gets the same caustics as seen from above (not under slime).
-float3 WithCaustics(float3 color, float3 spot, float4 level)
+float3 WithCaustics(float2 pixel, float3 color, float3 spot, float4 level)
 {
     if (UnderSlime() || level.g < 0.5)
         return color;
-    return color + color * CausticsAt(spot, level.r - spot.z, level.r, cGroundInfo.w) * cSunColor.rgb;
+    float reaches = CausticFacing(pixel);
+    return color + color * reaches * CausticsAt(spot, level.r - spot.z, level.r, cGroundInfo.w) * cSunColor.rgb;
 }
 
 float4 main(float2 pixel : VPOS) : COLOR0
@@ -470,11 +471,12 @@ float4 main(float2 pixel : VPOS) : COLOR0
             // Debug: where the view crosses the surface, show the captured scene beyond it, untouched.
             if (ShowBeyondSurface())
                 return float4(tex2Dlod(sSceneBefore, float4(uv, 0, 0)).rgb, 1.0);
-            float3 sceneSeen = Absorbed(WithCaustics(tex2Dlod(sSceneBefore, float4(uv, 0, 0)).rgb, camera + direction *
-                                                     sceneDistance, level), sceneDistance, waterColor);
             float3 surfaceWater = WaterColorAlong(direction, toSurface, depthBelow);
             float3 surfaceSeen =
                 SurfaceFromBelow(pixel, camera + direction * toSurface, direction, toSurface, depthBelow, surfaceWater, baseNormal, IsTrueSky(raw));
+            // Keep the refracted scene out of the ship wake loop on SM3.
+            float3 sceneSeen = Absorbed(WithCaustics(pixel, tex2Dlod(sSceneBefore, float4(uv, 0, 0)).rgb, camera + direction *
+                                                     sceneDistance, level), sceneDistance, waterColor);
             float join = saturate((sceneDistance - toSurface) / kWaterlineBlend);
             float3 seenUp = lerp(sceneSeen, surfaceSeen, join);
 #ifdef SHARED_UNDERWATER_FOAM
@@ -487,7 +489,7 @@ float4 main(float2 pixel : VPOS) : COLOR0
             return ShowPaths() ? Traced(seenUp, float3(join, 0, 1.0 - join)) : float4(seenUp, 1.0);
         }
     }
-    float3 seen = Absorbed(WithCaustics(color, camera + direction * sceneDistance, level), sceneDistance, waterColor);
+    float3 seen = Absorbed(WithCaustics(pixel, color, camera + direction * sceneDistance, level), sceneDistance, waterColor);
     return ShowPaths() ? Traced(seen, float3(0, 0, 0.2 + 0.8 * Shallowness(direction, sceneDistance, depthBelow)))
                        : float4(seen, 1.0);
 }

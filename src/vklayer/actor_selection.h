@@ -14,6 +14,7 @@
 #include "../replay/palette_root.h"
 #include "../replay/replay_shadow_policy.h"
 #include "../shadows/actor_shadow_map.h"
+#include "../shadows/actor_shadow_bias.h"
 #include "../shadows/actor_shadow_selection.h"
 
 // Skinned caster selection for the Vulkan layer: D3D9's NorthlightActorShadowSelection::choose (radius, memory
@@ -88,6 +89,9 @@ constexpr float DetailRootMargin=2.f;
 struct IndirectCommand {std::uint32_t instances=0,firstInstance=0;};
 inline IndirectCommand indirectCommand(const unsigned char* bytes,bool indexed){
     IndirectCommand c;
+    std::uint32_t elements;
+    std::memcpy(&elements,bytes,4);
+    if(!elements)return c; // an empty command may retain an old firstInstance
     std::memcpy(&c.instances,bytes+4,4);
     std::memcpy(&c.firstInstance,bytes+(indexed?16:12),4);
     return c;

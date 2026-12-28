@@ -14,6 +14,8 @@
 #include "water_fog_range.h"
 #include "d3d11_liquid_tiles.h"
 #include "d3d11_water_ground.h"
+#include "../water/caustic_projection.h"
+#include "TideglassCausticBounce.h"
 #include "d3d11_water_mirror.h"
 #include "d3d11_water_program.h"
 #include "d3d11_water_contacts.h"
@@ -34,6 +36,7 @@
 
 namespace nl11 {
 struct LiquidTargets {
+    Texture magmaDepth;
     Texture coverage,nearest,before,after,detail,slopes,shaded;
     Texture reflection,hit,shoreReflection;
     Texture halo,haloSamples,medium,mediumScratch;
@@ -151,7 +154,9 @@ struct Water {
     ConfigFile settings;
     LiquidTargets targets;
     ComPtr<ID3D11PixelShader> depth,samples;
-    ComPtr<ID3D11BlendState> nearest,rgb,add,slimeBlend;
+    ComPtr<ID3D11BlendState> nearest,rgb,add,slimeBlend,bounceBlend;
+    WaterProgram bounce;
+    ComPtr<ID3D11ShaderResourceView> causticMaps[2];
     struct Coverage {ComPtr<ID3D11Query> query;bool waiting=false;UINT64 visible=0;};
     Coverage coverage[unsigned(LiquidSurface::Fel)+1];
     Coverage regionalCoverage;
@@ -184,6 +189,8 @@ struct Water {
         if (FAILED(device->CreateBlendState(&blend,&nearest))) return false;
         rt.BlendOp=rt.BlendOpAlpha=D3D11_BLEND_OP_ADD;rt.RenderTargetWriteMask=7;
         if (FAILED(device->CreateBlendState(&blend,&add))) return false;
+        rt.SrcBlend=D3D11_BLEND_DEST_COLOR;
+        if (FAILED(device->CreateBlendState(&blend,&bounceBlend)) || !bounce.init(device,bytes_TideglassCausticBounce)) return false;
         rt.SrcBlend=D3D11_BLEND_SRC_ALPHA;rt.DestBlend=D3D11_BLEND_INV_SRC_ALPHA;
         if (FAILED(device->CreateBlendState(&blend,&slimeBlend))) return false;
         rt.BlendEnable=FALSE; rt.RenderTargetWriteMask=7;
@@ -197,6 +204,7 @@ struct Water {
             SUCCEEDED(device->CreatePixelShader(bytes_WaterSamples,sizeof bytes_WaterSamples,nullptr,&samples));
     }
     void observe(const char *world,const float *eye) {
+        causticMaps[0].Reset();causticMaps[1].Reset();
         using namespace NorthlightTideglassX64;
         if (map!=world) { wakes.reset(); contacts.reset();splashes.packets.clear(); scenery.reset(); actors.reset(); skyRead=-1; air.capturedAt=0; lastWaterDraw=0; map=world; }
         const auto now=GetTickCount64();
@@ -284,12 +292,56 @@ struct Water {
         ctx->OMSetRenderTargets(1,&color,worldDepth);
         return true;
     }
+    void drawCaustics(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &renderer,ID3D11RenderTargetView *color,
+                      const float (*world)[4],const NorthlightWmoContext::Lighting &sky,const NorthlightWeather::State &weather,
+                      const std::shared_ptr<const NorthlightGI::BVH> &geometry,ID3D11ShaderResourceView *nearMap,
+                      ID3D11ShaderResourceView *farMap) {
+        const auto &cfg=settings.Get();
+        if (!cfg.enable || cfg.caustics<=0 || !nearMap || !farMap) return;
+        causticMaps[0]=nearMap;causticMaps[1]=farMap;
+        if (!cfg.surface || submerged() || !liquids.window.cells || !bounce.shader) return;
+        float c[256][4]{};
+        if (!ground.update(dev,ctx,map,world[6],liquids.window,geometry,c)) return;
+        auto &t=renderer.targets;
+        auto *depthView=t.samples.Count>1?t.resolved.srv.Get():t.depth.srv.Get();
+        if (!depthView) return;
+        const float n=world[0][2],f=world[0][3],span=1/world[2][0],minZ=world[1][3];
+        c[0][2]=float(t.w);c[0][3]=float(t.h);
+        std::copy_n(world[0],2,c[1]);std::copy_n(world[1],2,c[2]);
+        c[3][0]=minZ+span*f/(f-n);c[3][1]=-n*span*f/(f-n);c[3][2]=minZ+span;c[3][3]=1;
+        std::memcpy(c[4],world[3],64);c[8][3]=1;
+        c[9][0]=cfg.testSeconds>=0?cfg.testSeconds:float((GetTickCount64()-startedAt)%3600000)*.001f;
+        const float storm=std::clamp(NorthlightWeather::stormWeight(weather,true),0.f,1.f);
+        const auto light=directionalLight(sky,1-storm);
+        std::copy_n(light.direction,3,c[11]);c[11][3]=light.visibility;
+        c[15][2]=1;c[15][3]=cfg.waveSpeed;c[20][3]=cfg.caustics;
+        std::copy_n(c[26],3,c[57]);
+        for (int i=0;i<2;++i) NorthlightCaustics::projection(c+58+3*i,world[7+4*i],world[6]);
+        c[64][0]=-1;c[64][1]=1;c[64][2]=1;
+        const auto range=NorthlightWater::fogRange(world[25][0],world[25][1],f);
+        c[64][3]=(1-(1-storm)*std::clamp((range.end-200.f)/600.f,0.f,1.f))*cfg.overcastWater;
+        ComPtr<ID3DDeviceContextState> previous;
+        ctx->SwapDeviceContextState(renderer.state.Get(),&previous);ctx->ClearState();
+        const D3D11_VIEWPORT viewport{0,0,float(t.w),float(t.h),0,1};
+        ctx->RSSetViewports(1,&viewport);ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        ctx->VSSetShader(renderer.vs.Get(),nullptr,0);
+        ctx->UpdateSubresource(renderer.constants.Get(),0,nullptr,c,0,0);
+        ctx->PSSetConstantBuffers(0,1,renderer.constants.GetAddressOf());
+        ID3D11SamplerState *samplers[16];std::fill_n(samplers,16,renderer.point.Get());
+        ctx->PSSetSamplers(0,16,samplers);
+        ID3D11ShaderResourceView *inputs[29]={nullptr,depthView,nullptr,nearMap,farMap};
+        inputs[7]=ground.bed.srv.Get();
+        ctx->OMSetRenderTargets(1,&color,nullptr);ctx->OMSetBlendState(bounceBlend.Get(),nullptr,~0u);
+        bounce.bind(ctx,inputs);ctx->Draw(3,0);
+        ctx->ClearState();ctx->SwapDeviceContextState(previous.Get(),nullptr);
+    }
+
     bool compose(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &renderer,ID3D11RenderTargetView *color,
                  const float (*world)[4],const NorthlightWmoContext::Lighting &sky,bool under=false,bool hasSurface=true,
                  const std::shared_ptr<const NorthlightGI::BVH> &geometry={},const float (*skyPalette)[3]=nullptr,
                  const NorthlightWeather::State &weather={},
                  const std::shared_ptr<const NorthlightGI::BVH> &moving={},const LampConstants *selected=nullptr,
-                 bool magmaWritesDepth=false) {
+                 bool magmaWritesDepth=false,bool *heatMask=nullptr) {
         const auto &cfg=settings.Get();
         mirroredFrame=foggedSurface=filteredSurface=underwaterFoamApplied=false;
         underwaterAirWeight=0;
@@ -343,7 +395,7 @@ struct Water {
         const auto style=magma?cfg.slimeStyle:slime?ConfigFile::SlimeStyle(cfg,zone):weathered(ConfigFile::WaterStyle(cfg),c[14],overcast);
         auto surfaceStyle=[&](const LiquidStyle &s,bool isSlime,bool groundReady) {
             set(9,time,s.waveStrength,s.foamStrength,s.clarity);set(10,s.reflection,cfg.specular,s.stockTint,float(cfg.screenReflections));
-            set(15,start,end,palette?1.f:1-storm,s.waveSpeed);colorRow(20,light.colour,1);
+            set(15,start,end,palette?1.f:1-storm,s.waveSpeed);colorRow(20,light.colour,cfg.caustics);
             colorRow(21,s.shallowColor,f);colorRow(22,s.deepColor,s.gradientDepth);
             set(23,cfg.underwaterVisibility,s.foamDepth,s.stockRelief,daylight);
             colorRow(24,s.foamColor,s.foamGlow);set(25,s.surfaceTransmission,s.insideBrightness,s.nearReflection,cfg.reflectionRamp);
@@ -425,6 +477,12 @@ struct Water {
             ctx->OMSetRenderTargets(1,targets.nearest.rtv.GetAddressOf(),nullptr); ctx->PSSetShader(renderer.msDepth.Get(),nullptr,0);
             ctx->PSSetShaderResources(0,1,&waterDepth); ctx->Draw(3,0);
             waterDepth=targets.nearest.srv.Get();
+        }
+        if (regular && cfg.caustics>0 && causticMaps[0] && causticMaps[1]) {
+            for (int i=0;i<2;++i) NorthlightCaustics::projection(c+180+3*i,world[7+4*i],world[6]);
+            c[186][0]=1;
+            ID3D11ShaderResourceView *maps[]={causticMaps[0].Get(),causticMaps[1].Get()};
+            ctx->PSSetShaderResources(30,2,maps);
         }
         uploadBoatPaths(ctx,path,transport,c);
         ctx->UpdateSubresource(renderer.constants.Get(),0,nullptr,c,0,0); ctx->PSSetConstantBuffers(0,1,renderer.constants.GetAddressOf());
@@ -570,6 +628,16 @@ struct Water {
             for (int i=0;i<5;++i) inputs[19+i]=lava.layers[i].srv.Get();
             lava.bindSamplers(ctx);
             lavaProgram.bind(ctx,inputs);
+            // Preserve only fragments accepted by the lava shader. Other liquid
+            // batches reuse coverage before the final world image is ready.
+            auto &mask=targets.magmaDepth;
+            if (heatMask && (mask.rtv || mask.create(dev,targets.w,targets.h,DXGI_FORMAT_R32_FLOAT,DXGI_FORMAT_R32_FLOAT,{1,0},true))) {
+                const float farPlane[]={1,1,1,1};
+                if (!*heatMask) ctx->ClearRenderTargetView(mask.rtv.Get(),farPlane);
+                ID3D11RenderTargetView *outputs[]={output,mask.rtv.Get()};
+                ctx->OMSetRenderTargets(2,outputs,nullptr);
+                *heatMask=true;
+            }
         } else {
             auto &standard=slime?slimeProgram:moments?waves.moments:surface;
             auto &highlight=slime?slimeFine:moments?waves.fine:fine;

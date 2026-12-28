@@ -6,12 +6,19 @@ using NorthlightFrameRequirements::make;
 
 int main() {
     NorthlightQuality::Settings q;
-    q.localLights=q.contactAO=q.weather=q.celestialEffects=0;
+    q.localLights=q.contactAO=q.weather=q.celestialEffects=q.heatShimmerLava=q.heatShimmerBurningScenery=0;
     NorthlightEffectSwitches::Settings effects{false,false,false};
     auto off=make(q,effects,false);
     assert(!off.geometry&&!off.lighting&&!off.modelNormals&&!off.materials);
     assert(off.screenGroups()==1&&off.geometryGroups()==0);
     assert(!off.waterMask&&!off.sky);
+    q.heatShimmerLava=1;
+    auto lava=make(q,effects,false);
+    assert(lava.waterMask&&!lava.local&&!lava.lighting&&!lava.geometry);
+    q.heatShimmerLava=0;q.heatShimmerBurningScenery=1;
+    auto fires=make(q,effects,false);
+    assert(!fires.waterMask&&!fires.local&&!fires.lighting&&!fires.geometry);
+    q.heatShimmerBurningScenery=0;
     q.skyClouds=1;
     auto clouds=make(q,effects,false);
     assert(!clouds.sky&&!clouds.geometry&&!clouds.fog&&!clouds.waterMask);
@@ -84,13 +91,14 @@ int main() {
     assert(!make(q,effects,false).local);
 
     // Evaluate each consumer alone and alongside every other consumer.
-    for(unsigned mask=0;mask<512;++mask){
+    for(unsigned mask=0;mask<2048;++mask){
         NorthlightQuality::Settings input;
         input.giStrength=input.localLightLimit=input.shadowProvider=input.skyCloudCoverage=1;
         input.gi=bool(mask&1);input.worldShadows=bool(mask&2);input.worldFog=bool(mask&4);
         input.contactAO=bool(mask&8);input.weather=bool(mask&16);input.localLights=bool(mask&32);
         input.autoBump=bool(mask&64);input.celestialEffects=bool(mask&128);input.skyClouds=bool(mask&256);
         input.nightBrightness=input.auroraStrength=0;
+        input.heatShimmerLava=bool(mask&512);input.heatShimmerBurningScenery=bool(mask&1024);
         assert(NorthlightQuality::pipelineWork(input)==bool(mask&~256u));
         auto plan=make(input,{bool(input.gi),bool(input.worldShadows),bool(input.worldFog)},input.autoBump);
         assert(plan.probes==input.gi&&plan.shadows==input.worldShadows&&plan.fog==input.worldFog);

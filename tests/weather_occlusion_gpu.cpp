@@ -75,6 +75,46 @@ int main(int argc,char** argv){
     unsigned exteriorChanges[2]={},foregroundChanges=0;
     {
     NorthlightSurfaceRenderer surface(d);
+    // Vertical stripes reveal subpixel displacement. Check foreground occlusion,
+    // a hot versus an ordinary liquid, and the protected name stencil.
+    {
+        IDirect3DTexture9* copy=nullptr;IDirect3DSurface9* scene=nullptr;
+        ok(d->CreateTexture(W,H,1,D3DUSAGE_RENDERTARGET,D3DFMT_A8R8G8B8,D3DPOOL_DEFAULT,&copy,nullptr));
+        ok(copy->GetSurfaceLevel(0,&scene));
+        const float inverse[]={1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1},projection[]={1,1,1};
+        const auto view=NorthlightLocalLightScissor::view(inverse,projection,.1f,1,W,H);
+        NorthlightHeat::Models models;
+        models.fixed.push_back({"Azeroth",{0,0,4},1});
+        for(unsigned mode=0;mode<4;++mode){
+            Image depth{W,H,D3DFMT_R32F,4,std::vector<unsigned char>(W*H*4)};
+            Image liquid{W,H,D3DFMT_G32R32F,8,std::vector<unsigned char>(W*H*8)};
+            for(unsigned at=0;at<W*H;++at){
+                const float raw=mode==1?.5f:1.f;
+                const float surfaceMask[]={4.f,mode==2?2.f:1.f};
+                std::memcpy(depth.pixels.data()+at*4,&raw,4);
+                if(at/W==H/2)std::memcpy(liquid.pixels.data()+at*8,surfaceMask,8);
+            }
+            auto* z=texture(d,depth);auto* mask=texture(d,liquid);
+            for(unsigned x=0;x<W;++x){
+                const RECT column={LONG(x),0,LONG(x+1),LONG(H)};
+                ok(d->ColorFill(target,&column,x%2?0x78101010:0x78efefef));
+            }
+            const auto before=readPixels();
+            NorthlightHeat::Frame heat(view,.1f,100,0,1,1,mode>=2,&models);
+            if(mode<2)heat.add(&models,{},"Azeroth",nullptr);
+            ok(d->BeginScene());
+            assert(surface.shimmer(target,copy,scene,z,nullptr,false,mask,nameDepth,heat));
+            ok(d->EndScene());
+            const auto after=readPixels();
+            assert((before!=after)==(mode==0||mode==2));
+            for(unsigned at=0;at<W*H;++at){
+                assert((after[at]>>24)==(before[at]>>24));
+                if(at%W<W/4)assert(after[at]==before[at]);
+            }
+            drop(z);drop(mask);
+        }
+        drop(scene);drop(copy);
+    }
     for(unsigned snow=0;snow<2;++snow)for(unsigned preset=0;preset<2;++preset)for(unsigned band=0;band<2;++band){
         // WoW partitions world depth (e.g. 0..0.94); both the world band and
         // full-range depth must give exactly the same visibility result.
