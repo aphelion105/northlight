@@ -121,7 +121,7 @@ PACKAGE_FILES = (*LEGACY_PACKAGE_FILES, Path('northlight') / MINIZ_NOTICE)
 
 
 SHIMMER_FILE = 'northlight-heat-shimmer.json'
-DEFAULT_FILES = {**windows.APPEARANCE_FILES, SHIMMER_FILE: 'client-config/' + SHIMMER_FILE}
+DEFAULT_FILES = windows.APPEARANCE_FILES
 PLAYER_APP_FILES = (
     'scripts/package_vulkan_layer.py',
     'northlight_paths.py',

@@ -460,6 +460,7 @@ void main()
     if (hashlib.sha256(surface_source.read_bytes()).hexdigest() != surface_manifest["source_sha256"] or
             hashlib.sha256((shader_root / "lens_coatings.hlsli").read_bytes()).hexdigest() != surface_manifest.get("lens_coatings_sha256") or
             hashlib.sha256((shader_root / "snow_lens.hlsli").read_bytes()).hexdigest() != surface_manifest.get("snow_lens_sha256") or
+            hashlib.sha256((shader_root / "heat_shimmer.hlsli").read_bytes()).hexdigest() != surface_manifest.get("heat_shimmer_sha256") or
             hashlib.sha256((shader_root / "rain_lens.hlsli").read_bytes()).hexdigest() != surface_manifest.get("rain_lens_sha256")):
         raise ValueError(f"{surface_source}: rebuild the surface-effect shaders before translating them")
     entries = [(name, manifest) for name in (*EFFECTS, *ACTOR_AO)] + [(name, world_manifest) for name in WORLD_NORMALS]
@@ -553,6 +554,7 @@ void main()
     sources["TideglassSlime"] = tideglass_glsl("ps_slime_deferred", "TideglassSlime", output=0, column_mask="water",
                                               ripple_plane=True, late_scene_depth=True)
     sources["TideglassRipple"] = tideglass_glsl("ps_ripple", "TideglassRipple", output=0)
+    sources["TideglassCausticBounce"] = tideglass_glsl("ps_caustic_bounce", "TideglassCausticBounce")
     sources["TideglassPuddles"] = tideglass_glsl("ps_puddle", "TideglassPuddles")
     sources["TideglassFxaa"] = tideglass_glsl("ps_fxaa", "TideglassFxaa")
     sources["TideglassRainRing"] = tideglass_glsl("ps_ring", "TideglassRainRing", custom_vertex=True)
@@ -803,6 +805,8 @@ void main()""", 1).replace("void main()\n{", """void main()
     sources["TideglassMagmaHalo"] = tideglass_glsl("ps_lava_halo", "TideglassMagmaHalo", output=0, column_mask="magma", clip_material=False)
     sources["TideglassMagmaHaloColours"] = tideglass_glsl("ps_lava_halo", "TideglassMagmaHaloColours", output=1, column_mask="magma", clip_material=False)
     sources["TideglassMagmaGlow"] = tideglass_glsl("ps_lava_glow", "TideglassMagmaGlow", output=0, column_mask="magma", clip_material=False)
+    sources["HeatShimmer"] = (native_shaders / "NativeHeatShimmer.frag").read_text(encoding="utf-8").replace(
+        '#include "heat_shimmer.hlsli"', (shader_root / "heat_shimmer.hlsli").read_text(encoding="utf-8"))
     sources["WeatherLensVertex"] = (native_shaders / "WeatherLens.vert").read_text(encoding="utf-8")
     sources["StaticSunMapVertex"] = (native_shaders / "StaticSunMap.vert").read_text(encoding="utf-8")
     faces = (native_shaders / "PointShadowFaces.glsl").read_text(encoding="utf-8")

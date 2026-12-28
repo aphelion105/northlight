@@ -168,7 +168,7 @@ void main() {
 #if defined(NORTHLIGHT_VKLAYER_CATALOGUE_SHADOWS)
         float shadow = regs.c[40 + i / 4][i % 4];
         if (shadow >= 0.0)
-            lit = pointVisibility(shadowAtlas, shadowAtlas, -delta + normal * 0.065, lamp.w, int(shadow), false);
+            lit = pointVisibility(shadowAtlas, shadowAtlas, -delta + lightingNormal * 0.065, lamp.w, int(shadow), false);
 #elif !defined(NORTHLIGHT_VKLAYER_CATALOGUE_LIGHTS)
         float shadow = regs.c[8 + i / 4][i % 4];
         if (shadow >= 128.0) {
@@ -178,10 +178,10 @@ void main() {
             if (dot(ray, ray) < pose.w * pose.w) {
                 float weight = 1.0 - smoothstep(0.0625, 0.35, length(lamp.xyz - pose.xyz));
                 lit = mix(1.0, pointVisibility(movingShadowAtlas, movingActorShadowAtlas,
-                    ray + normal * 0.065, pose.w, bank, fract(shadow) > 0.0), weight);
+                    ray + lightingNormal * 0.065, pose.w, bank, fract(shadow) > 0.0), weight);
             }
         } else if (shadow >= 0.0) {
-            lit = pointVisibility(shadowAtlas, actorShadowAtlas, -delta + normal * 0.065,
+            lit = pointVisibility(shadowAtlas, actorShadowAtlas, -delta + lightingNormal * 0.065,
                 lamp.w, int(shadow), fract(shadow) > 0.0);
         }
 #ifdef FLASH_SHADOWS

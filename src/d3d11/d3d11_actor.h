@@ -11,6 +11,7 @@
 #include "ActorMin4.h"
 #include "MergeCasters.h"
 #include "actor_shadow_map.h"
+#include "actor_shadow_bias.h"
 #include "point_light_shadow.h"
 #include "static_shadow_scene.h"
 #include "shadow_pivot.h"
@@ -128,7 +129,7 @@ struct ActorCasters {
     ComPtr<ID3D11Buffer> camera;
     struct Map { ComPtr<ID3D11ShaderResourceView> view; ComPtr<ID3D11DepthStencilView> depth; };
     Map nearMap,fineMap;
-    ComPtr<ID3D11RasterizerState> raster;
+    ComPtr<ID3D11RasterizerState> raster,nearRaster,fineRaster;
     Texture combined,mid,tiles,visibility;
     UINT visibilityWidth=0,visibilityHeight=0;
     bool fineActive=false;
@@ -210,7 +211,11 @@ struct ActorCasters {
     bool init(ID3D11Device *d,bool detail=true,bool points=true) {
         D3D11_BUFFER_DESC cb{}; cb.ByteWidth=14*16; cb.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
         D3D11_RASTERIZER_DESC rs{}; rs.CullMode=D3D11_CULL_NONE; rs.FillMode=D3D11_FILL_SOLID; rs.DepthClipEnable=TRUE;
-        if (detail && initMap(d,fineMap) && mid.create(d,256,256,DXGI_FORMAT_R32_FLOAT,DXGI_FORMAT_R32_FLOAT,{1,0},true) &&
+        if (FAILED(d->CreateRasterizerState(&rs,&raster))) return false;
+        rs.SlopeScaledDepthBias=NorthlightActorShadowMap::slopeBias(false);
+        if (FAILED(d->CreateRasterizerState(&rs,&nearRaster))) return false;
+        rs.SlopeScaledDepthBias=NorthlightActorShadowMap::slopeBias(true);
+        if (detail && SUCCEEDED(d->CreateRasterizerState(&rs,&fineRaster)) && initMap(d,fineMap) && mid.create(d,256,256,DXGI_FORMAT_R32_FLOAT,DXGI_FORMAT_R32_FLOAT,{1,0},true) &&
             tiles.create(d,64,64,DXGI_FORMAT_R32_FLOAT,DXGI_FORMAT_R32_FLOAT,{1,0},true) &&
             SUCCEEDED(d->CreatePixelShader(bytes_ActorMin4,sizeof bytes_ActorMin4,nullptr,&min4)))
             d->CreateGeometryShader(bytes_ActorFineProject,sizeof bytes_ActorFineProject,nullptr,&fineProject);
@@ -222,7 +227,7 @@ struct ActorCasters {
         d->CreatePixelShader(bytes_GrassShadow,sizeof bytes_GrassShadow,nullptr,&grassBlend);
         d->CreatePixelShader(bytes_GrassShadowCutout,sizeof bytes_GrassShadowCutout,nullptr,&grassCutout);
         return initMap(d,nearMap) && SUCCEEDED(d->CreateBuffer(&cb,nullptr,&camera)) &&
-            SUCCEEDED(d->CreateRasterizerState(&rs,&raster)) && SUCCEEDED(d->CreateGeometryShader(bytes_ActorProject,sizeof bytes_ActorProject,nullptr,&project)) &&
+            SUCCEEDED(d->CreateGeometryShader(bytes_ActorProject,sizeof bytes_ActorProject,nullptr,&project)) &&
             SUCCEEDED(d->CreatePixelShader(bytes_MergeCasters,sizeof bytes_MergeCasters,nullptr,&merge)) &&
             combined.create(d,1024,1024,DXGI_FORMAT_R32_FLOAT,DXGI_FORMAT_R32_FLOAT,{1,0},true);
     }
@@ -291,7 +296,7 @@ struct ActorCasters {
             fineRows[4][0]=1; fineRows[4][1]=1.f/NorthlightActorShadowMap::Size; fineRows[4][2]=NorthlightActorShadowMap::Radius;
             if (fineOutput) std::memcpy(fineOutput,fineRows,sizeof fineRows);
             ctx->ClearDepthStencilView(fineMap.depth.Get(),D3D11_CLEAR_DEPTH,1,0);
-        }
+        } else if (fineOutput) fineOutput[4][0]=0;
         std::copy_n(rows[1],3,transform[12]); transform[12][3]=radius;
         ctx->UpdateSubresource(camera.Get(),0,nullptr,transform,0,0);
         ctx->ClearDepthStencilView(nearMap.depth.Get(),D3D11_CLEAR_DEPTH,1,0);
@@ -435,22 +440,27 @@ struct ActorCasters {
     }
     bool capture(Batch &batch,const DrawCall &draw,const char *map,const float *direction,
                  const NorthlightLocalLights::Light *lights,const NorthlightPointShadow::Picks &picks,bool first,
-                 const float *cascadeCenter=nullptr,const CelestialFogLighting *fog=nullptr,const StaticShadow::Snapshot *scene=nullptr) {
+                 const float *cascadeCenter=nullptr,const CelestialFogLighting *fog=nullptr,const StaticShadow::Snapshot *scene=nullptr,
+                 bool primary=true) {
         if (!batch.bind(*this)) return false;
         auto *ctx=batch.state.ctx;
         auto *rows=batch.state.rows;
-        if (first) begin(ctx,rows,map,direction,lights,picks,cascadeCenter,fog,cascadeCenter?nullptr:rows+68,scene);
+        // Both primary and twilight projections use the scene centre. Only the
+        // primary owns the frame's detail matrix and sampling parameters.
+        if (first) begin(ctx,rows,map,direction,lights,picks,cascadeCenter,fog,primary?rows+68:nullptr,scene);
         const bool compact=batch.selectCoverage(*this);
         auto *fine=compact?alphaFine.Get():fineProject.Get();
         ctx->OMSetRenderTargets(0,nullptr,nearMap.depth.Get());
         ctx->GSSetShader(compact?alphaProject.Get():project.Get(),nullptr,0); ctx->GSSetConstantBuffers(0,1,camera.GetAddressOf());
         D3D11_VIEWPORT viewport{0,0,1024,1024,0,1};
-        ctx->RSSetState(raster.Get()); ctx->RSSetViewports(1,&viewport);
+        ctx->RSSetState(batch.state.grass?raster.Get():nearRaster.Get()); ctx->RSSetViewports(1,&viewport);
         draw.submit(ctx);
         if (fineActive) {
+            if (!batch.state.grass) ctx->RSSetState(fineRaster.Get());
             ctx->OMSetRenderTargets(0,nullptr,fineMap.depth.Get()); ctx->GSSetShader(fine,nullptr,0);
             draw.submit(ctx);
         }
+        if (!batch.state.grass && (cubeCount || fogCasters[0].active || fogCasters[1].active)) ctx->RSSetState(raster.Get());
         if (fogCasters[0].active || fogCasters[1].active) {
             ctx->GSSetShader(fine,nullptr,0);
             for (auto &caster:fogCasters) if (caster.active) {
@@ -472,11 +482,11 @@ struct ActorCasters {
         }
         return true;
     }
-    void bindFog(CelestialFogLighting::Source &source,const float (*rows)[4],const float *direction,unsigned draws) const {
+    void bindFog(CelestialFogLighting::Source &source,const float *direction,unsigned draws) const {
         const auto &caster=fogCasters[source.direction[3]>.5f];
         if (fineActive && std::equal(direction,direction+3,source.direction)) {
             source.actorDepth=fineMap.view.Get();source.actorTiles=tiles.srv.Get();
-            std::memcpy(source.actorMatrix,rows[68],sizeof source.actorMatrix);
+            std::memcpy(source.actorMatrix,fineRows,sizeof source.actorMatrix);
         } else if (caster.active) {
             source.actorDepth=caster.map.view.Get();
             std::memcpy(source.actorMatrix,caster.matrix,sizeof source.actorMatrix);

@@ -30,13 +30,13 @@ world = source_text(fp.src('world_renderer.h'))
 assert 'const bool terrainLights=extraTerrain||contains(kTerrainVS,h);' in renderer
 assert 'const bool receiver=m2ShaderFamily(h)==3||world->recognizesWmo(*out)||terrainLights;' in renderer
 assert 'world->registerNativePointShader(*out,receiver?words.data():nullptr,receiver?words.size():0,m2ShaderFamily(h)==3,extraTerrain);' in renderer
-assert 'if(world->equipmentLightsOn())world->captureEquipmentLights(vs,worldDepth);' in renderer
+assert 'if(count&&world->equipmentLightsOn())world->captureEquipmentLights(vs,worldDepth);' in renderer
 capture = world[world.index('    void captureEquipmentLights('):world.index('    unsigned spellLayerSetting()')]
-assert capture.index('equipmentCapture.take(actor,') < capture.index('GetVertexShaderConstantF(17,readBank,11)')
+assert capture.index('equipmentCapture.take(actor,') < capture.index('GetVertexShaderConstantF(Equipment::BankFirst,readBank,Equipment::BankRows)')
 assert 'const bool actor=isSkinnedShader(shader)' in capture
 assert 'equipmentLights.admit(bank,it->second,actor)' in capture
-assert capture.index('ds.p!=mainDepth') < capture.index('GetVertexShaderConstantF(17,readBank,11)')
-assert capture.index('std::isfinite(q[i])') < capture.index('GetVertexShaderConstantF(17,readBank,11)')
+assert capture.index('ds.p!=mainDepth') < capture.index('GetVertexShaderConstantF(Equipment::BankFirst,readBank,Equipment::BankRows)')
+assert capture.index('std::isfinite(q[i])') < capture.index('GetVertexShaderConstantF(Equipment::BankFirst,readBank,Equipment::BankRows)')
 assert 'equipmentLights.output.data()' in world and 'equipmentLights.publish(visualTime(),' in world
 assert 'equipmentLights.observe(values[i],now,' in capture and 'const auto now=visualTime();' in capture
 assert 'GetRenderTargetData' not in capture and 'LockRect' not in capture

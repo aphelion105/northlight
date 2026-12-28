@@ -280,8 +280,9 @@ def main(argv=None):
     if (hashlib.sha256((SHADERS/'surface_effects.hlsl').read_bytes()).hexdigest() != surface_manifest['source_sha256'] or
             hashlib.sha256((SHADERS/'lens_coatings.hlsli').read_bytes()).hexdigest() != surface_manifest.get('lens_coatings_sha256') or
             hashlib.sha256((SHADERS/'snow_lens.hlsli').read_bytes()).hexdigest() != surface_manifest.get('snow_lens_sha256') or
+            hashlib.sha256((SHADERS/'heat_shimmer.hlsli').read_bytes()).hexdigest() != surface_manifest.get('heat_shimmer_sha256') or
             hashlib.sha256((SHADERS/'rain_lens.hlsli').read_bytes()).hexdigest() != surface_manifest.get('rain_lens_sha256')):
-        raise SystemExit('Precipitation shader source differs from offline build.')
+        raise SystemExit('Surface shader source differs from offline build.')
     weather_art = (northlight_paths.GENERATED/'weather_texture_data.h').read_text(encoding='utf-8')
     for name in ('camera-frost.png','snow-flocs.png'):
         expected = hashlib.sha256((SHADERS/'assets'/name).read_bytes()).hexdigest()

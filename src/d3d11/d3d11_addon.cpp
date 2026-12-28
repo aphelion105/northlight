@@ -44,6 +44,7 @@
 #include "d3d11_particle_lights.h"
 #include "d3d11_quest_markers.h"
 #include "d3d11_names.h"
+#include "d3d11_heat_pass.h"
 #include "d3d11_menu_weather_catalog.h"
 #include "d3d11_menu_scene.h"
 #include "d3d11_menu_lighting.h"
@@ -53,14 +54,12 @@ using namespace nl11;
 namespace {
 enum class Shader { Other, Terrain, Model, Actor, Water, Boundary, UI, Magma, RainSplash, WorldGlow, Grass, RainStreak, SnowPoint, DistanceFieldText };
 constexpr GUID shaderClass={0xd24334b2,0xec6f,0x4432,{0xa2,0x5c,0x52,0xc3,0x89,0xe3,0xce,0x71}};
-constexpr GUID bufferRows={0x1afca730,0xb081,0x44e7,{0xac,0x77,0xeb,0x2d,0x58,0xb5,0xa0,0x4e}};
 constexpr GUID weatherTexture={0xb62eb79b,0x26cf,0x4ba7,{0xab,0x3c,0xf5,0x46,0xca,0xca,0x0f,0x18}};
 constexpr GUID shaderFingerprint={0x8bc98e5d,0xaa7b,0x42c8,{0xb7,0x94,0x3f,0xdd,0x81,0xcf,0x96,0x64}};
 constexpr GUID shaderLights={0xc7579096,0xba56,0x4efa,{0x98,0xe4,0x91,0x28,0x8a,0x12,0xa6,0x44}};
 constexpr GUID receiverShader={0x49ccc441,0x18b6,0x4064,{0x91,0xf5,0xa2,0xdb,0x20,0xad,0x61,0xfc}};
 constexpr GUID normalDerivativeId={0x09d0b1c2,0xd730,0x44b7,{0x8e,0xb7,0xd9,0xa0,0x01,0x47,0xe3,0x8a}};
 constexpr GUID receiverPixel={0x70cd4643,0x4a2c,0x49fa,{0x91,0xdd,0xc3,0x0b,0x50,0x71,0xe7,0x94}};
-struct Rows { float c[31][4]; };
 struct ColorChainTimer {
     struct Sample {
         ComPtr<ID3D11Query> disjoint,begin,end;
@@ -140,6 +139,7 @@ struct Frame {
     uint64_t snowPrimitives=0;
     unsigned grassDirectionalDraws=0,grassPointDraws=0;
     unsigned twilightActorDraws[2]{},mergedTwilightActorDraws[2]{};
+    bool heatMask=false;
     bool worldRendered=false,waterFinished=false,lensChecked=false,magmaWritesDepth=false;
     ComPtr<ID3D11ShaderResourceView> fogField;
     NorthlightFogClouds::Frame fogBanks;
@@ -214,6 +214,7 @@ struct __declspec(uuid("4f69c4e8-a53e-4e31-b66c-fb59bc3893eb")) Device {
     bool probeLighting=false;
     std::unique_ptr<Probes> probes;
     std::unique_ptr<Environment> environment;
+    ComPtr<ID3D11PixelShader> heatShader;
     bool reportedGI=false,reportedBanks=false,reportedMirror=false,reportedRings=false,reportedHud=false,reportedBackdrop=false;
     bool reportedHdrEmission=false,reportedHdrSquaredEmission=false;
     bool reportedAuthoredFog=false,reportedLampFog=false;
@@ -254,13 +255,6 @@ void mapConstants(api::device *d,api::resource res,uint64_t offset,uint64_t size
 void unmapConstants(api::device *d,api::resource res) {
     if (d->get_api()==api::device_api::d3d11 && res.handle)
         ConstantRing::unmap(reinterpret_cast<ID3D11Buffer *>(res.handle));
-}
-bool constantRows(ID3D11Buffer *buffer,UINT first,UINT count,Rows &rows) {
-    if (!buffer || !count) return false;
-    UINT size=sizeof rows;
-    if (!first && SUCCEEDED(buffer->GetPrivateData(bufferRows,&size,&rows))) return true;
-    const auto ring=ConstantRing::find(buffer);
-    return ring && ring->read(first,count,&rows,sizeof rows);
 }
 bool vertexRows(ID3D11DeviceContext1 *ctx,Rows &rows) {
     ComPtr<ID3D11Buffer> buffer;
@@ -631,6 +625,14 @@ void loadSwapchain(api::swapchain *chain,const SettingsOverlay *panel) {
     s->fogForever=NorthlightQuality::foreverCelestial(appearanceQuality);
     if (s->enabled) s->environment=std::make_unique<Environment>(NorthlightFiles::pathUtf8(root/"world-cache"),
         setting(L"LocalLights",1)?std::clamp(setting(L"LocalLightLimit",64),0,128):0,s->worldFog);
+    if (s->environment) {
+        auto &env=*s->environment;
+        env.heat=NorthlightHeat::options(appearanceQuality);
+        env.models=NorthlightHeat::loadModels(root);
+        if ((env.heat.lava || (env.models && env.heat.fires())) &&
+            FAILED(d->CreatePixelShader(bytes_HeatShimmer,sizeof bytes_HeatShimmer,nullptr,&s->heatShader)))
+            log::message(log::level::warning,"Northlight D3D11 heat shimmer shader unavailable");
+    }
     if (s->environment) s->environment->heatEnabled=s->weather && (s->weather->strength[1]>0 || s->weather->frostStrength>0);
     if (s->environment && s->worldFog) {
         s->environment->authoredFog=bool(s->sky);
@@ -918,13 +920,13 @@ void textures(api::command_list *cmd,api::shader_stage stage,api::pipeline_layou
 bool update(api::device *d,const void *data,api::resource res,uint64_t offset,uint64_t size) {
     if (d->get_api()!=api::device_api::d3d11 || !res.handle || !data) return false;
     auto *s=d->get_private_data<Device>();
-    const bool constant=offset==0 && size>=sizeof(Rows);
+    const bool constant=offset<sizeof(Rows) && size;
     if (!constant && (!s || !s->questMarkers)) return false;
     auto *buffer=reinterpret_cast<ID3D11Buffer *>(res.handle);
     D3D11_BUFFER_DESC desc;
     buffer->GetDesc(&desc);
     if (constant && desc.BindFlags==D3D11_BIND_CONSTANT_BUFFER && (desc.ByteWidth==256*16 || desc.ByteWidth==1024*16))
-        buffer->SetPrivateData(bufferRows,sizeof(Rows),data);
+        updateRows(buffer,data,offset,size);
     else if (s && s->questMarkers)
         QuestMarkers::upload(buffer,desc,data,offset,size);
     return false;
@@ -1392,6 +1394,26 @@ void observeWorld(Device &s) {
     if (s.actorGeometry && frame.hasScene && frame.camera && !s.settings.debug)
         s.actorGeometry->startFrame(ctx,frame.scene.map,GetTickCount64());
 }
+void drawHeatShimmer(Device &s) {
+    auto &frame=s.frame;
+    auto &renderer=s.contact;
+    auto &env=*s.environment;
+    const auto &t=renderer.targets;
+    const auto &c=frame.world;
+    const auto view=NorthlightLocalLightScissor::view(c[3],c[1],c[0][2],NorthlightAtmosphere::LampNear,t.w,t.h);
+    const float seconds=frame.heatMask && s.water->settings.Get().testSeconds>=0?s.water->settings.Get().testSeconds:
+        float((GetTickCount64()-s.startedAt)%3600000)*.001f;
+    NorthlightHeat::Frame heat(view,c[0][2],c[0][3],c[1][3],c[1][3]+1.f/c[2][0],seconds,frame.heatMask,env.models.get());
+    heat.add(env.models.get(),env.heat,frame.scene.map,env.resident.map==frame.scene.map?&env.resident.heatFires:nullptr);
+    if (!heat.active() || !t.scene.srv) return;
+    const bool ms=t.samples.Count>1;
+    auto *names=s.names?s.names->labels.view(frame.color.Get(),frame.depth.Get()):nullptr;
+    auto *other=frame.heatMask && (s.water->material==LiquidSurface::Water || s.water->material==LiquidSurface::Slime)?
+        (ms?s.water->targets.nearest.srv.Get():s.water->targets.coverage.srv.Get()):nullptr;
+    renderHeatShimmer(s.context.Get(),renderer,frame.color.Get(),s.heatShader.Get(),heat,
+                      frame.heatMask?s.water->targets.magmaDepth.srv.Get():nullptr,names,other);
+}
+
 void finishSurface(Device *s) {
     auto &frame=s->frame;
     const auto &cfg=s->water->settings.Get();
@@ -1400,7 +1422,9 @@ void finishSurface(Device *s) {
     const bool surface=s->water->compose(s->device.Get(),s->context.Get(),s->contact,frame.color.Get(),frame.world,frame.sky,false,true,
                      s->probes?s->probes->sceneFor(frame.scene.map):nullptr,
                      s->sky && s->sky->map==frame.scene.map && s->sky->lighting.skyValid?s->sky->lighting.sky.color:nullptr,weather,
-                     s->actorGeometry?s->actorGeometry->sceneFor(frame.scene.map):nullptr,&frame.lamps,frame.magmaWritesDepth);
+                     s->actorGeometry?s->actorGeometry->sceneFor(frame.scene.map):nullptr,&frame.lamps,frame.magmaWritesDepth,
+                     s->heatShader && s->environment->heat.lava && (!s->environment->models || s->environment->models->lavaDistance>0)?
+                         &frame.heatMask:nullptr);
     const auto kind=s->water->material;
     const auto visible=s->water->coverage[unsigned(kind)].visible;
     if (surface && s->water->filteredSurface && visible && !s->reportedFilteredWater) {
@@ -1629,7 +1653,7 @@ void apply(Device &s) {
                 source.previousWeight=directionWeight[3];
             }
             if (source.farMap && frame.actorDraws)
-                s.actors->bindFog(source,frame.world,frame.shadowDirection,frame.actorDraws);
+                s.actors->bindFog(source,frame.shadowDirection,frame.actorDraws);
         }
         if (shadow && frame.pointPicks.count) {
             s.context->ClearState();
@@ -1722,6 +1746,9 @@ void apply(Device &s) {
         ColorChainTimer::end(s.context.Get(),*colorSample,colorRendered,s.contact.intermediateColorCopies);
     if (colorRendered) {
         frame.worldRendered=true;
+        if (s.water && shadow && frame.hasScene && frame.camera && frame.hasSky && !s.settings.debug)
+            s.water->drawCaustics(s.device.Get(),s.context.Get(),s.contact,frame.color.Get(),frame.world,light,weather,
+                s.probes?s.probes->sceneFor(frame.scene.map):nullptr,nearMap,s.shadows->view(1));
         if (shadow) {
             unsigned surfaces=0,fogSources=0;float prior=0;
             for (unsigned i=0;i<(frame.dualSurface?3u:1u);++i) {
@@ -2044,6 +2071,7 @@ void finishBackdrop(Device &s) {
         s.hdr->process(s.device.Get(),s.context.Get(),s.contact,frame.backdropColor.Get(),true);
 }
 bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
+    if (!call.count || !call.instances) return false;
     auto *s=cmd->get_device()->get_private_data<Device>();
     if (!s || !s->ready || !s->enabled ||
         reinterpret_cast<ID3D11DeviceContext *>(cmd->get_native())->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE) return false;
@@ -2322,7 +2350,7 @@ bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
                 if (color==backdrop.color && depth==backdrop.depth)
                     s->context->VSGetConstantBuffers1(0,1,&buffer,&offset,&constantCount);
             }
-            const unsigned slots=constantCount>=28 && constantRows(buffer.Get(),offset,constantCount,rows)?s->nativeSlots:0;
+            const unsigned slots=constantCount>=NorthlightEquipmentLights::BankEnd && constantRows(buffer.Get(),offset,constantCount,rows)?s->nativeSlots:0;
             if (s->menuLighting && s->menuLighting->capture(s->device.Get(),s->context.Get(),backdrop,call,
                 !backdrop.casterDraws,slots?buffer.Get():nullptr,rows,slots,constantCount,offset))
                 ++backdrop.casterDraws;
@@ -2425,6 +2453,8 @@ bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
                 s->reportedMedium|=observedAir;
             }
         }
+        if (s->heatShader && frame.worldRendered && frame.camera && frame.hasScene && !s->settings.debug &&
+            s->submersion.scale()>=.9f) drawHeatShimmer(*s);
         if (frame.worldRendered && frame.camera && frame.hasScene && s->weather && s->probes && !s->settings.debug &&
             s->submersion.scale()>=.9f &&
             s->weather->render(s->device.Get(),s->context.Get(),s->contact,frame.color.Get(),frame.world,
@@ -2587,7 +2617,7 @@ bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
                 }
                 if (auto *casters=s->twilightActors[body].get(); casters &&
                     casters->capture(batch,call,frame.scene.map,
-                        direction,nullptr,{},!frame.twilightActorDraws[body],frame.scene.pose)) ++frame.twilightActorDraws[body];
+                        direction,nullptr,{},!frame.twilightActorDraws[body],frame.scene.pose,nullptr,nullptr,false)) ++frame.twilightActorDraws[body];
             }
         }
     }
@@ -2650,7 +2680,7 @@ bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
         Rows values{};
         s->context->OMGetRenderTargets(0,nullptr,&depth);
         s->context->VSGetConstantBuffers1(0,1,&buffer,&nativeFirst,&nativeCount);
-        if (depth==frame.depth && nativeCount>=28 && constantRows(buffer.Get(),nativeFirst,nativeCount,values)) {
+        if (depth==frame.depth && nativeCount>=NorthlightEquipmentLights::BankEnd && constantRows(buffer.Get(),nativeFirst,nativeCount,values)) {
             static const std::vector<NorthlightLocalLights::Light> empty;
             const auto &fixed=s->environment && s->environment->resident.map==frame.scene.map?s->environment->resident.lamps:empty;
             s->nativeLights.observe(values,s->nativeSlots,frame.world,fixed);

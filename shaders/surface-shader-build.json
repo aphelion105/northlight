@@ -1,8 +1,9 @@
 {
-  "source_sha256": "4aba6d6f27314cc7df4337e0d8984b32e31d35d0ea0980a3cff8ca260d13b8f0",
+  "source_sha256": "b0eaef2d6c0c8fb6cc431bb152af13e5901edf32650e3e133c037923b40cbee9",
   "target": "ps_3_0",
   "lens_coatings_sha256": "aae9325493f5de81f6b0c7758d17886b9875555090be380da267634ed3525deb",
   "snow_lens_sha256": "dc56ecdba3d70ec01a43cae75fc4ea1a346d32ffafcb2d13a081366c84840f71",
+  "heat_shimmer_sha256": "84163f1f082ca871f1ed252647736fff8003b49c4d30d0f6115c86735d6d7298",
   "rain_lens_sha256": "293376f4ae2c953e8e26aa5f43bada97815f6a31a6211b69346bbcaea56cdd27",
   "compiler": "Microsoft d3dcompiler_47 10.0.26100.9457 IEEE strict",
   "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
@@ -242,6 +243,40 @@
         "texldl": 4,
         "rcp": 1,
         "cmp": 1
+      }
+    },
+    "HeatShimmer": {
+      "bytes": 5412,
+      "sha256": "977831b038b4c3fdd5cbdc0d65d7c37bd3a47467da9f1be97ffb6339648042fe",
+      "static_instruction_slots": 350,
+      "temporary_registers": 9,
+      "samplers": [
+        0,
+        3,
+        6,
+        7
+      ],
+      "instructions": {
+        "add": 89,
+        "mul": 57,
+        "mov": 18,
+        "texldl": 9,
+        "rcp": 9,
+        "cmp": 56,
+        "if": 4,
+        "min": 1,
+        "rep": 3,
+        "frc": 11,
+        "break": 2,
+        "endif": 4,
+        "max": 2,
+        "endrep": 3,
+        "else": 2,
+        "dp2add": 5,
+        "rsq": 1,
+        "dp4": 1,
+        "texkill": 3,
+        "sincos": 4
       }
     }
   }

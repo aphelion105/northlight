@@ -3,7 +3,7 @@
     "shadow_transition.hlsl": "e960ec24bcca5a0f49149afe1f49fdc6fcfaecd983b72f712782a4fd0386833f",
     "world_effects.hlsl": "96755882560c3a83d5c4c2d480e18284476f4a3f8fc2a58dd81dd22f94bfa499",
     "world_effects_fog_entries.hlsl": "ed63de557fd32398b4a16c008190469bdb411c9517d3a02eaa979cb680ad3a9b",
-    "world_effects_shadow_casters.hlsl": "1010ce53aa18acfa30f67ba59f4e68613b2223de21b4242ac551cfc37be538b9",
+    "world_effects_shadow_casters.hlsl": "d81b0a6f6257455b0db82a59800799247e808ad87d5783896f7bfdca5818fdd7",
     "world_effects_composite.hlsl": "39ad91a3be0f3e2ee928fceb7b88a7a501c669e0908b4fb6b131e646ecabb648",
     "world_effects_haze.hlsl": "af41980be48c82153781b257c8a76ed6922a0837583c1dbdb4b1e4d518a0ba52",
     "world_effects_transfer.hlsl": "568023960ee8cde643798f14f07c133817d442dd2b16d86ce2de00b91931c3db",

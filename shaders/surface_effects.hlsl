@@ -160,3 +160,29 @@ float4 FrostVignette(float2 uv:TEXCOORD0):COLOR0 {
 float4 SandLens(float2 uv:TEXCOORD0):COLOR0 {
     return dustCoating(uv,Lens.z,Coating.y,saturate(Lens.w),Coating.zw);
 }
+
+float4 heatScreen : register(c13);
+float4 heatMapping : register(c14);
+float4 heatControl : register(c15);
+float4 heatRanges : register(c16);
+float4 heatFires[8] : register(c17);
+float4 heatFraction[2] : register(c25);
+sampler2D HeatCoverage : register(s6);
+sampler2D HeatLiquid : register(s7);
+
+float heatDepth(float2 p) {return tex2Dlod(FinalDepth,float4(p*heatScreen.zw,0,0)).r;}
+float heatMagma(float2 p) {
+    float2 m=tex2Dlod(HeatLiquid,float4(p*heatScreen.zw,0,0)).rg;
+    return m.g>1.5 ? m.r : 0;
+}
+bool heatProtected(float2 p) {
+    float4 uv=float4(p*heatScreen.zw,0,0);
+    float4 mask=tex2Dlod(HeatCoverage,uv);
+    float liquid=tex2Dlod(HeatLiquid,uv).g;
+    return (heatControl.z>0 && (any(mask.rg>0) || (heatControl.z>1 && any(mask.ba>0)))) ||
+           (heatControl.y>0.5 && liquid>0 && liquid<=1);
+}
+#include "heat_shimmer.hlsli"
+float4 HeatShimmer(float2 pixel:VPOS):COLOR0 {
+    return tex2Dlod(LensScene,float4(heatSample(pixel+0.5),0,0));
+}

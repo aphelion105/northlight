@@ -142,6 +142,8 @@ struct SettingsOverlay : Index::PanelUI {
         // Keep only the backend capability list here. Labels and destinations
         // come from the same catalog as the standalone and source-linked hosts.
         const auto supported=Index::words(
+            "HeatShimmerCampfires HeatShimmerForges HeatShimmerBonfires HeatShimmerBurningScenery "
+            "HeatShimmerVolcanic HeatShimmerBraziers HeatShimmerLava "
             "Effects GI GIStrength ContactAO AOStrength LocalLights PointShadows WorldShadows ContactShadows ShadowStrength "
             "ActorShadows DisableOriginalTerrainShadows BlobShadows BlobShadowStrength AutoBump AutoBumpStrength "
             "AutoCavity AutoCavityStrength AutoMaterialOcclusionDistance SpellFog Weather RainLens SnowLens "

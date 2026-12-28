@@ -217,6 +217,9 @@ public:
     bool AmbientOcclusion(IDirect3DDevice9* d, IDirect3DTexture9* t, IDirect3DSurface9* z,
                           const FrameInputs& in, const Config& cfg)
     { FrameDiagnostics::Scope profile(m_diagnostics,FrameDiagnostics::Ambient);GpuScope gpu(m_externalTimer?nullptr:m_timer,GpuTimer::AmbientOcclusion);return t && z && Apply(d, &Renderer::AmbientOcclusion, t, z, in, Effective(cfg)); }
+    bool CausticBounce(IDirect3DDevice9* d, IDirect3DTexture9* t, IDirect3DSurface9* z,
+                       const FrameInputs& in, const Config& cfg)
+    { return t && z && Apply(d, &Renderer::CausticBounce, t, z, in, Effective(cfg)); }
     bool Puddles(IDirect3DDevice9* d, IDirect3DTexture9* t, IDirect3DSurface9* z,
                  const FrameInputs& in, const Config& cfg)
     { FrameDiagnostics::Scope profile(m_diagnostics,FrameDiagnostics::Puddles);GpuScope gpu(m_externalTimer?nullptr:m_timer,GpuTimer::Puddles);return t && z && Apply(d, &Renderer::Puddles, t, z, in, Effective(cfg)); }

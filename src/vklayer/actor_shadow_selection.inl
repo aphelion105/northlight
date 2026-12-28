@@ -56,11 +56,6 @@ struct ActorCpuTimer {
     }
 };
 
-const unsigned char* actorBinding(Device* dev,const SetBinding& binding,VkDeviceSize offset,size_t size){
-    if(offset>binding.range||size>binding.range-offset||offset>UINT64_MAX-binding.offset)return nullptr;
-    return bufferBytes(dev,binding.buffer,binding.offset+offset,size);
-}
-
 // The draws the selection leaves out, and (with an actor detail map) the kept draws that lie inside it. D3D9 tests each caster's
 // bounds against Inset and Stay of the map; the stream carries only the palette root, so the root is tested against those limits
 // minus DetailRootMargin yards of body (decisions log, task 4.2; nlvk::actor_selection::detailInside).
@@ -84,12 +79,8 @@ struct IndirectRead {
 
 // The draws an indirect actor op will execute. False when any of them cannot be read. Under objectLock.
 bool indirectCommands(Device* dev,const ReplayIndirect& in,std::vector<nlvk::actor_selection::IndirectCommand>& out){
-    uint32_t n=in.max;
-    if(in.count){
-        const unsigned char* c=bufferBytes(dev,in.count,in.countOffset,4);
-        if(!c)return false;
-        uint32_t written;std::memcpy(&written,c,4);n=std::min(n,written);
-    }
+    uint32_t n;
+    if(!readIndirectCount(dev,in,n))return false;
     const uint32_t size=in.indexed?20u:16u,stride=in.stride?in.stride:size;
     out.clear();
     if(!n)return true;

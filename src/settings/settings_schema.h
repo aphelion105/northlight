@@ -39,7 +39,7 @@ inline unsigned nativeFarClipOverride(const Values& values){
     return yards;
 }
 struct PuddleSettings {
-    float strength=1,fillSeconds=90,drySeconds=240,testRain=-1;
+    float strength=1,fillSeconds=90,drySeconds=240,testRain=-1,caustics=1;
 };
 struct Config{PuddleSettings puddles;NorthlightQuality::Settings quality;NorthlightCelestialProfiles::Table celestial;std::array<float,NorthlightHdrSettingsContract::Count> hdr=NorthlightHdrSettingsContract::defaults();std::array<unsigned,2> nativeLightLimits{{8,8}};unsigned drawDistanceYards=0;bool tideglassDaylight=true;};
 // Only these live inputs can change the worker's GI Request. Display settings
@@ -98,6 +98,7 @@ inline Config configOf(const Documents& d,const std::string& legacy,bool validat
             value=std::clamp(parsed,low,high);
     };
     puddle("Puddles",c.puddles.strength,0,2);
+    puddle("Caustics",c.puddles.caustics,0,4);
     puddle("PuddleFillSeconds",c.puddles.fillSeconds,1,3600);
     puddle("PuddleDrySeconds",c.puddles.drySeconds,1,3600);
     puddle("TestRain",c.puddles.testRain,-1,1);
@@ -112,7 +113,7 @@ inline Config configOf(const Documents& d,const std::string& legacy,bool validat
         const bool on=errno!=ERANGE&&end!=value.c_str()&&*end==0&&setting!=0&&
             setting>=std::numeric_limits<int>::min()&&setting<=std::numeric_limits<int>::max();
         c.tideglassDaylight&=on;
-        if(!on&&std::string_view(key)=="Enable")c.puddles.strength=0;
+        if(!on&&std::string_view(key)=="Enable")c.puddles.strength=c.puddles.caustics=0;
     }
     for(unsigned i=0;i<2;++i){unsigned n=8;const auto& raw=renderer["renderer"][limits[i]];
         if(!raw.empty()&&!NorthlightQuality::number(raw,n)){if(validate)throw std::runtime_error("Invalid native light limit");n=8;}
@@ -352,9 +353,7 @@ inline std::vector<Field> schema(const Documents& docs,const Documents& initial,
             {"Reflection",.7f,0,4,.05f},{"NearReflection",.55f,0,1,.05f},
             {"Underwater",1,0,1,1},{"UnderwaterVisibility",35,2,500,1},{"UnderwaterScenery",0,0,1,1},{"UnderwaterDaylight",1,0,1,1},
             {"Slime",1,0,1,1},{"Lava",1,0,1,1},{"AntiAliasing",1,0,1,1},
-#ifdef NORTHLIGHT_OVERLAY_VULKAN
             {"Caustics",1,0,4,.05f},
-#endif
         };
         auto addWater=[&](unsigned file,const WaterControl& control){
             Field f;f.file=file;f.section=file==WaterFile?"Water":"WaterIntegration";f.key=control.key;

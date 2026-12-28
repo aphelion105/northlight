@@ -1,5 +1,6 @@
 #pragma once
 #include "probe_atlas_delta.h"
+#include "heat_shimmer.h"
 #include "probe_detail_volume.h"
 #include <atomic>
 #include <condition_variable>
@@ -30,6 +31,7 @@ protected:
         std::shared_ptr<const std::vector<NorthlightLocalLights::Light>> windows;
         std::shared_ptr<const NorthlightEquipmentLights::StaticLightIndex> localLightIndex;
         std::shared_ptr<const NorthlightLightAttachments::Records> lightAttachments;
+        NorthlightHeat::Fires heatFires;
         V origin, center;
         float geometryRadius=0; // Actual local BVH crop, also used for device reset.
         std::string map, message;

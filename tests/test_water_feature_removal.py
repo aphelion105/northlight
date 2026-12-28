@@ -27,7 +27,7 @@ manifest=json.loads((fp.SHADERS/'surface-shader-build.json').read_text())
 # Camera frost/sand and particle/weather material updates retain the water withdrawal.
 expected={
     'RainQuality', 'SnowQuality', 'RainPerformance', 'SnowPerformance',
-    'RainLens', 'SnowLens', 'FrostVignette', 'SandLens', 'WeatherLensParticle',
+    'RainLens', 'SnowLens', 'FrostVignette', 'SandLens', 'WeatherLensParticle', 'HeatShimmer',
 }
 assert set(manifest['shaders'])==expected
 for entry in expected:

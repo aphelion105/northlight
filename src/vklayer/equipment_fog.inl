@@ -26,14 +26,12 @@ template<class F> const char* readEquipmentBanks(Device* dev,const OpenPass& pas
     if(!frame||(pass.legacySecondary&&pass.earlySpellStamp!=frame))return "primary-frame";
     std::scoped_lock guard(replayLock,objectLock);
     const auto bytes=[&](const SetBinding& binding,VkDeviceSize relative,size_t size){
-        if(relative>binding.range||size>binding.range-relative||relative>UINT64_MAX-binding.offset)
-            return static_cast<const unsigned char*>(nullptr);
         const auto buffer=dev->buffers.find(binding.buffer);
         if(buffer==dev->buffers.end())return static_cast<const unsigned char*>(nullptr);
         const auto memory=dev->memories.find(buffer->second.memory);
         if(memory==dev->memories.end()||!(memory->second.flags&VK_MEMORY_PROPERTY_HOST_COHERENT_BIT))
             return static_cast<const unsigned char*>(nullptr);
-        return bufferBytes(dev,binding.buffer,binding.offset+relative,size);
+        return actorBinding(dev,binding,relative,size);
     };
     struct Draw {const ReplayOp* op;uint32_t first,count;};
     std::vector<Draw> draws;
@@ -56,7 +54,7 @@ template<class F> const char* readEquipmentBanks(Device* dev,const OpenPass& pas
         for(const auto& op:list.ops){
             if(op.kind!=ReplayOp::Actor||!op.equipmentBank)continue;
             ++seen.entries;
-            if(op.instances){add(op,op.actor.instance,op.instances);continue;}
+            if(op.instances){if(op.primitives)add(op,op.actor.instance,op.instances);continue;}
             ++seen.indirect;
             if(op.indirect.indexed&&op.indirect.count&&culledOnGpu(dev,op.indirect)){
                 culled.push_back({&op.indirect});culledOps.push_back(&op);

@@ -1,6 +1,6 @@
 # D3D11: `ActorShadowDetail=1` drops fine actor shadows during daytime (2026-12-28)
 
-Status: root cause identified in code; not yet fixed or hardware-tested (ReShade SDK not present on this host).
+Fixed in the primary actor capture path. The GPU fixture now supplies a scene centre for both detail settings and checks that twilight preserves the primary projection.
 
 ## Symptom
 
@@ -16,9 +16,9 @@ With `ActorShadowDetail=1` on the native D3D11 add-on (`src/d3d11/`), the fine a
 - `src/d3d11/d3d11_actor.h:479` (`bindFog`) also copies `rows[68]` (all zeros) instead of `fineRows` into `source.actorMatrix`.
 - Menu lighting (`src/d3d11/d3d11_menu_lighting.h`) and the existing GPU test (`tests/d3d11_lighting_cases.inl:1240`) passed `cascadeCenter = nullptr`, and twilight alternate bodies (`src/d3d11/d3d11_addon.cpp:1611`) passed `extra->fineRows` explicitly, hiding the bug.
 
-## Proposed fix
+## Applied fix
 
-1. Add `bool writeFine = true` to `ActorCasters::capture(Batch&, ...)` in `src/d3d11/d3d11_actor.h` and pass `writeFine ? rows+68 : nullptr` to `begin(...)` instead of `cascadeCenter ? nullptr : rows+68`.
-2. Pass `writeFine = false` at the `twilightActors` call site (`src/d3d11/d3d11_addon.cpp:2588`) so alternate twilight bodies do not overwrite the main light's `frame.world[68..72]`.
+1. Add `bool primary = true` to `ActorCasters::capture(Batch&, ...)` in `src/d3d11/d3d11_actor.h` and pass `primary ? rows+68 : nullptr` to `begin(...)` instead of `cascadeCenter ? nullptr : rows+68`.
+2. Pass `primary = false` at the `twilightActors` call site (`src/d3d11/d3d11_addon.cpp:2588`) so alternate twilight bodies do not overwrite the main light's `frame.world[68..72]`.
 3. Copy `fineRows` directly (instead of `rows[68]`) in `ActorCasters::bindFog` (`src/d3d11/d3d11_actor.h:479`).
 4. Extend `tests/d3d11_lighting_cases.inl` with a non-null `cascadeCenter` daytime test for both `detail=true` and `detail=false`, then verify via `test_d3d11_world_gpu.py`.

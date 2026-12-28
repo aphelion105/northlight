@@ -19,6 +19,7 @@
         struct Built {std::shared_ptr<NorthlightGI::BVH> bvh;std::shared_ptr<NorthlightWorldMesh::WorldMeshUploadPlan> plan;std::shared_ptr<const PreparedCommit> prepared;
             std::shared_ptr<const NorthlightRegionalFog::Field> fog;std::vector<NorthlightGI::PointLight> lights;std::vector<NorthlightLocalLights::Light> rawLights,windows;
             std::shared_ptr<const NorthlightLightAttachments::Records> lightAttachments;
+            NorthlightHeat::Fires heatFires;
             std::string map;V center;float radius=0;uint64_t id=0;DWORD ms=0;unsigned superseded=0;};
         std::unique_ptr<Built> builtGeometry;bool geometryWanted=false,builderExit=false;
         std::condition_variable buildWake;std::thread builder;
@@ -99,6 +100,7 @@
               entryLift.clear();chunkLift.clear();coldLift.clear();terrainSizeHint={};stallEnd("superseded");
           };
           NorthlightLocalLights::Cache lightCache(root+"world-cache/lights");
+          NorthlightHeat::Catalogue heatCatalogue;
           NorthlightLightAttachments::Cache lightAttachmentCache(root+"world-cache/lights");
           // Last delivered region. Any build that does not deliver forces the next
           // request to build again, as the 0.3.151 worker did without a BVH.
@@ -340,6 +342,7 @@
         std::shared_ptr<const std::vector<NorthlightLocalLights::Light>> sceneWindows;
         std::shared_ptr<const NorthlightEquipmentLights::StaticLightIndex> sceneLightIndex;
         std::shared_ptr<const NorthlightLightAttachments::Records> sceneLightAttachments;
+        NorthlightHeat::Fires sceneFires;
         std::shared_ptr<NorthlightGI::BVH> actors;
         NorthlightActorGeometry::TexelKeys actorTexelKeys;
         NorthlightWorkerActorMemo<NorthlightActorGeometry::ActorJob> actorMemo,menuActorMemo;
@@ -397,7 +400,7 @@
                         auto next=std::make_shared<NorthlightGI::BVH>();std::string error;
                         if(geometry.scene&&!geometry.scene->triangles.empty()&&!next->build(std::move(*geometry.scene),error,quality.giFastBVH!=0))continue;
                         bvh=std::move(next);menuGeometryHash=geometry.hash;sceneMap=r.map;sceneCenter=r.camera;sceneRadius=0;
-                        scenePlan=std::make_shared<NorthlightWorldMesh::WorldMeshUploadPlan>();scenePrepared.reset();sceneFog.reset();rawSceneLights.clear();sceneWindows.reset();sceneLightIndex.reset();sceneLightAttachments.reset();
+                        scenePlan=std::make_shared<NorthlightWorldMesh::WorldMeshUploadPlan>();scenePrepared.reset();sceneFog.reset();rawSceneLights.clear();sceneWindows.reset();sceneLightIndex.reset();sceneLightAttachments.reset();sceneFires.clear();
                         actors.reset();actorTexelKeys.clear();actorMemo={};solvedActorHash=0;dynamicProbes.reset(nullptr);
                     }
                     menuActorMemo.remember(r.actorJob);
@@ -435,6 +438,7 @@
             }
             if(adopted){
                 bvh=std::move(adopted->bvh);scenePlan=std::move(adopted->plan);scenePrepared=std::move(adopted->prepared);sceneFog=std::move(adopted->fog);
+                sceneFires=std::move(adopted->heatFires);
                 sceneLights=std::move(adopted->lights);rawSceneLights=std::move(adopted->rawLights);sceneLightAttachments=std::move(adopted->lightAttachments);sceneMap=std::move(adopted->map);sceneCenter=adopted->center;sceneRadius=adopted->radius;
                 sceneWindows.reset();
                 if(!adopted->windows.empty())sceneWindows=std::make_shared<const std::vector<NorthlightLocalLights::Light>>(std::move(adopted->windows));
@@ -487,7 +491,7 @@
                  if(published&&published->map==sceneMap)*geometry=*published;
                  else if(previousLighting&&previousLighting->map==sceneMap)*geometry=*previousLighting;
                  geometry->bvh=bvh;geometry->meshPlan=scenePlan;geometry->prepared=scenePrepared;geometry->retirementBytes=bvh->retainedBytes()+scenePlan->cpuBytes()+sizeof(Snapshot);
-                 geometry->map=sceneMap;geometry->center=sceneCenter;geometry->geometryRadius=sceneRadius;geometry->fogField=sceneFog;geometry->localLights=rawSceneLights;geometry->lightAttachments=sceneLightAttachments;
+                 geometry->map=sceneMap;geometry->center=sceneCenter;geometry->geometryRadius=sceneRadius;geometry->fogField=sceneFog;geometry->localLights=rawSceneLights;geometry->lightAttachments=sceneLightAttachments;geometry->heatFires=sceneFires;
                  geometry->localLightIndex=sceneLightIndex;geometry->windows=sceneWindows;geometry->buildId=sceneBuild;
                  published=geometry;previousLighting.reset();
                  if(NorthlightDiagnostics::enabled())logf("WORLD geometry published buildId=%llu latestId=%llu buildMs=%lu cameraLag=%.2f retainedGI=%u refreshDistance=32 coverageDistance=96 concurrentSolves=%u stallMs=%lu",
@@ -590,7 +594,7 @@
 #endif
             // Geometry was already handed off before actor work. A second
             // request-ID gate here discarded useful work on every camera move.
-            result->fogField=sceneFog;result->bvh=bvh;result->meshPlan=scenePlan;result->prepared=scenePrepared;result->retirementBytes=bvh->retainedBytes()+scenePlan->cpuBytes()+sizeof(Snapshot);result->localLights=rawSceneLights;result->lightAttachments=sceneLightAttachments;result->origin=NorthlightGI::probeWindowOrigin(r.probeCenter);
+            result->fogField=sceneFog;result->bvh=bvh;result->meshPlan=scenePlan;result->prepared=scenePrepared;result->retirementBytes=bvh->retainedBytes()+scenePlan->cpuBytes()+sizeof(Snapshot);result->localLights=rawSceneLights;result->lightAttachments=sceneLightAttachments;result->heatFires=sceneFires;result->origin=NorthlightGI::probeWindowOrigin(r.probeCenter);
             result->localLightIndex=sceneLightIndex;result->windows=sceneWindows;
             result->lightingGeneration=lightingGeneration;
             if(preparedLight.valid()){

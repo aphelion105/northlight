@@ -17,6 +17,7 @@ template<class T> static auto id(T* object){return reinterpret_cast<std::uintptr
 
 struct Device {
     std::vector<Call> calls;
+    float replaySlope=0;
     std::vector<D3DRECT> cleared;
     Call fault={Quad,999};
     std::uintptr_t attached=0;
@@ -66,6 +67,7 @@ struct Device {
     HRESULT SetPixelShaderConstantF(UINT first,const float* rows,UINT count){
         // The 12-yard cube uses a 0.1-yard near plane. The receiver needs
         // the projection scale in w to reconstruct the caster depth.
+        if(first==2&&count==1)replaySlope=rows[0];
         if(first==1)assert(count==1&&rows[0]==144&&rows[1]==1.f/256&&rows[2]==0&&rows[3]==12.f/(12.f-.1f));
         if(count==2)assert(first==0&&rows[3]==256&&rows[4]==1.f/256&&rows[5]==1.f/256);
         return record({PixelRows,first,count});

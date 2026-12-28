@@ -127,6 +127,7 @@ def main():
                   'LICENSE': fp.REPO / 'LICENSE', 'licenses/Tideglass.txt': fp.REPO / 'tideglass/LICENSE',
                   'licenses/ReShade-SDK.txt': sdk.resolve().parent / 'LICENSE.md',
                   'licenses/ao-methods.txt': fp.REPO / 'licenses/ao-methods.txt'}
+        inputs['northlight-heat-shimmer.json'] = fp.REPO / 'client-config/northlight-heat-shimmer.json'
         inputs['licenses/miniz.txt'] = fp.REPO / 'licenses/miniz.txt'
         inputs['licenses/Dear-ImGui.txt'] = sdk.resolve().parent / 'deps/imgui/LICENSE.txt'
         package = out / 'Northlight-D3D11-x64.zip'

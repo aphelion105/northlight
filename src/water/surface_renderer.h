@@ -3,6 +3,7 @@
 #include "screen_quad.h"
 #include "quality_settings.h"
 #include "surface_frame.h"
+#include "heat_shimmer.h"
 #include "weather_lens.h"
 #include "weather_sand_lens.h"
 #include "weather_texture_data.h"
@@ -16,6 +17,7 @@ class NorthlightSurfaceRenderer {
     friend struct NorthlightWeatherLensTestAccess;
     friend struct NorthlightWeatherArtTestAccess;
     IDirect3DDevice9* d;NorthlightStateBlockPool stateBlocks;
+    IDirect3DPixelShader9* heatPS=nullptr;
     IDirect3DPixelShader9* weatherPS[4]={};IDirect3DPixelShader9* lensPS=nullptr;bool failed=false,lensFailed=false,weatherUsed=false;
     IDirect3DPixelShader9* coatingPS[2]={};bool coatingFailed[2]={};NorthlightWeatherSand::State sandState;
     IDirect3DTexture9* art[3]={};bool artFailed[3]={};
@@ -66,7 +68,7 @@ public:
         }
     };
     explicit NorthlightSurfaceRenderer(IDirect3DDevice9* device):d(device),stateBlocks(device){}
-    ~NorthlightSurfaceRenderer(){reset();for(auto& p:weatherPS)drop(p);for(auto& p:coatingPS)drop(p);for(auto& p:art)drop(p);drop(lensPS);}
+    ~NorthlightSurfaceRenderer(){reset();for(auto& p:weatherPS)drop(p);for(auto& p:coatingPS)drop(p);for(auto& p:art)drop(p);drop(lensPS);drop(heatPS);}
     void reset(){drop(roofTexture);uploadedRoof.reset();stateBlocks.clear();failed=lensFailed=weatherUsed=false;lensState={};sandState={};motion={};coatingFailed[0]=coatingFailed[1]=false;for(auto& f:artFailed)f=false;}
     void setMotion(const NorthlightSurfaceFrame& context,unsigned kind,const NorthlightQuality::Settings& q,double time,float intensity=1.f){motion.update(context,kind,q.weatherWindDirection,q.weatherWindStrength,q.weatherCameraMotion!=0,time,intensity);}
     const NorthlightWeatherMotion::Flow& weatherFlow()const{return motion.flow;}
@@ -96,6 +98,24 @@ public:
             const char* entries[]={"RainQuality","SnowQuality","RainPerformance","SnowPerformance"};
             audit(entries[i],snow?0x2cu:0x28u,hr);
         }
+    }
+    bool shimmer(IDirect3DSurface9* target,IDirect3DTexture9* scene,IDirect3DSurface9* copy,
+                 IDirect3DTexture9* depth,IDirect3DTexture9* coverage,bool emission,IDirect3DTexture9* magma,
+                 IDirect3DSurface9* nameDepth,NorthlightHeat::Frame& heat){
+        if(!heat.active()||!target||!scene||!copy||target==copy||!depth)return false;
+        if(!heatPS&&FAILED(d->CreatePixelShader(kHeatShimmerShader,&heatPS)))return false;
+        state();
+        if(FAILED(d->StretchRect(target,nullptr,copy,nullptr,D3DTEXF_NONE))||FAILED(d->SetRenderTarget(0,target)))return false;
+        heat.data[2][2]=coverage?(emission?2.f:1.f):0.f;
+        d->SetRenderState(D3DRS_COLORWRITEENABLE,7);
+        d->SetTexture(0,scene);d->SetTexture(3,depth);
+        d->SetTexture(6,coverage?coverage:depth);d->SetTexture(7,magma?magma:depth);
+        d->SetPixelShaderConstantF(13,heat.data[0],UINT(std::size(heat.data)));
+        d->SetPixelShader(heatPS);
+        NameMaskCompositeBind protect(d,nameDepth);
+        const bool ok=SUCCEEDED(quad(heat.view.fullW,heat.view.fullH));
+        d->SetTexture(0,nullptr);d->SetTexture(3,nullptr);d->SetTexture(6,nullptr);d->SetTexture(7,nullptr);
+        return ok;
     }
     void lens(IDirect3DSurface9* target,IDirect3DTexture9* scene,IDirect3DSurface9* sceneSurface,UINT w,UINT h,bool snow,double time,float visibility,IDirect3DSurface9* nameDepth,float intensity=1.f,float heat=0.f,float size=1.f,bool rivulets=true,float frostVisibility=0.f,const SavedState* enclosingState=nullptr,BindingAudit audit={}){
         if(lensFailed||!target||!scene||!sceneSurface||target==sceneSurface||!w||!h||(!(visibility>0)&&!(frostVisibility>0)))return;

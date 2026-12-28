@@ -15,6 +15,8 @@ namespace NorthlightEquipmentLights {
 inline constexpr unsigned Capacity=NorthlightLocalLightSelection::Capacity,MemoBanks=64,MaxReadsPerFrame=64,BackgroundReads=32;
 inline constexpr float LifeSeconds=.25f,FadeSeconds=.10f,MaxRadius=NorthlightLocalLights::NativeMaxRadius,MaxDistance=NorthlightLocalLightSelection::VisibilityEnd+MaxRadius;
 inline constexpr unsigned FreshMilliseconds=100;
+// A stock model light needs all three attenuation rows, even for one slot.
+inline constexpr unsigned BankFirst=17,BankRows=11,BankEnd=BankFirst+BankRows;
 // Unknown state retains a bounded backend-read budget. Proven mirror state
 // costs no backend calls, so early draws cannot starve later sources.
 struct CaptureBudget {
@@ -31,7 +33,7 @@ struct CaptureBudget {
 template<class Mirror> inline bool cachedBank(const Mirror* mirror){
     if(!mirror||!mirror->heldByThisThread()||!mirror->active()||!mirror->depthKnown)return false;
     for(unsigned i=2;i<6;++i)if(!mirror->vsFloatKnown[i])return false;
-    for(unsigned i=17;i<28;++i)if(!mirror->vsFloatKnown[i])return false;
+    for(unsigned i=BankFirst;i<BankEnd;++i)if(!mirror->vsFloatKnown[i])return false;
     return true;
 }
 template<class Mirror> inline bool cachedTerrainBank(const Mirror* mirror){

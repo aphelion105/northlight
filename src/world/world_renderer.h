@@ -1,4 +1,5 @@
 #include "effect_coverage.h"
+#include "caustic_projection.h"
 #include "screen_quad.h"
 #pragma once
 #include "shader_lookup_table.h"
@@ -277,6 +278,7 @@ class WorldRenderer : private NorthlightWorldPublication::State {
     NorthlightShadowAlpha::ReplayAlpha shadowReplayAlpha{d};
     NorthlightMaterialPixelAudit materialPixelAudit{d};
     std::string root;
+    std::shared_ptr<const NorthlightHeat::Models> heatModels;
     std::shared_ptr<NorthlightGI::SceneSourceCache> sharedSceneSources;
     std::unique_ptr<StaticShadow::Streamer> staticStream;
     StaticShadow::GpuCache& staticCasters=gpuScene->staticCasters;
@@ -1832,6 +1834,7 @@ public:
         if(!gpuScene->attach(replaySnapshots))throw std::runtime_error("Cannot join world capture sources");
         if(!gpuScene->decodedSources)gpuScene->decodedSources=std::make_shared<NorthlightGI::SceneSourceCache>(8u*1024u*1024u);sharedSceneSources=gpuScene->decodedSources;terrainBoundsCache.setIdentityProvider(&bufferIdentity);terrainBoundsCache.setVersionProvider(&NorthlightTrackedBuffers::version);terrainBoundsCache.setMetadataProvider(&NorthlightTrackedBuffers::captureMetadata);terrainBoundsCache.setDeclarationCache(&declarationCache);replaySnapshots.setDeclarationProvider(&declarationCache,[](void* c,IDirect3DVertexDeclaration9* decl,const D3DVERTEXELEMENT9*& e,UINT& n){return static_cast<NorthlightVertexDeclarations::Cache*>(c)->get(decl,e,n);});replaySnapshots.setLayoutProvider(&declarationCache,[](void* c,IDirect3DVertexDeclaration9* decl,UINT* extent){return static_cast<NorthlightVertexDeclarations::Cache*>(c)->captureLayout(decl,extent);});replaySnapshots.setIdentityProvider(&bufferIdentity);replaySnapshots.setVersionProvider(&NorthlightTrackedBuffers::version);replaySnapshots.setMetadataProvider(&NorthlightTrackedBuffers::captureMetadata);QueryPerformanceFrequency(&captureFrequency);char path[MAX_PATH*3];WideCharToMultiByte(CP_UTF8,0,rootPath,-1,path,sizeof path,nullptr,nullptr);root=path;std::string paletteError;
         loadQuality();pipelineActive=NorthlightQuality::pipelineWork(quality);request.enabled=pipelineActive;setEffects(requestedEffects);
+        heatModels=NorthlightHeat::loadModels(rootPath);
         nativeFixtures=NorthlightNativeLights::loadFixtures(root+"world-cache/lights/native-fixtures.bin");
         staticPrebuild.steps=float(quality.shadowDirectionSteps); /* prebuild targets the same direction lattice */
         minSkinnedShadowTriangles=quality.minSkinnedTriangles;captureBudgetMiB=quality.captureBudgetMiB;actorShadowBudgetMiB=quality.actorShadowBudgetMiB;shadowFateDiagnostics=NorthlightQuality::shadowFate(quality);
@@ -2611,6 +2614,23 @@ public:
         for(unsigned i=0;i<3;++i)light[i]=direction.x*context.inverseView[i*4]+direction.y*context.inverseView[i*4+1]+direction.z*context.inverseView[i*4+2];
         light[3]=float(body+1);return true;
     }
+    bool causticShadows(IDirect3DTexture9*& nearMap,IDirect3DTexture9*& farMap,float (*rows)[4])const{
+        if(!shadowsComposited||!shadowFrameReady||menuDomain)return false;
+        const int source=NorthlightGI::dot(sourceColors[1],sourceColors[1])>NorthlightGI::dot(sourceColors[0],sourceColors[0]);
+        nearMap=directionalMaps.current(source*2).texture;
+        farMap=directionalMaps.current(source*2+1).texture;
+        for(int i=0;i<2;++i)NorthlightCaustics::projection(rows+3*i,sourceMatrices[source][i],context.camera);
+        return nearMap!=nullptr;
+    }
+    NorthlightHeat::Frame heatShimmer(unsigned w,unsigned h,float nearZ,float farZ,float minDepth,float maxDepth,
+                                       float seconds,bool lava)const{
+        const auto options=NorthlightHeat::options(quality);
+        const auto view=NorthlightLocalLightScissor::view(context.inverseView,projection,nearZ,NorthlightAtmosphere::LampNear,w,h);
+        NorthlightHeat::Frame heat(view,nearZ,farZ,minDepth,maxDepth,seconds,lava&&options.lava,heatModels.get());
+        if(options.fires())heat.add(heatModels.get(),options,lastRequest.map,
+            quality.localLights&&quality.localLightLimit&&active&&active->map==lastRequest.map?&active->heatFires:nullptr);
+        return heat;
+    }
     bool surfaceContext(NorthlightSurfaceFrame& frame)const{
         if(!hasContext())return false;
         std::memcpy(frame.c[1],projection,12);std::memcpy(frame.c[4],context.inverseView,64);
@@ -2849,15 +2869,16 @@ public:
         if(!mainDepth||(cached?mirror->depth!=mainDepth:FAILED(d->GetDepthStencilSurface(ds.out()))||ds.p!=mainDepth)){++equipmentCapture.domainRejected;return;}
         // The proven constants are view-space: require the current main-world
         // projection before using this frame's inverse view (portraits excluded).
-        float readProjection[16],readBank[44];const float* q=cached?mirror->vsFloat[2]:readProjection;
+        namespace Equipment=NorthlightEquipmentLights;
+        float readProjection[16],readBank[4*Equipment::BankRows];const float* q=cached?mirror->vsFloat[2]:readProjection;
         if(!cached&&FAILED(d->GetVertexShaderConstantF(2,readProjection,4))){++equipmentCapture.domainRejected;return;}
         for(unsigned i=0;i<16;++i)if(!std::isfinite(q[i])){++equipmentCapture.domainRejected;return;}
         if(std::fabs(q[0]-projection[0])>.005f||std::fabs(q[5]-projection[1])>.005f||std::fabs(q[14]-projection[2])>.005f||std::fabs(q[15])>.001f){++equipmentCapture.domainRejected;return;}
 #ifdef NORTHLIGHT_M2_RECEIVER
         if(cached&&mirror->m2Receiver)mirror->m2Receiver->camera(*mirror,q,projection);
 #endif
-        const float* bank=cached?mirror->vsFloat[17]:readBank;
-        if((!cached&&FAILED(d->GetVertexShaderConstantF(17,readBank,11)))||!equipmentLights.admit(bank,it->second,actor))return;
+        const float* bank=cached?mirror->vsFloat[Equipment::BankFirst]:readBank;
+        if((!cached&&FAILED(d->GetVertexShaderConstantF(Equipment::BankFirst,readBank,Equipment::BankRows)))||!equipmentLights.admit(bank,it->second,actor))return;
         const auto now=visualTime();
         NorthlightEquipmentLights::Native values[4];bool valid[4];
         if(equipmentLights.fastBanks)

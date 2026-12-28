@@ -112,7 +112,7 @@
         if(lightAudit)atmosphereAudit.emplace(ext,*lightAudit,frame,frame,frame,width,height,"frame-parity-atmosphere");
         IDirect3DTexture9* rainMaskTex=world&&debugMode==0&&!normalsView&&!ssaoView?rainMaskPrepare(atmosphereAudit?&*atmosphereAudit:nullptr):nullptr;
         IDirect3DTexture9* rainColorTex=resolveRainColor(rainMaskTex);
-        IDirect3DTexture9 *waterMask=nullptr,*waterDiffuse=nullptr;
+        IDirect3DTexture9 *waterMask=nullptr,*waterDiffuse=nullptr,*lavaMask=nullptr;
         if(water&&water->maskRequested()&&debugMode==0&&!normalsView){
             if(atmosphereAudit){
                 bool recorded=false;
@@ -132,7 +132,11 @@
             WaterHostPuddleResources puddles{};
             const bool wetGround=preparePuddles(puddles);
 #ifdef _WIN64
-            if(!cooperativeWater.Attempted()&&(wetGround||tideglassSubmerged()))prepareCooperativeWater(desc,saved.viewport,false);
+            // Water behind the camera can still light a wall. Preparation checks
+            // the scene and projection for every consumer.
+            const bool bounce=puddleSettings.caustics>0&&world&&world->hasContext()&&world->directionalShadowWork();
+            if(!cooperativeWater.Attempted()&&(wetGround||tideglassSubmerged()||bounce))
+                prepareCooperativeWater(desc,saved.viewport,false);
 #else
             prepareCooperativeWater(desc,saved.viewport,false);
 #endif
@@ -194,7 +198,7 @@
                     if(!resolveDepthInto(depthTex,false)||
                        !cooperativeWater.RefreshLiquidDepth(depthTex,liquidMask,nearZ,farZ,worldMinDepth,worldMaxDepth))return;
                     if(auto* effectsMask=cooperativeWater.EffectsMask(depthTex,worldDepth,waterMask)){
-                        shadedMask=waterMask=effectsMask;
+                        lavaMask=shadedMask=waterMask=effectsMask;
                         surfaceOnly=!liquidShaded;
                     }
                     if(hdr.active)hdrDecodeDepth=cooperativeWater.SurfaceDepth();
@@ -412,6 +416,16 @@
             // celestial/mask passes bind their own state; saved restores the game.
             const bool rendered=world->render(outputTarget,depthTex,width,height,sceneFormat,nearZ,farZ,worldMinDepth,worldMaxDepth,worldDebug,gpuProfile.get(),waterMask,fold?scene.get():nullptr,fold&&!neutralAOPending?ao:nullptr,frame,linearHdr?(inlineHdrBase&&!hdrSkyValid?scene.get():hdrFrame.texture()):nullptr,inlineHdrBase&&!hdrSkyValid,hdrMaterialCombine,inlineHdrBase&&hdrSkyValid,!contactAO,&saved,lightAudit,waterDiffuse);
             diagnosticWorld=rendered;
+#ifdef NORTHLIGHT_WATER
+            WaterHostCausticResources bounce{};
+            if(rendered&&worldDebug==0&&cooperativeWaterEnabled&&cooperativeWater.Current()&&worldDepth&&
+               world->causticShadows(bounce.nearMap,bounce.farMap,bounce.projection)){
+                bounce.base={sizeof(bounce),depthTex,worldDepth,waterMask};
+                bounce.target=outputTarget;bounce.effects=coverage;bounce.emission=effectCoverage.hasEmission();
+                bounce.rainMask=rainMaskTex;bounce.nameStencil=maskOn?NorthlightNameStencil::kBit:0;
+                if(cooperativeWater.CausticBounce(bounce))gpuProfile->mark("TideglassCausticBounce");
+            }
+#endif
             if(world->diagnosticCaptureInLastRender()){
                 gpuDiagnosticFrame=true;
                 logf("WORLD GPU_DIAGNOSTIC_FRAME rendererFrame=%u device=%ld worldRendered=%u hdrSky=%u hdrInlineBase=%u excludeFromFps=1",frame,diagnosticId,unsigned(rendered),unsigned(hdrSkyValid),unsigned(inlineHdrBase));
@@ -484,6 +498,13 @@
         if(linearHdr&&maskOn&&debugMode==0&&!nameMask.debug&&coverage&&effectCoverage.hasEmission()&&
            drawHdrNameContrast(outputTarget,scene.get(),coverage))
             gpuProfile->mark("HDRNameContrast");
+        if(surface&&world&&world->hasContext()&&!world->isMenu()&&projectionValid&&world->underwaterScale()>=.9f&&
+           !debugMode&&!worldDebug&&!normalsView&&!ssaoView&&!nameMask.debug){
+            auto heat=world->heatShimmer(width,height,nearZ,farZ,worldMinDepth,worldMaxDepth,float(surfaceTime),lavaMask!=nullptr);
+            if(surface->shimmer(outputTarget,linearHdr?hdrFrame.texture():scene.get(),linearHdr?hdrFrame.surface():sceneSurface.get(),
+                                depthTex,coverage,effectCoverage.hasEmission(),lavaMask,maskOn?worldDepth:nullptr,heat))
+                gpuProfile->mark("HeatShimmer");
+        }
         if(maskOn&&nameMask.debug)nameMaskDebugView(outputTarget); /* 0.3.212 (task 32): the last effect pass, the mask itself */
         hdrSceneReady=linearHdr;
         if(atmosphereAudit){

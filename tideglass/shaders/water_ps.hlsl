@@ -495,7 +495,7 @@ float3 StockColour(float2 uv, float3 world, float3 normal, float3 light)
     return SlimeBodyPattern(world.xy - normal.xy * kSlimeBodyRefraction, light);
 }
 
-float3 WithCaustics(float3 refracted, float3 world, float3 toCamera, float bentThickness, float thickness)
+float3 WithCaustics(float3 refracted, float3 world, float3 toCamera, float bentThickness, float thickness, float2 pixel)
 {
     return refracted;
 }
@@ -603,12 +603,13 @@ float3 StockColour(float2 uv, float3 world, float3 normal, float3 light)
 
 // Sunlight focused by the waves into a moving net of bright lines on the bottom where the view ray meets it (see
 // CausticsAt), faded out in the last shallows at the shore.
-float3 WithCaustics(float3 refracted, float3 world, float3 toCamera, float bentThickness, float thickness)
+float3 WithCaustics(float3 refracted, float3 world, float3 toCamera, float bentThickness, float thickness, float2 pixel)
 {
     float3 viewDirection = -toCamera;
     float depth = bentThickness * saturate(-viewDirection.z);
     float3 bottom = world + viewDirection * bentThickness;
     float caustics = CausticsAt(bottom, depth, world.z, Overcast()) * saturate(thickness / kShoreFade);
+    caustics *= CausticFacing(pixel) * DirectLightVisibility(pixel, ExteriorWater(pixel));
     return refracted + refracted * caustics * cSunColor.rgb;
 }
 
@@ -1063,7 +1064,7 @@ float4 ShadeLiquid(float2 pixel, float surfaceDepth, float thickness)
 #ifndef DEFERRED_SLIME
     [branch] if (!(refractionDebug > 0.5 && refractionDebug < 4.5))
 #endif
-        refracted = WithCaustics(refracted, world, toCamera, bentThickness, thickness);
+        refracted = WithCaustics(refracted, world, toCamera, bentThickness, thickness, pixel);
     float sceneExposure=1;
 #ifndef DEFERRED_SLIME
     sceneExposure=cWaterDebug.y>0?cWaterDebug.y:1;
@@ -1149,22 +1150,6 @@ float4 ShadeLiquid(float2 pixel, float surfaceDepth, float thickness)
     // Screen derivatives describe the resolved mean normal. Sharing this estimate across
     // normalized slope samples avoids derivative work inside a conditional SM3 branch.
     float screenVariance = NormalScreenVariance(glintNormal);
-#ifndef DEFERRED_SLIME
-    // (RefractionDebug 5 shows no reflection: fresnel is 0 above, so the samples would give back what is taken away.)
-    [branch] if (FilterDistantSwell() && !(cWaterDebug.x > 4.5 && cWaterDebug.x < 5.5))
-    {
-        // Replace only actual sky mass and its underwater complement. Apply subtraction before
-        // the loop, so old fallback intermediates do not stay live through each sampled response.
-        color -= skyWeight * lerp(underwater, MissedReflection(reflected, light), fresnel);
-        float3 baseNormal = surface.baseNormal;
-        AddFilteredSwellEnvironment(normal, toCamera, baseNormal, distanceRamp,
-            UnresolvedSwellVariance(PixelFootprint(distance, dot(toCamera, baseNormal))), underwater, skyWeight, color
-#ifdef WATER_WAVE_MOMENT_MATERIAL
-            , uv
-#endif
-            );
-    }
-#endif
     float3 sun;
 #ifndef DEFERRED_SLIME
     [branch] if (FilterDistantSwell())
@@ -1179,6 +1164,23 @@ float4 ShadeLiquid(float2 pixel, float surfaceDepth, float thickness)
         sun = SunReflection(glintNormal, toCamera, world.xy, screenVariance);
 #else
     float3 sun = SunReflection(glintNormal, toCamera, world.xy);
+#endif
+// Finish the glints before the environment loop to release the fine normal on SM3.
+#if defined(WATER_FILTERED_MATERIAL) && !defined(DEFERRED_SLIME)
+    // (RefractionDebug 5 shows no reflection: fresnel is 0 above, so the samples would give back what is taken away.)
+    [branch] if (FilterDistantSwell() && !(cWaterDebug.x > 4.5 && cWaterDebug.x < 5.5))
+    {
+        // Replace only actual sky mass and its underwater complement. Apply subtraction before
+        // the loop, so old fallback intermediates do not stay live through each sampled response.
+        color -= skyWeight * lerp(underwater, MissedReflection(reflected, light), fresnel);
+        float3 baseNormal = surface.baseNormal;
+        AddFilteredSwellEnvironment(normal, toCamera, baseNormal, distanceRamp,
+            UnresolvedSwellVariance(PixelFootprint(distance, dot(toCamera, baseNormal))), underwater, skyWeight, color
+#ifdef WATER_WAVE_MOMENT_MATERIAL
+            , uv
+#endif
+            );
+    }
 #endif
 #ifdef SLIME_SURFACE_SHELTER
     // The mirror resolve marks only pixels owned by an authored indoor liquid.
