@@ -69,3 +69,29 @@ boxes in its search data and the lake had 767,725.
 actors, ships, underwater and budget. A second capture gave identical bytes for every image, so any difference
 after a layout change comes from that change. The images are local files in `out/scenery-search/images-before`, with their
 hashes in `images-before.json`. `out/scenery-search/capture_images.py <label>` makes a new set. Git ignores this folder.
+
+## Result with two boxes per node (layout A)
+
+The new layout gives the same images and a faster ray pass, but the saving does not clearly pass the plan's rule. So
+the change stays unmerged until the triangle data split (layout B) is measured on top of it.
+
+Ten runs per build, old and new alternated, in the same harbour view with the player build. GPU time in ms:
+
+| Ray pass | Old layout | New layout |
+| --- | ---: | ---: |
+| Mean | 2.402 | 2.103 |
+| Median | 2.359 | 2.106 |
+| Fastest to slowest run | 2.219 to 2.659 | 1.891 to 2.290 |
+
+- The mean saving is 0.299 ms. The plan asks for at least 0.3 ms, and more than the spread between runs. The spread is
+  about 0.44 ms.
+- The saving is still not just noise. Some runs are slower in every pass, not only in the ray pass. Dividing the ray pass
+  time by the time of all other passes in the same run removes most of that. The result is 0.496 to 0.554 with the old
+  layout and 0.423 to 0.486 with the new one. The two ranges do not overlap, and the mean is 13% lower.
+- All 262 images are identical before and after.
+- The search data went from 59,374,512 to 58,066,224 bytes, and the reach stayed at 528 yards. 327,071 boxes became
+  163,535 nodes.
+- Building the new nodes takes about 12 ms for 650,000 boxes, on the background thread. This was timed on a generated
+  set of triangles, because the log does not record the build time.
+- The log never reported a tree deeper than the search stack.
+- The logic tests and the `vklayer` test suite pass. The `gpu_vulkan` suite was not run.

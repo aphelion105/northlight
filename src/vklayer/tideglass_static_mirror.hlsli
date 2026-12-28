@@ -62,42 +62,42 @@ bool traceMirror(bool ship,uint first,float3 origin,float3 direction,inout float
     const float limit=best;
     const uint4 offsets=mirrorWords(ship,first)+first;
     const uint4 limits=mirrorWords(ship,first+4);
-    if(limits.w!=1||limits.y==0||limits.z==0)return false;
+    if(limits.w!=2||limits.y==0||limits.z==0)return false;
     const float3 inv=(direction<0?-1.:1.)/max(abs(direction),1.e-8);
-    uint waiting[MirrorStack];
+    // A node or leaf is (link, count): a count of zero is a node index, otherwise triangles from link.
+    uint2 waiting[MirrorStack];
     float entries[MirrorStack];
-    uint size=0,visited=0,node=0,end=limits.y;
+    uint size=0,visited=0;
+    uint2 at=0;
     bool hit=false;
     [loop] for(;;){
-        // Siblings go on the stack with the nearest on top.
-        const uint bottom=size;
-        [loop] while(node<end){
-            if(++visited>2048||size==MirrorStack){best=limit;return false;}
-            const uint base=offsets.x+9*node;
-            const uint4 boxLo=mirrorWords(ship,base);
-            const float3 boxHi=asfloat(mirrorWords(ship,base+4).xyz);
-            const float3 a=(asfloat(boxLo.xyz)-origin)*inv,z=(boxHi-origin)*inv;
-            const float3 nearest=min(a,z),leave=max(a,z);
-            const float entry=max(max(nearest.x,nearest.y),max(nearest.z,.02));
-            if(entry<=min(min(leave.x,leave.y),min(leave.z,best))){
-                uint slot=size++;
-                [loop] for(;slot>bottom&&entries[slot-1]<entry;--slot){
-                    waiting[slot]=waiting[slot-1];
-                    entries[slot]=entries[slot-1];
-                }
-                waiting[slot]=node;
-                entries[slot]=entry;
+        if(!at.y){
+            if(++visited>1024){best=limit;return false;}
+            const uint base=offsets.x+16*at.x;
+            uint2 child[2];
+            float entry[2];
+            bool struck[2];
+            [unroll] for(uint i=0;i<2;++i){
+                const uint4 boxLo=mirrorWords(ship,base+8*i),boxHi=mirrorWords(ship,base+8*i+4);
+                const float3 a=(asfloat(boxLo.xyz)-origin)*inv,z=(asfloat(boxHi.xyz)-origin)*inv;
+                const float3 nearest=min(a,z),leave=max(a,z);
+                child[i]=uint2(boxLo.w,boxHi.w);
+                entry[i]=max(max(nearest.x,nearest.y),max(nearest.z,.02));
+                // An absent child has no triangles and a link of ~0.
+                struck[i]=(boxHi.w||boxLo.w!=~0u)&&entry[i]<=min(min(leave.x,leave.y),min(leave.z,best));
             }
-            node=boxLo.w;
+            if(struck[0]||struck[1]){
+                const uint nearer=struck[1]&&(!struck[0]||entry[1]<=entry[0]);
+                if(struck[0]&&struck[1]){
+                    if(size==MirrorStack){best=limit;return false;}
+                    waiting[size]=child[1-nearer];
+                    entries[size++]=entry[1-nearer];
+                }
+                at=child[nearer];
+                continue;
+            }
         }
-        if(!size)break;
-        --size;
-        if(entries[size]>best)continue;
-        const uint base=offsets.x+9*waiting[size];
-        const uint2 faces=mirrorWords(ship,base+5).zw;   // first and count
-        end=mirrorWords(ship,base).w;
-        node=faces.y?end:waiting[size]+1;
-        [loop] for(uint j=faces.x;j<faces.x+faces.y;++j){
+        [loop] for(uint j=at.x;j<at.x+at.y;++j){
             const uint4 tri=mirrorWords(ship,offsets.y+4*j);
             const MirrorVertex v0=loadVertex(ship,offsets.z+8*tri.x),v1=loadVertex(ship,offsets.z+8*tri.y),v2=loadVertex(ship,offsets.z+8*tri.z);
             const float3 e1=v1.position-v0.position,e2=v2.position-v0.position,p=cross(direction,e2),s=origin-v0.position;
@@ -112,6 +112,12 @@ bool traceMirror(bool ship,uint first,float3 origin,float3 direction,inout float
             if(m.cutoff>0&&mirrorDiffuse(ship,first+limits.x,m,v0.uv+uv.x*(v1.uv-v0.uv)+uv.y*(v2.uv-v0.uv)).a<m.cutoff)continue;
             best=t;found=j;bary=uv;hit=true;
         }
+        [loop] while(size){
+            if(entries[size-1]<=best)break;
+            --size;
+        }
+        if(!size)break;
+        at=waiting[--size];
     }
     complete=true;
     return hit;

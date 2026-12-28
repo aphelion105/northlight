@@ -190,7 +190,7 @@ checks. Keep it only if it helps on top of A.
   - *Done when* the new `test_vklayer_logic` cases failed first and now pass, including the random-ray comparison of both
     layouts
   - *Commit* `Convert the static mirror tree to two-box nodes and check it against the original`
-- [ ] **1.3 Use layout A in the packer and shader** — step 2, plus the stack-depth log from "Rules that keep the picture
+- [x] **1.3 Use layout A in the packer and shader** — step 2, plus the stack-depth log from "Rules that keep the picture
   the same", and the step 4 docs update and report for layout A
   - *Done when* the image, test, speed, and memory and load checks are done and the result is judged by "Keep or drop"
   - *Commit* `Search Tideglass scenery reflections through two-box nodes`
