@@ -2997,6 +2997,140 @@ class StressRouteTests(unittest.TestCase):
                 with self.subTest(forbidden=forbidden), self.assertRaisesRegex(ValueError, 'Effects=0'):
                     bench.backend_evidence(ev_args, ev_root)
 
+    @unittest.skipUnless(sys.platform == 'win32', 'Windows benchmark main() required')
+    def test_custom_spawn_main_accepts_coordinates_and_map(self):
+        custom = (-9470.717, 34.201702, 56.96626, 5.1194916)
+        with TemporaryDirectory(dir=bench.live.fp.output_dir()) as temporary:
+            root = Path(temporary)
+            client_src = root / 'client-src'
+            data_dir = client_src / 'Data' / 'enUS'
+            data_dir.mkdir(parents=True)
+            (client_src / 'Wow.exe').write_bytes(b'MZ' + b'\x00' * 64)
+            (data_dir / 'locale-enUS.MPQ').write_bytes(b'mpq')
+
+            for idx, spawn_argv in enumerate((
+                    ['--spawn', '-9470.717', '34.201702', '56.96626', '5.1194916'],
+                    ['--spawn=-9470.717,34.201702,56.96626,5.1194916'])):
+                out_dir = root / f'out-{idx}'
+                argv = ['benchmark_gameplay.py', '--case', 'stock-x86', '--scene', 'stormwind',
+                        '--client', str(client_src), '--output', str(out_dir), *spawn_argv]
+                captured = {}
+
+                def fake_run(args):
+                    captured['spawn'] = args.spawn
+                    return [{'status': 'PASS'}]
+
+                with (self.subTest(spawn_argv=spawn_argv),
+                      patch.object(sys, 'argv', argv),
+                      patch.object(bench.live.fp, 'is_client', return_value=True),
+                      patch.object(bench, 'primary_display_pixels', return_value=(3840, 2160)),
+                      patch.object(bench, 'run_scenes', side_effect=fake_run)):
+                    self.assertEqual(bench.main(), 0)
+                self.assertEqual(captured['spawn'], custom)
+
+            # Explore mode accepts --spawn and --spawn-map.
+            explore_out = root / 'out-explore'
+            explore_argv = ['benchmark_gameplay.py', '--case', 'stock-x86', '--scene', 'stormwind',
+                            '--explore', '--client', str(client_src), '--output', str(explore_out),
+                            '--spawn=-9470.717,34.201702,56.96626,5.1194916', '--spawn-map', 'Outland']
+            with (patch.object(sys, 'argv', explore_argv),
+                  patch.object(bench.live.fp, 'is_client', return_value=True),
+                  patch.object(bench, 'primary_display_pixels', return_value=(3840, 2160)),
+                  patch.object(bench, 'run_scenes', return_value=[{'status': 'EXPLORED'}]) as run_scenes):
+                self.assertEqual(bench.main(), 0)
+            self.assertEqual(run_scenes.call_args.args[0].spawn, custom)
+            self.assertEqual(run_scenes.call_args.args[0].spawn_map, (530, 3483, 'Expansion01'))
+
+    def test_custom_spawn_validation_staging_and_server_passthrough(self):
+        custom = (-9470.717, 34.201702, 56.96626, 5.1194916)
+        with TemporaryDirectory(dir=bench.live.fp.output_dir()) as temporary:
+            root = Path(temporary)
+            client_src = root / 'client-src'
+            data_dir = client_src / 'Data' / 'enUS'
+            data_dir.mkdir(parents=True)
+            (client_src / 'Wow.exe').write_bytes(b'MZ' + b'\x00' * 64)
+            (data_dir / 'locale-enUS.MPQ').write_bytes(b'mpq')
+
+            # Reject invalid spawn inputs and incompatible flags.
+            for bad_args in (
+                    ['--scene', 'stormwind', '--spawn', '1', '2', '3'],
+                    ['--scene', 'stormwind', '--spawn', '1', '2', 'nan', '0'],
+                    ['--scene', 'stormwind', 'crowd8', '--spawn', '1', '2', '3', '0'],
+                    ['--scene', 'stress-route', '--spawn', '1', '2', '3', '0'],
+                    ['--scene', 'stormwind', '--spawn-map', 'Outland'],
+                    ['--scene', 'stormwind', '--spawn', '1', '2', '3', '0', '--spawn-map', 'Pandaria']):
+                argv = ['benchmark_gameplay.py', '--case', 'stock-x86', '--client', str(client_src),
+                        '--output', str(root / 'bad'), *bad_args]
+                with (self.subTest(bad_args=bad_args),
+                      patch.object(sys, 'argv', argv),
+                      patch.object(sys, 'stderr', new_callable=StringIO),
+                      self.assertRaises(SystemExit) as exited):
+                    bench.main()
+                self.assertEqual(exited.exception.code, 2)
+
+            # stage() selects the 7x7 tile window around the custom spawn instead of the scene anchor.
+            seen_tiles = {}
+
+            def fake_copies(src, world, game, tiles=None, **kwargs):
+                seen_tiles['world'] = world
+                seen_tiles['tiles'] = tiles
+                return [Path('Wow.exe')]
+
+            stage_args = Namespace(case='stock-x86', client=client_src, data=client_src / 'Data',
+                                   runtime=None, spawn=custom, spawn_map=(530, 3483, 'Expansion01'))
+            with (patch.object(bench.live, 'copies', side_effect=fake_copies),
+                  patch.object(bench.live, 'stage_pe')):
+                bench.stage(stage_args, 'stormwind', root / 'staged-client', {'runtime': {}})
+            tx, ty = bench.stress_route.tile(custom)
+            self.assertIsNone(seen_tiles['world'])
+            self.assertEqual(seen_tiles['tiles'], {f'{x}_{y}' for x in range(tx - 3, tx + 4) for y in range(ty - 3, ty + 4)})
+
+            # Non-stock cache staging uses the --spawn-map world name (e.g. Expansion01 for Outland).
+            outland_spawn = (278.582, 6001.27, 149.0, 0.0)
+            (client_src / 'WowClient64.exe').write_bytes(b'MZ' + b'\x00' * 64)
+            vklayer_args = Namespace(case='x64-vklayer', client=client_src, data=client_src / 'Data',
+                                     runtime=root / 'missing-runtime', spawn=outland_spawn,
+                                     spawn_map=(530, 3483, 'Expansion01'), effects=0)
+            with (patch.object(bench.live, 'copies', side_effect=fake_copies),
+                  patch.object(bench.live, 'stage_pe')):
+                try:
+                    bench.stage(vklayer_args, 'crowd8', root / 'staged-outland', {'runtime': {}})
+                except (OSError, ValueError):
+                    pass
+            ox, oy = bench.stress_route.tile(outland_spawn)
+            self.assertEqual(seen_tiles['world'], 'Expansion01')
+            self.assertEqual(seen_tiles['tiles'], {f'{x}_{y}' for x in range(ox - 3, ox + 4) for y in range(oy - 3, oy + 4)})
+
+            # measure() forwards --spawn=X,Y,Z,O and --spawn-map to the loopback server and attempt() records them.
+            server_cmd = {}
+
+            def stop_popen(cmd, *a, **kw):
+                server_cmd['cmd'] = cmd
+                raise ValueError('stop after server command')
+
+            attempt_args = Namespace(
+                case='stock-x86', output=root / 'attempt-run', resolution='1280x720', msaa=1, locale='enUS',
+                desktop='interactive', render_profile=False, effects=None, keep_client=True,
+                d3d11_direct_composite=None, dxvk_adapter=None, validation=False,
+                graphics=root / 'graphics.wtf', client=client_src, data=client_src / 'Data',
+                runtime=None, maximize=False, spawn=custom, spawn_map=(530, 3483, 'Expansion01'), timeout=60)
+            attempt_args.graphics.write_text('SET gxWindow "1"\n', encoding='ascii')
+            def fake_stage(_, scene, client, report):
+                (client / 'WTF').mkdir(parents=True, exist_ok=True)
+                report['runtime_sha256'] = {}
+
+            with (patch.object(bench, 'stage', side_effect=fake_stage),
+                  patch.object(bench, 'write_runtime'),
+                  patch.object(bench.live, 'graphics_profile', return_value=''),
+                  patch.object(bench.subprocess, 'CREATE_NO_WINDOW', 0, create=True),
+                  patch.object(bench.subprocess, 'Popen', side_effect=stop_popen),
+                  patch.object(sys, 'stdout', new_callable=StringIO)):
+                report = bench.attempt(attempt_args, 'stormwind')
+            self.assertEqual(report['spawn'], list(custom))
+            self.assertEqual(report['spawn_map'], {'id': 530, 'world': 'Expansion01'})
+            self.assertIn('--spawn=-9470.717,34.201702,56.96626,5.1194916', server_cmd['cmd'])
+            self.assertEqual(server_cmd['cmd'][server_cmd['cmd'].index('--spawn-map') + 1], '530')
+
 
 if __name__ == '__main__':
     unittest.main()

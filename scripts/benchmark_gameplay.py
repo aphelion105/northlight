@@ -78,7 +78,7 @@ PRESENT_CASES = NORTHLIGHT_D3D9_CASES | PRESENT_TRACE_CASES
 GAME_SCREENSHOT_CASES = frozenset({'x86-dxvk', 'x86-native', 'x64-dxvk', 'stock-vulkan', 'x64-vklayer', 'native-vulkan'})
 ADDON = 'NorthlightGameplayBenchmark'
 EXPLORE_OPTIONS = frozenset((
-    'explore', 'case', 'scene', 'client', 'data', 'point_transmission_cache', 'locale', 'runtime', 'backend', 'dxvk_hdr', 'dxvk2',
+    'explore', 'case', 'scene', 'spawn', 'spawn_map', 'client', 'data', 'point_transmission_cache', 'locale', 'runtime', 'backend', 'dxvk_hdr', 'dxvk2',
     'dxvk_adapter', 'vulkan_shaders', 'graphics', 'output', 'resolution', 'msaa', 'desktop', 'timeout', 'keep_client',
     'rain', 'snow', 'sand', 'weather', 'world_minute', 'effects', 'horizon_haze', 'stock_spell_fog', 'evidence_family',
     'shared_settings', 'reflection_distance', 'engine_mode', 'cpu_simd', 'cache_placement'))
@@ -1343,7 +1343,10 @@ def stage(args, scene, client, report):
     moon_art = Path('world-cache/celestial/moon.fct')
     base_game = game if not native else 'Wow.exe'
     scene_id, _ = SCENES[scene]
-    world = 'Azeroth' if getattr(args, 'westfall_npcs', None) else fixture.map_for(scene_id)[2]
+    spawn_map = getattr(args, 'spawn_map', None)
+    world = ('Azeroth' if getattr(args, 'westfall_npcs', None)
+             else spawn_map[2] if spawn_map is not None
+             else fixture.map_for(scene_id)[2])
     tiles = live.RATCHET_TILES if scene in ('ratchet', 'underwater', 'harbour') else None
     if scene == 'magma':
         tiles = {f'{x}_{y}' for x in range(30,37) for y in range(43,50)}
@@ -1353,7 +1356,12 @@ def stage(args, scene, client, report):
                fixture.GOLDSHIRE_INN: fixture.GOLDSHIRE_INN_TILE,
                fixture.GRIZZLY_TRANSMISSION: fixture.GRIZZLY_TRANSMISSION_TILE}
     anchor = anchors.get(scene_id)
-    if anchor:
+    custom_spawn = getattr(args, 'spawn', None)
+    if custom_spawn is not None:
+        x, y = stress_route.tile(custom_spawn)
+        anchor = None
+        tiles = {f'{tx}_{ty}' for tx in range(x - 3, x + 4) for ty in range(y - 3, y + 4)}
+    elif anchor:
         # Three neighboring tiles in each direction cover the preset's far clip.
         x, y = map(int, anchor.split('_'))
         tiles = {f'{tx}_{ty}' for tx in range(x - 3, x + 4) for ty in range(y - 3, y + 4)}
@@ -1381,7 +1389,7 @@ def stage(args, scene, client, report):
     if transmission and (args.case == 'x64-d3d11' or proxy):
         for relative in live.cached_geometry_files(transmission, transmission, world, tiles):
             files[sidecar / relative] = transmission / relative
-    if scene_id == fixture.GRIZZLY_TRANSMISSION and args.case == 'x64-d3d11':
+    if scene_id == fixture.GRIZZLY_TRANSMISSION and args.case == 'x64-d3d11' and custom_spawn is None:
         tile = sidecar / world / (fixture.GRIZZLY_TRANSMISSION_TILE + '.fg3')
         lamp = sidecar / 'models/050ef154e51154dde26926cbe572e8efc09ec2c631acceff9aa1a8ceffba3050.fgs'
         if tile not in files or lamp not in files:
@@ -2456,12 +2464,12 @@ def startup_display_failure(pid):
     return None
 
 
-def d3d11_mesh_travel(process, scene, signal, server_log, renderer_log, timeout):
+def d3d11_mesh_travel(process, scene, signal, server_log, renderer_log, timeout, *, spawn=None):
     marker = re.compile(
         r'Northlight D3D11 probe geometry id=(\d+) map=(\w+) center=([\d.,-]+) '
         r'triangles=(\d+) reused=(\d+) retained=(\d+) atlas=(\d+) priority=(\d+) '
         r'build_ms=([\d.]+) bvh_ms=([\d.]+)')
-    spawn = fixture.spawn_for(scene)
+    spawn = fixture.spawn_for(scene) if spawn is None else spawn
     stops = []
     deadline = time.monotonic() + timeout
     for sequence in (0, 2, 3):
@@ -2582,6 +2590,10 @@ def measure(args, scene, output, client, report):
     if menu_weather:
         menu_race = 3
     command = [sys.executable, '-u', fixture.__file__, '--auth-port', '0', '--scene', world, *server_mode(args)]
+    if (custom_spawn := getattr(args, 'spawn', None)) is not None:
+        command.append('--spawn=' + ','.join(str(value) for value in custom_spawn))
+    if (spawn_map := getattr(args, 'spawn_map', None)) is not None:
+        command += ['--spawn-map', str(spawn_map[0])]
     westfall = None
     if getattr(args, 'westfall_npcs', None):
         from forever_m2_fixture import WestfallCrowd
@@ -2983,7 +2995,8 @@ def measure(args, scene, output, client, report):
             rows.writerows(enumerate(frames, 1))
         if mesh_travel:
             report['mesh_travel'] = d3d11_mesh_travel(process, world, travel_signal, server_log,
-                                                    client / 'ReShade.log', args.timeout)
+                                                    client / 'ReShade.log', args.timeout,
+                                                    spawn=getattr(args, 'spawn', None))
         if args.case == 'x64-vklayer':
             layer_snapshot(client, process)
             validation_report(args, output, report)
@@ -3279,6 +3292,10 @@ def attempt(args, scene):
               'world_minute': getattr(args, 'world_minute', fixture.WORLD_MINUTE),
               'focus_mode': 'foreground' if args.desktop == 'foreground' else 'background',
               'runtime': {'case': args.case, 'client_executable': CASES[args.case][0], 'client_bits': None}}
+    if getattr(args, 'spawn', None) is not None:
+        report['spawn'] = list(args.spawn)
+    if (spawn_map := getattr(args, 'spawn_map', None)) is not None:
+        report['spawn_map'] = {'id': spawn_map[0], 'world': spawn_map[2]}
     try:
         stage(args, scene, client, report)
         measure(args, scene, output, client, report)
@@ -3467,6 +3484,10 @@ def main():
     parser.add_argument('--scene', choices=SCENES, nargs='+', default=tuple(
         name for name in SCENES if name not in ('underwater', 'sewers', 'harbour', 'magma', 'undercity', 'aurora', 'canopy', 'felwood',
                                                'quest', 'stormwind', 'throne', 'goldshire_inn', 'grizzly', stress_route.SCENE)))
+    parser.add_argument('--spawn', nargs='+', metavar='X,Y,Z,O',
+                        help='Override the scene spawn position and facing orientation in radians (X Y Z O or X,Y,Z,O)')
+    parser.add_argument('--spawn-map', metavar='MAP',
+                        help='Override the scene map (0/Azeroth, 1/Kalimdor, 530/Expansion01/Outland, 571/Northrend); requires --spawn')
     parser.add_argument('--client', type=Path, default=live.fp.client_root(required=False))
     parser.add_argument('--data', type=Path, help='Use MPQs from this Data directory instead of the installed client Data')
     parser.add_argument('--point-transmission-cache', type=Path, help='Use this point-transmission directory for the staged caster tiles and models')
@@ -3656,6 +3677,22 @@ def main():
     parser.add_argument('--stress-require-recovery', action='store_true',
                         help='Require GI and shadow recovery, Ratchet water draws on x86 SDR D3D9, and actor casters in crowd128')
     args = parser.parse_args()
+    if args.spawn is not None:
+        try:
+            args.spawn = fixture.parse_spawn(args.spawn)
+        except ValueError as error:
+            parser.error(f'--spawn: {error}')
+        if len(args.scene) != 1 or args.scene == [stress_route.SCENE]:
+            parser.error('--spawn requires exactly one scene other than the stress route')
+        if args.westfall_npcs or args.check_player_shadow:
+            parser.error('--spawn cannot be combined with --westfall-npcs or --check-player-shadow')
+    if args.spawn_map is not None:
+        if args.spawn is None:
+            parser.error('--spawn-map requires --spawn')
+        try:
+            args.spawn_map = fixture.parse_spawn_map(args.spawn_map)
+        except ValueError as error:
+            parser.error(f'--spawn-map: {error}')
     if args.explore:
         if len(args.scene) != 1 or args.scene == [stress_route.SCENE]:
             parser.error('--explore requires exactly one scene other than the stress route')

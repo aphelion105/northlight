@@ -25,6 +25,27 @@ def packets():
     assert server.photo_message(say + b".photo time 19:40\0") == ["time", "19:40"]
     assert server.photo_message(say + b".photo") is None
     assert server.photo_message(struct.pack("<II", 6, 0) + b".photo spots\0") is None
+    assert server.parse_spawn(['-9470.717', '34.201702', '56.96626', '5.1194916']) == (-9470.717, 34.201702, 56.96626, 5.1194916)
+    assert server.parse_spawn('-9470.717,34.201702,56.96626,5.1194916') == (-9470.717, 34.201702, 56.96626, 5.1194916)
+    assert server.parse_spawn(['5846.67,604.13,657.0,0.778']) == (5846.67, 604.13, 657.0, 0.778)
+    for bad in ('1,2,3', '1,2,3,4,5', '1,2,nan,0', '1,2,inf,0', 'a,b,c,d'):
+        try:
+            server.parse_spawn(bad)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f'Expected ValueError for {bad!r}')
+    assert server.parse_spawn_map('0') == server.parse_spawn_map('Azeroth') == (0, 12, 'Azeroth')
+    assert server.parse_spawn_map('1') == server.parse_spawn_map('kalimdor') == (1, 392, 'Kalimdor')
+    assert server.parse_spawn_map('530') == server.parse_spawn_map('Expansion01') == server.parse_spawn_map('Outland') == (530, 3483, 'Expansion01')
+    assert server.parse_spawn_map('571') == server.parse_spawn_map('Northrend') == (571, 65, 'Northrend')
+    for bad in ('', '2', 'Pandaria'):
+        try:
+            server.parse_spawn_map(bad)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f'Expected ValueError for {bad!r}')
     assert server.spell_visual_packet(0x0011223344556677, 3770).hex() == '7766554433221100ba0e0000'
     data = server.character_list()
     assert data[:9] == struct.pack('<BQ', 1, 1)
