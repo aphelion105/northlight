@@ -8,7 +8,7 @@
 // `marks`: the receiver levels this frame's draws marked in the stencil (receiver_marks.inl). The main composite then skips them and
 // the unlit and room passes redraw them with WorldUnlitComposite/WorldPrelitComposite, as D3D9's room loop does (world_composite.h).
 bool drawWorldComposite(Device* dev,VkCommandBuffer cb,HostFrame& frame,const WorldLightingFrame& lighting,const HostTarget& scene,const ReceiverFrame& marks,const nlvk::Fog& fog,
-                        const HostTarget* effect=nullptr){
+                        const HostTarget* effect=nullptr,const HostTarget* linearBase=nullptr,const HostTarget* hdrTarget=nullptr){
     namespace slot=nlvk::worldlighting::composite;
     if(!lighting.light||!lighting.distance||!lighting.baseline||!lighting.prelit||!lighting.zero)return false;
     // AmbientOcclusion: AO in .a, pre-weighted bloom in .rgb; (0,0,0,1) is D3D9's neutral (world_effects_geometry.hlsl:36).
@@ -41,7 +41,9 @@ bool drawWorldComposite(Device* dev,VkCommandBuffer cb,HostFrame& frame,const Wo
         lighting.distance->h==lighting.light->h;
     const auto distance=NorthlightComposite::distancePasses(grid,false,false,true,true,
         NorthlightComposite::Fog::Separate,lighting.local!=nullptr);
-    const auto main=wet?nlvk::worldWaterComposite():distance.main?nlvk::worldCompositeDistance():nlvk::worldComposite();
+    const bool hdr=linearBase&&hdrTarget;
+    const auto main=hdr?(wet?nlvk::worldWaterCompositeHdr():nlvk::worldCompositeHdr()):
+        wet?nlvk::worldWaterComposite():distance.main?nlvk::worldCompositeDistance():nlvk::worldComposite();
     pass.name="world composite";pass.code=main.code;pass.bytes=main.bytes;
     pass.rows=rows;pass.rowCount=166;
     pass.blend.colorWriteMask=VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT;
@@ -60,10 +62,22 @@ bool drawWorldComposite(Device* dev,VkCommandBuffer cb,HostFrame& frame,const Wo
     pass.textures[slot::PrelitDaylight]={lighting.prelit->view};
     pass.textures[slot::AmbientOcclusion]={ao->view};
     pass.textures[slot::CurrentLocalLighting]={(lighting.local?lighting.local:lighting.zero)->view};
-    // WaterMask, EffectCoverage, HdrLinearBase, DitherNoise and FogBuffer stay the zero texel: no water, no coverage, the SDR path,
-    // a zero dither offset (the composite has no disable constant) and a fog buffer that c80.x = 1 never reads.
+    // The FP16 branch uses the uncompressed lamp and bounce path. Keep the
+    // encoded scene separately for the shared fog and albedo reconstruction.
     namespace receiver=NorthlightUnlitReceiver;
     const bool marked=marks.levels&&frame.depthStencil;
+    if(hdr){
+        pass.textures[slot::HdrLinearBase]={linearBase->view};
+        pass.target=hdrTarget;
+        pass.blend.colorWriteMask=0xf;
+        if(marked){
+            HostPass seed;
+            seed.name="hdr receiver base";seed.code=effect_copy_frag_spv;seed.bytes=sizeof effect_copy_frag_spv;
+            seed.target=hdrTarget;seed.textures[0]={linearBase->view};
+            if(!hostDraw(dev,cb,frame,seed,nlvk::Family::Hdr))return false;
+            pass.loadTarget=true;
+        }
+    }
     const unsigned rooms=marks.levels&((1u<<receiver::RoomLevelCount)-1);
     const bool unlit=(marks.levels&ReceiverUnlit)!=0;
     if(marked)pass.stencil={true,0x70,0};   // (stencil & 0x70) == 0: unmarked pixels
@@ -72,11 +86,13 @@ bool drawWorldComposite(Device* dev,VkCommandBuffer cb,HostFrame& frame,const Wo
     const uint32_t maskBits=uint32_t(receiver::roomStencilMask(rooms,unlit));
     bool ok=true;
     if(unlit){
-        pass.name="world unlit composite";pass.code=nlvk::worldUnlitComposite().code;pass.bytes=nlvk::worldUnlitComposite().bytes;
+        const auto unlitShader=hdr?nlvk::worldUnlitCompositeHdr():nlvk::worldUnlitComposite();
+        pass.name="world unlit composite";pass.code=unlitShader.code;pass.bytes=unlitShader.bytes;
         pass.stencil={true,maskBits,uint32_t(receiver::Bit)};
         ok=hostDraw(dev,cb,frame,pass,nlvk::Family::Other);
     }
-    const auto room=wet?nlvk::worldWaterPrelitComposite():distance.room?nlvk::worldPrelitCompositeDistance():nlvk::worldPrelitComposite();
+    const auto room=hdr?(wet?nlvk::worldWaterPrelitCompositeHdr():nlvk::worldPrelitCompositeHdr()):
+        wet?nlvk::worldWaterPrelitComposite():distance.room?nlvk::worldPrelitCompositeDistance():nlvk::worldPrelitComposite();
     pass.name="world prelit composite";pass.code=room.code;pass.bytes=room.bytes;
     for(unsigned level=0;level<receiver::RoomLevelCount&&ok;++level)if(rooms&(1u<<level)){
         pass.stencil={true,maskBits,uint32_t(receiver::roomComposite(level,true,rows[81],lighting.roomLightRetention))};

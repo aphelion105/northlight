@@ -1,5 +1,5 @@
 {
-  "source_sha256": "eb302d8827c6b262641bcc4a64a3d4f19fa752138253ddacbd4b43a6aaf3e885",
+  "source_sha256": "1a3b8a32b9ee5940795845b05bd87139bfa3fb051cd2cc195353f388354c3667",
   "transfer_sha256": "568023960ee8cde643798f14f07c133817d442dd2b16d86ce2de00b91931c3db",
   "wide_bloom_sha256": "2ad1e5d19a6ae76df3c93225397d4a9169e3695f60b335656dde0e637c3f03b6",
   "compiler": "Microsoft d3dcompiler_47 10.0.26100.9457 IEEE strict",
@@ -39,6 +39,28 @@
       "target": "ps_3_0",
       "sha256": "29187d5d090c459ac1dacf4dfe4f15b1e97eb4bd28b1f3a1a41e65fe098c0884",
       "bytes": 548
+    },
+    "HdrNativeUiSource-ps_2_0": {
+      "static_instruction_slots": 1,
+      "temporary_registers": 0,
+      "samplers": [],
+      "instructions": {
+        "mov": 1
+      },
+      "target": "ps_2_0",
+      "sha256": "bdd0c89be87df95490634553bb5fe8f4e05a8c4d27fb79940fe7aec78e305a8e",
+      "bytes": 116
+    },
+    "HdrNativeUiSource-ps_3_0": {
+      "static_instruction_slots": 1,
+      "temporary_registers": 0,
+      "samplers": [],
+      "instructions": {
+        "mov": 1
+      },
+      "target": "ps_3_0",
+      "sha256": "901223937d8470d36a68cabd2311c7d969b583dfa3d945479153e8ded9c03f87",
+      "bytes": 116
     },
     "HdrParticle-ps_2_0": {
       "static_instruction_slots": 15,
@@ -301,7 +323,7 @@
       "bytes": 980
     },
     "HdrMeter": {
-      "static_instruction_slots": 30,
+      "static_instruction_slots": 48,
       "temporary_registers": 4,
       "samplers": [
         0
@@ -311,18 +333,19 @@
         "max": 4,
         "mov": 2,
         "if": 1,
-        "add": 4,
-        "mul": 3,
+        "add": 10,
+        "mul": 13,
         "log": 4,
         "exp": 3,
         "cmp": 3,
         "endif": 1,
         "dp3": 1,
-        "min": 1
+        "min": 1,
+        "dp2add": 1
       },
       "target": "ps_3_0",
-      "sha256": "26b132c1a5ace9fbf51aefd30f492209e2834ca75fdc6cf682ffbaf73bf249a3",
-      "bytes": 740
+      "sha256": "7349062ba39cc664455dc32733f78c41cd291ad96e909f29841a8e2cea42c6cf",
+      "bytes": 1064
     },
     "HdrReduce": {
       "static_instruction_slots": 330,
@@ -361,7 +384,7 @@
       "bytes": 1456
     },
     "HdrDecodeWorld": {
-      "static_instruction_slots": 118,
+      "static_instruction_slots": 123,
       "temporary_registers": 8,
       "samplers": [
         0,
@@ -372,21 +395,22 @@
         "mov": 13,
         "if": 5,
         "texld": 4,
-        "add": 21,
+        "add": 23,
         "texkill": 2,
         "endif": 5,
         "max": 6,
-        "mul": 20,
+        "mul": 21,
         "log": 4,
         "exp": 4,
-        "cmp": 10,
+        "cmp": 11,
         "else": 3,
         "texldl": 4,
+        "rcp": 1,
         "dp3": 1
       },
       "target": "ps_3_0",
-      "sha256": "7a9fd6b3d0ff09297fa037ee00af68601c5dea06a558351ffa6bbac5bce10568",
-      "bytes": 1984
+      "sha256": "5d00b07acc93b315301ab8d851fa8d93371fa05c59e6a0099a893347b5c21ed7",
+      "bytes": 2064
     },
     "HdrCopy": {
       "static_instruction_slots": 1,
@@ -432,31 +456,31 @@
       "bytes": 2448
     },
     "HdrAdapt": {
-      "static_instruction_slots": 50,
-      "temporary_registers": 5,
+      "static_instruction_slots": 51,
+      "temporary_registers": 4,
       "samplers": [
         0,
         1
       ],
       "instructions": {
-        "mov": 6,
-        "add": 10,
-        "log": 1,
-        "cmp": 6,
         "texld": 1,
+        "rcp": 2,
+        "add": 9,
+        "cmp": 7,
+        "mul": 5,
+        "mov": 7,
+        "log": 1,
         "max": 3,
         "min": 3,
         "if": 2,
-        "mul": 6,
         "else": 2,
         "texldl": 1,
         "endif": 2,
-        "rcp": 1,
         "exp": 1
       },
       "target": "ps_3_0",
-      "sha256": "31fbff6ced11f0d00af5d9510d61e5a4de7ca3a94350a4b0bf237b2ec06af1f8",
-      "bytes": 1012
+      "sha256": "2600dcc33aa660027f4dc50f12fa0878f543afae05e9072d2e61816020f22a7e",
+      "bytes": 1024
     },
     "HdrBloom": {
       "static_instruction_slots": 66,
@@ -786,6 +810,86 @@
       "target": "ps_3_0",
       "sha256": "9640f3c5d1e35cee6f17a71eb02a29a38063d190640f918a2fd2f9c0c575061b",
       "bytes": 1372
+    },
+    "HdrWorldForNativeUi": {
+      "static_instruction_slots": 150,
+      "temporary_registers": 8,
+      "samplers": [
+        0,
+        1,
+        2
+      ],
+      "instructions": {
+        "texld": 3,
+        "max": 5,
+        "mov": 8,
+        "if": 5,
+        "mul": 40,
+        "add": 31,
+        "frc": 1,
+        "rcp": 7,
+        "texldl": 4,
+        "else": 2,
+        "endif": 5,
+        "exp": 9,
+        "cmp": 7,
+        "dp3": 1,
+        "log": 7,
+        "min": 1
+      },
+      "target": "ps_3_0",
+      "sha256": "773f0471495201123fa8c494d154846c8b15bce4fbc772e77db1d1b5f0a1d116",
+      "bytes": 2512
+    },
+    "HdrWorldForNativeUiOnly": {
+      "static_instruction_slots": 127,
+      "temporary_registers": 7,
+      "samplers": [
+        0,
+        1,
+        2
+      ],
+      "instructions": {
+        "texld": 3,
+        "max": 5,
+        "mov": 6,
+        "if": 4,
+        "mul": 34,
+        "add": 29,
+        "frc": 1,
+        "rcp": 7,
+        "texldl": 4,
+        "else": 1,
+        "endif": 4,
+        "exp": 6,
+        "cmp": 5,
+        "dp3": 1,
+        "log": 4,
+        "min": 1
+      },
+      "target": "ps_3_0",
+      "sha256": "c41d01f3ef7f9a11856bd4332443da55bb6abb8d0f7dcfe185581dd1ef013122",
+      "bytes": 2228
+    },
+    "HdrNativeUiOutput": {
+      "static_instruction_slots": 16,
+      "temporary_registers": 3,
+      "samplers": [
+        0
+      ],
+      "instructions": {
+        "texld": 1,
+        "max": 1,
+        "mov": 1,
+        "add": 2,
+        "mul": 4,
+        "log": 3,
+        "exp": 3,
+        "cmp": 1
+      },
+      "target": "ps_3_0",
+      "sha256": "ee5e3ef9e4c9c4dff210c4a7b07f10198dad913e3e22704eb5a5e976da26e775",
+      "bytes": 496
     }
   }
 }

@@ -30,6 +30,10 @@ layout(set = 0, binding = 10) uniform sampler2D flashFar1;
 layout(set = 0, binding = 14) uniform sampler2D normals;
 layout(std140, set = 0, binding = 16) uniform Regs { vec4 c[256]; } regs;
 layout(location = 0) out vec4 colour;
+#ifndef NORTHLIGHT_VKLAYER_CATALOGUE_LIGHTS
+#include "world_effects_reference.hlsl"
+#include "vulkan_receiver_fog.glsl"
+#endif
 #if !defined(NORTHLIGHT_VKLAYER_CATALOGUE_LIGHTS) || defined(NORTHLIGHT_VKLAYER_CATALOGUE_SHADOWS)
 #include "PointShadowFaces.glsl"
 #endif
@@ -216,6 +220,21 @@ void main() {
     vec4 native = textureLod(scene, uv, 0.0);
     vec3 linear = hdrDecode(native.rgb);
     vec3 reflectance = clamp(linear / max(regs.c[7].y, 0.12), vec3(0.04), vec3(1.0));
+#ifndef NORTHLIGHT_VKLAYER_CATALOGUE_LIGHTS
+    // The FP16 scene is still encoded here. Keep glints independent of
+    // diffuse reflectance while attenuating both with the native fog.
+    if (regs.c[7].w > 0.5) {
+        vec3 fog;
+#ifdef MATERIAL_REFLECTION
+        float transmission = receiverTransmission(z, receiverMaterial(receiver), receiver >> 4u, 143u, 146u, fog);
+        specular *= transmission;
+#else
+        float transmission = receiverTransmission(z, 0u, 0u, 143u, 146u, fog);
+#endif
+        vec3 transported = transportedSurface(native.rgb, fog, transmission);
+        reflectance = boundedAlbedo(transported, vec3(regs.c[7].y), transmission);
+    }
+#endif
     vec3 result = linear + reflectance * sum;
 #ifdef MATERIAL_REFLECTION
     result += specular;

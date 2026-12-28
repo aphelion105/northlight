@@ -329,7 +329,12 @@ float4 HorizonComposite(float2 uv : TEXCOORD0) : SV_Target {
         }
         float3 baseline=max(.15,AmbientLight.rgb+(prelit?0:DirectLight.rgb*saturate(dot(normal.xyz,SunDirection.xyz))));
         float fog=LegacyFog.w>0?pow(saturate(viewDistance(d)*LegacyFog.x+LegacyFog.y),max(.01,LegacyFog.z)):1;
-        lit+=worldHdrDecode(color.rgb)*incident*(LocalLightInfo.y*fog)/baseline;
+        if (nlRegisters[205].z>.5) {
+            // Fog was blended in encoded colour. Remove its contribution before
+            // estimating reflectance, leaving the full lamp sum for HDR grading.
+            float3 transported=worldHdrDecode(max(color.rgb-(1-fog)*LegacyFogColor.rgb,0));
+            lit+=boundedAlbedo(transported,baseline,fog)*incident*LocalLightInfo.y;
+        } else lit+=worldHdrDecode(color.rgb)*incident*(LocalLightInfo.y*fog)/baseline;
     }
     if (nlRegisters[204].z>.5) {
         if (max(glint.r,max(glint.g,glint.b))<=.001) discard;

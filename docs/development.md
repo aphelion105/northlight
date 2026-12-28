@@ -675,6 +675,12 @@ Vulkan uses a linear FP16 scRGB surface when Windows HDR is active on the
 game's display and the driver offers the format. The HDR world output uses
 the proxy's tone mapping, exposure and bloom shaders. UI brightness has its
 own control and HDR calibration patches show their requested scRGB values.
+The source-linked Vulkan client records how much of the background remains
+visible through the interface. It uses that fraction to substitute the graded
+world in the game's encoded RGB blend before converting to scRGB. This keeps
+dark panels and text at their authored opacity in gameplay and on character
+screens. Translucent world layers apply the same background fraction to
+highlights beyond the range of their 8-bit colour buffer.
 Both renderers limit world and interface reference white to the effective
 peak shown in the menu. Auto peak uses 1000 nits when display metadata is
 unavailable.

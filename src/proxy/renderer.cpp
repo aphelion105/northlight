@@ -997,7 +997,7 @@ private:
                     if(!std::strcmp(stage,"begin"))trace.beginDetail("HDRBloom");
                     else if(!std::strcmp(stage,"end"))trace.endDetail("Finish");
                     else trace.detailStep(stage);
-                }:nullptr);
+                }:nullptr,!present&&!hdrPresentFallback);
             if(SUCCEEDED(hr))hdrCamera.accept(view);
         }
         if(ownScene)ext->EndScene();
@@ -1456,10 +1456,21 @@ private:
         });
         if(!linear)return draw();
         bool submitted=false;HRESULT hr=E_FAIL;const unsigned rejected=hdrColor.rejected;const auto previousLayers=hdrColor.layers;
-        extensionWork("HDR UI draw",[&]{const bool sampledHdr=gateFrame;CpuScope hdrTimer(sampledHdr?&cpuHdrTransfer:nullptr);if(sampledHdr)++hdrTransferCalls;hr=hdrColor.draw(ext,hdrFrameSettings.uiWhite,[&]{submitted=true;return draw();},0,&stateBlocks);});
+        extensionWork("HDR UI draw",[&]{
+            const bool sampledHdr=gateFrame;CpuScope hdrTimer(sampledHdr?&cpuHdrTransfer:nullptr);if(sampledHdr)++hdrTransferCalls;
+            auto submit=[&]{submitted=true;return draw();};
+            hr=hdrFrame.nativeUiActive()?hdrColor.drawNativeUi(ext,submit):hdrColor.draw(ext,hdrFrameSettings.uiWhite,submit,0,&stateBlocks);
+        });
         if(hdrColor.layers!=previousLayers)hdrLayerDiagnostic();
         if(hdrColor.rejected!=rejected&&hdrFailuresLogged++<8)logf("HDR legacy compatibility layer frame=%u shaderPatchFallbacks=%u",frame,hdrColor.rejected);
         return submitted?hr:draw();
+    }
+    HRESULT hdrResolveUi(IDirect3DSurface9* destination){
+        ExtensionDevice::RawScope raw(*ext);
+        const bool ownScene=SUCCEEDED(ext->BeginScene());
+        const HRESULT hr=hdrFrame.resolveNativeUi(ext,hdrPresentBack,destination,&stateBlocks);
+        if(ownScene)ext->EndScene();
+        return hr;
     }
     // Per-draw scopes run only on RenderProfile sample frames.
     bool sampledDrawTimers()const{return NorthlightRenderThreadProbe::profiling()&&sampled();}
@@ -4561,10 +4572,10 @@ public:
         IDirect3DSurface9* resolved=nullptr;
         if(hdr.active&&hdrUiPhase&&rawSource==hdrLegacyBack&&rawDestination){D3DSURFACE_DESC desc{};if(SUCCEEDED(rawDestination->GetDesc(&desc))&&desc.Format==D3DFMT_A16B16G16R16F){
             rawSource=hdrPresentBack;HRESULT hr=rawSource->GetDesc(&desc);if(FAILED(hr))return hr;
-            // Explicit HDR captures resolve MSAA before the CPU readback.
-            if(desc.MultiSampleType!=D3DMULTISAMPLE_NONE){
+            // Return linear scRGB without changing the domain of later UI draws.
+            if(hdrFrame.nativeUiActive()||desc.MultiSampleType!=D3DMULTISAMPLE_NONE){
                 hr=ext->CreateRenderTarget(desc.Width,desc.Height,desc.Format,D3DMULTISAMPLE_NONE,0,FALSE,&resolved,nullptr);
-                if(SUCCEEDED(hr))hr=ext->StretchRect(rawSource,nullptr,resolved,nullptr,D3DTEXF_NONE);
+                if(SUCCEEDED(hr))hr=hdrFrame.nativeUiActive()?hdrResolveUi(resolved):ext->StretchRect(rawSource,nullptr,resolved,nullptr,D3DTEXF_NONE);
                 if(FAILED(hr)){drop(resolved);return hr;}rawSource=resolved;
             }
         }}
@@ -5329,6 +5340,10 @@ public:
             if(!applied){renderEffects();spellReplay();}hdrBegin(false);if(ownScene)ext->EndScene();
         });
         if(spellOn)spellFlush(NorthlightSpellLayer::Reason::Frame,false,NorthlightSpellLayer::InPlaceKind::None,"present"); /* task 34: Present before the boundary */
+        if(hdr.active&&hdrUiPhase&&hdrFrame.nativeUiActive())extensionWork("HDR native UI resolve",[&]{
+            const HRESULT hr=hdrResolveUi(hdrPresentBack);
+            if(FAILED(hr)&&hdrFailuresLogged++<8)logf("HDR native UI resolve failed frame=%u HRESULT=0x%08lx",frame,(unsigned long)hr);
+        });
         struct InvalidateOnReturn {DeviceMirror& state;~InvalidateOnReturn(){state.invalidate();}} invalidate{mirrorState};
         if(extensionFault){clearFrame();drawOverlay(implicitChain);return;}
         const unsigned finishedFrame=frame;const bool effectsApplied=applied,worldSeen=terrain;

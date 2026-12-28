@@ -57,6 +57,11 @@ inline const std::map<std::string, nlvk::Family>& gated() {
         {"ScreenReflections", F::Tideglass}, {"ReflectionProducer", F::Tideglass}, {"ReflectionScenery", F::Tideglass}, {"ReflectionSceneryDetails", F::Tideglass},
         {"NearReflection", F::Tideglass}, {"ReflectionResolution", F::Tideglass}, {"ReflectionDistance", F::Tideglass}, {"ShortReflectionDistance", F::Tideglass},
         {"HDRWideBloom", F::AoBloom}, {"HDRBloomStrength", F::AoBloom},
+        {"ExperimentalHDR", F::Hdr}, {"HDRPaperWhite", F::Hdr}, {"HDRUIWhite", F::Hdr},
+        {"HDRMaxNits", F::Hdr}, {"HDRPeakMode", F::Hdr}, {"HDRContrast", F::Hdr},
+        {"HDRExposure", F::Hdr}, {"HDRExposureMode", F::Hdr}, {"HDRLegacyExpansion", F::Hdr},
+        {"HDRAutoMinEV", F::Hdr}, {"HDRAutoMaxEV", F::Hdr},
+        {"HDRLightAdaptation", F::Hdr}, {"HDRDarkAdaptation", F::Hdr},
         {"NameMask", F::AoBloom}, {"NameMaskDebug", F::AoBloom}};
     return keys;
 }
@@ -110,7 +115,7 @@ inline bool availableLayerSetting(NorthlightSettings::Field& f, Evidence evidenc
         f.apply = NorthlightSettings::ApplyMode::Restart;
         return true;
     }
-    if (name == "AutoCavity") f.apply = NorthlightSettings::ApplyMode::Restart;
+    if (name == "AutoCavity" || name == "ExperimentalHDR") f.apply = NorthlightSettings::ApplyMode::Restart;
     if (layer_fields::running().count(name)) return true;
     const auto g = layer_fields::gated().find(name);
     return g != layer_fields::gated().end() && familyOn(g->second, evidence);

@@ -194,6 +194,19 @@ native_dir = fp.SCRIPTS / "integrations/wowdecomp"
 reference = "world_effects_reference.hlsl"
 consumers(reference, "world_effects.hlsl")
 consumers("world_effects.hlsl", "d3d11_world.hlsl", "fog_volume.hlsl")
+consumers("boundedAlbedo(", reference, "world_effects_composite.hlsl", "d3d11_world.hlsl")
+for unit in ("OpaqueSurface.glsl", "PointLighting.frag"):
+    source = (native_dir / "shaders" / unit).read_text(encoding="utf-8")
+    assert reference in source and "boundedAlbedo(" in source, unit
+    assert "vulkan_receiver_fog.glsl" in source and "receiverTransmission(" in source, unit
+    assert "transportedSurface(" in source, unit
+# Point shadows and native receiver metadata occupy the first 143 rows.
+# The HDR point pass appends three fog profile rows before the model banks.
+point = (native_dir / "shaders/PointLighting.frag").read_text(encoding="utf-8")
+consumers("static_assert(WorldRegisterRows == 143)", native)
+consumers("SetReceiverFog(fog, constants[0][3], material)", native)
+consumers("CopyModelReceiverFog(fog + 3)", native)
+assert "receiver >> 4u, 143u, 146u, fog" in point and "specular *= transmission" in point
 for helper in ("worldTent(", "nextWorldTap("):
     consumers(helper, reference, "world_effects_composite.hlsl", "d3d11_world.hlsl")
 for unit in ("OpaqueProbeLighting.glsl", "StaticSunComposite.frag", "LocalFogComposite.frag", "AtmosphereComposite.frag"):

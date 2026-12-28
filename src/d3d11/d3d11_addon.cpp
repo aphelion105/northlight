@@ -835,23 +835,6 @@ bool updateTexture(api::device *d,const api::subresource_data &data,api::resourc
     }
     return false;
 }
-Device *activeHud(api::command_list *cmd) {
-    if (cmd->get_device()->get_api()!=api::device_api::d3d11) return nullptr;
-    auto *s=cmd->get_device()->get_private_data<Device>();
-    return s && s->hdr && s->hdr->hud.target &&
-        reinterpret_cast<ID3D11DeviceContext *>(cmd->get_native())->GetType()==D3D11_DEVICE_CONTEXT_IMMEDIATE?s:nullptr;
-}
-void finishHudCopy(api::command_list *cmd,api::resource source,api::resource dest) {
-    if (auto *s=activeHud(cmd)) {
-        auto held=reinterpret_cast<uintptr_t>(s->hdr->hud.resource.Get());
-        if (held==source.handle || held==dest.handle) s->hdr->hud.finish(s->context.Get(),s->contact);
-    }
-}
-void targetChanged(api::command_list *cmd,uint32_t count,const api::resource_view *views,api::resource_view) {
-    if (auto *s=activeHud(cmd))
-        if (count!=1 || views[0].handle!=reinterpret_cast<uintptr_t>(s->hdr->hud.target.Get()))
-            s->hdr->hud.finish(s->context.Get(),s->contact);
-}
 bool clearTarget(api::command_list *cmd,api::resource_view view,const float *,uint32_t,const api::rect *) {
     if (auto *s=cmd->get_device()->get_private_data<Device>(); s &&
         view.handle==reinterpret_cast<uintptr_t>(s->receiverNormals.frameColor) &&
@@ -859,10 +842,6 @@ bool clearTarget(api::command_list *cmd,api::resource_view view,const float *,ui
     if (auto *s=cmd->get_device()->get_private_data<Device>(); s && s->prelit.active &&
         reinterpret_cast<ID3D11DeviceContext *>(cmd->get_native())->GetType()==D3D11_DEVICE_CONTEXT_IMMEDIATE &&
         view.handle==reinterpret_cast<uintptr_t>(s->frame.color.Get())) s->prelit.invalidate();
-    if (auto *s=activeHud(cmd)) {
-        const auto resource=cmd->get_device()->get_resource_from_view(view);
-        if (resource.handle==reinterpret_cast<uintptr_t>(s->hdr->hud.resource.Get())) s->hdr->hud.finish(s->context.Get(),s->contact);
-    }
     return false;
 }
 bool clearReceiverDepth(api::command_list *cmd,api::resource_view dsv,const float *depth,const uint8_t *,uint32_t,const api::rect *) {
@@ -874,13 +853,11 @@ bool clearReceiverDepth(api::command_list *cmd,api::resource_view dsv,const floa
         dsv.handle==reinterpret_cast<uintptr_t>(s->frame.depth.Get())) s->prelit.invalidate();
     return false;
 }
-bool copyResource(api::command_list *cmd,api::resource source,api::resource dest) {
-    finishHudCopy(cmd,source,dest);
+bool copyResource(api::command_list *cmd,api::resource,api::resource dest) {
     invalidateMaterial(cmd->get_device(),dest,0);return false;
 }
 bool copyTexture(api::command_list *cmd,api::resource source,uint32_t sourceSub,const api::subresource_box *from,api::resource dest,uint32_t sub,
                  const api::subresource_box *to,api::filter_mode) {
-    finishHudCopy(cmd,source,dest);
     auto *d=cmd->get_device(); invalidateMaterial(d,dest,sub);
     auto *s=d->get_private_data<Device>();
     if (!s || !s->ready || !s->hdr || !s->chain || sourceSub || source!=s->chain->get_current_back_buffer() ||
@@ -1322,6 +1299,7 @@ void observeWorld(Device &s) {
     NorthlightEffectRegisters::contactRows(screen,s.contactAO?s.settings.strength:0,
         s.contactAO && !s.settings.debug?NorthlightEffectRegisters::ContactBounce:0,s.settings.radius,s.frame.rows);
     NorthlightEffectRegisters::contactOutput(s.frame.rows,bool(s.hdr));
+    frame.world[205][2]=s.hdr?1.f:0.f; // Encoded FP16 world colour, before HDR presentation.
     s.frame.rows[2][0]=s.settings.debug || s.hdr?0:NorthlightEffectRegisters::ContactBloom;
     s.frame.rows[2][2]=float(s.settings.debug);
     if (fog.on) {
@@ -2091,7 +2069,6 @@ bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
             return true;
         }
     }
-    if (s->hdr && s->pixel!=Shader::UI) s->hdr->hud.finish(s->context.Get(),s->contact);
     if (s->names && frame.hasScene && !frame.lensChecked && s->vertex==Shader::DistanceFieldText &&
         s->pixel==Shader::DistanceFieldText && WorldNames::worldTarget(s->context.Get(),frame.color.Get(),frame.depth.Get(),s->width,s->height)) {
         s->names->captureText(s->device.Get(),s->context.Get(),call,frame.color.Get(),frame.depth.Get());
@@ -2490,15 +2467,14 @@ bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
     }
     if (s->hdr && s->pixel==Shader::UI) {
         auto *back=reinterpret_cast<ID3D11Resource *>(s->chain->get_current_back_buffer().handle);
-        if (s->hdr->hud.draw(s->device.Get(),s->context.Get(),s->contact,
+        if (s->hdr->hud.draw(s->context.Get(),
                             frame.color?frame.color.Get():frame.backdropColor.Get(),back,call)) {
             if (!s->reportedHud && frame.worldRendered) {
                 s->reportedHud=true;
-                log::message(log::level::info,"Northlight D3D11 linear HDR HUD blend");
+                log::message(log::level::info,"Northlight D3D11 encoded HDR HUD blend");
             }
             return true;
         }
-        s->hdr->hud.finish(s->context.Get(),s->contact);
     }
     const bool grass=s->boundMaterial && s->boundMaterial->kind==4 && !frame.lensChecked;
     if (!frame.done || grass) {
@@ -2778,7 +2754,6 @@ void present(api::command_queue *,api::swapchain *chain,const api::rect *,const 
         if (s->actorGeometry) s->actorGeometry->finish(s->context.Get());
         if (s->menuGeometry) s->menuGeometry->finish(s->context.Get());
         if (s->particleLights) s->particleLights->finish(s->context.Get());
-        if (s->hdr) s->hdr->hud.finish(s->context.Get(),s->contact);
         if ((s->hdr && s->ready) || s->capture.active) {
             auto *back=reinterpret_cast<ID3D11Resource *>(chain->get_current_back_buffer().handle);
             ComPtr<ID3D11RenderTargetView> view;
@@ -2811,7 +2786,6 @@ void present(api::command_queue *,api::swapchain *chain,const api::rect *,const 
 }
 bool resolve(api::command_list *cmd,api::resource source,uint32_t sub,const api::subresource_box *box,api::resource dest,
              uint32_t destSub,uint32_t x,uint32_t y,uint32_t z,api::format format) {
-    finishHudCopy(cmd,source,dest);
     // The client keeps its original swap-chain format in its ResolveSubresource call.
     // Its actual MSAA render target inherits the promoted back buffer's FP16 format.
     auto *s=cmd->get_device()->get_private_data<Device>();
@@ -2844,7 +2818,6 @@ BOOL WINAPI DllMain(HINSTANCE dll,DWORD reason,LPVOID) {
         register_event<addon_event::unmap_texture_region>(invalidateMaterial);
         register_event<addon_event::copy_resource>(copyResource);
         register_event<addon_event::copy_texture_region>(copyTexture);
-        register_event<addon_event::bind_render_targets_and_depth_stencil>(targetChanged);
         register_event<addon_event::clear_render_target_view>(clearTarget);
         register_event<addon_event::clear_depth_stencil_view>(clearReceiverDepth);
         register_event<addon_event::update_texture_region>(updateTexture);

@@ -63,7 +63,7 @@
     },
     "Menu": {
       "admission": "A supported lit menu model establishes camera/depth and a recognized menu atmosphere profile.",
-      "passes": {"sky-background": ["CelestialSkyPS"], "scene-inputs": [], "weather-menu-precipitation": ["RainQuality", "SnowQuality", "RainPerformance", "SnowPerformance"], "weather-lens": ["WeatherLensParticle", "FrostVignette"], "hdr-ui-transfer": ["HdrUi-ps_2_0", "HdrUi-ps_3_0"]},
+      "passes": {"sky-background": ["CelestialSkyPS"], "scene-inputs": [], "weather-menu-precipitation": ["RainQuality", "SnowQuality", "RainPerformance", "SnowPerformance"], "weather-lens": ["WeatherLensParticle", "FrostVignette"], "hdr-ui-transfer": ["HdrNativeUiSource-ps_2_0", "HdrNativeUiSource-ps_3_0", "HdrNativeUiOutput", "HdrUi-ps_2_0", "HdrUi-ps_3_0"]},
       "outputs": {"native-scene-color": "sky-background", "late-weather-color": "weather-menu-precipitation"},
       "fallback": "Without menu scene proof, keep eligible screen effects. Supplemental precipitation requires active weather and exposure."
     },
@@ -798,13 +798,14 @@
     },
     "hdr-ui-transfer": {
       "owner": "Device HDR UI boundary / NorthlightHdr::Color",
-      "code": {"src/proxy/renderer.cpp": ["extensionWork(\"HDR UI preparation\"", "extensionWork(\"HDR UI draw\""], "src/proxy/hdr_color.h": ["legacyLayer(IDirect3DDevice9*", "template<class Draw> HRESULT draw(IDirect3DDevice9*"]},
+      "code": {"src/proxy/renderer.cpp": ["extensionWork(\"HDR UI preparation\"", "extensionWork(\"HDR UI draw\""], "src/proxy/hdr_color.h": ["legacyLayer(IDirect3DDevice9*", "template<class Draw> HRESULT draw(IDirect3DDevice9*", "HRESULT drawNativeUi("], "src/proxy/hdr_frame.h": ["HRESULT resolveNativeUi("]},
       "source": "hdr_effects.hlsl",
-      "entries": {"HdrUi-ps_2_0": "SM2 UI transfer epilogue", "HdrUi-ps_3_0": "SM3 UI transfer epilogue"},
+      "entries": {"HdrNativeUiSource-ps_2_0": "Bound native SM2 UI sources", "HdrNativeUiSource-ps_3_0": "Bound native SM3 UI sources", "HdrNativeUiOutput": "Decode the completed interface and restore scRGB UI white", "HdrUi-ps_2_0": "SM2 linear UI fallback", "HdrUi-ps_3_0": "SM3 linear UI fallback"},
+      "bindings": {"HdrScene": "hdr-present"},
       "reads": ["hdr-present", "late-weather-color"],
       "writes": {"hdr-present": "Late UI on the admitted presentation target"},
-      "fallback": "Offscreen draws remain native. Unsupported direct transfer can use the existing legacy layer path.",
-      "tests": ["test_hdr_boundary.py", "test_ui_water_boundary.py"]
+      "fallback": "Offscreen draws remain native. If the encoded FP16 resolve is unavailable, the linear transfer and legacy layer remain available.",
+      "tests": ["test_hdr_boundary.py", "test_ui_water_boundary.py", "verify_hdr_frame_gpu.py", "verify_hdr_integration_gpu.py"]
     },
     "world-composite": {
       "owner": "NorthlightWorldComposite::draw",
@@ -818,9 +819,9 @@
     },
     "hdr-output": {
       "owner": "NorthlightHdr::Frame::finish / Device::hdrBegin",
-      "code": {"src/proxy/hdr_frame.h": ["HRESULT finish(", "device->SetPixelShader(legacyDestination?output:outputOnly)"], "src/proxy/renderer.cpp": ["hdrOutput.present(src,dst,window,dirty,flags,&stateBlocks)"]},
+      "code": {"src/proxy/hdr_frame.h": ["HRESULT finish(", "device->SetPixelShader(grade)", "bool prepareNativeUi("], "src/proxy/renderer.cpp": ["hdrOutput.present(src,dst,window,dirty,flags,&stateBlocks)"]},
       "source": "hdr_effects.hlsl",
-      "entries": {"HdrWorldLinear": "Output writer when a legacy destination is retained", "HdrWorldLinearOnly": "Output without legacy destination"},
+      "entries": {"HdrWorldLinear": "Output writer when a legacy destination is retained", "HdrWorldLinearOnly": "Output without legacy destination", "HdrWorldForNativeUi": "Graded world in encoded FP16 plus the legacy scene copy", "HdrWorldForNativeUiOnly": "Graded world in encoded FP16 for native UI blending"},
       "bindings": {"HdrScene": "composite-color", "HdrAux": "hdr-exposure", "HdrExtra": "hdr-bloom"},
       "writes": {"hdr-present": "Composed output before UI, overlay and Present"},
       "fallback": "HDR activation and finish failures are handled by the Device and the backend keeps the original presentation path.",

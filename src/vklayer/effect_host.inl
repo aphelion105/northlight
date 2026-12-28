@@ -842,9 +842,11 @@ bool hostPrepareDraw(Device* dev,HostFrame& f,const HostPass& p,HostDrawState& d
     draw.pass=world?hostRenderPass(dev,w.colorFormat,VK_ATTACHMENT_LOAD_OP_LOAD,w.colorLayout,w.colorLayout)
                 :hostRenderPass(dev,p.target->format,p.clearTarget?VK_ATTACHMENT_LOAD_OP_CLEAR:p.loadTarget?VK_ATTACHMENT_LOAD_OP_LOAD:VK_ATTACHMENT_LOAD_OP_DONT_CARE,
                                 p.loadTarget&&!p.clearTarget?VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:VK_IMAGE_LAYOUT_UNDEFINED,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-    if(world&&p.stencil.on){   // the world colour with the depth-stencil bound read-only (receiver marks)
-        draw.pass=hostRenderPassStencil(dev,w.colorFormat,w.depthFormat,w.colorLayout);
-        draw.framebuffer=draw.pass&&f.depthStencil?hostFramebuffer(dev,f,draw.pass,{w.key.color,f.depthStencil},tw,th):VK_NULL_HANDLE;
+    if(p.stencil.on){   // Full-size world colour or a populated linear copy, with the same receiver marks.
+        if(!world&&(!p.loadTarget||p.clearTarget||attachments!=1||tw!=w.key.w||th!=w.key.h))return false;
+        draw.pass=hostRenderPassStencil(dev,world?w.colorFormat:p.target->format,w.depthFormat,
+                                       world?w.colorLayout:VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        draw.framebuffer=draw.pass&&f.depthStencil?hostFramebuffer(dev,f,draw.pass,{world?w.key.color:p.target->view,f.depthStencil},tw,th):VK_NULL_HANDLE;
     }else
     if(attachments==1)draw.framebuffer=draw.pass?hostFramebuffer(dev,f,draw.pass,{world?w.key.color:p.target->view},tw,th):VK_NULL_HANDLE;
     draw.pipeline=draw.framebuffer?hostPipeline(dev,p,draw.pass,world?w.colorFormat:p.target->format):VK_NULL_HANDLE;
@@ -1087,12 +1089,12 @@ void hostColorReadBarrier(Device* dev,VkCommandBuffer cb,const HostWorld& w,VkIm
 // that read the scene while they write the world colour. Null when it cannot.
 // passName: the pass is timed by name, so callers that must be told apart give their copy its own.
 const HostTarget* hostSceneCopy(Device* dev,VkCommandBuffer cb,HostFrame& f,nlvk::Family family,
-                                const char* targetName="scene",const char* passName="scene copy"){
+                                const char* targetName="scene",const char* passName="scene copy",const HostTarget* destination=nullptr){
     const nlvk::CpuFamilyScope cpuFamily(family);
     const HostWorld& w=f.world;
     if(!w.sampledColor)return nullptr;
-    const HostTarget* scene;
-    {std::lock_guard<std::mutex> g(hostLock);scene=hostTarget(dev,f,targetName,w.key.w,w.key.h,w.colorFormat);}
+    const HostTarget* scene=destination;
+    if(!scene){std::lock_guard<std::mutex> g(hostLock);scene=hostTarget(dev,f,targetName,w.key.w,w.key.h,w.colorFormat);}
     if(!scene)return nullptr;
     const bool move=w.colorLayout!=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL&&w.colorLayout!=VK_IMAGE_LAYOUT_GENERAL;
     const VkImageLayout readLayout=move?VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:w.colorLayout;

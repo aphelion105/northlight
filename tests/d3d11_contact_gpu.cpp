@@ -1875,7 +1875,7 @@ static void testNativeLights(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx) {
 }
 static void testHud(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &renderer) {
     HdrHud hud;
-    check(hud.init(dev),"Linear HUD shaders");
+    check(hud.init(dev),"Encoded HUD shader");
     const char vertex[]=R"(struct V { float4 p:SV_Position; float4 tint:COLOR0; float4 secondary:COLOR1; float4 uv:TEXCOORD0; };
         V main(uint i:SV_VertexID) { V v; v.uv=float4(float2((i<<1)&2,i&2),0,0); v.p=float4(v.uv.xy*float2(2,-2)+float2(-1,1),.5,1);
         v.tint=v.secondary=1; return v; })";
@@ -1890,7 +1890,8 @@ static void testHud(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &render
     desc.BindFlags=0; desc.Usage=D3D11_USAGE_STAGING; desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
     ComPtr<ID3D11Texture2D> readback;
     check(SUCCEEDED(dev->CreateTexture2D(&desc,nullptr,&readback)),"HUD test readback");
-    for (UINT samples:{1u,4u}) for (auto source:{D3D11_BLEND_SRC_ALPHA,D3D11_BLEND_ONE}) for (bool occluded:{false,true}) {
+    for (UINT samples:{1u,4u}) for (auto source:{D3D11_BLEND_SRC_ALPHA,D3D11_BLEND_ONE})
+    for (bool occluded:{false,true}) for (float opacity:{.5f,1.5f}) {
         Texture frame;
         check(frame.create(dev,4,4,fmt,fmt,{samples,0},true),"HUD framebuffer");
         D3D11_TEXTURE2D_DESC depthDesc{}; frame.texture->GetDesc(&depthDesc);
@@ -1899,7 +1900,10 @@ static void testHud(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &render
         ComPtr<ID3D11DepthStencilView> worldDepth;
         check(SUCCEEDED(dev->CreateTexture2D(&depthDesc,nullptr,&depth)) &&
               SUCCEEDED(dev->CreateDepthStencilView(depth.Get(),nullptr,&worldDepth)),"World text depth");
-        const float bg[]={.25f,.25f,.25f,.375f},ink=source==D3D11_BLEND_ONE?.4f:.8f,rgba[]={ink,ink,ink,.5f};
+        // Red is a light glyph on dark grey. Green and blue are a dark
+        // panel over white and a highlight above the legacy UNORM range.
+        const float bg[]={.25f,1.f,1.5f,.375f},coverage=std::min(opacity,1.f);
+        const float ink=source==D3D11_BLEND_ONE?.8f*coverage:.8f,rgba[]={ink,0,0,opacity};
         ctx->ClearRenderTargetView(frame.rtv.Get(),bg); ctx->ClearRenderTargetView(art.rtv.Get(),rgba);
         ctx->ClearDepthStencilView(worldDepth.Get(),D3D11_CLEAR_DEPTH,occluded?.25f:1.f,0);
         D3D11_BLEND_DESC bs{}; auto &rt=bs.RenderTarget[0];
@@ -1914,8 +1918,7 @@ static void testHud(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &render
         ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         ctx->PSSetShaderResources(0,1,art.srv.GetAddressOf()); ctx->PSSetSamplers(0,1,renderer.point.GetAddressOf());
         struct Triangle { void submit(ID3D11DeviceContext *ctx) const { ctx->Draw(3,0); } };
-        check(hud.draw(dev,ctx,renderer,frame.rtv.Get(),nullptr,Triangle{}),"Native HUD draw");
-        hud.finish(ctx,renderer);
+        check(hud.draw(ctx,frame.rtv.Get(),nullptr,Triangle{}),"Native HUD draw");
         ComPtr<ID3D11BlendState> restored; UINT mask=0; ctx->OMGetBlendState(&restored,nullptr,&mask);
         ComPtr<ID3D11DepthStencilView> restoredDepth; ctx->OMGetRenderTargets(0,nullptr,&restoredDepth);
         check(restored==blend && mask==5 && restoredDepth==worldDepth,"World text depth, sample mask and blend state restoration");
@@ -1926,15 +1929,15 @@ static void testHud(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &render
         D3D11_MAPPED_SUBRESOURCE mapped{};
         check(SUCCEEDED(ctx->Map(readback.Get(),0,D3D11_MAP_READ,0,&mapped)),"HUD image readback");
         auto *p=static_cast<const uint16_t *>(mapped.pData);
-        const float rgb=DirectX::PackedVector::XMConvertHalfToFloat(p[0]),alpha=DirectX::PackedVector::XMConvertHalfToFloat(p[3]);
+        const float alpha=DirectX::PackedVector::XMConvertHalfToFloat(p[3]);
+        for (int channel=0;channel<3;++channel) {
+            const float actual=DirectX::PackedVector::XMConvertHalfToFloat(p[channel]);
+            const float weight=occluded?0.f:coverage*(samples==4?.5f:1.f);
+            const float expected=bg[channel]*(1-weight)+(channel==0?.8f:0.f)*weight;
+            check(std::abs(actual-expected)<.002f,"Native HUD opacity, depth and per-sample coverage");
+        }
         ctx->Unmap(readback.Get(),0);
-        const float linear=(std::pow((.25f+.055f)/1.055f,2.4f)+std::pow((.8f+.055f)/1.055f,2.4f))*.5f;
-        float expected=1.055f*std::pow(linear,1/2.4f)-.055f;
-        if (samples==4) expected=(expected+.25f)*.5f;
-        if (occluded) expected=.25f;
-        std::printf("World text %s alpha at %ux MSAA, %s: %.4f alpha %.4f (reference %.4f)\n",
-                    source==D3D11_BLEND_ONE?"premultiplied":"straight",samples,occluded?"occluded":"visible",rgb,alpha,expected);
-        check(std::abs(rgb-expected)<.002f && alpha==.375f,"Linear world text colour, depth, alpha and per-sample coverage");
+        check(alpha==.375f,"Native HUD destination alpha");
     }
 }
 static void testWorldEmission(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &renderer) {
@@ -2314,6 +2317,41 @@ static void testHdr(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &render
             check(DirectX::PackedVector::XMConvertHalfToFloat(pixel[c])==(fp16?rgba[c]:std::min(rgba[c],1.f)),
                   "Contact sky headroom and alpha");
         ctx->Unmap(staging.Get(),0);
+    }
+    {
+        LightingFixture f(dev,ctx,8,8);
+        NorthlightEffectRegisters::contactOutput(f.screen,true);
+        f.world[52][0]=f.world[52][1]=1;
+        std::fill_n(f.world[18],3,.15f);
+        LampConstants lamps{};
+        lamps.position[0][2]=7; lamps.position[0][3]=30;
+        std::fill_n(lamps.colour[0],3,4.f); lamps.colour[0][3]=1.f/30;
+        auto lamp=[&](bool headroom,bool fog) {
+            f.world[205][2]=headroom?1.f:0.f;
+            f.world[25][1]=.5f; f.world[25][2]=1; f.world[25][3]=fog?1.f:0.f;
+            f.world[26][0]=1; f.world[26][1]=.5f; f.world[26][2]=.25f;
+            const float scale=fog?.5f:1.f;
+            const float rgba[]={scale,.5f*scale,.25f*scale,.375f};
+            ctx->ClearRenderTargetView(scene.rtv.Get(),rgba);
+            check(renderer.render(dev,ctx,scene.rtv.Get(),f.depth.Get(),f.screen,f.world,
+                  nullptr,nullptr,nullptr,nullptr,nullptr,nullptr,&lamps),"HDR point light draw");
+            ctx->CopyResource(staging.Get(),scene.texture.Get());
+            D3D11_MAPPED_SUBRESOURCE read{};
+            check(SUCCEEDED(ctx->Map(staging.Get(),0,D3D11_MAP_READ,0,&read)),"HDR point light readback");
+            const auto *pixel=reinterpret_cast<const uint16_t*>(static_cast<const BYTE*>(read.pData)+4*read.RowPitch)+16;
+            std::array<float,4> sample{};
+            for (int c=0;c<4;++c) sample[c]=DirectX::PackedVector::XMConvertHalfToFloat(pixel[c]);
+            ctx->Unmap(staging.Get(),0);
+            check(sample[3]==rgba[3],"Point lighting preserves alpha");
+            return sample;
+        };
+        const auto lit=lamp(true,false),legacy=lamp(false,false),fog=lamp(true,true);
+        check(lit[0]>1.2f && lit[0]<2.1f && legacy[0]>lit[0]+.2f,"HDR bounds reflectance and retains lamp headroom");
+        auto decode=[](float x){return std::pow((x+.055f)/1.055f,2.4f);};
+        check(std::abs(decode(lit[1])/decode(lit[0])-decode(.5f))<.005f &&
+              std::abs(decode(lit[2])/decode(lit[0])-decode(.25f))<.005f,"Neutral lamp preserves receiver hue");
+        check(std::abs(fog[0]-.5f)<.003f && std::abs(fog[1]-.25f)<.003f && std::abs(fog[2]-.125f)<.003f,
+              "Native fog alone cannot reflect a point light");
     }
     NorthlightHdrPipeline::View view;
     auto measure=[&](float input,bool world) {

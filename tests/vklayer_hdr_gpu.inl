@@ -1,7 +1,7 @@
 // Offscreen HDR boundary proof. Native water also uses its fullscreen pipeline, bindings and FP16 readback.
 struct StockHdrFixture {
     enum Target { Linear, Graded, Interface, Present, TargetCount };
-    enum Draw { Decode, Emission, Grade, Copy, Transmission, Ui, Composite, DrawCount };
+    enum Draw { Decode, Emission, Grade, Copy, Transmission, Ui, Panel, Composite, DrawCount };
     struct Image {
         VkImage image{};
         VkImageView view{};
@@ -20,6 +20,7 @@ struct StockHdrFixture {
     VkPipeline pipelines[DrawCount]{};
     Buffer uniforms[4]{}, readback;
     struct Quad { float rect[4], colour[4], depth; };
+    enum Mode { NativeUi, LegacyLayer, StockResolve, StockWorld, StockMenu } mode = NativeUi;
 
     int buffer(Buffer& out, VkDeviceSize size, VkBufferUsageFlags usage, const void* data = nullptr) const {
         const VkBufferCreateInfo info{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, nullptr, 0, size, usage};
@@ -179,9 +180,23 @@ struct StockHdrFixture {
             if (createTarget(i, image)) return 1;
         if (createBindings(3, 4)) return 1;
 
-        const VkImageView views[][3] = {{stock, stock, stock},
+        if (!std::strcmp(reference, "legacy")) mode = LegacyLayer;
+        if (!std::strcmp(reference, "stock-resolve")) mode = StockResolve;
+        if (!std::strcmp(reference, "stock-world")) mode = StockWorld;
+        if (!std::strcmp(reference, "stock-menu")) mode = StockMenu;
+        VkImageView views[][3] = {{stock, stock, stock},
             {targets[Linear].view, stock, stock}, {stock, stock, stock},
             {targets[Graded].view, stock, targets[Interface].view}};
+        if (mode == StockResolve) views[2][1] = targets[Linear].view;
+        if (mode == LegacyLayer) {
+            views[2][0] = targets[Linear].view;
+            views[3][0] = targets[Linear].view;
+            views[3][1] = targets[Interface].view;
+        } else if (mode != NativeUi) {
+            views[3][0] = targets[Interface].view;
+            views[3][1] = mode == StockResolve ? targets[Linear].view : stock;
+            views[3][2] = targets[Graded].view;
+        }
         for (unsigned i = 0; i < 4; ++i) {
             float rows[256][4]{};
             if (i == 1) {
@@ -189,7 +204,14 @@ struct StockHdrFixture {
                 NorthlightHdrPipeline::presentation({}, {1000.f, worldWhite * NorthlightHdrPipeline::ScRgbWhite, 80.f, false},
                                                     false, false, {}, rows);
             }
-            if (i == 3) rows[0][0] = !std::strcmp(reference, "ui") ? 2.f : 1.f;
+            if (i == 3) {
+                if (mode == NativeUi) rows[0][0] = !std::strcmp(reference, "ui") ? 2.f : 1.f;
+                else if (mode == StockResolve) rows[0][0] = 1.f; // Recover the HDR composite after the SDR pass.
+                else if (mode != LegacyLayer) {
+                    rows[0][0] = 2.5f;
+                    rows[0][1] = mode == StockWorld ? 1.f : 0.f;
+                }
+            }
             if (buffer(uniforms[i], sizeof rows, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, rows)) return 1;
             bindInputs(i, views[i]);
         }
@@ -201,13 +223,19 @@ struct StockHdrFixture {
         transmission.colorWriteMask = VK_COLOR_COMPONENT_A_BIT;
         const VkPipelineColorBlendAttachmentState ui{VK_TRUE, VK_BLEND_FACTOR_SRC_ALPHA, VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
             VK_BLEND_OP_ADD, VK_BLEND_FACTOR_ZERO, VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA, VK_BLEND_OP_ADD, 0xf};
+        const char* proxy = mode == LegacyLayer ? "hdr_legacy_prepare.frag.spv" :
+                            mode == StockResolve ? "stock_hdr_resolve.frag.spv" : "hdr_copy.frag.spv";
+        const char* output = mode == NativeUi ? "hdr_composite.frag.spv" :
+                             mode == LegacyLayer ? "hdr_legacy.frag.spv" :
+                             mode == StockResolve ? "stock_hdr_resolve.frag.spv" : "stock_hdr_output.frag.spv";
         return pipeline(Decode, directory, "hdr_decode.frag.spv", false, fp16, replace) ||
                pipeline(Emission, directory, "quad.frag.spv", true, fp16, emission) ||
                pipeline(Grade, directory, "hdr_grade.frag.spv", false, fp16, replace) ||
-               pipeline(Copy, directory, "hdr_copy.frag.spv", false, bgra, replace) ||
-               pipeline(Transmission, directory, "hdr_transmission.frag.spv", false, bgra, transmission) ||
-               pipeline(Ui, directory, "quad.frag.spv", true, bgra, ui) ||
-               pipeline(Composite, directory, "hdr_composite.frag.spv", false, fp16, replace) ||
+               pipeline(Copy, directory, proxy, false, bgra, replace) ||
+               (mode == NativeUi && pipeline(Transmission, directory, "hdr_transmission.frag.spv", false, bgra, transmission)) ||
+               pipeline(Ui, directory, "quad.frag.spv", true, bgra, mode == NativeUi ? ui : replace) ||
+               pipeline(Panel, directory, "quad.frag.spv", true, bgra, ui) ||
+               pipeline(Composite, directory, output, false, fp16, replace) ||
                buffer(readback, W * H * 8, VK_BUFFER_USAGE_TRANSFER_DST_BIT);
     }
 
@@ -243,9 +271,22 @@ struct StockHdrFixture {
         vkCmdEndRenderPass(cb);
         begin(cb, Interface);
         fullscreen(cb, Copy, 2);
-        fullscreen(cb, Transmission, 2);
-        geometry(cb, Ui, {{-.88f, -.5f, -.55f, .5f}, {1.f, 1.f, 1.f, 1.f}, 0.f});
-        geometry(cb, Ui, {{-.2f, -.25f, .20f, .25f}, {1.f, 1.f, 1.f, .5f}, 0.f});
+        if (mode == NativeUi) {
+            fullscreen(cb, Transmission, 2);
+            geometry(cb, Ui, {{-.88f, -.5f, -.55f, .5f}, {1.f, 1.f, 1.f, 1.f}, 0.f});
+            geometry(cb, Ui, {{-.2f, -.25f, .20f, .25f}, {1.f, 1.f, 1.f, .5f}, 0.f});
+        } else if (mode == LegacyLayer) {
+            // A translucent material crosses both ordinary and superwhite pixels.
+            geometry(cb, Panel, {{-1.f, -1.f, 1.f, 1.f}, {0.f, 0.f, 0.f, .5f}, 0.f});
+        } else if (mode == StockResolve) {
+            // Late SDR attenuation over only the centre of the much larger FP16 emitter.
+            geometry(cb, Ui, {{-.2f, -.25f, .20f, .25f}, {.4f, .4f, .4f, .6f}, 0.f});
+        } else {
+            // The final stock proxy already contains the blended UI. Preserve its own alpha.
+            geometry(cb, Ui, {{-.2f, -.25f, .20f, .25f}, {1.f, .2f, .6f, .6f}, 0.f});
+        }
+        if (mode == NativeUi || mode == StockWorld || mode == StockMenu)
+            geometry(cb, Panel, {{-.38f, -.25f, -.22f, .25f}, {0.f, 0.f, 0.f, .5f}, 0.f});
         vkCmdEndRenderPass(cb);
         begin(cb, Present);
         fullscreen(cb, Composite, 3);

@@ -1,5 +1,5 @@
 #pragma once
-#include <dxgi1_6.h>
+#include "hdr_windows_display.h"
 #include "hdr_pipeline.h"
 #include "HdrMeter.h"
 #include "HdrReduceLinear.h"
@@ -20,20 +20,7 @@ namespace nl11 {
 inline bool advancedOutput(HWND window,float &peak) {
     ComPtr<IDXGIFactory1> factory;
     if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory)))) return false;
-    const auto monitor=MonitorFromWindow(window,MONITOR_DEFAULTTONEAREST);
-    for (UINT a=0;;++a) {
-        ComPtr<IDXGIAdapter1> adapter;
-        if (FAILED(factory->EnumAdapters1(a,&adapter))) return false;
-        for (UINT i=0;;++i) {
-            ComPtr<IDXGIOutput> out; ComPtr<IDXGIOutput6> output;
-            if (FAILED(adapter->EnumOutputs(i,&out))) break;
-            DXGI_OUTPUT_DESC1 desc{};
-            if (SUCCEEDED(out.As(&output)) && SUCCEEDED(output->GetDesc1(&desc)) && desc.Monitor==monitor) {
-                peak=desc.MaxLuminance;
-                return desc.ColorSpace==DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
-            }
-        }
-    }
+    return NorthlightHdrDisplay::advancedOutput(factory.Get(),window,peak);
 }
 struct Hdr {
     HdrHud hud;
@@ -138,7 +125,12 @@ struct Hdr {
         float c[256][4]{};
         auto upload=[&]{ctx->UpdateSubresource(renderer.constants.Get(),0,nullptr,c,0,0);};
         const auto output=outputNits(settings,peak);
-        c[8][0]=scRgb(output.uiWhite);
+        auto uploadUi=[&]{
+            // c7 holds texel size during world decode and UI white at both UI boundaries.
+            c[7][0]=scRgb(output.uiWhite);
+            c[7][1]=1.f/c[7][0];
+            upload();
+        };
         if (beforeUI) {
             const Controls controls(settings);
             auto measure=[&](ID3D11ShaderResourceView *scene,bool encoded) {
@@ -195,7 +187,7 @@ struct Hdr {
             presentation(controls,output,metered,bloomView!=nullptr,halo,c);
             const bool msaa=desc.SampleDesc.Count>1 && renderer.targets.processed.rtv;
             if (msaa) ctx->CopyResource(renderer.targets.originalSamples.texture.Get(),tex.Get());
-            upload(); world.draw(ctx,msaa?renderer.targets.processed.rtv.Get():target,width,height,linear.srv.Get(),history[index].srv.Get(),bloomView);
+            uploadUi(); world.draw(ctx,msaa?renderer.targets.processed.rtv.Get():target,width,height,linear.srv.Get(),history[index].srv.Get(),bloomView);
             if (msaa) {
                 ctx->OMSetRenderTargets(1,&target,nullptr);
                 ID3D11ShaderResourceView *src[]={renderer.targets.originalSamples.srv.Get(),renderer.targets.processed.srv.Get()};
@@ -205,7 +197,7 @@ struct Hdr {
             // Some menus reach Present without a world or backdrop pass.
             if (!meteredThisFrame) updated=0;
             meteredThisFrame=false;
-            upload(); display.draw(ctx,target,width,height,snapshot.srv.Get(),nullptr,nullptr);
+            uploadUi(); display.draw(ctx,target,width,height,snapshot.srv.Get(),nullptr,nullptr);
         }
         ctx->ClearState(); ctx->SwapDeviceContextState(previous.Get(),nullptr); return true;
     }

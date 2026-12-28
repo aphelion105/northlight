@@ -87,13 +87,19 @@ float4 HdrWorld(float2 uv:TEXCOORD0):COLOR0 {
     return float4(radiance,original.a);
 }
 
-// Fixed-size GPU metering. Bounded log luminance limits isolated bright/black
-// samples; G also records bright-area coverage for legacy highlight expansion.
+// Keep unweighted legacy statistics in RG. BA is a weighted log mean for
+// adaptation. A small lamp or black border should have little influence on
+// exposure, but a full field of either must still reach the configured limits.
 float4 HdrMeter(float2 uv:TEXCOORD0):COLOR0 {
     float3 color=max(tex2D(HdrScene,uv).rgb,0);
     [branch]if(HdrParams.z>.5)color=hdrDecode(color);
     float luminance=max(dot(color,float3(.2126,.7152,.0722)),.000001);
-    return float4(clamp(log2(luminance),-8,4),step(.65,max(color.r,max(color.g,color.b))),0,1);
+    float ev=clamp(log2(luminance),-8,4);
+    float2 radius=uv*2-1;
+    float spatial=1-.5*saturate(dot(radius,radius));
+    float range=smoothstep(-8,-5,ev)*(1-smoothstep(-.5,2.5,ev));
+    float weight=spatial*lerp(.125,1,range);
+    return float4(ev,step(.65,max(color.r,max(color.g,color.b))),ev*weight,weight);
 }
 float4 HdrReduce(float2 uv:TEXCOORD0):COLOR0 {
     float2 base=(floor(uv/(HdrParams.xy*8))*8+.5)*HdrParams.xy;
@@ -130,9 +136,13 @@ float4 HdrDecodeWorld(float2 uv:TEXCOORD0):COLOR0 {
             if(edge>=1.0)return float4(color,source.a);
         }
         float intensity=max(color.r,max(color.g,color.b));
-        float relative=log2(max(dot(color,float3(.2126,.7152,.0722)),.000001))-statistics.r;
+        // Encoded FP16 hosts may already contain unbounded local light.
+        // Lift only the diffuse-range portion. The excess keeps its original
+        // gain and hue, including across the paper-white boundary.
+        float3 diffuse=color/max(intensity,1);
+        float relative=log2(max(dot(diffuse,float3(.2126,.7152,.0722)),.000001))-statistics.r;
         float weight=smoothstep(.65,1,intensity)*smoothstep(.5,2,relative)*(1-smoothstep(.05,.20,statistics.g));
-        color*=exp2(HdrParams.w*weight);
+        color+=diffuse*(exp2(HdrParams.w*weight)-1);
     }
     return float4(color,source.a);
 }
@@ -156,7 +166,8 @@ float4 HdrLegacyComposite(float2 uv:TEXCOORD0):COLOR0 {
     return float4(max(base.rgb-fogLinear,0)*ao+fogLinear,base.a);
 }
 float4 HdrAdapt(float2 uv:TEXCOORD0):COLOR0 {
-    float measured=tex2D(HdrScene,float2(.5,.5)).r;
+    float4 meter=tex2D(HdrScene,float2(.5,.5));
+    float measured=meter.b/max(meter.a,.000001);
     float target=clamp(log2(max(HdrAdaptation.w,.000001))-measured,HdrLimits.x,HdrLimits.y);
     [branch]if(HdrLimits.z>.5)return float4(target,target,measured,1);
     float previous=tex2Dlod(HdrAux,float4(.5,.5,0,0)).r;
@@ -220,6 +231,21 @@ HdrPresentationOutput HdrWorldLinear(float2 uv:TEXCOORD0) {
     result.legacy=float4(compatible,source.a);return result;
 }
 float4 HdrWorldLinearOnly(float2 uv:TEXCOORD0):COLOR0 {return HdrWorldLinear(uv).hdr;}
+// The game composes interface artwork in encoded RGB. Express the graded
+// world relative to UI white in FP16 so native alpha, modulation and cutouts
+// operate on the artwork as authored. Only the original UI source is UNORM.
+// The D3D9 host sets c7.xy to scRGB UI white and its reciprocal for these entries.
+HdrPresentationOutput HdrWorldForNativeUi(float2 uv:TEXCOORD0) {
+    HdrPresentationOutput result=HdrWorldLinear(uv);
+    result.hdr.rgb=hdrEncode(result.hdr.rgb*HdrLegacyTexel.y);
+    return result;
+}
+float4 HdrWorldForNativeUiOnly(float2 uv:TEXCOORD0):COLOR0 {return HdrWorldForNativeUi(uv).hdr;}
+float4 HdrNativeUiSource(float4 original:COLOR0):COLOR0 {return saturate(original);}
+float4 HdrNativeUiOutput(float2 uv:TEXCOORD0):COLOR0 {
+    float4 scene=tex2D(HdrScene,uv);
+    return float4(hdrDecode(scene.rgb)*HdrLegacyTexel.x,scene.a);
+}
 float4 HdrLegacyEncode(float2 uv:TEXCOORD0):COLOR0 {return HdrWorldLinear(uv).legacy;}
 float4 HdrCalibration(float2 uv:TEXCOORD0):COLOR0 {return HdrColor;}
 

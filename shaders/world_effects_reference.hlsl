@@ -50,6 +50,14 @@ float ambientLightingShare(float3 ambient, float3 baseline) {
     return clamp(dot(ambient, luma) / dot(baseline, luma), 0.0, 1.0);
 }
 
+// The transported surface excludes the native fog colour. Bound the material,
+// never the incident light or the resulting radiance. One scale preserves hue
+// even on bright coloured surfaces and leaves a fully obscured receiver dark.
+float3 boundedAlbedo(float3 surface,float3 lighting,float transmission) {
+    float3 albedo=surface/max(lighting,.15);
+    return albedo*(transmission/max(max(albedo.r,max(albedo.g,albedo.b)),max(transmission,.00001)));
+}
+
 #ifdef NORTHLIGHT_GLSL
 #undef float2
 #undef float3

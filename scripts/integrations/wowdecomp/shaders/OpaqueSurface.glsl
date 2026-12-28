@@ -1,6 +1,7 @@
 #define NORTHLIGHT_GLSL
 #include "world_effects_transfer.hlsl"
 #include "world_effects_reference.hlsl"
+#include "vulkan_receiver_fog.glsl"
 
 float viewDepth(vec2 at) {
     float d = clamp((textureLod(depth, at, 0.0).r - regs.c[1].w) * regs.c[2].x, 0.0, 1.0);
@@ -14,32 +15,11 @@ float opaqueLightingWeight(float tentWeight, float depthScore, float centerLuma,
     return tentWeight * exp2(-depthScore - guide);
 }
 
-float fogTransmission(float linearTransmission, float exponent) {
-    if (exponent <= 0.0) return 1.0;
-    return pow(clamp(linearTransmission, 0.0, 1.0), exponent);
-}
-
-float legacyFogTransmission(float z, vec2 range, float exponent) {
-    return fogTransmission((range.y - z) / max(range.y - range.x, 0.00001), exponent);
-}
-
-vec3 transportedSurface(vec3 encoded, vec3 fog, float transmission) {
-    // Native fog is blended into the encoded scene. Separate it there before
-    // applying signed lighting corrections in linear light.
-    return hdrDecode(encoded - (1.0 - transmission) * fog);
-}
-
-vec3 boundedLightingAlbedo(vec3 transported, vec3 lighting, float transmission) {
-    vec3 albedo = transported / max(lighting, 0.15);
-    float brightest = max(albedo.r, max(albedo.g, albedo.b));
-    return albedo * (transmission / max(brightest, max(transmission, 0.00001)));
-}
-
 vec3 outdoorLightingChange(vec3 encoded, float z, vec3 ambient, vec3 incidentSun, vec3 correction, bool hasProbe) {
     float transmission = legacyFogTransmission(z, regs.c[23].xy, regs.c[24].w);
     vec3 transported = transportedSurface(encoded, regs.c[24].rgb, transmission);
     vec3 baseline = max(ambient + incidentSun, 0.15);
-    vec3 albedo = boundedLightingAlbedo(transported, baseline, transmission);
+    vec3 albedo = boundedAlbedo(transported, baseline, transmission);
     float ambientShare = ambientLightingShare(ambient, baseline);
     float directLimit = 0.45 + 0.4 * clamp(regs.c[21].x - 1.0, 0.0, 1.0);
     float shadowLimit = hasProbe ? max(directLimit, clamp(regs.c[22].x, 0.0, 1.0)) : directLimit;
@@ -49,7 +29,7 @@ vec3 outdoorLightingChange(vec3 encoded, float z, vec3 ambient, vec3 incidentSun
 vec3 nightAmbientLight(vec3 encoded, vec3 diffuseLight, float z) {
     float transmission = legacyFogTransmission(z, regs.c[23].xy, regs.c[24].w);
     vec3 transported = transportedSurface(encoded, regs.c[24].rgb, transmission);
-    return boundedLightingAlbedo(transported, diffuseLight, transmission) * regs.c[19].rgb;
+    return boundedAlbedo(transported, diffuseLight, transmission) * regs.c[19].rgb;
 }
 
 #ifdef AUTHORED_RECEIVERS
@@ -61,34 +41,18 @@ struct AuthoredSurface {
 
 AuthoredSurface authoredSurface(uint receiver, float z, vec3 encoded, vec3 ambient) {
     uint material = receiverMaterial(receiver);
-    vec3 fog = regs.c[24].rgb;
+    vec3 fog;
     vec3 baseline = bakedLightingReference(ambient, regs.c[17].rgb, regs.c[16].z);
     vec3 materialLight = ambient;
     float occlusionShare = regs.c[27].z; // WMO fill from the shared room policy.
-    float transmission = legacyFogTransmission(z, regs.c[23].xy, regs.c[24].w);
+    float transmission = receiverTransmission(z, material, receiver >> 4u, 23u, 40u, fog);
     if (material >= 4u) {
         uint grade = material - 4u;
         occlusionShare = regs.c[26u + grade / 4u][grade % 4u];
         if (occlusionShare >= 0.5 && grade != 5u) materialLight = baseline;
-        uint bank = receiver >> 4u;
-        if (bank == 0u) {
-            transmission = 1.0;
-        } else if (bank == 15u) {
-            transmission = legacyFogTransmission(z, regs.c[23].zw, regs.c[25].w);
-            fog = regs.c[25].rgb;
-        } else {
-            uint row = 40u + 2u * (bank - 1u);
-            transmission = fogTransmission(z * regs.c[row].x + regs.c[row].y, regs.c[row].z);
-            fog = regs.c[row + 1u].rgb;
-        }
-    } else if (material == 2u) {
-        transmission = legacyFogTransmission(z, regs.c[23].zw, regs.c[25].w);
-        fog = regs.c[25].rgb;
-    } else if (material == 3u) {
-        transmission = 1.0;
     }
     vec3 transported = transportedSurface(encoded, fog, transmission);
-    vec3 albedo = boundedLightingAlbedo(transported, materialLight, transmission);
+    vec3 albedo = boundedAlbedo(transported, materialLight, transmission);
     // WMO room banks and the shared-tint grade contain no regional sun.
     float ambientShare = material < 4u || material == 9u ? 1.0 : ambientLightingShare(ambient, baseline);
     return AuthoredSurface(transported, albedo, occlusionShare * ambientShare);

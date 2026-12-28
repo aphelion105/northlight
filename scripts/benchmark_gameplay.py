@@ -1997,6 +1997,7 @@ def backend_evidence(args, output, scene=None):
                 'quest_marker_gray_body': any('Northlight D3D11 native quest marker gray body' in line for line in passes),
                 'quest_marker_gray_glow': any('Northlight D3D11 native quest marker gray glow' in line for line in passes),
                 'linear_hdr_hud': any('Northlight D3D11 linear HDR HUD blend' in line for line in passes),
+                'encoded_hdr_hud': any('Northlight D3D11 encoded HDR HUD blend' in line for line in passes),
                 'native_local_lights': any('Northlight D3D11 native local-light ownership active' in line for line in passes),
                 'celestial_glare': any('Northlight D3D11 native-anchored late glare' in line for line in passes),
                 'solar_surface': any('Northlight D3D11 solar surface' in line for line in passes),
@@ -3195,6 +3196,7 @@ def write_runtime(output, report):
         runtime['effects']['SkyClouds'] = report['backend'].get('sky_clouds', False)
         runtime['effects']['FogClouds'] = report['backend'].get('fog_banks', False)
         runtime['effects']['LinearHDRHUD'] = report['backend'].get('linear_hdr_hud', False)
+        runtime['effects']['EncodedHDRHUD'] = report['backend'].get('encoded_hdr_hud', False)
         runtime['effects']['NativeLocalLights'] = report['backend'].get('native_local_lights', False)
         runtime['effects']['CelestialGlare'] = report['backend'].get('celestial_glare', False)
     report['runtime'] = runtime

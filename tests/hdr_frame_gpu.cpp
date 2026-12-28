@@ -24,10 +24,10 @@ static void sample(IDirect3DDevice9* device,IDirect3DSurface9* target,IDirect3DS
     std::uint16_t values[4];std::memcpy(values,static_cast<char*>(lock.pBits)+y*lock.Pitch+x*8,8);ok(staging->UnlockRect());
     for(unsigned i=0;i<4;++i)color[i]=half(values[i]);
 }
-static IDirect3DTexture9* legacy(IDirect3DDevice9* device,bool spot){
+static IDirect3DTexture9* legacy(IDirect3DDevice9* device,bool spot,float peak=1.f){
     Image image{W,H,D3DFMT_A32B32G32R32F,16,std::vector<unsigned char>(W*H*16)};
     for(unsigned y=0;y<H;++y)for(unsigned x=0;x<W;++x){
-        const float value=spot?(x==W/2&&y==H/2?1.f:.1f):1.f;
+        const float value=spot?(x==W/2&&y==H/2?peak:.1f):1.f;
         const float pixel[]={value,value,value,1};std::memcpy(image.pixels.data()+(y*W+x)*16,pixel,16);
     }
     return texture(device,image);
@@ -477,6 +477,55 @@ static unsigned legacyAlphaOracle(IDirect3DDevice9* d,IDirect3DSurface9* target,
     }
     std::printf("HDR_LEGACY_ALPHA_ORACLE cases=%u failures=%u maxError=%g minRgb=%g shaders=SM2/SM3 blend=opaque/straight/premultiplied white=80/160 alpha=-2..2\n",cases,failures,maximumError,minimumRgb);std::fflush(stdout);assert(!failures);return cases;
 }
+static unsigned nativeUiOracle(IDirect3DDevice9* d,IDirect3DSurface9* source,IDirect3DSurface9* target,
+                               IDirect3DSurface9* staging,IDirect3DPixelShader9* constant){
+    NorthlightHdr::Frame frame;NorthlightHdr::Settings settings;NorthlightHdr::Color transfer;
+    settings.autoExposure=false;settings.bloom=0;settings.paperWhite=settings.uiWhite=160;settings.maxNits=800;
+    ok(d->BeginScene());ok(frame.ensure(d,W,H));ok(d->EndScene());
+    auto grade=[&](bool nativeUi){
+        ok(d->BeginScene());
+        ok(frame.finish(d,source,target,settings,0,true,false,.18f,nullptr,nullptr,nullptr,nullptr,nullptr,
+                        nullptr,nullptr,nullptr,nullptr,nativeUi));
+        ok(d->EndScene());assert(frame.nativeUiActive()==nativeUi);
+    };
+    auto resolve=[&](float (&output)[4]){
+        ok(d->BeginScene());ok(frame.resolveNativeUi(d,target,target));ok(d->EndScene());
+        assert(!frame.nativeUiActive());sample(d,target,staging,output,W/2,H/2);
+    };
+    float actual[4],reference[4];
+    fill(d,source,constant,{4,2,.25f,.75f});
+    grade(false);sample(d,target,staging,reference,W/2,H/2);
+    grade(true);resolve(actual);
+    assert(actual[0]>2.f&&actual[3]==.75f);
+    for(unsigned c=0;c<3;++c)assert(std::fabs(actual[c]-reference[c])<.003f*std::max(1.f,reference[c]));
+    fill(d,source,constant,{1,1,1,1});
+    unsigned cases=1;
+    for(unsigned major:{2u,3u}){
+        std::vector<DWORD> code(kHdrCalibration,kHdrCalibration+sizeof(kHdrCalibration)/4);code[0]=0xffff0000u|(major<<8);
+        IDirect3DPixelShader9* original=nullptr;ok(d->CreatePixelShader(code.data(),&original));
+        for(bool premultiplied:{false,true})for(float opacity:{-1.f,0.f,.25f,.5f,.75f,1.f,2.f}){
+            grade(true);
+            const float alpha=std::clamp(opacity,0.f,1.f),scale=premultiplied?alpha:1.f;
+            const float ink[]={0,.25f*scale,.75f*scale,opacity};
+            ok(d->BeginScene());ok(NorthlightHdr::quadState(d,target,W,H));ok(d->SetPixelShader(original));
+            ok(d->SetPixelShaderConstantF(0,ink,1));ok(d->SetRenderState(D3DRS_ALPHABLENDENABLE,TRUE));
+            ok(d->SetRenderState(D3DRS_SRCBLEND,premultiplied?D3DBLEND_ONE:D3DBLEND_SRCALPHA));
+            ok(d->SetRenderState(D3DRS_DESTBLEND,D3DBLEND_INVSRCALPHA));
+            ok(transfer.drawNativeUi(d,[&]{return NorthlightHdr::drawQuad(d,W,H);}));
+            ok(d->EndScene());resolve(actual);
+            for(unsigned c=0;c<3;++c){
+                const double v=(1-alpha)+ink[c]*(premultiplied?1.f:alpha);
+                const double expected=2*(v<=.04045?v/12.92:std::pow((v+.055)/1.055,2.4));
+                assert(std::fabs(actual[c]-expected)<.005);
+            }
+            assert(std::fabs(actual[3]-(premultiplied?1.f:alpha*alpha+1-alpha))<.002f);
+            ++cases;
+        }
+        transfer.forget(original);original->Release();
+    }
+    std::printf("HDR native UI cases=%u straight=1 premultiplied=1 alphaBounds=1 headroom=1\n",cases);
+    return cases;
+}
 static void checkHdrPipeline(){
     using namespace NorthlightHdrPipeline;
     CameraHistory camera;
@@ -518,6 +567,7 @@ int main(int argc,char** argv){
     auto finish=[&](float dt=1.f/60,bool cut=false,bool validWorld=true){ok(device->BeginScene());ok(frame.finish(device,source,destination,settings,dt,validWorld,cut));ok(device->EndScene());};
     auto exposure=[&]{float value[4];sample(device,frame.exposureSurface(),scalar,value);return value[0];};
     prepare(white);unsigned cases=hdr10Oracle(device)+decodeOracle(device)+batchStateOracle(device,source,destination,white)+profileOracle(device,source,destination,white)+filterOracle(device)+uiStateOracle(device,destination,constant)+gradeOracle(device,source,destination,readback,constant,white);
+    cases+=nativeUiOracle(device,source,destination,readback,constant);
 #if defined(_WIN32) && !defined(_WIN64)
     cases+=maskedBaseOracle(device,destination,readback,constant);
 #endif
@@ -533,6 +583,15 @@ int main(int argc,char** argv){
     settings.legacyExpansion=2;prepare(white);sample(device,frame.surface(),readback,actual,W/2,H/2);assert(std::fabs(actual[0]-1)<.001);++cases;
     prepare(spot);sample(device,frame.surface(),readback,actual,W/2,H/2);assert(actual[0]>3.9f&&actual[0]<=4.01f);++cases;
     settings.maxNits=4000;prepare(spot);sample(device,frame.surface(),readback,reference,W/2,H/2);assert(reference[0]==actual[0]);++cases;
+    // Encoded FP16 scenes already include local illumination in D3D11 and
+    // linked Vulkan. The extra linear energy must survive at unit gain.
+    for(float peak:{1.001f,1.5f,2.f}){
+        auto* lamp=legacy(device,true,peak);prepare(lamp);
+        sample(device,frame.surface(),readback,actual,W/2,H/2);
+        const float linear=std::pow((peak+.055f)/1.055f,2.4f);
+        assert(std::fabs(actual[0]-(linear+3))<.012f);
+        lamp->Release();++cases;
+    }
     Image edgeDepth{W,H,D3DFMT_R32F,4,std::vector<unsigned char>(W*H*4)};
     const auto setDepth=[&](unsigned x,unsigned y,float z){std::memcpy(edgeDepth.pixels.data()+(y*W+x)*4,&z,4);};
     for(unsigned y=0;y<H;++y)for(unsigned x=0;x<W;++x)setDepth(x,y,.5f);
@@ -550,6 +609,16 @@ int main(int argc,char** argv){
     fill(device,source,constant,grey);finish(1.f/60,false,false);sample(device,destination,readback,actual,W/2,H/2);
     assert(!frame.hasExposure()&&std::fabs(actual[0]*80-.18f*203)<.15f);
     finish();assert(frame.hasExposure()&&std::fabs(exposure())<.01f);++cases;
+    // A very bright lamp covering 1/16 of a grey frame used to pull the
+    // exposure down by 0.4 EV. Keep a measurable but bounded response.
+    const RECT lampArea{24,24,40,40};
+    const float flare[]={16,16,16,1};
+    ok(NorthlightHdr::quadState(device,source,W,H));
+    ok(device->SetScissorRect(&lampArea));ok(device->SetRenderState(D3DRS_SCISSORTESTENABLE,TRUE));
+    ok(device->SetPixelShader(constant));ok(device->SetPixelShaderConstantF(0,flare,1));
+    ok(device->BeginScene());ok(NorthlightHdr::drawQuad(device,W,H));ok(device->EndScene());
+    ok(device->SetRenderState(D3DRS_SCISSORTESTENABLE,FALSE));
+    finish(1.f/60,true);assert(exposure()<-.035f&&exposure()>-.12f);++cases;
     for(unsigned fps:{2u,30u,60u,144u}){
         frame.invalidateExposure();fill(device,source,constant,grey);finish(1.f/fps,true);assert(std::fabs(exposure())<.01);
         const float dark[]={.09f,.09f,.09f,1};fill(device,source,constant,dark);

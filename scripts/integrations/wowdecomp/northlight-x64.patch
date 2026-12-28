@@ -10335,10 +10335,10 @@ index c2e877f..9182776 100644
      g_theGxDevicePtr->XformSetProjection(projection);
      g_theGxDevicePtr->XformSetView(view);
 diff --git a/WoW/Source/WorldClient/CMakeLists.txt b/WoW/Source/WorldClient/CMakeLists.txt
-index e92fb9f..5881d2c 100644
+index e92fb9f..e964335 100644
 --- a/WoW/Source/WorldClient/CMakeLists.txt
 +++ b/WoW/Source/WorldClient/CMakeLists.txt
-@@ -13,3 +13,179 @@ target_link_libraries(WorldClient
+@@ -13,3 +13,181 @@ target_link_libraries(WorldClient
      PRIVATE
          Extension
  )
@@ -10419,6 +10419,8 @@ index e92fb9f..5881d2c 100644
 +            "${NORTHLIGHT_SOURCE_DIR}/shaders/ao_actor.hlsl"
 +            "${NORTHLIGHT_SOURCE_DIR}/shaders/world_normals.hlsl" "${NORTHLIGHT_SOURCE_DIR}/shaders/world_view.hlsl"
 +            "${NORTHLIGHT_SOURCE_DIR}/shaders/world-shader-build.json"
++            "${NORTHLIGHT_SOURCE_DIR}/shaders/world_effects_reference.hlsl"
++            "${NORTHLIGHT_SOURCE_DIR}/shaders/vulkan_receiver_fog.glsl"
 +            "${NORTHLIGHT_SOURCE_DIR}/shaders/surface_effects.hlsl" "${NORTHLIGHT_SOURCE_DIR}/shaders/rain_lens.hlsli" "${NORTHLIGHT_SOURCE_DIR}/shaders/snow_lens.hlsli" "${NORTHLIGHT_SOURCE_DIR}/shaders/lens_coatings.hlsli" "${NORTHLIGHT_SOURCE_DIR}/shaders/surface-shader-build.json"
 +            "${NORTHLIGHT_SOURCE_DIR}/shaders/hdr_effects.hlsl" "${NORTHLIGHT_SOURCE_DIR}/shaders/wide_bloom.hlsl" "${NORTHLIGHT_SOURCE_DIR}/shaders/world_effects_transfer.hlsl" "${NORTHLIGHT_SOURCE_DIR}/shaders/world_effects_haze.hlsl" "${NORTHLIGHT_SOURCE_DIR}/shaders/hdr-shader-build.json"
 +            "${NORTHLIGHT_SOURCE_DIR}/shaders/celestial_disc_effects.hlsl"
@@ -10427,7 +10429,7 @@ index e92fb9f..5881d2c 100644
 +            "${NORTHLIGHT_SOURCE_DIR}/shaders/celestial-disc-shader-build.json"
 +            "${NORTHLIGHT_SOURCE_DIR}/scripts/integrations/wowdecomp/shaders/HdrContactComposite.glsl"
 +            "${NORTHLIGHT_SOURCE_DIR}/scripts/integrations/wowdecomp/shaders/HdrInterfaceTransmission.frag"
-+            "${NORTHLIGHT_SOURCE_DIR}/scripts/integrations/wowdecomp/shaders/HdrInterfaceComposite.frag"
++            "${NORTHLIGHT_SOURCE_DIR}/scripts/integrations/wowdecomp/shaders/HdrInterfaceComposite.frag" "${NORTHLIGHT_SOURCE_DIR}/shaders/hdr_interface_transfer.glsl" "${NORTHLIGHT_SOURCE_DIR}/scripts/integrations/wowdecomp/shaders/HdrLegacyTranslucency.frag"
 +            "${NORTHLIGHT_SOURCE_DIR}/scripts/integrations/wowdecomp/shaders/RegionalAppearance.frag"
 +            "${NORTHLIGHT_SOURCE_DIR}/scripts/integrations/wowdecomp/shaders/DirectionalVisibility.frag"
 +            "${NORTHLIGHT_SOURCE_DIR}/scripts/integrations/wowdecomp/shaders/StaticSunMap.vert"
@@ -14754,10 +14756,10 @@ index 0000000..dc6c618
 +}
 diff --git a/WoW/Source/WorldClient/Northlight/VulkanEffects.cpp b/WoW/Source/WorldClient/Northlight/VulkanEffects.cpp
 new file mode 100644
-index 0000000..62fe3d1
+index 0000000..10485e3
 --- /dev/null
 +++ b/WoW/Source/WorldClient/Northlight/VulkanEffects.cpp
-@@ -0,0 +1,6538 @@
+@@ -0,0 +1,6558 @@
 +#ifdef WOWDECOMP_NORTHLIGHT
 +#include "color_transfer.h"
 +#include "benchmark_present_windows.h"
@@ -16075,6 +16077,26 @@ index 0000000..62fe3d1
 +    return any;
 +}
 +
++// Both passes recover the same transmitted material from the encoded scene.
++// The first row contains exterior and interior ranges. The following two
++// contain the corresponding RGB and exponent.
++void SetReceiverFog(float (*rows)[4], float farZ, bool interior) {
++    const auto& day = *DayNight::GetInfo();
++    const bool enabled = g_theGxDevicePtr->MasterEnable(GxMasterEnable_Fog);
++    const auto profile = [enabled, farZ](const DNFogInfo& fog, float* range, float* colour) {
++        const bool valid = std::isfinite(fog.m_start) && std::isfinite(fog.m_end) && fog.m_end > fog.m_start;
++        range[0] = valid ? fog.m_start : farZ;
++        range[1] = valid ? fog.m_end : farZ + 1.0f;
++        constexpr float channel = 1.0f / 255.0f;
++        colour[0] = fog.m_color.r * channel;
++        colour[1] = fog.m_color.g * channel;
++        colour[2] = fog.m_color.b * channel;
++        colour[3] = enabled && valid && std::isfinite(fog.m_density) ? std::max(fog.m_density, 0.0f) : 0.0f;
++    };
++    profile(day.m_fog, rows[0], rows[1]);
++    if (interior) profile(day.m_fogInterior, rows[0] + 2, rows[2]);
++}
++
 +bool DrawPointLighting(GxEffects::Device& device, const char* map, const NorthlightVulkan::PointLights& lights,
 +                       bool depthReady, bool normalsReady) {
 +    if (!lights.count) {
@@ -16093,7 +16115,8 @@ index 0000000..62fe3d1
 +        GxEffects::ReceiverStencilHasMarks();
 +    const auto* nativeEnd = lights.nativeReceiverMask + lights.count;
 +    const bool supplemental = std::any_of(lights.nativeReceiverMask, nativeEnd, [](uint8_t mask) { return mask != 0; });
-+    const bool receivers = (GxEffects::ReceiverStencilHasMarks() && (reflection || state.materialNormalsCaptured)) ||
++    const bool hdr = GxVulkanSceneHasHdrHeadroom() && GxGetVulkanHdrSdrWhiteNits() > 0.0f;
++    const bool receivers = (GxEffects::ReceiverStencilHasMarks() && (hdr || reflection || state.materialNormalsCaptured)) ||
 +        (supplemental && GxEffects::NativeReceiverLightMask());
 +    if (!WorldCamera(constants) || !CopyWorld(device, depthReady, receivers) ||
 +        (!normalsReady && !BuildNormals(device, constants))) {
@@ -16143,6 +16166,21 @@ index 0000000..62fe3d1
 +    pass.textures[14].texture = state.normal;
 +    pass.constants = constants;
 +    pass.constantRows = std::size(constants);
++    // Keep the native receiver and moving shadow rows intact. Only HDR point
++    // lighting needs additional registers after the common world block.
++    static_assert(WorldRegisterRows == 143);
++    float hdrConstants[WorldRegisterRows + 3 + GxEffects::ModelReceiverFogRows][4];
++    static_assert(std::size(hdrConstants) <= GxEffects::kMaxConstantRows);
++    if (hdr) {
++        std::memcpy(hdrConstants, constants, sizeof constants);
++        auto* fog = hdrConstants + WorldRegisterRows;
++        std::memset(fog, 0, sizeof hdrConstants - sizeof constants);
++        hdrConstants[7][3] = 1.0f;
++        SetReceiverFog(fog, constants[0][3], material);
++        if (material) GxEffects::CopyModelReceiverFog(fog + 3);
++        pass.constants = hdrConstants;
++        pass.constantRows = material ? std::size(hdrConstants) : WorldRegisterRows + 3;
++    }
 +    pass.writeMask = 0x7;
 +    bool applied = pass.program && device.Draw(pass);
 +    if (!applied && supplemental) {
@@ -16352,18 +16390,7 @@ index 0000000..62fe3d1
 +    constants[109][2] = NorthlightActorShadowMap::slopeBias(true);
 +    constants[109][3] = state.materialNormalsCaptured ? 1.f : 0.f;
 +
-+    const bool legacyFogEnabled = g_theGxDevicePtr->MasterEnable(GxMasterEnable_Fog);
-+    const auto fogRange = [&constants, legacyFogEnabled](const DNFogInfo& fog, float* range) {
-+        const bool valid = std::isfinite(fog.m_start) && std::isfinite(fog.m_end) && fog.m_end > fog.m_start;
-+        range[0] = valid ? fog.m_start : constants[0][3];
-+        range[1] = valid ? fog.m_end : constants[0][3] + 1.0f;
-+        return legacyFogEnabled && valid && std::isfinite(fog.m_density) ? std::max(fog.m_density, 0.0f) : 0.0f;
-+    };
-+    constants[24][3] = fogRange(day.m_fog, constants[23]);
-+    const auto exterior = day.m_fog.m_color;
-+    constants[24][0] = exterior.r * channel;
-+    constants[24][1] = exterior.g * channel;
-+    constants[24][2] = exterior.b * channel;
++    SetReceiverFog(constants + 23, constants[0][3], state.receiverStencil);
 +    if (state.receiverStencil) {
 +        constexpr unsigned modelFogFirstRow = 40;
 +        static_assert(modelFogFirstRow + GxEffects::ModelReceiverFogRows <= surfaceWeatherFirstRow);
@@ -16388,11 +16415,6 @@ index 0000000..62fe3d1
 +        }
 +        const auto room = NorthlightNativeClient::vulkanRoomGI(quality.giRoomLightRetention);
 +        std::memcpy(&constants[26], room.ambientShare, sizeof room.ambientShare);
-+        constants[25][3] = fogRange(day.m_fogInterior, constants[23] + 2);
-+        const auto interior = day.m_fogInterior.m_color;
-+        constants[25][0] = interior.r * channel;
-+        constants[25][1] = interior.g * channel;
-+        constants[25][2] = interior.b * channel;
 +        BindReceiverStencil(pass, constants);
 +    }
 +    pass.textures[0].texture = state.scene;

@@ -618,6 +618,30 @@ catalogue.write_bytes(b'FGL1' + struct.pack('<3I', 2, 48, 2) +
                       struct.pack('<8fQII', 24, 0, -4, .8, .2, .08, 1, 9, 1, 3, 0) +
                       struct.pack('<8fQII', 24, -12, -4, 0, 0, 1, 1, 9, 2, 2, 0))
 lamp_options = dict(directory=fixture_dir, haze_scene='catalogue-lamps', ao_strength=0, haze=0, static_shadows=0)
+# Overlapping lamps on the dark receiver must accumulate above white before
+# the fixed -2 EV readback. A clamped intermediate cannot exceed code 64.
+hdr_layer, hdr_cache = private_layer('hdr-lamp')
+(hdr_cache / 'lights').mkdir(parents=True, exist_ok=True)
+(hdr_cache / 'lights/Kalimdor.fgl').write_bytes(
+    b'FGL1' + struct.pack('<3I', 2, 48, 3) +
+    b''.join(struct.pack('<8fQII', 24, y, -4, 24, .2, .08, 1, 9, i, 3, 0)
+             for i, y in enumerate((-1, 0, 1), 1)))
+(hdr_layer.parent / 'northlight-renderer.ini').write_text(
+    '[Renderer]\nHDRPipelineVersion=2\nExperimentalHDR=1\nHDRExposureMode=Manual\nHDRExposure=-2\n'
+    'HDRBloomStrength=0\nHDRPaperWhite=80\nHDRLegacyExpansion=0\n', encoding='ascii')
+hdr_cases = dict(lamp_options, directory=hdr_layer,
+                 test_env={'NORTHLIGHT_VKLAYER_EVIDENCE': 'Hdr', 'NORTHLIGHT_TEST_HDR_LIGHTING': '1'})
+hdr_base, base_log = run(3, catalogue_lamps=0, **hdr_cases)
+hdr_lit, hdr_log = run(3, catalogue_lamps=1, **hdr_cases)
+assert 'HDR fixture linearLighting=0 output=1' in base_log, base_log[-1200:]
+assert 'HDR fixture linearLighting=1 output=1' in hdr_log, hdr_log[-1200:]
+assert 'LOCALLIGHTS active map=Kalimdor count=3 ' in hdr_log, hdr_log[-1200:]
+assert hdr_lit[:SKY_ROWS] == hdr_base[:SKY_ROWS]
+assert all(a[3] == b[3] for row, control in zip(hdr_lit, hdr_base) for a, b in zip(row, control))
+assert max(max(p[:3]) for row in hdr_base for p in row) <= 65
+hdr_pixels = sum(r > 70 and r > max(b, g) for row in hdr_lit for b, g, r, _ in row)
+assert 20 < hdr_pixels < W*H//3, hdr_pixels
+print(f'Vulkan HDR local light above reference white on {hdr_pixels} receiver pixels')
 ao_lamp_options = dict(lamp_options, ao_strength=100)
 no_token = dict(LocalLights=1, LocalLightLimit=64, EquipmentLights=1, AttachedLightShadows=1, AttachedShadowInner=50, PointShadows=1,
                 PointShadowLimit=4, PointShadowDistance=48, PointShadowRefreshMs=0, PointShadowFacesPerFrame=1,

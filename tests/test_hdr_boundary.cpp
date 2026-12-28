@@ -72,7 +72,12 @@ struct Fixture{
     struct{bool setting=false;bool armed()const{return setting;}}nameMask;
     struct{float uiWhite=160;}hdrFrameSettings;
     int stateBlocks=0;
-    struct{unsigned rejected=0,draws=0;std::uint64_t layers=0;template<class Draw>HRESULT draw(Backend*,float,Draw work,unsigned,int*){++draws;return work();}}hdrColor;
+    struct{bool encoded=true;bool nativeUiActive()const{return encoded;}}hdrFrame;
+    struct{
+        unsigned rejected=0,draws=0,encodedDraws=0;std::uint64_t layers=0;
+        template<class Draw>HRESULT draw(Backend*,float,Draw work,unsigned,int*){++draws;return work();}
+        template<class Draw>HRESULT drawNativeUi(Backend*,Draw work){++draws;++encodedDraws;return work();}
+    }hdrColor;
     std::unordered_map<void*,NorthlightShaderReads::ReadSet> shaderReads;
     bool hdrUiPhase=false,applied=false,world=false,failResolve=false,failBind=false,hdrAtUiBoundary=false,hdrSkyReplaying=false;
     bool hdrLegacyPrepared=false,hdrSceneReady=false,hdrLegacySynced=false;
@@ -117,8 +122,9 @@ struct Fixture{
 int main(){
     // A full-screen scene effect looks exactly like an ortho UI draw, before
     // either initial world rendering or a later phase of an already drawn scene.
-    for(bool world:{false,true}){
+    for(bool encoded:{false,true})for(bool world:{false,true}){
         Fixture f;IDirect3DTexture9 scene;scene.usage=D3DUSAGE_RENDERTARGET;f.backend.textures[0]=&scene;f.world=world;
+        f.hdrFrame.encoded=encoded;
         if(world)f.backend.legacy=31;
         assert(f.draw(41)==S_OK);f.backend.nativeWrite(53);
 #ifdef NORTHLIGHT_HDR_BOUNDARY_COUNTERFACTUAL
@@ -129,6 +135,7 @@ int main(){
         scene.usage=0; // The actual atlas UI follows all the scene draws/copies.
         assert(f.draw(67)==S_OK&&f.hdrUiPhase&&f.backend.presentation==67);
         assert(f.begins==1&&f.hdrColor.draws==1&&f.backend.legacy==53);
+        assert(f.hdrColor.encodedDraws==unsigned(encoded));
         // Explicit policy boundary: after real atlas UI, the logical legacy
         // source remains the fresh pre-UI scene, not the HDR UI presentation.
         assert(f.backend.logicalCopy()==53);

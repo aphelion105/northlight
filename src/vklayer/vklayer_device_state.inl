@@ -264,7 +264,7 @@ struct HostPass {
     VkRect2D scissor{};                              // non-zero extent: draw only inside it (a target pass; the viewport stays)
     HostTexture textures[HostTextures]{};bool weatherArt=false;
     // The world colour pass with the world's depth-stencil bound read-only and the stencil tested EQUAL ((stencil & compareMask) == reference),
-    // for the receiver marks (receiver_marks.inl). World colour passes only; the pipeline takes both values as dynamic state.
+    // for the receiver marks (receiver_marks.inl). Also valid on a populated full-size HDR target.
     struct Stencil {bool on=false;uint32_t compareMask=0,reference=0;} stencil;
     const float (*rows)[4]=nullptr;uint32_t rowCount=0;   // Regs c[0 .. rowCount-1]; the rest keep what an earlier pass wrote
     VkPipelineColorBlendAttachmentState blend{VK_FALSE,VK_BLEND_FACTOR_ONE,VK_BLEND_FACTOR_ZERO,VK_BLEND_OP_ADD,

@@ -80,7 +80,12 @@ template<class Arming>struct Common {
  Arming uiFallback;
  FakeDevice device,*ext=&device;VsClass classification;
  struct {bool active=false;struct{float uiWhite=160;}settings;}hdr;
- struct {unsigned rejected=0,layers=0;template<class Draw,class... Rest>HRESULT draw(FakeDevice*,float,Draw submit,Rest...){return submit();}}hdrColor;
+ struct {bool encoded=true;bool nativeUiActive()const{return encoded;}}hdrFrame;
+ struct {
+  unsigned rejected=0,layers=0,nativeDraws=0;
+  template<class Draw>HRESULT drawNativeUi(FakeDevice*,Draw submit){++nativeDraws;return submit();}
+  template<class Draw,class... Rest>HRESULT draw(FakeDevice*,float,Draw submit,Rest...){return submit();}
+ }hdrColor;
  struct {float uiWhite=160;}hdrFrameSettings;
  bool hdrWorldSeen=false,hdrSkyReplaying=false,hdrAtUiBoundary=false,skySeen=false,gateFrame=false;
  long long cpuHdrAdmission=0,cpuHdrBoundary=0,cpuHdrTransfer=0;
@@ -239,8 +244,10 @@ int main(){
  Fixed stockOff;stockOff.stock=true;stockOff.hdr.active=true;stockOff.enabled=false;stockOff.terrain=false;stockOff.uiFallback.onHashBoundary();
  stockOff.device.vs=&otherVS;draw(stockOff,false);assert(!stockOff.conversions);
  stockOff.device.vs=&uiVS;draw(stockOff,true);assert(stockOff.conversions==1&&stockOff.submitted==2);++cases;
- Fixed login;login.hdr.active=true;login.terrain=false;login.device.vs=&otherVS;draw(login,true);
- assert(login.conversions==1&&login.submitted==1);++cases;
+ for(bool encoded:{false,true}){
+  Fixed login;login.hdr.active=true;login.hdrFrame.encoded=encoded;login.terrain=false;login.device.vs=&otherVS;draw(login,true);
+  assert(login.conversions==1&&login.submitted==1&&login.hdrColor.nativeDraws==unsigned(encoded));++cases;
+ }
  // A proven shader can be restored on a recreated device, but still must pass
  // every projection, depth and target guard before affecting the frame.
  NorthlightUiBoundary::rememberedVsHash.store(0x1234);

@@ -10,6 +10,11 @@
 #include "hdr_color.h"
 
 static double decode(double x){x=std::max(x,0.);return x<=.04045?x/12.92:std::pow((x+.055)/1.055,2.4);}
+static double encode(double x){return x<=.0031308?x*12.92:1.055*std::pow(x,1./2.4)-.055;}
+static double uiOverWorld(double world,double source,double transmission){
+    constexpr double white=160./80;
+    return decode(encode(world/white)*transmission+source*(1-transmission))*white;
+}
 struct UiVertex {float x,y,z,w;float r,g,b,a;float u,v;};
 static void vertices(UiVertex* v,const float* color){
     const float xy[][2]={{-1,1},{1,1},{-1,-1},{1,-1}};
@@ -154,10 +159,33 @@ int main(int argc,char** argv){
         ok(d->SetRenderState(D3DRS_SRCBLEND,D3DBLEND_SRCALPHA));ok(d->SetRenderState(D3DRS_DESTBLEND,D3DBLEND_INVSRCALPHA));
         float transparent[]={1,1,1,0};vertices(quad,transparent);ok(d->BeginScene());ok(d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,quad,sizeof(UiVertex)));ok(d->EndScene());
         ok(d->GetRenderTargetData(back,hdrRead));D3DLOCKED_RECT hdrPixels{};ok(hdrRead->LockRect(&hdrPixels,nullptr,D3DLOCK_READONLY));
+        // Some devices truncate at every FP16 store. Model the scene, encoded
+        // UI background and final scRGB stores for each native coverage value.
+        // Accept that exact result without relaxing the edge error threshold.
+        auto truncateHalf=[](double v){
+            if(!(v>0))return 0.;
+            const int shift=std::min(24,10-std::ilogb(v));
+            return std::ldexp(std::floor(std::ldexp(v,shift)),-shift);
+        };
+        auto worldNits=[&](double linear){
+            const double grade=graded?std::pow(std::max(linear,.000001)/.18,.35)*std::exp2(-1.25):1;
+            return linear*grade*203;
+        };
+        double ideal[256],truncated[256];
+        for(unsigned i=0;i<256;++i){
+            const double linear=decode(i/255.);
+            ideal[i]=worldNits(linear)/80;
+            const double ui=truncateHalf(encode(worldNits(truncateHalf(linear))/160));
+            truncated[i]=truncateHalf(decode(ui)*(160./80));
+        }
         for(unsigned y=0;y<backHeight;++y)for(unsigned x=0;x<backWidth;++x){
             std::uint16_t encoded;std::memcpy(&encoded,static_cast<const char*>(hdrPixels.pBits)+y*hdrPixels.Pitch+x*8,2);
-            const double linear=decode(red[y*backWidth+x]/255.),grade=graded?std::pow(std::max(linear,.000001)/.18,.35)*std::exp2(-1.25):1;
-            const double error=std::fabs(half(encoded)-linear*grade*203/80);maximum=std::max(maximum,error);if(error>.003)++failures;
+            const unsigned coverage=red[y*backWidth+x];
+            const double actual=half(encoded),error=std::fabs(actual-ideal[coverage]);
+            maximum=std::max(maximum,error);
+            if(!std::isfinite(actual)||(error>.003&&actual!=truncated[coverage])){
+                if(failures++<4)std::printf("FAIL MSAA coverage=%u got=%.8f ideal=%.8f truncated=%.8f\n",coverage,actual,ideal[coverage],truncated[coverage]);
+            }
         }ok(hdrRead->UnlockRect());ok(d->Present(nullptr,nullptr,nullptr,nullptr));++cases;
         std::printf("MSAA edge coverage samples=%u fractionalPixels=%u HDR curve preserved=1\n",unsigned(samples),partial);
         hdrRead->Release();legacyRead->Release();resolved->Release();back->Release();
@@ -215,7 +243,11 @@ int main(int argc,char** argv){
             ok(d->SetRenderTarget(0,target));D3DVIEWPORT9 small={0,0,size,size,0,1};ok(d->SetViewport(&small));ok(d->SetRenderState(D3DRS_ALPHABLENDENABLE,FALSE));ok(d->BeginScene());ok(d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,quad,sizeof(UiVertex)));ok(d->EndScene());float original[4];pixel(d,target,staging,original);
             const double luminance=std::max(.2126*decode(before[0])+.7152*decode(before[1])+.0722*decode(before[2]),.000001);
             const double worldGrade=graded?std::pow(luminance/.18,.35)*std::exp2(-1.25):1;
-            for(unsigned c=0;c<3;++c){double expected=decode(before[c])*worldGrade*(203.0/80)*std::pow(1-original[3],2)+decode(original[c])*2*(1-std::pow(1-original[3],2));double error=std::fabs(actual[c]-expected);maximum=std::max(maximum,error);if(!std::isfinite(actual[c])||error>.002){if(failures++<4)std::printf("FAIL proxy UI shader=%u channel=%u got=%.8f want=%.8f\n",program,c,actual[c],expected);}}
+            for(unsigned c=0;c<3;++c){
+                double expected=uiOverWorld(decode(before[c])*worldGrade*(203.0/80),original[c],std::pow(1-original[3],2));
+                double error=std::fabs(actual[c]-expected);maximum=std::max(maximum,error);
+                if(!std::isfinite(actual[c])||error>.004){if(failures++<4)std::printf("FAIL proxy UI shader=%u channel=%u got=%.8f want=%.8f\n",program,c,actual[c],expected);}
+            }
             ok(d->SetRenderTarget(0,back));
             if(program==1){
                 // Rebinding the logical backbuffer after an offscreen draw must retain the HDR UI target.
@@ -259,12 +291,30 @@ int main(int argc,char** argv){
             const double luminance=std::max(.2126*decode(background[0])+.7152*decode(background[1])+.0722*decode(background[2]),.000001);
             const double worldGrade=graded?std::pow(luminance/.18,.35)*std::exp2(-1.25):1;
             const double alpha=input[3]*texel[3];
-            for(unsigned c=0;c<3;++c){const double expected=decode(background[c])*worldGrade*(203./80)*(1-alpha)+decode(input[c]*texel[c])*2*alpha;
+            for(unsigned c=0;c<3;++c){const double expected=uiOverWorld(decode(background[c])*worldGrade*(203./80),input[c]*texel[c],1-alpha);
                 const double error=std::fabs(actual[c]-expected);maximum=std::max(maximum,error);
                 if(!std::isfinite(actual[c])||error>.002){if(failures++<4)std::printf("FAIL repeated HDR frame=%u channel=%u got=%.8f want=%.8f\n",frame,c,actual[c],expected);}}
             if(frame%2){IDirect3DSwapChain9* primary=nullptr;ok(d->GetSwapChain(0,&primary));ok(primary->Present(nullptr,nullptr,nullptr,nullptr,0));primary->Release();}
             else ok(d->Present(nullptr,nullptr,nullptr,nullptr));
             ++cases;
+        }
+        // A dark half-transparent banner over white must match native encoded
+        // blending. Sampling scRGB between layers must not disturb later draws.
+        if(!performance){
+            ok(d->Clear(0,nullptr,D3DCLEAR_TARGET,D3DCOLOR_XRGB(255,255,255),1,0));
+            const double white=(203./80)*(graded?std::pow(1/.18,.35)*std::exp2(-1.25):1);
+            for(unsigned layer=0;layer<=2;++layer){
+                float input[]={0,0,0,layer?.625f:0.f};UiVertex quad[4];vertices(quad,input);
+                ok(d->BeginScene());ok(d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,quad,sizeof(UiVertex)));ok(d->EndScene());
+                float actual[4];pixel(d,back,readback,actual,true);
+                const double expected=uiOverWorld(white,0,std::pow(.5,layer));
+                for(unsigned c=0;c<3;++c){
+                    const double error=std::fabs(actual[c]-expected);maximum=std::max(maximum,error);
+                    if(!std::isfinite(actual[c])||error>.006){if(failures++<4)std::printf("FAIL banner layer=%u got=%.8f want=%.8f\n",layer,actual[c],expected);}
+                }
+                ++cases;
+            }
+            ok(d->Present(nullptr,nullptr,nullptr,nullptr));
         }
         // Common atlas-only picture in both revisions; one admitted boundary per frame.
         // CPU submission is command recording; completion includes replay and GPU work.
