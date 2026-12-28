@@ -39,6 +39,7 @@ inline const std::map<std::string, nlvk::Family>& gated() {
         {"HeatShimmerVolcanic", F::Lights},
         {"HeatShimmerBraziers", F::Lights},
         {"HeatShimmerLava", F::Tideglass},
+        {"Caustics", F::Tideglass},
 #endif
         {"LocalLights", F::Lights}, {"LocalLightLimit", F::Lights}, {"EquipmentLights", F::Lights}, {"AttachedLightShadows", F::Lights},
         {"AttachedShadowInner", F::Lights}, {"PointShadows", F::Lights}, {"PointShadowLimit", F::Lights}, {"PointShadowDistance", F::Lights},

@@ -177,6 +177,7 @@ bool ConfigFile::Parse()
     next.underwaterDaylight = reader.Int("UnderwaterDaylight", defaults.underwaterDaylight) != 0;
     next.surfaceDeepness = std::clamp(reader.Float("SurfaceDeepness", defaults.surfaceDeepness), 0.0f, 1.0f);
     next.overcastWater = std::clamp(reader.Float("OvercastWater", defaults.overcastWater), 0.0f, 1.0f);
+    next.caustics = std::clamp(reader.Float("Caustics", defaults.caustics), 0.0f, 4.0f);
     next.surfaceBlur = std::clamp(reader.Float("SurfaceBlur", defaults.surfaceBlur), 0.0f, 4.0f);
     next.surfaceVeil = std::clamp(reader.Float("SurfaceVeil", defaults.surfaceVeil), 0.0f, 1.0f);
     next.testSeconds=std::clamp(reader.Float("AnimationSeconds",defaults.testSeconds),-1.f,86400.f);

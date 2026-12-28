@@ -388,6 +388,160 @@ def check_tideglass_surface_light(run_parallel, write_world_geometry, fixture_di
     print(f'Tideglass surface light: {len(exposed)} exposed pixels, sky colour difference {warm - cold}, added bed light {extra}')
 
 
+def check_tideglass_caustics(run_parallel, write_world_geometry, fixture_dir, root):
+    """Sunlight gathered by the waves reaches the bed only where the sun does, above the surface and below it."""
+    side = [(24, 40, 40), (24, 48, 40), (24, 48, 48), (24, 40, 48)]          # shades nothing in view
+    roof = [(-60, -200, 30), (100, -200, 30), (100, 0, 30), (-60, 0, 30)]   # shades the left half of the view
+    clients = {}
+    for name, caster in (('open', side), ('roof', roof)):
+        stage_layer(fixture_dir, root / name / 'layer')
+        write_liquids(root / name / 'northlight-liquids-d3d11.bin', ((WATER, 4),))
+        write_world_geometry(caster, [(0, 1, 2, 0), (0, 2, 3, 0)], cache_root=root / name / 'world-cache')
+        clients[name] = root / name / 'layer'
+    # The bed is a wall 20 yards ahead, so the sun has to stand behind the camera to light it.
+    bed = {'NORTHLIGHT_TEST_FOG_DEPTH_STEP': '.99', 'NORTHLIGHT_TEST_FOG_DEPTH_STEP_FROM': '1'}
+
+    def case(client='open', *, below=False, shadows=125, sun='-.6,0,.8', env=None, options=None, **settings):
+        home = root / f'case-{case.count}'
+        case.count += 1
+        home.mkdir(parents=True, exist_ok=True)
+        settings = dict(Enable=1, Surface=1, AnimationSeconds=2.75, TestRain=0, AntiAliasing=0, Specular=0, FoamStrength=0, Scatter=0,
+                        OvercastWater=0, WaveStrength=0, ScreenReflections=0) | settings
+        (home / 'water.ini').write_text('[Water]\n' + ''.join(f'{k} = {v}\n' for k, v in settings.items()), encoding='ascii')
+        view = dict(water_scene='reflection-ceiling', underwater_medium='water', tideglass_underwater=1) if below else \
+            dict(water_scene='reflection-pools', tideglass_surface=1)
+        return 3, dict(directory=clients[client], settings_root=home, static_shadows=shadows, sun_direction=sun, ao_strength=0, haze=0, depth_max=1,
+                       test_env=bed | {'NORTHLIGHT_TEST_LIQUID_MEDIA_WAIT': '5000'} | (env or {}), **dict(haze_scene='static-sun') | view | (options or {}))
+    case.count = 0
+
+    cases = {}
+    for view, below in (('above', False), ('below', True)):
+        cases |= {f'{view}_{name}': case(below=below, **options) for name, options in dict(
+            lit={}, shaded=dict(client='roof'), off=dict(Caustics=0), shaded_off=dict(client='roof', Caustics=0), strong=dict(Caustics=4),
+            unshadowed=dict(shadows=0), unshadowed_off=dict(shadows=0, Caustics=0), other_sun=dict(sun='-.4,.45,.8'),
+            other_sun_off=dict(sun='-.4,.45,.8', Caustics=0), storm=dict(options=dict(rain=1)),
+            storm_off=dict(options=dict(rain=1), Caustics=0)).items()}
+    # Someone 12 yards ahead, whose shadow falls into the left pool. The detail map and the near map each hold them in turn.
+    for name, shadow, detail in (('absent', 0, 0), ('near', 1, 0), ('detail', 1, 1)):
+        for caustics in (0, 1):
+            cases[f'actor_{name}_{caustics}'] = case(
+                sun='-.9,-.3,.32', env={'NORTHLIGHT_TEST_ACTOR_RECT': '-.6,.5,-.42,.75'}, Caustics=caustics,
+                options=dict(haze_scene='static-sun-actor', actor_shadows=shadow, actor_detail=detail, actor_in_detail=detail, actor_distance=12))
+    results = dict(zip(cases, run_parallel(list(cases.values()))))
+    image = {name: result[0] for name, result in results.items()}
+
+    def gathered(name):
+        return {(x, y): sum(image[f'actor_{name}_1'][y][x][:3]) - sum(image[f'actor_{name}_0'][y][x][:3]) for y in range(H) for x in range(W)}
+    alone = gathered('absent')
+    for name in ('near', 'detail'):
+        shaded = [at for at, light in gathered(name).items() if light < alone[at] - 2]
+        assert len(shaded) > 100 and all(115 <= x < 147 and 130 <= y < 165 for x, y in shaded), \
+            f'the {name} actor map takes caustics from {len(shaded)} pixels {shaded[:8]}'
+
+    for view, rows in (('above', range(125, 172)), ('below', range(95, 172))):
+        active = 'TIDEGLASS surface active' if view == 'above' else 'TIDEGLASS underwater active'
+        for name in cases:
+            if name.startswith(view):
+                assert active in results[name][1], (name, results[name][1][-2400:])
+
+        # The post and the pools' edges stay out of it.
+        left, right = ([(x, y) for y in rows for x in columns] for columns in (range(20, 140), range(190, 300)))
+
+        def light(name, without, pixels):
+            """How much brighter each pixel is than in the second image."""
+            return [sum(image[f'{view}_{name}'][y][x][:3]) - sum(image[f'{view}_{without}'][y][x][:3]) for x, y in pixels]
+
+        shadow = light('lit', 'shaded', left)
+        assert max(shadow) > 20, f'{view}: caustics shine in the shade of a roof, which takes at most {max(shadow)} levels from them'
+        assert max(map(abs, light('lit', 'shaded', right))) <= 3, f'{view}: the roof changed caustics in the sun'
+        full, dark, sunny = light('lit', 'off', left + right), light('shaded', 'shaded_off', left), light('shaded', 'shaded_off', right)
+        assert max(full) > 20 and min(full) >= -3, f'{view}: Caustics = 0 changed the light by {min(full)} to {max(full)} levels'
+        assert max(map(abs, dark)) <= 3 and max(sunny) > 20, f'{view}: {max(dark)} levels of caustics in the shade, {max(sunny)} beside it'
+        strong = sum(light('strong', 'off', left + right)) / sum(full)
+        assert 3.4 < strong < 4.2, f'{view}: Caustics = 4 gives {strong:.2f} times the light'
+        apart = max(abs(a - b) for a, b in zip(full, light('unshadowed', 'unshadowed_off', left + right)))
+        assert apart <= 4, f'{view}: shadow maps with nothing in the way change the caustics by {apart} levels'
+        moved = sum(abs(a - b) > 6 for a, b in zip(full, light('other_sun', 'other_sun_off', left + right)))
+        assert moved > 500, f'{view}: the sun direction moved the caustics in only {moved} pixels'
+        assert max(map(abs, light('storm', 'storm_off', left + right))) <= 3, f'{view}: caustics in a storm'
+        print(f'Tideglass caustics {view} the surface: up to {max(full)} levels in the sun, {max(dark)} in the shade, {moved} pixels follow the sun')
+
+
+def check_tideglass_caustic_bounce(run_parallel, write_world_geometry, fixture_dir, root):
+    """Waves throw sunlight back onto the walls beside the water and whatever hangs over it, but only where the sun reaches them."""
+    side = [(24, 40, 40), (24, 48, 40), (24, 48, 48), (24, 40, 48)]          # shades nothing in view
+    roof = [(-60, -200, 30), (100, -200, 30), (100, 0, 30), (-60, 0, 30)]   # shades the water left of the camera
+    everywhere, distant = (WATER, -3), (WATER, -3, -3, (300, 400))
+    for name, caster, liquid in (('open', side, everywhere), ('roof', roof, everywhere), ('dry', side, distant), ('unknown', side, None)):
+        stage_layer(fixture_dir, root / name / 'layer')
+        if liquid:
+            write_liquids(root / name / 'northlight-liquids-d3d11.bin', (liquid,))
+        write_world_geometry(caster, [(0, 1, 2, 0), (0, 2, 3, 0)], cache_root=root / name / 'world-cache')
+
+    views = dict(wall={'NORTHLIGHT_TEST_GROUND_PLANE': '-1', 'NORTHLIGHT_TEST_GROUND_WALL': '20'},
+                 underside={'NORTHLIGHT_TEST_GROUND_PLANE': '2'}, ground={'NORTHLIGHT_TEST_GROUND_PLANE': '-2'})
+
+    def case(view, client='open', *, shadows=125, sun='-.6,0,.8', seconds=2.75, options=None, **settings):
+        home = root / f'case-{case.count}'
+        case.count += 1
+        home.mkdir(parents=True, exist_ok=True)
+        settings = dict(Enable=1, Surface=1, AnimationSeconds=seconds, TestRain=0, OvercastWater=0) | settings
+        (home / 'water.ini').write_text('[Water]\n' + ''.join(f'{k} = {v}\n' for k, v in settings.items()), encoding='ascii')
+        wait = '300' if client == 'unknown' else '5000'
+        return 3, dict(directory=root / client / 'layer', settings_root=home, haze_scene='static-sun', tideglass_surface=1, static_shadows=shadows,
+                       sun_direction=sun, ao_strength=0, haze=0, depth_max=1,
+                       test_env=views[view] | {'NORTHLIGHT_TEST_LIQUID_MEDIA_WAIT': wait}) | (options or {})
+    case.count = 0
+
+    cases = {}
+    for view in views:
+        for name, options in dict(lit={}, shaded=dict(client='roof'), strong=dict(Caustics=4), later=dict(seconds=4.5), storm=dict(options=dict(rain=1)),
+                                  unshadowed=dict(shadows=0), dry=dict(client='dry'), unknown=dict(client='unknown'),
+                                  away=dict(sun='.6,0,.8'), away_shaded=dict(client='roof', sun='.6,0,.8'),
+                                  aside=dict(sun='0,.6,.8'), noon=dict(sun='-.1,0,.995')).items():
+            cases[view, name] = case(view, **options)
+            cases[view, name + '_off'] = case(view, **options | dict(Caustics=0))
+    results = dict(zip(cases, run_parallel(list(cases.values()))))
+    # Waves scatter the light sideways, so the middle of the view is neither lit nor shaded.
+    left, right = range(10, 50), range(270, 310)
+
+    def light(view, name, columns, rows=range(H)):
+        """How much brighter each pixel is than without caustics."""
+        on, off = results[view, name][0], results[view, name + '_off'][0]
+        return [sum(on[y][x][:3]) - sum(off[y][x][:3]) for y in rows for x in columns]
+
+    # The wall stands 20 yards ahead, so the water three yards below the eye meets it in this row.
+    waterline = round((1 + 3 / 20 * 1.96) * H / 2)
+    for view in ('wall', 'underside'):
+        lit = light(view, 'lit', right)
+        assert 'TIDEGLASS caustic bounce active' in results[view, 'lit'][1], results[view, 'lit'][1][-2400:]
+        assert max(lit) > 15 and min(lit) >= 0, f'{view}: the water throws {min(lit)} to {max(lit)} levels back'
+        assert max(lit) < 150, f'{view}: {max(lit)} levels is not faint'
+        clear = range(25, H)   # the ceiling is so close in the rows above that the scatter crosses the view
+        assert max(light(view, 'shaded', left, clear)) == 0, f'{view}: shaded water throws light back'
+        assert max(abs(a - b) for a, b in zip(light(view, 'lit', right, clear), light(view, 'shaded', right, clear))) <= 3, f'{view}: the roof changed the light beside it'
+        strong = sum(light(view, 'strong', right)) / sum(lit)
+        assert 3 < strong < 4.5, f'{view}: Caustics = 4 gives {strong:.2f} times the light'
+        assert sum(abs(a - b) > 3 for a, b in zip(lit, light(view, 'later', right))) > 300, f'{view}: the light stands still'
+        for name in ('storm', 'unshadowed', 'dry', 'unknown'):
+            assert max(map(abs, light(view, name, range(W)))) == 0, f'{view}: light thrown back with {name}'
+        print(f'Tideglass caustic bounce on the {view}: up to {max(lit)} levels, {sum(v > 3 for v in lit)} pixels')
+    assert max(light('wall', 'lit', range(W), range(waterline + 1, H))) == 0, 'light on the wall below the water'
+    # Sunlit water scatters light onto the foot of any wall, up to 4 yards above it.
+    top = round((1 - 1 / 20 * 1.96) * H / 2)
+    for name in ('away', 'noon', 'aside'):
+        foot = light('wall', name, right, range(waterline - 14, waterline - 1))
+        assert max(foot) > 15 and sum(v > 3 for v in foot) > len(foot) / 4, f'{name}: up to {max(foot)} levels, {sum(v > 3 for v in foot)} of {len(foot)} pixels at the foot of the wall'
+        assert max(foot) < 150, f'{name}: {max(foot)} levels is not faint'
+        print(f'Tideglass caustic bounce at the foot of the wall ({name}): up to {max(foot)} levels, {sum(v > 3 for v in foot)} of {len(foot)} pixels')
+    assert max(map(abs, light('wall', 'away', range(W), range(top - 1)))) == 0, 'light high on a wall that faces away from the sun'
+    assert max(light('wall', 'away_shaded', left)) == 0, 'shaded water lights the foot of a wall'
+    assert max(light('wall', 'aside', range(W))) > 3, 'no light on a wall along the path of the sun'
+    for name in ('lit', 'away'):
+        beside = [*range(120), *range(200, W)]   # the actor in the middle has a lower edge
+        assert max(map(abs, light('ground', name, beside))) == 0, f'light on level ground ({name})'
+
+
 def check_tideglass_hidden_water(run_parallel, fixture_dir, root):
     """Water that is drawn but fully covered soon costs no Tideglass passes, and looks the same once it is back in view."""
     frames = 81

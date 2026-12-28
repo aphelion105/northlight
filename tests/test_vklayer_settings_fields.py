@@ -14,7 +14,7 @@ for name in ('settings', 'core', 'proxy', 'sky', 'world', 'lights', 'gi', 'gener
              'shadows', 'water', 'overlay'):
     includes += ['-I', str(fp.SRC / name)]
 includes += ['-I', str(fp.REPO / 'tideglass' / 'src')]
-subprocess.run([str(fp.zig()), 'c++', '-std=c++17', '-O1', '-Wall', '-Wextra', '-Werror', *includes,
+subprocess.run([str(fp.zig()), 'c++', '-std=c++17', '-O1', '-Wall', '-Wextra', '-Werror', '-DNORTHLIGHT_OVERLAY_VULKAN=1', *includes,
                 str(fp.TESTS / 'vklayer_settings_fields.cpp'), '-o', str(exe)],
                env=fp.zig_env(), check=True)
 result = subprocess.run([str(exe)], capture_output=True, text=True)

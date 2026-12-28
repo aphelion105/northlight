@@ -3271,9 +3271,11 @@ ReplayStats replayMasks(Device* dev,VkCommandBuffer cb,const std::vector<VkComma
 #include "tideglass_ground.inl"
 #include "tideglass_splashes.inl"
 #include "tideglass_surface.inl"
+#include "tideglass_caustics.inl"
 #include "tideglass_slime.inl"
 #include "tideglass_puddles.inl"
 #include "tideglass_liquid_medium.inl"
+#include "tideglass_caustic_bounce.inl"
 #include "tideglass_magma_receiver.inl"
 #include "heat_shimmer.inl"
 #include "tideglass_underwater.inl"
@@ -4454,7 +4456,10 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
        NorthlightCelestial::fromWorldClock(state.dayFraction,state.map,orbit))
         NorthlightCelestial::resolveRendererSky(orbit,state.direct,true,state.map);
     const float probeDirectScale=NorthlightCelestial::probeDirectWeight(orbit);
-    const auto trackedWeather=haze||regional||clouds||liquidSurface||underwater||s.tideglassWetness||catalogueMedium||atmosphere.valid||
+    // Also without water in view: a wall can show the light of a canal behind the camera.
+    const bool causticBounce=s.staticShadows&&s.tideglassSurface&&s.water&&s.water->config.surface&&s.water->config.caustics>0&&outdoorFog&&
+        !underwater&&submerged.depth<=0.f;
+    const auto trackedWeather=haze||regional||clouds||causticBounce||liquidSurface||underwater||s.tideglassWetness||catalogueMedium||atmosphere.valid||
         (s.skyParity&&(worldLighting||(s.staticShadows&&outdoorFog)))?
         tracked():NorthlightWeather::State{};
     const auto climate=NorthlightWeatherEffects::derive(trackedWeather,1,s.rainFog);
@@ -4463,6 +4468,9 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     if(s.skyParity&&skyFrame.valid)pollSkyVisibility(dev,skyFrame,skyNowSec,NorthlightWeather::stormWeight(trackedWeather,s.weather&&s.rainFog));
     const bool shadowSourceReady=s.skyParity&&skyFrame.valid?(skyFrame.sourceActive[0]||skyFrame.sourceActive[1]):(state.lightDirection[2]>.15f);
     const bool staticSun=s.staticShadows&&dev->staticSunFormat&&outdoorFog&&shadowSourceReady&&!underwater&&nativeOwned;
+    // The scene below the surface takes no sun shadows, but its caustics still end where the sun is blocked.
+    const bool causticShadows=underwater&&s.staticShadows&&dev->staticSunFormat&&outdoorFog&&shadowSourceReady&&nativeOwned&&
+        s.tideglassUnderwater&&submerged.camera!=WaterHostLiquidSlime&&s.water&&s.water->config.caustics>0;
     blobshadow::terrainShadowLast.store(staticSun&&s.actorShadows,std::memory_order_relaxed);
     const double cloudSeconds=cloudAnimationSeconds(dev);
     const auto moonClouds=[&]{
@@ -4528,7 +4536,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         return;
     }
     const VkRenderPass maskRp=maskPass(dev,world.depthFormat);
-    const bool ownedFrame=liquidSurface||airView||(underwater&&s.tideglassUnderwaterScenery)||staticSun||worldLighting||appearanceWanted||puddles;
+    const bool ownedFrame=liquidSurface||airView||(underwater&&s.tideglassUnderwaterScenery)||staticSun||causticShadows||worldLighting||appearanceWanted||puddles;
     HostFrame* f=maskRp?hostOpen(dev,cb,pass,ownedFrame):nullptr;
     if(!f)return;
     HostRowScope rowScope(cb);
@@ -4578,6 +4586,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     auto ground=(liquidSurface&&(s.tideglassSurface||s.tideglassSlime||s.wantsMagmaReceiver()))||underwater||puddles?tideglassGroundMap(dev,cb,*f,state):TideglassGroundMap{};
     if((puddles||(liquidSurface&&s.tideglassSurface))&&s.water&&state.camera)
         prepareTideglassSplashes(dev,cb,*f,state,s.water->config.rainRings,ground);
+    const HostTarget* causticLight=nullptr;
     if(liquidSurface){
         // The water is drawn before this frame's shadow maps, so the sun lights the mirrored clouds unshadowed.
         const StaticSunFrame unshadowed;
@@ -4607,7 +4616,8 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
                 if(mixed&&!resolved)rejectSurface(10,"visible liquids could not be separated");
                 else if(s.tideglassSurface&&waterDraws&&
                         !drawTideglassSurface(dev,cb,*f,pass,state,s,resolved?*liquids.waterSlime:*visible,*effect,foreground,surfaceViewport,waterRain,storm,skyFrame,ground,
-                                              localLighting?s.lights.limit:0,receivers.surface,worldLighting?&lighting:nullptr,mirrorClouds?&*mirrorClouds:nullptr))
+                                              localLighting?s.lights.limit:0,receivers.surface,worldLighting?&lighting:nullptr,mirrorClouds?&*mirrorClouds:nullptr,
+                                              staticSun?&causticLight:nullptr))
                     rejectSurface(8,"Tideglass inputs or render targets unavailable");
                 if(s.tideglassSlime&&resolved&&media->slime&&
                    !drawTideglassSlime(dev,cb,*f,pass,state,s,*liquids.waterSlime,*effect,foreground,surfaceViewport,waterRain,storm,skyFrame,ground))
@@ -4637,6 +4647,8 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     const float underwaterScale=belowSurface?0.f:1.f;
     // Maps render here (world fog reads them); the apply runs after the pre-AO copy below, as on D3D9.
     const bool sunMaps=staticSun&&!r.broken&&!r.missing&&drawStaticSun(dev,cb,*f,pass,state,s,skyFrame,sunShadows);
+    StaticSunFrame belowShadows;
+    if(causticShadows&&!r.broken&&!r.missing)drawStaticSun(dev,cb,*f,pass,state,s,skyFrame,belowShadows);
     unsigned actorDraws=0;
     const bool aoActors=wantsActorMask(s);
     const HostTarget* actorMask=aoActors||puddles?drawExactDepthMask(dev,cb,*f,pass,ReplayMask::Actor,s.debug==nlvk::ActorMaskView,actorDraws,puddles):nullptr;
@@ -4748,6 +4760,8 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         if(!dev->nightBrightnessActive.exchange(true))logf("NIGHTBRIGHTNESS active map=%s percent=%u",state.map,s.nightBrightness);
         record(cb,"NORTHLIGHT_NIGHT_BRIGHTNESS_PASS");
     }
+    if(causticLight)drawTideglassCaustics(dev,cb,*f,state,skyFrame,surfaceViewport,*causticLight,*effect,sunShadows);
+    if(causticBounce&&sunMaps)drawTideglassCausticBounce(dev,cb,*f,state,s,skyFrame,ground,*water,*effect,sunShadows,storm);
     // After the light and shade on the ground, as a puddle mirrors the sky. Before the fog that covers both.
     if(puddles)drawTideglassPuddles(dev,cb,*f,state,s,ground,r.broken||r.missing?nullptr:actorMask,*water,*effect,skyFrame,storm);
     shotStage(2);
@@ -4803,7 +4817,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         }
     }else reportEquipmentFog(dev,state,{},pass.earlySpellStamp,0,"no-fog-medium");
     shotStage(5);
-    if(underwater&&!r.broken&&!r.missing)drawTideglassUnderwater(dev,cb,*f,pass,state,s,submerged,surfaceViewport,waterRain,ground,storm,skyFrame);
+    if(underwater&&!r.broken&&!r.missing)drawTideglassUnderwater(dev,cb,*f,pass,state,s,submerged,surfaceViewport,waterRain,ground,storm,skyFrame,belowShadows);
     if(celestial&&!r.broken&&!r.missing&&drawSolarVeil(dev,cb,*f,celestialRes,skyFrame,*water,*effect,skyLayersRes.layers!=nullptr)){
         record(cb,"NORTHLIGHT_SOLAR_VEIL_PASS");
     }

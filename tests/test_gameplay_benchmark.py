@@ -12,7 +12,7 @@ import struct
 import sys
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 import analyze_vulkan_draw_order as draw_order
@@ -1650,6 +1650,16 @@ class TideglassComparisonTests(unittest.TestCase):
         path = args.output / case / 'harbour/result.json'
         return path, json.loads(path.read_text())
 
+    def test_explore_attempt_reports_no_measurement(self):
+        self.inputs()
+        _, report = self.attempt('x64-vklayer', 'explore', explore=True)
+        self.assertEqual(report['status'], 'EXPLORED')
+        self.assertNotIn('backend', report)
+        self.assertNotIn('receipt', report)
+        self.assertFalse(any('NorthlightGameplayBenchmark' in name for name in report['runtime_sha256']))
+        _, report = self.attempt('x64-vklayer', 'explore-failed', explore=True, status_error=ValueError('client exited'))
+        self.assertEqual((report['status'], report['error']), ('FAIL', 'client exited'))
+
     def test_receipts_identify_passed_and_failed_attempts(self):
         self.inputs()
         runs = set()
@@ -2775,6 +2785,85 @@ class StressRouteTests(unittest.TestCase):
                         bench.main()
                     self.assertEqual(failure.exception.code, 2)
                     self.assertIn(message, stderr.getvalue())
+
+    @unittest.skipUnless(sys.platform == 'win32', 'Windows benchmark main() required')
+    def test_explore_opens_one_visible_scene_and_rejects_measurement_options(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            client, runtime_dir = root / 'client', root / 'runtime'
+            (client / 'VulkanShaders').mkdir(parents=True)
+            (client / 'VulkanShaders/manifest.txt').write_text('manifest\n', encoding='ascii')
+            (client / 'WowClient64.exe').write_bytes(b'exe')
+            runtime_dir.mkdir()
+
+            def run(name, *options, status='EXPLORED'):
+                argv = ['benchmark_gameplay.py', '--client', str(client), '--runtime', str(runtime_dir),
+                        '--output', str(root / name), '--case', 'x64-vklayer', '--resolution', '1280x720', *options]
+                with (patch.object(sys, 'argv', argv), patch.object(sys, 'stderr', new_callable=StringIO) as stderr,
+                      patch.object(bench, 'primary_display_pixels', return_value=(1920, 1080)),
+                      patch.object(bench.live, 'data_locale', return_value='enUS'),
+                      patch.object(bench, 'run_scenes', return_value=[{'status': status}]) as scenes):
+                    try:
+                        code = bench.main()
+                    except SystemExit as error:
+                        return error.code, None, stderr.getvalue()
+                return code, scenes.call_args.args[0], ''
+
+            code, args, _ = run('explore', '--explore', '--scene', 'crowd8', '--weather', 'snow', '--world-minute', '1200',
+                                '--effects', '1')
+            self.assertEqual((code, args.desktop, args.capture_frame), (0, 'foreground', False))
+            self.assertEqual(json.loads((root / 'explore/summary.json').read_text())['status'], 'EXPLORED')
+            self.assertEqual(run('failed', '--explore', '--scene', 'crowd8', status='FAIL')[0], 1)
+            self.assertEqual(run('timed', '--scene', 'crowd8', status='PASS')[1].desktop, 'private')
+
+            for index, (options, message) in enumerate((
+                    ((), 'exactly one scene'),
+                    (('--scene', 'crowd8', 'ratchet'), 'exactly one scene'),
+                    (('--scene', 'stress-route'), 'exactly one scene'),
+                    (('--scene', 'crowd8', '--desktop', 'private'), 'visible foreground window'),
+                    (('--scene', 'crowd8', '--render-profile'), '--render-profile'),
+                    (('--scene', 'crowd8', '--capture-frame'), '--capture-frame'),
+                    (('--scene', 'crowd8', '--spell-visual-kit', '3770'), '--spell-visual-kit'))):
+                with self.subTest(options=options):
+                    code, _, error = run(f'rejected-{index}', '--explore', *options)
+                    self.assertEqual(code, 2)
+                    self.assertIn(message, error)
+
+    def test_explore_logs_in_once_then_waits_for_the_player_to_close_the_game(self):
+        with TemporaryDirectory() as tmp:
+            log = Path(tmp) / 'server.log'
+            log.write_text('CHAR_LIST\n', encoding='ascii')
+            process, server = Mock(pid=7), Mock()
+            server.poll.return_value = None
+            polls = iter([None, None, None, None, 0])
+            process.poll.side_effect = lambda: next(polls, 0)
+
+            def advance(*_, **__):
+                if login.call_count == 2:
+                    log.write_text('CHAR_LIST\nPLAYER_SPAWN map=1\n', encoding='ascii')
+
+            with (patch.object(bench.live, 'process_windows', return_value=[11]),
+                  patch.object(bench.live, 'focus_private_window', return_value=True) as focus,
+                  patch.object(bench.live, 'advance_login', side_effect=advance) as login,
+                  patch.object(bench.time, 'sleep'), patch.object(sys, 'stdout', new_callable=StringIO)):
+                bench.explore_client(process, server, log, 'GxWindowClass', 180)
+                self.assertEqual((focus.call_count, login.call_count), (1, 2))
+
+                process.poll.side_effect = None
+                process.poll.return_value = 1
+                log.write_text('CHAR_LIST\n', encoding='ascii')
+                with self.assertRaisesRegex(ValueError, 'closed before'):
+                    bench.explore_client(process, server, log, 'GxWindowClass', 180)
+                process.poll.return_value = None
+                with self.assertRaisesRegex(ValueError, 'did not enter the world within 0s'):
+                    bench.explore_client(process, server, log, 'GxWindowClass', 0)
+                server.poll.return_value = 1
+                with self.assertRaisesRegex(ValueError, 'loopback fixture stopped'):
+                    bench.explore_client(process, server, log, 'GxWindowClass', 180)
+
+    def test_explore_server_keeps_the_scene_characters(self):
+        self.assertEqual(bench.server_mode(Namespace(explore=True)), ['--photo-mode', '--photo-crowd'])
+        self.assertEqual(bench.server_mode(Namespace()), ['--gameplay-benchmark'])
 
     @unittest.skipUnless(sys.platform == 'win32', 'Windows benchmark main() required')
     def test_menu_backdrop_and_weather_flags_and_screenshot_isolation(self):

@@ -1159,6 +1159,58 @@ def compile_tideglass(tool, generated):
             if data.count(point) != 1:
                 raise SystemExit('Tideglass: ship wake path input changed')
             data = data.replace(point, 'return nlRegisters[112 + b * kBoatTrailPoints + n];')
+        if name == 'water_common.hlsli':
+            # The layer's own addition: caustics follow the sun's slant through the water, and Caustics scales them.
+            for text, replacement in (
+                    ('float CausticsAt(float3 bottom, float depth, float surfaceHeight, float overcast)\n', '''// Towards the light, bent as the surface bends it.
+float3 SunlightInWater()
+{
+    float2 across = cToLight.xy / (1.333 * max(length(cToLight.xyz), 1.0e-4));
+    return float3(across, sqrt(1.0 - dot(across, across)));
+}
+
+// Which way the surface at this pixel faces in the world. here: its view position.
+float3 OpaqueNormal(float2 pixel, float3 here)
+{
+    float3 along[2];
+    [unroll] for (int i = 0; i < 2; ++i)
+    {
+        float2 step = i == 0 ? float2(1, 0) : float2(0, 1);
+        float before = SampleRawDepth(sOpaqueDepth, pixel - step), after = SampleRawDepth(sOpaqueDepth, pixel + step);
+        // The nearer neighbour in depth is on the same surface. Nothing is known past the edge of the view.
+        bool forward = abs(ViewZ(after) - here.z) < abs(ViewZ(before) - here.z);
+        if (any(pixel - step < cViewportPx.xy - 0.5))
+            forward = true;
+        else if (any(pixel + step + 1.0 > cViewportPx.xy + cViewportPx.zw))
+            forward = false;
+        along[i] = forward ? ViewPosition(pixel + step, ViewZ(after)) - here : here - ViewPosition(pixel - step, ViewZ(before));
+    }
+    float3 normal = cross(along[0], along[1]);
+    normal = normalize(dot(normal, here) > 0.0 ? -normal : normal);
+    return normal.x * cViewToWorld0.xyz + normal.y * cViewToWorld1.xyz + normal.z * cViewToWorld2.xyz;
+}
+
+// How squarely the light meets what the pixel shows, 1 on a level bed.
+float CausticFacing(float2 pixel)
+{
+    float raw = SampleRawDepth(sOpaqueDepth, pixel);
+    if (BeyondFarClip(raw))
+        return 1.0;
+    float3 light = SunlightInWater();
+    return saturate(dot(OpaqueNormal(pixel, ViewPosition(pixel, ViewZ(raw))), light) / light.z);
+}
+
+float CausticsAt(float3 bottom, float depth, float surfaceHeight, float overcast)
+'''),
+                    ('    float light = cToLight.w * SunVisibility() * (1.0 - kCausticOvercastLoss * overcast);\n',
+                     '    float light = cToLight.w * SunVisibility() * (1.0 - kCausticOvercastLoss * overcast) * nlRegisters[57].x;\n'),
+                    ('    float t = WaveTime() * kCausticPace;\n', '''    float3 toSurface = SunlightInWater();
+    bottom.xy += toSurface.xy / toSurface.z * depth;
+    float t = WaveTime() * kCausticPace;
+''')):
+                if data.count(text) != 1:
+                    raise SystemExit('Tideglass: caustics changed')
+                data = data.replace(text, replacement)
         if name == 'underwater_surface.hlsli':
             native_level = 'float4 level = tex2Dlod(sWaterLevel, float4(0.5, 0.5, 0, 0));'
             if data.count(native_level) != 1:
@@ -1170,6 +1222,18 @@ def compile_tideglass(tool, generated):
             if data.count(slope) != 1:
                 raise SystemExit('Tideglass: underside slope changed')
             data = data.replace(slope, slope + ' - RainRings(hit, nlRegisters[32].z, distance, nlRegisters[32].w)')
+            for text, count, replacement in (
+                    ('float3 WithCaustics(float3 color,', 1, '''[[vk::binding(14, 0)]] sampler2D sCausticVisibility;
+float3 WithCaustics(float2 pixel, float3 color,'''),
+                    ('    return color + color * CausticsAt(', 1, '''    float reaches = CausticFacing(pixel);
+    if (nlRegisters[57].y > .5)
+        reaches *= tex2Dlod(sCausticVisibility, float4((pixel + .5) * cTexelGrid.xy, 0, 0)).r;
+    return color + color * reaches * CausticsAt('''),
+                    ('WithCaustics(tex2Dlod(', 1, 'WithCaustics(pixel, tex2Dlod('),
+                    ('WithCaustics(color, camera', 1, 'WithCaustics(pixel, color, camera')):
+                if data.count(text) != count:
+                    raise SystemExit('Tideglass: caustics seen from below changed')
+                data = data.replace(text, replacement)
         if name == 'puddle_ps.hlsl':
             raw_depth = '    float rawDepth = SampleRawDepth(sDepth, pixel);'
             if data.count(raw_depth) != 1:
@@ -1323,10 +1387,42 @@ float4 main(float4 raster : SV_Position) : SV_Target0
 }
 
 ''' + blur)
+    # The surface is painted before this frame's shadow maps exist. With row 57.y set, the light the waves
+    # gather goes to a third target instead, and tideglass_caustics.hlsl adds it where the sun reaches.
+    seen = 'SeenThrough(refracted*sceneExposure, world, toCamera, bentThickness, distance, stock, light)'
+    surface = before + entry + after
+    for text, replacement in (
+            ('static float4 diffuseWater = 0;\n', 'static float4 diffuseWater = 0;\nstatic float4 causticWater = 0;\n'),
+            ('    float3 refracted = Refracted(pixel, world, normal, thickness, surfaceDepth, bentThickness);\n',
+             '''    float3 refracted = Refracted(pixel, world, normal, thickness, surfaceDepth, bentThickness);
+    float3 gathered = 0;
+'''),
+            ('        refracted = WithCaustics(refracted, world, toCamera, bentThickness, thickness);\n', '''    {
+        gathered = (WithCaustics(refracted, world, toCamera, bentThickness, thickness) - refracted) * CausticFacing(pixel);
+        if (nlRegisters[57].y < .5)
+        {
+            refracted += gathered;
+            gathered = 0;
+        }
+    }
+'''),
+            (f'    float3 underwater = {seen};\n', f'''    float3 underwater = {seen};
+    float3 gatheredSeen = {seen.replace('refracted*', '(refracted + gathered)*')} - underwater;
+'''),
+            ('    diffuseWater = float4(lerp(refracted, underwater * through, shown), 1);\n',
+             '''    diffuseWater = float4(lerp(refracted, underwater * through, shown), 1);
+    float beyond = openWater>.5 && cSkyLayout.x<1.5 && cGameFog.x<.5 ? DistanceFade(distance) : 0;
+    causticWater = float4(lerp(gathered, gatheredSeen * (through * (1 - beyond)), shown), distance + bentThickness);
+'''),
+            ('float4 diffuse : SV_Target1; };', 'float4 diffuse : SV_Target1; float4 caustics : SV_Target2; };'),
+            ('    result.diffuse = diffuseWater;\n', '    result.diffuse = diffuseWater;\n    result.caustics = causticWater;\n')):
+        if surface.count(text) != 1:
+            raise SystemExit('Tideglass: surface caustics changed')
+        surface = surface.replace(text, replacement)
     for shader, variant in (('tideglass_surface_composite', ''),
                             ('tideglass_surface_composite_fine', '#define FINE_HIGHLIGHTS 1\n')):
         wrapper = water / (shader + '.hlsl')
-        wrapper.write_text(variant + before + entry + after, encoding='utf-8')
+        wrapper.write_text(variant + surface, encoding='utf-8')
         compile_tideglass_fragment(tool, generated, wrapper, shader)
     for shader, variant in (('tideglass_slime_composite', ''),
                             ('tideglass_slime_composite_fine', '#define FINE_HIGHLIGHTS 1\n')):
@@ -1384,6 +1480,8 @@ float4 main(float4 raster : SV_Position) : SV_Target0
     for path in (northlight_paths.SRC / 'vklayer' / 'tideglass_receiver_plane.hlsl',
                  northlight_paths.SRC / 'vklayer' / 'tideglass_reflection.hlsl',
                  northlight_paths.SRC / 'vklayer' / 'tideglass_cloud_rays.hlsl',
+                 northlight_paths.SRC / 'vklayer' / 'tideglass_caustics.hlsl',
+                 northlight_paths.SRC / 'vklayer' / 'tideglass_caustic_bounce.hlsl',
                  northlight_paths.SRC / 'vklayer' / 'tideglass_reflection_resolve.hlsl',
                  northlight_paths.SRC / 'vklayer' / 'tideglass_static_mirror.hlsli',
                  northlight_paths.SRC / 'vklayer' / 'tideglass_underwater_mirror.hlsl',
@@ -1394,6 +1492,11 @@ float4 main(float4 raster : SV_Position) : SV_Target0
     compile_tideglass_fragment(tool, generated, water / 'tideglass_underwater_mirror.hlsl', 'tideglass_underwater_mirror')
     compile_tideglass_fragment(tool, generated, water / 'tideglass_reflection.hlsl', 'tideglass_reflection')
     compile_tideglass_fragment(tool, generated, water / 'tideglass_cloud_rays.hlsl', 'tideglass_cloud_rays')
+    compile_tideglass_fragment(tool, generated, water / 'tideglass_caustics.hlsl', 'tideglass_caustics')
+    compile_tideglass_fragment(tool, generated, water / 'tideglass_caustic_bounce.hlsl', 'tideglass_caustic_bounce')
+    caustic_visibility = water / 'tideglass_caustic_visibility.hlsl'
+    caustic_visibility.write_text('#define CAUSTIC_VISIBILITY 1\n#include "tideglass_caustics.hlsl"\n', encoding='utf-8')
+    compile_tideglass_fragment(tool, generated, caustic_visibility, 'tideglass_caustic_visibility')
     for shader, variant in (('tideglass_reflection_color', ''), ('tideglass_reflection_hit', '#define REFLECTION_HIT 1\n'),
                             ('tideglass_reflected_clouds', '#define REFLECTED_CLOUDS 1\n')):
         wrapper = water / (shader + '.hlsl')

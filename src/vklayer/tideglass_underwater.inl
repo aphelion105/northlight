@@ -129,7 +129,8 @@ bool drawTideglassUnderwaterMirror(Device* dev,VkCommandBuffer cb,HostFrame& fra
 // airViewport: the verified viewport of the captured scene above the surface. Empty: only the finished frame is known.
 bool drawTideglassUnderwater(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPass& world,const nlvk::FrameState& state,
                             const nlvk::AoSettings& settings,const TideglassCamera& camera,
-                            const VkViewport& airViewport,float trackedRain,const TideglassGroundMap& ground,float storm,const nlvk::SkyFrame& sky){
+                            const VkViewport& airViewport,float trackedRain,const TideglassGroundMap& ground,float storm,const nlvk::SkyFrame& sky,
+                            const StaticSunFrame& sun){
     const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Tideglass);
     if(!settings.water)return false;
     const auto& config=settings.water->config;
@@ -188,6 +189,11 @@ bool drawTideglassUnderwater(Device* dev,VkCommandBuffer cb,HostFrame& frame,con
     pass.textures[1]=air?HostTexture{airDepth->view}:depth;
     if(ripple.state)pass.textures[6]={ripple.state->view,true};
     if(!slime&&ground.bed.view&&ground.liquid){pass.textures[7]=ground.bed;pass.textures[8]=ground.shore;}
+
+    if(!slime&&config.caustics>0)
+        if(const auto* visibility=tideglassCausticVisibility(dev,cb,frame,c,pass.textures[1],sun,c[32][1]>.5f,*neutral)){
+            pass.textures[14]={visibility->view};c[57][1]=1;
+        }
 
     using TideglassUnderwater::Shader;
     // Only the loaded world counts as scenery down here. Without it the view falls back to the plain underside.

@@ -89,6 +89,7 @@ struct Config
     float abyssDepth = 25.0f;
     float twilightShallowColor[3] = {0.08f, 0.45f, 0.30f};
     float overcastWater = 0.75f;
+    float caustics = 1.0f;
     float surfaceDeepness = 1.0f;
     float surfaceBlur = 1.0f;
     float surfaceVeil = 0.15f;

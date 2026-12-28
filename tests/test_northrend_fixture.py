@@ -192,6 +192,35 @@ def crowd_login():
     assert sum(packet[2:4] == struct.pack('<H', 0x390) for packet in packets) == 1
 
 
+def photo_crowd_login():
+    key = bytes(range(40))
+    proof = server.hash_bytes(server.ACCOUNT, bytes(4), bytes(4), bytes(4), key)
+    auth = struct.pack('<II', server.BUILD, 0) + server.ACCOUNT + b'\0' + bytes(28) + proof
+
+    def request(opcode, body=b''):
+        return struct.pack('>H', len(body) + 4) + struct.pack('<I', opcode) + body
+
+    def say(text):
+        return request(0x095, struct.pack('<II', 1, 0) + text + b'\0')
+
+    def updates(**options):
+        sock = Mock()
+        sock.makefile.return_value = BytesIO(
+            request(0x1ED, auth) + request(0x03D, struct.pack('<Q', 1)) +
+            say(b'.photo go valgarde') + request(0x0DC) + say(b'.photo go ratchet') + request(0x0DC))
+        with patch.object(server.secrets, 'token_bytes', side_effect=bytes), \
+             patch.object(server, 'cipher', return_value=lambda data: data), patch.object(server.time, 'sleep'):
+            server.world(sock, {'key': key}, server.RATCHET_PAN, photo_mode=True, **options)
+        packets = [call.args[0] for call in sock.sendall.call_args_list]
+        return [packet[4:] for packet in packets if packet[2:4] == struct.pack('<H', 0x0A9)]
+
+    home = server.player_create(server.spawn_for(server.RATCHET_PAN))
+    away = server.player_create(server.VALGARDE_SPAWN)
+    crowd = server.crowd_packets(server.scene_roster(server.RATCHET_PAN))
+    assert updates() == [home, away, home]
+    assert updates(photo_crowd=True) == [home, *crowd, away, home, *crowd]
+
+
 def clock():
     def packet(day):
         record = struct.pack('<QII', 0xd38b00, 0x388, 1) + struct.pack('<If', 0, day) + bytes(0x380)
@@ -1277,6 +1306,7 @@ if __name__ == '__main__':
     packets()
     crowd_packets()
     crowd_login()
+    photo_crowd_login()
     clock()
     intervals()
     raw_frame_intervals()

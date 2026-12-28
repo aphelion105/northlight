@@ -143,7 +143,7 @@ int main() {
     CHECK(nlvk::availableLayerSetting(area, tideglass));
     CHECK(!nlvk::availableLayerSetting(area, closed));
     for (const char* key : {"WaveStrength", "WaveSpeed", "WaveCrestShape", "WaveCrestSharpness", "FineHighlights",
-                            "FoamStrength", "OpenWaterCrestFoam", "Clarity", "SurfaceBlur", "AntiAliasing",
+                            "FoamStrength", "OpenWaterCrestFoam", "Clarity", "SurfaceBlur", "AntiAliasing", "Caustics",
                             "Slime", "RegionalSlimeStrength", "RainRingStrength", "Ripples", "RippleStrength", "Lava",
                             "Underwater", "UnderwaterVisibility", "UnderwaterScenery", "UnderwaterDaylight",
                             "Reflection", "NearReflection", "ReflectionResolution", "ReflectionDistance", "ShortReflectionDistance",
