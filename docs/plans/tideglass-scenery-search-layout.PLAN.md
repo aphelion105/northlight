@@ -199,7 +199,7 @@ checks. Keep it only if it helps on top of A.
 
 - *Depends on* Group 1 (its code; the PR may still be unmerged)
 
-- [ ] **2.1 Split positions from normals and UVs, then finish** — step 3, plus the rest of step 4
+- [x] **2.1 Split positions from normals and UVs, then finish** — step 3, plus the rest of step 4
   - *Done when* the same checks are done, B is kept only if it helps on top of A, both layouts are reverted if together
     they save less than 0.3 ms, the results are reported and the user is asked whether to install
   - *Commit* `Read only triangle positions while searching Tideglass scenery reflections`

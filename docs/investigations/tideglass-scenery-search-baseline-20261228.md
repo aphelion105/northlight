@@ -72,8 +72,8 @@ hashes in `images-before.json`. `out/scenery-search/capture_images.py <label>` m
 
 ## Result with two boxes per node (layout A)
 
-The new layout gives the same images and a faster ray pass, but the saving does not clearly pass the plan's rule. So
-the change stays unmerged until the triangle data split (layout B) is measured on top of it.
+The new layout gives the same images and a faster ray pass. In these first runs the saving did not clearly pass the
+plan's rule, so the triangle data split (layout B) was measured on top of it before deciding.
 
 Ten runs per build, old and new alternated, in the same harbour view with the player build. GPU time in ms:
 
@@ -95,3 +95,31 @@ Ten runs per build, old and new alternated, in the same harbour view with the pl
   set of triangles, because the log does not record the build time.
 - The log never reported a tree deeper than the search stack.
 - The logic tests and the `vklayer` test suite pass. The `gpu_vulkan` suite was not run.
+
+## Result with the triangle data split (layout B)
+
+Layout B stored vertex positions apart from normals and texture coordinates, so that the search read less memory. It
+did not make the ray pass measurably faster, so it was removed. **Layout A stays.**
+
+Ray pass in ms, same harbour view and player build, builds alternated:
+
+| Build | Rounds | Mean | Fastest to slowest run |
+| --- | ---: | ---: | ---: |
+| Old layout | 10 | 2.482 | 2.232 to 2.650 |
+| Layout A | 10 | 2.079 | 1.842 to 2.345 |
+| Layouts A and B | 10 | 1.965 | 1.875 to 2.181 |
+
+A second set of 15 rounds compared only A with A and B. Over all 25 rounds:
+
+| Build | Mean | Fastest to slowest run |
+| --- | ---: | ---: |
+| Layout A | 2.057 | 1.842 to 2.345 |
+| Layouts A and B | 2.021 | 1.875 to 2.235 |
+
+- B was faster than A in 13 of 25 rounds, and by 0.04 ms on average. In the last 15 rounds alone it was not faster.
+- A saved 0.40 ms against the old layout, more than the 0.3 ms the plan asks for. Single runs differ by up to 0.5 ms,
+  so the saving is not larger than the spread. Dividing the ray pass time by the time of all other passes in the same
+  run gives 0.502 to 0.554 for the old layout and 0.422 to 0.488 for A. These ranges do not overlap.
+- With layout B, all 262 images were identical to the old ones, and the logic tests and the `vklayer` suite passed.
+- No tests were run again after removing B. The source files are the same as in the commit with layout A.
+- An earlier set of 30 runs is not counted, because another game was using the GPU during it.
