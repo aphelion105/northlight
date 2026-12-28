@@ -527,6 +527,9 @@ struct Device {
     std::unordered_map<VkPipeline,VkPipeline> terrainShadowVariants;            // original -> no-shadow pipeline (classLock)
     std::unordered_set<uint64_t> terrainShadowLogged;
     std::unordered_map<VkPipeline,nlvk::DrawClass> pipelineClasses;
+    std::unordered_set<VkPipeline> worldGlowPipelines;
+    std::atomic<unsigned long long> worldGlowFrame{~0ull};
+    std::atomic<bool> reportedWorldGlow{false};
     std::unordered_map<VkPipeline,uint8_t> fogSources;  // opaque model pipelines and the point lights they read
     std::unordered_map<VkShaderModule,std::string> modules;
     std::unordered_map<VkPipeline,std::string> pipelines;
@@ -675,7 +678,9 @@ void loadManifest(){
             if(prior!=spirvClasses.end()&&prior->second.liquid!=liquid)liquid=nlvk::LiquidSurface::Unknown;
             auto lighting=stage=="vertex"?nlvk::modelVertexLighting(names):nlvk::ModelLighting::Unknown;
             if(prior!=spirvClasses.end()&&prior->second.modelLighting!=lighting)lighting=nlvk::ModelLighting::Unknown;
+            const bool glow=stage=="pixel"&&named("FFXGlow")&&(prior==spirvClasses.end()||prior->second.worldGlow);
             spirvClasses[h]={nlvk::shaderRecordClass(names),true,weather};
+            spirvClasses[h].worldGlow=glow;
             spirvClasses[h].modelLighting=lighting;
             spirvClasses[h].liquid=liquid;
             if(stage=="vertex")spirvClasses[h].pointLights=nlvk::equipment_fog::pointLights(names);
@@ -1437,6 +1442,7 @@ void registerGraphicsPipelines(Device* dev,uint32_t count,const VkGraphicsPipeli
         classes[i]=cls;
         if(!effectCopy)lightprobe::pipeline(dev,out[i],c,vertex.hash,pixel.hash,cls);
         {std::unique_lock<std::shared_mutex> w(classLock);dev->pipelineClasses[out[i]]=cls;
+         if(pixel.worldGlow&&cls==nlvk::DrawClass::PostFx)dev->worldGlowPipelines.insert(out[i]);
          const auto weather=vertex.weather==NorthlightWeather::Kind::None?pixel.weather:vertex.weather;
          if(weather!=NorthlightWeather::Kind::None)dev->weatherPipelines.emplace(out[i],weather);
          if(cls==nlvk::DrawClass::Model&&opaqueActorPipeline(c))
@@ -3173,6 +3179,7 @@ void destroyGraphicsPipeline(Device* dev,VkPipeline pipeline,const VkAllocationC
         {
             std::unique_lock<std::shared_mutex> w(classLock);
             dev->pipelineClasses.erase(pipeline);dev->fogSources.erase(pipeline);dev->weatherPipelines.erase(pipeline);
+            dev->worldGlowPipelines.erase(pipeline);
             auto i=dev->maskVariants.find(pipeline);
             if(i!=dev->maskVariants.end()){variant=i->second.pipeline;distant=i->second.distant;dev->maskVariants.erase(i);}
             auto j=dev->surfaceMaskVariants.find(pipeline);
@@ -4918,6 +4925,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         record(cb,"NORTHLIGHT_SKY_CLOUDS_PASS");
     }
     shotStage(3);
+    bool authoredFogDrawn=false;
     if(atmosphere.valid&&!r.broken&&!r.missing&&drawWorldFog(dev,cb,*f,state,s,atmosphere,receivers,*effect,sunShadows,
                                                          climate,!underwater&&submerged.depth<=0.f,orbit,ridgeApplied,
                                                          localFog?&lampField:nullptr,fog,&skyFrame,
@@ -4931,6 +4939,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
             lampProfile=&lampScaled;
         }
         if(!dev->worldFogActive.exchange(true))logf("WORLDFOG active map=%s ground=%.2f weather=%.3f",state.map,state.fogGround,fogStorm);
+        authoredFogDrawn=true;
         record(cb,"NORTHLIGHT_WORLD_FOG_PASS");
     }
     shotStage(4);
@@ -4965,7 +4974,9 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         record(cb,"NORTHLIGHT_SOLAR_VEIL_PASS");
     }
     shotStage(6);
-    if(matchedGlow.texture)compositeContactBloom(dev,cb,*f,matchedGlow,s);
+    const bool bloomDrawn=matchedGlow.texture&&compositeContactBloom(dev,cb,*f,matchedGlow,s);
+    if(NorthlightImportedFog::ownsWorldGlow(!fullSdr,authoredFogDrawn,bloomDrawn))
+        dev->worldGlowFrame.store(worldFrame(),std::memory_order_relaxed);
     shotStage(7);
     if(appearanceWanted)drawStockRegionalAppearance(dev,cb,pass,world,state,s,skyFrame,fullSdr,f,false);
     if(!s.shimmer.lava||(s.shimmerModels&&s.shimmerModels->lavaDistance<=0))lava=nullptr;
@@ -5838,12 +5849,22 @@ void prepareDrawDepth(Device* dev,VkCommandBuffer cb){
     boundModelEffect=boundClass==nlvk::DrawClass::Model&&!boundFogSource&&
         mask!=dev->maskVariants.end()&&mask->second.kind==MaskKind::Effect;
 }
+// Keep the game blur targets and all other post effects (including
+// FFXGlowWave). Only the proven full-screen combine can double the bloom.
+bool skipWorldGlow(Device* dev,uint32_t count,uint32_t instances){
+    if(instances!=1||(count!=4&&count!=6)||dev->worldGlowFrame.load(std::memory_order_relaxed)!=worldFrame())return false;
+    {std::shared_lock<std::shared_mutex> lock(classLock);
+     if(!dev->worldGlowPipelines.count(boundPipeline))return false;}
+    if(!dev->reportedWorldGlow.exchange(true))logf("CONTACTBLOOM authored fog owns SDR world bloom");
+    return true;
+}
 #define NL_DRAW_GATE(cb) nlvk::DrawClass cls;const bool keep=drawAllowed(cb,&cls)
 #define NL_CLASS_TEXT fmt(" class=%s%s",nlvk::drawClassName(cls),keep?"":" HIDDEN")
 VKAPI_ATTR void VKAPI_CALL CmdDraw(VkCommandBuffer cb,uint32_t v,uint32_t inst,uint32_t fv,uint32_t fi){
     Device* dev=deviceOf(cb);
     prepareDrawDepth(deviceOf(cb),cb);
     NL_DRAW_GATE(cb);
+    if(keep&&cls==nlvk::DrawClass::PostFx&&skipWorldGlow(dev,v,inst))return;
     if(keep&&cls==nlvk::DrawClass::Weather&&inst==1&&dev->host.splashFormat&&tideglassFamilyOn())
         captureTideglassSplashes(dev,cb,v,fv,fi);
     if(keep&&cls==nlvk::DrawClass::Liquid)captureDirectWater(dev,cb);
@@ -5871,6 +5892,7 @@ VKAPI_ATTR void VKAPI_CALL CmdDrawIndexed(VkCommandBuffer cb,uint32_t n,uint32_t
     prepareDrawDepth(deviceOf(cb),cb);
     NL_DRAW_GATE(cb);
     if(keep&&cls==nlvk::DrawClass::Liquid)captureDirectWater(dev,cb);
+    if(keep&&cls==nlvk::DrawClass::PostFx&&skipWorldGlow(dev,n,inst))return;
     lightprobe::draw(dev,cb,true,n,fi,vo,finst);
     if(boundFogSource&&boundCb==cb){
         noteFogDraw(dev,finst);

@@ -124,7 +124,6 @@ def main():
     report = dict(game_launched=False, client_modified=False, production_particle_path_enabled=True, runs=[], sources={}, native_shaders=[])
     for name in ('hdr_frame.h', 'hdr_quad.h', 'hdr_color.h', 'hdr_ui_patch.h', 'hdr_presentation.h', 'saved_state.h', 'hdr_compiled_shaders.h', 'spell_layer.h'):
         source = fp.src(name)
-        shutil.copy2(source, include/name)
         report['sources'][str(source.relative_to(fp.REPO))] = sha(source)
     for name in ('hdr_particle_gpu.cpp', 'hdr_particle_transfer.hlsl', 'verify_hdr_particle_gpu.py'):
         report['sources']['tests/'+name] = sha(fp.TESTS/name)

@@ -9,6 +9,14 @@
 #include <cstring>
 
 namespace NorthlightImportedFog {
+// The stock full-screen glow reads the finished scene. Applying it after
+// authored fog and SDR bloom lights the integrated shafts a second time.
+// HDR owns a different composition path. A skipped or failed pass must
+// leave the stock effect intact.
+inline constexpr bool ownsWorldGlow(bool hdr,bool fogDrawn,bool bloomDrawn){
+    return !hdr&&fogDrawn&&bloomDrawn;
+}
+
 struct Medium {float airDensity=0,heightScale=1,fogStrength=1;};
 
 // Profile density at this time of day, multiplied by the profile's fog strength.
@@ -44,26 +52,33 @@ inline void base(const NorthlightForever::Frame& frame,float farZ,float sourceWe
     if(!noise)std::fill_n(bank[34],3,0.f);
 }
 
+// D3D11 retains the source separately until its shadow bindings are ready.
+inline float directGain(const NorthlightCelestialProfiles::Profile& palette,unsigned body,bool clockOnly,float weight,float underwaterScale,float transmission){
+    float gain=weight*underwaterScale*palette.fogGain[body]*palette.glowStrength[body];
+    // A clock-only moon has no measured native glow.
+    if(body==1&&clockOnly)gain*=.06f;
+    return gain*transmission;
+}
+
+inline void tintLayers(float (*colors)[4],const float* hue,float mix){
+    if(!(mix>0))return;
+    const auto luminance=[](const float* rgb){return rgb[0]*.2126f+rgb[1]*.7152f+rgb[2]*.0722f;};
+    const float luma=std::max(luminance(hue),.001f);
+    for(unsigned layer=0;layer<3;++layer){
+        float* color=colors[layer];
+        const float scale=luminance(color)/luma;
+        for(unsigned channel=0;channel<3;++channel)
+            color[channel]+=(hue[channel]*scale-color[channel])*mix;
+    }
+}
+
 // One light source's rows over a copy of the base bank. `transmission` is the
 // caller's product of every factor that dims this source before it reaches the fog.
 inline void source(const NorthlightForever::Frame& frame,const NorthlightCelestialProfiles::Profile& palette,unsigned source,bool clockOnly,bool godrays,float sourceWeight,float underwaterScale,float transmission,float (&bank)[38][4]){
     for(unsigned i=0;i<3;++i)
         bank[6][i]=NorthlightForever::fogAnisotropy(frame.layer[i].p[10],clockOnly&&source==0);
-    bank[11][3]=godrays?sourceWeight*underwaterScale*palette.fogGain[source]*palette.glowStrength[source]:0.f;
-    // Keep each authored layer's luminance when applying the regional glow tint.
-    const float* hue=palette.glow[source];
-    const auto luminance=[](const float* rgb){return rgb[0]*.2126f+rgb[1]*.7152f+rgb[2]*.0722f;};
-    const float mix=palette.glowMix[source];
-    if(mix>0)for(unsigned layer=0;layer<3;++layer){
-        float* color=bank[12+layer];
-        const float scale=luminance(color)/std::max(luminance(hue),.001f);
-        for(unsigned channel=0;channel<3;++channel)
-            color[channel]+=(hue[channel]*scale-color[channel])*mix;
-    }
-    // The imported direct lobe is calibrated against the sun. The clock-only
-    // moon has no native glow measurement and uses a subdued lunar lobe.
-    if(source==1&&clockOnly)bank[11][3]*=.06f;
-    bank[11][3]*=transmission;
+    bank[11][3]=godrays?directGain(palette,source,clockOnly,sourceWeight,underwaterScale,transmission):0.f;
+    tintLayers(bank+12,palette.glow[source],palette.glowMix[source]);
     for(unsigned layer=0;layer<3;++layer)bank[9][layer]*=transmission;
 }
 }

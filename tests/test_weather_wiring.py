@@ -181,7 +181,8 @@ checks['imported fog softens storm shadows and keeps cloud shading in sync with 
     and 'bank[9][layer]*=shadowGain' in imported_bank
     and 'volumeHash(&in.weather.fog,sizeof in.weather.fog)' in imported_fog
     and 'NorthlightImportedFog::source(' in imported_fog and 'transmission,importedConstants);' in imported_fog
-    and 'bank[11][3]*=transmission' in imported_bank
+    and 'bank[11][3]=godrays?directGain(palette,source,clockOnly,sourceWeight,underwaterScale,transmission):0.f;' in imported_bank
+    and 'return gain*transmission;' in imported_bank
     and 'bank[9][layer]*=transmission' in imported_bank)
 compositor=fp.src('world_composite.h').read_text()
 checks['rain mask: WEATHER counters stay independent of the water-only s13 binding']=(

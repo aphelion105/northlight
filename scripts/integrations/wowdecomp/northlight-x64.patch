@@ -10033,7 +10033,7 @@ index ab4f9a7..84708eb 100644
  
  }  // namespace Visuals
 diff --git a/WoW/Source/Ui/WorldFrame.cpp b/WoW/Source/Ui/WorldFrame.cpp
-index c2e877f..b7a4458 100644
+index c2e877f..9182776 100644
 --- a/WoW/Source/Ui/WorldFrame.cpp
 +++ b/WoW/Source/Ui/WorldFrame.cpp
 @@ -1,6 +1,14 @@
@@ -10306,7 +10306,22 @@ index c2e877f..b7a4458 100644
  
      if (CWorld::enables & 0x20000000) {
          GxMasterEnableSet(GxMasterEnable_PolygonFill, 1);
-@@ -2173,6 +2372,10 @@ void CGWorldFrame::RenderWorld(void* param) {
+@@ -1847,6 +2046,14 @@ void CGWorldFrame::OnWorldRender() {
+     // Not in the original binary: Lumenveil's passes go onto the finished world, before the full-screen effects,
+     // where the stock-client mod hooked the call to FFX::Finish.
+     Lumenveil::WorldDone();
++#ifdef WOWDECOMP_NORTHLIGHT
++    // Keep wave distortion and other full-screen effects. Only the plain
++    // glow would run twice over a successfully composited SDR atmosphere.
++    if (api == GxApi_Vulkan && FFX::s_effect && FFX::s_effect == CGWorldFrame::ffxEffectGlow &&
++        !static_cast<EffectGlow*>(FFX::s_effect)->m_mode && NorthlightVulkan::OwnsWorldGlow()) {
++        GxXformSetViewport(0.0f, 1.0f, 0.0f, 1.0f, 0.0f, 1.0f);
++    } else
++#endif
+     FFX::Finish();
+     CVehiclePassenger_C::PostRenderUpdateAll();
+ }
+@@ -2173,6 +2380,10 @@ void CGWorldFrame::RenderWorld(void* param) {
  
      // Not in the original: the world is drawn and the device still holds the world camera.
      sExtensionMgr->OnWorldRendered();
@@ -14710,10 +14725,10 @@ index 0000000..dc6c618
 +}
 diff --git a/WoW/Source/WorldClient/Northlight/VulkanEffects.cpp b/WoW/Source/WorldClient/Northlight/VulkanEffects.cpp
 new file mode 100644
-index 0000000..83bdd98
+index 0000000..b3f031c
 --- /dev/null
 +++ b/WoW/Source/WorldClient/Northlight/VulkanEffects.cpp
-@@ -0,0 +1,6517 @@
+@@ -0,0 +1,6527 @@
 +#ifdef WOWDECOMP_NORTHLIGHT
 +#include "color_transfer.h"
 +#include "benchmark_present_windows.h"
@@ -15113,6 +15128,7 @@ index 0000000..83bdd98
 +    GxEffects::Texture* filtered = nullptr;
 +    GxEffects::Texture* inspection = nullptr;
 +    bool inspectionReady = false;
++    bool authoredFogDrawn = false, sdrBloomDrawn = false;
 +    GxEffects::Texture* spellFog = nullptr;
 +    GxEffects::Texture* mergedSunShadow = nullptr;
 +    GxEffects::Texture* mergedAlternateShadow = nullptr;
@@ -19487,6 +19503,7 @@ index 0000000..83bdd98
 +}
 +
 +void NorthlightVulkan::DrawOpaqueEffects(const char* map, bool submerged) {
++    state.authoredFogDrawn = false;
 +    state.inspectionReady = false;
 +    state.materialNormalsCaptured = GxEffects::EndMaterialNormalCapture();
 +    state.receiverStencil = false;
@@ -19634,6 +19651,7 @@ index 0000000..83bdd98
 +    AtmosphereDraw importedDraw;
 +    if (volumeDevice && imported) {
 +        importedDraw = DrawAtmosphereVolume(*volumeDevice, map, true, depthReady);
++        state.authoredFogDrawn = importedDraw.drawn;
 +        depthReady |= importedDraw.depthReady;
 +    }
 +    // The distant haze is behind the regional medium, fog clouds and lamp scattering.
@@ -21201,6 +21219,7 @@ index 0000000..83bdd98
 +}
 +
 +void NorthlightVulkan::DrawBloom() {
++    state.sdrBloomDrawn = false;
 +    if (InspectionView() != WorldView::SceneView || OptionCVars::Bool(viewNormals, false) ||
 +        OptionCVars::Bool(viewSunShadows, false) || OptionCVars::Bool(viewProbeGI, false)) return;
 +    if (GxGetVulkanHdrSdrWhiteNits() > 0.0f) {
@@ -21228,15 +21247,21 @@ index 0000000..83bdd98
 +    pass.constants = nullptr;
 +    pass.constantRows = 0;
 +    ok = ok && pass.program && device->Draw(pass);
++    state.sdrBloomDrawn = ok;
 +    Status(bloomStatus, "bloom", ok ? "active" : "pass failed");
++}
++
++bool NorthlightVulkan::OwnsWorldGlow() {
++    return NorthlightImportedFog::ownsWorldGlow(GxGetVulkanHdrSdrWhiteNits() > 0.0f,
++                                                state.authoredFogDrawn, state.sdrBloomDrawn);
 +}
 +#endif
 diff --git a/WoW/Source/WorldClient/Northlight/VulkanEffects.h b/WoW/Source/WorldClient/Northlight/VulkanEffects.h
 new file mode 100644
-index 0000000..8dd5b94
+index 0000000..eb9160b
 --- /dev/null
 +++ b/WoW/Source/WorldClient/Northlight/VulkanEffects.h
-@@ -0,0 +1,77 @@
+@@ -0,0 +1,78 @@
 +#pragma once
 +
 +#include <cstdint>
@@ -21295,6 +21320,7 @@ index 0000000..8dd5b94
 +void DrawUnderwater(int liquidBank, float liquidDepth);
 +void DrawTideglassAntialiasing(int cameraBank);
 +void DrawBloom();
++bool OwnsWorldGlow();
 +void DrawHeatShimmer();
 +void DrawWeatherLens(bool submerged);
 +void CaptureWeatherDiagnostic(const char* name);

@@ -2559,6 +2559,10 @@ static void fogFrameMedium(){
     auto nightProfile=profile;
     nightProfile.layer[0].p[2]=3.f;
     nightProfile.layer[1].flag[0]=0.f;
+    static_assert(NorthlightImportedFog::ownsWorldGlow(false,true,true));
+    static_assert(!NorthlightImportedFog::ownsWorldGlow(true,true,true));
+    static_assert(!NorthlightImportedFog::ownsWorldGlow(false,false,true));
+    static_assert(!NorthlightImportedFog::ownsWorldGlow(false,true,false));
     const auto dusk=scaledFogProfile(nightProfile,twilight);
     CHECK(nearly(dusk.layer[0].p[1],10.f,1e-5f)&&nearly(dusk.layer[1].p[1],4.f,1e-5f));
     CHECK(nearly(nightProfile.layer[0].p[1],2.f,1e-6f));

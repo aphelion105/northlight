@@ -127,7 +127,7 @@ int main(int argc,char** argv){
         ok(d->SetRenderTarget(0,target));ok(d->BeginScene());ok(color.convertWorld(d,worldSource,target,worldCopy,worldCopySurface,size,size,203,peak,nullptr,contrast,exposure));ok(d->EndScene());
         float actual[4];pixel(d,target,staging,actual);const double green=decode(128./255),blue=decode(64./255);
         const double luminance=.2126+.7152*green+.0722*blue;
-        const double scale=std::min(std::pow(luminance/.18,contrast-1)*std::exp2(exposure)*203/80,peak/80.);
+        const double scale=std::min(std::pow(luminance/.18,contrast-1)*std::exp2(exposure)*std::min(203.f,peak)/80,peak/80.);
         for(unsigned c=0;c<3;++c){const double expected=(c==0?1:c==1?green:blue)*scale;const double error=std::fabs(actual[c]-expected);maximum=std::max(maximum,error);if(!std::isfinite(actual[c])||error>.0001)++failures;}
         assert(std::fabs(actual[3]-128./255)<.00001);++cases;
     }

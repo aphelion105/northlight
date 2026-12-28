@@ -1306,8 +1306,7 @@ void observeWorld(Device &s) {
                     std::copy_n(direct,3,source.color);
                     source.gain=NorthlightAtmosphere::ShaftGain*profile.fogGain[body]*climate.shaftGain();
                     source.cap=s.hdr?64.f:body?NorthlightSunHue::MoonForwardCap:NorthlightSunHue::SunForwardCap;
-                    source.authoredGain=weight*profile.fogGain[body]*profile.glowStrength[body]*climate.discGain();
-                    if (celestial && body && orbit.clockOnly) source.authoredGain*=.06f;
+                    source.authoredGain=NorthlightImportedFog::directGain(profile,body,celestial && orbit.clockOnly,weight,1.f,climate.discGain());
                     if (!(frame.authoredFog.valid?source.authoredGain:source.gain)) continue;
                     std::copy_n(profile.glow[body],3,source.tint);source.tintMix=profile.glowMix[body];
                     for (unsigned i=0;i<3;++i)
@@ -2075,9 +2074,10 @@ bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
     auto &frame=s->frame;
     // The SDR world pass already applies bloom before the authored medium. FFXGlow
     // reads that finished image and would bloom its fog again, in front of the medium.
-    if (s->pixel==Shader::WorldGlow && frame.worldRendered && !frame.lensChecked && frame.authoredFog.valid &&
-        s->contact.fogRendered && frame.rows[2][0]>0 && (frame.rows[1][2]>0 || frame.rows[1][3]>0) &&
-        !s->hdr && call.count==4 && call.instances==1) {
+    if (s->pixel==Shader::WorldGlow && frame.worldRendered && !frame.lensChecked &&
+        NorthlightImportedFog::ownsWorldGlow(bool(s->hdr),frame.authoredFog.valid && s->contact.fogRendered,
+            frame.rows[2][0]>0 && (frame.rows[1][2]>0 || frame.rows[1][3]>0)) &&
+        call.count==4 && call.instances==1) {
         ComPtr<ID3D11RenderTargetView> color;s->context->OMGetRenderTargets(1,&color,nullptr);
         D3D11_VIEWPORT viewport{};UINT count=1;s->context->RSGetViewports(&count,&viewport);
         if (color==frame.color && count==1 && viewport.TopLeftX==0 && viewport.TopLeftY==0 &&
