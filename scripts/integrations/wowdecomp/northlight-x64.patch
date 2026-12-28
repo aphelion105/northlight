@@ -14725,7 +14725,7 @@ index 0000000..dc6c618
 +}
 diff --git a/WoW/Source/WorldClient/Northlight/VulkanEffects.cpp b/WoW/Source/WorldClient/Northlight/VulkanEffects.cpp
 new file mode 100644
-index 0000000..b3f031c
+index 0000000..27483ea
 --- /dev/null
 +++ b/WoW/Source/WorldClient/Northlight/VulkanEffects.cpp
 @@ -0,0 +1,6527 @@
@@ -21253,7 +21253,7 @@ index 0000000..b3f031c
 +
 +bool NorthlightVulkan::OwnsWorldGlow() {
 +    return NorthlightImportedFog::ownsWorldGlow(GxGetVulkanHdrSdrWhiteNits() > 0.0f,
-+                                                state.authoredFogDrawn, state.sdrBloomDrawn);
++                                                state.authoredFogDrawn, state.sdrBloomDrawn, HdrBloomStrength());
 +}
 +#endif
 diff --git a/WoW/Source/WorldClient/Northlight/VulkanEffects.h b/WoW/Source/WorldClient/Northlight/VulkanEffects.h
@@ -21342,10 +21342,10 @@ index 0000000..eb9160b
 +}
 diff --git a/WoW/Source/WorldClient/Northlight/VulkanHdr.cpp b/WoW/Source/WorldClient/Northlight/VulkanHdr.cpp
 new file mode 100644
-index 0000000..f9b8d05
+index 0000000..9bfb4b2
 --- /dev/null
 +++ b/WoW/Source/WorldClient/Northlight/VulkanHdr.cpp
-@@ -0,0 +1,474 @@
+@@ -0,0 +1,480 @@
 +#ifdef WOWDECOMP_NORTHLIGHT
 +#include "WoW/Source/WorldClient/Northlight/VulkanHdr.h"
 +#include "WoW/Source/WorldClient/Northlight/VulkanEffects.h"
@@ -21704,6 +21704,12 @@ index 0000000..f9b8d05
 +    return settings[Config::Enabled] >= 0.5f;
 +}
 +
++float NorthlightVulkan::HdrBloomStrength()
++{
++    LoadStartupSettings();
++    return settings[Config::BloomStrength];
++}
++
 +float NorthlightVulkan::AuroraHdrGain()
 +{
 +    LoadStartupSettings();
@@ -21822,10 +21828,10 @@ index 0000000..f9b8d05
 +#endif
 diff --git a/WoW/Source/WorldClient/Northlight/VulkanHdr.h b/WoW/Source/WorldClient/Northlight/VulkanHdr.h
 new file mode 100644
-index 0000000..2c74e6c
+index 0000000..bf7720a
 --- /dev/null
 +++ b/WoW/Source/WorldClient/Northlight/VulkanHdr.h
-@@ -0,0 +1,16 @@
+@@ -0,0 +1,17 @@
 +#pragma once
 +
 +class CM2Model;
@@ -21835,6 +21841,7 @@ index 0000000..2c74e6c
 +namespace NorthlightVulkan {
 +bool HdrRequestedAtStartup();
 +float AuroraHdrGain();
++float HdrBloomStrength();
 +void ConfigureHdr(const float* settings, unsigned count);
 +void ConfigureWorldAppearance(const NorthlightCelestialProfiles::Profile* profile, float dayFraction, const char* map = nullptr);
 +bool WorldAppearanceEnabled();

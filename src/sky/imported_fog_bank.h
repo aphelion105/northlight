@@ -10,11 +10,10 @@
 
 namespace NorthlightImportedFog {
 // The stock full-screen glow reads the finished scene. Applying it after
-// authored fog and SDR bloom lights the integrated shafts a second time.
-// HDR owns a different composition path. A skipped or failed pass must
-// leave the stock effect intact.
-inline constexpr bool ownsWorldGlow(bool hdr,bool fogDrawn,bool bloomDrawn){
-    return !hdr&&fogDrawn&&bloomDrawn;
+// authored fog lights the integrated shafts twice. SDR bloom has already
+// run here, while HDR bloom is scheduled later in the linear resolve.
+inline constexpr bool ownsWorldGlow(bool hdr,bool fogDrawn,bool sdrBloomDrawn,float hdrBloomStrength=0.f){
+    return fogDrawn&&(hdr?hdrBloomStrength>0.f:sdrBloomDrawn);
 }
 
 struct Medium {float airDensity=0,heightScale=1,fogStrength=1;};

@@ -116,7 +116,8 @@ int main(int argc,char** argv){
             D3DLOCKED_RECT lock{};ok(staging->LockRect(&lock,nullptr,D3DLOCK_READONLY));
             for(unsigned y=0;y<size;++y)for(unsigned x=0;x<size;++x){float value[4];std::memcpy(value,static_cast<char*>(lock.pBits)+y*lock.Pitch+x*16,16);
                 for(unsigned k=0;k<4;++k){const double legacyExpected=k==3?transmission:ambient[k]*.35*(1-transmission)+direct[k]*5.16*phase*weight*cap;
-                    const double it=height>=0?std::exp(-.0052*density*distance):1;
+                    // An authored homogeneous layer continues below the top terrain/WMO envelope.
+                    const double it=std::exp(-.0052*density*distance);
                     const double il=std::pow((.5+.055)/1.055,2.4),ia=std::pow((.25+.055)/1.055,2.4);
                     const double expected=imported?(k==3?it:(ia+(blocked?0:il*(1-double(g)*g)/(4*3.14159265358979323846*std::pow(1+double(g)*g-2*double(g)*cosine,1.5))))*(1-it)):legacyExpected;
                     double error=std::abs(value[k]-expected);maximum=std::max(maximum,error);
@@ -128,7 +129,7 @@ int main(int argc,char** argv){
         ok(d->SetPixelShader(nullptr));shader->Release();
     }
     // The same linear fog must transport the same radiance in SDR and HDR.
-    // Include the old encoded-fog contract, neutral fog, sky and protected rain.
+    // Both regional and imported fog use linear radiance, including over the sky.
     auto decode=[](double v){return v<=.04045?v/12.92:std::pow((v+.055)/1.055,2.4);};
     auto encode=[](double v){return v<=.0031308?v*12.92:1.055*std::pow(v,1/2.4)-.055;};
     unsigned compositeCases=0;
@@ -145,14 +146,14 @@ int main(int argc,char** argv){
             bind(0,rgba(source[0],source[1],source[2],1));bind(1,rgba(depth,0,0,0));
             if(hdr)bind(2,rgba(float(decode(source[0])),float(decode(source[1])),float(decode(source[2])),1));
             bind(9,rgba(fog[0],fog[1],fog[2],transmission));bind(10,rgba(0,0,0,1));
-            bind(12,rgba(1,1,1,1));bind(13,rgba(rain?1.f:0.f,0,0,0));
+            bind(12,rgba(1,1,1,1));bind(7,rgba(rain?1.f:0.f,0,0,0));c[79][0]=1; // Native coverage mask.
             ok(d->SetPixelShaderConstantF(0,c[0],116));
             ok(d->BeginScene());ok(d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,quad,sizeof(Vertex)));ok(d->EndScene());
             ok(d->GetRenderTargetData(target,staging));D3DLOCKED_RECT lock{};ok(staging->LockRect(&lock,nullptr,D3DLOCK_READONLY));
             for(unsigned y=0;y<size;++y)for(unsigned x=0;x<size;++x){float value[4];std::memcpy(value,static_cast<char*>(lock.pBits)+y*lock.Pitch+x*16,16);
                 for(unsigned k=0;k<3;++k){
                     const double radiance=decode(source[k])*transmission+fog[k];
-                    const double expected=rain?(hdr?decode(source[k]):source[k]):hdr?radiance:imported?encode(radiance):source[k]*transmission+fog[k];
+                    const double expected=rain?(hdr?decode(source[k]):source[k]):hdr?radiance:encode(radiance);
                     if(!std::isfinite(value[k])||std::abs(value[k]-expected)>4e-4*std::max(1.,expected)){
                         std::fprintf(stderr,"FAIL %s fog transfer background=%g scatter=%g T=%g depth=%g rain=%d imported=%d channel=%u actual=%g expected=%g\n",entry,background,strength,transmission,depth,int(rain),int(imported),k,value[k],expected);return 1;}
                 }

@@ -2072,11 +2072,11 @@ bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
     if (!s || !s->ready || !s->enabled ||
         reinterpret_cast<ID3D11DeviceContext *>(cmd->get_native())->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE) return false;
     auto &frame=s->frame;
-    // The SDR world pass already applies bloom before the authored medium. FFXGlow
-    // reads that finished image and would bloom its fog again, in front of the medium.
+    // Keep stock glow out of the authored medium if Northlight owns bloom.
     if (s->pixel==Shader::WorldGlow && frame.worldRendered && !frame.lensChecked &&
         NorthlightImportedFog::ownsWorldGlow(bool(s->hdr),frame.authoredFog.valid && s->contact.fogRendered,
-            frame.rows[2][0]>0 && (frame.rows[1][2]>0 || frame.rows[1][3]>0)) &&
+            frame.rows[2][0]>0 && (frame.rows[1][2]>0 || frame.rows[1][3]>0),
+            s->hdr?s->hdr->settings[NorthlightHdrSettingsContract::BloomStrength]:0.f) &&
         call.count==4 && call.instances==1) {
         ComPtr<ID3D11RenderTargetView> color;s->context->OMGetRenderTargets(1,&color,nullptr);
         D3D11_VIEWPORT viewport{};UINT count=1;s->context->RSGetViewports(&count,&viewport);
@@ -2084,7 +2084,7 @@ bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
             viewport.Width==s->width && viewport.Height==s->height && viewport.MinDepth==0 && viewport.MaxDepth==1) {
             if (!s->reportedAuthoredGlow) {
                 s->reportedAuthoredGlow=true;
-                log::message(log::level::info,"Northlight D3D11 authored fog owns SDR world bloom");
+                log::message(log::level::info,"Northlight D3D11 authored fog owns world bloom");
             }
             return true;
         }
