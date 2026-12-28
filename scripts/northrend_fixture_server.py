@@ -9,6 +9,7 @@ from hashlib import sha1, sha256
 import hmac
 import math
 from pathlib import Path
+import re
 import secrets
 import select
 import socket
@@ -327,6 +328,42 @@ def send_realm_lists(incoming, sock, world_port):
         print('REALM_LIST_SENT', flush=True)
 
 
+def parse_spawn(values):
+    """Parse X, Y, Z and orientation (radians) from a string or sequence of tokens."""
+    text = values if isinstance(values, str) else ' '.join(str(part) for part in values)
+    tokens = [token for token in re.split(r'[,\s]+', text.strip()) if token]
+    if len(tokens) != 4:
+        raise ValueError('expected 4 numbers: X Y Z ORIENTATION (or X,Y,Z,ORIENTATION)')
+    try:
+        coords = tuple(float(token) for token in tokens)
+    except ValueError as error:
+        raise ValueError('spawn coordinates must be finite numbers') from error
+    if not all(math.isfinite(value) for value in coords):
+        raise ValueError('spawn coordinates must be finite numbers')
+    return coords
+
+
+SPAWN_MAPS = {
+    '0': (0, 12, 'Azeroth'),
+    'azeroth': (0, 12, 'Azeroth'),
+    '1': (1, 392, 'Kalimdor'),
+    'kalimdor': (1, 392, 'Kalimdor'),
+    '530': (530, 3483, 'Expansion01'),
+    'expansion01': (530, 3483, 'Expansion01'),
+    'outland': (530, 3483, 'Expansion01'),
+    '571': (MAP, ZONE, 'Northrend'),
+    'northrend': (MAP, ZONE, 'Northrend'),
+}
+
+
+def parse_spawn_map(value):
+    """Parse a map ID or name into (map_id, default_zone, world_cache_name)."""
+    key = str(value).strip().lower()
+    if key not in SPAWN_MAPS:
+        raise ValueError('expected 0/Azeroth, 1/Kalimdor, 530/Expansion01/Outland or 571/Northrend')
+    return SPAWN_MAPS[key]
+
+
 def spawn_for(scene):
     return {'shoreline': SHORELINE_SPAWN, 'interior': INTERIOR_SPAWN,
             'terrain': TERRAIN_SPAWN, RATCHET_PAN: RATCHET_SPAWN, SUBMERGED: SUBMERGED_SPAWN,
@@ -521,11 +558,11 @@ def world(sock, session, scene, crowd_size=DEFAULT_CROWD_SIZE, return_to_menu=No
           flying=False, camera_route=None, camera_updates=None, mesh_travel=None, gameplay_benchmark=False,
           rain=False, snow=False, sand=False,
           world_minute=WORLD_MINUTE, menu_race=1, weather=None, spell_visual_kit=None, photo_mode=False, photo_crowd=False,
-          stress_roster=None, stress_laps=1, westfall=None):
+          stress_roster=None, stress_laps=1, westfall=None, spawn=None, spawn_map=None):
     roster = {} if (photo_mode and not photo_crowd) or stress_roster is not None or westfall else scene_roster(scene, crowd_size)
     quests = QUEST_STATUS if scene == QUEST else {}
-    spawn = spawn_for(scene)
-    map_id, zone, _ = map_for(scene)
+    spawn = spawn_for(scene) if spawn is None else spawn
+    map_id, zone, _ = map_for(scene) if spawn_map is None else spawn_map
     home_map = map_id
     if westfall:
         from stress_route import creature_name
@@ -871,6 +908,10 @@ def main():
     parser = argparse.ArgumentParser(__doc__)
     parser.add_argument('--auth-port', type=int, default=3724)
     parser.add_argument('--scene', choices=SCENES, default='solo')
+    parser.add_argument('--spawn', nargs='+', metavar='X,Y,Z,O',
+                        help='Override the scene spawn position and facing orientation in radians (X Y Z O or X,Y,Z,O)')
+    parser.add_argument('--spawn-map', metavar='MAP',
+                        help='Override the scene map (0/Azeroth, 1/Kalimdor, 530/Expansion01/Outland, 571/Northrend); requires --spawn')
     parser.add_argument('--return-to-menu', type=Path, help='Private runner marker for a server-initiated logout')
     parser.add_argument('--mesh-travel', type=Path, help='Private marker for two fixed mesh streaming stops')
     parser.add_argument('--camera-turn', type=Path, help='Private runner marker for a same-position heading change')
@@ -894,6 +935,22 @@ def main():
     parser.add_argument('--stress-roster', type=Path, help='Private stress route asset catalog')
     parser.add_argument('--stress-laps', type=int, choices=(1, 2), default=1)
     args = parser.parse_args()
+    spawn = None
+    if args.spawn is not None:
+        try:
+            spawn = parse_spawn(args.spawn)
+        except ValueError as error:
+            parser.error(f'--spawn: {error}')
+        if args.westfall_npcs or args.stress_roster:
+            parser.error('--spawn cannot be combined with --westfall-npcs or --stress-roster')
+    spawn_map = None
+    if args.spawn_map is not None:
+        if spawn is None:
+            parser.error('--spawn-map requires --spawn')
+        try:
+            spawn_map = parse_spawn_map(args.spawn_map)
+        except ValueError as error:
+            parser.error(f'--spawn-map: {error}')
     westfall = None
     if args.westfall_npcs:
         if (not args.gameplay_benchmark or args.scene != 'm2-stress' or args.photo_mode
@@ -927,7 +984,7 @@ def main():
                                        world_minute=args.world_minute, menu_race=args.menu_race,
                                        weather=args.weather, spell_visual_kit=args.spell_visual_kit,
                                        photo_mode=args.photo_mode, photo_crowd=args.photo_crowd, stress_roster=stress_roster,
-                                       stress_laps=args.stress_laps, westfall=westfall))
+                                       stress_laps=args.stress_laps, westfall=westfall, spawn=spawn, spawn_map=spawn_map))
 
 
 if __name__ == '__main__':
