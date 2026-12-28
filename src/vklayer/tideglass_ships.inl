@@ -32,13 +32,16 @@ nlvk::ship_reflections::Build buildShipModels(const std::filesystem::path& root,
             if(!cancelled.load(std::memory_order_relaxed))refuse(error.c_str());
             continue;
         }
-        const auto model=packStaticMirror({"display "+std::to_string(displays[i]),{}},tree,true,limit-words.size()*4);
+        // Each model's nodes must start on a multiple of 16 words.
+        const size_t aligned=(words.size()+15)&~size_t(15);
+        const auto model=packStaticMirror({"display "+std::to_string(displays[i]),{}},tree,true,aligned*4<limit?limit-aligned*4:0);
         if(model.words.empty()){
             // A model rejected from an empty arena cannot fit on this device.
             result.unavailable[i]=words.empty();
             continue;
         }
-        result.first[i]=uint32_t(words.size());
+        words.resize(aligned);
+        result.first[i]=uint32_t(aligned);
         result.arena.nodes+=model.nodes;
         words.insert(words.end(),model.words.begin(),model.words.end());
     }
