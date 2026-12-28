@@ -315,12 +315,11 @@ struct Water {
         const auto light=directionalLight(sky,1-storm);
         std::copy_n(light.direction,3,c[11]);c[11][3]=light.visibility;
         c[15][2]=1;c[15][3]=cfg.waveSpeed;c[20][3]=cfg.caustics;
-        std::copy_n(c[26],3,c[57]);c[57][3]=GroundMap::kCellSize;
+        std::copy_n(c[26],3,c[57]);
         for (int i=0;i<2;++i) NorthlightCaustics::projection(c+58+3*i,world[7+4*i],world[6]);
         c[64][0]=-1;c[64][1]=1;c[64][2]=1;
         const auto range=NorthlightWater::fogRange(world[25][0],world[25][1],f);
         c[64][3]=(1-(1-storm)*std::clamp((range.end-200.f)/600.f,0.f,1.f))*cfg.overcastWater;
-        c[65][3]=1;
         ComPtr<ID3DDeviceContextState> previous;
         ctx->SwapDeviceContextState(renderer.state.Get(),&previous);ctx->ClearState();
         const D3D11_VIEWPORT viewport{0,0,float(t.w),float(t.h),0,1};
@@ -331,7 +330,7 @@ struct Water {
         ID3D11SamplerState *samplers[16];std::fill_n(samplers,16,renderer.point.Get());
         ctx->PSSetSamplers(0,16,samplers);
         ID3D11ShaderResourceView *inputs[29]={nullptr,depthView,nullptr,nearMap,farMap};
-        inputs[7]=ground.bed.srv.Get();inputs[8]=ground.shore.srv.Get();
+        inputs[7]=ground.bed.srv.Get();
         ctx->OMSetRenderTargets(1,&color,nullptr);ctx->OMSetBlendState(bounceBlend.Get(),nullptr,~0u);
         bounce.bind(ctx,inputs);ctx->Draw(3,0);
         ctx->ClearState();ctx->SwapDeviceContextState(previous.Get(),nullptr);

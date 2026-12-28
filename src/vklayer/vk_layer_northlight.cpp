@@ -4396,6 +4396,7 @@ double cloudAnimationSeconds(const Device* dev){
         const char* uptime=getenv("NORTHLIGHT_TEST_CLOUD_UPTIME");
         start=uptime?std::strtoull(uptime,nullptr,10)*1000:0;
         now=start+(std::strcmp(pose,"sky-clouds-later")==0?120000:0);
+        if(const char* age=getenv("NORTHLIGHT_TEST_CLOUD_SECONDS"))now=start+std::strtoull(age,nullptr,10)*1000;
     }
 #endif
     return double(now-start)*.001;
@@ -4486,6 +4487,8 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     // that is drawn but not seen").
     const bool outdoorSky=s.masks&&!s.debug&&s.live&&state.camera&&state.sky&&state.outdoorFog&&state.projectionLive&&fullSdr;
     const bool outdoorFog=outdoorSky&&state.hazeInputs;
+    // The game's outdoor state is off while the camera is in a liquid, though the sun still shines into it.
+    const bool swimmingOutdoors=s.masks&&!s.debug&&s.live&&state.camera&&state.sky&&state.submergedOutdoors&&state.projectionLive&&fullSdr;
     bool nativeOwned=true;
     if(s.staticShadows){const auto native=readNativeShadow();nativeOwned=nlvk::nativeShadowOwned(native);static nlvk::NativeShadowChange nativeChange;if(nativeChange.update(native))logf("STATICSUN native owned=%d readable=%d",int(nativeOwned),int(native.readable));}
     const bool fixedHeat=s.masks&&!s.debug&&s.live&&state.camera&&state.projectionLive&&fullSdr&&!belowSurface&&nearbyFixedHeat(state,s);
@@ -4536,7 +4539,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     const bool shadowSourceReady=s.skyParity&&skyFrame.valid?(skyFrame.sourceActive[0]||skyFrame.sourceActive[1]):(state.lightDirection[2]>.15f);
     const bool staticSun=s.staticShadows&&dev->staticSunFormat&&outdoorFog&&shadowSourceReady&&!underwater&&nativeOwned;
     // The scene below the surface takes no sun shadows, but its caustics still end where the sun is blocked.
-    const bool causticShadows=underwater&&s.staticShadows&&dev->staticSunFormat&&outdoorFog&&shadowSourceReady&&nativeOwned&&
+    const bool causticShadows=underwater&&s.staticShadows&&dev->staticSunFormat&&(outdoorFog||(swimmingOutdoors&&state.hazeInputs))&&shadowSourceReady&&nativeOwned&&
         s.tideglassUnderwater&&submerged.camera!=WaterHostLiquidSlime&&s.water&&s.water->config.caustics>0;
     blobshadow::terrainShadowLast.store(staticSun&&s.actorShadows,std::memory_order_relaxed);
     const double cloudSeconds=cloudAnimationSeconds(dev);
@@ -4827,8 +4830,13 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         if(!dev->nightBrightnessActive.exchange(true))logf("NIGHTBRIGHTNESS active map=%s percent=%u",state.map,s.nightBrightness);
         record(cb,"NORTHLIGHT_NIGHT_BRIGHTNESS_PASS");
     }
-    if(causticLight)drawTideglassCaustics(dev,cb,*f,state,skyFrame,surfaceViewport,*causticLight,*effect,sunShadows);
-    if(causticBounce&&sunMaps)drawTideglassCausticBounce(dev,cb,*f,state,s,skyFrame,ground,*water,*effect,sunShadows,storm);
+    // A swimmer sees no clouds, but they still dim the light down there.
+    const bool cloudsOverhead=skyClouds||(s.skyClouds&&s.skyCloudCoverage&&swimmingOutdoors);
+    TideglassCloudLight cloudLight;
+    if(cloudsOverhead&&s.water&&s.water->config.caustics>0&&(causticLight||(causticBounce&&sunMaps)||underwater)&&!r.broken&&!r.missing)
+        cloudLight=skyCloudLight(dev,cb,*f,state,s,skyFrame,cloudSeconds);
+    if(causticLight)drawTideglassCaustics(dev,cb,*f,state,skyFrame,surfaceViewport,*causticLight,*effect,sunShadows,cloudLight);
+    if(causticBounce&&sunMaps)drawTideglassCausticBounce(dev,cb,*f,state,s,skyFrame,ground,*water,*effect,sunShadows,storm,cloudLight);
     // After the light and shade on the ground, as a puddle mirrors the sky. Before the fog that covers both.
     if(puddles)drawTideglassPuddles(dev,cb,*f,state,s,ground,r.broken||r.missing?nullptr:actorMask,*water,*effect,skyFrame,storm);
     shotStage(2);
@@ -4884,7 +4892,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         }
     }else reportEquipmentFog(dev,state,{},pass.earlySpellStamp,0,"no-fog-medium");
     shotStage(5);
-    if(underwater&&!r.broken&&!r.missing)drawTideglassUnderwater(dev,cb,*f,pass,state,s,submerged,surfaceViewport,waterRain,ground,storm,skyFrame,belowShadows);
+    if(underwater&&!r.broken&&!r.missing)drawTideglassUnderwater(dev,cb,*f,pass,state,s,submerged,surfaceViewport,waterRain,ground,storm,skyFrame,belowShadows,cloudLight);
     if(celestial&&!r.broken&&!r.missing&&drawSolarVeil(dev,cb,*f,celestialRes,skyFrame,*water,*effect,skyLayersRes.layers!=nullptr)){
         record(cb,"NORTHLIGHT_SOLAR_VEIL_PASS");
     }

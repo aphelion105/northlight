@@ -223,13 +223,13 @@ bool Renderer::CausticBounce(IDirect3DDevice9* dev, IDirect3DTexture9* depthText
         !BuildWaterConstants(in, cfg, ConfigFile::WaterStyle(cfg), m_waterSurface, frame, constants))
         return false;
     auto* ground = GroundTexture(dev, in.ground);
-    if (!ground || !m_shore) return false;
+    if (!ground) return false;
     const auto* origin = in.ground->Origin();
-    const float field[] = {origin[0], origin[1], 1.f / GroundMap::kArea, GroundMap::kCellSize};
+    const float field[] = {origin[0], origin[1], 1.f / GroundMap::kArea, 0.f};
     const float controls[][4] = {
         {-1.f, host->farMap ? 1.f : 0.f, 1.f, OvercastAmount(in, cfg)},
         {host->base.nativeWater ? 1.f : 0.f, host->effects ? (host->emission ? 2.f : 1.f) : 0.f,
-         host->rainMask ? 1.f : 0.f, 1.f}
+         host->rainMask ? 1.f : 0.f, 0.f}
     };
     SavedTargets saved(m_passRestoreFailed);
     if (!BeginPass(dev, boundDepth, saved)) return false;
@@ -248,7 +248,7 @@ bool Renderer::CausticBounce(IDirect3DDevice9* dev, IDirect3DTexture9* depthText
         FAILED(dev->SetPixelShaderConstantF(64, controls[0], 2)) ||
         FAILED(BindPixelShader(dev, m_causticPs)) || !BindPointTexture(dev, 1, depthTexture) ||
         !BindPointTexture(dev, 3, host->nearMap) || !BindPointTexture(dev, 4, host->farMap) ||
-        !BindPointTexture(dev, 7, ground) || !BindPointTexture(dev, 8, m_shore) ||
+        !BindPointTexture(dev, 7, ground) ||
         !BindPointTexture(dev, 12, host->base.nativeWater) || !BindPointTexture(dev, 13, host->effects) ||
         !BindPointTexture(dev, 15, host->rainMask)) return false;
     const bool drawn = SUCCEEDED(DrawScreenTriangle(dev));

@@ -8,6 +8,10 @@ static const float kFootGain = 0.8;
 static const float kFootFade = 2.0;                  // yards above the water for the light at the foot of a wall to fall to a third
 static const float2 kFootTop = float2(2.0, 4.0);
 static const float3 kFootWater = float3(0.7, 2.0, 4.0);      // yards out from the wall to the water that lights its foot
+static const float kUnderGain = 2.5;
+static const float kUnderSpread = 2.5;               // over 1: sun on part of the water around already gives the full light
+static const float3 kUnderWater = float3(2.5, 6.0, 10.0);    // yards out to the water that lights an underside from the side
+static const float3 kUnderShare = float3(0.4, 0.33, 0.27);
 static const float2 kBounceScale = float2(0.5, 1.2);
 static const float kBounceMean = 0.09;               // about what the pattern averages, for where pixels cannot show it
 // Slopes of the waves the light comes off. They spread it, so walls beside the light's path get some and shadow edges soften.
@@ -58,7 +62,9 @@ float4 CausticBounce(float2 pixel, float2 mapped, float overcast, float sourceFa
     float side = length(normal.xy);
     float upright = smoothstep(0.6, 0.9, side);
     float2 outward = normal.xy / max(side, 1.0e-4);
-    if (max(most, upright) <= 0.0)
+    // Under a bridge the sun only reaches the water beside it, which glitters up at the underside from there.
+    float under = smoothstep(0.3, 0.7, -normal.z);
+    if (max(max(most, upright), under) <= 0.0)
         discard;
 
     // The mirrored ray left the water somewhere towards the light. Steps of 4 yards do not skip a cell.
@@ -96,7 +102,7 @@ float4 CausticBounce(float2 pixel, float2 mapped, float overcast, float sourceFa
     float strength = exp(-height / kBounceFade) * (1.0 - smoothstep(kBounceTop.x, kBounceTop.y, height));
     float foot = upright * exp(-height / kFootFade) * (1.0 - smoothstep(kFootTop.x, kFootTop.y, height)) * kFootGain;
     float brightness = BouncePattern(source, footprint) * sun * kBounceGain * proximity * uncovered;
-    if (brightness * (strength * most + foot) < 0.002)
+    if (brightness * (strength * max(most, under * kUnderGain) + foot) < 0.002)
         discard;
 
     float reaches = 0.0;
@@ -120,5 +126,23 @@ float4 CausticBounce(float2 pixel, float2 mapped, float overcast, float sourceFa
             [branch] if (cover > 0.0)
                 lit += cover * SourceVisibility(here + float3(aside, -height));
         }
-    return float4(((reaches * 0.25 * strength + lit / 3.0 * foot) * brightness).xxx, 0.0);
+    // Only right above water, or sunlight outside would light the ceilings of houses next to it.
+    float around = 0.0;
+    [branch] if (under > 0.0 && strength > 0.0)
+    {
+        float over = WaterCover(world.xy, water);
+        [branch] if (over > 0.0)
+            for (int ring = 0; ring < 3; ++ring)
+                for (int a = 0; a < 8; ++a)
+                {
+                    float2 aside;
+                    sincos((a + ring / 3.0) * 0.785398, aside.y, aside.x);
+                    aside *= kUnderWater[ring];
+                    float cover = WaterCover(world.xy + aside, water);
+                    [branch] if (cover > 0.0)
+                        around += cover * SourceVisibility(here + float3(aside, -height)) * kUnderShare[ring] * 0.125;
+                }
+        around = saturate(around * kUnderSpread) * over * under * kUnderGain;
+    }
+    return float4(((max(reaches * 0.25, around) * strength + lit / 3.0 * foot) * brightness).xxx, 0.0);
 }

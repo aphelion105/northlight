@@ -130,7 +130,7 @@ bool drawTideglassUnderwaterMirror(Device* dev,VkCommandBuffer cb,HostFrame& fra
 bool drawTideglassUnderwater(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPass& world,const nlvk::FrameState& state,
                             const nlvk::AoSettings& settings,const TideglassCamera& camera,
                             const VkViewport& airViewport,float trackedRain,const TideglassGroundMap& ground,float storm,const nlvk::SkyFrame& sky,
-                            const StaticSunFrame& sun){
+                            const StaticSunFrame& sun,const TideglassCloudLight& clouds){
     const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Tideglass);
     if(!settings.water)return false;
     const auto& config=settings.water->config;
@@ -191,7 +191,7 @@ bool drawTideglassUnderwater(Device* dev,VkCommandBuffer cb,HostFrame& frame,con
     if(!slime&&ground.bed.view&&ground.liquid){pass.textures[7]=ground.bed;pass.textures[8]=ground.shore;}
 
     if(!slime&&config.caustics>0)
-        if(const auto* visibility=tideglassCausticVisibility(dev,cb,frame,c,pass.textures[1],sun,c[32][1]>.5f,*neutral)){
+        if(const auto* visibility=tideglassCausticVisibility(dev,cb,frame,c,pass.textures[1],sun,c[32][1]>.5f,*neutral,clouds)){
             pass.textures[14]={visibility->view};c[57][1]=1;
         }
 

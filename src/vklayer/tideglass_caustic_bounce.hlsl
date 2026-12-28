@@ -53,5 +53,5 @@ float CausticCoverage(float2 pixel)
 float4 main(float4 raster : SV_Position) : SV_Target0
 {
     float4 fade = nlRegisters[66];
-    return CausticBounce(raster.xy - 0.5, fade.w > 0.0 ? fade.zw : fade.xy, nlRegisters[31].w, cBounce.y);
+    return CausticBounce(raster.xy - 0.5, fade.w > 0.0 ? fade.zw : fade.xy, nlRegisters[31].w, cBounce.y * CloudLight());
 }

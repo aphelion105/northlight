@@ -4,7 +4,7 @@
     "LICENSE": "53cc9f813bd18ba15b98b0b7d706f9aa7c36fd98b41744c7d5d9d62861c4c403",
     "generated/ps_ao.h": "55208a318f85002712e11683186b0c4899337a459f7dd97f10092234d360ccab",
     "generated/ps_ao_blur.h": "fba73bfba0e26f04fd503a662b6133306212d5fe646a758a7cdecce8cf612bad",
-    "generated/ps_caustic_bounce.h": "94d46dc52439c06a83b3cf288b54005770f01c35e7663128f207d5fca9259fda",
+    "generated/ps_caustic_bounce.h": "a73d72e4adaf4fceee14734d692d928a29c9bd56ab5fa547bedf17cb006aec9d",
     "generated/ps_contact.h": "c4ce5085a6db026e048f96727d17521afdc6a71959434af8f3ba3f63232a643f",
     "generated/ps_contact_spread.h": "f7eb35aed58131598c0a8aa5366600d79f2c0bfc58cce668ab88a33c36dc7f76",
     "generated/ps_fill_pull.h": "0452ba0ad5bbd2c0bddae4726d6de1e7f07695a789d0031bc835726d66672638",
@@ -73,8 +73,8 @@
     "integrations/northlight/water_bridge.h": "274352bb57306a359634543a2fecc9f183c525525b72b5cb9023468f4b5427fb",
     "shaders/ao_blur_ps.hlsl": "bcfd6a4dd395095f934994219fdca95948f85b259716fe7682f2183e6c44eada",
     "shaders/ao_ps.hlsl": "3b307a2da0f218886acf7973a90702ba728859f896f06c0e4fb100dc7691ef21",
-    "shaders/caustic_bounce.hlsli": "8513eaa63a023a8a8556caab476d20a7d779c25b978e60f878a233969a341de7",
-    "shaders/caustic_bounce_ps.hlsl": "b7547bdea69a73df8ecfbf50cf4cbf8fe8ce0c8b6668415f73146c4c9be04bd9",
+    "shaders/caustic_bounce.hlsli": "c2c2d93999fa06669f4ec609b11a52e3a92acb6286e4ce3fbed24b2ae4922b34",
+    "shaders/caustic_bounce_ps.hlsl": "042352d3a3f086f187ceaf58913b3428b8004c995747206e1d8f7e14db1c8d84",
     "shaders/common.hlsli": "4d00796044a00963c0920089bda7f0abe911f48f4ca8128455d15b0898faf82d",
     "shaders/contact_ps.hlsl": "66af553e30450f82a6d4d8288c158471c46507268f5edcfb14593c5dcb75b415",
     "shaders/contact_spread_ps.hlsl": "a90ca477617b4687fd145282d62c6e94a48b19bd343f97eb721bc571effe0db3",
@@ -234,7 +234,7 @@
     "src/render/renderer.cpp": "70eb370535117d2d81eb0542a6b88e1aa9ecb596fd5b6842ec39f0d0952c0f98",
     "src/render/renderer.h": "5369db9ed875869724adea5ad7f61379ffa166ee534300bede554c718b3215dd",
     "src/render/renderer_diagnostics.cpp": "375d1dcf4cbf6f3812b76d4f0a73f1e3ef75a581036b4ffe44522da44f025393",
-    "src/render/renderer_ground_effects.cpp": "920726415ce54b9f52404633534f0e915f469e77432893c00030cef843426def",
+    "src/render/renderer_ground_effects.cpp": "88ff8c9742030511900a91d89e0df5f509adf1d2a201b12be49979f8e1bbb90f",
     "src/render/renderer_internal.h": "a28dc9c7abd83a62455a4e7b6a69983eb768ce6cf38d05027a00d6d5f340b890",
     "src/render/renderer_reflection.cpp": "ed4475e35deaaba94cdd48d44d81d545bcb57d03ccde2844008a29efb78b08f9",
     "src/render/renderer_sky.cpp": "c45d01ecb6b8eb7081c8ecae2bbf8fd02fa6eae3b1002579f45baacd201409be",
@@ -340,8 +340,8 @@
     "ps_caustic_bounce": {
       "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
       "dependencies": {
-        "shaders/caustic_bounce.hlsli": "8513eaa63a023a8a8556caab476d20a7d779c25b978e60f878a233969a341de7",
-        "shaders/caustic_bounce_ps.hlsl": "b7547bdea69a73df8ecfbf50cf4cbf8fe8ce0c8b6668415f73146c4c9be04bd9",
+        "shaders/caustic_bounce.hlsli": "c2c2d93999fa06669f4ec609b11a52e3a92acb6286e4ce3fbed24b2ae4922b34",
+        "shaders/caustic_bounce_ps.hlsl": "042352d3a3f086f187ceaf58913b3428b8004c995747206e1d8f7e14db1c8d84",
         "shaders/common.hlsli": "4d00796044a00963c0920089bda7f0abe911f48f4ca8128455d15b0898faf82d",
         "shaders/rain_rings.hlsli": "bbceee9f52771fc4c8e1c0f81b0a032b3712cb9c1122446c6f0fa0154e8fd0e8",
         "shaders/reflection_common.hlsli": "53175cd52cc94dffe2d6c696eb67823a39d2d9288599c6dfd79d6f62856fc623",
@@ -349,7 +349,7 @@
         "shaders/water_palette.hlsli": "ba52cc98a36a304a7604cd891deb933a2cca8f313a20c36fe82460a8cac1122d",
         "shaders/water_registers.hlsli": "a2d788807eb0050fc62a3f9c3d42f63670e1dfc0c4c39d0137c3fc6e359379f1"
       },
-      "sha256": "dce168eeb5b4a9c025d683095bd01d95318151a3177c9eff373238e6ac37e1b4",
+      "sha256": "a8a21f213cebcd6a5fac74b01d3bbea336451e2381648d5de93916652ce13690",
       "source": "shaders/caustic_bounce_ps.hlsl",
       "target": "ps_3_0"
     },

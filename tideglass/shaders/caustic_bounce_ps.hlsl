@@ -2,7 +2,7 @@
 // Caster rows transform camera-relative positions to clip coordinates.
 #include "water_common.hlsli"
 
-float4 cCausticField : register(c57);  // origin, reciprocal width, cell size
+float4 cCausticField : register(c57);  // origin, reciprocal width, unused
 float4 cNearX : register(c58);
 float4 cNearY : register(c59);
 float4 cNearZ : register(c60);
@@ -10,7 +10,7 @@ float4 cFarX : register(c61);
 float4 cFarY : register(c62);
 float4 cFarZ : register(c63);
 float4 cCausticMaps : register(c64);   // depth sign, far available, light fade, overcast
-float4 cCausticMasks : register(c65);  // liquid, foreground (1 red, 2 emission), rain, shore field
+float4 cCausticMasks : register(c65);  // liquid, foreground (1 red, 2 emission), rain, unused
 
 sampler2D sBounceNear : register(s3);
 sampler2D sBounceFar : register(s4);
@@ -28,10 +28,8 @@ float2 WaterRange(float2 world)
     float2 uv = (world - cCausticField.xy) * cCausticField.z;
     float4 sampleAt = float4(uv, 0, 0);
     float4 bed = tex2Dlod(sSeabed, sampleAt);
-    // An extrapolated level on land must never become a light source.
-    bool known = bed.a > 0.0 && all(uv >= 0.0) && all(uv < 1.0);
-    if (cCausticMasks.w > 0 && tex2Dlod(sShore, sampleAt).g > 0.5 * cCausticField.w)
-        known = false;
+    // Only measured cells have positive trust. Shore.g measures distance to hot liquid.
+    bool known = bed.a > 0.0 && (bed.g < 0.5 || bed.r < bed.b) && all(uv >= 0.0) && all(uv < 1.0);
     return known ? bed.zz : float2(1.0e9, -1.0e9);
 }
 

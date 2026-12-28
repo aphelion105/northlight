@@ -1,10 +1,11 @@
 // Included after the effect host, inside the Vulkan layer's namespace.
 #include "sky_clouds.h"
 #include "sky_cloud_volume.h"
+#include "sky_cloud_light.h"
 
-bool drawSkyCloudVolume(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk::FrameState& state,
-                        const nlvk::AoSettings& settings,const HostTarget& water,const HostTarget& effect,
-                        const NorthlightCelestial::Context& orbit,const float* keyColor,bool useMoon,double seconds){
+// The noise and rows 160 to 164 of sky_cloud_volume.hlsl. False while the volumetric clouds cannot be drawn.
+bool skyCloudVolumeInputs(Device* dev,VkCommandBuffer cb,const HostFrame& frame,const nlvk::FrameState& state,
+                          const nlvk::AoSettings& settings,double seconds,HostPass& pass,float (&rows)[169][4]){
     if(frame.world.colorFormat!=VK_FORMAT_B8G8R8A8_UNORM||!state.cloudBands.valid||!state.cloudWeather.frameSerial)return false;
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
     if(getenv("NORTHLIGHT_VKLAYER_SKYCLOUD_VOLUME_UNAVAILABLE"))return false;
@@ -49,33 +50,67 @@ bool drawSkyCloudVolume(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nl
 
     constexpr float yardsToKm=.0009144f;
     const float wind=float(std::fmod(seconds*.024,720.));
-    float rows[169][4]{};
-    const auto& p=state.projection;
-    NorthlightEffectRegisters::cameraRows({frame.world.key.w,frame.world.key.h,p.px,p.py,p.nearZ,p.farZ,0.f,settings.depthMax},
-                                         state.inverseView,rows);
     rows[160][0]=state.position[0]*yardsToKm;
     rows[160][1]=state.position[1]*yardsToKm;
     rows[160][2]=.25f+std::max(state.position[2],0.f)*yardsToKm;
     const float cover=NorthlightCloudAppearance::coverage(state.cloudBands.density,state.storm,gathered);
     rows[161][0]=std::clamp(cover*(float(settings.skyCloudCoverage)/32.f),0.f,1.f);
     rows[162][0]=wind*.95f;rows[162][1]=wind*.31f;
-    for(unsigned i=0;i<3;++i)rows[163][i]=std::clamp(.17f+.83f*keyColor[i],0.f,1.f);
     rows[163][3]=35.f;
     rows[164][0]=1.f;
+    pass.rows=rows;pass.rowCount=169;
+    pass.textures[2]=shape;pass.textures[5]=detail;
+    return true;
+}
+
+bool drawSkyCloudVolume(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk::FrameState& state,
+                        const nlvk::AoSettings& settings,const HostTarget& water,const HostTarget& effect,
+                        const NorthlightCelestial::Context& orbit,const float* keyColor,bool useMoon,double seconds){
+    HostPass pass;
+    float rows[169][4]{};
+    const auto& p=state.projection;
+    NorthlightEffectRegisters::cameraRows({frame.world.key.w,frame.world.key.h,p.px,p.py,p.nearZ,p.farZ,0.f,settings.depthMax},
+                                         state.inverseView,rows);
+    if(!skyCloudVolumeInputs(dev,cb,frame,state,settings,seconds,pass,rows))return false;
+    for(unsigned i=0;i<3;++i)rows[163][i]=std::clamp(.17f+.83f*keyColor[i],0.f,1.f);
     std::copy_n(useMoon?orbit.moon.direction:orbit.sun.direction,3,rows[165]);
     std::copy_n(state.cloudBands.lit,3,rows[166]);
     std::copy_n(state.cloudBands.shade,3,rows[167]);
     std::copy_n(state.cloudBands.sun,3,rows[168]);
-    HostPass pass;
     pass.name="volumetric sky clouds";pass.code=sky_cloud_volume_spv;pass.bytes=sizeof sky_cloud_volume_spv;
-    pass.rows=rows;pass.rowCount=169;pass.blend=hostBlendAlpha();
+    pass.blend=hostBlendAlpha();
     pass.textures[1]={frame.depth,false,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
-    pass.textures[2]=shape;pass.textures[3]={water.view};pass.textures[4]={effect.view};pass.textures[5]=detail;
+    pass.textures[3]={water.view};pass.textures[4]={effect.view};
     if(!hostDraw(dev,cb,frame,pass,nlvk::Family::Sky))return false;
     static std::atomic<bool> logged{false};
     if(!logged.exchange(true))logf("SKYCLOUDS volumetric active shape=64 detail=32 authored=%d weather=%s cover=%.4f",
         int(state.cloudBands.valid),NorthlightWeather::kindName(state.cloudWeather.kind),rows[161][0]);
     return true;
+}
+
+// How much of the sun or moon passes the clouds that drawSkyClouds draws, on its way to the camera.
+TideglassCloudLight skyCloudLight(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk::FrameState& state,const nlvk::AoSettings& settings,
+                                  const nlvk::SkyFrame& sky,double seconds){
+    const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Sky);
+    TideglassCloudLight result;
+    const auto light=tideglassSkyLight(state,sky);
+    HostPass pass;
+    float rows[169][4]{};
+    if(settings.skyCloudVolume&&skyCloudVolumeInputs(dev,cb,frame,state,settings,seconds,pass,rows)){
+        pass.name="sky cloud light";pass.code=sky_cloud_light_spv;pass.bytes=sizeof sky_cloud_light_spv;
+        {
+            std::lock_guard<std::mutex> guard(hostLock);
+            pass.target=hostTarget(dev,frame,pass.name,1,1,VK_FORMAT_R8_UNORM);
+        }
+        std::copy_n(light.direction,3,rows[165]);
+        if(pass.target&&hostDraw(dev,cb,frame,pass,nlvk::Family::Sky))result.volume={pass.target->view};
+        return result;
+    }
+    NorthlightMoonClouds::Field field;
+    NorthlightMoonClouds::layer(field.layer,.01f*settings.skyCloudCoverage,state.map,seconds);
+    std::copy_n(light.direction,3,field.sun);
+    result.share=field.transmission(state.position,0);
+    return result;
 }
 
 bool drawSkyClouds(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk::FrameState& state,

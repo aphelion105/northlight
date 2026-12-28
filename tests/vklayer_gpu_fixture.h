@@ -37,9 +37,9 @@ inline void applyGpuFixture(FrameState& frame) {
     frame.source = FrameState::Source::Stack;
     frame.sky = std::strcmp(pose, "no-sky") != 0;
     frame.dayFraction = std::strcmp(pose, "haze-solar") == 0 ? .82f : (std::strcmp(pose, "night-day") == 0 ? .5f : 0.f);
-    if(std::strncmp(pose,"sky-clouds",10)==0){
+    const char* cloud=std::getenv("NORTHLIGHT_TEST_SKYCLOUD_SOURCE");
+    if(cloud||std::strncmp(pose,"sky-clouds",10)==0){
         frame.dayFraction=.5f;frame.direct[0]=.8f;frame.direct[1]=.7f;frame.direct[2]=.6f;
-        const char* cloud=std::getenv("NORTHLIGHT_TEST_SKYCLOUD_SOURCE");
         if(!cloud||std::strcmp(cloud,"missing")!=0){
             frame.cloudBands.valid=true;
             frame.cloudBands.density=.55f;

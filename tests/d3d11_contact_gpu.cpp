@@ -1416,6 +1416,9 @@ static void testTerrainPuddles(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Cont
     std::printf("Caustic bounce: %u pier pixels lit by offscreen water\n",lit);
     check(lit>32,"Offscreen water lights the pier");
     check(!measure(0,ground.srv.Get()),"Shadowed water cannot light the pier");
+    const float dryCell[]={4,1,3.8f,1};
+    ctx->UpdateSubresource(ground.texture.Get(),0,nullptr,dryCell,sizeof dryCell,0);
+    check(!measure(0,depth.srv.Get()),"Water below the ground cannot light the pier");
 }
 
 static void testWaterSky(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &renderer) {

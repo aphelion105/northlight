@@ -101,7 +101,7 @@ int main(int argc,char** argv){
     constexpr unsigned cells=256;
     std::vector<float> bed(cells*cells*4),shore(cells*cells*2),water(cells*cells,3.8f);
     for(unsigned i=0;i<water.size();++i){
-        bed[4*i+2]=water[i];bed[4*i+3]=1;shore[2*i]=10;
+        bed[4*i+2]=water[i];bed[4*i+3]=1;shore[2*i]=10;shore[2*i+1]=12; // Regular water, far from lava.
     }
     auto &field=scene.ground;
     field.revision=1;field.side=cells;field.nearby=3.8f;
@@ -138,6 +138,9 @@ int main(int argc,char** argv){
     bounce.effects=mask;assert(!caustics());bounce.effects=nullptr;
     bounce.base.nativeWater=mask;assert(!caustics());bounce.base.nativeWater=nullptr;
     bounce.nearMap=solid({0,0,0,0});assert(!caustics());
+    bounce.nearMap=mask;
+    for(unsigned i=0;i<water.size();++i) bed[4*i+3]=0; // Extrapolated levels on dry ground.
+    ++field.revision;assert(!caustics());
     ok(d->SetDepthStencilSurface(nullptr));z->Release();target->Release();staging->Release();
     assert(api->destroy(context));assert(api->can_unload());FreeLibrary(core);
     std::printf("PUDDLES_PASS %s\n",argv[1]);

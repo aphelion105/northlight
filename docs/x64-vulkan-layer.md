@@ -402,14 +402,16 @@ Working:
   Storms, and fog that ends within 800 yards, make the water duller. `OvercastWater` sets how much,
   from 0 (off) to 1, and the default is 0.75.
   `Caustics` sets how strong the moving lines of sunlight on submerged ground, objects and characters are,
-  from 0 (off) to 4, and the default is 1. They follow the sun or moon. Storms hide them, and so do
+  from 0 (off) to 4, and the default is 1. They follow the sun or moon. A procedural cloud (`SkyClouds`, `SkyCloudCoverage`)
+  between it and the camera takes up to 85% of them. Storms hide them, and so do
   world shadows (`ShadowStrength` above 0), also while swimming. The surface is painted before
   the shadow maps are drawn, so a later pass, `Tideglass caustics`, adds this light. Without
   shadow maps the caustics are unshadowed. Direct3D 9 and 11 do not read this setting.
   The same setting scales the light that the waves throw back up: a faint moving pattern on canal walls and hulls that face
   the sun, and under docks and bridges. The pass `Tideglass caustic bounce` follows the mirrored sunlight from each surface down to
   the water it came from, and tests the shadow maps there. The foot of every wall, up to 4 yards above the water, also gets light
-  from sunlit water within 4 yards, whichever way the wall faces. The light fades out 14 yards above the water and 110 yards
+  from sunlit water within 4 yards, whichever way the wall faces. An underside right above water also gets
+  light from sunlit water up to 10 yards beside it. The light fades out 14 yards above the water and 110 yards
   from the camera. It needs `Surface`, the shadow maps and the water heights in `northlight-liquids-d3d11.bin`. Without any of
   them it is not drawn, because nothing would keep it off water indoors.
   `AntiAliasing = 1` smooths the edges of the painted water with the shared FXAA shader. Slime, magma,
@@ -1505,6 +1507,13 @@ family that gets no class.
 
 ## Pitfalls already hit
 
+- **No caustics on Stormwind's canal walls.** `build_d3d11_liquids.py` kept only the water of
+  indoor WMO groups, so `northlight-liquids-d3d11.bin` knew no canal and `Tideglass caustic
+  bounce` found no water nearby. Outdoor groups are included now. An archive built before
+  that has the same header and has to be rebuilt.
+- **No caustics below Stormwind's bridges.** The bounce only followed the mirrored sunlight, and a
+  bridge shades the water that would light it, except near its edges. Undersides now gather light
+  from sunlit water around them as well.
 - **Effects cost 11 ms of CPU a frame, half of it single reads.** The client keeps draw
   records, palettes and shader rows in video memory, where one CPU read takes about a
   microsecond. Group such reads with `readMappedBlocks` (`mapped_blocks.h`) or
