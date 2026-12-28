@@ -46,6 +46,8 @@ This compares what each renderer can do. Two **Yes** entries can still look diff
 | Spells and particles illuminate nearby surfaces | Yes | Yes | Yes | — | Yes |
 | Lightning flashes illuminate the world | Yes | Yes | Yes | Yes | Yes |
 
+Both D3D9 editions, D3D11 and the Vulkan layer share the same lamp brightness and bounce calculations. Nearby fixtures can contribute indirect light even when the direct light limit is full. On D3D11, a lantern’s glass lets its own light through while its frame can still cast a shadow.
+
 **Light from windows** fades in at dusk and out at dawn, even when the camera stays still. It needs an up-to-date lights cache. Street lamps take priority when the local light budget fills up.
 
 On **D3D9, D3D11 and Vulkan**, props and characters that share a room’s baked lighting darken with the walls. Self-lit materials keep their glow.

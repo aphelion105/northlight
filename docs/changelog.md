@@ -28,7 +28,7 @@ Clouds now cast moving shadows in sunlight and moonlight. Light bounces into roo
 
 Tideglass 0.2.0 brings longer reflections, moving ships and ripples around swimmers. Rain runs down the lens and collects in reflective puddles. On Windows, the original 32-bit client gets an optional **Accelerated** mode for busy cities. The 64-bit client gains Direct3D 11 and Vulkan support.
 
-**Updating from an earlier 0.4.1 build?** [Download your edition again](release%20notes/release-0.4.1.md#choose-your-download) and rerun the installer. Keep your settings and cache. The [December 28 update](release%20notes/release-0.4.1.md#december-28-update) fixes indoor lighting and flicker during weather changes. It also adds optional contact shadows on D3D9, D3D11 and both Vulkan editions. The ZIP filenames are unchanged.
+**Updating from an earlier 0.4.1 build?** [Download your edition again](release%20notes/release-0.4.1.md#choose-your-download) and rerun the installer. Keep your settings and cache. The [December 28 update](release%20notes/release-0.4.1.md#december-28-update) fixes indoor lighting, uneven light from lamps and flicker during weather changes. It also adds optional contact shadows on D3D9, D3D11 and both Vulkan editions. The ZIP filenames are unchanged.
 
 > `[!]` **Upgrading from 0.3.218.17**
 >
@@ -113,13 +113,16 @@ Tideglass 0.2.0 brings longer reflections, moving ships and ripples around swimm
 - `[F]` Moving characters outdoors receive indirect light and shadows again. Detailed shadows retain hands and weapons. Grass in front of a model keeps its own lighting.
 - `[C]` Light shines through tree crowns with either sky style on x64 D3D9 and D3D11 when **Enhanced sun, moon & sky** is on. On x86, choose **Forever**.
 - `[A]` Shop signs, notice boards and banners placed by the server keep casting shadows after they leave the screen. `D3D9`
+- `[C]` Lamp brightness and the light that bounces off nearby surfaces now match more closely across D3D9, D3D11 and the Vulkan layer. Nearby lamps can still contribute indirect light when you reach the local light limit. [#155](https://github.com/aphelion105/northlight/pull/155)
+- `[F]` Lantern glass no longer casts a shadow from its own flame. Fixed patches of light falling on the wrong surfaces. `D3D11`
+- `[F]` Fog around a flickering lamp now follows the flame without exaggerating each pulse. `Vulkan layer`
 - `[F]` Repositioned light sources inside lanterns, braziers and signposts across the world. The Wintergarde inn lantern shines from its flame, and Dalaran's fountain light stays inside the basin. [World light catalogue](investigations/world-light-catalog.md)
 - `[F]` Street lamps built into Stormwind's Trade District now light the pavement. Lamps and signposts can cast local shadows beyond the character shadow range.
 - `[A]` Glowing windows light nearby surfaces. The light fades in at dusk and out at dawn, even when the camera stays still. Street lamps keep priority. `D3D9 x86 and x64` `D3D11` `Vulkan layer`
 - `[F]` Torches and lanterns light the ground as NPCs walk. Zooming out no longer hides the torchbearer’s own shadow. `Vulkan layer`
 - `[A]` Enable **Held light shadows** to let torches and other equipment lights cast shadows. Adjust **Held light caster gap** to keep the wielder's hand from blocking the light. `D3D9`
 - `[F]` Weapon and spell lights stay with their source when effects overlap. Native D3D9 restores missing particle lights.
-- `[F]` World shadows stay steady when you turn the camera. Swinging lanterns no longer block their own light with their glass.
+- `[F]` World shadows stay steady when you turn the camera.
 
 <a name="weather-and-vulkan-compatibility-2026-12-21"></a>
 <a name="experimental-sky-lighting-on-stock-x64-vulkan"></a>

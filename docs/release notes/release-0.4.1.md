@@ -6,9 +6,10 @@
 
 ### December 28 update
 
-**Already on 0.4.1?** The ZIP filenames are the same as on December 27. Close WoW, download your edition again and rerun its installer. Keep your settings and world cache. If you build your own client, use the new [Native Vulkan kit](#building-your-own-client).
+**Already on 0.4.1?** The lamp fixes landed after the first December 28 build. The ZIP filenames are unchanged. Close WoW, download your edition again and rerun its installer. Keep your settings and world cache. If you build your own client, use the new [Native Vulkan kit](#building-your-own-client).
 
 - **Indoor lighting.** In an inn, the light on your character, nearby NPCs and furniture now matches the walls and floor. Lantern glass keeps its glow. This works on D3D9, D3D11 and Vulkan.
+- **[Lamp lighting](https://github.com/aphelion105/northlight/pull/155).** Street lamps and indoor lanterns now cast more consistent light across D3D9, D3D11 and the Vulkan layer. On D3D11, lantern glass no longer casts a shadow from its own flame, and light falls on the correct surfaces.
 - **Weather and fog.** Changing weather no longer makes fog and outdoor lighting flicker. Use [Point light scatter](#sky-clouds-and-fog) to adjust the glow around lights in fog.
 - **[Contact Shadows](#lighting-and-shadows).** D3D9 on x86 and x64, D3D11 and both Vulkan editions can now draw short shadows beneath boots, wheels and posts. Turn this on in **World shadows**.
 - **Stock Vulkan.** Lamp shadows flicker less, and Tideglass pauses when water is out of sight. The **Performance** panel shows GPU times more reliably at high frame rates.
@@ -105,6 +106,8 @@ The option is off in every preset. With Northlight world shadows active, open **
 - **GI influence** now affects how much indirect lighting darkens indoor surfaces.
 - **Baked lighting blend** controls how much of that correction applies to surfaces with built-in lighting.
 - **Preserve baked room light on static props** protects objects with their own distinct lighting. Characters and props that share the room’s lighting follow **Retained room light (%)**. Glowing details such as lantern glass stay bright. [Room lighting examples](https://github.com/aphelion105/northlight/blob/main/docs/investigations/inn-rigid-m2-room-fill-20261127.md)
+
+**On a street with many lamps**, nearby lights can still brighten a wall indirectly even when the scene reaches your local light limit. Both D3D9 editions, D3D11 and the Vulkan layer now use the same rules for lamp brightness and bounced light. On the Vulkan layer, fog follows the flicker of the flame without amplifying it.
 
 **Around town**, the hanging lantern in the Wintergarde inn now shines from its flame. Dalaran's fountain and portal lights spill less onto surrounding stone. Corrected misplaced lamps, floating lights and overly bright surfaces in places including Scholomance, the Nexus, the Botanica and Utgarde Pinnacle. [World light catalogue](https://github.com/aphelion105/northlight/blob/main/docs/investigations/world-light-catalog.md)
 
