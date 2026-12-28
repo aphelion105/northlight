@@ -48,11 +48,11 @@ def indexed_matrices(keys, groups, palettes):
             starts[indices] = len(stream)
             stream.extend(indices)
         offsets.append(str(starts[indices]))
-    lines = ['#if defined(_WIN64)', 'inline constexpr unsigned AssetPaletteOffsets[]={']
+    lines = ['inline constexpr unsigned AssetPaletteOffsets[]={']
     lines += ['    ' + ','.join(offsets[i:i+16]) + ',' for i in range(0, len(offsets), 16)]
     lines += ['};', 'inline constexpr std::uint8_t AssetMatrixIndices[]={']
     lines += ['    ' + ','.join(map(str, stream[i:i+48])) + ',' for i in range(0, len(stream), 48)]
-    return lines + ['};', '#endif'], len(complete)
+    return lines + ['};'], len(complete)
 
 
 def collect(assets, provenance, candidates, families, palettes):

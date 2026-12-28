@@ -105,7 +105,7 @@ inline SkyFrame resolveSkyFrame(SkyDeviceState& dev, const FrameState& state, co
     std::copy_n(ambientSrc, 3, out.renderAmbient);
 
     // 3. Celestial orbit + profile disc size / lighting tinting.
-    const bool orbitOk = NorthlightCelestial::fromWorldClock(state.dayFraction, map.c_str(), out.orbit);
+    const bool orbitOk = NorthlightCelestial::fromWorldClock(state.dayFraction, map.c_str(), out.orbit, env.valid);
     if (orbitOk) {
         NorthlightCelestial::resolveRendererSky(out.orbit, out.renderDirect, s.foreverCelestial, map.c_str());
         if (s.celestialEffects) NorthlightCelestialProfiles::applyDiscSize(out.profile, out.renderDirect, out.orbit);

@@ -10,6 +10,19 @@ inline RGB emissionScale(const NorthlightAurora::Style& style){
     constexpr RGB green{.07f,1.f,.32f},purple{.9f,.09f,1.f};
     RGB scale{};for(unsigned c=0;c<3;++c)scale[c]=style.gain*(green[c]+phase*(purple[c]-green[c]));return scale;
 }
+// A proven ribbon uses the same native intensity and extra light on every
+// backend. An unavailable orbit defaults to native colour. Strength zero
+// suppresses the ribbon even though it also disables light collection.
+struct Display {
+    RGB emission{};
+    float intensity=1.f;
+    bool changed() const {return intensity!=1.f||emission!=RGB{};}
+};
+inline Display display(const NorthlightAurora::Style& style){
+    if(!std::isfinite(style.intensity))return {};
+    const float intensity=std::clamp(style.intensity,0.f,2.f);
+    return {intensity>0.f?emissionScale(style):RGB{},intensity};
+}
 inline float decode(float encoded){encoded=std::clamp(encoded,0.f,1.f);return NorthlightColor::decode(encoded);}
 // Twilight emission is added to the separately projected native RGB source.
 // Visible emission and GI share this intensity basis and native alpha/blend.

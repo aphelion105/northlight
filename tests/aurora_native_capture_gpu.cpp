@@ -69,10 +69,8 @@ static void materialScene(DeviceMeter& d,const std::vector<NorthlightAuroraNativ
         for(unsigned t=0;t<2;++t){ok(d.SetTexture(t,textures[t]));ok(d.SetSamplerState(t,D3DSAMP_ADDRESSU,t?D3DTADDRESS_MIRROR:D3DTADDRESS_WRAP));ok(d.SetSamplerState(t,D3DSAMP_ADDRESSV,t?D3DTADDRESS_MIRROR:D3DTADDRESS_WRAP));ok(d.SetSamplerState(t,D3DSAMP_MINFILTER,D3DTEXF_LINEAR));ok(d.SetSamplerState(t,D3DSAMP_MAGFILTER,D3DTEXF_LINEAR));}
         for(const auto& packet:packets){const auto& batch=AssetBatches[packet.assetBatch];std::vector<std::array<float,12>> vertices(batch.primitives*3);
             for(unsigned i=0;i<vertices.size();++i){const auto& v=AssetVertices[AssetIndices[batch.offset+i]];auto& out=vertices[i];std::copy(v.position,v.position+3,out.begin());
-#if defined(_WIN64)
                 if (packet.indexedMatrix)
                     reinterpret_cast<unsigned char*>(out.data())[16] = AssetMatrixIndices[AssetPaletteOffsets[packet.assetBatch]+i];
-#endif
                 std::copy(v.uv[0],v.uv[0]+2,out.begin()+8);std::copy(v.uv[1],v.uv[1]+2,out.begin()+10);}
             ok(d.SetVertexShaderConstantF(0,packet.constants.data(),256));HRESULT result=E_FAIL;
             assert(renderer.draw(&d,true,{},[&]{return d.DrawPrimitiveUP(D3DPT_TRIANGLELIST,batch.primitives,vertices.data(),48);},result,ev));ok(result);
@@ -222,7 +220,6 @@ int main(int argc,char** argv){
         for (unsigned slot : {0u, 1u}) ok(d.SetSamplerState(slot, D3DSAMP_MAGFILTER, D3DTEXF_ANISOTROPIC));
         ok(d.SetVertexShader(alternate));
         Packet second;
-#if defined(_WIN64)
         assert(Reader::read(&d,draw,inverse,second));
         assert(second.indexedMatrix != packet.indexedMatrix && packet.indexedMatrix == indexed);
         assert(Reader::expand(second));
@@ -238,9 +235,6 @@ int main(int argc,char** argv){
             }
             assert(rejected != 0);
         }
-#else
-        assert(!indexed && !Reader::read(&d,draw,inverse,second));
-#endif
         ok(d.SetVertexShader(vs));
         for (unsigned slot : {0u, 1u}) ok(d.SetSamplerState(slot, D3DSAMP_MAGFILTER, mag));
         Packet identity;
@@ -268,11 +262,7 @@ int main(int argc,char** argv){
     }
     alternate->Release();
     assert(verticesChecked == 6888);
-#if defined(_WIN64)
     assert(moved == 2220);
-#else
-    assert(moved == 0);
-#endif
     std::printf("AURORA_GEOMETRY_PASS vertices=%u nonzeroIndices=%u shadersRejected=2 swappedTextureRejected=1\n",
                 verticesChecked, moved);
     const NorthlightAurora::Style green{true,4,0,1},purple{true,4,1,2};assert(!registry.source(green));registry.end();

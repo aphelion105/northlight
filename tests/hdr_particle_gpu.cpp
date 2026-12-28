@@ -21,7 +21,10 @@ static unsigned fixtureModel=0;
 struct Device {
     static constexpr unsigned kFamilyShift=3;
     IDirect3DDevice9* device;
-    NorthlightHdr::Color hdrColor;
+    NorthlightHdr::Color hdrColor{};
+    NorthlightStateBlockPool stateBlocks{device};
+    void hdrLayerDiagnostic(const char*) {}
+    template<class Draw> HRESULT effectCoverageDraw(Draw draw,bool){return draw();}
     bool hdrSceneReady=true,backTarget=true;
     IDirect3DSurface9* hdrPresentBack=nullptr;
     std::unordered_map<IDirect3DVertexShader9*,int> vsTags;

@@ -81,6 +81,7 @@ struct Capture {
 };
 }
 struct Fixture {
+    bool auroraDrawProven=false;
     unsigned frame=1,skyBackgroundFrame=~0u,width=8,height=8,debugMode=0,worldDebug=0,drawCalls=0;
     bool enabled=true,failed=false,applied=false,full=true,back=true,resourceOk=true,menuScene=false;
     float worldMinDepth=0,worldMaxDepth=.94f;D3DVIEWPORT9 vp;
@@ -124,6 +125,12 @@ int main(){
     w.fault=1;assert(!w.skyBackgroundContext(view,p));w.fault=0;
     w.pipelineActive=false;assert(!w.skyBackgroundContext(view,p));w.pipelineActive=true;
     w.skyEnvironment.skyValid=false;assert(!w.skyBackgroundContext(view,p));
+    Fixture aurora;
+    aurora.vp={.9990234375f,1};aurora.auroraDrawProven=true;
+    aurora.composeSkyBackground();assert(aurora.celestialStorage.draws==1);
+    aurora.device.target.color=85; // Additive ribbons remain in front of the gradient.
+    aurora.auroraDrawProven=false;aurora.vp={0,.94f};aurora.composeSkyBackground();
+    assert(aurora.device.target.color==85&&aurora.celestialStorage.draws==1);
     Fixture f;f.world->skyEnvironment.sky.color[2][1]=.5f;
     f.vp={.9990234375f,1};f.composeSkyBackground();assert(!f.celestialStorage.draws&&!f.world->skyBackgroundDrawn);
     f.vp={0,.94f};f.composeSkyBackground();assert(f.device.target.color==20&&f.device.copy.color==10);

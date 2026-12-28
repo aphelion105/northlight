@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import platform
+import re
 from pathlib import Path
 import shutil
 import struct
@@ -66,6 +67,7 @@ def main():
         folder.mkdir(exist_ok=True)
         shutil.copy2(harness, folder / harness.name)
         shutil.copy2(fp.RENDERER / 'frd9.dll', folder / 'd3d9.dll')
+        shutil.copy2(fp.RENDERER / 'northlight-assets.bin', folder / 'northlight-assets.bin')
         backend = 'dxvk2' if version == 'dxvk2' else 'dxvk'
         runtime = folder / 'renderer-backends' / backend / (backend + '_d3d9.dll')
         runtime.parent.mkdir(parents=True, exist_ok=True)
@@ -97,8 +99,9 @@ def main():
                 evidence['reset_status'] = [line for line in log.splitlines() if line.startswith('Reset HRESULT=')]
                 shutil.copy2(folder / 'northlight-renderer.log', folder / f'{mode}-northlight.log')
             dxvk_log = (folder / 'hdr_integration_gpu_d3d9.log').read_text(errors='replace')
-            evidence['scRGB_presented'] = 'Color space:  VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT' in dxvk_log
-            evidence['hdr_presented'] = evidence['scRGB_presented'] or 'Color space:  VK_COLOR_SPACE_HDR10_ST2084_EXT' in dxvk_log
+            spaces = set(re.findall(r'Color space:[ \t]+(VK_COLOR_SPACE_\w+)', dxvk_log))
+            evidence['scRGB_presented'] = 'VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT' in spaces
+            evidence['hdr_presented'] = evidence['scRGB_presented'] or 'VK_COLOR_SPACE_HDR10_ST2084_EXT' in spaces
             shutil.copy2(folder / 'hdr_integration_gpu_d3d9.log', folder / f'{mode}-dxvk.log')
             report['runs'].append(evidence)
             (output / 'validation.json').write_text(json.dumps(report, indent=2) + '\n')

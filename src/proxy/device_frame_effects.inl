@@ -124,7 +124,7 @@
             waterMask=water->maskTextureForDepth(worldMinDepth,worldMaxDepth);
         }else if(atmosphereAudit)atmosphereAudit->bindingSkip("WaterMaskResolve","mask-not-requested");
         IDirect3DTexture9* hdrDecodeDepth=depthTex;
-        bool hdrWaterShaded=false,hdrWaterFinalized=false,deferHdrWater=false;
+        bool hdrWaterShaded=false,hdrWaterFinalized=false,hdrSkyOccluded=false,deferHdrWater=false;
         const bool fold=world&&debugMode==0&&world->screenReady();
 #ifdef NORTHLIGHT_WATER
         bool underwaterShadows=false,bedShadows=false;
@@ -268,6 +268,12 @@
                         }
 #endif
                         hdrWaterFinalized=cooperativeWater.WorldDone(worldDepth,saved.targets[0],depthTex,&saved.viewport,waterNameStencil,shadows);
+                        // A shaded water surface only occludes its own pixels via hdrDecodeDepth.
+                        // Suppress the whole sky only for a full underwater draw or an unknown outcome.
+                        if(hdrWaterFinalized&&hdrSkyValid){
+                            WaterHostDrawStatus draws{};
+                            hdrSkyOccluded=!cooperativeWater.DrawStatus(draws)||draws.underwater!=0;
+                        }
                         WaterHostSurfaceStatus status{};
                         if(liquidMask&&!liquidShaded&&cooperativeWater.SurfaceStatus(status)&&status.outcome==WaterHostSurfaceShaded){
                             restoreTideglassLayers(saved.targets[0],liquidForeground,liquidMask,
@@ -402,7 +408,7 @@
                 auto& audit=*static_cast<HdrSkyAudit*>(context);
                 audit.capture->bindings("HdrDecodeWorldSky",3u,draw,source);audit.drew=true;
             };
-            if(error(hdrFrame.prepareLegacy(ext,scene.get(),hdrDecodeDepth,hdrSkyValid&&!hdrWaterFinalized?hdrSkyTarget():nullptr,width,height,worldMinDepth,worldMaxDepth,hdrFrameSettings,&stateBlocks,!inlineHdrBase,
+            if(error(hdrFrame.prepareLegacy(ext,scene.get(),hdrDecodeDepth,hdrSkyValid&&!hdrSkyOccluded?hdrSkyTarget():nullptr,width,height,worldMinDepth,worldMaxDepth,hdrFrameSettings,&stateBlocks,!inlineHdrBase,
                    atmosphereAudit?recordSky:nullptr,&skyAudit),"HDR legacy decode"))return false;
             if(atmosphereAudit&&!skyAudit.drew)atmosphereAudit->bindingSkip("HdrDecodeWorldSky",hdrSkyValid?"no-sky-decode-draw":"no-captured-sky");
             gpuProfile->mark("HDRBase");

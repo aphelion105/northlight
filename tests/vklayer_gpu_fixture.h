@@ -151,6 +151,9 @@ inline NorthlightForever::Frame gpuAtmosphere(const char* pose) {
     }
     if (std::strcmp(pose, "static-sun-fog") == 0) {
         layer.p[1] = .65f;
+        // Hold extinction constant while the test changes the light source.
+        // An enabled night multiplier of zero removes the entire moon volume.
+        layer.p[2] = 1.f;
         layer.flag[0] = 1.f;
         layer.color[2][0] = .02f;
         layer.color[2][1] = .03f;

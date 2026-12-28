@@ -2559,6 +2559,23 @@ static void fogFrameMedium(){
     const auto scaled=scaledFogProfile(profile,tall);
     CHECK(nearly(scaled.layer[0].p[3],2.f,1e-5f)&&nearly(scaled.layer[0].p[6],4.f,1e-5f)&&nearly(profile.layer[0].p[3],4.f,1e-6f));
     sky.profile.fogHeightScale[0]=1.f;
+    // A reduced sun weight scales authored density once. An unflagged
+    // layer and the source profile must stay unchanged.
+    auto twilight=strong;
+    twilight.sourceWeights[0]=.25f;
+    auto nightProfile=profile;
+    nightProfile.layer[0].p[2]=3.f;
+    nightProfile.layer[1].flag[0]=0.f;
+    static_assert(NorthlightImportedFog::ownsWorldGlow(false,true,true));
+    static_assert(!NorthlightImportedFog::ownsWorldGlow(true,true,true));
+    static_assert(NorthlightImportedFog::ownsWorldGlow(true,true,false,1.f));
+    static_assert(!NorthlightImportedFog::ownsWorldGlow(true,false,false,1.f));
+    static_assert(!NorthlightImportedFog::ownsWorldGlow(false,true,false,1.f));
+    static_assert(!NorthlightImportedFog::ownsWorldGlow(false,false,true));
+    static_assert(!NorthlightImportedFog::ownsWorldGlow(false,true,false));
+    const auto dusk=scaledFogProfile(nightProfile,twilight);
+    CHECK(nearly(dusk.layer[0].p[1],10.f,1e-5f)&&nearly(dusk.layer[1].p[1],4.f,1e-5f));
+    CHECK(nearly(nightProfile.layer[0].p[1],2.f,1e-6f));
     // moon_fog_gain scales only the moon's direct glow.
     sky.profile.fogGain[1]=3.f;sky.sourceWeights[1]=1.f;sky.sourceActive[1]=true;
     const auto both=resolveFogFrame(sky,state,0.f);

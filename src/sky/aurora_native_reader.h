@@ -44,9 +44,7 @@ struct Packet {
     std::array<float,1024> constants{};
     std::array<float,16> inverse{};unsigned cull=0;
     unsigned assetBatch=~0u;
-#if defined(_WIN64)
     bool indexedMatrix=false;
-#endif
     std::uint64_t drawGroup=0;
 };
 class Reader {
@@ -66,9 +64,7 @@ class Reader {
     };
     static Programs& programsFor(const Packet& packet){
         // The worker can expand one layout while the draw thread sees the other.
-#if defined(_WIN64)
         if(packet.indexedMatrix){static Programs indexed;return indexed;}
-#endif
         static Programs rigid;return rigid;
     }
 public:
@@ -76,21 +72,17 @@ public:
     static bool expand(Packet& output){
         const auto& programs=programsFor(output);
         if(!programs.ready||output.assetBatch>=sizeof(AssetBatches)/sizeof(AssetBatches[0]))return false;
-#if defined(_WIN64)
         if(output.indexedMatrix&&AssetPaletteOffsets[output.assetBatch]==~0u)return false;
-#endif
         const auto& batch=AssetBatches[output.assetBatch];const auto* constants=output.constants.data();
         output.triangles.resize(batch.primitives);
         for(unsigned i=0;i<batch.primitives*3;++i){const auto& input=AssetVertices[AssetIndices[batch.offset+i]];
             Four inputs[16]{},view{};
             inputs[0]={input.position[0],input.position[1],input.position[2],1};
             unsigned uv=1;
-#if defined(_WIN64)
             if(output.indexedMatrix){
                 inputs[1]={float(AssetMatrixIndices[AssetPaletteOffsets[output.assetBatch]+i]),0,0,0};
                 uv=2;
             }
-#endif
             inputs[uv]={input.uv[0][0],input.uv[0][1],0,1};
             inputs[uv+1]={input.uv[1][0],input.uv[1][1],0,1};
             if(!NorthlightActorDeformation::evaluateFast<true>(programs.position,inputs,constants,view))return false;
@@ -114,12 +106,10 @@ public:
         const unsigned family=m2ShaderFamily(hash);
         std::uint64_t pixelHash=14695981039346656037ull;for(std::size_t i=0;i<pixelCode.size()*4;++i)pixelHash=(pixelHash^reinterpret_cast<const unsigned char*>(pixelCode.data())[i])*1099511628211ull;
         // Diffuse_T1_T2 variants 8 and 18 share c6..9 UV, saturate(c28+c29)
-        // and the same two-texture Mod2x PS. Variant 18 reads BLENDINDICES0.x.
+        // and the same two-texture Mod2x PS. Both architectures use variant 18 with BLENDINDICES0.x.
         bool curated=hash==0x6c41afbe5336d3b9ull;
-#if defined(_WIN64)
         output.indexedMatrix=hash==0x9c37da43e2730eefull;
         curated=curated||output.indexedMatrix;
-#endif
         if(!curated||pixelHash!=0x7d592fa43d938a6cull)return false;
         auto& programs=programsFor(output);
         std::call_once(programs.once,[&]{
@@ -153,11 +143,9 @@ public:
                FAILED(d->GetSamplerState(sampler,D3DSAMP_MINFILTER,&min))||u<1||u>3||v<1||v>3)return false;
             bool matched = min == mag && (mag == D3DTEXF_POINT || mag == D3DTEXF_LINEAR ||
                                           (curated && mag == D3DTEXF_ANISOTROPIC));
-#if defined(_WIN64)
             // Native D3D9 uses linear magnification for the indexed sky shader.
             // Both filters interpolate the cached mip, unlike mixed point modes.
             matched |= output.indexedMatrix && min == D3DTEXF_ANISOTROPIC && mag == D3DTEXF_LINEAR;
-#endif
             if (!matched) return false;
             textureHashes[i]=view.uploadHash;
             texture.width=view.width;texture.height=view.height;texture.addressU=u;texture.addressV=v;texture.srgb=srgb!=0;texture.linear=mag!=D3DTEXF_POINT;
@@ -176,9 +164,7 @@ public:
             for(unsigned batchIndex=0;batchIndex<sizeof(AssetBatches)/sizeof(AssetBatches[0]);++batchIndex){const auto& batch=AssetBatches[batchIndex];
                 if(batch.firstTexture!=textureHashes[0]||batch.secondTexture!=textureHashes[1]||batch.first!=args.first||
                    batch.minimum!=args.minIndex||batch.vertices!=args.numVertices||batch.primitives!=args.primCount)continue;
-#if defined(_WIN64)
                 if(output.indexedMatrix&&AssetPaletteOffsets[batchIndex]==~0u)return false;
-#endif
                 output.assetBatch=batchIndex;if(!geometry)return true;
                 std::copy(constants,constants+1024,output.constants.begin());
                 std::copy(inverseView,inverseView+16,output.inverse.begin());output.cull=cull;

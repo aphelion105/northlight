@@ -13,7 +13,10 @@
 #pragma clang diagnostic pop
 namespace ReferenceHdr {using namespace NorthlightHdr;}
 #define NorthlightHdr ReferenceHdr
+// OutputInfo is shared. Keep ADL from also finding the live implementation.
+#define outputIdentity referenceOutputIdentity
 #include "hdr_output_before.h"
+#undef outputIdentity
 #undef NorthlightHdr
 
 static std::vector<unsigned char> pixels(IDirect3DDevice9* d,IDirect3DSurface9* source){

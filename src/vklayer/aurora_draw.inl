@@ -325,12 +325,12 @@ void auroraWorld(Device* dev,const nlvk::FrameState& frame,const nlvk::AoSetting
     const auto style=NorthlightAurora::style(frame.map,settings.aurora,
                                             settings.live&&!settings.debug&&frame.camera&&frame.sky,
                                             frame.dayFraction,settings.foreverCelestial);
-    const auto emission=NorthlightAuroraSource::emissionScale(style);
+    const auto display=NorthlightAuroraSource::display(style);
     std::lock_guard<std::mutex> lock(objectLock);
-    dev->aurora.enabled=style.enabled&&(style.intensity!=1.f||style.gain>0.f);
+    dev->aurora.enabled=display.changed();
     dev->aurora.angularEnabled.store(style.enabled,std::memory_order_relaxed);
-    std::copy(emission.begin(),emission.end(),dev->aurora.style);
-    dev->aurora.style[3]=style.intensity;
+    std::copy(display.emission.begin(),display.emission.end(),dev->aurora.style);
+    dev->aurora.style[3]=display.intensity;
 }
 
 void auroraBindSets(VkCommandBuffer cb,VkPipelineLayout layout,uint32_t first,uint32_t count,const VkDescriptorSet* sets){

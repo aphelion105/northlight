@@ -121,8 +121,9 @@ struct SkyEmission {
     }
     bool render(ID3D11Device *dev,ID3D11DeviceContext1 *ctx,Contact &renderer,const DrawCall &call,
                 const NorthlightAurora::Style &style,bool hdr,unsigned family) {
-        if (!family || (family==1 && !style.enabled)) return false;
-        if (!hdr && (family==2 || (style.gain==0 && style.intensity==1))) return false;
+        if (!family) return false;
+        const auto display=family==1?NorthlightAuroraSource::display(style):NorthlightAuroraSource::Display{};
+        if (!display.changed() && (!hdr || (family==1 && !style.enabled))) return false;
         ComPtr<ID3D11RenderTargetView> color,extra; ComPtr<ID3D11DepthStencilView> depth;
         ID3D11RenderTargetView *targets[2]{}; ctx->OMGetRenderTargets(2,targets,&depth);
         color.Attach(targets[0]); extra.Attach(targets[1]);
@@ -156,9 +157,8 @@ struct SkyEmission {
         ctx->OMSetBlendState(captureBlend.Get(),factors,mask); call.submit(ctx);
         ctx->OMSetRenderTargets(1,color.GetAddressOf(),depth.Get()); ctx->OMSetBlendState(blend.Get(),factors,mask);
         ComPtr<ID3DDeviceContextState> previous; ctx->SwapDeviceContextState(renderer.state.Get(),&previous); ctx->ClearState();
-        const auto emission=family==1?NorthlightAuroraSource::emissionScale(style):NorthlightAuroraSource::RGB{};
-        float c[256][4]{}; std::copy(emission.begin(),emission.end(),c[0]);
-        c[0][3]=family==1?style.intensity:1; c[1][0]=1; c[1][1]=hdr?1.f:0.f;
+        float c[256][4]{}; std::copy(display.emission.begin(),display.emission.end(),c[0]);
+        c[0][3]=display.intensity; c[1][0]=1; c[1][1]=hdr?1.f:0.f;
         ctx->UpdateSubresource(renderer.constants.Get(),0,nullptr,c,0,0); ctx->PSSetConstantBuffers(0,1,renderer.constants.GetAddressOf());
         ctx->PSSetShaderResources(desc.SampleDesc.Count>1?1:0,1,native.srv.GetAddressOf());
         ctx->VSSetShader(renderer.vs.Get(),nullptr,0); ctx->PSSetShader(desc.SampleDesc.Count>1?multisampled.Get():shader.Get(),nullptr,0);

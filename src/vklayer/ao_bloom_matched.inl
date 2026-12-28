@@ -76,15 +76,15 @@ BloomSample sampleContactBloom(Device* dev,VkCommandBuffer cb,HostFrame& frame,c
 
 // Bloom #2 reads the scene after fog, sky and celestial. With no other
 // effects the original scene copy is still current and can be reused.
-void compositeContactBloom(Device* dev,VkCommandBuffer cb,HostFrame& frame,const BloomSample& glow,
+bool compositeContactBloom(Device* dev,VkCommandBuffer cb,HostFrame& frame,const BloomSample& glow,
                            const nlvk::AoSettings& s,const HostTarget* scene=nullptr){
     const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::AoBloom);
     if(!scene)scene=hostSceneCopy(dev,cb,frame,nlvk::Family::AoBloom,"bloom scene");
-    if(!scene)return;
+    if(!scene)return false;
     HostPass composite;
     float rows[3][4]{};
     if(glow.halo.width){
-        if(!matchedPass(composite,"wide bloom composite",nlvk::matchedWideBloomComposite(),nullptr))return;
+        if(!matchedPass(composite,"wide bloom composite",nlvk::matchedWideBloomComposite(),nullptr))return false;
         rows[2][0]=contactBloomGain(s);
         glow.halo.presentation(rows[2]);
         composite.rows=rows;composite.rowCount=3;
@@ -98,7 +98,9 @@ void compositeContactBloom(Device* dev,VkCommandBuffer cb,HostFrame& frame,const
     if(hostDraw(dev,cb,frame,composite,nlvk::Family::AoBloom)){
         if(!dev->bloomActive.exchange(true))logf("CONTACTBLOOM active path=matched wide=%u",unsigned(glow.halo.width!=0));
         record(cb,"NORTHLIGHT_CONTACT_BLOOM_PASS");
+        return true;
     }
+    return false;
 }
 
 void drawContactBloomAlone(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk::AoSettings& s){

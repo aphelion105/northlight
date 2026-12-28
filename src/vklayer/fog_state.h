@@ -41,7 +41,7 @@ inline FogFrame resolveFogFrame(const SkyFrame& sky, const FrameState& state, fl
 // D3D9 scales the authored layers in place; the layer scales a copy.
 inline NorthlightForever::Frame scaledFogProfile(const NorthlightForever::Frame& profile, const FogFrame& fog) {
     NorthlightForever::Frame scaled = profile;
-    NorthlightImportedFog::scaleLayers(scaled, fog.medium);
+    NorthlightImportedFog::scaleLayers(scaled, fog.medium, fog.sourceWeights[0]);
     return scaled;
 }
 

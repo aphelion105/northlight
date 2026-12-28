@@ -7,7 +7,8 @@ cbuffer Emission:register(b0) {
 #include "../../shaders/world_effects_transfer.hlsl"
 struct ScreenInput {float2 uv:TEXCOORD0;float4 position:SV_Position;};
 float4 transferEmission(float4 native) {
-    float3 decoded=hdrDecode(native.rgb);
+    // The FP16 capture can exceed the native SDR target range.
+    float3 decoded=hdrDecode(control.y>.5?native.rgb:saturate(native.rgb));
     float3 radiance=(control.y>.5?max(max(native.rgb,0),decoded):decoded)*twilight.w*control.x;
     radiance+=dot(saturate(native.rgb),float3(.2126,.7152,.0722))*twilight.rgb;
     float3 encoded=hdrEncode(radiance);

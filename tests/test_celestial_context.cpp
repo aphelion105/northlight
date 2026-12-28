@@ -165,6 +165,11 @@ int main() {
     Context clock;
     assert(!fromWorldClock(-1.f,"Kalimdor",clock));
     assert(!fromWorldClock(0.f,"Expansion01",clock));
+    assert(!fromWorldClock(-1.f,"Expansion01",clock,true));
+    assert(fromWorldClock(.778f,"Expansion01",clock,true));
+    const auto solar=resolveRendererSky(clock,direct,true,"Expansion01");
+    assert(solar.valid&&clock.clockOnly&&!clock.nativePlanets&&!clock.lunarBody);
+    assert(clock.sunWeight>0&&clock.sun.alpha==0&&clock.moonWeight==0&&clock.moon.alpha==0);
     for(float day:{.441169f,22.5f/24}){
         assert(fromWorldClock(day,"Kalimdor",clock)&&clock.clockOnly);
         auto defaultClock=clock;

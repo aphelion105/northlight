@@ -48,6 +48,7 @@
 #undef small // Windows RPC defines this name used by the wind's fine-scale coordinates.
 #endif
 #include "../sky/fog_clouds.h"
+#include "imported_fog_bank.h"
 
 #include "d3d11_clouds.h"
 #include "d3d11_froxel.h"
@@ -739,12 +740,7 @@ struct Contact {
                         std::copy_n(source.anisotropy,3,fogRows[122]);
                         if (!source.farMap) std::fill_n(fogRows[125],3,0.f);
                         fogRows[127][3]=source.authoredGain;
-                        const auto luma=[](const float *rgb){return .2126f*rgb[0]+.7152f*rgb[1]+.0722f*rgb[2];};
-                        for (unsigned layer=0;layer<3 && source.tintMix>0;++layer) {
-                            auto *rgb=fogRows[128+layer];
-                            const float scale=luma(rgb)/std::max(luma(source.tint),.001f);
-                            for (unsigned c=0;c<3;++c) rgb[c]+=(source.tint[c]*scale-rgb[c])*source.tintMix;
-                        }
+                        NorthlightImportedFog::tintLayers(fogRows+128,source.tint,source.tintMix);
                     };
                     const float froxelRange=world[117][3];
                     const bool useFroxels=authored && separateSources && celestialFog->froxels && froxels.prepare(dev,w,h,froxelRange);

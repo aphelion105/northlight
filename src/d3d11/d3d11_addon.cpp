@@ -4,6 +4,7 @@
 #include "d3d11_contact.h"
 #include "d3d11_constant_ring.h"
 #include "atmosphere_parameters.h"
+#include "imported_fog_bank.h"
 #include "directional_shadow_parameters.h"
 #include "moon_cloud_field.h"
 #include "d3d11_shader_warmup.h"
@@ -1196,8 +1197,9 @@ void observeWorld(Device &s) {
             NorthlightNightFloor::nightAmbient(s.nightBrightness,weight,frame.sky.ambient,frame.world[19]);
         }
         if (s.planets) s.planets->profile=profile;
+        const bool profileReady=current && s.sky && s.sky->map==frame.scene.map && s.sky->lighting.valid;
         const bool celestial=s.fogCelestial && frame.hasSky && frame.camera &&
-            NorthlightCelestial::fromWorldClock(frame.sky.dayFraction,frame.scene.map,resolvedOrbit);
+            NorthlightCelestial::fromWorldClock(frame.sky.dayFraction,frame.scene.map,resolvedOrbit,profileReady);
         if (celestial) {
             NorthlightCelestial::resolveRendererSky(resolvedOrbit,frame.sky.direct,s.fogForever,frame.scene.map);
             NorthlightCelestialProfiles::applyDiscSize(profile,frame.sky.direct,resolvedOrbit);
@@ -1268,8 +1270,8 @@ void observeWorld(Device &s) {
             if (env.fogMap && resident.fog) {
                 frame.fogField=env.fogMap;
                 frame.fogLighting.froxels=s.fogFroxels;
-                const float density=NorthlightCelestialProfiles::fogDensity(profile,night)*profile.fogStrength;
-                const float height=NorthlightCelestialProfiles::fogHeightScale(profile,night);
+                const auto medium=NorthlightImportedFog::medium(profile,night);
+                const float density=medium.airDensity,height=medium.heightScale;
                 frame.world[21][0]=1; frame.world[21][1]=s.godrays?NorthlightAtmosphere::ShaftGain*profile.fogGain[0]:0; frame.world[21][2]=.38f; frame.world[21][3]=128;
                 std::fill_n(frame.world[22],3,1.f);
                 frame.world[27][0]=frame.world[27][3]=1;
@@ -1284,16 +1286,11 @@ void observeWorld(Device &s) {
                 const float sun=celestial?orbit.sunWeight:1.f,moon=celestial?orbit.moonWeight:0.f;
                 if (s.sky && s.sky->lighting.valid) {
                     frame.authoredFog=s.sky->lighting;
-                    for (auto &layer:frame.authoredFog.layer) {
-                        layer.p[1]*=density*(1+(std::max(layer.p[2],0.f)-1)*layer.flag[0]*(1-sun));
-                        layer.p[3]/=height; layer.p[6]/=height;
-                        if (layer.flag[1]>0) {layer.p[5]*=height; layer.p[7]*=height;}
-                    }
+                    NorthlightImportedFog::scaleLayers(frame.authoredFog,medium,sun);
                     float fogRows[38][4];
-                    NorthlightForever::constants(frame.authoredFog,fogRows,std::clamp(screen.farZ,128.f,4000.f),0);
-                    for (unsigned i=0;i<3;++i) fogRows[9][i]*=climate.discGain()*(1.f-climate.shadowSoften());
-                    NorthlightForever::rainAmbient(fogRows,climate.rain);
-                    fogRows[0][3]=NorthlightSpellFog::fieldAt(*resident.fog,eye[0],eye[1]).ground;
+                    NorthlightImportedFog::base(frame.authoredFog,screen.farZ,0.f,climate.rain,
+                        NorthlightSpellFog::fieldAt(*resident.fog,eye[0],eye[1]).ground,
+                        climate.discGain()*(1.f-climate.shadowSoften()),true,fogRows);
                     std::memcpy(frame.world[116],fogRows,sizeof fogRows);
                     frame.world[21][0]=2;
                 }
@@ -1309,8 +1306,7 @@ void observeWorld(Device &s) {
                     std::copy_n(direct,3,source.color);
                     source.gain=NorthlightAtmosphere::ShaftGain*profile.fogGain[body]*climate.shaftGain();
                     source.cap=s.hdr?64.f:body?NorthlightSunHue::MoonForwardCap:NorthlightSunHue::SunForwardCap;
-                    source.authoredGain=weight*profile.fogGain[body]*profile.glowStrength[body]*climate.discGain();
-                    if (celestial && body && orbit.clockOnly) source.authoredGain*=.06f;
+                    source.authoredGain=NorthlightImportedFog::directGain(profile,body,celestial && orbit.clockOnly,weight,1.f,climate.discGain());
                     if (!(frame.authoredFog.valid?source.authoredGain:source.gain)) continue;
                     std::copy_n(profile.glow[body],3,source.tint);source.tintMix=profile.glowMix[body];
                     for (unsigned i=0;i<3;++i)
@@ -1325,6 +1321,7 @@ void observeWorld(Device &s) {
     }
     NorthlightEffectRegisters::contactRows(screen,s.contactAO?s.settings.strength:0,
         s.contactAO && !s.settings.debug?NorthlightEffectRegisters::ContactBounce:0,s.settings.radius,s.frame.rows);
+    NorthlightEffectRegisters::contactOutput(s.frame.rows,bool(s.hdr));
     s.frame.rows[2][0]=s.settings.debug || s.hdr?0:NorthlightEffectRegisters::ContactBloom;
     s.frame.rows[2][2]=float(s.settings.debug);
     if (fog.on) {
@@ -1985,6 +1982,7 @@ void finishBackdrop(Device &s) {
         float rows[256][4]{};
         NorthlightEffectRegisters::contactRows(proof.camera,s.contactAO?s.settings.strength:0,
             s.contactAO && !probes?NorthlightEffectRegisters::ContactBounce:0,s.settings.radius,rows);
+        NorthlightEffectRegisters::contactOutput(rows,bool(s.hdr));
         rows[2][0]=s.hdr?0:NorthlightEffectRegisters::ContactBloom;
         if (!s.reportedBackdropContact && (s.contactAO || !s.hdr))
             s.capture.save(s.device.Get(),s.context.Get(),frame.backdropColor.Get(),"menu-opaque.frame",true);
@@ -2076,18 +2074,19 @@ bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
     if (!s || !s->ready || !s->enabled ||
         reinterpret_cast<ID3D11DeviceContext *>(cmd->get_native())->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE) return false;
     auto &frame=s->frame;
-    // The SDR world pass already applies bloom before the authored medium. FFXGlow
-    // reads that finished image and would bloom its fog again, in front of the medium.
-    if (s->pixel==Shader::WorldGlow && frame.worldRendered && !frame.lensChecked && frame.authoredFog.valid &&
-        s->contact.fogRendered && frame.rows[2][0]>0 && (frame.rows[1][2]>0 || frame.rows[1][3]>0) &&
-        !s->hdr && call.count==4 && call.instances==1) {
+    // Keep stock glow out of the authored medium if Northlight owns bloom.
+    if (s->pixel==Shader::WorldGlow && frame.worldRendered && !frame.lensChecked &&
+        NorthlightImportedFog::ownsWorldGlow(bool(s->hdr),frame.authoredFog.valid && s->contact.fogRendered,
+            frame.rows[2][0]>0 && (frame.rows[1][2]>0 || frame.rows[1][3]>0),
+            s->hdr?s->hdr->settings[NorthlightHdrSettingsContract::BloomStrength]:0.f) &&
+        call.count==4 && call.instances==1) {
         ComPtr<ID3D11RenderTargetView> color;s->context->OMGetRenderTargets(1,&color,nullptr);
         D3D11_VIEWPORT viewport{};UINT count=1;s->context->RSGetViewports(&count,&viewport);
         if (color==frame.color && count==1 && viewport.TopLeftX==0 && viewport.TopLeftY==0 &&
             viewport.Width==s->width && viewport.Height==s->height && viewport.MinDepth==0 && viewport.MaxDepth==1) {
             if (!s->reportedAuthoredGlow) {
                 s->reportedAuthoredGlow=true;
-                log::message(log::level::info,"Northlight D3D11 authored fog owns SDR world bloom");
+                log::message(log::level::info,"Northlight D3D11 authored fog owns world bloom");
             }
             return true;
         }

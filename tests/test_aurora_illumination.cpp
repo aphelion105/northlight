@@ -1,4 +1,5 @@
 #include "aurora_illumination.h"
+#include "aurora_emission.h"
 #include "aurora_asset_data.h"
 #include "aurora_material_candidates.h"
 #include <cassert>
@@ -15,9 +16,7 @@ static void checkYellowGreen(std::uint64_t light,std::uint64_t mask){
             const auto& batch=AssetBatches[index];
             matches&=batch.firstTexture==light&&batch.secondTexture==mask;
             first|=batch.first==0&&batch.minimum==0&&batch.vertices==60&&batch.primitives==56;
-#if defined(_WIN64)
             matches&=AssetPaletteOffsets[index]!=~0u;
-#endif
         }
         if(matches&&first)return;
     }
@@ -60,5 +59,13 @@ int main(){
     assert(normal.phase==twice.phase&&normal.revision!=twice.revision&&twice.revision==clamped.revision);
     assert(style("Northrend",0,true,peakDay).intensity==0);
     assert(normal.intensity==1&&twice.intensity==2);
+    using NorthlightAuroraSource::display;
+    const auto visible=display(normal),boosted=display(twice);
+    assert(visible.changed()&&visible.intensity==1&&boosted.intensity==2);
+    for(unsigned c=0;c<3;c++)assert(visible.emission[c]*2==boosted.emission[c]);
+    const auto off=display(style("Northrend",0,true,peakDay));
+    assert(off.changed()&&off.intensity==0&&off.emission==NorthlightAuroraSource::RGB{});
+    assert(!display(style("Azeroth",100,true,peakDay)).changed());
+    assert(!display(style("Northrend",100,true,.979,true)).changed());
     std::printf("PASS aurora shared style fullDay twilightSeconds=%u maxGainStep=%.9f palettes=2 nativeAllDay=1 nativeOffAtZero=1\n",active,maxStep);
 }

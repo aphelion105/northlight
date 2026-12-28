@@ -10033,7 +10033,7 @@ index ab4f9a7..84708eb 100644
  
  }  // namespace Visuals
 diff --git a/WoW/Source/Ui/WorldFrame.cpp b/WoW/Source/Ui/WorldFrame.cpp
-index c2e877f..b7a4458 100644
+index c2e877f..9182776 100644
 --- a/WoW/Source/Ui/WorldFrame.cpp
 +++ b/WoW/Source/Ui/WorldFrame.cpp
 @@ -1,6 +1,14 @@
@@ -10306,7 +10306,22 @@ index c2e877f..b7a4458 100644
  
      if (CWorld::enables & 0x20000000) {
          GxMasterEnableSet(GxMasterEnable_PolygonFill, 1);
-@@ -2173,6 +2372,10 @@ void CGWorldFrame::RenderWorld(void* param) {
+@@ -1847,6 +2046,14 @@ void CGWorldFrame::OnWorldRender() {
+     // Not in the original binary: Lumenveil's passes go onto the finished world, before the full-screen effects,
+     // where the stock-client mod hooked the call to FFX::Finish.
+     Lumenveil::WorldDone();
++#ifdef WOWDECOMP_NORTHLIGHT
++    // Keep wave distortion and other full-screen effects. Only the plain
++    // glow would run twice over a successfully composited SDR atmosphere.
++    if (api == GxApi_Vulkan && FFX::s_effect && FFX::s_effect == CGWorldFrame::ffxEffectGlow &&
++        !static_cast<EffectGlow*>(FFX::s_effect)->m_mode && NorthlightVulkan::OwnsWorldGlow()) {
++        GxXformSetViewport(0.0f, 1.0f, 0.0f, 1.0f, 0.0f, 1.0f);
++    } else
++#endif
+     FFX::Finish();
+     CVehiclePassenger_C::PostRenderUpdateAll();
+ }
+@@ -2173,6 +2380,10 @@ void CGWorldFrame::RenderWorld(void* param) {
  
      // Not in the original: the world is drawn and the device still holds the world camera.
      sExtensionMgr->OnWorldRendered();
@@ -14710,10 +14725,10 @@ index 0000000..dc6c618
 +}
 diff --git a/WoW/Source/WorldClient/Northlight/VulkanEffects.cpp b/WoW/Source/WorldClient/Northlight/VulkanEffects.cpp
 new file mode 100644
-index 0000000..dc2ea58
+index 0000000..27483ea
 --- /dev/null
 +++ b/WoW/Source/WorldClient/Northlight/VulkanEffects.cpp
-@@ -0,0 +1,6505 @@
+@@ -0,0 +1,6527 @@
 +#ifdef WOWDECOMP_NORTHLIGHT
 +#include "color_transfer.h"
 +#include "benchmark_present_windows.h"
@@ -14787,6 +14802,7 @@ index 0000000..dc2ea58
 +#include "fog_clouds.h"
 +#include "caustic_cloud_light.h"
 +#include "forever_atmosphere.h"
++#include "imported_fog_bank.h"
 +#include "atmosphere_froxels.h"
 +#include "twilight_fill.h"
 +#include "forever_celestial.h"
@@ -15112,6 +15128,7 @@ index 0000000..dc2ea58
 +    GxEffects::Texture* filtered = nullptr;
 +    GxEffects::Texture* inspection = nullptr;
 +    bool inspectionReady = false;
++    bool authoredFogDrawn = false, sdrBloomDrawn = false;
 +    GxEffects::Texture* spellFog = nullptr;
 +    GxEffects::Texture* mergedSunShadow = nullptr;
 +    GxEffects::Texture* mergedAlternateShadow = nullptr;
@@ -16493,9 +16510,8 @@ index 0000000..dc2ea58
 +}
 +
 +void AirConstants(float (&constants)[WorldRegisterRows][4], float night) {
-+    const float density = NorthlightCelestialProfiles::fogDensity(framePalette, night);
-+    const float height = NorthlightCelestialProfiles::fogHeightScale(framePalette, night);
-+    constants[59][3] = NorthlightAtmosphere::air(night, density, height, constants[32], constants[FogMediumRow][0],
++    const auto medium = NorthlightImportedFog::medium(framePalette, night);
++    constants[59][3] = NorthlightAtmosphere::air(night, medium.airDensity, medium.heightScale, constants[32], constants[FogMediumRow][0],
 +        weatherFog.airExtinction() * NorthlightFogClouds::denseZoneDamp(cloudDenseZone));
 +}
 +
@@ -16854,9 +16870,8 @@ index 0000000..dc2ea58
 +        LinearColour(light.m_ambient.b * channel)};
 +    if (imported) {
 +        auto profile = NorthlightVulkan::AtmosphereProfile();
-+        const float nightWeight = frameCelestialResolved ? 1.0f - frameCelestial.sunWeight : 0.0f;
-+        for (auto& layer : profile.layer)
-+            layer.p[1] *= 1.0f + (std::max(layer.p[2], 0.0f) - 1.0f) * layer.flag[0] * nightWeight;
++        NorthlightImportedFog::scaleLayers(profile, NorthlightImportedFog::medium(framePalette, night),
++                                          frameCelestialResolved ? frameCelestial.sunWeight : 1.0f);
 +        const bool celestialSources = frameCelestialResolved && !day.m_flashBlend;
 +        const auto& fog = day.m_fog;
 +        const float range = fog.m_end - fog.m_start;
@@ -16878,24 +16893,36 @@ index 0000000..dc2ea58
 +        const bool separateImportedLight = direct && celestialSources && alternateWeight > 0.0f &&
 +            alternateRadiance.SquaredMag() > 1e-10f;
 +        float parameters[38][4];
-+        NorthlightForever::constants(profile, parameters, std::clamp(constants[0][3], 128.0f, 4000.0f),
-+                                      direct ? (separateImportedLight ? 1.0f : primaryWeight) : 0.0f);
-+        // The imported layer colours own scattering independently of the regional glow palette.
++        const auto* field = NorthlightVulkan::LocalFogField(map);
++        const float ground = field ? NorthlightSpellFog::fieldAt(*field, eye.x, eye.y).ground : day.m_lightRefPos.z;
++        NorthlightImportedFog::base(profile, constants[0][3], 0.0f, weatherFog.rain, ground,
++                                   direct ? 1.0f - weatherFog.shadowSoften() : 0.0f, true, parameters);
++        const unsigned primary = framePrimaryMoon ? 1u : 0u;
++        const auto bindSource = [&](unsigned body, float weight, float (&rows)[38][4]) {
++            NorthlightImportedFog::source(profile, framePalette, body, frameCelestial.clockOnly, direct,
++                                         weight, 1.0f, weatherFog.discGain(), rows);
++        };
++        // The shader shares one phase-strength register. With two lights,
++        // fold each independent profile gain into its own scattering colour.
 +        if (separateImportedLight) {
 +            const auto direction = SkyLightDirection(framePrimaryMoon ? frameCelestial.sun : frameCelestial.moon);
 +            std::copy(direction.begin(), direction.end(), constants[106]);
 +            constants[100][3] = 1.0f;
++            float alternate[38][4];
++            std::memcpy(alternate, parameters, sizeof(alternate));
++            bindSource(1u - primary, alternateWeight, alternate);
++            bindSource(primary, primaryWeight, parameters);
 +            for (unsigned i = 0; i < 3; ++i) {
 +                for (unsigned c = 0; c < 3; ++c) {
-+                    constants[108 + i][c] = parameters[12 + i][c] * alternateWeight;
-+                    parameters[12 + i][c] *= primaryWeight;
++                    constants[108 + i][c] = alternate[12 + i][c] * alternate[11][3];
++                    parameters[12 + i][c] *= parameters[11][3];
 +                }
 +            }
++            parameters[11][3] = 1.0f;
 +            constants[108][3] = framePrimaryMoon ? 1.0f : 0.0f;
++        } else {
++            bindSource(primary, primaryWeight, parameters);
 +        }
-+        const auto* field = NorthlightVulkan::LocalFogField(map);
-+        parameters[0][3] = field ? NorthlightSpellFog::fieldAt(*field, eye.x, eye.y).ground : day.m_lightRefPos.z;
-+        if (!direct) std::fill_n(parameters[9], 3, 0.0f);
 +        std::memcpy(constants[40], parameters, sizeof(parameters));
 +        if (GxEffects::DiagnosticsRequested(Diagnostic::Fog))
 +            gxvk::log::Write(gxvk::log::Info,
@@ -17112,7 +17139,8 @@ index 0000000..dc2ea58
 +    const auto medium = NorthlightSpellFog::mediumFromRows(constants, constants[FogMediumRow][0], constants[59][3]);
 +    auto profile = NorthlightVulkan::AtmosphereProfile();
 +    if (imported)
-+        for (auto& layer : profile.layer) layer.p[1] *= 1.0f + (std::max(layer.p[2], 0.0f) - 1.0f) * layer.flag[0] * night;
++        NorthlightImportedFog::scaleLayers(profile, NorthlightImportedFog::medium(framePalette, night),
++                                          frameCelestialResolved ? frameCelestial.sunWeight : 1.0f);
 +    const float gain = 0.9f * L::nightGain(night) * weatherFog.lampFogGain();
 +    constants[7][1] = NorthlightAtmosphere::LampAbsorption * gain;
 +    const auto view = S::view(constants[3], constants[1], constants[0][2], medium.nearStart, state.width, state.height);
@@ -19475,6 +19503,7 @@ index 0000000..dc2ea58
 +}
 +
 +void NorthlightVulkan::DrawOpaqueEffects(const char* map, bool submerged) {
++    state.authoredFogDrawn = false;
 +    state.inspectionReady = false;
 +    state.materialNormalsCaptured = GxEffects::EndMaterialNormalCapture();
 +    state.receiverStencil = false;
@@ -19622,6 +19651,7 @@ index 0000000..dc2ea58
 +    AtmosphereDraw importedDraw;
 +    if (volumeDevice && imported) {
 +        importedDraw = DrawAtmosphereVolume(*volumeDevice, map, true, depthReady);
++        state.authoredFogDrawn = importedDraw.drawn;
 +        depthReady |= importedDraw.depthReady;
 +    }
 +    // The distant haze is behind the regional medium, fog clouds and lamp scattering.
@@ -19668,11 +19698,11 @@ index 0000000..dc2ea58
 +        Visuals::Current() != Visuals::Stock || !map || std::string_view(map) != "Northrend") return false;
 +    const auto style = NorthlightAurora::style(map, quality.auroraStrength, true,
 +        DayNight::GetInfo()->m_dayProgression, NorthlightQuality::foreverCelestial(quality));
-+    const auto emission = NorthlightAuroraSource::emissionScale(style);
++    const auto display = NorthlightAuroraSource::display(style);
 +    const bool hdr = GxVulkanSceneHasHdrHeadroom();
 +    const auto collect = AuroraCollector();
-+    if (!collect && !hdr && emission == NorthlightAuroraSource::RGB{} && style.intensity == 1.0f) return false;
-+    return GxEffects::BeginAuroraSky(model, emission.data(), style.intensity, AuroraHdrGain(), hdr, collect);
++    if (!collect && !hdr && !display.changed()) return false;
++    return GxEffects::BeginAuroraSky(model, display.emission.data(), display.intensity, AuroraHdrGain(), hdr, collect);
 +}
 +
 +void NorthlightVulkan::ObserveSkybox(bool nativePlanets, float coverage) {
@@ -21189,6 +21219,7 @@ index 0000000..dc2ea58
 +}
 +
 +void NorthlightVulkan::DrawBloom() {
++    state.sdrBloomDrawn = false;
 +    if (InspectionView() != WorldView::SceneView || OptionCVars::Bool(viewNormals, false) ||
 +        OptionCVars::Bool(viewSunShadows, false) || OptionCVars::Bool(viewProbeGI, false)) return;
 +    if (GxGetVulkanHdrSdrWhiteNits() > 0.0f) {
@@ -21216,15 +21247,21 @@ index 0000000..dc2ea58
 +    pass.constants = nullptr;
 +    pass.constantRows = 0;
 +    ok = ok && pass.program && device->Draw(pass);
++    state.sdrBloomDrawn = ok;
 +    Status(bloomStatus, "bloom", ok ? "active" : "pass failed");
++}
++
++bool NorthlightVulkan::OwnsWorldGlow() {
++    return NorthlightImportedFog::ownsWorldGlow(GxGetVulkanHdrSdrWhiteNits() > 0.0f,
++                                                state.authoredFogDrawn, state.sdrBloomDrawn, HdrBloomStrength());
 +}
 +#endif
 diff --git a/WoW/Source/WorldClient/Northlight/VulkanEffects.h b/WoW/Source/WorldClient/Northlight/VulkanEffects.h
 new file mode 100644
-index 0000000..8dd5b94
+index 0000000..eb9160b
 --- /dev/null
 +++ b/WoW/Source/WorldClient/Northlight/VulkanEffects.h
-@@ -0,0 +1,77 @@
+@@ -0,0 +1,78 @@
 +#pragma once
 +
 +#include <cstdint>
@@ -21283,6 +21320,7 @@ index 0000000..8dd5b94
 +void DrawUnderwater(int liquidBank, float liquidDepth);
 +void DrawTideglassAntialiasing(int cameraBank);
 +void DrawBloom();
++bool OwnsWorldGlow();
 +void DrawHeatShimmer();
 +void DrawWeatherLens(bool submerged);
 +void CaptureWeatherDiagnostic(const char* name);
@@ -21304,10 +21342,10 @@ index 0000000..8dd5b94
 +}
 diff --git a/WoW/Source/WorldClient/Northlight/VulkanHdr.cpp b/WoW/Source/WorldClient/Northlight/VulkanHdr.cpp
 new file mode 100644
-index 0000000..f9b8d05
+index 0000000..9bfb4b2
 --- /dev/null
 +++ b/WoW/Source/WorldClient/Northlight/VulkanHdr.cpp
-@@ -0,0 +1,474 @@
+@@ -0,0 +1,480 @@
 +#ifdef WOWDECOMP_NORTHLIGHT
 +#include "WoW/Source/WorldClient/Northlight/VulkanHdr.h"
 +#include "WoW/Source/WorldClient/Northlight/VulkanEffects.h"
@@ -21666,6 +21704,12 @@ index 0000000..f9b8d05
 +    return settings[Config::Enabled] >= 0.5f;
 +}
 +
++float NorthlightVulkan::HdrBloomStrength()
++{
++    LoadStartupSettings();
++    return settings[Config::BloomStrength];
++}
++
 +float NorthlightVulkan::AuroraHdrGain()
 +{
 +    LoadStartupSettings();
@@ -21784,10 +21828,10 @@ index 0000000..f9b8d05
 +#endif
 diff --git a/WoW/Source/WorldClient/Northlight/VulkanHdr.h b/WoW/Source/WorldClient/Northlight/VulkanHdr.h
 new file mode 100644
-index 0000000..2c74e6c
+index 0000000..bf7720a
 --- /dev/null
 +++ b/WoW/Source/WorldClient/Northlight/VulkanHdr.h
-@@ -0,0 +1,16 @@
+@@ -0,0 +1,17 @@
 +#pragma once
 +
 +class CM2Model;
@@ -21797,6 +21841,7 @@ index 0000000..2c74e6c
 +namespace NorthlightVulkan {
 +bool HdrRequestedAtStartup();
 +float AuroraHdrGain();
++float HdrBloomStrength();
 +void ConfigureHdr(const float* settings, unsigned count);
 +void ConfigureWorldAppearance(const NorthlightCelestialProfiles::Profile* profile, float dayFraction, const char* map = nullptr);
 +bool WorldAppearanceEnabled();

@@ -527,6 +527,9 @@ struct Device {
     std::unordered_map<VkPipeline,VkPipeline> terrainShadowVariants;            // original -> no-shadow pipeline (classLock)
     std::unordered_set<uint64_t> terrainShadowLogged;
     std::unordered_map<VkPipeline,nlvk::DrawClass> pipelineClasses;
+    std::unordered_set<VkPipeline> worldGlowPipelines;
+    std::atomic<unsigned long long> worldGlowFrame{~0ull};
+    std::atomic<bool> reportedWorldGlow{false};
     std::unordered_map<VkPipeline,uint8_t> fogSources;  // opaque model pipelines and the point lights they read
     std::unordered_map<VkShaderModule,std::string> modules;
     std::unordered_map<VkPipeline,std::string> pipelines;
@@ -675,7 +678,9 @@ void loadManifest(){
             if(prior!=spirvClasses.end()&&prior->second.liquid!=liquid)liquid=nlvk::LiquidSurface::Unknown;
             auto lighting=stage=="vertex"?nlvk::modelVertexLighting(names):nlvk::ModelLighting::Unknown;
             if(prior!=spirvClasses.end()&&prior->second.modelLighting!=lighting)lighting=nlvk::ModelLighting::Unknown;
+            const bool glow=stage=="pixel"&&named("FFXGlow")&&(prior==spirvClasses.end()||prior->second.worldGlow);
             spirvClasses[h]={nlvk::shaderRecordClass(names),true,weather};
+            spirvClasses[h].worldGlow=glow;
             spirvClasses[h].modelLighting=lighting;
             spirvClasses[h].liquid=liquid;
             if(stage=="vertex")spirvClasses[h].pointLights=nlvk::equipment_fog::pointLights(names);
@@ -1437,6 +1442,7 @@ void registerGraphicsPipelines(Device* dev,uint32_t count,const VkGraphicsPipeli
         classes[i]=cls;
         if(!effectCopy)lightprobe::pipeline(dev,out[i],c,vertex.hash,pixel.hash,cls);
         {std::unique_lock<std::shared_mutex> w(classLock);dev->pipelineClasses[out[i]]=cls;
+         if(pixel.worldGlow&&cls==nlvk::DrawClass::PostFx)dev->worldGlowPipelines.insert(out[i]);
          const auto weather=vertex.weather==NorthlightWeather::Kind::None?pixel.weather:vertex.weather;
          if(weather!=NorthlightWeather::Kind::None)dev->weatherPipelines.emplace(out[i],weather);
          if(cls==nlvk::DrawClass::Model&&opaqueActorPipeline(c))
@@ -3173,6 +3179,7 @@ void destroyGraphicsPipeline(Device* dev,VkPipeline pipeline,const VkAllocationC
         {
             std::unique_lock<std::shared_mutex> w(classLock);
             dev->pipelineClasses.erase(pipeline);dev->fogSources.erase(pipeline);dev->weatherPipelines.erase(pipeline);
+            dev->worldGlowPipelines.erase(pipeline);
             auto i=dev->maskVariants.find(pipeline);
             if(i!=dev->maskVariants.end()){variant=i->second.pipeline;distant=i->second.distant;dev->maskVariants.erase(i);}
             auto j=dev->surfaceMaskVariants.find(pipeline);
@@ -4552,13 +4559,26 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     const bool worldFog=s.worldFog&&outdoorFog;
     const auto tracked=[&]{return outdoorWeather(dev,state,weather,s.weatherMemory);};
     const float fogStorm=worldFog?NorthlightWeather::stormWeight(tracked(),s.weather):0.f;
-    const auto atmosphere=worldFog?atmosphereProfile(dev,state,fogStorm):NorthlightForever::Frame{};
+    auto atmosphere=worldFog?atmosphereProfile(dev,state,fogStorm):NorthlightForever::Frame{};
+    // Resolve expansion fog before selecting the regional fallback. The table
+    // contains no authored volume for Outland or Northrend. The sky resolver
+    // already samples their area tiles and owns the cross-zone transition.
+    const bool resolveEarly=worldFog&&s.skyParity&&s.fogParity&&!atmosphere.valid&&
+        (!std::strcmp(state.map,"Expansion01")||!std::strcmp(state.map,"Northrend"));
+    nlvk::SkyFrame skyFrame;
+    if(resolveEarly){
+        skyFrame=resolveLayerSkyFrame(dev,state,s,fogStorm);
+        if(skyFrame.valid&&skyFrame.environment.valid)atmosphere=skyFrame.environment;
+    }
     const bool cloudsWanted=s.fogClouds&&s.fogCloudDensity;
     const bool skyClouds=s.skyClouds&&s.skyCloudCoverage&&outdoorSky;
     const bool celestial=s.celestialEffects&&outdoorSky&&submerged.depth<=0.f;
     const bool regionalWanted=s.regionalFog&&!atmosphere.valid;
     const auto local=(regionalWanted||cloudsWanted)&&outdoorFog?fogTerrain(dev,state):nullptr;
-    const bool regional=regionalWanted&&local,clouds=cloudsWanted&&local;
+    // The expansion fallback already describes these local banks. Preserve
+    // independent banks on table-driven maps, including their reflections.
+    const bool expansionVolume=resolveEarly&&atmosphere.valid;
+    const bool regional=regionalWanted&&local,clouds=cloudsWanted&&local&&!expansionVolume;
     const bool catalogueMedium=s.catalogueFog&&s.lights.limit&&(atmosphere.valid||regional);
     // Equipment lights (step 10) and sky lightning flashes (sky slice step 8): read outside hostLock before selection.
     EquipmentRead equipmentRead;
@@ -4574,7 +4594,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     // Lamp fog (Fog family only) takes the whole selection; drawCatalogueFog draws it in chunks of CatalogueLamps::Capacity.
     NorthlightCelestial::Context orbit;
     if((probeGiEnabled||atmosphere.valid)&&s.foreverCelestial&&s.celestialEffects&&
-       NorthlightCelestial::fromWorldClock(state.dayFraction,state.map,orbit))
+       NorthlightCelestial::fromWorldClock(state.dayFraction,state.map,orbit,atmosphere.valid))
         NorthlightCelestial::resolveRendererSky(orbit,state.direct,true,state.map);
     const float probeDirectScale=NorthlightCelestial::probeDirectWeight(orbit);
     // Also without water in view: a wall can show the light of a canal behind the camera.
@@ -4584,7 +4604,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         (s.skyParity&&(worldLighting||(s.staticShadows&&outdoorFog)))?
         tracked():NorthlightWeather::State{};
     const auto climate=NorthlightWeatherEffects::derive(trackedWeather,1,s.rainFog);
-    nlvk::SkyFrame skyFrame=s.skyParity?resolveLayerSkyFrame(dev,state,s,NorthlightWeather::stormWeight(trackedWeather,s.weather)):nlvk::SkyFrame{};
+    if(s.skyParity&&!resolveEarly)skyFrame=resolveLayerSkyFrame(dev,state,s,NorthlightWeather::stormWeight(trackedWeather,s.weather));
     const double skyNowSec=GetTickCount64()*.001;
     if(s.skyParity&&skyFrame.valid)pollSkyVisibility(dev,skyFrame,skyNowSec,NorthlightWeather::stormWeight(trackedWeather,s.weather&&s.rainFog));
     const bool shadowSourceReady=s.skyParity&&skyFrame.valid?(skyFrame.sourceActive[0]||skyFrame.sourceActive[1]):(state.lightDirection[2]>.15f);
@@ -4905,15 +4925,21 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         record(cb,"NORTHLIGHT_SKY_CLOUDS_PASS");
     }
     shotStage(3);
+    bool authoredFogDrawn=false;
     if(atmosphere.valid&&!r.broken&&!r.missing&&drawWorldFog(dev,cb,*f,state,s,atmosphere,receivers,*effect,sunShadows,
                                                          climate,!underwater&&submerged.depth<=0.f,orbit,ridgeApplied,
                                                          localFog?&lampField:nullptr,fog,&skyFrame,
                                                          shafts.cloud,&lampScaled)){
         if(lampField){
-            lampProfile=fog?&lampScaled:&atmosphere;
             lampMedium.night=NorthlightRegionalFog::nightFactor(state.dayFraction);
+            if(!fog){
+                lampScaled=atmosphere;
+                NorthlightImportedFog::scaleLayers(lampScaled,NorthlightImportedFog::Medium{1.f,1.f,1.f},1.f-lampMedium.night);
+            }
+            lampProfile=&lampScaled;
         }
         if(!dev->worldFogActive.exchange(true))logf("WORLDFOG active map=%s ground=%.2f weather=%.3f",state.map,state.fogGround,fogStorm);
+        authoredFogDrawn=true;
         record(cb,"NORTHLIGHT_WORLD_FOG_PASS");
     }
     shotStage(4);
@@ -4948,7 +4974,9 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         record(cb,"NORTHLIGHT_SOLAR_VEIL_PASS");
     }
     shotStage(6);
-    if(matchedGlow.texture)compositeContactBloom(dev,cb,*f,matchedGlow,s);
+    const bool bloomDrawn=matchedGlow.texture&&compositeContactBloom(dev,cb,*f,matchedGlow,s);
+    if(NorthlightImportedFog::ownsWorldGlow(!fullSdr,authoredFogDrawn,bloomDrawn))
+        dev->worldGlowFrame.store(worldFrame(),std::memory_order_relaxed);
     shotStage(7);
     if(appearanceWanted)drawStockRegionalAppearance(dev,cb,pass,world,state,s,skyFrame,fullSdr,f,false);
     if(!s.shimmer.lava||(s.shimmerModels&&s.shimmerModels->lavaDistance<=0))lava=nullptr;
@@ -5821,12 +5849,22 @@ void prepareDrawDepth(Device* dev,VkCommandBuffer cb){
     boundModelEffect=boundClass==nlvk::DrawClass::Model&&!boundFogSource&&
         mask!=dev->maskVariants.end()&&mask->second.kind==MaskKind::Effect;
 }
+// Keep the game blur targets and all other post effects (including
+// FFXGlowWave). Only the proven full-screen combine can double the bloom.
+bool skipWorldGlow(Device* dev,uint32_t count,uint32_t instances){
+    if(instances!=1||(count!=4&&count!=6)||dev->worldGlowFrame.load(std::memory_order_relaxed)!=worldFrame())return false;
+    {std::shared_lock<std::shared_mutex> lock(classLock);
+     if(!dev->worldGlowPipelines.count(boundPipeline))return false;}
+    if(!dev->reportedWorldGlow.exchange(true))logf("CONTACTBLOOM authored fog owns SDR world bloom");
+    return true;
+}
 #define NL_DRAW_GATE(cb) nlvk::DrawClass cls;const bool keep=drawAllowed(cb,&cls)
 #define NL_CLASS_TEXT fmt(" class=%s%s",nlvk::drawClassName(cls),keep?"":" HIDDEN")
 VKAPI_ATTR void VKAPI_CALL CmdDraw(VkCommandBuffer cb,uint32_t v,uint32_t inst,uint32_t fv,uint32_t fi){
     Device* dev=deviceOf(cb);
     prepareDrawDepth(deviceOf(cb),cb);
     NL_DRAW_GATE(cb);
+    if(keep&&cls==nlvk::DrawClass::PostFx&&skipWorldGlow(dev,v,inst))return;
     if(keep&&cls==nlvk::DrawClass::Weather&&inst==1&&dev->host.splashFormat&&tideglassFamilyOn())
         captureTideglassSplashes(dev,cb,v,fv,fi);
     if(keep&&cls==nlvk::DrawClass::Liquid)captureDirectWater(dev,cb);
@@ -5854,6 +5892,7 @@ VKAPI_ATTR void VKAPI_CALL CmdDrawIndexed(VkCommandBuffer cb,uint32_t n,uint32_t
     prepareDrawDepth(deviceOf(cb),cb);
     NL_DRAW_GATE(cb);
     if(keep&&cls==nlvk::DrawClass::Liquid)captureDirectWater(dev,cb);
+    if(keep&&cls==nlvk::DrawClass::PostFx&&skipWorldGlow(dev,n,inst))return;
     lightprobe::draw(dev,cb,true,n,fi,vo,finst);
     if(boundFogSource&&boundCb==cb){
         noteFogDraw(dev,finst);
