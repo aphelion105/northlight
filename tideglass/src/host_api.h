@@ -74,6 +74,7 @@ enum WaterHostPass : uint32_t
     WaterHostCausticBounce,
     WaterHostCausticLight,
     WaterHostWantsUnderwaterShadows, // Optional query before supplying maps to WorldDone.
+    WaterHostHasCausticDetail, // Accepts the fine-map tail and shadowed surface input.
 };
 // Native is the default each frame. Enhanced coverage must be confirmed by the
 // host for this exact frame; DLL presence is never a readiness signal.
@@ -146,6 +147,14 @@ struct WaterHostCausticResources
     IDirect3DTexture9 *nearMap, *farMap, *effects, *rainMask;
     float projection[6][4];
     uint32_t nameStencil, emission;
+    // Optional tail, queried before submitting to an older core.
+    IDirect3DTexture9* actorMap;
+    float actorProjection[3][4];
+};
+struct WaterHostShadowedSurface
+{
+    WaterHostLightingResources lighting;
+    const WaterHostCausticResources* shadows;
 };
 struct WaterHostAPI
 {

@@ -541,7 +541,10 @@ int DrawPass(WaterHostContext* context, WaterHostStamp stamp, WaterHostPass pass
     return Boundary([&] {
         const bool puddles = pass == WaterHostPuddles && resources && resources->size == sizeof(WaterHostPuddleResources);
         const bool caustics = (pass == WaterHostCausticBounce || pass == WaterHostWorldDone) &&
-            resources && resources->size == sizeof(WaterHostCausticResources);
+            resources && (resources->size == sizeof(WaterHostCausticResources) ||
+                          resources->size == offsetof(WaterHostCausticResources, actorMap));
+        const bool bed = pass == WaterHostCompositeWater && resources &&
+                         resources->size == sizeof(WaterHostShadowedSurface);
         if (!Current(context, stamp)) return 0;
         if (pass == WaterHostCausticLight) {
             if (!resources || resources->size != sizeof(WaterHostCausticLightResources)) return 0;
@@ -551,9 +554,11 @@ int DrawPass(WaterHostContext* context, WaterHostStamp stamp, WaterHostPass pass
             context->causticLight[1] = light.moon;
             return 1;
         }
-        if (!puddles && !caustics && !ResourcesSize(resources)) return 0;
+        if (!puddles && !caustics && !bed && !ResourcesSize(resources)) return 0;
+        if (pass == WaterHostHasCausticDetail) return 1;
         auto input = LiquidInputs(context);
         if (caustics) input.caustics = reinterpret_cast<const WaterHostCausticResources*>(resources);
+        if (bed) input.caustics = reinterpret_cast<const WaterHostShadowedSurface*>(resources)->shadows;
         if (puddles) input.puddles = reinterpret_cast<const WaterHostPuddleResources*>(resources);
         const auto& cfg = context->config.Get();
         if(pass==WaterHostWorldDone&&cfg.traceLiquids){
@@ -602,7 +607,7 @@ int DrawPass(WaterHostContext* context, WaterHostStamp stamp, WaterHostPass pass
             resources->size >= sizeof(*resources) ? resources->surfaceVisibility : nullptr, stencilBit,
             resources->size >= sizeof(WaterHostSurfaceResources) ?
                 reinterpret_cast<const WaterHostSurfaceResources*>(resources)->opaqueDepth : nullptr,
-            resources->size == sizeof(WaterHostLightingResources) ?
+            (bed || resources->size == sizeof(WaterHostLightingResources)) ?
                 reinterpret_cast<const WaterHostLightingResources*>(resources)->diffuse : nullptr); break;
         case WaterHostWorldDone: result = session.Render(d, t, z, input, cfg, stencilBit); session.CaptureFinished(d); break;
         default: break;

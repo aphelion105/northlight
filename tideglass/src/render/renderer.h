@@ -173,6 +173,8 @@ private:
     std::vector<const ShaderProgram*> m_failedShaders;
     bool m_ringShaderFailed = false;
     bool EnsureStateBlock(IDirect3DDevice9* dev);
+    IDirect3DTexture9* ResolveCausticVisibility(IDirect3DDevice9* dev, IDirect3DTexture9* depth,
+        const FrameInputs& in, const float (&frame)[9][4]);
     bool EnsureSnapshotTarget(IDirect3DDevice9* dev, UINT width, UINT height);
     bool EnsureSceneTargets(IDirect3DDevice9* dev, const D3DSURFACE_DESC& desc);
     // Deferred composites need the scene after models/water, while underwater keeps the original pre-liquid scene.
@@ -386,6 +388,8 @@ private:
     IDirect3DPixelShader9* m_aoPs = nullptr;
     IDirect3DPixelShader9* m_aoBlurPs = nullptr;
     IDirect3DPixelShader9* m_causticPs = nullptr;
+    IDirect3DPixelShader9* m_causticVisibilityPs = nullptr;
+    IDirect3DTexture9* m_causticVisibility = nullptr;
     IDirect3DPixelShader9* m_puddlePs = nullptr;
     IDirect3DPixelShader9* m_ringPs = nullptr;
     IDirect3DPixelShader9* m_reflectionSceneryPs = nullptr;

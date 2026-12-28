@@ -2631,6 +2631,11 @@ private:
         maps.farMap=directionalMapReady(slot+1)?directionalMaps.current(slot+1).texture:nullptr;
         for(unsigned i=0;i<(maps.farMap?2u:1u);++i)
             NorthlightCaustics::projection(maps.projection+3*i,sourceMatrices[source][i],context.camera);
+        maps.base.size=sizeof(maps);
+        if(quality.actorShadows&&quality.actorShadowDetail&&actorValid[source]&&actorCasterCount[source]&&actorMaps.ready(source)){
+            maps.actorMap=actorMaps.depth(source).texture;
+            NorthlightCaustics::actorProjection(maps.actorProjection,actorMatrices[source],context.camera);
+        }
         return true;
     }
 public:
@@ -4943,7 +4948,7 @@ public:
     // removal smoothing and WorldComposite. Null: the proxy composited already (neutral s10).
     bool render(IDirect3DSurface9* targetSurface,IDirect3DTexture9* depth,UINT w,UINT h,D3DFORMAT fmt,float nearZ,float farZ,float minZ,float maxZ,int debug,NorthlightGpuProfile* profile,IDirect3DTexture9* waterMask,IDirect3DTexture9* foldScene=nullptr,IDirect3DTexture9* foldAO=nullptr,unsigned rendererFrame=0,IDirect3DTexture9* hdrBase=nullptr,bool hdrBaseEncoded=false,bool hdrCombineAllowed=true,bool hdrSkyBase=false,bool foldAOAlphaNeutral=false,const SavedState* enclosingState=nullptr,const std::string* lightHistoryAudit=nullptr,IDirect3DTexture9* waterDiffuse=nullptr
 #ifdef NORTHLIGHT_WATER
-                ,const std::function<bool(const WaterHostCausticResources*)>& prepareHdrWater={}
+                ,const std::function<bool(const WaterHostCausticResources*,IDirect3DTexture9*&)>& prepareHdrWater={}
 #endif
                 ){
         if(updateFrame)++updateFrame->n[Updates::WorldCalls];
@@ -5273,7 +5278,7 @@ public:
         if(prepareHdrWater){
             WaterHostCausticResources maps{};
             const bool available=fogShadowMapsReady&&debug==0&&gatherCausticMaps(maps);
-            if(!prepareHdrWater(available?&maps:nullptr))return false;
+            if(!prepareHdrWater(available?&maps:nullptr,waterDiffuse))return false;
         }
 #endif
         double lightingSetupMs[4]={},spellFitMs=0,spellJoinMs=0;bool spellWorker=false;

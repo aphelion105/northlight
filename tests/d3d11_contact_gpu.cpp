@@ -1368,7 +1368,7 @@ static void testTerrainPuddles(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Cont
     constexpr float alpha=77.f/255.f;
     const float clear[]={128.f/255.f,128.f/255.f,128.f/255.f,alpha};
     const D3D11_VIEWPORT viewport{0,0,float(w),float(h),0,1};
-    auto measure=[&](float wetness,ID3D11ShaderResourceView *shadow=nullptr) {
+    auto measure=[&](float wetness,ID3D11ShaderResourceView *shadow=nullptr,ID3D11ShaderResourceView *actor=nullptr) {
         ctx->ClearRenderTargetView(out.rtv.Get(),clear);
         c[42][0]=wetness;c[42][1]=wetness;c[42][2]=1;
         ctx->UpdateSubresource(renderer.constants.Get(),0,nullptr,c,0,0);
@@ -1376,6 +1376,7 @@ static void testTerrainPuddles(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Cont
         ID3D11ShaderResourceView *inputs[29]={depth.srv.Get(),depth.srv.Get(),scene.srv.Get()};inputs[7]=ground.srv.Get();
         inputs[3]=shadow;
         shader.bind(ctx,inputs);
+        ctx->PSSetShaderResources(32,1,&actor);
         ID3D11SamplerState *samplers[16];std::fill_n(samplers,16,renderer.point.Get());ctx->PSSetSamplers(0,16,samplers);
         ctx->RSSetViewports(1,&viewport);ctx->OMSetRenderTargets(1,out.rtv.GetAddressOf(),nullptr);
         ctx->OMSetBlendState(rgb.Get(),nullptr,~0u);ctx->VSSetShader(renderer.vs.Get(),nullptr,0);
@@ -1416,6 +1417,16 @@ static void testTerrainPuddles(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Cont
     std::printf("Caustic bounce: %u pier pixels lit by offscreen water\n",lit);
     check(lit>32,"Offscreen water lights the pier");
     check(!measure(0,ground.srv.Get()),"Shadowed water cannot light the pier");
+    Texture actor;
+    check(actor.create(dev,1024,1024,DXGI_FORMAT_R32_FLOAT,DXGI_FORMAT_R32_FLOAT,{1,0},true),"Fine caustic caster");
+    std::memcpy(c+187,c+58,3*sizeof(c[0]));
+    c[186][1]=-1;
+    const float blocked[4]={},open[4]={1,1,1,1};
+    ctx->ClearRenderTargetView(actor.rtv.Get(),blocked);
+    check(!measure(0,depth.srv.Get(),actor.srv.Get()),"Fine actors shade the pier");
+    ctx->ClearRenderTargetView(actor.rtv.Get(),open);
+    check(measure(0,depth.srv.Get(),actor.srv.Get())==lit,"Empty fine map leaves the pier lit");
+    c[186][1]=0;
     const float dryCell[]={4,1,3.8f,1};
     ctx->UpdateSubresource(ground.texture.Get(),0,nullptr,dryCell,sizeof dryCell,0);
     check(!measure(0,depth.srv.Get()),"Water below the ground cannot light the pier");

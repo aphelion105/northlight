@@ -48,7 +48,7 @@ inline bool FilteredWaterMaterial(const Config& cfg, bool environmentAvailable)
 }
 
 constexpr UINT kGameFogRegister = WATER_SLOT_cGameFog, kWaveMomentSamplesRegister = WATER_SLOT_cWaveMomentSamples, kSurfaceVisibilityRegister = WATER_SLOT_cSurfaceVisibility;
-inline bool BindWaterControls(IDirect3DDevice9* dev, const Config& cfg, const FrameInputs& in, bool environmentAvailable, bool momentsAvailable = false, bool surfaceVisibilityAvailable = false, bool hasIndoorWater = false)
+inline bool BindWaterControls(IDirect3DDevice9* dev, const Config& cfg, const FrameInputs& in, bool environmentAvailable, bool momentsAvailable = false, bool surfaceVisibilityAvailable = false, bool hasIndoorWater = false, bool bedVisibility = false)
 {
     const float controls[4] = {static_cast<float>(cfg.refractionDebug), cfg.waterSceneExposure,
                                (FilteredWaterMaterial(cfg, environmentAvailable) ? 4.f : 0.f) +
@@ -60,7 +60,7 @@ inline bool BindWaterControls(IDirect3DDevice9* dev, const Config& cfg, const Fr
     float gameFog[4];
     water::SurfaceFog{in.fogStart, in.fogEnd, in.fogPower}.controls(cfg, gameFog);
     const float samples[4] = {cfg.waterWaveMomentSamples * 0.5f, cfg.waveCrestShape, 0.f, 0.f};
-    const float visibility[4] = {surfaceVisibilityAvailable ? 1.f : 0.f, hasIndoorWater ? 1.f : 0.f, 0.f, 0.f};
+    const float visibility[4] = {surfaceVisibilityAvailable ? 1.f : 0.f, hasIndoorWater ? 1.f : 0.f, bedVisibility ? 1.f : 0.f, 0.f};
     return SUCCEEDED(dev->SetPixelShaderConstantF(kWaterDebugRegister, controls, 1)) &&
            SUCCEEDED(dev->SetPixelShaderConstantF(kGameFogRegister, gameFog, 1)) &&
            SUCCEEDED(dev->SetPixelShaderConstantF(kWaveMomentSamplesRegister, samples, 1)) &&
