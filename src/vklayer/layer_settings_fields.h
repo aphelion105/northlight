@@ -31,7 +31,6 @@ inline const std::map<std::string, nlvk::Family>& gated() {
         {"FarShadowInterval", F::Shadows}, {"NearShadowInterval", F::Shadows}, {"ShadowPivotCorrection", F::Shadows}, {"ActorShadowDetail", F::Shadows},
         {"ActorShadowRadius", F::Shadows}, {"ActorShadowBudgetMiB", F::Shadows}, {"ActorShadowCpuMs", F::Shadows}, {"MinSkinnedTriangles", F::Shadows},
         {"BlobShadows", F::Shadows}, {"BlobShadowStrength", F::Shadows}, {"DisableOriginalTerrainShadows", F::Shadows}, {"terrain_radius", F::Shadows},
-#ifdef NORTHLIGHT_OVERLAY_VULKAN
         {"HeatShimmerCampfires", F::Lights},
         {"HeatShimmerForges", F::Lights},
         {"HeatShimmerBonfires", F::Lights},
@@ -39,7 +38,6 @@ inline const std::map<std::string, nlvk::Family>& gated() {
         {"HeatShimmerVolcanic", F::Lights},
         {"HeatShimmerBraziers", F::Lights},
         {"HeatShimmerLava", F::Tideglass},
-#endif
         {"LocalLights", F::Lights}, {"LocalLightLimit", F::Lights}, {"EquipmentLights", F::Lights}, {"AttachedLightShadows", F::Lights},
         {"AttachedShadowInner", F::Lights}, {"PointShadows", F::Lights}, {"PointShadowLimit", F::Lights}, {"PointShadowDistance", F::Lights},
         {"PointShadowRefreshMs", F::Lights}, {"PointShadowFacesPerFrame", F::Lights}, {"PointShadowAdaptiveRefresh", F::Lights},

@@ -10242,7 +10242,7 @@ index c2e877f..b7a4458 100644
      DayNight::RenderGlares();
      PlayerNameUpdateLate();
      // Not in the original binary: Azeroth Remastered's bloom and sun rays, then colour grading, over the finished
-@@ -1830,6 +2014,20 @@ void CGWorldFrame::OnWorldRender() {
+@@ -1830,6 +2014,21 @@ void CGWorldFrame::OnWorldRender() {
      HD::Bloom::World();
      HD::Grade::World();
      HD::Frame::Close();
@@ -10254,6 +10254,7 @@ index c2e877f..b7a4458 100644
 +    NorthlightVulkan::DrawBloom();
 +    if (api == GxApi_Vulkan) {
 +        NorthlightVulkan::DrawTideglassAntialiasing(liquidBank);
++        if (!cameraSubmerged) NorthlightVulkan::DrawHeatShimmer();
 +        NorthlightVulkan::CaptureWeatherDiagnostic("weather-before-lens");
 +        NorthlightVulkan::DrawWeatherLens(cameraSubmerged);
 +        NorthlightVulkan::CaptureWeatherDiagnostic("weather-after-lens");
@@ -10263,7 +10264,7 @@ index c2e877f..b7a4458 100644
  
      if (CWorld::enables & 0x20000000) {
          GxMasterEnableSet(GxMasterEnable_PolygonFill, 1);
-@@ -2173,6 +2371,10 @@ void CGWorldFrame::RenderWorld(void* param) {
+@@ -2173,6 +2372,10 @@ void CGWorldFrame::RenderWorld(void* param) {
  
      // Not in the original: the world is drawn and the device still holds the world camera.
      sExtensionMgr->OnWorldRendered();
@@ -10278,7 +10279,7 @@ diff --git a/WoW/Source/WorldClient/CMakeLists.txt b/WoW/Source/WorldClient/CMak
 index e92fb9f..5881d2c 100644
 --- a/WoW/Source/WorldClient/CMakeLists.txt
 +++ b/WoW/Source/WorldClient/CMakeLists.txt
-@@ -13,3 +13,176 @@ target_link_libraries(WorldClient
+@@ -13,3 +13,178 @@ target_link_libraries(WorldClient
      PRIVATE
          Extension
  )
@@ -10375,6 +10376,8 @@ index e92fb9f..5881d2c 100644
 +            "${NORTHLIGHT_SOURCE_DIR}/scripts/integrations/wowdecomp/shaders/StaticSunMerge.frag"
 +            "${NORTHLIGHT_SOURCE_DIR}/scripts/integrations/wowdecomp/shaders/StaticSunComposite.frag"
 +            "${NORTHLIGHT_SOURCE_DIR}/shaders/contact_shadows.hlsli"
++            "${NORTHLIGHT_SOURCE_DIR}/shaders/heat_shimmer.hlsli"
++            "${NORTHLIGHT_SOURCE_DIR}/scripts/integrations/wowdecomp/shaders/NativeHeatShimmer.frag"
 +            "${NORTHLIGHT_SOURCE_DIR}/shaders/point_shadow_taps.hlsli" "${NORTHLIGHT_SOURCE_DIR}/shaders/world_effects_shadow_kernel.hlsl"
 +            "${NORTHLIGHT_SOURCE_DIR}/scripts/integrations/wowdecomp/shaders/PointShadowFaces.glsl"
 +            "${NORTHLIGHT_SOURCE_DIR}/scripts/integrations/wowdecomp/shaders/PointShadow.vert"
@@ -14666,7 +14669,7 @@ new file mode 100644
 index 0000000..b41921f
 --- /dev/null
 +++ b/WoW/Source/WorldClient/Northlight/VulkanEffects.cpp
-@@ -0,0 +1,6307 @@
+@@ -0,0 +1,6341 @@
 +#ifdef WOWDECOMP_NORTHLIGHT
 +#include "color_transfer.h"
 +#include "benchmark_present_windows.h"
@@ -14814,7 +14817,7 @@ index 0000000..b41921f
 +    NORTHLIGHT_MODULE(RegionalFog), NORTHLIGHT_MODULE(RegionalFogComposite),
 +    NORTHLIGHT_MODULE(LocalFog), NORTHLIGHT_MODULE(LocalFogComposite),
 +    NORTHLIGHT_MODULE(TideglassUnderwater),
-+    NORTHLIGHT_MODULE(WeatherLensParticle), NORTHLIGHT_MODULE(WeatherLensVertex), NORTHLIGHT_MODULE(FrostVignette),
++    NORTHLIGHT_MODULE(HeatShimmer), NORTHLIGHT_MODULE(WeatherLensParticle), NORTHLIGHT_MODULE(WeatherLensVertex), NORTHLIGHT_MODULE(FrostVignette),
 +    NORTHLIGHT_MODULE(StaticSunMap), NORTHLIGHT_MODULE(StaticSunMapVertex), NORTHLIGHT_MODULE(StaticSunMerge),
 +    NORTHLIGHT_MODULE(StaticSunComposite), NORTHLIGHT_MODULE(StaticSunVisibility),
 +    NORTHLIGHT_MODULE(PointShadowVertex), NORTHLIGHT_MODULE(PointTransmissionVertex), NORTHLIGHT_MODULE(PointTransmission),
@@ -14872,7 +14875,7 @@ index 0000000..b41921f
 +enum PassIndex { SampleAO, FilterAO, ApplyAO, SampleBloom, ApplyBloom, ApplyHaze, SampleNormals, ShowNormals,
 +                 ShowSunShadows, SampleProbeGI, ApplyProbeGI, SampleMaterialProbeGI, ResolveProbeGI, ResolveMaterialProbeGI,
 +                 SampleRegionalFog, ApplyRegionalFog, SampleLocalFog, ApplyLocalFog, ApplyUnderwater,
-+                 ApplyWeatherLens, WeatherLensVertices, ApplyFrost, RenderStaticSun, StaticSunVertices, MergeStaticSun, ApplyStaticSun, ResolveStaticSunVisibility,
++                 ApplyHeatShimmer, ApplyWeatherLens, WeatherLensVertices, ApplyFrost, RenderStaticSun, StaticSunVertices, MergeStaticSun, ApplyStaticSun, ResolveStaticSunVisibility,
 +                 PointShadowVertices, PointTransmissionVertices, RenderPointTransmission,
 +                 ApplyPointLighting, ApplyPointLightingMaterial, SampleAtmosphere, ApplyAtmosphere, ApplySandCoating, MenuSnowQuality, MenuSnowPerformance,
 +                 ApplyWater, ApplySlime, BakeLiquidNoise, BakeFoamPoints,
@@ -15008,7 +15011,7 @@ index 0000000..b41921f
 +    GxEffects::Texture* opaqueDepth = nullptr;
 +    NorthlightTideglassX64::ReflectionLevels levels[2];
 +    unsigned banks = 0;
-+    bool pendingSlime = false;
++    bool pendingSlime = false, shadedMagma = false;
 +};
 +constexpr unsigned slimeSceneDepthSlot = 10; // A free sampler in both deferred slime programs.
 +
@@ -18458,6 +18461,7 @@ index 0000000..b41921f
 +    params[1] = 0.0f;
 +    if (!pass.program || !device.Draw(pass)) return;
 +
++    state.liquid.shadedMagma = true;
 +    pass.program = Program(device, ApplyMagmaGlow);
 +    pass.textures[2] = {capture.background, nullptr, true};
 +    pass.textures[3] = {magma.halo, nullptr, true, false, true};
@@ -19851,6 +19855,7 @@ index 0000000..b41921f
 +    glareHazeBand = 0.0f;
 +    state.underwaterBank = -1;
 +    state.liquid.banks = state.previousSlime.banks = 0;
++    state.liquid.shadedMagma = state.previousSlime.shadedMagma = false;
 +    tideglassLiquidSeen = false;
 +    state.liquid.pendingSlime = state.previousSlime.pendingSlime = false;
 +#ifdef NORTHLIGHT_TIDEGLASS_020
@@ -19897,6 +19902,7 @@ index 0000000..b41921f
 +    if (!device) return false;
 +    // Opaque and transparent liquids reuse the same capture unless a later slime pass still needs it.
 +    if (state.liquid.pendingSlime) std::swap(state.liquid, state.previousSlime);
++    state.liquid.shadedMagma = false;
 +    state.liquid.banks = 0;
 +    state.liquid.pendingSlime = false;
 +    if (!state.liquid.mask)
@@ -20886,6 +20892,37 @@ index 0000000..b41921f
 +}
 +}
 +
++void NorthlightVulkan::DrawHeatShimmer() {
++    if (!EffectsEnabled() || !CMap::mapName[0] || InspectionView() != WorldView::SceneView ||
++        OptionCVars::Bool(viewNormals, false) || OptionCVars::Bool(viewSunShadows, false) ||
++        OptionCVars::Bool(viewProbeGI, false)) return;
++    const auto options = NorthlightHeat::options(quality);
++    const auto* models = HeatModels();
++    const auto& liquid = state.liquid.shadedMagma ? state.liquid : state.previousSlime;
++    auto* lava = options.lava && liquid.shadedMagma ? liquid.mask : nullptr;
++    if (!lava && (!models || !options.fires())) return;
++    auto* device = Prepare();
++    float c[WorldRegisterRows][4] = {};
++    if (!device || !WorldCamera(c)) return;
++    const auto view = NorthlightLocalLightScissor::view(c[3], c[1], c[0][2], NorthlightAtmosphere::LampNear,
++                                                       state.width, state.height);
++    static const double start = WeatherTime();
++    NorthlightHeat::Frame heat(view, c[0][2], c[0][3], c[1][3], c[1][3] + 1.0f / c[2][0],
++                               float(WeatherTime() - start), lava != nullptr, models);
++    const bool lights = quality.localLights && quality.localLightLimit && OptionCVars::Bool(pointLights, false);
++    heat.add(models, options, CMap::mapName, lights ? HeatFires(CMap::mapName) : nullptr);
++    if (!heat.active() || !CopyWorld(*device)) return;
++    GxEffects::Pass pass;
++    pass.program = Program(*device, ApplyHeatShimmer);
++    pass.textures[0] = {state.scene, nullptr, true};
++    pass.textures[1].texture = state.depth;
++    pass.textures[2].texture = lava ? lava : state.scene;
++    pass.constants = heat.data;
++    pass.constantRows = std::size(heat.data);
++    pass.writeMask = 0x7;
++    if (pass.program) device->Draw(pass);
++}
++
 +void NorthlightVulkan::DrawWeatherLens(bool submerged) {
 +    const auto& weather = atmosphereWeather.state();
 +    if (submerged || !quality.weather || !OptionCVars::Bool(weatherLens, false) || weather.blend <= 0.0f ||
@@ -20979,7 +21016,7 @@ new file mode 100644
 index 0000000..8dd5b94
 --- /dev/null
 +++ b/WoW/Source/WorldClient/Northlight/VulkanEffects.h
-@@ -0,0 +1,76 @@
+@@ -0,0 +1,77 @@
 +#pragma once
 +
 +#include <cstdint>
@@ -21038,6 +21075,7 @@ index 0000000..8dd5b94
 +void DrawUnderwater(int liquidBank, float liquidDepth);
 +void DrawTideglassAntialiasing(int cameraBank);
 +void DrawBloom();
++void DrawHeatShimmer();
 +void DrawWeatherLens(bool submerged);
 +void CaptureWeatherDiagnostic(const char* name);
 +bool DrawMenuBackdrop(CSimpleModel& frame);
@@ -23710,7 +23748,7 @@ new file mode 100644
 index 0000000..f7fa842
 --- /dev/null
 +++ b/WoW/Source/WorldClient/Northlight/VulkanPointLights.cpp
-@@ -0,0 +1,1069 @@
+@@ -0,0 +1,1083 @@
 +#ifdef WOWDECOMP_NORTHLIGHT
 +#include "WoW/Source/WorldClient/Northlight/VulkanPointLights.h"
 +#include "WoW/Source/WorldClient/Northlight/VulkanStaticSun.h"
@@ -23796,6 +23834,7 @@ index 0000000..f7fa842
 +    const char* status = "light cache unavailable";
 +    std::vector<Lighting::Light> fixtureSources;
 +    std::vector<AuthoredNativeLight> nativeFixtures;
++    NorthlightHeat::Fires heatFires;
 +};
 +
 +LightSet LoadPoints(Region region) {
@@ -23806,11 +23845,15 @@ index 0000000..f7fa842
 +    static NorthlightLightAttachments::Cache parentAttachments("../world-cache/lights");
 +    const float origin[]{region.cell[0] * CellSize, region.cell[1] * CellSize, region.cell[2] * CellSize};
 +    std::vector<Lighting::Light> points;
-+    const bool local = cache.loadLights(region.map, origin, 96.0f, points);
-+    if (!local && !parent.loadLights(region.map, origin, 96.0f, points))
++    const auto* models = NorthlightVulkan::HeatModels();
++    const float range = models ? std::max(96.0f, models->catalogueDistance + CellSize) : 96.0f;
++    const bool local = cache.loadLights(region.map, origin, range, points);
++    if (!local && !parent.loadLights(region.map, origin, range, points))
 +        return {std::move(region), {}, "light cache unavailable"};
 +
 +    std::vector<AuthoredNativeLight> native;
++    static NorthlightHeat::Catalogue catalogue;
++    auto fires = catalogue.select(models, local ? "world-cache/lights" : "../world-cache/lights", region.map, points);
 +    const auto proofs = (local ? attachments : parentAttachments).load(region.map);
 +    if (proofs) {
 +        std::map<uint64_t, const Lighting::Light*> byId;
@@ -23830,7 +23873,7 @@ index 0000000..f7fa842
 +    auto selected = Selection::select(points, origin, region.limit);
 +    const char* status = selected.count ? "active" : "no nearby local lights";
 +    std::vector<Lighting::Light> visible(selected.sources.begin(), selected.sources.begin() + selected.count);
-+    return {std::move(region), std::move(selected), status, std::move(visible), std::move(native)};
++    return {std::move(region), std::move(selected), status, std::move(visible), std::move(native), std::move(fires)};
 +}
 +
 +std::future<LightSet> pending;
@@ -24702,6 +24745,15 @@ index 0000000..f7fa842
 +    return combined;
 +}
 +
++const NorthlightHeat::Models* NorthlightVulkan::HeatModels() {
++    static const auto models = NorthlightHeat::loadModels(".");
++    return models.get();
++}
++
++const NorthlightHeat::Fires* NorthlightVulkan::HeatFires(const char* map) {
++    return map && resident.region.map == map ? &resident.heatFires : nullptr;
++}
++
 +float NorthlightVulkan::WeatherLensHeat(const char* map, const C3Vector& camera, const C3Vector& player) {
 +    auto* scene = World::s_m2Scene;
 +    if (!map || resident.region.map != map || !scene) return 0.0f;
@@ -24785,7 +24837,7 @@ new file mode 100644
 index 0000000..dde2a60
 --- /dev/null
 +++ b/WoW/Source/WorldClient/Northlight/VulkanPointLights.h
-@@ -0,0 +1,70 @@
+@@ -0,0 +1,73 @@
 +#pragma once
 +
 +#include <array>
@@ -24793,6 +24845,7 @@ index 0000000..dde2a60
 +#include <cstdint>
 +#include "Engine/Source/Gx/GxNativeLights.h"
 +#include "local_light_selection.h"
++#include "heat_shimmer.h"
 +
 +class CGxTex;
 +class C3Vector;
@@ -24854,6 +24907,8 @@ index 0000000..dde2a60
 +                                   const C3Vector& focus, const C3Vector& eye, bool particlesReady, unsigned nativeMask);
 +GxEffects::Texture* PointLightParameters(GxEffects::Device& device, const PointLights& lights);
 +NorthlightLocalLightSelection::Batch<4> WaterLampSamples(const char* map, const C3Vector& eye, unsigned limit);
++const NorthlightHeat::Models* HeatModels();
++const NorthlightHeat::Fires* HeatFires(const char* map);
 +float WeatherLensHeat(const char* map, const C3Vector& camera, const C3Vector& player);
 +}
 diff --git a/WoW/Source/WorldClient/Northlight/VulkanProbeActors.cpp b/WoW/Source/WorldClient/Northlight/VulkanProbeActors.cpp

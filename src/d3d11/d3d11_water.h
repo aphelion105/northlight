@@ -34,6 +34,7 @@
 
 namespace nl11 {
 struct LiquidTargets {
+    Texture magmaDepth;
     Texture coverage,nearest,before,after,detail,slopes,shaded;
     Texture reflection,hit,shoreReflection;
     Texture halo,haloSamples,medium,mediumScratch;
@@ -289,7 +290,7 @@ struct Water {
                  const std::shared_ptr<const NorthlightGI::BVH> &geometry={},const float (*skyPalette)[3]=nullptr,
                  const NorthlightWeather::State &weather={},
                  const std::shared_ptr<const NorthlightGI::BVH> &moving={},const LampConstants *selected=nullptr,
-                 bool magmaWritesDepth=false) {
+                 bool magmaWritesDepth=false,bool *heatMask=nullptr) {
         const auto &cfg=settings.Get();
         mirroredFrame=foggedSurface=filteredSurface=underwaterFoamApplied=false;
         underwaterAirWeight=0;
@@ -570,6 +571,16 @@ struct Water {
             for (int i=0;i<5;++i) inputs[19+i]=lava.layers[i].srv.Get();
             lava.bindSamplers(ctx);
             lavaProgram.bind(ctx,inputs);
+            // Preserve only fragments accepted by the lava shader. Other liquid
+            // batches reuse coverage before the final world image is ready.
+            auto &mask=targets.magmaDepth;
+            if (heatMask && (mask.rtv || mask.create(dev,targets.w,targets.h,DXGI_FORMAT_R32_FLOAT,DXGI_FORMAT_R32_FLOAT,{1,0},true))) {
+                const float farPlane[]={1,1,1,1};
+                if (!*heatMask) ctx->ClearRenderTargetView(mask.rtv.Get(),farPlane);
+                ID3D11RenderTargetView *outputs[]={output,mask.rtv.Get()};
+                ctx->OMSetRenderTargets(2,outputs,nullptr);
+                *heatMask=true;
+            }
         } else {
             auto &standard=slime?slimeProgram:moments?waves.moments:surface;
             auto &highlight=slime?slimeFine:moments?waves.fine:fine;

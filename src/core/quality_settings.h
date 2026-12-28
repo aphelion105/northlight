@@ -170,17 +170,9 @@ struct Settings {
     unsigned autoNormalFilter=1;
     unsigned coldLampBounds=0;
     unsigned modelNormalSampleGrid=0;
-#ifdef NORTHLIGHT_OVERLAY_VULKAN
     unsigned heatShimmerCampfires=1,heatShimmerForges=1,heatShimmerBonfires=1,heatShimmerBurningScenery=1;
     unsigned heatShimmerVolcanic=1,heatShimmerBraziers=1,heatShimmerLava=1;
-    std::array<char,149> origin=[]{
-        std::array<char,149> values{};
-        values.fill('d');
-        return values;
-    }();
-#else
-    char origin[142]={'d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d'};
-#endif
+    char origin[149]={'d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d'};
 };
 struct Key {
     const char* name;unsigned Settings::*field=nullptr;int Settings::*signedField=nullptr;
@@ -334,9 +326,13 @@ inline const Key Keys[]={
     {"QaSceneCapture",&Settings::qaSceneCapture,0,1,{0,0,0}},
     {"PointLightFogScatter",&Settings::pointLightFogScatter,0,200,{100,100,100}},
     {"ContactShadows",&Settings::contactShadows,0,1,{0,0,0}},
-#ifdef NORTHLIGHT_OVERLAY_VULKAN
-#include "quality_vulkan_keys.inl"
-#endif
+    {"HeatShimmerCampfires",&Settings::heatShimmerCampfires,0,1,{1,1,1}},
+    {"HeatShimmerForges",&Settings::heatShimmerForges,0,1,{1,1,1}},
+    {"HeatShimmerBonfires",&Settings::heatShimmerBonfires,0,1,{1,1,1}},
+    {"HeatShimmerBurningScenery",&Settings::heatShimmerBurningScenery,0,1,{1,1,1}},
+    {"HeatShimmerVolcanic",&Settings::heatShimmerVolcanic,0,1,{1,1,1}},
+    {"HeatShimmerBraziers",&Settings::heatShimmerBraziers,0,1,{1,1,1}},
+    {"HeatShimmerLava",&Settings::heatShimmerLava,0,1,{1,1,1}},
 };
 // Sky replacement is a consumer in its own right. Godrays need the fog medium.
 // Presentation/HDR and the settings overlay remain available like F10.

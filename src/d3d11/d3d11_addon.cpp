@@ -44,6 +44,7 @@
 #include "d3d11_particle_lights.h"
 #include "d3d11_quest_markers.h"
 #include "d3d11_names.h"
+#include "d3d11_heat_pass.h"
 #include "d3d11_menu_weather_catalog.h"
 #include "d3d11_menu_scene.h"
 #include "d3d11_menu_lighting.h"
@@ -140,6 +141,7 @@ struct Frame {
     uint64_t snowPrimitives=0;
     unsigned grassDirectionalDraws=0,grassPointDraws=0;
     unsigned twilightActorDraws[2]{},mergedTwilightActorDraws[2]{};
+    bool heatMask=false;
     bool worldRendered=false,waterFinished=false,lensChecked=false,magmaWritesDepth=false;
     ComPtr<ID3D11ShaderResourceView> fogField;
     NorthlightFogClouds::Frame fogBanks;
@@ -214,6 +216,7 @@ struct __declspec(uuid("4f69c4e8-a53e-4e31-b66c-fb59bc3893eb")) Device {
     bool probeLighting=false;
     std::unique_ptr<Probes> probes;
     std::unique_ptr<Environment> environment;
+    ComPtr<ID3D11PixelShader> heatShader;
     bool reportedGI=false,reportedBanks=false,reportedMirror=false,reportedRings=false,reportedHud=false,reportedBackdrop=false;
     bool reportedHdrEmission=false,reportedHdrSquaredEmission=false;
     bool reportedAuthoredFog=false,reportedLampFog=false;
@@ -631,6 +634,14 @@ void loadSwapchain(api::swapchain *chain,const SettingsOverlay *panel) {
     s->fogForever=NorthlightQuality::foreverCelestial(appearanceQuality);
     if (s->enabled) s->environment=std::make_unique<Environment>(NorthlightFiles::pathUtf8(root/"world-cache"),
         setting(L"LocalLights",1)?std::clamp(setting(L"LocalLightLimit",64),0,128):0,s->worldFog);
+    if (s->environment) {
+        auto &env=*s->environment;
+        env.heat=NorthlightHeat::options(appearanceQuality);
+        env.models=NorthlightHeat::loadModels(root);
+        if ((env.heat.lava || (env.models && env.heat.fires())) &&
+            FAILED(d->CreatePixelShader(bytes_HeatShimmer,sizeof bytes_HeatShimmer,nullptr,&s->heatShader)))
+            log::message(log::level::warning,"Northlight D3D11 heat shimmer shader unavailable");
+    }
     if (s->environment) s->environment->heatEnabled=s->weather && (s->weather->strength[1]>0 || s->weather->frostStrength>0);
     if (s->environment && s->worldFog) {
         s->environment->authoredFog=bool(s->sky);
@@ -1391,6 +1402,26 @@ void observeWorld(Device &s) {
     if (s.actorGeometry && frame.hasScene && frame.camera && !s.settings.debug)
         s.actorGeometry->startFrame(ctx,frame.scene.map,GetTickCount64());
 }
+void drawHeatShimmer(Device &s) {
+    auto &frame=s.frame;
+    auto &renderer=s.contact;
+    auto &env=*s.environment;
+    const auto &t=renderer.targets;
+    const auto &c=frame.world;
+    const auto view=NorthlightLocalLightScissor::view(c[3],c[1],c[0][2],NorthlightAtmosphere::LampNear,t.w,t.h);
+    const float seconds=frame.heatMask && s.water->settings.Get().testSeconds>=0?s.water->settings.Get().testSeconds:
+        float((GetTickCount64()-s.startedAt)%3600000)*.001f;
+    NorthlightHeat::Frame heat(view,c[0][2],c[0][3],c[1][3],c[1][3]+1.f/c[2][0],seconds,frame.heatMask,env.models.get());
+    heat.add(env.models.get(),env.heat,frame.scene.map,env.resident.map==frame.scene.map?&env.resident.heatFires:nullptr);
+    if (!heat.active() || !t.scene.srv) return;
+    const bool ms=t.samples.Count>1;
+    auto *names=s.names?s.names->labels.view(frame.color.Get(),frame.depth.Get()):nullptr;
+    auto *other=frame.heatMask && (s.water->material==LiquidSurface::Water || s.water->material==LiquidSurface::Slime)?
+        (ms?s.water->targets.nearest.srv.Get():s.water->targets.coverage.srv.Get()):nullptr;
+    renderHeatShimmer(s.context.Get(),renderer,frame.color.Get(),s.heatShader.Get(),heat,
+                      frame.heatMask?s.water->targets.magmaDepth.srv.Get():nullptr,names,other);
+}
+
 void finishSurface(Device *s) {
     auto &frame=s->frame;
     const auto &cfg=s->water->settings.Get();
@@ -1399,7 +1430,9 @@ void finishSurface(Device *s) {
     const bool surface=s->water->compose(s->device.Get(),s->context.Get(),s->contact,frame.color.Get(),frame.world,frame.sky,false,true,
                      s->probes?s->probes->sceneFor(frame.scene.map):nullptr,
                      s->sky && s->sky->map==frame.scene.map && s->sky->lighting.skyValid?s->sky->lighting.sky.color:nullptr,weather,
-                     s->actorGeometry?s->actorGeometry->sceneFor(frame.scene.map):nullptr,&frame.lamps,frame.magmaWritesDepth);
+                     s->actorGeometry?s->actorGeometry->sceneFor(frame.scene.map):nullptr,&frame.lamps,frame.magmaWritesDepth,
+                     s->heatShader && s->environment->heat.lava && (!s->environment->models || s->environment->models->lavaDistance>0)?
+                         &frame.heatMask:nullptr);
     const auto kind=s->water->material;
     const auto visible=s->water->coverage[unsigned(kind)].visible;
     if (surface && s->water->filteredSurface && visible && !s->reportedFilteredWater) {
@@ -2424,6 +2457,8 @@ bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
                 s->reportedMedium|=observedAir;
             }
         }
+        if (s->heatShader && frame.worldRendered && frame.camera && frame.hasScene && !s->settings.debug &&
+            s->submersion.scale()>=.9f) drawHeatShimmer(*s);
         if (frame.worldRendered && frame.camera && frame.hasScene && s->weather && s->probes && !s->settings.debug &&
             s->submersion.scale()>=.9f &&
             s->weather->render(s->device.Get(),s->context.Get(),s->contact,frame.color.Get(),frame.world,

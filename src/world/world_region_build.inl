@@ -435,6 +435,13 @@
                 built->lightAttachments=lightAttachmentCache.load(r.map);
                 if(lightCache.loadLights(r.map,eye,NorthlightLocalLights::BounceRadius,built->rawLights,built->windows))
                     NorthlightLocalLights::appendBounce(built->rawLights,built->lights);
+                if(heatModels&&!heatModels->models.empty()){
+                    // An unusually long custom range must not expand the GI light set.
+                    std::vector<NorthlightLocalLights::Light> extended;
+                    const float range=heatModels->catalogueDistance+giGeometryRadius;
+                    const bool wider=range>NorthlightLocalLights::BounceRadius&&lightCache.loadLights(r.map,eye,range,extended);
+                    built->heatFires=heatCatalogue.select(heatModels.get(),root+"world-cache/lights",r.map,wider?extended:built->rawLights);
+                }
                 if(NorthlightDiagnostics::enabled())logf("GI local lights map=\"%s\" count=%zu (indirect only; authored direct light retained)",r.map.c_str(),built->lights.size());
                 built->fog=fogRegion&&fogRegion->map==r.map?fogRegion->field:nullptr;
                 const double environmentMs=phaseElapsed();const auto& memoryAfter=workerAdmissionProbe.stats();

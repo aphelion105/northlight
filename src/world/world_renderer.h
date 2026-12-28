@@ -277,6 +277,7 @@ class WorldRenderer : private NorthlightWorldPublication::State {
     NorthlightShadowAlpha::ReplayAlpha shadowReplayAlpha{d};
     NorthlightMaterialPixelAudit materialPixelAudit{d};
     std::string root;
+    std::shared_ptr<const NorthlightHeat::Models> heatModels;
     std::shared_ptr<NorthlightGI::SceneSourceCache> sharedSceneSources;
     std::unique_ptr<StaticShadow::Streamer> staticStream;
     StaticShadow::GpuCache& staticCasters=gpuScene->staticCasters;
@@ -1831,6 +1832,7 @@ public:
         if(!gpuScene->attach(replaySnapshots))throw std::runtime_error("Cannot join world capture sources");
         if(!gpuScene->decodedSources)gpuScene->decodedSources=std::make_shared<NorthlightGI::SceneSourceCache>(8u*1024u*1024u);sharedSceneSources=gpuScene->decodedSources;terrainBoundsCache.setIdentityProvider(&bufferIdentity);terrainBoundsCache.setVersionProvider(&NorthlightTrackedBuffers::version);terrainBoundsCache.setMetadataProvider(&NorthlightTrackedBuffers::captureMetadata);terrainBoundsCache.setDeclarationCache(&declarationCache);replaySnapshots.setDeclarationProvider(&declarationCache,[](void* c,IDirect3DVertexDeclaration9* decl,const D3DVERTEXELEMENT9*& e,UINT& n){return static_cast<NorthlightVertexDeclarations::Cache*>(c)->get(decl,e,n);});replaySnapshots.setLayoutProvider(&declarationCache,[](void* c,IDirect3DVertexDeclaration9* decl,UINT* extent){return static_cast<NorthlightVertexDeclarations::Cache*>(c)->captureLayout(decl,extent);});replaySnapshots.setIdentityProvider(&bufferIdentity);replaySnapshots.setVersionProvider(&NorthlightTrackedBuffers::version);replaySnapshots.setMetadataProvider(&NorthlightTrackedBuffers::captureMetadata);QueryPerformanceFrequency(&captureFrequency);char path[MAX_PATH*3];WideCharToMultiByte(CP_UTF8,0,rootPath,-1,path,sizeof path,nullptr,nullptr);root=path;std::string paletteError;
         loadQuality();pipelineActive=NorthlightQuality::pipelineWork(quality);request.enabled=pipelineActive;setEffects(requestedEffects);
+        heatModels=NorthlightHeat::loadModels(rootPath);
         nativeFixtures=NorthlightNativeLights::loadFixtures(root+"world-cache/lights/native-fixtures.bin");
         staticPrebuild.steps=float(quality.shadowDirectionSteps); /* prebuild targets the same direction lattice */
         minSkinnedShadowTriangles=quality.minSkinnedTriangles;captureBudgetMiB=quality.captureBudgetMiB;actorShadowBudgetMiB=quality.actorShadowBudgetMiB;shadowFateDiagnostics=NorthlightQuality::shadowFate(quality);
@@ -2609,6 +2611,15 @@ public:
         const V direction=sourceDirections[body];
         for(unsigned i=0;i<3;++i)light[i]=direction.x*context.inverseView[i*4]+direction.y*context.inverseView[i*4+1]+direction.z*context.inverseView[i*4+2];
         light[3]=float(body+1);return true;
+    }
+    NorthlightHeat::Frame heatShimmer(unsigned w,unsigned h,float nearZ,float farZ,float minDepth,float maxDepth,
+                                       float seconds,bool lava)const{
+        const auto options=NorthlightHeat::options(quality);
+        const auto view=NorthlightLocalLightScissor::view(context.inverseView,projection,nearZ,NorthlightAtmosphere::LampNear,w,h);
+        NorthlightHeat::Frame heat(view,nearZ,farZ,minDepth,maxDepth,seconds,lava&&options.lava,heatModels.get());
+        if(options.fires())heat.add(heatModels.get(),options,lastRequest.map,
+            quality.localLights&&quality.localLightLimit&&active&&active->map==lastRequest.map?&active->heatFires:nullptr);
+        return heat;
     }
     bool surfaceContext(NorthlightSurfaceFrame& frame)const{
         if(!hasContext())return false;

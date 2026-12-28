@@ -109,6 +109,7 @@
 #include "WeatherLens_vert.h"
 #include "lens_rain_frag.h"
 #include "heat_shimmer_frag.h"
+#include "heat_shimmer.h"
 #include "lens_deposit_frag.h"
 #include "lens_grit_frag.h"
 #include "../generated/weather_texture_data.h"

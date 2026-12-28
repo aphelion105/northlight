@@ -96,7 +96,12 @@ static void indexNavigation(){
         for(const auto& page:Pages)CHECK(!groupFor(page.page,key)&&!basicField(page.page,key));
     }
     for(const auto& key:assigned)CHECK(!configOnly(key));
-    CHECK(qualitySection(info(Page::Water).quality)->groups.size()==5);
+    CHECK(qualitySection(info(Page::Water).quality)->groups.size()==6);
+    for(const auto& key:words("HeatShimmerCampfires HeatShimmerForges HeatShimmerBonfires HeatShimmerBurningScenery "
+                              "HeatShimmerVolcanic HeatShimmerBraziers HeatShimmerLava")){
+        const auto* group=groupFor(Page::Water,key);
+        CHECK(group&&std::string(group->id)=="heatShimmer"&&basicField(Page::Water,key));
+    }
     CHECK(RendererGroups.size()==2&&CelestialGroups.size()==2&&WaterGroups.size()==3);
     for(const auto* key:{"Ripples","FineHighlights","AntiAliasing","ReflectionScenery","ReflectionSceneryDetails",
                          "Underwater","UnderwaterScenery","UnderwaterDaylight","Slime","Lava"}){

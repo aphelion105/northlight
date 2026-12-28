@@ -1,4 +1,5 @@
 #include "d3d11_contact.h"
+#include "d3d11_heat_pass.h"
 #include "d3d11_constant_ring.h"
 #include "effect_registers.h"
 #include <cstdio>
@@ -1088,6 +1089,54 @@ static void testMirror(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &ren
     }
     ctx->ClearState();
 }
+static void testHeatShimmer(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &renderer) {
+    constexpr UINT w=160,h=128;
+    constexpr auto fmt=DXGI_FORMAT_R8G8B8A8_UNORM,scalar=DXGI_FORMAT_R32_FLOAT;
+    Texture target,magma,names;
+    ComPtr<ID3D11PixelShader> shader;
+    check(SUCCEEDED(dev->CreatePixelShader(bytes_HeatShimmer,sizeof bytes_HeatShimmer,nullptr,&shader)) &&
+          names.create(dev,w,h,fmt,fmt,{1,0},false) &&
+          target.create(dev,w,h,fmt,fmt,{1,0},true) && magma.create(dev,w,h,scalar,scalar,{1,0},false),"Heat shimmer targets");
+    D3D11_TEXTURE2D_DESC desc{};target.texture->GetDesc(&desc);
+    auto depth=desc;depth.Format=DXGI_FORMAT_D32_FLOAT;
+    check(renderer.targets.prepare(dev,desc,fmt,depth),"Heat shimmer snapshot");
+    desc.BindFlags=0;desc.Usage=D3D11_USAGE_STAGING;desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+    ComPtr<ID3D11Texture2D> staging;
+    check(SUCCEEDED(dev->CreateTexture2D(&desc,nullptr,&staging)),"Heat shimmer staging");
+    const float inverse[]={1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1},projection[]={1,1,1};
+    const auto view=NorthlightLocalLightScissor::view(inverse,projection,.1f,1,w,h);
+    NorthlightHeat::Models models;
+    models.fixed.push_back({"Azeroth",{0,0,4},1});
+    std::vector<uint32_t> stripes(w*h);
+    for(unsigned i=0;i<w*h;++i)stripes[i]=i%2?0x78101010:0x78efefef;
+    ctx->UpdateSubresource(names.texture.Get(),0,nullptr,stripes.data(),w*4,0);
+    std::vector<float> liquid(w*h,1.f);
+    std::fill_n(liquid.begin()+w*h/2,w,.975f);
+    ctx->UpdateSubresource(magma.texture.Get(),0,nullptr,liquid.data(),w*4,0);
+    for(unsigned mode=0;mode<5;++mode){
+        std::vector<float> z(w*h,mode==1 || mode==3?.5f:1.f);
+        ctx->UpdateSubresource(renderer.targets.depth.texture.Get(),0,nullptr,z.data(),w*4,0);
+        ctx->UpdateSubresource(target.texture.Get(),0,nullptr,stripes.data(),w*4,0);
+        NorthlightHeat::Frame heat(view,.1f,100,0,1,1,mode>=2,&models);
+        if(mode<2)heat.add(&models,{},"Azeroth",nullptr);
+        renderHeatShimmer(ctx,renderer,target.rtv.Get(),shader.Get(),heat,magma.srv.Get(),
+                          mode==4?names.srv.Get():nullptr,nullptr);
+        ctx->CopyResource(staging.Get(),target.texture.Get());
+        D3D11_MAPPED_SUBRESOURCE read{};
+        check(SUCCEEDED(ctx->Map(staging.Get(),0,D3D11_MAP_READ,0,&read)),"Heat shimmer readback");
+        unsigned changed=0,alpha=0;
+        for(UINT y=0;y<h;++y){
+            const auto *pixels=reinterpret_cast<const uint32_t*>(static_cast<const BYTE*>(read.pData)+y*read.RowPitch);
+            for(UINT x=0;x<w;++x){
+                changed+=pixels[x]!=stripes[y*w+x];
+                alpha+=(pixels[x]>>24)!=0x78;
+            }
+        }
+        ctx->Unmap(staging.Get(),0);
+        check(!alpha && ((changed>0)==(mode==0 || mode==2)),"Fire and magma shimmer respect opaque depth, names and alpha");
+    }
+}
+
 static void testWeather(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &renderer) {
     Weather weather;
     check(weather.init(dev),"Weather shader initialization");
@@ -2423,6 +2472,7 @@ int wmain(int argc,wchar_t **argv) try {
     run(testUnderwaterSurface,contact);
     run(testShoreReflection,contact);
     run(testLavaBeforeWater,contact);
+    run(testHeatShimmer,contact);
     run(testWeather,contact);
     run(testSkyEmission,contact);
     run(testNativeGlare,contact);

@@ -112,7 +112,7 @@
         if(lightAudit)atmosphereAudit.emplace(ext,*lightAudit,frame,frame,frame,width,height,"frame-parity-atmosphere");
         IDirect3DTexture9* rainMaskTex=world&&debugMode==0&&!normalsView&&!ssaoView?rainMaskPrepare(atmosphereAudit?&*atmosphereAudit:nullptr):nullptr;
         IDirect3DTexture9* rainColorTex=resolveRainColor(rainMaskTex);
-        IDirect3DTexture9 *waterMask=nullptr,*waterDiffuse=nullptr;
+        IDirect3DTexture9 *waterMask=nullptr,*waterDiffuse=nullptr,*lavaMask=nullptr;
         if(water&&water->maskRequested()&&debugMode==0&&!normalsView){
             if(atmosphereAudit){
                 bool recorded=false;
@@ -194,7 +194,7 @@
                     if(!resolveDepthInto(depthTex,false)||
                        !cooperativeWater.RefreshLiquidDepth(depthTex,liquidMask,nearZ,farZ,worldMinDepth,worldMaxDepth))return;
                     if(auto* effectsMask=cooperativeWater.EffectsMask(depthTex,worldDepth,waterMask)){
-                        shadedMask=waterMask=effectsMask;
+                        lavaMask=shadedMask=waterMask=effectsMask;
                         surfaceOnly=!liquidShaded;
                     }
                     if(hdr.active)hdrDecodeDepth=cooperativeWater.SurfaceDepth();
@@ -484,6 +484,13 @@
         if(linearHdr&&maskOn&&debugMode==0&&!nameMask.debug&&coverage&&effectCoverage.hasEmission()&&
            drawHdrNameContrast(outputTarget,scene.get(),coverage))
             gpuProfile->mark("HDRNameContrast");
+        if(surface&&world&&world->hasContext()&&!world->isMenu()&&projectionValid&&world->underwaterScale()>=.9f&&
+           !debugMode&&!worldDebug&&!normalsView&&!ssaoView&&!nameMask.debug){
+            auto heat=world->heatShimmer(width,height,nearZ,farZ,worldMinDepth,worldMaxDepth,float(surfaceTime),lavaMask!=nullptr);
+            if(surface->shimmer(outputTarget,linearHdr?hdrFrame.texture():scene.get(),linearHdr?hdrFrame.surface():sceneSurface.get(),
+                                depthTex,coverage,effectCoverage.hasEmission(),lavaMask,maskOn?worldDepth:nullptr,heat))
+                gpuProfile->mark("HeatShimmer");
+        }
         if(maskOn&&nameMask.debug)nameMaskDebugView(outputTarget); /* 0.3.212 (task 32): the last effect pass, the mask itself */
         hdrSceneReady=linearHdr;
         if(atmosphereAudit){

@@ -92,6 +92,13 @@ One row per unique key name. Per-zone `celestial-profiles.ini` sections and per-
 | `HDRPeakMode` | northlight-renderer.ini [Renderer] | HDR and presentation | not built | Pending | HDR family; the layer reads no HDR value in this slice. |
 | `HDRUIWhite` | northlight-renderer.ini [Renderer] | HDR and presentation | not built | Pending | HDR family; the layer reads no HDR value in this slice. |
 | `HDRWideBloom` | northlight-renderer.ini [Renderer] | AO and bloom | running | Matched | Selects the shared wide filter for SDR highlights. Compact contact bloom remains the default. |
+| `HeatShimmerBonfires` | northlight-quality.ini [Quality] | Local lights | running | Approximated | Distorts the air over bonfire models in the local light catalogue. |
+| `HeatShimmerBraziers` | northlight-quality.ini [Quality] | Local lights | running | Approximated | Distorts the air over braziers in the local light catalogue. |
+| `HeatShimmerBurningScenery` | northlight-quality.ini [Quality] | Local lights | running | Approximated | Includes fixed heat sources even with local lights off. |
+| `HeatShimmerCampfires` | northlight-quality.ini [Quality] | Local lights | running | Approximated | Uses the shared projection and depth tests for nearby campfires. |
+| `HeatShimmerForges` | northlight-quality.ini [Quality] | Local lights | running | Approximated | Works at sheltered forges independently of weather. |
+| `HeatShimmerLava` | northlight-quality.ini [Quality] | Tideglass | running | Approximated | Uses visible Tideglass magma and fel lava. Shading and glow remain independent. |
+| `HeatShimmerVolcanic` | northlight-quality.ini [Quality] | Local lights | running | Approximated | Distorts the air over volcanic models in the local light catalogue. |
 | `HorizonHaze` | northlight-quality.ini [Quality] | Sky, haze, celestial and colour | running | Matched | Driven by `SkyFrame` orbit, per-zone `sun_horizon_haze`/`moon_horizon_haze`, sun lift hue, and appearance offset through `applySharedQuality`. |
 | `HorizonHazeBand` | northlight-quality.ini [Quality] | Sky, haze, celestial and colour | running | Matched | Sets the horizon haze elevation band in degrees through `applySharedQuality`. |
 | `HorizonHazeStart` | northlight-quality.ini [Quality] | Sky, haze, celestial and colour | running | Matched | Sets the horizon haze start distance as a percentage of native fog distance through `applySharedQuality`. |

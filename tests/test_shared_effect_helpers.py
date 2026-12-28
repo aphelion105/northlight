@@ -31,6 +31,14 @@ def consumers(symbol, *files):
         assert symbol in source, f"{name} must use {symbol}"
 
 
+consumers("NorthlightHeat::Frame", "world_renderer.h", "d3d11_addon.cpp", "heat_shimmer.inl", "VulkanEffects.cpp")
+consumers("NorthlightHeat::options(", "world_renderer.h", "d3d11_addon.cpp", "shared_quality.h", "VulkanEffects.cpp")
+consumers("NorthlightHeat::Catalogue", "world_build_pipeline.inl", "d3d11_environment.h", "VulkanPointLights.cpp")
+for shader in (fp.SHADERS / "surface_effects.hlsl", fp.src("d3d11_heat_shimmer.hlsl"), fp.src("heat_shimmer.frag"),
+               fp.SCRIPTS / "integrations/wowdecomp/shaders/NativeHeatShimmer.frag"):
+    text = shader.read_text(encoding="utf-8")
+    assert 'heat_shimmer.hlsli"' in text and 'heatSample(' in text, shader
+
 atlas_hosts = ("world_probe_atlas.h", "d3d11_probe_atlas.h", "probe_gi.inl")
 consumers("NorthlightImportedFog::", "world_atmospheric_fog.inl", "world_atmosphere_frame.inl", "fog_state.h")
 for call in ("admit(", "reprojectRows(", "record("):

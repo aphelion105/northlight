@@ -55,6 +55,7 @@ class Delivery(unittest.TestCase):
     def test_native_fixture_catalog_is_in_cache_delivery_allowlists(self):
         for allowlist in (packages.CACHE_MEMBER, build_cache_variant.ALLOWLIST):
             self.assertIsNotNone(allowlist.fullmatch('lights/native-fixtures.bin'))
+            self.assertIsNotNone(allowlist.fullmatch('lights/Azeroth.fgm'))
             for path in ('native-fixtures.bin','lights/other.bin','lights/../native-fixtures.bin'):
                 self.assertIsNone(allowlist.fullmatch(path))
             self.assertIsNotNone(allowlist.fullmatch('transports/7087.fgs'))

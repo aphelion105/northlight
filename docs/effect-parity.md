@@ -92,6 +92,8 @@ On **D3D9, D3D11 and Vulkan**, props and characters that share a room’s baked 
 
 **Clouds and fog banks have separate switches.** On D3D9 and D3D11, compatible skybox clouds still shade the landscape with **Show procedural sky clouds** off. Turn on `SkyClouds` to add the visible procedural layer. `FogClouds` controls the low banks. Native VK uses the client's own `skyClouds` console variable for volumetric clouds. Their shadows on the ground remain unconfirmed.
 
+**Heat shimmer** has seven switches under **Surfaces & water**. Model fires require local lights and a nonzero light limit. Fixed scenery works with local lights off. The lava switch affects visible Tideglass magma, including fel lava. Edit [northlight-heat-shimmer.json](../client-config/northlight-heat-shimmer.json) beside the executable to change model names, fixed positions or ranges in yards. Restart the client after editing. Missing or invalid JSON disables model and fixed sources while lava keeps its default range.
+
 **Weather depends on the scene.** On stock Vulkan, reading the client's weather helps drive the lens. The layer can also recognise precipitation draws. Spell fog changes how a spell blends into the distance. It can work even where the spell emits no light.
 
 ## Surfaces and foliage
@@ -132,6 +134,7 @@ These rows assume **Tideglass 0.2.0** is installed and enabled. A D3D9 install w
 | Underwater scenery, visibility and daylight | Yes | Yes | Yes | Yes | Yes |
 | Regional slime colour and strength | Yes | Yes | Yes | Yes | Yes |
 | Magma surface and glow | Yes | Yes | Yes | Yes | Yes |
+| Heat shimmer above fire and lava | Yes | Yes | Yes | Yes | Yes |
 | Tideglass edge smoothing | Yes | Yes | — | Yes | Yes |
 
 **When water looks different**

@@ -264,6 +264,13 @@ Individual settings (Quality / Balanced / Performance):
   ContactAO             1 / 1 / 1      1 = the darkening in creases and corners (contact shading) is computed, 0 = off: it and its smoothing pass are skipped, which saves about 0.5 ms of graphics card time per frame; the bloom glow stays (0..1; read once at start)
   NightBrightness       50 / 50 / 50   gives back the night ambient light the lighting layer takes away (0..100; 0 = Northlight's full night darkness, 100 = the original game's night ambient); added like light, so shadows and lamps keep their contrast; fades in with sunset and out with sunrise; daytime, sky, water and places without a sky of their own (dungeons, raids) are unchanged
   ContactShadows       0 / 0 / 0      Trace short sun and moon shadows from visible objects on D3D9, D3D11 and Vulkan. Requires Northlight world shadows.
+  HeatShimmerCampfires         1 / 1 / 1      Distort the air above campfires.
+  HeatShimmerForges            1 / 1 / 1      Distort the air above forges.
+  HeatShimmerBonfires          1 / 1 / 1      Distort the air above bonfires.
+  HeatShimmerBurningScenery    1 / 1 / 1      Distort the air above burning scenery and fixed heat sources.
+  HeatShimmerVolcanic          1 / 1 / 1      Distort the air above volcanic effects.
+  HeatShimmerBraziers          1 / 1 / 1      Distort the air above braziers.
+  HeatShimmerLava              1 / 1 / 1      Distort the air above visible Tideglass lava.
   ActorShadowDetail     1 / 1 / 0      characters and other moving casters near you get their own shadow map, four times finer (0 = moving casters use the near shadow map; ActorShadows=0 turns it off too; 0..1)
   SoftShadows           1 / 1 / 0      contact-hardening PCSS for sun, moon and shadowed local lights: tight at contact, wider away from the caster; covers captured characters, world objects and grass when GrassShadows=1. Off keeps ordinary shadows and skips the extra filtering passes (0..1, live)
   ShadowProvider        1 / 1 / 1      directional shadow renderer: native (0) or Northlight (1), live

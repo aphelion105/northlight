@@ -31,7 +31,7 @@ LEGACY_DXVK3_MARKER = 'renderer-backends/dxvk/northlight-dxvk3-init.pending'
 DXVK_FOLDERS = {'dxvk': 'renderer-backends/dxvk/', 'dxvk2': 'renderer-backends/dxvk2/'}
 CONFIG = 'northlight-renderer.ini'
 BUNDLED_LOOKS = ('appearance-presets/Vibrant.ini', 'appearance-presets/Atmospheric.ini')
-APPEARANCE_FILES = {name: 'client-config/' + name for name in ('celestial-profiles.ini', *BUNDLED_LOOKS)}
+APPEARANCE_FILES = {name: 'client-config/' + name for name in ('celestial-profiles.ini', 'northlight-heat-shimmer.json', *BUNDLED_LOOKS)}
 # Only the exact files shipped in the first December 12 build may be retired.
 LEGACY_SCENE_FILES = {
     'NorthlightSceneWarmup.lua': '3fdea0d69fde467dbc901cd84b5f08e0ca6ab3ed88a74ff7aabe81243960f368',
@@ -704,7 +704,7 @@ def payload_plan(client, package, use_existing=False, backend=None, extra=None, 
                 emit('Keeping your edited', e['path'], flush=True)
                 continue
         elif e.get('preserve') and dst.exists():
-            if e['path'] in ('water.ini', 'water-host.ini'):
+            if e['path'] in ('water.ini', 'water-host.ini', 'northlight-heat-shimmer.json'):
                 continue
             merged = merge_quality_ini(dst.read_bytes(), safe_path(package/'payload', e['path']).read_bytes()) if e['sha256'] is not None else None
             if merged is None:

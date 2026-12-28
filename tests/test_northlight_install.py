@@ -438,7 +438,7 @@ class StandaloneX64(Base):
         with patch.object(package.build_packages, 'windows_cache_runtime', return_value={}):
             files = package.installer_files('native-vulkan', b'new')
         hashes = json.loads(files['BUILD-INFO.json'])['sha256']
-        names = ('celestial-profiles.ini', 'appearance-presets/Vibrant.ini', 'appearance-presets/Atmospheric.ini')
+        names = ('celestial-profiles.ini', 'northlight-heat-shimmer.json', 'appearance-presets/Vibrant.ini', 'appearance-presets/Atmospheric.ini')
         for name in names:
             path = 'app/client-config/' + name
             self.assertEqual(files[path], (fp.REPO / 'client-config' / name).read_bytes())
