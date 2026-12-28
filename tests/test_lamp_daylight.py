@@ -66,7 +66,7 @@ def main():
     lighting = shader[shader.index('LightingOutput worldLightingValue('):shader.index('LightingOutput WorldLighting(')]
     local = shader[shader.index('float4 localDirectValue('):shader.index('float3 removalScale(')]
     # Lamps use proven directional visibility; -1 distinguishes unknown coverage.
-    assert 'o.baseline=float4(max(old+AmbientLight.rgb,.15),known?lerp(visibility,shadow,SunDirection.w):-1);' in lighting
+    assert 'o.baseline=float4(max(old+AmbientLight.rgb,.15),known?lerp(lampVisibility,lampShadow,SunDirection.w):-1);' in lighting
     assert 'float3 cover=affinePoint(p,FarMatrix);' in lighting and 'float known=max(abs(cover.x),abs(cover.y))<=1&&cover.z>=0&&cover.z<=1?1:0;' in lighting
     for use in [l for l in shader.splitlines() if 'tex2Dlod(BaselineLighting' in l and 'sunlit=' not in l]:
         assert '.rgb' in use, use

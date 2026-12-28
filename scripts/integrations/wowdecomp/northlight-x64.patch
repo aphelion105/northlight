@@ -10275,10 +10275,10 @@ index c2e877f..b7a4458 100644
      g_theGxDevicePtr->XformSetProjection(projection);
      g_theGxDevicePtr->XformSetView(view);
 diff --git a/WoW/Source/WorldClient/CMakeLists.txt b/WoW/Source/WorldClient/CMakeLists.txt
-index e92fb9f..de12bf2 100644
+index e92fb9f..5881d2c 100644
 --- a/WoW/Source/WorldClient/CMakeLists.txt
 +++ b/WoW/Source/WorldClient/CMakeLists.txt
-@@ -13,3 +13,175 @@ target_link_libraries(WorldClient
+@@ -13,3 +13,176 @@ target_link_libraries(WorldClient
      PRIVATE
          Extension
  )
@@ -10374,6 +10374,7 @@ index e92fb9f..de12bf2 100644
 +            "${NORTHLIGHT_SOURCE_DIR}/scripts/integrations/wowdecomp/shaders/StaticSunMap.frag"
 +            "${NORTHLIGHT_SOURCE_DIR}/scripts/integrations/wowdecomp/shaders/StaticSunMerge.frag"
 +            "${NORTHLIGHT_SOURCE_DIR}/scripts/integrations/wowdecomp/shaders/StaticSunComposite.frag"
++            "${NORTHLIGHT_SOURCE_DIR}/shaders/contact_shadows.hlsli"
 +            "${NORTHLIGHT_SOURCE_DIR}/shaders/point_shadow_taps.hlsli" "${NORTHLIGHT_SOURCE_DIR}/shaders/world_effects_shadow_kernel.hlsl"
 +            "${NORTHLIGHT_SOURCE_DIR}/scripts/integrations/wowdecomp/shaders/PointShadowFaces.glsl"
 +            "${NORTHLIGHT_SOURCE_DIR}/scripts/integrations/wowdecomp/shaders/PointShadow.vert"
@@ -14662,10 +14663,10 @@ index 0000000..dc6c618
 +}
 diff --git a/WoW/Source/WorldClient/Northlight/VulkanEffects.cpp b/WoW/Source/WorldClient/Northlight/VulkanEffects.cpp
 new file mode 100644
-index 0000000..d750475
+index 0000000..b41921f
 --- /dev/null
 +++ b/WoW/Source/WorldClient/Northlight/VulkanEffects.cpp
-@@ -0,0 +1,6305 @@
+@@ -0,0 +1,6307 @@
 +#ifdef WOWDECOMP_NORTHLIGHT
 +#include "color_transfer.h"
 +#include "benchmark_present_windows.h"
@@ -15815,6 +15816,8 @@ index 0000000..d750475
 +    const auto& day = *DayNight::GetInfo();
 +    if (shadowMaps) {
 +        BindStaticSun(pass, rows);
++        // Contacts sample this frame's opaque depth before liquids, outside the filtered map resolve.
++        rows[76][3] = frameStaticSun.nearMap.map && NorthlightQuality::contactShadowWork(quality) ? 1.0f : 0.0f;
 +        BindAlternateDirectional(pass, rows, day.m_cameraPos);
 +    }
 +    if (!frameSkyLightRay) return;

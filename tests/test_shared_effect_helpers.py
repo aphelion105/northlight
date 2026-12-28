@@ -63,6 +63,12 @@ for source in (directional, fp.src("world_effects_shadow_sampling.hlsl").read_te
 assert '#include "world_effects_shadow_kernel.hlsl"' in directional
 linked_dir = fp.SCRIPTS / "integrations/wowdecomp"
 linked_actors = (linked_dir / "shaders/StaticSunComposite.frag").read_text(encoding="utf-8")
+consumers("NorthlightQuality::contactShadowWork(", "world_soft_shadows.inl", "d3d11_addon.cpp",
+          "shared_quality.h", "VulkanEffects.cpp")
+for source in (linked_actors, fp.src("world_effects_lighting.hlsl").read_text(),
+               fp.src("d3d11_world.hlsl").read_text()):
+    assert '#include "contact_shadows.hlsli"' in source and "nlContactTrace(" in source
+assert "contact_shadows.hlsli" in source_hashes(fp.SHADERS / "world_effects.hlsl")
 assert '#include "world_effects_shadow_kernel.hlsl"' in linked_actors
 assert "world_effects_shadow_kernel.hlsl" in (linked_dir / "build_vulkan_effects.py").read_text(encoding="utf-8")
 actor_path = linked_actors.split("if (!reversed && soft) {", 1)[1].split("}", 1)[0]

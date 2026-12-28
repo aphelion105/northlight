@@ -338,6 +338,10 @@ inline bool treeLighting(const Settings& s){
     return s.celestialEffects&&(s.treeCanopy||s.treeCrown);
 #endif
 }
+// Each backend also checks that a directional map is available for this frame.
+inline bool contactShadowWork(const Settings& s){
+    return s.effects&&s.worldShadows&&s.shadowProvider&&s.shadowStrength&&s.contactShadows;
+}
 inline bool showOriginalTerrainShadows(const Settings& s,bool directionalRequested,bool ownsDirectional){
     return !s.shadowProvider||!s.disableOriginalTerrainShadows||(directionalRequested&&!ownsDirectional);
 }

@@ -338,6 +338,7 @@ public:
         const bool giRequest=NorthlightSettings::giRequestChanged(quality,effective,celestialProfiles,profiles);
         const bool actorResources=quality.actorShadows!=effective.actorShadows||quality.actorShadowDetail!=effective.actorShadowDetail;
         const bool softChanged=quality.softShadows!=effective.softShadows;
+        const bool contactChanged=quality.contactShadows!=effective.contactShadows;
         const bool shadowTuningChanged=quality.shadowStrength!=effective.shadowStrength||quality.shadowSoftness!=effective.shadowSoftness||quality.shadowContactRadius!=effective.shadowContactRadius;
         const bool nearIntervalChanged=quality.nearShadowInterval!=effective.nearShadowInterval;
         const bool celestialChanged=quality.celestialStyle!=effective.celestialStyle||quality.celestialEffects!=effective.celestialEffects;
@@ -358,7 +359,8 @@ public:
         NorthlightWorldContext::SelfReadStats::timed.store(NorthlightQuality::renderProfile(quality),std::memory_order_relaxed);
         if(actorResources)actorSettingsChanged();
         if(directions){invalidateShadowCache(true);fogScreen.invalidateHistory();history.invalidate();shadowsComposited=shadowFrameReady=false;}
-        if(shadowTuningChanged)history.invalidate();
+        if(shadowTuningChanged||contactChanged)history.invalidate();
+        if(contactChanged&&!softChanged&&!quality.softShadows&&!quality.contactShadows)releaseSoftShadows();
         if(softChanged){history.invalidate();if(!quality.softShadows)releaseSoftShadows();}
         if(nearIntervalChanged){history.invalidate();releaseNearEnvironment();}
         staticPrebuild.steps=float(quality.shadowDirectionSteps);
@@ -5268,7 +5270,7 @@ public:
         IDirect3DTexture9* textures[]={foldScene?foldScene:composite.scratchTexture(),depth,directionalMaps.current(0).texture,directionalMaps.current(1).texture,probeAtlas.channel(0),probeAtlas.channel(1),probeAtlas.channel(2),probeAtlas.channel(3),nullptr,nullptr,probeAtlas.channel(4),waterMask,nullptr,regionalFog.texture()};
         if(!waterMask)waterDiffuse=nullptr;
         publishFrameShaderBank(frameConstants,waterMask?(waterDiffuse?2.f:1.f):0.f,textures);
-        bindMoonCloudConstants();
+        if(!requirements.lighting)bindMoonCloudConstants();
         const auto& shadowTuning=frameConstants.shadowTuning;
         if(lightingCapture)lightingCapture->inputs(0,1u<<1,1u<<1); // Actual full-resolution sampled depth, before any post-process reuses its slot.
         DirectionalVisibility visibility;
@@ -5348,6 +5350,7 @@ public:
         if(!resolveDirectionalVisibility(w,h,firstSource,sourceActive,fogShadowMapsReady,anyShadowTransition,
                                          c[15],c[24][0],textures,rendererFrame,profile,
                                          [&](int source){setSource(source,false);},visibility))return false;
+        bindMoonCloudConstants(true,visibility.contactResolved);
         const CelestialLightingInput celestialInputs{
             w,h,rendererFrame,firstSource,sourceActive,geometryReady,applyDirectionalShadows,requirements.probes,c[20][3],
             prelitDaylightCurrent,fullMaterial,moonTerrainSpecular,sunSurfaceSpecular,textures[8],textures[13],geometrySkip,frameMap,probeLamps,waterDiffuse!=nullptr

@@ -738,6 +738,23 @@ int main(){
     {const auto native=parse("[Quality]\nShadowProvider=0\n");assert(native.shadowProvider==0&&native.worldShadows==d.worldShadows&&native.pointShadows==d.pointShadows);
      assert(parse("[Quality]\nShadowProvider=1\n").shadowProvider==1);
      std::vector<std::string> issues;assert(parse("[Quality]\nShadowProvider=2\n",nullptr,issues)==d&&issues.size()==1);}
+    for(auto mode:{Preset::Performance,Preset::Balanced,Preset::Quality}){
+        auto q=preset(mode);
+        assert(!q.contactShadows&&!contactShadowWork(q));
+        q.contactShadows=1;
+        q.worldShadows=q.shadowProvider=q.effects=1;
+        q.shadowStrength=100;
+        assert(contactShadowWork(q));
+        for(auto key:{&Settings::worldShadows,&Settings::shadowProvider,&Settings::effects,
+                      &Settings::shadowStrength,&Settings::contactShadows}){
+            const auto saved=q.*key;
+            q.*key=0;
+            assert(!contactShadowWork(q));
+            q.*key=saved;
+        }
+    }
+    assert(contactShadowWork(parse("[Quality]\nContactShadows=1\n")));
+    assert(!parse("[Quality]\nContactShadows=2\n").contactShadows);
     {const auto tuned=parse("[Quality]\nShadowStrength=180\nShadowSoftness=0\nShadowContactRadius=50\n");
      assert(tuned.shadowStrength==180&&tuned.shadowSoftness==0&&tuned.shadowContactRadius==50);
      assert(d.shadowStrength==125&&d.shadowSoftness==50&&d.shadowContactRadius==100);}

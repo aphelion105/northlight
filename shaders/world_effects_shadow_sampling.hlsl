@@ -176,15 +176,19 @@ float directionalShadowFiltered(float3 p,float3 normal,float confidence,bool sof
     return result*shadowReceiverFacing(facing,confidence);
 }
 float directionalShadow(float3 p,float3 normal,float confidence){return directionalShadowFiltered(p,normal,confidence,false);}
-float directionalVisibilityValue(float2 uv,bool expandRow) {
+float directionalVisibilityValue(float2 uv,bool expandRow,uniform bool soft=true) {
     float2 screen=uv;uv=halfDepthUV(uv);float depth=normalizedDepth(uv);
     if(depth>=.99999||waterDistance(uv,depth)>0)return 1;
     float4 normal=shadowReceiver(screen,depth,tex2Dlod(NormalBuffer,float4(screen,0,0)));
     float3 p=worldPosition(uv,depth)+normal.xyz*(.08*saturate(normal.w));
-    return directionalShadowFiltered(p,normal.xyz,saturate(normal.w),true,normal.w,expandRow);
+    return directionalShadowFiltered(p,normal.xyz,saturate(normal.w),soft,normal.w,expandRow);
 }
 float4 DirectionalShadow(float2 uv:TEXCOORD0):COLOR0 {
     float v=directionalVisibilityValue(uv,false);
+    return float4(v,v,v,1);
+}
+float4 DirectionalHardShadow(float2 uv:TEXCOORD0):COLOR0 {
+    float v=directionalVisibilityValue(uv,false,false);
     return float4(v,v,v,1);
 }
 float fogShadowCoverage(float3 q) {

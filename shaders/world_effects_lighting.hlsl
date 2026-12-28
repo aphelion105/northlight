@@ -221,15 +221,27 @@ float3 worldGIValue(float3 p,float4 smoothNormal,uniform bool localOnly,out floa
     prelitGI=float4(max(correction,shelteredBounce),saturate(occlusion*GridInfo.y))*(probe.a*GIResponse.x);
     return correction;
 }
-#ifdef NORTHLIGHT_VK_CONTACT_SHADOWS
-// Tideglass packs surface depth in green alongside opaque depth. Native masks use red.
+#ifndef NORTHLIGHT_D3D11_REGISTERS
+// The Vulkan layer stores liquid depth in green on Tideglass surfaces.
+// The D3D9 mask stores surface distance and coverage in red and green.
 bool contactWater(float2 at) {
-    float4 mask=tex2Dlod(WaterMask,float4(at,0,0));
+    float2 mask=tex2Dlod(WaterMask,float4(at,0,0)).rg;
+#ifdef NORTHLIGHT_VK_CONTACT_SHADOWS
     return (WaterInfo.x>1.5?mask.g:mask.r)>0;
+#else
+    return WaterInfo.x>.5&&mask.r>ImageClip.z&&mask.g>.003;
+#endif
 }
-float2 contactPixel(float3 v) {
+float2 nlContactPixel(float3 v) {
     return (.5+float2(.5,-.5)*v.xy*Projection.xy/(v.z*Projection.z))*ScreenSize.xy+.5;
 }
+float nlContactDistance(float2 pixel) {
+    float2 at=(pixel+.5)*ImageClip.xy;
+    float d=normalizedDepth(at);
+    return d>=.99999||contactWater(at)?0:viewDistance(d);
+}
+#include "contact_shadows.hlsli"
+
 float contactVisibility(float2 uv,float distance,float3 p,float4 normal) {
     float3 light=SunDirection.xyz;
     float len2=dot(light,light);
@@ -241,45 +253,37 @@ float contactVisibility(float2 uv,float distance,float3 p,float4 normal) {
     float3 dir=float3(dot(light,InverseView[0].xyz),dot(light,InverseView[1].xyz),dot(light,InverseView[2].xyz));
     float3 start=viewPositionDistance(uv,distance);
     float2 origin=uv*ScreenSize.xy;
-    float reach=.35;
-    float endZ=distance+dir.z*Projection.z*reach;
-    if(endZ<=0)return 1;
-    float span=length(contactPixel(start+dir*reach)-origin);
-    if(span<=1)return 1;
-    if(span>12)reach*=12*distance/((span-12)*endZ+12*distance);
 
     // Invert the composite's bilinear tent. Even a one-pixel strip between
     // adjacent half-resolution samples must not pick up their shadows.
-    float2 cell=floor(uv*ScreenSize.zw);
-    float2 scale=ScreenSize.xy/ScreenSize.zw;
-    float2 lo=max(0,floor((cell-.5)*scale+.5));
-    float2 hi=min(ScreenSize.xy,ceil((cell+1.5)*scale-.5));
-    [loop]for(float y=lo.y;y<hi.y;++y)
-        [loop]for(float x=lo.x;x<hi.x;++x)
-            if(contactWater((float2(x,y)+.5)*ImageClip.xy))return 1;
-
-    float footprint=distance*2*ImageClip.y/abs(Projection.y);
-    float bias=.005+min(.02,footprint*(1-abs(dot(normal.xyz,InverseView[2].xyz)))*.25);
-    float hit=0;
-    const int samples=6;
-    [loop]for(int i=1;i<=samples;++i){
-        float t=float(i)/float(samples);
-        float3 ray=start+dir*(reach*t);
-        float z=ray.z*Projection.z;
-        if(z<=0)break;
-        float2 px=contactPixel(ray);
-        if(any(px<0)||any(px>=ScreenSize.xy))break;
-        if(all(floor(px)==floor(origin)))continue;
-        float2 at=(floor(px)+.5)*ImageClip.xy;
-        float d=normalizedDepth(at);
-        if(d>=.99999||contactWater(at))continue;
-        float gap=z-viewDistance(d);
-        float2 edge=min(px,ScreenSize.xy-px);
-        float weight=smoothstep(bias,bias+.01,gap)*(1-smoothstep(.06,.08,gap));
-        hit=max(hit,weight*saturate((1-t)*4)*saturate(min(edge.x,edge.y)*.25));
+#ifndef NORTHLIGHT_VK_CONTACT_SHADOWS
+    [branch]if(WaterInfo.x>.5)
+#endif
+    {
+        float2 cell=floor(uv*ScreenSize.zw);
+        float2 scale=ScreenSize.xy/ScreenSize.zw;
+        float2 lo=max(0,floor((cell-.5)*scale+.5));
+        float2 hi=min(ScreenSize.xy,ceil((cell+1.5)*scale-.5));
+        bool wet=false;
+        [loop]for(float y=lo.y;y<hi.y;++y)
+            [loop]for(float x=lo.x;x<hi.x;++x)
+                wet=wet||contactWater((float2(x,y)+.5)*ImageClip.xy);
+        if(wet)return 1;
     }
-    return 1-.35*coverage*hit*saturate(span-1);
+    return nlContactTrace(start,dir,origin,ScreenSize.xy,Projection.z,
+        distance*2*ImageClip.y/abs(Projection.y),dot(normal.xyz,InverseView[2].xyz),coverage);
 }
+// D3D9 uses spare B/A channels of the half-resolution visibility target.
+// A separate optional pass keeps even the hard-shadow path within ps_3_0.
+#ifndef NORTHLIGHT_VK_CONTACT_SHADOWS
+float4 WorldContactVisibility(float2 uv:TEXCOORD0):COLOR0 {
+    float2 at=halfDepthUV(uv);
+    float d=normalizedDepth(at);
+    if(d>=.99999||waterDistance(at,d)>0)return 1;
+    float4 normal=tex2Dlod(NormalBuffer,float4(uv,0,0));
+    return contactVisibility(at,viewDistance(d),worldPosition(at,d),normal);
+}
+#endif
 #endif
 LightingOutput worldLightingValue(float2 uv,bool soft,bool shadows,bool gi=false,bool separateActors=true,uniform bool clouds=true) {
     float2 halfUV=uv;
@@ -297,19 +301,27 @@ LightingOutput worldLightingValue(float2 uv,bool soft,bool shadows,bool gi=false
     // The legacy route remains available when there is no independent scene copy.
     float3 detailNormal=n;
     if(BumpControl.z<.5)detailNormal=autoBumpNormal(uv,p,n,viewDistance(d),InverseView[0].xyz,InverseView[1].xyz,InverseView[2].xyz);
-    float shadow=1;
+    float shadow=1,contact=1;
     // 0.3.209 (task 29): the moving casters near the player shadow from the actor map (ActorShadow, written per source at this
     // pass's half-res grid; white when off); the near cascade skips those, so take the darker of both.
     if(shadows&&DirectLight.w>.5&&dot(DirectLight.rgb,1)>0){
-        if(soft){float2 v=tex2Dlod(DirectionalVisibility,float4(halfUV,0,0)).rg;shadow=SunDirection.w>.5?v.g:v.r;}
+        if(soft){
+            float4 v=tex2Dlod(DirectionalVisibility,float4(halfUV,0,0));
+            shadow=SunDirection.w>.5?v.g:v.r;
+#if !defined(NORTHLIGHT_VK_CONTACT_SHADOWS) && !defined(NORTHLIGHT_D3D11_REGISTERS)
+            if(MoonNativeOcclusion.z>.5)contact=SunDirection.w>.5?v.a:v.b;
+#endif
+        }
         else {float4 receiver=shadowReceiver(halfUV,d,smoothNormal);
             shadow=directionalShadowFiltered(p+n*(.08*saturate(receiver.w)),n,saturate(receiver.w),false,receiver.w);}
         if(separateActors){float2 actor=tex2Dlod(ActorVisibility,float4(halfUV,0,0)).rg;shadow=min(shadow,SunDirection.w>.5?actor.g:actor.r);}}
-#ifdef NORTHLIGHT_VK_CONTACT_SHADOWS
     float lampShadow=1-saturate((1-shadow)*shadowParameters().x);
     float lampVisibility=lerp(1,lampShadow,GridInfo.z);
+#if defined(NORTHLIGHT_VK_CONTACT_SHADOWS) && !defined(NORTHLIGHT_D3D11_REGISTERS)
     [branch]if(MoonNativeOcclusion.z>.5&&DirectLight.w>.5&&shadow>0&&dot(DirectLight.rgb,1)>0)
         shadow=min(shadow,contactVisibility(uv,viewDistance(d),p,smoothNormal));
+#elif !defined(NORTHLIGHT_D3D11_REGISTERS)
+    if(soft)shadow=min(shadow,contact);
 #endif
     shadow=1-saturate((1-shadow)*shadowParameters().x);
     float visibility=lerp(1,shadow,GridInfo.z);
@@ -326,10 +338,8 @@ LightingOutput worldLightingValue(float2 uv,bool soft,bool shadows,bool gi=false
     if(shadows&&WeatherInfo.z>0){moonShadow=lerp(1,shadow,1-WeatherInfo.z);sunVisibility=lerp(1,shadow,GridInfo.z*(1-WeatherInfo.z));}
     if(clouds){float cloudVisibility=moonCloudVisibility(p,SurfaceMoonCloudAtlas)*
             (1-lerp(MoonNativeOcclusion.y,MoonNativeOcclusion.x,SunDirection.w));
-#ifdef NORTHLIGHT_VK_CONTACT_SHADOWS
         lampShadow*=cloudVisibility;
         lampVisibility*=cloudVisibility;
-#endif
         moonShadow*=cloudVisibility;
         sunVisibility*=cloudVisibility;
         visibility*=cloudVisibility;
@@ -345,11 +355,7 @@ LightingOutput worldLightingValue(float2 uv,bool soft,bool shadows,bool gi=false
     // dim lamps as if this receiver had proven direct daylight.
     float3 cover=affinePoint(p,FarMatrix);
     float known=max(abs(cover.x),abs(cover.y))<=1&&cover.z>=0&&cover.z<=1?1:0;
-#ifdef NORTHLIGHT_VK_CONTACT_SHADOWS
     o.baseline=float4(max(old+AmbientLight.rgb,.15),known?lerp(lampVisibility,lampShadow,SunDirection.w):-1);
-#else
-    o.baseline=float4(max(old+AmbientLight.rgb,.15),known?lerp(visibility,shadow,SunDirection.w):-1);
-#endif
     // Prelit WMO has no native sunlight to subtract. Publish incoming daylight
     // separately from the outdoor correction and GI's ambient replacement.
     // Uncovered receivers retain authored lighting rather than leaking sun.

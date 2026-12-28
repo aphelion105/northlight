@@ -2383,6 +2383,8 @@ int wmain(int argc,wchar_t **argv) try {
     run(testReceiverNormals,contact,4);
     run(testMaterialSpecular,contact,1);
     run(testMaterialSpecular,contact,4);
+    run(testContactShadows,contact,1);
+    run(testContactShadows,contact,4);
     run(testDualSurface,contact,1);
     run(testDualSurface,contact,4);
     run(testActorLighting,contact);

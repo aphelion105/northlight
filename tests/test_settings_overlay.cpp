@@ -31,6 +31,12 @@ static void catalogCoverage(){
     struct Host{bool linked,extendedWater;};
     for(const auto host:{Host{false,false},Host{true,false},Host{true,true}}){
         const auto fields=schema(docs,docs,active,"","native,dxvk,dxvk2,legacy","",true,host.linked,{},true,nullptr,host.extendedWater);
+        D::Draft draft;draft.bind(&fields);
+        const auto* contacts=draft.field(D::Quality,"Quality","ContactShadows");
+        CHECK(contacts&&contacts->available&&!contacts->hidden&&contacts->factory=="0");
+        CHECK(contacts->apply==ApplyMode::FrameBoundary);
+        const auto edited=applyChanges(docs,fields,"Q\tQuality\tContactShadows\t1\n");
+        CHECK(liveQualityUpdate(active.quality,configOf(edited,"").quality).contactShadows==1);
         for(const auto& f:fields){
             const auto key=f.section=="RegionalSlime"?std::string("RegionalSlime"):f.key;
             if(!seen.insert(key).second)continue;

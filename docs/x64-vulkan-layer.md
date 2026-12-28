@@ -258,9 +258,9 @@ Working:
   `shadow_contrast`, rain/underwater shadow softening, and 2D `NorthlightMoonClouds`
   cloud shadows from the accepted Sky family). The layer draws only while the client's own shadow quality is 0 on a verified,
   readable build. Otherwise the layer logs `STATICSUN native owned=0`. Set `WorldShadows = 0` to disable both.
-- **Contact Shadows** (Vulkan, off by default). Set `ContactShadows = 1` in
+- **Contact Shadows** (off by default on all backends). Set `ContactShadows = 1` in
   `northlight-quality.ini` or use World shadows in the overlay. With Northlight
-  world shadows active, six depth samples trace up to 0.35 yards or 12 pixels
+  world shadows active, the shared trace spans up to 0.35 yards or 12 pixels
   toward each contributing light. The fallback uses only the dominant light.
   The darker visibility wins before shadow strength is applied. Lamp attenuation
   keeps its original sunlight estimate. Changing the switch resets lighting history.
@@ -268,6 +268,10 @@ Working:
   so hidden, off-screen and subpixel casters still rely on shadow maps. Thin
   objects between samples can be missed. The effect fades near view and map edges
   and avoids the water boundary where half-size lighting blends onto water.
+
+  The trace samples five points at intervals of one sixth of its length.
+  The endpoint has zero weight, so all backends skip that depth read.
+  The measurements below include the original endpoint read.
 
   GPU time in milliseconds, median / 95th percentile, on a GeForce RTX 3080
   in a fixed outdoor city view with crates and a lamp post. These are total

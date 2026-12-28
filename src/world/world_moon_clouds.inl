@@ -30,11 +30,11 @@
         NorthlightMoonClouds::layer(moonClouds.layer,cover,map,seconds);
     }
 
-    void bindMoonCloudConstants(bool includeLayer=true){
+    void bindMoonCloudConstants(bool includeLayer=true,bool contactShadows=false){
         const float noClouds[4]={};
         d->SetPixelShaderConstantF(160,includeLayer?moonClouds.layer:noClouds,1);
         d->SetPixelShaderConstantF(161,moonClouds.moon,1);
-        const float nativeOcclusion[]={1.f-nativeSkyVisibility[1].gain(),1.f-nativeSkyVisibility[0].gain(),0,0};
+        const float nativeOcclusion[]={1.f-nativeSkyVisibility[1].gain(),1.f-nativeSkyVisibility[0].gain(),contactShadows?1.f:0.f,0};
         d->SetPixelShaderConstantF(164,nativeOcclusion,1);
         d->SetPixelShaderConstantF(165,moonClouds.sun,1);
     }

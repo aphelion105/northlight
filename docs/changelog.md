@@ -28,7 +28,7 @@ Clouds now cast moving shadows in sunlight and moonlight. Light bounces into roo
 
 Tideglass 0.2.0 brings longer reflections, moving ships and ripples around swimmers. Rain runs down the lens and collects in reflective puddles. On Windows, the original 32-bit client gets an optional **Accelerated** mode for busy cities. The 64-bit client gains Direct3D 11 and Vulkan support.
 
-**Updating from an earlier 0.4.1 build?** [Download your edition again](release%20notes/release-0.4.1.md#choose-your-download) and rerun the installer. Keep your settings and cache. The [December 28 update](release%20notes/release-0.4.1.md#december-28-update) fixes indoor lighting and flicker during weather changes. It also adds optional contact shadows on stock Vulkan. The ZIP filenames are unchanged.
+**Updating from an earlier 0.4.1 build?** [Download your edition again](release%20notes/release-0.4.1.md#choose-your-download) and rerun the installer. Keep your settings and cache. The [December 28 update](release%20notes/release-0.4.1.md#december-28-update) fixes indoor lighting and flicker during weather changes. It also adds optional contact shadows on D3D9, D3D11 and both Vulkan editions. The ZIP filenames are unchanged.
 
 > `[!]` **Upgrading from 0.3.218.17**
 >
@@ -102,6 +102,7 @@ Tideglass 0.2.0 brings longer reflections, moving ships and ripples around swimm
 
 #### Lighting and shadows
 
+- `[A]` Turn on **Contact Shadows** to darken small gaps beneath boots, wheels and posts in sunlight or moonlight. This option requires Northlight world shadows and is off by default. `D3D9 x86 and x64` `D3D11` `Vulkan layer` `Native Vulkan`
 - `[C]` Indirect light reaches more walls, floors and props with baked lighting. Rooms darken away from openings. **GI influence** now controls indoor darkening, and **Baked lighting blend** sets how much of the correction reaches baked surfaces.
 - `[F]` Furniture, players and NPCs that share a room’s baked lighting now darken with the walls. Lantern glass and other glowing details stay bright. `D3D9 x86 and x64` `D3D11` `Vulkan`
 - `[A]` **Preserve baked room light on static props** preserves the original light on props lit separately from the room.
@@ -126,7 +127,6 @@ Tideglass 0.2.0 brings longer reflections, moving ships and ripples around swimm
 #### Windows x64 editions
 
 - `[A]` The [Vulkan layer](x64-vulkan-layer.md) brings bloom, regional skies, auroras, weather, local lights and indirect lighting to the stock client. It shares settings with D3D9. Set the game's shadow quality to **0** for Northlight directional shadows.
-- `[A]` With Northlight world shadows active, enable **Contact Shadows** under **Light & shadows → World shadows** to darken small gaps beneath boots and posts. This option is off by default. `Vulkan layer`
 - `[A]` Under **Advanced**, use **Light emitters** to adjust the intensity and reach of one lamp or every lamp of that type. Find NPC torches and lanterns by colour under **By object type**. Carried lights with the same colour and falloff change together. `Vulkan layer`
 - `[A]` [Tideglass](x64-vulkan-layer.md#settings) runs by default and follows `water.ini`. Water reflects drifting fog banks with screen reflections on. Regional slime, magma and contact ripples need [local liquid data](release%20notes/release-0.4.1.md#vulkan-on-the-stock-client). `Vulkan layer`
 - `[A]` Choose **Host view** for visible scenery, **World** to include objects beyond the screen, or **Sky** for sky reflections alone. `Vulkan layer`

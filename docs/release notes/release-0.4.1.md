@@ -10,7 +10,8 @@
 
 - **Indoor lighting.** In an inn, the light on your character, nearby NPCs and furniture now matches the walls and floor. Lantern glass keeps its glow. This works on D3D9, D3D11 and Vulkan.
 - **Weather and fog.** Changing weather no longer makes fog and outdoor lighting flicker. Use [Point light scatter](#sky-clouds-and-fog) to adjust the glow around lights in fog.
-- **Stock Vulkan.** Turn on [Contact Shadows](#vulkan-on-the-stock-client) for short shadows under boots and posts. Lamp shadows flicker less, and Tideglass pauses when water is out of sight. The **Performance** panel shows GPU times more reliably at high frame rates.
+- **[Contact Shadows](#lighting-and-shadows).** D3D9 on x86 and x64, D3D11 and both Vulkan editions can now draw short shadows beneath boots, wheels and posts. Turn this on in **World shadows**.
+- **Stock Vulkan.** Lamp shadows flicker less, and Tideglass pauses when water is out of sight. The **Performance** panel shows GPU times more reliably at high frame rates.
 
 ### December 27 update
 
@@ -94,6 +95,10 @@ On the **Vulkan layer**, reflections check nearby scenery first. After 30 frames
 <a name="lighting-shadows-and-weather"></a>
 
 ### Lighting and shadows
+
+**Contact Shadows** fill small gaps between an object and the ground. Try standing beside a fence post in sunlight or moonlight and compare the shadow at its base. Only surfaces visible on screen can cast these extra shadows.
+
+The option is off in every preset. With Northlight world shadows active, open **Light & shadows → World shadows** and enable **Contact Shadows**, or set `ContactShadows=1` under `[Quality]` in `northlight-quality.ini`. This works on both D3D9 clients, D3D11, the Vulkan layer and Native Vulkan. It leaves local lamp lighting unchanged.
 
 **Inside an inn**, the walls and floor now receive more bounced light. As you walk in from the street, your character, the innkeeper and nearby barrels pick up the same indoor lighting. The far side of the room can stay darker than the doorway, even when the original textures contain painted light. By default, **Retained room light (%)** keeps at least 20% of the original light in fully shaded rooms. Lamps and reflected light still contribute separately.
 
@@ -209,8 +214,6 @@ Use the **Vulkan layer** ZIP for `WowClient64.exe -vulkan`. Its installer refres
 **Available in normal play.** The layer shares the D3D9 settings files and supports bloom, regional skies, weather and fog. At twilight, the sun and moon can cast separate shadows. The aurora can colour bounced light. Local lights and global illumination (GI) no longer need an experimental switch. Press **Ctrl+Shift+F10** to toggle effects for the session. Switching them off restores the game's round shadows under characters.
 
 **On the character screen**, supported backgrounds show rain, snow and snow on the lens. In the world, the layer suppresses duplicate rain mist. Fog banks can drift through the regional atmosphere, clouds fade into fog, and spell effects take on the fog colour at their own distance.
-
-**Contact Shadows** are off by default. With Northlight world shadows active, open **Light & shadows → World shadows** and enable **Contact Shadows**. Look at the ground beneath boots, wheels or fence posts in sunlight or moonlight. Only objects visible on screen can cast these extra shadows.
 
 **Lamp shadows** no longer flicker away from buildings. Small lamps can reuse unchanged shadows, and the layer skips distant objects before reading their geometry. With effects on, the layer also spends less CPU time reading scene data. GPU timings no longer drop to zero at high frame rates.
 

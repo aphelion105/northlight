@@ -563,7 +563,7 @@
  497:       add r1.y, r1.y, c164.y
  498:       add r1.y, -r1.y, -c15.x
  499:       mul r1.x, r1.y, r1.x
- 500:       mul r0, r0.yxzw, r1.x
+ 500:       mul r0, r0, r1.x
  501:       dp3_sat r1.x, r6, c16
  502:       mul r1.xyw, r1.x, c17.xyzz
  503:       mul r7.xyz, r0.z, r1.xyww
@@ -574,10 +574,10 @@
  508:       mul r7.xyz, r7, c16.w
  509:       add r6.xyz, r6, r7
  510:       add r4.xyz, -r4, r6
- 511:       add r0.z, -r0.x, r0.y
+ 511:       add r0.z, -r0.y, r0.x
  512:       mul r0.z, r0.z, c16.w
- 513:       add r0.x, r0.z, r0.x
- 514:       mul oC0.w, r0.x, c27.y
+ 513:       add r0.y, r0.z, r0.y
+ 514:       mul oC0.w, r0.y, c27.y
  515:       add r0.z, -r1.z, c24.z
  516:       cmp oC0.xyz, -r0_abs.z, c15.y, r4
  517:       mul r4.xyz, r5.y, c11
@@ -594,8 +594,8 @@
  528:       cmp r0.z, r0.z, r0.w, c15.y
  529:       add r3.xyz, r3, c18
  530:       max oC1.xyz, r3, c19.w
- 531:       cmp oC1.w, -r0.z, c15.x, r0.x
- 532:       mul r0.xyw, r0.y, r1
+ 531:       cmp oC1.w, -r0.z, c15.x, r0.y
+ 532:       mul r0.xyw, r0.x, r1
  533:       mul r0.xyz, r0.z, r0.xyww
  534:       mul r2.xzw, r0.xyyz, c17.w
  535:     endif

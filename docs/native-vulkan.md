@@ -12,9 +12,14 @@ from the game directory. The launcher opens the dedicated Northlight Vulkan clie
 `WTF` directory for settings. Use the launcher as supplied with that
 installation so the executable and shader package stay paired.
 
-In game, open **Video Options в†’ Northlight** or press **Ctrl+Shift+F11**.
+In game, open **Video Options → Northlight** or press **Ctrl+Shift+F11**.
 See [Verify the run](#verify-the-run) to confirm the active backend and
 presentation mode.
+
+With Northlight world shadows enabled, set `ContactShadows=1` under
+`[Quality]` in `northlight-quality.ini` for short sun and moon shadows from
+visible surfaces. The default is off. Rebuild the client with the matching
+shader package and patch to use the feature.
 
 ### Update an existing native installation
 
@@ -173,7 +178,7 @@ and relaunch. The GPU and driver must expose an scRGB swapchain format.
    current run. Use `Logs\gx.log` for additional graphics startup detail.
 2. Enter the world. Open **Northlight** and check the reported adapter
    under **Performance** and the output mode under **Renderer & HDR**.
-3. Preview an effect or change **Renderer & HDR в†’ Draw distance (yards)**.
+3. Preview an effect or change **Renderer & HDR → Draw distance (yards)**.
    Use **Revert** to discard a preview or **Save** to keep it. Controls
    that require a missing shader variant or device feature are disabled.
 

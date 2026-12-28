@@ -14,7 +14,11 @@ assert 'float3 sun=DirectLight.rgb*saturate(dot(detailNormal,LegacyDirection.xyz
 assert 'lerp(sun,moon,SunDirection.w)' in shader
 # Soft visibility can already contain actors. Separate masks still compose by minimum.
 assert 'if(shadows&&DirectLight.w>.5&&dot(DirectLight.rgb,1)>0){' in shader
-assert 'if(soft){float2 v=tex2Dlod(DirectionalVisibility' in shader
+assert 'float4 v=tex2Dlod(DirectionalVisibility,float4(halfUV,0,0));' in shader
+assert 'shadow=SunDirection.w>.5?v.g:v.r;' in shader
+assert 'if(MoonNativeOcclusion.z>.5)contact=SunDirection.w>.5?v.a:v.b;' in shader
+assert 'directionalVisibilityValue(uv,false,false)' in shader
+assert shader.index('float lampShadow=1-saturate(') < shader.index('if(soft)shadow=min(shadow,contact);') < shader.index('shadow=1-saturate((1-shadow)*shadowParameters().x);')
 assert 'else {float4 receiver=shadowReceiver(' in shader and 'shadow=directionalShadowFiltered(' in shader
 assert 'if(separateActors){float2 actor=tex2Dlod(ActorVisibility' in shader
 assert 'shadow=min(shadow,SunDirection.w>.5?actor.g:actor.r);}' in shader

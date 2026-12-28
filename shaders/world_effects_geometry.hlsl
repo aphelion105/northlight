@@ -67,7 +67,7 @@ float4 LocalLightColor[8] : register(c44); // rgb diffuse, w 1/(attenuation end 
 float4 LocalLightInfo : register(c52); // count, strength, share removed in direct daylight (LocalDirect)
 sampler2D NormalBuffer : register(s14); // half-res smoothed world normal (xyz), confidence 0/1 (w, 0 at silhouettes); bound for the lighting passes
 sampler2D SourceVisibility : register(s15); // 1x1: temporally smoothed clear-sky fraction over the source disc (fog passes)
-sampler2D DirectionalVisibility : register(s15); // WorldLightingSoft only: resolved sun/moon PCSS.
+sampler2D DirectionalVisibility : register(s15); // RG resolved sun/moon shadows, BA optional D3D9 contacts.
 sampler2D PreviousSourceVisibility : register(s15); // previous value (SourceVisibilityPS only)
 float4 SourceInfo : register(c67); // disc tangent radius, history weight, horizon sun (zw)
 float4 HorizonSun : register(c67); // zw: horizontal sun direction x lobe strength (WorldComposite only)
@@ -111,7 +111,7 @@ float4 MoonCloudSkyLight : register(c162); // moon radiance, linear HDR flag
 sampler2D ClockMoonArt : register(s2);
 sampler2D MoonNativeSky : register(s3);
 float4 ClockMoonDisc : register(c163); // tangent of angular radius, visibility, emission, native layer mask present
-float4 MoonNativeOcclusion : register(c164); // native foreground opacity over the moon and sun
+float4 MoonNativeOcclusion : register(c164); // xy native foreground opacity over moon and sun, z contacts enabled
 float4 SkyCloudSunDirection : register(c165); // world direction and visible sun share
 
 float moonCloudTransmission(float3 p,float3 ray,sampler2D atlas){

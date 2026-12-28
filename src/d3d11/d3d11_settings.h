@@ -142,7 +142,7 @@ struct SettingsOverlay : Index::PanelUI {
         // Keep only the backend capability list here. Labels and destinations
         // come from the same catalog as the standalone and source-linked hosts.
         const auto supported=Index::words(
-            "Effects GI GIStrength ContactAO AOStrength LocalLights PointShadows WorldShadows ShadowStrength "
+            "Effects GI GIStrength ContactAO AOStrength LocalLights PointShadows WorldShadows ContactShadows ShadowStrength "
             "ActorShadows DisableOriginalTerrainShadows BlobShadows BlobShadowStrength AutoBump AutoBumpStrength "
             "AutoCavity AutoCavityStrength AutoMaterialOcclusionDistance SpellFog Weather RainLens SnowLens "
             "CelestialEffects CelestialStyle SkyClouds SkyCloudCoverage WorldFog PointLightFogScatter FogClouds Godrays");

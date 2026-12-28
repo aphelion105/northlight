@@ -66,6 +66,16 @@ int main(){
         config.quality.shadowRefreshCpuMs=7;world.applyLiveSettings(config);
         assert(world.quality.shadowRefreshCpuMs==7&&!world.invalidates&&!world.actorChanges&&!world.resets);
     }
+    {
+        World world;NorthlightSettings::Config config;config.quality=world.quality;
+        for(unsigned enabled:{1u,0u}){
+            config.quality.contactShadows=enabled;
+            world.history.valid=true;world.applyLiveSettings(config);
+            assert(world.quality.contactShadows==enabled&&!world.history.valid);
+            assert(!world.invalidates&&!world.actorChanges&&!world.resets&&!world.settingsRequestDirty);
+            world.history.valid=true;world.applyLiveSettings(config);assert(world.history.valid);
+        }
+    }
     for(unsigned pass=0;pass<1000;++pass){
         World w;NorthlightSettings::Config next;
         for(const auto& k:NorthlightQuality::Keys)k.set(next.quality,pass&1?k.low:k.high);

@@ -248,7 +248,24 @@ static void visibilityResolve(){
         expected.insert(expected.end(),restore.begin(),restore.end());
         assert(device.calls==expected);
     }
-    std::puts("DIRECTIONAL_VISIBILITY_PASS shared actor textures, two-source channel order and both epochs, sampler and blend restoration on failure");
+    // Contacts must use current matrices once per source. Never replay a
+    // fading epoch or overwrite the lamp visibility in the red/green pair.
+    for(bool fail:{false,true}){
+        device.calls.clear();device.draws=0;
+        if(fail)device.fault={Quad,2};
+        assert(visibility.resolveContacts(&device,input,bindSource)!=fail);
+        assert(device.calls==(std::vector<Call>{{Pixel},
+            {Geometry,0},{State,D3DRS_COLORWRITEENABLE,D3DCOLORWRITEENABLE_BLUE},{Viewport,128,80},{Quad,1},
+            {Geometry,1},{State,D3DRS_COLORWRITEENABLE,D3DCOLORWRITEENABLE_ALPHA},{Viewport,128,80},{Quad,2},
+            {State,D3DRS_COLORWRITEENABLE,15}}));
+    }
+    input.sources[0].enabled=false;
+    device.calls.clear();device.draws=0;
+    assert(visibility.resolveContacts(&device,input,bindSource));
+    assert(device.calls==(std::vector<Call>{{Pixel},{Geometry,1},
+        {State,D3DRS_COLORWRITEENABLE,D3DCOLORWRITEENABLE_ALPHA},{Viewport,128,80},{Quad,1},
+        {State,D3DRS_COLORWRITEENABLE,15}}));
+    std::puts("DIRECTIONAL_VISIBILITY_PASS shared actors, two epochs, sun and moon contacts, sampler and write-mask restoration on failure");
 }
 
 int main(){

@@ -288,6 +288,61 @@ static void testAuthoredFog(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact
     check(moving>settled+.001f && moving<=prior,"Froxel reprojection blends the moving volume within the current coefficient neighborhood");
 }
 
+static void testContactShadows(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &renderer,UINT samples) {
+    LightingFixture f(dev,ctx,64,64,samples);
+    Texture clearMap,room;
+    const auto fmt=DXGI_FORMAT_R32_FLOAT,mask=PrelitReceivers::format;
+    check(clearMap.create(dev,1024,1024,fmt,fmt,{1,0},true) &&
+          room.create(dev,64,64,mask,mask,{samples,0},true),"Contact shadow targets");
+    const float white[]={1,1,1,1};
+    ctx->ClearRenderTargetView(clearMap.rtv.Get(),white);
+    ctx->ClearRenderTargetView(room.rtv.Get(),white);
+    ActorLighting actor;
+    for (auto &map:actor.celestialSurface) map=clearMap.srv.Get();
+    f.world[2][1]=NorthlightShadowCascades::NearRadius;f.world[2][2]=256;f.world[2][3]=1.f/1024;
+    f.world[20][2]=1;f.world[24][0]=.0512f/1280;f.world[35][0]=1.f/1280;
+    f.world[17][0]=f.world[17][2]=.6f;f.world[17][3]=1;
+    std::fill_n(f.world[18],3,.4f);
+    // Opposite light directions put only the red sun behind the raised strip.
+    for (unsigned body=0;body<2;++body) {
+        const NorthlightGI::Vec3 light{body?-.8f:.8f,0,.6f};
+        f.world[206+body][0]=light.x;f.world[206+body][2]=light.z;
+        f.world[224+body][2*body]=.6f;
+        NorthlightWorldMath::shadowMatrix({0,0,10},light,f.world[2][1],f.world[208+8*body]);
+        NorthlightWorldMath::shadowMatrix({0,0,10},light,f.world[2][2],f.world[212+8*body]);
+    }
+    std::copy_n(f.world[206],3,f.world[16]);
+    std::memcpy(f.world[7],f.world[208],8*16);
+    const auto depth=[](float z){return (100.f-10.f/z)/99.9f;};
+    const auto sample=[&](bool dual,bool baked,bool enabled,float stripZ) {
+        ctx->ClearState();f.clear();
+        ctx->ClearDepthStencilView(f.depth.Get(),D3D11_CLEAR_DEPTH,depth(2),0);
+        // ScreenVS at z=0 writes the viewport's minimum depth. Draw only the strip.
+        // Start after x=34, the last neighbour for the receiver normal at x=33.
+        const D3D11_VIEWPORT strip={35,0,4,64,depth(stripZ),1};
+        ctx->RSSetViewports(1,&strip);
+        ctx->OMSetRenderTargets(0,nullptr,f.depth.Get());
+        ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        ctx->VSSetShader(renderer.vs.Get(),nullptr,0);
+        ctx->Draw(3,0);
+        ctx->ClearState();
+        f.world[205][0]=dual?1.f:0.f;f.world[205][1]=enabled?1.f:0.f;
+        f.world[195][0]=baked?float(samples):0;
+        check(renderer.render(dev,ctx,f.scene.rtv.Get(),f.depth.Get(),f.screen,f.world,nullptr,nullptr,
+              clearMap.srv.Get(),clearMap.srv.Get(),nullptr,nullptr,nullptr,nullptr,nullptr,nullptr,nullptr,&actor,
+              baked?room.srv.Get():nullptr),"Contact shadow render");
+        return f.pixel(32,32);
+    };
+    for (bool dual:{false,true}) for (bool baked:{false,true}) {
+        const auto plain=sample(dual,baked,false,1.83f),contact=sample(dual,baked,true,1.83f);
+        const auto distant=sample(dual,baked,true,1.f),restored=sample(dual,baked,false,1.83f);
+        printf("Contact shadows %ux dual %d baked %d: off %d/%d, on %d/%d, distant %d/%d\n",
+               samples,dual,baked,plain[0],plain[2],contact[0],contact[2],distant[0],distant[2]);
+        check(contact[0]+3<plain[0] && (!dual || contact[2]==plain[2]) && plain==distant && plain==restored,
+              "Contact shadows darken only a nearby blocker along each light and toggle off cleanly");
+    }
+}
+
 static void testDualSurface(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &renderer,UINT samples) {
     LightingFixture f(dev,ctx,64,64,samples);
     const auto fmt=DXGI_FORMAT_R32_FLOAT;

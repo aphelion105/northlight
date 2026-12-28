@@ -55,6 +55,7 @@ On **D3D9, D3D11 and Vulkan**, props and characters that share a room’s baked 
 | Shadows | D3D9 x86 | D3D9 x64 | D3D11 | VK layer | Native VK |
 | --- | --- | --- | --- | --- | --- |
 | Sun and moon shadows from terrain and buildings | Yes | Yes | Yes | Yes | Yes |
+| Optional screen-space contact shadows from the sun and moon | Yes | Yes | Yes | Yes | Yes |
 | Soft edges and fine detail near the player | Yes | Yes | Yes | Yes | Yes |
 | Moving shadows from characters and mounts | Yes | Yes | Yes | Yes | Yes |
 | Nearby grass casts shadows | Yes | Yes | Yes | — | Yes |
@@ -63,7 +64,8 @@ On **D3D9, D3D11 and Vulkan**, props and characters that share a room’s baked 
 | Hide the game's terrain shadow layer | Yes | Yes | Yes | Yes | Yes |
 | Hide or lighten round shadows under characters | Yes | Yes | Yes | Yes | Yes |
 
-- **Stock Vulkan** requires the game's **Shadow Quality** at **0** for Northlight directional shadows. Enable **Contact Shadows** under **Light & shadows → World shadows** for short sun and moon shadows from visible objects. This Vulkan layer option is off by default. Local shadows update animated casters on up to 48 cube faces per frame. Cut-out scenery can cast solid rectangles.
+- **Contact Shadows** are off in all presets. With Northlight world shadows active, enable them under **Light & shadows → World shadows**. Only visible surfaces contribute.
+- **Stock Vulkan** requires the game's **Shadow Quality** at **0** for Northlight directional shadows. Local shadows update animated casters on up to 48 cube faces per frame. Cut-out scenery can cast solid rectangles.
 - **Held light shadows** are off by default. Enable them under **Light & shadows** and adjust **Held light caster gap** if the hand blocks the torch. A light attached to a character can illuminate a wall even when it casts no shadow.
 - **Grass shadows** require character shadows. On D3D9 the extra grass capture also needs the command stream.
 

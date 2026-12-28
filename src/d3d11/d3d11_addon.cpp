@@ -229,6 +229,7 @@ struct __declspec(uuid("4f69c4e8-a53e-4e31-b66c-fb59bc3893eb")) Device {
     unsigned pointLimit=0,reportedPoints=0,reportedWeather=0,reportedMedium=0;
     float pointDistance=48;
     float shadowStrength=0;
+    bool contactShadows=false;
     float shadowTuning[4]{};
     bool grassShadows=false,reportedGrassShadows=false,reportedGrassPoints=false,reportedTransmission=false;
     unsigned reportedShadowSteps=0;
@@ -574,6 +575,7 @@ void loadSwapchain(api::swapchain *chain,const SettingsOverlay *panel) {
                                        appearanceQuality.shadowContactRadius).write(s->shadowTuning);
     s->shadowTuning[3]=appearanceQuality.softShadows?2.f:1.f;
     s->grassShadows=appearanceQuality.grassShadows!=0;
+    s->contactShadows=NorthlightQuality::contactShadowWork(appearanceQuality);
     if (s->enabled && s->shadowStrength>0 && setting(L"WorldShadows",1)) {
         s->shadows=std::make_unique<StaticShadows>(NorthlightFiles::pathUtf8(root/"world-cache"),geometryJobs);
         s->shadows->precision=appearanceQuality.shadowDirectionSteps;
@@ -1648,6 +1650,7 @@ void apply(Device &s) {
             std::copy_n(light.ambient,3,frame.world[18]);
             frame.world[2][1]=NorthlightShadowCascades::NearRadius; frame.world[2][2]=request.farRadius;
             frame.world[2][3]=1.f/1024; frame.world[20][2]=std::min(s.shadowStrength,1.f);
+            frame.world[205][1]=s.contactShadows?1.f:0.f;
             frame.world[24][0]=NorthlightWorldMath::ShadowBiasWorld*NorthlightWorldMath::InverseShadowDepth;
             frame.world[35][0]=NorthlightWorldMath::InverseShadowDepth;
             frame.world[52][2]=NorthlightLocalLightSelection::sunlitCut(1-NorthlightRegionalFog::nightFactor(light.dayFraction),frame.hasSky);

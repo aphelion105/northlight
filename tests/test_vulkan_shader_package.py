@@ -88,6 +88,22 @@ assert "std::copy(sun.begin(), sun.end(), rows[107]);" in engine_patch
 assert "primaryMoon ? moonNdotL : sunNdotL" in shadow_shader
 
 effects = (integration / "build_vulkan_effects.py").read_text(encoding="utf-8")
+# Resolve contact shadows against fresh full-size opaque depth. The liquid
+# pass and the half-resolution visibility field must never bake them in.
+assert "frameStaticSun.nearMap.map && NorthlightQuality::contactShadowWork(quality)" in engine_patch
+assert engine_patch.index("NorthlightVulkan::DrawOpaqueEffects(") < engine_patch.index("CWorldScene::RenderLiquidPass();")
+assert 'shaders/contact_shadows.hlsli' in engine_patch
+assert 'shader_root / "contact_shadows.hlsli"' in effects
+assert '#include "contact_shadows.hlsli"' in shadow_shader and 'nlContactTrace(' in shadow_shader
+main = shadow_shader.split("void main() {", 1)[1]
+visibility, opaque_pass = main.split("uint material = 0u;", 1)
+assert "applyContact(" not in visibility and "contactVisibility(" not in visibility
+assert opaque_pass.index("readShadowVisibility(") < opaque_pass.index("applyContact(shadow,")
+assert opaque_pass.index("applyContact(second,") < opaque_pass.index("visibleDirect = fill +")
+assert "regs.c[76].w > 0.5" in opaque_pass
+assert "primaryMoon ? regs.c[106].xyz : regs.c[107].xyz" in opaque_pass
+assert "primaryMoon ? regs.c[107].xyz : regs.c[106].xyz" in opaque_pass
+
 # Native has its own effect device. Keep both PSO types and both GI cascades
 # connected to the same cache and compact visibility representation.
 assert 'kNativePipelineSignature' in effects

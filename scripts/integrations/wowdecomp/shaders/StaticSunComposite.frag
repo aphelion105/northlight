@@ -277,56 +277,46 @@ vec3 receiverPosition(vec2 at, float z) {
     return view.x * regs.c[3].xyz + view.y * regs.c[4].xyz + view.z * regs.c[5].xyz;
 }
 
+#if !defined(RESOLVE_VISIBILITY) && !defined(WATER_SURFACE_VISIBILITY)
+vec2 nlContactPixel(vec3 v) {
+    return (0.5 + vec2(0.5, -0.5) * v.xy * regs.c[1].xy / v.z) * regs.c[33].xy;
+}
+float nlContactDistance(vec2 pixel) {
+    ivec2 tap = ivec2(pixel);
+#ifdef NORTHLIGHT_VKLAYER_MASKS
+    if (texelFetch(waterMask, tap, 0).r > 0.0) return 0.0;
+#endif
+    float d = clamp((texelFetch(depth, tap, 0).r - regs.c[1].w) * regs.c[2].x, 0.0, 1.0);
+    if (d >= 0.99999) return 0.0;
+    vec2 clip = regs.c[0].zw;
+    return clip.x * clip.y / max(clip.y - d * (clip.y - clip.x), 0.00001);
+}
+#define NL_CONTACT_GLSL
+#include "contact_shadows.hlsli"
+#undef NL_CONTACT_GLSL
+
+float contactVisibility(vec3 light, vec3 normal, float z, float coverage) {
+    float len2 = dot(light, light);
+    if (!(len2 > 0.001 && len2 < 4.0 && z > 0.0 && coverage > 0.0)) return 1.0;
+    light *= inversesqrt(len2);
+    vec3 dir = vec3(dot(light, regs.c[3].xyz), dot(light, regs.c[4].xyz), dot(light, regs.c[5].xyz));
+    vec3 start = vec3((uv * vec2(2.0, -2.0) + vec2(-1.0, 1.0)) / regs.c[1].xy, 1.0) * z;
+    vec2 size = regs.c[33].xy;
+    float footprint = z * 2.0 / (size.y * abs(regs.c[1].y));
+    return nlContactTrace(start, dir, uv * size, size, 1.0, footprint, dot(normal, regs.c[5].xyz), coverage);
+}
+
 #ifdef EXTERNAL_DIRECTIONAL_VISIBILITY
 // Match the compiled receiver's blend and edge fade, including absent far maps.
 float contactEdge(vec3 q) {
     if (q.z <= 0.0 || q.z >= 1.0) return 0.0;
     return clamp((1.0 - max(abs(q.x), abs(q.y))) / 0.12, 0.0, 1.0);
 }
-vec2 contactPixel(vec3 v) {
-    return (0.5 + vec2(0.5, -0.5) * v.xy * regs.c[1].xy / v.z) * regs.c[33].xy;
-}
-float contactVisibility(vec3 relative, vec3 normal, float z) {
-    vec3 light = regs.c[16].xyz;
-    float len2 = dot(light, light);
-    if (!(len2 > 0.001 && len2 < 4.0 && z > 0.0)) return 1.0;
+float contactCoverage(vec3 relative) {
     vec3 q = shadowProject(vec4(relative + regs.c[6].xyz, 1.0), 7);
     float blend = q.z <= 0.0 || q.z >= 1.0 ? 1.0 : clamp((max(abs(q.x), abs(q.y)) - 0.72) / 0.18, 0.0, 1.0);
     float farEdge = regs.c[39].x > 0.5 ? contactEdge(shadowProject(vec4(relative + regs.c[37].xyz, 1.0), 34)) : 0.0;
-    float coverage = mix(contactEdge(q), farEdge, blend);
-    if (coverage <= 0.0) return 1.0;
-    light *= inversesqrt(len2);
-    vec3 dir = vec3(dot(light, regs.c[3].xyz), dot(light, regs.c[4].xyz), dot(light, regs.c[5].xyz));
-    vec3 start = vec3((uv * vec2(2.0, -2.0) + vec2(-1.0, 1.0)) / regs.c[1].xy, 1.0) * z;
-    vec2 size = regs.c[33].xy;
-    vec2 origin = uv * size;
-    float reach = 0.35;
-    float endZ = z + dir.z * reach;
-    if (endZ <= 0.0) return 1.0;
-    float span = length(contactPixel(start + dir * reach) - origin);
-    if (span <= 1.0) return 1.0;
-    if (span > 12.0) reach *= 12.0 * z / ((span - 12.0) * endZ + 12.0 * z);
-    float footprint = z * 2.0 / (size.y * abs(regs.c[1].y));
-    float bias = 0.005 + min(0.02, footprint * (1.0 - abs(dot(normal, regs.c[5].xyz))) * 0.25);
-    vec2 clip = regs.c[0].zw;
-    float hit = 0.0;
-    const int samples = 6;
-    for (int i = 1; i <= samples; ++i) {
-        float t = float(i) / float(samples);
-        vec3 ray = start + dir * (reach * t);
-        if (ray.z <= 0.0) break;
-        vec2 px = contactPixel(ray);
-        if (any(lessThan(px, vec2(0.0))) || any(greaterThanEqual(px, size))) break;
-        ivec2 tap = ivec2(px);
-        if (tap == ivec2(origin) || texelFetch(waterMask, tap, 0).r > 0.0) continue;
-        float d = clamp((texelFetch(depth, tap, 0).r - regs.c[1].w) * regs.c[2].x, 0.0, 1.0);
-        if (d >= 0.99999) continue;
-        float gap = ray.z - clip.x * clip.y / max(clip.y - d * (clip.y - clip.x), 0.00001);
-        vec2 edge = min(px, size - px);
-        float weight = smoothstep(bias, bias + 0.01, gap) * (1.0 - smoothstep(0.06, 0.08, gap));
-        hit = max(hit, weight * clamp((1.0 - t) * 4.0, 0.0, 1.0) * clamp(min(edge.x, edge.y) * 0.25, 0.0, 1.0));
-    }
-    return 1.0 - 0.35 * coverage * hit * clamp(span - 1.0, 0.0, 1.0);
+    return mix(contactEdge(q), farEdge, blend);
 }
 // Visibility resolved by D3D9's compiled receiver (binding 15, 1 = lit, r sun, g moon). Only these lines are
 // shadow math taken into GLSL, because D3D9 applies them inline in lighting (world_effects_lighting.hlsl:186-187):
@@ -339,11 +329,38 @@ SunVisibility externalVisibility(bool moon, vec3 relative, vec3 normal, float co
         v = min(v, visibility(m2Map, projected, normal, 10, 0.12 / 4000.0, false, regs.c[14].w > 0.5, false));
     }
     if (regs.c[76].w > 0.5 && confidence > 0.25 && v > 0.0 && moon == (regs.c[76].z > 0.5))
-        v = min(v, contactVisibility(relative, normal, z));
+        v = min(v, contactVisibility(regs.c[16].xyz, normal, z, contactCoverage(relative)));
     float lit = 1.0 - clamp((1.0 - v) * regs.c[115].x, 0.0, 1.0);
     lit = mix(1.0, lit, regs.c[20].z);
     return SunVisibility(1.0 - lit, lit);
 }
+#else
+// The linked client shades opaque surfaces before rendering water. Resolve
+// contacts at full resolution even if the cascade visibility is half size.
+float contactCoverage(vec3 relative, vec3 normal, bool alternate) {
+    vec3 p = relative + (alternate ? regs.c[97].xyz : regs.c[6].xyz);
+    vec4 fade = alternate ? regs.c[101] : regs.c[38];
+    vec3 q = alternate ? localCascadeReceiver(alternateNear, p, normal, 85)
+                       : localCascadeReceiver(staticMap, p, normal, 7);
+    float nearWeight = cascadeCoverage(p, q, fade.xy, true);
+    if (nearWeight >= 1.0 || (alternate ? regs.c[102].x : regs.c[39].x) <= 0.5) return nearWeight;
+    p = relative + (alternate ? regs.c[98].xyz : regs.c[37].xyz);
+    q = alternate ? localCascadeReceiver(alternateFar, p, normal, 88)
+                  : localCascadeReceiver(farMap, p, normal, 34);
+    return mix(cascadeCoverage(p, q, fade.zw, false), 1.0, nearWeight);
+}
+
+void applyContact(inout SunVisibility shadow, vec3 relative, vec3 normal, float z, vec3 light, bool alternate) {
+    float coverage = contactCoverage(relative, normal, alternate);
+    float v = contactVisibility(light, normal, z, coverage);
+    if (v >= 1.0) return;
+    // The map values already include strength. Taking the darker of two
+    // equally scaled results avoids applying either shadow twice.
+    float occlusion = clamp((1.0 - v) * regs.c[21].x, 0.0, 1.0);
+    shadow.outdoorOcclusion = max(shadow.outdoorOcclusion, occlusion);
+    shadow.authoredLight = min(shadow.authoredLight, coverage * (1.0 - occlusion));
+}
+#endif
 #endif
 
 #if !defined(RESOLVE_VISIBILITY) && !defined(WATER_SURFACE_VISIBILITY) && !defined(INSPECT_SHADOWS)
@@ -470,8 +487,14 @@ void main() {
             if (mapsEnabled && regs.c[109].x > 0.5)
                 cached = readShadowVisibility(z, native.rgb, filtered);
 #endif
-            if (mapsEnabled && primaryNdotL > 0.0)
+            bool contacts = regs.c[76].w > 0.5 && confidence > 0.25;
+            if (mapsEnabled && primaryNdotL > 0.0) {
                 shadow = cached ? SunVisibility(filtered.r, filtered.g) : resolveSun(relative, facing, authored);
+                if (contacts) {
+                    vec3 primaryLight = resolvedSources ? (primaryMoon ? regs.c[106].xyz : regs.c[107].xyz) : regs.c[16].xyz;
+                    applyContact(shadow, relative, facing, z, primaryLight, false);
+                }
+            }
 #endif
             shadow.authoredLight *= confidence;
             if (resolvedSources) {
@@ -482,8 +505,11 @@ void main() {
                 if (mapsEnabled && any(greaterThan(alternate, vec3(0.0))))
                     second = externalVisibility(!primaryMoon, relative, facing, confidence, z);
 #else
-                if (mapsEnabled && regs.c[100].w > 0.5 && any(greaterThan(alternate, vec3(0.0))))
+                if (mapsEnabled && regs.c[100].w > 0.5 && any(greaterThan(alternate, vec3(0.0)))) {
                     second = cached ? SunVisibility(filtered.b, filtered.a) : resolveAlternate(relative, facing, authored);
+                    if (contacts)
+                        applyContact(second, relative, facing, z, primaryMoon ? regs.c[107].xyz : regs.c[106].xyz, true);
+                }
 #endif
                 vec3 fill = incidentSun * regs.c[105].w;
                 visibleDirect = fill + primary * (1.0 - outdoorOcclusion(shadow, primaryMoon)) +

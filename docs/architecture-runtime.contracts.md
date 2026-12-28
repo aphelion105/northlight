@@ -153,6 +153,12 @@ shifted volume; shadow-only terrain loads retain ground below the camera.
 The committed mesh carries the ground height and admitted terrain reach, so
 memory fallback limits the far scale to supported geometry.
 
+All renderers use `NorthlightQuality::contactShadowWork` to gate contact
+shadows and `nlContactTrace` in `shaders/contact_shadows.hlsli` to test
+nearby blockers. Each backend supplies projection and depth sampling for
+its own buffers. The trace limits sun and moon visibility for the current
+frame only. Local lamps and baked lighting keep their own visibility.
+
 Prelit WMO receivers keep their authored illumination and receive celestial
 light as a separate additive term. The directional pass publishes its shadowed
 irradiance into a lazy half-resolution FP16 MRT; the prelit compositor uses the

@@ -53,7 +53,7 @@ checks['hlsl WorldLighting: only the direct replacement is softened, behind a br
     and 'float3 moon=DirectLight.rgb*saturate(dot(detailNormal,SunDirection.xyz))*moonShadow;' in lt and 'float3 sun=DirectLight.rgb*saturate(dot(detailNormal,LegacyDirection.xyz))*sunVisibility;' in lt)
 checks['hlsl WorldLighting: correction.a and baseline.a keep the true visibility']=(
     'o.correction=float4(replacement-painted,lerp(visibility,shadow,SunDirection.w)*SourcePolicy.y);' in lt
-    and 'o.baseline=float4(max(old+AmbientLight.rgb,.15),known?lerp(visibility,shadow,SunDirection.w):-1);' in lt and 'float visibility=lerp(1,shadow,GridInfo.z);' in lt)
+    and 'o.baseline=float4(max(old+AmbientLight.rgb,.15),known?lerp(lampVisibility,lampShadow,SunDirection.w):-1);' in lt and 'float visibility=lerp(1,shadow,GridInfo.z);' in lt)
 checks['hlsl: GridInfo.z still the divisor of the removal']=('/GridInfo.z' in h and 'max(GridInfo.z,.001)' in h)
 checks['hlsl: c24.y (softness) still unread']='PassInfo.y' not in h.replace('softness,debug','')
 # Include the common receiver and both separate GI entry points.

@@ -33,6 +33,33 @@ float localVisibilityInRange(int2 slots,float farZ,float3 delta,float3 normal,fl
 #include "d3d11_cascade_filter.hlsli"
 #include "d3d11_dual_surface.hlsl"
 
+// Full-resolution opaque depth, resolved to the nearest sample for MSAA.
+// Only viewPositionDistance needs the D3D9 half-pixel offset.
+float2 nlContactPixel(float3 v) {
+    return (.5+float2(.5,-.5)*v.xy*Projection.xy/(v.z*Projection.z))*ScreenSize.xy;
+}
+float nlContactDistance(float2 pixel) {
+    float depth=normalizedDepth((pixel+.5)*ImageClip.xy);
+    return depth<.99999?viewDistance(depth):0;
+}
+#include "contact_shadows.hlsli"
+
+float contactShadow(float visibility,float2 uv,float distance,float3 p,float4 normal,float3 light,uint bank) {
+    [branch] if (nlRegisters[205].y<.5 || visibility<=0 || normal.w<=.25 || dot(normal.xyz,light)<=0) return visibility;
+    float len2=dot(light,light);
+    if (!(len2>.001 && len2<4)) return visibility;
+    row_major float4x4 nearMap=float4x4(nlRegisters[bank],nlRegisters[bank+1],nlRegisters[bank+2],nlRegisters[bank+3]);
+    row_major float4x4 farMap=float4x4(nlRegisters[bank+4],nlRegisters[bank+5],nlRegisters[bank+6],nlRegisters[bank+7]);
+    float3 q=affinePoint(p,nearMap),farQ=affinePoint(p,farMap);
+    float coverage=lerp(fogShadowCoverage(q),fogShadowCoverage(farQ),shadowNearBlend(q));
+    light*=rsqrt(len2);
+    float3 dir=float3(dot(light,InverseView[0].xyz),dot(light,InverseView[1].xyz),dot(light,InverseView[2].xyz));
+    float3 start=viewPositionDistance(uv+.5*ImageClip.xy,distance);
+    float footprint=distance*2*ImageClip.y/abs(Projection.y);
+    return min(visibility,nlContactTrace(start,dir,uv*ScreenSize.xy,ScreenSize.xy,Projection.z,
+                                        footprint,dot(normal.xyz,InverseView[2].xyz),coverage));
+}
+
 bool protectedReceiver(float2 uv,out float removable) {
     const uint mode=uint(nlRegisters[195].x);
     removable=1;
@@ -157,7 +184,7 @@ float4 HorizonComposite(float2 uv : TEXCOORD0) : SV_Target {
     // world_view.hlsl reconstructs D3D9 integer raster positions from texture coordinates.
     float2 center=uv+.5*ImageClip.xy;
     float3 lit=worldHdrDecode(color.rgb);
-    float visibility=1;
+    float visibility=1,lampExposure=1;
     float roomRemoval;
     const bool prelit=protectedReceiver(uv,roomRemoval);
     const bool emissive=prelit && roomRemoval<0;
@@ -180,9 +207,13 @@ float4 HorizonComposite(float2 uv : TEXCOORD0) : SV_Target {
     float3 dualIrradiance=0;
     if (dual) {
         float2 known,cloud;
-        const float2 geometry=dualSurfaceVisibility(worldPosition(center,d),normal.xyz,uv,known,cloud);
+        float3 position=worldPosition(center,d);
+        float2 geometry=dualSurfaceVisibility(position,normal.xyz,uv,known,cloud);
+        // Local lights retain the original sun exposure, independent of tiny contact gaps.
+        lampExposure=geometry.x*cloud.x;
+        geometry.x=contactShadow(geometry.x,uv,distance,position,normal,nlRegisters[206].xyz,208);
+        geometry.y=contactShadow(geometry.y,uv,distance,position,normal,nlRegisters[207].xyz,216);
         bodyVisibility=geometry*cloud;
-        visibility=bodyVisibility.x;
         float2 shadow=1-saturate((1-geometry)*shadowParameters().x);
         dualIrradiance=dualSurfaceIrradiance(detail,cloud*(prelit?shadow*known:lerp(1,shadow,GridInfo.z*(1-saturate(WeatherInfo.z)))));
     }
@@ -197,9 +228,12 @@ float4 HorizonComposite(float2 uv : TEXCOORD0) : SV_Target {
             if (max(abs(cover.x),abs(cover.y))<=1 && cover.z>=0 && cover.z<=1) {
                 float shadow=mainDirectionalVisibility(position,normal.xyz);
                 if (nlRegisters[72].x>.5) shadow=min(shadow,FineActorVisibility.SampleLevel(SmoothFog,uv,0));
-                visibility=shadow*moonCloudVisibility(position,SurfaceCloudField);
+                float cloud=moonCloudVisibility(position,SurfaceCloudField);
+                lampExposure=shadow*cloud;
+                shadow=contactShadow(shadow,uv,distance,position,normal,SunDirection.xyz,7);
+                visibility=shadow*cloud;
                 shadow=1-saturate((1-shadow)*shadowParameters().x);
-                response.rgb+=DirectLight.rgb*saturate(dot(detail,SunDirection.xyz))*shadow*moonCloudVisibility(position,SurfaceCloudField);
+                response.rgb+=DirectLight.rgb*saturate(dot(detail,SunDirection.xyz))*shadow*cloud;
             }
         }
         float3 ambient=max(AmbientLight.rgb,0);
@@ -235,6 +269,8 @@ float4 HorizonComposite(float2 uv : TEXCOORD0) : SV_Target {
         float geometry=DirectLight.w>.5?mainDirectionalVisibility(position,normal.xyz):1;
         if (nlRegisters[72].x>.5) geometry=min(geometry,FineActorVisibility.SampleLevel(SmoothFog,uv,0));
         float cloud=moonCloudVisibility(position,SurfaceCloudField);
+        lampExposure=geometry*cloud;
+        if (DirectLight.w>.5) geometry=contactShadow(geometry,uv,distance,position,normal,SunDirection.xyz,7);
         visibility=geometry*cloud;
         float3 direct=max(DirectLight.rgb,0)*saturate(dot(detail,SunDirection.xyz));
         float3 share=direct/max(direct+AmbientLight.rgb,.15);
@@ -273,7 +309,7 @@ float4 HorizonComposite(float2 uv : TEXCOORD0) : SV_Target {
                 if (distance>.1 && distance<LampPosition[i].w)
                     pointVisibility=localVisibilityInRange(int2(cube,actorCube),LampPosition[i].w,-delta,normal.xyz,distance,softShadowFilter());
             }
-            float lampScale=LampColour[i].w<0?1:1-LocalLightInfo.z*visibility;
+            float lampScale=LampColour[i].w<0?1:1-LocalLightInfo.z*lampExposure;
             incident+=LampColour[i].rgb*(attenuation*pointVisibility*lampScale);
             if (reflects) {
                 const bool rim=nlRegisters[204].y>.5 && materialResponse.x==2 && !cube;

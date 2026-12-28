@@ -13,8 +13,17 @@ Know which integration path a change targets before editing shared code:
 - x86 D3D9 proxy (`python scripts/build_renderer.py`) for 3.3.5a `Wow.exe`.
 - x64 D3D9 proxy (`python scripts/build_renderer.py --x64`, output in
   `out/x64-proxy/`) for `WowClient64.exe -d3d`, on system D3D9 or DXVK.
+- x64 D3D11 ReShade add-on (`src/d3d11/`, `python scripts/build_d3d11.py`)
+  for `WowClient64.exe -d3d11`.
 - Vulkan layer (`src/vklayer/`): `python scripts/package_vulkan_layer.py`.
-- Source-linked x64 client (`scripts/integrations/wowdecomp/`).
+- Source-linked x64 Vulkan client (`scripts/integrations/wowdecomp/`).
+
+Implement new visual effects across all five paths. Put the effect math and
+activation rules in shared helpers. Each backend supplies the resource
+bindings, projection and sampling that its graphics API requires.
+For example, [`contact_shadows.hlsli`](../shaders/contact_shadows.hlsli)
+defines the same trace for HLSL and GLSL. Check the host connections with
+`test_shared_effect_helpers` and rebuild the embedded D3D9 shaders.
 
 Follow the [Windows build approval rules](../AGENTS.md#windows-builds).
 Inside the Windows sandbox, Zig 0.15.2 fails with

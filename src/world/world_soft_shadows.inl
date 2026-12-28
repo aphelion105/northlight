@@ -15,7 +15,7 @@
 
     struct DirectionalVisibility {
         bool actorTilesWide[2]={};
-        bool softResolved=false,sharedResolved=false;
+        bool softResolved=false,sharedResolved=false,contactResolved=false;
     };
 
     // Normals and frame samplers are bound. Fog reuses the actor tiles after
@@ -46,7 +46,9 @@
         if(!sharedResolveRequested&&!resolveActorVisibility())return false;
         if(profile)profile->mark("ActorShadow");bucket(NorthlightEffectsBuckets::ActorShadow);
         bool softResolved=false;
-        if((quality.softShadows||anyShadowTransition)&&mapsReady&&(sourceActive[0]||sourceActive[1])&&softShadowResources(w,h)){
+        const bool wantContacts=NorthlightQuality::contactShadowWork(quality);
+        if((quality.softShadows||anyShadowTransition||wantContacts)&&mapsReady&&(sourceActive[0]||sourceActive[1])&&softShadowResources(w,h)){
+            const bool contacts=wantContacts&&directionalVisibility.prepareContacts(d);
             NorthlightWorldDirectionalVisibility::Resolve input{w/2,h/2,sharedResolveRequested,anyShadowTransition,
                 NorthlightWorldActorShadows::Info,shadowTransition.directionalShader(),shadowTransition.directionalShader(true),{}};
             for(int source=0;source<2;++source){
@@ -55,9 +57,18 @@
                     actorPass[source]?actorMaps.depth(source).texture:screenFallbacks.white(),
                     actorPass[source]?actorMaps.tiles(source).texture:screenFallbacks.white()};
             }
-            softResolved=directionalVisibility.resolve(d,input,textures,bindSource,
-                [&](int source,bool previous){bindShadowTransition(source,previous);});
-            if(profile)profile->mark("ShadowFilter");
+            // The hard path normally evaluates the maps inside lighting. Split
+            // that work out only for contacts, keeping the same hard kernel.
+            input.hard=!quality.softShadows&&!anyShadowTransition;
+            if(!input.hard||contacts){
+                softResolved=directionalVisibility.resolve(d,input,textures,bindSource,
+                    [&](int source,bool previous){bindShadowTransition(source,previous);});
+                if(profile)profile->mark("ShadowFilter");
+                if(softResolved&&contacts){
+                    result.contactResolved=directionalVisibility.resolveContacts(d,input,bindSource);
+                    if(profile)profile->mark("ContactShadows");
+                }
+            }
         }
         const bool sharedResolved=sharedResolveRequested&&softResolved;
         if(sharedResolveRequested){

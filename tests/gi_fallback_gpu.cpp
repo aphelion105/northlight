@@ -213,6 +213,54 @@ int main(int argc,char** argv){
         }
         for(auto* q:{event,begin,end,frequency,disjoint})q->Release();
     }
+    // A one-pixel blocker 4 cm nearer than the receiver falls on the second
+    // tap toward the light. The screen-space ray runs across the 8x8 depth
+    // image, while the production shader writes half-resolution visibility.
+    if(!benchmark){
+        IDirect3DPixelShader9* contacts=nullptr;
+        shader(std::string(argv[1])+"/WorldContactVisibility.bin",&contacts);
+        float rows[79][4]{};
+        rows[0][0]=rows[0][1]=.125f;rows[0][2]=.2f;rows[0][3]=1000;
+        rows[1][0]=6;rows[1][1]=rows[1][2]=rows[2][0]=1;
+        rows[3][0]=rows[4][1]=rows[5][2]=rows[6][3]=1;
+        rows[10][2]=rows[14][2]=.5f;
+        rows[16][0]=rows[17][0]=rows[17][3]=rows[20][2]=rows[27][1]=rows[28][0]=rows[73][2]=1;
+        rows[33][0]=rows[33][1]=8;rows[33][2]=rows[33][3]=4;
+        auto trace=[&](float blocker,float confidence,bool wet){
+            Image scene{8,8,D3DFMT_R32F,4,std::vector<unsigned char>(8*8*4)};
+            for(unsigned i=0;i<64;++i){
+                const float distance=i%8==6?blocker:1.f;
+                const float z=1000.f/999.8f*(1-.2f/distance);
+                std::memcpy(scene.pixels.data()+i*4,&z,4);
+            }
+            bind(1,scene);bind(14,solid(1,0,0,confidence));
+            rows[30][0]=wet?1:0;bind(11,wet?solid(.8f,1):solid(0));
+            ok(d->SetPixelShaderConstantF(0,rows[0],79));
+            draw(contacts);
+            return sample(target)[0];
+        };
+        assert(trace(1,1,false)==1 && trace(.8f,1,false)==1 && trace(1.05f,1,false)==1);
+        assert(trace(.96f,0,false)==1 && trace(.96f,1,true)==1);
+        const float contact=trace(.96f,1,false);
+        assert(contact>.64f&&contact<.95f);
+        contacts->Release();
+
+        // Test both packed visibility channels and the opt-out. Contacts
+        // change direct light only. The lamp baseline must remain identical.
+        ok(d->SetRenderTarget(1,baseline));bind(12,solid(1,1));
+        for(bool moon:{false,true})for(bool enabled:{false,true})for(float map:{1.f,.25f}){
+            rows[16][3]=moon?1:0;
+            ok(d->SetPixelShaderConstantF(0,rows[0],79));
+            const float flags[]={0,0,enabled?1.f:0.f,0};
+            ok(d->SetPixelShaderConstantF(164,flags,1));
+            bind(15,solid(map,map,moon?1:contact,moon?contact:1));
+            draw(lighting[1]);
+            assert(std::fabs(sample(target)[0]-(enabled?std::min(map,contact):map))<.002f);
+            assert(std::fabs(sample(baseline)[3]-map)<.002f);
+        }
+        ok(d->SetRenderTarget(1,nullptr));
+        std::printf("CONTACT_VISIBILITY_PASS sun=1 moon=1 water=1 lampBaseline=1 visibility=%.5f\n",contact);
+    }
     if(oldGi)oldGi->Release();
     for(unsigned s=0;s<16;++s){d->SetTexture(s,nullptr);if(owned[s])owned[s]->Release();}
     for(auto* ps:lighting)ps->Release();gi->Release();staging->Release();baseline->Release();target->Release();d->Release();api->Release();FreeLibrary(module);DestroyWindow(window);UnregisterClassW(wc.lpszClassName,wc.hInstance);
