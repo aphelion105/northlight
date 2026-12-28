@@ -41,10 +41,12 @@
 #include "../src/lights/local_light_batches.h"
 #include "point_caster_library.h"
 #include "tideglass_static_mirror_state.h"
+#include "static_mirror_pair_tree.h"
 #include "tideglass_ships_state.h"
 #include <cstdio>
 #include <cstring>
 #include <initializer_list>
+#include <random>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -3357,6 +3359,289 @@ static void mixedDynamicDepthBatch(){
     CHECK(registered.size()==2&&registered[0]==pipeline(1)&&registered[1]==pipeline(4));
 }
 
+namespace pair_tree {
+using NorthlightGI::Vec3;
+using RayNode=NorthlightGI::BVH::RayNode;
+using nlvk::static_mirror::PairChild;
+using nlvk::static_mirror::PairTree;
+struct Face {Vec3 a,b,c;};
+struct Hit {bool hit=false,complete=false;float best=0;uint32_t found=0;unsigned waiting=0;};
+
+static Vec3 minus(Vec3 a,Vec3 b){return {a.x-b.x,a.y-b.y,a.z-b.z};}
+static Vec3 low(Vec3 a,Vec3 b){return {std::min(a.x,b.x),std::min(a.y,b.y),std::min(a.z,b.z)};}
+static Vec3 high(Vec3 a,Vec3 b){return {std::max(a.x,b.x),std::max(a.y,b.y),std::max(a.z,b.z)};}
+static float inner(Vec3 a,Vec3 b){return a.x*b.x+a.y*b.y+a.z*b.z;}
+static Vec3 outer(Vec3 a,Vec3 b){return {a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x};}
+
+// Emits the preorder list the way BVH::exportRayTree does.
+struct Scene {
+    std::vector<RayNode> boxes;
+    std::vector<Face> faces;
+    void leaf(const std::vector<Face>& list){
+        RayNode box{list[0].a,uint32_t(boxes.size()+1),list[0].a,uint32_t(faces.size()),uint32_t(list.size())};
+        for(const auto& f:list){
+            box.low=low(box.low,low(f.a,low(f.b,f.c)));
+            box.high=high(box.high,high(f.a,high(f.b,f.c)));
+            faces.push_back(f);
+        }
+        boxes.push_back(box);
+    }
+    template<class Children> void group(Children&& children){
+        const size_t at=boxes.size();
+        boxes.push_back({});
+        children();
+        boxes[at].end=uint32_t(boxes.size());
+        boxes[at].low=boxes[at+1].low;boxes[at].high=boxes[at+1].high;
+        for(size_t i=at+1;i<boxes.size();i=boxes[i].end){
+            boxes[at].low=low(boxes[at].low,boxes[i].low);
+            boxes[at].high=high(boxes[at].high,boxes[i].high);
+        }
+    }
+    void split(std::vector<Face> list,unsigned axis=0){
+        if(list.size()<=4)return leaf(list);
+        const auto key=[&](const Face& f){return axis==0?f.a.x:axis==1?f.a.y:f.a.z;};
+        std::stable_sort(list.begin(),list.end(),[&](const Face& a,const Face& b){return key(a)<key(b);});
+        const auto middle=list.begin()+std::ptrdiff_t(list.size()/2);
+        group([&]{split({list.begin(),middle},(axis+1)%3);split({middle,list.end()},(axis+1)%3);});
+    }
+};
+
+struct Ray {
+    Vec3 origin,direction,inverse;
+    Ray(Vec3 o,Vec3 d):origin(o),direction(d){
+        const auto invert=[](float v){return (v<0?-1.f:1.f)/std::max(std::fabs(v),1.e-8f);};
+        inverse={invert(d.x),invert(d.y),invert(d.z)};
+    }
+    bool enters(Vec3 lo,Vec3 hi,float best,float& entry)const{
+        const auto slab=[&](Vec3 v){const Vec3 r=minus(v,origin);return Vec3(r.x*inverse.x,r.y*inverse.y,r.z*inverse.z);};
+        const Vec3 a=slab(lo),z=slab(hi),nearest=low(a,z),leave=high(a,z);
+        entry=std::max(std::max(nearest.x,nearest.y),std::max(nearest.z,.02f));
+        return entry<=std::min(std::min(leave.x,leave.y),std::min(leave.z,best));
+    }
+    void faces(const std::vector<Face>& list,uint32_t first,uint32_t count,Hit& result)const{
+        for(uint32_t j=first;j<first+count;++j){
+            const Face& f=list[j];
+            const Vec3 e1=minus(f.b,f.a),e2=minus(f.c,f.a),p=outer(direction,e2),s=minus(origin,f.a);
+            const float det=inner(e1,p);
+            if(std::fabs(det)<1.e-7f)continue;
+            const Vec3 q=outer(s,e1);
+            const float u=inner(s,p)/det,v=inner(direction,q)/det,t=inner(e2,q)/det;
+            if(std::min(u,v)<0||u+v>1||t<=.02f||t>result.best||(t==result.best&&(!result.hit||j>result.found)))continue;
+            result.best=t;result.found=j;result.hit=true;
+        }
+    }
+};
+constexpr unsigned Stack=32;
+
+// The box loop of traceMirror in tideglass_static_mirror.hlsli.
+static Hit traceBoxes(const Scene& scene,const Ray& ray,float limit){
+    Hit result;result.best=limit;
+    uint32_t waiting[Stack];
+    float entries[Stack];
+    unsigned size=0,visited=0;
+    uint32_t node=0,end=uint32_t(scene.boxes.size());
+    for(;;){
+        const unsigned bottom=size;
+        while(node<end){
+            if(++visited>2048||size==Stack)return {false,false,limit,0,0};
+            const RayNode& box=scene.boxes[node];
+            float entry;
+            if(ray.enters(box.low,box.high,result.best,entry)){
+                unsigned slot=size++;
+                for(;slot>bottom&&entries[slot-1]<entry;--slot){waiting[slot]=waiting[slot-1];entries[slot]=entries[slot-1];}
+                waiting[slot]=node;entries[slot]=entry;
+            }
+            node=box.end;
+        }
+        if(!size)break;
+        --size;
+        if(entries[size]>result.best)continue;
+        const RayNode& box=scene.boxes[waiting[size]];
+        end=box.end;
+        node=box.count?end:waiting[size]+1;
+        ray.faces(scene.faces,box.first,box.count,result);
+    }
+    result.complete=true;
+    return result;
+}
+
+static Hit tracePairs(const PairTree& tree,const Scene& scene,const Ray& ray,float limit){
+    Hit result;result.best=limit;
+    if(tree.nodes.empty())return result;
+    struct Waiting {uint32_t link,count;float entry;} waiting[Stack];
+    unsigned size=0,visited=0,most=0;
+    uint32_t link=0,count=0;
+    for(;;){
+        if(count)ray.faces(scene.faces,link,count,result);
+        else{
+            if(++visited>1024)return {false,false,limit,0,most};
+            const auto& child=tree.nodes[link].child;
+            float entry[2]={};
+            bool in[2];
+            for(unsigned i=0;i<2;++i)
+                in[i]=(child[i].count||child[i].link!=PairChild::Absent)&&ray.enters(child[i].low,child[i].high,result.best,entry[i]);
+            if(in[0]||in[1]){
+                const unsigned nearer=in[1]&&(!in[0]||entry[1]<=entry[0]);
+                if(in[0]&&in[1]){
+                    if(size==Stack)return {false,false,limit,0,most};
+                    waiting[size++]={child[!nearer].link,child[!nearer].count,entry[!nearer]};
+                    most=std::max(most,size);
+                }
+                link=child[nearer].link;count=child[nearer].count;
+                continue;
+            }
+        }
+        while(size&&waiting[size-1].entry>result.best)--size;
+        if(!size)break;
+        --size;
+        link=waiting[size].link;count=waiting[size].count;
+    }
+    result.complete=true;result.waiting=most;
+    return result;
+}
+
+// Every leaf must be reachable once with its own box and range, and every link must lead to a box that holds what is below it.
+static bool matches(const PairTree& tree,const Scene& scene){
+    std::vector<const RayNode*> leaves;
+    for(const auto& box:scene.boxes)if(box.count)leaves.push_back(&box);
+    const auto same=[](Vec3 a,Vec3 b){return a.x==b.x&&a.y==b.y&&a.z==b.z;};
+    const auto holds=[&](const PairChild& a,const PairChild& b){return same(low(a.low,b.low),a.low)&&same(high(a.high,b.high),a.high);};
+    size_t next=0,visited=0;
+    uint32_t deepest=0;
+    bool ok=!tree.nodes.empty();
+    const auto visit=[&](auto&& self,uint32_t at,uint32_t level)->void{
+        if(at>=tree.nodes.size()||++visited>tree.nodes.size()){ok=false;return;}
+        deepest=std::max(deepest,level);
+        for(const auto& child:tree.nodes[at].child){
+            if(child.count){
+                if(next==leaves.size()){ok=false;return;}
+                const RayNode& leaf=*leaves[next++];
+                ok&=child.link==leaf.first&&child.count==leaf.count&&same(child.low,leaf.low)&&same(child.high,leaf.high);
+            }else if(child.link!=PairChild::Absent){
+                self(self,child.link,level+1);
+                if(!ok)return;
+                for(const auto& below:tree.nodes[child.link].child)
+                    if(below.count||below.link!=PairChild::Absent)ok&=holds(child,below);
+            }
+        }
+    };
+    if(ok)visit(visit,0,1);
+    return ok&&next==leaves.size()&&visited==tree.nodes.size()&&deepest==tree.depth;
+}
+
+struct Random {
+    std::mt19937 bits{20261228};
+    float in(float from,float to){return from+(to-from)*float(bits()>>8)/16777216.f;}
+    Vec3 point(float extent){const float x=in(-extent,extent),y=in(-extent,extent),z=in(-extent,extent);return {x,y,z};}
+    std::vector<Face> faces(size_t count,Vec3 centre,float extent){
+        std::vector<Face> out;
+        const auto shift=[](Vec3 a,Vec3 b){return Vec3(a.x+b.x,a.y+b.y,a.z+b.z);};
+        while(out.size()<count){
+            const Vec3 a=shift(centre,point(extent));
+            out.push_back({a,shift(a,point(4)),shift(a,point(4))});
+        }
+        return out;
+    }
+};
+
+static void shapes(){
+    using nlvk::static_mirror::pairTree;
+    Random random;
+    const auto leaf=[&](Scene& scene,size_t count=2){scene.leaf(random.faces(count,{},20));};
+    CHECK(pairTree({}).nodes.empty()&&pairTree({}).depth==0);
+    {
+        Scene one;leaf(one,3);
+        const auto tree=pairTree(one.boxes);
+        CHECK(matches(tree,one)&&tree.nodes.size()==1&&tree.depth==1);
+        if(!tree.nodes.empty())CHECK(tree.nodes[0].child[1].count==0&&tree.nodes[0].child[1].link==PairChild::Absent);
+    }
+    {
+        Scene two;two.group([&]{leaf(two);leaf(two);});
+        const auto tree=pairTree(two.boxes);
+        CHECK(matches(tree,two)&&tree.nodes.size()==1&&tree.depth==1);
+    }
+    {   // A region box around one piece adds no node.
+        Scene wrapped;wrapped.group([&]{wrapped.group([&]{leaf(wrapped);leaf(wrapped);});});
+        const auto tree=pairTree(wrapped.boxes);
+        CHECK(matches(tree,wrapped)&&tree.nodes.size()==1);
+        Scene single;single.group([&]{leaf(single);});
+        CHECK(matches(pairTree(single.boxes),single));
+    }
+    {   // Shared pieces and leftover triangles come as two roots.
+        Scene forest;forest.group([&]{leaf(forest);leaf(forest);});leaf(forest);
+        const auto tree=pairTree(forest.boxes);
+        CHECK(matches(tree,forest)&&tree.nodes.size()==2&&tree.depth==2);
+    }
+    {
+        Scene seven;seven.group([&]{for(int i=0;i<7;++i)leaf(seven);});
+        const auto tree=pairTree(seven.boxes);
+        CHECK(matches(tree,seven)&&tree.nodes.size()==6&&tree.depth==3);
+    }
+    {
+        Scene deep;
+        const auto chain=[&](auto&& self,int levels)->void{
+            if(!levels)return leaf(deep);
+            deep.group([&]{leaf(deep);self(self,levels-1);});
+        };
+        chain(chain,80);
+        const auto tree=pairTree(deep.boxes);
+        CHECK(matches(tree,deep)&&tree.nodes.size()==80&&tree.depth==80);
+    }
+}
+
+static void rays(){
+    Random random;
+    Scene scene;
+    const auto shared=random.faces(120,{},30);
+    const auto piece=[&](size_t count){
+        auto faces=random.faces(count,random.point(40),25);
+        // The same faces in several pieces put equal distances in different leaves.
+        faces.insert(faces.end(),shared.begin(),shared.end());
+        scene.split(std::move(faces));
+    };
+    scene.group([&]{
+        scene.group([&]{piece(300);});
+        scene.group([&]{
+            scene.group([&]{for(int i=0;i<7;++i)piece(60);});
+            scene.group([&]{for(int i=0;i<3;++i)piece(150);});
+        });
+    });
+    piece(200);
+    const auto tree=nlvk::static_mirror::pairTree(scene.boxes);
+    CHECK(matches(tree,scene));
+    unsigned hits=0,misses=0,different=0,unfinished=0,ties=0;
+    for(int i=0;i<6000;++i){
+        const Vec3 origin=random.point(80),target=random.point(40);
+        Vec3 direction=minus(target,origin);
+        const float scale=random.in(.01f,2.f)/std::sqrt(inner(direction,direction));
+        direction={direction.x*scale,direction.y*scale,direction.z*scale};
+        if(i%8==0)direction.z=0;
+        if(i%16==0)direction.y=0;
+        const Ray ray(origin,direction);
+        const float limit=i%4==0?random.in(1,60)/scale/100:1.e6f;
+        const Hit before=traceBoxes(scene,ray,limit),after=tracePairs(tree,scene,ray,limit);
+        different+=before.hit!=after.hit||before.complete!=after.complete||before.best!=after.best||before.found!=after.found;
+        CHECK(after.waiting<=tree.depth);
+        unfinished+=!before.complete;
+        ++(before.hit?hits:misses);
+        if(before.hit){
+            const auto same=[](Vec3 a,Vec3 b){return a.x==b.x&&a.y==b.y&&a.z==b.z;};
+            const Face& struck=scene.faces[before.found];
+            ties+=std::any_of(shared.begin(),shared.end(),[&](const Face& f){return same(f.a,struck.a)&&same(f.b,struck.b);});
+        }
+    }
+    CHECK(different==0&&unfinished==0);
+    CHECK(hits>1000&&misses>500&&ties>100);
+
+    // Thousands of boxes on the ray and no face to hit: both searches give up and hand back the distance they got.
+    Scene endless;
+    endless.split(std::vector<Face>(16384,Face{{-1,-1,5},{1,-1,5},{-1,1,5}}));
+    const Ray past({.9f,.9f,0},{0,0,1});
+    for(const Hit& result:{traceBoxes(endless,past,100),tracePairs(nlvk::static_mirror::pairTree(endless.boxes),endless,past,100)})
+        CHECK(!result.hit&&!result.complete&&result.best==100);
+}
+}
+
 static void wallBarrierScopes(){
     constexpr VkPipelineStageFlags frag=VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
     constexpr VkPipelineStageFlags tes=VK_PIPELINE_STAGE_TESSELLATION_EVALUATION_SHADER_BIT;
@@ -3413,7 +3698,7 @@ int main(int argc,char** argv){
     spellFogFold();
     spellFogClasses();
     panelLogic();
-    projection();fallback();mapped();aoLines();gpuBudgetFogSteps();submergedWeather();clientWeather();framePacing();framePacingWorldRecord();framePacingPointShadowWork();framePacingLampActorSteps();gpuStageWindow();froxelHistory();sharedQuality();rows();fog();blackModelFog();hazeHold();prepassInjects();worldProof();frameWorldPasses();maskDraws();staticMirrorRange();mirrorModels();mirrorRequests();mirrorBuilds();shipRows();shipModels();classes();hide();masks();waterCaptureOrder();nativeShadow();blobShadow();weatherTextures();pointCasterLibrary();catalogueLamps();receiverKinds();skyFrameState();fogFrameMedium();skyTextures();skyFlashSample();auroraAngularAndProbeGi();
+    projection();fallback();mapped();aoLines();gpuBudgetFogSteps();submergedWeather();clientWeather();framePacing();framePacingWorldRecord();framePacingPointShadowWork();framePacingLampActorSteps();gpuStageWindow();froxelHistory();sharedQuality();rows();fog();blackModelFog();hazeHold();prepassInjects();worldProof();frameWorldPasses();maskDraws();staticMirrorRange();mirrorModels();mirrorRequests();mirrorBuilds();shipRows();shipModels();pair_tree::shapes();pair_tree::rays();classes();hide();masks();waterCaptureOrder();nativeShadow();blobShadow();weatherTextures();pointCasterLibrary();catalogueLamps();receiverKinds();skyFrameState();fogFrameMedium();skyTextures();skyFlashSample();auroraAngularAndProbeGi();
     if(argc==4&&std::strcmp(argv[1],"--liquids")==0){liquidArchive(argv[2],false);liquidArchive(argv[3],true);}
     else if(argc>1)manifest(argv[1]);
     std::printf(failures?"vklayer logic: %d failure(s)\n":"vklayer logic: all checks passed\n",failures);

@@ -185,7 +185,7 @@ checks. Keep it only if it helps on top of A.
   - *Done when* three runs per setting are recorded with mean and spread in a short new file in `docs/investigations/`,
     and the "before" images are saved. Stop and report if the scenery search costs less than 1 ms
   - *Commit* `Record the Tideglass scenery search baseline and cost split`
-- [ ] **1.2 Convert the box list to 64-byte nodes on the CPU** — step 1
+- [x] **1.2 Convert the box list to 64-byte nodes on the CPU** — step 1
   - *Needs* the earlier uncommitted water changes committed by the user first, so they stay out of the task commits
   - *Done when* the new `test_vklayer_logic` cases failed first and now pass, including the random-ray comparison of both
     layouts
