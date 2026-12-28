@@ -77,6 +77,11 @@ PRESENT_TRACE_CASES = frozenset({'x64-d3d11', 'x64-vklayer', 'native-vulkan', 'n
 PRESENT_CASES = NORTHLIGHT_D3D9_CASES | PRESENT_TRACE_CASES
 GAME_SCREENSHOT_CASES = frozenset({'x86-dxvk', 'x86-native', 'x64-dxvk', 'stock-vulkan', 'x64-vklayer', 'native-vulkan'})
 ADDON = 'NorthlightGameplayBenchmark'
+EXPLORE_OPTIONS = frozenset((
+    'explore', 'case', 'scene', 'client', 'data', 'point_transmission_cache', 'locale', 'runtime', 'backend', 'dxvk_hdr', 'dxvk2',
+    'dxvk_adapter', 'vulkan_shaders', 'graphics', 'output', 'resolution', 'msaa', 'desktop', 'timeout', 'keep_client',
+    'rain', 'snow', 'sand', 'weather', 'world_minute', 'effects', 'horizon_haze', 'stock_spell_fog', 'evidence_family',
+    'shared_settings', 'reflection_distance', 'engine_mode', 'cpu_simd', 'cache_placement'))
 FIXTURES = Path(__file__).with_name('fixtures') / 'gameplay-benchmark'
 RUNTIME_FILES = ('northlight-assets.bin', 'northlight-quality.ini', 'celestial-profiles.ini',
                  'shadow-range-profiles.ini', 'water-core.dll', 'water.ini', 'water-host.ini')
@@ -1567,6 +1572,8 @@ def stage(args, scene, client, report):
             inputs[water_file.name] = live.digest(water_file)
         report['settings'] = tideglass_receipt.staged_settings(
             client, args.case, reader, shared=shared_hashes, quality=settings, water=water, reflection_distance=distance)
+    if getattr(args, 'explore', False):
+        return
     addon = client / 'Interface' / 'AddOns' / ADDON
     addon.mkdir(parents=True)
     for filename in (f'{ADDON}.toc', f'{ADDON}.lua', 'StressRoute.lua'):
@@ -2535,6 +2542,37 @@ def collect_stress(args, output, report, lines, markers, *, partial=False):
         raise ValueError('; '.join(result['failures']))
 
 
+def server_mode(args):
+    return ['--photo-mode', '--photo-crowd'] if getattr(args, 'explore', False) else ['--gameplay-benchmark']
+
+
+def explore_client(process, server, server_log, window_class, timeout):
+    """Log in, then leave the client to the player until they close it."""
+    start = time.monotonic()
+    actions, focused, spawned = {}, False, False
+    while process.poll() is None:
+        if server.poll() is not None:
+            raise ValueError('The loopback fixture stopped. See server.log')
+        if spawned:
+            time.sleep(.5)
+            continue
+        now = time.monotonic()
+        events = live.log_lines(server_log)
+        if any(line.startswith('PLAYER_SPAWN ') for line in events):
+            spawned = True
+            print('EXPLORING: enter .photo help in Say chat for travel, weather, time and flight. Close the game to finish.',
+                  flush=True)
+            continue
+        if now - start >= timeout:
+            raise ValueError(f'The client did not enter the world within {timeout}s')
+        if hwnd := next(iter(live.process_windows(process.pid, window_class)), None):
+            focused = focused or live.focus_private_window(hwnd)
+            live.advance_login(hwnd, events, actions, start, now, slow_login=True)
+        time.sleep(.1)
+    if not spawned:
+        raise ValueError('The client closed before it entered the world')
+
+
 def measure(args, scene, output, client, report):
     game, launch_flag, window_class = CASES[args.case]
     world, count = SCENES[scene]
@@ -2542,7 +2580,7 @@ def measure(args, scene, output, client, report):
     menu_race = {'human': 1, 'dwarf': 3, 'night-elf': 4}.get(getattr(args, 'menu_backdrop', None))
     if menu_weather:
         menu_race = 3
-    command = [sys.executable, '-u', fixture.__file__, '--auth-port', '0', '--scene', world, '--gameplay-benchmark']
+    command = [sys.executable, '-u', fixture.__file__, '--auth-port', '0', '--scene', world, *server_mode(args)]
     westfall = None
     if getattr(args, 'westfall_npcs', None):
         from forever_m2_fixture import WestfallCrowd
@@ -2789,6 +2827,12 @@ def measure(args, scene, output, client, report):
                 process = subprocess.Popen(argv, cwd=client, env=env, stdout=log, stderr=subprocess.STDOUT,
                                            creationflags=subprocess.CREATE_NO_WINDOW, startupinfo=startup)
         cleanup.callback(live.close_client, process)
+        if getattr(args, 'explore', False):
+            try:
+                explore_client(process, server, server_log, window_class, args.timeout)
+            except KeyboardInterrupt:
+                print('Closing the game.', flush=True)
+            return
         if stress:
             memory, close_memory = stress_route.memory_reader(process.pid)
             cleanup.callback(close_memory)
@@ -3259,7 +3303,10 @@ def attempt(args, scene):
     if 'stress_route' in report and (output / 'water-core.log').is_file():
         report['stress_route']['water_diagnostics'] = stress_route.water_diagnostics(
             live.log_lines(output / 'water-core.log'))
-    if 'error' not in report:
+    explore = getattr(args, 'explore', False)
+    if explore and 'error' not in report:
+        report['status'] = 'EXPLORED'
+    elif 'error' not in report:
         try:
             if getattr(args, 'check_device_release', False) or getattr(args, 'm2_capture_audit', False):
                 report['device_release'] = device_release_evidence(present_log(output, args.case))
@@ -3375,7 +3422,7 @@ def attempt(args, scene):
     if (args.case == 'stock-x86' and getattr(args, 'backend', None) and report['status'] == 'PASS'
             and (report['runtime']['northlight'] != 'off' or report['runtime']['dxvk'] != 'active')):
         report.update(status='FAIL', error='Expected direct DXVK without Northlight for stock-x86')
-    if args.case in tideglass_receipt.CASES:
+    if args.case in tideglass_receipt.CASES and not explore:
         report['receipt'] = tideglass_receipt.build(args, output, report)
         if report['status'] == 'PASS' and (getattr(args, 'shared_settings', None) or getattr(args, 'reflection_distance', None)):
             try:
@@ -3435,8 +3482,11 @@ def main():
     parser.add_argument('--output', type=Path, required=True, help='New output directory')
     parser.add_argument('--resolution', choices=('1280x720', '1920x1080', '2560x1440', '3840x2160'), default='3840x2160',
                         help='Maximized when it equals the primary display, otherwise windowed')
-    parser.add_argument('--desktop', choices=('private', 'interactive', 'foreground'), default='private',
-                        help='Inactive desktop, interactive background, or interactive foreground timing')
+    parser.add_argument('--desktop', choices=('private', 'interactive', 'foreground'),
+                        help='Inactive desktop, interactive background, or interactive foreground timing '
+                             '(default: private, or foreground with --explore)')
+    parser.add_argument('--explore', action='store_true',
+                        help='Open one scene to walk around in until you close the game, without measuring it')
     parser.add_argument('--timeout', type=int, help='Maximum client time per scene (default 180s, one stress lap 240s, two laps 420s)')
     parser.add_argument('--profile-updates', action='store_true', help='Record DX9 geometry and GI update events')
     m2 = parser.add_mutually_exclusive_group()
@@ -3604,6 +3654,17 @@ def main():
     parser.add_argument('--stress-require-recovery', action='store_true',
                         help='Require GI and shadow recovery, Ratchet water draws on x86 SDR D3D9, and actor casters in crowd128')
     args = parser.parse_args()
+    if args.explore:
+        if len(args.scene) != 1 or args.scene == [stress_route.SCENE]:
+            parser.error('--explore requires exactly one scene other than the stress route')
+        if args.desktop not in (None, 'foreground'):
+            parser.error('--explore needs a visible foreground window')
+        rejected = ['--' + name.replace('_', '-') for name, value in vars(args).items()
+                    if name not in EXPLORE_OPTIONS and value != parser.get_default(name)]
+        if rejected:
+            parser.error('--explore does not measure or capture. Remove ' + ', '.join(rejected))
+    if args.desktop is None:
+        args.desktop = 'foreground' if args.explore else 'private'
     if args.westfall_npcs:
         dxvk = args.case == 'x86-dxvk' or (args.case == 'stock-x86' and args.backend)
         if (args.scene != ['crowd512'] or not dxvk or args.desktop != 'private'
@@ -3752,6 +3813,8 @@ def main():
         parser.error('--mesh-travel requires enabled x64-d3d11 effects in the crowd8 or ratchet scene')
     if args.present_intervals and args.case not in PRESENT_CASES:
         parser.error('--present-intervals requires a Northlight renderer')
+    if args.explore:
+        args.capture_frame = False
     if args.capture_frame is None:
         args.capture_frame = args.case in ('x64-d3d11', 'x64-vklayer')
     if (args.d3d11_direct_composite is not None or args.profile_d3d11_color_chain) and (
@@ -3893,8 +3956,9 @@ def main():
             parser.error('Benchmark output must be disjoint from client, runtime, shader and settings inputs')
     args.output.mkdir(parents=True, exist_ok=False)
     reports = run_scenes(args)
-    passed = all(report['status'] == 'PASS' for report in reports)
-    live.write_json(args.output / 'summary.json', {'status': 'PASS' if passed else 'FAIL', 'runs': reports})
+    expected = 'EXPLORED' if args.explore else 'PASS'
+    passed = all(report['status'] == expected for report in reports)
+    live.write_json(args.output / 'summary.json', {'status': expected if passed else 'FAIL', 'runs': reports})
     return 0 if passed else 1
 
 

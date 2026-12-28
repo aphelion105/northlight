@@ -43,6 +43,24 @@ std::shared_ptr<const NorthlightLiquidArchive::LiquidMedia> tideglassLiquidMedia
     return media.ready;
 }
 
+// The media as a texture, uploaded when the window around the camera has changed.
+HostTexture tideglassLiquidRanges(Device* dev,VkCommandBuffer cb,HostFrame& frame,
+                                  const std::shared_ptr<const NorthlightLiquidArchive::LiquidMedia>& media){
+    using NorthlightLiquidArchive::LiquidMedia;
+    auto& upload=frame.liquidMedia;
+    {
+        std::lock_guard<std::mutex> guard(hostLock);
+        if(upload.source!=media){
+            if(!hostUploadImmutable(dev,upload.texture,media->texels.data(),LiquidMedia::Width,LiquidMedia::Side,
+                                    VK_FORMAT_R32G32B32A32_SFLOAT,16))return {};
+            upload.source=media;
+        }
+    }
+    auto ranges=hostImmutableTexture(dev,cb,upload.texture,nlvk::Family::Tideglass,"Tideglass liquid ranges upload");
+    ranges.linear=false;
+    return ranges;
+}
+
 bool drawTideglassLiquids(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk::FrameState& state,const VkViewport& viewport,
                           const std::shared_ptr<const NorthlightLiquidArchive::LiquidMedia>& media,
                           const HostTarget& visibleWater,const HostTarget* visibleMagma,bool projected,TideglassLiquids& liquids){
@@ -51,7 +69,6 @@ bool drawTideglassLiquids(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
     const auto& p=state.projection;
     if(frame.world.key.owner!=cb||!state.projectionLive||!(p.px>0&&p.py>0&&p.nearZ>0&&p.farZ>p.nearZ))return false;
     const auto w=frame.world.key.w,h=frame.world.key.h;
-    auto& upload=frame.liquidMedia;
     const HostTarget *magmaBefore=nullptr,*magmaAfter=nullptr;
     projected=projected&&visibleMagma;
     {
@@ -61,19 +78,13 @@ bool drawTideglassLiquids(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
             else if(std::strcmp(name,MagmaDepthAfter)==0)magmaAfter=&image;
         }
         if(projected&&(!magmaBefore||!magmaAfter))return false;
-        if(upload.source!=media){
-            if(!hostUploadImmutable(dev,upload.texture,media->texels.data(),LiquidMedia::Width,LiquidMedia::Side,
-                                    VK_FORMAT_R32G32B32A32_SFLOAT,16))return false;
-            upload.source=media;
-        }
         liquids.waterSlime=hostTarget(dev,frame,"Tideglass water and slime",w,h,VK_FORMAT_R8G8_UNORM);
         liquids.magma=hostTarget(dev,frame,"Tideglass magma",w,h,VK_FORMAT_R8_UNORM);
         liquids.other=hostTarget(dev,frame,"Tideglass other liquids",w,h,VK_FORMAT_R8_UNORM);
     }
     if(!liquids.waterSlime||!liquids.magma||!liquids.other)return false;
-    auto ranges=hostImmutableTexture(dev,cb,upload.texture,nlvk::Family::Tideglass,"Tideglass liquid ranges upload");
+    const auto ranges=tideglassLiquidRanges(dev,cb,frame,media);
     if(!ranges.view)return false;
-    ranges.linear=false;
 
     float rows[11][4]{};
     tideglassViewRows(rows,state,viewport,w,h);

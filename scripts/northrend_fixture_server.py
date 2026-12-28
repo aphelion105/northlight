@@ -520,12 +520,13 @@ def mesh_travel_stop(spawn, sequence):
 def world(sock, session, scene, crowd_size=DEFAULT_CROWD_SIZE, return_to_menu=None, camera_turn=None, *,
           flying=False, camera_route=None, camera_updates=None, mesh_travel=None, gameplay_benchmark=False,
           rain=False, snow=False, sand=False,
-          world_minute=WORLD_MINUTE, menu_race=1, weather=None, spell_visual_kit=None, photo_mode=False,
+          world_minute=WORLD_MINUTE, menu_race=1, weather=None, spell_visual_kit=None, photo_mode=False, photo_crowd=False,
           stress_roster=None, stress_laps=1, westfall=None):
-    roster = {} if photo_mode or stress_roster is not None or westfall else scene_roster(scene, crowd_size)
+    roster = {} if (photo_mode and not photo_crowd) or stress_roster is not None or westfall else scene_roster(scene, crowd_size)
     quests = QUEST_STATUS if scene == QUEST else {}
     spawn = spawn_for(scene)
     map_id, zone, _ = map_for(scene)
+    home_map = map_id
     if westfall:
         from stress_route import creature_name
         spawn, map_id, zone = westfall.observer, 0, 40
@@ -657,6 +658,18 @@ def world(sock, session, scene, crowd_size=DEFAULT_CROWD_SIZE, return_to_menu=No
                 return f'Travelling to {value}.'
             return PHOTO_HELP
 
+        def send_crowd():
+            if not (roster or westfall) or map_id != home_map:
+                return
+            crowd = westfall.packets if westfall else crowd_packets(roster, quests)
+            for index, packet in enumerate(crowd):
+                # Give the client an update interval between bursts while
+                # the loading UI and first scene resources are active.
+                if index:
+                    time.sleep(.2)
+                send(0x0A9, packet)
+            print(westfall.stamp if westfall else spawn_record(roster, b''.join(crowd)), flush=True)
+
         def arm_benchmark():
             nonlocal benchmark_armed
             ready = len(named) == (len(westfall.templates) if westfall else len(roster))
@@ -730,15 +743,7 @@ def world(sock, session, scene, crowd_size=DEFAULT_CROWD_SIZE, return_to_menu=No
                 if flying:
                     send(0x343, packed_guid(1) + struct.pack('<I', 0))  # SMSG_MOVE_SET_CAN_FLY
                     print('PLAYER_FLIGHT_ENABLED', flush=True)
-                if roster or westfall:
-                    crowd = westfall.packets if westfall else crowd_packets(roster, quests)
-                    for index, packet in enumerate(crowd):
-                        # Give the client an update interval between bursts while
-                        # the loading UI and first scene resources are active.
-                        if index:
-                            time.sleep(.2)
-                        send(0x0A9, packet)
-                    print(westfall.stamp if westfall else spawn_record(roster, b''.join(crowd)), flush=True)
+                send_crowd()
                 send(0x390, bytes(4))  # Time sync request.
                 if photo_mode:
                     system_message('Northlight Photo Mode. Enter .photo help in Say chat.')
@@ -810,6 +815,7 @@ def world(sock, session, scene, crowd_size=DEFAULT_CROWD_SIZE, return_to_menu=No
                 flight_update()
                 flight_speed_update()
                 photo_weather()
+                send_crowd()
                 print(f'PHOTO_WORLD map={map_id} position={spawn}', flush=True)
             elif (opcode == 0x0C7 and pending_camera is not None and len(body) == 10 and
                   body[:6] == packed_guid(1) + struct.pack('<I', pending_camera)):
@@ -873,6 +879,7 @@ def main():
                         default=DEFAULT_CROWD_SIZE, metavar='8,50..128')
     parser.add_argument('--gameplay-benchmark', action='store_true', help='Authorize the in-world timing add-on')
     parser.add_argument('--photo-mode', action='store_true', help='Enable solo travel and live .photo commands in Say chat')
+    parser.add_argument('--photo-crowd', action='store_true', help='Keep the scene characters in photo mode')
     parser.add_argument('--spell-visual-kit', type=int, help='Play the selected installed SpellVisualKit on fixture actors')
     weather_fixture = parser.add_mutually_exclusive_group()
     weather_fixture.add_argument('--rain', action='store_true', help='Send the heavy rain fixture in this scene')
@@ -900,12 +907,14 @@ def main():
             parser.error('The stress route requires a flying Ratchet gameplay fixture')
         from stress_route import load_catalog
         stress_roster = load_catalog(args.stress_roster)
-    if args.crowd_size == SMALL_BENCHMARK_CROWD and not args.gameplay_benchmark:
-        parser.error('The 8-player crowd requires --gameplay-benchmark')
+    if args.photo_crowd and not args.photo_mode:
+        parser.error('--photo-crowd requires --photo-mode')
+    if args.crowd_size == SMALL_BENCHMARK_CROWD and not (args.gameplay_benchmark or args.photo_crowd):
+        parser.error('The 8-player crowd requires --gameplay-benchmark or --photo-crowd')
     if args.spell_visual_kit is not None and (not args.gameplay_benchmark or not 1 <= args.spell_visual_kit <= 0xFFFFFFFF):
         parser.error('A spell visual kit must be a positive uint32 on the gameplay benchmark')
-    if args.photo_mode and (args.gameplay_benchmark or args.scene == QUEST):
-        parser.error('Photo mode requires a scene without benchmark or quest processing')
+    if args.photo_mode and (args.gameplay_benchmark or (args.scene == QUEST and not args.photo_crowd)):
+        parser.error('Photo mode cannot run the benchmark, and the quest scene needs --photo-crowd')
     session = {}
     with listen(args.auth_port) as auth, listen(0) as game:
         port = game.getsockname()[1]
@@ -917,7 +926,7 @@ def main():
                                        rain=args.rain, snow=args.snow, sand=args.sand,
                                        world_minute=args.world_minute, menu_race=args.menu_race,
                                        weather=args.weather, spell_visual_kit=args.spell_visual_kit,
-                                       photo_mode=args.photo_mode, stress_roster=stress_roster,
+                                       photo_mode=args.photo_mode, photo_crowd=args.photo_crowd, stress_roster=stress_roster,
                                        stress_laps=args.stress_laps, westfall=westfall))
 
 

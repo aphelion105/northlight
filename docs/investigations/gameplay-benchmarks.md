@@ -190,6 +190,26 @@ measurement overhead. RenderProfile is off by default and unavailable in stock c
 validation (needs the Vulkan SDK) and keeps `vulkan-validation.log` in the run folder. The run
 fails unless the log shows the layer loaded; the report's `vulkan_validation` counts sync hazards by type.
 
+## Explore a scene
+
+Add `--explore` to walk around one scene yourself instead of measuring it:
+
+```powershell
+python scripts/benchmark_gameplay.py --explore --case x64-vklayer --scene crowd128 --runtime <vklayer-package> --resolution 1920x1080 --output .local/out/explore-01
+```
+
+The runner stages the same client files, characters, weather, clock and graphics as a benchmark,
+opens a focused window and logs in. Leave the keyboard alone until the character enters the world.
+The game is then yours until you close it or press Ctrl+C in the terminal.
+`--timeout` limits only the login. The staged client is deleted afterwards unless you pass `--keep-client`.
+
+In Say chat, `.photo help` lists the [Photo Mode](../northrend-baseline.md#photo-mode) commands for travel,
+weather, time and flight. The scene's characters stay on the scene's own map and return when you travel back to it.
+
+The run ends with the status `EXPLORED` and records no timings. The benchmark add-on is not installed,
+so the camera does not move by itself. Options that measure or capture are refused,
+as are the stress route and more than one scene.
+
 ## Read the results
 
 The add-on waits 20 seconds after entering the world. The fixture arms it

@@ -123,6 +123,7 @@ void tideglassSurfaceRows(float (&c)[96][4],const nlvk::FrameState& state,const 
     set(32,style.surfaceDeepness,float(light.moon),rain,config.rainRingStrength);
     set(33,config.surfaceBlur,config.surfaceVeil,style.waveCrestSharpness,config.openWaterFoam);
     c[45][3]=-1;set(47,float(config.refractionDebug),config.waterSceneExposure,0,1+config.openWaterCrestFoam);
+    set(57,config.caustics,0,0,0);
     set(89,config.waterWaveMomentSamples*.5f,config.waveCrestShape,0,0);
 }
 
@@ -202,7 +203,7 @@ bool drawTideglassReflectedClouds(Device* dev,VkCommandBuffer cb,HostFrame& fram
 bool drawTideglassSurface(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPass& journal,const nlvk::FrameState& state,
                          const nlvk::AoSettings& settings,const HostTarget& strictWater,const HostTarget& effect,const HostTarget* foreground,
                          const VkViewport& liquidViewport,float trackedRain,float storm,const nlvk::SkyFrame& sky,const TideglassGroundMap& ground,unsigned lampLimit,const HostTarget*& fogSurface,WorldLightingFrame* lighting,
-                         const FogCloudInputs* clouds){
+                         const FogCloudInputs* clouds,const HostTarget** caustics){
     const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Tideglass);
     const auto& world=frame.world;
     if(!tideglassSurfaceReady(frame,cb,state,settings,liquidViewport))return false;
@@ -211,7 +212,8 @@ bool drawTideglassSurface(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
     const auto [style,overcast]=tideglassWeatheredWater(state,config,storm);
     const unsigned w=world.key.w,h=world.key.h;
 
-    const HostTarget *receiver=nullptr,*transmitted=nullptr;
+    const HostTarget *receiver=nullptr,*transmitted=nullptr,*gathered=nullptr;
+    const bool inspecting=config.refractionDebug||tideglassReflectionView(config);
     const HostTarget *prefixColor=nullptr,*prefixDepth=nullptr,*surface,*neutral,*detail,*slopes;
     {
         std::lock_guard<std::mutex> g(hostLock);
@@ -221,6 +223,9 @@ bool drawTideglassSurface(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
             receiver=hostTarget(dev,frame,"Tideglass lighting receiver",w,h,VK_FORMAT_R32G32_SFLOAT);
             if(receiver)transmitted=hostTarget(dev,frame,"Tideglass transmitted",w,h,VK_FORMAT_R8G8B8A8_UNORM);
         }
+        if(caustics&&config.caustics>0&&dev->independentBlend&&!inspecting&&!config.seabedDebug&&world.area.offset.x==0&&world.area.offset.y==0&&
+           world.area.extent.width==w&&world.area.extent.height==h)
+            gathered=hostTarget(dev,frame,"Tideglass caustic light",w,h,VK_FORMAT_R16G16B16A16_SFLOAT);
         surface=hostTarget(dev,frame,"Tideglass surface depth",w,h,VK_FORMAT_R32G32_SFLOAT);
         neutral=hostTarget(dev,frame,"Tideglass neutral",1,1,VK_FORMAT_R8_UNORM);
         detail=hostTarget(dev,frame,"Tideglass surface detail",w,h,VK_FORMAT_R16G16B16A16_SFLOAT);
@@ -306,18 +311,20 @@ bool drawTideglassSurface(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
     pass.blend.colorWriteMask=VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT;
     // Only the surface writes transmission. Lamp glints must leave the lighting inputs intact.
     bool wroteTransmission=false;
-    if(transmitted){
+    if(transmitted||gathered){
         HostTarget scene{};
         scene.view=world.key.color;scene.w=w;scene.h=h;scene.format=world.colorFormat;
         HostPass composite=pass;
-        composite.target=&scene;composite.more[0]=transmitted;composite.clearTarget=true;
+        composite.target=&scene;composite.more[0]=transmitted;composite.more[1]=gathered;composite.clearTarget=true;
+        c[57][1]=gathered?1.f:0.f;
         wroteTransmission=hostDraw(dev,cb,frame,composite,nlvk::Family::Tideglass);
+        c[57][1]=0;
         if(wroteTransmission){
-            lighting->bottom=receiver;lighting->transmitted=transmitted;
+            if(transmitted){lighting->bottom=receiver;lighting->transmitted=transmitted;}
+            if(gathered)*caustics=gathered;
         }
     }
     if(!wroteTransmission&&!hostDraw(dev,cb,frame,pass,nlvk::Family::Tideglass))return false;
-    const bool inspecting=config.refractionDebug||tideglassReflectionView(config);
     if(fine&&lampLimit&&!inspecting&&
        drawTideglassLampGlints(dev,cb,frame,pass,c,state,lampLimit)){
         static std::atomic<bool> glintsLogged{false};

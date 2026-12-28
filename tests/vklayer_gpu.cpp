@@ -370,7 +370,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     const bool poolSeam=receiverPools&&std::strstr(waterScene,"-seam"),reed=receiverPools&&std::strstr(waterScene,"-reed");
     const char* reflectionWall=std::getenv("NORTHLIGHT_TEST_REFLECTION_WALL");   // yards ahead of the camera
     const float reflectionWallDepth=reflectionWall?2500.f/(2500.f-.2f)*(1.f-.2f/float(std::atof(reflectionWall))):.98008f;
-    // Flat open ground this many yards above the camera, with a sky over it. The quads and the actor lie on it.
+    // Flat open ground this many yards above the camera, with a sky on its other side. The quads and the actor lie on it.
     const char* groundPlane=std::getenv("NORTHLIGHT_TEST_GROUND_PLANE");
     const auto groundDepth=[&](unsigned y,float raised){
         const float distance=-(float(std::atof(groundPlane))+raised)*1.96f/((float(y)+.5f)*2/H-1);
@@ -1035,15 +1035,19 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
             }
         }
         if(groundPlane&&i==0){
-            const VkClearRect sky{{{0,0},{W,H/2}},0,1};
+            // Above the camera it is a ceiling, with the sky below it.
+            const bool overhead=std::atof(groundPlane)>0;
+            const VkClearRect sky{{{0,overhead?int32_t(H/2):0},{W,H/2}},0,1};
             VkClearAttachment clears[2]{{VK_IMAGE_ASPECT_DEPTH_BIT,0,{}},{VK_IMAGE_ASPECT_COLOR_BIT,0,{}}};
             clears[0].clearValue.depthStencil={Sky,0};
             clears[1].clearValue.color={{.3f,.4f,.7f,.375f}};
             vkCmdClearAttachments(secondaries[i],2,clears,1,&sky);
             clears[1].clearValue.color={{.5f,.45f,.35f,.375f}};
-            for(unsigned y=H/2;y<H;++y){
+            // NORTHLIGHT_TEST_GROUND_WALL=<yards> puts an upright wall across the whole view instead.
+            const char* wall=std::getenv("NORTHLIGHT_TEST_GROUND_WALL");
+            for(unsigned y=wall||overhead?0:H/2;y<(overhead&&!wall?H/2:H);++y){
                 const VkClearRect row{{{0,int32_t(y)},{W,1}},0,1};
-                clears[0].clearValue.depthStencil={groundDepth(y,0),0};
+                clears[0].clearValue.depthStencil={wall?2500.f/(2500.f-.2f)*(1.f-.2f/float(std::atof(wall))):groundDepth(y,0),0};
                 vkCmdClearAttachments(secondaries[i],2,clears,1,&row);
             }
         }

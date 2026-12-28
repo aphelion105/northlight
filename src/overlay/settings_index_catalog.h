@@ -14,6 +14,9 @@ inline const std::map<std::string,const char*> Labels={
     {"Enable","Use Tideglass"},{"Ripples","Contact ripples"},
     {"WaveCrestSharpness","Crest sharpness"},{"RippleStrength","Ripple strength"},
     {"FoamStrength","Foam strength"},{"OpenWaterCrestFoam","Foam on open-water crests"},
+#ifdef NORTHLIGHT_OVERLAY_VULKAN
+    {"Caustics","Caustics strength"},
+#endif
     {"Puddles","Puddle strength"},{"PuddleFillSeconds","Fill time (seconds)"},{"PuddleDrySeconds","Dry time (seconds)"},
     {"ReflectionScenery","Reflect scenery"},{"ReflectionResolution","Reflection resolution"},{"ShortReflectionDistance","Reflection distance"},{"ReflectionDistance","Reflection distance"},{"ReflectionSceneryDetails","Reflect nearby details"},{"Clarity","Water clarity"},{"SurfaceBlur","Depth blur"},{"FineHighlights","Fine water and slime highlights"},{"Reflection","Reflection strength"},{"NearReflection","Near reflection strength"},{"AntiAliasing","Tideglass edge smoothing"},
     {"Underwater","Underwater effects"},{"UnderwaterVisibility","Visibility (yards)"},{"UnderwaterScenery","Underwater scenery"},{"UnderwaterDaylight","Underwater daylight"},
@@ -121,7 +124,11 @@ inline const std::vector<Group> CelestialGroups={
 };
 inline const std::vector<Group> WaterGroups={
     {"surface","Water surface",nullptr,"Enable Ripples WaveStrength FoamStrength Puddles",
-            "FineHighlights AntiAliasing RainRingStrength WaveSpeed RippleStrength WaveCrestShape WaveCrestSharpness OpenWaterCrestFoam PuddleFillSeconds PuddleDrySeconds"},
+            "FineHighlights AntiAliasing RainRingStrength WaveSpeed RippleStrength WaveCrestShape WaveCrestSharpness OpenWaterCrestFoam PuddleFillSeconds PuddleDrySeconds"
+#ifdef NORTHLIGHT_OVERLAY_VULKAN
+            " Caustics"
+#endif
+            },
     {"reflections","Reflections",nullptr,"ScreenReflections ReflectionScenery ReflectionResolution",
             "ReflectionProducer ReflectionSceneryDetails ReflectionDistance ShortReflectionDistance Reflection NearReflection"},
     {"liquids","Underwater and other liquids",nullptr,"Underwater Clarity",

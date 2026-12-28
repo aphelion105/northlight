@@ -17,6 +17,8 @@ python scripts/northrend_fixture_server.py --auth-port 13724 --scene ratchet-pan
 
 Sign in with `NORTHLIGHT` as both the account name and password. In Say chat, use `.photo help`, `.photo fly on`, `.photo speed 3`, `.photo time 19:40`, `.photo weather rain 85`, and `.photo spots`. Use `.photo go valgarde` to travel to the named location. Hold Space to ascend or X to descend.
 
+Photo Mode leaves out the scene's characters. Add `--photo-crowd` to keep them. To open a benchmark scene with its staged client, use [`--explore`](investigations/gameplay-benchmarks.md#explore-a-scene).
+
 ## Stage and measure
 
 Run from the repository root. Create one private stage and reuse it for subsequent runs. The stage links MPQs and the selected Northrend world-cache inputs to the installed files. On Windows without symbolic-link privileges it uses same-volume NTFS hard links. The executable, DLLs, logs, realm configuration and writable client state live in the private tree. The runner checks the linked input hashes before each live run. The live trace budget starts at 2 GiB and adds 1 GiB per crowd update packet. The frozen live and replay config carries the installed HDR settings, per-display profiles, `DxvkEngineNameWorkaround` and `DxvkPresentWaitWorkaround`. The fixture disables the Northlight settings window and WoW tutorials. Run GPU commands outside the restricted Windows sandbox as described in [AGENTS.md](../AGENTS.md).
