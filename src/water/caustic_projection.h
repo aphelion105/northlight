@@ -14,4 +14,11 @@ inline void projection(float (*rows)[4], const float* matrix, const float* camer
         rows[axis][3]=sign*offset;
     }
 }
+// Both D3D fine maps are rasterized on a 1024-square grid with the
+// sample centre half a texel past the projected clip coordinate.
+inline void actorProjection(float (*rows)[4], const float* matrix, const float* camera) {
+    projection(rows,matrix,camera);
+    rows[0][3]+=1.f/1024;
+    rows[1][3]+=1.f/1024;
+}
 }

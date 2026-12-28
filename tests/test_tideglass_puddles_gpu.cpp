@@ -148,6 +148,12 @@ int main(int argc,char** argv){
     auto* blocked=solid({0,0,0,0});
     bounce.nearMap=blocked;assert(!caustics());
     bounce.nearMap=mask;
+    std::memcpy(bounce.actorProjection,bounce.projection,sizeof(bounce.actorProjection));
+    bounce.actorMap=blocked;assert(!caustics());
+    bounce.base.size=offsetof(WaterHostCausticResources,actorMap);
+    assert(caustics()>size); // An older host has no fine map.
+    bounce.base.size=sizeof(bounce);
+    bounce.actorMap=nullptr;
     std::vector<uint8_t> nonWater(water.size(),1);
     scene.nonWater=nonWater.data();++field.revision;assert(!caustics());
     scene.nonWater=nullptr;++field.revision;assert(caustics()>size);
@@ -156,26 +162,18 @@ int main(int argc,char** argv){
 
     assert(api->destroy(context));
     context=api->create(d,argv[4]);assert(context);
-    // Look down from just below the surface. Alternate the two cascades and
-    // finish with a legacy draw to catch shadow data leaking across frames.
+    // Looking through a surface, an actor in the fine map must darken
+    // the same bed as the near cascade, without affecting the surface.
+    auto plane=[&](float raw){
+        return gpu.tex(rgbaImage(size,size,[&](unsigned,unsigned){return F{raw,0,0,0};}));
+    };
+    auto* opaque=plane(.976f);
+    auto* surface=plane(.951f);
     for(unsigned i=0;i<water.size();++i)bed[4*i+3]=1;
     ++field.revision;
     scene.values.cameraRelativeView[10]=-1;
-    scene.values.cameraPosition[2]=2.8f;
-    scene.values.cameraInWater=scene.values.cameraWaterHeightKnown=1;
-    scene.values.cameraWaterHeight=3.8f;
-    std::memcpy(bounce.projection+3,bounce.projection,3*sizeof(bounce.projection[0]));
-    auto submerged=[&](IDirect3DTexture9* nearMap,IDirect3DTexture9* farMap){
-        bounce.nearMap=nearMap;bounce.farMap=farMap;
-        WaterHostResources plain{sizeof(plain),flat,z};
-        auto* frame=api->copy_frame(&scene.values,sizeof(scene));assert(frame);
-        WaterHostStamp stamp{};
-        assert(api->begin_frame(context,frame,&stamp));api->release_frame(frame);
-        assert(api->draw(context,stamp,WaterHostWantsUnderwaterShadows,&plain,1));
-        ok(d->Clear(0,nullptr,D3DCLEAR_TARGET,stock,1,0));
-        ok(d->BeginScene());
-        assert(api->draw(context,stamp,WaterHostWorldDone,nearMap?&bounce.base:&plain,1));
-        ok(d->EndScene());assert(api->end_frame(context));
+    scene.values.cameraPosition[2]=5.8f;
+    auto receiverBrightness=[&]{
         ok(d->GetRenderTargetData(target,staging));
         D3DLOCKED_RECT lock{};ok(staging->LockRect(&lock,nullptr,D3DLOCK_READONLY));
         unsigned total=0;
@@ -187,11 +185,64 @@ int main(int argc,char** argv){
             }
         }
         ok(staging->UnlockRect());
+        return total;
+    };
+    auto above=[&](IDirect3DTexture9* nearMap,IDirect3DTexture9* actor){
+        auto* frame=api->copy_frame(&scene.values,sizeof(scene));assert(frame);
+        WaterHostStamp stamp{};
+        assert(api->begin_frame(context,frame,&stamp));api->release_frame(frame);
+        WaterHostResources plain{sizeof(plain),opaque,z};
+        assert(api->draw(context,stamp,WaterHostHasCausticDetail,&plain,1));
+        ok(d->Clear(0,nullptr,D3DCLEAR_TARGET,stock,1,0));
+        ok(d->BeginScene());
+        assert(api->draw(context,stamp,WaterHostBeforeLiquid,&plain,1));
+        bounce.nearMap=nearMap;bounce.actorMap=actor;
+        WaterHostShadowedSurface receiver{};
+        receiver.lighting.surface.opaqueDepth=opaque;
+        receiver.shadows=&bounce;
+        auto& base=receiver.lighting.surface.terrain.base;
+        base={sizeof(receiver),surface,z,mask};
+        assert(api->draw(context,stamp,WaterHostCompositeWater,&base,1));
+        ok(d->EndScene());assert(api->end_frame(context));
+        const auto total=receiverBrightness();
+        std::printf("Surface receiver RGB sum %u\n",total);std::fflush(stdout);
+        return total;
+    };
+    const unsigned sunlit=above(mask,nullptr),occluded=above(blocked,nullptr);
+    assert(sunlit>occluded+size);
+    assert(above(mask,blocked)==occluded);
+    assert(above(mask,nullptr)==sunlit);
+    assert(api->destroy(context));
+    context=api->create(d,argv[4]);assert(context);
+    bounce.base.depth=opaque;
+    // Look down from just below the surface. Alternate the two cascades and
+    // finish with a legacy draw to catch shadow data leaking across frames.
+    scene.values.cameraPosition[2]=2.8f;
+    scene.values.cameraInWater=scene.values.cameraWaterHeightKnown=1;
+    scene.values.cameraWaterHeight=3.8f;
+    std::memcpy(bounce.projection+3,bounce.projection,3*sizeof(bounce.projection[0]));
+    auto submerged=[&](IDirect3DTexture9* nearMap,IDirect3DTexture9* farMap){
+        bounce.nearMap=nearMap;bounce.farMap=farMap;
+        WaterHostResources plain{sizeof(plain),opaque,z};
+        auto* frame=api->copy_frame(&scene.values,sizeof(scene));assert(frame);
+        WaterHostStamp stamp{};
+        assert(api->begin_frame(context,frame,&stamp));api->release_frame(frame);
+        assert(api->draw(context,stamp,WaterHostWantsUnderwaterShadows,&plain,1));
+        ok(d->Clear(0,nullptr,D3DCLEAR_TARGET,stock,1,0));
+        ok(d->BeginScene());
+        assert(api->draw(context,stamp,WaterHostWorldDone,nearMap?&bounce.base:&plain,1));
+        ok(d->EndScene());assert(api->end_frame(context));
+        const auto total=receiverBrightness();
         std::printf("Submerged receiver RGB sum %u\n",total);std::fflush(stdout);
         return total;
     };
     const unsigned lit=submerged(mask,blocked),shade=submerged(blocked,mask);
     assert(lit>shade+size);
+    bounce.actorMap=blocked;
+    assert(submerged(mask,nullptr)==shade);
+    bounce.actorMap=mask;
+    assert(submerged(mask,nullptr)==lit);
+    bounce.actorMap=nullptr;
     bounce.projection[0][3]=2; // The receiver lies outside the near map.
     assert(submerged(blocked,mask)==lit);
     assert(submerged(mask,blocked)==shade);

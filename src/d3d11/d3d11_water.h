@@ -157,8 +157,8 @@ struct Water {
     ComPtr<ID3D11PixelShader> depth,samples;
     ComPtr<ID3D11BlendState> nearest,rgb,add,slimeBlend,bounceBlend;
     WaterProgram bounce;
-    ComPtr<ID3D11ShaderResourceView> causticMaps[2];
-    float causticProjection[6][4]{};
+    ComPtr<ID3D11ShaderResourceView> causticMaps[2],causticActor;
+    float causticProjection[6][4]{},causticFine[3][4]{};
     struct Coverage {ComPtr<ID3D11Query> query;bool waiting=false;UINT64 visible=0;};
     Coverage coverage[unsigned(LiquidSurface::Fel)+1];
     Coverage regionalCoverage;
@@ -206,7 +206,7 @@ struct Water {
             SUCCEEDED(device->CreatePixelShader(bytes_WaterSamples,sizeof bytes_WaterSamples,nullptr,&samples));
     }
     void observe(const char *world,const float *eye) {
-        causticMaps[0].Reset();causticMaps[1].Reset();
+        causticMaps[0].Reset();causticMaps[1].Reset();causticActor.Reset();
         using namespace NorthlightTideglassX64;
         if (map!=world) { wakes.reset(); contacts.reset();splashes.packets.clear(); scenery.reset(); actors.reset(); skyRead=-1; air.capturedAt=0; lastWaterDraw=0; map=world; }
         const auto now=GetTickCount64();
@@ -294,10 +294,17 @@ struct Water {
         ctx->OMSetRenderTargets(1,&color,worldDepth);
         return true;
     }
+    void bindCausticActor(ID3D11DeviceContext1 *ctx,float (*c)[4]) const {
+        if (!causticActor) return;
+        c[186][1]=-1;
+        std::memcpy(c+187,causticFine,sizeof(causticFine));
+        ctx->PSSetShaderResources(32,1,causticActor.GetAddressOf());
+    }
     void drawCaustics(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &renderer,ID3D11RenderTargetView *color,
                       const float (*world)[4],const NorthlightWmoContext::Lighting &sky,const NorthlightWeather::State &weather,
                       const std::shared_ptr<const NorthlightGI::BVH> &geometry,ID3D11ShaderResourceView *nearMap,
-                      ID3D11ShaderResourceView *farMap,ID3D11ShaderResourceView *const (&twilight)[4]) {
+                      ID3D11ShaderResourceView *farMap,const ActorLighting &actors) {
+        const auto &twilight=actors.celestialSurface;
         const auto &cfg=settings.Get();
         if (!cfg.enable || cfg.caustics<=0 || !nearMap || !farMap) return;
         const float storm=std::clamp(NorthlightWeather::stormWeight(weather,true),0.f,1.f);
@@ -309,6 +316,12 @@ struct Water {
         causticMaps[1]=dual?twilight[first+1]:farMap;
         const unsigned row=dual?208+4*first:7;
         for (unsigned i=0;i<2;++i) NorthlightCaustics::projection(causticProjection+3*i,world[row+4*i],world[6]);
+        // A shared twilight near map reuses the primary inset. An independent
+        // cascade without fine casters must never borrow the other body's map.
+        const auto &fine=actors.celestialFine[first/2];
+        causticActor=dual ? (fine.visibility ? (fine.rows ? fine.depth : actors.depth) : nullptr) : actors.depth;
+        if (causticActor)
+            NorthlightCaustics::actorProjection(causticFine,dual && fine.rows ? fine.rows[0] : world[68],world[6]);
         if (!cfg.surface || submerged() || !liquids.window.cells || !bounce.shader) return;
         float c[256][4]{};
         if (!ground.update(dev,ctx,map,world[6],liquids.window,geometry,c) || !ground.causticBed()) return;
@@ -334,6 +347,7 @@ struct Water {
         const D3D11_VIEWPORT viewport{0,0,float(t.w),float(t.h),0,1};
         ctx->RSSetViewports(1,&viewport);ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         ctx->VSSetShader(renderer.vs.Get(),nullptr,0);
+        bindCausticActor(ctx,c);
         ctx->UpdateSubresource(renderer.constants.Get(),0,nullptr,c,0,0);
         ctx->PSSetConstantBuffers(0,1,renderer.constants.GetAddressOf());
         ID3D11SamplerState *samplers[16];std::fill_n(samplers,16,renderer.point.Get());
@@ -495,6 +509,7 @@ struct Water {
             c[186][0]=1;
             ID3D11ShaderResourceView *maps[]={causticMaps[0].Get(),causticMaps[1].Get()};
             ctx->PSSetShaderResources(30,2,maps);
+            bindCausticActor(ctx,c);
         }
         uploadBoatPaths(ctx,path,transport,c);
         ctx->UpdateSubresource(renderer.constants.Get(),0,nullptr,c,0,0); ctx->PSSetConstantBuffers(0,1,renderer.constants.GetAddressOf());

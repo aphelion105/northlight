@@ -137,6 +137,10 @@ void Renderer::DrawUnderwater(IDirect3DDevice9* dev, IDirect3DTexture9* depthTex
     const bool splitFoam = wanted.foam || (!slime && !EnsurePixelShader(dev, m_underwaterPs));
     const bool foam = splitFoam &&
         EnsureNoiseLattice(dev) && DrawUnderwaterFoam(dev, depthTexture, desc, in, cfg, frame, water);
+    const auto* maps = slime ? nullptr : in.caustics;
+    auto* bed = maps && maps->base.size == sizeof(*maps) && maps->actorMap && cfg.caustics > 0
+        ? ResolveCausticVisibility(dev, m_snapshotValid && m_sceneValid ? m_snapshot : depthTexture, in, frame) : nullptr;
+    dev->SetPixelShaderConstantF(67, nativePlane, 1);
     dev->SetRenderTarget(0, target);
     BindPointTexture(dev, kUnderwaterFoamStage, foam ? m_surfaceDetail[0] : nullptr);
     const D3DVIEWPORT9 vp = FullDepth(in.viewport);
@@ -195,12 +199,12 @@ void Renderer::DrawUnderwater(IDirect3DDevice9* dev, IDirect3DTexture9* depthTex
     BindPointTexture(dev, foam ? 10 : 11, nativeSurface);
     // WorldDone borrows only this frame's cascades. Clear the shader gate on
     // every unshadowed draw, including slime and failed sampler bindings.
-    const auto* maps = slime ? nullptr : in.caustics;
-    const bool nearReady = BindPointTexture(dev, 9, maps ? maps->nearMap : nullptr);
+    const bool resolved = bed && BindPointTexture(dev, 9, bed);
+    const bool nearReady = !resolved && BindPointTexture(dev, 9, maps ? maps->nearMap : nullptr);
     const bool farReady = BindPointTexture(dev, 15, maps ? maps->farMap : nullptr);
     const bool shadowed = maps && maps->nearMap && nearReady &&
         SUCCEEDED(dev->SetPixelShaderConstantF(58, maps->projection[0], 6));
-    const float options[] = {shadowed ? -1.f : 0.f, shadowed && maps->farMap && farReady ? 1.f : 0.f, 1.f, 0.f};
+    const float options[] = {shadowed ? -1.f : 0.f, shadowed && maps->farMap && farReady ? 1.f : 0.f, 1.f, resolved ? 1.f : 0.f};
     if (SUCCEEDED(dev->SetPixelShaderConstantF(64, options, 1)) && SUCCEEDED(DrawScreenTriangle(dev))) {
         ++m_underwaterFrames;
         m_drewUnderwater = true;

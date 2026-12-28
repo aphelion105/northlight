@@ -127,7 +127,8 @@
         bool hdrWaterShaded=false,hdrWaterFinalized=false,deferHdrWater=false;
         const bool fold=world&&debugMode==0&&world->screenReady();
 #ifdef NORTHLIGHT_WATER
-        bool underwaterShadows=false;
+        bool underwaterShadows=false,bedShadows=false;
+        std::function<void(const WaterHostCausticResources*)> finishSurface;
         WaterHostCausticResources bounce{};
         const WaterHostCausticResources* sdrShadows=nullptr;
         std::function<void(const WaterHostCausticResources*)> finishHdrWater;
@@ -188,8 +189,28 @@
                     const bool diffuse=liquidMask&&world&&world->screenReady()&&debugMode==0&&!normalsView&&!ssaoView&&
                         ((world->surfaceSettings().gi&&world->surfaceSettings().giPrelitMix)||
                          (world->surfaceSettings().localLights&&world->surfaceSettings().localLightLimit));
+                    // Capture depth now. Only the surface draw waits for current-frame
+                    // cascades. Leave debug frames and older water cores on their old path.
+                    bedShadows=fold&&!normalsView&&!ssaoView&&worldDepth&&puddleSettings.caustics>0&&
+                        world->directionalShadowWork()&&cooperativeWater.HasCausticDetail()&&
+                        !cooperativeWater.WantsUnderwaterShadows();
                     cooperativeWater.Composite(depthTex,liquidMask,worldDepth,nearZ,farZ,worldMinDepth,worldMaxDepth,
-                                               false,nullptr,nullptr,false,waterNameStencil,surfaceFog,diffuse?&waterDiffuse:nullptr);
+                                               false,nullptr,nullptr,false,waterNameStencil,surfaceFog,diffuse?&waterDiffuse:nullptr,bedShadows);
+                    if(bedShadows&&!northlightWaterSettings.CompositeAfterEffects()){
+                        finishSurface=[&,waterNameStencil,keepRain,diffuse](const WaterHostCausticResources* shadows){
+                            cooperativeWater.WorldDone(worldDepth,saved.targets[0],depthTex,&saved.viewport,
+                                                       waterNameStencil,shadows,true,diffuse?&waterDiffuse:nullptr);
+                            WaterHostSurfaceStatus result{};
+                            liquidShaded=cooperativeWater.SurfaceStatus(result)&&result.outcome==WaterHostSurfaceShaded;
+                            if(!liquidShaded)return;
+                            restoreTideglassLayers(saved.targets[0],liquidForeground,liquidMask,rainMaskTex,
+                                                   liquidMask,rainColorTex,keepRain,waterNameStencil);
+                            if(hdr.active&&cooperativeWater.SurfaceDepth()){
+                                hdrWaterShaded=true;
+                                hdrDecodeDepth=cooperativeWater.SurfaceDepth();
+                            }
+                        };
+                    }
                     WaterHostSurfaceStatus status{};
                     liquidShaded=cooperativeWater.SurfaceStatus(status)&&status.outcome==WaterHostSurfaceShaded;
                     if(liquidShaded&&hdr.active&&cooperativeWater.SurfaceDepth()){
@@ -263,7 +284,7 @@
                         reportTideglassSurface();
 #endif
                     };
-                    deferHdrWater=fold&&underwaterShadows;
+                    deferHdrWater=fold&&(underwaterShadows||bedShadows);
                     if(deferHdrWater)finishHdrWater=finish;
                     else finish(nullptr);
                 }
@@ -439,13 +460,18 @@
             if(!deferHdrWater)supplyCoverage();
 #ifdef NORTHLIGHT_WATER
             bool hdrWaterAttempted=false,hdrWaterReady=false;
-            std::function<bool(const WaterHostCausticResources*)> prepareHdrWater;
-            if(deferHdrWater)prepareHdrWater=[&](const WaterHostCausticResources* shadows){
+            std::function<bool(const WaterHostCausticResources*,IDirect3DTexture9*&)> prepareHdrWater;
+            if(deferHdrWater||finishSurface)prepareHdrWater=[&](const WaterHostCausticResources* shadows,
+                                                             IDirect3DTexture9*& diffuse){
+                // SDR contact AO used the original scene. Refresh it for lighting
+                // after the delayed surface, including its diffuse MRT if requested.
                 hdrWaterAttempted=true;
                 SavedState shadowState(ext,&stateBlocks);
                 if(!shadowState.ok)return false;
-                finishHdrWater(shadows);
-                if(FAILED(ext->SetTexture(0,nullptr))||!copyScene()||!decodeHdr())return false;
+                if(finishSurface)finishSurface(shadows);
+                diffuse=waterDiffuse;
+                if(deferHdrWater)finishHdrWater(shadows);
+                if(FAILED(ext->SetTexture(0,nullptr))||!copyScene()||(deferHdrWater&&!decodeHdr()))return false;
                 supplyCoverage();
                 hdrWaterReady=shadowState.restore();
                 return hdrWaterReady;
@@ -468,11 +494,11 @@
 #ifdef NORTHLIGHT_WATER
             // A world skip before the callback still needs an encoded water
             // draw and a decoded base for the folded legacy fallback.
-            if(deferHdrWater&&!(hdrWaterAttempted?hdrWaterReady:prepareHdrWater(nullptr)))return;
+            if(prepareHdrWater&&!(hdrWaterAttempted?hdrWaterReady:prepareHdrWater(nullptr,waterDiffuse)))return;
             if(rendered&&worldDebug==0&&cooperativeWaterEnabled&&cooperativeWater.Current()&&worldDepth&&
                (!underwaterShadows||!hdr.active)&&world->causticShadows(bounce)){
-                if(underwaterShadows)sdrShadows=&bounce;
-                else{
+                if(underwaterShadows||bedShadows)sdrShadows=&bounce;
+                if(!underwaterShadows){
                     bounce.base={sizeof(bounce),depthTex,worldDepth,waterMask};
                     bounce.target=outputTarget;bounce.effects=coverage;bounce.emission=effectCoverage.hasEmission();
                     bounce.rainMask=rainMaskTex;bounce.nameStencil=maskOn?NorthlightNameStencil::kBit:0;

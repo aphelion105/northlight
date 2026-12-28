@@ -136,8 +136,13 @@ public:
     }
     bool WantsUnderwaterShadows()
     { return m_passes.Draw(WaterHostWantsUnderwaterShadows, {sizeof(WaterHostResources), nullptr, nullptr}); }
-    bool CausticBounce(const WaterHostCausticResources& resources)
-    { return m_passes.Draw(WaterHostCausticBounce, resources.base); }
+    bool HasCausticDetail()
+    { return m_passes.Draw(WaterHostHasCausticDetail, {sizeof(WaterHostResources), nullptr, nullptr}); }
+    bool CausticBounce(WaterHostCausticResources& resources)
+    {
+        if (!HasCausticDetail()) resources.base.size = offsetof(WaterHostCausticResources, actorMap);
+        return m_passes.Draw(WaterHostCausticBounce, resources.base);
+    }
     bool Puddles(const WaterHostPuddleResources& resources)
     { return m_passes.Draw(WaterHostPuddles, resources.base); }
     bool BeforeLiquid(IDirect3DTexture9* opaqueDepth, IDirect3DSurface9* boundDepth)
@@ -149,7 +154,7 @@ public:
     bool Composite(IDirect3DTexture9* opaqueDepth, IDirect3DTexture9* mask, IDirect3DSurface9* boundDepth,
                    float nearPlane, float farPlane, float minDepth, float maxDepth, bool enhancedFogReady,
                    IDirect3DTexture9* refractionScene = nullptr, IDirect3DTexture9* surfaceVisibility = nullptr, bool spatialFog = false, uint32_t stencilBit = 0,
-                   water::SurfaceFog fog = {}, IDirect3DTexture9** diffuse = nullptr)
+                   water::SurfaceFog fog = {}, IDirect3DTexture9** diffuse = nullptr, bool waitForMaps = false)
     {
         if (!m_liquid) return false;
         m_liquid = false;
@@ -164,7 +169,7 @@ public:
         m_frameDepth = m_depth.Build(m_device, opaqueDepth, mask, nearPlane, farPlane, minDepth, maxDepth);
         if (!m_frameDepth) { ReleaseColour(); m_passes.End(); return false; }
         m_passes.Fog(enhancedFogReady, spatialFog);
-        if (northlightWaterSettings.CompositeAfterEffects()) {
+        if (waitForMaps || northlightWaterSettings.CompositeAfterEffects()) {
             m_pendingFog = fog;
             m_pendingComposite = true;
             return true;
@@ -176,7 +181,8 @@ public:
     // 2026-11-21), and the underwater view is drawn here, not with a surface.
     bool WorldDone(IDirect3DSurface9* boundDepth, IDirect3DSurface9* scene = nullptr,
                    IDirect3DTexture9* sceneDepth = nullptr, const D3DVIEWPORT9* sceneViewport = nullptr, uint32_t stencilBit = 0,
-                   const WaterHostCausticResources* shadows = nullptr)
+                   const WaterHostCausticResources* shadows = nullptr, bool surfaceOnly = false,
+                   IDirect3DTexture9** diffuse = nullptr)
     {
         // Consume the deferred pass once, even if finalisation cannot bind the
         // completed scene. End never flushes it over an incomplete world or UI.
@@ -205,14 +211,18 @@ public:
         bound = SUCCEEDED(m_device->SetDepthStencilSurface(boundDepth)) && bound;
         bound = SUCCEEDED(m_device->SetViewport(&m_frameViewport)) && bound;
         const WaterHostResources resources = {sizeof(WaterHostResources), m_frameDepth, boundDepth, m_nativeWater};
-        const bool composed = pending && bound && m_passes.AfterLiquid(resources, true, stencilBit, m_pendingFog, m_opaqueDepth);
+        const bool detail = shadows && HasCausticDetail();
+        const bool composed = pending && bound && m_passes.AfterLiquid(resources, true, stencilBit, m_pendingFog,
+            m_opaqueDepth, diffuse, detail ? shadows : nullptr);
+        // Keep sky memory and the underwater view at their normal world boundary.
+        if (surfaceOnly) return saved.Restore() && composed;
         // A memory-only WorldDone can succeed internally while reporting no
         // on-screen draw. Never use its result to skip restoration or composition.
         WaterHostCausticResources underwater{};
         if (shadows) {
             underwater = *shadows;
             underwater.base = resources;
-            underwater.base.size = sizeof(underwater);
+            underwater.base.size = detail ? sizeof(underwater) : offsetof(WaterHostCausticResources, actorMap);
         }
         const bool drawn = bound && m_passes.FinishWorld(shadows ? underwater.base : resources, stencilBit);
         const bool restored = saved.Restore();
