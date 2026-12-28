@@ -17,6 +17,7 @@
 #include <vulkan/vk_layer.h>
 #include "vulkan_effect_cache.h"
 #include "dynamic_depth_key.h"
+#include "wall_upload_barriers.h"
 #include <algorithm>
 #include <atomic>
 #include <condition_variable>
@@ -6009,10 +6010,9 @@ VKAPI_ATTR void VKAPI_CALL CmdPipelineBarrier(VkCommandBuffer cb,VkPipelineStage
     }
     auto* dev=deviceOf(cb);
     if(dev->wallTessellation&&(bn||in||mn)){
-        // Include the additional reader on both upload and reuse transitions.
-        constexpr auto readers=VK_PIPELINE_STAGE_VERTEX_SHADER_BIT|VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
-        if(s&readers)s|=VK_PIPELINE_STAGE_TESSELLATION_EVALUATION_SHADER_BIT;
-        if(d&readers)d|=VK_PIPELINE_STAGE_TESSELLATION_EVALUATION_SHADER_BIT;
+        const auto src=s;
+        s=nlvk::wallReaderStages(src,d);
+        d=nlvk::wallReaderStages(d,src);
     }
     dev->CmdPipelineBarrier(cb,s,d,f,mn,m,bn,b,in,i);
 }
@@ -6100,7 +6100,10 @@ NL_WATER_GUARD(CmdBeginTransformFeedbackEXT,true,true,(,uint32_t first,uint32_t 
         flushOnWorldImage(deviceOf(cb),cb,[&](auto use){ \
             for(uint32_t k=0;info&&k<info->imageMemoryBarrierCount;++k)use(info->pImageMemoryBarriers[k].image,int(info->pImageMemoryBarriers[k].newLayout));}); \
         blockWaterScene(cb,false,true,true); \
-        deviceOf(cb)->name(cb,info); \
+        auto* dev=deviceOf(cb); \
+        if(dev->wallTessellation&&info) \
+            nlvk::wallUploadDependency(*info,[&](const VkDependencyInfo* dep){dev->name(cb,dep);}); \
+        else dev->name(cb,info); \
     }
 NL_BARRIER2(CmdPipelineBarrier2)
 NL_BARRIER2(CmdPipelineBarrier2KHR)

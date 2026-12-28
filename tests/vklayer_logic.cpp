@@ -2,6 +2,7 @@
 // sizes, northlight.debug.ini lines, the contact AO Regs rows, draw classes and the mask rules. Built and run by tests/test_vklayer_logic.py.
 #include "vklayer_logic.h"
 #include "dynamic_depth_key.h"
+#include "wall_upload_barriers.h"
 #include "effect_row_reuse.h"
 #include "shared_quality.h"
 #include "liquid_texture_identity.h"
@@ -3347,7 +3348,34 @@ static void mixedDynamicDepthBatch(){
     CHECK(registered.size()==2&&registered[0]==pipeline(1)&&registered[1]==pipeline(4));
 }
 
+static void wallBarrierScopes(){
+    constexpr VkPipelineStageFlags frag=VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+    constexpr VkPipelineStageFlags tes=VK_PIPELINE_STAGE_TESSELLATION_EVALUATION_SHADER_BIT;
+    constexpr VkPipelineStageFlags transfer=VK_PIPELINE_STAGE_TRANSFER_BIT;
+    CHECK(nlvk::wallReaderStages(frag,frag)==frag);
+    CHECK(nlvk::wallReaderStages(frag,transfer)==(frag|tes));
+    CHECK(nlvk::wallReaderStages(transfer,frag)==transfer);
+    VkMemoryBarrier2 memory[2]={};
+    memory[0].srcStageMask=memory[0].dstStageMask=frag;
+    VkDependencyInfo info={};
+    info.memoryBarrierCount=2;info.pMemoryBarriers=memory;
+    nlvk::wallUploadDependency(info,[&](const auto* dep){CHECK(dep==&info);});
+    memory[1].srcStageMask=VK_PIPELINE_STAGE_2_COPY_BIT;
+    memory[1].dstStageMask=frag;
+    VkBufferMemoryBarrier2 buffer={};
+    buffer.srcStageMask=VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT;
+    buffer.dstStageMask=VK_PIPELINE_STAGE_2_HOST_BIT;
+    info.bufferMemoryBarrierCount=1;info.pBufferMemoryBarriers=&buffer;
+    nlvk::wallUploadDependency(info,[&](const auto* dep){
+        CHECK(dep->pMemoryBarriers[0].dstStageMask==frag);
+        CHECK(dep->pMemoryBarriers[1].dstStageMask==(frag|tes));
+        CHECK(dep->pBufferMemoryBarriers[0].srcStageMask==(buffer.srcStageMask|tes));
+    });
+    CHECK(memory[1].dstStageMask==frag&&buffer.srcStageMask==VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT);
+}
+
 int main(int argc,char** argv){
+    wallBarrierScopes();
     mappedBlocks();
     gpuTimerSlots();
     hiddenWater();

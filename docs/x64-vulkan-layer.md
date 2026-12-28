@@ -94,7 +94,7 @@ proxy, through the same settings service, and no longer from `northlight.debug.i
   includes the HDR keys and gated keys while the evidence switch is off. The
   Diagnostics page has a "Vulkan layer" section with the debug view, `masks`
   and `hide` classes, the evidence switch state, accepted families and the
-  layer's GPU time. Ctrl+Shift+F10 switches all layer effects off and on for
+  layer's GPU time. Ctrl+Shift+F10 switches live effects off and on for
   the session (`NORTHLIGHT Vulkan layer effects ON|OFF` in the log).
   Ctrl+Shift+F12 cycles the layer debug view. Ctrl+Shift+F9 still requests a
   capture. The panel is drawn just before present, on 8-bit UNORM and sRGB
@@ -228,7 +228,8 @@ Working:
   stock Vulkan instance and each swapchain's first successful Present. The
   `scrgb` field requires both an FP16 image format and extended linear sRGB
   colour space. The stock client's chosen swapchain settings pass through.
-- **Wall displacement.** Set `Effects = 1`, `AutoBump = 1` and `AutoBumpWalls = 3`
+- **Wall displacement.** Ctrl+Shift+F10 leaves startup-created wall pipelines active.
+  Set `Effects = 1`, `AutoBump = 1` and `AutoBumpWalls = 3`
   and restart the game. The layer subdivides compatible opaque WMO surfaces
   near the camera and offsets the new vertices using the diffuse texture.
   The original edges stay fixed. Strength, distance and detail follow
@@ -802,7 +803,7 @@ creates them on first start (see "Settings").
 
 Without `NORTHLIGHT_VKLAYER_MARKER` the layer runs contact AO (mode 3). Players
 change effects through `northlight-quality.ini` or the in-game panel; turning
-the layer's effects off means `Effects = 0` (or Ctrl+Shift+F10 for the session),
+all effects off requires restarting with `Effects = 0`,
 removing `version.dll`, or `NORTHLIGHT_DISABLE=1`.
 
 Child processes inherit the environment the stub sets. That is harmless unless

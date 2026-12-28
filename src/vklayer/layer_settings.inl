@@ -311,7 +311,7 @@ void layerDiagnostics(float) {
     const float ms = gpuBudgetReadingMs();
     if (ms >= 0) ImGui::Text("Layer GPU pass time (sum): %.2f ms", ms);
     else ImGui::Text("Layer GPU pass time (sum): n/a");
-    if (layerMasterOff.load()) ImGui::TextColored(ImVec4(1.f, .6f, .2f, 1.f), "Layer effects are OFF (Ctrl+Shift+F10)");
+    if (layerMasterOff.load()) ImGui::TextColored(ImVec4(1.f, .6f, .2f, 1.f), "Live effects are OFF (Ctrl+Shift+F10). Restart to change wall displacement.");
 }
 
 bool containsCaseInsensitive(const std::string& haystack, const std::string& needle) {
