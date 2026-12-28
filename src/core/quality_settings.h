@@ -338,7 +338,7 @@ inline const Key Keys[]={
 // Presentation/HDR and the settings overlay remain available like F10.
 inline bool visibleSkyClouds(const Settings& s){return s.skyClouds&&s.skyCloudCoverage;}
 inline bool pipelineWork(const Settings& s){return s.effects&&(s.gi||s.worldShadows||s.worldFog||(s.localLights&&s.localLightLimit)||s.contactAO||s.autoBump||s.weather||s.celestialEffects||
-    visibleSkyClouds(s)||s.nightBrightness||s.auroraStrength);}
+    visibleSkyClouds(s)||s.nightBrightness||s.auroraStrength||s.heatShimmerBurningScenery||s.heatShimmerLava);}
 inline bool foreverCelestial(const Settings& s){return s.celestialEffects&&s.celestialStyle;}
 inline bool treeLighting(const Settings& s){
 #if defined(_WIN32) && !defined(_WIN64)

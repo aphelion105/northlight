@@ -120,10 +120,10 @@ static void heatShimmer(){
 int main(){
     heatShimmer();
     skyCloudCoverageAliases();
-    {Settings s;s.gi=s.worldShadows=s.worldFog=s.localLights=s.contactAO=s.autoBump=s.weather=s.celestialEffects=s.nightBrightness=s.auroraStrength=0;assert(!pipelineWork(s));
+    {Settings s;s.gi=s.worldShadows=s.worldFog=s.localLights=s.contactAO=s.autoBump=s.weather=s.celestialEffects=s.nightBrightness=s.auroraStrength=s.heatShimmerLava=s.heatShimmerBurningScenery=0;assert(!pipelineWork(s));
      s.skyClouds=1;s.skyCloudCoverage=0;assert(!pipelineWork(s));
      s.skyCloudCoverage=32;assert(pipelineWork(s));s.effects=0;assert(!pipelineWork(s));s.effects=1;s.skyClouds=0;
-     for(auto field:{&Settings::gi,&Settings::worldShadows,&Settings::worldFog,&Settings::localLights,&Settings::contactAO,&Settings::autoBump,&Settings::weather,&Settings::celestialEffects,&Settings::nightBrightness,&Settings::auroraStrength}){s.*field=1;assert(pipelineWork(s));s.effects=0;assert(!pipelineWork(s));s.effects=1;s.*field=0;}
+     for(auto field:{&Settings::gi,&Settings::worldShadows,&Settings::worldFog,&Settings::localLights,&Settings::contactAO,&Settings::autoBump,&Settings::weather,&Settings::celestialEffects,&Settings::nightBrightness,&Settings::auroraStrength,&Settings::heatShimmerLava,&Settings::heatShimmerBurningScenery}){s.*field=1;assert(pipelineWork(s));s.effects=0;assert(!pipelineWork(s));s.effects=1;s.*field=0;}
      s.localLights=1;s.localLightLimit=0;assert(!pipelineWork(s));
      s.godrays=1;assert(!pipelineWork(s));s.celestialEffects=1;s.celestialStyle=1;assert(pipelineWork(s)&&foreverCelestial(s));s.celestialEffects=0;assert(!foreverCelestial(s));}
     {Settings s;s.celestialEffects=1;

@@ -19,7 +19,7 @@ inline Plan make(const NorthlightQuality::Settings& q,const NorthlightEffectSwit
     p.lighting=p.probes||p.shadows||p.local||materials||diagnostic;
     p.distance=p.lighting||p.fog;
     p.sky=q.celestialEffects||NorthlightQuality::visibleSkyClouds(q);
-    p.waterMask=p.distance||p.ao||q.celestialEffects;
+    p.waterMask=p.distance||p.ao||q.celestialEffects||(q.effects&&q.heatShimmerLava);
     p.modelNormals=p.lighting;
     return p;
 }
