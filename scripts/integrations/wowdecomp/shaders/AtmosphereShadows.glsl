@@ -14,7 +14,19 @@ float atmosphereCascade(vec3 relative, sampler2D closeMap, sampler2D distantMap,
     if (hasFar) {
         vec3 local = relative + regs.c[farOffset].xyz;
         vec3 p = shadowProject(vec4(local, 1.0), farRow);
-        float weight = cascadeCoverage(local, p, regs.c[fadeRow].zw, false);
+        // Match fogShadowCoverage in the shared world shader. A distant
+        // volume sample can still project onto the near side of a caster.
+        // Surface cascade radius is not a bound on the shadowed air column.
+        if (p.z <= 0.0 || p.z >= 1.0) return 1.0;
+        // Cached maps can be larger than the logical far footprint and
+        // snapped to a different origin. Keep the lookup in cache space,
+        // but evaluate the fade around the eye in the same light basis.
+        vec3 axis = regs.c[farRow].xyz;
+        vec2 projected = vec2(dot(relative, axis), dot(relative, regs.c[farRow + 1].xyz));
+        float scale = regs.c[fadeRow].w * length(axis);
+        float edge = max(abs(p.x), abs(p.y));
+        if (scale > 0.0) edge = max(edge, max(abs(projected.x), abs(projected.y)) / scale);
+        float weight = clamp((1.0 - edge) / 0.12, 0.0, 1.0);
         if (weight <= 0.0) return 1.0;
         vec2 uv = p.xy * 0.5 + 0.5;
         vec2 f = fract(uv * vec2(textureSize(distantMap, 0)) - 0.5);

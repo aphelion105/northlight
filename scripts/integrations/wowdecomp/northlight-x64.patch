@@ -339,7 +339,7 @@ index 4eab209..1dc1985 100644
      int32_t IPlaceD3d(VkViewport& viewport, VkRect2D& scissor);
      void IModelViewProj(float out[16]);
 diff --git a/Engine/Source/Gx/CGxDeviceVulkan/CGxDeviceVulkanDraw.cpp b/Engine/Source/Gx/CGxDeviceVulkan/CGxDeviceVulkanDraw.cpp
-index bfcad75..9c4fb86 100644
+index bfcad75..ae16d7a 100644
 --- a/Engine/Source/Gx/CGxDeviceVulkan/CGxDeviceVulkanDraw.cpp
 +++ b/Engine/Source/Gx/CGxDeviceVulkan/CGxDeviceVulkanDraw.cpp
 @@ -3,10 +3,16 @@
@@ -414,7 +414,7 @@ index bfcad75..9c4fb86 100644
  
      if (!this->IPlaceD3d(d.viewport, d.scissor)) {
          return;
-@@ -257,14 +281,318 @@ void CGxDeviceVulkan::Draw(CGxBatch* batch, int32_t count) {
+@@ -257,14 +281,319 @@ void CGxDeviceVulkan::Draw(CGxBatch* batch, int32_t count) {
      d.viewport.x += kD3d9CentreShift;
      d.viewport.y += kD3d9CentreShift;
  
@@ -570,6 +570,7 @@ index bfcad75..9c4fb86 100644
 +        pixelRows[13 * 4 + 1] = aurora->hdr ? NorthlightAuroraSource::AdditivePair : 0.0f;
 +        auto ribbon = d;
 +        ribbon.fragment = pipelines::FragmentProgram::Aurora;
++        if (aurora->hdr) ribbon.colourMask &= 0x7u; // Scene alpha belongs to receivers.
 +        recorded = record(ribbon);
 +    }
 +    if (hdrCelestial) {
@@ -735,7 +736,7 @@ index bfcad75..9c4fb86 100644
      static bool loggedLiquid = false;
      if (!loggedLiquid && d.fragmentRecord && std::strstr(gxvk::vk::manifest::FirstName(*d.fragmentRecord), "Liquid")) {
          loggedLiquid = true;
-@@ -276,7 +604,12 @@ void CGxDeviceVulkan::Draw(CGxBatch* batch, int32_t count) {
+@@ -276,7 +605,12 @@ void CGxDeviceVulkan::Draw(CGxBatch* batch, int32_t count) {
          return;
      }
  
@@ -10815,7 +10816,7 @@ diff --git a/WoW/Source/WorldClient/Clouds/sky_panorama_cs.hlsl b/WoW/Source/Wor
  // Optical depth from p toward the light through the clouds (shape only): what shades a cloud with its own bulk.
  float LightDepth(float3 p, float3 l)
 diff --git a/WoW/Source/WorldClient/DayNight.cpp b/WoW/Source/WorldClient/DayNight.cpp
-index e9b8440..6a15f81 100644
+index e9b8440..e0a9d42 100644
 --- a/WoW/Source/WorldClient/DayNight.cpp
 +++ b/WoW/Source/WorldClient/DayNight.cpp
 @@ -1,4 +1,11 @@
@@ -11014,7 +11015,7 @@ index e9b8440..6a15f81 100644
      const LiquidTypeRec* liquid = liquidStatus ? g_liquidTypeDB.GetRecord(liquidStatus) : nullptr;
      bool liquidLight = liquid && liquid->m_lightID != 0;
  
-@@ -2735,11 +2781,19 @@ void DayNight::SetColors() {
+@@ -2735,11 +2781,20 @@ void DayNight::SetColors() {
          info.m_light1.m_diffuse = DayNight::DarkenColor(info.m_light1.m_diffuse, darken * directScale + 1.0f);
      }
  
@@ -11027,7 +11028,8 @@ index e9b8440..6a15f81 100644
 +#ifdef WOWDECOMP_NORTHLIGHT
 +    NorthlightVulkan::UpdateAtmosphere(CMap::mapName, cameraSubmerged);
 +    CImVector skyPalette[8];
-+    const bool importedSky = NorthlightVulkan::AtmosphereSky(skyPalette);
++    const auto& dome = DayNight::g_sky;
++    const bool importedSky = NorthlightVulkan::AtmosphereSky(skyPalette, dome.m_geoVerts.m_data, dome.m_sphThetaTess, dome.m_nVerts);
 +    DayNight::g_sky.SetColors(importedSky ? skyPalette : nullptr);
 +    if (importedSky && (skyPalette[6].r || skyPalette[6].g || skyPalette[6].b)) daylightSun = skyPalette[6];
 +#else
@@ -11038,7 +11040,7 @@ index e9b8440..6a15f81 100644
      DayNight::g_planets.m_moon.m_color = sunColor;
      DayNight::g_moonGlare.m_color = sunColor;
  
-@@ -2852,6 +2906,14 @@ void DayNight::UpdateLighting() {
+@@ -2852,6 +2907,14 @@ void DayNight::UpdateLighting() {
      DayNight::SetColors();
      DayNight::SetDirection();
      DayNight::SetPlanets();
@@ -11053,7 +11055,7 @@ index e9b8440..6a15f81 100644
  }
  
  // VERIFY: dbc89d6c auto
-@@ -2909,10 +2971,19 @@ void DayNight::RenderGlares() {
+@@ -2909,10 +2972,19 @@ void DayNight::RenderGlares() {
          return;
      }
  
@@ -11077,7 +11079,7 @@ index e9b8440..6a15f81 100644
  }
  
  // VERIFY: e14afd01 auto
-@@ -3097,7 +3168,7 @@ float DayNight::DNGlare::GetPointOcclusion() {
+@@ -3097,7 +3169,7 @@ float DayNight::DNGlare::GetPointOcclusion() {
  // OFFSET: 0x009ABE00
  float DayNight::DNGlare::GetQueryOcclusion() {
      uint32_t pixels = 0;
@@ -14752,10 +14754,10 @@ index 0000000..dc6c618
 +}
 diff --git a/WoW/Source/WorldClient/Northlight/VulkanEffects.cpp b/WoW/Source/WorldClient/Northlight/VulkanEffects.cpp
 new file mode 100644
-index 0000000..27483ea
+index 0000000..62fe3d1
 --- /dev/null
 +++ b/WoW/Source/WorldClient/Northlight/VulkanEffects.cpp
-@@ -0,0 +1,6527 @@
+@@ -0,0 +1,6538 @@
 +#ifdef WOWDECOMP_NORTHLIGHT
 +#include "color_transfer.h"
 +#include "benchmark_present_windows.h"
@@ -18951,11 +18953,22 @@ index 0000000..27483ea
 +    return true;
 +}
 +
-+bool NorthlightVulkan::AtmosphereSky(CImVector* palette) {
++bool NorthlightVulkan::AtmosphereSky(CImVector* palette, const C3Vector* dome, unsigned stride, unsigned count) {
 +    const auto& profile = AtmosphereProfile();
 +    if (!profile.skyValid || !NorthlightQuality::foreverCelestial(quality)) return false;
 +    for (unsigned i = 0; i < 8; ++i) {
-+        const auto& colour = profile.sky.color[i];
++        const float* colour = profile.sky.color[i];
++        float sampled[3];
++        // The native dome is offset vertically. Sample its actual rings
++        // using the same view-ray heights as the full-screen gradient.
++        if (dome && i > 0 && i < 6 && count > 1 && stride && stride <= (count - 1) / 5) {
++            const auto& v = dome[1 + (i - 1) * stride];
++            const float length = std::sqrt(v.SquaredMag());
++            if (length > 0.0f) {
++                NorthlightForever::skyAtHeight(profile.sky, v.z / length, sampled);
++                colour = sampled;
++            }
++        }
 +        palette[i] = CImVector(ColourByte(colour[2]), ColourByte(colour[1]), ColourByte(colour[0]), 255);
 +    }
 +    return true;
@@ -21285,7 +21298,7 @@ index 0000000..27483ea
 +#endif
 diff --git a/WoW/Source/WorldClient/Northlight/VulkanEffects.h b/WoW/Source/WorldClient/Northlight/VulkanEffects.h
 new file mode 100644
-index 0000000..eb9160b
+index 0000000..4ce0840
 --- /dev/null
 +++ b/WoW/Source/WorldClient/Northlight/VulkanEffects.h
 @@ -0,0 +1,78 @@
@@ -21311,7 +21324,7 @@ index 0000000..eb9160b
 +void RegisterEffects();
 +void ApplySettings();
 +void UpdateAtmosphere(const char* map, bool submerged);
-+bool AtmosphereSky(CImVector* palette);
++bool AtmosphereSky(CImVector* palette, const C3Vector* dome = nullptr, unsigned stride = 0, unsigned count = 0);
 +bool ReadHdrExposureContext(float& reference, C3Vector& camera, const char*& map);
 +bool ApplyCelestialOrbit(const char* map, DayNight::DNPlanets& planets);
 +void ApplyCelestialPalette(DayNight::DNPlanets& planets);
