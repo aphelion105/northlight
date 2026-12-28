@@ -325,9 +325,15 @@
             if(atmosphereAudit)atmosphereAudit->image("scene-input-color",sceneSurface.get());
             return true;
         };
-        // HDR contact AO reads depth only. Its colour input can wait for the
-        // underwater draw, avoiding a second full-resolution scene copy.
-        if(!deferHdrWater&&!copyScene())return;
+        // HDR contact AO reads depth only. SDR bloom needs the completed
+        // surface colour, so defer both the copy and the contact pass together.
+#ifdef NORTHLIGHT_WATER
+        const bool deferSdrWater=finishSurface&&!hdr.active;
+#else
+        constexpr bool deferSdrWater=false;
+#endif
+        const bool deferScene=deferHdrWater||deferSdrWater;
+        if(!deferScene&&!copyScene())return;
         effectState();
         if(normalsView){
             if(world)world->setModelNormals(modelNormals?modelNormals->texture():nullptr);
@@ -360,22 +366,25 @@
             bindLegacyFog();
             ext->SetTexture(0,scene.get()); ext->SetTexture(1,depthTex); ext->SetTexture(2,ambient);
         };
-        bindEffects(nullptr);
-        if(!NorthlightContactAO::render<CpuScope>(ext,gpuProfile.get(),effectsBuckets,
-            {scene.get(),ao,aoRaw,waterMask,aoSurface,aoRawSurface},
-            {aoPS,aoOnlyPS,ssaoView?aoPS:aoContactBloomPS,contactBloomPS,aoBlurPS,aoBlurNoWaterPS},
-            {width,height,ssaoView?0u:aoMethod,ssaoView||contactAO,linearHdr,fold,cpuFrequency.QuadPart>0,contact[1][3],contact[2][0]},
-            {neutralAOPending,aoActorUsed,diagnosticAoRaw,diagnosticAo,cpuAOBlur},effectError,
-            [this](unsigned w,unsigned h,bool viewport){return quad(w,h,viewport);},
-            [this,ssaoView](bool alphaOnly)->NorthlightContactAO::Actor{
-                if(ssaoView)return {};
-                auto* texture=aoActorOn?aoActorMask->textureForDepth(worldDepth):nullptr;
-                if(texture&&aoActorShaders(alphaOnly))return {texture,aoActorPreparePS,alphaOnly?aoActorAlphaPS:aoActorPS};
-                return {};
-            },[&]{
-                NorthlightEffectCoverage::Capture::bind(ext,ssaoView?nullptr:effectCoverage.aoTexture(ext,saved.targets[0]));
-                bindLegacyFog();
-            }))return;
+        auto renderContact=[&]{
+            bindEffects(nullptr);
+            return NorthlightContactAO::render<CpuScope>(ext,gpuProfile.get(),effectsBuckets,
+                {scene.get(),ao,aoRaw,waterMask,aoSurface,aoRawSurface},
+                {aoPS,aoOnlyPS,ssaoView?aoPS:aoContactBloomPS,contactBloomPS,aoBlurPS,aoBlurNoWaterPS},
+                {width,height,ssaoView?0u:aoMethod,ssaoView||contactAO,linearHdr,fold,cpuFrequency.QuadPart>0,contact[1][3],contact[2][0]},
+                {neutralAOPending,aoActorUsed,diagnosticAoRaw,diagnosticAo,cpuAOBlur},effectError,
+                [this](unsigned w,unsigned h,bool viewport){return quad(w,h,viewport);},
+                [this,ssaoView](bool alphaOnly)->NorthlightContactAO::Actor{
+                    if(ssaoView)return {};
+                    auto* texture=aoActorOn?aoActorMask->textureForDepth(worldDepth):nullptr;
+                    if(texture&&aoActorShaders(alphaOnly))return {texture,aoActorPreparePS,alphaOnly?aoActorAlphaPS:aoActorPS};
+                    return {};
+                },[&]{
+                    NorthlightEffectCoverage::Capture::bind(ext,ssaoView?nullptr:effectCoverage.aoTexture(ext,saved.targets[0]));
+                    bindLegacyFog();
+                });
+        };
+        if(!deferSdrWater&&!renderContact())return;
         // 0.3.174 FOLD: with a ready world and no effect debug view, WorldComposite applies the
         // AO and bloom (AOContactBloom: bloom rgb, AO alpha) to the scene copy itself, so the
         // full-resolution composite and the world's colour copy are skipped. LEGACY (any other
@@ -457,21 +466,25 @@
                 auto* rain=packRainForeground(rainMaskTex,rainColorTex,scene.get(),coverage,effectCoverage.hasEmission(),linearHdr);
                 world->setEffectCoverage(rain?rain:coverage,rain||effectCoverage.hasEmission());
             };
-            if(!deferHdrWater)supplyCoverage();
+            if(!deferScene)supplyCoverage();
 #ifdef NORTHLIGHT_WATER
             bool hdrWaterAttempted=false,hdrWaterReady=false;
             std::function<bool(const WaterHostCausticResources*,IDirect3DTexture9*&)> prepareHdrWater;
-            if(deferHdrWater||finishSurface)prepareHdrWater=[&](const WaterHostCausticResources* shadows,
+            if(deferScene)prepareHdrWater=[&](const WaterHostCausticResources* shadows,
                                                              IDirect3DTexture9*& diffuse){
-                // SDR contact AO used the original scene. Refresh it for lighting
-                // after the delayed surface, including its diffuse MRT if requested.
                 hdrWaterAttempted=true;
                 SavedState shadowState(ext,&stateBlocks);
                 if(!shadowState.ok)return false;
                 if(finishSurface)finishSurface(shadows);
                 diffuse=waterDiffuse;
                 if(deferHdrWater)finishHdrWater(shadows);
-                if(FAILED(ext->SetTexture(0,nullptr))||!copyScene()||(deferHdrWater&&!decodeHdr()))return false;
+                if(FAILED(ext->SetTexture(0,nullptr))||!copyScene())return false;
+                if(deferSdrWater){
+                    // The shadow pass left its render state bound. SDR always
+                    // writes the fold AO texture, even with contact AO disabled.
+                    effectState();
+                    if(!renderContact())return false;
+                }else if(!decodeHdr())return false;
                 supplyCoverage();
                 hdrWaterReady=shadowState.restore();
                 return hdrWaterReady;
