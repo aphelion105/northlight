@@ -1321,6 +1321,7 @@ void observeWorld(Device &s) {
     }
     NorthlightEffectRegisters::contactRows(screen,s.contactAO?s.settings.strength:0,
         s.contactAO && !s.settings.debug?NorthlightEffectRegisters::ContactBounce:0,s.settings.radius,s.frame.rows);
+    NorthlightEffectRegisters::contactOutput(s.frame.rows,bool(s.hdr));
     s.frame.rows[2][0]=s.settings.debug || s.hdr?0:NorthlightEffectRegisters::ContactBloom;
     s.frame.rows[2][2]=float(s.settings.debug);
     if (fog.on) {
@@ -1981,6 +1982,7 @@ void finishBackdrop(Device &s) {
         float rows[256][4]{};
         NorthlightEffectRegisters::contactRows(proof.camera,s.contactAO?s.settings.strength:0,
             s.contactAO && !probes?NorthlightEffectRegisters::ContactBounce:0,s.settings.radius,rows);
+        NorthlightEffectRegisters::contactOutput(rows,bool(s.hdr));
         rows[2][0]=s.hdr?0:NorthlightEffectRegisters::ContactBloom;
         if (!s.reportedBackdropContact && (s.contactAO || !s.hdr))
             s.capture.save(s.device.Get(),s.context.Get(),frame.backdropColor.Get(),"menu-opaque.frame",true);

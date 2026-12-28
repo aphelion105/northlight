@@ -18,7 +18,7 @@ float4 LegacyFogColor : register(c6); // proven native RGB, preserved by AO
 
 float4 ImageAndClip : register(c0); // 1/width, 1/height, near, far
 float4 Lighting : register(c1);    // projection x/y scales, AO, indirect
-float4 Options : register(c2);     // bloom, view-space radius, debug, reserved
+float4 Options : register(c2);     // bloom, view-space radius, debug, FP16 scene
 float4 DepthRange : register(c3);  // viewport MinZ, inverse (MaxZ-MinZ), MaxZ, reserved
 
 static const float SKY_DEPTH = 0.99999;
@@ -640,12 +640,14 @@ float4 Composite(float2 uv : TEXCOORD0) : COLOR0
     float3 lit = mad(original.rgb-fogPart,ambient.a,fogPart);
     lit += ambient.rgb * Lighting.w * saturate(original.rgb + 0.1) * legacyT;
     lit += bloom * Options.x * (1.0 - saturate(lit));
+    // Preserve encoded sky and particle headroom until the HDR resolve.
+    lit=Options.w>.5?max(lit,0):saturate(lit);
     [branch]if(EffectCoverageInfo.x>.5){
         float4 effect=tex2Dlod(EffectCoverage,float4(uv,0,0));
         float3 weight=EffectCoverageInfo.y>.5?saturate(effect.rgb/max(original.rgb,.000001)):saturate(effect.r);
-        lit=lerp(saturate(lit),original.rgb,weight);
+        lit=lerp(lit,original.rgb,weight);
     }
-    return float4(saturate(lit), original.a);
+    return float4(lit, original.a);
 }
 
 // Intel ASSAO fixed-quality kernel, adapted to Northlight's D3D9 depth,

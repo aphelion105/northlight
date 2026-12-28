@@ -2290,6 +2290,31 @@ static void testHdr(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &render
     D3D11_TEXTURE2D_DESC desc{}; scene.texture->GetDesc(&desc);
     desc.BindFlags=0; desc.Usage=D3D11_USAGE_STAGING; desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
     ComPtr<ID3D11Texture2D> staging; check(SUCCEEDED(dev->CreateTexture2D(&desc,nullptr,&staging)),"HDR readback");
+    // Neutral contact shading must preserve the encoded sky before fog.
+    auto depthDesc=desc;
+    depthDesc.Usage=D3D11_USAGE_DEFAULT; depthDesc.CPUAccessFlags=0;
+    depthDesc.BindFlags=D3D11_BIND_DEPTH_STENCIL; depthDesc.Format=DXGI_FORMAT_D24_UNORM_S8_UINT;
+    ComPtr<ID3D11Texture2D> depth;
+    ComPtr<ID3D11DepthStencilView> dsv;
+    check(SUCCEEDED(dev->CreateTexture2D(&depthDesc,nullptr,&depth)) &&
+          SUCCEEDED(dev->CreateDepthStencilView(depth.Get(),nullptr,&dsv)),"HDR contact depth");
+    ctx->ClearDepthStencilView(dsv.Get(),D3D11_CLEAR_DEPTH,1,0);
+    for (bool fp16:{false,true}) {
+        const float rgba[]={2.f,1.5f,.5f,.375f};
+        ctx->ClearRenderTargetView(scene.rtv.Get(),rgba);
+        float rows[256][4]{};
+        NorthlightEffectRegisters::contactRows({8,8,1,1,.1f,100,0,1},0,0,0,rows);
+        NorthlightEffectRegisters::contactOutput(rows,fp16);
+        check(renderer.render(dev,ctx,scene.rtv.Get(),dsv.Get(),rows),"HDR contact draw");
+        ctx->CopyResource(staging.Get(),scene.texture.Get());
+        D3D11_MAPPED_SUBRESOURCE read{};
+        check(SUCCEEDED(ctx->Map(staging.Get(),0,D3D11_MAP_READ,0,&read)),"HDR contact map");
+        auto *pixel=static_cast<const uint16_t*>(read.pData);
+        for (int c=0;c<4;++c)
+            check(DirectX::PackedVector::XMConvertHalfToFloat(pixel[c])==(fp16?rgba[c]:std::min(rgba[c],1.f)),
+                  "Contact sky headroom and alpha");
+        ctx->Unmap(staging.Get(),0);
+    }
     NorthlightHdrPipeline::View view;
     auto measure=[&](float input,bool world) {
         const float rgba[]={input,input,input,.375f};

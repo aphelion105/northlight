@@ -29,8 +29,10 @@ start = renderer.index('    IDirect3DSurface9* hdrSkyTarget()const{')
 end = renderer.index('\n    }', start)+6
 (out/'hdr_sky_storage_methods.inc').write_text(renderer[start:end]+'\n')
 assert 'hdrSkyForeground.draw(ext,hdrSkyTarget(),' in renderer
-# The water composite has already consumed the sky when it finalizes HDR.
-assert 'hdrSkyValid&&!hdrWaterFinalized?hdrSkyTarget():nullptr' in renderer
+# A surface completion does not cover the sky. Retain the depth test,
+# but suppress sky replay for underwater views and unknown draw status.
+assert 'hdrSkyOccluded=!cooperativeWater.DrawStatus(draws)||draws.underwater!=0' in renderer
+assert 'hdrDecodeDepth,hdrSkyValid&&!hdrSkyOccluded?hdrSkyTarget():nullptr' in renderer
 assert 'hdrFrame.beginSkyResidual()' in renderer
 assert 'ext->SetRenderTarget(0,hdrSkyTarget())' in renderer
 assert 'return hdrSkyDraw()?hdrSkyTarget():nullptr;' in renderer

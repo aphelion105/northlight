@@ -19,7 +19,7 @@ constexpr float ContactBloom = .08f;
 // Contact passes (AO, its blur and composite, bloom):
 constexpr unsigned ImageAndClip = 0;   // 1/width, 1/height, near, far
 constexpr unsigned Lighting = 1;       // projection x and y scales, AO strength, indirect bounce
-constexpr unsigned Options = 2;        // bloom, view-space AO radius, debug, reserved
+constexpr unsigned Options = 2;        // bloom, view-space AO radius, debug, FP16 scene
 constexpr unsigned DepthRange = 3;     // viewport minZ, 1/(maxZ - minZ), maxZ, reserved
 constexpr unsigned WaterInfo = 4;      // x: a liquid mask is bound
 constexpr unsigned LegacyFog = 5;      // the game's fog ramp x, y, power, weight (see src/sky/legacy_fog.h)
@@ -46,6 +46,11 @@ inline bool screenFromProjection(const float p[16], unsigned width, unsigned hei
         return false;
     out = {width, height, p[0], p[5], -p[14] / p[10], -p[14] / (p[10] - 1.0f), minZ, maxZ, 1.0f};
     return true;
+}
+
+// Only callers that feed encoded FP16 colours through Composite need this.
+inline void contactOutput(float (*c)[4], bool fp16Scene) {
+    c[Options][3] = fp16Scene ? 1.f : 0.f;
 }
 
 // The contact rows c0..c3. strength and radius are shader values (0.006 and 0.01 times the Quality
