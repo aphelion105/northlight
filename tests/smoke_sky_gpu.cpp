@@ -64,6 +64,11 @@ struct Fixture {
     int selectedBackend=0;
     unsigned width=16,height=8;
     std::unordered_map<IDirect3DVertexShader9*,unsigned> vsTags;
+    // Ghost controls have no proven model palette. Preserve foreground coverage.
+    struct World {
+        bool paletteRows(IDirect3DVertexShader9*,float*)const{return false;}
+    } scene;
+    World* world=&scene;
     float worldMinDepth=0,worldMaxDepth=.94f;
     IDirect3DSurface9* hdrPresentBack;
     IDirect3DSurface9* hdrSkyTarget()const{return hdrPresentBack;}
