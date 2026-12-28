@@ -5,6 +5,27 @@
 #include <map>
 
 namespace NorthlightLightAttachments {
+// A client draw can repeat the same skin, rebasing each copy's blend
+// indices onto a separate palette. FGA witnesses are local to one copy.
+struct SkinVertex {
+    std::array<float,3> position;
+    std::array<uint8_t,4> weights,bones;
+};
+static_assert(sizeof(SkinVertex)==20);
+struct AttachmentBatch {
+    struct Part {const Attachment* attachment;unsigned first;};
+    std::shared_ptr<const Records> records;
+    std::vector<Part> parts;
+    unsigned triangles=0;
+    const Part* find(uint64_t source)const{
+        const Part* hit=nullptr;
+        for(const auto& part:parts)if(part.attachment->sourceId==source){
+            if(hit)return nullptr;
+            hit=&part;
+        }
+        return hit;
+    }
+};
 struct Tracker {
     std::shared_ptr<const Records> records;
     std::map<uint64_t,std::array<float,3>> positions;
@@ -104,7 +125,8 @@ struct Tracker {
     }
     // A fixed reference bone plus the exact skin triangle identifies a placed
     // source even while its emitting bone rotates, translates or scales.
-    const Attachment* observe(const std::array<float,9>& witness,const float* constants,unsigned paletteBase,const float* inverseView){
+    const Attachment* observe(const std::array<float,9>& witness,const float* constants,unsigned paletteBase,const float* inverseView,
+                              unsigned paletteSize=75,bool* recognized=nullptr){
         if(!active()||!constants||!inverseView)return nullptr;
         for(float v:witness)if(!std::isfinite(v))return nullptr;
         const Attachment* owner=nullptr;bool ambiguous=false;
@@ -112,6 +134,8 @@ struct Tracker {
         unsigned previousReference=75,previousBone=75;float baseReference[12],source[12];bool referenceValid=false,sourceValid=false;
         for(;at!=records->end()&&at->witness==witness;++at){const auto& a=*at;
             if(a.flags&NativeSource)continue;
+            if(recognized)*recognized=true;
+            if(std::max(a.bone,a.reference)>=paletteSize)continue;
             if(paletteBase+3*std::max(a.bone,a.reference)+2>=256)continue;
             if(previousReference!=a.reference){previousReference=a.reference;referenceValid=NorthlightRigidGeometry::worldBone(constants+4*(paletteBase+3*a.reference),inverseView,baseReference);}
             if(!referenceValid)continue;
@@ -130,6 +154,44 @@ struct Tracker {
             }
         }
         return ambiguous?nullptr:owner;
+    }
+    // Only scan draws with a known first triangle. Verify the whole repeated
+    // topology and every weighted lane before interpreting any later palette.
+    template<class Read>
+    std::unique_ptr<AttachmentBatch> observeBatch(const std::array<float,9>& witness,const float* constants,unsigned paletteBase,
+                                                 const float* inverseView,unsigned triangles,Read read){
+        if(triangles<2||triangles>4096||paletteBase>=256)return {};
+        SkinVertex first;
+        if(!read(0,first)||!first.weights[0])return {};
+        for(unsigned size=1;size<=triangles/2;++size){
+            if(triangles%size)continue;
+            SkinVertex next;
+            if(!read(3*size,next))return {};
+            if(next.position!=first.position||next.bones[0]<=first.bones[0])continue;
+            const unsigned copies=triangles/size,stride=next.bones[0]-first.bones[0];
+            if(copies*stride>(256-paletteBase)/3)continue;
+            bool exact=true;
+            for(unsigned i=0;i<3*size&&exact;++i){
+                SkinVertex original;
+                if(!read(i,original))return {};
+                for(unsigned copy=1;copy<copies&&exact;++copy){
+                    SkinVertex other;
+                    if(!read(3*copy*size+i,other))return {};
+                    exact=original.position==other.position&&original.weights==other.weights;
+                    for(unsigned k=0;k<4;++k)if(original.weights[k]&&
+                        (original.bones[k]>=stride||other.bones[k]!=original.bones[k]+copy*stride))exact=false;
+                }
+            }
+            if(!exact)continue;
+            auto batch=std::make_unique<AttachmentBatch>();
+            batch->records=records;batch->triangles=size;
+            for(unsigned copy=0;copy<copies;++copy){
+                const auto* part=observe(witness,constants,paletteBase+copy*stride*3,inverseView,stride);
+                if(part)batch->parts.push_back({part,copy*size});
+            }
+            return batch;
+        }
+        return {};
     }
     const std::vector<NorthlightLocalLights::Light>& apply(const std::vector<NorthlightLocalLights::Light>& fixed,std::vector<NorthlightLocalLights::Light>& output){
         if(checkedSources!=&fixed){checkedSources=&fixed;requiresNative=std::any_of(fixed.begin(),fixed.end(),[](const auto& l){return l.flags&NorthlightLocalLights::RequiresNative;});}

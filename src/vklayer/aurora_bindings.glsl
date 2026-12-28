@@ -70,6 +70,7 @@ uint auroraMaterial()
 #ifdef AURORA_REPAIRED_MASK
     if (light == 4u && modulation == 7u && perDrawData[vDrawIndex].flags == 0x305u) return 7u;
 #endif
+    if (light >= 8u && light <= 10u) return modulation == 11u || (light == 8u && modulation == 6u) ? modulation : 0u;
     return light >= 1u && light <= 4u && (modulation == 5u || (light == 4u && modulation == 6u)) ? modulation : 0u;
 }
 

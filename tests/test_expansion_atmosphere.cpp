@@ -66,6 +66,43 @@ int main(){
     pos[1]-=NorthlightRegionalFog::ChunkSize;
     assert(!sample(region,"Expansion01",pos,.5f,0,regionDirect,regionAmbient).skyValid);
 
+    // The polar sky must meet the native sea fog without changing the zenith,
+    // direct light or volumes. Sweep both sides of dawn, dusk and midnight.
+    for(auto& zone:region.tiles[0].zones)zone=65;
+    const float sea[]={.47f,.63f,.56f},rain[]={.21f,.31f,.42f};
+    auto polar=[&](float day,const float* fog){
+        return sample(region,"Northrend",pos,day,0,regionDirect,regionAmbient,fog);
+    };
+    auto previousSky=polar(1439.f/1440,sea);
+    for(unsigned minute=0;minute<1440;++minute){
+        const float day=float(minute)/1440;
+        const auto plain=polar(day,nullptr),matched=polar(day,sea);
+        assert(matched.skyValid&&std::memcmp(matched.layer,plain.layer,sizeof plain.layer)==0);
+        assert(std::memcmp(matched.direct,plain.direct,sizeof plain.direct)==0);
+        assert(std::memcmp(matched.ambient,plain.ambient,sizeof plain.ambient)==0);
+        for(unsigned band=0;band<8;++band)for(unsigned c=0;c<3;++c){
+            const auto v=matched.sky.color[band][c];
+            assert(std::fabs(v-previousSky.sky.color[band][c])<.025f);
+            if(band<2||band>5||(minute>=480&&minute<=1080))assert(v==plain.sky.color[band][c]);
+            if((band==4||band==5)&&(minute<360||minute>=1200))assert(std::fabs(v-sea[c])<1e-6f);
+        }
+        previousSky=matched;
+    }
+    const float bad[]={.3f,std::numeric_limits<float>::quiet_NaN(),.1f};
+    const auto fallback=polar(0,bad),plain=polar(0,nullptr);
+    assert(std::memcmp(&fallback.sky,&plain.sky,sizeof plain.sky)==0);
+    NorthlightForever::Transition blend;
+    auto prior=blend.update(polar(0,sea),"Northrend",pos,0);
+    for(int tick=1;tick<=90;++tick){
+        const auto next=blend.update(polar(0,rain),"Northrend",pos,tick/30.);
+        for(unsigned c=0;c<3;++c){
+            const float a=prior.sky.color[4][c],b=next.sky.color[4][c];
+            assert(b<=a&&b>=rain[c]&&a-b<.03f);
+        }
+        prior=next;
+    }
+    for(unsigned c=0;c<3;++c)assert(std::fabs(prior.sky.color[4][c]-rain[c])<.001f);
+
     using namespace NorthlightForeverSky;
     assert(std::fabs(evaluate(.5).sun.elevation-65)<1e-4);
     assert(std::fabs(evaluate(0).moon.elevation-55)<1e-4);

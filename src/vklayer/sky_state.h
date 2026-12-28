@@ -92,9 +92,11 @@ inline SkyFrame resolveSkyFrame(SkyDeviceState& dev, const FrameState& state, co
 
     // 2. Forever atmosphere / Expansion atmosphere fallback + transition.
     const auto& foreverTbl = externalForever ? *externalForever : dev.foreverTable;
+    const float defaultFog[3] = {state.fog.r, state.fog.g, state.fog.b};
     NorthlightForever::Frame env = foreverTbl.sample(map, state.position, state.dayFraction, storm);
     if (!env.valid && areas && (map == "Expansion01" || map == "Northrend"))
-        env = NorthlightExpansionAtmosphere::sample(*areas, map, state.position, state.dayFraction, storm, state.direct, state.ambient);
+        env = NorthlightExpansionAtmosphere::sample(*areas, map, state.position, state.dayFraction, storm, state.direct, state.ambient,
+                                                   fogColor ? fogColor : state.fog.on ? defaultFog : nullptr);
     out.environment = dev.foreverTransition.update(env, map, state.position, nowSec);
     out.foreverSkyActive = s.foreverCelestial && out.environment.skyValid;
     const float* directSrc = out.foreverSkyActive ? out.environment.direct : state.direct;
@@ -180,7 +182,6 @@ inline SkyFrame resolveSkyFrame(SkyDeviceState& dev, const FrameState& state, co
 
     // 6. Clock weights and appearance offset (fog tint/brightness + shadow_contrast in .w).
     out.clock = NorthlightTone::clockWeights(state.dayFraction * 24.f);
-    const float defaultFog[3] = {state.fog.r, state.fog.g, state.fog.b};
     out.appearance = NorthlightCelestialProfiles::appearance(out.profile, fogColor ? fogColor : defaultFog, fogOn, out.clock);
     out.valid = true;
     return out;

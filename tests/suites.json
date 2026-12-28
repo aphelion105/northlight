@@ -364,6 +364,7 @@
       "test_install_delivery.py",
       "test_install_world_cache.py",
       "test_scene_builder_bulk_terrain.py",
+      "test_ordered_doodads.py",
       "test_custom_pack_inputs.py",
       "test_cutout_cache_detail.py"
     ]

@@ -18,10 +18,10 @@ struct Sky {
     }
 
     void update(const NorthlightX64World::Scene &scene,const NorthlightWmoContext::Lighting &native,
-                const float *proj,const NorthlightRegionalFog::Region *region,float storm) {
+                const float *proj,const NorthlightRegionalFog::Region *region,float storm,const float *nativeFog) {
         auto palette=atmosphere.sample(scene.map,scene.pose,native.dayFraction,storm);
         if (!palette.valid && region)
-            palette=NorthlightExpansionAtmosphere::sample(*region,scene.map,scene.pose,native.dayFraction,storm,native.direct,native.ambient);
+            palette=NorthlightExpansionAtmosphere::sample(*region,scene.map,scene.pose,native.dayFraction,storm,native.direct,native.ambient,nativeFog);
         lighting=transition.update(palette,scene.map,scene.pose,GetTickCount64()*.001);
         map=scene.map;
         std::copy_n(proj,3,projection);

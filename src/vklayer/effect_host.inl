@@ -1283,7 +1283,10 @@ void hostDeviceGone(Device* dev){
     for(const auto& entry:host.compute.pipelines)dev->DestroyPipeline(device,entry.pipeline,nullptr);
     dev->DestroyPipelineLayout(device,host.compute.layout,nullptr);
     dev->DestroyDescriptorSetLayout(device,host.compute.setLayout,nullptr);
-    for(const auto& entry:dev->maskVariants)dev->DestroyPipeline(device,entry.second.pipeline,nullptr);
+    for(const auto& entry:dev->maskVariants){
+        if(entry.second.pipeline)dev->DestroyPipeline(device,entry.second.pipeline,nullptr);
+        if(entry.second.distant)dev->DestroyPipeline(device,entry.second.distant,nullptr);
+    }
     for(const auto& entry:dev->surfaceMaskVariants){
         dev->DestroyPipeline(device,entry.second.pipeline,nullptr);
         if(entry.second.projected)dev->DestroyPipeline(device,entry.second.projected,nullptr);

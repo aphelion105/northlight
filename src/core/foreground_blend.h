@@ -12,6 +12,15 @@ constexpr bool fadedModel(bool depthWrite, unsigned colorWrite, Blend blend) {
            (blend == Blend::Straight || blend == Blend::Premultiplied);
 }
 
+// The client also switches opaque scenery to source-over as it leaves
+// the visible set. Beyond the local fog volume both the model and the
+// surface behind it receive the full column of atmospheric scattering.
+// Keep nearby ghosts, invalid transforms and emissive layers protected.
+constexpr bool distantReceiver(bool lit, float x, float y, float z) {
+    const float d2 = x*x + y*y + z*z;
+    return lit && d2 > 128.f*128.f && d2 < 4096.f*4096.f;
+}
+
 struct Factors {
     unsigned one, sourceAlpha, inverseSourceAlpha;
 

@@ -1165,6 +1165,7 @@ private:
         }
         using namespace NorthlightEffectCoverage;
         unsigned entry=0;
+        IDirect3DVertexShader9* coverageVertex=nullptr;
         // Blended Z writers can be faded models. Only opaque Z writers can skip the shader tag lookup.
         // An unknown binding still needs the original getter/failure path.
         if(!zWrite||blend||!mirrorState.active()||!mirrorState.vertexShaderKnown||!mirrorState.vertexShader){
@@ -1175,6 +1176,7 @@ private:
                 releaseVertex=true;
             }
             const auto tag=vsTags.find(vertex);entry=tag==vsTags.end()?0u:unsigned(tag->second);
+            coverageVertex=vertex; // The device retains the binding through classification.
             if(releaseVertex)drop(vertex);
         }else if(gateFrame){
             ++effectCoverageShaderSkips;
@@ -1183,8 +1185,14 @@ private:
         const DWORD src=blend?drawRenderState(D3DRS_SRCBLEND):0,dst=blend?drawRenderState(D3DRS_DESTBLEND):0,op=blend?drawRenderState(D3DRS_BLENDOP):0;
         const bool additive=blend&&op==D3DBLENDOP_ADD&&dst==D3DBLEND_ONE;
         const DWORD writes=drawRenderState(D3DRS_COLORWRITEENABLE);
-        const bool faded=family==unsigned(NorthlightSpellLayer::Family::Model)&&
+        bool faded=family==unsigned(NorthlightSpellLayer::Family::Model)&&
             NorthlightForeground::fadedModel(zWrite,writes,foregroundBlend(blend,src,dst,op));
+        if(faded&&coverageVertex&&world&&!(entry&kUnlitTag)){
+            // A proven M2 palette supplies the bone translation in view space.
+            float rows[12];
+            if(world->paletteRows(coverageVertex,rows)&&
+               NorthlightForeground::distantReceiver(true,rows[3],rows[7],rows[11]))faded=false;
+        }
         // A lit alpha mesh (fins, crests) or ripple drawn over native water
         // must survive the later surface replacement just like particles.
         bool waterOverlay=false;

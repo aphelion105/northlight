@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fingerprint reviewed cutout textures used by the Elwynn and Ashenvale tree models."""
+"""Fingerprint reviewed cutout textures used by tree canopy models."""
 import sys
 import struct
 from pathlib import Path
@@ -12,6 +12,10 @@ from renderer.world_scene_builder import Assets, blp_mips, decode_blp
 # These batches were reviewed on the stock and installed trees. Some trunk
 # batches also use alpha testing, so blend mode alone cannot identify foliage.
 TEXTURES = {
+    # Dragonblight_Tree01..04 use these for the snow-covered branches.
+    # The opaque Bark01 and Bark02 batches must keep their own lighting.
+    r'world\expansion02\doodads\dragonblight\dragonblight_tree01.blp',
+    r'world\expansion02\doodads\dragonblight\dragonblight_tree03.blp',
     r'world\azeroth\elwynn\passivedoodads\trees\elwynntreecanopy_leaves01.blp',
     r'world\generic\human\passive doodads\stormwind\elwynntreetallcanopy_new01.blp',
     r'world\expansion07\doodads\ashenvale\8ash_gianttreecanopy01.blp',

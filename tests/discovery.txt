@@ -409,6 +409,7 @@ test_night_floor_wiring.py
 test_northlight_install.py
 test_northrend_fixture.py
 test_northrend_frame_parity.py
+test_ordered_doodads.py
 test_outdoor_light_profiles.py
 test_outdoor_moon_inputs.py
 test_output_scan_safety.py
