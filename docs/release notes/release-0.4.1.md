@@ -1,12 +1,18 @@
 # Northlight 0.4.1 + Tideglass 0.2.0
 
-**Changes since [0.3.218.17](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.17)** · Released November 29, 2026 · Updated December 27, 2026
+**Changes since [0.3.218.17](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.17)** · Released November 29, 2026 · Updated December 28, 2026
 
 **[Download for the original Windows client](https://github.com/aphelion105/northlight/releases/download/v0.4.1/Northlight-0.4.1-tideglass-0.2.0-Windows.zip)** · [All editions](#choose-your-download) · [Installation](#install-or-upgrade) · [Known issues](#compatibility-and-known-issues)
 
-### December 27 update
+### December 28 update
 
-**Already on 0.4.1?** Close WoW, download your edition again and rerun its installer. Keep your settings and world cache. If you build your own client, use the new [Native Vulkan kit](#building-your-own-client).
+**Already on 0.4.1?** The ZIP filenames are the same as on December 27. Close WoW, download your edition again and rerun its installer. Keep your settings and world cache. If you build your own client, use the new [Native Vulkan kit](#building-your-own-client).
+
+- **Indoor lighting.** In an inn, the light on your character, nearby NPCs and furniture now matches the walls and floor. Lantern glass keeps its glow. This works on D3D9, D3D11 and Vulkan.
+- **Weather and fog.** Changing weather no longer makes fog and outdoor lighting flicker. Use [Point light scatter](#sky-clouds-and-fog) to adjust the glow around lights in fog.
+- **Stock Vulkan.** Turn on [Contact Shadows](#vulkan-on-the-stock-client) for short shadows under boots and posts. Lamp shadows flicker less, and Tideglass pauses when water is out of sight. The **Performance** panel shows GPU times more reliably at high frame rates.
+
+### December 27 update
 
 - **Multicore rendering on Windows.** D3D9 on x86 and x64, D3D11 and both Vulkan editions now share the same CPU settings for indirect lighting. Large scenes can use more cores automatically. [How to control CPU use](#crowds-and-travel)
 - **Stock Vulkan.** Tideglass now runs by default. You can remove `NORTHLIGHT_VKLAYER_EVIDENCE=Tideglass` from your launch settings. Water stays visible as you turn, and fog banks appear in reflections.
@@ -43,7 +49,7 @@ All seven downloads, including the [Native Vulkan build kit](#building-your-own-
 
 ## Install or upgrade
 
-1. **Close WoW.** Download your edition and extract the ZIP outside the game folder. If you installed the December 25 build, download the new ZIP even though the filename is the same.
+1. **Close WoW.** Download a fresh copy of your edition and extract the ZIP outside the game folder.
 2. **Run the installer.** On Windows, run **Install.cmd** and select the folder containing the game executable. For D3D11, install [ReShade with full add-on support](https://github.com/aphelion105/northlight/blob/main/docs/x64-d3d11.md) first. On Linux, run `bash install.sh`. On macOS, open **Install Northlight.command**.
 3. **Keep your existing data.** The installer preserves saved settings, regional presets and dungeon choices. From 0.3.218.17, expect it to refresh terrain, models, lighting and selected instances. The first visit to an area can take longer while Northlight prepares materials and reflections.
 4. **Open settings in game.** Press **Ctrl+Shift+F11** on D3D9 or Vulkan. On D3D11, open **Northlight** in ReShade. If setup offers **Skip**, choose it to keep your current configuration.
@@ -83,15 +89,17 @@ Character reflections now meet the moving waterline. Ripples spread after a char
 
 **At Ratchet Harbour**, watch a ship pass the quay, then dive under the boats and look up through the foam. On [stock Vulkan](#vulkan-on-the-stock-client), try turning the camera at the waterline. Waves stay visible at shallow angles, the terrain no longer flickers and wading leaves a single set of rings.
 
+On the **Vulkan layer**, reflections check nearby scenery first. After 30 frames with no liquid visible, Tideglass pauses its water effects. When you turn back, you may see the game's water for a few frames while Tideglass resumes.
+
 <a name="lighting-shadows-and-weather"></a>
 
 ### Lighting and shadows
 
-**Inside an inn**, the walls and floor now receive more bounced light. The far side of the room can stay darker than the doorway, even when the original textures contain painted light. The default **Retained room light** keeps at least 20% of that original fill in fully shaded rooms. Lamps and reflected light still contribute separately.
+**Inside an inn**, the walls and floor now receive more bounced light. As you walk in from the street, your character, the innkeeper and nearby barrels pick up the same indoor lighting. The far side of the room can stay darker than the doorway, even when the original textures contain painted light. By default, **Retained room light (%)** keeps at least 20% of the original light in fully shaded rooms. Lamps and reflected light still contribute separately.
 
 - **GI influence** now affects how much indirect lighting darkens indoor surfaces.
 - **Baked lighting blend** controls how much of that correction applies to surfaces with built-in lighting.
-- **Preserve baked room light on static props** lets shelves, paintings and other fixed objects keep their original light. Posed characters indoors retain their own lighting. [Room lighting examples](https://github.com/aphelion105/northlight/blob/main/docs/investigations/inn-rigid-m2-room-fill-20261127.md)
+- **Preserve baked room light on static props** protects objects with their own distinct lighting. Characters and props that share the room’s lighting follow **Retained room light (%)**. Glowing details such as lantern glass stay bright. [Room lighting examples](https://github.com/aphelion105/northlight/blob/main/docs/investigations/inn-rigid-m2-room-fill-20261127.md)
 
 **Around town**, the hanging lantern in the Wintergarde inn now shines from its flame. Dalaran's fountain and portal lights spill less onto surrounding stone. Corrected misplaced lamps, floating lights and overly bright surfaces in places including Scholomance, the Nexus, the Botanica and Utgarde Pinnacle. [World light catalogue](https://github.com/aphelion105/northlight/blob/main/docs/investigations/world-light-catalog.md)
 
@@ -118,6 +126,10 @@ On D3D9, clouds in compatible game skyboxes cast shadows. **Show procedural sky 
 On supported x64 D3D9 maps, **Default** follows the game's sun and moon. **Forever** uses its own paths and changing disc sizes, even when the client supplies only the world clock. The Tirisfal HD sky no longer shows a second sun. The HDR moon keeps its surface detail behind thin clouds.
 
 With **Forever** and **Atmospheric fog**, the lower sky blends into distant ridges while stars stay visible above the horizon. Gaps between branches show fog at the right distance. Sun and moon shafts retain finer shadows from branches with fewer dark blocks. Roofs and tree trunks cut off glare as they cover the sun.
+
+Fog and the light on outdoor objects stay steady as the weather changes. Torches, lanterns and street lamps cast a brighter glow in fog. Where several lights overlap, their combined glow has a brightness limit.
+
+Under **Sky & weather → Global fog and haze**, adjust **Point light scatter (%)**. Start at the default of 100%, raise it to 200% for a stronger glow or set it to 0% to remove the glow while keeping nearby surfaces lit.
 
 ### Rain, snow and sand
 
@@ -160,7 +172,7 @@ With **Quality**, nearby stones can change shape as well as catch the light. On 
 | Check an edit before saving | Hold **Compare** in the standalone panel, then review **Changes**. In ReShade, use **Save and apply**. |
 | See farther on D3D9 | Under **Display & engine**, set **Draw distance** from 250 to 10,000 yards in steps of 250, or choose **Game default**. |
 | Choose HDR output on D3D9 | In **Display & engine → HDR output**, enable **Advanced** and select **HDR10** or **scRGB**. Disable HDR to return to SDR. |
-| Check effect costs | Enable **Advanced** and open **Performance** where supported. On the Vulkan layer, expand **Cost by family** to compare current and peak CPU and GPU times in milliseconds for effects such as fog, local lights and Tideglass. CPU time covers recording and submitting graphics commands. |
+| Check effect costs | Enable **Advanced** and open **Performance** where supported. On the Vulkan layer, expand **Cost by family** to compare current and peak CPU and GPU times in milliseconds for effects such as fog, local lights and Tideglass. CPU time covers recording and submitting graphics commands. Select **Reset** beside **Cost by family** to clear both peaks. |
 
 **Finding your way around.** The panel identifies the active renderer. Each page remembers its scroll position and expanded groups. **Alt+Left** and **Alt+Right** move between pages. Search opens hidden advanced controls for you. **Undo** removes one change, while **Revert** discards the draft. The old draw-distance checkbox carries over as 10,000 yards if it was enabled.
 
@@ -194,9 +206,15 @@ The installer rebuilds materials, spell fog data, liquid geometry and water colo
 
 Use the **Vulkan layer** ZIP for `WowClient64.exe -vulkan`. Its installer refreshes an existing Northlight world cache and sets `gxDxgiPresent=0` so effects and the overlay appear. Set in-game shadow quality to **0** for Northlight directional shadows.
 
-**Available in normal play.** The layer shares the D3D9 settings files and supports contact shadows, bloom, regional skies, weather and fog. At twilight, the sun and moon can cast separate shadows. The aurora can colour bounced light. Local lights and global illumination (GI) no longer need an experimental switch. Press **Ctrl+Shift+F10** to toggle effects for the session.
+**Available in normal play.** The layer shares the D3D9 settings files and supports bloom, regional skies, weather and fog. At twilight, the sun and moon can cast separate shadows. The aurora can colour bounced light. Local lights and global illumination (GI) no longer need an experimental switch. Press **Ctrl+Shift+F10** to toggle effects for the session. Switching them off restores the game's round shadows under characters.
 
 **On the character screen**, supported backgrounds show rain, snow and snow on the lens. In the world, the layer suppresses duplicate rain mist. Fog banks can drift through the regional atmosphere, clouds fade into fog, and spell effects take on the fog colour at their own distance.
+
+**Contact Shadows** are off by default. With Northlight world shadows active, open **Light & shadows → World shadows** and enable **Contact Shadows**. Look at the ground beneath boots, wheels or fence posts in sunlight or moonlight. Only objects visible on screen can cast these extra shadows.
+
+**Lamp shadows** no longer flicker away from buildings. Small lamps can reuse unchanged shadows, and the layer skips distant objects before reading their geometry. With effects on, the layer also spends less CPU time reading scene data. GPU timings no longer drop to zero at high frame rates.
+
+**Glass and glowing objects** stay visible as you move the camera. This fixes flickering and missing glows on the tubes in Draenei buildings.
 
 **At night**, follow an NPC carrying a torch or lantern. Light and shadows now move with the flame. Zooming out no longer hides the torchbearer's own shadow or your shadow under a street lamp. When preparing lamp shadows, the layer reads character positions together and skips characters beyond the reach of every lamp.
 

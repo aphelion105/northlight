@@ -1,8 +1,8 @@
 # Effect Parity
 
-**Northlight 0.4.1 · Tideglass 0.2.0 · December 27, 2026**
+**Northlight 0.4.1 · Tideglass 0.2.0 · December 28, 2026**
 
-The tables cover the [December 27 packages](release%20notes/release-0.4.1.md#choose-your-download). The [manifest](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) identifies the exact build.
+The tables cover the [December 28 packages](release%20notes/release-0.4.1.md#choose-your-download). The [manifest](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) identifies the exact build.
 
 [Lighting](#lighting-and-shadows) · [Sky and weather](#sky-fog-and-weather) · [Surfaces](#surfaces-and-foliage) · [Water](#water-and-reflections) · [Display](#colour-display-and-menus) · [Settings](#controls-and-presets)
 
@@ -48,7 +48,9 @@ This compares what each renderer can do. Two **Yes** entries can still look diff
 
 **Light from windows** fades in at dusk and out at dawn, even when the camera stays still. It needs an up-to-date lights cache. Street lamps take priority when the local light budget fills up.
 
-**Stock Vulkan** preserves baked light on recognised indoor surfaces. Torches and lanterns carried by NPCs can light the ground and cast shadows as the carrier walks. The layer still needs the game to draw nearby models with the light data. Both local lights and GI run without a preview switch.
+On **D3D9, D3D11 and Vulkan**, props and characters that share a room’s baked lighting darken with the walls. Self-lit materials keep their glow.
+
+**Stock Vulkan** can apply this correction when the game supplies enough lighting data to identify the room. Torches and lanterns carried by NPCs can light the ground and cast shadows as the carrier walks. The layer still needs the game to draw nearby models with the light data. Both local lights and GI run without a preview switch.
 
 | Shadows | D3D9 x86 | D3D9 x64 | D3D11 | VK layer | Native VK |
 | --- | --- | --- | --- | --- | --- |
@@ -61,7 +63,7 @@ This compares what each renderer can do. Two **Yes** entries can still look diff
 | Hide the game's terrain shadow layer | Yes | Yes | Yes | Yes | Yes |
 | Hide or lighten round shadows under characters | Yes | Yes | Yes | Yes | Yes |
 
-- **Stock Vulkan** requires the game's **Shadow Quality** at **0** for Northlight directional shadows. Local shadows update animated casters on up to 48 cube faces per frame. Cut-out scenery can cast solid rectangles.
+- **Stock Vulkan** requires the game's **Shadow Quality** at **0** for Northlight directional shadows. Enable **Contact Shadows** under **Light & shadows → World shadows** for short sun and moon shadows from visible objects. This Vulkan layer option is off by default. Local shadows update animated casters on up to 48 cube faces per frame. Cut-out scenery can cast solid rectangles.
 - **Held light shadows** are off by default. Enable them under **Light & shadows** and adjust **Held light caster gap** if the hand blocks the torch. A light attached to a character can illuminate a wall even when it casts no shadow.
 - **Grass shadows** require character shadows. On D3D9 the extra grass capture also needs the command stream.
 
