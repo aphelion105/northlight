@@ -17,6 +17,7 @@ bool measureEnabled(){
 struct Worker {
     unsigned cancellations=0,geometryReplacements=0;   // since the layer started
     nlvk::ProbeGi::Request measured;                   // the last solved request, with its arrival tag as solved
+    uint64_t measuredGeneration=0;                     // `generation` it was solved under
     std::filesystem::path cacheRoot;
     NorthlightGI::SceneSourceCache sources;
     NorthlightGI::LocalSceneCache cache{NorthlightGI::LocalSceneCache::Limits{16u*1024u*1024u}};
@@ -89,8 +90,13 @@ bool solve(nlvk::ProbeGi& gi,Worker& w,const nlvk::ProbeGi::Request& r,std::atom
         return gi.stopping||(gi.pending&&!gi.request.sameSolve(r));
     };
     const auto started=GetTickCount64();
+    nlvk::ProbeArrivalTag tag;
+    const auto continueTag=[&](bool cacheKept){tag=nlvk::continueArrival(w.measured.measure,r.measure,r.sameSolve(w.measured),cacheKept);};
+    // Keeps the tag for the successor on every exit.
+    const auto remember=[&]{if(r.measure.id){w.measured=r;w.measured.measure=tag;w.measuredGeneration=w.generation;}};
     if(!loadGeometry(w,r,stop)){
         if(w.missingMap!=r.map){w.missingMap=r.map;logf("LOCALPROBEGI geometry missing map=%s",r.map.c_str());}
+        continueTag(false);remember();
         return false;
     }
     w.missingMap.clear();
@@ -108,6 +114,7 @@ bool solve(nlvk::ProbeGi& gi,Worker& w,const nlvk::ProbeGi::Request& r,std::atom
             std::string error;
             if(!next->buildActor(nlvk::actorBoxScene(r.actors),error,r.fast,w.pool.get())){
                 logf("LOCALPROBEGI actor BVH rejected: %s",error.c_str());
+                continueTag(w.measuredGeneration==w.generation);remember();
                 return false;   // keep the previous actor key and let the worker retry
             }
         }
@@ -132,7 +139,7 @@ bool solve(nlvk::ProbeGi& gi,Worker& w,const nlvk::ProbeGi::Request& r,std::atom
         w.probeCache.clear();
         if(!light.points.empty())logf("LOCALPROBEGI catalogue bounce map=%s points=%u",r.map.c_str(),unsigned(light.points.size()));
         w.prepared=prepareLighting(light);
-        if(!w.prepared.valid())return false;
+        if(!w.prepared.valid()){continueTag(false);remember();return false;}
         w.relight.configure(w.prepared,r.rays);
         w.fallback.clear();
         w.dynamic.reset(actorScene());   // every correction is stale under new geometry or lighting
@@ -146,11 +153,9 @@ bool solve(nlvk::ProbeGi& gi,Worker& w,const nlvk::ProbeGi::Request& r,std::atom
         w.preparedRays=r.rays;
         ++w.generation;
     }
+    continueTag(w.measuredGeneration==w.generation);
     const auto origin=probeWindowOrigin(r.centre);
     unsigned validCount=0,newProbes=0;
-    nlvk::ProbeArrivalTag tag=nlvk::continueArrival(w.measured.measure,r.measure,r.sameSolve(w.measured));
-    // Keeps the tag for the successor on every exit.
-    const auto remember=[&]{if(r.measure.id){w.measured=r;w.measured.measure=tag;}};
     // The static atlas with the dynamic correction applied by the last completed `apply`; empty until then.
     nlvk::ProbeGi::Atlas corrected;
     bool haveCorrected=false;
@@ -167,6 +172,7 @@ bool solve(nlvk::ProbeGi& gi,Worker& w,const nlvk::ProbeGi::Request& r,std::atom
         retainProbeDisplayFallback(snapshot->atlas,w.fallback);
         snapshot->coarse=std::move(coarse);snapshot->valid=validCount;snapshot->complete=complete;
         snapshot->measure=tag;
+        snapshot->measure.complete=complete;   // a continued tag may already be complete, a partial publication never is
         // One solver publishes. Keep the comparison outside the render thread's lock.
         std::shared_ptr<const nlvk::ProbeGi::Snapshot> prior;
         uint64_t base=0;
@@ -234,7 +240,7 @@ bool solve(nlvk::ProbeGi& gi,Worker& w,const nlvk::ProbeGi::Request& r,std::atom
     remember();
     publish(true,w.coarse.atlas(r.map));
     w.coarse.run(r.centre,r.geometryCentre,r.radius,w.geometry,w.prepared,r.rays,w.generation,r.map,superseded,
-                 [&](auto atlas){tag.distant=true;publish(true,atlas);},[]{return uint32_t(GetTickCount());},
+                 [&](auto atlas){tag.distant=true;remember();publish(true,atlas);},[]{return uint32_t(GetTickCount());},
                  0,coarseSolvePool(w.pool.get(),w.geometry));
     gi.solved.fetch_add(1);
     return true;
@@ -343,6 +349,8 @@ void probeGiRequest(Device* dev,const nlvk::FrameState& state,const nlvk::AoSett
         request.measure.id=++gi.measureRequests;
         request.measure.startNs=nlvk::FramePacing::nowNs();
         request.measure.startFrame=uint64_t(presents.load(std::memory_order_relaxed));
+        // keep the start time of the queued request this one replaces
+        if(gi.pending)request.measure=nlvk::continueArrival(gi.request.measure,request.measure,request.sameSolve(gi.request),true);
     }
     // Admission compares the hash only. Copy the actor list once, only for
     // an admitted solve, and commit both keys after all allocations succeed.

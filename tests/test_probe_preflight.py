@@ -45,9 +45,7 @@ cpp.write_text('#include "probe_first_hit_count_hook.h"\n' +
 exe = out/'supplied.exe'
 command = [str(fp.zig()), 'c++', '-target', 'x86_64-windows-gnu', '-std=c++17', '-O2',
            '-UNDEBUG', *fp.test_include_flags(), str(Path(__file__).with_suffix('.cpp')), str(cpp), '-o', str(exe)]
-built = subprocess.run(command, env=fp.zig_env(), capture_output=True, text=True)
-(out/'supplied-compile.log').write_text(built.stdout+built.stderr)
-assert built.returncode == 0, built.stderr[-4000:]
+fp.build_fixture(command, env=fp.zig_env(), log=out/'supplied-compile.log')
 result = subprocess.run([str(exe)], capture_output=True, timeout=120)
 (out/'supplied.log').write_bytes(result.stdout+result.stderr)
 assert result.returncode == 0 and b'FIRST_HIT_CASES' in result.stdout, result.stderr[-4000:]

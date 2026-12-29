@@ -1,4 +1,4 @@
-# northlight-test: requires=zig,windows-exe,client timing slow
+# northlight-test: requires=zig,windows-exe,world-cache timing prebuild slow
 """Best possible completion gain from ready-made static GI first hits, on real world-cache geometry.
 
 Probe results must match the CPU pass exactly. Timings are reported, not asserted.
@@ -42,9 +42,8 @@ copy.write_text('#include "probe_first_hit_replay_hook.h"\n' +
 exe = out/'replay.exe'
 command = [str(fp.zig()), 'c++', '-target', 'x86_64-windows-gnu', '-std=c++17', '-O2', *fp.test_include_flags(),
            str(Path(__file__).with_suffix('.cpp')), str(copy), '-o', str(exe)]
-built = subprocess.run(command, env=fp.zig_env(), capture_output=True, text=True)
-(out/'compile.log').write_text(built.stdout+built.stderr)
-assert built.returncode == 0, built.stderr[-4000:]
+fp.build_fixture(command, env=fp.zig_env(), log=out/'compile.log')
+fp.build_only_done()
 
 report = []
 for threads in args.threads:

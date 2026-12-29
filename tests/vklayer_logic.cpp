@@ -3007,12 +3007,19 @@ static void probeGiMeasurement(){
     nlvk::ProbeArrivalTag unfinished;unfinished.id=4;unfinished.startNs=40;unfinished.solved=3;
     nlvk::ProbeArrivalTag next;next.id=5;next.startNs=50;
     CHECK(a.consume(unfinished)==ProbeArrival::First);
-    tag=continueArrival(unfinished,next,true);
+    tag=continueArrival(unfinished,next,true,true);
     CHECK(tag.id==4&&tag.startNs==40&&tag.solved==3);
     tag.complete=true;
     CHECK(a.consume(tag)==ProbeArrival::Complete);
-    CHECK(continueArrival(unfinished,next,false).id==5);    // another window or lighting
-    CHECK(continueArrival(tag,next,true).id==5);            // predecessor already complete
+    CHECK(continueArrival(unfinished,next,false,true).id==5);    // another window or lighting
+    // Published complete but replaced before the upload: the successor still has to deliver it.
+    ProbeArrival late;
+    CHECK(late.consume(unfinished)==ProbeArrival::First);
+    CHECK(late.consume(continueArrival(tag,next,true,true))==ProbeArrival::Complete);
+    tag.distant=true;                                       // same for distant probes
+    CHECK(late.consume(continueArrival(tag,next,true,true))==ProbeArrival::Distant);
+    CHECK(continueArrival(tag,next,true,false).id==5);      // complete, but the probes have to be solved again
+    CHECK(continueArrival(unfinished,next,true,false).id==4);
 
 #ifdef NORTHLIGHT_PROBE_MEASURE
     using namespace NorthlightGI;
