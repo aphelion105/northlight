@@ -3847,7 +3847,8 @@ bool shoreSwashRuntimeEnabled(){
 }
 bool wantsShoreSwashCapture(const nlvk::AoSettings& s){
     return shoreSwashRuntimeEnabled()&&s.masks&&s.live&&!s.debug&&s.tideglassSurface&&s.water&&s.water->config.enable&&
-           s.water->config.surface&&ConfigFile::WaterStyle(s.water->config).waveStrength>0.f;
+           s.water->config.surface&&!s.water->config.refractionDebug&&!tideglassReflectionView(s.water->config)&&
+           !s.water->config.seabedDebug&&ConfigFile::WaterStyle(s.water->config).waveStrength>0.f;
 }
 const NorthlightOverlay::ShaderWarmupProgress* advanceVulkanWarmup(Device* dev,VkFormat format);
 #include "layer_settings.inl"
