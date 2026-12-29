@@ -1154,14 +1154,20 @@ static void framePacingWorldRecord(){
                 if(i==0){pacing.begin(P::WorldPassRecord);pacing.begin(P::Acquire);pacing.end(P::Acquire,0);pacing.end(P::WorldPassRecord,0);}
                 if(i==1)pacing.begin(P::FenceWait);
             }
-            summary=step(10).summary;
+            summary=step(busy&&i<3?100:10).summary;
             CHECK(summary.empty()==(i+1<P::SummaryFrames));
         }
     };
     window(true);
     CHECK(has(summary,"world record 4.000 (point shadows 2.000 lamp actors 1.000) elsewhere 10.000 unexplained 6.000 | overlap frames=1 spanning frames=2"));
+    CHECK(has(summary,"max=100.00 ms")&&has(summary,"residual frames=597"));
     window(false);
     CHECK(has(summary,"world record 0.000 (point shadows 0.000 lamp actors 0.000) elsewhere 10.000 unexplained 10.000 | overlap frames=0 spanning frames=0"));
+    CHECK(has(summary,"residual frames=600"));
+    pacing.begin(P::Acquire);
+    window(false);
+    CHECK(has(summary,"elsewhere n/a unexplained n/a")&&has(summary,"residual frames=0"));
+    pacing.end(P::Acquire,0);
 
     // Diagnostics off measures nothing. A scope opened before the switch still closes.
     NorthlightDiagnostics::configure(false);

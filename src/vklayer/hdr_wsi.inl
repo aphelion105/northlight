@@ -257,12 +257,14 @@ void hdrWsiStartTimer(Device* dev,HdrWsiImage& slot,bool active){
     timer.issuedAt=GetTickCount64();
 }
 
-VkResult hdrWsiRecord(Device* dev,HdrWsiImage& slot,float peak,uint64_t generation){
+VkResult hdrWsiRecord(Device* dev,HdrWsiImage& slot,float peak,uint64_t generation,nlvk::PresentTiming& timing){
     const VkDevice h=dev->handle;
     const VkCommandBuffer cb=slot.command;
     const bool active=NorthlightPerformance::store().active();
     if(slot.submitted){
+        timing.next(nlvk::PresentTiming::Fences);
         const VkResult waited=dev->WaitForFences(h,1,&slot.fence,VK_TRUE,UINT64_MAX);
+        timing.next(nlvk::PresentTiming::Record);
         if(waited!=VK_SUCCESS)return waited;
         slot.submitted=false;
         if(active)hdrWsiHarvest(dev,slot.timer);
@@ -364,10 +366,18 @@ VkResult presentBatch(const VkPresentInfoKHR& info,Send send,Shown shown){
     return result;
 }
 
-VkResult hdrWsiPresent(Device* dev,VkQueue queue,const VkPresentInfoKHR* info){
+VkResult hdrWsiPresent(Device* dev,VkQueue queue,const VkPresentInfoKHR* info,nlvk::PresentTiming& timing){
     auto& wsi=dev->hdrWsi;
-    if(!wsi.hasProxies)return dev->QueuePresentKHR(queue,info);
+    const auto send=[&](const VkPresentInfoKHR* batch){
+        timing.next(nlvk::PresentTiming::Driver);
+        const auto result=dev->QueuePresentKHR(queue,batch);
+        timing.next(nlvk::PresentTiming::Other);
+        return result;
+    };
+    if(!wsi.hasProxies)return send(info);
+    timing.next(nlvk::PresentTiming::Order);
     HdrWsiTurn order(wsi,true);
+    timing.next(nlvk::PresentTiming::Other);
     VkPresentInfoKHR present=*info;
     uint64_t generation=0;
     uint32_t current=0;
@@ -415,8 +425,13 @@ VkResult hdrWsiPresent(Device* dev,VkQueue queue,const VkPresentInfoKHR* info){
         VkResult result=VK_ERROR_INITIALIZATION_FAILED;
         if(hdrWsiGraphicsQueue(dev,queue)&&index<swap->images.size()){
             auto& slot=swap->images[index];
+            timing.next(nlvk::PresentTiming::Order);
             result=hdrWsiWait(dev,queue);
-            if(result==VK_SUCCESS)result=hdrWsiRecord(dev,slot,swap->peak,swap->generation);
+            if(result==VK_SUCCESS){
+                timing.next(nlvk::PresentTiming::Record);
+                result=hdrWsiRecord(dev,slot,swap->peak,swap->generation,timing);
+            }
+            timing.next(nlvk::PresentTiming::Other);
             if(result==VK_SUCCESS)result=dev->ResetFences(dev->handle,1,&slot.fence);
             if(result==VK_SUCCESS){
                 const VkSemaphore signals[]={slot.done,wsi.timeline.load()};
@@ -431,7 +446,9 @@ VkResult hdrWsiPresent(Device* dev,VkQueue queue,const VkPresentInfoKHR* info){
                     timeline.pSignalSemaphoreValues=values;
                     submit.pNext=&timeline;
                 }
+                timing.next(nlvk::PresentTiming::Submit);
                 result=dev->QueueSubmit(queue,1,&submit,slot.fence);
+                timing.next(nlvk::PresentTiming::Other);
                 if(result==VK_SUCCESS&&signals[1]){
                     wsi.lastQueue=queue;
                     wsi.lastUse=values[1];
@@ -453,12 +470,14 @@ VkResult hdrWsiPresent(Device* dev,VkQueue queue,const VkPresentInfoKHR* info){
             submit.commandBufferCount=submit.signalSemaphoreCount=0;
             submit.pCommandBuffers=nullptr;
             submit.pSignalSemaphores=nullptr;
+            timing.next(nlvk::PresentTiming::Submit);
             const VkResult consumed=dev->QueueSubmit(queue,1,&submit,VK_NULL_HANDLE);
+            timing.next(nlvk::PresentTiming::Other);
             result=consumed==VK_SUCCESS?VK_ERROR_OUT_OF_DATE_KHR:consumed;
         }
         return abortBatch(result);
     }
-    const VkResult result=dev->QueuePresentKHR(queue,&present);
+    const VkResult result=send(&present);
     if(generation)stockHdrPresentEnded(dev,presentOutcome(present,current,result),generation);
     return result;
 }

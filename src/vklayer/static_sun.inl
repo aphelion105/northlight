@@ -34,7 +34,7 @@ struct StaticSunFrame {
     StaticSunSource sources[2];   // 0 = sun, 1 = moon
     nlvk::TemporalHistory::Snapshot* recording=nullptr;
     bool required[2]{};
-    bool farRequired=false;
+    bool farRequired=false,farTerrain=false;
     // Set by drawStaticSun (render maps) for drawStaticSunApply, which runs after the pre-AO copy.
     const HostTarget *normals=nullptr,*modelNormals=nullptr;
     // Set by drawStaticSunVisibility: this frame's world normals and dual-channel directional visibility (.r sun, .g moon).
@@ -53,6 +53,9 @@ struct StaticSunFrame {
             if(farRequired&&!source.farConverted)return;
             if(!source.actorCoverage||(farRequired&&!source.farActors))request.keepActorPolicy();
         }
+        // A models-only far map can carry actor shadows while the terrain
+        // arena is still loading. Keep the user's terrain policy until then.
+        if(farRequired&&!farTerrain)request.keepTerrainPolicy();
         recording->sunHandoff=request;
     }
 };
@@ -151,6 +154,7 @@ bool drawStaticSun(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPas
     }
     output.normals=normals;
     output.recording=recording;
+    output.farTerrain=terrainCasters&&terrainCasters->faceCount;
 
     // Only the admitted primary may update the shared maps. Copy once for
     // this recording, including when it contains several world passes.

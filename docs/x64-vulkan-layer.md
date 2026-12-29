@@ -960,12 +960,21 @@ files beside the DLL, in `out/vklayer/`:
 2.5 times the running average (first 1000 per run), with the presents and
 milliseconds since the previous spike, which exposes a periodic stall. It splits
 the interval into the layer's submit hooks (with the driver's share), the present
-hook (work before the driver call, then the driver call, which blocks on vsync),
+hook (preparation, then the inclusive panel, HDR and presentation call),
 `acquire` (the app's `vkAcquireNextImage*` time), `app fence waits` (the app's
 `vkWaitForFences` time; the layer's own waits are excluded) and `elsewhere`, the
 rest of the interval, i.e. client time and the layer's recording outside those
 calls. The `gi` figures are the probe GI's render-thread time and its wait for the
 solver's lock, and `layer gpu` is the last layer GPU pass time.
+
+The `present stages` suffix splits the existing `call` total into CPU times in
+milliseconds. `panel` covers panel preparation and drawing. `order` covers access
+to the panel frame, the HDR turn and cross-queue dependencies. `fences` covers
+panel and HDR image reuse waits and font uploads. `HDR record` covers conversion
+recording, `submit` includes panel, font and conversion submissions and failed
+conversion cleanup. `driver` measures only the downstream `vkQueuePresentKHR`.
+`other` includes remaining bookkeeping. The stages are exclusive and publish
+together when the call returns. Their sum is already included in `call`.
 
 `world record` is the CPU time spent recording the layer's effects over the world
 (`injectWorld`). It includes `gi` and `point shadows` (`drawPointShadows`), which
@@ -979,7 +988,9 @@ includes `lamp actors` (`drawLampActors`), so never add them up. `unexplained` i
 
 `PACING summary` follows every 600 presents with interval percentiles, the mean
 per-frame cost of each part and the number of flagged frames (`overlap frames`,
-`spanning frames`). Means do not add up to `p50`.
+`spanning frames`). Interval percentiles include flagged frames. The summary
+averages `elsewhere` and `unexplained` over `residual frames` with neither flag.
+Both fields report `n/a` if no eligible frames remain. Means do not add up to `p50`.
 
 `PACING point shadows` follows each summary with totals (not per-frame means) for
 the same 600 presents. They count work recorded into command buffers, whether or

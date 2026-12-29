@@ -9,6 +9,8 @@
 #include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
+#include <functional>
+#include <set>
 #include <list>
 #include <memory>
 #include <mutex>
@@ -16,6 +18,10 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
+
+constexpr uint64_t Ms=1000000;
+static uint64_t fakeNs=Ms;
+#include "hdr_pacing_clock.inc"
 
 // Arm only around hdrWsiPresent, after the batch result storage is ready.
 // The fake driver does no allocation while the conversion chain is running.
@@ -29,6 +35,9 @@ void operator delete(void* p) noexcept{std::free(p);}
 
 namespace {
 using ULONGLONG=uint64_t;
+using HWND=void*;
+struct Device;
+nlvk::FramePacing framePacing;
 struct HostTarget {};
 struct HostFrame {};
 namespace NorthlightPerformance {struct EffectDetails {};}
@@ -44,6 +53,14 @@ constexpr auto Outdated=VK_ERROR_OUT_OF_DATE_KHR;
 enum class Writes {All,OldOnly,None};
 struct Device {
     VkDevice handle{};
+    OverlayDevice* overlay=nullptr;
+    OverlayDrawFn panelDraw;
+    unsigned panelMs=0,fenceMs=0,recordMs=0,submitMs=0,driverMs=0,orderMs=0;
+    VkResult WaitForFences(VkDevice,uint32_t,const VkFence*,VkBool32,uint64_t){fakeNs+=fenceMs*Ms;return VK_SUCCESS;}
+    VkResult ResetCommandBuffer(VkCommandBuffer,VkCommandBufferResetFlags){return VK_SUCCESS;}
+    VkResult BeginCommandBuffer(VkCommandBuffer,const VkCommandBufferBeginInfo*){return VK_SUCCESS;}
+    VkResult EndCommandBuffer(VkCommandBuffer){return VK_SUCCESS;}
+    void CmdEndRenderPass(VkCommandBuffer){}
     std::mutex presentationLock;
     HdrWsiState hdrWsi;
     StockHdrState hdrWorld;
@@ -85,6 +102,11 @@ struct Device {
     }
     VkResult QueueSubmit(VkQueue,uint32_t n,const VkSubmitInfo* submit,VkFence){
         assert(n==1);++submits;
+        if(!submit->commandBufferCount&&submit->pNext){
+            fakeNs+=orderMs*Ms;
+            return VK_SUCCESS;
+        }
+        fakeNs+=submitMs*Ms;
         verifyWaits(submit->waitSemaphoreCount,submit->pWaitSemaphores);
         for(uint32_t i=0;i<submit->waitSemaphoreCount;++i)
             assert(submit->pWaitDstStageMask[i]==VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
@@ -99,6 +121,7 @@ struct Device {
         return VK_SUCCESS;
     }
     VkResult QueuePresentKHR(VkQueue,const VkPresentInfoKHR* info){
+        fakeNs+=driverMs*Ms;
         ++presents;
         assert(info->pNext==original->pNext&&info->swapchainCount==original->swapchainCount);
         verifyWaits(info->waitSemaphoreCount,info->pWaitSemaphores);
@@ -119,8 +142,15 @@ struct Device {
     VkResult present(std::initializer_list<VkSwapchainKHR> chains,VkResult* results=nullptr,uint32_t waitCount=1);
 };
 void logf(const char*,...){}
+void overlayDisable(Device*,const char*,VkResult){assert(false);}
+void overlayFreeBuffer(Device*,OverlayBuffer&){assert(false);}
+bool overlayDeviceReady(Device*){return false;}
+bool overlayTargetBuild(Device*,OverlayTarget&,const std::vector<VkImage>&){return false;}
+bool hdrWsiProxy(Device*,VkSwapchainKHR){return true;}
+VkResult GetSwapchainImagesKHR(VkDevice,VkSwapchainKHR,uint32_t*,VkImage*){return VK_ERROR_INITIALIZATION_FAILED;}
 bool hdrWsiGraphicsQueue(Device*,VkQueue){return true;}
-VkResult hdrWsiRecord(Device* dev,HdrWsiImage&,float,uint64_t generation){
+VkResult hdrWsiRecord(Device* dev,HdrWsiImage&,float,uint64_t generation,nlvk::PresentTiming&){
+    fakeNs+=dev->recordMs*Ms;
     ++dev->records;
     auto& hdr=dev->hdrWorld;
     std::lock_guard<std::mutex> guard(hdr.lock);
@@ -135,6 +165,10 @@ VkResult hdrWsiRecord(Device* dev,HdrWsiImage&,float,uint64_t generation){
 }
 #include "hdr_publication_paths.inc"
 
+VkResult dispatch(Device* dev,VkQueue queue,const VkPresentInfoKHR* batch,const OverlayDrawFn& panelDraw){
+#include "hdr_dispatch.inc"
+}
+
 VkResult Device::present(std::initializer_list<VkSwapchainKHR> chains,VkResult* results,uint32_t waitCount){
     uint32_t indices[5]{};
     const VkSemaphore incoming[]={Available,6,8,9,10,12,13};
@@ -148,7 +182,7 @@ VkResult Device::present(std::initializer_list<VkSwapchainKHR> chains,VkResult* 
     const auto status=presentBatch(info,[&](const VkPresentInfoKHR* batch){
         failAllocation=failWaitAllocation;
         VkResult result;
-        try{result=hdrWsiPresent(this,VK_NULL_HANDLE,batch);}
+        try{result=dispatch(this,VK_NULL_HANDLE,batch,panelDraw);}
         catch(const std::bad_alloc&){escaped=true;result=VK_ERROR_OUT_OF_HOST_MEMORY;}
         failAllocation=0;
         return result;
@@ -158,6 +192,73 @@ VkResult Device::present(std::initializer_list<VkSwapchainKHR> chains,VkResult* 
     original=nullptr;
     assert(!hdrWsi.busy&&info.pResults==results&&info.pWaitSemaphores==(waitCount?incoming:nullptr));
     return status;
+}
+bool presentTimings(){
+    Device dev;
+    OverlayDevice overlay;
+    dev.overlay=&overlay;
+    auto& swap=overlay.swaps[Current];
+    swap=std::make_unique<OverlaySwap>();
+    overlay.queueFamily[VK_NULL_HANDLE]=0;
+    swap->built=true;
+    swap->target.slots.resize(1);
+    dev.panelDraw=[&](HWND,uint32_t,uint32_t){fakeNs+=dev.panelMs*Ms;};
+    framePacing.pause();
+    framePacing.present(fakeNs,1,-1);
+    framePacing.present(fakeNs+=10*Ms,2,-1);
+    unsigned long long frame=2;
+    const auto sample=[&](VkResult status,const char* total,const char* parts){
+        const auto start=fakeNs;
+        assert(dev.present({Current})==status);
+        assert(fakeNs-start<=100*Ms);
+        fakeNs=start+100*Ms;
+        auto spike=framePacing.present(fakeNs,++frame,-1).spike;
+        if(spike.find(total)==std::string::npos||spike.find(parts)==std::string::npos||
+           spike.find("[overlap]")!=std::string::npos){
+            std::fprintf(stderr,"Unexpected WSI timing: %s\n",spike.c_str());
+            return false;
+        }
+        return true;
+    };
+    NorthlightDiagnostics::configure(true);
+    dev.panelMs=11;
+    dev.fenceMs=7;swap->target.slots.front().submitted=true;
+    dev.recordMs=17;dev.submitMs=5;dev.driverMs=19;
+    dev.hdrWsi.lastUse=1;dev.hdrWsi.lastQueue=reinterpret_cast<VkQueue>(&dev);dev.orderMs=3;
+    bool ok=sample(VK_SUCCESS,"call 62.00 ms","present stages: panel 11.00 order 3.00 fences 7.00 HDR record 17.00 submit 5.00 driver 19.00 other 0.00");
+    dev.panelMs=0;
+    dev.failRecord=Current;
+    ok&=sample(Outdated,"call 22.00 ms","present stages: panel 0.00 order 0.00 fences 0.00 HDR record 17.00 submit 5.00 driver 0.00 other 0.00");
+    dev.hdrWsi.hasProxies=false;
+    dev.panelDraw={};
+    ok&=sample(VK_SUCCESS,"call 19.00 ms","present stages: panel 0.00 order 0.00 fences 0.00 HDR record 0.00 submit 0.00 driver 19.00 other 0.00");
+    NorthlightDiagnostics::configure(false);
+    ok&=sample(VK_SUCCESS,"call 0.00 ms","present stages: panel 0.00 order 0.00 fences 0.00 HDR record 0.00 submit 0.00 driver 0.00 other 0.00");
+    NorthlightDiagnostics::configure(true);
+    // A concurrent present sees neither half of a call still in progress.
+    // The following present consumes both halves and their inclusive total.
+    {
+        nlvk::PresentTiming spanning(framePacing);
+        spanning.next(nlvk::PresentTiming::Panel);
+        fakeNs+=100*Ms;
+        spanning.next(nlvk::PresentTiming::Driver);
+        const auto spike=framePacing.present(fakeNs,++frame,-1).spike;
+        ok&=spike.find("call 0.00 ms")!=std::string::npos&&spike.find("[spans present]")!=std::string::npos&&
+            spike.find("present stages: panel 0.00")!=std::string::npos;
+        fakeNs+=100*Ms;
+    }
+    const auto returned=framePacing.present(fakeNs,++frame,-1).spike;
+    ok&=returned.find("call 200.00 ms")!=std::string::npos&&returned.find("panel 100.00")!=std::string::npos&&
+        returned.find("driver 100.00 other 0.00")!=std::string::npos;
+    framePacing.pause();
+    framePacing.present(fakeNs,++frame,-1);
+    std::string summary;
+    for(unsigned i=0;i<nlvk::FramePacing::SummaryFrames;++i){
+        assert(dev.present({Current})==VK_SUCCESS);
+        summary=framePacing.present(fakeNs,++frame,-1).summary;
+    }
+    ok&=summary.find("call 19.000")!=std::string::npos&&summary.find("driver 19.000 other 0.000")!=std::string::npos;
+    return ok;
 }
 bool ended(const Device& dev,bool advanced){
     const auto& hdr=dev.hdrWorld;
@@ -272,5 +373,5 @@ int main(){
     const bool isolated=controls();
     std::printf("HDR publication early abort=%d remaining aborts=%d caller results=%d private results=%d controls=%d\n",
                 early,remaining,withResults,withoutResults,isolated);
-    return waitStorage()&&early&&remaining&&withResults&&withoutResults&&isolated?0:1;
+    return waitStorage()&&early&&remaining&&withResults&&withoutResults&&isolated&&presentTimings()?0:1;
 }

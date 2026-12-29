@@ -976,7 +976,7 @@ float layerHdrPeak(Device* dev){
 void hdrWsiDeviceGone(Device* dev);
 void hdrWsiSwapchainGone(Device* dev,VkSwapchainKHR swapchain);
 VkResult hdrWsiCreate(Device* dev,const VkSwapchainCreateInfoKHR& info,const VkAllocationCallbacks* alloc,VkSwapchainKHR* out,VkSurfaceFormatKHR& surface);
-VkResult hdrWsiPresent(Device* dev,VkQueue queue,const VkPresentInfoKHR* info);
+VkResult hdrWsiPresent(Device* dev,VkQueue queue,const VkPresentInfoKHR* info,nlvk::PresentTiming& timing);
 bool hdrWsiProxy(Device* dev,VkSwapchainKHR chain);
 VKAPI_ATTR VkResult VKAPI_CALL GetSwapchainImagesKHR(VkDevice device,VkSwapchainKHR swapchain,uint32_t* count,VkImage* images);
 bool replayableDynamic(VkDynamicState s);
@@ -7204,8 +7204,8 @@ VKAPI_ATTR VkResult VKAPI_CALL QueuePresentKHR(VkQueue queue,const VkPresentInfo
     const OverlayDrawFn panelDraw=layerPanelFrame(dev,info,effectTiming);
     prepTime.reset();
     const VkResult result=presentBatch(*info,[&](const VkPresentInfoKHR* batch){
-        nlvk::PacingScope callTime(framePacing,nlvk::FramePacing::PresentCall);
-        return overlayPresent(dev,queue,batch,panelDraw);
+        nlvk::PresentTiming callTime(framePacing);
+        return overlayPresent(dev,queue,batch,panelDraw,callTime);
     },[&](VkSwapchainKHR chain,VkResult presented){
         std::lock_guard<std::mutex> guard(dev->presentationLock);
         const auto recorded=dev->firstPresents.find(chain);

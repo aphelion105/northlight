@@ -307,9 +307,16 @@ bool trackedBufferType(VkDescriptorType type){
            type==VK_DESCRIPTOR_TYPE_STORAGE_BUFFER||type==VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC;
 }
 void setBufferLocked(Device* dev,VkDescriptorSet set,SetBinding value){
-    auto& list=dev->sets[set];
-    for(auto& b:list)if(b.binding==value.binding){b=value;return;}
-    list.push_back(value);
+    try{
+        auto& list=dev->sets[set];
+        for(auto& b:list)if(b.binding==value.binding){b=value;return;}
+        list.push_back(value);
+    }catch(const std::bad_alloc&){
+        // Replacing a known binding never allocates. The missing binding
+        // stays unknown and independent observations remain usable.
+        const auto it=dev->sets.find(set);
+        if(it!=dev->sets.end()&&it->second.empty())dev->sets.erase(it);
+    }
 }
 void copyBufferLocked(Device* dev,const VkCopyDescriptorSet& copy){
     // A copy from another array element has no tracked source. Never keep
@@ -379,10 +386,17 @@ void blobDescriptors(Device* dev,uint32_t count,const VkWriteDescriptorSet* writ
 void blobTemplateCreated(Device* dev,VkDescriptorUpdateTemplate handle,const VkDescriptorUpdateTemplateCreateInfo& info){
     // Templates can predate the first image or shader that enables texture tracking.
     std::lock_guard<std::mutex> g(objectLock);
-    if(info.templateType==VK_DESCRIPTOR_UPDATE_TEMPLATE_TYPE_PUSH_DESCRIPTORS_KHR)
-        dev->blobShadow.pushPoints[handle]=info.pipelineBindPoint;
-    else if(info.templateType==VK_DESCRIPTOR_UPDATE_TEMPLATE_TYPE_DESCRIPTOR_SET&&info.descriptorUpdateEntryCount)
-        dev->blobShadow.templates[handle].assign(info.pDescriptorUpdateEntries,info.pDescriptorUpdateEntries+info.descriptorUpdateEntryCount);
+    try{
+        if(info.templateType==VK_DESCRIPTOR_UPDATE_TEMPLATE_TYPE_PUSH_DESCRIPTORS_KHR)
+            dev->blobShadow.pushPoints[handle]=info.pipelineBindPoint;
+        else if(info.templateType==VK_DESCRIPTOR_UPDATE_TEMPLATE_TYPE_DESCRIPTOR_SET&&info.descriptorUpdateEntryCount)
+            dev->blobShadow.templates[handle].assign(info.pDescriptorUpdateEntries,info.pDescriptorUpdateEntries+info.descriptorUpdateEntryCount);
+    }catch(const std::bad_alloc&){
+        // The driver already created this template. Treat a partial entry as
+        // unknown so the next update discards stale observations of its set.
+        dev->blobShadow.templates.erase(handle);
+        dev->blobShadow.pushPoints.erase(handle);
+    }
 }
 void blobTemplateGone(Device* dev,VkDescriptorUpdateTemplate handle){
     std::lock_guard<std::mutex> g(objectLock);

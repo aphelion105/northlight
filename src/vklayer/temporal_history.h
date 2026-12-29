@@ -70,6 +70,7 @@ struct TemporalHistory {
     Source source{};
     std::vector<Source> moreSources;
     std::atomic<bool> submitting{false};
+    bool sourceLost=false; // Under hostLock. A failed submit cannot retry a destroyed source.
     bool uses(VkFramebuffer fb,VkRenderPass pass,VkImageView view,VkImage image)const{
         const auto matches=[&](const Source& s){
             return (fb&&fb==s.framebuffer)||(pass&&pass==s.pass)||(view&&(view==s.color||view==s.depth))||
@@ -91,7 +92,9 @@ struct TemporalHistory {
     // owner's recording, submission and reset. Only that primary edits recording.
     template<class Device>
     Snapshot* begin(Device* dev,VkCommandBuffer cb,bool once,Source current={}){
-        if(!once||!supported)return nullptr;
+        // Reset may already have released or recycled the command handle.
+        // The returning submit still needs its unmodified recording snapshot.
+        if(!once||!supported||submitting.load())return nullptr;
         if(const auto active=owner.load()){
             if(active!=cb)return nullptr;
             if(!(source==current)&&std::find(moreSources.begin(),moreSources.end(),current)==moreSources.end()){
@@ -177,19 +180,20 @@ struct TemporalHistory {
         return call(size,all);
     }
 
-    template<class Batch,class HasCommand,class Call,class Retire>
+    template<class Batch,class HasCommand,class Call,class Retire,class Abandon>
     VkResult submit(std::mutex& lock,VkQueue queue,uint32_t count,const Batch* batches,
-                    const HasCommand& hasCommand,const Call& call,const Retire& retire){
+                    const HasCommand& hasCommand,const Call& call,const Retire& retire,const Abandon& abandon){
         const auto active=owner.load();
         if(!active||!hasCommand(active))return call(count,batches);
         // A fence can signal on another thread before the driver call returns.
-        // Keep ownership through publication without locking across the driver.
+        // Pin the snapshot independently of the resettable handle. A reused
+        // handle has no temporal work while this submission is outstanding.
         submitting.store(true);
         const auto result=ordered(queue,count,batches,call);
         std::lock_guard<std::mutex> guard(lock);
         submitting.store(false);
-        // A failed submission leaves an executable primary. It can be
-        // submitted again, so its slot stays reserved until retry or reset.
+        // A failed submission normally leaves an executable primary. Keep
+        // its reservation unless a reset or source teardown ruled out retry.
         if(result==VK_SUCCESS){
             const auto prior=submitted.lastBank;
             submitted=recording;
@@ -198,7 +202,13 @@ struct TemporalHistory {
             lastQueue=queue;
             ++lastUse;
             owner.store(VK_NULL_HANDLE);
+        }else if(sourceLost||!owner.load()){
+            // An explicit reset already dropped the old pins. A recycled
+            // handle may own new timer and readback slots by now.
+            if(const auto lost=owner.exchange(VK_NULL_HANDLE))abandon(lost);
+            if(recording.lastBank&&recording.lastBank!=submitted.lastBank)retire(submitted.lastBank);
         }
+        sourceLost=false;
         return result;
     }
 };

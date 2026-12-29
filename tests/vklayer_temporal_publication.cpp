@@ -525,7 +525,10 @@ void submissionCases(){
     w.submit(b);
     w.d.failSemaphore=false;
     w.draw(a,2);
+    w.d.host.timer.owner[0]=a;
+    w.d.skyTextures.flashSlots[0].recordedCb=a;
     w.submit(a,q1,true);
+    assert(w.d.host.timer.owner[0]==a&&w.d.skyTextures.flashSlots[0].recordedCb==a);
     auto early=w.draw(b,3);
     assert(!early.poisoned&&early.light&&!early.lightWeight&&!early.fog);
     w.submit<VkSubmitInfo2>(b,q2);
@@ -657,6 +660,76 @@ template<class Batch> void sourceGoneDuringSubmit(){
     const auto next=w.draw(b,2);
     assert(!next.poisoned&&next.lightWeight&&next.fogWeight);
     w.submit(b);
+}
+
+// The driver's fence can wake a pool worker before the outer submit returns.
+// Recycling the raw handle must not let either submit publish a newer bank.
+template<class Batch> bool earlyReset(){
+    unsigned admitted=0,wrong=0,pinErrors=0;
+    for(bool failed:{false,true})for(unsigned mode=0;mode<3;++mode){
+        World w;
+        auto& d=w.d;
+        auto& t=d.host.temporal;
+        currentDevice=&d;
+        d.waterCommandPools[a]=11;
+        w.fa.world.key.color=31;
+        w.fa.sourceFramebuffer=41;
+        w.draw(a,1);
+        const auto bank=t.recording.lastBank;
+        t.recording.sunSlot=1;
+        t.recording.sunHandoff=t.shadows.begin({},{true,40});
+        d.host.frames.emplace_back(w.fa.world.key,std::move(w.fa));w.fa={};
+        const auto pin=[&]{
+            d.host.timer.owner[0]=a;
+            d.host.hiddenWater.slots[0].owner=a;
+            d.skyTextures.flashSlots[0].recordedCb=a;
+            d.skyTextures.visReadback[0].recordedCb=a;
+            d.host.tideglassSky.recording.cb=a;
+            d.host.tideglassRipples.grids[0].recording.cb=a;
+        };
+        d.host.timer.owner[1]=b;
+        pin();
+        const auto owns=[](auto cb){return cb==a;};
+        const Batch batch{};
+        const auto result=hostSubmitHistory(&d,q1,1,&batch,owns,[&](uint32_t,const Batch*){
+            if(mode==0)assert(ResetCommandBuffer(a,0)==VK_SUCCESS);
+            if(mode!=0)hostForgetHistoryPass(&d,41,0);
+            if(mode==1){
+                assert(ResetCommandPool(d.handle,11,0)==VK_SUCCESS);
+                assert(!d.host.timer.owner[0]&&!d.skyTextures.flashSlots[0].recordedCb);
+                pin(); // A now names a different recording.
+            }
+            assert(hostForget(&d,31,0)==1);
+            if(auto *next=t.begin(&d,mode==1?a:b,true)){
+                ++admitted;
+                next->sunSlot=2;
+                next->sunHandoff=t.shadows.begin({},{true,60});
+            }
+            if(mode==1){
+                unsigned called=0;
+                assert(hostSubmitHistory(&d,q2,1,&batch,owns,[&](uint32_t n,const Batch* p){
+                    ++called;assert(n==1&&p==&batch);return VK_SUCCESS;
+                })==VK_SUCCESS);
+                if(called!=1||t.lastUse||!t.submitting.load())++wrong;
+            }
+            return failed?VK_ERROR_OUT_OF_HOST_MEMORY:VK_SUCCESS;
+        });
+        assert(result==(failed?VK_ERROR_OUT_OF_HOST_MEMORY:VK_SUCCESS));
+        const auto expected=(mode==1||(mode==2&&!failed))?a:VK_NULL_HANDLE;
+        if(d.host.timer.owner[1]!=b||d.host.timer.owner[0]!=expected||d.host.hiddenWater.slots[0].owner!=expected||
+           d.skyTextures.flashSlots[0].recordedCb!=expected||d.skyTextures.visReadback[0].recordedCb!=expected||
+           d.host.tideglassSky.recording.cb!=expected||d.host.tideglassRipples.grids[0].recording.cb!=expected)++pinErrors;
+        if(t.owner.load()||t.submitting.load()||t.lastUse!=unsigned(!failed)||
+           t.submitted.sunSlot!=unsigned(!failed)||t.submitted.lastBank!=(failed?0:bank)||
+           t.shadows.hideTerrain()==failed||t.shadows.blob()!=(failed?nlvk::ShadowHandoff::Native:40u)||
+           d.host.historyBanks.size()!=unsigned(!failed))++wrong;
+        if(!t.begin(&d,b,true))++wrong;
+        w.discard(b);
+        currentDevice=nullptr;
+    }
+    std::fprintf(stderr,"Early reset submit%d: overlapping recordings=%u incorrect publications=%u pin errors=%u\n",
+                 std::is_same_v<Batch,VkSubmitInfo>?1:2,admitted,wrong,pinErrors);
+    return !admitted&&!wrong&&!pinErrors;
 }
 
 void sourcePassLifetime(){
@@ -830,11 +903,13 @@ int main(){
     sourcePassLifetime();
     sourceGoneDuringSubmit<VkSubmitInfo>();
     sourceGoneDuringSubmit<VkSubmitInfo2>();
+    const bool reset1=earlyReset<VkSubmitInfo>();
+    const bool reset2=earlyReset<VkSubmitInfo2>();
     bankLifetime();
     replaceIdleBank<VkSubmitInfo>();
     replaceIdleBank<VkSubmitInfo2>();
     assert(alternatingSizes());
     std::fprintf(stderr,"Discarded writer: poisoned=%d light=%.2f fog=%.2f; B submitted first: poisoned=%d light=%.2f fog=%.2f\n",
                  after.poisoned,after.lightWeight,after.fogWeight,early.poisoned,early.lightWeight,early.fogWeight);
-    return !compute||!lifecycle||!journals||!froxels||after.poisoned||after.lightWeight||after.fogWeight||early.poisoned||early.lightWeight||early.fogWeight;
+    return !reset1||!reset2||!compute||!lifecycle||!journals||!froxels||after.poisoned||after.lightWeight||after.fogWeight||early.poisoned||early.lightWeight||early.fogWeight;
 }

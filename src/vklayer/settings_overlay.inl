@@ -46,6 +46,7 @@ struct OverlayDevice{
 
 // The recording in progress, for the host callbacks (plain functions): only trivial members.
 struct OverlayFrame{
+    nlvk::PresentTiming* timing=nullptr;
     Device* dev=nullptr;OverlayTarget* target=nullptr;OverlaySlot* slot=nullptr;VkQueue queue=VK_NULL_HANDLE;
     bool open=false,pass=false,drew=false;
 };
@@ -249,12 +250,14 @@ bool overlayTargetBuild(Device* dev,OverlayTarget& t,const std::vector<VkImage>&
 }
 
 // ---- one frame ------------------------------------------------------------------------------------------
-bool overlayFrameBegin(Device* dev,OverlayTarget& t,VkQueue queue,uint32_t image){
+bool overlayFrameBegin(Device* dev,OverlayTarget& t,VkQueue queue,uint32_t image,nlvk::PresentTiming* timing=nullptr){
     overlayFrame=OverlayFrame{};
     if(image>=t.slots.size()||dev->overlay->disabled)return false;
     auto& s=t.slots[image];
     if(s.submitted){
+        if(timing)timing->next(nlvk::PresentTiming::Fences);
         const VkResult waited=dev->WaitForFences(dev->handle,1,&s.fence,VK_TRUE,OverlayWaitNs);
+        if(timing)timing->next(nlvk::PresentTiming::Panel);
         if(waited!=VK_SUCCESS){overlayDisable(dev,"fence wait failed",waited);return false;}
         s.submitted=false;
     }
@@ -266,6 +269,7 @@ bool overlayFrameBegin(Device* dev,OverlayTarget& t,VkQueue queue,uint32_t image
     if(r==VK_SUCCESS)r=dev->BeginCommandBuffer(s.cb,&bi);
     if(r!=VK_SUCCESS){overlayDisable(dev,"command buffer begin failed",r);return false;}
     overlayFrame.dev=dev;overlayFrame.target=&t;overlayFrame.slot=&s;overlayFrame.queue=queue;overlayFrame.open=true;
+    overlayFrame.timing=timing;
     return true;
 }
 
@@ -274,6 +278,7 @@ VkCommandBuffer overlayFrameEnd(){
     auto& f=overlayFrame;
     const bool drew=f.open&&f.drew;
     f.open=false;
+    f.timing=nullptr;
     if(!drew)return VK_NULL_HANDLE;
     f.dev->CmdEndRenderPass(f.slot->cb);
     const VkResult r=f.dev->EndCommandBuffer(f.slot->cb);
@@ -325,9 +330,14 @@ void* overlayCreateFont(unsigned width,unsigned height,const void* rgba){
         barrier.oldLayout=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;barrier.newLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         dev->CmdPipelineBarrier(cb,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,0,0,nullptr,0,nullptr,1,&barrier);
         VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};si.commandBufferCount=1;si.pCommandBuffers=&cb;
-        if(dev->EndCommandBuffer(cb)!=VK_SUCCESS||dev->QueueSubmit(f.queue,1,&si,fence)!=VK_SUCCESS)break;
+        if(dev->EndCommandBuffer(cb)!=VK_SUCCESS)break;
+        if(f.timing)f.timing->next(nlvk::PresentTiming::Submit);
+        const auto submitted=dev->QueueSubmit(f.queue,1,&si,fence);
+        if(f.timing)f.timing->next(submitted==VK_SUCCESS?nlvk::PresentTiming::Fences:nlvk::PresentTiming::Panel);
+        if(submitted!=VK_SUCCESS)break;
         const VkResult waited=dev->WaitForFences(h,1,&fence,VK_TRUE,OverlayWaitNs);
         if(waited==VK_TIMEOUT)dev->WaitForFences(h,1,&fence,VK_TRUE,UINT64_MAX);
+        if(f.timing)f.timing->next(nlvk::PresentTiming::Panel);
         if(waited!=VK_SUCCESS)break;
         VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
         ai.descriptorPool=o.pool;ai.descriptorSetCount=1;ai.pSetLayouts=&o.setLayout;
@@ -525,10 +535,12 @@ bool overlayWindowOf(Device* dev,const VkPresentInfoKHR* info,HWND& hwnd,VkExten
 
 // QueuePresentKHR. `draw` (the panel session, step 9) calls the host callbacks for the first overlay-capable
 // swapchain of the present. The HDR conversion follows the panel draw, including when the panel is closed.
-VkResult overlayPresent(Device* dev,VkQueue queue,const VkPresentInfoKHR* info,const OverlayDrawFn& draw=OverlayDrawFn()){
+VkResult overlayPresent(Device* dev,VkQueue queue,const VkPresentInfoKHR* info,const OverlayDrawFn& draw,nlvk::PresentTiming& timing){
     auto* o=dev->overlay;
-    if(!draw||!o||o->disabled||!info->swapchainCount)return hdrWsiPresent(dev,queue,info);
+    if(!draw||!o||o->disabled||!info->swapchainCount)return hdrWsiPresent(dev,queue,info,timing);
+    timing.next(nlvk::PresentTiming::Order);
     std::lock_guard<std::mutex> frame(o->frameLock);
+    timing.next(nlvk::PresentTiming::Panel);
     OverlaySwap* swap=nullptr;VkSwapchainKHR chain=VK_NULL_HANDLE;uint32_t image=0,family=0;
     {
         std::lock_guard<std::mutex> g(o->lock);
@@ -539,7 +551,7 @@ VkResult overlayPresent(Device* dev,VkQueue queue,const VkPresentInfoKHR* info,c
             swap=s->second.get();chain=info->pSwapchains[i];image=info->pImageIndices[i];family=q->second;
         }
     }
-    if(!swap)return hdrWsiPresent(dev,queue,info);
+    if(!swap)return hdrWsiPresent(dev,queue,info,timing);
     if(!swap->built){
         swap->built=true;   // one try: a failure disables the overlay
         auto& t=swap->target;
@@ -555,26 +567,31 @@ VkResult overlayPresent(Device* dev,VkQueue queue,const VkPresentInfoKHR* info,c
         if(r!=VK_SUCCESS||images.empty()||family>=o->graphicsFamily.size()||!o->graphicsFamily[family]||!overlayDeviceReady(dev)||
            !overlayTargetBuild(dev,t,images)){
             overlayDisable(dev,"swapchain objects failed",r);
-            return hdrWsiPresent(dev,queue,info);
+            return hdrWsiPresent(dev,queue,info,timing);
         }
         logf("OVERLAY ready: %ux%u format=%d images=%zu",t.extent.width,t.extent.height,int(t.format),images.size());
     }
-    if(o->disabled||family!=swap->target.family||!overlayFrameBegin(dev,swap->target,queue,image))return hdrWsiPresent(dev,queue,info);
+    if(o->disabled||family!=swap->target.family||!overlayFrameBegin(dev,swap->target,queue,image,&timing))
+        return hdrWsiPresent(dev,queue,info,timing);
     draw(swap->hwnd,swap->extent.width,swap->extent.height);
     const VkCommandBuffer cb=overlayFrameEnd();
-    if(!cb)return hdrWsiPresent(dev,queue,info);
+    if(!cb)return hdrWsiPresent(dev,queue,info,timing);
     auto& slot=swap->target.slots[image];
     const std::vector<VkPipelineStageFlags> stages(info->waitSemaphoreCount,VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT);
     VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
     si.waitSemaphoreCount=info->waitSemaphoreCount;si.pWaitSemaphores=info->pWaitSemaphores;si.pWaitDstStageMask=stages.data();
     si.commandBufferCount=1;si.pCommandBuffers=&cb;si.signalSemaphoreCount=1;si.pSignalSemaphores=&slot.done;
     VkResult r=dev->ResetFences(dev->handle,1,&slot.fence);
-    if(r==VK_SUCCESS)r=dev->QueueSubmit(queue,1,&si,slot.fence);
-    if(r!=VK_SUCCESS){overlayDisable(dev,"queue submit failed",r);return hdrWsiPresent(dev,queue,info);}
+    if(r==VK_SUCCESS){
+        timing.next(nlvk::PresentTiming::Submit);
+        r=dev->QueueSubmit(queue,1,&si,slot.fence);
+        timing.next(nlvk::PresentTiming::Panel);
+    }
+    if(r!=VK_SUCCESS){overlayDisable(dev,"queue submit failed",r);return hdrWsiPresent(dev,queue,info,timing);}
     slot.submitted=true;
     VkPresentInfoKHR ours=*info;
     ours.waitSemaphoreCount=1;ours.pWaitSemaphores=&slot.done;
-    return hdrWsiPresent(dev,queue,&ours);
+    return hdrWsiPresent(dev,queue,&ours,timing);
 }
 
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE

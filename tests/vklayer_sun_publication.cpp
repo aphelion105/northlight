@@ -105,7 +105,8 @@ struct Primary {
         const auto result=success?VK_SUCCESS:VK_ERROR_OUT_OF_HOST_MEMORY;
         const VkSubmitInfo info{VK_STRUCTURE_TYPE_SUBMIT_INFO};
         const auto submitted=d.host.temporal.submit(hostLock,reinterpret_cast<VkQueue>(&d),1,&info,
-            [&](VkCommandBuffer cb){return cb==handle();},[&](uint32_t,const VkSubmitInfo*){return result;},[](uint64_t){});
+            [&](VkCommandBuffer cb){return cb==handle();},[&](uint32_t,const VkSubmitInfo*){return result;},
+            [](uint64_t){},[](VkCommandBuffer){});
         CHECK(submitted==result);
         if(success)frame.staticMirrorPins.clear();
     }
@@ -194,7 +195,8 @@ int main(){
         Primary a;
         a.sky.valid=true;
         auto& gate=d.host.temporal.shadows;
-        const auto request=[&]{return gate.begin({false,nlvk::ShadowHandoff::Native},{true,40});};
+        bool explicitTerrain=false;
+        const auto request=[&]{return gate.begin({explicitTerrain,nlvk::ShadowHandoff::Native},{true,40});};
         const auto covered=[&](bool actors,bool applied=true,bool farActors=true){
             a.output.visibility=a.output.sources[0].nearMap;
             a.output.sources[0].actorCoverage=true;
@@ -234,7 +236,17 @@ int main(){
         covered(true);a.submit(d);CHECK(native());
         a.failFar=false;
         a.draw(d);covered(true);a.submit(d);CHECK(gate.hideTerrain()&&gate.blob()==40);
-        d.regional.reset();d.terrain.reset();
+        // The model arena can convert before terrain arrives. Its actor
+        // coverage is independent of whether the baked terrain term stays.
+        d.terrain.reset();
+        a.draw(d);covered(true);a.submit(d);CHECK(!gate.hideTerrain()&&gate.blob()==40);
+        a.draw(d);covered(false);a.submit(d);CHECK(native());
+        explicitTerrain=true;
+        a.draw(d);covered(true);a.submit(d);CHECK(gate.hideTerrain()&&gate.blob()==40);
+        explicitTerrain=false;
+        d.regional.reset();d.terrain=at(terrain);
+        a.draw(d);covered(true);a.submit(d);CHECK(gate.hideTerrain()&&gate.blob()==40);
+        d.terrain.reset();
         a.draw(d);covered(true);a.submit(d);CHECK(native()); // cold far cache
         a.farRequested=false;
         a.draw(d);covered(true);a.submit(d);CHECK(gate.hideTerrain()&&gate.blob()==40);

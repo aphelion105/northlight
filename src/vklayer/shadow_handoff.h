@@ -18,6 +18,7 @@ public:
     struct Pending {
         uint64_t expected=0;
         Policy replacement;
+        void keepTerrainPolicy(){replacement.hideTerrain=(expected&Terrain)!=0;}
         void keepActorPolicy(){replacement.blob=unsigned(expected&255u);}
     };
     Pending begin(Policy baseline,Policy replacement){

@@ -641,12 +641,13 @@ void hostBeginFrame(Device* dev,VkCommandBuffer cb,bool snapshot=false){
     t.open=false;
     if(!t.pool)return;
     t.slot=(t.slot+1)%HostTimer::Slots;
-    if(!hostHarvest(dev,t.slot)){t.pendingGpu.partial=true;t.stageWindow.untimed();return;}
+    const auto untimed=[&]{t.pendingGpu.partial=true;t.stageWindow.untimed();};
+    if(!hostHarvest(dev,t.slot)){untimed();return;}
     auto& reset=t.reset[t.slot];
     if(!reset){
         const VkEventCreateInfo info{VK_STRUCTURE_TYPE_EVENT_CREATE_INFO};
-        if(dev->CreateEvent(dev->handle,&info,nullptr,&reset)!=VK_SUCCESS){reset=VK_NULL_HANDLE;t.stageWindow.untimed();return;}
-    }else if(dev->ResetEvent(dev->handle,reset)!=VK_SUCCESS){t.stageWindow.untimed();return;}
+        if(dev->CreateEvent(dev->handle,&info,nullptr,&reset)!=VK_SUCCESS){reset=VK_NULL_HANDLE;untimed();return;}
+    }else if(dev->ResetEvent(dev->handle,reset)!=VK_SUCCESS){untimed();return;}
     t.owner[t.slot]=cb;
     t.tags[t.slot]=t.stageWindow.begin();
     dev->CmdResetQueryPool(cb,t.pool,t.slot*HostTimer::Stages*2,HostTimer::Stages*2);
@@ -658,7 +659,14 @@ void hostBeginFrame(Device* dev,VkCommandBuffer cb,bool snapshot=false){
 int hostStageBegin(Device* dev,VkCommandBuffer cb,const char* name,nlvk::Family family){
     auto& t=dev->host.timer;
     if(!t.open||t.owner[t.slot]!=cb){
-        if(t.pool)t.stageWindow.untimed();
+        if(t.pool){
+            t.pendingGpu.partial=true;
+            t.stageWindow.untimed();
+            // An interleaved command buffer may already have timed stages.
+            // Its incomplete sum can arrive several presents after this loss.
+            for(unsigned slot=0;slot<HostTimer::Slots;++slot)
+                if(t.owner[slot]==cb&&t.used[slot])t.overflow[slot]=true;
+        }
         return -1;
     }
     if(t.used[t.slot]>=HostTimer::Stages){
@@ -1283,15 +1291,6 @@ void hostPruneHistoryBanks(Device* dev,uint64_t keep){
     }
 }
 
-// The old extent can be idle before the new extent first succeeds. Its
-// replacement may then stay attached for the rest of the session.
-template<class Batch,class HasCommand,class Call>
-VkResult hostSubmitHistory(Device* dev,VkQueue queue,uint32_t count,const Batch* batches,
-                           const HasCommand& hasCommand,const Call& call){
-    return dev->host.temporal.submit(hostLock,queue,count,batches,hasCommand,call,
-        [dev](uint64_t keep){hostPruneHistoryBanks(dev,keep);});
-}
-
 void hostReleaseHistoryBank(Device* dev,HostFrame& f){
     auto* bank=f.history;
     f.history=nullptr;
@@ -1358,13 +1357,24 @@ void hostDiscardRecordingsLocked(Device* dev,uint32_t count,const VkCommandBuffe
     }
 }
 
+// The old extent can be idle before the new extent first succeeds. Its
+// replacement may then stay attached for the rest of the session.
+template<class Batch,class HasCommand,class Call>
+VkResult hostSubmitHistory(Device* dev,VkQueue queue,uint32_t count,const Batch* batches,
+                           const HasCommand& hasCommand,const Call& call){
+    return dev->host.temporal.submit(hostLock,queue,count,batches,hasCommand,call,
+        [dev](uint64_t keep){hostPruneHistoryBanks(dev,keep);},
+        [dev](VkCommandBuffer cb){hostDiscardRecordingsLocked(dev,1,&cb);});
+}
+
 // The recorded pass refers to the client's framebuffer and render pass.
 // Neither handle is part of the frame cache key.
 void hostInvalidateSourceLocked(Device* dev,VkFramebuffer fb,VkRenderPass pass,VkImageView view,VkImage image){
-    const auto& history=dev->host.temporal;
+    auto& history=dev->host.temporal;
     const auto active=history.owner.load();
-    if(active&&!history.submitting.load()&&history.uses(fb,pass,view,image))
-        hostDiscardRecordingsLocked(dev,1,&active);
+    if(!active||!history.uses(fb,pass,view,image))return;
+    if(history.submitting.load())history.sourceLost=true;
+    else hostDiscardRecordingsLocked(dev,1,&active);
 }
 
 void hostForgetHistoryPass(Device* dev,VkFramebuffer fb,VkRenderPass pass){

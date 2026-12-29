@@ -223,6 +223,33 @@ void recordReplacement(Device& d,VkCommandBuffer cb){
     const VkDescriptorBufferInfo reverse[]={rows[1],rows[0]};
     blobTemplateUpdate(&d,records,54,reverse);CHECK(native(&d,cb));
     blobTemplateUpdate(&d,records,54,rows);CHECK(blobDraw(&d,cb,0,3).faint==d.twin);
+    // Both inserting a set and growing its binding list can fail. The
+    // observer must return to the hook so it can forward the client's update.
+    for(unsigned path=0;path<3;++path)for(bool existing:{false,true}){
+        d.sets.erase(records);
+        if(existing)d.sets.try_emplace(records);
+        const auto update=[&]{
+            if(path==0){auto direct=w;direct.dstSet=records;blobDescriptors(&d,1,&direct,0,nullptr);}
+            if(path==1)blobDescriptors(&d,0,nullptr,1,&copy);
+            if(path==2)blobTemplateUpdate(&d,records,54,rows);
+        };
+        failAllocation=1;
+        try{update();}catch(const std::bad_alloc&){CHECK(false && "buffer observation threw");}
+        CHECK(!failAllocation);failAllocation=0;
+        CHECK(native(&d,cb));
+        update();CHECK(blobDraw(&d,cb,0,3).faint==d.twin);
+    }
+    // Losing a template after inserting its key must invalidate previous
+    // buffer evidence on an update, rather than silently observe zero writes.
+    for(unsigned fail:{1u,2u}){
+        blobTemplateGone(&d,54);
+        failAllocation=fail;
+        try{blobTemplateCreated(&d,54,t);}catch(const std::bad_alloc&){CHECK(false && "template observation threw");}
+        CHECK(!failAllocation);failAllocation=0;
+        blobTemplateUpdate(&d,records,54,reverse);CHECK(native(&d,cb));
+        blobTemplateGone(&d,54);blobTemplateCreated(&d,54,t);
+        blobTemplateUpdate(&d,records,54,rows);CHECK(blobDraw(&d,cb,0,3).faint==d.twin);
+    }
     blobTemplateGone(&d,54);
     copy.dstArrayElement=1; // a different destination element leaves the tracked row alone
     blobDescriptors(&d,0,nullptr,1,&copy);CHECK(blobDraw(&d,cb,0,3).faint==d.twin);

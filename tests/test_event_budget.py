@@ -13,6 +13,8 @@ submit = renderer[renderer.index('    enum class SceneBoundary'):renderer.index(
 layer = fp.src('effect_host.inl').read_text()
 start = layer.index('    const float ms=float(t.pendingGpu.totalMs);')
 layer_budget = layer[start:layer.index('    NorthlightPerformance::Frame sample;', start)]
+harvest = layer[layer.index('bool hostHarvest('):layer.index('void hostStageWindowPresent(')]
+recording = layer[layer.index('void hostBeginFrame('):layer.index('// Times work the host does not draw itself')]
 source = r'''
 #include <algorithm>
 #include <atomic>
@@ -21,7 +23,14 @@ source = r'''
 #include <cstdio>
 #include "effect_gpu_costs.h"
 #include "gpu_budget.h"
+#include "gpu_stage_window.h"
+#include "gpu_timer_slots.h"
 #include "stream_stats.h"
+namespace nlvk {using Family=NorthlightPerformance::Family;}
+namespace NorthlightPerformance {
+struct Monitor {bool active()const{return false;}};
+Monitor store(){return {};}
+}
 namespace NorthlightRenderThreadProbe {bool profiling(){return false;}}
 template<class... T>void logf(const char*,T...){}
 namespace layer {
@@ -29,7 +38,7 @@ namespace layer {
 struct Timer {
     NorthlightGpuBudget::Controller budget;
     NorthlightPerformance::EffectGpuCosts pendingGpu,lastGpu;
-    struct Passes {void clear(){}} pendingPasses,lastPasses;
+    struct Passes {void clear(){} void add(nlvk::Family,const char*,double,double){}} pendingPasses,lastPasses;
     unsigned lastGpuTick=0,budgetChanges=0,budgetSamples=0,budgetPresents=0;
     double budgetMsSum=0;
 };
@@ -40,7 +49,7 @@ void present(Timer& t,double elapsed,bool partial,unsigned budgetMs=4){
     constexpr float dt=1.f/60;
     constexpr bool profile=true,diagnostics=false;
     t.pendingGpu.add(NorthlightPerformance::Family::Fog,elapsed);
-    t.pendingGpu.partial=partial;
+    t.pendingGpu.partial|=partial;
 ''' + layer_budget + r'''
 }
 void checkCoverage(){
@@ -71,6 +80,95 @@ void checkCoverage(){
     assert(heavy.budget.level==2&&heavy.budgetSamples==36);
     present(heavy,1,true,0);
     assert(heavy.budget.level==0&&!heavy.budget.primed);
+}
+// Exercise the real slot acquisition, recording and delayed harvest paths.
+using VkCommandBuffer=unsigned;
+using VkResult=int;
+enum {VK_NULL_HANDLE=0,VK_SUCCESS=0,VK_EVENT_RESET,VK_EVENT_SET,VK_NOT_READY,
+      VK_STRUCTURE_TYPE_EVENT_CREATE_INFO,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+      VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
+      VK_QUERY_RESULT_64_BIT=16,VK_QUERY_RESULT_WITH_AVAILABILITY_BIT=32};
+struct VkEventCreateInfo {int type;};
+struct HostTimer:Timer {
+    static constexpr unsigned Slots=3,Stages=2;
+    unsigned slot=0,pool=1,used[Slots]{},owner[Slots]{},reset[Slots]{},frames=0;
+    bool open=false,overflow[Slots]{};
+    nlvk::WorldTimerPrefix prefix;
+    nlvk::GpuStageWindow stageWindow;
+    nlvk::GpuStageWindow::Tag tags[Slots]{};
+    nlvk::Family families[Slots][Stages]{};
+    const char* names[Slots][Stages]{};
+    uint64_t mask=~0ull;
+    double msPerTick=1;
+    struct Total {const char* name;double ms;unsigned n;};
+    std::vector<Total> totals;
+};
+enum class Fault {None,Create,Reset,Busy,Owner};
+struct Device {
+    struct {HostTimer timer;} host;
+    unsigned handle=1;
+    Fault fault=Fault::None;
+    int GetEventStatus(unsigned,unsigned){return fault==Fault::Busy?VK_EVENT_RESET:VK_EVENT_SET;}
+    int CreateEvent(unsigned,const VkEventCreateInfo*,void*,unsigned* out){*out=7;return fault==Fault::Create?-1:VK_SUCCESS;}
+    int ResetEvent(unsigned,unsigned){return fault==Fault::Reset?-1:VK_SUCCESS;}
+    void CmdResetQueryPool(unsigned,unsigned,unsigned,unsigned){}
+    void CmdSetEvent(unsigned,unsigned,unsigned){}
+    void CmdWriteTimestamp(unsigned,unsigned,unsigned,unsigned){}
+    int GetQueryPoolResults(unsigned,unsigned,unsigned,unsigned count,size_t,uint64_t (*q)[2],size_t,unsigned){
+        for(unsigned i=0;i<count;++i){q[i][0]=i;q[i][1]=1;}
+        return VK_SUCCESS;
+    }
+};
+unsigned hostTimingPeriod(){return 3600;}
+void hostLogTiming(Device*,const char*){}
+''' + harvest + recording + r'''
+bool checkLoss(Fault fault){
+    Device d;
+    auto& t=d.host.timer;t.budget.level=1;
+    constexpr auto family=nlvk::Family::Fog;
+    hostBeginFrame(&d,10);
+    const auto first=t.slot;
+    const int q=hostStageBegin(&d,10,"cheap",family);
+    assert(q>=0);hostStageEnd(&d,10,q);
+    if(fault==Fault::Owner){
+        // A second recording takes the timer while the first still has work.
+        hostBeginFrame(&d,20);
+        assert(hostStageBegin(&d,10,"expensive",family)<0);
+    }else{
+        assert(hostHarvest(&d,first));
+        if(fault!=Fault::Create){t.reset[2]=8;t.owner[2]=30;}
+        d.fault=fault;
+        hostBeginFrame(&d,20);
+        assert(!t.open&&(fault!=Fault::Create||!t.reset[t.slot]));
+    }
+    // Missing a stage must invalidate even an otherwise plausible cheap sum.
+    present(t,fault==Fault::Owner?1:-1,false);
+    const bool held=t.lastGpu.partial&&t.lastGpu.totalMs==1&&!t.budget.primed&&!t.budgetSamples&&gpuBudgetLastMs<0;
+    bool delayed=true;
+    if(fault==Fault::Owner){
+        assert(hostHarvest(&d,first));
+        present(t,-1,false);
+        delayed=t.lastGpu.partial&&t.lastGpu.totalMs==1&&!t.budgetSamples;
+    }else{
+        d.fault=Fault::None;
+        hostBeginFrame(&d,20);
+    }
+    const int recovered=hostStageBegin(&d,20,"complete",family);
+    assert(recovered>=0);hostStageEnd(&d,20,recovered);
+    assert(hostHarvest(&d,t.slot));
+    present(t,-1,false);
+    const bool resumed=t.budgetSamples==1&&!t.lastGpu.partial&&gpuBudgetLastMs==1;
+    std::printf("GPU timer fault=%d held=%d delayed=%d resumed=%d\n",int(fault),held,delayed,resumed);
+    return held&&delayed&&resumed;
+}
+bool checkRecordings(){
+    Device disabled;
+    auto& t=disabled.host.timer;t.pool=0;
+    hostBeginFrame(&disabled,10);
+    assert(hostStageBegin(&disabled,10,"off",nlvk::Family::Fog)<0&&!t.pendingGpu.partial);
+    bool passed=true;
+    for(auto fault:{Fault::Create,Fault::Reset,Fault::Busy,Fault::Owner})passed&=checkLoss(fault);
+    return passed;
 }
 }
 struct World {
@@ -122,6 +220,7 @@ struct Submission : Device {
 };
 int main(){
     layer::checkCoverage();
+    if(!layer::checkRecordings())return 1;
     {Submission s;s.lighting();s.run(1000000,0);s.lighting();
         s.gpuBound.reset();s.run(0,1000000);s.lighting();s.run(1000000,1000000);
         s.nativeLightingSubmit=false;s.lighting();s.nativeLightingSubmit=true;
