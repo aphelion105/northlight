@@ -154,6 +154,23 @@ void probeGiPackLoop(nlvk::ProbeGi* gi){
     }
 }
 
+// Render thread: the publication with `tag` is what this frame draws from.
+void probeGiArrived(nlvk::ProbeGi& gi,const nlvk::ProbeArrivalTag& tag){
+    using Arrival=nlvk::ProbeArrival;
+    const uint64_t previous=gi.arrival.id;
+    const unsigned events=gi.arrival.consume(tag);
+    if(!events)return;
+    if(events&Arrival::Abandoned)logf("LOCALPROBEGI arrival request=%llu superseded before complete lighting",(unsigned long long)previous);
+    const double ms=double(nlvk::FramePacing::nowNs()-tag.startNs)/1e6;
+    const unsigned long long frames=uint64_t(presents.load(std::memory_order_relaxed))-tag.startFrame;
+    const auto log=[&](const char* what){
+        logf("LOCALPROBEGI arrival request=%llu %s lighting after %.1f ms, %llu frames",(unsigned long long)tag.id,what,ms,frames);
+    };
+    if(events&Arrival::First)log("first");
+    if(events&Arrival::Complete)log("complete");
+    if(events&Arrival::Distant)log("distant");
+}
+
 // Allocates the atlas once (the layout is fixed) and, when the solver published something new, writes it to the staging buffers and
 // records the copies. True when the textures hold a published atlas that WorldGI and the lighting entries can sample.
 bool probeGiUpload(Device* dev,VkCommandBuffer cb,const std::shared_ptr<const nlvk::ProbeGi::Snapshot>& latest,uint64_t latestSerial,float now){
@@ -272,6 +289,7 @@ bool probeGiUpload(Device* dev,VkCommandBuffer cb,const std::shared_ptr<const nl
     if(job.outcome==GI::Packed::Outcome::Unchanged){
         discard();
         published.serial=job.serial;published.origin=job.snapshot->origin;
+        probeGiArrived(dev->probeGi,job.snapshot->measure);
         return true;
     }
     const auto& snapshot=*job.snapshot;
@@ -300,6 +318,7 @@ bool probeGiUpload(Device* dev,VkCommandBuffer cb,const std::shared_ptr<const nl
     if(!job.sameMap)published.map.swap(job.newMap);
     published.serial=job.serial;published.origin=snapshot.origin;
     published.pending=true;published.pendingSince=presents.load(std::memory_order_relaxed);
+    probeGiArrived(dev->probeGi,snapshot.measure);
     if(job.changeDetail){
         a.detailReady=true;a.detailWindow=snapshot.detail->window(now);a.uploadedDetail=snapshot.detail;
     }

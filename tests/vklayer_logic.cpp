@@ -2981,6 +2981,54 @@ static void skyFlashSample(){
     CHECK(nearly(s.position[0],lobeX,1e-5f)&&nearly(s.position[1],expectedY,1e-5f));
 }
 
+// Static GI measurement: arrival events per request and the solver's first-hit totals.
+static void probeGiMeasurement(){
+    using nlvk::ProbeArrival;
+    ProbeArrival a;
+    nlvk::ProbeArrivalTag tag;
+    CHECK(a.consume(tag)==0);                               // unmeasured
+    tag.id=1;
+    CHECK(a.consume(tag)==0);                               // cache reuse only
+    tag.solved=3;
+    CHECK(a.consume(tag)==ProbeArrival::First);
+    CHECK(a.consume(tag)==0);
+    tag.id=2;
+    CHECK(a.consume(tag)==(ProbeArrival::Abandoned|ProbeArrival::First));
+    tag.complete=true;
+    CHECK(a.consume(tag)==ProbeArrival::Complete);
+    tag.distant=true;
+    CHECK(a.consume(tag)==ProbeArrival::Distant);
+    CHECK(a.consume(tag)==0);
+    tag={};tag.id=3;tag.solved=1;tag.complete=true;
+    CHECK(a.consume(tag)==(ProbeArrival::First|ProbeArrival::Complete));
+
+#ifdef NORTHLIGHT_PROBE_MEASURE
+    using namespace NorthlightGI;
+    BVH bvh;std::string error;
+    CHECK(bvh.buildActor(nlvk::actorBoxScene({{4,0,-1}}),error,true,nullptr));
+    Lighting light;light.sunDirection={0,0,1};light.sunIrradiance={1,1,1};light.skyRadiance={1,1,1};
+    const auto prepared=prepareLighting(light);
+    ProbeFirstHitSample sample;sample.timed=true;
+    {
+        const ProbeFirstHitScope scope(sample);
+        solveProbePrepared(bvh,{0,0,0},prepared,32,1);
+    }
+    CHECK(sample.traced&&sample.rays==32);
+    CHECK(probeFirstHitSample==nullptr);
+    ProbeFirstHitSample many;
+    {
+        const ProbeFirstHitScope scope(many);
+        solveProbePrepared(bvh,{0,0,0},prepared,128,1);     // no first-hit preflight above 64 rays
+    }
+    CHECK(many.traced&&many.rays==0&&many.hitNs==0);
+    ProbeFirstHitTotals totals;
+    totals.add(ProbeFirstHitSample{},5);                    // answered by a cache
+    totals.add(sample,7);
+    totals.add(many,3);
+    CHECK(totals.probes[1]==1&&totals.solveNs[1]==7&&totals.probes[0]==1&&totals.solveNs[0]==3&&totals.eligibleRays==32);
+#endif
+}
+
 static void auroraAngularAndProbeGi(){
     using namespace NorthlightAuroraAngular;
     // IEEE-754 half-to-float conversion checks.
@@ -3741,6 +3789,7 @@ int main(int argc,char** argv){
     modelNormalSpirv();
     probeAheadHandedness();
     dynamicProbeRoots();
+    probeGiMeasurement();
     terrainShadow();
     spellFogFold();
     spellFogClasses();

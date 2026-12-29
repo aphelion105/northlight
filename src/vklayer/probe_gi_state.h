@@ -39,7 +39,10 @@ struct ProbeGi {
         std::shared_ptr<const NorthlightGI::DetailProbeVolume> detail;
         unsigned valid=0;
         bool complete=false;
+        ProbeArrivalTag measure;
     };
+    ProbeArrival arrival;            // render thread only
+    uint64_t measureRequests=0;      // render thread only
 
     // Everything below `mutex` is shared between the render thread and the solver thread.
     std::mutex mutex;

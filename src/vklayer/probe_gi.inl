@@ -7,8 +7,15 @@ namespace probegi {
 using V=NorthlightGI::Vec3;
 constexpr float Pi=3.14159265f,GeometryReuse=32.f;
 
+// NORTHLIGHT_GI_MEASURE=1 logs static first-hit cost and how long requested probes take to reach a frame.
+bool measureEnabled(){
+    static const bool on=[]{const char* v=getenv("NORTHLIGHT_GI_MEASURE");return v&&!std::strcmp(v,"1");}();
+    return on;
+}
+
 // Solver-thread state: geometry, the shared solve caches and the pool.
 struct Worker {
+    unsigned cancellations=0,geometryReplacements=0;   // since the layer started
     std::filesystem::path cacheRoot;
     NorthlightGI::SceneSourceCache sources;
     NorthlightGI::LocalSceneCache cache{NorthlightGI::LocalSceneCache::Limits{16u*1024u*1024u}};
@@ -63,6 +70,7 @@ bool loadGeometry(Worker& w,const nlvk::ProbeGi::Request& request,std::atomic<bo
                                request.fast,w.sources.provider(),revision)||geometry.scene().triangles.empty())return false;
     // A retry can reuse the new geometry even if preparing its lighting throws.
     // Invalidate the old solve before publishing the replacement crop.
+    if(w.haveGeometry)++w.geometryReplacements;
     w.haveGeometry=false;
     w.preparedRays=0;
     w.relight.reset();w.visibility.reset();
@@ -138,7 +146,8 @@ bool solve(nlvk::ProbeGi& gi,Worker& w,const nlvk::ProbeGi::Request& r,std::atom
         ++w.generation;
     }
     const auto origin=probeWindowOrigin(r.centre);
-    unsigned validCount=0;
+    unsigned validCount=0,newProbes=0;
+    nlvk::ProbeArrivalTag tag=r.measure;
     // The static atlas with the dynamic correction applied by the last completed `apply`; empty until then.
     nlvk::ProbeGi::Atlas corrected;
     bool haveCorrected=false;
@@ -154,6 +163,7 @@ bool solve(nlvk::ProbeGi& gi,Worker& w,const nlvk::ProbeGi::Request& r,std::atom
         }
         retainProbeDisplayFallback(snapshot->atlas,w.fallback);
         snapshot->coarse=std::move(coarse);snapshot->valid=validCount;snapshot->complete=complete;
+        snapshot->measure=tag;
         // One solver publishes. Keep the comparison outside the render thread's lock.
         std::shared_ptr<const nlvk::ProbeGi::Snapshot> prior;
         uint64_t base=0;
@@ -174,15 +184,36 @@ bool solve(nlvk::ProbeGi& gi,Worker& w,const nlvk::ProbeGi::Request& r,std::atom
     const auto order=probeSolveOrder(r.centre);
     uint64_t lastPublish=started;
     bool cancelled=false;
+    ProbeFirstHitTotals totals;
+    if(r.measure.id)solveStatic.measure=&totals;
+    const auto passStart=nlvk::FramePacing::nowNs();
+    const auto report=[&](const char* outcome){
+        if(!r.measure.id)return;
+        const unsigned long long traced=totals.probes[0]+totals.probes[1];
+        const auto average=[&](unsigned i){return totals.probes[i]?double(totals.solveNs[i])/1e6/double(totals.probes[i]):0.;};
+        logf("LOCALPROBEGI measure request=%llu %s%s new=%u traced=%llu relit=%llu eligibleRays=%llu pass=%.1fms "
+             "timed probes=%llu solve=%.3fms firstHit=%.3fms per probe, control probes=%llu solve=%.3fms per probe, "
+             "cancellations=%u geometryReplacements=%u",
+             (unsigned long long)r.measure.id,outcome,newProbes?"":" (cache reuse only)",newProbes,traced,
+             (unsigned long long)(newProbes>traced?newProbes-traced:0),(unsigned long long)totals.eligibleRays.load(),
+             double(nlvk::FramePacing::nowNs()-passStart)/1e6,(unsigned long long)totals.probes[1].load(),average(1),
+             totals.probes[1]?double(totals.hitNs)/1e6/double(totals.probes[1]):0.,
+             (unsigned long long)totals.probes[0].load(),average(0),w.cancellations,w.geometryReplacements);
+    };
     solveProbePass(w.pool.get(),w.probeCache,origin,order,solveStatic,
-        [&](unsigned){
+        [&](unsigned cursor){
+            totals.timing.store((cursor/8)%2==0,std::memory_order_relaxed);
             if(superseded()){cancelled=true;return false;}
             if(const auto now=GetTickCount64();now-lastPublish>=250){publish(false,w.coarse.atlas(r.map));lastPublish=now;}
             return true;
         },
         [](Vec3){},   // a window position outside the grid has no probe: skipped
-        [&](bool,bool valid){if(valid)++validCount;});
-    if(cancelled){publish(false,w.coarse.atlas(r.map));return true;}   // the caches keep what was solved
+        [&](bool cached,bool valid){
+            if(!cached)++newProbes;
+            if(valid){++validCount;if(!cached)++tag.solved;}
+        });
+    if(cancelled){++w.cancellations;report("cancelled");publish(false,w.coarse.atlas(r.map));return true;}   // the caches keep what was solved
+    report("static pass done");
     // The static pass is complete: solve the moving correction (D3D9's final apply). An actor change cancels it, not the static pass.
     corrected=w.probeCache.atlas();
     unsigned dynamicReused=0,dynamicSolved=0;
@@ -196,9 +227,10 @@ bool solve(nlvk::ProbeGi& gi,Worker& w,const nlvk::ProbeGi::Request& r,std::atom
     if(!applied){publish(false,w.coarse.atlas(r.map));return true;}   // the newer request solves the corrections it needs
     haveCorrected=true;
     w.detail.refine(r.camera,w.generation,r.map,w.pool.get(),w.geometry,w.prepared,r.rays,superseded,DetailProbeVolume::Count);
+    tag.complete=true;
     publish(true,w.coarse.atlas(r.map));
     w.coarse.run(r.centre,r.geometryCentre,r.radius,w.geometry,w.prepared,r.rays,w.generation,r.map,superseded,
-                 [&](auto atlas){publish(true,atlas);},[]{return uint32_t(GetTickCount());},
+                 [&](auto atlas){tag.distant=true;publish(true,atlas);},[]{return uint32_t(GetTickCount());},
                  0,coarseSolvePool(w.pool.get(),w.geometry));
     gi.solved.fetch_add(1);
     return true;
@@ -303,6 +335,11 @@ void probeGiRequest(Device* dev,const nlvk::FrameState& state,const nlvk::AoSett
     }
     if(gi.haveSubmitted&&request.redundantAfter(gi.submitted,GeometryReuse))return;
     if(gi.haveSubmitted&&request.deferAnimatedAuroraAfter(gi.submitted,solveInFlight,GeometryReuse))return;
+    if(measureEnabled()){
+        request.measure.id=++gi.measureRequests;
+        request.measure.startNs=nlvk::FramePacing::nowNs();
+        request.measure.startFrame=uint64_t(presents.load(std::memory_order_relaxed));
+    }
     // Admission compares the hash only. Copy the actor list once, only for
     // an admitted solve, and commit both keys after all allocations succeed.
     try{

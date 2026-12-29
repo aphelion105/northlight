@@ -25,6 +25,7 @@
 #if defined(NORTHLIGHT_WINDOWS_GI_WORKERS)
 #include "probe_local_visibility.h"
 #endif
+#include "probe_first_hit_measure.h"
 
 namespace NorthlightGI {
 class SolvePool {
@@ -115,7 +116,23 @@ template<class Cache> struct StaticProbeSolve {
     const BVH& bvh;
     const PreparedLighting& light;
     unsigned rays;
+#ifdef NORTHLIGHT_PROBE_MEASURE
+    ProbeFirstHitTotals* measure=nullptr;
+#endif
     Probe operator()(ProbeGridKey key,Vec3 p)const{
+#ifdef NORTHLIGHT_PROBE_MEASURE
+        if(measure){
+            ProbeFirstHitSample sample;sample.timed=measure->timing.load(std::memory_order_relaxed);
+            const ProbeFirstHitScope scope(sample);
+            const auto start=probeMeasureNs();
+            auto value=solve(key,p);
+            measure->add(sample,probeMeasureNs()-start);
+            return value;
+        }
+#endif
+        return solve(key,p);
+    }
+    Probe solve(ProbeGridKey key,Vec3 p)const{
         auto value=relight.solve(bvh,key,p,light,rays,probeSeed(key));
         if(value.valid)value.localVisibility=visibility.get(bvh,key,p);
         return value;

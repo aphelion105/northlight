@@ -263,7 +263,7 @@ beside this plan when settled.
 - *Depends on* nothing
 - *Try it* Run the opt-in measurement in-game on a cold region, a revisit, and a stationary scene, or run the test-harness replay to compare first-hit time against total solve time.
 
-- [ ] **1.1 Add opt-in static GI request and frame-arrival measurements** — step 1 (measurement)
+- [x] **1.1 Add opt-in static GI request and frame-arrival measurements** — step 1 (measurement)
   - *Done when* Opt-in measurement logs uncached probe counts, eligible rays, cancellations, geometry replacements, first-hit vs total solve time, and first/complete lighting frame arrival with default runs unchanged.
   - *Satisfies* AC-1
   - *Commit* `Add opt-in timing and counters for static GI first hits`

@@ -13,6 +13,7 @@
 #include "probe_moment_pack.h"
 #include "gi_trig.h"
 #include "mesh_page_key.h"
+#include "probe_first_hit_measure.h"
 #include "../core/sha256_digest.h" // shared SHA-256 implementation for FGL source identity
 #include <algorithm>
 #include <atomic>
@@ -2250,7 +2251,13 @@ Probe solveProbePrepared(const BVH& bvh,Vec3 position,const PreparedLighting& pr
     const auto clouds=cloudTransmission(l,position);
     std::array<RayHit,64> firstHits;
     const bool preflight=ProbeRejectBeforeTransport&&!movingGeometry&&rays<=firstHits.size();
+#ifdef NORTHLIGHT_PROBE_MEASURE
+    if(!movingGeometry&&probeFirstHitSample)probeFirstHitSample->traced=true;
+#endif
     if(preflight){
+#ifdef NORTHLIGHT_PROBE_MEASURE
+        const ProbeFirstHitTimer timer(rays);
+#endif
         const auto geometry=accumulateProbe(position,l,rays,seed,[&](unsigned i,Vec3 direction,RNG&,float& distance,bool& backFace){
             auto& h=firstHits[i];h=bvh.trace(position,direction,.0005f,l.maxDistance);distance=h.hit?h.distance:l.maxDistance;backFace=h.hit&&h.backFace;return Vec3{};});
         if(!geometry.valid)return geometry;
@@ -2267,7 +2274,13 @@ Probe solveProbeResponse(const BVH& bvh,Vec3 position,const PreparedLighting& pr
     const auto clouds=cloudTransmission(l,position);
     std::array<RayHit,64> firstHits;
     const bool preflight=ProbeRejectBeforeTransport&&rays<=firstHits.size();
+#ifdef NORTHLIGHT_PROBE_MEASURE
+    if(probeFirstHitSample)probeFirstHitSample->traced=true;
+#endif
     if(preflight){
+#ifdef NORTHLIGHT_PROBE_MEASURE
+        const ProbeFirstHitTimer timer(rays);
+#endif
         const auto geometry=accumulateProbe(position,l,rays,seed,[&](unsigned i,Vec3 direction,RNG&,float& distance,bool& backFace){
             auto& h=firstHits[i];h=bvh.trace(position,direction,.0005f,l.maxDistance);distance=h.hit?h.distance:l.maxDistance;backFace=h.hit&&h.backFace;return Vec3{};});
         if(!geometry.valid){response.fixed=geometry;return geometry;}

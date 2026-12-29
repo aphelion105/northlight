@@ -5,6 +5,7 @@
 #include "../gi/world_probe_progress.h"
 #include "../sky/aurora_source.h"
 #include "../sky/moon_cloud_field.h"
+#include "probe_arrival_measure.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -30,6 +31,7 @@ struct ProbeRequest {
     bool fast=true;
     std::vector<V> actors;
     uint64_t actorHash=0;
+    ProbeArrivalTag measure;   // never part of the comparisons below
 
     static bool moonCloudsModeChanged(const NorthlightMoonClouds::Field& a,const NorthlightMoonClouds::Field& b){
         if(a.active()!=b.active())return true;
