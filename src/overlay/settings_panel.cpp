@@ -83,206 +83,6 @@ const std::map<std::string,const char*> CelestialLabels={
     {"surface_specular","Sunlight highlights"},{"wet_stone_specular","Wet stone highlights"},{"terrain_ice","Ice response"},
     {"terrain_snow","Snow response"},{"terrain_specular","Moonlight on terrain"},{"foliage_transmission","Leaf transmission"},
 };
-const std::map<std::string,std::vector<const char*>> Help={
-    {"CelestialEffects",{"Replaces the sun, moon, glare and sky background independently of AO, shadows and other effects. Off preserves the native sky and skips Northlight sky capture and composition. HDR output remains separate."}},
-    {"SkyClouds",{"Draws the procedural cloud layer in the sky. Native skybox clouds and cloud shadows still work when this is off."}},
-#ifdef _WIN64
-    {"TreeCanopy",{"Angle-dependent highlights and transmission on tree leaves. Works with both sky styles."}},
-    {"TreeCrown",{"Broad transmission when the sun or moon is behind a tree crown. Works with both sky styles."}},
-#else
-    {"TreeCanopy",{"Angle-dependent highlights and transmission on tree leaves. Requires the Forever sky style."}},
-    {"TreeCrown",{"Broad transmission when the sun or moon is behind a tree crown. Requires the Forever sky style."}},
-#endif
-    {"PointLightFogScatter",{"Adjusts how brightly fog glows around torches, lanterns and other local lights. 100% is normal. 0% removes the glow while keeping surfaces lit."}},
-    {"Godrays",{"Directional sunlight and moonlight scattered through atmospheric fog. Off skips directional fog shading, shadow sampling and extra source passes while retaining fog density, ambient scattering and local lights. Requires Atmospheric fog."}},
-    {"CelestialStyle",{"Default uses the game's sky colors and celestial placement. Forever uses imported colors in Eastern Kingdoms and Kalimdor and approximated regional sky colors in Northrend and Outland. Northrend shares the Forever sun and moon curves. Outland keeps its native sun visibility and skybox planets."}},
-    {"ReflectionScenery",{"Reflect scenery as well as the sky. When off, only the sky is reflected."}},
-    {"Ripples",{"Show ripples from swimmers and moving objects. Turning this off keeps the configured ripple strength."}},
-    {"RainRivulets",{"Falling drops and their wet trails collect nearby beads into longer curved streams, conserving water. Off keeps drops independent."}},
-    {"SnowFrost",{"Crystalline ice grows from the screen edges with accumulated snow and storm intensity. Nearby fire melts it. Independent of Snow on camera; requires Enhanced weather."}},
-    {"SandLens",{"Dust grains and sparse deposits on the camera lens. They stay in glass coordinates, ignore scene geometry and receive optional inertial forces during camera turns. Shelter hides the effect."}},
-    {"RainDropSize",{"Size of Northlight's supplemental rain particles; 100% keeps the original look. Native game particles are unchanged."}},
-    {"SnowFlakeSize",{"Size of Northlight's supplemental snowflakes; 100% keeps the original look. Native game particles are unchanged."}},
-    {"RainLensSize",{"Scales the camera droplets, including their collision and merging radius."}},
-    {"SnowLensSize",{"Scales the camera snow masses, including their collision and merging radius."}},
-    {"Effects",{"Stops scene effects, capture and background world/GI work together. Keeps your individual settings for reactivation. Uses the same bypass as Ctrl+Shift+F10. HDR output and this menu remain available."}},
-    {"WorldShadows",{"Enables Northlight world and character shadows. Ctrl+Shift+F9 remains an independent temporary switch."}},
-    {"WorldFog",{"Enables Northlight regional fog, atmospheric scattering, fog banks and horizon haze. Native game fog is preserved. Ctrl+Shift+F7 remains independent."}},
-    {"HeatShimmerCampfires",{"Distorts the air above campfires. Requires local lights and a nonzero light limit."}},
-    {"HeatShimmerForges",{"Distorts the air above forges. Requires local lights and a nonzero light limit."}},
-    {"HeatShimmerBonfires",{"Distorts the air above bonfires. Requires local lights and a nonzero light limit."}},
-    {"HeatShimmerBurningScenery",{"Distorts the air above burning scenery. Fixed heat sources such as Ironforge Hot Coals also work with local lights off."}},
-    {"HeatShimmerVolcanic",{"Distorts the air above volcanic effects. Requires local lights and a nonzero light limit."}},
-    {"HeatShimmerBraziers",{"Distorts the air above braziers. Requires local lights and a nonzero light limit."}},
-    {"HeatShimmerLava",{"Distorts the air above visible Tideglass lava. Turning this off keeps lava shading and glow."}},
-    {"Caustics",{"Moving lines of sunlight that the waves gather on everything under water, and faintly on walls, docks and bridges beside it. World shadows and storms hide them, and passing sky clouds dim them. 0 turns them off."}},
-    {"LocalLights",{"Enables direct lighting and fog scattering from lamps, torches and equipment. Off skips their capture and selection without changing your saved light limit."}},
-    {"AutoBump",{"Generates and caches normal maps from installed textures. Directional detail is applied at full screen resolution. MPQs remain unchanged. Supports MSAA."}},
-    {"AutoBumpStrength",{"Higher values make details more pronounced and can exaggerate painted shadows. Start at 75%."}},
-    {"AutoBumpTerrain",{"Includes grass, dirt and stone painted on the ground.","Off: original material. Normal maps: detailed light response. Normal maps + POM: shifts the original diffuse lookup to show depth at an angle. Displacement + normals: changes nearby geometry and keeps surface normal detail."}},
-    {"AutoBumpWalls",{"Off: original material. Normal maps: detailed light response. Normal maps + POM: shifts the original diffuse lookup to show depth at an angle. Displacement + normals: changes nearby geometry and keeps surface normal detail."}},
-    {"AutoBumpGrass",{"Applies to separate native grass tufts and respects their fade."}},
-    {"AutoParallaxSteps",{"More steps improve grazing angles and cost more GPU time. POM fades out at its distance limit; grass tufts use normals only."}},
-    {"AutoParallaxShadows",{"Relief blocks the dominant sunlight or moonlight. Requires Normal maps + POM for the material. Cavity and self-shadowing share the near material shading distance. More shadow steps cost more GPU time. Local lights retain their existing shadows."}},
-    {"AutoCavity",{"Reduces ambient light inside small cracks inferred from the texture. Works with normal maps and POM; fog and direct light are preserved. Painted shadows can become too dark at high strength."}},
-    {"PointShadows",{"Torches, candles, lamps and compact fires cast shadows. Diffuse glows and short-lived effects do not.","Only nearby eligible sources allocate maps (about 3.5 MiB each). More sources increase rendering cost."}},
-    {"ShadowStrength",{"Controls sun and moon shadow contrast. 100% keeps physical visibility; higher values darken partial coverage and allow deeper shadow removal. GI and local lights retain their illumination."}},
-    {"ShadowSoftness",{"Scales contact-hardening penumbrae for directional and character shadows. Zero keeps the contact filter. Distant cascades use a compact fixed filter."}},
-    {"ContactShadows",{"Trace short sun and moon shadows against visible surfaces near feet and props. Objects outside the view cannot cast these shadows."}},
-    {"ShadowContactRadius",{"Minimum directional filter radius in hundredths of a shadow texel. Lower values preserve leaves and thin branches; higher values reduce shimmer."}},
-    {"SoftShadows",{"Softens sun, moon and local-light shadow edges with distance from the caster. Covers captured characters, grass and world geometry. Off keeps ordinary filtered shadows and their existing range."}},
-    {"BlobShadows",{"Shows the game's round shadow directly below characters, creatures and mounts. Off removes only this decal; detailed sun, moon and local light shadows remain enabled. Takes effect immediately while Northlight effects are on."}},
-    {"BlobShadowStrength",{"Adjusts the native round shadow when detailed character shadows are composited. Turning Round ground shadows off hides it independently and preserves this strength for later."}},
-    {"DisableOriginalTerrainShadows",{"In Northlight shadow mode, removes the original terrain shadow layer, including shadows baked into the map that remain at the game's lowest Shadow Quality. Works while Northlight scene effects are active, independently of World shadows. Applies immediately without restarting the game. Northlight sun, moon, character and local-light shadows keep their own controls. Baked lighting or darkness painted into textures and vertex colors remains. Turning all Northlight effects off restores the original game shading."}},
-    {"RainLens",{"Moving refractive droplets; Merge drops into rivulets lets them collect water along their wet paths. Heavier rain increases their speed. Requires Enhanced weather; the effect disappears under shelter."}},
-    {"SnowLens",{"Crystalline snowflakes adhere and collect into clumps. Nearby classified flames melt them into moving droplets; walls block this heat. Requires Enhanced weather; the effect disappears under shelter."}},
-    {"PointShadowLimit",{"Of the total local lights, how many eligible lamps may cast shadows. The smaller of this value and Total local lights is used; this never adds more lights. Higher limits increase shadow rendering and map memory. Extra static maps can be retained in unused slots of this same budget."}},
-    {"PointShadowAdaptiveRefresh",{"Alternate whole-cube updates for small lamps when the light stays still or moves slightly. Shadows can briefly lag."}},
-    {"AttachedLightShadows",{"Torches and other lights held by characters cast shadows, sharing the shadowed-light budget with lamps."}},
-    {"AttachedShadowInner",{"Casters closer than this to a held light (hundredths of a yard) are skipped, so the holder's hand does not shadow the scene."}},
-    {"PointShadowDistance",{"How far from the camera local lights can cast shadows: 8 to 192 yards; 48 by default. Measured to the edge of each light's influence, so large lights can cast shadows from farther away.",
-        "Higher distances can increase rendering cost; Of these, shadowed lights still limits how many lights cast shadows."}},
-    {"HDRContrast",{"1.00 is neutral. Adjusts world contrast around middle grey; UI brightness is unchanged."}},
-    {"HDRExposure",{"0 EV is neutral. +1 EV doubles world light; -1 EV halves it. UI brightness is unchanged."}},
-    {"HDRMaxNits",{"Limits world HDR output. UI brightness remains independent; this does not raise SDR highlights to the chosen peak."}},
-    {"ExperimentalHDR",{"HDR requires a windowed game and Windows HDR on this display. Turning it off uses the game's SDR sRGB / Rec.709 output."}},
-    {"HDRColorSpace",{"scRGB uses linear Rec.709 primaries in a floating-point swapchain. HDR10 converts the final frame to Rec.2020 primaries with PQ in a 10-bit swapchain. The renderer uses scRGB when HDR10 presentation is unavailable."}},
-    {"HDRDeband",{"Smooths small brightness steps in world gradients before the interface is drawn. Disable to save four texture samples per pixel."}},
-    {"HDRLightBoost",{"Adds up to two stops of light from flames, lamps and nearby luminous effects. Each stop doubles their contribution to illuminated surfaces."}},
-    {"HDRLegacyExpansion",{"Up to +2 EV lifts legacy highlights and native aurora emission. At 0, auroras keep their base HDR emission and other legacy details stay unexpanded. UI and Northlight's added twilight emission are excluded. Clipped SDR detail cannot be restored."}},
-    {"HDRExposureMode",{"Auto meters the world before bloom and UI. Exposure becomes compensation. Manual uses only the selected EV."}},
-    {"HDRPeakMode",{"Auto follows Windows calibration / display metadata, with a 1000 nit fallback. Manual uses your saved per-display peak."}},
-    {"HDRWideBloom",{"Adds a wider, softer glow around bright world light. Uses more GPU arithmetic and extra memory. Falls back to compact bloom if resources are unavailable. UI brightness is unchanged."}},
-    {"HDRBloomStrength",{"Bloom reads unclipped HDR radiance. Setting 0 removes its halo while preserving the source's brightness."}},
-    {"Backend",{"Which Direct3D 9 implementation the renderer runs on. Takes effect after a game restart."}},
-    {"NativeGraphicsApi",{"Selects the game's built-in graphics backend after restart. Launch arguments override this setting."}},
-    {"NativeFarClipOverride",{"Choose Game default or set the world draw distance in 250-yard steps up to 10,000 yards. Increasing draw distance can increase terrain streaming and rendering work."}},
-    {"EngineMode",{"Standard keeps the usual optimizations. Accelerated can also prepare particles in parallel and reuse model data on supported DXVK clients. Off skips engine patches and native shadow and distance overrides. Save and restart the game to apply."}},
-    {"NativeLightStay",{"Keeps nearby torch and lamp lighting when their models leave the view. Takes effect after a game restart."}},
-    {"NativeMoreLights",{"Raises supported native shaders to eight point-light slots. Takes effect after a game restart."}},
-    {"NativeModelLightLimit",{"Maximum native point lights affecting each model or building. Applies live. Separate from Northlight's total light and shadow budgets."}},
-    {"NativeTerrainLightLimit",{"Maximum native point lights affecting each terrain chunk. Applies live. More slots improve coverage near groups of lamps. The minimum limit can use the original shader; partial limits retain eight-light arithmetic."}},
-    {"terrain_radius",{"How far terrain casts shadows in this region. Larger values cost more GPU time."}},
-    {"GI",{"Adds indirect sky light, bounced colors and occlusion from surrounding geometry. Turning it off stops the background lighting solver and leaves the game's ambient lighting."}},
-    {"GIStrength",{"Influence of measured sky light, bounced color and occlusion on terrain and objects. 120 fully replaces native ambient; 60 restores the old half blend; up to 240 strengthens the contrast. 0 suspends GI work."}},
-    {"GIBrightness",{"Adjusts measured indirect light: negative values darken, positive values brighten. -100 removes it, 0 keeps it unchanged, +100 doubles it. Missing probes keep native lighting; direct sun and lamps are unchanged."}},
-    {"GIPrelitMix",{"Scale GI bounce and occlusion on baked surfaces and the visible bottom under water. 0% keeps the original lighting. 100% uses the full probe response. The static prop checkbox controls which props allow occlusion. Direct lamps are independent."}},
-    {"GIRoomLightRetention",{"Minimum baked fill kept in fully occluded rooms and under water at full baked lighting blend. At 20%, GI can remove up to 80% of that fill. This leaves GI bounce, direct lamps and water reflections unchanged."}},
-    {"GIPreserveRigidRoomLight",{"Protect the distinct baked lighting of rigid props from probe occlusion. Clear this to blend that lighting with probes. Props carrying the room's own lightmap always follow the room light retention setting."}},
-    {"AuroraStrength",{"Scales all native Northrend aurora emission and its light: 0 turns it off, 100 is normal, 200 doubles it. Extra green/purple emission strengthens it between sunset and moonrise. Surface illumination requires GI and resident probes; roofs and walls occlude it. Independent of enhanced rain/snow and fog."}},
-    {"GIRays",{"Samples the surroundings in more directions for each lighting probe. More rays improve indirect lighting stability and detail, but increase background CPU work."}},
-    {"GIBounces",{"How many times indirect light can reflect between surfaces. More bounces carry light farther into enclosed spaces and cost more background CPU time."}},
-    {"GIProbeMoveStep",{"Camera movement in yards before the lighting grid moves. Smaller steps follow movement sooner but trigger more frequent background updates."}},
-    {"GIDynamicProbes",{"Lets captured characters and other animated geometry affect indirect lighting. Turning it off reduces capture and lighting work; direct character shadows have a separate switch."}},
-    {"GIThreads",{"CPU threads available to the background lighting solver. More threads can update lighting sooner, but compete with the game for CPU time. The solver also limits itself to available cores."}},
-    {"GIFastBVH",{"Uses the faster geometry traversal path for indirect lighting rays. Leave enabled for normal play; disable to compare against the older tracing path when troubleshooting."}},
-    {"GIChunkRadius",{"Geometry tile rings loaded for GI: 1 = 3 x 3 tiles (9), 2 = 5 x 5 (25), 3 = 7 x 7 (49). More tiles let distant probes trace real walls and blockers, at a higher background CPU and memory cost. Save and restart to apply."}},
-    {"GIDistance",{"Size of the area covered by indirect lighting around the camera. A larger distance covers more scenery, but needs more memory and background CPU work and takes longer to populate."}},
-    {"GIProbeAhead",{"Shifts the indirect lighting grid toward the camera's horizontal viewing direction. Helps prepare lighting ahead of you without enlarging the grid. 0 keeps it centered on the camera."}},
-    {"NightBrightness",{"Restores some of the game's ambient light during outdoor nights. 0 keeps Northlight's darker night; 100 restores the native ambient level. Does not brighten daytime, interiors, the sky or water."}},
-    {"ContactAO",{"Adds contact shading around corners, creases and overlapping surfaces using the visible scene depth. Turn off if this shading is too heavy or to save its GPU work."}},
-    {"AOMethod",{"Chooses how contact shading is calculated. Methods differ in fine detail, halos and GPU cost. Compare them in the same scene; use Strength and Radius to adjust the chosen method's appearance."}},
-    {"AOQuality",{"Controls the detail and sampling cost of ambient occlusion. Lower settings reduce GPU work but can lose fine contacts or appear noisier. The difference depends on the AO method."}},
-    {"AOStrength",{"Darkness of ambient occlusion: 100 is the normal strength, 0 hides it. Lower this if creases look too dark. Disable Ambient occlusion to skip the effect's processing."}},
-    {"AORadius",{"Size of the neighborhood used for contact shading, in hundredths of a yard: 200 means 2 yards. Larger values produce broader shading and can create halos around objects."}},
-    {"LocalLightLimit",{"Total budget for nearby lights illuminating the scene and fog, including shadowed lights and equipment. Shadow settings cannot increase this value. Higher values increase rendering work. Outgoing lights can briefly remain while fading out. 0 disables local illumination and its capture."}},
-    {"EquipmentLights",{"Adds local lighting from supported equipped items, mounts and effects. Uses their light records and supported particle emitters; a glowing texture alone does not guarantee a light. Shares the local light limit."}},
-    {"AutoBumpDistance",{"How far generated surface normals remain visible. Larger distances add detail to more surfaces and increase the number of pixels that need material shading."}},
-    {"AutoNormalFilter",{"Selects how normals are generated from diffuse textures on terrain, walls, grass and models. Both choices work with the selected material modes."}},
-    {"AutoBumpModels",{"Applies material detail to model objects, including characters, creatures and props. Normal maps change lighting; POM adds apparent texture depth; displacement changes nearby geometry. Higher modes can exaggerate painted texture details."}},
-    {"AutoParallaxDepth",{"Apparent depth of texture relief when using Normal maps + POM. 0 looks flat; high values can stretch or distort textures at shallow viewing angles. Does not change the object's silhouette."}},
-    {"AutoParallaxDistance",{"How far POM texture relief remains visible before fading out. Larger distances shade more pixels with POM and cost more GPU time. Normal map distance is controlled separately."}},
-    {"AutoDisplacementStrength",{"Height of generated relief on terrain and object geometry in displacement mode. Larger values make silhouettes more pronounced, but can distort surfaces whose textures contain painted shadows."}},
-    {"AutoDisplacementDistance",{"Distance within which terrain and object geometry receives displacement. Larger distances process more geometry and increase CPU, GPU and memory costs."}},
-    {"AutoDisplacementDetail",{"Subdivides terrain and object surfaces to resolve smaller displaced details. Higher levels add many more triangles and can substantially increase geometry work and memory use."}},
-    {"AutoModelDisplacementStrength",{"Height of generated relief on model objects in displacement mode. Lower values keep characters and props closer to their original shape; high values can distort thin or painted details."}},
-    {"AutoModelDisplacementDistance",{"Distance within which model geometry receives displacement. A larger distance includes more characters and props, increasing geometry work and memory use."}},
-    {"AutoModelDisplacementDetail",{"Subdivides model geometry for finer displacement. Higher levels add more triangles, increasing CPU, GPU and memory costs, especially around many characters."}},
-    {"AutoHeightPolarity",{"How texture brightness becomes height: 0 uses automatic interpretation, 1 raises bright areas, 2 raises dark areas. Try the opposite polarity if relief looks inverted; this also changes the polarity of model relief."}},
-    {"AutoHeightDetails",{"Adjusts the depth of muted surface details and colored accents in automatic mode. Set to 0 for a linear brightness response. Model relief is unaffected."}},
-    {"AutoHeightBalance",{"Offsets the generated height profile: 50 is neutral, higher values raise it and lower values recess it. Does not change model displacement."}},
-    {"AutoParallaxShadowStrength",{"Darkness of shadows cast by POM relief onto itself. Lower values soften the effect if painted textures look too dark. Requires POM self-shadowing and a material using POM."}},
-    {"AutoParallaxShadowSteps",{"Samples used to trace sunlight or moonlight across texture relief. More steps improve self-shadow detail and reduce missed blockers, at a higher GPU cost."}},
-    {"AutoCavityStrength",{"Amount of ambient darkening inside texture cracks. Higher values emphasize small recesses, but can double-darken details already painted into the texture. 0 hides cavity shading."}},
-    {"AutoMaterialOcclusionDistance",{"Shared range for cavity shading and POM self-shadowing. Larger distances show these details farther away but increase GPU work. Normal maps and POM relief have their own distance settings."}},
-    {"ActorShadows",{"Captures characters and other animated objects for detailed shadows, including your own character. Turning it off reduces capture and shadow rendering work; static world shadows remain controlled separately."}},
-    {"ActorShadowDetail",{"Adds a dedicated nearby shadow map for finer character detail. Costs extra GPU time and memory. Turning it off keeps the ordinary character shadows."}},
-    {"GrassShadows",{"Lets nearby native grass tufts cast shadows. Adds geometry capture and shadow rendering work, most noticeable in dense grass. Requires character shadow capture."}},
-    {"ActorShadowRadius",{"Distance from the player focus within which animated objects are selected for shadows. Lower values reduce crowd-related work. 0 removes this distance cap; capture and memory budgets still apply."}},
-    {"ActorShadowBudgetMiB",{"Memory budget for selecting character shadow geometry, prioritizing nearby objects. Lower values can omit distant or less important casters. 0 removes this selection cap; the overall capture budget still applies."}},
-    {"CaptureBudgetMiB",{"Per-frame limit for captured animated geometry. Lower values reduce capture memory but can omit geometry used by effects. This is not a limit on the game's total RAM usage."}},
-    {"MinSkinnedTriangles",{"Ignores animated draws smaller than this triangle count when capturing geometry. Higher values reduce work but can omit small weapons or attachments from effects. 0 keeps small draws eligible."}},
-    {"FarShadowInterval",{"Frames between updates of distant world shadows. Higher values save GPU work but make changes in distant shadows take longer to appear."}},
-    {"NearShadowInterval",{"Frames between updates of nearby environment shadows. Character shadows still refresh each frame, and camera changes can force an environment refresh. Values above 1 reuse cached results and need extra scratch memory."}},
-    {"ShadowDirectionSteps",{"Precision of cached sun and moon directions. Higher values follow the moving light more smoothly but refresh cached shadows more often. Lower values can make shadow direction changes more noticeable."}},
-    {"StaticCacheSlices",{"Spreads static shadow cache updates across this many frames. More slices reduce work per update frame but take longer to finish a changed cache. 1 updates it together."}},
-    {"ShadowPivotCorrection",{"Keeps nearby shadows aligned when camera zoom or collision moves the view. Leave enabled for normal play; disable only to compare the older shadow positioning."}},
-    {"ShadowProvider",{"Northlight uses its own directional cascades and suspends the game's shadow-map preparation and rendering while they are available. Game uses the client's directional shadows and skips Northlight directional passes. AO, GI and local-light shadows keep their own controls. The game's saved Shadow Quality is restored on switching, reset, or leaving the world."}},
-    {"ShadowRefreshCpuMs",{"CPU time target shared by directional and lamp shadow maps. When exceeded, a stationary lamp can keep its previous complete shadow for one extra update. 0 disables this scheduling."}},
-    {"PointShadowRefreshMs",{"Minimum interval between ordinary local-light shadow updates. Higher values save rendering work but can make moving shadows lag. 0 allows updates every frame; moved or replaced lights can force a refresh."}},
-    {"PointShadowFacesPerFrame",{"Directions updated per local-light shadow cube, out of six. Fewer faces spread the work over more frames but can briefly show different shadow ages across directions. Moved or replaced lights require a full refresh."}},
-    {"Weather",{"Enhances the game's current rain, snow and sand weather with Northlight effects. Does not force a storm. Turning it off leaves native game weather and disables the related Northlight enhancements."}},
-    {"WeatherMemory",{"Reads the game's weather state directly for more reliable intensity and shelter transitions. Off uses texture-based detection as a fallback. Leave enabled unless troubleshooting weather detection."}},
-    {"RainFog",{"Strength of the weather-driven atmosphere and lighting response, including fog and storm dimming. 1 is the tuned amount; 0 removes this response and 2 intensifies it. Lens effects have separate controls."}},
-    {"FogClouds",{"Adds drifting, low fog banks where the region and weather support them. Uses an additional GPU effect; turn off to reduce its rendering cost."}},
-    {"FogCloudDensity",{"Density of drifting fog banks: 100 is normal, 0 makes them invisible. Higher values hide more scenery. Use the Drifting fog banks switch to disable the effect."}},
-    {"RainLensStrength",{"Visibility of rain droplets on the camera: 100 is normal, 0 hides them. Actual rain and shelter still determine when droplets appear."}},
-    {"SnowLensStrength",{"Visibility of snow clumps on the camera: 100 is normal, 0 hides them. Does not change native world snow particles or the separate edge frost strength."}},
-    {"SnowFrostStrength",{"Visibility of accumulated frost around the screen edges: 100 is normal, 0 hides it. Higher values make the edge frost more prominent during snow."}},
-    {"SandLensStrength",{"Visibility of sand deposits on the camera: 100 is normal, 0 hides them. Sand weather and shelter still control when the effect appears."}},
-    {"SandLensSize",{"Size of sand grains on the camera: 100 keeps the normal size. Larger values make individual grains coarser without changing the weather intensity."}},
-    {"WeatherWindDirection",{"360 follows native precipitation. Values 0 to 359 select a world heading in degrees. Changes the direction of supported weather motion; turning the camera does not rotate the wind itself."}},
-    {"WeatherWindStrength",{"Strength of wind applied to supported weather motion: 100 is normal, 0 removes this wind force. Does not turn off rain, snow or their gravity."}},
-    {"WeatherCameraMotion",{"Makes droplets, snow and sand react when the camera turns or moves. Turn off to keep only wind and natural settling."}},
-    {"HorizonHaze",{"Blends distant terrain and the low sky toward the region's fog color. Higher values make the horizon softer; 0 disables this haze. Requires Atmospheric fog."}},
-    {"HorizonHazeStart",{"Distance where terrain haze begins, as a percentage of the region's fog end distance. Higher values keep more of the landscape clear before the haze starts."}},
-    {"HorizonHazeBand",{"Height of the sky haze band above the horizon, in degrees. Higher values extend the haze farther up the sky."}},
-    {"HorizonHazeTerrain",{"Applies horizon haze to distant terrain as well as the sky. Turn off to keep the landscape clearer while retaining the sky's horizon band."}},
-    {"CommandStream",{"Records rendering commands on the game thread and executes them on a separate thread. Can help when CPU work limits performance, but needs spare CPU capacity. Required for HDR output."}},
-    {"StreamFramesAhead",{"Number of buffered frames allowed ahead of rendering. More buffering can smooth uneven CPU work, but adds input latency and queue memory. Does not set an FPS limit."}},
-    {"StreamFrameSkip",{"Drops outdated draws when the render thread falls behind, while retaining state changes and uploads. Can reduce accumulated delay, but skipped frames can make motion less smooth."}},
-    {"ColdLampBounds",{"Allows more caster geometry to be scanned within the existing frame budget when a crowded view first needs lamp shadows."}},
-    {"ModelNormalSampleGrid",{"Experimental on native D3D9 and packaged DXVK. Skips writes to model-normal pixels that world lighting never samples. The performance effect depends on the GPU and scene."}},
-    {"StreamOcclusionLocal",{"Uses the latest completed visibility result instead of waiting for a fresh GPU query. Reduces stalls, but some visibility-dependent effects can react later. Disable when troubleshooting those effects."}},
-    {"ReplayJobs",{"Prepares effect work on helper CPU threads. Can help with CPU-heavy scenes when spare cores are available; the intended image is unchanged."}},
-    {"FrameDrawGates",{"Skips per-draw checks for effects that are inactive in the current frame. Reduces CPU work without changing enabled effects. Leave on unless troubleshooting."}},
-    {"GpuBudgetMs",{"Target GPU time for adaptive effect quality, including fog. A lower budget reduces supported effect detail under load. 0 disables this adaptation. This is not an FPS limiter or a guaranteed cap on total frame time."}},
-    {"ActorShadowCpuMs",{"Target CPU time for character shadow work. When exceeded, the adaptive budget reduces the character shadow radius. 0 disables adaptation. Does not cap the game's total CPU time."}},
-    {"SpellLayer",{"Preserves supported particles, ribbons and projected spell effects when Northlight shades the world. Keeps casts from being darkened by world lighting. Requires extra draw tracking; disable only to compare or troubleshoot."}},
-    {"SpellLayerClasses",{"Which blend types receive spell protection: 1 additive, 2 alpha, 4 multiply, 8 other. Add values to combine them; 15 includes all. Keep 15 for normal play; narrower masks are for troubleshooting."}},
-    {"SpellFog",{"Applies Northlight distance fog to supported spell shaders so effects blend with the scene. Coverage depends on the spell shader. Off leaves their native fog behavior."}},
-    {"NameMask",{"Protects floating unit names from Northlight world lighting and fog. Does not control HUD brightness. Leave enabled to keep names readable while scene effects are active."}},
-    {"DepthFuncAware",{"Respects draw depth-test behavior when deciding which draws receive scene effects. Helps preserve overlays and effects that intentionally ignore depth. Leave enabled unless troubleshooting draw classification."}},
-    {"QaSceneCapture",{"Restart to keep the last 15 seconds of D3D9 calls and game snapshots. Ctrl+Alt+F12 saves one replay per session in the background. Requires the x86 QA helper and Command stream. Uses temporary memory and disk space."}},
-    {"Diagnostics",{"Writes periodic renderer diagnostics to the log for troubleshooting. Adds logging overhead; normally leave off unless collecting a report."}},
-    {"RenderProfile",{"Collects per-pass CPU and GPU timings for the diagnostic log. Requires Diagnostic logging and adds measurement overhead. Enable while investigating performance, then turn off."}},
-    {"DiagReplayProbe",{"Repeats nearby character shadow draws on a hidden target to measure their cost. Does not change the scene, but adds GPU work. Use only for a requested diagnostic run."}},
-    {"ShadowFateDiagnostics",{"Logs why captured shadow geometry is kept or discarded during budget selection. Useful for missing character shadows; leave off for normal play to avoid extra diagnostic work."}},
-    {"SpellTrace",{"Number of frames of detailed spell-draw logging to collect. 0 disables the trace. Use a short trace while reproducing a spell issue; verbose logging adds CPU and disk work."}},
-    {"NameMaskDebug",{"Displays the protected unit-name area in magenta. Diagnostic visualization only; turn off for normal play."}},
-    {"MemMap",{"Logs snapshots of the game's virtual address space to investigate allocation failures. Adds diagnostic overhead."}},
-    {"HDRPaperWhite",{"Brightness of ordinary white world surfaces, in nits. Raise it for a brighter HDR baseline; peak highlights and UI brightness have separate controls. Saved for the current display."}},
-    {"HDRUIWhite",{"Brightness of HUD elements and text in HDR, in nits. Independent of world exposure and contrast. Saved for the current display."}},
-    {"HDRAutoMinEV",{"Lowest exposure the automatic meter may choose before compensation. A lower value lets bright scenes darken further. Only used in Auto exposure mode."}},
-    {"HDRAutoMaxEV",{"Highest exposure the automatic meter may choose before compensation. A higher value lets dark scenes brighten further. Only used in Auto exposure mode."}},
-    {"HDRLightAdaptation",{"Seconds to complete 90% of an exposure change when entering brighter scenery. Lower values react faster but can make brightness changes more noticeable. Only used in Auto exposure mode."}},
-    {"HDRDarkAdaptation",{"Seconds to complete 90% of an exposure change when entering darker scenery. Lower values reveal dark areas sooner; higher values give a slower eye-adaptation effect. Only used in Auto exposure mode."}},
-    // Sun and moon share these controls; their saved values remain independent.
-    {"disc",{"Color of the visible sun or moon disc. Changes its appearance in the sky; surface lighting has a separate tint."}},
-    {"disc_size",{"Scale of the visible disc and its glow. 1 uses the size from Sky style."}},
-    {"disc_gain",{"Brightness multiplier for the visible disc: 1 is unscaled, 0 hides it. Does not change the strength of light falling on surfaces."}},
-    {"light",{"Tint for sunlight or moonlight on surfaces. Light tint mix controls how much of this color replaces the region's authored hue while preserving its brightness."}},
-    {"light_mix",{"Blends surface light color from the region's authored hue at 0 to the chosen Light tint at 1. Use Light strength to change brightness."}},
-    {"light_strength",{"Strength multiplier for sunlight or moonlight on surfaces: 1 is normal. Lower values weaken this lighting; higher values intensify it. Disc brightness and fog illumination are separate."}},
-    {"fog_gain",{"Amount of sunlight or moonlight scattered through atmospheric fog. Higher values make illuminated air more prominent without increasing surface light or disc brightness."}},
-    {"fog_height_scale",{"Vertical reach of this body's fog illumination. Higher values extend the illuminated atmosphere farther upward. Requires Atmospheric fog."}},
-    {"fog_strength",{"Density of this region's fog: 1 is normal, 0 removes it, higher values hide more scenery. Scales ground fog and air together. Air density, rain, fog banks and horizon haze keep their own controls."}},
-    {"fog_density",{"Density of atmospheric air: higher values obscure distant scenery and strengthen scattered light together. Blends between the sun and moon profiles over the day. Ground fog and rain keep their own density."}},
-    {"horizon_haze",{"Multiplier for horizon haze under this sun or moon profile: 1 uses the global haze strength, 0 removes this contribution. Requires Atmospheric fog and a nonzero global Horizon haze setting."}},
-    {"glow_strength",{"Strength of the atmospheric glow around the sun or moon direction. 0 removes this glow. Surface lighting and disc brightness remain separately controlled."}},
-    {"glow",{"Custom tint for the atmospheric glow. Glow tint mix controls how much of this color replaces the light's hue."}},
-    {"glow_mix",{"Blends glow color from the light's tint at 0 to the chosen Glow tint at 1, preserving brightness. Use Glow strength to change its intensity."}},
-};
 
 using Index::RendererGroups;
 using Index::CelestialGroups;
@@ -712,8 +512,7 @@ struct SettingsPanel::State : Index::PanelUI {
         if(!ImGui::BeginTooltip())return;
         ImGui::PushTextWrapPos(ImGui::GetFontSize()*30);
         ImGui::TextUnformatted(fieldLabel(f).c_str());
-        auto help=Help.find(f.key);
-        if(help==Help.end()&&f.file==D::Celestial)help=Help.find(f.key.substr(f.key.find('_')+1));
+        const auto* help=Index::helpText(f.key,f.file==D::Celestial,f.section);
         if(vulkan&&f.key=="NativeGraphicsApi"){
             ImGui::Spacing();
             ImGui::TextWrapped("This session is running Vulkan. The selection takes effect after restart when no graphics API is specified on the command line.");
@@ -753,7 +552,7 @@ struct SettingsPanel::State : Index::PanelUI {
         }else if(vulkan&&f.key=="DiagReplayProbe"){
             ImGui::Spacing();
             ImGui::TextWrapped("Samples the primary directional M2 batches in full, state-only and CPU-only windows. Logs both the live and replay CPU times.");
-        }else if(help!=Help.end())for(const char* line:help->second){ImGui::Spacing();ImGui::TextWrapped("%s",line);}
+        }else if(help)for(const char* line:*help){ImGui::Spacing();ImGui::TextWrapped("%s",line);}
         ImGui::Separator();
         ImGui::TextColored(Color::Muted,"%s  [%s]  %s",fileName(f.file),f.section.c_str(),f.key.c_str());
         const auto shown=draft.effective(f);
@@ -1033,6 +832,7 @@ struct SettingsPanel::State : Index::PanelUI {
             if(ImGui::Button(label.c_str())){
                 navigation.visit(Page::Overview);clearTarget();searchField=mode->id();searchScroll=true;
             }
+            Index::hint("Jump to Engine mode on the Overview page.");
         }
     }
     // Register each field once. Overview shortcuts never own a second copy, so
@@ -1257,11 +1057,13 @@ struct SettingsPanel::State : Index::PanelUI {
                 if(!chosen.empty()){
                     ImGui::BeginDisabled(locked());
                     if(ImGui::Button("Manage preset..."))ImGui::OpenPopup("Appearance presets");
+                    Index::hint("Manage your custom appearance preset.");
                     if(ImGui::BeginPopup("Appearance presets")){
                         ImGui::TextUnformatted(chosen.c_str());
                         if(ImGui::Button("Delete preset...")){
                             appearancePresetToDelete=chosen;appearancePresetDeleteModal=true;ImGui::CloseCurrentPopup();
                         }
+                        Index::hint("Permanently delete this custom appearance preset file.");
                         ImGui::EndPopup();
                     }
                     ImGui::EndDisabled();
@@ -1273,6 +1075,7 @@ struct SettingsPanel::State : Index::PanelUI {
         if(supportsWaterPreset()&&ImGui::Button("Water preset...")){
             navigation.visit(Page::Water);clearTarget();searchAction="water-preset";searchScroll=true;
         }
+        Index::hint("Jump to Water preset on the Surfaces & water page.");
         ImGui::Spacing();ImGui::TextColored(Index::Ice,"Pinned settings");
         pinnedPage();
         ImGui::Separator();
@@ -1344,9 +1147,11 @@ struct SettingsPanel::State : Index::PanelUI {
         constexpr unsigned scopes[]={World,AO,Materials,Fog,Weather};
         ImGui::SetNextItemWidth(std::min(ImGui::GetContentRegionAvail().x,ImGui::GetFontSize()*14));
         ImGui::Combo("##target",&captureTarget,targets,int(std::size(targets)));
+        Index::hint("Choose which rendering subsystem to capture for diagnostics.");
         if(ImGui::GetContentRegionAvail().x>ImGui::GetFontSize()*21)ImGui::SameLine();
         static_assert(std::size(targets)==std::size(scopes));
         if(ImGui::Button("Capture"))request(scopes[captureTarget]);
+        Index::hint("Capture diagnostic images and metadata for the selected target to northlight-diagnostics.");
         ImGui::TextDisabled("Captures go to northlight-diagnostics.");
         Index::hint("ZIP the entire session folder, including .capture-blobs. Capture frames are excluded from FPS statistics.");
         if(NorthlightDiagnosticCapture::pending().load(std::memory_order_relaxed)&EffectScopes)
@@ -1365,8 +1170,8 @@ struct SettingsPanel::State : Index::PanelUI {
         ImGui::Separator();
         ImGui::BeginDisabled(qa!=QaState::Recording);
         if(ImGui::Button("Save last 15 seconds"))NorthlightQaScene::requestSave();
-        if(ImGui::IsItemHovered())ImGui::SetTooltip("Ctrl+Alt+F12");
         ImGui::EndDisabled();
+        Index::hint("Save the last 15 seconds of D3D9 calls and game state as a QA replay (Ctrl+Alt+F12).");
         if(qa==QaState::Recording)ImGui::TextWrapped("Recording the last 15 seconds of D3D9. Press Ctrl+Alt+F12 after the issue. Replay also includes the required resource state.");
         if(qa==QaState::Saved)ImGui::TextUnformatted("Scene marked. The QA launcher will finish the package.");
         if(qa==QaState::Requested||qa==QaState::Sealing)ImGui::TextUnformatted("Finishing QA trace...");
@@ -1486,11 +1291,13 @@ struct SettingsPanel::State : Index::PanelUI {
                     if(ImGui::Selectable(tier.name,selected)){
                         draft.waterTier(tier.name,[&](const Field& f,const char* value){set(f,value);});
                     }
+                    Index::hint("Apply this Tideglass water quality tier.");
                 }
                 ImGui::EndCombo();
             }
             jumpTo("water-preset");
             ImGui::EndDisabled();
+            Index::hint("Apply a Tideglass water quality tier across reflection, blur and highlight settings.");
         }
     }
     void waterPage(){
@@ -1527,7 +1334,9 @@ struct SettingsPanel::State : Index::PanelUI {
             qualityPage(*qualitySection("lighting"),false);
             if(navigation.advanced&&hostLightEmitters){
                 ImGui::Spacing();
-                if(ImGui::CollapsingHeader("Light emitters"))hostLightEmitters(scale);
+                const bool open=ImGui::CollapsingHeader("Light emitters");
+                Index::hint("Inspect and override intensity, reach and self-shadowing of nearby local light emitters.");
+                if(open)hostLightEmitters(scale);
             }
             if(const auto* range=draft.field(D::ShadowRange,"default","terrain_radius");navigation.advanced&&range&&range->available){
                 ImGui::Spacing();ImGui::TextColored(Index::Ice,"Terrain shadow range");
@@ -1573,7 +1382,11 @@ struct SettingsPanel::State : Index::PanelUI {
         case Page::Renderer:rendererPage();break;
         case Page::Performance:performanceMonitor();break;
         case Page::Diagnostics:captureDiagnostics();if(const Section* s=qualitySection("diagnostics"))qualityPage(*s,false);
-            if(hostDiagnostics&&ImGui::CollapsingHeader("Vulkan layer"))hostDiagnostics(scale);
+            if(hostDiagnostics){
+                const bool open=ImGui::CollapsingHeader("Vulkan layer");
+                Index::hint("Inspect Vulkan layer debug views, actor masks and draw class filters.");
+                if(open)hostDiagnostics(scale);
+            }
             break;
         case Page::Count:break;
         }
@@ -1763,6 +1576,10 @@ struct SettingsPanel::State : Index::PanelUI {
             const ImVec2 origin=ImGui::GetCursorScreenPos();
             ImGui::PushID(i);
             const bool clicked=ImGui::Selectable("##result",i==searchSelected,0,ImVec2(0,2*line));
+            if(hit.field){
+                std::string missing;
+                interact(*hit.field,D::blocked(draft,*hit.field,missing,vulkan),missing);
+            }else Index::hint("Click or press Enter to jump to this setting.");
             ImGui::PopID();
             auto* draw=ImGui::GetWindowDrawList();
             draw->AddText(origin,ImGui::GetColorU32(ImGuiCol_Text),hit.title.c_str());
@@ -1847,9 +1664,11 @@ struct SettingsPanel::State : Index::PanelUI {
         if(ImGui::BeginCombo("##region",current?current->label.c_str():"All regions (default)",ImGuiComboFlags_HeightLarge)){
             ImGui::SetNextItemWidth(-FLT_MIN);
             ImGui::InputTextWithHint("##region-search","Name, map or ID",regionFilter.data(),regionFilter.size());
+            Index::hint("Filter regions by zone name, map name, or area ID.");
             const char* maps[]={"","Azeroth:","Kalimdor:","Expansion01:","Northrend:"};
             const char* labels[]={"All maps","Eastern Kingdoms","Kalimdor","Outland","Northrend"};
             ImGui::SetNextItemWidth(-FLT_MIN);ImGui::Combo("##region-map",&regionMap,labels,IM_ARRAYSIZE(labels));
+            Index::hint("Filter the region list by continent or map.");
             ImGui::Separator();
             const std::string query=folded(regionFilter.data());std::string visibleGroup;bool found=false;
             for(const auto& choice:regionChoices){
@@ -1862,15 +1681,19 @@ struct SettingsPanel::State : Index::PanelUI {
                 const bool active=choice.key==region;
                 ImGui::PushID(choice.key.c_str());
                 if(ImGui::Selectable(choice.label.c_str(),active)){region=choice.key;regionFilter[0]='\0';regionMap=0;searchField.clear();}
+                Index::hint("Edit regional settings for this zone or map.");
                 if(active)ImGui::SetItemDefaultFocus();found=true;
                 ImGui::PopID();
             }
             if(!found)ImGui::TextDisabled("No matches.");
             ImGui::EndCombo();
         }
+        Index::hint("Choose which world region or zone these regional settings apply to.");
         if(time)for(unsigned i=0;i<TimeTitles.size();++i){
             if(i||inlineTime)ImGui::SameLine();
             if(ImGui::RadioButton(TimeTitles[i],editTime==int(i))){editTime=int(i);searchField.clear();}
+            static constexpr const char* TimeHints[]={"Edit daytime fog and colour grading.","Edit dusk (19:30) fog and colour grading.","Edit nighttime fog and colour grading."};
+            Index::hint(TimeHints[i]);
         }
         ImGui::PopID();
     }
@@ -1886,6 +1709,7 @@ struct SettingsPanel::State : Index::PanelUI {
         for(int i=0;i<4;++i){
             if(i)ImGui::SameLine();
             ImGui::RadioButton(channels[i],&curveChannel,i);
+            Index::hint("Choose which tone curve channel to edit.");
         }
         const Field* pointsField=draft.field(D::Celestial,appearance,T::pointsKey(time,curveChannel));
         const Field* levels[5]{};
@@ -1898,20 +1722,24 @@ struct SettingsPanel::State : Index::PanelUI {
         }
         T::parseCurve(draft.effective(*pointsField),saved.points);
         if(ImGui::RadioButton("Curve",!levelSliders))levelSliders=false;
+        Index::hint("Edit the tone response with a freeform control-point curve.");
         ImGui::SameLine();
         if(ImGui::RadioButton("Levels",levelSliders))levelSliders=true;
+        Index::hint("Edit the tone response with five shadow-to-highlight level sliders.");
         const auto inheritCurve=[&]{
             if(ImGui::Button("Inherit curve")){
                 inherit(*pointsField);
                 for(const Field* level:levels)inherit(*level);
                 selectedPoint=-1;
             }
+            Index::hint("Restore this channel's curve to the inherited value from the parent region.");
         };
         if(levelSliders){
             const bool custom=draft.effective(*pointsField)!="levels";
             if(custom){
                 W::hint("A custom curve is active. Switching to levels replaces its points.");
                 if(ImGui::Button("Use the level sliders"))set(*pointsField,"levels");
+                Index::hint("Switch this channel back from custom curve points to the five level sliders.");
             }
             ImGui::BeginDisabled(custom);
             if(beginRows("curve-values")){
@@ -1948,6 +1776,8 @@ struct SettingsPanel::State : Index::PanelUI {
         };
         ImGui::InvisibleButton("Curve graph",size);
         jumpTo(field);
+        if(!ImGui::IsItemActive()&&curveDrag==CurveDrag::None)
+            Index::hint("Click to add a point, drag to move it, drag handles to bend the curve, or right-click to remove.");
         const auto mouse=ImGui::GetIO().MousePos;
         const float mouseX=(mouse.x+curveDragOffset.x-origin.x-pad)/w,mouseY=1-(mouse.y+curveDragOffset.y-origin.y-pad)/h;
         auto commit=[&]{
@@ -2046,20 +1876,25 @@ struct SettingsPanel::State : Index::PanelUI {
         Index::hint("Drag a point to move it. Bend the curve with its handles. Hold Alt to move one handle alone.");
         ImGui::BeginDisabled(selectedPoint<0);
         if(ImGui::Button("Remove point")&&selectedPoint>=0){T::removePoint(list,unsigned(selectedPoint));selectedPoint=-1;commit();}
+        Index::hint("Delete the selected control point from the tone curve.");
         ImGui::SameLine();
         if(ImGui::Button("Remove handles")&&selectedPoint>=0){list.points[selectedPoint].in=list.points[selectedPoint].out=T::StraightHandle;commit();}
+        Index::hint("Reset the selected point's handles to a straight segment.");
         ImGui::EndDisabled();
         // Preserve precise entry and copy/paste without a second permanent editor.
         if(ImGui::Button("Curve data..."))ImGui::OpenPopup("##curve-data");
+        Index::hint("View or paste raw curve point coordinates.");
         if(ImGui::BeginPopup("##curve-data")){
             ImGui::TextUnformatted("Curve points");
             ImGui::SetNextItemWidth(std::min(ImGui::GetIO().DisplaySize.x*.7f,30*ImGui::GetFontSize()));
             control(field);
+            interact(field,D::Block::None,"");
             ImGui::TextDisabled("Press Enter to apply.");
             ImGui::EndPopup();
         }
         ImGui::Button("Hold to compare");
         if(ImGui::IsItemActive())compareRequested=true;
+        Index::hint("Hold to preview the scene without the current tone grade edits.");
         ImGui::EndGroup();
     }
     void drawColourRanges(NorthlightTone::TimeStop time,const std::string& appearance){
@@ -2074,7 +1909,12 @@ struct SettingsPanel::State : Index::PanelUI {
         // Red, Green and Blue are also channel names above: the ranges need their own ID scope.
         ImGui::PushID("ranges");
         int index=0;
-        for(const auto band:HueBands){if(index)ImGui::SameLine();ImGui::RadioButton(bandTitle(band).c_str(),&selectedBand,index);++index;}
+        for(const auto band:HueBands){
+            if(index)ImGui::SameLine();
+            ImGui::RadioButton(bandTitle(band).c_str(),&selectedBand,index);
+            Index::hint("Select this colour range to adjust its hue, saturation and lightness.");
+            ++index;
+        }
         ImGui::PopID();
         index=0;
         for(const auto band:HueBands){
@@ -2101,6 +1941,7 @@ struct SettingsPanel::State : Index::PanelUI {
             ImGui::BeginDisabled(!canReset||locked());
             if(ImGui::SmallButton("Inherit range"))for(const Field* f:values)if(f&&f->available&&D::canInherit(*f))inherit(*f);
             ImGui::EndDisabled();
+            Index::hint("Restore this colour range's hue, saturation and lightness to inherited values.");
             ImGui::PopID();
         }
         W::hint("Ranges affect nearby hues after the curve. Ranges and vibrance require filterable 16-bit colour volumes.");
@@ -2116,20 +1957,27 @@ struct SettingsPanel::State : Index::PanelUI {
         else if(draft.edited(f))ImGui::TextColored(Color::Edited,"%s",title);else ImGui::TextUnformatted(title);
         ImGui::PopTextWrapPos();
         jumpTo(f);
+        interact(f,D::Block::None,"");
         ImGui::TableSetColumnIndex(1);
         const auto value=draft.effective(f);
         const std::string mode=!draft.overrides(f)?"Inherit":number(value)==0?"Off":"Tuned";
         ImGui::BeginDisabled(locked());
         ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x*0.36f);
         if(ImGui::BeginCombo("##mode",mode.c_str())){
-            for(const char* choice:{"Inherit","Off","Tuned"})if(ImGui::Selectable(choice,mode==choice)){
-                if(std::string(choice)=="Inherit")inherit(f);
-                else{draft.pin(f,std::string(choice)=="Off"?"0":number(value)>0?value:"0.5");edited(f);}
+            static constexpr const char* ModeHints[]={"Follow the parent region's value.","Disable this effect in this region.","Set a custom value for this region."};
+            unsigned choiceIndex=0;
+            for(const char* choice:{"Inherit","Off","Tuned"}){
+                if(ImGui::Selectable(choice,mode==choice)){
+                    if(std::string(choice)=="Inherit")inherit(f);
+                    else{draft.pin(f,std::string(choice)=="Off"?"0":number(value)>0?value:"0.5");edited(f);}
+                }
+                Index::hint(ModeHints[choiceIndex++]);
             }
             ImGui::EndCombo();
         }
+        Index::hint("Inherit follows the parent region, Off disables this effect here, and Tuned sets a regional value.");
         ImGui::SameLine();
-        if(mode=="Tuned")control(f);
+        if(mode=="Tuned"){control(f);interact(f,D::Block::None,"");}
         else{
             ImGui::AlignTextToFramePadding();
             if(mode=="Inherit")ImGui::TextDisabled("follows parent: %s",value.c_str());else ImGui::TextDisabled("off in this region");
@@ -2205,7 +2053,8 @@ struct SettingsPanel::State : Index::PanelUI {
         ImGui::BeginDisabled(!available||navigation.page==Page::Performance||searchText[0]);
         if(ImGui::Button("Defaults..."))confirm=Confirm::Factory;
         ImGui::EndDisabled();
-        if(ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)&&!searchText[0])ImGui::SetTooltip("%s",factoryScope().c_str());
+        if(ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip|ImGuiHoveredFlags_AllowWhenDisabled))
+            ImGui::SetTooltip("%s",searchText[0]?"Clear search to restore page defaults.":navigation.page==Page::Performance?"No settings to reset on Performance.":factoryScope().c_str());
         ImGui::SameLine();
         ImGui::BeginDisabled(!available);
         std::size_t hidden=0;
@@ -2311,8 +2160,10 @@ struct SettingsPanel::State : Index::PanelUI {
             ImGui::TextColored(Color::Muted,"Nothing is written until you press Save.");
             ImGui::Spacing();
             if(ImGui::Button(yes)){accept();ImGui::CloseCurrentPopup();}
+            Index::hint("Apply this action to the draft. Press Save to write to disk.");
             ImGui::SameLine();
             if(ImGui::Button("Cancel")||ImGui::IsKeyPressed(ImGuiKey_Escape))ImGui::CloseCurrentPopup();
+            Index::hint("Close without making changes.");
             ImGui::EndPopup();
         };
         ImGui::SetNextWindowPos(centre,ImGuiCond_Appearing,ImVec2(0.5f,0.5f));
@@ -2321,12 +2172,16 @@ struct SettingsPanel::State : Index::PanelUI {
             ImGui::TextWrapped("Use %s for effects and supported water reflections? This clears custom effect settings.",presetChoice.c_str());
             ImGui::PopTextWrapPos();
             ImGui::Checkbox("Reset sun, moon and local highlights in all regions",&presetCelestial);
+            Index::hint("Also restore regional sun, moon and local surface highlight overrides to defaults.");
             ImGui::Checkbox("Reset shadow range in all regions",&presetRange);
+            Index::hint("Also restore regional terrain shadow distance overrides to defaults.");
             ImGui::TextColored(Color::Muted,"Display and engine settings are kept. Nothing is written until you press Save.");
             ImGui::Spacing();
             if(ImGui::Button("Choose preset")){choosePreset();ImGui::CloseCurrentPopup();}
+            Index::hint("Apply the selected quality preset to the draft.");
             ImGui::SameLine();
             if(ImGui::Button("Cancel")||ImGui::IsKeyPressed(ImGuiKey_Escape))ImGui::CloseCurrentPopup();
+            Index::hint("Close without changing the preset.");
             ImGui::EndPopup();
         }
         const std::string scope=factoryScope();
@@ -2338,8 +2193,11 @@ struct SettingsPanel::State : Index::PanelUI {
             ImGui::Spacing();
             ImGui::BeginDisabled(locked()||status.state==NorthlightSettings::Status::State::Busy);
             if(ImGui::Button("Delete preset")){deleteAppearancePreset();if(deletingAppearancePreset)ImGui::CloseCurrentPopup();}
-            ImGui::EndDisabled();ImGui::SameLine();
+            ImGui::EndDisabled();
+            Index::hint("Permanently remove this preset file from appearance-presets.");
+            ImGui::SameLine();
             if(ImGui::Button("Cancel")||ImGui::IsKeyPressed(ImGuiKey_Escape))ImGui::CloseCurrentPopup();
+            Index::hint("Keep this preset and close.");
             ImGui::EndPopup();
         }
     }

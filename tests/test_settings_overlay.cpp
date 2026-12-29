@@ -50,6 +50,9 @@ static void catalogCoverage(){
                key==I::LocalHighlight||NorthlightAppearancePresets::visualKey(key))++owners;
             if(owners!=1)std::fprintf(stderr,"Unexpected owner count %u for %s\n",owners,key.c_str());
             CHECK(owners==1);
+            const auto* help=I::helpText(f.key,f.file==D::Celestial,f.section);
+            if(!help||help->empty())std::fprintf(stderr,"Missing hover description for %s (section %s)\n",f.key.c_str(),f.section.c_str());
+            CHECK(help&&!help->empty());
         }
     }
     CHECK(seen.count("Backend")&&seen.count("NativeGraphicsApi")&&seen.count("night_blue_curve"));
@@ -67,6 +70,7 @@ static void catalogCoverage(){
 static void indexNavigation(){
     using namespace NorthlightIndex;
     CHECK(std::size(Pages)==8);
+    for(const auto& item:Pages)CHECK(item.description&&item.description[0]!='\0');
     CHECK(groupFor(Page::Atmosphere,"WorldFog")&&groupFor(Page::Atmosphere,"TreeCrown"));
     CHECK(groupFor(Page::Water,"AutoBump")&&groupFor(Page::Grading,"SpellLayerClasses"));
     CHECK(groupFor(Page::Diagnostics,"DepthFuncAware"));

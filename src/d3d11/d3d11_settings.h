@@ -215,6 +215,19 @@ struct SettingsOverlay : Index::PanelUI {
         }
         navigation.filter(visible|Index::bit(Page::Performance),basic);
     }
+    void controlTooltip(const Control& c)const{
+        if(ImGui::IsAnyItemActive()||!ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip|ImGuiHoveredFlags_AllowWhenDisabled))return;
+        if(!ImGui::BeginTooltip())return;
+        ImGui::PushTextWrapPos(ImGui::GetFontSize()*30);
+        ImGui::TextUnformatted(c.label);
+        if(const auto* help=Index::helpText(c.key,false)){
+            for(const char* line:*help){ImGui::Spacing();ImGui::TextWrapped("%s",line);}
+        }
+        ImGui::Separator();
+        ImGui::TextColored(Index::Muted,"%s",c.key);
+        ImGui::PopTextWrapPos();
+        ImGui::EndTooltip();
+    }
     void row(const Control& c){
         const auto key=std::make_pair(c.file,std::string(c.key));
         const auto edit=edits.find(key);
@@ -230,7 +243,7 @@ struct SettingsOverlay : Index::PanelUI {
         ImGui::TextColored(highlight==c.key?Index::Ice:edit!=edits.end()?Index::Amber:Index::Text,"%s",c.label);
         ImGui::PopTextWrapPos();
         if(reveal&&highlight==c.key){ImGui::SetScrollHereY(.5f);reveal=false;}
-        Index::hint(std::strcmp(c.key,"ReflectionScenery")==0?"Off keeps sky reflections. On also reflects scenery.":c.key);
+        controlTooltip(c);
         ImGui::TableSetColumnIndex(1);
         bool changed;
         if(c.isSkyStyle()){
@@ -246,6 +259,7 @@ struct SettingsOverlay : Index::PanelUI {
                 int n=int(v);changed=sliders.draw(n,int(c.low),int(c.high),"%d");v=float(n);
             }else changed=sliders.draw(v,c.low,c.high,"%.2f");
         }
+        controlTooltip(c);
         if(changed){
             if(v==c.initial)edits.erase(key);
             else edits[key]=c.format(v);
@@ -284,7 +298,7 @@ struct SettingsOverlay : Index::PanelUI {
                 introduction={};showIntroduction=true;shortcutLoaded=false;status.clear();
             }
             ImGui::EndDisabled();
-            if(!edits.empty())Index::hint("Save or revert your edits before changing the quality preset.");
+            Index::hint(!edits.empty()?"Save or revert your edits before changing the quality preset.":"Open setup to preview and choose a quality preset, sky style and colour profile.");
             if(Index::beginRows("controls")){
                 for(const auto& c:controls)if(c.page==Page::Overview&&visibleControl(c))row(c);
                 ImGui::EndTable();
@@ -331,6 +345,7 @@ struct SettingsOverlay : Index::PanelUI {
             if(ImGui::Selectable(name.c_str(),i==selected)||(searchEnter&&i==selected)){
                 navigation.visit(c.page);highlight=c.key;reveal=true;searchText[0]=0;return;
             }
+            controlTooltip(c);
             if(i==selected&&(searchDown||searchUp))ImGui::SetScrollHereY(.5f);
         }
     }
@@ -448,6 +463,7 @@ struct SettingsOverlay : Index::PanelUI {
             Index::hint("Reload saved settings and discard unsaved changes.");
             ImGui::SameLine();
             const bool apply=Index::saveButton("Save and apply",!edits.empty(),hidden);
+            Index::hint("Write changes to the INI files and apply them.");
             if(apply)save();
             if(!edits.empty())ImGui::TextColored(Index::Amber,"%zu unsaved change%s",edits.size(),edits.size()==1?"":"s");
         }catch(const std::exception& error){

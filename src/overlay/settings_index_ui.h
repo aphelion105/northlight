@@ -203,8 +203,10 @@ inline bool saveButton(const char* label,bool enabled,std::size_t hidden){
         ImGui::BeginDisabled(!enabled);
         if(ImGui::Button("Save all")){apply=true;ImGui::CloseCurrentPopup();}
         ImGui::EndDisabled();
+        hint("Save all visible and hidden changes to the INI files.");
         ImGui::SameLine();
         if(ImGui::Button("Cancel")||ImGui::IsKeyPressed(ImGuiKey_Escape))ImGui::CloseCurrentPopup();
+        hint("Close without saving.");
         ImGui::EndPopup();
     }
     return apply;
@@ -234,6 +236,7 @@ inline bool undoRow(const char* id,const char* name,const std::string& context,c
     ImGui::PushID(id);
     ImGui::Separator();
     const bool undo=ImGui::SmallButton("Undo");
+    hint("Discard this unsaved change.");
     ImGui::SameLine();
     ImGui::TextWrapped("%s",name);
     ImGui::TextDisabled("%s",context.c_str());
@@ -279,7 +282,17 @@ inline void directory(Navigation& index,Mask edits,Mask restarts,std::size_t vis
         draw->PushClipRect(a,{right,a.y+h},true);
         draw->AddText({a.x+font*2,top},ImGui::GetColorU32(active?Ice:Text),item.title);
         draw->PopClipRect();
-        if(hovered&&ImGui::CalcTextSize(item.title).x>right-a.x-font*2)ImGui::SetTooltip("%s",item.title);
+        if(ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)){
+            ImGui::BeginTooltip();
+            ImGui::PushTextWrapPos(font*22);
+            ImGui::TextUnformatted(item.title);
+            if(item.description&&*item.description){
+                ImGui::Spacing();
+                ImGui::TextColored(Muted,"%s",item.description);
+            }
+            ImGui::PopTextWrapPos();
+            ImGui::EndTooltip();
+        }
     }
     ImGui::PopStyleVar();
 }
@@ -307,15 +320,20 @@ struct Groups {
             const float x=ImGui::GetCursorPosX()+avail-width-gap-jumpWidth;
             ImGui::SameLine();ImGui::SetCursorPosX(x);ImGui::SetNextItemWidth(jumpWidth);
             if(ImGui::BeginCombo("##jump","Jump to")){
-                for(const char* item:destinations)if(ImGui::Selectable(item))jump=item;
+                for(const char* item:destinations){
+                    if(ImGui::Selectable(item))jump=item;
+                    hint("Scroll to this section.");
+                }
                 ImGui::EndCombo();
             }
+            hint("Scroll to a section on this page.");
         }
         destinations.clear();
         if(canFold&&avail>titleWidth+width+style.ItemSpacing.x){
             const float start=ImGui::GetCursorPosX()+avail-width;
             ImGui::SameLine();ImGui::SetCursorPosX(start);
             if(ImGui::Button(label)){expand=anyClosed;collapse=!anyClosed;}
+            hint(anyClosed?"Expand all sections on this page.":"Collapse all sections on this page.");
         }
         anyClosed=false;
     }
@@ -329,6 +347,7 @@ struct Groups {
         ImGui::PushStyleColor(ImGuiCol_Text,Ice);
         const bool open=ImGui::TreeNodeEx("##group",ImGuiTreeNodeFlags_DefaultOpen|ImGuiTreeNodeFlags_NoTreePushOnOpen,"%s",title);
         ImGui::PopStyleColor();
+        hint("Click to expand or collapse this section.");
         destination(title);
         anyClosed|=!open;
         return open;
@@ -451,6 +470,7 @@ struct IntroductionUI {
             const bool clicked=ImGui::Button(item.key,{buttonWidth,height});
             ImGui::PopStyleVar();
             ImGui::PopStyleColor(3);
+            hint(item.text);
             if(clicked&&!selected){
                 picked=item.key;
                 changed=true;
@@ -492,18 +512,19 @@ struct IntroductionUI {
         // Keep the sky and palette Default buttons distinct. A custom
         // profile can be restored without storing a pointer to the snapshot.
         bool first=true;
-        auto option=[&](const char* label,const char* name){
+        auto option=[&](const char* label,const char* name,const char* tip){
             if(!first&&!stacked)ImGui::SameLine();
             first=false;
             if(choiceButton(label,!std::strcmp(current,name?name:saved.palette),button)){
                 selection.palette=name;
                 changed=true;
             }
+            hint(tip);
         };
-        option("Default##palette","Default");
-        if(saved.vibrant)option("Vibrant##palette","Vibrant");
-        if(saved.atmospheric)option("Atmospheric##palette","Atmospheric");
-        if(custom)option("Saved##palette",nullptr);
+        option("Default##palette","Default","Use Northlight's default colour balance.");
+        if(saved.vibrant)option("Vibrant##palette","Vibrant","Preview richer, more saturated world colours.");
+        if(saved.atmospheric)option("Atmospheric##palette","Atmospheric","Preview softer, more atmospheric world colours.");
+        if(custom)option("Saved##palette",nullptr,"Keep your currently saved colour profile.");
         return changed;
     }
     Action choose(const Options& saved,bool busy,const char* error){
@@ -549,6 +570,7 @@ struct IntroductionUI {
         ImGui::BeginDisabled(busy);
         if(sky){
             if(ImGui::Button("Back",{button,em*2.15f}))step=Step::Quality;
+            hint("Return to quality preset selection.");
             ImGui::SameLine();
         }
         ImGui::PushStyleColor(ImGuiCol_Button,Ice);
@@ -560,6 +582,7 @@ struct IntroductionUI {
             else action=Action::Save;
         }
         ImGui::PopStyleColor(4);
+        hint(next?"Continue to sky and lighting selection.":"Save your selections and open settings.");
         if(skip){
             ImGui::SameLine();
             ImGui::PushStyleColor(ImGuiCol_Button,ImVec4(0,0,0,0));
@@ -620,6 +643,7 @@ struct IntroductionUI {
         const float width=std::max(1.f,std::min(ImGui::GetContentRegionAvail().x,ImGui::GetFontSize()*6));
         center(width);
         if(ImGui::Button("OK",{width,ImGui::GetFontSize()*1.95f}))step=Step::Quality;
+        hint("Close this notice and open settings.");
     }
 };
 
@@ -660,9 +684,11 @@ struct PanelUI {
         };
         searchEnter=ImGui::InputTextWithHint("##settings-search","Find a setting or INI key   (Ctrl + K)",searchText.data(),searchText.size(),
             ImGuiInputTextFlags_EscapeClearsAll|ImGuiInputTextFlags_EnterReturnsTrue|ImGuiInputTextFlags_CallbackHistory,callback,this);
+        hint("Filter settings by name, page, or INI key. Press Enter to jump to the selected match.");
         ImGui::SameLine();ImGui::BeginDisabled(!searchText[0]);
         if(ImGui::Button("Clear"))searchText[0]='\0';
         ImGui::EndDisabled();
+        hint("Clear the search filter.");
         if(sameLine)ImGui::SameLine();
         bool advanced=index.advanced;
         const bool changed=ImGui::Checkbox("Advanced",&advanced);
@@ -680,9 +706,13 @@ inline void body(PanelUI& ui,float footer,Mask edits,Mask restarts,std::size_t v
     const bool narrow=ImGui::GetContentRegionAvail().x<font*33;
     if(narrow){
         if(ImGui::BeginCombo("##sections",info(index.page).title)){
-            for(const auto& item:Pages)if(index.has(item.page)&&ImGui::Selectable(item.title,index.page==item.page))index.visit(item.page);
+            for(const auto& item:Pages)if(index.has(item.page)){
+                if(ImGui::Selectable(item.title,index.page==item.page))index.visit(item.page);
+                if(item.description&&*item.description)hint(item.description);
+            }
             ImGui::EndCombo();
         }
+        hint("Switch to another settings page.");
     }else{
         ImGui::PushStyleColor(ImGuiCol_ChildBg,Ink);
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,ImVec2(font*.45f,font*.5f));

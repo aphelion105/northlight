@@ -290,11 +290,15 @@ void layerDiagnostics(float) {
         layerSettingsDirty = true;
         logf("LAYER debug view %d", view);
     }
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
+        ImGui::SetTooltip("Visualize internal Vulkan layer buffers (AO, depth, normals, masks, fog).");
     bool masks = layerDiag.masksApplied != 0;
     if (ImGui::Checkbox("Actor masks", &masks)) {
         layerDiag.masks = masks ? 1 : 0;
         layerSettingsDirty = true;
     }
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
+        ImGui::SetTooltip("Toggle actor mask generation used to separate characters from world effects.");
     static char hide[128] = {};
     if (ImGui::InputText("Hide classes", hide, sizeof hide, ImGuiInputTextFlags_EnterReturnsTrue)) {
         uint32_t mask = 0;
@@ -303,6 +307,8 @@ void layerDiagnostics(float) {
             layerSettingsDirty = true;
         } else logf("DRAWCLASS panel hide=%s has an unknown class", hide);
     }
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
+        ImGui::SetTooltip("Comma-separated draw class names to hide for debugging. Press Enter to apply.");
     ImGui::Text("Hidden class mask: 0x%llx", (unsigned long long)layerDiag.hideApplied.load());
     ImGui::TextDisabled("Edits here last until northlight.debug.ini changes.");
     const std::string accepted = layerAcceptedFamilies();
@@ -379,6 +385,8 @@ void layerLightEmitters(float scale) {
         statusError = !ok;
         statusLine = ok ? "Saved to northlight-light-overrides.json." : ("Save failed: " + err);
     }
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
+        ImGui::SetTooltip("Write all light emitter overrides to northlight-light-overrides.json.");
     ImGui::SameLine();
     if (ImGui::Button("Reload")) {
         std::string err;
@@ -395,6 +403,8 @@ void layerLightEmitters(float scale) {
         statusError = !ok;
         statusLine = ok ? "Reloaded northlight-light-overrides.json." : ("Reload failed: " + err);
     }
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
+        ImGui::SetTooltip("Reload overrides from northlight-light-overrides.json, discarding unsaved edits.");
     ImGui::SameLine();
     ImGui::BeginDisabled(storeCopy.empty());
     if (ImGui::Button("Reset all")) {
@@ -408,6 +418,8 @@ void layerLightEmitters(float scale) {
         statusLine = "Cleared all overrides (press Save JSON to persist).";
     }
     ImGui::EndDisabled();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip("Clear all light emitter overrides in memory. Press Save JSON to persist.");
     if (!statusLine.empty()) {
         ImGui::SameLine();
         if (statusError) ImGui::TextColored(ImVec4(1.f, .45f, .45f, 1.f), "%s", statusLine.c_str());
@@ -417,22 +429,36 @@ void layerLightEmitters(float scale) {
         ImGui::TextColored(ImVec4(1.f, .6f, .2f, 1.f), "Load warning: %s", loadError.c_str());
 
     ImGui::RadioButton("By object type", &mode, 0);
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
+        ImGui::SetTooltip("Group emitters by model or object type so edits apply to all matching lights.");
     ImGui::SameLine();
     ImGui::RadioButton("By instance", &mode, 1);
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
+        ImGui::SetTooltip("List individual placed and carried light instances.");
     ImGui::SameLine();
     ImGui::Checkbox("Nearby only", &nearbyOnly);
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
+        ImGui::SetTooltip("Show only light emitters within the specified distance from the camera.");
     if (nearbyOnly) {
         ImGui::SameLine();
         ImGui::SetNextItemWidth(76.f * scale);
         ImGui::DragFloat("##nearby-radius", &nearbyRadius, 1.f, 5.f, 160.f, "%.0f yd");
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
+            ImGui::SetTooltip("Maximum distance in yards from the camera when Nearby only is enabled.");
     }
     ImGui::SameLine();
     ImGui::Checkbox("Modified only", &modifiedOnly);
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
+        ImGui::SetTooltip("Show only light emitters that have custom overrides.");
 
     ImGui::SetNextItemWidth(std::max(180.f * scale, ImGui::GetContentRegionAvail().x - 54.f * scale));
     ImGui::InputTextWithHint("##light-filter", "Filter by name, path, UID, or hex ID...", filterText, sizeof filterText);
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
+        ImGui::SetTooltip("Filter light emitters by model name, path, instance UID, or hex ID.");
     ImGui::SameLine();
     if (ImGui::Button("Clear")) filterText[0] = '\0';
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
+        ImGui::SetTooltip("Clear the light emitter filter.");
 
     static const std::vector<NorthlightLocalLights::Light> noLights;
     const auto& placedLights = baseLights ? *baseLights : noLights;
@@ -600,6 +626,8 @@ void layerLightEmitters(float scale) {
                         nextOv.intensity = clampIntensity(intensityVal);
                         changed = true;
                     }
+                    if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
+                        ImGui::SetTooltip("Override the brightness multiplier for this light emitter type.");
 
                     ImGui::TableSetColumnIndex(3);
                     ImGui::SetNextItemWidth(-1.f);
@@ -608,6 +636,8 @@ void layerLightEmitters(float scale) {
                         nextOv.distance = clampDistance(distanceVal);
                         changed = true;
                     }
+                    if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
+                        ImGui::SetTooltip("Override the reach radius in yards for this light emitter type.");
 
                     ImGui::TableSetColumnIndex(4);
                     ImGui::BeginDisabled(!canSkipSelf);
@@ -632,6 +662,8 @@ void layerLightEmitters(float scale) {
                         changed = true;
                     }
                     ImGui::EndDisabled();
+                    if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled))
+                        ImGui::SetTooltip("Remove the custom override and restore this light type's default values.");
 
                     if (changed) {
                         std::lock_guard<std::mutex> lock(control.mutex);
@@ -780,9 +812,11 @@ void layerLightEmitters(float scale) {
                     bool changed = false;
                     Override nextOv = r.instanceOv;
                     // Carried lights get a new ID each time they come into view, so an instance edit could not be found again.
-                    const auto carriedTip = [&] {
-                        if (isCarried && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-                            ImGui::SetTooltip("Switch to By object type to edit carried lights. The game gives them no lasting ID.");
+                    const auto carriedTip = [&](const char* normalTip) {
+                        if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled))
+                            ImGui::SetTooltip("%s", isCarried
+                                ? "Switch to By object type to edit carried lights. The game gives them no lasting ID."
+                                : normalTip);
                     };
 
                     ImGui::TableSetColumnIndex(2);
@@ -794,7 +828,7 @@ void layerLightEmitters(float scale) {
                         changed = true;
                     }
                     ImGui::EndDisabled();
-                    carriedTip();
+                    carriedTip("Override the brightness multiplier for this light instance.");
 
                     ImGui::TableSetColumnIndex(3);
                     ImGui::BeginDisabled(isCarried);
@@ -805,7 +839,7 @@ void layerLightEmitters(float scale) {
                         changed = true;
                     }
                     ImGui::EndDisabled();
-                    carriedTip();
+                    carriedTip("Override the reach radius in yards for this light instance.");
 
                     ImGui::TableSetColumnIndex(4);
                     ImGui::BeginDisabled(!canSkipSelf);
@@ -830,6 +864,8 @@ void layerLightEmitters(float scale) {
                         changed = true;
                     }
                     ImGui::EndDisabled();
+                    if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled))
+                        ImGui::SetTooltip("Remove the custom override and restore this light instance's default values.");
 
                     if (changed) {
                         std::lock_guard<std::mutex> lock(control.mutex);
