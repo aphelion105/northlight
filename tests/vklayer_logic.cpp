@@ -352,7 +352,12 @@ static void frameWorldPasses(){
         ops.push_back(2);
         probe.beforeDraw(ui,ops.size());
         CHECK(probe.proposed&&probe.usable());
+        CHECK(probe.event==nlvk::WorldBoundary::Event::ClassUI);
         probe.beforeDraw(scene,ops.size());
+        CHECK(probe.event==nlvk::WorldBoundary::Event::LaterScene);
+        auto sky=scene;sky.cls=C::FixedFunction;sky.minDepth=sky.maxDepth=1;
+        probe.beforeDraw(sky,ops.size());
+        CHECK(probe.event==nlvk::WorldBoundary::Event::LaterSky);
         probe.finish(ops,true,false);
         CHECK(probe.uncertain&&!probe.usable()&&!probe.end);
         probe.begin(false,true,ops,state,false);
@@ -368,6 +373,7 @@ static void frameWorldPasses(){
         probe.begin(true,true,ops,state,true);
         auto unknown=ui;unknown.resolved=false;
         probe.beforeDraw(unknown,ops.size());
+        CHECK(probe.event==nlvk::WorldBoundary::Event::MissedUI);
         probe.finish(ops,true,true);
         CHECK(!probe.usable()&&!probe.proposed&&ops==state);
     }
@@ -397,6 +403,7 @@ static void frameWorldPasses(){
             CHECK(!probe.proposed);
             dynamic.beforeDraw(probe,C::Unknown,values,full,{1280,720},ops.size());
             CHECK(probe.proposed==(flags==0));
+            CHECK(probe.event==(flags?nlvk::WorldBoundary::Event::RejectedPair:nlvk::WorldBoundary::Event::ShaderPair));
             probe.begin(true,true,ops,state,false);
             fixed.beforeDraw(probe,C::UI,values,{}, {1280,720},ops.size());
             CHECK(probe.proposed);

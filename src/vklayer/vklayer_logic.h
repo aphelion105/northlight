@@ -584,6 +584,21 @@ inline bool worldSurfaceClass(DrawClass c){return c==DrawClass::Terrain||c==Draw
 
 // Diagnostic cursor into the existing primary journal. Never allow this proposal to drive a flush.
 struct WorldBoundary {
+    enum class Event {None,ClassUI,ShaderPair,LaterScene,LaterSky,MissedUI,RejectedPair,Unresolved,JournalGap};
+    Event event=Event::None;
+    const char* eventName() const {
+        switch(event){
+        case Event::ClassUI:return "proposal-ui-class";
+        case Event::ShaderPair:return "proposal-shader-pair";
+        case Event::LaterScene:return "later-scene";
+        case Event::LaterSky:return "later-sky";
+        case Event::MissedUI:return "missed-ui-class";
+        case Event::RejectedPair:return "rejected-shader-pair";
+        case Event::Unresolved:return "unresolved-state";
+        case Event::JournalGap:return "journal-gap";
+        default:return "none";
+        }
+    }
     struct Draw {
         DrawClass cls;
         uint64_t vertex,pixel;
@@ -593,7 +608,7 @@ struct WorldBoundary {
     bool collecting=false,world=false,uncertain=false,proposed=false;
     unsigned draws=0,worldDraws=0;
     size_t end=0,requiredEnd=0;
-    Draw candidate{};
+    Draw candidate{},observed{};
 
     template<class Op>
     void begin(bool evidence,bool complete,std::vector<Op>& ops,const std::vector<Op>& state,bool active){
@@ -604,15 +619,17 @@ struct WorldBoundary {
         if(!active)ops=state;
     }
     void beforeDraw(const Draw& d,size_t cursor){
+        event=Event::None;
         if(!collecting)return;
-        if(cursor<requiredEnd)uncertain=true;
+        observed=d;
+        if(cursor<requiredEnd){uncertain=true;event=Event::JournalGap;}
         const bool sky=d.minDepth==1&&d.maxDepth==1;
         const bool scene=sceneDrawClass(d.cls);
         if(proposed){
-            if(scene||sky)uncertain=true;
+            if(scene||sky){uncertain=true;event=sky?Event::LaterSky:Event::LaterScene;}
             return;
         }
-        if(!d.resolved||!d.vertex||!d.pixel)uncertain=true;
+        if(!d.resolved||!d.vertex||!d.pixel){uncertain=true;event=Event::Unresolved;}
         if(worldSurfaceClass(d.cls)&&d.fullViewport&&d.minDepth==0&&d.maxDepth<1&&d.maxDepth>0)
             world=true;
         // The observed shader pair is a clue, never sufficient evidence by itself.
@@ -620,12 +637,14 @@ struct WorldBoundary {
         if(world&&!scene&&d.fullViewport&&d.minDepth==0&&d.maxDepth==1&&
            (d.cls==DrawClass::UI||pair)&&d.resolved&&!d.depthTest&&!d.depthWrite&&!d.stencilTest){
             proposed=true;
+            event=d.cls==DrawClass::UI?Event::ClassUI:Event::ShaderPair;
             candidate=d;
             end=cursor;
             worldDraws=draws;
             return;
         }
-        if(d.cls==DrawClass::UI)uncertain=true;
+        if(d.cls==DrawClass::UI){uncertain=true;event=Event::MissedUI;}
+        else if(pair&&event==Event::None)event=Event::RejectedPair;
         if(scene||sky)requiredEnd=cursor+1;
         ++draws;
     }

@@ -6260,6 +6260,10 @@ void passEnded(Device* dev,VkCommandBuffer cb){
             if(pass.executes&&proof!=nlvk::WorldProof::None)l->boundaryWorld=pass.fb;
             if(l->boundary.collecting){
                 l->boundary.finish(l->ops,!l->broken&&!l->primaryBroken&&!l->boundaryStateLost,l->active);
+                if(NorthlightDiagnostics::enabled())
+                    NL_RECORD(cb,"WORLD_BOUNDARY end world=%d proposed=%d unsafe=%d broken=%d stateLost=%d",
+                              int(l->boundary.world),int(l->boundary.proposed),int(l->boundary.uncertain),
+                              int(l->broken||l->primaryBroken),int(l->boundaryStateLost));
                 if(l->boundary.world)l->boundaryWorld=pass.fb;
             }
         }
@@ -6791,6 +6795,17 @@ void prepareDrawDepth(Device* dev,VkCommandBuffer cb,bool nonempty){
     if(auto* l=replayListOf(cb);nonempty&&l&&l->boundary.collecting){
         l->boundaryPipeline.beforeDraw(l->boundary,boundClass,binding.values,l->boundaryViewport,
                                        l->boundaryExtent,l->ops.size());
+        const auto& b=l->boundary;
+        if(NorthlightDiagnostics::enabled()){
+            const auto& d=b.observed;
+            const auto& v=l->boundaryPipeline.dynamicViewport?l->boundaryViewport:l->boundaryPipeline.viewport;
+            NL_RECORD(cb,"WORLD_BOUNDARY %s world=%d unsafe=%d cursor=%zu shaders=%016llx/%016llx "
+                      "viewport=%.9g,%.9g,%.9g,%.9g target=%ux%u depth=%.9g..%.9g full=%d resolved=%d test=%d write=%d stencil=%d",
+                      b.eventName(),int(b.world),int(b.uncertain),l->ops.size(),
+                      (unsigned long long)d.vertex,(unsigned long long)d.pixel,v.x,v.y,v.width,v.height,
+                      l->boundaryExtent.width,l->boundaryExtent.height,d.minDepth,d.maxDepth,
+                      int(d.fullViewport),int(d.resolved),int(d.depthTest),int(d.depthWrite),int(d.stencilTest));
+        }
     }
     if(effect==boundPipeline)return;
     spellConsumerBind(dev,cb,effect);

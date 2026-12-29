@@ -87,7 +87,7 @@ See [pipeline binding lifetime](https://docs.vulkan.org/refpages/latest/refpages
   - *Done when* The mixed-pass regression fails first in `frameWorldPasses`, then the detector consistently includes intervening sky and stops before UI regardless of prior frames. Verify provisional journals capture pre-pass state, discard unconfirmed lists and flag uncertain coverage. Check resolved state before journalling each direct, indirect and count draw with water on and off. Binding state alone never triggers a decision.
   - *Commit* `Track current-frame Vulkan world draws before UI in diagnostics`
 
-- [ ] **1.2 Check UI and glow decisions against labelled captures** — §1 items 3–4 and gate, §3 item 3 evidence
+- [x] **1.2 Check UI and glow decisions against labelled captures** — §1 items 3–4 and gate, §3 item 3 evidence
   - *Done when* Record label availability and symbol build identity. Compare proposed boundaries, reasons, misses, unsafe cases and later world or sky draws against independent evidence across the full §1 scene matrix. Document whether the glow copy is identifiable before the transition and whether one primary command buffer covers the frame. Reject or refine false matches and misses before proceeding.
   - *Commit* `Verify Vulkan UI and glow boundaries against labelled captures`
 

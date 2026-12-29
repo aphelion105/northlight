@@ -1,0 +1,116 @@
+# Vulkan world and UI capture evidence
+
+**Decision for [task 1.2](../plans/vulkan/vulkan-world-ui-boundary.md)** — Reject the detector for rendering. It missed all eight live glow-off frames with visible UI. Keep diagnostics and repeat the gate after revising the detector. No tested rule identifies glow in time.
+
+## Client identity
+
+On 29 December the installed `D:\Games\wow64\WowClient64.exe` had PE timestamp
+`0x4a9c986e` and requested `WowClient64.pdb` with GUID
+`5eeeb07f-6ed2-33c2-f3ac-c1844aa08bb2`, age 22. The adjacent symbol file
+reported `b55394e0-cd79-44d6-ac4f-5f306587f54d`, age 321. Neither other
+PDB matched. No symbol names from those files were used.
+
+The executable contains the Vulkan debug messenger entry points but no
+command label or marker entry point names. The capture layer does not trace
+label calls. No independent client labels were available for this comparison.
+This check cannot exclude dynamically constructed names.
+
+## Historical observations at 2560 × 1440
+
+Line numbers refer to the [plan's local logs](../plans/vulkan/vulkan-world-ui-boundary.md#evidence).
+The candidate column gives the first matching draw command. Its count comes
+from the GPU and may be zero. The screen projection maps pixels into drawing
+coordinates with scale factors 2/2560 and 2/1440. The minimap uses a
+236 × 236 region at (2295, 37). Both clues occur **after** the candidate.
+
+| Glow | Present | Candidate | Screen projection | Minimap | Pass end |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Off | 1860 | 1281 | 1292 | 1319 | 1505 |
+| Off | 1861 | 2882 | 2893 | 2920 | 3106 |
+| Off | 4440 | 4774 | 4785 | 4812 | 4998 |
+| Off | 4441 | 6397 | 6408 | 6435 | 6621 |
+| On | 3540 | 938 | 947 | 971 | 1127 |
+| On | 3541 | 2882 | 2891 | 2915 | 3071 |
+
+With glow off, the depth range changes to 1–1 at line 4768 and a sky draw
+follows at 4770. A cut at the preceding model would lose it. No later
+scene-class draw or sky range appears between these candidates and pass end.
+This does not rule out misclassified draws.
+
+### Glow
+
+At lines 916 and 2860 a barrier prepares the colour image for a transfer
+read. A barrier orders image access and can change how the image will be
+used. The destination preparation, image copy (918 and 2862) and glow
+filters follow. No unique glow intent was established before the source
+transition. A readback or intermediate copy can start the same way. Reject
+the transition alone as a trigger and suppress an ambiguous frame when
+switching to current-frame decisions.
+
+### Command buffers
+
+Each present has **three primary command buffers** across two submissions.
+The first prepares resources, the second contains the world and UI sequence
+and calls secondary lists, and the third contains further work. For example,
+see glow off lines 971, 990 and 2517 and glow on lines 542, 561 and 2428.
+Only the narrower assumption that one primary contains the relevant draws
+holds in these samples. Do not treat completion of any primary as frame end.
+
+## Live comparison
+
+Local evidence is in `out/boundary-1.2/`. Each row covers two consecutive
+presents. The English scene labels come from the operator and nearby images,
+independently of the shader match. The image and trace requests can complete
+on different frames. A pre-effect image can omit UI when the client composites
+it later. The minimap and screen projection corroborate visible UI in the
+command stream. Neither gives an exact first-pixel label.
+
+| Scene and local image folder | Presents in first-run.log | Observation |
+| --- | --- | --- |
+| Before entering the world | 300–301 | Shader pair present, no world evidence or proposal. |
+| Stormwind canal, glow on, world1 | 3420–3421 | Copy at 1803/3442, then glow and minimap at 1866/3505. No proposal. The pre-effect image excludes the HUD. |
+| Same canal, glow off, world2 | 7560–7561 | Portrait, bars and minimap visible. Sky at 5648 before candidate 5652. Minimap at 5690/7282. Both missed. |
+| Camera turned, UI hidden, hidden | 14100–14101 | No minimap or proposal. The pair persists at 9558/10559 with full depth and tests off. Direct draws at 9561/9563 survive hiding the UI. |
+| Indoors after resize to 1024 × 768, menu | 29220–29221 | Building geometry at 12251, minimap at 12392/12829. Both summaries report no world evidence. |
+| Indoor Escape menu, escape | 43980–43981 | Menu, portrait and minimap visible. Minimap at 13609/14095. Again no world evidence or proposal. |
+
+All ten in-world frames used three primaries each. None logged an unsafe
+decision or a proposal. Consequently there was no proposed cut to check
+for later scene or sky draws. The two hidden frames rule out treating
+the pair and rounded depth settings as proof of a visible HUD. The six
+glow-off frames with visible UI were all missed. No rendering decisions
+were changed.
+
+The installed layer provided an independent combat reference in
+`combat/northlight.vulkan.log`, presents 9000–9001. The image shows a
+training dummy, nameplate, combat text and portraits. The minimap is at
+2228/2759. This build did not emit detector decisions.
+
+### Why the combat case fails
+
+The second diagnostic build records the exact viewport, resolved tests,
+shader identities and rejection reason before each observed draw.
+In `second-run.log`, presents 4740–4741 (`dummy`, glow off), the player
+attacked the same dummy. The image shows the nameplate, combat text and
+portraits. Minimap regions at 1230 and 1870 corroborate the HUD.
+
+- The viewport origin is **(0.4921875, 0.4921875)** for a 2560 × 1440
+  viewport on a 2560 × 1440 target (970, 1152, 1162). The old log rounded
+  this to (0, 0). The exact origin check in `BoundaryPipeline::beforeDraw`
+  reports `full=0` for both building geometry and UI. The pass therefore
+  ends with `world=0 proposed=0 unsafe=0` at 1513 and 2153. A zero unsafe
+  flag alone cannot certify coverage.
+- A screen projection at 1150 precedes a direct draw at 1153 using
+  `e120ca3e3ec4864a/dc13e2c02ff42deb`. The expected pair is rejected
+  at 1162, before an indirect draw. Accepting a subpixel offset alone
+  would still risk placing effects after screen content. The trace cannot
+  attribute a specific visible pixel to either command.
+- With glow restored (`dummy-glow`, presents 22440–22441), the source
+  transitions at 3005/3637 precede copies at 3007/3639, glow at 3028/3660
+  and minimaps at 3119/3751. Again, no distinguishing pre-transition
+  evidence was established. All four combat presents used three primaries,
+  with the relevant draws in the second. No proposal or unsafe flag fired.
+
+The scene matrix includes two different camera orientations, without
+frame-by-frame labels during continuous motion. These observations support
+rejection. They cannot validate a replacement or justify changing effect timing.
