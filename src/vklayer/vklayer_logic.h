@@ -581,6 +581,64 @@ inline bool sceneDrawClass(DrawClass c){
 }
 // Draws that only the world makes: menu scenes and portraits are models.
 inline bool worldSurfaceClass(DrawClass c){return c==DrawClass::Terrain||c==DrawClass::Wmo;}
+
+// Diagnostic cursor into the existing primary journal. Never allow this proposal to drive a flush.
+struct WorldBoundary {
+    struct Draw {
+        DrawClass cls;
+        uint64_t vertex,pixel;
+        float minDepth,maxDepth;
+        bool fullViewport,resolved,depthTest,depthWrite,stencilTest;
+    };
+    bool collecting=false,world=false,uncertain=false,proposed=false;
+    unsigned draws=0,worldDraws=0;
+    size_t end=0,requiredEnd=0;
+    Draw candidate{};
+
+    template<class Op>
+    void begin(bool evidence,bool complete,std::vector<Op>& ops,const std::vector<Op>& state,bool active){
+        *this={};
+        collecting=true;
+        world=evidence;
+        uncertain=!complete;
+        if(!active)ops=state;
+    }
+    void beforeDraw(const Draw& d,size_t cursor){
+        if(!collecting)return;
+        if(cursor<requiredEnd)uncertain=true;
+        const bool sky=d.minDepth==1&&d.maxDepth==1;
+        const bool scene=sceneDrawClass(d.cls);
+        if(proposed){
+            if(scene||sky)uncertain=true;
+            return;
+        }
+        if(!d.resolved||!d.vertex||!d.pixel)uncertain=true;
+        if(worldSurfaceClass(d.cls)&&d.fullViewport&&d.minDepth==0&&d.maxDepth<1&&d.maxDepth>0)
+            world=true;
+        // The observed shader pair is a clue, never sufficient evidence by itself.
+        const bool pair=d.vertex==0xf79e2d00f771063bull&&d.pixel==0xfa615b14d14ee601ull;
+        if(world&&!scene&&d.fullViewport&&d.minDepth==0&&d.maxDepth==1&&
+           (d.cls==DrawClass::UI||pair)&&d.resolved&&!d.depthTest&&!d.depthWrite&&!d.stencilTest){
+            proposed=true;
+            candidate=d;
+            end=cursor;
+            worldDraws=draws;
+            return;
+        }
+        if(d.cls==DrawClass::UI)uncertain=true;
+        if(scene||sky)requiredEnd=cursor+1;
+        ++draws;
+    }
+    bool usable() const {return world&&!uncertain;}
+    template<class Op>
+    void finish(std::vector<Op>& ops,bool complete,bool active){
+        collecting=false;
+        uncertain|=!complete||ops.size()<requiredEnd;
+        if(!proposed){end=ops.size();worldDraws=draws;}
+        if(!usable()){end=0;worldDraws=0;}
+        if(!active)ops.clear();
+    }
+};
 // How sure the layer is that a pass is the world, weakest first. fullTarget: it covers a whole SDR colour + sampled depth
 // framebuffer (shadow maps use another colour format).
 enum class WorldProof:uint8_t {None,Surfaces,Secondaries,Proven};

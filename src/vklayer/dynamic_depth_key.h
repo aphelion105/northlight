@@ -1,6 +1,7 @@
 #pragma once
 #include <vulkan/vulkan_core.h>
 #include <cstddef>
+#include <cmath>
 #include <optional>
 #include <vector>
 
@@ -66,6 +67,54 @@ inline uint32_t dynamicDepthMask(const VkPipelineDynamicStateCreateInfo* info) {
     if(info)for(uint32_t i=0;i<info->dynamicStateCount;++i)mask|=dynamicDepthBit(info->pDynamicStates[i]);
     return mask;
 }
+
+// Only the enable bits relevant to a UI proposal. Missing values stay unknown.
+struct BoundaryPipeline {
+    uint64_t vertex=0,pixel=0;
+    uint32_t fixed=0;
+    bool dynamicViewport=false;
+    VkViewport viewport{};
+    DynamicDepthValues enables{};
+
+    void capture(const VkGraphicsPipelineCreateInfo& info,uint32_t fixedMask){
+        fixed=fixedMask;
+        if(const auto* ds=info.pDepthStencilState){
+            if(fixed&DepthTest)enables.depthTest=ds->depthTestEnable;
+            if(fixed&DepthWrite)enables.depthWrite=ds->depthWriteEnable;
+            if(fixed&StencilTest)enables.stencilTest=ds->stencilTestEnable;
+            enables.valid=fixed;
+        }
+        if(const auto* states=info.pDynamicState)
+            for(uint32_t i=0;i<states->dynamicStateCount;++i){
+                const auto state=states->pDynamicStates[i];
+                if(state==VK_DYNAMIC_STATE_VIEWPORT_WITH_COUNT)return; // no count tracking
+                if(state==VK_DYNAMIC_STATE_VIEWPORT)dynamicViewport=true;
+            }
+        const auto* vp=info.pViewportState;
+        if(!vp||vp->viewportCount!=1){dynamicViewport=false;return;}
+        if(!dynamicViewport&&vp->pViewports)viewport=vp->pViewports[0];
+    }
+    DynamicDepthValues resolve(const DynamicDepthValues& dynamic) const {
+        auto result=enables;
+        result.valid|=dynamic.valid&~fixed;
+        if(!(fixed&DepthTest))result.depthTest=dynamic.depthTest;
+        if(!(fixed&DepthWrite))result.depthWrite=dynamic.depthWrite;
+        if(!(fixed&StencilTest))result.stencilTest=dynamic.stencilTest;
+        return result;
+    }
+    template<class Probe,class Class>
+    void beforeDraw(Probe& probe,Class cls,const DynamicDepthValues& values,const VkViewport& current,
+                    VkExtent2D extent,size_t cursor) const {
+        const auto& v=dynamicViewport?current:viewport;
+        const auto state=resolve(values);
+        const uint32_t required=DepthTest|StencilTest|DepthWrite;
+        const bool known=(state.valid&required)==required&&v.width>0&&v.height!=0;
+        const bool full=v.x==0&&v.width==extent.width&&std::abs(v.height)==extent.height&&
+                        v.y==(v.height<0?-v.height:0);
+        probe.beforeDraw({cls,vertex,pixel,v.minDepth,v.maxDepth,full,known,
+                          state.depthTest!=0,state.depthWrite!=0,state.stencilTest!=0},cursor);
+    }
+};
 
 inline std::vector<VkDynamicState> withoutDepth(const VkPipelineDynamicStateCreateInfo* info) {
     std::vector<VkDynamicState> states;

@@ -309,6 +309,106 @@ static void worldProof(){
 static void frameWorldPasses(){
     using A=nlvk::FrameWorldPasses::Action;
     const std::uintptr_t cb=0x8d0;
+    {   // The same inline model, sky, UI sequence follows either an overlay or a scene tail.
+        nlvk::FrameWorldPasses f;
+        for(bool previousScene:{false,true,false,true}){
+            f.end(cb,true,true,false,0,0);
+            f.begin(cb,true,true);
+            f.end(cb,true,false,true,previousScene?1:0,0);
+            f.finish(cb);
+            f.end(cb,true,true,false,0,0);
+            f.begin(cb,true,true);
+            using C=nlvk::DrawClass;
+            nlvk::WorldBoundary probe;
+            std::vector<int> ops,state{1,2,3,4};
+            probe.begin(true,true,ops,state,false);
+            CHECK(ops==state&&!probe.proposed);
+            probe.beforeDraw({C::Model,1,2,0,.94f,true,true,true,true,false},ops.size());
+            ops.push_back(5);
+            probe.beforeDraw({C::Unknown,3,4,1,1,true,true,false,false,false},ops.size());
+            ops.push_back(6);
+            probe.beforeDraw({C::UI,5,6,0,1,true,true,false,false,false},ops.size());
+            f.end(cb,true,false,true,1,1);
+            probe.finish(ops,true,false);
+            CHECK(probe.usable()&&probe.proposed&&probe.end==6);
+            CHECK(ops.empty());
+            const unsigned worldDraws=probe.worldDraws;
+            CHECK(worldDraws==2); // include sky, exclude UI
+            f.finish(cb);
+        }
+    }
+    {
+        using C=nlvk::DrawClass;
+        nlvk::WorldBoundary probe;
+        std::vector<int> ops,state{1};
+        const nlvk::WorldBoundary::Draw scene{C::Terrain,1,2,0,.94f,true,true,true,true,false};
+        const nlvk::WorldBoundary::Draw ui{C::UI,3,4,0,1,true,true,false,false,false};
+        probe.begin(false,true,ops,state,false);
+        probe.beforeDraw(ui,ops.size());
+        probe.finish(ops,true,false);
+        CHECK(!probe.usable()&&!probe.proposed&&ops.empty());
+        probe.begin(false,true,ops,state,false);
+        probe.beforeDraw(scene,ops.size());
+        ops.push_back(2);
+        probe.beforeDraw(ui,ops.size());
+        CHECK(probe.proposed&&probe.usable());
+        probe.beforeDraw(scene,ops.size());
+        probe.finish(ops,true,false);
+        CHECK(probe.uncertain&&!probe.usable()&&!probe.end);
+        probe.begin(false,true,ops,state,false);
+        probe.beforeDraw(scene,ops.size()); // the client draw was skipped instead of journalled
+        probe.beforeDraw(ui,ops.size());
+        probe.finish(ops,true,false);
+        CHECK(probe.uncertain&&!probe.usable()&&!probe.end);
+        probe.begin(true,false,ops,state,false);
+        probe.beforeDraw(ui,ops.size());
+        probe.finish(ops,true,false);
+        CHECK(!probe.usable()&&!probe.end);
+        ops=state;
+        probe.begin(true,true,ops,state,true);
+        auto unknown=ui;unknown.resolved=false;
+        probe.beforeDraw(unknown,ops.size());
+        probe.finish(ops,true,true);
+        CHECK(!probe.usable()&&!probe.proposed&&ops==state);
+    }
+    {
+        using C=nlvk::DrawClass;
+        nlvk::WorldBoundary probe;
+        std::vector<int> ops,state{1};
+        const VkViewport full{0,0,1280,720,0,1};
+        VkPipelineViewportStateCreateInfo vp{};
+        vp.viewportCount=1;vp.pViewports=&full;
+        VkPipelineDepthStencilStateCreateInfo ds{};
+        VkGraphicsPipelineCreateInfo info{};
+        info.pViewportState=&vp;info.pDepthStencilState=&ds;
+        constexpr auto bits=nlvk::DepthTest|nlvk::DepthWrite|nlvk::StencilTest;
+        nlvk::BoundaryPipeline fixed{1,2};
+        fixed.capture(info,bits);
+        const VkDynamicState viewport=VK_DYNAMIC_STATE_VIEWPORT;
+        VkPipelineDynamicStateCreateInfo states{};
+        states.dynamicStateCount=1;states.pDynamicStates=&viewport;
+        info.pDynamicState=&states;
+        nlvk::BoundaryPipeline dynamic{0xf79e2d00f771063bull,0xfa615b14d14ee601ull};
+        dynamic.capture(info,0);
+        for(unsigned flags=0;flags<8;++flags){
+            nlvk::DynamicDepthValues values;
+            values.valid=bits;values.depthTest=flags&1;values.depthWrite=(flags>>1)&1;values.stencilTest=flags>>2;
+            probe.begin(true,true,ops,state,false);
+            CHECK(!probe.proposed);
+            dynamic.beforeDraw(probe,C::Unknown,values,full,{1280,720},ops.size());
+            CHECK(probe.proposed==(flags==0));
+            probe.begin(true,true,ops,state,false);
+            fixed.beforeDraw(probe,C::UI,values,{}, {1280,720},ops.size());
+            CHECK(probe.proposed);
+        }
+        probe.begin(true,true,ops,state,false);
+        dynamic.beforeDraw(probe,C::UI,{},full,{1280,720},ops.size());
+        CHECK(probe.uncertain&&!probe.proposed);
+        nlvk::DynamicDepthValues off;off.valid=bits;
+        probe.begin(true,true,ops,state,false);
+        dynamic.beforeDraw(probe,C::Unknown,off,full,{1920,1080},ops.size());
+        CHECK(!probe.proposed);
+    }
     // Captures 2-4 (layout A): 750 inline (terrain) > 2d0 secondaries > 2d0 secondaries (models, sky) > 2d0 inline world
     // tail (models, particles) > barrier to transfer + blit > glow passes on other framebuffers > 2d0 inline (glow
     // composite + UI) > the swapchain pass. Returns the effects runs (Flush, Reinject) of one frame.

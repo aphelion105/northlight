@@ -117,6 +117,12 @@ struct ReplayOp {
 };
 struct QuestCullInput;
 struct ReplayList {
+    nlvk::WorldBoundary boundary;
+    nlvk::BoundaryPipeline boundaryPipeline;
+    VkViewport boundaryViewport{};
+    VkExtent2D boundaryExtent{};
+    VkFramebuffer boundaryWorld{};
+    bool boundaryStateLost=false;
     bool active=false,broken=false;std::vector<ReplayOp> ops;
     bool oneTime=false;
     unsigned actorDraws=0,grassDraws=0,terrainDraws=0,nameDraws=0,skyLayerDraws=0,skyFlashDraws=0,felDraws=0,sceneDraws=0;   // sceneDraws: nlvk::sceneDrawClass
