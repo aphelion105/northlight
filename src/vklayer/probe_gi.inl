@@ -200,10 +200,10 @@ bool solve(nlvk::ProbeGi& gi,Worker& w,const nlvk::ProbeGi::Request& r,std::atom
         if(!r.measure.id)return;
         const unsigned long long traced=totals.probes[0]+totals.probes[1];
         const auto average=[&](unsigned i){return totals.probes[i]?double(totals.solveNs[i])/1e6/double(totals.probes[i]):0.;};
-        logf("LOCALPROBEGI measure request=%llu %s%s new=%u traced=%llu relit=%llu eligibleRays=%llu pass=%.1fms "
+        logf("LOCALPROBEGI measure %s %s%s new=%u traced=%llu relit=%llu eligibleRays=%llu pass=%.1fms "
              "timed probes=%llu solve=%.3fms firstHit=%.3fms per probe, control probes=%llu solve=%.3fms per probe, "
              "cancellations=%u geometryReplacements=%u",
-             (unsigned long long)r.measure.id,outcome,newProbes?"":" (cache reuse only)",newProbes,traced,
+             nlvk::measureIds(r.measure.id,tag).c_str(),outcome,newProbes?"":" (cache reuse only)",newProbes,traced,
              (unsigned long long)(newProbes>traced?newProbes-traced:0),(unsigned long long)totals.eligibleRays.load(),
              double(nlvk::FramePacing::nowNs()-passStart)/1e6,(unsigned long long)totals.probes[1].load(),average(1),
              totals.probes[1]?double(totals.hitNs)/1e6/double(totals.probes[1]):0.,

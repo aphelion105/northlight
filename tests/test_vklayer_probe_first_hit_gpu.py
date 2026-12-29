@@ -2,7 +2,9 @@
 # northlight-test: requires=windows-exe,zig,vulkan,ray-query timing prebuild slow
 """Hardware first hits (probe_first_hit.comp, probe_first_hit.h) against the CPU solver in world_gi.cpp.
 
-Every accepted ray and every finished probe must match the CPU bit for bit. Timings are reported, not asserted.
+Every accepted ray and every finished probe must match the CPU bit for bit. The one exception is a ray aimed at an
+edge that also grazes the triangle's plane (see ProbeHitMargin): those are counted, and only a few may differ.
+Timings are reported, not asserted.
 The recorded workloads need the client's world cache and are left out without it.
 """
 import argparse
@@ -72,4 +74,4 @@ vk_validation.check_logs(logs)
 (out/'report.txt').write_text(''.join(report))
 (out/'validation.json').write_text(json.dumps(dict(pass_=True, runs=args.runs, rays=args.rays, bounces=args.bounces,
                                                    workloads=bool(cache)), indent=2)+'\n')
-print('PROBE_FIRST_HIT_GPU_PASS: accepted hits and lighting match the CPU exactly')
+print('PROBE_FIRST_HIT_GPU_PASS: accepted hits and lighting match the CPU, apart from the GRAZING edge rays counted above')

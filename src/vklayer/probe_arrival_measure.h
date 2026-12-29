@@ -1,6 +1,7 @@
 #pragma once
 // Which frame first draws a measured request's probes. Kept free of Vulkan for tests/vklayer_logic.cpp.
 #include <cstdint>
+#include <string>
 
 namespace nlvk {
 // Carried from the request into each publication. id 0: not measured.
@@ -14,6 +15,11 @@ struct ProbeArrivalTag {
 // that no frame has drawn yet. Once the cache was cleared, a completed measurement has nothing left to deliver.
 inline ProbeArrivalTag continueArrival(const ProbeArrivalTag& previous,const ProbeArrivalTag& next,bool sameSolve,bool cacheKept){
     return next.id&&sameSolve&&previous.id&&(cacheKept||!previous.complete)?previous:next;
+}
+
+// Log fields that match a solve's cost to its arrival lines, which carry the predecessor's id after a takeover.
+inline std::string measureIds(uint64_t request,const ProbeArrivalTag& tag){
+    return "request="+std::to_string(request)+" arrival="+std::to_string(tag.id);
 }
 
 // Render thread: feed it the tag of every publication that reaches the atlas.

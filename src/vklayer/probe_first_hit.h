@@ -139,7 +139,8 @@ inline bool packProbeHitRays(const ProbeHitScene& scene,NorthlightGI::Vec3 posit
     return true;
 }
 
-// True when `hit` is exactly what BVH::trace would return. Otherwise the ray needs that trace.
+// True when `hit` is what BVH::trace would return, bit for bit. Otherwise the ray needs that trace.
+// The grazing rays described at ProbeHitMargin can return true with another triangle or a miss.
 inline bool readProbeHit(const NorthlightGI::BVH& bvh,const ProbeHitScene& scene,NorthlightGI::Vec3 origin,
                          NorthlightGI::Vec3 direction,float reach,const ProbeHitResult& result,NorthlightGI::RayHit& hit){
     hit={};

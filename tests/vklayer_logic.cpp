@@ -3020,6 +3020,9 @@ static void probeGiMeasurement(){
     CHECK(late.consume(continueArrival(tag,next,true,true))==ProbeArrival::Distant);
     CHECK(continueArrival(tag,next,true,false).id==5);      // complete, but the probes have to be solved again
     CHECK(continueArrival(unfinished,next,true,false).id==4);
+    // The cost line names its own solve and the arrival lines it belongs to.
+    CHECK(nlvk::measureIds(next.id,continueArrival(unfinished,next,true,true))=="request=5 arrival=4");
+    CHECK(nlvk::measureIds(next.id,next)=="request=5 arrival=5");
 
 #ifdef NORTHLIGHT_PROBE_MEASURE
     using namespace NorthlightGI;
