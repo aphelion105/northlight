@@ -82,15 +82,14 @@ public:
     ~CpuFamilyScope(){if(clock_)clock_->change(previous_,name_);}
 };
 
-struct EffectCpuCosts {
-    double totalMs=0;
-    FamilyTimes byFamilyMs{};
+struct EffectCpuCosts:FamilyCosts {
+    EffectCpuCosts():FamilyCosts(0){}
 };
 inline EffectCpuCosts takeCpuCosts(FamilyCpuTotals& totals){
     EffectCpuCosts costs;
     for(unsigned i=0;i<FamilyCostCount;++i){
-        costs.byFamilyMs[i]=double(totals[i].exchange(0,std::memory_order_relaxed))*1e-6;
-        costs.totalMs+=costs.byFamilyMs[i];
+        const auto ns=totals[i].exchange(0,std::memory_order_relaxed);
+        if(ns>0)costs.add(Family(i),double(ns)*1e-6);
     }
     return costs;
 }

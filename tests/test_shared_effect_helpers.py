@@ -13,6 +13,7 @@ from scripts.shaders.shader_sources import source_hashes
 
 linked = (fp.SCRIPTS / "integrations/wowdecomp/northlight-x64.patch").read_text(encoding="utf-8")
 paths = ("WoW/Source/WorldClient/Northlight/VulkanEffects.cpp",
+         "WoW/Source/WorldClient/Northlight/VulkanHdr.cpp",
          "WoW/Source/WorldClient/Northlight/VulkanProbes.cpp",
          "WoW/Source/WorldClient/Northlight/VulkanStaticSun.cpp",
          "WoW/Source/WorldClient/Northlight/VulkanPointLights.cpp",
@@ -31,6 +32,10 @@ def consumers(symbol, *files):
         assert symbol in source, f"{name} must use {symbol}"
 
 
+for helper in ("meterScene(", "decodeRows(", "adaptation(", "presentation(", "Layout::compact(",
+               "Layout::reduced(", "NorthlightBloom::useWide(", ".horizontal(", ".vertical("):
+    consumers(helper, "hdr_frame.h", "d3d11_hdr.h", "VulkanHdr.cpp", "stock_hdr_world.inl")
+consumers("uiRow(", "hdr_frame.h", "d3d11_hdr.h")
 consumers("NorthlightCaustics::cloudGain(", "world_renderer.h", "d3d11_water.h", "VulkanEffects.cpp")
 consumers("NorthlightCaustics::cloudTransmission(", "sky_clouds.inl")
 consumers("NorthlightHeat::Frame", "world_renderer.h", "d3d11_addon.cpp", "heat_shimmer.inl", "VulkanEffects.cpp")

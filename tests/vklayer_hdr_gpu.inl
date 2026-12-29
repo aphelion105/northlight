@@ -206,7 +206,7 @@ struct StockHdrFixture {
             }
             if (i == 3) {
                 if (mode == NativeUi) rows[0][0] = !std::strcmp(reference, "ui") ? 2.f : 1.f;
-                else if (mode == StockResolve) rows[0][0] = 1.f; // Recover the HDR composite after the SDR pass.
+                else if (mode == StockResolve) rows[0][0] = rows[0][1] = 1.f; // Restore HDR behind a name mask.
                 else if (mode != LegacyLayer) {
                     rows[0][0] = 2.5f;
                     rows[0][1] = mode == StockWorld ? 1.f : 0.f;
@@ -267,7 +267,18 @@ struct StockHdrFixture {
         geometry(cb, Emission, {{-.4f, -.6f, .4f, .65f}, {1.8f, .55f, .22f, 0.f}, 0.f});
         vkCmdEndRenderPass(cb);
         begin(cb, Graded);
-        fullscreen(cb, Grade, 1);
+        if (mode == StockResolve) {
+            // Reuse the otherwise idle graded target for the inverse glyph alpha.
+            auto mask = [&](uint32_t x, uint32_t width, float keep) {
+                VkClearAttachment value{VK_IMAGE_ASPECT_COLOR_BIT, 0, {}};
+                value.clearValue.color.float32[0] = keep;
+                const VkClearRect region{{{int32_t(x), 0}, {width, H}}, 0, 1};
+                vkCmdClearAttachments(cb, 1, &value, 1, &region);
+            };
+            mask(0, W, 1.f);
+            mask(W*3/10, W/10, 0.f);
+            mask(W*6/10, W/10, .5f);
+        } else fullscreen(cb, Grade, 1);
         vkCmdEndRenderPass(cb);
         begin(cb, Interface);
         fullscreen(cb, Copy, 2);
@@ -281,6 +292,9 @@ struct StockHdrFixture {
         } else if (mode == StockResolve) {
             // Late SDR attenuation over only the centre of the much larger FP16 emitter.
             geometry(cb, Ui, {{-.2f, -.25f, .20f, .25f}, {.4f, .4f, .4f, .6f}, 0.f});
+            // Identical white pixels carry different transmission, independent of destination alpha.
+            geometry(cb, Ui, {{-.4f, -.25f, -.2f, .25f}, {1.f, 1.f, 1.f, .6f}, 0.f});
+            geometry(cb, Ui, {{.2f, -.25f, .4f, .25f}, {1.f, 1.f, 1.f, .6f}, 0.f});
         } else {
             // The final stock proxy already contains the blended UI. Preserve its own alpha.
             geometry(cb, Ui, {{-.2f, -.25f, .20f, .25f}, {1.f, .2f, .6f, .6f}, 0.f});

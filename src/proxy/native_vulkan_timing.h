@@ -35,7 +35,7 @@ inline constexpr auto vulkanTimingLabels=[] {
         {S::HorizonHaze,F::Sky,"horizon-haze","Horizon haze"},
         {S::RegionalFog,F::Fog,"regional-fog","Regional fog"},
         {S::LocalFog,F::Fog,"local-fog","Lamp fog"},
-        {S::HdrBloom,F::AoBloom,"hdr-bloom","HDR bloom"},
+        {S::HdrBloom,F::Hdr,"hdr-bloom","HDR bloom"},
         {S::HdrGrade,F::Hdr,"hdr-grade","HDR grading and bloom composite"},
         {S::HdrAppearance,F::Sky,"hdr-appearance","Regional colour grading"},
         {S::HdrInterface,F::Hdr,"hdr-interface","HDR interface and presentation"},
@@ -51,26 +51,24 @@ inline void publishVulkanCosts(NorthlightPerformance::Frame& frame,const VulkanE
     namespace P=NorthlightPerformance;
     P::EffectCpuCosts cpu;
     P::EffectGpuCosts gpu;
-    cpu.totalMs=timing.cpuMs;
-    gpu.totalMs=timing.gpuMs;
-    cpu.byFamilyMs.fill(-1);
-    gpu.byFamilyMs.fill(-1);
-    const bool cpuReady=timing.serial&&cpu.totalMs>=0;
-    const bool gpuReady=timing.serial&&gpu.totalMs>=0;
-    const auto charge=[](double& total,double ms){total=std::max(0.0,total)+ms;};
-    double measuredCpu=0,measuredGpu=0;
+    const bool cpuReady=timing.serial&&P::EffectDetails::valid(timing.cpuMs);
+    const bool gpuReady=timing.serial&&P::EffectDetails::valid(timing.gpuMs);
     for(const auto& label:vulkanTimingLabels){
         const auto& stage=timing.stages[unsigned(label.stage)];
         if(!stage.intervals)continue;
-        const auto index=unsigned(label.family);
-        if(cpuReady){charge(cpu.byFamilyMs[index],stage.cpuMs);measuredCpu+=stage.cpuMs;}
-        if(gpuReady){charge(gpu.byFamilyMs[index],stage.gpuMs);measuredGpu+=stage.gpuMs;}
+        if(cpuReady)cpu.add(label.family,stage.cpuMs);
+        if(gpuReady)gpu.add(label.family,stage.gpuMs);
         frame.details.add(label.family,label.name,cpuReady?stage.cpuMs:-1,gpuReady?stage.gpuMs:-1);
     }
-    // The total is authoritative, including any intervals without a stage.
-    constexpr auto other=unsigned(P::Family::Other);
-    if(cpuReady&&cpu.totalMs-measuredCpu>1e-6)charge(cpu.byFamilyMs[other],cpu.totalMs-measuredCpu);
-    if(gpuReady&&gpu.totalMs-measuredGpu>1e-6)charge(gpu.byFamilyMs[other],gpu.totalMs-measuredGpu);
+    // Preserve the host totals and expose intervals without an explicit stage.
+    const auto remainder=[](P::FamilyCosts& costs,double total){
+        const double ms=total-std::max(0.,costs.totalMs);
+        if(ms>1e-6)costs.add(P::Family::Other,ms);
+        costs.totalMs=total;
+        return ms>1e-6?ms:-1.;
+    };
+    frame.details.add(P::Family::Other,"Shared frame work",cpuReady?remainder(cpu,timing.cpuMs):-1,
+                      gpuReady?remainder(gpu,timing.gpuMs):-1);
     P::setFamilyCosts(frame,cpuReady?&cpu:nullptr,gpuReady?&gpu:nullptr);
 }
 }

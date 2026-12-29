@@ -129,7 +129,9 @@ public:
         out=copy.read();return true;
     }
     bool graph(uintptr_t owner,Timing& out){std::unique_lock<std::mutex> lock(mutex_,std::try_to_lock);if(!lock||owner_!=owner)return false;history_.graph(out);return true;}
-    void reset(uintptr_t owner){std::unique_lock<std::mutex> lock(mutex_,std::try_to_lock);if(lock&&owner_==owner)history_.reset();}
+    // Reset is an explicit user action. A concurrent sample may be dropped
+    // by publish(), but must never cause the reset itself to be dropped.
+    void reset(uintptr_t owner){std::lock_guard<std::mutex> lock(mutex_);if(owner_==owner)history_.reset();}
 };
 inline Store& store(){static Store value;return value;}
 }

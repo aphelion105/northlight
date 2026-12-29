@@ -538,10 +538,27 @@ static void checkHdrPipeline(){
     view.map="Kalimdor";view.x=NAN;assert(!view.valid()&&camera.cut(view));
     Controls controls;
     float timing[4],limits[4];
-    adaptation(controls,100,.27f,true,false,timing,limits);
-    assert(timing[0]==60&&timing[3]==.27f&&limits[2]==0);
-    adaptation(controls,NAN,NAN,true,false,timing,limits);
-    assert(timing[0]==0&&timing[3]==ReferenceGrey);
+    assert(adaptation(controls,1.99f,.27f,true,false,timing,limits));
+    assert(timing[0]==1.99f&&timing[3]==.27f&&limits[2]==0);
+    for(float elapsed:{2.f,100.f,-.01f,NAN}){
+        assert(!adaptation(controls,elapsed,NAN,true,false,timing,limits));
+        assert(timing[0]==0&&timing[3]==ReferenceGrey&&limits[2]==1);
+    }
+    float row[4];
+    for(bool encoded:{true,false}){
+        unsigned calls=0;
+        const bool ok=meterScene(row,encoded,[&](unsigned stage,unsigned side){
+            assert(stage==calls++&&side==(stage==0?64:stage==1?8:1));
+            assert(row[0]==(stage==0?0:stage==1?1.f/64:1.f/8)&&row[1]==row[0]);
+            assert(row[2]==float(encoded)&&row[3]==0);
+            return stage!=1||encoded;
+        });
+        assert(ok==encoded&&calls==(encoded?3:2));
+    }
+    const auto compact=NorthlightBloom::Layout::compact(639,1);
+    assert(compact.width==319&&compact.height==1);
+    compact.horizontal(row,639);assert(row[0]==2.f/639&&!row[1]&&!row[2]&&!row[3]);
+    compact.vertical(row);assert(!row[0]&&row[1]==1&&row[2]==1&&!row[3]);
     adaptation(controls,1,.18f,false,false,timing,limits);
     assert(timing[0]==0&&limits[2]==1);
     adaptation(controls,1,.18f,true,true,timing,limits);

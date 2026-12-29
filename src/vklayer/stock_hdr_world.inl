@@ -38,34 +38,36 @@ struct Passes {
         return hostDraw(dev,cb,f,pass,nlvk::Family::Hdr);
     }
     const HostTarget* measure(const HostTarget& input,bool encoded){
-        auto* meter=target("hdr meter",MeterSide,MeterSide);
-        auto* reduced=target("hdr reduced",ReduceSide,ReduceSide);
-        auto* result=target("hdr statistics",1,1);
-        meterRow(rows[2],encoded);
-        if(!draw(encoded?"hdr meter":"hdr exposure meter",nlvk::hdrMeter(),meter,input))return nullptr;
-        meterRow(rows[2],encoded,MeterSide);
-        if(!draw(encoded?"hdr reduce":"hdr exposure reduce",nlvk::hdrReduceLinear(),reduced,*meter))return nullptr;
-        meterRow(rows[2],encoded,ReduceSide);
-        return draw(encoded?"hdr statistics":"hdr exposure statistics",nlvk::hdrReduceLinear(),result,*reduced)?result:nullptr;
+        const char* names[]={"hdr meter","hdr reduced","hdr statistics"};
+        const char* legacy[]={"hdr meter","hdr reduce","hdr statistics"};
+        const char* exposure[]={"hdr exposure meter","hdr exposure reduce","hdr exposure statistics"};
+        const auto* source=&input;
+        const bool ok=meterScene(rows[2],encoded,[&](unsigned stage,unsigned side){
+            auto* out=target(names[stage],side,side);
+            if(!draw(encoded?legacy[stage]:exposure[stage],stage?nlvk::hdrReduceLinear():nlvk::hdrMeter(),out,*source))return false;
+            source=out;
+            return true;
+        });
+        return ok?source:nullptr;
     }
     bool decode(const HostTarget& scene,const HostTarget* out,float expansion){
         const auto* stats=expansion>0?measure(scene,true):nullptr;
-        rows[2][0]=0;rows[2][1]=1;rows[2][2]=0;rows[2][3]=stats?expansion:0;
-        rows[7][0]=1.f/scene.w;rows[7][1]=1.f/scene.h;
+        decodeRows(rows[2],rows[7],stats?expansion:0,scene.w,scene.h);
         return draw("hdr decode",nlvk::hdrDecodeWorld(),out,scene,nullptr,stats);
     }
-    bool resolve(const HostTarget& scene,const HostTarget& light,const HostTarget* out){
+    bool resolve(const HostTarget& scene,const HostTarget& light,const HostTarget* out,const HostTarget* names=nullptr){
         HostPass p;
         p.name=out?"hdr restore light":"hdr stock colour";
         p.code=stock_hdr_resolve_frag_spv;p.bytes=sizeof stock_hdr_resolve_frag_spv;p.target=out;
         p.textures[0]={scene.view};p.textures[1]={light.view};
-        rows[0][0]=out?1.f:0.f;p.rows=rows;p.rowCount=1;
+        p.textures[2]={names?names->view:scene.view};
+        rows[0][0]=out?1.f:0.f;rows[0][1]=names?1.f:0.f;p.rows=rows;p.rowCount=1;
         return hostDraw(dev,cb,f,p,nlvk::Family::Hdr);
     }
     const HostTarget* bloom(const HostTarget& scene,const Controls& controls,NorthlightBloom::Layout& halo){
         if(controls.bloom<=0)return nullptr;
-        const auto w=f.world.key.w,h=f.world.key.h;
-        if(controls.wideBloom){
+        const auto w=scene.w,h=scene.h;
+        if(NorthlightBloom::useWide(controls.bloom,controls.wideBloom)){
             const auto layout=NorthlightBloom::Layout::reduced(w,h);
             const auto [sw,sh]=layout;
             auto* x=target("hdr wide horizontal",sw,h);
@@ -78,12 +80,13 @@ struct Passes {
                 if(draw("hdr wide resolve",nlvk::hdrBloomWideResolve(),glow,*y)){halo=layout;return glow;}
             }
         }
-        const unsigned bw=std::max(1u,w/2),bh=std::max(1u,h/2);
+        const auto compact=NorthlightBloom::Layout::compact(w,h);
+        const auto [bw,bh]=compact;
         auto* x=target("hdr horizontal",bw,bh);
         auto* y=target("hdr vertical",bw,bh);
-        rows[2][0]=2.f/w;rows[2][1]=0;
+        compact.horizontal(rows[2],w);
         if(!draw("hdr horizontal",nlvk::hdrBloomHorizontal(),x,scene))return nullptr;
-        rows[2][0]=0;rows[2][1]=1.f/bh;
+        compact.vertical(rows[2]);
         return draw("hdr vertical",nlvk::hdrBloomVertical(),y,*x)?y:nullptr;
     }
 };
@@ -114,12 +117,13 @@ const HostTarget* composite(Passes& p,const WorldLightingFrame& lighting,const H
 
 bool display(Passes& p,const HostTarget& proxy,float displayPeak,const StockHdrRecording& record);
 
-void capture(Passes& p,const nlvk::FrameState& state,const float nightAmbient[3],const HostTarget* lighting){
+void capture(Passes& p,const nlvk::FrameState& state,const float nightAmbient[3],const HostTarget* lighting,
+             const HostTarget* restoredNames){
     const auto& w=p.f.world;
     auto* pair=images(p.dev,w.key.w,w.key.h,w.colorFormat);
     if(!pair||!hostSceneCopy(p.dev,p.cb,p.f,nlvk::Family::Hdr,"","hdr before interface",&pair->reference))return;
     if(lighting){
-        if(!p.resolve(pair->reference,*lighting,&pair->linear))return;
+        if(!p.resolve(pair->reference,*lighting,&pair->linear,restoredNames))return;
     }else if(!p.decode(pair->reference,&pair->linear,Controls(settings()).legacyExpansion))return;
 
     StockHdrRecording record;
@@ -205,8 +209,8 @@ const HostTarget* adapt(Passes& p,const Controls& controls,const StockHdrRecordi
         next=hostDeviceTarget(p.dev,hdr.exposure[hdr.index^1],1,1,Format);
     }
     const auto now=GetTickCount64();
-    const bool ready=hdr.updated!=0&&now-hdr.updated<2000;
-    adaptation(controls,float(now-hdr.updated)*.001f,view.reference,ready,hdr.previous.cut(view),p.rows[3],p.rows[4]);
+    const bool ready=adaptation(controls,float(now-hdr.updated)*.001f,view.reference,hdr.updated!=0,
+                                hdr.previous.cut(view),p.rows[3],p.rows[4]);
     if(!p.draw("hdr adapt",nlvk::hdrAdapt(),next,*stats,ready?&hdr.exposure[hdr.index]:stats))return nullptr;
     hdr.pending=now;
     return next;

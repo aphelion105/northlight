@@ -28,7 +28,7 @@ class FamilyProfile {
         Range ranges[Capacity];
         unsigned count=0;
         std::array<Count,NorthlightPerformance::FamilyCostCount> perFamily{};
-        bool partial=false;
+        bool partial=false,eligible=true;
     };
     Microsoft::WRL::ComPtr<ID3D11DeviceContext> context_;
     Sample samples_[Depth];
@@ -66,7 +66,7 @@ class FamilyProfile {
         D3D11_QUERY_DATA_TIMESTAMP_DISJOINT clocks{};
         const auto status=context_->GetData(sample.disjoint.Get(),&clocks,sizeof clocks,flags);
         if (status==S_FALSE) return false;
-        bool valid=status==S_OK && !clocks.Disjoint && clocks.Frequency;
+        bool valid=sample.eligible && status==S_OK && !clocks.Disjoint && clocks.Frequency;
         UINT64 ticks[Capacity][2]{};
         for (unsigned i=0;valid && i<sample.count;++i) {
             const auto &range=sample.ranges[i];
@@ -79,8 +79,6 @@ class FamilyProfile {
         --pending_;
         if (!valid) return false;
         gpu.partial=sample.partial;
-        for (unsigned i=0;i<sample.perFamily.size();++i)
-            if (!sample.perFamily[i].total) gpu.byFamilyMs[i]=-1;
         for (unsigned i=0;i<sample.count;++i) {
             const auto &range=sample.ranges[i];
             const double ms=1000.0*(ticks[i][1]-ticks[i][0])/clocks.Frequency;
@@ -106,10 +104,12 @@ public:
     ~FamilyProfile() {
         if (writing_ && writing_->count) context_->End(writing_->disjoint.Get());
     }
-    void present(NorthlightPerformance::Frame &frame) {
+    void present(NorthlightPerformance::Frame &frame,bool eligible=true) {
         NorthlightPerformance::EffectGpuCosts gpu;
         const bool available=read(gpu);
         if (writing_ && writing_->count) {
+            // GPU timestamps from a capture must not enter the next eligible frame.
+            writing_->eligible=eligible;
             context_->End(writing_->disjoint.Get());
             ++pending_;
         }
@@ -146,8 +146,7 @@ class FamilyPass {
     void pause() {
         const double ms=std::chrono::duration<double,std::milli>(FamilyProfile::Clock::now()-start_).count();
         if (range_) profile_->context_->End(range_->stop.Get());
-        profile_->cpu_.totalMs+=ms;
-        profile_->cpu_.byFamilyMs[unsigned(family_)]+=ms;
+        profile_->cpu_.add(family_,ms);
         profile_->details_.add(family_,name_,ms);
     }
 public:

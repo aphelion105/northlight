@@ -60,7 +60,9 @@ int main(){
             assert(frame.effectsGpuByFamilyMs[unsigned(Family::Other)]==1);
             assert(frame.effectsGpuByFamilyMs[unsigned(Family::Settings)]==1);
             assert(frame.details.find(Family::Fog,"Fog volume integration")->gpuMs==2);
-            double total=0;for(double ms:frame.effectsGpuByFamilyMs)total+=ms;
+            assert(frame.effectsGpuByFamilyMs[unsigned(Family::AoBloom)]==1);
+            assert(frame.effectsGpuByFamilyMs[unsigned(Family::Hdr)]<0);
+            double total=0;for(double ms:frame.effectsGpuByFamilyMs)if(ms>=0)total+=ms;
             assert(total==7); // no aggregate, tail or native game gap
             ns+=1000000000;frame={};monitor.finish();assert(!frame.familyGpuAvailable);
             {Recorder::Scope effects(&monitor,"EffectsFinish",&passes);

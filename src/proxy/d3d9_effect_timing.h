@@ -138,7 +138,7 @@ public:
         ring_.mark(label);
         const auto pass=describe(label);
         const double ms=now>=start_?double(now-start_)*1e-6:0;
-        cpu_.totalMs+=ms;cpu_.byFamilyMs[unsigned(pass.family)]+=ms;
+        cpu_.add(pass.family,ms);
         sample.details.add(pass.family,pass.name,ms);
         start_=clock_();
     }

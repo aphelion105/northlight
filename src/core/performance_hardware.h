@@ -1,5 +1,6 @@
 #pragma once
 #include "performance_monitor.h"
+#ifdef _WIN32
 #include <windows.h>
 #include <d3d9.h>
 #include <dxgi1_4.h>
@@ -15,10 +16,11 @@
 #include <string>
 #include <thread>
 #include <vector>
+#endif
 
 namespace NorthlightPerformance {
 struct Adapter {
-    uintptr_t owner=0;uint64_t luid=0;unsigned vendor=0,device=0,interval=0;HWND window=nullptr;char name[160]={};
+    uintptr_t owner=0;uint64_t luid=0;unsigned vendor=0,device=0,interval=0;void* window=nullptr;char name[160]={};
 };
 struct Hardware {
     uint64_t at=0,ramUsed=0,ramTotal=0,gameRam=0,vramTotal=0,vramUsed=0,gameVram=0,gameVramBudget=0;
@@ -26,6 +28,7 @@ struct Hardware {
     bool boardMemory=false,gameMemory=false,gameRamKnown=false,matched=false;unsigned windowWidth=0,windowHeight=0;
     char gpuName[160]={},cpuName[64]={},gpuSource[40]={};
 };
+#ifdef _WIN32
 template<class T> inline T symbol(HMODULE module,const char* name){return module?reinterpret_cast<T>(reinterpret_cast<void*>(GetProcAddress(module,name))):nullptr;}
 inline HMODULE systemModule(const wchar_t* name){wchar_t path[MAX_PATH]={};const auto n=GetSystemDirectoryW(path,MAX_PATH);if(!n||n>=MAX_PATH||n+1+wcslen(name)>=MAX_PATH)return nullptr;path[n]=L'\\';wcscpy(path+n+1,name);return LoadLibraryExW(path,nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32);}
 inline std::string utf8(const wchar_t* value){char out[256]={};WideCharToMultiByte(CP_UTF8,0,value,-1,out,sizeof(out)-1,nullptr,nullptr);return out;}
@@ -122,7 +125,7 @@ class HardwareSampler {
                 PROCESS_MEMORY_COUNTERS pm{};if(processMemory&&processMemory(GetCurrentProcess(),&pm,sizeof pm)){h.gameRam=pm.WorkingSetSize;h.gameRamKnown=true;}
                 if(memory){DXGI_QUERY_VIDEO_MEMORY_INFO v{};if(SUCCEEDED(memory->QueryVideoMemoryInfo(0,DXGI_MEMORY_SEGMENT_GROUP_LOCAL,&v))){h.gameVram=v.CurrentUsage;h.gameVramBudget=v.Budget;h.gameMemory=true;}}
                 if(selected){gpuLoad.sample(description.AdapterLuid,h);nvidia.sample(h);}
-                RECT r{};if(adapter_.window&&GetClientRect(adapter_.window,&r)){h.windowWidth=unsigned(std::max(0L,r.right-r.left));h.windowHeight=unsigned(std::max(0L,r.bottom-r.top));}
+                RECT r{};if(adapter_.window&&GetClientRect(static_cast<HWND>(adapter_.window),&r)){h.windowWidth=unsigned(std::max(0L,r.right-r.left));h.windowHeight=unsigned(std::max(0L,r.bottom-r.top));}
                 std::lock_guard<std::mutex> lock(dataMutex_);latest_=h;
             }else primed=false;
             std::unique_lock<std::mutex> lock(waitMutex_);wake_.wait_for(lock,std::chrono::seconds(1),[&]{return stop_.load(std::memory_order_relaxed);});
@@ -133,4 +136,5 @@ public:
     ~HardwareSampler(){stop_.store(true,std::memory_order_relaxed);wake_.notify_one();if(worker_.joinable())worker_.join();store().detach(adapter_.owner);}
     bool read(Hardware& out){std::unique_lock<std::mutex> lock(dataMutex_,std::try_to_lock);if(!lock)return false;out=latest_;return true;}
 };
+#endif
 }

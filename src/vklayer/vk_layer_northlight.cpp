@@ -5056,7 +5056,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     }
     shotStage(6);
     const bool bloomDrawn=matchedGlow.texture&&compositeContactBloom(dev,cb,*f,matchedGlow,s);
-    if(hdr||NorthlightImportedFog::ownsWorldGlow(!fullSdr,authoredFogDrawn,bloomDrawn))
+    if(NorthlightImportedFog::ownsWorldGlow(hdr,authoredFogDrawn,bloomDrawn,s.bloomStrength))
         dev->worldGlowFrame.store(worldFrame(),std::memory_order_relaxed);
     shotStage(7);
     if(appearanceWanted)drawStockRegionalAppearance(dev,cb,pass,world,state,s,skyFrame,fullSdr,f,false);
@@ -5066,6 +5066,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     shotStage(8);
     // After every world effect and before the screen weather: names keep the game's colour (D3D9 skips relight, shadows,
     // AO, fog and bloom on its name stencil and draws screen weather over names).
+    const HostTarget* restoredNames=nullptr;
     if(nameMask&&preEffects){
         HostPass restore;
         restore.name="name restore";
@@ -5074,6 +5075,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         restore.textures[0]={preEffects->view};restore.textures[1]={nameMask->view};
         restore.blend=hostBlendAlpha();
         if(hostDraw(dev,cb,*f,restore,nlvk::Family::Settings)){
+            restoredNames=nameMask;
             if(!dev->nameMaskActive.exchange(true))logf("NAMEMASK active path=matched draws=%u debug=%d",nameDraws,int(s.nameMaskDebug));
             record(cb,"NORTHLIGHT_NAME_RESTORE_PASS");
         }else if(!dev->nameMaskFailed.exchange(true))logf("NAMEMASK a pass could not be recorded path=matched");
@@ -5089,7 +5091,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     }else if(snow>0 && drawWeatherLens(dev,cb,*f,state,s,Kind::Snow,snow,*effect)){
         record(cb,"NORTHLIGHT_SNOW_LENS_PASS");
     }
-    if(hdr&&!localView)stockhdr::capture(hdrPasses,state,nightAmbient,linearLight);
+    if(hdr&&!localView)stockhdr::capture(hdrPasses,state,nightAmbient,linearLight,restoredNames);
     hostDepthBarrier(dev,cb,world,false);
     bool keepMarks=false;
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
@@ -5945,7 +5947,7 @@ bool skipWorldGlow(Device* dev,uint32_t count,uint32_t instances){
     if(instances!=1||(count!=4&&count!=6)||dev->worldGlowFrame.load(std::memory_order_relaxed)!=worldFrame())return false;
     {std::shared_lock<std::shared_mutex> lock(classLock);
      if(!dev->worldGlowPipelines.count(boundPipeline))return false;}
-    if(!dev->reportedWorldGlow.exchange(true))logf("CONTACTBLOOM authored fog owns SDR world bloom");
+    if(!dev->reportedWorldGlow.exchange(true))logf("CONTACTBLOOM authored fog owns world bloom");
     return true;
 }
 #define NL_DRAW_GATE(cb) nlvk::DrawClass cls;const bool keep=drawAllowed(cb,&cls)

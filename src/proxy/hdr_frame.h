@@ -45,7 +45,7 @@ class Frame {
            FAILED(ui.create(device,width,height))){
             uiUnavailable=true;return false; // Retain the linear UI path under memory pressure.
         }
-        const float row[]={white,1.f/white,0,0};
+        float row[4];Pipeline::uiRow(row,white);
         if(FAILED(device->SetPixelShaderConstantF(7,row,1)))return false;
         uiWhite=white;return true;
     }
@@ -79,8 +79,13 @@ class Frame {
     }
 
     static HRESULT pass(IDirect3DDevice9* device,IDirect3DSurface9* target,IDirect3DPixelShader9* shader,
-                        unsigned width,unsigned height,IDirect3DTexture9* first,IDirect3DTexture9* second=nullptr,IDirect3DTexture9* third=nullptr,const float* parameters=nullptr,bool prepared=false,IDirect3DSurface9* companion=nullptr){
+                        unsigned width,unsigned height,IDirect3DTexture9* first,IDirect3DTexture9* second=nullptr,IDirect3DTexture9* third=nullptr,const float* parameters=nullptr,bool prepared=false,IDirect3DSurface9* companion=nullptr,bool linearFilter=false){
         HRESULT hr=prepared?quadTarget(device,target,width,height,3):quadState(device,target,width,height,3);if(FAILED(hr))return hr;
+        if(linearFilter){
+            hr=device->SetSamplerState(0,D3DSAMP_MINFILTER,D3DTEXF_LINEAR);
+            if(SUCCEEDED(hr))hr=device->SetSamplerState(0,D3DSAMP_MAGFILTER,D3DTEXF_LINEAR);
+            if(FAILED(hr))return hr;
+        }
         if(companion){hr=device->SetRenderTarget(1,companion);if(SUCCEEDED(hr))hr=device->SetRenderState(D3DRS_COLORWRITEENABLE1,15);}
         if(SUCCEEDED(hr))hr=device->SetPixelShader(shader);
         if(SUCCEEDED(hr))hr=device->SetTexture(0,first);
@@ -92,13 +97,15 @@ class Frame {
         return hr;
     }
     HRESULT measure(IDirect3DDevice9* device,IDirect3DTexture9* source,bool encoded,Target& result){
-        float parameters[4];Pipeline::meterRow(parameters,encoded);
-        HRESULT hr=pass(device,meter64.surface,meter,Pipeline::MeterSide,Pipeline::MeterSide,source,nullptr,nullptr,parameters);if(FAILED(hr))return hr;
-        Pipeline::meterRow(parameters,encoded,Pipeline::MeterSide);
-        device->SetSamplerState(0,D3DSAMP_MINFILTER,D3DTEXF_LINEAR);device->SetSamplerState(0,D3DSAMP_MAGFILTER,D3DTEXF_LINEAR);
-        hr=pass(device,meter8.surface,reduce,Pipeline::ReduceSide,Pipeline::ReduceSide,meter64.texture,nullptr,nullptr,parameters,true);if(FAILED(hr))return hr;
-        Pipeline::meterRow(parameters,encoded,Pipeline::ReduceSide);
-        hr=pass(device,result.surface,reduce,1,1,meter8.texture,nullptr,nullptr,parameters,true);
+        float parameters[4];
+        Target* targets[]={&meter64,&meter8,&result};
+        HRESULT hr=S_OK;
+        Pipeline::meterScene(parameters,encoded,[&](unsigned stage,unsigned side){
+            hr=pass(device,targets[stage]->surface,stage?reduce:meter,side,side,
+                    source,nullptr,nullptr,parameters,stage!=0,nullptr,stage==0);
+            source=targets[stage]->texture;
+            return SUCCEEDED(hr);
+        });
         device->SetSamplerState(0,D3DSAMP_MINFILTER,D3DTEXF_POINT);device->SetSamplerState(0,D3DSAMP_MAGFILTER,D3DTEXF_POINT);
         return hr;
     }
@@ -130,7 +137,7 @@ public:
         if(!nativeUiActive())return S_FALSE;
         SavedState saved(device,pool);if(!saved.ok)return E_FAIL;
         HRESULT hr=device->StretchRect(source,nullptr,ui.surface,nullptr,D3DTEXF_NONE);
-        const float row[]={uiWhite,1.f/uiWhite,0,0};
+        float row[4];Pipeline::uiRow(row,uiWhite);
         if(SUCCEEDED(hr))hr=device->SetPixelShaderConstantF(7,row,1);
         if(SUCCEEDED(hr))hr=pass(device,destination,uiOutput,width,height,ui.texture);
         if(SUCCEEDED(hr)&&source==destination)uiWhite=0;
@@ -140,7 +147,8 @@ public:
         std::uint64_t bytes=linear.texture?std::uint64_t(width)*height*8:0;
         if(ui.texture)bytes+=std::uint64_t(width)*height*8;
         for(const auto* target:{&meter64,&meter8,&legacyStatistics,&worldStatistics,&history[0],&history[1]})if(target->texture){const unsigned size=target==&meter64?Pipeline::MeterSide:target==&meter8?Pipeline::ReduceSide:1;bytes+=size*size*8;}
-        for(const auto& target:bloomTargets)if(target.texture)bytes+=std::uint64_t(std::max(1u,width/2))*std::max(1u,height/2)*8;
+        const auto compact=NorthlightBloom::Layout::compact(width,height);
+        for(const auto& target:bloomTargets)if(target.texture)bytes+=std::uint64_t(compact.width)*compact.height*8;
         const auto [bw,bh]=NorthlightBloom::Layout::reduced(width,height);
         const unsigned hw=widePaired?(bw+1)/2:bw;
         for(unsigned i=0;i<3;++i)if(wideTargets[i].texture)bytes+=std::uint64_t(i?bw:hw)*(i?bh:height)*8;
@@ -148,7 +156,7 @@ public:
     }
     HRESULT ensure(IDirect3DDevice9* device,unsigned w,unsigned h){
         if(!w||!h)return D3DERR_INVALIDCALL;
-        if(w!=width||h!=height){linear.reset();ui.reset();uiWhite=0;uiUnavailable=false;for(auto& target:bloomTargets)target.reset();resetWide();width=w;height=h;}
+        if(w!=width||h!=height){historyReady=worldWasValid=false;linear.reset();ui.reset();uiWhite=0;uiUnavailable=false;for(auto& target:bloomTargets)target.reset();resetWide();width=w;height=h;}
         struct Shader{const std::uint32_t* code;IDirect3DPixelShader9** shader;};
         const Shader shaders[]={{kHdrDecodeWorld,&decode},{kHdrMeter,&meter},{kHdrReduceLinear,&reduce},{kHdrAdapt,&adapt},{kHdrBloomHorizontal,&bloom},{kHdrBloomVertical,&bloomVertical},{kHdrWorldLinear,&output},{kHdrWorldLinearOnly,&outputOnly},{kHdrLegacyEncode,&legacyEncode},{kHdrCalibration,&constant},{kHdrCopy,&copy},{kHdrLegacyComposite,&legacyComposite}};
         for(const auto& shader:shaders)if(!*shader.shader){HRESULT hr=device->CreatePixelShader(reinterpret_cast<const DWORD*>(shader.code),shader.shader);if(FAILED(hr))return hr;}
@@ -217,9 +225,9 @@ public:
         // covered native pixels in the compositor without a full-screen pass.
         if(!materialize)return hr;
         if(settings.legacyExpansion>0){hr=measure(device,source,true,legacyStatistics);if(FAILED(hr))return hr;}
-        const float parameters[]={minDepth,maxDepth>minDepth?1/(maxDepth-minDepth):1,preserveSky?1.f:0.f,settings.legacyExpansion};
+        float parameters[4],texel[4];
+        Pipeline::decodeRows(parameters,texel,settings.legacyExpansion,w,h,minDepth,maxDepth>minDepth?1/(maxDepth-minDepth):1,preserveSky);
         if(preserveSky&&settings.legacyExpansion>0){
-            const float texel[]={1.f/w,1.f/h,0.f,0.f};
             hr=device->SetPixelShaderConstantF(7,texel,1);if(FAILED(hr))return hr;
         }
         return pass(device,linear.surface,decode,w,h,source,depth,legacyStatistics.texture,parameters,settings.legacyExpansion>0);
@@ -273,10 +281,10 @@ public:
         if(useExposure){
             hr=measure(device,linear.texture,false,worldStatistics);if(FAILED(hr))return hr;
             float timing[4],limits[4];
-            Pipeline::adaptation(settings,dt,reference,hasExposure(),sceneCut,timing,limits);
+            const bool ready=Pipeline::adaptation(settings,dt,reference,hasExposure(),sceneCut,timing,limits);
             device->SetPixelShaderConstantF(3,timing,1);device->SetPixelShaderConstantF(4,limits,1);
             const unsigned next=1-historyIndex;
-            hr=pass(device,history[next].surface,adapt,1,1,worldStatistics.texture,history[historyIndex].texture,nullptr,nullptr,true);if(FAILED(hr))return hr;
+            hr=pass(device,history[next].surface,adapt,1,1,worldStatistics.texture,ready?history[historyIndex].texture:worldStatistics.texture,nullptr,nullptr,true);if(FAILED(hr))return hr;
             prepared=true;
             historyIndex=next;historyReady=true;
         }
@@ -309,18 +317,18 @@ public:
             else{for(unsigned i=0;i<3;++i)device->SetTexture(i,nullptr);resetWide();wideFailed=true;prepared=false;}
         }
         if(settings.bloom>0&&!bloomTexture){
-            const unsigned bw=std::max(1u,width/2),bh=std::max(1u,height/2);
+            const auto compact=NorthlightBloom::Layout::compact(width,height);
+            const auto [bw,bh]=compact;
             if(!firstBloom||!firstBloomSurface||!secondBloom||!secondBloomSurface){
                 for(auto& target:bloomTargets){hr=target.create(device,bw,bh);if(FAILED(hr))return hr;}
                 firstBloom=bloomTargets[0].texture;firstBloomSurface=bloomTargets[0].surface;
                 secondBloom=bloomTargets[1].texture;secondBloomSurface=bloomTargets[1].surface;
             }
             if(part)part(profile,"BloomSetup");
-            float parameters[]={2.f/width,0,0,0};
-            hr=pass(device,firstBloomSurface,bloom,bw,bh,linear.texture,nullptr,nullptr,parameters,prepared);if(FAILED(hr))return hr;
+            float parameters[4];compact.horizontal(parameters,width);
+            hr=pass(device,firstBloomSurface,bloom,bw,bh,linear.texture,nullptr,nullptr,parameters,prepared,nullptr,true);if(FAILED(hr))return hr;
             if(part)part(profile,"Horizontal");
-            parameters[0]=0;parameters[1]=1.f/bh;parameters[2]=1;
-            device->SetSamplerState(0,D3DSAMP_MINFILTER,D3DTEXF_LINEAR);device->SetSamplerState(0,D3DSAMP_MAGFILTER,D3DTEXF_LINEAR);
+            compact.vertical(parameters);
             hr=pass(device,secondBloomSurface,bloomVertical,bw,bh,firstBloom,nullptr,nullptr,parameters,true);if(FAILED(hr))return hr;
             device->SetSamplerState(0,D3DSAMP_MINFILTER,D3DTEXF_POINT);device->SetSamplerState(0,D3DSAMP_MAGFILTER,D3DTEXF_POINT);
             if(part)part(profile,"Vertical");

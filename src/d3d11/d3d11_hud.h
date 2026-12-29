@@ -1,5 +1,6 @@
 #pragma once
 #include "HudEncoded.h"
+#include "d3d11_family_profile.h"
 
 namespace nl11 {
 struct HdrHud {
@@ -8,7 +9,7 @@ struct HdrHud {
         return SUCCEEDED(d->CreatePixelShader(bytes_HudEncoded,sizeof bytes_HudEncoded,nullptr,&encoded));
     }
     template<class Draw> bool draw(ID3D11DeviceContext1 *ctx,ID3D11RenderTargetView *world,
-                                   ID3D11Resource *back,const Draw &call) const {
+                                   ID3D11Resource *back,const Draw &call,FamilyProfile *costs=nullptr) const {
         ComPtr<ID3D11RenderTargetView> out,extra;
         ID3D11RenderTargetView *views[2]{};
         ctx->OMGetRenderTargets(2,views,nullptr); out.Attach(views[0]); extra.Attach(views[1]);
@@ -30,6 +31,7 @@ struct HdrHud {
             (view.ViewDimension!=D3D11_RTV_DIMENSION_TEXTURE2D && view.ViewDimension!=D3D11_RTV_DIMENSION_TEXTURE2DMS)) return false;
         // The graded FP16 destination already uses the native UI transfer.
         // Leave the game's source factors, depth test and sample mask intact.
+        FamilyPass timing(costs,CostFamily::Hdr,"Encoded HUD draws");
         ComPtr<ID3D11PixelShader> native;
         ctx->PSGetShader(&native,nullptr,nullptr);
         ctx->PSSetShader(encoded.Get(),nullptr,0);

@@ -21,8 +21,7 @@
 #include "settings_index_ui.h"
 #include "settings_index_catalog.h"
 #include "memory_profile_snapshot.h"
-#include "performance_hardware.h"
-#include "performance_family_ui.h"
+#include "performance_monitor_ui.h"
 #include "build_identity.h"
 
 namespace NorthlightOverlay {
@@ -595,12 +594,7 @@ struct SettingsPanel::State : Index::PanelUI {
     Confirm confirm=Confirm::None;
     int captureTarget=0;
     float scale=1;
-    NorthlightPerformance::Adapter monitorAdapter;
-    std::unique_ptr<NorthlightPerformance::HardwareSampler> hardwareSampler;
-    NorthlightPerformance::Hardware hardware;
-    NorthlightPerformance::Timing timing;
-    std::array<std::string,6> monitorSummary;bool monitorBoardMemory=false;
-    uint64_t monitorReadAt=0;bool monitoringHud=false;NorthlightPerformance::FamilyPanel familyPanel;
+    NorthlightPerformance::MonitorPanel monitor;
 
     bool locked()const{return saving||awaitingSnapshot||deletingAppearancePreset||!snapshot;}
     // ---- Service ----
@@ -1379,106 +1373,10 @@ struct SettingsPanel::State : Index::PanelUI {
         if(qa==QaState::Failed)ImGui::TextWrapped("QA capture failed. Check northlight-renderer.log.");
         if(qa==QaState::Limit)ImGui::TextWrapped("QA recording stopped at its storage limit. Restart to begin another recording.");
     }
-    void frameGraph(bool compact){
-        const auto& t=timing;const float font=ImGui::GetFontSize(),height=(compact?76.f:112.f)*scale;
-        const auto start=ImGui::GetCursorScreenPos();const float width=ImGui::GetContentRegionAvail().x;
-        ImGui::Dummy(ImVec2(width,height));auto* draw=ImGui::GetWindowDrawList();
-        const ImVec2 lo(start.x+font*3.6f,start.y+font*.7f),hi(start.x+width-5*scale,start.y+height-font*1.4f);
-        if(hi.x<=lo.x||hi.y<=lo.y)return;
-        float peak=0;double span=0;
-        for(unsigned i=0;i<t.graphCount;++i){peak=std::max(peak,t.graph[i]);span+=t.graph[i];}
-        float ceiling=1000.f/60;
-        while(ceiling<peak*1.08f)ceiling*=2;
-        const auto rgba=[](ImVec4 c,float alpha){c.w*=alpha;return ImGui::GetColorU32(c);};
-        draw->AddRectFilled(lo,hi,rgba(ImGui::GetStyleColorVec4(ImGuiCol_FrameBg),.3f),2*scale);
-        for(unsigned i=0;i<=2;++i){const float y=hi.y-(hi.y-lo.y)*float(i)/2;char text[24];std::snprintf(text,sizeof text,"%.1f",ceiling*float(i)/2);
-            draw->AddLine(ImVec2(lo.x,y),ImVec2(hi.x,y),rgba(Color::Muted,.18f));
-            draw->AddText(ImVec2(start.x,y-font*.5f),rgba(Color::Muted,.9f),text);
-        }
-        std::array<ImVec2,NorthlightPerformance::Timing::GraphSize> points;
-        const auto xy=[&](unsigned i){return ImVec2(hi.x-(hi.x-lo.x)*float(t.graphCount-1-i)/float(t.GraphSize-1),hi.y-(hi.y-lo.y)*t.graph[i]/ceiling);};
-        for(unsigned i=0;i<t.graphCount;++i)points[i]=xy(i);
-        if(t.graphCount>1)draw->AddPolyline(points.data(),int(t.graphCount),rgba(Color::Accent,1),ImDrawFlags_None,1.25f*scale);
-        if(t.graphCount){draw->AddCircleFilled(points[t.graphCount-1],2*scale,rgba(Color::Accent,1));
-            if(ImGui::IsItemHovered()){
-                const float x=std::clamp(ImGui::GetIO().MousePos.x,lo.x,hi.x);
-                const unsigned back=std::min(t.graphCount-1,unsigned(std::lround((hi.x-x)/(hi.x-lo.x)*float(t.GraphSize-1))));
-                const auto p=points[t.graphCount-1-back];draw->AddLine(ImVec2(p.x,lo.y),ImVec2(p.x,hi.y),rgba(Color::Muted,.6f));
-                ImGui::SetTooltip("%.3f ms | %u frame%s ago",t.graph[t.graphCount-1-back],back,back==1?"":"s");
-            }
-        }
-        char label[80];std::snprintf(label,sizeof label,"ms  |  %u frames / %.2f s",t.graphCount,span*.001);
-        draw->AddText(ImVec2(lo.x,hi.y+3*scale),rgba(Color::Muted,1),label);
-        if(!t.graphCount)draw->AddText(ImVec2(lo.x+6*scale,lo.y+font),rgba(Color::Muted,1),"Waiting for frames...");
-    }
-    void monitorContents(bool compact){
-        namespace P=NorthlightPerformance;P::store().touch(monitorAdapter.owner);
-        if(!hardwareSampler)hardwareSampler=std::make_unique<P::HardwareSampler>(monitorAdapter);
-        const auto now=P::nowMs();const bool refresh=!monitorReadAt||now-monitorReadAt>=250;
-        if(refresh){P::store().read(monitorAdapter.owner,timing);hardwareSampler->read(hardware);monitorReadAt=now;}
-        P::store().graph(monitorAdapter.owner,timing);
-        const bool fresh=hardware.at&&now>=hardware.at&&now-hardware.at<=3000;
-        const bool frameFresh=timing.frame.at&&now>=timing.frame.at&&now-timing.frame.at<=2000;
-        auto metric=[](double v,const char* suffix="",unsigned precision=0){char text[64];if(v<0||!std::isfinite(v))return std::string("--")+suffix;std::snprintf(text,sizeof text,"%.*f%s",int(precision),v,suffix);return std::string(text);};
-        const auto gib=[&](uint64_t bytes){return metric(double(bytes)/1073741824.," GiB",1);};
-        const auto row=[](const char* name,const ImVec4& color,const std::string& text){ImGui::TableNextRow();ImGui::TableSetColumnIndex(0);ImGui::TextColored(color,"%s",name);ImGui::TableSetColumnIndex(1);ImGui::TextUnformatted(text.c_str());};
-        if(refresh){
-            monitorBoardMemory=fresh&&hardware.boardMemory;
-            monitorSummary[0]=metric(fresh?hardware.gpu:-1,"%")+"   "+metric(fresh?hardware.temperature:-1," C")+"   "+metric(fresh?hardware.powerW:-1," W");
-            const auto vram=monitorBoardMemory?gib(hardware.vramUsed)+" / "+gib(hardware.vramTotal):fresh&&hardware.gameMemory?gib(hardware.gameVram)+" / "+gib(hardware.gameVramBudget):"--";
-            monitorSummary[1]=vram+"   "+metric(fresh?hardware.clockMHz:-1," MHz");
-            monitorSummary[2]=metric(fresh?hardware.cpu:-1,"%")+"    game "+metric(fresh?hardware.gameCpu:-1,"%");
-            monitorSummary[3]=fresh?gib(hardware.ramUsed)+" / "+gib(hardware.ramTotal)+"   game "+(hardware.gameRamKnown?gib(hardware.gameRam):"--"):"--";
-            monitorSummary[4]=metric(frameFresh&&timing.samples?timing.fps:-1)+"    1% "+metric(frameFresh?timing.low1:-1)+"    0.1% "+metric(frameFresh?timing.low01:-1);
-            monitorSummary[5]=metric(frameFresh&&timing.samples?timing.meanMs:-1," ms",2)+"    max "+metric(frameFresh&&timing.samples?timing.maxMs:-1," ms",2);
-        }
-        if(ImGui::BeginTable("monitor-main",2,ImGuiTableFlags_SizingStretchProp)){
-            ImGui::TableSetupColumn("label",ImGuiTableColumnFlags_WidthFixed,ImGui::CalcTextSize("VRAM game").x+4);ImGui::TableSetupColumn("value",ImGuiTableColumnFlags_WidthStretch);
-            row("GPU",Color::Good,monitorSummary[0]);
-            if(ImGui::IsItemHovered())ImGui::SetTooltip("Graphics load, temperature (C), power (W). -- means the driver does not expose this sensor.");
-            row(monitorBoardMemory?"VRAM":"VRAM game",Color::Good,monitorSummary[1]);
-            row("CPU",Color::Accent,monitorSummary[2]);row("RAM",Color::Muted,monitorSummary[3]);
-            row("FPS",Color::Heading,monitorSummary[4]);row("Frame",Color::Muted,monitorSummary[5]);ImGui::EndTable();
-        }
-        frameGraph(compact);
-        if(ImGui::BeginTable("monitor-work",2,ImGuiTableFlags_SizingStretchProp)){
-            ImGui::TableSetupColumn("label",ImGuiTableColumnFlags_WidthStretch,1.45f);ImGui::TableSetupColumn("value",ImGuiTableColumnFlags_WidthStretch);
-            row("Effects CPU",Color::Heading,metric(frameFresh?timing.frame.effectsCpuMs:-1," ms",2));
-            auto gpu=metric(frameFresh?timing.frame.effectsGpuMs:-1," ms",2);
-            if(frameFresh&&timing.frame.effectsGpuPartial)gpu+=" (Partial)";
-            row(vulkan?"GPU pass time (sum)":"Effects GPU interval",Color::Heading,gpu);
-            if(vulkan&&ImGui::IsItemHovered())
-                ImGui::SetTooltip("Pass timings can overlap. Partial samples omit some passes.");
-            if(!vulkan){
-                row("EVENT GPU wait",Color::Heading,metric(frameFresh?timing.frame.eventWaitMs:-1," ms",2));
-                row("Render queue idle",Color::Heading,metric(frameFresh?timing.frame.queueIdleMs:-1," ms",2));
-            }
-            row("Window",Color::Muted,fresh?std::to_string(hardware.windowWidth)+"x"+std::to_string(hardware.windowHeight):"--");
-            row("Scene target",Color::Muted,timing.frame.sceneWidth?std::to_string(timing.frame.sceneWidth)+"x"+std::to_string(timing.frame.sceneHeight):"--");
-            const auto size=ImGui::GetIO().DisplaySize;row("Output",Color::Muted,std::to_string(unsigned(size.x))+"x"+std::to_string(unsigned(size.y)));
-            if(!vulkan)row("D3D presentation",Color::Muted,monitorAdapter.interval==D3DPRESENT_INTERVAL_IMMEDIATE?"Immediate":monitorAdapter.interval?"Interval "+std::to_string(monitorAdapter.interval):"Driver default");
-            ImGui::EndTable();
-        }
-        if(compact)familyPanel.observe(timing.frame,frameFresh);
-        else P::drawFamilyPanel(familyPanel,timing.frame,frameFresh);
-        if(hardware.gpuName[0])ImGui::TextWrapped("%s",hardware.gpuName);if(hardware.cpuName[0])ImGui::TextWrapped("%s",hardware.cpuName);
-        if(!compact){
-            ImGui::TextDisabled("%u frame intervals | hardware 1 Hz",timing.samples);
-            if(navigation.advanced){
-            ImGui::TextWrapped("Current FPS uses the latest ~250 ms and updates every 250 ms.");
-            ImGui::TextWrapped("Last %u eligible intervals (up to 4096). Lows use the mean of the slowest 1%% / 0.1%%; at least 100 / 1000 samples are needed. Unfocused frames, capture frames and gaps over 2 seconds are excluded.",timing.samples);
-            ImGui::TextWrapped("Hardware is sampled once per second. -- means unavailable. CPU is elapsed effects time.");
-            ImGui::TextWrapped("%s",vulkan?"GPU pass time adds the measured Northlight pass durations. Pass timings can overlap.":"GPU interval covers Northlight effects and can include idle gaps.");
-            ImGui::TextWrapped("VRAM is driver-reported dedicated-memory use when available; VRAM game is this process's local-memory use / OS budget. It is not the card's total resident memory.");
-            if(fresh&&hardware.gpuSource[0])ImGui::Text("GPU load source: %s",hardware.gpuSource);
-            }
-        }
-    }
     void performanceMonitor(){
         engineLink();
-        ImGui::Checkbox("Show compact HUD while settings are closed (this session)",&monitoringHud);
-        ImGui::SameLine();if(ImGui::Button("Reset samples")){NorthlightPerformance::store().reset(monitorAdapter.owner);familyPanel.reset();timing={};monitorReadAt=0;}
-        monitorContents(false);
+        using Mode=NorthlightPerformance::GpuTiming;
+        monitor.page(scale,navigation.advanced,vulkan?Mode::PassSum:Mode::Interval);
         namespace M=NorthlightMemoryProfile;
         const uint64_t now=M::nowMs();
         if(!memoryReadAt||now-memoryReadAt>=1000){if(M::store().tryRead(memorySnapshot))memoryReadAt=now;}
@@ -2462,10 +2360,11 @@ void SettingsPanel::performanceDevice(IDirect3DDevice9* device){
     performanceAdapter(info);
 }
 void SettingsPanel::performanceAdapter(const NorthlightPerformance::Adapter& info){
-    if(s->monitorAdapter.owner==info.owner&&s->monitorAdapter.luid==info.luid&&s->monitorAdapter.vendor==info.vendor&&s->monitorAdapter.device==info.device&&s->monitorAdapter.window==info.window){s->monitorAdapter=info;return;}
-    s->hardwareSampler.reset();s->monitorAdapter=info;s->monitorReadAt=0;s->hardware={};s->timing={};s->familyPanel.reset();
+    s->monitor.attach(info);
+    if(!s->vulkan)s->monitor.presentation=info.interval==D3DPRESENT_INTERVAL_IMMEDIATE?"Immediate":
+        info.interval?"Interval "+std::to_string(info.interval):"Driver default";
 }
-bool SettingsPanel::hudEnabled()const{return s->monitoringHud;}
+bool SettingsPanel::hudEnabled()const{return s->monitor.hud;}
 void SettingsPanel::calibrationAvailable(bool available){s->calibrationBackendReady=available;}
 void SettingsPanel::graphicsApi(const char* name){s->graphicsApi=name?name:"";}
 void SettingsPanel::drawHud(float scale){
@@ -2473,7 +2372,7 @@ void SettingsPanel::drawHud(float scale){
     ImGui::SetNextWindowPos(ImVec2(view->WorkPos.x+12*scale,view->WorkPos.y+12*scale),ImGuiCond_Always);
     ImGui::SetNextWindowSize(ImVec2(350*scale,0),ImGuiCond_Always);ImGui::SetNextWindowBgAlpha(.78f);
     const auto flags=ImGuiWindowFlags_NoDecoration|ImGuiWindowFlags_NoInputs|ImGuiWindowFlags_NoSavedSettings|ImGuiWindowFlags_NoFocusOnAppearing|ImGuiWindowFlags_NoNav|ImGuiWindowFlags_AlwaysAutoResize;
-    if(ImGui::Begin("##NorthlightPerformanceHUD",nullptr,flags)){ImGui::SetWindowFontScale(.82f);s->monitorContents(true);}ImGui::End();
+    if(ImGui::Begin("##NorthlightPerformanceHUD",nullptr,flags)){ImGui::SetWindowFontScale(.82f);s->monitor.contents(true,scale,false,s->vulkan?NorthlightPerformance::GpuTiming::PassSum:NorthlightPerformance::GpuTiming::Interval);}ImGui::End();
 }
 void SettingsPanel::notice(float scale){
     const ImGuiViewport* view=ImGui::GetMainViewport();

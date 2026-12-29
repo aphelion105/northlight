@@ -416,8 +416,22 @@ void loadSwapchain(api::swapchain *chain,const SettingsOverlay *panel) {
     auto length=GetModuleFileNameW(nullptr,exe,32768);
     if (!length || length==32768) return;
     auto root=std::filesystem::path(exe).parent_path();
-    if (!panel && GetPrivateProfileIntW(L"Renderer",L"SettingsOverlay",1,(root/L"northlight-renderer.ini").c_str()))
+    if (!panel && GetPrivateProfileIntW(L"Renderer",L"SettingsOverlay",1,(root/L"northlight-renderer.ini").c_str())) {
         s->overlay=std::make_unique<SettingsOverlay>(root);
+        NorthlightPerformance::Adapter info;
+        info.owner=reinterpret_cast<uintptr_t>(chain);
+        info.window=chain->get_hwnd();
+        ComPtr<IDXGIDevice> graphics;
+        ComPtr<IDXGIAdapter> adapter;
+        DXGI_ADAPTER_DESC description{};
+        if (SUCCEEDED(d->QueryInterface(IID_PPV_ARGS(&graphics))) &&
+            SUCCEEDED(graphics->GetAdapter(&adapter)) && SUCCEEDED(adapter->GetDesc(&description))) {
+            info.vendor=description.VendorId;
+            info.device=description.DeviceId;
+            info.luid=uint64_t(uint32_t(description.AdapterLuid.HighPart))<<32|description.AdapterLuid.LowPart;
+        }
+        s->overlay->monitor.attach(info);
+    }
     if (desc.texture.format==api::format::r16g16b16a16_float) {
         auto hdr=std::make_unique<Hdr>(); hdr->load(root); advancedOutput(static_cast<HWND>(chain->get_hwnd()),hdr->peak);
         if (hdr->init(d)) {
@@ -667,18 +681,32 @@ void endSwapchain(api::swapchain *chain,bool) {
         s->shaderWarmup=std::move(shaders);
     }
 }
-void shaderWarmupOverlay(api::effect_runtime *runtime) {
+bool overlayVisibility(api::effect_runtime *runtime,bool open,api::input_source) {
+    if (runtime->get_device()->get_api()==api::device_api::d3d11) {
+        auto *s=runtime->get_device()->get_private_data<Device>();
+        if (s && s->overlay && s->chain && s->chain->get_hwnd()==runtime->get_hwnd()) s->overlay->overlayOpen=open;
+    }
+    return false;
+}
+void runtimeOverlay(api::effect_runtime *runtime) {
     if (runtime->get_device()->get_api()!=api::device_api::d3d11) return;
     auto *s=runtime->get_device()->get_private_data<Device>();
-    if (!s || !s->chain || s->chain->get_hwnd()!=runtime->get_hwnd() || !s->shaderWarmup.visible()) return;
+    if (!s || !s->chain || s->chain->get_hwnd()!=runtime->get_hwnd()) return;
+    const float scale=std::clamp(ImGui::GetFontSize()/16.f,1.f,1.8f);
+    if (s->overlay && s->overlay->monitor.hud && !s->overlay->overlayOpen) {
+        FamilyPass timing(s->contact.costs.get(),CostFamily::Settings,"Performance HUD",false);
+        s->overlay->drawHud(scale);
+    }
+    if (!s->shaderWarmup.visible()) return;
     const NorthlightOverlay::ShaderWarmupProgress progress{
         s->shaderWarmup.completedCount(),ShaderWarmup::total(),s->shaderWarmup.failedCount()};
-    NorthlightOverlay::drawShaderWarmup(progress,std::clamp(ImGui::GetFontSize()/16.f,1.f,1.8f));
+    NorthlightOverlay::drawShaderWarmup(progress,scale);
 }
 void settingsOverlay(api::effect_runtime *runtime) {
     if (runtime->get_device()->get_api()!=api::device_api::d3d11) return;
     auto *s=runtime->get_device()->get_private_data<Device>();
     if (s && s->overlay && s->chain && s->chain->get_hwnd()==runtime->get_hwnd()) {
+        s->overlay->overlayOpen=true;
         if (s->overlay->showIntroduction && !s->overlay->shortcutLoaded) {
             s->overlay->shortcutLoaded=true;
             char keys[64]={};
@@ -1372,8 +1400,9 @@ void observeWorld(Device &s) {
         s.actorGeometry->startFrame(ctx,frame.scene.map,GetTickCount64());
 }
 void drawHeatShimmer(Device &s) {
-    FamilyPass timing(s.contact.costs.get(),CostFamily::ScreenWeather,"Heat shimmer");
     auto &frame=s.frame;
+    const auto family=frame.heatMask?CostFamily::Tideglass:CostFamily::Lights;
+    FamilyPass timing(s.contact.costs.get(),family,"Heat source selection",false);
     auto &renderer=s.contact;
     auto &env=*s.environment;
     const auto &t=renderer.targets;
@@ -1384,6 +1413,7 @@ void drawHeatShimmer(Device &s) {
     NorthlightHeat::Frame heat(view,c[0][2],c[0][3],c[1][3],c[1][3]+1.f/c[2][0],seconds,frame.heatMask,env.models.get());
     heat.add(env.models.get(),env.heat,frame.scene.map,env.resident.map==frame.scene.map?&env.resident.heatFires:nullptr);
     if (!heat.active() || !t.scene.srv) return;
+    timing.next(family,frame.heatMask?"Lava and local heat shimmer":"Heat shimmer");
     const bool ms=t.samples.Count>1;
     auto *names=s.names?s.names->labels.view(frame.color.Get(),frame.depth.Get()):nullptr;
     auto *other=frame.heatMask && (s.water->material==LiquidSurface::Water || s.water->material==LiquidSurface::Slime)?
@@ -1875,7 +1905,10 @@ void apply(Device &s) {
             log::message(log::level::info,"Northlight D3D11 local lamp volumetric scattering");
             s.reportedLampFog=true;
         }
-        if (preserveNames) s.names->finish(s.device.Get(),s.context.Get(),s.contact,frame.color.Get(),frame.depth.Get(),false);
+        if (preserveNames) {
+            FamilyPass timing(s.contact.costs.get(),CostFamily::Other,"World name protection");
+            s.names->finish(s.device.Get(),s.context.Get(),s.contact,frame.color.Get(),frame.depth.Get(),false);
+        }
         s.capture.save(s.device.Get(),s.context.Get(),frame.color.Get(),"world.frame");
         if (s.contact.fogRendered)
             s.capture.save(s.device.Get(),s.context.Get(),s.contact.targets.fog.rtv.Get(),"fog-medium.frame");
@@ -2135,7 +2168,7 @@ bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
         }
         s->planets->glare.skyLayer(s->device.Get(),s->context.Get(),call);
     }
-    if (s->sky && s->sky->draw(s->context.Get(),s->contact.constants.Get(),call,s->width,s->height)) {
+    if (s->sky && s->sky->draw(s->context.Get(),s->contact.constants.Get(),call,s->width,s->height,s->contact.costs.get())) {
         if (!s->sky->reported) log::message(log::level::info,"Northlight D3D11 native sky dome palette");
         s->sky->reported=true;
         frame.skyDomeDrawn=true;
@@ -2244,7 +2277,7 @@ bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
     }
     const bool possibleSnow=s->weather && s->weather->potentialStockSnow && frame.camera && frame.hasScene;
     if (s->weather && !frame.lensChecked && (s->weather->bound!=NorthlightWeather::Kind::None || nativeRain || nativeSnow || possibleSnow)) {
-        FamilyPass timing(s->contact.costs.get(),CostFamily::ScreenWeather,"Native precipitation");
+        FamilyPass timing(s->contact.costs.get(),CostFamily::ScreenWeather,"Precipitation detection",false);
         observeScene(*s);
         ComPtr<ID3D11DepthStencilView> z;ComPtr<ID3D11RenderTargetView> color;
         s->context->OMGetRenderTargets(1,&color,&z);
@@ -2301,6 +2334,7 @@ bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
                 const bool capture=s->capture.active && !s->weather->capturedNativeRain;
                 if (capture) s->capture.save(s->device.Get(),s->context.Get(),color.Get(),"rain-streaks-before.frame");
                 D3D11_RENDER_TARGET_BLEND_DESC original{};
+                timing.next(CostFamily::ScreenWeather,"Native rain streaks");
                 if (s->weather->drawNativeRain(s->device.Get(),s->context.Get(),call,original,kind)) {
                     if (stock) s->weather->count(primitives,call.instances,kind);
                     ++frame.rainDraws;frame.rainVertices+=uint64_t(call.count)*call.instances;
@@ -2475,6 +2509,7 @@ bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
                             t.samples.Count>1?t.resolved.srv.Get():t.depth.srv.Get(),frame.rows[3],view);
         }
         if (preserveNames) {
+            FamilyPass timing(s->contact.costs.get(),CostFamily::Other,"World name restore");
             s->names->finish(s->device.Get(),s->context.Get(),s->contact,frame.color.Get(),frame.depth.Get(),true);
             if (!s->names->reportedVisible && s->names->visibleSamples) {
                 char msg[128];std::snprintf(msg,sizeof msg,"Northlight D3D11 protected world names visibleSamples=%llu debug=%u",
@@ -2485,10 +2520,9 @@ bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
         s->capture.save(s->device.Get(),s->context.Get(),frame.color.Get(),"pre-ui.frame");
     }
     if (s->hdr && s->pixel==Shader::UI) {
-        FamilyPass timing(s->contact.costs.get(),CostFamily::Hdr,"Encoded HUD draws");
         auto *back=reinterpret_cast<ID3D11Resource *>(s->chain->get_current_back_buffer().handle);
         if (s->hdr->hud.draw(s->context.Get(),
-                            frame.color?frame.color.Get():frame.backdropColor.Get(),back,call)) {
+                            frame.color?frame.color.Get():frame.backdropColor.Get(),back,call,s->contact.costs.get())) {
             if (!s->reportedHud && frame.worldRendered) {
                 s->reportedHud=true;
                 log::message(log::level::info,"Northlight D3D11 encoded HDR HUD blend");
@@ -2791,6 +2825,23 @@ void present(api::command_queue *,api::swapchain *chain,const api::rect *,const 
                 s->capture.save(s->device.Get(),s->context.Get(),view.Get(),"present.frame");
             }
         }
+        auto &costs=s->contact.costs;
+        auto &monitor=NorthlightPerformance::store();
+        const auto owner=reinterpret_cast<uintptr_t>(chain);
+        if (s->overlay && s->context && s->device && monitor.wanted(owner)) {
+            if (costs) {
+                NorthlightPerformance::Frame sample;
+                const auto tick=std::chrono::steady_clock::now().time_since_epoch();
+                const auto window=static_cast<HWND>(chain->get_hwnd());
+                const bool eligible=window && GetForegroundWindow()==window && !IsIconic(window) && !s->capture.active;
+                sample.sceneWidth=s->frame.worldRendered?s->contact.targets.w:s->width;
+                sample.sceneHeight=s->frame.worldRendered?s->contact.targets.h:s->height;
+                costs->present(sample,eligible);
+                monitor.publish(owner,std::chrono::duration_cast<std::chrono::nanoseconds>(tick).count(),1000000000,eligible,sample);
+            } else {
+                costs=std::make_unique<FamilyProfile>(s->device.Get(),s->context.Get(),!s->fogProfile && !s->colorChainTimer);
+            }
+        } else costs.reset();
         s->capture.advance();
         if (s->weather) s->weather->frame();
         if (s->planets) s->planets->glare.beginFrame();
@@ -2803,23 +2854,6 @@ void present(api::command_queue *,api::swapchain *chain,const api::rect *,const 
         s->contact.targets.fogHistory.endFrame();
         if (!s->frame.checkedScene) s->outdoorLightHistory={};
         s->frame={};
-        auto &costs=s->contact.costs;
-        if (s->overlay && s->overlay->performanceDrawn && s->context && s->device) {
-            s->overlay->performanceDrawn=false;
-            if (costs) {
-                NorthlightPerformance::Frame sample;
-                const auto tick=std::chrono::steady_clock::now().time_since_epoch();
-                costs->present(sample);
-                s->overlay->history.add(std::chrono::duration_cast<std::chrono::nanoseconds>(tick).count(),1000000000,true,sample);
-            } else {
-                s->overlay->history.reset();
-                s->overlay->statsAt=0;
-                costs=std::make_unique<FamilyProfile>(s->device.Get(),s->context.Get(),!s->fogProfile && !s->colorChainTimer);
-            }
-        } else if (costs) {
-            costs.reset();
-            if (s->overlay) s->overlay->history.reset();
-        }
         if (s->overlay) s->overlay->endFrame();
         if (s->overlay && s->overlay->reload) {
             auto panel=std::move(s->overlay);
@@ -2851,7 +2885,8 @@ BOOL WINAPI DllMain(HINSTANCE dll,DWORD reason,LPVOID) {
     if (reason==DLL_PROCESS_ATTACH) {
         if (!register_addon(dll)) return FALSE;
         register_overlay("Northlight",settingsOverlay);
-        register_event<addon_event::reshade_overlay>(shaderWarmupOverlay);
+        register_event<addon_event::reshade_open_overlay>(overlayVisibility);
+        register_event<addon_event::reshade_overlay>(runtimeOverlay);
         register_event<addon_event::init_device>(onDevice);
         register_event<addon_event::create_swapchain>(createChain);
         register_event<addon_event::resolve_texture_region>(resolve);

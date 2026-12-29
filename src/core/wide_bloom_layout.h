@@ -1,11 +1,20 @@
 #pragma once
 
-// Wide bloom uses the same c2 row on every backend. An empty layout selects
+// Both kernels use the same c2 row on every backend. An empty layout selects
 // compact sampling at presentation, including recovery after a failed pass.
 namespace NorthlightBloom {
 struct Layout {
     unsigned width=0,height=0;
 
+    static constexpr Layout compact(unsigned w,unsigned h){
+        return {w>1?w/2:1,h>1?h/2:1};
+    }
+    void horizontal(float (&row)[4],unsigned w) const {
+        row[0]=2.f/w;row[1]=row[2]=row[3]=0;
+    }
+    void vertical(float (&row)[4]) const {
+        row[0]=0;row[1]=1.f/height;row[2]=1;row[3]=0;
+    }
     static constexpr Layout reduced(unsigned w,unsigned h){
         return {(w+15)/16,(h+15)/16};
     }

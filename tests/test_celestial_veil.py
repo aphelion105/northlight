@@ -25,14 +25,19 @@ order=['if (applied || !enabled || failed || !projectionValid) return;',
        'const bool celestial=celestialDiscs&&celestialEnabled()&&debugMode==0&&worldDebug==0;',
        'if(renderCelestialSky&&!hdr.active)renderCelestial(saved.targets[0]);',
        'gpuProfile->mark("CelestialDiscs");',
-       'ext->StretchRect(saved.targets[0], nullptr, sceneSurface',
+       'auto copyScene=[&]{',
+       'if(!deferScene&&!copyScene())return;',
        'if(renderCelestialSky){renderCelestial(hdrFrame.surface());gpuProfile->mark("HDRCelestial");}',
-       'world->render(outputTarget,',
+       'const bool rendered=world->render(outputTarget,',
        'if(!linearHdr)celestialDiscs->renderVeil(outputTarget,NorthlightCelestialGlow::hazeAtSun(haze.haze[3],haze.shape[2],sunElevation),world->skyTransmittance());',
        'gpuProfile->mark("CelestialVeil");',
        'applied = true;']
 at=[effects.index(s) for s in order]
 assert at==sorted(at),list(zip(order,at))
+# Tideglass also copies the target before the discs. Check the actual world
+# scene copy, including its source and destination, inside the shared helper.
+copy_scene=effects.split('auto copyScene=[&]{',1)[1].split('\n        };',1)[0]
+assert 'ext->StretchRect(saved.targets[0],nullptr,sceneSurface.get(),nullptr,D3DTEXF_NONE)' in re.sub(r'\s+','',copy_scene)
 veil_site=effects[effects.index('        if(renderDiscs){\n            const auto& haze'):effects.index('applied = true;')]
 assert 'if(renderDiscs){' in veil_site and 'SetRenderTarget' not in veil_site
 assert 'IDirect3DSurface9* outputTarget=linearHdr?hdrPresentBack:saved.targets[0];' in effects
