@@ -4967,7 +4967,7 @@ const HostTarget* drawExactDepthMaskOn(Device* dev,VkCommandBuffer cb,HostFrame&
 }
 
 const HostTarget* drawExactDepthMask(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPass& pass,
-                                    ReplayMask kind,bool inspection,unsigned& draws,bool emptyAllowed=false,int waterQuery=-1){
+                                    ReplayMask kind,bool inspection,unsigned& draws,bool emptyAllowed=false,int waterQuery){
     return drawExactDepthMaskOn(dev,cb,frame,pass,kind,inspection,draws,emptyAllowed,waterQuery,VK_NULL_HANDLE,nullptr);
 }
 
