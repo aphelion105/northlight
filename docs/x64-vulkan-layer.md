@@ -38,14 +38,13 @@ console.
 
 ## Experimental HDR presentation
 
-Enable Windows HDR on the monitor that contains the game window. Start the
-Vulkan launcher with `-Evidence Hdr` or set `NORTHLIGHT_VKLAYER_EVIDENCE=Hdr`
-in the process environment. Set `ExperimentalHDR=1` in the `[Renderer]`
-section of `northlight-renderer.ini` and use the native Vulkan presentation
-path described above. Restart after changing output mode. The diagnostics
-log reports `HDR WSI scRGB active` on successful setup and `HDR stock world`
-on the first world capture. A compatible FP16 format alone does not establish
-that Windows HDR is active.
+Enable Windows HDR on the monitor that contains the game window. Set
+`ExperimentalHDR=1` under `[Renderer]` in `northlight-renderer.ini` and use
+the native Vulkan presentation path described above. Restart after changing
+the output mode. HDR does not require the evidence switch. Look for
+`HDR WSI scRGB active`, a successful `WSI first present` with `scrgb=1`
+and `HDR stock world` with `storage=fp16` in the layer log. An advertised
+format alone does not establish that Windows HDR is active.
 
 The layer keeps the app's single-layer UNORM image format and gives it one
 proxy per swapchain image. The real surface must advertise FP16 extended
@@ -54,11 +53,16 @@ graphics queues require one graphics family and timeline semaphore support.
 The layer presents scRGB only. HDR10 output and in-game calibration patterns
 are unavailable here.
 
-The shared composite writes local lights, GI and shadows to FP16. An encoded
-copy keeps subsequent world effects and client draws compatible. The layer
-compares that copy against the completed pre-interface scene to attenuate
-light when later effects darken its receiver. Bloom and automatic exposure
-use the linear scene. The panel and game UI use independent UI white. The
+For a recognised world pass the layer renders visible native surfaces again
+with the stock depth test set to equal. It keeps both the reference colour
+and the unclamped lighting result for supported materials. It accepts a
+replacement only where the reference reproduces the visible stock pixel.
+The scene stays in FP16 through local lighting, GI, shadows and atmosphere.
+The layer also collects verified stellar and aurora emission before tone
+mapping. It writes the stock image once for later client draws. Bloom and
+automatic exposure use the linear scene. See the [shared HDR pipeline](architecture.md#hdr-scene-and-output).
+
+The panel and game UI use independent UI white. The
 stock renderer supplies no reliable UI transmission texture, so the final
 pass estimates coverage from colour changes. Coloured translucent overlays,
 unchanged foreground colours and game gamma adjustments can be ambiguous.
@@ -101,7 +105,7 @@ proxy, through the same settings service, and no longer from `northlight.debug.i
   Fog and atmosphere (World Fog, regional fog, fog clouds,
   god rays, lamp and equipment fog, spell fog), Directional shadows (only while the
   game’s shadow quality is 0), Local lights, GI, Screen weather and Tideglass. The
-  remaining gated effects include WMO cavity, terrain weather and HDR presentation.
+  remaining gated effects include WMO cavity and terrain weather.
   A gated effect stays off whatever the files say until its family is accepted
   in the [parity tracker](x64-vulkan-parity.md). To test one before then, set
   `NORTHLIGHT_VKLAYER_EVIDENCE=1` for every family, or a comma-separated list
@@ -523,9 +527,12 @@ Working:
   The layer identifies the authored stock sky draws. The local mask path
   blends the ribbons after the world pass, against the final depth and
   with destination alpha preserved.
-  On client builds that reject the incomplete Icecrown mip chain, prepare the
-  original mask from the installed game data next to the layer DLL. The player
-  ZIP contains the integration code and leaves game artwork in the local client.
+  Some client builds reject the incomplete Icecrown mip chain. The installer
+  reads the mask from the highest-priority local game archive, verifies its
+  file and mip identities and stages it next to the layer DLL if missing.
+  A custom or unavailable mask leaves the game texture path in place. The
+  Aurora benchmark can do the same in its private client. The ZIP contains
+  no game artwork. For a manual installation, run the following command.
 
   ```powershell
   python scripts/build_aurora_catalog.py --client D:\Games\wow64 --stock-mask-out D:\Games\wow64\northlight\aurora-mask.blp

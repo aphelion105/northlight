@@ -23,13 +23,16 @@ void main() {
     }
 #endif
     vec4 grade = regs.c[0];
-    float headroom = grade.w > 0.5 ? max(1.0, max(source.r, max(source.g, source.b))) : 1.0;
-    vec3 rgb = clamp(source.rgb / headroom, 0.0, 1.0);
+    vec3 scene = grade.w > 1.5 ? hdrDecode(source.rgb) : source.rgb;
+    float headroom = grade.w > 0.5 ? max(1.0, max(scene.r, max(scene.g, scene.b))) : 1.0;
+    vec3 rgb = clamp(scene / headroom, 0.0, 1.0);
     if (grade.w > 0.5) rgb = hdrEncode(rgb);
     vec3 address = rgb * (31.0 / 32.0) + 0.5 / 32.0;
     vec3 result = rgb * (1.0 - grade.x - grade.y - grade.z);
     if (grade.x > 0.0) result += textureLod(daylight, address, 0.0).rgb * grade.x;
     if (grade.y > 0.0) result += textureLod(dusk, address, 0.0).rgb * grade.y;
     if (grade.z > 0.0) result += textureLod(night, address, 0.0).rgb * grade.z;
-    colour = vec4(grade.w > 0.5 ? hdrDecode(result) * headroom : result, source.a);
+    if (grade.w > 0.5) result = hdrDecode(result) * headroom;
+    if (grade.w > 1.5) result = hdrEncode(result);
+    colour = vec4(result, source.a);
 }

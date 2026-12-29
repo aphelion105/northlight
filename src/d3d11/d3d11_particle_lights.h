@@ -53,15 +53,6 @@ class MovingParticleLights {
         }
         return true;
     }
-    static bool catalogued(ID3D11Device *dev,ID3D11DeviceContext1 *ctx,SkyEmission &identity) {
-        for (UINT slot:{0u,1u}) {
-            ComPtr<ID3D11ShaderResourceView> view;
-            ctx->PSGetShaderResources(slot,1,&view);
-            const auto kind=identity.identify(dev,ctx,view.Get()).kind;
-            if ((kind&NorthlightEmission::Glow) && !(kind&NorthlightEmission::SkyLightning)) return true;
-        }
-        return false;
-    }
     bool read(ID3D11DeviceContext1 *ctx,const Packet &packet,const float *eye) {
         D3D11_MAPPED_SUBRESOURCE positions{},colors{};
         if (FAILED(ctx->Map(packet.world.Get(),0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&positions))) return false;
@@ -122,7 +113,7 @@ public:
     }
     bool capture(ID3D11Device *dev,ID3D11DeviceContext1 *ctx,ID3D11RenderTargetView *world,ID3D11DepthStencilView *worldDepth,
                  const DrawCall &draw,const float (&rows)[256][4],float sign,const char *map,
-                 const std::vector<char> &code,SkyEmission &identity) {
+                 const std::vector<char> &code,SkyEmission &identity,unsigned sampled) {
         using namespace NorthlightParticleLights;
         if (!geometry || !world || !worldDepth || !identity.catalog.size() || draw.instances!=1 || !sign ||
             !(rows[1][0]>0 && rows[1][1]>0) ||
@@ -151,7 +142,7 @@ public:
             (ds.DepthFunc!=D3D11_COMPARISON_LESS && ds.DepthFunc!=D3D11_COMPARISON_LESS_EQUAL)) return false;
         D3D11_VIEWPORT viewport{}; UINT viewportCount=1; ctx->RSGetViewports(&viewportCount,&viewport);
         if (viewportCount!=1 || viewport.TopLeftX!=0 || viewport.TopLeftY!=0 || viewport.Width!=rows[33][0] ||
-            viewport.Height!=rows[33][1] || viewport.MinDepth>=.999f || !catalogued(dev,ctx,identity)) return false;
+            viewport.Height!=rows[33][1] || viewport.MinDepth>=.999f || !identity.glow(dev,ctx,sampled)) return false;
         auto [proof,fresh]=positionProof.try_emplace(code.data(),false);
         if (fresh) proof->second=intrinsic(code);
         if (!proof->second) return false;

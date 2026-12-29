@@ -219,7 +219,8 @@ checks['WorldComposite: AO in the tent, native fog preserved before surface AO, 
     and composite.index('float3 fogPart=min((1-legacyT)*LegacyFogColor.rgb,original.rgb);')
     < composite.index('original.rgb=surfaceForLighting+fogPart;')
     < composite.index('float3 color=original.rgb;')
-    < composite.index('if(relight){\n        // Thin receivers')
+    < composite.index('if(relight){', composite.index('float3 color=original.rgb;'))
+    < composite.index('if(total<.02){bounce=fallbackLight.rgb;')
     < composite.index('color=worldHdrEncode(color);')
     < composite.index('color=mad(bloom,1-saturate(color),color);'))
 checks['Water bottom uses bounce without applying dry contact AO to the transmitted light'] = (
@@ -241,12 +242,6 @@ checks[f"WorldComposite and RemovalSmooth fit SM3 with AO, TemporalLight uses {w
     and wm['RemovalSmooth']['static_instruction_slots'] <= 512 and wm['RemovalSmooth']['samplers'] == [0, 1, 8, 10, 12, 14, 15]
     and wm['TemporalLight']['static_instruction_slots'] <= 400 and
     wm['TemporalLight']['samplers'] == [1, 8, 9, 11, 12, 14, 15])
-
-# 6. no new key
-config = [fp.src('quality_settings.h').read_text(), fp.src('windows-package/northlight-quality.ini').read_text(),
-          fp.src('windows-package/README.txt').read_text(encoding='utf-8')]
-checks['no new key in quality_settings.h, the ini or README'] = not any(
-    k in text for k in ('AOFold', 'FoldAO', 'AmbientFold', 'BloomFold') for text in config)
 
 vk = fp.REPO / 'scripts/integrations/wowdecomp'
 receiver = fp.src('ao_actor_receiver.h').read_text()

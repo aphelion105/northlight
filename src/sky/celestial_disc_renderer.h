@@ -209,7 +209,7 @@ public:
     }
     bool renderSkyBackground(IDirect3DSurface9* target,IDirect3DTexture9* scene,IDirect3DTexture9* depth,
         IDirect3DTexture9* layers,UINT width,UINT height,const float* projection,const float* inverseView,const float colors[8][3],bool menu=false,
-        void (*audit)(void*,HRESULT)=nullptr,void* auditContext=nullptr){
+        void (*audit)(void*,HRESULT)=nullptr,void* auditContext=nullptr,bool encodedScene=false){
         if(!target||!scene||(!layers&&!menu))return false;
         SavedState saved(d);if(!saved.ok||!saved.depth)return false;
         D3DSURFACE_DESC desc{},depthDesc{};
@@ -217,7 +217,8 @@ public:
            desc.Width!=width||desc.Height!=height||depthDesc.Width!=width||depthDesc.Height!=height||
            depthDesc.MultiSampleType!=desc.MultiSampleType||depthDesc.MultiSampleQuality!=desc.MultiSampleQuality)return false;
         if(!skyBackgroundPS&&FAILED(d->CreatePixelShader(kCelestialSkyPSShader,&skyBackgroundPS)))return false;
-        const bool hdr=desc.Format==D3DFMT_A16B16G16R16F;
+        // A float target may hold encoded game colours or linear lighting.
+        const bool hdr=!encodedScene&&desc.Format==D3DFMT_A16B16G16R16F;
         d->SetDepthStencilSurface(nullptr);for(unsigned k=1;k<4;++k)d->SetRenderTarget(k,nullptr);
         for(unsigned k=0;k<16;++k)d->SetTexture(k,nullptr);
         if(FAILED(d->SetRenderTarget(0,target))||FAILED(d->SetDepthStencilSurface(saved.depth)))return false;
@@ -399,7 +400,10 @@ public:
             if(!hasDepth)return false;
         }
         DWORD srgb=0;if(!check(d->GetRenderState(D3DRS_SRGBWRITEENABLE,&srgb),"read color encoding"))return false;
-        D3DSURFACE_DESC targetDesc{};target->GetDesc(&targetDesc);const bool hdr=targetDesc.Format==D3DFMT_A16B16G16R16F;
+        D3DSURFACE_DESC targetDesc{};target->GetDesc(&targetDesc);
+        // Early native sky is still encoded, including the private FP16 RT.
+        // Its linear excess is stored separately so clouds can occlude it.
+        const bool hdr=(occlude||target==hdrSkyTarget)&&targetDesc.Format==D3DFMT_A16B16G16R16F;
         const bool residual=hdr&&!occlude&&target==hdrSkyTarget;
         if(occlude)d->SetDepthStencilSurface(nullptr);for(unsigned k=1;k<4;++k)d->SetRenderTarget(k,nullptr);
         for(unsigned k=0;k<16;++k)d->SetTexture(k,nullptr);

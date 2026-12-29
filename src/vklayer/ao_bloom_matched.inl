@@ -140,6 +140,7 @@ bool drawContactAo(VkCommandBuffer cb,Device* dev,HostFrame& f,const nlvk::Frame
     const Projection proj=s.live&&state.projectionLive?state.projection:nlvk::fallbackProjection(s.fov,float(w)/float(h),s.nearZ,s.farZ);
     float rows[nlvk::AoRows][4];
     nlvk::aoRows(s,proj,state.fog,w,h,indirect,rows);
+    NorthlightEffectRegisters::contactOutput(rows,hostFloatScene(f));
     HostPass p;
     p.rows=rows;p.rowCount=nlvk::AoRows;
     p.textures[0]={f.depth,false,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};

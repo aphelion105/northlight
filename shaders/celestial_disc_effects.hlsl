@@ -28,11 +28,6 @@ float4 DiscEmission : register(c12); // disc: core gain; glare: hot-core rate; g
 float4 DiscSourceUV[32] : register(c13); // scene UV and terrain UV for sunlight, scene UV for clouds
 float4 DiscGlowHue : register(c47); // glow hue RGB (zone/time sun glow colour); disc: hue mix, glare: tail weight
 float4 DiscGlowCore : register(c48); // hot-core colour RGB
-// Solar emission must retain HDR headroom through daytime -2 EV adaptation
-// and atmospheric transmission; the lunar scale and SDR appearance stay fixed.
-static const float SunHdrScale=32;
-// Preserve texture contrast while giving the lunar surface headroom for bloom.
-static const float MoonHdrScale=8;
 float3 discRay(float2 uv){
     float2 ndc=(uv-.5*DiscImage.xy)*float2(2,-2)+float2(-1,1);
     float3 view=float3(ndc/DiscProjection.xy,DiscProjection.z);
@@ -105,12 +100,10 @@ float4 MoonSkyboxTransmissionPS(float2 uv:TEXCOORD0):COLOR0 {
         transmission+=saturate(tex2Dlod(DiscSkyLayers,float4(DiscSourceUV[i].xy,0,0)).a);
     return (transmission*(1./32)).xxxx;
 }
+#include "sky_dome_gradient.hlsli"
 float3 skyGradient(float h){
-    float3 sky=lerp(SkyGradient[5].rgb,SkyGradient[4].rgb,saturate((h+.1)*10));
-    sky=lerp(sky,SkyGradient[3].rgb,saturate(h/.087156));
-    sky=lerp(sky,SkyGradient[2].rgb,saturate((h-.087156)/.171663));
-    sky=lerp(sky,SkyGradient[1].rgb,saturate((h-.258819)/.241181));
-    return lerp(sky,SkyGradient[0].rgb,saturate((h-.5)/.366025));
+    return skyDomePalette(h,SkyGradient[0].rgb,SkyGradient[1].rgb,SkyGradient[2].rgb,
+                          SkyGradient[3].rgb,SkyGradient[4].rgb,SkyGradient[5].rgb);
 }
 float4 CelestialDiscPS(float2 uv:TEXCOORD0):COLOR0 {
     float2 dimensions=floor(1/DiscImage.xy+.5);
@@ -164,7 +157,8 @@ float4 CelestialDiscPS(float2 uv:TEXCOORD0):COLOR0 {
     bool moon=abs(DiscPolicy.x-3)<.5||DiscPolicy.x>4.5;
     // The linear solar core owns HDR emission. The half-strength tint mix is
     // the SDR surface look; decoding it here squared the loss of headroom.
-    if(DiscPolicy.x>1.5)encoded=discDecode(texel.rgb)*DiscEmission.x*discDecode(lerp(saturate(DiscColor.rgb),DiscGlowCore.rgb,(moon?.5:1)*DiscGlowHue.w))*(moon?MoonHdrScale:SunHdrScale);
+    if(DiscPolicy.x>1.5)encoded=celestialSurfaceRadiance(discDecode(texel.rgb),DiscEmission.x,
+        discDecode(lerp(saturate(DiscColor.rgb),DiscGlowCore.rgb,(moon?.5:1)*DiscGlowHue.w)),moon);
     if(DiscPolicy.x>3.5)encoded=max(encoded-discDecode(nativeSurface),0);
     alpha=texel.a*saturate(DiscColor.w);
     // The native billboard's horizon fade (DNPlanet::ClipGeometry): on its plane 12 away, opaque from 0.4 over the
@@ -180,10 +174,14 @@ float4 CelestialDiscPS(float2 uv:TEXCOORD0):COLOR0 {
     if(DiscEmission.w>.5){encoded=glowShoulder(alpha,encoded);if(DiscPolicy.x>1.5)encoded=discDecode(encoded);}
     if(DiscSkyComposition.x>.5&&DiscEmission.w>.5){
         float4 layers=tex2Dlod(DiscSkyLayers,float4(depthUV,0,0));
+#ifdef NORTHLIGHT_LAYER_HDR
+        // With no captured foreground, the sky is fully transmissive.
+        if(DiscSkyComposition.x>1.5)layers=float4(0,0,0,1);
+#endif
         float surfaceAlpha=texel.a*saturate(DiscSkyComposition.z)*saturate(30*ray.z/forward)*terrainVisible;
         if(max(abs(local.x),abs(local.y))>1||surfaceAlpha<.001)surfaceAlpha=0;
         float3 surface=saturate(texel.rgb*DiscSkyComposition.y)*DiscSurfaceTint.rgb;
-        if(DiscPolicy.x>1.5)surface=discDecode(texel.rgb)*DiscSkyComposition.y*discDecode(DiscSurfaceTint.rgb)*(DiscPolicy.x>2.5?MoonHdrScale:SunHdrScale);
+        if(DiscPolicy.x>1.5)surface=celestialSurfaceRadiance(discDecode(texel.rgb),DiscSkyComposition.y,discDecode(DiscSurfaceTint.rgb),DiscPolicy.x>2.5);
         if(DiscPolicy.x>.5&&DiscPolicy.x<1.5)surface=discDecode(surface);
         surface*=surfaceAlpha;
         float3 halo=alpha<.001?0:outputColor(encoded);
@@ -198,6 +196,11 @@ float4 CelestialDiscPS(float2 uv:TEXCOORD0):COLOR0 {
         }
         float3 contribution=DiscPolicy.x>1.5?layers.a*(surface+halo):
             layers.a*surface*(1-halo)+halo*(layers.a-min(background,layers.aaa));
+#ifdef NORTHLIGHT_LAYER_HDR
+        // If a stock disc already occupies the background, replace its
+        // surface with straight alpha. A suppressed disc adds light only.
+        if(DiscSkyComposition.x>2.5)return float4(contribution,1-surfaceAlpha);
+#endif
         return float4(contribution,1);
     }
     return float4(outputColor(encoded),alpha);
@@ -254,9 +257,7 @@ float4 CelestialSkyPS(float2 uv:TEXCOORD0):COLOR0 {
     // blended native colour, leaving only transmission in the layer capture.
     // Cross-fade that sky to the authored palette where there is no captured
     // background colour to subtract. Opaque clouds retain their native colour.
-    float3 replacement=any(layers.rgb>0)
-        ? max(native-layers.rgb,0)+sky*transmission
-        : lerp(native,sky,transmission);
+    float3 replacement=skyDomeBackground(native,sky,layers.rgb,transmission);
 #ifdef NORTHLIGHT_LATE_SDR_SKY
     // A late UNORM resolve can only recover the lower bound of a clipped
     // additive channel. Subtracting the old gradient from a saturated green

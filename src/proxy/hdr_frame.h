@@ -27,7 +27,7 @@ class Frame {
     } linear,ui,meter64,meter8,legacyStatistics,worldStatistics,history[2],bloomTargets[2],wideTargets[3],wideCompanion;
     IDirect3DPixelShader9 *uiGrade=nullptr,*uiGradeOnly=nullptr,*uiOutput=nullptr;
     float uiWhite=0;
-    bool uiUnavailable=false;
+    bool uiUnavailable=false,uiResolved=false;
     IDirect3DPixelShader9 *wideHorizontal=nullptr,*wideVertical=nullptr,*wideResolve=nullptr;
     bool wideFailed=false,widePaired=false;
     NorthlightMemoryAdmission::Probe wideAdmission;
@@ -114,7 +114,7 @@ public:
     ~Frame(){reset();}
     void reset(){
         resetWide();
-        ui.reset();release(uiGrade);release(uiGradeOnly);release(uiOutput);uiWhite=0;uiUnavailable=false;
+        ui.reset();release(uiGrade);release(uiGradeOnly);release(uiOutput);uiWhite=0;uiUnavailable=uiResolved=false;
         linear.reset();meter64.reset();meter8.reset();legacyStatistics.reset();worldStatistics.reset();for(auto& target:history)target.reset();for(auto& target:bloomTargets)target.reset();
         release(decode);release(meter);release(reduce);release(adapt);release(bloom);release(bloomVertical);release(output);release(constant);release(copy);release(legacyComposite);release(outputOnly);release(legacyEncode);
         width=height=historyIndex=0;historyReady=worldWasValid=false;skyResidual=skyResolved=false;
@@ -133,14 +133,17 @@ public:
     // native blends. A capture uses a separate destination and leaves the UI
     // target intact so subsequent draws still see encoded artwork.
     HRESULT resolveNativeUi(IDirect3DDevice9* device,IDirect3DSurface9* source,IDirect3DSurface9* destination,
-                            NorthlightStateBlockPool* pool=nullptr){
+                            NorthlightStateBlockPool* pool=nullptr,bool screenshot=false){
         if(!nativeUiActive())return S_FALSE;
         SavedState saved(device,pool);if(!saved.ok)return E_FAIL;
         HRESULT hr=device->StretchRect(source,nullptr,ui.surface,nullptr,D3DTEXF_NONE);
+        // An SDR screenshot already has the desired transfer in this
+        // buffer. Preserve the native UI domain for all subsequent draws.
+        if(screenshot)return FAILED(hr)?hr:pass(device,destination,copy,width,height,ui.texture);
         float row[4];Pipeline::uiRow(row,uiWhite);
         if(SUCCEEDED(hr))hr=device->SetPixelShaderConstantF(7,row,1);
         if(SUCCEEDED(hr))hr=pass(device,destination,uiOutput,width,height,ui.texture);
-        if(SUCCEEDED(hr)&&source==destination)uiWhite=0;
+        if(SUCCEEDED(hr)&&source==destination){uiWhite=0;uiResolved=true;}
         return hr;
     }
     std::uint64_t payloadBytes()const{
@@ -156,7 +159,7 @@ public:
     }
     HRESULT ensure(IDirect3DDevice9* device,unsigned w,unsigned h){
         if(!w||!h)return D3DERR_INVALIDCALL;
-        if(w!=width||h!=height){historyReady=worldWasValid=false;linear.reset();ui.reset();uiWhite=0;uiUnavailable=false;for(auto& target:bloomTargets)target.reset();resetWide();width=w;height=h;}
+        if(w!=width||h!=height){historyReady=worldWasValid=false;linear.reset();ui.reset();uiWhite=0;uiUnavailable=uiResolved=false;for(auto& target:bloomTargets)target.reset();resetWide();width=w;height=h;}
         struct Shader{const std::uint32_t* code;IDirect3DPixelShader9** shader;};
         const Shader shaders[]={{kHdrDecodeWorld,&decode},{kHdrMeter,&meter},{kHdrReduceLinear,&reduce},{kHdrAdapt,&adapt},{kHdrBloomHorizontal,&bloom},{kHdrBloomVertical,&bloomVertical},{kHdrWorldLinear,&output},{kHdrWorldLinearOnly,&outputOnly},{kHdrLegacyEncode,&legacyEncode},{kHdrCalibration,&constant},{kHdrCopy,&copy},{kHdrLegacyComposite,&legacyComposite}};
         for(const auto& shader:shaders)if(!*shader.shader){HRESULT hr=device->CreatePixelShader(reinterpret_cast<const DWORD*>(shader.code),shader.shader);if(FAILED(hr))return hr;}
@@ -262,8 +265,11 @@ public:
         device->SetSamplerState(3,D3DSAMP_ADDRESSU,D3DTADDRESS_CLAMP);device->SetSamplerState(3,D3DSAMP_ADDRESSV,D3DTADDRESS_CLAMP);device->SetSamplerState(3,D3DSAMP_SRGBTEXTURE,FALSE);
         HRESULT hr=device->SetPixelShaderConstantF(2,parameters,1);return SUCCEEDED(hr)?device->SetPixelShader(legacyComposite):hr;
     }
-    HRESULT mirrorLegacy(IDirect3DDevice9* device,IDirect3DSurface9* target,NorthlightStateBlockPool* pool=nullptr){
+    HRESULT mirrorLegacy(IDirect3DDevice9* device,IDirect3DSurface9* target,NorthlightStateBlockPool* pool=nullptr,bool presenting=false){
         SavedState saved(device,pool);if(!saved.ok||!linear.texture||!legacyEncode)return E_FAIL;
+        // The last UI resolve retained an encoded copy of the complete
+        // image. Reuse it for SDR presentation only, never for game reads.
+        if(presenting&&uiResolved&&ui.texture&&copy)return pass(device,target,copy,width,height,ui.texture);
         return pass(device,target,legacyEncode,width,height,linear.texture);
     }
     HRESULT finish(IDirect3DDevice9* device,IDirect3DSurface9* composed,IDirect3DSurface9* destination,const Settings& settings,
@@ -325,10 +331,10 @@ public:
                 secondBloom=bloomTargets[1].texture;secondBloomSurface=bloomTargets[1].surface;
             }
             if(part)part(profile,"BloomSetup");
-            float parameters[4];compact.horizontal(parameters,width);
+            float parameters[4];compact.horizontal(parameters,width,settings.deband);
             hr=pass(device,firstBloomSurface,bloom,bw,bh,linear.texture,nullptr,nullptr,parameters,prepared,nullptr,true);if(FAILED(hr))return hr;
             if(part)part(profile,"Horizontal");
-            compact.vertical(parameters);
+            compact.vertical(parameters,settings.deband);
             hr=pass(device,secondBloomSurface,bloomVertical,bw,bh,firstBloom,nullptr,nullptr,parameters,true);if(FAILED(hr))return hr;
             device->SetSamplerState(0,D3DSAMP_MINFILTER,D3DTEXF_POINT);device->SetSamplerState(0,D3DSAMP_MAGFILTER,D3DTEXF_POINT);
             if(part)part(profile,"Vertical");
@@ -339,12 +345,11 @@ public:
         if(mark)mark(profile,"HDRBloom");
         hr=prepared?quadTarget(device,destination,width,height,3):quadState(device,destination,width,height,3);if(FAILED(hr))return hr;
         if(legacyDestination){hr=device->SetRenderTarget(1,legacyDestination);if(FAILED(hr))return hr;device->SetRenderState(D3DRS_COLORWRITEENABLE1,15);}
-        float rows[3][4];
+        float rows[4][4];
         Pipeline::presentation(settings,{settings.maxNits,settings.paperWhite,settings.uiWhite,false},
-                               useExposure,bloomTexture!=nullptr,halo,rows);
-        device->SetPixelShaderConstantF(2,rows[2],1);
-        device->SetPixelShaderConstantF(0,rows[0],1);device->SetPixelShaderConstantF(1,rows[1],1);
-        uiWhite=0;
+                               useExposure,bloomTexture!=nullptr,halo,width,height,rows);
+        device->SetPixelShaderConstantF(0,rows[0],4);
+        uiWhite=0;uiResolved=false;
         const bool encoded=nativeUi&&prepareNativeUi(device,legacyDestination!=nullptr,Pipeline::scRgb(settings.uiWhite));
         auto* grade=encoded?(legacyDestination?uiGrade:uiGradeOnly):(legacyDestination?output:outputOnly);
         hr=device->SetPixelShader(grade);if(FAILED(hr))return hr;

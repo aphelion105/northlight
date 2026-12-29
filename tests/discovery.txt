@@ -717,6 +717,7 @@ test_vklayer_gpu.py
 test_vklayer_gpu_atmosphere.py
 test_vklayer_gpu_lighting.py
 test_vklayer_gpu_water.py
+test_vklayer_hdr_sky_gpu.py
 test_vklayer_loader.py
 test_vklayer_logic.py
 test_vklayer_manifest.py

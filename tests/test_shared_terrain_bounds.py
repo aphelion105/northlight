@@ -223,6 +223,8 @@ struct Route {
  NorthlightBackend::Kind selectedBackend=NorthlightBackend::Kind::Dxvk;
  struct{bool active=false,dxvk=false,stream=false,nativeOutput=false;struct{unsigned MultiSampleType=0;}logical;}hdr{};
  bool hdrUiPhase=false;IDirect3DSurface9* hdrLegacyBack=nullptr;
+    IDirect3DSurface9* hdrWorldBack()const{return hdrLegacyBack;}
+    bool hdrEncodedDraw()const{return false;}
  bool backendX86Dxvk32=false;
  bool nativeLocalDomain=true,terrain=true,ordinary=true,diagnostic=false;
  bool ordinaryHdrActor()const{return ordinary;}

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# northlight-test: requires=windows-gpu,zig,client timing
+# northlight-test: requires=windows-gpu,zig,client timing experiment
 """Fine common cascade prototype: image oracle and comparison with the shipped resolve."""
 import argparse
 import hashlib

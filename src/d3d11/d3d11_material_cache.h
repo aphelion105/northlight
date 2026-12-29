@@ -13,6 +13,7 @@ struct MaterialLayout {
     uint8_t layers=1,blend=0,active=1,uv[5]{};
 };
 static_assert(sizeof(MaterialLayout)==8);
+enum class MaterialVertexKind {Normal,Hdr,HdrNormal,Emissive};
 struct NeutralTerrainCode { std::vector<char> material,stock; };
 template<class Accept,class AcceptVertex>
 bool readMaterialCache(const std::filesystem::path &file,Accept accept,AcceptVertex acceptVertex,bool *hasCanopy=nullptr,bool *deviceDepth=nullptr) {
@@ -21,7 +22,8 @@ bool readMaterialCache(const std::filesystem::path &file,Accept accept,AcceptVer
     char magic[8]; uint32_t count=0;
     if (!read(magic) || !read(count) || !count || count>16384) return false;
     bool legacy=!std::memcmp(magic,"NLMAT11",8);
-    const bool camera=!std::memcmp(magic,"NLMAT17",8);
+    const bool hdr=!std::memcmp(magic,"NLMAT18",8);
+    const bool camera=hdr || !std::memcmp(magic,"NLMAT17",8);
     const bool depth=camera || !std::memcmp(magic,"NLMAT16",8);
     const bool normals=depth || !std::memcmp(magic,"NLMAT15",8);
     const bool shadows=normals || !std::memcmp(magic,"NLMAT14",8);
@@ -63,13 +65,20 @@ bool readMaterialCache(const std::filesystem::path &file,Accept accept,AcceptVer
         if (camera && (!read(size) || (size && (kind!=7 || !readDerivative(size,early))))) return false;
         if (!accept(key,kind,layout,std::move(code),std::move(neutral),std::move(normal),std::move(early))) return false;
     }
-    if (normals) {
+    std::unordered_set<uint64_t> hdrKeys;
+    const unsigned tables=hdr?4u:normals?1u:0u;
+    for (unsigned table=0;table<tables;++table) {
+        const auto kind=static_cast<MaterialVertexKind>(table);
         if (!read(count) || count>16384) return false;
         seen.clear();
         for (uint32_t i=0;i<count;++i) {
             uint64_t key;uint32_t size;
             std::vector<char> code;
-            if (!read(key) || !read(size) || !seen.insert(key).second || !readDerivative(size,code) || !acceptVertex(key,std::move(code))) return false;
+            if (!read(key) || !read(size) || !seen.insert(key).second || !readDerivative(size,code)) return false;
+            if (kind==MaterialVertexKind::Hdr) hdrKeys.insert(key);
+            if (kind==MaterialVertexKind::HdrNormal && !hdrKeys.count(key)) return false;
+            if (kind==MaterialVertexKind::Emissive && hdrKeys.count(key)) return false;
+            if (!acceptVertex(kind,key,std::move(code))) return false;
         }
     }
     if (in.peek()!=std::char_traits<char>::eof() || in.bad()) return false;

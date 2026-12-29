@@ -9,15 +9,24 @@ constexpr float LampInvFade = 1.f / 12;
 constexpr float LampScatter = .5f;
 constexpr float LampAbsorption = .18f;
 constexpr float ShaftGain = 1.2f;
+// The SDR soft limit is an artistic display constraint. In a floating-point
+// scene leave headroom for overlapping shafts and lights until presentation.
+constexpr float scatterCeiling(bool hdr, float sdr = .38f) {
+    return hdr ? 64.f : sdr;
+}
+constexpr float lampCeiling(bool hdr, float gain) {
+    // At zero gain the scatter is zero. Keep the denominator finite too.
+    return gain > 0 ? scatterCeiling(hdr, LampAbsorption * gain) : 1.e-6f;
+}
 
 inline float lampScatter(unsigned percent) {
     return LampScatter * (.01f * percent);
 }
-inline void lampRow(float (&row)[4], float gain, float weather = 1.f, unsigned scatterPercent = 100) {
+inline void lampRow(float (&row)[4], float gain, float weather = 1.f, unsigned scatterPercent = 100, bool hdr = false) {
     row[0] = LampNear;
     row[1] = LampInvFade;
     row[2] = lampScatter(scatterPercent) * gain * weather;
-    row[3] = LampAbsorption * gain * weather;
+    row[3] = lampCeiling(hdr, gain * weather);
 }
 
 // Two Gauss-Legendre samples on the unit interval for noisy froxels.

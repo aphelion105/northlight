@@ -16,8 +16,10 @@ def compile_hdr_fixture(tool, repo, output):
         (native / 'HdrInterfaceTransmission.frag', 'hdr_transmission.frag.spv'),
         (native / 'HdrInterfaceComposite.frag', 'hdr_composite.frag.spv'),
         (native / 'HdrLegacyTranslucency.frag', 'hdr_legacy.frag.spv'),
+        (native / 'HdrLegacyEmission.frag', 'hdr_legacy_emission.frag.spv'),
+        (repo / 'tests/vklayer_hdr_layer.frag', 'hdr_layer.frag.spv'),
     )
-    common = [str(tool), '-I' + str(repo / 'shaders'), '-V', '--target-env', 'vulkan1.2', '--spirv-val', '-Os']
+    common = [str(tool), '-I' + str(repo / 'shaders'), '-I' + str(native), '-V', '--target-env', 'vulkan1.2', '--spirv-val', '-Os']
     for source, binary in glsl:
         subprocess.run([*common, '-o', str(output / binary), str(source)], check=True)
     subprocess.run([*common, '-DPREPARE_LEGACY_LAYER=1', '-o', str(output / 'hdr_legacy_prepare.frag.spv'),
@@ -33,13 +35,14 @@ def compile_hdr_fixture(tool, repo, output):
     float4 HdrColor : packoffset(c0);
     float4 HdrGrade : packoffset(c1);
     float4 HdrParams : packoffset(c2);
+    float4 HdrAdaptation : packoffset(c3);
     float4 HdrLegacyTexel : packoffset(c7);
 };
 '''
     bloom = (repo / 'shaders/wide_bloom.hlsl').read_text(encoding='utf-8')
     fragments = (
         ('hdr_decode.frag.spv', 'HdrDecodeWorld', decode, 'float4 HdrDecodeWorld(', 'float4 HdrCopy('),
-        ('hdr_grade.frag.spv', 'HdrWorldLinearOnly', decode + bloom[bloom.index('float3 hdrWideHalo('):], 'struct HdrPresentationOutput ', 'float4 HdrLegacyEncode('),
+        ('hdr_grade.frag.spv', 'HdrWorldLinearOnly', decode + bloom[bloom.index('float4 hdrWideGradient('):], 'struct HdrPresentationOutput ', 'float4 HdrLegacyEncode('),
     )
     for binary, entry, helpers, start, end in fragments:
         wrapper = f'float4 main([[vk::location(0)]] float2 uv : TEXCOORD0) : SV_Target0 {{ return {entry}(uv); }}'
@@ -100,6 +103,9 @@ def check_hdr_fixture(read_frame, width, height):
         for key, ink in (('half_ui', 1), ('dark_panel', 0)):
             expected = half_overlay(expected_emission, ink, ui_white)
             assert close(pixels[key], (*expected, 1), .035), (profile, pixels, key, expected)
+        assert close(at(frame, 41*width//64, y), (0, 0, 0, 1)), profile
+        tint = at(frame, 45*width//64, y)
+        assert tint[0] == tint[2] == 0 and tint[1] >= ui_white - .002 and tint[3] == 1, (profile, tint)
         values[profile] = pixels
     assert values['base']['opaque_ui'] == values['world']['opaque_ui'], values
     assert values['base']['emissive'] == values['ui']['emissive'], values
@@ -111,6 +117,24 @@ def check_hdr_fixture(read_frame, width, height):
         expected = tuple((c+e)*.5 for c, e in zip(linear, extra))
         observed = at(legacy, *points[key])
         assert close(observed, (*expected, alpha/255)), (key, observed, expected)
+    assert close(at(legacy, 7*width//20, height//2), (0, 0, 0, alpha/255))
+    assert close(at(legacy, 3*width//20, height//2), (2, 1, 1, alpha/255))
+    core = at(legacy, 4*width//5, height//2)
+    assert close(core, (*[c*.5+e for c,e in zip(linear, (1.5, .5, .1))], alpha/255)), core
+
+    # Exercise the native split shader, both attachment blends and the final
+    # resolve together. A 3x-white light over white must produce 4x.
+    mrt_stock, mrt = read_frame('legacy-emission')
+    assert mrt_stock == stock and len(mrt) == width * height * 8
+
+    def lit(scale):
+        return tuple(1.055 * (decode(255 * c * scale) + 3 * scale)**(1 / 2.4) - .055
+                     for c in (3, 1, .25))
+
+    for column, rgb in enumerate((lit(1), lit(1), lit(.5), (.5, .5, .5), (3, 1, .25))):
+        observed = at(mrt, (2 * column + 1) * width // 10, height // 2)
+        assert close(observed, (*rgb, .375)), (column, observed, rgb)
+
     print(f'Stock BGRA to HDR FP16 composition (80 nits per 1.0): {values}')
     return values
 
@@ -140,13 +164,15 @@ def check_stock_hdr(read_frame, width, height):
     base = tuple(map(decode, (r, g, b)))
     bright = tuple(c+add for c, add in zip(base, (1.8, .55, .22)))
     expect(resolve, background, base, a/255)
+    expect(resolve, (3*width//20, height//2), (base[0]+2, base[1], base[2]), a/255)
+    expect(resolve, (width//4, height//2), (base[0]+3, base[1], base[2]), a/255)
     expect(resolve, emitter, bright, a/255)
     dark = decode(102)
     expect(resolve, overlay, (bright[0]*dark, dark, dark), .6)
     # The unmasked emitter still has headroom, but opaque white text must
     # never acquire that excess. A half-covered stroke retains half of it.
     expect(resolve, panel, (1, 1, 1), .6)
-    expect(resolve, (13*width//20, height//2), tuple(1 + .5*max(c-1, 0) for c in bright), .6)
+    expect(resolve, (13*width//20, height//2), tuple(1 + .5*(max(c-1, 0)+e) for c,e in zip(bright,(2,0,0))), .6)
 
     # Unchanged proxy pixels select the graded world, including the highlight shoulder.
     peak = 2*max(bright)

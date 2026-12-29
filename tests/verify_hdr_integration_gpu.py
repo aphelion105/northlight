@@ -1,4 +1,4 @@
-"""Build and run an isolated x86 GPU oracle; never launches or installs a game."""
+"""Build and run an isolated x86 or x64 proxy GPU oracle; never launches or installs a game."""
 import argparse
 import hashlib
 import json
@@ -24,9 +24,12 @@ def main():
     parser = argparse.ArgumentParser(__doc__)
     for name in ('dxvk2', 'dxvk3', 'captured-ui', 'output'):
         parser.add_argument('--' + name, required=True, type=Path)
-    parser.add_argument('--prebuilt', type=Path, help='Use the supplied x86 oracle and existing compiled shaders, without a compiler.')
+    parser.add_argument('--x64', action='store_true', help='Exercise the x64 proxy with matching x64 DXVK libraries.')
+    parser.add_argument('--prebuilt', type=Path, help='Use the supplied oracle and existing compiled shaders, without a compiler.')
     parser.add_argument('--modes', nargs='+', default=['raw', 'hdr', 'hdr-small', 'hdr-triple', 'hdr-graded', 'sdr', 'stream-off', 'hdr-msaa2', 'hdr-msaa4', 'hdr-msaa2-triple', 'hdr-msaa4-graded', 'hdr-msaa2-4k'])
     args = parser.parse_args()
+    renderer = fp.out() / 'x64-proxy/d3d9.dll' if args.x64 else fp.RENDERER / 'frd9.dll'
+    target = 'x86_64-windows-gnu' if args.x64 else fp.zig_target()
     output = args.output.resolve()
     # Keep every DLL/config/log in dedicated test directories, including reruns.
     for folder in (output, *(output / name for name in ('dxvk2', 'dxvk3'))):
@@ -45,7 +48,7 @@ def main():
                 name=f'HdrFixture{stage}-{major}.bin'
                 if not (shaders/name).is_file():shutil.copy2(fp.COMPILED/name,shaders/name)
     else:
-        subprocess.run([str(fp.zig()), 'c++', '-target', fp.zig_target(), '-std=c++17',
+        subprocess.run([str(fp.zig()), 'c++', '-target', target, '-std=c++17',
                         '-O2', '-fno-rtti', *fp.include_flags(), str(fp.TESTS / 'hdr_integration_gpu.cpp'),
                         '-luser32', '-o', str(harness)], env=env, check=True)
         compiler = hdr_compiler(compatible=True)
@@ -59,15 +62,15 @@ def main():
     wine = None if os.name == 'nt' else str(fp.wine_root() / 'bin/wine')
     def winpath(path):
         return str(path) if os.name == 'nt' else 'Z:' + str(path)
-    report = {'host': platform.platform(), 'wine': wine, 'renderer_sha256': sha(fp.RENDERER / 'frd9.dll'),
+    report = {'host': platform.platform(), 'wine': wine, 'target': target, 'renderer_sha256': sha(renderer),
               'captured_ui_sha256': sha(args.captured_ui), 'game_launched': False,
               'client_modified': False, 'runs': []}
     for version, dll in (('dxvk2', args.dxvk2.resolve()), ('dxvk3', args.dxvk3.resolve())):
         folder = output / version
         folder.mkdir(exist_ok=True)
         shutil.copy2(harness, folder / harness.name)
-        shutil.copy2(fp.RENDERER / 'frd9.dll', folder / 'd3d9.dll')
-        shutil.copy2(fp.RENDERER / 'northlight-assets.bin', folder / 'northlight-assets.bin')
+        shutil.copy2(renderer, folder / 'd3d9.dll')
+        shutil.copy2(renderer.with_name('northlight-assets.bin'), folder / 'northlight-assets.bin')
         backend = 'dxvk2' if version == 'dxvk2' else 'dxvk'
         runtime = folder / 'renderer-backends' / backend / (backend + '_d3d9.dll')
         runtime.parent.mkdir(parents=True, exist_ok=True)
@@ -75,7 +78,7 @@ def main():
         (folder / 'dxvk.conf').write_text('dxvk.allowFse = False\n')
         for mode in args.modes:
             (folder / 'northlight-renderer.ini').write_text(
-                f'[Renderer]\nBackend={backend}\nHDRPipelineVersion=2\nHDRExposureMode=Manual\nHDRBloomStrength=0\nExperimentalHDR={int(mode != "sdr")}\nHDRPaperWhite=203\nHDRUIWhite=160\n'
+                f'[Renderer]\nBackend={backend}\nHDRPipelineVersion=2\nHDRExposureMode=Manual\nHDRBloomStrength=0\nHDRLegacyExpansion=0\nExperimentalHDR={int(mode != "sdr")}\nHDRPaperWhite=203\nHDRUIWhite=160\n'
                 + ('HDRContrast=1.35\nHDRExposure=-1.25\n' if mode in ('hdr-graded','hdr-msaa4-graded') else ''))
             (folder / 'northlight-quality.ini').write_text(
                 f'[Quality]\nPreset=Performance\nCommandStream={int(mode != "stream-off")}\nStreamFramesAhead=1\nStreamFrameSkip=0\nDiagnostics=0\nRenderProfile=0\n'

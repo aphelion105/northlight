@@ -1,4 +1,5 @@
 #pragma once
+#include <type_traits>
 #include "shader_lookup_table.h"
 #include "particle_light_proof.h"
 #include "particle_draw_state.h"
@@ -129,6 +130,49 @@ public:
         if(NorthlightParticleLightProof::compilePixel(reinterpret_cast<const std::uint32_t*>(words),count,pixel))pixels_[shader]=pixel;
         else pixels_.erase(shader);
     }
+    static bool fixedModulate(IDirect3DDevice9* device){
+        DWORD lit=1,specular=1,vertexBlend=1,indexBlend=1,coord=1,transform=1,next=0;
+        if(FAILED(device->GetRenderState(D3DRS_LIGHTING,&lit))||lit||
+           FAILED(device->GetRenderState(D3DRS_SPECULARENABLE,&specular))||specular||
+           FAILED(device->GetRenderState(D3DRS_VERTEXBLEND,&vertexBlend))||vertexBlend!=D3DVBF_DISABLE||
+           FAILED(device->GetRenderState(D3DRS_INDEXEDVERTEXBLENDENABLE,&indexBlend))||indexBlend||
+           FAILED(device->GetTextureStageState(0,D3DTSS_TEXCOORDINDEX,&coord))||coord||
+           FAILED(device->GetTextureStageState(0,D3DTSS_TEXTURETRANSFORMFLAGS,&transform))||transform!=D3DTTFF_DISABLE||
+           FAILED(device->GetTextureStageState(1,D3DTSS_COLOROP,&next))||next!=D3DTOP_DISABLE)return false;
+        for(bool alphaStage:{false,true}){
+            DWORD op=0,a=0,b=0;
+            if(FAILED(device->GetTextureStageState(0,alphaStage?D3DTSS_ALPHAOP:D3DTSS_COLOROP,&op))||op!=D3DTOP_MODULATE||
+               FAILED(device->GetTextureStageState(0,alphaStage?D3DTSS_ALPHAARG1:D3DTSS_COLORARG1,&a))||
+               FAILED(device->GetTextureStageState(0,alphaStage?D3DTSS_ALPHAARG2:D3DTSS_COLORARG2,&b))||
+               !((a==D3DTA_TEXTURE&&b==D3DTA_DIFFUSE)||(b==D3DTA_TEXTURE&&a==D3DTA_DIFFUSE)))return false;
+        }
+        return true;
+    }
+    // A positive RGB sampler identity is independent of CPU particle tracking
+    // budgets. A spare alpha mask or an uncached texture cannot prove emission.
+    template<class Device> bool glow(Device* device,IDirect3DPixelShader9* shader)const{
+        if(!catalog.size())return false;
+        const auto found=pixels_.find(shader);
+        if(shader&&found==pixels_.end())return false;
+        const unsigned sampler=shader?found->second.sampler:0;
+        IDirect3DBaseTexture9* texture=nullptr;
+        bool borrowed=false;
+        if constexpr(!std::is_same_v<Device,IDirect3DDevice9>)borrowed=device->peekTexture(sampler,texture);
+        if(!borrowed&&(FAILED(device->GetTexture(sampler,&texture))||!texture))return false;
+        NorthlightParticleTextures::View image;
+        const auto kind=NorthlightParticleTextures::cache().lookup(texture,image)?emission(image):0;
+        if(!borrowed)texture->Release();
+        return (kind&NorthlightEmission::Glow)&&!(kind&NorthlightEmission::SkyLightning);
+    }
+    bool fixedGlow(IDirect3DDevice9* device)const{
+        D3DMATRIX projection{};
+        DWORD fog=1,srgb=1;
+        return glow(device,nullptr)&&fixedModulate(device)&&
+            SUCCEEDED(device->GetRenderState(D3DRS_FOGENABLE,&fog))&&!fog&&
+            SUCCEEDED(device->GetSamplerState(0,D3DSAMP_SRGBTEXTURE,&srgb))&&!srgb&&
+            SUCCEEDED(device->GetTransform(D3DTS_PROJECTION,&projection))&&
+            std::abs(projection._34)>.001f&&std::abs(projection._44)<.001f;
+    }
     Prepared prepare(IDirect3DDevice9* device,IDirect3DVertexShader9* vs,IDirect3DPixelShader9* ps,
                      const NorthlightSpellLayer::DrawArgs& args,const float* inverseView,const float* camera,
                      const float* projection,NorthlightParticleLights::Frame& frame,bool sky=false){
@@ -165,21 +209,7 @@ public:
         NorthlightParticleLightProof::Pixel material=fixed?NorthlightParticleLightProof::Pixel{1,1,0,true,false,true}:pixel->second;
         float fixedMatrix[16]{},fixedProjection[16]{};
         if(fixed){
-            DWORD lit=1,specular=1,vertexBlend=1,indexBlend=1,coord=1,transform=1,next=0;
-            if(FAILED(device->GetRenderState(D3DRS_LIGHTING,&lit))||lit||
-               FAILED(device->GetRenderState(D3DRS_SPECULARENABLE,&specular))||specular||
-               FAILED(device->GetRenderState(D3DRS_VERTEXBLEND,&vertexBlend))||vertexBlend!=D3DVBF_DISABLE||
-               FAILED(device->GetRenderState(D3DRS_INDEXEDVERTEXBLENDENABLE,&indexBlend))||indexBlend||
-               FAILED(device->GetTextureStageState(0,D3DTSS_TEXCOORDINDEX,&coord))||coord||
-               FAILED(device->GetTextureStageState(0,D3DTSS_TEXTURETRANSFORMFLAGS,&transform))||transform!=D3DTTFF_DISABLE||
-               FAILED(device->GetTextureStageState(1,D3DTSS_COLOROP,&next))||next!=D3DTOP_DISABLE){++frame.shaderMiss;return result;}
-            for(bool alphaStage:{false,true}){
-                DWORD op=0,a=0,b=0;
-                if(FAILED(device->GetTextureStageState(0,alphaStage?D3DTSS_ALPHAOP:D3DTSS_COLOROP,&op))||op!=D3DTOP_MODULATE||
-                   FAILED(device->GetTextureStageState(0,alphaStage?D3DTSS_ALPHAARG1:D3DTSS_COLORARG1,&a))||
-                   FAILED(device->GetTextureStageState(0,alphaStage?D3DTSS_ALPHAARG2:D3DTSS_COLORARG2,&b))||
-                   !((a==D3DTA_TEXTURE&&b==D3DTA_DIFFUSE)||(b==D3DTA_TEXTURE&&a==D3DTA_DIFFUSE))){++frame.shaderMiss;return result;}
-            }
+            if(!fixedModulate(device)){++frame.shaderMiss;return result;}
             D3DMATRIX world{},view{},proj{};
             if(FAILED(device->GetTransform(D3DTS_WORLD,&world))||FAILED(device->GetTransform(D3DTS_VIEW,&view))||FAILED(device->GetTransform(D3DTS_PROJECTION,&proj))){frame.refuse(F::Projection);return result;}
             for(unsigned i=0;i<4;++i)for(unsigned j=0;j<4;++j){

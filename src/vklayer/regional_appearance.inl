@@ -117,7 +117,7 @@ void drawStockRegionalAppearance(Device* dev,VkCommandBuffer cb,const OpenPass& 
     const auto look=stockAppearanceLook(dev,sky);
     if(!look.grade)return;
     float rows[1][4]={{look.grade->volumes[0]?look.clock.day:0.f,look.grade->volumes[1]?look.clock.dusk:0.f,
-                       look.grade->volumes[2]?look.clock.night:0.f,0.f}};
+                       look.grade->volumes[2]?look.clock.night:0.f,existingFrame&&hostFloatScene(*existingFrame)?2.f:0.f}};
     if(rows[0][0]+rows[0][1]+rows[0][2]<=0.f)return;
     // The textures and coherent staging belong to this primary. Vulkan allows
     // rerecording only after its previous execution has completed.

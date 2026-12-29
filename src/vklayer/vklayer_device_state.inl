@@ -87,7 +87,7 @@ struct ReplayRun {
     void operator()(Device* d,VkCommandBuffer c) const;   // defined after Device
 };
 struct ReplayOp {
-    enum Kind:uint8_t {State,Pipeline,Draw,Actor,SceneDraw,Receiver} kind;
+    enum Kind:uint8_t {State,Pipeline,Draw,Actor,SceneDraw,Receiver,SkyEmission} kind;
     VkPipeline pipeline;
     ReplayRun run;
     HazeDraw actor{};
@@ -98,19 +98,21 @@ struct ReplayOp {
     nlvk::DrawClass receiver{};   // what a Receiver draw is
     uint32_t primitives=0;     // triangles per instance of a direct Actor draw; 0 when the range comes from an indirect command
     ReplayIndirect indirect{}; // set for indirect Actor draws
-    uint8_t skyLayerRole=0;    // 0=none, 1=SkyBackground, 2=SkyForeground (ReplayMask::SkyLayers)
+    uint8_t skyLayerRole=0;    // 0=none, 1=SkyBackground, 2=SkyForeground, 3=filtered star/cloud transmission (ReplayMask::SkyLayers)
     bool skyOpaqueBg=false;    // true when opaque SkyBackground (for after-foreground fail-closed guard)
     VkPipeline livePipeline=VK_NULL_HANDLE; // driver-facing game bind, used for restore
     bool dynamicPipeline=false;
     bool usesDrawPipeline=false;
     bool felMagma=false;       // a liquid draw that samples a fel magma texture (ReplayMask::FelMagma)
     bool rigidReceiver=false,unlitReceiver=false;
+    bool hdrOpaque=false,hdrLight=false; // depth-equal FP16 reference and eligible lifted draws
     bool skyFlashDraw=false;   // true when additive SkyLightning draw (ReplayMask::SkyFlash)
 };
 struct ReplayList {
     bool active=false,broken=false;std::vector<ReplayOp> ops;
     bool oneTime=false;
     unsigned actorDraws=0,nameDraws=0,skyLayerDraws=0,skyFlashDraws=0,felDraws=0,sceneDraws=0;   // sceneDraws: nlvk::sceneDrawClass
+    unsigned hdrDraws=0,hdrLightDraws=0,skyEmitterDraws=0;
     unsigned receiverDraws=0;  // draws that receivermarks::mark may replay
     unsigned surfaceDraws=0;   // nlvk::worldSurfaceClass, counted without a journal too
     bool skyPreserveNative=false,skyDomeSeen=false,skyForegroundSeen=false;
@@ -313,6 +315,7 @@ struct HostTimer {
     static constexpr unsigned Slots=nlvk::TimerSlots,Stages=128,LogFrames=3600;
     VkQueryPool pool=VK_NULL_HANDLE;double msPerTick=0;uint64_t mask=~0ull;
     unsigned slot=0,used[Slots]={};bool overflow[Slots]={},open=false;
+    nlvk::WorldTimerPrefix prefix;
     VkCommandBuffer owner[Slots]={};
     VkEvent reset[Slots]={};
     const char* names[Slots][Stages]={};
@@ -559,6 +562,10 @@ struct SkyTexturesState {
     std::vector<NorthlightCelestialDisc::MatchMip> sunMatch,moonMatch;
     NorthlightEmission::Catalog emissionCatalog;
     std::unordered_map<VkImage,SkyTrackedImage> images;
+    // objectLock. A sky model reuses the same bindless table across batches.
+    VkDescriptorSet starSet=VK_NULL_HANDLE;
+    unsigned starCount=0;
+    uint32_t starSlots[nlvk::aurora::slotLimit]{};
     std::unordered_map<VkPipeline,SkyPipelineInfo> pipelines;
     VkRenderPass layersPass=VK_NULL_HANDLE;
     SkyVisReadback visReadback[2];

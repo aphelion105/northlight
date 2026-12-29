@@ -15,7 +15,7 @@ assert manifest['normal_sources']==normal_sources()
 assert all(manifest['shaders'][entry]['source_sha256']==manifest['normal_sources']['world_normals.hlsl'] for entry in NORMAL_ENTRIES)
 header=fp.src('world_compiled_shaders.h').read_text()
 compiled_arrays={m.group(1):[int(value,16) for value in re.findall(r'0x[0-9a-fA-F]+',m.group(2))]
-                 for m in re.finditer(r'\bk(\w+)Shader\[\]\s*=\s*\{([^}]+)\}',header)}
+                 for m in re.finditer(r'\bstatic\s+const\s+DWORD\s+k(\w+)Shader\[\]\s*=\s*\{([^}]+)\}',header)}
 assert manifest['source_sha256']==hashlib.sha256(world_source_bytes(fp.SHADERS/'world_effects.hlsl')).hexdigest()
 assert manifest['sources']==source_hashes(fp.SHADERS/'world_effects.hlsl')
 assert manifest['shaders']['WorldCompositeHdr']['source_sha256']==manifest['source_sha256']

@@ -96,7 +96,7 @@ with patch.object(package.subprocess, 'run', stage_layer), patch.object(package,
     archive = package.build(published)
     with zipfile.ZipFile(archive) as built:
         assert not any('NorthlightSceneWarmup' in name for name in built.namelist())
-        previous = {name: built.read(name) for name in built.namelist() if not name.startswith('app/client-config/')}
+        previous = {name: built.read(name) for name in built.namelist() if not name.startswith('app/client-config/') and name != 'app/renderer/aurora_mask_art.py'}
     with zipfile.ZipFile(archive, 'w') as old:
         for name, data in previous.items():
             old.writestr(name, data)
@@ -147,6 +147,7 @@ with patch.object(package.subprocess, 'run', stage_layer), patch.object(package,
         }
         assert b'--package "%~dp0payload" --install' in built.read('Install.cmd')
         assert built.read('runtime/python.exe') == runtime['runtime/python.exe']
+        assert not any(name.endswith('.blp') for name in built.namelist())
         for path in package.PACKAGE_FILES:
             assert built.read(f'payload/{path.as_posix()}') == (published / path).read_bytes()
         for path in package.PLAYER_APP_FILES:
@@ -168,7 +169,12 @@ with patch.object(package, 'refresh_cache') as refresh:
     refresh.assert_called_once_with(client.resolve())
     assert not (client / 'version.dll').exists() and not (client / 'WTF/Config.wtf').exists()
     assert not (client / 'appearance-presets').exists() and not (client / 'celestial-profiles.ini').exists()
-package.install(pkg, client)
+with patch.object(package.aurora_mask_art, 'read', return_value=b'local artwork') as read:
+    package.install(pkg, client)
+read.assert_called_once_with(client.resolve(), None)
+mask = client / package.aurora_mask_art.MASK
+assert mask.read_bytes() == b'local artwork'
+mask.write_bytes(b'local override')
 for name in package.DEFAULT_FILES:
     assert (client / name).read_bytes() == (fp.REPO / 'client-config' / name).read_bytes()
     (client / name).write_bytes(b'player edit')
@@ -194,6 +200,7 @@ with patch.dict(package.windows.LEGACY_SCENE_FILES, legacy):
 for name in legacy:
     assert not (addon / name).exists() and not (client / 'northlight' / name).exists()
 assert config.stat().st_mtime_ns == config_mtime
+assert mask.read_bytes() == b'local override'
 assert all((client / name).read_bytes() == b'player edit' for name in package.DEFAULT_FILES)
 assert (client / 'northlight' / 'northlight.debug.ini').read_text(encoding='ascii') == 'strength = 50\n'
 # Install a previously built package without toolchain dependencies. Only the

@@ -15,8 +15,8 @@ constexpr unsigned MeterSide=64,ReduceSide=8;
 struct Controls {
     bool requested=false;
     float paperWhite,uiWhite,maxNits,contrast,exposure;
-    bool autoExposure,autoPeak,wideBloom,hdr10;
-    float bloom,legacyExpansion,minEV,maxEV,lightT90,darkT90;
+    bool autoExposure,autoPeak,wideBloom,hdr10,deband;
+    float bloom,legacyExpansion,lightBoost,minEV,maxEV,lightT90,darkT90;
 
     Controls(){apply(NorthlightHdrSettingsContract::defaults());requested=false;}
     explicit Controls(const Values& values){apply(values);}
@@ -25,6 +25,7 @@ struct Controls {
         requested=values[Enabled]>.5f;paperWhite=values[PaperWhite];uiWhite=values[UIWhite];maxNits=values[MaxNits];
         contrast=values[Contrast];exposure=values[Exposure];autoExposure=values[ExposureMode]>.5f;
         autoPeak=values[PeakMode]>.5f;bloom=values[BloomStrength];wideBloom=values[WideBloom]>.5f;
+        deband=values[Deband]>.5f;lightBoost=values[LightBoost];
         legacyExpansion=values[LegacyExpansion];minEV=values[AutoMinEV];maxEV=values[AutoMaxEV];
         lightT90=values[LightAdaptation];darkT90=values[DarkAdaptation];hdr10=values[ColorSpace]>.5f;
     }
@@ -72,8 +73,8 @@ inline bool meterScene(float (&row)[4],bool encoded,Draw draw){
 }
 
 inline void decodeRows(float (&params)[4],float (&texel)[4],float expansion,unsigned w,unsigned h,
-                       float minDepth=0,float inverseRange=1,bool preserveSky=false){
-    params[0]=minDepth;params[1]=inverseRange;params[2]=preserveSky?1.f:0.f;params[3]=expansion;
+                       float minDepth=0,float inverseRange=1,bool preserveSky=false,bool depthEdges=false){
+    params[0]=minDepth;params[1]=inverseRange;params[2]=preserveSky?1.f:depthEdges?.25f:0.f;params[3]=expansion;
     texel[0]=1.f/w;texel[1]=1.f/h;texel[2]=texel[3]=0;
 }
 
@@ -102,14 +103,18 @@ inline void grade(float paperWhite,float peakNits,float contrast,float exposure,
     rows[1][2]=rows[1][3]=0;
 }
 
-// c0..c2 of HdrWorldLinear. Display detection is already resolved by
+// c0..c3 of HdrWorldLinear. Display detection is already resolved by
 // outputNits. Keep its scRGB scale, EV gain and highlight shoulder together.
 inline void presentation(const Controls& controls,const NorthlightHdrSettingsContract::OutputNits& output,
-                         bool metered,bool bloomReady,NorthlightBloom::Layout halo,float (*rows)[4]){
+                         bool metered,bool bloomReady,NorthlightBloom::Layout halo,
+                         unsigned width,unsigned height,float (*rows)[4]){
     grade(output.paperWhite,output.peak,controls.contrast,controls.exposure,rows);
     const float span=rows[0][3]-rows[0][0];
     rows[1][2]=metered?1.f:0.f;rows[1][3]=bloomReady?controls.bloom:0.f;
     rows[2][0]=span>.000001f?-1.44269504089f/span:0.f;rows[2][1]=span;
     halo.presentation(rows[2]);
+    rows[3][0]=width?1.f/width:0.f;rows[3][1]=height?1.f/height:0.f;
+    rows[3][2]=(controls.deband&&width&&height)?1.f:0.f;
+    rows[3][3]=rows[3][2]&&bloomReady&&controls.bloom>0?1.f:0.f;
 }
 }

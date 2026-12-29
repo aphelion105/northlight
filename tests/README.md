@@ -13,8 +13,12 @@ STALE and INCOMPLETE reports do not establish a passing gate.
 
 The runner discovers `tests/test_*.py` and `tests/gpu/test_*.py`. Each is a plain script that exits non-zero on failure. Many build
 a native C++ harness (`tests/test_<name>.cpp`, `tests/*.h` or an inline string) against the
-production headers in `src/` and `shaders/`. The whole suite takes about 13 minutes: run it for a
-release or to verify main, not after every edit.
+production headers in `src/` and `shaders/`. Run the full regression suite for a release or to verify main.
+
+The default selection excludes four unshipped prototypes. Use `--include-experiments`
+to include all four, or select `--suite shadow-experiments`, `--suite weather-experiments`
+or `--suite gpu-bvh-prototype`. Explicit names and patterns still work. Discovery
+tracks every script. A default report lists omitted names in `excluded_experiments`.
 
 ## Run only what a change affects
 
@@ -22,7 +26,7 @@ release or to verify main, not after every edit.
 python3 scripts/affected_tests.py                # list the tests covering your changes (git: working tree, index, commits since main, new files)
 python3 scripts/affected_tests.py --why          # ... and how each one reaches a changed file
 python3 scripts/affected_tests.py src/proxy/spell_layer.h shaders/effects.hlsl   # for named files
-python3 scripts/affected_tests.py --run          # run exactly those tests with scripts/run_tests.py
+python3 scripts/affected_tests.py --run          # run affected regressions (add --include-experiments for prototypes)
 python3 scripts/run_tests.py test_spell_layer    # one test by name
 python3 scripts/run_tests.py 'test_replay_*'     # a name pattern
 python3 tests/test_spell_layer.py                # one test directly (it prints its checks)
@@ -98,9 +102,10 @@ selection.
 ## The full suite
 
 ```sh
-python3 scripts/run_tests.py                     # all discovered tests, in parallel (max(4, cpus/2) jobs; -j N to change), nice 15
+python3 scripts/run_tests.py                     # default regressions, in parallel (max(4, cpus/2) jobs; -j N to change), nice 15
 python3 scripts/run_tests.py --require client    # a missing client FAILs instead of SKIPping
 python3 scripts/run_tests.py --agent             # compact output for AI agents (non-passing tests and summary)
+python3 scripts/run_tests.py --agent --heartbeat # progress on stderr once a minute, compact summary on stdout
 python3 scripts/run_tests.py --record 0.3.158    # unique runs under renderer/records/validation-0.3.158/
 ```
 
@@ -115,10 +120,65 @@ incompatible with `--record`. Each run saves per-test durations to
 with everything it started, and an unexpected runner error fails only that test. `validate_*.py` and `verify_*.py` run only when
 named; `verify_packages.py` checks the zips `renderer/build_packages.py` wrote.
 
+Within one run, the native-light comparisons share 18 control scenes across
+native D3D9, DXVK and DXVK2. Both candidate modes compare their own readbacks
+against the controls. The height checks share both CPU optimization levels
+and use the optimized executable for GPU pixels. The all-off and draw-route
+tests share one current Device executable. Cold draws and warmed comparisons
+against the historical renderer still run separately. Each helper writes into
+the current run directory. Direct test scripts prepare their own inputs.
+
+## Reusing test results
+
+For routine checks use `python3 scripts/run_tests.py --agent --discard-passed`.
+Tests listed in [result-cache.json](result-cache.json) can reuse their last
+successful result from `out/test-result-cache/`. The first run populates the cache.
+Use `--no-result-cache` to execute every selected test again. Fixture object
+caching is independent.
+
+A hit is reported as `CACHED` with no command or log. A selection containing
+only passes and cache hits exits successfully, with overall status `CACHED`.
+It cannot serve as fresh evidence for `--verify-report`. Strict runs, explicit
+output directories, records and runs retaining fixtures always execute the tests.
+The runner probes prerequisites before lookup. Failures and timeouts invalidate
+old successes. Stale runs cannot publish entries.
+
+Each group lists explicit test names and the repository inputs they share.
+The `requires` set must match the driver's current tags. The `external` list
+identifies additional data such as Git control revisions, client files or
+directories, archive views, installed Python packages and optional captures.
+The runner always includes the individual driver and harness. It computes
+each group's source digest and each tool digest once per input snapshot.
+A trailing slash selects a directory tree. Wildcards match one path component.
+The special pattern `**` covers the entire repository snapshot. Use a narrower
+group when the complete dependency list is known. A `disk:` entry also
+checks ignored files used by tests that scan directories directly. Include transitive inputs when adding or changing a test.
+Leave tests with unknown dependencies, GPU work, timing or shared builds out
+of the manifest. An unavailable input or unsupported rule forces execution.
+
+The key includes the Python environment, platform and local configuration.
+Zig drivers on Windows include the compiler and selected architecture.
+Linux host C++ tests include the compiler, linker, runtime libraries and
+header search directories. Unsupported platforms and compiler overrides
+force execution. The DXVK engine name test uses simulated Vulkan calls
+and still requires the live prerequisite probe.
+Synthetic archive tests hash StormLib. Client archive tests include patch-Z,
+locale and legacy file membership. Archive contents are shared across
+lookups within a snapshot. A hit reflects inputs at lookup time.
+Tests with conditional unittest skips do not publish results.
+The art test hashes both ordered MPQ views, StormLib, fog tiles, emitter data
+and the creature cache. Checking
+this key reads the archive bytes even when file sizes and timestamps match.
+The runner checks external inputs again after execution and requires complete
+archive lists for all three builds before saving an art result.
+
 ## Fixture build cache
 
 Each build checks the content of its inputs, even when a generator preserves the
 file sizes and timestamps. Compiles within one build share header digests.
+Child scripts use the initial inventory for source lookup within this checkout.
+The final check lists files and hashes their contents again. Any change to the
+inventory, file contents or commit marks the run stale.
 
 Most Zig GPU test fixtures compile through `fp.build_fixture(command, env=, log=, timeout=)`
 (`northlight_paths.py`). It compiles each source to an object (`-c -MD`) and links with the original
@@ -134,8 +194,12 @@ The Python MPQ reader opens archives without StormLib's eager listfile index. Na
 use the archive hash table. Tests that enumerate names still read the listfile explicitly, and
 archive creation and the order used to select client assets are unchanged.
 
-Tests waiting for a shared build leave workers free for independent tests. Timing measurements still
-run alone. The Vulkan GPU suite builds both layer variants in parallel, generates shaders once, and
+Tests waiting for a shared build or the same named mutex leave workers free
+for independent tests. The runner divides the logical CPU count among parallel
+scripts for multi-source fixture builds, allowing at least two concurrent
+compiles when there are two or more sources. Standalone builds and serial timing
+runs retain their normal compiler concurrency. Timing measurements still run
+alone. The Vulkan GPU suite builds both layer variants in parallel, generates shaders once, and
 shares the immutable layer DLL by hard link when the filesystem supports it. Each scene keeps its
 own writable files. On D3D11 the GPU build uses up to eight parallel jobs with Ninja when available
 and falls back to NMake. Existing CMake trees retain their generator.
@@ -148,7 +212,11 @@ for the same checkout, runner input digest and build environment. CMake configur
 target on every invocation. All hardware checks run again, including on a cache hit. To clear the
 cache, delete `out/fixture-cache`.
 
-`results.json` records per test `build_seconds` (compile time of this test's fixtures, both phases),
+`results.json` records wall time for the worker pool and the isolated timing
+phase in `phase_seconds.parallel` and `phase_seconds.serial`. Overall `seconds`
+also includes setup and the final input checks.
+
+Each test records `build_seconds` (compile time of this test's fixtures, both phases),
 `fixture_cache_hits` and `fixture_cache_misses`. For a prebuilt `timing` test `seconds` is the serial
 run only; `out/test-durations.json` keeps `<test>#build` for the build phase. Each call also appends
 to `<test output folder>/fixture-builds.jsonl` (commands run, hits, misses, seconds).
@@ -179,7 +247,9 @@ A test declares what it needs on one line within its first 30 lines:
 | `timing` | CPU-time budgets: the test runs alone after the others, whatever `-j` says |
 | `shared-build=<script.py>` | Run a helper from `tests/` once in the job pool. Consumers get its completed output directory in `NORTHLIGHT_TEST_SHARED_BUILD` and must copy any mutable files into their own `fp.output_dir()`. A failed build fails all its consumers. |
 | `prebuild` | only with `timing`: the runner builds the test's fixtures earlier, in the parallel pool, by running the script with `NORTHLIGHT_TEST_BUILD_ONLY=1`. The script builds through `fp.build_fixture(...)` and calls `fp.build_only_done()` after its last build, before touching any device, client or timer; the measurement then runs alone and finds every object cached. A build failure FAILs the test without its serial run. With `NORTHLIGHT_FIXTURE_CACHE=0` there is no build phase |
-| `slow` | started first until the runner has a recorded duration for it |
+| `mutex=<name>` | Queue tests that need the same exclusive resource one at a time within this run. Keep each script's own system mutex for protection across separate invocations. |
+| `slow` | Start early on a cold run. A new prebuild uses the previous whole-test time until it has a measured build duration. |
+| `experiment` | Included by name, pattern, suite or `--include-experiments`. The same flag applies to `affected_tests.py --run`. |
 | `manual` | needs arguments; runs only when named (`affected_tests.py --run` leaves it out) |
 | `known-fail=<reason>` | last on the line; fails at the current version for a known reason (listed in [KNOWN_FAILURES.md](KNOWN_FAILURES.md)): still runs, reported XFAIL (XPASS if it passes, then remove the tag), does not fail the run |
 

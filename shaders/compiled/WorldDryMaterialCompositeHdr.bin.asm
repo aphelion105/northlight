@@ -96,7 +96,7 @@
           def c11, 0.0250000004, 4, 1.00000002e+020, 0.25
           def c12, 0, 100, 1.44269502, 0
           def c13, -1, 0, 0.5, -9.99999975e-006
-          def c14, 0.947867274, 0.0521326996, -0.0404499993, 0.99999994
+          def c14, 0.947867274, 0.0521326996, -0.0404499993, -5.96046448e-008
           def c15, 0.5, 0.25, 0.0773993805, 2.4000001
           def c16, 9.99999997e-007, 0.212599993, 0.715200007, 0.0722000003
           def c17, 0.400000006, 0.449999988, -1, -2
@@ -357,425 +357,422 @@
  235:     exp r12.z, r10.z
  236:     add r9.xyz, r9, c14.z
  237:     cmp r8.xyz, r9, r12, r8
- 238:     add r5.w, -r2.z, c78.z
- 239:     cmp r5.w, r5.w, c13_abs.y, c13_abs.x
- 240:     add r7.w, -r5.x, c14.w
- 241:     cmp r7.w, r7.w, c13_abs.y, c13_abs.x
- 242:     add r5.w, r5.w, r7.w
- 243:     if_lt -r5.w, c13.y
- 246:       mul r9, c13_abs.xxyy, v0.xyxx
- 247:       texldl r9, r9, s2
- 247:     else
- 248:       mov r9.xyz, r7
- 249:     endif
- 250:     add r10.xyz, r7, -r8
- 251:     mul r10.xyz, r9, r10
- 252:     max r12.xyz, r7, c16.x
- 253:     rcp r14.y, r12.x
- 254:     rcp r14.z, r12.y
- 255:     rcp r14.w, r12.z
- 256:     mul r10.xyz, r10, r14.yzww
- 257:     add r12.xyz, r9, -r10
- 258:     max r15.xyz, r12, c13.y
- 259:     mad r12.xyz, r15, r3.w, r10
- 260:     if_ne r3.y, -r3.y
- 263:       mul r15.xyz, r3.w, r8
- 264:       cmp r11.yzw, r3.z, r11, r19.xxyz
- 265:       cmp r16.xyz, r3.z, r16, r18
- 266:       cmp r17.xyz, r3.z, r17, r20
- 267:       mov r24.y, -c13.x
- 268:       cmp r3.yz, r3.z, r23.xxyw, r24.xxyw
- 269:       rcp r3.z, r3.z
- 270:       mul r16.xyz, r3.z, r16
- 271:       mul r3.y, r3.z, r3.y
- 272:       mul r11.yzw, r3.z, r11
- 273:       max r18.xyz, r11.yzww, c9.x
- 274:       add r11.yzw, -r10.xxyz, r12.xxyz
- 275:       max r19.xyz, r11.yzww, c13.y
- 276:       rcp r20.x, r18.x
- 277:       rcp r20.y, r18.y
- 278:       rcp r20.z, r18.z
- 279:       mul r11.yzw, r15.xxyz, r20.xxyz
- 280:       max r3.w, r11.z, r11.w
- 281:       max r5.w, r11.y, r3.w
- 282:       max r7.w, r3.x, -c13.w
- 283:       max r3.w, r5.w, r7.w
- 284:       rcp r3.w, r3.w
- 285:       mul r3.w, r3.w, r3.x
- 286:       mul r11.yzw, r3.w, r11
- 287:       mad r15.xyz, r11.yzww, r16, r12
- 288:       mov r20.xyz, c18
- 289:       dp3 r3.w, r20, c16.yzww
- 290:       dp3 r5.w, r18, c16.yzww
- 291:       rcp r5.w, r5.w
- 292:       mul_sat r3.w, r3.w, r5.w
- 293:       add r5.w, r2.z, -c115.w
- 294:       add_sat r7.w, r2.x, c115.x
- 295:       mul r7.w, r7.w, c17.x
- 296:       add r7.w, r7.w, c17.y
- 297:       cmp r5.w, r5.w, c17.y, r7.w
- 298:       mov_sat r7.w, c20.y
- 299:       max r8.w, r5.w, r7.w
- 300:       add r7.w, -r5.w, r8.w
- 301:       mul r3.w, r3.w, r7.w
- 302:       add r3.w, r3.w, r5.w
- 303:       mad r18.xyz, -r3.w, r19, r12
- 304:       max r19.xyz, r15, r18
- 305:       mul r15.xyz, r3.z, r17
- 306:       mul r15.xyz, r11.yzww, r15
- 307:       max r17.xyz, r15, c13.y
- 308:       add r15.xyz, r17, r19
- 309:       mad r11.yzw, r11, c19.xxyz, r15.xxyz
- 310:       mov r3.z, c24.z
- 311:       add r3.zw, r3.z, c17
- 312:       cmp r11.yzw, -r3_abs.z, r3.y, r11
- 313:       add r15.xyz, r16, c18
- 314:       max r16.xyz, r15, c13.y
- 315:       cmp r12.xyz, -r3_abs.w, r16, r11.yzww
- 316:     endif
- 317:     mad_sat r3.y, r5.x, c21.x, c21.y
- 318:     mul r3.z, r4.z, r6.z
- 319:     if_ne r3.z, -r3.z
- 322:       mov r22.z, c13.y
- 323:       texldl r15, r22.xyzz, s4
- 323:     else
- 324:       mov r15, c13_abs.yyyx
- 325:     endif
- 326:     rcp r3.z, r17.w
- 327:     mul r13, r3.z, r13
- 328:     cmp r13, r1.y, r15, r13
- 329:     cmp r1.y, -r11.x, c80.z, r2.y
- 330:     mul r10.xyz, r1.y, r10
- 331:     mul r1.y, r3.y, r3.y
- 332:     mov r11.xyz, c34
- 333:     mad r3.yzw, r1.y, r11.xxyz, c21.w
- 334:     mad r3.yzw, r10.xxyz, r3, r12.xxyz
- 335:     add r1.y, -r2.x, -c24.z
- 336:     min r4.z, r1.y, c79.x
- 337:     if_lt c13.z, r4.z
- 340:       mul r10, c13_abs.xxyy, v0.xyxx
- 341:       texldl r10, r10, s7
- 341:       mov_sat r5.xw, r10
- 342:       add r1.y, -r2.z, c79.y
- 343:       add r5.xw, -r5, -c13.x
- 344:       add r10.xyz, r0, -r10
- 345:       max r11.xyz, r10, c13.y
- 346:       mul r10.xyz, r11, c15.z
- 347:       mad r12.xyz, r11, c14.x, c14.y
- 348:       log r15.x, r12.x
- 349:       log r15.y, r12.y
- 350:       log r15.z, r12.z
- 351:       mul r12.xyz, r15, c15.w
- 352:       exp r15.y, r12.x
- 353:       exp r15.z, r12.y
- 354:       exp r15.w, r12.z
- 355:       add r11.xyz, r11, c14.z
- 356:       cmp r10.xyz, r11, r15.yzww, r10
- 357:       add r7.xyz, -r7, r10
- 358:       mad r7.yzw, r7.xxyz, r14, -c13.x
- 359:       mov r7.x, r5.w
- 360:       cmp r7, r1.y, r7.yzwx, r5.x
- 361:     else
- 362:       mov r7, -c13.x
- 363:     endif
- 364:     add r10.xyz, -r7, -c13.x
- 365:     mul r3.yzw, r3, r7.xxyz
- 366:     mov r4.z, c24.z
- 367:     add r1.y, r4.z, c22.x
- 368:     if_lt c24.z, r2.z
- 371:       mul r4.z, r5.z, r1.x
- 372:       add r5.x, r2.w, -c57.y
- 373:       mul_sat r5.x, r5.x, c57.z
- 374:       cmp r4.z, -r4.z, r5.x, -c13.x
- 375:       cmp r5.x, -r4.z, c13_abs.x, c13_abs.y
- 376:       cmp r5.z, -c34.w, r2_abs.x, r2_abs.y
- 377:       add r5.x, r5.z, r5.x
- 378:       if_lt -r5.x, c13.y
- 381:       else
- 382:         mul r5.xz, r2.z, c0.xyyw
- 383:         add r5.xz, r4.xyyw, -r5
- 384:         mul r5.xz, r5, c22.yyzw
- 385:         add r5.xz, r5, c28.xyyw
- 386:         rcp r7.x, c1.x
- 387:         rcp r7.y, c1.y
- 388:         mul r7.xy, r5.xzzw, r7
- 389:         mul r5.xzw, r7.x, c3.xyyz
- 390:         mul r11.xyz, r7.y, c4
+ 238:     mov r5.w, c14.w
+ 239:     add r5.w, r5.w, c78.z
+ 240:     if_lt r5.w, r5.x
+ 243:       mul r9, c13_abs.xxyy, v0.xyxx
+ 244:       texldl r9, r9, s2
+ 244:     else
+ 245:       mov r9.xyz, r7
+ 246:     endif
+ 247:     add r10.xyz, r7, -r8
+ 248:     mul r10.xyz, r9, r10
+ 249:     max r12.xyz, r7, c16.x
+ 250:     rcp r14.y, r12.x
+ 251:     rcp r14.z, r12.y
+ 252:     rcp r14.w, r12.z
+ 253:     mul r10.xyz, r10, r14.yzww
+ 254:     add r12.xyz, r9, -r10
+ 255:     max r15.xyz, r12, c13.y
+ 256:     mad r12.xyz, r15, r3.w, r10
+ 257:     if_ne r3.y, -r3.y
+ 260:       mul r15.xyz, r3.w, r8
+ 261:       cmp r11.yzw, r3.z, r11, r19.xxyz
+ 262:       cmp r16.xyz, r3.z, r16, r18
+ 263:       cmp r17.xyz, r3.z, r17, r20
+ 264:       mov r24.y, -c13.x
+ 265:       cmp r3.yz, r3.z, r23.xxyw, r24.xxyw
+ 266:       rcp r3.z, r3.z
+ 267:       mul r16.xyz, r3.z, r16
+ 268:       mul r3.y, r3.z, r3.y
+ 269:       mul r11.yzw, r3.z, r11
+ 270:       max r18.xyz, r11.yzww, c9.x
+ 271:       add r11.yzw, -r10.xxyz, r12.xxyz
+ 272:       max r19.xyz, r11.yzww, c13.y
+ 273:       rcp r20.x, r18.x
+ 274:       rcp r20.y, r18.y
+ 275:       rcp r20.z, r18.z
+ 276:       mul r11.yzw, r15.xxyz, r20.xxyz
+ 277:       max r3.w, r11.z, r11.w
+ 278:       max r5.w, r11.y, r3.w
+ 279:       max r7.w, r3.x, -c13.w
+ 280:       max r3.w, r5.w, r7.w
+ 281:       rcp r3.w, r3.w
+ 282:       mul r3.w, r3.w, r3.x
+ 283:       mul r11.yzw, r3.w, r11
+ 284:       mad r15.xyz, r11.yzww, r16, r12
+ 285:       mov r20.xyz, c18
+ 286:       dp3 r3.w, r20, c16.yzww
+ 287:       dp3 r5.w, r18, c16.yzww
+ 288:       rcp r5.w, r5.w
+ 289:       mul_sat r3.w, r3.w, r5.w
+ 290:       add r5.w, r2.z, -c115.w
+ 291:       add_sat r7.w, r2.x, c115.x
+ 292:       mul r7.w, r7.w, c17.x
+ 293:       add r7.w, r7.w, c17.y
+ 294:       cmp r5.w, r5.w, c17.y, r7.w
+ 295:       mov_sat r7.w, c20.y
+ 296:       max r8.w, r5.w, r7.w
+ 297:       add r7.w, -r5.w, r8.w
+ 298:       mul r3.w, r3.w, r7.w
+ 299:       add r3.w, r3.w, r5.w
+ 300:       mad r18.xyz, -r3.w, r19, r12
+ 301:       max r19.xyz, r15, r18
+ 302:       mul r15.xyz, r3.z, r17
+ 303:       mul r15.xyz, r11.yzww, r15
+ 304:       max r17.xyz, r15, c13.y
+ 305:       add r15.xyz, r17, r19
+ 306:       mad r11.yzw, r11, c19.xxyz, r15.xxyz
+ 307:       mov r3.z, c24.z
+ 308:       add r3.zw, r3.z, c17
+ 309:       cmp r11.yzw, -r3_abs.z, r3.y, r11
+ 310:       add r15.xyz, r16, c18
+ 311:       max r16.xyz, r15, c13.y
+ 312:       cmp r12.xyz, -r3_abs.w, r16, r11.yzww
+ 313:     endif
+ 314:     mad_sat r3.y, r5.x, c21.x, c21.y
+ 315:     mul r3.z, r4.z, r6.z
+ 316:     if_ne r3.z, -r3.z
+ 319:       mov r22.z, c13.y
+ 320:       texldl r15, r22.xyzz, s4
+ 320:     else
+ 321:       mov r15, c13_abs.yyyx
+ 322:     endif
+ 323:     rcp r3.z, r17.w
+ 324:     mul r13, r3.z, r13
+ 325:     cmp r13, r1.y, r15, r13
+ 326:     cmp r1.y, -r11.x, c80.z, r2.y
+ 327:     mul r10.xyz, r1.y, r10
+ 328:     mul r1.y, r3.y, r3.y
+ 329:     mov r11.xyz, c34
+ 330:     mad r3.yzw, r1.y, r11.xxyz, c21.w
+ 331:     mad r3.yzw, r10.xxyz, r3, r12.xxyz
+ 332:     add r1.y, -r2.x, -c24.z
+ 333:     min r4.z, r1.y, c79.x
+ 334:     if_lt c13.z, r4.z
+ 337:       mul r10, c13_abs.xxyy, v0.xyxx
+ 338:       texldl r10, r10, s7
+ 338:       mov_sat r5.xw, r10
+ 339:       add r1.y, -r2.z, c79.y
+ 340:       add r5.xw, -r5, -c13.x
+ 341:       add r10.xyz, r0, -r10
+ 342:       max r11.xyz, r10, c13.y
+ 343:       mul r10.xyz, r11, c15.z
+ 344:       mad r12.xyz, r11, c14.x, c14.y
+ 345:       log r15.x, r12.x
+ 346:       log r15.y, r12.y
+ 347:       log r15.z, r12.z
+ 348:       mul r12.xyz, r15, c15.w
+ 349:       exp r15.y, r12.x
+ 350:       exp r15.z, r12.y
+ 351:       exp r15.w, r12.z
+ 352:       add r11.xyz, r11, c14.z
+ 353:       cmp r10.xyz, r11, r15.yzww, r10
+ 354:       add r7.xyz, -r7, r10
+ 355:       mad r7.yzw, r7.xxyz, r14, -c13.x
+ 356:       mov r7.x, r5.w
+ 357:       cmp r7, r1.y, r7.yzwx, r5.x
+ 358:     else
+ 359:       mov r7, -c13.x
+ 360:     endif
+ 361:     add r10.xyz, -r7, -c13.x
+ 362:     mul r3.yzw, r3, r7.xxyz
+ 363:     mov r4.z, c24.z
+ 364:     add r1.y, r4.z, c22.x
+ 365:     if_lt c24.z, r2.z
+ 368:       mul r4.z, r5.z, r1.x
+ 369:       add r5.x, r2.w, -c57.y
+ 370:       mul_sat r5.x, r5.x, c57.z
+ 371:       cmp r4.z, -r4.z, r5.x, -c13.x
+ 372:       cmp r5.x, -r4.z, c13_abs.x, c13_abs.y
+ 373:       cmp r5.z, -c34.w, r2_abs.x, r2_abs.y
+ 374:       add r5.x, r5.z, r5.x
+ 375:       if_lt -r5.x, c13.y
+ 378:       else
+ 379:         mul r5.xz, r2.z, c0.xyyw
+ 380:         add r5.xz, r4.xyyw, -r5
+ 381:         mul r5.xz, r5, c22.yyzw
+ 382:         add r5.xz, r5, c28.xyyw
+ 383:         rcp r7.x, c1.x
+ 384:         rcp r7.y, c1.y
+ 385:         mul r7.xy, r5.xzzw, r7
+ 386:         mul r5.xzw, r7.x, c3.xyyz
+ 387:         mul r11.xyz, r7.y, c4
+ 388:         add r5.xzw, r5, r11.xyyz
+ 389:         mov r11.xyz, c5
+ 390:         mul r11.xyz, r11, c1.z
  391:         add r5.xzw, r5, r11.xyyz
- 392:         mov r11.xyz, c5
- 393:         mul r11.xyz, r11, c1.z
- 394:         add r5.xzw, r5, r11.xyyz
- 395:         mov r7.z, c1.z
- 396:         dp3 r2.z, r7, r7
- 397:         rsq r2.z, r2.z
- 398:         mad r2.z, r5.w, r2.z, -c64.w
- 399:         cmp r2.z, r2.z, -r2.z, -c13.y
- 400:         mul r2.z, r2.z, c57.w
- 401:         exp r2.z, r2.z
- 402:         mul r5.w, r4.z, r4.z
- 403:         mul r4.z, r4.z, c10.x
- 404:         add r4.z, -r4.z, c22.w
- 405:         mul r4.z, r4.z, r5.w
- 406:         mul r2.z, r2.z, -c34.w
- 407:         exp r2.z, r2.z
- 408:         add r2.z, -r2.z, -c13.x
- 409:         mul r2.z, r2.z, r4.z
- 410:         dp2add r4.z, c67.zwzw, c67.zwzw, r2.y
- 412:         if_lt -r4.z, c13.y
- 415:           rsq r5.w, r4.z
- 416:           mul r4.z, r4.z, r5.w
- 417:           dp2add r6.z, r5.xzzw, c67.zwzw, r2.y
- 419:           dp2add r7.x, r5.xzzw, r5.xzzw, c13.y
- 421:           dp2add r5.x, r5.xzzw, r5.xzzw, c28.z
- 423:           rsq r5.z, r7.x
- 424:           cmp r5.x, r5.x, r5.z, c28.w
- 425:           mul r5.x, r5.x, r6.z
- 426:           min r6.z, r5.w, c28.w
- 427:           mul r5.x, r5.x, r6.z
- 428:           mul r4.z, r4.z, c23.x
- 429:           mul r5.x, r5.x, c23.y
- 430:           add r5.x, -r5.x, c23.z
- 431:           pow r6.z, r5.x, -c10.y
- 434:           mul r4.z, r4.z, r6.z
- 435:           min r5.x, r4.z, c11.w
- 436:         else
- 437:           mov r5.x, c13.y
- 438:         endif
- 439:         max r7.xyz, c34, r2.y
- 440:         mul r11.xyz, r7, c15.z
- 441:         mad r12.xyz, r7, c14.x, c14.y
- 442:         log r14.x, r12.x
- 443:         log r14.y, r12.y
- 444:         log r14.z, r12.z
- 445:         mul r12.xyz, r14, c15.w
- 446:         exp r14.x, r12.x
- 447:         exp r14.y, r12.y
- 448:         exp r14.z, r12.z
- 449:         add r7.xyz, r7, c14.z
- 450:         cmp r7.xyz, r7, r14, r11
- 451:         mad r5.xzw, r5.x, c35.yyzw, -r2.x
- 452:         mul r5.xzw, r5, r7.xyyz
- 453:         mul r5.xzw, r7.w, r5
- 454:         add r5.xzw, -r3.yyzw, r5
- 455:         mul r5.xzw, r2.z, r5
- 456:         add r3.yzw, r3, r5.xxzw
- 457:       endif
- 458:       mul r5.xzw, r7.w, r13.xyyz
- 459:       mad r3.yzw, r3, r13.w, r5.xxzw
- 460:     endif
- 461:     cmp r3.yzw, -r1_abs.y, r13.xxyz, r3
- 462:     mad r3.yzw, r9.xxyz, r10.xxyz, r3
- 463:     max r0.xyz, r3.yzww, c13.y
- 464:     add r1.x, r5.y, r1.x
- 465:     mov r5.xy, c73
- 466:     max r1.y, r5.x, c78.x
- 467:     cmp r1.xy, -r1, c13_abs.yxzw, c13_abs
- 468:     add r1.x, r1.y, r1.x
- 469:     if_lt -r1.x, c13.y
- 472:     else
- 473:       cmp r1.x, -c78.y, r5.y, c78.y
- 474:       max r1.y, c73.y, r2.y
- 475:       cmp r1.y, -c73.x, r2.y, r1.y
- 476:       cmp r2.z, -c78.x, r2.y, r1.x
- 477:       max r3.y, r1.y, r2.z
- 478:       if_ge r2.w, r3.y
- 481:       else
- 482:         add r1.y, r21.z, -c12.y
- 483:         if_ge r21.z, c12.y
- 486:         else
- 487:           frc r3.yz, r1.xzww
- 488:           add r1.zw, r1, -r3.xyyz
- 489:           add r3.yz, r21.xxyw, c13.z
- 490:           mul r7.xy, r6, r3.yzzw
- 491:           add r1.zw, -r1, r21.xyxy
- 492:           cmp r1.zw, -r1_abs, c13_abs.y, c13_abs.x
- 493:           dp2add r1.z, r1.zwzw, r1.zwzw, c13.y
- 495:           cmp r9.xy, -r1.z, v0, r7
- 496:           mov r7.zw, c13.y
- 497:           texldl r7, r7, s14
- 497:           mov r4.w, c13.y
- 498:           texldl r11, r4.xyww, s9
- 498:           if_ge -c73.x, r2.y
- 501:             mov r3.yzw, r7.xxyz
- 502:           else
- 503:             if_ge r2.w, c73.y
- 506:               mov r3.yzw, r7.xxyz
- 507:             else
- 508:               dp3 r1.z, r7, r7
- 509:               rsq r1.w, r1.z
- 510:               rcp r2.z, r1.w
- 511:               add r1.z, r1.z, c23.w
- 512:               cmp r1.z, r1.z, r1.w, c29.x
- 513:               mul r1.z, r1.z, r2.z
- 514:               mul r3.yzw, r1.z, r7.xxyz
- 515:               mov_sat r1.z, r11.w
- 516:               if_ge c8.y, r1.z
- 519:               else
- 520:                 add r1.w, r1.z, c29.y
- 521:                 rcp r1.z, r1.z
- 522:                 cmp r1.z, r1.w, r1.z, c29.z
- 523:                 mul r1.w, r1.z, r11_abs.z
- 524:                 add r1.w, -r2.w, r1.w
- 525:                 if_ge r1_abs.w, r6.w
- 528:                 else
- 529:                   mul r1.zw, r1.z, r11_abs.xyxy
- 530:                   mul r1.zw, r1, c10.x
- 531:                   add r1.zw, r1, c13.x
- 532:                   add r4.z, -r1_abs.z, -c13.x
- 533:                   add r6.z, -r1_abs.w, r4.z
- 534:                   mov_sat r4.z, -r6.z
- 535:                   cmp r5.xz, r1.zyww, -r4.z, r4.z
- 536:                   add r6.xy, r1.zwzw, r5.xzzw
- 537:                   dp3 r1.z, r6, r6
- 538:                   add r1.w, r1.z, c23.w
- 539:                   rsq r1.z, r1.z
- 540:                   cmp r1.z, r1.w, r1.z, c29.x
- 541:                   mul r5.xzw, r1.z, r6.xyyz
- 542:                   dp3 r6.x, r7, c3
- 543:                   dp3 r6.y, r7, c4
- 544:                   dp3 r6.z, r7, c5
- 545:                   cmp r6.xyz, r11.z, r6, r7
- 546:                   dp3 r1.z, r6, r6
- 547:                   add r1.w, r1.z, c23.w
- 548:                   rsq r1.z, r1.z
- 549:                   cmp r1.z, r1.w, r1.z, c29.x
- 550:                   mul r6.xyz, r1.z, r6
- 551:                   cmp r1.z, r5.w, -c13_abs.y, -c13_abs.x
- 552:                   cmp r1.z, r11.z, c13.y, r1.z
- 553:                   cmp r1.z, r1.z, c28.y, c28.x
- 554:                   mul r6.xyz, r1.z, r6
- 555:                   dp2add r1.w, r6, r5.xzzw, c13.y
- 557:                   add r4.z, r6.z, -c13.x
- 558:                   add r7.w, r4.z, c29.w
- 559:                   rcp r4.z, r4.z
- 560:                   cmp r4.z, r7.w, r4.z, c29.x
- 561:                   mul r1.w, r1.w, r4.z
- 562:                   add r1.w, -r1.w, r5_abs.w
- 563:                   mul r11.xy, r1.w, r6
- 564:                   add r12.xy, r5.xzzw, r11
- 565:                   mul r1.w, r5_abs.w, r6.z
- 566:                   dp2add r12.z, r6, -r5.xzzw, r1.w
- 568:                   mul r5.xzw, r1.z, r12.xyyz
- 569:                   mul r6.xyz, r12.x, c3
- 570:                   mul r12.xyw, r12.y, c4.xyzz
- 571:                   add r6.xyz, r6, r12.xyww
- 572:                   mul r12.xyz, r12.z, c5
- 573:                   add r6.xyz, r6, r12
- 574:                   cmp r5.xzw, r11.z, r6.xyyz, r5
- 575:                   add r1.z, -r2.w, c73.y
- 576:                   mul r1.w, r5.y, c11.w
- 577:                   add r4.z, r1.w, c13.x
- 578:                   rcp r1.w, r1.w
- 579:                   cmp r1.w, r4.z, r1.w, -c13.x
- 580:                   mul_sat r1.z, r1.w, r1.z
- 581:                   mul r5.xyz, r2.z, r5.xzww
- 582:                   mul r1.z, r1.z, c73.x
- 583:                   add r5.xyz, -r7, r5
- 584:                   mul r5.xyz, r1.z, r5
- 585:                   add r5.xyz, r5, r7
- 586:                   dp3 r1.z, r5, r5
- 587:                   add r1.w, r1.z, c23.w
- 588:                   rsq r1.z, r1.z
- 589:                   cmp r1.z, r1.w, r1.z, c29.x
- 590:                   mul r1.z, r1.z, r2.z
- 591:                   mul r3.yzw, r1.z, r5.xxyz
- 592:                 endif
- 593:               endif
- 594:             endif
- 595:           endif
- 596:           add r1.z, -r1.x, r2.w
- 597:           cmp r1.z, r1.z, c13_abs.y, c13_abs.x
- 598:           cmp r1.z, -c78.x, r2.y, r1.z
- 599:           if_ne r1.z, -r1.z
- 602:             texldl r4, r4.xyww, s6
- 602:             add r1.z, -r11.w, -c13.x
- 603:             mov_sat r1.w, r11.w
- 604:             add r2.y, r1.w, c29.y
- 605:             rcp r2.z, r1.w
- 606:             cmp r2.y, r2.y, r2.z, c29.z
- 607:             mul r2.y, r2.y, r11_abs.z
- 608:             cmp r2.z, r1.z, r4.w, -c13.x
- 609:             min r5.x, r2.z, r1.w
- 610:             add r1.w, -r5.x, c8.y
- 611:             add r2.y, -r2.w, r2.y
- 612:             add r2.y, -r6.w, r2_abs.y
- 613:             add r2.z, -r2.w, r1.x
- 614:             mul r1.x, r1.x, c11.w
- 615:             add r2.w, r1.x, c13.x
- 616:             rcp r1.x, r1.x
- 617:             cmp r1.x, r2.w, r1.x, -c13.x
- 618:             mul_sat r1.x, r1.x, r2.z
- 619:             mad r5.z, r11.w, c27.x, c27.y
- 620:             add r2.z, r4.w, c29.y
- 621:             rcp r2.w, r4.w
- 622:             cmp r2.z, r2.z, r2.w, c29.z
- 623:             mul_sat r4.xyz, r2.z, r4
- 624:             mov r5.xy, -c13.x
- 625:             cmp r4.xyz, r1.z, r4, r5
- 626:             cmp r1.x, r2.y, c13.y, r1.x
- 627:             cmp r1.x, r1.w, c13.y, r1.x
- 628:             add r2.yzw, r4.xxyz, c13.x
- 629:             mul r1.xzw, r1.x, r2.yyzw
- 630:             add r1.xzw, r1, -c13.x
- 631:           else
- 632:             mov r1.xzw, -c13.x
- 633:           endif
- 634:           dp3_sat r2.y, r3.yzww, c74
- 635:           mul r1.x, r1.x, r2.y
- 636:           dp3_sat r2.y, r7, c74
- 637:           add r1.x, r1.x, -r2.y
- 638:           mul r2.yzw, r1.x, c76.xxyz
- 639:           dp3_sat r1.x, r3.yzww, c75
- 640:           mul r1.x, r1.z, r1.x
- 641:           dp3_sat r1.z, r7, c75
- 642:           add r1.x, -r1.z, r1.x
- 643:           mul r3.yzw, r1.x, c77.xxyz
- 644:           add r2.yzw, r2, r3
- 645:           mov r9.zw, c13.y
- 646:           texldl r4, r9.xyww, s8
- 646:           mul r1.x, r4.w, c30.z
- 647:           add r1.z, -r2.x, -c20.z
- 648:           add r1.x, -r1.z, r1.x
- 649:           mov r3.y, c29.y
- 650:           add r1.z, r3.y, c20.z
- 651:           rcp r2.x, c20.z
- 652:           cmp r1.z, r1.z, r2.x, c29.z
- 653:           mul_sat r1.x, r1.z, r1.x
- 654:           mul r4, c13_abs.xxyy, v0.xyxx
- 655:           texldl r5, r4, s10
- 655:           mul r3.yzw, r5.w, r8.xxyz
- 656:           texldl r5, r9, s12
- 656:           max r6.xyz, r5, c9.x
- 657:           rcp r5.x, r6.x
- 658:           rcp r5.y, r6.y
- 659:           rcp r5.z, r6.z
- 660:           mul r3.yzw, r3, r5.xxyz
- 661:           max r1.z, r3.z, r3.w
- 662:           max r2.x, r3.y, r1.z
- 663:           max r1.z, r3.x, -c13.w
- 664:           max r5.x, r2.x, r1.z
- 665:           rcp r1.z, r5.x
- 666:           mul r1.z, r1.z, r3.x
- 667:           mul r3.xyz, r1.z, r3.yzww
- 668:           mul r5.xyz, c18.w, c18
- 669:           add r5.xyz, r5, c19
- 670:           max r6.xyz, r5, c13.y
- 671:           add r1.z, r1.w, c13.x
- 672:           mul r5.xyz, r1.z, r6
- 673:           add r6.xyz, -r10, -c13.x
- 674:           mul r1.xzw, r1.x, r2.yyzw
- 675:           add r1.xzw, r5.xyyz, r1
- 676:           mul r1.xzw, r1, r3.xyyz
- 677:           texldl r2, r4, s4
- 677:           mul r1.xzw, r1, r2.w
- 678:           cmp r1.xyz, r1.y, c13.y, r1.xzww
- 679:           mul r1.xyz, r6, r1
- 680:           add r1.xyz, r0, r1
- 681:           max r0.xyz, r1, c13.y
- 682:         endif
- 683:       endif
- 684:     endif
- 685:     mov oC0, r0
+ 392:         mov r7.z, c1.z
+ 393:         dp3 r2.z, r7, r7
+ 394:         rsq r2.z, r2.z
+ 395:         mad r2.z, r5.w, r2.z, -c64.w
+ 396:         cmp r2.z, r2.z, -r2.z, -c13.y
+ 397:         mul r2.z, r2.z, c57.w
+ 398:         exp r2.z, r2.z
+ 399:         mul r5.w, r4.z, r4.z
+ 400:         mul r4.z, r4.z, c10.x
+ 401:         add r4.z, -r4.z, c22.w
+ 402:         mul r4.z, r4.z, r5.w
+ 403:         mul r2.z, r2.z, -c34.w
+ 404:         exp r2.z, r2.z
+ 405:         add r2.z, -r2.z, -c13.x
+ 406:         mul r2.z, r2.z, r4.z
+ 407:         dp2add r4.z, c67.zwzw, c67.zwzw, r2.y
+ 409:         if_lt -r4.z, c13.y
+ 412:           rsq r5.w, r4.z
+ 413:           mul r4.z, r4.z, r5.w
+ 414:           dp2add r6.z, r5.xzzw, c67.zwzw, r2.y
+ 416:           dp2add r7.x, r5.xzzw, r5.xzzw, c13.y
+ 418:           dp2add r5.x, r5.xzzw, r5.xzzw, c28.z
+ 420:           rsq r5.z, r7.x
+ 421:           cmp r5.x, r5.x, r5.z, c28.w
+ 422:           mul r5.x, r5.x, r6.z
+ 423:           min r6.z, r5.w, c28.w
+ 424:           mul r5.x, r5.x, r6.z
+ 425:           mul r4.z, r4.z, c23.x
+ 426:           mul r5.x, r5.x, c23.y
+ 427:           add r5.x, -r5.x, c23.z
+ 428:           pow r6.z, r5.x, -c10.y
+ 431:           mul r4.z, r4.z, r6.z
+ 432:           min r5.x, r4.z, c11.w
+ 433:         else
+ 434:           mov r5.x, c13.y
+ 435:         endif
+ 436:         max r7.xyz, c34, r2.y
+ 437:         mul r11.xyz, r7, c15.z
+ 438:         mad r12.xyz, r7, c14.x, c14.y
+ 439:         log r14.x, r12.x
+ 440:         log r14.y, r12.y
+ 441:         log r14.z, r12.z
+ 442:         mul r12.xyz, r14, c15.w
+ 443:         exp r14.x, r12.x
+ 444:         exp r14.y, r12.y
+ 445:         exp r14.z, r12.z
+ 446:         add r7.xyz, r7, c14.z
+ 447:         cmp r7.xyz, r7, r14, r11
+ 448:         mad r5.xzw, r5.x, c35.yyzw, -r2.x
+ 449:         mul r5.xzw, r5, r7.xyyz
+ 450:         mul r5.xzw, r7.w, r5
+ 451:         add r5.xzw, -r3.yyzw, r5
+ 452:         mul r5.xzw, r2.z, r5
+ 453:         add r3.yzw, r3, r5.xxzw
+ 454:       endif
+ 455:       mul r5.xzw, r7.w, r13.xyyz
+ 456:       mad r3.yzw, r3, r13.w, r5.xxzw
+ 457:     endif
+ 458:     cmp r3.yzw, -r1_abs.y, r13.xxyz, r3
+ 459:     mad r3.yzw, r9.xxyz, r10.xxyz, r3
+ 460:     max r0.xyz, r3.yzww, c13.y
+ 461:     add r1.x, r5.y, r1.x
+ 462:     mov r5.xy, c73
+ 463:     max r1.y, r5.x, c78.x
+ 464:     cmp r1.xy, -r1, c13_abs.yxzw, c13_abs
+ 465:     add r1.x, r1.y, r1.x
+ 466:     if_lt -r1.x, c13.y
+ 469:     else
+ 470:       cmp r1.x, -c78.y, r5.y, c78.y
+ 471:       max r1.y, c73.y, r2.y
+ 472:       cmp r1.y, -c73.x, r2.y, r1.y
+ 473:       cmp r2.z, -c78.x, r2.y, r1.x
+ 474:       max r3.y, r1.y, r2.z
+ 475:       if_ge r2.w, r3.y
+ 478:       else
+ 479:         add r1.y, r21.z, -c12.y
+ 480:         if_ge r21.z, c12.y
+ 483:         else
+ 484:           frc r3.yz, r1.xzww
+ 485:           add r1.zw, r1, -r3.xyyz
+ 486:           add r3.yz, r21.xxyw, c13.z
+ 487:           mul r7.xy, r6, r3.yzzw
+ 488:           add r1.zw, -r1, r21.xyxy
+ 489:           cmp r1.zw, -r1_abs, c13_abs.y, c13_abs.x
+ 490:           dp2add r1.z, r1.zwzw, r1.zwzw, c13.y
+ 492:           cmp r9.xy, -r1.z, v0, r7
+ 493:           mov r7.zw, c13.y
+ 494:           texldl r7, r7, s14
+ 494:           mov r4.w, c13.y
+ 495:           texldl r11, r4.xyww, s9
+ 495:           if_ge -c73.x, r2.y
+ 498:             mov r3.yzw, r7.xxyz
+ 499:           else
+ 500:             if_ge r2.w, c73.y
+ 503:               mov r3.yzw, r7.xxyz
+ 504:             else
+ 505:               dp3 r1.z, r7, r7
+ 506:               rsq r1.w, r1.z
+ 507:               rcp r2.z, r1.w
+ 508:               add r1.z, r1.z, c23.w
+ 509:               cmp r1.z, r1.z, r1.w, c29.x
+ 510:               mul r1.z, r1.z, r2.z
+ 511:               mul r3.yzw, r1.z, r7.xxyz
+ 512:               mov_sat r1.z, r11.w
+ 513:               if_ge c8.y, r1.z
+ 516:               else
+ 517:                 add r1.w, r1.z, c29.y
+ 518:                 rcp r1.z, r1.z
+ 519:                 cmp r1.z, r1.w, r1.z, c29.z
+ 520:                 mul r1.w, r1.z, r11_abs.z
+ 521:                 add r1.w, -r2.w, r1.w
+ 522:                 if_ge r1_abs.w, r6.w
+ 525:                 else
+ 526:                   mul r1.zw, r1.z, r11_abs.xyxy
+ 527:                   mul r1.zw, r1, c10.x
+ 528:                   add r1.zw, r1, c13.x
+ 529:                   add r4.z, -r1_abs.z, -c13.x
+ 530:                   add r6.z, -r1_abs.w, r4.z
+ 531:                   mov_sat r4.z, -r6.z
+ 532:                   cmp r5.xz, r1.zyww, -r4.z, r4.z
+ 533:                   add r6.xy, r1.zwzw, r5.xzzw
+ 534:                   dp3 r1.z, r6, r6
+ 535:                   add r1.w, r1.z, c23.w
+ 536:                   rsq r1.z, r1.z
+ 537:                   cmp r1.z, r1.w, r1.z, c29.x
+ 538:                   mul r5.xzw, r1.z, r6.xyyz
+ 539:                   dp3 r6.x, r7, c3
+ 540:                   dp3 r6.y, r7, c4
+ 541:                   dp3 r6.z, r7, c5
+ 542:                   cmp r6.xyz, r11.z, r6, r7
+ 543:                   dp3 r1.z, r6, r6
+ 544:                   add r1.w, r1.z, c23.w
+ 545:                   rsq r1.z, r1.z
+ 546:                   cmp r1.z, r1.w, r1.z, c29.x
+ 547:                   mul r6.xyz, r1.z, r6
+ 548:                   cmp r1.z, r5.w, -c13_abs.y, -c13_abs.x
+ 549:                   cmp r1.z, r11.z, c13.y, r1.z
+ 550:                   cmp r1.z, r1.z, c28.y, c28.x
+ 551:                   mul r6.xyz, r1.z, r6
+ 552:                   dp2add r1.w, r6, r5.xzzw, c13.y
+ 554:                   add r4.z, r6.z, -c13.x
+ 555:                   add r7.w, r4.z, c29.w
+ 556:                   rcp r4.z, r4.z
+ 557:                   cmp r4.z, r7.w, r4.z, c29.x
+ 558:                   mul r1.w, r1.w, r4.z
+ 559:                   add r1.w, -r1.w, r5_abs.w
+ 560:                   mul r11.xy, r1.w, r6
+ 561:                   add r12.xy, r5.xzzw, r11
+ 562:                   mul r1.w, r5_abs.w, r6.z
+ 563:                   dp2add r12.z, r6, -r5.xzzw, r1.w
+ 565:                   mul r5.xzw, r1.z, r12.xyyz
+ 566:                   mul r6.xyz, r12.x, c3
+ 567:                   mul r12.xyw, r12.y, c4.xyzz
+ 568:                   add r6.xyz, r6, r12.xyww
+ 569:                   mul r12.xyz, r12.z, c5
+ 570:                   add r6.xyz, r6, r12
+ 571:                   cmp r5.xzw, r11.z, r6.xyyz, r5
+ 572:                   add r1.z, -r2.w, c73.y
+ 573:                   mul r1.w, r5.y, c11.w
+ 574:                   add r4.z, r1.w, c13.x
+ 575:                   rcp r1.w, r1.w
+ 576:                   cmp r1.w, r4.z, r1.w, -c13.x
+ 577:                   mul_sat r1.z, r1.w, r1.z
+ 578:                   mul r5.xyz, r2.z, r5.xzww
+ 579:                   mul r1.z, r1.z, c73.x
+ 580:                   add r5.xyz, -r7, r5
+ 581:                   mul r5.xyz, r1.z, r5
+ 582:                   add r5.xyz, r5, r7
+ 583:                   dp3 r1.z, r5, r5
+ 584:                   add r1.w, r1.z, c23.w
+ 585:                   rsq r1.z, r1.z
+ 586:                   cmp r1.z, r1.w, r1.z, c29.x
+ 587:                   mul r1.z, r1.z, r2.z
+ 588:                   mul r3.yzw, r1.z, r5.xxyz
+ 589:                 endif
+ 590:               endif
+ 591:             endif
+ 592:           endif
+ 593:           add r1.z, -r1.x, r2.w
+ 594:           cmp r1.z, r1.z, c13_abs.y, c13_abs.x
+ 595:           cmp r1.z, -c78.x, r2.y, r1.z
+ 596:           if_ne r1.z, -r1.z
+ 599:             texldl r4, r4.xyww, s6
+ 599:             add r1.z, -r11.w, -c13.x
+ 600:             mov_sat r1.w, r11.w
+ 601:             add r2.y, r1.w, c29.y
+ 602:             rcp r2.z, r1.w
+ 603:             cmp r2.y, r2.y, r2.z, c29.z
+ 604:             mul r2.y, r2.y, r11_abs.z
+ 605:             cmp r2.z, r1.z, r4.w, -c13.x
+ 606:             min r5.x, r2.z, r1.w
+ 607:             add r1.w, -r5.x, c8.y
+ 608:             add r2.y, -r2.w, r2.y
+ 609:             add r2.y, -r6.w, r2_abs.y
+ 610:             add r2.z, -r2.w, r1.x
+ 611:             mul r1.x, r1.x, c11.w
+ 612:             add r2.w, r1.x, c13.x
+ 613:             rcp r1.x, r1.x
+ 614:             cmp r1.x, r2.w, r1.x, -c13.x
+ 615:             mul_sat r1.x, r1.x, r2.z
+ 616:             mad r5.z, r11.w, c27.x, c27.y
+ 617:             add r2.z, r4.w, c29.y
+ 618:             rcp r2.w, r4.w
+ 619:             cmp r2.z, r2.z, r2.w, c29.z
+ 620:             mul_sat r4.xyz, r2.z, r4
+ 621:             mov r5.xy, -c13.x
+ 622:             cmp r4.xyz, r1.z, r4, r5
+ 623:             cmp r1.x, r2.y, c13.y, r1.x
+ 624:             cmp r1.x, r1.w, c13.y, r1.x
+ 625:             add r2.yzw, r4.xxyz, c13.x
+ 626:             mul r1.xzw, r1.x, r2.yyzw
+ 627:             add r1.xzw, r1, -c13.x
+ 628:           else
+ 629:             mov r1.xzw, -c13.x
+ 630:           endif
+ 631:           dp3_sat r2.y, r3.yzww, c74
+ 632:           mul r1.x, r1.x, r2.y
+ 633:           dp3_sat r2.y, r7, c74
+ 634:           add r1.x, r1.x, -r2.y
+ 635:           mul r2.yzw, r1.x, c76.xxyz
+ 636:           dp3_sat r1.x, r3.yzww, c75
+ 637:           mul r1.x, r1.z, r1.x
+ 638:           dp3_sat r1.z, r7, c75
+ 639:           add r1.x, -r1.z, r1.x
+ 640:           mul r3.yzw, r1.x, c77.xxyz
+ 641:           add r2.yzw, r2, r3
+ 642:           mov r9.zw, c13.y
+ 643:           texldl r4, r9.xyww, s8
+ 643:           mul r1.x, r4.w, c30.z
+ 644:           add r1.z, -r2.x, -c20.z
+ 645:           add r1.x, -r1.z, r1.x
+ 646:           mov r3.y, c29.y
+ 647:           add r1.z, r3.y, c20.z
+ 648:           rcp r2.x, c20.z
+ 649:           cmp r1.z, r1.z, r2.x, c29.z
+ 650:           mul_sat r1.x, r1.z, r1.x
+ 651:           mul r4, c13_abs.xxyy, v0.xyxx
+ 652:           texldl r5, r4, s10
+ 652:           mul r3.yzw, r5.w, r8.xxyz
+ 653:           texldl r5, r9, s12
+ 653:           max r6.xyz, r5, c9.x
+ 654:           rcp r5.x, r6.x
+ 655:           rcp r5.y, r6.y
+ 656:           rcp r5.z, r6.z
+ 657:           mul r3.yzw, r3, r5.xxyz
+ 658:           max r1.z, r3.z, r3.w
+ 659:           max r2.x, r3.y, r1.z
+ 660:           max r1.z, r3.x, -c13.w
+ 661:           max r5.x, r2.x, r1.z
+ 662:           rcp r1.z, r5.x
+ 663:           mul r1.z, r1.z, r3.x
+ 664:           mul r3.xyz, r1.z, r3.yzww
+ 665:           mul r5.xyz, c18.w, c18
+ 666:           add r5.xyz, r5, c19
+ 667:           max r6.xyz, r5, c13.y
+ 668:           add r1.z, r1.w, c13.x
+ 669:           mul r5.xyz, r1.z, r6
+ 670:           add r6.xyz, -r10, -c13.x
+ 671:           mul r1.xzw, r1.x, r2.yyzw
+ 672:           add r1.xzw, r5.xyyz, r1
+ 673:           mul r1.xzw, r1, r3.xyyz
+ 674:           texldl r2, r4, s4
+ 674:           mul r1.xzw, r1, r2.w
+ 675:           cmp r1.xyz, r1.y, c13.y, r1.xzww
+ 676:           mul r1.xyz, r6, r1
+ 677:           add r1.xyz, r0, r1
+ 678:           max r0.xyz, r1, c13.y
+ 679:         endif
+ 680:       endif
+ 681:     endif
+ 682:     mov oC0, r0
 
-// approximately 726 instruction slots used (40 texture, 686 arithmetic)
+// approximately 723 instruction slots used (40 texture, 683 arithmetic)
  

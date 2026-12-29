@@ -145,6 +145,7 @@ KEEP={
  'HDR_LAYER_STAGE ':'indirect: same hdrLayerDiagnostic gate and bounded stages',
  'HDR legacy compatibility layer ':'capped warning: first eight newly rejected shader patches',
  'UI_TRIAGE ':'indirect: traceUiDraw requires diagnostics, a sampled frame, and fewer than 64 entries',
+ 'HDR native scene storage=':'lifecycle event: native scene format chosen during HDR target initialization, used for client validation',
  'HDR additional target ':'lifecycle event: additional HDR target initialization or display/settings transition',
  'HDR fallback: CommandStream startup failed':'CreateDevice-only fallback warning',
  'WORLD HDR material combinedAvailable=':'one-off per world renderer: combined capability report latch',
@@ -422,6 +423,9 @@ contact=fp.src('contact_ao_pass.h').read_text()
 pose_handoff=fp.src('pose_bounds_handoff.h').read_text()
 page_trial=fp.src('m2_shadow_page.h').read_text()
 checks={
+ 'HDR native scene storage is reported only when initializing HDR targets':
+   r.count('logf("HDR native scene storage=')==1 and
+   r.index('HRESULT initHdrTargets(){')<r.index('logf("HDR native scene storage=')<r.index('void refreshHdrOutput(){'),
  'M2 batch reporting requires a private profiling run and an explicit mode':
    'std::getenv("NORTHLIGHT_M2_PAGES")' in page_trial
    and 'if(!value||!std::getenv("NORTHLIGHT_TEST_PRIVATE_DESKTOP"))return Mode::Off;' in page_trial

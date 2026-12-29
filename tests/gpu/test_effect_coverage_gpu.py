@@ -22,7 +22,8 @@ layer, opaque = direct.split('if(ordered&&hybridNormalDraw&&hybridNormalDraw->or
 assert layer.index('submitPlainLayer()') < layer.index('effectCoverageDraw(') < layer.index('nativeLocalSubmit(final)')
 assert opaque.index('prechecked,false)||ordinaryActor()') < opaque.index('effectCoverage.endBatch()') < opaque.index('nativeLocalSubmit(')
 assert opaque.count('nativeLocalSubmit(') == layer.count('nativeLocalSubmit(') == 1
-assert 'autoBump->nativeDisplacement():nullptr,effectCoverage.nativePixel())' in renderer
+coverage_args = renderer.split('autoBump->nativeDisplacement():nullptr,effectCoverage.nativePixel(),', 1)[1]
+assert coverage_args.lstrip().startswith('hdrEncodedDraw()&&drawRenderState(D3DRS_ZWRITEENABLE)&&!drawRenderState(D3DRS_ALPHABLENDENABLE)&&hdrBackTarget())')
 assert 'owner.effectCoverageDraw([&]{return args.submit(device);},true)' in renderer
 assert 'void spellSync(){effectCoverage.endBatch();' in renderer
 assert 'effectCoverage.texture(ext,saved.targets[0],&resolvedAlpha)' in renderer

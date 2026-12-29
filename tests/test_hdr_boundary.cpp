@@ -66,7 +66,15 @@ struct Backend{
     void nativeWrite(int color){(hdrBound?presentation:legacy)=color;}
     int logicalCopy()const{return legacy;} // Device::StretchRect deliberately uses the logical SDR source.
 };
+constexpr DWORD D3DRS_ALPHABLENDENABLE=0,D3DRS_SRCBLEND=1,D3DRS_DESTBLEND=2,D3DRS_SRGBWRITEENABLE=3;
+constexpr DWORD D3DBLEND_DESTALPHA=7,D3DBLEND_INVDESTALPHA=8,D3DBLEND_SRCALPHASAT=11;
 struct Fixture{
+    bool encoded=false,mirrorFailed=false;
+    DWORD blend[4]{};
+    unsigned mirrors=0;
+    bool hdrEncodedDraw()const{return encoded;}
+    DWORD drawRenderState(DWORD state)const{return blend[state];}
+    HRESULT hdrMirrorWorld(bool writing){assert(writing);++mirrors;return mirrorFailed?E_FAIL:S_OK;}
     Backend backend;Backend* ext=&backend;
     struct{bool active=true;struct{float uiWhite=160;}settings;}hdr;
     struct{bool setting=false;bool armed()const{return setting;}}nameMask;
@@ -82,12 +90,15 @@ struct Fixture{
     bool hdrUiPhase=false,applied=false,world=false,failResolve=false,failBind=false,hdrAtUiBoundary=false,hdrSkyReplaying=false;
     bool hdrLegacyPrepared=false,hdrSceneReady=false,hdrLegacySynced=false;
     int hdrLegacyBack=0;
+    int hdrWorldBack()const{return hdrLegacyBack;}
     struct Discs{bool cleared=false;void setHdrSkyTarget(void*){cleared=true;}}discs;
     Discs* celestialDiscs=&discs;
     unsigned begins=0,effects=0,hdrFailuresLogged=0,hdrDeferredLogs=0,hdrDeferredFrame=~0u;
     bool gateFrame=false;
     bool hdrSkyValid=false,hdrSkyRejected=false,backbuffer=true,failSky=false,celestialOn=true;unsigned skyCaptures=0;
     bool celestialEnabled()const{return celestialOn;}
+    bool hdrStarDraw=false,auroraDrawProven=false;
+    bool hdrSkyHasEmission()const{return false;}
     bool backendX86Dxvk32=false,worldProof=false;
     bool knownWorldViewport()const{return worldProof;}
     float worldMinDepth=0,worldMaxDepth=.94f;
@@ -119,7 +130,39 @@ struct Fixture{
 #include "hdr_boundary_methods.h"
     HRESULT draw(int color){return hdrDraw([&]{backend.nativeWrite(color);return S_OK;});}
 };
+// The queued D3D9 entry points report D3D_OK before the worker calls the driver.
+// Feed the worker's HRESULT directly into its production completion handler.
+struct CopyFixture{
+    struct IDirect3DSurface9{} logical,other;
+    IDirect3DSurface9* hdrLegacyBack=&logical;
+    unsigned writes=0;
+    HRESULT rebind=S_OK;
+    HRESULT hdrLegacyWritten(){++writes;return rebind;}
+    #include "hdr_boundary_copy.h"
+};
 int main(){
+    {
+        CopyFixture f;
+        assert(f.hdrCopyResult(D3DERR_INVALIDCALL,&f.logical)==D3DERR_INVALIDCALL);
+        assert(f.hdrCopyResult(E_FAIL,&f.logical)==E_FAIL);
+        assert(f.hdrCopyResult(S_OK,&f.other)==S_OK);
+        assert(f.hdrCopyResult(S_OK,nullptr)==S_OK&&f.writes==0);
+        assert(f.hdrCopyResult(S_OK,&f.logical)==S_OK&&f.writes==1);
+        f.rebind=E_FAIL;
+        assert(f.hdrCopyResult(S_OK,&f.logical)==E_FAIL&&f.writes==2);
+    }
+    for(DWORD source:{0u,D3DBLEND_DESTALPHA,D3DBLEND_SRCALPHASAT})
+        for(DWORD dest:{0u,D3DBLEND_INVDESTALPHA})
+            for(DWORD bits=0;bits<8;++bits){
+                Fixture f;f.hdr.active=true;f.encoded=bits&1;f.backend.write=f.backend.z=1;
+                f.blend[0]=bits&2;f.blend[1]=source;f.blend[2]=dest;f.blend[3]=bits&4;
+                const bool legacy=f.encoded&&((bits&4)||((bits&2)&&(source||dest)));
+                assert(f.draw(21)==S_OK&&f.backend.legacy==21&&f.mirrors==unsigned(legacy));
+                if(legacy){
+                    f.mirrorFailed=true;
+                    assert(f.draw(22)==E_FAIL&&f.backend.legacy==21);
+                }
+            }
     // A full-screen scene effect looks exactly like an ortho UI draw, before
     // either initial world rendering or a later phase of an already drawn scene.
     for(bool encoded:{false,true})for(bool world:{false,true}){
@@ -238,7 +281,8 @@ int main(){
             case 4:f.backend.viewport.MinZ=0;f.backend.viewport.MaxZ=.94f;break;
             case 5:f.backend.viewport.MinZ=.998046875f;f.backend.viewport.MaxZ=.9990234375f;break;
             case 6:f.backend.viewport.MinZ=0;break;case 7:f.celestialOn=false;break;}
-        assert(!f.hdrSkyAdmission()&&!f.hdrSkyValid&&f.skyCaptures==0);
+        f.hdrStarDraw=true;
+        assert(!f.hdrSkyAdmission()&&!f.hdrSkyValid&&f.skyCaptures==0&&!f.hdrStarDraw);
     }
     {Fixture f;f.backend.viewport.MinZ=.9990234375f;f.failSky=true;
         assert(!f.hdrSkyAdmission()&&!f.hdrSkyValid&&f.skyCaptures==1);

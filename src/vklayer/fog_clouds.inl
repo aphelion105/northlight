@@ -81,7 +81,7 @@ bool prepareFogClouds(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::Fr
     rows[59][3]=NorthlightAtmosphere::air(night,medium.airDensity,medium.heightScale,rows[32],forest,climate.airExtinction()*damping);
     rows[111][2]=medium.fogStrength; // RegionalField.glsl scales the cloud ground fog by it
     const auto heights=globalHeightBounds(terrain);
-    rows[19][0]=heights[0]-.25f;rows[19][1]=heights[1]+rows[62][0]+.25f;rows[19][2]=.38f;
+    rows[19][0]=heights[0]-.25f;rows[19][1]=heights[1]+rows[62][0]+.25f;rows[19][2]=NorthlightAtmosphere::scatterCeiling(hostFloatScene(f));
     pass.rows=rows;pass.rowCount=std::size(rows);
     pass.textures[13]={field};pass.textures[14]=noise;
     if(fogFrame&&shafts){

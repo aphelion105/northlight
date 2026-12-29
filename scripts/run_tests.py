@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Run the renderer test suite in parallel at low CPU priority.
 
-    python3 scripts/run_tests.py                     # every tests/test_*.py
+    python3 scripts/run_tests.py                     # default regressions
+    python3 scripts/run_tests.py --include-experiments  # also run unshipped experiments
     python3 scripts/run_tests.py test_replay_*       # by name pattern (validate_*/verify_* only when named)
     python3 scripts/run_tests.py --require client    # a missing client FAILs instead of SKIPping
     python3 scripts/run_tests.py --record 0.3.158    # reports go to renderer/records/validation-0.3.158
@@ -42,6 +43,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import northlight_paths as fp  # noqa: E402
+import runner_result_cache as result_cache  # noqa: E402
 import check_layout  # noqa: E402  (scripts/ is this script's directory)
 
 TAG_LINE = re.compile(r'^#\s*northlight-test:(.*)$', re.M)
@@ -343,13 +345,16 @@ def main(argv=None):
 def run_tests(argv, cleanup):
     started = time.perf_counter()
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('patterns', nargs='*', help='test names or fnmatch patterns (default: tests/test_*.py)')
+    ap.add_argument('patterns', nargs='*', help='test names or fnmatch patterns (default: regression tests)')
     ap.add_argument('-j', '--jobs', type=int, help='parallel tests (default max(4, cpus/2)); -j 1 runs everything serially; timing tests always run alone')
     ap.add_argument('--suite', help='named test suite from tests/suites.json')
+    ap.add_argument('--include-experiments', action='store_true',
+                    help='include experimental tests in the default selection (named tests and suites are always explicit)')
     ap.add_argument('--list', action='store_true', help='list the selection without probing tools or running tests')
     ap.add_argument('--strict', action='store_true', help='require PASS for every selected test; no skips or known failures')
     ap.add_argument('--output', type=Path, help='new run directory (must not already exist)')
     ap.add_argument('--discard-passed', action='store_true', help='remove passing test fixtures after the run, keeping logs and reports')
+    ap.add_argument('--no-result-cache', action='store_true', help='run even unchanged tests with --discard-passed')
     ap.add_argument('--verify-report', type=Path, help='accept an existing PASS report only if it still matches this tree')
     ap.add_argument('--require', default=os.environ.get('NORTHLIGHT_REQUIRE', ''),
                     help='comma-separated requirements that must be available (FAIL instead of SKIP)')
@@ -357,11 +362,12 @@ def run_tests(argv, cleanup):
     ap.add_argument('--timeout', type=int, default=1800, help='per-test timeout in seconds')
     ap.add_argument('--no-nice', action='store_true', help='do not lower the CPU priority')
     ap.add_argument('--agent', action='store_true', help='compact output for AI agents: suppress progress noise, print only non-passing tests and summary')
+    ap.add_argument('--heartbeat', action='store_true', help='show progress once a minute even in --agent mode')
     ap.add_argument('--update-discovery', action='store_true', help=f'rewrite {DISCOVERY.relative_to(fp.REPO)}')
     args = ap.parse_args(argv)
     if args.suite and args.patterns:
         ap.error('Choose a suite or test patterns, not both.')
-    if args.verify_report and (args.suite or args.patterns or args.list or args.update_discovery or args.output or args.record or args.discard_passed):
+    if args.verify_report and (args.include_experiments or args.suite or args.patterns or args.list or args.update_discovery or args.output or args.record or args.discard_passed):
         ap.error('--verify-report is a separate read-only operation.')
     if args.record and args.output:
         ap.error('Choose --record or --output, not both.')
@@ -424,10 +430,14 @@ def run_tests(argv, cleanup):
         if not discover([pattern], everything):
             ap.error(f'No tests match {pattern!r}.')
     tests = discover(patterns, everything)
+    info = {t: tags(t) for t in tests}
+    excluded_experiments = []
+    if not patterns and not args.include_experiments:
+        excluded_experiments = [t.name for t in tests if 'experiment' in info[t][1]]
+        tests = [t for t in tests if 'experiment' not in info[t][1]]
     if not tests:
         print('No tests match.', file=sys.stderr)
         return 2
-    info = {t: tags(t) for t in tests}
     if args.list:
         for t in tests:
             requires, flags = info[t]
@@ -459,6 +469,12 @@ def run_tests(argv, cleanup):
     prefix = [] if args.no_nice or not shutil.which('nice') else ['nice', '-n', '15']
     done = step(f'Hashing {len(set(files))} input files')
     before = input_snapshot(files)
+    # Share names only. The final snapshot and report verification must still
+    # list and hash the checkout afresh, including new files and deletions.
+    inventory = out_root / '.input-files.json'
+    present = [name for name, digest in before.items() if digest is not None]
+    inventory.write_text(json.dumps(dict(root=str(fp.REPO), files=present)), encoding='utf-8')
+    cleanup.callback(inventory.unlink, missing_ok=True)
     # A CMake fixture can retain its build tree only across identical developer runs.
     cache_inputs = input_identity(before) if not args.strict and fixture_cache is not None else None
     git_before = git_state()
@@ -493,6 +509,9 @@ def run_tests(argv, cleanup):
 
     builds = {}   # test name -> compile seconds and fixture cache hits/misses, from fixture-builds.jsonl
     builds_lock = threading.Lock()
+    reuse = args.discard_passed and not (args.output or args.record or args.strict or args.no_result_cache)
+    cache = result_cache.Inputs(before) if reuse else None
+    pending = {}  # Publish successful results only after the final checkout check.
 
     def note_builds(name, folder):
         try:
@@ -514,7 +533,11 @@ def run_tests(argv, cleanup):
             now = time.perf_counter()
             with builds_lock:
                 busy = sorted(running.items(), key=lambda item: item[1])
-            if busy:
+            if busy and args.agent:
+                name, since = busy[0]
+                print(f'{len(results) - not_run}/{len(plan)} finished, {len(busy)} running, '
+                      f'oldest {name} ({clock(now - since)})', file=sys.stderr, flush=True)
+            elif busy:
                 print(f'... still running after {clock(now - started)}: '
                       + ', '.join(f'{name} ({clock(now - since)})' for name, since in busy), flush=True)
 
@@ -529,7 +552,8 @@ def run_tests(argv, cleanup):
         """One test; with build_only just its fixture builds (NORTHLIGHT_TEST_BUILD_ONLY), in a folder of their own."""
         t, flags = item
         folder = out_root / '.build' / t.stem if build_only else out_root / t.stem
-        env = dict(os.environ, NORTHLIGHT_TEST_OUTPUT_DIR=str(folder), PYTHONIOENCODING='utf-8')
+        env = dict(os.environ, NORTHLIGHT_TEST_OUTPUT_DIR=str(folder), PYTHONIOENCODING='utf-8',
+                   NORTHLIGHT_TEST_INVENTORY=str(inventory))
         # Pin the cache for children even when a test changes NORTHLIGHT_OUT.
         env['NORTHLIGHT_FIXTURE_CACHE'] = str(fixture_cache) if fixture_cache is not None else '0'
         env.pop('NORTHLIGHT_TEST_CACHE_INPUTS', None)
@@ -541,6 +565,9 @@ def run_tests(argv, cleanup):
             if status != 'PASS':
                 return t.name, (status, seconds, f'Shared build failed ({out_root / "logs" / (builder.stem + ".log")}): {note}')
             env['NORTHLIGHT_TEST_SHARED_BUILD'] = str(out_root / builder.stem)
+        env.pop('NORTHLIGHT_TEST_COMPILE_JOBS', None)
+        if build_only or 'timing' not in flags:
+            env['NORTHLIGHT_TEST_COMPILE_JOBS'] = str(compile_jobs)
         env.pop('NORTHLIGHT_TEST_BUILD_ONLY', None)
         if build_only:
             env['NORTHLIGHT_TEST_BUILD_ONLY'] = '1'
@@ -549,6 +576,13 @@ def run_tests(argv, cleanup):
         with builds_lock:
             running[label] = start
         log = out_root / 'logs' / (t.stem + ('.build' if build_only else '') + '.log')
+        digest = None
+        if cache and not build_only and t in info and flags <= {'slow'}:
+            digest = cache.key(t, info[t][0])
+            if digest and result_cache.hit(t.name, digest):
+                with builds_lock:
+                    running.pop(label, None)
+                return t.name, ('CACHED', time.perf_counter() - start, digest)
         log.parent.mkdir(parents=True, exist_ok=True)
         with log.open('xb') as output:
             try:
@@ -557,6 +591,9 @@ def run_tests(argv, cleanup):
                     r = execute(prefix + [sys.executable, '-u', str(t)], cwd=fp.TESTS, env=env,
                                        stdout=output, stderr=subprocess.STDOUT, timeout=args.timeout)
                 status = 'PASS' if r.returncode == 0 else 'FAIL'
+                if digest and status == 'PASS' and not result_cache.skipped_cases(log) and result_cache.complete(t, folder):
+                    with builds_lock:
+                        pending[t.name] = digest
             except subprocess.TimeoutExpired:
                 status = 'TIMEOUT'
                 output.write(b'\nTest timed out.\n')
@@ -591,10 +628,16 @@ def run_tests(argv, cleanup):
     history = load_durations()
     serial = [i for i in plan if exclusive(i)]
     prebuild = [i for i in serial if 'prebuild' in i[1]] if fixture_cache is not None else []
-    # Longest first keeps every worker busy to the end; unknown 'slow' tests count as longest.
+    # A newly split build has a whole-test duration until its first build sample.
+    def priority(entry):
+        (script, flags), build_only = entry
+        cost = history.get(script.name, 1e9 if 'slow' in flags else 0.0)
+        if build_only:
+            cost = history.get(script.name + '#build', cost)
+        return -cost, script.name
+
     pool = [(i, False) for i in plan if not exclusive(i)] + [(i, True) for i in prebuild]
-    pool.sort(key=lambda p: (-history.get(p[0][0].name + ('#build' if p[1] else ''), 1e9 if 'slow' in p[0][1] else 0.0),
-                             p[0][0].name))
+    pool.sort(key=priority)
     not_run = len(results)
 
     def completed_jobs(executor):
@@ -607,18 +650,32 @@ def run_tests(argv, cleanup):
                 waiting[shared_builds[builder]].append(index)
             else:
                 ready.append(index)  # already in priority order
-        active = dict.fromkeys(waiting)
+        active = dict.fromkeys(waiting)  # shared builders have no test result
+        owners = {}
         while active or ready:
             while ready and len(active) < jobs:
-                item, build_only = pool[heapq.heappop(ready)]
-                active[executor.submit(run, item, build_only)] = build_only
+                index = heapq.heappop(ready)
+                item, build_only = pool[index]
+                # Some GPU tests take the same nonblocking OS mutex. Queue
+                # competitors behind its owner without occupying a worker.
+                mutexes = [flag for flag in item[1] if flag.startswith('mutex=')]
+                owner = next((owners[m] for m in mutexes if m in owners), None)
+                if owner is not None:
+                    waiting.setdefault(owner, []).append(index)
+                    continue
+                future = executor.submit(run, item, build_only)
+                active[future] = (build_only, mutexes)
+                for mutex in mutexes:
+                    owners[mutex] = future
             done, _ = cf.wait(active, return_when=cf.FIRST_COMPLETED)
             for future in done:
-                build_only = active.pop(future)
-                if future in waiting:
-                    for index in waiting.pop(future):
-                        heapq.heappush(ready, index)
-                else:
+                for index in waiting.pop(future, ()):
+                    heapq.heappush(ready, index)
+                job = active.pop(future)
+                if job is not None:
+                    build_only, mutexes = job
+                    for mutex in mutexes:
+                        del owners[mutex]
                     yield future.result(), build_only
 
     def record_result(name, res):
@@ -630,9 +687,14 @@ def run_tests(argv, cleanup):
         print(f'{len(plan)} to run ({len(serial)} timing tests serially at the end), '
               f'{len(results)} not run; logs in {out_root.relative_to(fp.REPO) if fp.REPO in out_root.parents else out_root}', flush=True)
     jobs = args.jobs or default_jobs(args.suite)
+    # A fixture can start a compiler per source. Split capacity among
+    # concurrent scripts, keeping small builds parallel on busy hosts.
+    concurrent = max(1, min(jobs, len(pool)))
+    compile_jobs = max(2, (os.cpu_count() or 2) // concurrent)
     build_seconds = {}
-    if not args.agent:
+    if not args.agent or args.heartbeat:
         threading.Thread(target=heartbeat, daemon=True).start()
+    pool_started = time.perf_counter()
     with cf.ThreadPoolExecutor(max_workers=jobs) as ex:
         try:
             # Submit builders first so a single worker can also run the suite.
@@ -653,31 +715,58 @@ def run_tests(argv, cleanup):
             for process in list(live):
                 kill_tree(process)
             raise
+    serial_started = time.perf_counter()
     for item in serial:
         if item[0].name in results:
             continue
         name, res = run(item)
         record_result(name, res)
+    serial_finished = time.perf_counter()
     stop_heartbeat.set()
 
-    save_durations({**history, **build_seconds, **{t.name: round(results[t.name][1], 2) for t, _ in plan}})
+    samples = {t.name: round(results[t.name][1], 2) for t, _ in plan if results[t.name][0] != 'CACHED'}
+    save_durations({**history, **build_seconds, **samples})
     out_root.mkdir(parents=True, exist_ok=True)
     with open(out_root / 'results.tsv', 'w', encoding='utf-8') as f:
         for name in sorted(results):
             status, seconds, note = results[name]
             f.write(f'{name}\t{status}\t{seconds:.0f}\t{note}\n')
     counts = {s: sum(1 for v in results.values() if v[0] == s) for s in ('PASS', 'FAIL', 'TIMEOUT', 'SKIP', 'XFAIL', 'XPASS')}
+    cached = sum(v[0] == 'CACHED' for v in results.values())
+    if cached:
+        counts['CACHED'] = cached
+    if pending:
+        # Re-read external dependencies once, before the final source and Git checks.
+        final = result_cache.Inputs(before)
+        for name in list(pending):
+            script = paths_by_name[name]
+            if final.key(script, info[script][0]) != pending[name]:
+                del pending[name]
     after = input_snapshot()
     git_after = git_state()
-    changed = sorted(name for name in before.keys() | after.keys() if before.get(name) != after.get(name))
+    # A missing tracked file hashes to None. Removing it from the index
+    # altogether must also invalidate the run.
+    changed = sorted(name for name in before.keys() | after.keys()
+                     if name not in before or name not in after or before[name] != after[name])
     stale = bool(changed or git_before['commit'] != git_after['commit'])
-    incomplete = any(v[0] != 'PASS' for v in results.values())
+    for name, (status, _, _) in results.items():
+        if status in ('FAIL', 'TIMEOUT'):
+            result_cache.invalidate(name)  # A fresh failure supersedes any previous success.
+    if not stale:
+        for name, digest in pending.items():
+            result_cache.remember(name, digest)
+    incomplete = any(v[0] not in ('PASS', 'CACHED') for v in results.values())
     failed = bool(counts['FAIL'] or counts['TIMEOUT'])
-    overall = 'STALE' if stale else 'FAIL' if failed else 'INCOMPLETE' if incomplete else 'PASS'
+    overall = 'CACHED' if cached else 'PASS'
+    if stale or failed or incomplete:
+        overall = 'STALE' if stale else 'FAIL' if failed else 'INCOMPLETE'
     exit_code = int(stale or failed or (args.strict and incomplete))
     seconds = round(time.perf_counter() - started, 2)   # wall time of the whole run
     report = dict(schema_version=1, suite=args.suite, patterns=patterns, strict=args.strict, seconds=seconds,
+                  excluded_experiments=excluded_experiments,
                   scope=definitions[args.suite]['description'] if args.suite else 'Selected repository tests; not a live-game performance measurement.',
+                  phase_seconds=dict(parallel=round(serial_started - pool_started, 2),
+                                     serial=round(serial_finished - serial_started, 2)),
                   status=overall, all_passed=overall == 'PASS', exit_code=exit_code,
                   environment=dict(python=sys.version, executable=sys.executable, platform=sys.platform),
                   git=git_before, git_after=git_after, input_identity=input_identity(before),
@@ -717,7 +806,7 @@ def run_tests(argv, cleanup):
 
     for name in sorted(results):
         status, _, note = results[name]
-        if status != 'PASS':
+        if status not in ('PASS', 'CACHED'):
             log_suffix = ''
             if args.agent and status in ('FAIL', 'TIMEOUT'):
                 log_path = test_log(name)

@@ -14,6 +14,8 @@ void auroraFreeReadback(Device* dev){
 void auroraFreeDevice(Device* dev){
     auroraFreeReadback(dev);
     for(auto& variant:dev->aurora.variants){
+        for(auto pipeline:{variant.second.screen,variant.second.screenRepaired,variant.second.stars})
+            if(pipeline)dev->DestroyPipeline(dev->handle,pipeline,nullptr);
         if(variant.second.styled)dev->DestroyPipeline(dev->handle,variant.second.styled,nullptr);
         if(variant.second.repaired)dev->DestroyPipeline(dev->handle,variant.second.repaired,nullptr);
         if(variant.second.angularStyled)dev->DestroyPipeline(dev->handle,variant.second.angularStyled,nullptr);
@@ -26,6 +28,8 @@ void auroraFreeDevice(Device* dev){
     for(VkPipelineLayout layout:dev->aurora.retiredLayouts)
         if(layout)dev->DestroyPipelineLayout(dev->handle,layout,nullptr);
     dev->aurora.retiredLayouts.clear();
+    for(auto module:{dev->aurora.screenFragment,dev->aurora.screenRepairedFragment,dev->aurora.starFragment,dev->aurora.dualStarFragment})
+        if(module)dev->DestroyShaderModule(dev->handle,module,nullptr);
     if(dev->aurora.fragment)dev->DestroyShaderModule(dev->handle,dev->aurora.fragment,nullptr);
     if(dev->aurora.repairedFragment)dev->DestroyShaderModule(dev->handle,dev->aurora.repairedFragment,nullptr);
     if(dev->aurora.angularGeom)dev->DestroyShaderModule(dev->handle,dev->aurora.angularGeom,nullptr);

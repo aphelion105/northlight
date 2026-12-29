@@ -77,7 +77,7 @@ def main():
     assert 'NorthlightLocalLightSelection::lampGains(lampNight)' in cpu and 'daylightGain' not in cpu and 'lampDaylight' not in cpu
     bank = fp.src('world_frame_constants.inl').read_text()
     assert 'c[52][1]=gains.surface;' in bank
-    assert 'NorthlightAtmosphere::lampRow(c[58],gains.fog,wx.lampFogGain(),quality.pointLightFogScatter);' in bank
+    assert 'NorthlightAtmosphere::lampRow(c[58],gains.fog,wx.lampFogGain(),quality.pointLightFogScatter,hdr);' in bank
     assert 'NorthlightLocalLightSelection::sunlitCut(celestialValid?sourceWeights[0]:0.f,sourceActive[0]&&geometryReady&&applyDirectionalShadows);' in cpu
     passes=fp.src('world_local_lighting.inl').read_text()
     assert 'drawDirectLocalLights(w,h,localLights,rects,c[52][1],lampSunlitCut,' in passes
@@ -85,8 +85,9 @@ def main():
     assert lamp_owner.count('const float info[4]={float(batch.count),lampStrength,lampSunlitCut,glint?reflectionGain:0.f};') == 2
     assert cpu.index('if(!renderCelestialLighting(') < cpu.index('if(!renderLocalLighting(')
     assert 'd->SetTexture(12,baseline_.texture);' in fp.src('world_screen_lighting.h').read_text()
-    # Lamp fog and the point-shadow lamp are pinned unchanged against 0.3.164 (live 7ba4d92).
-    assert 'NorthlightPointShadow::receiverRows(constants,pointSlot().selected,pointSlot().selected.diffuse,PointResolution);' in point
+    # Shadow subtraction uses the same scene radiance as the direct lamp.
+    assert 'emitterLighting.write(radiance,pointSlot().selected);' in point
+    assert 'NorthlightPointShadow::receiverRows(constants,pointSlot().selected,radiance,PointResolution);' in point
     receiver=fp.src('point_light_shadow.h').read_text()
     assert 'const float range=light.attenuationEnd;' in receiver and 'std::copy_n(colour,3,rows[8]);rows[8][3]=range;' in receiver
     assert 'const float lampFogInfo[4]={worldFogInfo[0],worldFogInfo[1],worldFogInfo[2],localLights.fogDistance};' in lamp_owner

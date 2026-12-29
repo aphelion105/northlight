@@ -12,9 +12,10 @@
 
 namespace NorthlightHdr {
 class Color {
-    struct Entry {IDirect3DPixelShader9* original=nullptr;IDirect3DPixelShader9* shader[5]{};bool attempted[5]{};};
-    std::unordered_map<IDirect3DPixelShader9*,Entry> shaderBanks[2];
+    struct Entry {IDirect3DPixelShader9* original=nullptr;IDirect3DPixelShader9* shader[7]{};bool attempted[7]{};};
+    std::unordered_map<IDirect3DPixelShader9*,Entry> shaderBanks[4];
     IDirect3DPixelShader9* world=nullptr;
+    IDirect3DPixelShader9* fixedLight[2]{};
     IDirect3DPixelShader9* fixedUi=nullptr;IDirect3DPixelShader9* multiFixedUi=nullptr;IDirect3DPixelShader9* diffuseUi=nullptr;IDirect3DPixelShader9* multiFixedSky=nullptr;IDirect3DPixelShader9* fixedAdditive=nullptr;
     IDirect3DPixelShader9* layerShader=nullptr;IDirect3DTexture9* layerTexture=nullptr;
     IDirect3DSurface9* layerSurface=nullptr;IDirect3DSurface9* layerMsaa=nullptr;D3DSURFACE_DESC layerDesc{};
@@ -62,7 +63,7 @@ public:
     ~Color(){reset();}
     std::uint64_t payloadBytes()const{return std::uint64_t(layerDesc.Width)*layerDesc.Height*4*((layerTexture?1:0)+(layerMsaa?unsigned(layerDesc.MultiSampleType):0));}
     void forget(IDirect3DPixelShader9* original){for(auto& shaders:shaderBanks){auto it=shaders.find(original);if(it!=shaders.end()){for(auto*& p:it->second.shader)release(p);release(it->second.original);shaders.erase(it);}}}
-    void reset(){for(auto& shaders:shaderBanks){for(auto& e:shaders){for(auto*& p:e.second.shader)release(p);release(e.second.original);}shaders.clear();}release(world);release(fixedUi);release(multiFixedUi);release(diffuseUi);release(multiFixedSky);release(fixedAdditive);release(layerShader);release(layerSurface);release(layerTexture);release(layerMsaa);layerDesc={};uiScale=0;}
+    void reset(){for(auto& shaders:shaderBanks){for(auto& e:shaders){for(auto*& p:e.second.shader)release(p);release(e.second.original);}shaders.clear();}release(world);for(auto*& p:fixedLight)release(p);release(fixedUi);release(multiFixedUi);release(diffuseUi);release(multiFixedSky);release(fixedAdditive);release(layerShader);release(layerSurface);release(layerTexture);release(layerMsaa);layerDesc={};uiScale=0;}
     template<class Draw> HRESULT legacyLayer(IDirect3DDevice9* d,float uiWhite,Draw submit,NorthlightStateBlockPool* pool=nullptr){
         SavedState saved(d,pool);if(!saved.ok)return E_FAIL;
         D3DSURFACE_DESC desc{};HRESULT hr=saved.targets[0]->GetDesc(&desc);if(FAILED(hr))return hr;
@@ -101,13 +102,16 @@ public:
         d->SetRenderState(D3DRS_COLORWRITEENABLE,writes);
         return drawQuad(d,desc.Width,desc.Height);
     }
-    IDirect3DPixelShader9* replacement(IDirect3DDevice9* d,IDirect3DPixelShader9* original,float uiWhite,unsigned variant){
-        if(!original||variant>4||(variant>=3&&uiWhite!=NorthlightHdrPipeline::ScRgbWhite))return nullptr;
+    IDirect3DPixelShader9* replacement(IDirect3DDevice9* d,IDirect3DPixelShader9* original,float uiWhite,unsigned variant,bool encodedWorld=false)try{
+        if(!original||variant>6||(variant>=3&&uiWhite!=NorthlightHdrPipeline::ScRgbWhite))return nullptr;
         // World/sky radiance and UI white alternate every frame. Retain both
         // scales; a live UI adjustment invalidates only its own bounded bank.
-        auto& shaders=shaderBanks[uiWhite==NorthlightHdrPipeline::ScRgbWhite?0:1];
+        // Scene overlays can have hundreds of different material programs.
+        // Neither successful variants nor failed proofs may exhaust UI slots.
+        const unsigned bank=encodedWorld?3:variant==4?2:uiWhite==NorthlightHdrPipeline::ScRgbWhite?0:1;
+        auto& shaders=shaderBanks[bank];
         if(uiWhite!=NorthlightHdrPipeline::ScRgbWhite&&uiScale!=uiWhite){for(auto& e:shaders){for(auto*& p:e.second.shader)release(p);release(e.second.original);}shaders.clear();uiScale=uiWhite;}
-        auto it=shaders.find(original);if(it==shaders.end()){if(shaders.size()>=128){++rejected;return nullptr;}it=shaders.emplace(original,Entry{}).first;
+        auto it=shaders.find(original);if(it==shaders.end()){if(shaders.size()>=(bank==3?2048u:128u)){++rejected;return nullptr;}it=shaders.emplace(original,Entry{}).first;
             // Internal water variants bypass the proxy's shader-create forget hook.
             original->AddRef();it->second.original=original;}
         auto& entry=it->second;if(entry.attempted[variant])return entry.shader[variant];entry.attempted[variant]=true;
@@ -117,18 +121,34 @@ public:
         if(FAILED(original->GetFunction(code.data(),&bytes))){++rejected;return nullptr;}
         // Cache the proof with a separate variant: this PS can also draw UI or
         // non-additive effects at the same white level in the same frame.
-        const bool particle=variant==3;
+        const bool particle=variant==3||variant==5;
         NorthlightParticleLightProof::Pixel proof;
         if(particle&&!NorthlightParticleLightProof::compilePixel(code.data(),code.size(),proof))return nullptr;
         const bool sm2=code[0]==0xffff0200;
-        const auto* transfer=variant==4?(sm2?kHdrNativeUiSourcePs2:kHdrNativeUiSourcePs3):
+        // Variant 6 bounds alpha and negative colour without an emitter lift.
+        const std::uint32_t identity[]={code[0],0x02000001u,0x800f0800u,0x90e40000u,0xffffu};
+        const auto* transfer=variant==6?identity:variant==5?(sm2?kHdrEncodedParticlePs2:kHdrEncodedParticlePs3):
+            variant==4?(sm2?kHdrNativeUiSourcePs2:kHdrNativeUiSourcePs3):
             particle?(sm2?kHdrParticlePs2:kHdrParticlePs3):(sm2?kHdrUiPs2:kHdrUiPs3);
-        const auto count=variant==4?(sm2?sizeof(kHdrNativeUiSourcePs2)/4:sizeof(kHdrNativeUiSourcePs3)/4):
+        const auto count=variant==6?sizeof(identity)/4:variant==5?(sm2?sizeof(kHdrEncodedParticlePs2)/4:sizeof(kHdrEncodedParticlePs3)/4):
+            variant==4?(sm2?sizeof(kHdrNativeUiSourcePs2)/4:sizeof(kHdrNativeUiSourcePs3)/4):
             particle?(sm2?sizeof(kHdrParticlePs2)/4:sizeof(kHdrParticlePs3)/4):(sm2?sizeof(kHdrUiPs2)/4:sizeof(kHdrUiPs3)/4);
-        if(!NorthlightHdrUi::patch(code.data(),code.size(),transfer,count,variant==2?NorthlightHdrPipeline::ScRgbWhite:uiWhite,variant==1,result,nullptr,particle)||
+        if(!NorthlightHdrUi::patch(code.data(),code.size(),transfer,count,variant==2?NorthlightHdrPipeline::ScRgbWhite:uiWhite,variant==1,result,nullptr,particle||variant==6)||
            FAILED(d->CreatePixelShader(reinterpret_cast<const DWORD*>(result.data()),&entry.shader[variant]))){++rejected;return nullptr;}
         ++patched;return entry.shader[variant];
-    }
+    }catch(const std::bad_alloc&){return nullptr;}
+    IDirect3DPixelShader9* fixedEmitter(IDirect3DDevice9* d,bool encoded)try{
+        auto& shader=fixedLight[encoded];
+        if(!shader){
+            const auto* tail=encoded?kHdrEncodedParticlePs2:kHdrParticlePs2;
+            const size_t words=encoded?sizeof(kHdrEncodedParticlePs2)/4:sizeof(kHdrParticlePs2)/4;
+            std::vector<std::uint32_t> result;
+            if(!NorthlightHdrUi::patch(kHdrFixedModulate,sizeof(kHdrFixedModulate)/4,tail,words,
+                    NorthlightHdrPipeline::ScRgbWhite,false,result,nullptr,true)||
+               FAILED(d->CreatePixelShader(reinterpret_cast<const DWORD*>(result.data()),&shader)))return nullptr;
+        }
+        return shader;
+    }catch(const std::bad_alloc&){return nullptr;}
     template<class Draw> HRESULT fixedDraw(IDirect3DDevice9* d,float uiWhite,Draw submit,NorthlightStateBlockPool* pool=nullptr,
                                           SkyForeground* skyCapture=nullptr,IDirect3DSurface9* sky=nullptr,bool* captured=nullptr){
         const bool mrt=skyCapture&&sky&&captured;if(captured)*captured=false;
@@ -284,12 +304,20 @@ public:
         if(bounded)restore.replaced=SUCCEEDED(d->SetPixelShader(bounded));
         return submit();
     }
-    template<class Draw> HRESULT draw(IDirect3DDevice9* d,float uiWhite,Draw submit,unsigned particleFamily=0,NorthlightStateBlockPool* pool=nullptr){
+    template<class Draw> HRESULT draw(IDirect3DDevice9* d,float uiWhite,Draw submit,unsigned particleFamily=0,NorthlightStateBlockPool* pool=nullptr,bool glow=false){
         // Preserve depth/stencil/query side effects, but no color needs transfer.
         DWORD writes=0;if(SUCCEEDED(d->GetRenderState(D3DRS_COLORWRITEENABLE,&writes))&&!writes)return submit();
         IDirect3DPixelShader9* original=nullptr;
         if(FAILED(d->GetPixelShader(&original)))return E_FAIL;
-        if(!original)return fixedDraw(d,uiWhite,submit,pool);
+        if(!original){
+            if(glow)if(auto* shader=fixedEmitter(d,false)){
+                if(SUCCEEDED(d->SetPixelShader(shader))){
+                    struct Reset {IDirect3DDevice9* d;~Reset(){d->SetPixelShader(nullptr);}} reset{d};
+                    return submit();
+                }
+            }
+            return fixedDraw(d,uiWhite,submit,pool);
+        }
         DWORD src=0,dst=0,srgb=0,blend=0;d->GetRenderState(D3DRS_ALPHABLENDENABLE,&blend);
         if(blend){d->GetRenderState(D3DRS_SRCBLEND,&src);d->GetRenderState(D3DRS_DESTBLEND,&dst);}
         const HRESULT srgbStatus=d->GetRenderState(D3DRS_SRGBWRITEENABLE,&srgb);if(FAILED(srgbStatus)){original->Release();return srgbStatus;}
@@ -300,8 +328,9 @@ public:
         const unsigned variant=blend&&src==D3DBLEND_ONE&&dst==D3DBLEND_INVSRCALPHA?1:
             (blend&&((src==D3DBLEND_DESTCOLOR&&dst==D3DBLEND_ZERO)||(src==D3DBLEND_ZERO&&dst==D3DBLEND_SRCCOLOR))?2:0);
         IDirect3DPixelShader9* shader=nullptr;DWORD op=0;
-        if((particleFamily==NorthlightM2Family::kParticle||particleFamily==NorthlightM2Family::kParticleUnlit)&&
-           uiWhite==NorthlightHdrPipeline::ScRgbWhite&&blend&&(src==D3DBLEND_ONE||src==D3DBLEND_SRCALPHA)&&dst==D3DBLEND_ONE&&
+        if((glow||particleFamily==NorthlightM2Family::kParticle||particleFamily==NorthlightM2Family::kParticleUnlit)&&
+           uiWhite==NorthlightHdrPipeline::ScRgbWhite&&blend&&(src==D3DBLEND_ONE||src==D3DBLEND_SRCALPHA)&&
+           (dst==D3DBLEND_ONE||(glow&&src==D3DBLEND_SRCALPHA&&dst==D3DBLEND_INVSRCALPHA))&&
            SUCCEEDED(d->GetRenderState(D3DRS_BLENDOP,&op))&&op==D3DBLENDOP_ADD)
             shader=replacement(d,original,NorthlightHdrPipeline::ScRgbWhite,3);
         if(!shader)shader=replacement(d,original,uiWhite,variant);

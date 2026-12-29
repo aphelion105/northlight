@@ -77,6 +77,12 @@ public:
     }
     void limits(unsigned models,unsigned terrain){modelLimit=std::clamp(models,4u,8u);terrainLimit=std::clamp(terrain,3u,8u);}
     void deviceReset(){restoreFailed=false;}
+    // A native four-light program must be expanded before lifting its final
+    // colour clamp. Its eight-light variant already has the complete bank.
+    bool needsExpansion(IDirect3DVertexShader9* source)const{
+        const auto i=sources.find(source);
+        return i!=sources.end()&&i->second->expanded;
+    }
     bool alreadyExpandedModel(IDirect3DVertexShader9* original,IDirect3DVertexShader9* variant)const{
         if(restoreFailed||modelLimit!=8||kind(original)!=Kind::Model)return false;
         const auto i=derived.find(variant);

@@ -84,14 +84,14 @@
         if(!cooperativeWater.WantsEnvironment(wantsLamps))return;
         WaterEnvironmentValues values{};
         WaterLampSamples lamps{};
-        if(world->tideglassEnvironment(values,lamps,wantsLamps,farZ))
+        if(world->tideglassEnvironment(values,lamps,wantsLamps,farZ,hdr.active?hdr.settings.lightBoost:0.f))
             cooperativeWater.Environment(values,nullptr,0.f,lamps);
     }
 
     bool legacyTideglassTarget(){
         IDirect3DSurface9* target=nullptr;
-        if(ext->peekRenderTarget(0,target))return target==hdrLegacyBack;
-        const bool legacy=SUCCEEDED(ext->GetRenderTarget(0,&target))&&target==hdrLegacyBack;
+        if(ext->peekRenderTarget(0,target))return target==hdrWorldBack();
+        const bool legacy=SUCCEEDED(ext->GetRenderTarget(0,&target))&&target==hdrWorldBack();
         drop(target);
         return legacy;
     }

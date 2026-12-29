@@ -176,7 +176,7 @@ static bool checkReShadeIndex(const char* root){
         panel.quality.preset!=NorthlightQuality::Preset::Balanced||panel.quality.celestialStyle!=0)return false;
     ImGui::ActivateItemByID(welcome->GetID("OK"));frame(350);frame(780);
     panel.reload=false;
-    if(!panel.loaded||!panel.status.empty()||panel.controls.size()!=64){
+    if(!panel.loaded||!panel.status.empty()||panel.controls.size()!=66){
         std::fprintf(stderr,"ReShade controls=%zu status=%s\n",panel.controls.size(),panel.status.c_str());return false;
     }
     for(const auto& item:I::Pages){

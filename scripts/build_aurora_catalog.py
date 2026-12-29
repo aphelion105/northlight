@@ -16,17 +16,12 @@ import northlight_paths as fp
 fp.use_source_modules()
 from world_scene_builder import Assets, blp_mips, decode_blp
 from build_sky_material_catalog import fnv
+from renderer import aurora_mask_art
 
 
 def export_stock_mask(assets, target):
-    blob = assets.read(r'environments\stars\auroramask_b_orange.blp')
-    if not blob or tuple(blob[8:11]) != (2, 8, 7):
-        raise ValueError('The installed Aurora mask must contain authored BC3 mipmaps')
-    mip = next((entry for entry in blp_mips(blob) if entry[1:3] == (32, 16)), None)
+    blob = aurora_mask_art.verify(assets.read(aurora_mask_art.TEXTURE))
     identity = fnv(blob)
-    if (identity != 0xe19d105098e741c2 or mip is None or
-            fnv(blob[mip[3]:mip[3] + mip[4]]) != 0x5f9b4767929f6573):
-        raise ValueError('The installed Aurora mask does not match the reviewed Icecrown artwork')
     target.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=target.parent) as stage:
         scratch = Path(stage) / target.name

@@ -147,6 +147,8 @@ const std::map<std::string,std::vector<const char*>> Help={
     {"HDRMaxNits",{"Limits world HDR output. UI brightness remains independent; this does not raise SDR highlights to the chosen peak."}},
     {"ExperimentalHDR",{"HDR requires a windowed game and Windows HDR on this display. Turning it off uses the game's SDR sRGB / Rec.709 output."}},
     {"HDRColorSpace",{"scRGB uses linear Rec.709 primaries in a floating-point swapchain. HDR10 converts the final frame to Rec.2020 primaries with PQ in a 10-bit swapchain. The renderer uses scRGB when HDR10 presentation is unavailable."}},
+    {"HDRDeband",{"Smooths small brightness steps in world gradients before the interface is drawn. Disable to save four texture samples per pixel."}},
+    {"HDRLightBoost",{"Adds up to two stops of light from flames, lamps and nearby luminous effects. Each stop doubles their contribution to illuminated surfaces."}},
     {"HDRLegacyExpansion",{"Up to +2 EV lifts legacy highlights and native aurora emission. At 0, auroras keep their base HDR emission and other legacy details stay unexpanded. UI and Northlight's added twilight emission are excluded. Clipped SDR detail cannot be restored."}},
     {"HDRExposureMode",{"Auto meters the world before bloom and UI. Exposure becomes compensation. Manual uses only the selected EV."}},
     {"HDRPeakMode",{"Auto follows Windows calibration / display metadata, with a 1000 nit fallback. Manual uses your saved per-display peak."}},

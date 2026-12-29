@@ -3,13 +3,16 @@
 #include "d3d11_sky_emission.h"
 #include "HdrWorldEmission.h"
 #include "HdrWorldEmissionMS.h"
+#include "HdrWeightedEmission.h"
+#include "HdrWeightedEmissionMS.h"
 #include "HdrWorldAlphaEmission.h"
 #include "HdrWorldAlphaEmissionMS.h"
 
 namespace nl11 {
 struct WorldEmission {
     ComPtr<ID3D11PixelShader> shader[2];
-    ComPtr<ID3D11PixelShader> alphaShader[2];
+    ComPtr<ID3D11PixelShader> alphaShader[2],weightedShader[2];
+    ComPtr<ID3D11BlendState> captureWeight[2],captureWeightMrt[2][16],addWeight[16];
     ComPtr<ID3D11BlendState> captureAlpha[2][2],outputAlpha[16];
     ComPtr<ID3D11BlendState> captureOpacity[2][16];
     D3D11_TEXTURE2D_DESC desc{};
@@ -18,6 +21,8 @@ struct WorldEmission {
     bool init(ID3D11Device *dev) {
         return SUCCEEDED(dev->CreatePixelShader(bytes_HdrWorldEmission,sizeof bytes_HdrWorldEmission,nullptr,&shader[0])) &&
                SUCCEEDED(dev->CreatePixelShader(bytes_HdrWorldEmissionMS,sizeof bytes_HdrWorldEmissionMS,nullptr,&shader[1])) &&
+               SUCCEEDED(dev->CreatePixelShader(bytes_HdrWeightedEmission,sizeof bytes_HdrWeightedEmission,nullptr,&weightedShader[0])) &&
+               SUCCEEDED(dev->CreatePixelShader(bytes_HdrWeightedEmissionMS,sizeof bytes_HdrWeightedEmissionMS,nullptr,&weightedShader[1])) &&
                SUCCEEDED(dev->CreatePixelShader(bytes_HdrWorldAlphaEmission,sizeof bytes_HdrWorldAlphaEmission,nullptr,&alphaShader[0])) &&
                SUCCEEDED(dev->CreatePixelShader(bytes_HdrWorldAlphaEmissionMS,sizeof bytes_HdrWorldAlphaEmissionMS,nullptr,&alphaShader[1]));
     }
@@ -51,20 +56,45 @@ struct WorldEmission {
         *capture=source.Get(); *output=dest.Get();
         return true;
     }
-    bool source(ID3D11Device *dev,ID3D11DeviceContext *ctx,SkyEmission &identity) {
-        for (UINT slot:{0u,1u}) {
-            ComPtr<ID3D11ShaderResourceView> view;
-            ctx->PSGetShaderResources(slot,1,&view);
-            const auto kind=identity.identify(dev,ctx,view.Get()).kind;
-            if ((kind&NorthlightEmission::Glow) && !(kind&NorthlightEmission::SkyLightning)) return true;
+    bool prepareWeighted(ID3D11Device *dev,const D3D11_BLEND_DESC &native,bool dual,bool add,
+                         ID3D11BlendState **capture,ID3D11BlendState **output) {
+        const auto &rt=native.RenderTarget[0];
+        const unsigned mask=rt.RenderTargetWriteMask&15u;
+        const bool coverage=native.AlphaToCoverageEnable!=FALSE;
+        auto &source=dual?captureWeightMrt[coverage][mask]:captureWeight[coverage];
+        // With two targets the first keeps the exact native destination
+        // alpha while the second sums the weights of overlapping particles.
+        if (!source) {
+            D3D11_BLEND_DESC blend{}; blend.AlphaToCoverageEnable=native.AlphaToCoverageEnable;
+            if (dual) {blend.IndependentBlendEnable=TRUE; blend.RenderTarget[0]=rt;}
+            auto &layer=blend.RenderTarget[dual?1:0]; layer=rt;
+            layer.RenderTargetWriteMask=15;
+            layer.SrcBlendAlpha=D3D11_BLEND_ONE;
+            layer.DestBlendAlpha=D3D11_BLEND_ONE;
+            layer.BlendOpAlpha=D3D11_BLEND_OP_ADD;
+            if (FAILED(dev->CreateBlendState(&blend,&source))) return false;
         }
-        return false;
+        const unsigned channels=add?mask:mask&7u;
+        auto &dest=add?addWeight[channels]:outputAlpha[channels];
+        if (!dest) {
+            D3D11_BLEND_DESC blend{}; auto &result=blend.RenderTarget[0];
+            result.RenderTargetWriteMask=static_cast<UINT8>(channels);
+            if (add) {
+                result.BlendEnable=TRUE;
+                result.SrcBlend=result.SrcBlendAlpha=result.DestBlendAlpha=D3D11_BLEND_ONE;
+                result.DestBlend=D3D11_BLEND_ZERO;
+                result.BlendOp=result.BlendOpAlpha=D3D11_BLEND_OP_ADD;
+            }
+            if (FAILED(dev->CreateBlendState(&blend,&dest))) return false;
+        }
+        *capture=source.Get(); *output=dest.Get();
+        return true;
     }
     struct NoOpacity { ID3D11PixelShader *operator()() const { return nullptr; } };
     template<class Draw,class Opacity=NoOpacity> bool draw(ID3D11Device *dev,ID3D11DeviceContext1 *ctx,Contact &renderer,
                                     ID3D11RenderTargetView *world,ID3D11DepthStencilView *worldDepth,
-                                    SkyEmission &identity,const Draw &call,Opacity lookup={},bool *nativeSquaredDraw=nullptr) {
-        if (!shader[0] || !shader[1] || !world || !worldDepth || !identity.catalog.size()) return false;
+                                    SkyEmission &identity,unsigned sampled,const Draw &call,Opacity lookup={},bool *nativeSquaredDraw=nullptr) {
+        if (!sampled || !shader[0] || !shader[1] || !world || !worldDepth || !identity.catalog.size()) return false;
         ComPtr<ID3D11BlendState> blend;
         float factor[4]; UINT sampleMask;
         ctx->OMGetBlendState(&blend,factor,&sampleMask);
@@ -93,14 +123,27 @@ struct WorldEmission {
         if (FAILED(target.As(&tex))) return false;
         D3D11_TEXTURE2D_DESC next{}; tex->GetDesc(&next);
         constexpr auto fmt=DXGI_FORMAT_R16G16B16A16_FLOAT;
-        if (next.Format!=fmt || next.MipLevels!=1 || next.ArraySize!=1 || !source(dev,ctx,identity)) return false;
+        if (next.Format!=fmt || next.MipLevels!=1 || next.ArraySize!=1 || !identity.glow(dev,ctx,sampled)) return false;
+        const bool alphaWrite=(rt.RenderTargetWriteMask&D3D11_COLOR_WRITE_ENABLE_ALPHA)!=0;
+        const bool sum=rt.BlendOpAlpha==D3D11_BLEND_OP_ADD;
+        const bool additive=!alpha && rt.SrcBlend==D3D11_BLEND_SRC_ALPHA;
+        const bool overwrite=additive && alphaWrite && sum && rt.SrcBlendAlpha==D3D11_BLEND_ONE && rt.DestBlendAlpha==D3D11_BLEND_ZERO;
+        const bool add=additive && alphaWrite && sum && rt.SrcBlendAlpha==D3D11_BLEND_ONE && rt.DestBlendAlpha==D3D11_BLEND_ONE;
         ID3D11PixelShader *opacity=nullptr;
-        if (squared) {
+        if (squared || overwrite) {
             ComPtr<ID3D11UnorderedAccessView> occupied;
             ctx->OMGetRenderTargetsAndUnorderedAccessViews(0,nullptr,nullptr,1,1,&occupied);
-            if (occupied || !(opacity=lookup())) return false;
+            if (!occupied) opacity=lookup();
+            if (squared && !opacity) return false;
         }
+        const bool dual=opacity!=nullptr;
+        // An alpha overwrite carries the last fragment only. Without an MRT
+        // opacity shader the native before/after delta is the only proven sum.
+        const bool weighted=additive && (!alphaWrite || dual || add ||
+            (sum && rt.SrcBlendAlpha==D3D11_BLEND_ZERO && rt.DestBlendAlpha==D3D11_BLEND_ONE));
         ID3D11BlendState *capture=nullptr,*output=nullptr;
+        if (weighted && (!weightedShader[0] || !weightedShader[1] ||
+                         !prepareWeighted(dev,bs,dual,add,&capture,&output))) return false;
         if (alpha && (!alphaShader[0] || !alphaShader[1] || !prepareAlpha(dev,bs,squared,&capture,&output))) return false;
         FamilyPass timing(renderer.costs.get(),CostFamily::Hdr,"World emission");
         if (desc.Width!=next.Width || desc.Height!=next.Height || desc.SampleDesc.Count!=next.SampleDesc.Count ||
@@ -115,9 +158,11 @@ struct WorldEmission {
         ComPtr<ID3D11Buffer> nativeFog;
         UINT fogStart=0,fogCount=0;
         bool replacePixel=false;
-        if (alpha) {
-            const float clear[4]{}; ctx->ClearRenderTargetView(after.rtv.Get(),clear);
-            if (squared) {
+        const bool layerCapture=alpha||weighted;
+        if (layerCapture) {
+            const float clear[]={0.f,0.f,0.f,0.f};
+            ctx->ClearRenderTargetView(after.rtv.Get(),clear);
+            if (dual) {
                 ID3D11RenderTargetView *layers[]={world,after.rtv.Get()};
                 ctx->OMSetRenderTargetsAndUnorderedAccessViews(2,layers,depth.Get(),0,D3D11_KEEP_UNORDERED_ACCESS_VIEWS,nullptr,nullptr);
                 ctx->PSGetShader(&nativePixel,nullptr,nullptr);
@@ -132,8 +177,8 @@ struct WorldEmission {
             ctx->OMSetBlendState(capture,factor,sampleMask);
         }
         call.submit(ctx);
-        if (alpha) {
-            if (squared) ctx->OMSetRenderTargetsAndUnorderedAccessViews(1,&world,depth.Get(),0,D3D11_KEEP_UNORDERED_ACCESS_VIEWS,nullptr,nullptr);
+        if (layerCapture) {
+            if (dual) ctx->OMSetRenderTargetsAndUnorderedAccessViews(1,&world,depth.Get(),0,D3D11_KEEP_UNORDERED_ACCESS_VIEWS,nullptr,nullptr);
             else ctx->OMSetRenderTargets(1,&world,depth.Get());
             ctx->OMSetBlendState(blend.Get(),factor,sampleMask);
         }
@@ -143,15 +188,15 @@ struct WorldEmission {
         }
         ComPtr<ID3DDeviceContextState> previous;
         ctx->SwapDeviceContextState(renderer.state.Get(),&previous); ctx->ClearState();
-        if (!alpha) ctx->CopyResource(after.texture.Get(),target.Get());
+        if (!layerCapture) ctx->CopyResource(after.texture.Get(),target.Get());
         const bool ms=desc.SampleDesc.Count>1;
         ID3D11ShaderResourceView *images[]={before.srv.Get(),after.srv.Get()};
         ctx->PSSetShaderResources(ms?2:0,2,images);
         ctx->VSSetShader(renderer.vs.Get(),nullptr,0);
-        ctx->PSSetShader((alpha?alphaShader[ms]:shader[ms]).Get(),nullptr,0);
+        ctx->PSSetShader((alpha?alphaShader[ms]:weighted?weightedShader[ms]:shader[ms]).Get(),nullptr,0);
         ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         D3D11_VIEWPORT full{0,0,float(desc.Width),float(desc.Height),0,1};
-        if (alpha) ctx->OMSetBlendState(output,nullptr,~0u);
+        if (layerCapture) ctx->OMSetBlendState(output,nullptr,~0u);
         ctx->RSSetViewports(1,&full); ctx->OMSetRenderTargets(1,&world,nullptr); ctx->Draw(3,0);
         ctx->ClearState(); ctx->SwapDeviceContextState(previous.Get(),nullptr);
         if (nativeSquaredDraw) *nativeSquaredDraw=squared;

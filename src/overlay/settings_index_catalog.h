@@ -43,7 +43,7 @@ inline const std::map<std::string,const char*> Labels={
     {"Weather","Enhanced weather"},{"WeatherMemory","Read native weather state"},{"RainFog","Weather fog strength"},{"RainLens","Rain on camera"},{"RainLensStrength","Rain on camera strength (%)"},{"SnowLens","Snow on camera"},{"SnowLensStrength","Snow on camera strength (%)"},{"FogClouds","Drifting fog banks"},{"FogCloudDensity","Fog density (%)"},{"PointLightFogScatter","Point light scatter (%)"},
     {"HorizonHaze","Horizon haze (%)"},{"HorizonHazeStart","Haze start (%)"},{"HorizonHazeBand","Haze height (degrees)"},{"HorizonHazeTerrain","Haze over terrain"},
     {"Backend","Graphics backend"},{"NativeGraphicsApi","Startup graphics backend"},{"ExperimentalHDR","Enable HDR"},{"HDRPaperWhite","White point (nits)"},{"HDRUIWhite","UI brightness (nits)"},{"HDRMaxNits","Manual peak (nits)"},{"HDRContrast","Contrast"},{"HDRExposure","Exposure / compensation (EV)"},
-    {"HDRColorSpace","HDR color space"},{"HDRExposureMode","Exposure mode"},{"HDRPeakMode","Peak mode"},{"HDRWideBloom","Wide soft bloom"},{"HDRBloomStrength","Bloom strength"},{"HDRLegacyExpansion","Legacy highlight expansion (EV)"},
+    {"HDRDeband","Reduce color banding"},{"HDRLightBoost","Emitter lighting (EV)"},{"HDRColorSpace","HDR color space"},{"HDRExposureMode","Exposure mode"},{"HDRPeakMode","Peak mode"},{"HDRWideBloom","Wide soft bloom"},{"HDRBloomStrength","Bloom strength"},{"HDRLegacyExpansion","Legacy highlight expansion (EV)"},
     {"HDRAutoMinEV","Auto exposure minimum (EV)"},{"HDRAutoMaxEV","Auto exposure maximum (EV)"},{"HDRLightAdaptation","Bright adaptation T90 (s)"},{"HDRDarkAdaptation","Dark adaptation T90 (s)"},
     {"NightBrightness","Night brightness (%)"},{"EquipmentLights","Equipment and effect lights"},
     {"GIRoomLightRetention","Retained room light (%)"},
@@ -112,7 +112,7 @@ inline const std::vector<Group> RendererGroups={
     {"display","Renderer & distance",nullptr,"Backend NativeGraphicsApi NativeFarClipOverride",
             "NativeLightStay NativeMoreLights NativeModelLightLimit NativeTerrainLightLimit"},
     {"hdr","HDR output",nullptr,"ExperimentalHDR HDRPaperWhite HDRUIWhite",
-            "HDRExposureMode HDRExposure HDRBloomStrength HDRColorSpace HDRPeakMode HDRMaxNits HDRContrast HDRWideBloom HDRLegacyExpansion HDRAutoMinEV HDRAutoMaxEV HDRLightAdaptation HDRDarkAdaptation"}
+            "HDRExposureMode HDRExposure HDRBloomStrength HDRColorSpace HDRPeakMode HDRMaxNits HDRContrast HDRWideBloom HDRLegacyExpansion HDRLightBoost HDRDeband HDRAutoMinEV HDRAutoMaxEV HDRLightAdaptation HDRDarkAdaptation"}
 };
 inline const std::vector<Group> CelestialGroups={
     {"sun","Sun",nullptr,"sun_light_strength",

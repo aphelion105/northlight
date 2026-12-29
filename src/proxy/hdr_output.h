@@ -117,6 +117,8 @@ class OutputChain {
         auto physical=state.logical;
         physical.BackBufferFormat=hdr10?D3DFMT_A2B10G10R10:D3DFMT_A16B16G16R16F;
         physical.EnableAutoDepthStencil=FALSE;
+        // Only the original game back buffer participates in CPU locks.
+        physical.Flags&=~D3DPRESENTFLAG_LOCKABLE_BACKBUFFER;
         HRESULT hr=calls->CreateAdditionalSwapChain(&physical,&chain);
         Microsoft::WRL::ComPtr<SwapExtension> ext;
         if(SUCCEEDED(hr))hr=chain->QueryInterface(SwapIid,reinterpret_cast<void**>(ext.GetAddressOf()));

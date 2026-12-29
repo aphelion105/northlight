@@ -28,6 +28,7 @@ struct Record {
     IUnknown* raw;
     IUnknown* exposed=nullptr;
     ULONG refs=1;
+    bool readableTarget=false;
     bool texture=false; // a base texture: its creation and destruction bump `generation`
     Record(Registry& r,IUnknown* p):registry(r),raw(p){}
     virtual ~Record()=default;
@@ -67,6 +68,12 @@ class Registry {
     }
 public:
     NorthlightFrameStalls::Queries queryProfile;
+    // The logical back buffer can have a private physical colour target.
+    // The logical primary always owns a wrapped swap chain. Only a
+    // lockable one needs CPU synchronization. Both pointers are borrowed
+    // from the device and protected by its resource gate.
+    IDirect3DSurface9 *primarySurface=nullptr,*cpuSurface=nullptr;
+    HRESULT (*cpuAccess)(IDirect3DDevice9*,IDirect3DSurface9*,bool,bool)=nullptr;
     Registry(IDirect3DDevice9* owner,MirrorGate& gate,void(*disable)(void*,const char*),void* context,IDirect3DDevice9* rawDevice=nullptr)
         :owner_(owner),rawDevice_(rawDevice),gate_(gate),disable_(disable),context_(context){}
     Registry(const Registry&)=delete;
@@ -77,6 +84,16 @@ public:
     static void unsafe(void* context,const char* why){static_cast<Registry*>(context)->disable(why);}
     size_t size()const{MirrorGuard lock(gate_,MirrorSite::Registry);return raw_.size();}
     unsigned shapes()const{return shapeCount_;}
+    void markReadableTarget(IDirect3DSurface9* target){
+        MirrorGuard lock(gate_,MirrorSite::Registry);
+        const auto i=exposed_.find(target);
+        if(i!=exposed_.end())i->second->readableTarget=true;
+    }
+    bool readableTarget(IDirect3DSurface9* target)const{
+        MirrorGuard lock(gate_,MirrorSite::Registry);
+        const auto i=exposed_.find(target);
+        return i!=exposed_.end()&&i->second->readableTarget;
+    }
     template<class T> T* unwrap(T* object)noexcept{
         if(!object)return nullptr;
         MirrorGuard lock(gate_,MirrorSite::Registry);
@@ -204,7 +221,49 @@ public:
     }
 };
 #define NORTHLIGHT_RESOURCE_FACTORY(T,P) template<> struct Factory<T>{static Record* make(T* raw,Registry& registry){return new P(raw,registry);}};
-using SurfaceProxy=ChildProxy<IDirect3DSurface9,ForwardIDirect3DSurface9>;
+class SurfaceProxy final:public ChildProxy<IDirect3DSurface9,ForwardIDirect3DSurface9> {
+    using Base=ChildProxy<IDirect3DSurface9,ForwardIDirect3DSurface9>;
+    bool lockedForWrite=false;
+    HRESULT access(bool written,bool readOnly=false){
+        auto& r=this->registry;
+        return r.cpuSurface==this->real&&r.cpuAccess?r.cpuAccess(r.owner(),this->real,written,readOnly):S_OK;
+    }
+public:
+    using Base::Base;
+    HRESULT STDMETHODCALLTYPE GetContainer(REFIID id,void** out)override{
+        MirrorGuard lock(this->registry.gate(),MirrorSite::Resource);
+        if(this->registry.primarySurface==this->real&&
+           (id==__uuidof(IDirect3DSwapChain9)||id==__uuidof(IUnknown)))
+            return this->registry.owner()->GetSwapChain(0,reinterpret_cast<IDirect3DSwapChain9**>(out));
+        return Base::GetContainer(id,out);
+    }
+    HRESULT STDMETHODCALLTYPE LockRect(D3DLOCKED_RECT* locked,const RECT* rect,DWORD flags)override{
+        MirrorGuard lock(this->registry.gate(),MirrorSite::Resource);
+        HRESULT hr=access(false,(flags&D3DLOCK_READONLY)!=0);
+        if(FAILED(hr))return hr;
+        hr=Base::LockRect(locked,rect,flags);
+        if(SUCCEEDED(hr))lockedForWrite=this->registry.cpuSurface==this->real&&NorthlightMirrorWrite::writes(flags);
+        return hr;
+    }
+    HRESULT STDMETHODCALLTYPE UnlockRect()override{
+        MirrorGuard lock(this->registry.gate(),MirrorSite::Resource);
+        const HRESULT hr=Base::UnlockRect();
+        // An unsuccessful or read-only lock must not demote the scene.
+        if(FAILED(hr)||!lockedForWrite)return hr;
+        lockedForWrite=false;
+        return access(true);
+    }
+    HRESULT STDMETHODCALLTYPE GetDC(HDC* out)override{
+        MirrorGuard lock(this->registry.gate(),MirrorSite::Resource);
+        const HRESULT hr=access(false);
+        return FAILED(hr)?hr:Base::GetDC(out);
+    }
+    HRESULT STDMETHODCALLTYPE ReleaseDC(HDC dc)override{
+        MirrorGuard lock(this->registry.gate(),MirrorSite::Resource);
+        const HRESULT hr=Base::ReleaseDC(dc);
+        return FAILED(hr)?hr:access(true);
+    }
+};
 using VolumeProxy=ChildProxy<IDirect3DVolume9,ForwardIDirect3DVolume9>;
 using VertexShaderProxy=Proxy<IDirect3DVertexShader9,ForwardIDirect3DVertexShader9>;
 using PixelShaderProxy=Proxy<IDirect3DPixelShader9,ForwardIDirect3DPixelShader9>;

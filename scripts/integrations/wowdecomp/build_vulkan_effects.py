@@ -31,6 +31,8 @@ def effect_glsl(binary, emitter, pixel_constant_rows, *, vertex_inputs=None):
     allowed = ([], ["texcoord0"]) if vertex_inputs is None else (vertex_inputs,)
     if emitter.reads not in allowed or any(x not in ("2d", "cube") for x in emitter.samplers.values()):
         raise ValueError(f"{binary.name}: shader requires an unsupported effect input")
+    # Fullscreen effects have no draw registers or material blend state.
+    emitter.is_effect = True
     source = emitter.text()
     if vertex_inputs is None:
         source, varying_count = re.subn(
@@ -366,6 +368,7 @@ void main()
     hdr_source = shader_root / "hdr_effects.hlsl"
     if (hashlib.sha256(hdr_source.read_bytes()).hexdigest() != hdr_manifest["source_sha256"] or
             hashlib.sha256((shader_root / "world_effects_transfer.hlsl").read_bytes()).hexdigest() != hdr_manifest.get("transfer_sha256") or
+            hashlib.sha256((shader_root / "hdr_emission.hlsli").read_bytes()).hexdigest() != hdr_manifest.get("emission_sha256") or
             hashlib.sha256((shader_root / "wide_bloom.hlsl").read_bytes()).hexdigest() != hdr_manifest.get("wide_bloom_sha256")):
         raise ValueError(f"{hdr_source}: rebuild the D3D9 HDR shaders before translating them")
     for name, expected in world_manifest["normal_sources"].items():
@@ -447,7 +450,7 @@ void main()
     for suffix in ("", "Receivers"):
         sources["NightFloor" + suffix] = sources["ProbeComposite" + suffix].replace(
             "#version 450", "#version 450\n#define NIGHT_FLOOR_ONLY 1", 1)
-    for name in ("HdrInterfaceTransmission", "HdrInterfaceComposite", "HdrLegacyOpaque", "RegionalAppearance"):
+    for name in ("HdrInterfaceTransmission", "HdrInterfaceComposite", "HdrLegacyOpaque", "HdrLegacyEmission", "RegionalAppearance"):
         sources[name] = (native_shaders / (name + ".frag")).read_text(encoding="utf-8")
     legacy_translucency = (native_shaders / "HdrLegacyTranslucency.frag").read_text(encoding="utf-8")
     sources["HdrLegacyTranslucency"] = legacy_translucency
@@ -485,7 +488,8 @@ void main()
             # Compile the shared bilateral upsampler's visibility output directly into the HDR pass.
             visibility = source.replace("void main()", "void sampleContactVisibility()", 1)
             visibility = visibility.replace("regs.c[2].z", "1.0")
-            sources["HdrContactComposite"] = visibility + transfer + (native_shaders / "HdrContactComposite.glsl").read_text(encoding="utf-8")
+            contact = (shader_root / "hdr_contact_transfer.hlsli").read_text(encoding="utf-8")
+            sources["HdrContactComposite"] = visibility + transfer + contact + (native_shaders / "HdrContactComposite.glsl").read_text(encoding="utf-8")
         if name in ACTOR_AO:
             source, binding = re.subn(r"uniform sampler2D s4;", "uniform usampler2D s4;", source)
             source, actor_reads = re.subn(r"textureLod\(s4, ", "sampleAOActor(", source)
@@ -516,7 +520,8 @@ void main()""", 1)
             source = source.replace("vec4(effectUV, 0.0, 1.0)",
                                     "vec4(gl_FragCoord.xy * regs.c[0].xy, 0.0, 1.0)", 1)
             # The proxy shader emits either its encoded SDR screen blend or linear HDR light.
-            source = source.replace("void main()", "void celestial()", 1) + transfer + """
+            emission = (shader_root / "hdr_emission.hlsli").read_text(encoding="utf-8")
+            source = source.replace("void main()", "void celestial()", 1) + transfer + emission + """
 layout(set = 0, binding = 7) uniform sampler2D celestialScene;
 
 void main()
@@ -527,7 +532,7 @@ void main()
         vec3 light = max(oC0.rgb, vec3(0.0));
         if (!any(greaterThan(light, vec3(0.0)))) discard;
         vec4 base = texelFetch(celestialScene, ivec2(gl_FragCoord.xy), 0);
-        oC0 = vec4(hdrEncode(hdrDecode(base.rgb) + light), base.a);
+        oC0 = vec4(hdrCompositeEmission(base.rgb, light, 1.0), base.a);
     }
 }
 """

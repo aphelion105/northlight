@@ -59,6 +59,7 @@ public:
         bool prelit,materialOcclusion;
         float occlusionDistance;
         bool hdrSkyBase,importedAtmosphere;
+        bool inlineFloat=false;
     };
 
     NorthlightWorldScreenLighting()=default;
@@ -132,7 +133,7 @@ public:
         d->SetRenderState(D3DRS_BLENDOP,D3DBLENDOP_ADD);
         const bool prelit=in.prelit&&createPrelit(d,in.width,in.height,admit);
         const float occlusionInfo[]={in.materialOcclusion?1.f:0.f,in.occlusionDistance,
-                                     in.hdrSkyBase?1.f:0.f,in.importedAtmosphere?1.f:0.f};
+                                     in.inlineFloat?2.f:in.hdrSkyBase?1.f:0.f,in.importedAtmosphere?1.f:0.f};
         d->SetPixelShaderConstantF(78,occlusionInfo,1);
         return prelit;
     }

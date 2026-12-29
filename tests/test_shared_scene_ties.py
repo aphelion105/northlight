@@ -14,7 +14,7 @@ parser.add_argument('--baseline-ref', default='ac966cef51d1ce45c102e1f5787aada8a
 parser.add_argument('--world-cache', type=Path)
 parser.add_argument('--output', type=Path)
 args = parser.parse_args()
-out = args.output or fp.out()/'shared-scene-ties'
+out = args.output or fp.output_dir()
 out.mkdir(parents=True, exist_ok=True)
 for suffix in ['h', 'cpp']:
     source = subprocess.check_output(['git', 'show', f'{args.baseline_ref}:src/gi/world_gi.{suffix}'], cwd=fp.REPO).decode()

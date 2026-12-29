@@ -103,6 +103,9 @@ template<class Arming>struct Common {
  const VsClass& classifyVs(IDirect3DVertexShader9* shader){classification={};classification.world=shader==&worldVS;classification.entry=stock&&shader==&uiVS?2:0;return classification;}
  bool fullViewport(D3DSURFACE_DESC&,void*,bool,bool=true){return full;}
  bool hdrBackTarget(){return back;}
+ bool hdrEncodedDraw(){return false;}
+ bool hdrNeedsLegacyBlend(){return false;}
+ HRESULT hdrMirrorWorld(bool){assert(false);return E_FAIL;}
  bool fixedUiGeometry(){return false;}
  bool orthographicUiGeometry(){return false;} // This fixture exercises shader-proven stock/learned UI, not geometry admission.
  bool hdrUiInputs(){return true;}

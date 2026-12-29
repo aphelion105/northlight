@@ -7,6 +7,7 @@ ambiguous identities fail the build instead of silently changing composition.
 import argparse
 import hashlib
 import json
+import re
 from pathlib import Path
 import struct
 import sys
@@ -43,6 +44,13 @@ def role(materials, texture, primitives):
     return item
 
 
+def star_artwork(texture, material_role):
+    # Sky roles are reviewed separately. In particular, keep the star mask,
+    # baked night domes, glow sprites and moon textures out of this set.
+    return (material_role == 'foreground' and
+            re.fullmatch(r'[a-z0-9_]*stars[0-9]*\.blp', texture.rsplit('\\', 1)[-1]) is not None)
+
+
 def texture_mip_data(blob, texture):
     encoding, alpha_depth, alpha_encoding = struct.unpack_from('<3B', blob, 8)
     mips = []
@@ -72,6 +80,7 @@ def texture_mips(blob, texture):
 def compile_catalog(assets):
     materials = json.loads(ROLES.read_text())['materials']
     inputs = {}
+    stars, other = set(), set()
     def read(path):
         blob = assets.read(path)
         inputs[path.lower()] = hashlib.sha256(blob).hexdigest()
@@ -145,6 +154,8 @@ def compile_catalog(assets):
                     textures[texture] = texture_mips(blob, texture)
                 for mip in textures[texture]:
                     key = (*mip, primitives)
+                    if min(mip[2:]) >= 16:
+                        (stars if star_artwork(texture, material_role) else other).add(key)
                     previous = records.get(key)
                     if previous and previous[0] != material_role:
                         raise ValueError(f'Ambiguous material identity: {previous} / {(material_role,texture,primitives)}')
@@ -162,6 +173,22 @@ def compile_catalog(assets):
               '        if(m.format==format&&m.width==width&&m.height==height&&m.primitives==primitives)return m.role;}',
               '    return Role::Unknown;', '}', '}']
     lines.pop() # namespace remains open for geometry identities
+    # An indirect draw has no CPU primitive count. Admit only substantial
+    # mips used exclusively by star artwork, even across different counts.
+    ambiguous = {key[:4] for key in other}
+    star_keys = sorted(key for key in stars if key[:4] not in ambiguous)
+    if not star_keys:
+        raise ValueError('No unambiguous star material')
+    lines += ['struct StarMip {std::uint64_t hash;unsigned format,width,height,primitives;};',
+              'inline constexpr StarMip StarMips[]={']
+    for digest, fmt, w, h, primitives in star_keys:
+        lines.append(f'    {{0x{digest:016x}ull,{fmt}u,{w},{h},{primitives}}},')
+    lines += ['};', 'inline bool starMaterial(std::uint64_t hash,unsigned format,unsigned width,unsigned height,unsigned primitives){',
+              '    std::size_t lo=0,hi=sizeof(StarMips)/sizeof(StarMips[0]);',
+              '    while(lo<hi){const auto mid=(lo+hi)/2;if(StarMips[mid].hash<hash)lo=mid+1;else hi=mid;}',
+              '    for(;lo<sizeof(StarMips)/sizeof(StarMips[0])&&StarMips[lo].hash==hash;++lo){const auto& m=StarMips[lo];',
+              '        if(m.format==format&&m.width==width&&m.height==height&&(!primitives||m.primitives==primitives))return true;}',
+              '    return false;', '}']
     bodies = ('suncenter', 'moon', 'moon02', 'sunglare', 'moonglare')
     lines += ['struct BillboardMip {std::uint64_t hash;unsigned format,width,height,index;};',
               'inline constexpr BillboardMip BillboardMips[]={']
@@ -219,7 +246,7 @@ def compile_catalog(assets):
     lines += ['};', '}']
     header = ('\n'.join(lines)+'\n').encode()
     manifest = dict(version=3, planet_meshes=len(planet_meshes), models=len(models), batches=batches, textures=len(textures), identities=len(records),
-                    native_materials=len(native_materials),
+                    native_materials=len(native_materials), star_mips=len(star_keys),
                     unavailable_skins=unavailable_skins, unavailable_textures=sorted(unavailable_textures), roles_sha256=hashlib.sha256(ROLES.read_bytes()).hexdigest(),
                     generator_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
                     header_sha256=hashlib.sha256(header).hexdigest(), inputs=dict(sorted(inputs.items())))

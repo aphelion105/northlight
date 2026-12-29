@@ -47,8 +47,12 @@ struct BloomDevice:ForwardIDirect3DDevice9 {
         if(mrtBound&&slot==0&&mrtFailure==5){mrtFailure=0;return E_FAIL;}return real->SetTexture(slot,texture);
     }
     HRESULT STDMETHODCALLTYPE SetPixelShaderConstantF(UINT first,const float* values,UINT count)override{
-        if(first==2&&count==1){haloWidth=values[2];haloHeight=values[3];}
-        if(mrtBound&&first==2&&mrtFailure==6){mrtFailure=0;return E_FAIL;}return real->SetPixelShaderConstantF(first,values,count);
+        if(first<=2&&count>2-first){
+            const auto* c2=values+4*(2-first);
+            haloWidth=c2[2];haloHeight=c2[3];
+            if(mrtBound&&mrtFailure==6){mrtFailure=0;return E_FAIL;}
+        }
+        return real->SetPixelShaderConstantF(first,values,count);
     }
     HRESULT STDMETHODCALLTYPE DrawPrimitiveUP(D3DPRIMITIVETYPE type,UINT count,const void* data,UINT stride)override{
         if(bound&&(bound==wide[0]||bound==wide[1]||bound==wide[2])){++wideDraws;if(drawFailure==unsigned(bound==wide[0]?1:bound==wide[1]?2:3)){drawFailure=0;return E_FAIL;}}

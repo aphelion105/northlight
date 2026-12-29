@@ -1,5 +1,6 @@
 #pragma once
 #include "native_local_light_patch.h"
+#include "native_hdr_lighting.h"
 #include "native_local_pom.h"
 #include "native_local_displacement.h"
 #include "displacement_shader_patch.h"
@@ -35,8 +36,8 @@ public:
 private:
     using Clock=std::chrono::steady_clock;
     struct Key {IDirect3DVertexShader9* vs;IDirect3DPixelShader9* ps;unsigned slot;bool operator==(const Key& b)const{return vs==b.vs&&ps==b.ps&&slot==b.slot;}};
-    static Key pairKey(IDirect3DVertexShader9* vs,IDirect3DPixelShader9* ps,unsigned slot,const NorthlightNativeLocalDraw* second,const NorthlightNativeLocalDraw* third,const NorthlightNativePOM* pom,const NorthlightNativeDisplacement* displacement){
-        return {vs,ps,slot|(second?(second->slot+1)<<8:0)|(pom?0x10000u:0)|(displacement?0x20000u:0)|(third?(third->slot+1)<<20:0)};
+    static Key pairKey(IDirect3DVertexShader9* vs,IDirect3DPixelShader9* ps,unsigned slot,const NorthlightNativeLocalDraw* second,const NorthlightNativeLocalDraw* third,const NorthlightNativePOM* pom,const NorthlightNativeDisplacement* displacement,bool hdr){
+        return {vs,ps,slot|(hdr?0x40000u:0)|(second?(second->slot+1)<<8:0)|(pom?0x10000u:0)|(displacement?0x20000u:0)|(third?(third->slot+1)<<20:0)};
     }
     struct Hash {size_t operator()(const Key& k)const{return (reinterpret_cast<size_t>(k.vs)*16777619u^reinterpret_cast<size_t>(k.ps))*16777619u^k.slot;}};
     template<class T> static void release(T*& p){if(p){p->Release();p=nullptr;}}
@@ -72,9 +73,12 @@ private:
         }
         return entry;
     }
-    Entry* acquire(IDirect3DVertexShader9* vs,IDirect3DPixelShader9* ps,unsigned slot,unsigned frame,const NorthlightNativeLocalDraw* second,const NorthlightNativeLocalDraw* third,const NorthlightNativePOM* pom,const NorthlightNativeDisplacement* displacement,const NorthlightEffectCoverage::NativePixel* coverage,bool* warming){
-        const Key key=pairKey(vs,ps,slot,second,third,pom,displacement);auto old=shaders.find(key);if(old!=shaders.end())return usable(old->second.get(),warming);
-        if(!vs||!ps||shaders.size()>=128)return nullptr;
+    unsigned programCounts[2]{};
+    Entry* acquire(IDirect3DVertexShader9* vs,IDirect3DPixelShader9* ps,unsigned slot,unsigned frame,const NorthlightNativeLocalDraw* second,const NorthlightNativeLocalDraw* third,const NorthlightNativePOM* pom,const NorthlightNativeDisplacement* displacement,const NorthlightEffectCoverage::NativePixel* coverage,bool* warming,bool hdr){
+        const Key key=pairKey(vs,ps,slot,second,third,pom,displacement,hdr);auto old=shaders.find(key);if(old!=shaders.end())return usable(old->second.get(),warming);
+        if(!vs||!ps)return nullptr;
+        // An HDR warmup (including failed variants) cannot evict SDR owners.
+        if(programCounts[hdr]>=128)return nullptr;
         if(warmFrame!=frame){warmFrame=frame;coldAttempts=0;}
         const unsigned requestedCount=third?3:second?2:1;
         if(coldAttempts){++deferredPairs;if(coldTraceSink)++deferredByCount[requestedCount-1];return nullptr;}++coldAttempts;if(coldTraceSink)++coldAttemptsByCount[requestedCount-1]; // One cold attempt/frame, including unsupported pairs.
@@ -86,7 +90,7 @@ private:
                 if(sink){if(entry){trace.sourceVSHash=entry->sourceVSHash;trace.sourcePSHash=entry->sourcePSHash;trace.sourceVSHashKnown=entry->sourceVSHashKnown;trace.sourcePSHashKnown=entry->sourcePSHashKnown;}++renderer.coldTraceCount;sink(context,trace);}}
         } audit{*this,trace,entry,sink,coldTraceContext};
         auto owned=std::make_unique<Entry>();auto* created=owned.get();vs->AddRef();ps->AddRef();created->originalVS=vs;created->originalPS=ps;
-        entry=shaders.emplace(key,std::move(owned)).first->second.get();++coldPairs;
+        entry=shaders.emplace(key,std::move(owned)).first->second.get();++programCounts[hdr];++coldPairs;
         auto* sourceVS=pom?pom->originalVS:displacement?displacement->originalVS:vs;auto* sourcePS=pom?pom->originalPS:coverage?coverage->source:ps;
         entry->coverageRecipe=coverage?coverage->recipe():0;
         sourceVS->AddRef();entry->sourceVS=sourceVS;sourcePS->AddRef();entry->sourcePS=sourcePS;entry->pomShared=pom&&pom->shared;entry->pomDual=pom&&pom->dual;
@@ -109,7 +113,13 @@ private:
         if(!donor){if(FAILED(sourceVS->GetFunction(vertex.data(),&vb)))return nullptr;
             if(sink){entry->sourceVSHash=NorthlightWaterShaderPatch::fnv1a64(reinterpret_cast<const uint32_t*>(vertex.data()),vertex.size());entry->sourceVSHashKnown=true;}
             trace.stage=ColdStage::VertexPatch;
-            if(!NorthlightNativeLocalPatch::vertex(reinterpret_cast<const uint32_t*>(vertex.data()),vertex.size(),slots,count,patchedVS,vi,pom?0xc2u:0))return nullptr;}
+            // Build every shadow endpoint from the same unbounded light sum.
+            // A shadow must remove only its lamp, not clip the remaining sun.
+            const auto* code=reinterpret_cast<const uint32_t*>(vertex.data());
+            std::vector<uint32_t> wide;
+            const bool derived=hdr&&NorthlightNativeHdrLighting::transform(code,vertex.size(),false,wide);
+            if(!NorthlightNativeLocalPatch::vertex(derived?wide.data():code,derived?wide.size():vertex.size(),
+                slots,count,patchedVS,vi,pom?0xc2u:0))return nullptr;}
         entry->vertexInfo=vi;
         Entry* pixelDonor=nullptr;
         // Slot removal and vertex deformation change the VS, not a PS with the
@@ -197,8 +207,8 @@ public:
     }
     explicit NorthlightNativeLocalLighting(IDirect3DDevice9* device):d(device){}
     void setShaderWarmup(unsigned ms){shaderWarmupMs=ms;}
-    void reset(){shaders.clear();} // A same-frame resource reset keeps the cold-attempt budget.
-    template<class Draw> HRESULT draw(const NorthlightNativeLocalDraw& light,IDirect3DVertexShader9* vs,IDirect3DPixelShader9* ps,Draw submit,const NorthlightNativeLocalDraw* second=nullptr,const NorthlightNativePOM* pom=nullptr,const NorthlightNativeDisplacement* displacement=nullptr,const NorthlightNativeLocalDraw* third=nullptr,const NorthlightEffectCoverage::NativePixel* coverage=nullptr){
+    void reset(){shaders.clear();programCounts[0]=programCounts[1]=0;} // A same-frame resource reset keeps the cold-attempt budget.
+    template<class Draw> HRESULT draw(const NorthlightNativeLocalDraw& light,IDirect3DVertexShader9* vs,IDirect3DPixelShader9* ps,Draw submit,const NorthlightNativeLocalDraw* second=nullptr,const NorthlightNativePOM* pom=nullptr,const NorthlightNativeDisplacement* displacement=nullptr,const NorthlightNativeLocalDraw* third=nullptr,const NorthlightEffectCoverage::NativePixel* coverage=nullptr,bool hdr=false){
         if(coverage&&!coverage->matches(ps))coverage=nullptr;
         if(coldTraceSink)++requestsByCount[second?(third?2:1):0];
         // Establish the original correction first. Trying an unknown dual pair
@@ -216,18 +226,18 @@ public:
         Entry* shader=nullptr;try{
             // A ready multi-light pair already contains the lower endpoints.
             // Keep the single-first cold policy only while that pair is absent.
-            if(second){const auto ready=shaders.find(pairKey(vs,ps,light.slot,second,third,pom,displacement));if(ready!=shaders.end())shader=usable(ready->second.get());}
+            if(second){const auto ready=shaders.find(pairKey(vs,ps,light.slot,second,third,pom,displacement,hdr));if(ready!=shaders.end())shader=usable(ready->second.get());}
             if(!shader){
                 // While a lower variant warms on x86, defer another compile
                 // for the same pair. An unsupported lower variant can still
                 // fall through to the next recipe.
                 bool warming=false;
                 bool* waitForLower=sizeof(void*)==4?&warming:nullptr;
-                shader=acquire(vs,ps,light.slot,light.rendererFrame,nullptr,nullptr,pom,displacement,coverage,waitForLower);
+                shader=acquire(vs,ps,light.slot,light.rendererFrame,nullptr,nullptr,pom,displacement,coverage,waitForLower,hdr);
                 if(second&&!warming){
-                    if(auto* dual=acquire(vs,ps,light.slot,light.rendererFrame,second,nullptr,pom,displacement,coverage,waitForLower))shader=dual;
+                    if(auto* dual=acquire(vs,ps,light.slot,light.rendererFrame,second,nullptr,pom,displacement,coverage,waitForLower,hdr))shader=dual;
                     if(third&&!warming)
-                        if(auto* triple=acquire(vs,ps,light.slot,light.rendererFrame,second,third,pom,displacement,coverage,waitForLower))shader=triple;
+                        if(auto* triple=acquire(vs,ps,light.slot,light.rendererFrame,second,third,pom,displacement,coverage,waitForLower,hdr))shader=triple;
                 }
             }
         }catch(const std::bad_alloc&){if(!shader){++fallbacks;return submit();}}

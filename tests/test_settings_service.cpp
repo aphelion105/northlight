@@ -1007,6 +1007,14 @@ int main(int argc,char** argv){
       assert(!migrateHdr(path).empty());assert(migrating.readUnlocked()==after);done=true;holder.join();}
      assert(migrateHdr(path).empty());auto migrated=migrating.read();auto docs=documents(migrated);const auto config=configOf(docs,"");
      assert(config.hdr[0]==1&&config.hdr[5]==0&&config.hdr[6]==1&&config.hdr[7]==1&&config.hdr[9]==0);
+     assert(config.hdr[NorthlightHdrSettingsContract::Deband]==1&&config.hdr[NorthlightHdrSettingsContract::LightBoost]==1);
+     auto custom=docs;
+     const std::string disabled="0",boost="1.5",expand=".75";
+     custom[1].set("Renderer","HDRLegacyExpansion",&expand);
+     custom[1].set("Renderer","HDRDeband",&disabled);
+     custom[1].set("Renderer","HDRLightBoost",&boost);
+     const auto adjusted=configOf(custom,"");
+     assert(adjusted.hdr[NorthlightHdrSettingsContract::LegacyExpansion]==.75f&&adjusted.hdr[NorthlightHdrSettingsContract::Deband]==0&&adjusted.hdr[NorthlightHdrSettingsContract::LightBoost]==1.5f);
      assert(explicitValue(docs[1],"Renderer","Backend")=="dxvk2"&&explicitValue(docs[1],"Renderer","HDRPipelineVersion")=="2"&&explicitValue(docs[1],"HDR.old","HDRMaxNits")=="~");
      const std::string value="1.25";docs[1].set("Renderer","HDRExposure",&value);auto changed=migrated;changed[1]={true,docs[1].bytes()};migrating.commit(migrated,changed);assert(migrateHdr(path).empty()&&migrating.read()==changed);
      Service svc(path);auto waitFor=[&](auto pred){for(unsigned i=0;i<1500;++i){if(pred())return true;std::this_thread::sleep_for(std::chrono::milliseconds(2));}return false;};

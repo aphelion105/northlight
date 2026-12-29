@@ -1225,20 +1225,31 @@ listed explicitly in [tests/suites.json](../tests/suites.json):
 |---|---|---|
 | source | Layout, harness failure controls, capture wiring, generated shader consistency | Python and Git |
 | architecture | Compiled frame-demand, draw-order and capture-lifetime contracts | Zig; host support declared by each test |
+| hdr-smoke | HDR settings, shader wiring, draw admission, UI transfer and menu coverage without a GPU or game | Windows, Zig, Vulkan headers and NumPy |
 | gpu | Hidden-device image and state oracles | Windows GPU, Zig and the configured client |
 | packaging | Installer and packaging-tool regressions | Python; StormLib for client/archive entry points |
 
 ```sh
 python scripts/run_tests.py --suite source --strict
 python scripts/run_tests.py --suite architecture --strict --jobs 1
+python scripts/run_tests.py --agent --discard-passed --suite hdr-smoke
 python scripts/run_tests.py --suite gpu --list
 python scripts/run_tests.py --suite gpu --strict --jobs 1
 python scripts/run_tests.py --suite packaging --strict
 ```
 
+The HDR smoke suite checks the shared settings contract, presentation rows
+and draw routing. To exercise transactional INI migration and preview workers
+after changing persistence, also run
+`python scripts/run_tests.py --agent --discard-passed test_settings_service.py`.
+
 On Windows, compilation and native/GPU execution run outside the restricted
 execution sandbox through the normal approval mechanism, as described in
 [AGENTS.md](../AGENTS.md). `--list` never probes or starts a compiler/device.
+
+The default regression run omits four unshipped shadow, weather and BVH
+experiments. Use `python scripts/run_tests.py --include-experiments` for all
+discovered tests, or [select an experiment suite](../tests/README.md#tests).
 
 Each run writes `results.json`, `results.tsv`, separate test outputs and UTF-8 logs.
 JSON binds the exact selection and commands to HEAD, the dirty-tree status and
