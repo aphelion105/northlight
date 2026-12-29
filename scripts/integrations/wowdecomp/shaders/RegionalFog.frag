@@ -131,7 +131,8 @@ void main() {
 #ifdef SPELL_FOG_CURVE
     vec3 ambient = hdrDecode(regs.c[18].rgb) * 0.35;
     vec3 shaft = (regs.c[17].rgb * direct + regs.c[107].rgb * additional) * hdrDecode(regs.c[29].rgb) * 1.2;
-    shaft *= 0.38 / (0.38 + max(shaft.r, max(shaft.g, shaft.b)));
+    float cap = regs.c[19].z > 0.0 ? regs.c[19].z : 0.38;
+    shaft *= cap / (cap + max(shaft.r, max(shaft.g, shaft.b)));
     fog = vec4(ambient * opacity + shaft, opacity);
 #else
     fog.rgb = vec3(opacity, direct, additional);

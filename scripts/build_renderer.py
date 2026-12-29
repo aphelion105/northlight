@@ -291,10 +291,12 @@ def main(argv=None):
     hdr_manifest = json.loads((SHADERS/'hdr-shader-build.json').read_text(encoding='utf-8'))
     if (hashlib.sha256((SHADERS/'hdr_effects.hlsl').read_bytes()).hexdigest() != hdr_manifest['source_sha256'] or
             hashlib.sha256((SHADERS/'world_effects_transfer.hlsl').read_bytes()).hexdigest() != hdr_manifest.get('transfer_sha256') or
+            hashlib.sha256((SHADERS/'hdr_emission.hlsli').read_bytes()).hexdigest() != hdr_manifest.get('emission_sha256') or
             hashlib.sha256((SHADERS/'wide_bloom.hlsl').read_bytes()).hexdigest() != hdr_manifest.get('wide_bloom_sha256')):
         raise SystemExit('HDR shader source differs from offline build; run scripts/shaders/compile_hdr_shaders.py.')
     aurora_manifest = json.loads((SHADERS/'aurora-shader-build.json').read_text(encoding='utf-8'))
-    if hashlib.sha256((SHADERS/'aurora_emission.hlsl').read_bytes()).hexdigest() != aurora_manifest['source_sha256']:
+    if (hashlib.sha256((SHADERS/'aurora_emission.hlsl').read_bytes()).hexdigest() != aurora_manifest['source_sha256'] or
+            hashlib.sha256((SHADERS/'aurora_light_transfer.hlsli').read_bytes()).hexdigest() != aurora_manifest.get('transfer_sha256')):
         raise SystemExit('Aurora emission shader source differs from offline build; run scripts/shaders/compile_aurora_shaders.py.')
     bump_digest=hashlib.sha256((SHADERS/"auto_bump_normal.hlsl").read_bytes()).hexdigest()
     if any(m.get("bump_include_sha256")!=bump_digest for m in (world_manifest,local_manifest)):

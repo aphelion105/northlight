@@ -75,12 +75,12 @@ float4 PlanetGlarePS(GlareVertex v):SV_Target {
     if (options.x>.5 && all(abs(v.local)<1))
         power*=1-surfaceArt.SampleLevel(filtered,v.local*.5+.5,0).a;
     float attenuation=options.y>.5?transmission.Load(pixel):1;
-    float3 glow=(1-exp(-power*v.tint.a*saturate(v.tint.rgb)))*attenuation;
+    float3 glow=1-exp(-power*v.tint.a*saturate(v.tint.rgb));
     if (options.z>.5) {
         float3 before=scene.Load(pixel).rgb;
-        float3 light=hdrDecode(before)+hdrDecode(glow);
+        float3 light=hdrDecode(before)+hdrDecode(glow)*attenuation;
         float3 encoded=hdrEncode(light);
         glow=max(encoded-before,0);
-    }
+    } else glow*=attenuation;
     return float4(glow,0);
 }

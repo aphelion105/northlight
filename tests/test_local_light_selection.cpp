@@ -194,7 +194,33 @@ static void benchmark(){
         std::printf("bench lamps=921 frames=600 speed=%.0f legacyUsPerFrame=%.2f trackerUsPerFrame=%.2f fadingAvg=%.2f fadingMax=%u checksum=%.1f\n",speed,legacyBest,trackerBest,fadingSum/frames,fadingMax,checksum);
     }
 }
+static void checkEmitterLighting(){
+    using namespace NorthlightLocalLights;
+    Selection s{};
+    const unsigned flags[]={0,FirePulse,CandlePulse,GlassEmitter,Attached,Flash,Moonwell,NightOnly,Baked};
+    for(unsigned i=0;i<9;++i){
+        auto l=lamp(i+1);l.flags=flags[i];
+        if(i==1||i==2||i==6||i==7)l.kind=3;
+        if(i==3||i==8)l.kind=1;
+        s.sources[i]=l;s.color[i][3]=transport(l);++s.count;
+    }
+    const auto original=s;
+    const EmitterLighting lighting(1);
+    lighting.apply(s);lighting.apply(s);
+    for(unsigned i=0;i<s.count;++i){
+        const auto& l=original.sources[i];
+        float shadow[3];lighting.write(shadow,l);
+        for(unsigned k=0;k<3;++k){
+            assert(s.color[i][k]==l.diffuse[k]*(i<5?2:1));
+            assert(s.color[i][k]==shadow[k]&&s.sources[i].diffuse[k]==l.diffuse[k]);
+        }
+        assert(s.color[i][3]==original.color[i][3]);
+    }
+    EmitterLighting(0).apply(s);
+    for(unsigned i=0;i<s.count;++i)assert(s.color[i][0]==original.sources[i].diffuse[0]);
+}
 int main(int argc,char** argv){
+    checkEmitterLighting();
     const float camera[3]={};
     for(unsigned count=0;count<=64;++count){std::vector<NorthlightLocalLights::Light> lights;
         for(unsigned i=1;i<=count;++i)lights.push_back(lamp(i));

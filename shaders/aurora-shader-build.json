@@ -1,5 +1,5 @@
 {
-  "source_sha256": "706b780bfc23699f8d73d3ab7e64735ba25f1db22f8ddb94642c4588ea1efbb1",
+  "source_sha256": "ecc6fa8111240ce7980e0bd71f21b3ac29107877a9b40fab116c23a4ad313601",
   "compiler": "Microsoft d3dcompiler_47 10.0.26100.9457 IEEE strict",
   "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
   "shaders": {
@@ -67,5 +67,6 @@
       },
       "sha256": "3cb15349cf0bf39fb6bc65cc8df4e5dc929f16e2941ba75d34c8352fed0d1a82"
     }
-  }
+  },
+  "transfer_sha256": "d1661a46a4fb657937f2152d248bc369d421a87b4f932df9da3e7fe546462c5a"
 }

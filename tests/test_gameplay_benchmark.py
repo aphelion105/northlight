@@ -504,6 +504,18 @@ class GameplayBenchmarkTests(unittest.TestCase):
                 bench.backend_evidence(args, output)
             log.write_text(prefix + 'HDR experimental requested=1 active=1 stream=1\n')
             self.assertEqual(bench.backend_evidence(args, output)['hdr_output'], 'FP16 scRGB')
+            args.require_hdr = True
+            with self.assertRaisesRegex(ValueError, 'FP16 game scene'):
+                bench.backend_evidence(args, output)
+            storage = 'HDR native scene storage=encoded-fp16 msaa=0 lockable=1 swap=1\n'
+            with log.open('a') as stream:
+                stream.write(storage + 'HDR boundary sceneFormat=113\n')
+            self.assertTrue(bench.backend_evidence(args, output)['hdr_scene_fp16'])
+            with log.open('a') as stream:
+                stream.write(storage + 'HDR boundary sceneFormat=21\n')
+            with self.assertRaisesRegex(ValueError, 'FP16 game scene'):
+                bench.backend_evidence(args, output)
+            args.require_hdr = False
             swap.write_text(surface[len(header):])
             with self.assertRaisesRegex(ValueError, 'scRGB'):
                 bench.backend_evidence(args, output)
@@ -664,6 +676,67 @@ class GameplayBenchmarkTests(unittest.TestCase):
             self.assertNotIn('tideglass_witness', check('crowd8', [], ''))
             args.effects = None
             self.assertNotIn('tideglass_witness', check('harbour', [], ''))
+
+    def test_orc_menu_requires_visible_hdr_backdrop_and_preserved_coverage(self):
+        try:
+            import numpy as np
+        except ImportError:
+            self.skipTest('NumPy is required for raw D3D11 frame verification')
+        from d3d11_frame_image import verify_menu
+
+        with TemporaryDirectory() as root:
+            directory = Path(root)
+            image = np.ones((90, 160, 4), dtype='<f2')
+            image[:, :, 0] = 2.0
+
+            def write(name):
+                (directory / f'menu-{name}.frame').write_bytes(struct.pack('<3I', 160, 90, 10) + image.tobytes())
+
+            write('scene')
+            write('present')
+            self.assertEqual(verify_menu(directory, 'orc', True)['banner_opaque_fraction'], 1.0)
+            image[47:60, 113:130, 3] = 0.5
+            write('present')
+            with self.assertRaisesRegex(ValueError, 'changed alpha'):
+                verify_menu(directory, 'orc', True)
+            write('scene')
+            with self.assertRaisesRegex(ValueError, 'opaque coverage'):
+                verify_menu(directory, 'orc', True)
+            image[:, :, 3] = 1
+            image[10:80, 20:140, :3] = 0
+            write('scene')
+            write('present')
+            with self.assertRaisesRegex(ValueError, 'Missing character'):
+                verify_menu(directory, 'orc', True)
+
+    def test_staged_hdr_settings_and_classic_private_transfer(self):
+        old = '[Renderer]\nHDRPaperWhite=160\nExperimentalHDR=0\n[Other]\nExperimentalHDR=0\n'
+        new = bench.renderer_output_profile(old, True)
+        self.assertIn('HDRPaperWhite=160', new)
+        self.assertIn('ExperimentalHDR=1', new)
+        self.assertIn('[Other]\nExperimentalHDR=0', new)
+        self.assertEqual(bench.renderer_output_profile(new, True), new)
+        self.assertNotIn('ExperimentalHDR=1', bench.renderer_output_profile(new, False))
+        with TemporaryDirectory() as temporary:
+            output = Path(temporary)
+            log = output / bench.live.LOG
+            base = ('D3D9 device wrapped.\nHDR experimental requested=1 active=1 mode=HDR10\n'
+                    'BACKEND selected=system runtime=non-DXVK rules=native test fallback=0\n'
+                    'CSTREAM active test frameSkip=0 framesAhead=1\n'
+                    'OFFSCREEN private client hidden HAL host ready=1\n'
+                    'HDR native scene storage=encoded-fp16 msaa=0\nHDR boundary sceneFormat=113\n')
+            args = Namespace(case='x64-native', require_hdr=True, desktop='private')
+            log.write_text(base, encoding='ascii')
+            with self.assertRaisesRegex(ValueError, 'classic system'):
+                bench.backend_evidence(args, output)
+            log.write_text(base + 'HDR native DXGI Occluded frame=1 color=HDR10 transfer=D3D9 CPU readback\n')
+            evidence = bench.backend_evidence(args, output)
+            self.assertTrue(evidence['hdr_scene_fp16'])
+            self.assertIsNone(evidence['hdr_present'])
+            self.assertIn('Occluded', evidence['hdr_occluded'])
+            args.desktop = 'foreground'
+            with self.assertRaisesRegex(ValueError, 'classic system'):
+                bench.backend_evidence(args, output)
 
     def test_native_sdr_reports_passthrough_and_hdr_requires_gpu_transfer(self):
         with TemporaryDirectory() as temporary:
@@ -1149,6 +1222,17 @@ class GameplayBenchmarkTests(unittest.TestCase):
             self.assertEqual(info['layer_wsi_present'],
                              dict(swapchain='2abcd', frame=1, format=44, color_space=0, scrgb=False, result=0))
             self.assertEqual(info['layer_wsi_formats'], dict(count=7, app_color_space_extension=False, scrgb_advertised=True))
+            args.require_hdr = True
+            with self.assertRaisesRegex(ValueError, 'scRGB present'):
+                bench.backend_evidence(args, root)
+            with log.open('a', encoding='utf-8') as stream:
+                stream.write('WSI first present swapchain=3abcd frame=2 format=97 colorSpace=1000104002 scrgb=1 result=0\n')
+            with self.assertRaisesRegex(ValueError, 'FP16 world'):
+                bench.backend_evidence(args, root)
+            with log.open('a', encoding='utf-8') as stream:
+                stream.write('HDR stock world 1280x720 linearLighting=1 storage=fp16\n')
+            self.assertTrue(bench.backend_evidence(args, root)['hdr_scene_fp16'])
+            args.require_hdr = False
             args.water_snapshot = True
             with self.assertRaisesRegex(ValueError, 'pre-water color and depth snapshot'):
                 bench.backend_evidence(args, root)
@@ -2887,7 +2971,7 @@ class StressRouteTests(unittest.TestCase):
                     argv += ['--vulkan-shaders', str(shaders)]
                 if case == 'x64-dxvk':
                     argv += ['--backend', str(backend)]
-                argv += [flag, 'dwarf'] if flag == '--menu-backdrop' else [flag]
+                argv += [flag, 'orc'] if flag == '--menu-backdrop' else [flag]
                 with (patch.object(sys, 'argv', argv),
                       patch.object(bench.live.fp, 'is_client', return_value=True),
                       patch.object(bench, 'primary_display_pixels', return_value=(1920, 1080)),

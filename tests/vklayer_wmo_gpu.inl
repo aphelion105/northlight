@@ -113,6 +113,35 @@ struct StockMaterialData {
                 std::memcpy(bytes+RowsOffset+(18+row.index)*16,row.value,sizeof row.value);
             }
         }
+        if(const auto* sky=std::getenv("NORTHLIGHT_TEST_HDR_SKY")){
+            const bool ribbon=!std::strcmp(sky,"aurora");
+            const float vertices[][8]={{-1,-1,.5f,1},{1,-1,.5f,1},{-1,1,.5f,1},{1,1,.5f,1}};
+            const uint16_t indices[]={0,1,2,3};
+            const char* overlap=std::getenv("NORTHLIGHT_TEST_SKY_STACK");
+            const bool front=overlap&&!std::strcmp(overlap,"star");
+            const VkDrawIndexedIndirectCommand draws[]={{4,1,0,0,front?2u:1u},{4,1,0,0,front?1u:2u}};
+            const uint32_t two=2;
+            std::memcpy(bytes+VertexOffset,vertices,sizeof vertices);
+            std::memcpy(bytes+IndexOffset,indices,sizeof indices);
+            std::memcpy(bytes+IndirectOffset,draws,sizeof draws);
+            std::memcpy(bytes+CountOffset,&two,sizeof two);
+            auto row=[&](unsigned index,float x,float y,float z,float w){
+                const float values[]={x,y,z,w};std::memcpy(bytes+RowsOffset+index*16,values,sizeof values);
+            };
+            for(unsigned i=0;i<2;++i){
+                // Record 2 has the star in a spare slot, or a ribbon with
+                // the wrong second sampler. It must remain exactly native.
+                const uint32_t base=60+3*i;
+                const uint32_t data[]={i&&!ribbon?3u:1u,i?(ribbon?3u:1u):2u,0,0,1,base,1,0};
+                std::memcpy(bytes+DrawOffset+(i+1)*160+128,data,sizeof data);
+                row(base,.5f,0,0,i&&!overlap?.5f:-.5f);row(base+1,0,1,0,0);row(base+2,0,0,1,0);
+            }
+            row(17,std::getenv("NORTHLIGHT_TEST_SKY_KILL")?1.1f:1.f/255.f,0,0,0);
+            row(20,1,0,0,0);row(21,0,1,0,0);row(22,0,0,1,0);row(23,0,0,0,1);
+            row(24,0,0,0,ribbon?17.5f/32:2.5f/128);row(25,0,0,0,ribbon?6.5f/16:104.5f/128);
+            row(26,0,0,0,20.5f/32);row(27,0,0,0,12.5f/16);
+            row(46,1,1,1,1);row(47,0,0,0,0);row(48,0,1,1,0);
+        }
         if(!std::getenv("NORTHLIGHT_TEST_BLOB_DECAL"))vkUnmapMemory(device,bufferMemory);   // the layer reads draw records through the mapping
 
         VkImageCreateInfo ii{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
@@ -166,7 +195,7 @@ struct StockMaterialData {
         for(unsigned i=0;i<TextureCount;++i)
             fallbackWrites[i]={VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,nullptr,sets[0],fallbackSlots[i],0,1,types[0],
                                sampled+fallback[i],nullptr,nullptr};
-        const VkDescriptorBufferInfo regs{buffer,RegsOffset,81*16},draws{buffer,DrawOffset,320},rows{buffer,RowsOffset,96*16};
+        const VkDescriptorBufferInfo regs{buffer,RegsOffset,81*16},draws{buffer,DrawOffset,std::getenv("NORTHLIGHT_TEST_HDR_SKY")?480u:320u},rows{buffer,RowsOffset,96*16};
         const VkWriteDescriptorSet writes[]={
             {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,nullptr,sets[1],0,0,1,types[1],nullptr,&regs,nullptr},
             {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,nullptr,sets[2],0,0,TextureCount,types[2],sampled,nullptr,nullptr},

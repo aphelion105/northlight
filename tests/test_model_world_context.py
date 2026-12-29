@@ -183,6 +183,9 @@ struct OpaqueTest : Device {
     bool nativeLocalDomain=true,debugMode=false,diagnostic=false;
     bool backendX86Dxvk32=false,hdrWorldSeen=false,hdrRainDraw=false,worldBand=false;
     IDirect3DSurface9* hdrLegacyBack=nullptr;
+    IDirect3DSurface9* hdrWorldBack()const{return hdrLegacyBack;}
+    bool hdrEncodedDraw()const{return false;}
+    bool hdrNeedsLegacyBlend(){return false;}
     struct {bool learned=false;bool isBoundary(std::uintptr_t,unsigned)const{return learned;}} uiFallback;
     bool knownWorldViewport()const{return worldBand;}
     bool diagnostics()const{return diagnostic;}

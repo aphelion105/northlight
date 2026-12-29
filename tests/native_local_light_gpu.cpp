@@ -178,6 +178,57 @@ int main(int argc,char** argv){
         for(unsigned y=80;y<176;++y)for(unsigned x=80;x<176;++x)for(unsigned channel=0;channel<4;++channel){unsigned i=(y*Size+x)*4+channel;assert(fade[i]>=std::min(native[i],blocked[i])-.001f&&fade[i]<=std::max(native[i],blocked[i])+.001f);const float error=std::max(std::fabs(native[i]-clear[i]),std::fabs(without[i]-blocked[i]));worst=std::max(worst,error);if(error>.001f){std::printf("ENDPOINT_FAIL ms=%u mode=%u fog=%g x=%u y=%u c=%u native=%g clear=%g without=%g blocked=%g\n",ms,mode,fog,x,y,channel,native[i],clear[i],without[i],blocked[i]);std::abort();}}
         fillCube(2);edge=render(true,false);for(unsigned y=80;y<176;++y)for(unsigned x=80;x<176;++x)for(unsigned k=0;k<4;++k){unsigned i=(y*Size+x)*4+k;assert(edge[i]>=std::min(native[i],without[i])-.001f&&edge[i]<=std::max(native[i],without[i])+.001f);}
         if(!ms&&!mode&&fog==1&&!context){fillCube(1);const auto zero=render(true,true);assert(zero==without);fixture={native,clear,blocked,edge,without,zero,gain0,fade};save(std::string(argv[4])+"/opaque-native.fgr",native,Size);save(std::string(argv[4])+"/opaque-blocked.fgr",blocked,Size);save(std::string(argv[4])+"/opaque-edge.fgr",edge,Size);}
+#if defined(NORTHLIGHT_TEST_NATIVE_OWNER) && !defined(NORTHLIGHT_NATIVE_DUPLICATE_BASELINE)
+        if(!wmo&&mode!=2&&fog==1&&!context){
+            // Blocking one lamp must not clip the separate bright sun when
+            // interpolating between the direct and lamp-free endpoints.
+            std::vector<uint32_t> high;
+            assert(NorthlightNativeHdrLighting::transform(reinterpret_cast<const uint32_t*>(v.data()),v.size(),false,high));
+            IDirect3DVertexShader9* wide=nullptr;
+            must(d->CreateVertexShader(reinterpret_cast<const DWORD*>(high.data()),&wide));
+            NorthlightNativeLocalLighting hdrRenderer(d);
+            float sun[4]={3,2,1,1};
+            must(d->SetVertexShaderConstantF(11,sun,1));
+            const auto renderHdr=[&](bool shadow,bool zero,bool hdr){
+                const float dark[4]={};
+                must(d->SetVertexShaderConstantF(17,zero?dark:constants[17],1));
+                must(d->SetVertexShader(shadow||!hdr?vs:wide));must(d->Clear(0,nullptr,D3DCLEAR_TARGET,0x80204060,1,0));
+                must(d->BeginScene());
+                auto draw=[&]{return d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,plane,sizeof(Vertex));};
+                ++light.rendererFrame;
+                must(shadow?hdrRenderer.draw(light,vs,ps,draw,nullptr,nullptr,nullptr,nullptr,nullptr,hdr):draw());
+                must(d->EndScene());if(ms)must(d->StretchRect(target,nullptr,resolved,nullptr,D3DTEXF_NONE));
+                return pixels(d,resolved,Size);
+            };
+            for(unsigned blockedCube:{0u,1u}){
+                fillCube(blockedCube);
+                const auto ref=renderHdr(false,blockedCube!=0,true),lit=renderHdr(true,false,true);
+                float maximum=0;
+                for(size_t i=0;i<ref.size();++i){
+                    if(i%4==3){assert(ref[i]==lit[i]);continue;}
+                    // The shadow kernel fades to the native result at the edges.
+                    // Check both endpoints inside its fully covered footprint.
+                    const unsigned x=i/4%Size,y=i/4/Size;
+                    if(x<80||x>=176||y<80||y>=176)continue;
+                    if(std::fabs(ref[i]-lit[i])>.005f){
+                        std::fprintf(stderr,"HDR_ENDPOINT_FAIL ms=%u mode=%u blocked=%u x=%u y=%u c=%u ref=%g lit=%g count=%u center=%g/%g\n",
+                            ms,mode,blockedCube,unsigned(i/4%Size),unsigned(i/4/Size),unsigned(i%4),ref[i],lit[i],unsigned(hdrRenderer.draws),
+                            ref[(128*Size+128)*4],lit[(128*Size+128)*4]);
+                        std::abort();
+                    }
+                    maximum=std::max(maximum,lit[i]);
+                }
+                assert(maximum>1.05f);
+                const auto bounded=renderHdr(true,false,false);
+                assert(renderHdr(true,false,true)==lit&&hdrRenderer.coldPairs==2);
+                for(size_t i=3;i<ref.size();i+=4)assert(bounded[i]==lit[i]);
+            }
+            assert(hdrRenderer.draws==6);
+            must(d->SetVertexShaderConstantF(11,constants[11],1));
+            must(d->SetVertexShaderConstantF(17,constants[17],1));must(d->SetVertexShader(vs));
+            wide->Release();
+        }
+#endif
         if(two){
             NorthlightNativeLocalLighting pair(d);NorthlightNativeLocalDraw other=light;other.slot=1;
             for(unsigned k=0;k<3;++k)other.position[k]=light.inverseView[12+k]-2*light.inverseView[k]+2*light.inverseView[4+k]+5*light.inverseView[8+k];

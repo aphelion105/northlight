@@ -60,6 +60,7 @@ constexpr GUID shaderFingerprint={0x8bc98e5d,0xaa7b,0x42c8,{0xb7,0x94,0x3f,0xdd,
 constexpr GUID shaderLights={0xc7579096,0xba56,0x4efa,{0x98,0xe4,0x91,0x28,0x8a,0x12,0xa6,0x44}};
 constexpr GUID receiverShader={0x49ccc441,0x18b6,0x4064,{0x91,0xf5,0xa2,0xdb,0x20,0xad,0x61,0xfc}};
 constexpr GUID normalDerivativeId={0x09d0b1c2,0xd730,0x44b7,{0x8e,0xb7,0xd9,0xa0,0x01,0x47,0xe3,0x8a}};
+constexpr GUID emissionTextures={0xf92e10e9,0x1af1,0x4aa6,{0x81,0xcd,0x1f,0xe9,0x22,0xde,0xea,0x23}};
 constexpr GUID receiverPixel={0x70cd4643,0x4a2c,0x49fa,{0x91,0xdd,0xc3,0x0b,0x50,0x71,0xe7,0x94}};
 struct ColorChainTimer {
     struct Sample {
@@ -191,10 +192,12 @@ struct __declspec(uuid("4f69c4e8-a53e-4e31-b66c-fb59bc3893eb")) Device {
     std::unique_ptr<Sky> sky;
     std::unique_ptr<Planets> planets;
     std::unique_ptr<SkyEmission> skyEmission;
+    bool skyBand=false;
     SkyEmission textureIdentity;
     std::unique_ptr<QuestMarkers> questMarkers;
     std::unique_ptr<WorldNames> names;
     std::unique_ptr<Hdr> hdr;
+    unsigned sampledTextures=0;
     std::unique_ptr<SpellFog> spellFog;
     SpellFog::Variant *boundSpellFog=nullptr;
     bool spellGeometry=false;
@@ -207,7 +210,7 @@ struct __declspec(uuid("4f69c4e8-a53e-4e31-b66c-fb59bc3893eb")) Device {
     bool equipmentLights=true;
     std::unique_ptr<Materials> materials;
     Materials::Variant *boundMaterial=nullptr;
-    Materials::ReceiverVertex *boundReceiverVertex=nullptr;
+    Materials::ReceiverVertex *boundReceiverVertex=nullptr,*boundHdrVertex=nullptr,*boundHdrNormal=nullptr,*boundHdrEmissive=nullptr;
     bool materialSpecular=false,reportedMaterialSpecular=false;
     NativeBlobShadow nativeBlob;
     bool hideTerrainShadows=false;
@@ -478,7 +481,7 @@ void loadSwapchain(api::swapchain *chain,const SettingsOverlay *panel) {
     const bool treeLight=NorthlightQuality::treeLighting(appearanceQuality);
     s->hideTerrainShadows=appearanceQuality.shadowProvider && appearanceQuality.disableOriginalTerrainShadows;
     s->nativeBlob.configure(appearanceQuality.blobShadows!=0,appearanceQuality.blobShadowStrength);
-    if (s->enabled && (autoBump || treeLight || s->hideTerrainShadows || appearanceQuality.giStrength || appearanceQuality.shadowProvider || appearanceQuality.localLights)) {
+    if (s->enabled && (s->hdr || autoBump || treeLight || s->hideTerrainShadows || appearanceQuality.giStrength || appearanceQuality.shadowProvider || appearanceQuality.localLights)) {
         auto mats=std::make_unique<Materials>();
         if (mats->load(d,root/"northlight-materials-d3d11.bin")) {
             const NorthlightMaterialRelief::Parameters relief(appearanceQuality);
@@ -509,6 +512,8 @@ void loadSwapchain(api::swapchain *chain,const SettingsOverlay *panel) {
     if (s->enabled) {
         if (appearanceQuality.celestialEffects) {
             s->planets=std::make_unique<Planets>(); s->planets->init(d,root);
+        }
+        if (s->planets || s->hdr) {
             s->skyEmission=std::make_unique<SkyEmission>();
             s->skyEmission->strength=appearanceQuality.auroraStrength;
             s->skyEmission->forever=NorthlightQuality::foreverCelestial(appearanceQuality);
@@ -763,6 +768,8 @@ void pipeline(api::device *d,api::pipeline_layout,uint32_t count,const api::pipe
             reinterpret_cast<ID3D11DeviceChild *>(p.handle)->SetPrivateData(receiverShader,sizeof receiver,&receiver);
     } else {
         const auto &shader=*static_cast<const api::shader_desc *>(subs->data);
+        const unsigned sampled=SkyEmission::sampledTextures(shader.code,shader.code_size);
+        if (sampled) reinterpret_cast<ID3D11DeviceChild *>(p.handle)->SetPrivateData(emissionTextures,sizeof sampled,&sampled);
         const bool compatible=hash && PrelitReceivers::replayable(shader.code,shader.code_size);
         if (compatible) {
             auto *pixel=reinterpret_cast<ID3D11DeviceChild *>(p.handle);
@@ -785,6 +792,17 @@ void bind(api::command_list *cmd,api::pipeline_stage stage,api::pipeline p) {
         if (s->materials) {
             uint64_t hash=0;size=sizeof hash;
             if (p.handle) reinterpret_cast<ID3D11DeviceChild *>(p.handle)->GetPrivateData(shaderFingerprint,&size,&hash);
+            // Input compatibility is sufficient for a normal, never for a light
+            // equation. Match the exact stock VS before the normal fallback.
+            if (s->hdr) {
+                const auto lookup=[&](auto &table) {
+                    const auto entry=table.find(hash);
+                    return entry==table.end()?nullptr:&entry->second;
+                };
+                s->boundHdrVertex=lookup(s->materials->hdrVertices);
+                s->boundHdrNormal=lookup(s->materials->hdrNormalVertices);
+                s->boundHdrEmissive=lookup(s->materials->emissiveVertices);
+            }
             if (p.handle && !s->materials->receiverVertices.count(hash)) {
                 size=sizeof hash;
                 reinterpret_cast<ID3D11DeviceChild *>(p.handle)->GetPrivateData(normalDerivativeId,&size,&hash);
@@ -803,6 +821,9 @@ void bind(api::command_list *cmd,api::pipeline_stage stage,api::pipeline p) {
         }
     }
     if (stage==api::pipeline_stage::pixel_shader) {
+        s->sampledTextures=0;size=sizeof s->sampledTextures;
+        if (p.handle && (s->hdr || s->particleLights))
+            reinterpret_cast<ID3D11DeviceChild *>(p.handle)->GetPrivateData(emissionTextures,&size,&s->sampledTextures);
         s->receiverReplay=false;size=sizeof s->receiverReplay;
         if (p.handle) reinterpret_cast<ID3D11DeviceChild *>(p.handle)->GetPrivateData(receiverPixel,&size,&s->receiverReplay);
     }
@@ -993,7 +1014,7 @@ void selectWorldLights(Device &s,bool includeSky) {
         const auto &flashes=s.skyEmission->angular.flashes;
         sources.insert(sources.end(),flashes.output.begin(),flashes.output.begin()+flashes.outputCount);
     }
-    const auto picked=NorthlightLocalLightSelection::select(sources,eye,env.limit,{&resident.windows,frame.hasSky?night:0.f});
+    auto picked=NorthlightLocalLightSelection::select(sources,eye,env.limit,{&resident.windows,frame.hasSky?night:0.f});
     if (s.particleLights && !s.particleLights->reported) {
         const auto &lights=s.particleLights->lights;
         const auto end=lights.immediate.begin()+lights.immediateCount;
@@ -1005,6 +1026,7 @@ void selectWorldLights(Device &s,bool includeSky) {
             s.particleLights->reported=true;
         }
     }
+    if (s.hdr) NorthlightLocalLightSelection::EmitterLighting(s.hdr->settings[NorthlightHdrSettingsContract::LightBoost]).apply(picked);
     std::memcpy(frame.lamps.position,picked.position.data(),picked.count*16);
     std::memcpy(frame.lamps.colour,picked.color.data(),picked.count*16);
     std::copy_n(picked.sources.begin(),picked.count,frame.pointLights.begin());
@@ -1055,11 +1077,11 @@ struct ScreenLamps {
         return true;
     }
 };
-void prepareLampFog(Frame &frame,const NorthlightRegionalFog::Field &field,unsigned scatterPercent) {
+void prepareLampFog(Frame &frame,const NorthlightRegionalFog::Field &field,unsigned scatterPercent,float weatherGain,bool hdr) {
     using namespace NorthlightSpellFog;
     auto &c=frame.world;
     const auto gains=NorthlightLocalLightSelection::lampGains(NorthlightRegionalFog::nightFactor(frame.sky.dayFraction));
-    NorthlightAtmosphere::lampRow(c[58],gains.fog,1.f,scatterPercent);
+    NorthlightAtmosphere::lampRow(c[58],gains.fog,weatherGain,scatterPercent,hdr);
     const auto medium=worldMedium(c,c[59][3]);
     for (unsigned i=0;i<unsigned(c[52][0]);++i) {
         const auto *p=frame.lamps.position[i];
@@ -1268,6 +1290,7 @@ void observeWorld(Device &s) {
             if (s.materials->treeCanopy) {frame.treeLight[1][3]=gain*.22f; frame.treeLight[2][3]=gain*(moon?.65f:.54f);}
         }
         frame.graded=s.appearance->prepare(s.device.Get(),profile,clock,frame.gradeWeights);
+        frame.gradeWeights[3]=s.hdr?2.f:0.f; // Encoded FP16 colour, before display mapping.
         frame.world[29][3]=1; // FogStrength neutral; the profile block below overrides it
         if (current && frame.camera && frame.hasSky) {
             std::copy_n(eye,3,frame.world[15]);
@@ -1279,7 +1302,7 @@ void observeWorld(Device &s) {
                 frame.fogLighting.froxels=s.fogFroxels;
                 const auto medium=NorthlightImportedFog::medium(profile,night);
                 const float density=medium.airDensity,height=medium.heightScale;
-                frame.world[21][0]=1; frame.world[21][1]=s.godrays?NorthlightAtmosphere::ShaftGain*profile.fogGain[0]:0; frame.world[21][2]=.38f; frame.world[21][3]=128;
+                frame.world[21][0]=1; frame.world[21][1]=s.godrays?NorthlightAtmosphere::ShaftGain*profile.fogGain[0]:0; frame.world[21][2]=NorthlightAtmosphere::scatterCeiling(bool(s.hdr)); frame.world[21][3]=128;
                 std::fill_n(frame.world[22],3,1.f);
                 frame.world[27][0]=frame.world[27][3]=1;
                 frame.world[29][3]=profile.fogStrength; // ground fog; the air rows above already carry it
@@ -1312,7 +1335,7 @@ void observeWorld(Device &s) {
                     source.direction[3]=float(body);
                     std::copy_n(direct,3,source.color);
                     source.gain=NorthlightAtmosphere::ShaftGain*profile.fogGain[body]*climate.shaftGain();
-                    source.cap=s.hdr?64.f:body?NorthlightSunHue::MoonForwardCap:NorthlightSunHue::SunForwardCap;
+                    source.cap=NorthlightAtmosphere::scatterCeiling(bool(s.hdr),body?NorthlightSunHue::MoonForwardCap:NorthlightSunHue::SunForwardCap);
                     source.authoredGain=NorthlightImportedFog::directGain(profile,body,celestial && orbit.clockOnly,weight,1.f,climate.discGain());
                     if (!(frame.authoredFog.valid?source.authoredGain:source.gain)) continue;
                     std::copy_n(profile.glow[body],3,source.tint);source.tintMix=profile.glowMix[body];
@@ -1520,17 +1543,18 @@ void apply(Device &s) {
     if (frame.fogField && s.environment && s.environment->resident.fog && s.environment->fogMap==frame.fogField &&
         s.environment->resident.map==frame.scene.map) {
         FamilyPass timing(s.contact.costs.get(),CostFamily::Fog,"Fog bank and lamp preparation",false);
+        const auto climate=s.weather?NorthlightWeatherEffects::derive(s.weather->tracker.state(),1,s.weather->rainFog):
+            NorthlightWeatherEffects::Frame{};
         if (frame.authoredFog.valid) {
             if (frame.world[150][0]>0 || frame.world[150][1]>0 || frame.world[150][2]>0)
                 fogNoise=s.environment->noiseMap.Get();
         } else {
-            const float wet=s.weather?NorthlightWeatherEffects::derive(s.weather->tracker.state(),1,s.weather->rainFog).fog:0;
-            frame.fogBanks=s.environment->prepareBanks(frame.scene.pose,wet,frame.world);
+            frame.fogBanks=s.environment->prepareBanks(frame.scene.pose,climate.fog,frame.world);
             if (frame.fogBanks.active) fogNoise=s.environment->noiseMap.Get();
             frame.fogLighting.moonFloor=s.environment->floorMap.Get();
             frame.fogLighting.floorMin=s.environment->resident.floorMin;
         }
-        if (frame.world[52][0]>0) prepareLampFog(frame,*s.environment->resident.fog,s.pointLightFogScatter);
+        if (frame.world[52][0]>0) prepareLampFog(frame,*s.environment->resident.fog,s.pointLightFogScatter,climate.lampFogGain(),bool(s.hdr));
     }
     const CloudLayer *clouds=nullptr;
     NorthlightCelestial::Context orbit;
@@ -1956,9 +1980,11 @@ void apply(Device &s) {
 void viewports(api::command_list *cmd,uint32_t first,uint32_t count,const api::viewport *views) {
     if (first) return;
     auto *s=cmd->get_device()->get_private_data<Device>();
-    if (s && s->planets && reinterpret_cast<ID3D11DeviceContext *>(cmd->get_native())->GetType()==D3D11_DEVICE_CONTEXT_IMMEDIATE)
-        s->planets->skyBand=count==1 && views[0].min_depth>=.999f && views[0].max_depth==1 &&
+    if (s && (s->planets || s->skyEmission) && reinterpret_cast<ID3D11DeviceContext *>(cmd->get_native())->GetType()==D3D11_DEVICE_CONTEXT_IMMEDIATE) {
+        s->skyBand=count==1 && views[0].min_depth>=.999f && views[0].max_depth==1 &&
             views[0].width==s->width && views[0].height==s->height && views[0].x==0 && views[0].y==0;
+        if (s->planets) s->planets->skyBand=s->skyBand;
+    }
 }
 void finishBackdrop(Device &s) {
     auto &frame=s.frame;
@@ -2093,6 +2119,47 @@ void finishBackdrop(Device &s) {
     if (s.contact.targets.prepare(s.device.Get(),desc,view.Format,depth))
         s.hdr->process(s.device.Get(),s.context.Get(),s.contact,frame.backdropColor.Get(),true);
 }
+void gradeWorld(Device *s) {
+    auto &frame=s->frame;
+    if (s->hdr && frame.worldRendered) {
+        const auto &t=s->contact.targets;
+        NorthlightHdrPipeline::View view;
+        if (frame.hasScene && frame.camera && !s->settings.debug) {
+            const auto *eye=frame.scene.pose;
+            view={frame.scene.map,eye[0],eye[1],eye[2]};
+            if (frame.hasSky) view.reference=NorthlightNightFloor::exposureReference(frame.sky.ambient,frame.world[19]);
+        }
+        if (s->hdr->process(s->device.Get(),s->context.Get(),s->contact,frame.color.Get(),true,
+                            t.samples.Count>1?t.resolved.srv.Get():t.depth.srv.Get(),frame.rows[3],view) &&
+            !s->hdr->reportedWorld) {
+            s->hdr->reportedWorld=true;
+            log::message(log::level::info,"Northlight D3D11 FP16 HDR world processed");
+        }
+    }
+}
+
+// Only native self-lit materials can use their expanded colour on additive
+// draws. Ordinary alpha and modulation need the original bounded factors.
+struct HdrVertexBinding {
+    ComPtr<ID3D11VertexShader> original;
+    ID3D11DeviceContext *ctx=nullptr;
+    void bind(Device *s,Materials::ReceiverVertex *v,bool additive,bool confirmedOpaque=false) {
+        auto &frame=s->frame;
+        if (!v || !s->hdr || !frame.camera || !frame.color || !frame.depth || !frame.hasScene || frame.lensChecked ||
+            s->settings.debug || s->pixel==Shader::UI || !s->particleQueries.empty()) return;
+        D3D11_VIEWPORT viewport{};
+        ComPtr<ID3D11DepthStencilState> z;
+        UINT ref=0;
+        if (((!confirmedOpaque || additive) &&
+             !worldSurfaceDraw(s->context.Get(),frame.color.Get(),frame.depth.Get(),frame.world,viewport,z,ref,additive)) ||
+            (!v->shader && FAILED(s->device->CreateVertexShader(v->code.data(),v->code.size(),nullptr,&v->shader)))) return;
+        ctx=s->context.Get();
+        ctx->VSGetShader(&original,nullptr,nullptr);
+        if (original) ctx->VSSetShader(v->shader.Get(),nullptr,0);
+    }
+    ~HdrVertexBinding() { if (original) ctx->VSSetShader(original.Get(),nullptr,0); }
+};
+
 bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
     if (!call.count || !call.instances) return false;
     auto *s=cmd->get_device()->get_private_data<Device>();
@@ -2134,14 +2201,15 @@ bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
             s->water->reportedSplash=true;
         }
     }
-    if (s->planets && s->planets->skyBand && !frame.done) {
+    if (s->skyBand && !frame.done) {
         FamilyPass timing(s->contact.costs.get(),CostFamily::Sky,"Sky and celestial draws");
         observeScene(*s);
         if (s->skyEmission && frame.hasScene && frame.hasSky) {
             auto &emitter=*s->skyEmission;
             const auto style=NorthlightAurora::style(frame.scene.map,emitter.strength,true,frame.sky.dayFraction,emitter.forever);
-            const unsigned family=emitter.kind(s->device.Get(),s->context.Get(),call);
-            if (family && s->projectionSign) {
+            const unsigned source=emitter.kind(s->device.Get(),s->context.Get(),call,s->hdr && (s->sampledTextures&1));
+            const unsigned family=s->planets || source==SkyEmission::Stars?source:0;
+            if (family && family!=SkyEmission::Stars && s->projectionSign) {
                 Rows rows{};
                 nlvk::Projection projection;NorthlightWorldCamera::Camera camera;
                 if (vertexRows(s->context.Get(),rows) && nlvk::projectionAt(rows.c[2],projection) &&
@@ -2154,19 +2222,22 @@ bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
             if (emitter.render(s->device.Get(),s->context.Get(),s->contact,call,style,bool(s->hdr),family,
                                s->hdr?s->hdr->settings[NorthlightHdrSettingsContract::LegacyExpansion]:0.f)) {
                 if (!(emitter.reported&family)) log::message(log::level::info,family==1?
-                    "Northlight D3D11 native aurora emission":"Northlight D3D11 native sky lightning emission");
+                    "Northlight D3D11 native aurora emission":family==SkyEmission::Stars?
+                    "Northlight D3D11 native star emission":"Northlight D3D11 native sky lightning emission");
                 emitter.reported|=family; return true;
             }
         }
-        const float gain=s->weather?NorthlightWeatherEffects::derive(s->weather->tracker.state(),1,s->weather->rainFog).discGain():1;
-        int body=s->planets->draw(s->device.Get(),s->context.Get(),call,s->contact.constants.Get(),bool(s->hdr),gain*s->submersion.scale());
-        if (body>=0) {
-            if (!(s->planets->reported & (1u<<body))) log::message(log::level::info,body?
-                "Northlight D3D11 lunar surface":"Northlight D3D11 solar surface");
-            s->planets->reported|=1u<<body;
-            return true;
+        if (s->planets) {
+            const float gain=s->weather?NorthlightWeatherEffects::derive(s->weather->tracker.state(),1,s->weather->rainFog).discGain():1;
+            int body=s->planets->draw(s->device.Get(),s->context.Get(),call,s->contact.constants.Get(),bool(s->hdr),gain*s->submersion.scale());
+            if (body>=0) {
+                if (!(s->planets->reported & (1u<<body))) log::message(log::level::info,body?
+                    "Northlight D3D11 lunar surface":"Northlight D3D11 solar surface");
+                s->planets->reported|=1u<<body;
+                return true;
+            }
+            s->planets->glare.skyLayer(s->device.Get(),s->context.Get(),call);
         }
-        s->planets->glare.skyLayer(s->device.Get(),s->context.Get(),call);
     }
     if (s->sky && s->sky->draw(s->context.Get(),s->contact.constants.Get(),call,s->width,s->height,s->contact.costs.get())) {
         if (!s->sky->reported) log::message(log::level::info,"Northlight D3D11 native sky dome palette");
@@ -2497,17 +2568,7 @@ bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
             }
             s->reportedWeather|=kind;
         }
-        if (s->hdr && frame.worldRendered) {
-            const auto &t=s->contact.targets;
-            NorthlightHdrPipeline::View view;
-            if (frame.hasScene && frame.camera && !s->settings.debug) {
-                const auto *eye=frame.scene.pose;
-                view={frame.scene.map,eye[0],eye[1],eye[2]};
-                if (frame.hasSky) view.reference=NorthlightNightFloor::exposureReference(frame.sky.ambient,frame.world[19]);
-            }
-            s->hdr->process(s->device.Get(),s->context.Get(),s->contact,frame.color.Get(),true,
-                            t.samples.Count>1?t.resolved.srv.Get():t.depth.srv.Get(),frame.rows[3],view);
-        }
+        gradeWorld(s);
         if (preserveNames) {
             FamilyPass timing(s->contact.costs.get(),CostFamily::Other,"World name restore");
             s->names->finish(s->device.Get(),s->context.Get(),s->contact,frame.color.Get(),frame.depth.Get(),true);
@@ -2559,14 +2620,19 @@ bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
     if (s->particleLights && s->particleQueries.empty() && s->spellGeometry && s->boundSpellFog && frame.camera && frame.hasScene && !frame.lensChecked &&
         !s->settings.debug && (!s->weather || s->weather->bound==NorthlightWeather::Kind::None))
         s->particleLights->capture(s->device.Get(),s->context.Get(),frame.color.Get(),frame.depth.Get(),call,
-                                   frame.world,s->projectionSign,frame.scene.map,s->boundSpellFog->code,s->textureIdentity);
+                                   frame.world,s->projectionSign,frame.scene.map,s->boundSpellFog->code,s->textureIdentity,s->sampledTextures);
     SpellFog::Binding spell;
-    if (s->boundSpellFog && s->spellGeometry && frame.camera && frame.fogField && frame.hasScene &&
-        s->environment && s->environment->fogMap==frame.fogField && s->environment->resident.fog &&
-        frame.hasSky && !frame.lensChecked && !s->settings.debug && call.count && call.instances==1 &&
+    bool directHdr=false;
+    const bool medium=frame.fogField && s->environment && s->environment->fogMap==frame.fogField &&
+                      s->environment->resident.fog && frame.hasSky;
+    const bool hdrTransfer=s->hdr && s->spellFog && s->spellFog->hasHdr && s->particleQueries.empty();
+    if (s->boundSpellFog && s->spellGeometry && frame.camera && (medium || hdrTransfer) && frame.hasScene &&
+        !frame.lensChecked && !s->settings.debug && call.count && call.instances==1 &&
         (!s->weather || s->weather->bound==NorthlightWeather::Kind::None)) {
         auto &fog=*s->spellFog;
-        const auto mode=fog.admission(s->context.Get(),frame.color.Get(),frame.depth.Get(),frame.rows[3]);
+        D3D11_RENDER_TARGET_BLEND_DESC blend{};
+        auto mode=fog.admission(s->context.Get(),frame.color.Get(),frame.depth.Get(),frame.rows[3],hdrTransfer?&blend:nullptr);
+        if (!medium) mode=0;
         const bool early=mode && !frame.done && SpellPhase::currentEarlyDraw() &&
             fog.pixel(s->device.Get(),*s->boundSpellFog);
         if (early) apply(*s);
@@ -2576,7 +2642,23 @@ bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
                        fog.hasOpacity && region.noise?region.noise->voxels.data():nullptr,
                        frame.authoredFog.valid?&frame.authoredFog:nullptr);
         }
-        if (frame.worldRendered && fog.bind(s->device.Get(),s->context.Get(),*s->boundSpellFog,mode,spell)) {
+        // The translated program already has native cutouts, blend and
+        // coverage. Transfer proven emitters here in one draw without copying
+        // two full-size colour buffers or inferring alpha from the result.
+        unsigned source=0;
+        if (hdrTransfer && blend.BlendEnable) {
+            source=1;
+            const bool over=blend.DestBlend==D3D11_BLEND_INV_SRC_ALPHA;
+            const bool add=blend.DestBlend==D3D11_BLEND_ONE;
+            if ((over || add) && ((add && s->boundHdrEmissive) ||
+                s->textureIdentity.glow(s->device.Get(),s->context.Get(),s->sampledTextures)))
+                source=over && blend.SrcBlend==D3D11_BLEND_ONE?3:2;
+        }
+        const unsigned attenuate=frame.worldRendered && s->contact.fogRendered && fog.active?mode:0;
+        if ((attenuate || source) && fog.bind(s->device.Get(),s->context.Get(),*s->boundSpellFog,attenuate,spell,source)) {
+            directHdr=source!=0;
+        }
+        if (spell.context && attenuate) {
             if (!fog.reported) {
                 log::message(log::level::info,"Northlight D3D11 native SpellFog draw");
                 fog.reported=true;
@@ -2595,9 +2677,16 @@ bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
         if (!s->spellGeometry || !s->boundSpellFog || !s->spellFog->hasOpacity) return nullptr;
         return s->spellFog->pixel(s->device.Get(),*s->boundSpellFog);
     };
+    HdrVertexBinding hdrVertex;
+    if (s->boundHdrEmissive) hdrVertex.bind(s,s->boundHdrEmissive,true);
+    if (directHdr) {
+        FamilyPass timing(s->contact.costs.get(),CostFamily::Hdr,"World material transfer");
+        call.submit(s->context.Get());
+        return true;
+    }
     bool nativeSquaredDraw=false;
     if (s->hdr && frame.hasScene && !frame.lensChecked && !s->settings.debug && call.count && call.instances &&
-        s->hdr->emission.draw(s->device.Get(),s->context.Get(),s->contact,frame.color.Get(),frame.depth.Get(),s->textureIdentity,call,
+        s->hdr->emission.draw(s->device.Get(),s->context.Get(),s->contact,frame.color.Get(),frame.depth.Get(),s->textureIdentity,s->sampledTextures,call,
                              opacity,&nativeSquaredDraw)) {
         if (!s->reportedHdrEmission) log::message(log::level::info,"Northlight D3D11 HDR world emission");
         if (nativeSquaredDraw && !s->reportedHdrSquaredEmission) {
@@ -2623,6 +2712,7 @@ bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
         return true;
     }
     if (frame.done && !grass) return false;
+    bool actorOpaque=false;
     const bool grassCaster=s->grassShadows && s->vertex==Shader::Grass && s->pixel==Shader::Grass;
     if (!frame.done && frame.camera && frame.hasScene && !s->settings.debug && (s->vertex==Shader::Actor || grassCaster)) {
         FamilyPass timing(s->contact.costs.get(),CostFamily::Shadows,"Actor and grass casters");
@@ -2655,6 +2745,9 @@ bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
                         direction,nullptr,{},!frame.twilightActorDraws[body],frame.scene.pose,nullptr,nullptr,false)) ++frame.twilightActorDraws[body];
             }
         }
+        // The stream-output and shadow draws restore the native state.
+        // Reuse a successful proof until the material submission changes it.
+        actorOpaque=!grassCaster && state.checked && state.accepted;
     }
     struct ReceiverSubmission {Device *owner;int level;};
     ReceiverSubmission receiver{s,-1};
@@ -2726,6 +2819,12 @@ bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
                 frame.world,frame.pointLights.data(),unsigned(frame.world[52][0]),nativeCount,NativeLighting::Source::Tracked,nativeFirst);
         }
     }
+    auto *normalRestore=s->boundReceiverVertex;
+    if (!frame.done && !hdrVertex.original) {
+        hdrVertex.bind(s,s->boundHdrVertex?s->boundHdrVertex:s->boundHdrEmissive,false,actorOpaque);
+        // Keep the native HDR colour if this VS has no combined derivative.
+        if (hdrVertex.original) s->boundReceiverVertex=s->boundHdrNormal;
+    }
     bool materialDrawn=false;
     const bool suppressTerrain=s->hideTerrainShadows && frame.hasScene && s->vertex==Shader::Terrain &&
         s->boundMaterial && !s->boundMaterial->neutral.stock.empty();
@@ -2755,12 +2854,14 @@ bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
             if (added&Materials::Canopy) log::message(log::level::info,"Northlight D3D11 native tree canopy lighting active");
         }
     }
-    if (!materialDrawn && (nativeRestore || finalCall.observe || (finalCall.normalDraw && s->boundReceiverVertex))) finalCall.submit(s->context.Get());
+    const bool handled=materialDrawn || hdrVertex.original || nativeRestore || finalCall.observe || (finalCall.normalDraw && s->boundReceiverVertex);
+    if (!materialDrawn && handled) finalCall.submit(s->context.Get());
+    s->boundReceiverVertex=normalRestore;
     if (nativeRestore) {
         s->context->VSSetConstantBuffers1(0,1,nativeRestore.GetAddressOf(),&nativeFirst,&nativeCount);
         if (!s->nativeReports++) log::message(log::level::info,"Northlight D3D11 native local-light ownership active");
     }
-    return materialDrawn || nativeRestore || finalCall.observe || (finalCall.normalDraw && s->boundReceiverVertex);
+    return handled;
 }
 bool draw(api::command_list *cmd,uint32_t n,uint32_t instances,uint32_t first,uint32_t start) {
     return beforeDraw(cmd,{n,instances,first,start,0,false});
@@ -2799,6 +2900,8 @@ void present(api::command_queue *,api::swapchain *chain,const api::rect *,const 
     auto *s=chain->get_device()->get_private_data<Device>();
     if (s && s->chain==chain) {
         if (NorthlightBenchmark::enabled()) NorthlightBenchmark::trace().present(s);
+        if (s->hdr && s->ready)
+            s->hdr->flip.remember(s->context.Get(),reinterpret_cast<ID3D11Resource *>(chain->get_current_back_buffer().handle));
         if(s->device)s->shaderWarmup.advance(s->device.Get());
         if (s->capture.active && s->weather && s->frame.snowDraws) {
             char msg[180];std::snprintf(msg,sizeof msg,
@@ -2817,11 +2920,19 @@ void present(api::command_queue *,api::swapchain *chain,const api::rect *,const 
         if (s->actorGeometry) s->actorGeometry->finish(s->context.Get());
         if (s->menuGeometry) s->menuGeometry->finish(s->context.Get());
         if (s->particleLights) s->particleLights->finish(s->context.Get());
-        if ((s->hdr && s->ready) || s->capture.active) {
+        if ((s->hdr && s->ready) || s->capture.active || s->capture.menu) {
             auto *back=reinterpret_cast<ID3D11Resource *>(chain->get_current_back_buffer().handle);
             ComPtr<ID3D11RenderTargetView> view;
             if (back && SUCCEEDED(s->device->CreateRenderTargetView(back,nullptr,&view))) {
-                if (s->hdr && s->ready) s->hdr->process(s->device.Get(),s->context.Get(),s->contact,view.Get(),false);
+                if (s->capture.menu)
+                    s->capture.save(s->device.Get(),s->context.Get(),view.Get(),"menu-scene.frame",true);
+                if (s->hdr && s->ready) {
+                    // With the HUD hidden the first-UI boundary never fires.
+                    if (!s->frame.lensChecked) gradeWorld(s);
+                    s->hdr->process(s->device.Get(),s->context.Get(),s->contact,view.Get(),false);
+                }
+                if (s->capture.menu)
+                    s->capture.save(s->device.Get(),s->context.Get(),view.Get(),"menu-present.frame",true);
                 s->capture.save(s->device.Get(),s->context.Get(),view.Get(),"present.frame");
             }
         }
@@ -2863,6 +2974,11 @@ void present(api::command_queue *,api::swapchain *chain,const api::rect *,const 
             s->overlay=std::move(panel);
         }
     }
+}
+void finishPresent(api::command_queue *,api::swapchain *chain) {
+    auto *s=chain->get_device()->get_private_data<Device>();
+    if (s && s->chain==chain && s->hdr && s->ready)
+        s->hdr->flip.restore(s->context.Get(),reinterpret_cast<ID3D11Resource *>(chain->get_current_back_buffer().handle));
 }
 bool resolve(api::command_list *cmd,api::resource source,uint32_t sub,const api::subresource_box *box,api::resource dest,
              uint32_t destSub,uint32_t x,uint32_t y,uint32_t z,api::format format) {
@@ -2914,6 +3030,7 @@ BOOL WINAPI DllMain(HINSTANCE dll,DWORD reason,LPVOID) {
         register_event<addon_event::end_query>(endParticleQuery);
         register_event<addon_event::destroy_query_heap>(destroyParticleQuery);
         register_event<addon_event::present>(present);
+        register_event<addon_event::finish_present>(finishPresent);
     } else if (reason==DLL_PROCESS_DETACH) unregister_addon(dll);
     return TRUE;
 }

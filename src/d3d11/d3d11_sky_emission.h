@@ -6,6 +6,7 @@
 #include "aurora_material_candidates.h"
 #include "aurora_emission.h"
 #include "emission_catalog.h"
+#include "sky_material_catalog.h"
 #include "d3d11_angular_sky.h"
 #include "texture_identity.h"
 
@@ -14,6 +15,33 @@ namespace nl11 {
 // rasterization. Only its proven additive sky output receives the shared
 // aurora radiance transfer. No translated shader combiner is approximated.
 struct SkyEmission {
+    // The client leaves unused textures bound across material changes. Reflect
+    // once at shader creation so a stale flame cannot turn a banner into light.
+    static unsigned sampledTextures(const void *code,size_t size) {
+        ComPtr<ID3D11ShaderReflection> reflection;
+        D3D11_SHADER_DESC desc{};
+        if (!code || !size || FAILED(D3DReflect(code,size,IID_PPV_ARGS(&reflection))) ||
+            FAILED(reflection->GetDesc(&desc))) return 0;
+        unsigned slots=0;
+        for (UINT i=0;i<desc.BoundResources;++i) {
+            D3D11_SHADER_INPUT_BIND_DESC resource{};
+            if (FAILED(reflection->GetResourceBindingDesc(i,&resource))) return 0;
+            if (resource.Type!=D3D_SIT_TEXTURE) continue;
+            for (UINT slot=resource.BindPoint;slot<2 && slot-resource.BindPoint<resource.BindCount;++slot)
+                slots|=1u<<slot;
+        }
+        return slots;
+    }
+    bool glow(ID3D11Device *dev,ID3D11DeviceContext *ctx,unsigned sampled) {
+        for (UINT slot:{0u,1u}) {
+            if (!(sampled&(1u<<slot))) continue;
+            ComPtr<ID3D11ShaderResourceView> view;
+            ctx->PSGetShaderResources(slot,1,&view);
+            const auto kind=identify(dev,ctx,view.Get()).kind;
+            if ((kind&NorthlightEmission::Glow) && !(kind&NorthlightEmission::SkyLightning)) return true;
+        }
+        return false;
+    }
     struct Identity {uint64_t version=0,hash=0;unsigned format=0,w=0,h=0,kind=0;uint64_t rgba=0;};
     NorthlightEmission::Catalog catalog;
     ComPtr<ID3D11PixelShader> shader,multisampled;
@@ -107,13 +135,16 @@ struct SkyEmission {
         }
         return matched;
     }
-    unsigned kind(ID3D11Device *dev,ID3D11DeviceContext *ctx,const DrawCall &call) {
+    static constexpr unsigned Stars=8;
+    unsigned kind(ID3D11Device *dev,ID3D11DeviceContext *ctx,const DrawCall &call,bool sampledStar=false) {
         batch=~0u;
         if (!call.indexed || !call.count || call.count>12288 || call.instances!=1) return 0;
         ComPtr<ID3D11ShaderResourceView> views[2];
         ctx->PSGetShaderResources(0,1,&views[0]); ctx->PSGetShaderResources(1,1,&views[1]);
         const auto a=identify(dev,ctx,views[0].Get());
         if (a.kind&NorthlightEmission::SkyLightning) return 2;
+        if (sampledStar && call.count%3==0 &&
+            NorthlightSkyComposition::starMaterial(a.hash,a.format,a.w,a.h,call.count/3)) return Stars;
         if (!NorthlightAuroraNative::candidate(a.hash,a.format,a.w,a.h)) return 0;
         const auto b=identify(dev,ctx,views[1].Get());
         batch=auroraBatch(a,b,call.first,call.count);
@@ -131,7 +162,8 @@ struct SkyEmission {
         ctx->OMGetBlendState(&blend,factors,&mask);
         D3D11_BLEND_DESC bs{}; if (blend) blend->GetDesc(&bs);
         const auto &rt=bs.RenderTarget[0];
-        if (!color || extra || bs.AlphaToCoverageEnable || !rt.BlendEnable || rt.BlendOp!=D3D11_BLEND_OP_ADD || rt.DestBlend!=D3D11_BLEND_ONE ||
+        const bool over=hdr && family==Stars && rt.SrcBlend==D3D11_BLEND_SRC_ALPHA && rt.DestBlend==D3D11_BLEND_INV_SRC_ALPHA;
+        if (!color || extra || bs.AlphaToCoverageEnable || !rt.BlendEnable || rt.BlendOp!=D3D11_BLEND_OP_ADD || (!over && rt.DestBlend!=D3D11_BLEND_ONE) ||
             (rt.SrcBlend!=D3D11_BLEND_ONE && rt.SrcBlend!=D3D11_BLEND_SRC_ALPHA)) return false;
         if (blend!=sourceBlend) {
             bs.RenderTarget[0].RenderTargetWriteMask&=7;
@@ -161,6 +193,7 @@ struct SkyEmission {
         c[0][3]=display.intensity;
         c[1][0]=hdr && family==1?NorthlightAuroraSource::hdrGain(legacyExpansion):1.f;
         c[1][1]=hdr?(family==1?NorthlightAuroraSource::AdditivePair:1.f):0.f;
+        c[1][2]=hdr && family==Stars?1.f:0.f;
         ctx->UpdateSubresource(renderer.constants.Get(),0,nullptr,c,0,0); ctx->PSSetConstantBuffers(0,1,renderer.constants.GetAddressOf());
         ctx->PSSetShaderResources(desc.SampleDesc.Count>1?1:0,1,native.srv.GetAddressOf());
         ctx->VSSetShader(renderer.vs.Get(),nullptr,0); ctx->PSSetShader(desc.SampleDesc.Count>1?multisampled.Get():shader.Get(),nullptr,0);

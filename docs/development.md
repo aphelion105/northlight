@@ -1225,12 +1225,14 @@ listed explicitly in [tests/suites.json](../tests/suites.json):
 |---|---|---|
 | source | Layout, harness failure controls, capture wiring, generated shader consistency | Python and Git |
 | architecture | Compiled frame-demand, draw-order and capture-lifetime contracts | Zig; host support declared by each test |
+| hdr-smoke | HDR settings, shader wiring, draw admission, UI transfer and menu coverage without a GPU or game | Windows, Zig, Vulkan headers and NumPy |
 | gpu | Hidden-device image and state oracles | Windows GPU, Zig and the configured client |
 | packaging | Installer and packaging-tool regressions | Python; StormLib for client/archive entry points |
 
 ```sh
 python scripts/run_tests.py --suite source --strict
 python scripts/run_tests.py --suite architecture --strict --jobs 1
+python scripts/run_tests.py --agent --discard-passed --suite hdr-smoke
 python scripts/run_tests.py --suite gpu --list
 python scripts/run_tests.py --suite gpu --strict --jobs 1
 python scripts/run_tests.py --suite packaging --strict

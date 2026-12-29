@@ -301,7 +301,9 @@ float4 worldCompositeInputs(float2 uv,float2 pixel,bool surfaceLighting,bool hdr
         float3 baseLinear=nativeLinear;
         // Match HdrDecodeWorld's raw clear-depth test. The horizon occupies
         // .94..1 and must retain native geometry even outside the world band.
-        [branch]if(MaterialOcclusionInfo.z<.5||rawDepth>(1.0-1.0/16777216.0))
+        // Base depth threshold: 0 = full texture, 1 = sky only, 2 = use
+        // nativeLinear everywhere (encoded FP16 without a separate sky).
+        [branch]if(rawDepth>(MaterialOcclusionInfo.z-1.0/16777216.0))
             baseLinear=tex2Dlod(HdrLinearBase,float4(uv,0,0)).rgb;
         fogPart=(nativeLinear-surfaceLinear)*baseLinear/max(nativeLinear,.000001);
         nativeColor=baseLinear;

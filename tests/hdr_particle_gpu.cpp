@@ -55,10 +55,11 @@ struct Target {
     }
 };
 static double decode(double x){x=std::max(x,0.);return x<=.04045?x/12.92:std::pow((x+.055)/1.055,2.4);}
-static IDirect3DPixelShader9* patched(IDirect3DDevice9* d,const std::uint32_t* code,size_t count,bool candidate,NorthlightHdrUi::Info* info=nullptr){
+static double encode(double x){return x<=.0031308?12.92*x:1.055*std::pow(x,1./2.4)-.055;}
+static IDirect3DPixelShader9* patched(IDirect3DDevice9* d,const std::uint32_t* code,size_t count,bool candidate,NorthlightHdrUi::Info* info=nullptr,bool encoded=false){
     const bool sm2=code[0]==0xffff0200;
-    const auto* tail=candidate?(sm2?kHdrParticlePs2:kHdrParticlePs3):(sm2?kHdrUiPs2:kHdrUiPs3);
-    const auto size=candidate?(sm2?sizeof kHdrParticlePs2:sizeof kHdrParticlePs3):(sm2?sizeof kHdrUiPs2:sizeof kHdrUiPs3);
+    const auto* tail=encoded?(sm2?kHdrEncodedParticlePs2:kHdrEncodedParticlePs3):candidate?(sm2?kHdrParticlePs2:kHdrParticlePs3):(sm2?kHdrUiPs2:kHdrUiPs3);
+    const auto size=encoded?(sm2?sizeof kHdrEncodedParticlePs2:sizeof kHdrEncodedParticlePs3):candidate?(sm2?sizeof kHdrParticlePs2:sizeof kHdrParticlePs3):(sm2?sizeof kHdrUiPs2:sizeof kHdrUiPs3);
     Words output;assert(NorthlightHdrUi::patch(code,count,tail,size/4,80,false,output,info,candidate));
     IDirect3DPixelShader9* shader=nullptr;ok(d->CreatePixelShader(reinterpret_cast<const DWORD*>(output.data()),&shader));return shader;
 }
@@ -66,8 +67,9 @@ static void scalarChecks(IDirect3DDevice9* d){
     Target target(d,4,4);unsigned cases=0;double maxRelative=0,peak=0;
     for(unsigned major:{2u,3u})for(bool authoredSat:{false,true}){
         Words original={0xffff0000u|(major<<8),0x02000001,authoredSat?0x801f0800u:0x800f0800u,0xa0e40000,0xffff};
-        for(bool candidate:{false,true}){
-            auto* ps=patched(d,original.data(),original.size(),candidate);
+        for(unsigned mode:{0u,1u,2u}){
+            const bool candidate=mode!=0,encoded=mode==2;
+            auto* ps=patched(d,original.data(),original.size(),candidate,nullptr,encoded);
             for(float rgb:{-2.f,-.02f,0.f,.02f,.5f,1.f,1.25f,2.f,4.f})for(float alpha:{-2.f,-.001f,0.f,.25f,1.f,1.001f,2.f})for(unsigned blend=0;blend<3;++blend){
                 ok(d->BeginScene());ok(NorthlightHdr::quadState(d,target.surface,4,4));
                 ok(d->Clear(0,nullptr,D3DCLEAR_TARGET,0,1,0));ok(d->SetPixelShader(ps));
@@ -79,9 +81,13 @@ static void scalarChecks(IDirect3DDevice9* d){
                 ok(NorthlightHdr::drawQuad(d,4,4));ok(d->EndScene());auto pixels=target.pixels(d);
                 for(unsigned c=0;c<4;++c){
                     const double a=std::clamp(double(alpha),0.,1.);
-                    double expected=c==3?a:decode((candidate&&!authoredSat)?input[c]:std::clamp(double(input[c]),0.,1.))*(blend==2?a:1.);
+                    const auto linear=[&](float v){return decode((candidate&&!authoredSat)?v:std::clamp(double(v),0.,1.));};
+                    const double sourcePeak=linear(input[0]),t=std::clamp(2*sourcePeak-1,0.,1.);
+                    const double gain=candidate?1+2*t*t*(3-2*t)/std::max(sourcePeak,1.):1;
+                    const double light=linear(input[c])*gain;
+                    const double expected=c==3?a:(encoded?encode(light):light)*(blend==2?a:1.);
                     const double relative=std::abs(pixels[c]-expected)/std::max(1.,expected);maxRelative=std::max(maxRelative,relative);
-                    if(!std::isfinite(pixels[c])||relative>.003){std::fprintf(stderr,"oracle SM%u sat=%u candidate=%u rgb=%g alpha=%g blend=%u channel=%u actual=%g expected=%g\n",major,authoredSat,candidate,rgb,alpha,blend,c,pixels[c],expected);std::abort();}
+                    if(!std::isfinite(pixels[c])||relative>.003){std::fprintf(stderr,"oracle SM%u sat=%u mode=%u rgb=%g alpha=%g blend=%u channel=%u actual=%g expected=%g\n",major,authoredSat,mode,rgb,alpha,blend,c,pixels[c],expected);std::abort();}
                     if(c==3)assert(pixels[c]>=0&&pixels[c]<=1);else peak=std::max(peak,double(pixels[c]));
                 }
                 ++cases;
@@ -133,6 +139,7 @@ static void admissionChecks(IDirect3DDevice9* d,const NativeShader& native){
     NorthlightHdr::Color color;IDirect3DPixelShader9* original=nullptr;
     ok(d->CreatePixelShader(reinterpret_cast<const DWORD*>(native.words),&original));
     auto* particle=color.replacement(d,original,80,3);assert(particle);unsigned cases=0;
+    auto* early=color.replacement(d,original,80,5,true);assert(early&&early!=particle);
     for(unsigned family=0;family<8;++family)for(float white:{80.f,203.f})for(bool enabled:{false,true})
     for(auto source:{D3DBLEND_ONE,D3DBLEND_SRCALPHA,D3DBLEND_INVDESTCOLOR})for(auto dest:{D3DBLEND_ONE,D3DBLEND_INVSRCALPHA})
     for(auto op:{D3DBLENDOP_ADD,D3DBLENDOP_SUBTRACT,D3DBLENDOP_MAX})for(bool srgb:{false,true}){
@@ -155,7 +162,7 @@ static void admissionChecks(IDirect3DDevice9* d,const NativeShader& native){
     }
     // A shader with RGB > 1 but without the particle proof must stay clamped.
     const DWORD unknown[]={native.words[0],0x02000001,0x800f0800,0xa0e40000,0xffff};IDirect3DPixelShader9* other=nullptr;
-    ok(d->CreatePixelShader(unknown,&other));assert(!color.replacement(d,other,80,3));ok(d->SetPixelShader(other));
+    ok(d->CreatePixelShader(unknown,&other));assert(!color.replacement(d,other,80,3)&&!color.replacement(d,other,80,5,true));ok(d->SetPixelShader(other));
     ok(d->SetRenderState(D3DRS_ALPHABLENDENABLE,TRUE));ok(d->SetRenderState(D3DRS_SRCBLEND,D3DBLEND_SRCALPHA));
     ok(d->SetRenderState(D3DRS_DESTBLEND,D3DBLEND_ONE));ok(d->SetRenderState(D3DRS_BLENDOP,D3DBLENDOP_ADD));
     auto* fallback=color.replacement(d,other,80,0);assert(fallback);
@@ -199,10 +206,13 @@ int main(int argc,char** argv){
         double maxDiff=0,maxRgb[2]={};unsigned alphaChanges=0,brighter=0;
         for(size_t i=0;i<pixels[0].size();++i){assert(std::isfinite(pixels[0][i])&&std::isfinite(pixels[1][i]));
             if(i%4==3){alphaChanges+=pixels[0][i]!=pixels[1][i];continue;}
+            assert(pixels[1][i]+.002f>=pixels[0][i]);
             maxDiff=std::max(maxDiff,double(std::abs(pixels[1][i]-pixels[0][i])));brighter+=pixels[1][i]>pixels[0][i]+.001f;
             for(unsigned m=0;m<2;++m)maxRgb[m]=std::max(maxRgb[m],double(pixels[m][i]));
         }
-        assert(!alphaChanges);if(proof.rgbScale*fog<=1)assert(maxDiff<.002);else{assert(brighter&&maxRgb[1]>maxRgb[0]);selected[major==3]=&native;}
+        assert(!alphaChanges);
+        if(decode(proof.rgbScale*fog)<=.5)assert(maxDiff<.002); // Below the emitter knee.
+        if(proof.rgbScale*fog>1){assert(brighter&&maxRgb[1]>maxRgb[0]);selected[major==3]=&native;}
         std::printf("{\"kind\":\"native\",\"name\":\"%s\",\"major\":%u,\"rgb_scale\":%g,\"fog\":%g,\"src_blend\":%u,\"max_diff\":%.9g,\"baseline_max\":%.9g,\"candidate_max\":%.9g,\"brighter_channels\":%u,\"alpha_changes\":%u}\n",native.name,major,proof.rgbScale,fog,unsigned(blend),maxDiff,maxRgb[0],maxRgb[1],brighter,alphaChanges);++nativeCases;
         }
         original->Release();

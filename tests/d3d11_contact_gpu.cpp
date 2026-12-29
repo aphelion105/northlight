@@ -1944,7 +1944,11 @@ static void testWorldEmission(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Conta
     WorldEmission emission;
     check(emission.init(dev),"World emission shaders");
     const char fixture[]=R"(
-        float4 main(float4 p:SV_Position):SV_Target {clip(p.x-4);return float4(.5,.25,.125,.5);}
+        Texture2D<float4> art:register(t0);
+        float4 main(float4 p:SV_Position):SV_Target {
+            clip(p.x-4);
+            return float4(p.x>7?3.0:.5,.25,.125,.5)*art.Load(int3(0,0,0)).r;
+        }
         struct Layers {float4 color:SV_Target0; float4 opacity:SV_Target1;};
         Layers mrt(float4 p:SV_Position) {Layers o; o.color=main(p); o.opacity=o.color; return o;}
     )";
@@ -1952,6 +1956,8 @@ static void testWorldEmission(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Conta
     ComPtr<ID3D11PixelShader> native;
     check(SUCCEEDED(D3DCompile(fixture,sizeof fixture,nullptr,nullptr,nullptr,"main","ps_5_0",0,0,&code,nullptr)) &&
           SUCCEEDED(dev->CreatePixelShader(code->GetBufferPointer(),code->GetBufferSize(),nullptr,&native)),"World emitter fixture shader");
+    const auto sampled=SkyEmission::sampledTextures(code->GetBufferPointer(),code->GetBufferSize());
+    check(sampled==1,"Only the sampled flame texture is eligible");
     ComPtr<ID3D11PixelShader> withOpacity;
     code.Reset();
     check(SUCCEEDED(D3DCompile(fixture,sizeof fixture,nullptr,nullptr,nullptr,"mrt","ps_5_0",0,0,&code,nullptr)) &&
@@ -2009,14 +2015,15 @@ static void testWorldEmission(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Conta
         ctx->OMSetRenderTargets(1,color.rtv.GetAddressOf(),dsv.Get()); ctx->OMSetBlendState(blend.Get(),nullptr,5);
         ctx->OMSetDepthStencilState(readOnly.Get(),0);
         const DrawCall triangle{3,mode?2u:1u,0,0,0,false};
-        check(!emission.draw(dev,ctx,renderer,color.rtv.Get(),dsv.Get(),identity,triangle),"Uncatalogued world draw stays native");
+        ctx->PSSetShaderResources(1,1,art.srv.GetAddressOf());
+        check(!emission.draw(dev,ctx,renderer,color.rtv.Get(),dsv.Get(),identity,sampled,triangle),"Unused flame binding stays native");
         ctx->PSSetShaderResources(0,1,art.srv.GetAddressOf());
         if (mode==4) {
-            check(!emission.draw(dev,ctx,renderer,color.rtv.Get(),dsv.Get(),identity,triangle),"HDR squared alpha requires exact opacity program");
+            check(!emission.draw(dev,ctx,renderer,color.rtv.Get(),dsv.Get(),identity,sampled,triangle),"HDR squared alpha requires exact opacity program");
             ctx->PSSetConstantBuffers(13,1,renderer.constants.GetAddressOf());
         }
         const auto opacity=[&] { return withOpacity.Get(); };
-        check(emission.draw(dev,ctx,renderer,color.rtv.Get(),dsv.Get(),identity,triangle,opacity),"Catalogued world emission capture");
+        check(emission.draw(dev,ctx,renderer,color.rtv.Get(),dsv.Get(),identity,sampled,triangle,opacity),"Catalogued world emission capture");
         ComPtr<ID3D11PixelShader> restored; ComPtr<ID3D11BlendState> restoredBlend; UINT mask=0;
         ctx->PSGetShader(&restored,nullptr,nullptr); ctx->OMGetBlendState(&restoredBlend,nullptr,&mask);
         check(restored==native && restoredBlend==blend && mask==5,"HDR emitter native state restoration");
@@ -2025,7 +2032,7 @@ static void testWorldEmission(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Conta
             check(restoredFog==renderer.constants,"HDR emitter restores native pixel constants");
         }
         ctx->ClearDepthStencilView(dsv.Get(),D3D11_CLEAR_DEPTH,0,0);
-        check(emission.draw(dev,ctx,renderer,color.rtv.Get(),dsv.Get(),identity,triangle,opacity),"Occluded world emitter submission");
+        check(emission.draw(dev,ctx,renderer,color.rtv.Get(),dsv.Get(),identity,sampled,triangle,opacity),"Occluded world emitter submission");
         ctx->ClearState();
         if (samples>1) ctx->ResolveSubresource(resolve.texture.Get(),0,color.texture.Get(),0,fmt);
         else ctx->CopyResource(resolve.texture.Get(),color.texture.Get());
@@ -2035,15 +2042,20 @@ static void testWorldEmission(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Conta
         const auto *pixels=static_cast<const uint16_t *>(map.pData);
         auto channel=[&](unsigned x,unsigned channel){return DirectX::PackedVector::XMConvertHalfToFloat(pixels[x*4+channel]);};
         const float measured=channel(6,0), alpha=channel(6,3), cutout=channel(2,0);
+        const float hot=channel(7,0), hotAlpha=channel(7,3);
         ctx->Unmap(staging.Get(),0);
         const float weighted=mode==2?.75f:mode?.375f:.25f;
-        const float linear=std::pow((.125f+.055f)/1.055f,2.4f)*(mode?.25f:1)+weighted;
+        const float opacityWeight=mode?.75f:1.f;
+        const float emitter=std::pow((weighted/opacityWeight+.055f)/1.055f,2.4f);
+        const float t=std::clamp(2*emitter-1,0.f,1.f);
+        const float linear=std::pow((.125f+.055f)/1.055f,2.4f)*(mode?.25f:1)+emitter*(1+2*t*t*(3-2*t))*opacityWeight;
         const float encoded=1.055f*std::pow(linear,1/2.4f)-.055f;
         const float expected=samples==4?(encoded+.125f)*.5f:encoded;
         const float coveredAlpha=mode==4?.46875f:mode==3?.375f:mode?.84375f:.5f;
         const float expectedAlpha=samples==4?(coveredAlpha+.375f)*.5f:coveredAlpha;
         const char *names[]={"additive","straight alpha","premultiplied","RGB-only straight alpha","stock straight alpha"};
         std::printf("World HDR %s emission %ux MSAA: %.4f, alpha %.4f, cutout %.4f\n",names[mode],samples,measured,alpha,cutout);
+        check((samples>1 || hot>1) && hotAlpha==expectedAlpha,"Hot core retains HDR and native opacity");
         check(std::abs(measured-expected)<.002f && alpha==expectedAlpha && cutout==.125f,
               "HDR emitter linear transfer, depth, cutout, sample mask and native alpha");
     }
@@ -2080,7 +2092,7 @@ static void testSpellFog(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx) {
     D3D11_BUFFER_DESC cb{}; cb.ByteWidth=16; cb.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
     ComPtr<ID3D11Buffer> ray;
     check(SUCCEEDED(dev->CreateBuffer(&cb,nullptr,&ray)),"SpellFog fixture depth constants");
-    auto measure=[&](float distance,float opaqueDepth) {
+    auto measure=[&](float distance,float opaqueDepth,unsigned source=0) {
         ctx->ClearState(); f.clear();
         const auto clear=f.pixel(0,2);
         ctx->ClearDepthStencilView(f.depth.Get(),D3D11_CLEAR_DEPTH,opaqueDepth,0);
@@ -2095,7 +2107,7 @@ static void testSpellFog(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx) {
         ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         {
             SpellFog::Binding binding;
-            check(mode==2 && fog.bind(dev,ctx,variant,mode,binding),"SpellFog admitted straight-alpha draw");
+            check(mode==2 && fog.bind(dev,ctx,variant,mode,binding,source),"SpellFog admitted straight-alpha draw");
             ctx->Draw(3,0);
         }
         ComPtr<ID3D11PixelShader> restored; ctx->PSGetShader(&restored,nullptr,nullptr);
@@ -2109,6 +2121,11 @@ static void testSpellFog(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx) {
                 nearby[0],nearby[1],nearby[2],distant[0],distant[1],distant[2]);
     check(nearby[0]>150 && distant[0]<nearby[0]-24 && distant[1]>nearby[1]+11 && std::abs(occluded[0]-128)<=1,
           "SpellFog fragment depth, in-scatter and opaque occlusion");
+    fog.hasHdr=true;
+    const auto flame=measure(6,1,2),veiled=measure(96,1,2);
+    check(flame[0]>nearby[0]+4 && flame[3]==nearby[3] && veiled[0]<flame[0] &&
+          measure(96,.25f,2)==occluded && measure(6,1,1)==nearby && measure(6,1)==nearby,
+          "Single-pass HDR emission before fog preserves opacity, coverage and subsequent native draws");
 
     NorthlightRegionalFog::Field field;
     field.originX=field.originY=-64;
@@ -2182,6 +2199,8 @@ static void testMovingParticleLights(ID3D11Device1 *dev,ID3D11DeviceContext1 *ct
           SUCCEEDED(dev->CreatePixelShader(psCode->GetBufferPointer(),psCode->GetBufferSize(),nullptr,&ps)),"Native particle fixture shaders");
     const auto *code=static_cast<const char *>(psCode->GetBufferPointer());
     const std::vector<char> native(code,code+psCode->GetBufferSize());
+    const auto sampled=SkyEmission::sampledTextures(native.data(),native.size());
+    check(sampled==1,"Particle shader samples the first texture");
     Texture art;
     constexpr auto fmt=DXGI_FORMAT_B8G8R8A8_UNORM;
     check(art.create(dev,1,1,fmt,fmt,{1,0},false),"Particle emission fixture texture");
@@ -2232,9 +2251,9 @@ static void testMovingParticleLights(ID3D11Device1 *dev,ID3D11DeviceContext1 *ct
         ctx->OMSetRenderTargets(1,f.scene.rtv.GetAddressOf(),f.depth.Get());
         ctx->OMSetDepthStencilState(readOnly.Get(),0); ctx->OMSetBlendState(blend.Get(),nullptr,~0u);
         const DrawCall draw{strip?4u:6u,1,0,0,0,false};
-        check(!capture.capture(dev,ctx,f.scene.rtv.Get(),f.depth.Get(),draw,f.world,1,"Fixture",native,identity),"Uncatalogued particle remains native");
+        check(!capture.capture(dev,ctx,f.scene.rtv.Get(),f.depth.Get(),draw,f.world,1,"Fixture",native,identity,sampled),"Uncatalogued particle remains native");
         ctx->PSSetShaderResources(0,1,art.srv.GetAddressOf());
-        check(capture.capture(dev,ctx,f.scene.rtv.Get(),f.depth.Get(),draw,f.world,1,"Fixture",native,identity),"Capturing translated particle geometry");
+        check(capture.capture(dev,ctx,f.scene.rtv.Get(),f.depth.Get(),draw,f.world,1,"Fixture",native,identity,sampled),"Capturing translated particle geometry");
         ComPtr<ID3D11RenderTargetView> restored; ComPtr<ID3D11DepthStencilView> restoredDepth;
         ctx->OMGetRenderTargets(1,&restored,&restoredDepth);
         check(restored==f.scene.rtv && restoredDepth==f.depth,"Particle capture restores native targets");
@@ -2301,6 +2320,26 @@ static void testHdr(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &render
     ComPtr<ID3D11DepthStencilView> dsv;
     check(SUCCEEDED(dev->CreateTexture2D(&depthDesc,nullptr,&depth)) &&
           SUCCEEDED(dev->CreateDepthStencilView(depth.Get(),nullptr,&dsv)),"HDR contact depth");
+    {
+        HdrFlipBinding flip;
+        ctx->OMSetRenderTargets(1,scene.rtv.GetAddressOf(),dsv.Get());
+        flip.remember(ctx,scene.texture.Get());
+        ctx->OMSetRenderTargets(0,nullptr,dsv.Get()); // flip-model Present
+        check(flip.restore(ctx,scene.texture.Get()),"Restore retained backdrop colour after flip");
+        ComPtr<ID3D11RenderTargetView> view;
+        ComPtr<ID3D11DepthStencilView> z;
+        ctx->OMGetRenderTargets(1,&view,&z);
+        check(view==scene.rtv && z==dsv && !flip.restore(ctx,scene.texture.Get()),"Restore the original binding once");
+        flip.remember(ctx,scene.texture.Get());
+        check(!flip.restore(ctx,scene.texture.Get()),"Leave a valid client binding intact");
+        flip.remember(ctx,scene.texture.Get());
+        ctx->OMSetRenderTargets(0,nullptr,nullptr);
+        check(!flip.restore(ctx,scene.texture.Get()),"A changed depth target rejects stale colour");
+        ctx->OMSetRenderTargets(0,nullptr,dsv.Get());
+        flip.remember(ctx,scene.texture.Get());
+        check(!flip.restore(ctx,scene.texture.Get()),"Depth-only work must stay depth-only");
+        ctx->ClearState();
+    }
     ctx->ClearDepthStencilView(dsv.Get(),D3D11_CLEAR_DEPTH,1,0);
     for (bool fp16:{false,true}) {
         const float rgba[]={2.f,1.5f,.5f,.375f};
@@ -2479,7 +2518,7 @@ int wmain(int argc,wchar_t **argv) try {
             continue;
         }
         if (std::wstring_view(argv[i])==L"--materials") {
-            unsigned accepted=0,neutralAccepted=0,normalPixelAccepted=0,normalVertexAccepted=0,earlyAccepted=0;
+            unsigned accepted=0,neutralAccepted=0,normalPixelAccepted=0,normalVertexAccepted=0,earlyAccepted=0,hdrAccepted=0,hdrNormalAccepted=0,emissiveAccepted=0;
             const auto linksNormal=[](const std::vector<char> &code,bool vertex) {
                 ComPtr<ID3D11ShaderReflection> reflection;D3D11_SHADER_DESC desc{};
                 if (FAILED(D3DReflect(code.data(),code.size(),IID_PPV_ARGS(&reflection))) || FAILED(reflection->GetDesc(&desc))) return false;
@@ -2518,14 +2557,19 @@ int wmain(int argc,wchar_t **argv) try {
                     ++normalPixelAccepted;
                 }
                 return true;
-            },[&](uint64_t,const std::vector<char> &normal) {
+            },[&](MaterialVertexKind kind,uint64_t,const std::vector<char> &code) {
                 ComPtr<ID3D11VertexShader> vs;
-                if (!linksNormal(normal,true) || FAILED(dev->CreateVertexShader(normal.data(),normal.size(),nullptr,&vs))) return false;
-                ++normalVertexAccepted;
+                if (linksNormal(code,true)!=(kind==MaterialVertexKind::Normal || kind==MaterialVertexKind::HdrNormal) ||
+                    FAILED(dev->CreateVertexShader(code.data(),code.size(),nullptr,&vs))) return false;
+                if (kind==MaterialVertexKind::Hdr) ++hdrAccepted;
+                else if (kind==MaterialVertexKind::HdrNormal) ++hdrNormalAccepted;
+                else if (kind==MaterialVertexKind::Emissive) ++emissiveAccepted;
+                else ++normalVertexAccepted;
                 return true;
             }),"Invalid native material cache or unsupported material shader");
             printf("%u native material shaders, %u terrain-shadow derivatives accepted by the hardware driver\n",accepted,neutralAccepted);
             printf("%u model material shaders with early depth testing\n",earlyAccepted);
+            printf("%u native HDR vertex shaders, %u with receiver normals, %u emissive accepted by the hardware driver\n",hdrAccepted,hdrNormalAccepted,emissiveAccepted);
             printf("%u receiver vertex shaders and %u receiver pixel shaders accepted by the hardware driver\n",normalVertexAccepted,normalPixelAccepted);
             continue;
         }

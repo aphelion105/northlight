@@ -128,7 +128,8 @@ def main():
         for path in sorted(assets.providers):
             if re.fullmatch(r'shaders\\vertex\\vs_3_0\\(?:terrain|mapobj\w*|diffuse_\w+)\.bls', path):
                 for _,_,code in variants(assets.read(path)):
-                    vertices[fnv1a64(code)] = (code,path.endswith('\\terrain.bls'))
+                    family = 'terrain' if path.endswith('\\terrain.bls') else 'model' if '\\diffuse_' in path else 'wmo'
+                    vertices[fnv1a64(code)] = (code,family)
             if not re.fullmatch(r'shaders\\pixel\\ps_[23]_0\\[^\\]+\.bls', path):
                 continue
             name = path.rsplit('\\', 1)[-1][:-4]
@@ -211,20 +212,26 @@ def main():
             return native,kind,layout,material,neutral_material,neutral_stock,receiver,early,alpha_only
 
         def compile_vertex(item):
-            key,(code,terrain) = item
+            key,(code,family) = item
             base = Path(tmp)/f'vertex-{key:016x}'
             binary,hlsl,dxbc = (base.with_suffix(ext) for ext in ('.bin','.hlsl','.cso'))
             binary.write_bytes(code)
-            patched = subprocess.run([args.translator,binary,hlsl,'--normal-terrain' if terrain else '--normal-model'],capture_output=True)
-            if patched.returncode == 3:
-                return None
-            patched.check_returncode()
-            def compile_hlsl():
+            def translated(*options):
+                result = subprocess.run([args.translator,binary,hlsl,*options], capture_output=True)
+                if options and result.returncode == 3:
+                    return None
+                result.check_returncode()
                 compile_shader(args.fxc, args.translator, 'vs', hlsl, dxbc)
                 return dxbc.read_bytes()
-            receiver = compile_hlsl()
-            subprocess.run([args.translator,binary,hlsl],check=True)
-            return instruction_hash(compile_hlsl()),receiver
+            receiver = translated('--normal-terrain' if family == 'terrain' else '--normal-model')
+            hdr = translated('--hdr-' + family)
+            emitter = translated('--hdr-emissive') if family == 'model' and not hdr else None
+            if not receiver and not hdr and not emitter:
+                return None
+            combined = translated('--hdr-' + family, '--normal') if hdr and receiver else None
+            # Every derivative is keyed by the original native DXBC instructions.
+            # A matching input signature alone cannot prove a colour equation.
+            return instruction_hash(translated()),(receiver,hdr,combined,emitter)
         records = {}
         coverage = {}
         with ThreadPoolExecutor(max_workers=4) as pool:
@@ -235,21 +242,29 @@ def main():
                     original = records.setdefault(key,(kind,layout,data,neutral,stock,receiver,early))
                     if not original[3] and neutral:
                         records[key]=(kind,layout,data,neutral,stock,receiver,early)
-            receiver_vertices = dict(result for result in pool.map(compile_vertex,vertices.items()) if result)
+            receiver_vertices, hdr_vertices, combined_vertices, emissive_vertices = tables = ({}, {}, {}, {})
+            for result in pool.map(compile_vertex,vertices.items()):
+                if not result:
+                    continue
+                key, outputs = result
+                for table, data in zip(tables, outputs):
+                    if data:
+                        table[key] = data
         if not records:
             raise ValueError('No supported native materials in the supplied client archives')
         out = Path(tmp)/'materials.bin'
         with out.open('wb') as stream:
-            stream.write(b'NLMAT17\0'+struct.pack('<I',len(records)))
+            stream.write(b'NLMAT18\0'+struct.pack('<I',len(records)))
             for key,(kind,layout,data,neutral,stock,receiver,early) in sorted(records.items()):
                 stream.write(struct.pack('<QII',key,kind,len(data))+layout)
                 stream.write(data)
                 stream.write(struct.pack('<II',len(neutral),len(stock))+neutral+stock)
                 stream.write(struct.pack('<I',len(receiver))+receiver)
                 stream.write(struct.pack('<I',len(early))+early)
-            stream.write(struct.pack('<I',len(receiver_vertices)))
-            for key,bytecode in sorted(receiver_vertices.items()):
-                stream.write(struct.pack('<QI',key,len(bytecode))+bytecode)
+            for table in tables:
+                stream.write(struct.pack('<I',len(table)))
+                for key,bytecode in sorted(table.items()):
+                    stream.write(struct.pack('<QI',key,len(bytecode))+bytecode)
         if args.actor_coverage:
             ids = [key for key, eligible in sorted(coverage.items()) if eligible]
             if not ids:
@@ -261,7 +276,9 @@ def main():
         out.replace(args.output)
     neutral_count = sum(bool(record[3]) for record in records.values())
     print(f'{len(records)} unique native D3D11 material shaders from {len(programs)} recognized game programs, '
-          f'{neutral_count} terrain-shadow and {len(receiver_vertices)} receiver-normal vertex derivatives')
+          f'{neutral_count} terrain-shadow, {len(receiver_vertices)} receiver-normal, '
+          f'{len(hdr_vertices)} lit HDR, {len(combined_vertices)} HDR with receiver normals '
+          f'and {len(emissive_vertices)} self-lit HDR vertex derivatives')
 
 
 if __name__ == '__main__':

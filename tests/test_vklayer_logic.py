@@ -23,10 +23,13 @@ for revision, kind in ((11, 1), (12, 4)):
     path.write_bytes(struct.pack('<8sQI', f'NLLIQ{revision}'.encode('ascii'), 20 + len(packed), 1) + packed
                      + struct.pack('<3BQ2I', 8, 32, 32, 20, len(packed), len(raw)) + b'kalimdor')
     archives.append(str(path))
-subprocess.run([str(fp.zig()), 'c++', '-std=c++17', '-O1', '-Wall', '-Wextra', '-Werror',
-                '-I', str(fp.SRC / 'vklayer'), '-I', str(fp.SRC / 'world'), '-I', str(fp.SRC / 'gi'), '-I', str(fp.SRC / 'core'), '-I', str(fp.REPO / 'tideglass' / 'src'), *fp.test_include_flags(), *include_flags(), str(fp.TESTS / 'vklayer_logic.cpp'), str(fp.src('world_gi.cpp')),
-                '-x', 'c++', str(fp.SRC / 'miniz' / 'miniz_tinfl.c'), '-o', str(exe)],
-               env=fp.zig_env(), check=True)
+flags = [str(fp.zig()), 'c++', '-std=c++17', '-O1', '-Wall', '-Wextra', '-Werror',
+         '-I', fp.SRC / 'vklayer', '-I', fp.SRC / 'world', '-I', fp.SRC / 'gi', '-I', fp.SRC / 'core',
+         '-I', fp.REPO / 'tideglass' / 'src', *fp.test_include_flags(), *include_flags()]
+# Scope the C++ language override to miniz so it cannot affect the link.
+inflate = fp.output_dir() / 'vklayer-inflate.o'
+fp.build_fixture([*flags, '-x', 'c++', '-c', fp.SRC / 'miniz' / 'miniz_tinfl.c', '-o', inflate])
+fp.build_fixture([*flags, fp.TESTS / 'vklayer_logic.cpp', fp.src('world_gi.cpp'), inflate, '-o', exe])
 result = subprocess.run([str(exe), '--liquids', *archives], capture_output=True, text=True)
 print(result.stdout, end='')
 sys.exit(result.returncode)

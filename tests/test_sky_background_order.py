@@ -9,7 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import northlight_paths as fp
 
 source = source_text(fp.src('renderer.cpp'))
-start = source.index('    void composeSkyBackground(){')
+start = source.index('    void composeSkyBackground(')
 end = source.index('    NorthlightAuroraNative::DiagnosticCapture', start)
 method = source[start:end]
 world_source = fp.src('world_renderer.h').read_text()
@@ -95,7 +95,8 @@ struct Fixture {
     struct Celestial {
         unsigned draws=0;bool menuDraw=false;
         bool renderSkyBackground(Surface* target,Texture*,Texture* depth,Texture*,unsigned,unsigned,const float*,const float*,const float[8][3],bool menu,
-                                 void (*audit)(void*,HRESULT),void* context){
+                                 void (*audit)(void*,HRESULT),void* context,bool encoded){
+            assert(encoded);
             assert(!depth);target->color=20;++draws;menuDraw=menu;if(audit)audit(context,0);return true;
         }
     } celestialStorage;Celestial* celestialDiscs=&celestialStorage;
@@ -127,7 +128,7 @@ int main(){
     w.skyEnvironment.skyValid=false;assert(!w.skyBackgroundContext(view,p));
     Fixture aurora;
     aurora.vp={.9990234375f,1};aurora.auroraDrawProven=true;
-    aurora.composeSkyBackground();assert(aurora.celestialStorage.draws==1);
+    aurora.composeSkyBackground(true);assert(aurora.celestialStorage.draws==1);
     aurora.device.target.color=85; // Additive ribbons remain in front of the gradient.
     aurora.auroraDrawProven=false;aurora.vp={0,.94f};aurora.composeSkyBackground();
     assert(aurora.device.target.color==85&&aurora.celestialStorage.draws==1);

@@ -16,6 +16,41 @@ def captured_pixels(path: Path):
     return image, fmt
 
 
+def verify_menu(directory: Path, backdrop: str, require_hdr: bool):
+    """Check the character scene itself. The UI can render even when flip loses RT0."""
+    import numpy as np
+
+    scene, fmt = captured_pixels(directory / 'menu-scene.frame')
+    presented, output_format = captured_pixels(directory / 'menu-present.frame')
+    if fmt != output_format or scene.shape != presented.shape:
+        raise ValueError('Menu dimensions or format changed during presentation')
+    if not np.isfinite(scene).all() or not np.isfinite(presented).all():
+        raise ValueError('Non-finite menu color or alpha')
+    if not np.array_equal(scene[:, :, 3], presented[:, :, 3]):
+        raise ValueError('Menu presentation changed alpha')
+    h, w, _ = scene.shape
+    scale = 1.0 if fmt == 10 else 255.0
+    peak = float(presented[:, :, :3].max()) / scale
+    if require_hdr and (fmt != 10 or peak <= 1):
+        raise ValueError('Expected an FP16 menu with HDR highlights')
+    stats = {'backdrop': backdrop, 'dxgi_format': fmt, 'peak_rgb': peak}
+    for name, image in [('scene', scene), ('present', presented)]:
+        middle = image[h // 5:4 * h // 5, w // 4:7 * w // 10, :3]
+        fraction = float((middle.max(axis=2) > scale / 255).mean())
+        if fraction < 0.1:
+            raise ValueError(f'Missing character backdrop in menu {name}')
+        stats[name + '_visible_fraction'] = fraction
+    # The right banner is fixed in the 16:9 Orc fixture. Its antialiased edge
+    # is intentionally translucent. Only reject a loss of the opaque interior.
+    if backdrop == 'orc' and w * 9 == h * 16:
+        banner = scene[h * 567 // 1080:h * 718 // 1080, w * 1360 // 1920:w * 1554 // 1920, 3]
+        opaque = float((banner >= scale * (254 / 255)).mean())
+        if opaque < 0.90:
+            raise ValueError('Orc banner lost opaque coverage')
+        stats['banner_opaque_fraction'] = opaque
+    return stats
+
+
 def compare_fog_march(directory: Path):
     import numpy as np
 

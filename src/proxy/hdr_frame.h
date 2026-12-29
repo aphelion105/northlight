@@ -133,10 +133,13 @@ public:
     // native blends. A capture uses a separate destination and leaves the UI
     // target intact so subsequent draws still see encoded artwork.
     HRESULT resolveNativeUi(IDirect3DDevice9* device,IDirect3DSurface9* source,IDirect3DSurface9* destination,
-                            NorthlightStateBlockPool* pool=nullptr){
+                            NorthlightStateBlockPool* pool=nullptr,bool screenshot=false){
         if(!nativeUiActive())return S_FALSE;
         SavedState saved(device,pool);if(!saved.ok)return E_FAIL;
         HRESULT hr=device->StretchRect(source,nullptr,ui.surface,nullptr,D3DTEXF_NONE);
+        // An SDR screenshot already has the desired transfer in this
+        // buffer. Preserve the native UI domain for all subsequent draws.
+        if(screenshot)return FAILED(hr)?hr:pass(device,destination,copy,width,height,ui.texture);
         float row[4];Pipeline::uiRow(row,uiWhite);
         if(SUCCEEDED(hr))hr=device->SetPixelShaderConstantF(7,row,1);
         if(SUCCEEDED(hr))hr=pass(device,destination,uiOutput,width,height,ui.texture);
@@ -325,10 +328,10 @@ public:
                 secondBloom=bloomTargets[1].texture;secondBloomSurface=bloomTargets[1].surface;
             }
             if(part)part(profile,"BloomSetup");
-            float parameters[4];compact.horizontal(parameters,width);
+            float parameters[4];compact.horizontal(parameters,width,settings.deband);
             hr=pass(device,firstBloomSurface,bloom,bw,bh,linear.texture,nullptr,nullptr,parameters,prepared,nullptr,true);if(FAILED(hr))return hr;
             if(part)part(profile,"Horizontal");
-            compact.vertical(parameters);
+            compact.vertical(parameters,settings.deband);
             hr=pass(device,secondBloomSurface,bloomVertical,bw,bh,firstBloom,nullptr,nullptr,parameters,true);if(FAILED(hr))return hr;
             device->SetSamplerState(0,D3DSAMP_MINFILTER,D3DTEXF_POINT);device->SetSamplerState(0,D3DSAMP_MAGFILTER,D3DTEXF_POINT);
             if(part)part(profile,"Vertical");
@@ -339,11 +342,10 @@ public:
         if(mark)mark(profile,"HDRBloom");
         hr=prepared?quadTarget(device,destination,width,height,3):quadState(device,destination,width,height,3);if(FAILED(hr))return hr;
         if(legacyDestination){hr=device->SetRenderTarget(1,legacyDestination);if(FAILED(hr))return hr;device->SetRenderState(D3DRS_COLORWRITEENABLE1,15);}
-        float rows[3][4];
+        float rows[4][4];
         Pipeline::presentation(settings,{settings.maxNits,settings.paperWhite,settings.uiWhite,false},
-                               useExposure,bloomTexture!=nullptr,halo,rows);
-        device->SetPixelShaderConstantF(2,rows[2],1);
-        device->SetPixelShaderConstantF(0,rows[0],1);device->SetPixelShaderConstantF(1,rows[1],1);
+                               useExposure,bloomTexture!=nullptr,halo,width,height,rows);
+        device->SetPixelShaderConstantF(0,rows[0],4);
         uiWhite=0;
         const bool encoded=nativeUi&&prepareNativeUi(device,legacyDestination!=nullptr,Pipeline::scRgb(settings.uiWhite));
         auto* grade=encoded?(legacyDestination?uiGrade:uiGradeOnly):(legacyDestination?output:outputOnly);

@@ -35,12 +35,14 @@ void ParticleLightCapture(triangle NativeVertex vertices[3],uint primitive:SV_Pr
             sample.material.clip1+=weights[k]*vertices[k].clip1;
         }
         const float3 view=float3(clip.xy/projection.xy,clip.w*projection.z);
-        const bool valid=clip.w>0 && clip.z>=0 && clip.z<=clip.w && dot(view,view)<=projection.w*projection.w;
+        // A held torch can intersect the near plane. Keep its lighting even
+    // when part of the flame is clipped from the visible camera image.
+    const bool valid=clip.w>0 && clip.z<=clip.w && dot(view,view)<=projection.w*projection.w;
         sample.world=mul(float4(view,1),inverseView).xyz;
         const uint address=first+i;
         sample.address=address+1;
         const float2 pixel=float2(address%atlas.y,address/atlas.y)+.5;
-        sample.material.position=float4(pixel/float2(atlas.yz)*float2(2,-2)+float2(-1,1),valid?clip.z/clip.w:2,1);
+        sample.material.position=float4(pixel/float2(atlas.yz)*float2(2,-2)+float2(-1,1),valid?saturate(clip.z/clip.w):2,1);
         sample.material.fog=1;
         output.Append(sample);
     }

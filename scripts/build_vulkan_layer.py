@@ -91,6 +91,7 @@ def compile_shaders(tool, generated):
                *atmosphere, *regional_fog, *local_fog, haze.with_name('RegionalAppearance.frag')]
     variants = [
         (atmosphere[1], 'DepthBlur', ['-DATMOSPHERE_DEPTH_BLUR=1']),
+        (layer / 'stock_hdr_stars.frag', 'Dual', ['-DSTAR_MASK=1']),
         (haze.with_name('PointLighting.frag'), 'Catalogue', ['-DNORTHLIGHT_VKLAYER_CATALOGUE_LIGHTS=1']),
         (haze.with_name('PointLighting.frag'), 'CatalogueShadow', ['-DNORTHLIGHT_VKLAYER_CATALOGUE_LIGHTS=1',
             '-DNORTHLIGHT_VKLAYER_CATALOGUE_SHADOWS=1']),
@@ -349,8 +350,8 @@ def compile_celestial_veil(tool, generated):
     source, separator, _ = path.read_text(encoding='utf-8').partition('\nrow_major float4x4 TerrainMaskMatrix')
     if not separator:
         raise SystemExit(f'{path.name}: celestial shader entry layout changed')
-    profile = path.with_name('celestial_glare_profile.hlsli')
-    source = source.replace(f'#include "{profile.name}"', profile.read_text(encoding='utf-8'))
+    for profile in ('celestial_glare_profile.hlsli', 'sky_dome_gradient.hlsli'):
+        source = source.replace(f'#include "{profile}"', path.with_name(profile).read_text(encoding='utf-8'))
     register_pattern = r'^((?:row_major )?float4(?:x4)? \w+(?:\[\d+\])?) : register\((c\d+)\);[^\n]*'
     registers = re.findall(register_pattern, source, flags=re.MULTILINE)
     if not registers or registers[0] != ('float4 DiscSkyComposition', 'c49'):
@@ -374,15 +375,25 @@ bool protectedCelestialPixel(float2 uv) {
     adapter = '[[vk::binding(16, 0)]] cbuffer Regs {\n' + '\n'.join(
         f'    {decl} : packoffset({slot});' for decl, slot in registers
     ) + '\n    float4 LayerCelestialBounds : packoffset(c57);\n};\n' + mask_adapter
-    shared = adapter + source
+    transfer = path.with_name('world_effects_transfer.hlsl').read_text(encoding='utf-8')
+    emission = path.with_name('hdr_emission.hlsli').read_text(encoding='utf-8')
+    shared = '#define NORTHLIGHT_LAYER_HDR\n' + adapter + transfer + emission + source
     compile_hlsl_fragment(tool, generated, 'solar_visibility', '#define NORTHLIGHT_SOLAR_WATER_MASK\n' + shared,
                           'SolarVisibilityPS', 'float4')
     for shader, entry in (('celestial_glare', 'CelestialDiscPS'), ('celestial_veil', 'CelestialVeilPS')):
         wrapped = shared + f'''
+[[vk::binding(7, 0)]] sampler2D LayerCelestialScene;
 float4 applyLayerCelestial(float2 uv) {{
     if (any(uv < LayerCelestialBounds.xy) || any(uv >= LayerCelestialBounds.zw)) discard;
     if (protectedCelestialPixel(uv)) discard;
-    return {entry}(uv);
+    float4 light = {entry}(uv);
+    if (DiscPolicy.x > 1.5) {{
+        if (!any(light.rgb > 0)) discard;
+        float3 scene = tex2Dlod(LayerCelestialScene, float4(uv, 0, 0)).rgb;
+        float transmission = {"light.a" if entry == "CelestialDiscPS" else "1.0"};
+        return float4(hdrCompositeEmission(scene, light.rgb, transmission), 1.0);
+    }}
+    return light;
 }}
 '''
         compile_hlsl_fragment(tool, generated, shader, wrapped, 'applyLayerCelestial', 'float4')
@@ -399,8 +410,8 @@ def compile_celestial_sky(tool, generated):
     if not sky_sep:
         raise SystemExit(f'{path.name}: CelestialSkyPS entry not found')
     source = before + '\nfloat4 CelestialSkyPS(' + sky_body
-    profile = path.with_name('celestial_glare_profile.hlsli')
-    source = source.replace(f'#include "{profile.name}"', profile.read_text(encoding='utf-8'))
+    for profile in ('celestial_glare_profile.hlsli', 'sky_dome_gradient.hlsli'):
+        source = source.replace(f'#include "{profile}"', path.with_name(profile).read_text(encoding='utf-8'))
     register_pattern = r'^((?:row_major )?float4(?:x4)? \w+(?:\[\d+\])?) : register\((c\d+)\);[^\n]*'
     registers = re.findall(register_pattern, source, flags=re.MULTILINE)
     if not registers or registers[0] != ('float4 DiscSkyComposition', 'c49'):
@@ -422,7 +433,8 @@ def compile_celestial_sky(tool, generated):
 
 def compile_ao_variants(tool, generated):
     """Compile the shared HLSL AO kernels against the layer's sampled-world ABI."""
-    source = (northlight_paths.SHADERS / 'effects.hlsl').read_text(encoding='utf-8')
+    source = '\n'.join((northlight_paths.SHADERS / name).read_text(encoding='utf-8') for name in
+                       ('world_effects_transfer.hlsl', 'hdr_contact_transfer.hlsli', 'effects.hlsl'))
     register_pattern = r'^float4 (\w+)\s*:\s*register\((c\d+)\);[^\n]*'
     registers = re.findall(register_pattern, source, flags=re.MULTILINE)
     if any((name, f'c{slot}') not in registers for slot, name in enumerate(
@@ -1038,7 +1050,7 @@ def compile_aurora(tool, generated):
          'uint material = auroraMaterial();\n'
          '#ifdef AURORA_REPAIRED_MASK\n'
          '    if (material != 7u) discard;\n'
-         '#ifndef AURORA_ANGULAR_LINEAR\n'
+         '#if !defined(AURORA_ANGULAR_LINEAR) && !defined(AURORA_HDR_EXCESS)\n'
          '    gl_FragDepth = 0.995;\n'
          '#endif\n'
          '#endif\n'
@@ -1048,7 +1060,7 @@ def compile_aurora(tool, generated):
          'float alphaRef = nativePixelRow(16u).x;\n    if (alphaRef > 0.0 && alpha < alphaRef) discard;'),
         ('regs.p[2].rgb', 'nativePixelRow(2u).rgb'),
         ('vec4 style = regs.p[12];',
-         '#ifdef AURORA_ANGULAR_LINEAR\n'
+         '#if defined(AURORA_ANGULAR_LINEAR) || defined(AURORA_HDR_EXCESS)\n'
          '    if (material == 0u) discard;\n'
          '#else\n'
          '    if (material == 0u) { colour = vec4(native, alpha); return; }\n'
@@ -1069,10 +1081,21 @@ def compile_aurora(tool, generated):
     source, removed = re.subn(r'    if \(regs\.p\[13\]\.y > 0\.5\) \{.*?\n    \}\n', '', source, flags=re.DOTALL)
     if removed != 1:
         raise SystemExit('Aurora.frag: expected the native HDR branch')
+    # The native game already blended the styled SDR ribbon. Capture only
+    # the missing linear light, with the original ONE or SRC_ALPHA factor.
+    source = source.replace('    vec3 radiance = baseline + twilight;', """    vec3 radiance = baseline + twilight;
+#ifdef AURORA_HDR_EXCESS
+    float gain = float(transfer.slots[6].w >> 16) / 4096.0;
+    vec3 emitted = hdrAuroraRadiance(native, decodeSrgb(native), style.a, gain);
+    colour = vec4(hdrAuroraExcess(emitted + twilight, radiance), clamp(alpha, 0.0, 1.0));
+    return;
+#endif""")
     path = generated / 'AuroraStock.frag'
     path.write_text(source, encoding='utf-8')
     for name, options in (
         ('AuroraStock', []),
+        ('AuroraScreen', ['-DAURORA_HDR_EXCESS=1']),
+        ('AuroraScreenRepaired', ['-DAURORA_REPAIRED_MASK=1', '-DAURORA_HDR_EXCESS=1']),
         ('AuroraRepaired', ['-DAURORA_REPAIRED_MASK=1']),
         ('AuroraAngularStock', ['-DAURORA_ANGULAR_LINEAR=1']),
         ('AuroraAngularRepaired', ['-DAURORA_REPAIRED_MASK=1', '-DAURORA_ANGULAR_LINEAR=1']),
@@ -1080,7 +1103,7 @@ def compile_aurora(tool, generated):
         _submit_shader(
             _run_glslang,
             [str(tool), '-V', '--target-env', 'vulkan1.2', '--spirv-val', *options,
-             '--vn', f'{name}_frag_spv', '-o', str(generated / f'{name}_frag.h'), str(path)],
+             '-I' + str(northlight_paths.SHADERS), '--vn', f'{name}_frag_spv', '-o', str(generated / f'{name}_frag.h'), str(path)],
             name,
         )
     geom = northlight_paths.SRC / 'vklayer/aurora_angular.geom'

@@ -29,6 +29,7 @@ struct HdrWsiImage {
 };
 
 struct HdrWsiSwap {
+    uint64_t generation=0;
     float peak=0.f;
     VkCommandPool pool=VK_NULL_HANDLE;
     std::vector<HdrWsiImage> images;
@@ -39,6 +40,7 @@ struct HdrWsiState {
     PFN_vkGetPhysicalDeviceFormatProperties formatProperties=nullptr;
     uint32_t family=VK_QUEUE_FAMILY_IGNORED;
     std::atomic<float> peak{0.f};
+    std::atomic<uint64_t> generation{0};
     std::atomic<bool> failed{false};
     NorthlightPerformance::EffectDetails timings;   // hostLock, consumed on the next present
     // The client may present on index 1 of the same graphics family.
@@ -48,7 +50,7 @@ struct HdrWsiState {
     std::condition_variable orderReady;
     bool busy=false;
     VkQueue lastQueue=VK_NULL_HANDLE;
-    uint64_t lastRead=0;
+    uint64_t lastUse=0;
     // presentationLock. A retired chain can still have outstanding presents.
     VkSwapchainKHR current=VK_NULL_HANDLE;
     std::unordered_map<VkSwapchainKHR,std::unique_ptr<HdrWsiSwap>> swaps;

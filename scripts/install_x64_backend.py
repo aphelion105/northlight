@@ -18,8 +18,8 @@ BACKENDS = {
 }
 TRANSLATOR = 'runtime/translate_d3d11.exe'
 D3D11_BUILDERS = {
-    'northlight-materials-d3d11.bin': ('shaders/build_d3d11_materials.py', b'NLMAT17\0'),
-    'northlight-spell-fog-d3d11.bin': ('shaders/build_d3d11_spell_fog.py', b'NLSPELL3'),
+    'northlight-materials-d3d11.bin': ('shaders/build_d3d11_materials.py', b'NLMAT18\0'),
+    'northlight-spell-fog-d3d11.bin': ('shaders/build_d3d11_spell_fog.py', b'NLSPELL4'),
     'northlight-liquid-styles-d3d11.bin': ('build_d3d11_liquid_styles.py', b'NLSTYLE1'),
     'northlight-liquids-d3d11.bin': ('build_d3d11_liquids.py', b'NLLIQ12\0'),
 }
@@ -28,7 +28,8 @@ D3D11_FILES = (
     'scripts/shaders/d3d11_cache_compiler.py', 'scripts/d3d11_shader_catalog.py',
     'renderer/extract_signatures.py', 'src/gamedata/auto_bump_identities.h',
     'src/d3d11/d3d11_material_variant.hlsl', 'src/d3d11/d3d11_spell_fog.hlsl',
-    'shaders/auto_parallax.hlsl', 'shaders/world_effects_transfer.hlsl',
+    'shaders/auto_parallax.hlsl', 'shaders/world_effects_transfer.hlsl', 'shaders/hdr_emission.hlsli',
+    'src/lights/native_hdr_lighting.h', 'src/lights/native_more_light_shader.h', 'scripts/shaders/translate_d3d11.cpp',
 )
 STATE = 'northlight-d3d11-cache.json'
 

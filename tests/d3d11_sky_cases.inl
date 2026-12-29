@@ -278,6 +278,15 @@ static void testSkyEmission(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact
     rt.BlendOp=rt.BlendOpAlpha=D3D11_BLEND_OP_ADD; rt.SrcBlendAlpha=D3D11_BLEND_ZERO; rt.DestBlendAlpha=D3D11_BLEND_ONE;
     rt.RenderTargetWriteMask=7;
     ComPtr<ID3D11BlendState> blend; check(SUCCEEDED(dev->CreateBlendState(&desc,&blend)),"Native emission blend");
+    const char starFixture[]=
+        "struct V{float2 uv:TEXCOORD0;float4 position:SV_Position;};"
+        "float4 main(V v):SV_Target{clip(v.position.x-4);return float4(.25,1,.1,.5);}";
+    ComPtr<ID3D11PixelShader> star;
+    code.Reset();
+    check(SUCCEEDED(D3DCompile(starFixture,sizeof starFixture,nullptr,nullptr,nullptr,"main","ps_5_0",0,0,&code,nullptr)) &&
+          SUCCEEDED(dev->CreatePixelShader(code->GetBufferPointer(),code->GetBufferSize(),nullptr,&star)),"Star fixture");
+    rt.DestBlend=D3D11_BLEND_INV_SRC_ALPHA;
+    ComPtr<ID3D11BlendState> over; check(SUCCEEDED(dev->CreateBlendState(&desc,&over)),"Fading star blend");
     for (UINT samples:{1u,4u}) {
         constexpr auto fmt=DXGI_FORMAT_R16G16B16A16_FLOAT;
         Texture color,resolve;
@@ -328,6 +337,17 @@ static void testSkyEmission(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact
             check(std::abs(pair-(.125f+coverage*NorthlightColor::encode(linear)))<.004f,
                   "Additive aurora HDR headroom and legacy expansion");
         }
+        // Both actual material blend modes use the native half-alpha fade.
+        native.Swap(star);
+        const float hot=NorthlightColor::encode(3.f);
+        check(std::abs(capture(0,true,SkyEmission::Stars)-(.125f+.5f*coverage*hot))<.003f,
+              "Additive star keeps one half-alpha factor");
+        blend.Swap(over);
+        check(std::abs(capture(0,true,SkyEmission::Stars)-(.125f+.5f*coverage*(hot-.125f)))<.003f,
+              "Fading star keeps one half-alpha factor and attenuates the background");
+        check(std::abs(capture(0,false,SkyEmission::Stars)-(.125f+.5f*coverage*(1.f-.125f)))<.003f,
+              "Fading SDR star keeps its native colour");
+        blend.Swap(over);native.Swap(star);
     }
 }
 

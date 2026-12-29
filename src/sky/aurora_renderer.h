@@ -29,8 +29,8 @@ public:
             entry.constants[linear]=info.constant;
         }return true;
     }catch(const std::bad_alloc&){return false;}
-    template<class Draw> bool draw(IDirect3DDevice9* d,bool linear,const NorthlightAuroraSource::RGB& scale,Draw submit,HRESULT& result,float legacyExpansion=0,float intensity=1){
-        if(!linear&&scale==NorthlightAuroraSource::RGB{}&&intensity==1)return false;
+    template<class Draw> bool draw(IDirect3DDevice9* d,bool linear,const NorthlightAuroraSource::RGB& scale,Draw submit,HRESULT& result,float legacyExpansion=0,float intensity=1,bool boundedBaseline=false){
+        if(!linear&&!boundedBaseline&&scale==NorthlightAuroraSource::RGB{}&&intensity==1)return false;
         IDirect3DPixelShader9* original=nullptr;if(FAILED(d->GetPixelShader(&original))||!original)return false;
         struct Restore {IDirect3DDevice9* d;IDirect3DPixelShader9* original;unsigned constant=0;float old[8]{};bool changed=false;
             ~Restore(){if(changed){d->SetPixelShader(original);d->SetPixelShaderConstantF(constant,old,2);}original->Release();}} restore{d,original};

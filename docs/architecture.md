@@ -96,6 +96,39 @@ Rebuild the celestial shader set with
 `python scripts/shaders/compile_celestial_disc_shaders.py` after editing
 the shared glare profile. Its manifest covers the include and entry file.
 
+### HDR scene and output
+
+`src/core/hdr_pipeline.h` maps the renderer settings to the shared exposure,
+bloom and presentation constants. `shaders/world_effects_transfer.hlsl`
+defines the conversion between game RGB and linear light. An encoded FP16
+surface can hold game RGB above one while retaining the blending convention
+used by game shaders. Convert it once at the lighting boundary. Keep opacity,
+alpha tests, depth and UI coverage outside the RGB transfer.
+
+| Path | How the scene retains highlights |
+| --- | --- |
+| D3D9, D3D9Ex and DXVK | Use a private blendable FP16 scene when the device, swap effect and sample count support it. Mirror reads to the logical game surface on demand. A legacy write, destination-alpha blend or hardware sRGB write can switch back to that surface. |
+| D3D11 | Use the FP16 back buffer and restore a cached game target after a flip only if DXGI unbound it. The material cache pairs unclamped native vertex shaders with their receiver-normal variants. |
+| Source-linked Vulkan | Translate the native lighting instruction with an HDR flag and preserve the original alpha. Resolve legacy translucent draws with bounded colour and transmission in FP16. |
+| Stock Vulkan layer | Reconstruct visible native lighting in private depth-equal passes and check the reference against the final stock pixel. Keep uncertain pixels and unsupported shaders on the stock path. Carry the effects through FP16, then return an encoded copy to the client before UI. |
+
+`shaders/hdr_emission.hlsli` defines the response of verified hot emitters.
+The atmosphere, sky dome, celestial discs and aurora share their respective
+transfer functions. `NorthlightLocalLightSelection::EmitterLighting` applies
+the selected source gain to illumination and lamp fog without changing light
+selection or shadow ownership. `HDRLightBoost` defaults to +1 EV and accepts
+0 to 2 EV. It leaves ordinary diffuse textures and baked lights alone.
+`HDRLegacyExpansion` is optional and defaults to zero. A clipped legacy
+pixel cannot recover the original light intensity without source information.
+
+`shaders/hdr_effects.hlsl` meters linear values, combines bloom and applies
+the output shoulder once. `HDRDeband` defaults to 1. It reuses luminance
+stored in the bloom target when available, otherwise it samples nearby
+pixels. The correction is bounded near edges. The 10-bit PQ path also
+dithers the final signal. UI white is independent of scene exposure. The
+stock Vulkan UI path estimates coverage because the application does not
+supply a separate transmission texture.
+
 ### Probe uploads and draw reuse
 
 All hosts use `src/gi/probe_texels.h` for the RGB spherical harmonic

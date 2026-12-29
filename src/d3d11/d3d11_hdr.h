@@ -22,7 +22,48 @@ inline bool advancedOutput(HWND window,float &peak) {
     if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory)))) return false;
     return NorthlightHdrDisplay::advancedOutput(factory.Get(),window,peak);
 }
+// The client caches OM bindings across its original blt-model Present.
+// Flip presentation unbinds the back buffer. Restore that exact view only
+// when the rest of the application state still matches the captured pass.
+struct HdrFlipBinding {
+    ComPtr<ID3D11RenderTargetView> color;
+    ComPtr<ID3D11DepthStencilView> depth;
+    void remember(ID3D11DeviceContext *ctx,ID3D11Resource *back) {
+        color.Reset(); depth.Reset();
+        ID3D11RenderTargetView *targets[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT]{};
+        ctx->OMGetRenderTargets(UINT(std::size(targets)),targets,&depth);
+        bool single=targets[0]!=nullptr;
+        for (size_t i=1;i<std::size(targets);++i) if (targets[i]) {
+            single=false;
+            targets[i]->Release();
+        }
+        ComPtr<ID3D11Resource> bound;
+        if (single) targets[0]->GetResource(&bound);
+        if (back && bound.Get()==back) color.Attach(targets[0]);
+        else {
+            if (targets[0]) targets[0]->Release();
+            depth.Reset();
+        }
+    }
+    bool restore(ID3D11DeviceContext *ctx,ID3D11Resource *back) {
+        if (!color) return false;
+        auto view=std::move(color);
+        auto previousDepth=std::move(depth);
+        ComPtr<ID3D11Resource> resource;
+        view->GetResource(&resource);
+        if (resource.Get()!=back) return false;
+        ComPtr<ID3D11RenderTargetView> now;
+        ComPtr<ID3D11DepthStencilView> dsv;
+        ctx->OMGetRenderTargets(1,&now,&dsv);
+        if (now || dsv!=previousDepth) return false;
+        ctx->OMSetRenderTargetsAndUnorderedAccessViews(1,view.GetAddressOf(),dsv.Get(),1,
+            D3D11_KEEP_UNORDERED_ACCESS_VIEWS,nullptr,nullptr);
+        return true;
+    }
+};
+
 struct Hdr {
+    HdrFlipBinding flip;
     HdrHud hud;
     WorldEmission emission;
     using Values=std::array<float,NorthlightHdrSettingsContract::Count>;
@@ -37,7 +78,7 @@ struct Hdr {
     Texture snapshot,linear,meter64,meter8,stats,history[2],bloom[2];
     UINT width=0,height=0,index=0;
     ULONGLONG updated=0;
-    bool meteredThisFrame=false;
+    bool meteredThisFrame=false,reportedWorld=false;
     NorthlightHdrPipeline::CameraHistory exposureCamera;
     void load(const std::filesystem::path &root) {
         using namespace NorthlightHdrSettingsContract;
@@ -148,7 +189,7 @@ struct Hdr {
             // Only legacy highlight recovery needs encoded-scene statistics.
             if (controls.legacyExpansion>0) measure(snapshot.srv.Get(),true);
             timing.next(CostFamily::Hdr,"World decode and expansion");
-            decodeRows(c[2],c[7],controls.legacyExpansion,width,height,depthRange?depthRange[0]:0,depthRange?depthRange[1]:1);
+            decodeRows(c[2],c[7],controls.legacyExpansion,width,height,depthRange?depthRange[0]:0,depthRange?depthRange[1]:1,false,depth!=nullptr);
             upload(); decode.draw(ctx,linear.rtv.Get(),width,height,snapshot.srv.Get(),depth,stats.srv.Get());
             const bool metered=controls.meterWorld(view.valid());
             if (metered) {
@@ -186,14 +227,14 @@ struct Hdr {
                 timing.next(CostFamily::Hdr,"HDR bloom");
                 const auto compact=NorthlightBloom::Layout::compact(width,height);
                 const auto [bw,bh]=compact;
-                compact.horizontal(c[2],width); upload();
+                compact.horizontal(c[2],width,controls.deband); upload();
                 horizontal.draw(ctx,bloom[0].rtv.Get(),bw,bh,linear.srv.Get(),nullptr,nullptr);
-                compact.vertical(c[2]); upload();
+                compact.vertical(c[2],controls.deband); upload();
                 vertical.draw(ctx,bloom[1].rtv.Get(),bw,bh,bloom[0].srv.Get(),nullptr,nullptr);
                 bloomView=bloom[1].srv.Get();
             }
             timing.next(CostFamily::Hdr,"Tone mapping and UI transfer");
-            presentation(controls,output,metered,bloomView!=nullptr,halo,c);
+            presentation(controls,output,metered,bloomView!=nullptr,halo,width,height,c);
             const bool msaa=desc.SampleDesc.Count>1 && renderer.targets.processed.rtv;
             if (msaa) ctx->CopyResource(renderer.targets.originalSamples.texture.Get(),tex.Get());
             uploadUi(); world.draw(ctx,msaa?renderer.targets.processed.rtv.Get():target,width,height,linear.srv.Get(),history[index].srv.Get(),bloomView);

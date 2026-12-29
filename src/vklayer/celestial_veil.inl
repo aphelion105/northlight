@@ -74,6 +74,29 @@ VkImageView measureSolarCoverage(Device* dev, VkCommandBuffer cb, HostFrame& fra
     return hostDraw(dev, cb, frame, pass,nlvk::Family::Sky) ? pass.target->view : VK_NULL_HANDLE;
 }
 
+// Keep the full viewport for ray reconstruction. The shader clips to the
+// same bounds before sampling this scratch image, so only the halo needs
+// copying. Both the disc and its glare read the scene once.
+bool drawCelestialPass(Device* dev, VkCommandBuffer cb, HostFrame& frame, HostPass& pass,
+                       const float (&rows)[58][4]) {
+    pass.textures[7] = pass.textures[9];
+    if (rows[10][0] > 1.5f) {
+        const auto limit = [&](int i) {
+            const unsigned size = i % 2 ? frame.world.key.h : frame.world.key.w;
+            return int(std::clamp(std::round(rows[57][i] * float(size)), 0.f, float(size)));
+        };
+        const int x = limit(0), y = limit(1), right = limit(2), bottom = limit(3);
+        if (right <= x || bottom <= y) return false;
+        const VkRect2D bounds{{x, y}, {unsigned(right - x), unsigned(bottom - y)}};
+        auto* scene = hostSceneCopy(dev, cb, frame, nlvk::Family::Sky, "scene",
+                                    "celestial scene copy", nullptr, bounds);
+        if (!scene) return false;
+        pass.textures[7] = {scene->view};
+        pass.blend.blendEnable = VK_FALSE;
+    }
+    return hostDraw(dev, cb, frame, pass, nlvk::Family::Sky);
+}
+
 CelestialBodiesResult drawCelestialBodies(
     Device* dev, VkCommandBuffer cb, HostFrame& frame,
     const nlvk::FrameState& state, const nlvk::AoSettings& s, const nlvk::SkyFrame& sky,
@@ -86,6 +109,7 @@ CelestialBodiesResult drawCelestialBodies(
     if (!s.skyParity || !sky.valid) return res;
 
     const float weatherGain = climate.discGain() * underwaterScale;
+    const bool hdr = hostFloatScene(frame);
     const auto width = frame.world.key.w, height = frame.world.key.h;
     const auto& camera = state.projection;
     const float projection[] = {camera.px, camera.py, 1.f, 0.f};
@@ -147,6 +171,7 @@ CelestialBodiesResult drawCelestialBodies(
         std::memcpy(&rows[2], state.inverseView, sizeof state.inverseView);
         NorthlightCelestialDisc::discRows(rows, disc);
         rows[9][3] *= edge;
+        if (hdr) rows[10][0] = body ? 3.f : 2.f;
         rows[10][3] = 1.f; // Require clear native depth for the sky glare.
         rows[11][3] = (body == 0) ? 1.f : 0.f;
         NorthlightCelestialGlow::emissionRow(rows[12], body != 0, true, celBody.emission, false);
@@ -179,12 +204,12 @@ CelestialBodiesResult drawCelestialBodies(
         // returns 0); terrain coverage (DiscTerrain, when rows[46].x); and over sky layers, the layers' alpha
         // (transmission). hostDraw succeeding, the CELESTIAL "drawn" outcome and LUNARGLARE recorded say only that the
         // draw was recorded. A moon that is drawn but not seen: read the masks back at its pixel first.
-        if (skyLayers) {
-            rows[49][0] = 1.f;
+        if (skyLayers || hdr) {
+            rows[49][0] = skyLayers ? 1.f : (suppressedMask & (1u << body)) ? 2.f : 3.f;
             rows[49][1] = celBody.emission;
             rows[49][2] = disc.opacity * weatherGain;
             rows[49][3] = foreverSkyReplaced ? 1.f : 0.f;
-            surfaceTint(glareHue, body, disc.tint, false, rows[50]);
+            surfaceTint(glareHue, body, disc.tint, hdr, rows[50]);
             if (foreverSkyReplaced) {
                 for (unsigned i = 0; i < 6; ++i) {
                     rows[51 + i][0] = sky.environment.sky.color[i][0];
@@ -199,7 +224,7 @@ CelestialBodiesResult drawCelestialBodies(
             pass.textures[0] = {frame.depth, false, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
             pass.textures[1] = artwork;
             celestialOcclusionTextures(pass, water, body ? VK_NULL_HANDLE : res.solarCoverage);
-            pass.textures[6] = {skyLayers->view, false};
+            pass.textures[6] = {skyLayers ? skyLayers->view : effect.view, false};
             pass.textures[8] = {water.view};
             pass.textures[9] = {effect.view};
             pass.name = body ? "lunar glare" : "solar glare";
@@ -207,8 +232,8 @@ CelestialBodiesResult drawCelestialBodies(
             pass.bytes = sizeof celestial_glare_spv;
             pass.blend = {VK_TRUE, VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_ONE, VK_BLEND_OP_ADD,
                           VK_BLEND_FACTOR_ZERO, VK_BLEND_FACTOR_ONE, VK_BLEND_OP_ADD, 0x7};
-            const bool drawn = hostDraw(dev, cb, frame, pass,nlvk::Family::Sky);
-            note(body, drawn ? "drawn over sky layers" : "sky layers draw failed");
+            const bool drawn = drawCelestialPass(dev, cb, frame, pass, rows);
+            note(body, drawn ? (skyLayers ? "drawn over sky layers" : "drawn in HDR") : "celestial composition failed");
             if (drawn) {
                 res.anyDrawn = true;
                 res.drawnBodiesMask |= (1u << body);
@@ -233,6 +258,7 @@ CelestialBodiesResult drawCelestialBodies(
             discPass.textures[1] = artwork;
             celestialOcclusionTextures(discPass, water, body ? VK_NULL_HANDLE : res.solarCoverage);
             discPass.textures[6] = {effect.view};
+            discPass.textures[7] = {effect.view};
             discPass.textures[8] = {water.view};
             discPass.textures[9] = {effect.view};
             discPass.name = body ? "lunar disc" : "solar disc";
@@ -297,5 +323,5 @@ bool drawSolarVeil(Device* dev, VkCommandBuffer cb, HostFrame& frame,
     pass.textures[9] = {effect.view};
     pass.blend = {VK_TRUE, VK_BLEND_FACTOR_ONE_MINUS_DST_COLOR, VK_BLEND_FACTOR_ONE, VK_BLEND_OP_ADD,
                   VK_BLEND_FACTOR_ZERO, VK_BLEND_FACTOR_ONE, VK_BLEND_OP_ADD, 0x7};
-    return hostDraw(dev, cb, frame, pass,nlvk::Family::Sky);
+    return drawCelestialPass(dev, cb, frame, pass, rows);
 }

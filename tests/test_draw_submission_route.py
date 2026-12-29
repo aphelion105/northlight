@@ -137,6 +137,7 @@ struct Model {
     HRESULT DrawIndexedPrimitive(int t,INT base,UINT min,UINT vs,UINT start,UINT n){assert(t==1&&base==-2&&min==3&&vs==4&&start==5&&n==6);return actual(1);}
     HRESULT DrawPrimitiveUP(int t,UINT n,const void* data,UINT stride){assert(t==1&&n==3&&data==nullptr&&stride==12);return actual(2);}
     HRESULT DrawIndexedPrimitiveUP(int t,UINT min,UINT vs,UINT n,const void* indices,int fmt,const void* data,UINT stride){assert(t==1&&min==2&&vs==3&&n==4&&indices==nullptr&&fmt==0&&data==nullptr&&stride==12);return actual(3);}
+    template<class F> F hdrSceneSubmit(bool,F draw,IDirect3DVertexShader9* =nullptr){return draw;}
     template<class F> HRESULT hdrDraw(F f){note(1);int save=bound;bound=flags&1?10:0;if(flags&128)applied=true;auto hr=f();bound=save;note(2);return hr;}
     template<class F> HRESULT projectedDraw(UINT n,unsigned phase,F f){note(3);note(n);note(phase);return f();}
     template<class F> HRESULT effectCoverageDraw(F f,bool replay,bool sky,bool* cap,const NorthlightDrawSnapshot::Draw* ordered=nullptr){

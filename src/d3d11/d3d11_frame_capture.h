@@ -7,7 +7,7 @@ namespace nl11 {
 // A benchmark requests one frame after world entry. Preserve raw FP16 for HDR inspection.
 struct FrameCapture {
     std::filesystem::path dir,request;
-    bool active=false,finished=false;
+    bool active=false,finished=false,menu=false,menuFinished=false;
     unsigned polls=0;
     static bool visibleDifference(const std::vector<uint8_t> &a,const std::vector<uint8_t> &b,DXGI_FORMAT format) {
         if (a.size()!=b.size()) return false;
@@ -30,8 +30,12 @@ struct FrameCapture {
     }
     void advance() {
         if (active) { active=false; finished=true; }
-        if (!finished && !dir.empty() && ++polls%16==0)
+        if (menu) { menu=false; menuFinished=true; }
+        if (!finished && !dir.empty() && ++polls%16==0) {
             active=GetFileAttributesW(request.c_str())!=INVALID_FILE_ATTRIBUTES;
+            if (!active && !menuFinished)
+                menu=GetFileAttributesW((dir/"menu.request").c_str())!=INVALID_FILE_ATTRIBUTES;
+        }
     }
     void save(ID3D11Device *d,ID3D11DeviceContext *ctx,ID3D11RenderTargetView *view,const char *name,bool checkpoint=false,
               std::vector<uint8_t> *pixels=nullptr) {

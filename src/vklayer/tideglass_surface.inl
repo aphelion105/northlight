@@ -37,6 +37,7 @@ bool drawTideglassLampGlints(Device* dev,VkCommandBuffer cb,HostFrame& frame,Hos
             lamps=NorthlightLocalLightSelection::select(resident.lights,state.position,std::min(limit,Count));
     }
     if(!lamps.count)return false;
+    if(hostFloatScene(frame))boostSceneEmitters(lamps);
     float rows[Colours+Count][4]{};
     std::memcpy(rows,water,sizeof water);
     for(unsigned i=0;i<Count;++i){
@@ -53,7 +54,7 @@ bool drawTideglassLampGlints(Device* dev,VkCommandBuffer cb,HostFrame& frame,Hos
 
 // A failed pass leaves the painted water as it was.
 bool smoothTideglassSurface(Device* dev,VkCommandBuffer cb,HostFrame& frame,const HostTarget& surface,const float (&water)[96][4]){
-    const auto& world=frame.world;
+    const auto& world=hostColour(frame);
     const HostTarget* smoothed;
     {
         std::lock_guard<std::mutex> guard(hostLock);
@@ -205,7 +206,7 @@ bool drawTideglassSurface(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
                          const VkViewport& liquidViewport,float trackedRain,float storm,const nlvk::SkyFrame& sky,const TideglassGroundMap& ground,unsigned lampLimit,const HostTarget*& fogSurface,WorldLightingFrame* lighting,
                          const FogCloudInputs* clouds,const HostTarget** caustics){
     const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Tideglass);
-    const auto& world=frame.world;
+    const auto& world=hostColour(frame);
     if(!tideglassSurfaceReady(frame,cb,state,settings,liquidViewport))return false;
     const auto& config=settings.water->config;
     if(!config.surface)return false;

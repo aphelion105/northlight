@@ -732,6 +732,7 @@ private:
     NorthlightParticleLights::Frame particleLights;std::string particleMap;
     std::string equipmentMap;NorthlightEquipmentLights::CaptureBudget equipmentCapture;
     NorthlightLocalLightTrace::InputHash equipmentBankAudit,equipmentDrawAudit;
+    NorthlightLocalLightSelection::EmitterLighting emitterLighting;
     NorthlightLocalLightSelection::Tracker localLightTracker;std::string localLightMap;V localLightCamera;int64_t localLightQpc=0;double localSelectUsSum=0,localSelectUsMax=0;unsigned localSelectFrames=0;
     unsigned parityFrame=0;
     DWORD visualTime()const{
@@ -3015,7 +3016,7 @@ public:
     }
     using NativeLightDraw=HRESULT(*)(void*,const NorthlightEffectCoverage::NativePixel*,IDirect3DPixelShader9*);
     using NativeLightPaint=HRESULT(*)(void*,void*,NativeLightDraw);
-    template<class Draw> HRESULT nativeLocalDraw(unsigned rendererFrame,IDirect3DSurface9* mainDepth,Draw submit,void* paintContext,NativeLightPaint paint,bool prepared,const NorthlightNativePOM* pom,IDirect3DVertexShader9* materialSource,const NorthlightNativeDisplacement* displacement,const NorthlightEffectCoverage::NativePixel* coverage){
+    template<class Draw> HRESULT nativeLocalDraw(unsigned rendererFrame,IDirect3DSurface9* mainDepth,Draw submit,void* paintContext,NativeLightPaint paint,bool prepared,const NorthlightNativePOM* pom,IDirect3DVertexShader9* materialSource,const NorthlightNativeDisplacement* displacement,const NorthlightEffectCoverage::NativePixel* coverage,bool hdrSurface=false){
         const bool nativeTelemetry=profileSampled();
         if(prepared&&!pom&&!displacement&&!gpuNormalDiagnosticRequested){if(nativeTelemetry)++nativeDirectPreparedBypass;return submit();}
         if(!pipelineActive||!effects.shadows||!quality.localLights||!quality.localLightLimit||!hasContext()||!active)return submit();
@@ -3233,7 +3234,7 @@ public:
         const auto before=nativeDirectRenderer->draws,multiBefore=nativeDirectRenderer->multiDraws,tripleBefore=nativeDirectRenderer->tripleDraws;
         auto direct=[&](const NorthlightEffectCoverage::NativePixel* provenance,IDirect3DPixelShader9* bound){
             return nativeDirectRenderer->draw(planned,vs,bound?bound:ps,ownedSubmit,
-                matched>1?&second:nullptr,pom,displacement,matched>2?&third:nullptr,provenance);
+                matched>1?&second:nullptr,pom,displacement,matched>2?&third:nullptr,provenance,hdrSurface);
         };
         const HRESULT result=paint?paint(paintContext,&direct,[](void* data,const auto* provenance,auto* bound){
             return (*static_cast<decltype(direct)*>(data))(provenance,bound);
@@ -4958,7 +4959,7 @@ public:
 #ifdef NORTHLIGHT_WATER
                 ,const std::function<bool(const WaterHostCausticResources*,IDirect3DTexture9*&)>& prepareHdrWater={}
 #endif
-                ){
+                ,float hdrLightBoost=0.f){
         if(updateFrame)++updateFrame->n[Updates::WorldCalls];
         if(debug==NorthlightEffectSwitches::NormalsView||debug==NorthlightEffectSwitches::SsaoView){
             lastRenderDebug=debug;shadowsComposited=false;fogGeometryReady=false;gpuDiagnosticFrame=false;
@@ -5245,6 +5246,8 @@ public:
         skipReason="draw";
         // Point shadows use this frame's selected/faded direct-light sources, in daylight too.
         if(jobs)replayJobs_.wait(atmosphereDone);else atmosphereWork(atmosphere,nearZ,w,h,debug);
+        emitterLighting=NorthlightLocalLightSelection::EmitterLighting(hdrMode?hdrLightBoost:0.f);
+        if(hdrMode)emitterLighting.apply(atmosphere.lights);
         if(NorthlightLocalLightTrace::auditInputs())logLocalLightInputs(rendererFrame,geometryReady);
         bucket(NorthlightEffectsBuckets::Selection); // Atmosphere work/join precedes the point-shadow pass.
         // With no geometry, no upload/cascade mark closes the world setup.
@@ -5320,7 +5323,7 @@ public:
         recordFrameLocalSources(localLights,diagnosticCapture);
         const auto& volumePalette=paletteFrameValid?framePalette:celestialProfiles.fallback;
         auto& cf=atmosphere.cf;
-        prepareAtmosphereConstants(c,wx,cf,lampGains,debug);
+        prepareAtmosphereConstants(c,wx,cf,lampGains,debug,hdrMode);
         // The next frame's spell constants can fit while this frame's remaining
         // GPU passes are submitted. Publish before any reader or return.
         NorthlightSpellFog::Frame spellRaw;const bool spellWanted=quality.spellFog&&effects.fog&&regionalFog.field()&&debug==0&&atmosphere.spellValid;
@@ -5409,7 +5412,7 @@ public:
                 if(!volume)return nullptr;
                 bindFogActorSource(source,fogActorFor(source),geometryReady&&applyDirectionalShadows,actorTilesWideCurrent[source],
                                    neutralMatrix,c,textures[5],fogSource);
-                c[21][1]=fogGainFor(source);c[21][2]=hdrMode?64.f:source==0?NorthlightSunHue::SunForwardCap:NorthlightSunHue::MoonForwardCap;
+                c[21][1]=fogGainFor(source);c[21][2]=NorthlightAtmosphere::scatterCeiling(hdrMode,source==0?NorthlightSunHue::SunForwardCap:NorthlightSunHue::MoonForwardCap);
                 fogSource.ambientOnly=NorthlightFogAmbient::eligible(rgb.data(),c[21][1]);
                 return c[21];
             });
@@ -5420,8 +5423,12 @@ public:
         const bool lightingNeeded=requirements.lighting;
         const bool wantsPrelit=(layers.prelit||layers.authored||(waterDiffuse&&requirements.probes&&quality.giPrelitMix))&&lightingNeeded&&
             ((requirements.probes&&quality.giPrelitMix)||(geometryReady&&applyDirectionalShadows&&(sourceActive[0]||sourceActive[1])));
+        // The composite already decodes the native colour for lighting.
+        // Reuse it for an encoded float base. FP16 textures cannot rely on
+        // hardware sRGB sampling, and need no separate linear scene pass.
+        const bool inlineFloat=hdrMode&&hdrBaseEncoded&&fmt==D3DFMT_A16B16G16R16F;
         const NorthlightWorldScreenLighting::FrameInput lightingFrame{
-            w,h,wantsPrelit,materialOcclusion!=nullptr,materialOcclusionDistance,hdrMode&&hdrSkyBase,atmosphere.imported.valid
+            w,h,wantsPrelit,materialOcclusion!=nullptr,materialOcclusionDistance,hdrMode&&hdrSkyBase,atmosphere.imported.valid,inlineFloat
         };
         const bool prelitDaylightCurrent=screenLighting.prepareFrame(d,lightingFrame,[&]{
             const auto budget=NorthlightGeometryMemory::defaultTargetBudget();
@@ -5527,7 +5534,7 @@ public:
                                  [&](int source,bool first){setSource(source,first,true);},fogVolumeVariant,
                                  [&](int source){return directionFor(source,true);},fogResult))return false;
         const NorthlightWorldComposite::Input compositeInputs{
-            targetSurface,w,h,fmt,hdrMode,hdrBaseEncoded,lightingNeeded,fogResult.active,currentLocalLighting,
+            targetSurface,w,h,fmt,hdrMode,hdrBaseEncoded&&!inlineFloat,lightingNeeded,fogResult.active,currentLocalLighting,
             effectEmission,prelitDaylightCurrent,layers,material,haze.haze,uploadedFog,
             foldScene,hdrBase,screenFallbacks.dither(),screenFallbacks.zero(),history.produced().light.texture,
             fogResult.image.texture?fogResult.image.texture:screenFallbacks.ao(),screenLighting.raw().texture,effectCoverage,materialOcclusion,

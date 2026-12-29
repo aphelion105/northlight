@@ -6,7 +6,7 @@ layout(location = 11) flat in uint vDrawIndex;
 layout(set = 2, binding = 0) uniform sampler2D bindlessTextures[];
 #ifdef AURORA_REPAIRED_MASK
 layout(set = 4, binding = 0) uniform sampler2D authoredMask;
-#ifndef AURORA_ANGULAR_LINEAR
+#if !defined(AURORA_ANGULAR_LINEAR) && !defined(AURORA_HDR_EXCESS)
 layout(depth_less) out float gl_FragDepth;
 #endif
 #endif

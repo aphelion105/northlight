@@ -14,10 +14,10 @@ from world_scene_builder import array, blp_mips, decode_blp, string, unpack
 
 FILE = 'northlight-emission.bin'
 GLOW, LIGHTNING, SKY_LIGHTNING = 1, 2, 4
-LUMINOUS = re.compile(r'flame|fire|candle|lightning|electric|spark|glow|lava|energy|beam|rune', re.I)
+LUMINOUS = re.compile(r'flame|fire|candle|torch|brazier|lantern|(?<!c)lamp|lightning|electric|spark|glow|lava|energy|beam|rune', re.I)
 BOLT = re.compile(r'lightning|thunderbolt|thunderstrike|thunderflash|stormflash|electricarc', re.I)
 SKY_FLASH = re.compile(BOLT.pattern+r'|meteor.*flash', re.I)
-NONLIGHT = re.compile(r'smoke|cloud|mist|dust|black32|shadow|blood', re.I)
+NONLIGHT = re.compile(r'smoke|cloud|mist|dust|black32|shadow|blood|wood|handle|banner', re.I)
 
 
 def fnv(data):

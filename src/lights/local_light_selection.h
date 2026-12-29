@@ -99,6 +99,25 @@ struct Selection {
         return b; // All unused shader slots must be zero, including partial batches.
     }
 };
+// Only change the light delivered to the shader. Matching native lights,
+// ranking shadow casters and tracking fades require the original source.
+inline bool emissive(const NorthlightLocalLights::Light& light){
+    using namespace NorthlightLocalLights;
+    if(light.flags&(Flash|NightOnly|Moonwell))return false;
+    return light.kind==2 || light.kind==3 || (light.flags&GlassEmitter)!=0;
+}
+struct EmitterLighting {
+    float scale=1.f;
+    EmitterLighting()=default;
+    explicit EmitterLighting(float ev):scale(std::exp2(ev)){}
+    void write(float* rgb,const NorthlightLocalLights::Light& source)const{
+        const float gain=emissive(source)?scale:1.f;
+        for(unsigned k=0;k<3;++k)rgb[k]=source.diffuse[k]*gain;
+    }
+    void apply(Selection& lights)const{
+        for(unsigned i=0;i<lights.count;++i)write(lights.color[i].data(),lights.sources[i]);
+    }
+};
 // `limit` (northlight-quality.ini LocalLightLimit, clamped to Capacity) keeps the closest lights;
 // Limit (32) selects exactly what 0.3.136..0.3.139 did.
 inline Selection select(const std::vector<NorthlightLocalLights::Light>& lights,const float* camera,unsigned limit=Limit,WindowSources windows={}){

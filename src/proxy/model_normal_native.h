@@ -20,6 +20,12 @@ class NorthlightNativeModelNormals {
     std::unordered_map<IDirect3DVertexShader9*,Vertex> vertices;
     std::unordered_map<IDirect3DPixelShader9*,Pixel> pixels;
     // Sources are retained; unordered_map rehash preserves entry addresses.
+    using VS=IDirect3DVertexShader9;
+    void* shaderOwner=nullptr;
+    VS* (*sceneProgram)(void*,VS*,VS*,VS*)=nullptr;
+    VS* selected(VS* original,VS* source,VS* program)const{
+        return sceneProgram&&program?sceneProgram(shaderOwner,original,source,program):program;
+    }
     Vertex* recentVertex=nullptr;Pixel* recentPixel=nullptr;
     IDirect3DSurface9* describedColor=nullptr;D3DSURFACE_DESC colorDescription{};
     IDirect3DSurface9* sceneDepth=nullptr;
@@ -116,6 +122,9 @@ public:
     // The active factory may promise to restore a shader after submit returns.
     enum PairProof:unsigned {PairValid=1,OuterRestoresVertex=2,OuterRestoresPixel=4};
     struct Result {HRESULT hr=D3D_OK;bool probed=false,written=false;};
+    void setSceneProgram(void* context,VS* (*select)(void*,VS*,VS*,VS*)){
+        shaderOwner=context;sceneProgram=select;
+    }
     void setRasterStateSource(void* context,bool(*reader)(void*,const D3DRENDERSTATETYPE*,unsigned,DWORD*)){rasterContext=context;rasterReader=context==d?reader:nullptr;}
     void setEmptyTargetSource(void* context,bool(*reader)(void*)){targetContext=context;emptyTargets=context==d?reader:nullptr;}
     explicit NorthlightNativeModelNormals(IDirect3DDevice9* device):d(device){
@@ -156,7 +165,7 @@ public:
            (!known(D3DRS_ZFUNC,D3DCMP_LESS)&&!known(D3DRS_ZFUNC,D3DCMP_LESSEQUAL)))return false;
         const unsigned used=recentVertex->semantics|recentPixel->semantics;
         unsigned semantic=0;while(semantic<8&&(used&(1u<<semantic)))++semantic;
-        return semantic<8&&recentVertex->shader[semantic]==pair.installedVertex&&
+        return semantic<8&&selected(original,recentVertex->source,recentVertex->shader[semantic])==pair.installedVertex&&
            recentPixel->normal[semantic][0]==pair.installedPixel;
     }
     // Resolve only the already compiled variant that draw() would choose
@@ -186,7 +195,7 @@ public:
         while(semantic<8&&((v->semantics|p->semantics)&(1u<<semantic)))++semantic;
         if(semantic==8||!v->shader[semantic]||!p->normal[semantic][0]||
            (hybridWarmup.count()&&std::max(v->ready[semantic],p->ready[semantic][0])>frameTime))return false;
-        out.vertex=v->shader[semantic];out.pixel=p->normal[semantic][0];
+        out.vertex=selected(in.original,v->source,v->shader[semantic]);out.pixel=p->normal[semantic][0];
         return true;
     }
     void noteHeldModel(HRESULT hr){
@@ -338,6 +347,9 @@ public:
                 retry([&]{return d->SetViewport(&vp);});
         };
         bool touchedTarget=false,touchedMask=false,touchedVS=false,touchedPS=false;
+        // Use the identical physical program for drawing, continuing a
+        // material batch and checking the retained normal pair.
+        if(receiver&&!terrain)vs=selected(original,v->source,vs);
         // Only a warm game pair is retained. The shader caches own both
         // originals throughout this call, including an immediate rebind.
         const bool repeat=transition&&warm&&proof==PairValid&&boundVS==original&&mask==15;

@@ -139,6 +139,7 @@ struct Base {
  struct{bool active=false,dxvk=false,stream=false,nativeOutput=false;D3DPRESENT_PARAMETERS logical{};}hdr;
  bool hdrUiPhase=false,hdrAtUiBoundary=false,hdrSkyReplaying=false,backendX86Dxvk32=false;
  IDirect3DSurface9* hdrLegacyBack=nullptr;
+    IDirect3DSurface9* hdrWorldBack()const{return hdrLegacyBack;}
  struct WaterState{bool bound=false;bool isMrtBound()const{return bound;}}waterStorage;WaterState* water=&waterStorage;
  struct {bool sky=true,blob=false;}drawGates;
  bool streamStats=false,nativeLocalDomain=false,terrain=false,debugMode=false;

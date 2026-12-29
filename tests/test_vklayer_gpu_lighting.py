@@ -630,7 +630,7 @@ hdr_layer, hdr_cache = private_layer('hdr-lamp')
     '[Renderer]\nHDRPipelineVersion=2\nExperimentalHDR=1\nHDRExposureMode=Manual\nHDRExposure=-2\n'
     'HDRBloomStrength=0\nHDRPaperWhite=80\nHDRLegacyExpansion=0\n', encoding='ascii')
 hdr_cases = dict(lamp_options, directory=hdr_layer,
-                 test_env={'NORTHLIGHT_VKLAYER_EVIDENCE': 'Hdr', 'NORTHLIGHT_TEST_HDR_LIGHTING': '1'})
+                 test_env={'NORTHLIGHT_VKLAYER_EVIDENCE': '0', 'NORTHLIGHT_TEST_HDR_LIGHTING': '1'})
 hdr_base, base_log = run(3, catalogue_lamps=0, **hdr_cases)
 hdr_lit, hdr_log = run(3, catalogue_lamps=1, **hdr_cases)
 assert 'HDR fixture linearLighting=0 output=1' in base_log, base_log[-1200:]
@@ -642,6 +642,51 @@ assert max(max(p[:3]) for row in hdr_base for p in row) <= 65
 hdr_pixels = sum(r > 70 and r > max(b, g) for row in hdr_lit for b, g, r, _ in row)
 assert 20 < hdr_pixels < W*H//3, hdr_pixels
 print(f'Vulkan HDR local light above reference white on {hdr_pixels} receiver pixels')
+# Same draw and same 8-bit back buffer. Only a recognised shader pair can
+# recover the native 1.7 red channel before tone mapping at -2 EV.
+native_shaders = manifest_shaders('hdr-native', original +
+    b'record 00001111222233334444555566667777 pixel ps_3_0 quad.frag.spv\nname Combiners_Mod:0\n')
+native_options = dict(hdr_cases, test_env=dict(hdr_cases['test_env'], NORTHLIGHT_TEST_HDR_OPAQUE='1'))
+clipped, _ = run(3, catalogue_lamps=0, **native_options)
+native, native_log = run(3, catalogue_lamps=0, shaders_dir=native_shaders, **native_options)
+assert 'HDR opaque replay draws=' in native_log, native_log[-2000:]
+assert max(p[2] for row in clipped for p in row) <= 65
+assert all(a[3] == b[3] for row, control in zip(native, clipped) for a, b in zip(row, control))
+over_white = sum(a[2] > 160 and b[2] <= 65 for row, control in zip(native, clipped) for a,b in zip(row, control))
+assert 0 < over_white < W*H//8, (over_white, max(p[2] for row in native for p in row))
+print(f'Vulkan native HDR recovered {over_white} over-white pixels with legacy expansion and lamps off')
+# The matched AO composite used to saturate every pixel, including identity
+# visibility. Keep the recovered source above diffuse white through AO.
+occluded, ao_log = run(3, catalogue_lamps=0, shaders_dir=native_shaders,
+                       **dict(native_options, ao_strength=100, ao_method=3, ao_quality=1))
+assert 'CONTACTAO path=matched method=3 quality=1' in ao_log, ao_log[-1200:]
+assert sum(p[2] > 160 for row in occluded for p in row) >= over_white//2
+assert all(a[3] == b[3] for row, control in zip(native, occluded) for a,b in zip(row,control))
+# Match the bytecode and the declared stock family independently. Labelling
+# an unlit program as lit (or vice versa) must leave its 8-bit result intact.
+for material, perm in (('material', 1), ('self', 0)):
+    variants = []
+    for declared in (1-perm, perm):
+        record = original.replace(b'name Diffuse_T1:0', f'name Diffuse_T1:{declared}'.encode('ascii'))
+        folder = manifest_shaders(f'hdr-{material}-{declared}', record +
+            b'record 00001111222233334444555566667779 vertex vs_3_0 hdr-cover.vert.spv\nname Diffuse_T1:0\n'
+            b'record 00001111222233334444555566667778 pixel ps_3_0 hdr-surface.frag.spv\nname Combiners_Mod:0\n')
+        copy2(folder / f'hdr-{material}.vert.spv', folder / 'model.vert.spv')
+        options = dict(hdr_cases, test_env=dict(hdr_cases['test_env'], NORTHLIGHT_TEST_HDR_MATERIAL='1'))
+        image, log = run(3, catalogue_lamps=0, shaders_dir=folder, **options)
+        assert ('HDR material replay draws=' in log) == (perm == declared), (material, declared, log[-1600:])
+        variants.append(image)
+        if material == 'self' and perm == declared:
+            options['test_env']['NORTHLIGHT_TEST_HDR_COVER'] = '1'
+            covered, covered_log = run(3, catalogue_lamps=0, shaders_dir=folder, **options)
+            assert 'HDR material replay draws=' in covered_log and max(p[2] for row in covered for p in row) <= 65
+    stock, restored = variants
+    hot = sum(b[2] > 100 and a[2] <= 65 for x, y in zip(stock, restored) for a, b in zip(x, y))
+    assert 0 < hot < W*H//8, (material, hot, max(p[2] for row in restored for p in row))
+    errors = [(a, b) for x, y in zip(stock, restored) for a, b in zip(x, y)
+              if a[3] != b[3] or max(abs(a[c]-b[c]) for c in (0, 1)) > 1]
+    assert not errors, (material, len(errors), errors[:5])
+    print(f'Vulkan {material} recovered {hot} HDR pixels with unchanged alpha and unlit channels')
 ao_lamp_options = dict(lamp_options, ao_strength=100)
 no_token = dict(LocalLights=1, LocalLightLimit=64, EquipmentLights=1, AttachedLightShadows=1, AttachedShadowInner=50, PointShadows=1,
                 PointShadowLimit=4, PointShadowDistance=48, PointShadowRefreshMs=0, PointShadowFacesPerFrame=1,
@@ -765,9 +810,16 @@ assert final[:SKY_ROWS] == plain[:SKY_ROWS], 'catalogue lamp lit the sky'
 assert all(px[3] == ref[3] for row, control in zip(final, plain) for px, ref in zip(row, control))
 assert all(x < W//2 for row, control in zip(final, plain) for x, (px, ref) in enumerate(zip(row, control)) if px[0] > ref[0] + 4), 'blue light beyond its lamp'
 assert all(x >= W//3 for row, control in zip(final, plain) for x, (px, ref) in enumerate(zip(row, control)) if px[2] > ref[2] + 4), 'red light beyond its lamp'
-composite_timing = [l for l in final_log.splitlines() if 'EFFECTS gpu ms per pass' in l][-1]
-composite_names = [part.rsplit(' ', 1)[0].strip() for part in composite_timing.split(': ', 1)[1].split(', ')]
-assert composite_names.index('pre-ao copy') < composite_names.index('world composite') < composite_names.index('ao shadowed copy'), composite_names
+def composite_passes(log):
+    timing = [line for line in log.splitlines() if 'EFFECTS gpu ms per pass' in line][-1]
+    return [part.rsplit(' ', 1)[0].strip() for part in timing.split(': ', 1)[1].split(', ')]
+
+
+composite_names = composite_passes(final_log)
+assert composite_names.index('pre-ao copy') < composite_names.index('world composite'), composite_names
+assert 'ao shadowed copy' not in composite_names, composite_names
+ao_names = composite_passes(ao_final_log)
+assert ao_names.index('pre-ao copy') < ao_names.index('world composite') < ao_names.index('ao shadowed copy'), ao_names
 assert sum(px[2] > ref[2] + 4 for row, control in zip(final_one, plain) for px, ref in zip(row, control)) > 20
 assert all(px[0] <= ref[0] + 4 for row, control in zip(final_one, plain) for px, ref in zip(row, control)), 'limit 1 lit the blue lamp'
 ao_red = sum(px[2] > ref[2] + 4 for row, control in zip(ao_final, ao_plain) for px, ref in zip(row, control))

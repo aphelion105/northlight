@@ -44,7 +44,8 @@ void main() {
     if (amount.r < 1e-5 || sum < 1e-3) discard;
     vec3 scattered = hdrDecode(regs.c[18].rgb) * 0.35;
     vec3 direct = (regs.c[17].rgb * amount.g + regs.c[107].rgb * amount.b) * hdrDecode(regs.c[29].rgb) * (1.2 / sum);
-    direct *= 0.38 / (0.38 + max(direct.r, max(direct.g, direct.b)));
+    float cap = regs.c[19].z > 0.0 ? regs.c[19].z : 0.38;
+    direct *= cap / (cap + max(direct.r, max(direct.g, direct.b)));
     float opacity = clamp(amount.r / sum, 0.0, 1.0);
     vec4 medium = vec4(scattered * opacity + direct, opacity);
     if (regs.c[32].x > 0.5) {

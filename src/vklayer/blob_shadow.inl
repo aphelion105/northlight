@@ -128,6 +128,7 @@ void blobPlace(Device* dev,blobshadow::State& s,VkDescriptorSet set,uint64_t key
         if(image!=s.images.end()&&image->second.verdict==1)s.decalViews.insert(imageView);
     }
     if(type!=VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER&&type!=VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE)return;
+    if(set==dev->skyTextures.starSet)dev->skyTextures.starSet=VK_NULL_HANDLE;
     if(view!=dev->views.end()&&blobTracked(dev,s,view->second.image))s.placed[set][key]=view->second.image;
     else if(const auto found=s.placed.find(set);found!=s.placed.end())found->second.erase(key);
 }
@@ -145,6 +146,7 @@ void blobDescriptors(Device* dev,uint32_t count,const VkWriteDescriptorSet* writ
     }
     for(uint32_t n=0;n<copies;++n){
         const auto& c=sources[n];
+        if(c.dstSet==dev->skyTextures.starSet)dev->skyTextures.starSet=VK_NULL_HANDLE;
         for(uint32_t i=0;i<c.descriptorCount;++i){
             const auto from=blobshadow::key(c.srcBinding,c.srcArrayElement+i),to=blobshadow::key(c.dstBinding,c.dstArrayElement+i);
             VkImage image=VK_NULL_HANDLE;

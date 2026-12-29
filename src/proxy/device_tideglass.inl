@@ -90,8 +90,8 @@
 
     bool legacyTideglassTarget(){
         IDirect3DSurface9* target=nullptr;
-        if(ext->peekRenderTarget(0,target))return target==hdrLegacyBack;
-        const bool legacy=SUCCEEDED(ext->GetRenderTarget(0,&target))&&target==hdrLegacyBack;
+        if(ext->peekRenderTarget(0,target))return target==hdrWorldBack();
+        const bool legacy=SUCCEEDED(ext->GetRenderTarget(0,&target))&&target==hdrWorldBack();
         drop(target);
         return legacy;
     }

@@ -1331,6 +1331,18 @@ def present_timing(lines, phases, *, foreground):
     return report, samples
 
 
+def renderer_output_profile(text, hdr):
+    """Select output in the staged copy without resetting paper white, peak or unrelated settings."""
+    section = re.compile(r'(?ims)^\[Renderer\][ \t]*(?:\r?\n|\Z)(.*?)(?=^\[|\Z)')
+    if len(section.findall(text)) != 1:
+        raise ValueError('The renderer profile needs one [Renderer] section')
+    def select(match):
+        other = re.sub(r'(?im)^[ \t]*(?:HDRPipelineVersion|SettingsOverlay|ExperimentalHDR)[ \t]*=[^\r\n]*(?:\r?\n|$)',
+                       '', match[1])
+        return f'[Renderer]\nHDRPipelineVersion=2\nSettingsOverlay=0\nExperimentalHDR={int(hdr)}\n' + other
+    return section.sub(select, text)
+
+
 def stage(args, scene, client, report):
     game, launch_flag, _ = CASES[args.case]
     haze_strength = getattr(args, 'horizon_haze', None)
@@ -1490,6 +1502,13 @@ def stage(args, scene, client, report):
             shutil.copyfile(source, target)
             inputs[relative.as_posix()] = live.digest(target)
 
+    if args.case in ('x64-vklayer', 'x64-d3d11') and (
+            getattr(args, 'require_hdr', False) or getattr(args, 'require_sdr', False)):
+        # Both integrations read renderer settings beside the executable.
+        renderer = client / 'northlight-renderer.ini'
+        text = renderer.read_text(encoding='utf-8-sig') if renderer.is_file() else '[Renderer]\n'
+        renderer.write_text(renderer_output_profile(text, getattr(args, 'require_hdr', False)), encoding='utf-8')
+        inputs[renderer.name] = live.digest(renderer)
     quality_file = Path('northlight-quality.ini')
     spell_fog = getattr(args, 'stock_spell_fog', None) if args.case == 'x64-vklayer' else None
     shared_layer = args.case == 'x64-vklayer' and (
@@ -1516,7 +1535,8 @@ def stage(args, scene, client, report):
         if mode := getattr(args, 'engine_mode', None):
             config += f'EngineMode={mode}\n'
             report['engine_mode'] = mode
-        hdr = args.case.endswith('-hdr') or (dxvk and getattr(args, 'dxvk_hdr', False))
+        hdr = (args.case.endswith('-hdr') or (dxvk and getattr(args, 'dxvk_hdr', False)) or
+               (args.case in NATIVE_PROXY_CASES and getattr(args, 'require_hdr', False)))
         config += f'ExperimentalHDR={int(hdr)}\n'
         if args.case in NATIVE_PROXY_CASES:
             config += 'Backend=native\nNativeHDROn12=0\nHDRColorSpace=1\n'
@@ -1845,6 +1865,14 @@ def d3d9_water_evidence(output, lines, scene):
     return {'water_core': core, 'tideglass_witness': witness}
 
 
+def fp16_game_scene(lines):
+    # A reset invalidates all preceding format observations.
+    latest = next((i for i in reversed(range(len(lines))) if lines[i].startswith('HDR native scene storage=')), None)
+    if latest is None or 'storage=encoded-fp16 ' not in lines[latest]:
+        return False
+    return any('HDR boundary ' in line and 'sceneFormat=113' in line for line in lines[latest:])
+
+
 def backend_evidence(args, output, scene=None):
     lines = live.log_lines(output / live.LOG)
     if mode := getattr(args, 'engine_mode', None):
@@ -2033,7 +2061,8 @@ def backend_evidence(args, output, scene=None):
                 'blob_shadow_attenuated': any('Northlight D3D11 native round ground shadow control mode=attenuated' in line for line in passes),
                 'blob_shadow_disabled': any('Northlight D3D11 native round ground shadow control mode=disabled' in line for line in passes),
                 'menu_weather': backdrop,
-                'hdr_output': next((line for line in passes if 'FP16 scRGB presentation active' in line or
+                'hdr_scene_fp16': any('FP16 HDR world processed' in line for line in passes),
+                'hdr_output': next((line for line in reversed(passes) if 'FP16 scRGB presentation active' in line or
                                     'HDR requested, output is SDR' in line), '')}
     active = any(line.startswith('D3D9 device wrapped.') for line in lines)
     hdr = any(line.startswith('HDR experimental requested=1 active=1 ') for line in lines)
@@ -2076,6 +2105,9 @@ def backend_evidence(args, output, scene=None):
             if not marker or not re.search(surface, swapchain):
                 raise ValueError('Expected the final DXVK swapchain to use FP16 scRGB')
             evidence['hdr_output'] = 'FP16 scRGB'
+            evidence['hdr_scene_fp16'] = fp16_game_scene(lines)
+            if getattr(args, 'require_hdr', False) and not evidence['hdr_scene_fp16']:
+                raise ValueError('Expected an FP16 game scene in addition to the DXVK scRGB swapchain')
         return evidence
     if CASES[args.case][1] == '-vulkan':
         haze_strength = getattr(args, 'horizon_haze', None)
@@ -2111,6 +2143,14 @@ def backend_evidence(args, output, scene=None):
                                                    color_space=int(wsi[4]), scrgb=bool(int(wsi[5])), result=int(wsi[6]))
             if getattr(args, 'private_adapter_probe', None) and (not wsi or int(wsi[6]) != 0):
                 raise ValueError('The stock renderer did not present on its native Vulkan swapchain')
+            if wsi and wsi[5] == '1' and int(wsi[6]) == 0:
+                result['hdr_output'] = 'FP16 scRGB'
+            if getattr(args, 'require_sdr', False) and (not wsi or wsi[5] != '0' or int(wsi[6]) != 0):
+                raise ValueError('Expected a Vulkan layer SDR present')
+            world = next((line for line in reversed(layer) if 'HDR stock world ' in line), '')
+            result['hdr_scene_fp16'] = 'storage=fp16' in world
+            if getattr(args, 'require_hdr', False) and not (result.get('hdr_output') and result['hdr_scene_fp16']):
+                raise ValueError('Expected a Vulkan layer FP16 world and a completed scRGB present')
             if advertised:
                 result['layer_wsi_formats'] = dict(count=int(advertised[1]), app_color_space_extension=bool(int(advertised[2])),
                                                    scrgb_advertised=bool(int(advertised[3])))
@@ -2257,7 +2297,8 @@ def backend_evidence(args, output, scene=None):
             world = disabled or next((line for line in layer if 'EFFECTHOST frame over colour view ' in line and 'ok=1' in line), None)
             if not world or any('a pass could not be recorded' in line for line in layer):
                 raise ValueError('The Vulkan layer did not record a successful world pass')
-            if not any(f'SHOT wrote {args.resolution} world target' in line for line in layer):
+            if getattr(args, 'capture_frame', True) and not any(
+                    f'SHOT wrote {args.resolution} world target' in line for line in layer):
                 raise ValueError('Missing completed Vulkan world snapshot in the layer log')
             if haze_strength is not None:
                 profiles = [line.split() for line in layer if re.search(r'CONTACTAO settings:', line)]
@@ -2352,9 +2393,19 @@ def backend_evidence(args, output, scene=None):
         present = next((line for line in lines if line.startswith('HDR native DXGI Present ') and
                         'HDR10' in line and 'D3D9 CPU readback' in line), None)
         stream = any(line.startswith('CSTREAM active ') and ' frameSkip=0 ' in line for line in lines)
-        if not (active and backend and stream) or hdr != args.case.endswith('-hdr') or (hdr and not present):
+        require_hdr = getattr(args, 'require_hdr', False)
+        occluded = next((line for line in lines if line.startswith('HDR native DXGI Occluded ') and
+                         'HDR10' in line and 'D3D9 CPU readback' in line), None)
+        private_transfer = getattr(args, 'desktop', None) == 'private' and occluded
+        if (not (active and backend and stream) or hdr != (args.case.endswith('-hdr') or require_hdr)
+                or (hdr and not (present or private_transfer))):
             raise ValueError('Expected the classic system D3D9 renderer with every-frame submission')
-        return {'renderer_active': active, 'backend': backend, 'hdr_present': present, **water}
+        evidence = {'renderer_active': active, 'backend': backend, 'hdr_present': present, **water}
+        if hdr:
+            evidence.update(hdr_output='HDR10', hdr_scene_fp16=fp16_game_scene(lines), hdr_occluded=occluded)
+            if require_hdr and not evidence['hdr_scene_fp16']:
+                raise ValueError('Expected an FP16 game scene in addition to the native HDR10 swapchain')
+        return evidence
     if args.case.startswith('native-'):
         if 'NORTHLIGHT native client: D3D9 factory attached' not in lines:
             raise ValueError('The source-linked client did not attach its D3D9 factory')
@@ -2586,7 +2637,7 @@ def measure(args, scene, output, client, report):
     game, launch_flag, window_class = CASES[args.case]
     world, count = SCENES[scene]
     menu_weather = getattr(args, 'menu_weather', False)
-    menu_race = {'human': 1, 'dwarf': 3, 'night-elf': 4}.get(getattr(args, 'menu_backdrop', None))
+    menu_race = {'human': 1, 'orc': 2, 'dwarf': 3, 'night-elf': 4}.get(getattr(args, 'menu_backdrop', None))
     if menu_weather:
         menu_race = 3
     command = [sys.executable, '-u', fixture.__file__, '--auth-port', '0', '--scene', world, *server_mode(args)]
@@ -2865,6 +2916,11 @@ def measure(args, scene, output, client, report):
         spawned = armed = command_capture = False
         menu_ready_at = None
         login_start = start
+        wait_shader = private and args.case == 'x64-d3d11'
+        if wait_shader:
+            # Compiling the first D3D11 shader set can outlast the login
+            # delay. A subsequent Enter cannot replace missing keystrokes.
+            login_start += min(40, max(0, args.timeout - 45))
         if private_native and not scripted_login:
             # A cold linked client can create its window long before the login form.
             login_start += min(48, args.timeout - 42)
@@ -2883,8 +2939,8 @@ def measure(args, scene, output, client, report):
                     menu_start_ns = fixture.benchmark_clock_ns()
                 if menu_end_ns is None and now >= menu_ready_at - 2:
                     menu_end_ns = fixture.benchmark_clock_ns()
-                    if args.case == 'x64-d3d11' and getattr(args, 'capture_frame', False) and not (output / 'capture.request').exists():
-                        (output / 'capture.request').touch()
+                    if args.case == 'x64-d3d11' and getattr(args, 'capture_frame', False):
+                        (output / 'menu.request').touch()
                     elif screenshot and hwnd and args.case in ('x64-vklayer', 'x64-dxvk') and menu_shot_after_ns is None:
                         menu_shot_after_ns = time.time_ns()
                         user.PostMessageW(hwnd, 0x0100, 0x2C, 0)
@@ -2895,6 +2951,11 @@ def measure(args, scene, output, client, report):
                             client / 'Screenshots', output / 'menu-screenshots', output / 'menu-screenshot.png',
                             args.resolution, menu_shot_after_ns)
                         menu_shot_moved = True
+                if screenshot and now >= menu_ready_at and not menu_shot_moved:
+                    if now >= menu_ready_at + 8:
+                        raise ValueError('The client did not save a character selection screenshot before world entry')
+                    time.sleep(0.05)
+                    continue
             if private_native and not spawned and any('GlueXML is modified or corrupt' in line
                                                       for line in live.log_lines(client / 'Logs/GlueXML.log')):
                 raise ValueError('The linked client rejected the staged interface. Use --data with the original archives for this locale.')
@@ -2913,6 +2974,11 @@ def measure(args, scene, output, client, report):
                 if scripted_login and 'REALM_LIST_SENT' in events and not report.get('private_input_focus'):
                     report['private_input_focus'] = desktop.focus_window(hwnd)
                 if desktop and not scripted_login and 'login' not in actions:
+                    if wait_shader and any('Northlight D3D11 shader warm-up passed=' in line
+                                           for line in live.log_lines(client / 'ReShade.log')):
+                        wait_shader = False
+                        report['private_shader_ready'] = now - start
+                        login_start = min(login_start, max(start, now - 5))
                     if private_native and 'private_glue_ready' not in report and any(
                         'OnFrameScriptInitialized (glue state)' in line
                         for line in live.log_lines(client / 'Logs' / 'Extensions.log')
@@ -3184,6 +3250,7 @@ def write_runtime(output, report):
         runtime['effects']['WeatherLens'] = any(backend.get(key) for key in ('rain_lens', 'snow_lens', 'snow_frost', 'sand_lens'))
         runtime['northlight'] = ('active' if any(runtime['effects'].values())
                                  else 'inactive' if backend.get('layer_loaded') else 'unknown')
+        runtime['presentation'] = 'HDR scRGB' if backend.get('hdr_output') else 'SDR'
         if report.get('private_adapter_probe') and backend.get('layer_wsi_present', {}).get('result') == 0:
             runtime['dxvk'] = 'adapter probe only'
     if report.get('case', runtime.get('case')) == 'x64-d3d11' and report.get('backend', {}).get('renderer_active'):
@@ -3284,6 +3351,7 @@ def attempt(args, scene):
                               'left-right' if scene in ROTATING_SCENES else 'stationary',
               'msaa': args.msaa, 'locale': args.locale, 'desktop': args.desktop, 'render_profile_requested': args.render_profile,
               'dxvk_hdr_requested': getattr(args, 'dxvk_hdr', False),
+              'require_hdr': getattr(args, 'require_hdr', False),
               'effects_requested': args.effects,
               'horizon_haze_requested': getattr(args, 'horizon_haze', None),
               'spell_visual_kit': getattr(args, 'spell_visual_kit', None),
@@ -3338,6 +3406,13 @@ def attempt(args, scene):
                 if not report['spell_visual_dispatches']:
                     raise ValueError('The fixture did not send the requested spell visual')
             report['backend'] = backend_evidence(args, output, scene)
+            if args.case == 'x64-d3d11':
+                scrgb = 'FP16 scRGB presentation active' in report['backend'].get('hdr_output', '')
+                fp16 = report['backend'].get('hdr_scene_fp16', False)
+                if getattr(args, 'require_hdr', False) and not (scrgb and fp16):
+                    raise ValueError('Expected a D3D11 FP16 world and scRGB presentation')
+                if getattr(args, 'require_sdr', False) and (scrgb or fp16):
+                    raise ValueError('Expected a D3D11 SDR world and presentation')
             if args.case == 'x64-vklayer':
                 witness = 1 if getattr(args, 'require_water_reflections', False) else 6 if getattr(args, 'require_static_mirror', False) else 0
                 frame = vklayer_world_image(output / 'world.bmp', args.resolution, witness)
@@ -3364,7 +3439,9 @@ def attempt(args, scene):
                 report['backend']['fog_history_motion'] = bool(left_pixels and (right_pixels or not right))
                 report['backend']['fog_history_motion_pixels'] = {'left': left_pixels, 'right': right_pixels}
             if args.case == 'x64-d3d11' and getattr(args, 'capture_frame', False):
-                from d3d11_frame_image import compare_fog_march, verify
+                from d3d11_frame_image import compare_fog_march, verify, verify_menu
+                if getattr(args, 'menu_backdrop', None):
+                    report['menu'] = verify_menu(output, args.menu_backdrop, getattr(args, 'require_hdr', False))
                 report['frame_images'] = verify(output, args.effects != 0)
                 if args.d3d11_fog_tiles:
                     report['fog_march_comparison'] = compare_fog_march(output)
@@ -3494,6 +3571,11 @@ def main():
     parser.add_argument('--locale', help='Client locale, such as enUS, when Data holds several (default: the only one)')
     parser.add_argument('--runtime', type=Path, help='Unpacked Northlight runtime or player package')
     parser.add_argument('--backend', type=Path, help='DXVK d3d9.dll matching the client bitness, loaded directly for stock-x86')
+    output_mode = parser.add_mutually_exclusive_group()
+    output_mode.add_argument('--require-sdr', action='store_true',
+                             help='Force SDR and verify output for paired D3D11 or Vulkan layer runs')
+    output_mode.add_argument('--require-hdr', action='store_true',
+                             help='Request HDR and reject SDR fallback on D3D9, DXVK, D3D11 or the Vulkan layer')
     parser.add_argument('--dxvk-hdr', action='store_true', help='Request HDR and require an FP16 scRGB DXVK swapchain')
     parser.add_argument('--dxvk2', action='store_true', help='Use the DXVK 2 backend rules and verify a 2.x runtime')
     parser.add_argument('--private-adapter-probe', type=Path,
@@ -3618,8 +3700,8 @@ def main():
     parser.add_argument('--world-minute', type=int, choices=range(1440), default=fixture.WORLD_MINUTE,
                         metavar='0..1439', help='Frozen world clock, in minutes after midnight')
     parser.add_argument('--menu-weather', action='store_true', help='Verify dwarf-menu snow before the D3D11 world fixture')
-    parser.add_argument('--menu-backdrop', choices=('human', 'dwarf', 'night-elf'),
-                        help='Hold the selected character backdrop before entering the D3D11 world')
+    parser.add_argument('--menu-backdrop', choices=('human', 'orc', 'dwarf', 'night-elf'),
+                        help='Hold the selected character backdrop before entering the world')
     reflection = parser.add_mutually_exclusive_group()
     reflection.add_argument('--require-water-reflections', action='store_true',
                             help='Require reflected scenery in D3D11 or capture screen-space reflection hits in standalone Vulkan')
@@ -3711,6 +3793,13 @@ def main():
             parser.error('Westfall NPCs require private x86 DXVK crowd512 without Dalaran shadow checks or spell overrides')
         if not args.westfall_npcs.is_file():
             parser.error('Westfall NPCs require scene.json from forever_m2_fixture.py')
+    if args.require_sdr and args.case not in ('x64-vklayer', 'x64-d3d11'):
+        parser.error('--require-sdr requires x64-d3d11 or x64-vklayer')
+    if args.require_hdr:
+        if args.case.endswith('-dxvk'):
+            args.dxvk_hdr = True
+        elif args.case not in NATIVE_PROXY_CASES and args.case not in ('x64-vklayer', 'x64-d3d11'):
+            parser.error('--require-hdr requires a D3D9 proxy, x64-d3d11 or x64-vklayer')
     if args.dxvk_hdr and not args.case.endswith('-dxvk'):
         parser.error('--dxvk-hdr requires x86-dxvk or x64-dxvk')
     if args.dxvk2 and not args.case.endswith('-dxvk'):

@@ -86,7 +86,7 @@ struct Materials {
         bool model=false;
     };
     std::unordered_map<uint64_t,Variant> variants;
-    std::unordered_map<uint64_t,ReceiverVertex> receiverVertices;
+    std::unordered_map<uint64_t,ReceiverVertex> receiverVertices,hdrVertices,hdrNormalVertices,emissiveVertices;
     std::vector<Map> maps;
     Pass generate[2],generateModel[2];
     ComPtr<ID3D11ComputeShader> profileShader;
@@ -109,7 +109,13 @@ struct Materials {
         if (!readMaterialCache(file,[&](uint64_t key,unsigned kind,MaterialLayout layout,std::vector<char> code,NeutralTerrainCode neutral,std::vector<char> normal,std::vector<char> early){
             variants.emplace(key,Variant{kind,layout,std::move(code),std::move(normal),std::move(early),std::move(neutral),{},{},{},{},{}});
             return true;
-        },[&](uint64_t key,std::vector<char> code) {
+        },[&](MaterialVertexKind kind,uint64_t key,std::vector<char> code) {
+            if (kind!=MaterialVertexKind::Normal) {
+                auto &target=kind==MaterialVertexKind::Hdr?hdrVertices:
+                    kind==MaterialVertexKind::Emissive?emissiveVertices:hdrNormalVertices;
+                target.emplace(key,ReceiverVertex{std::move(code),{}});
+                return true;
+            }
             auto input=normalInput(code.data(),code.size());
             if (!input.empty()) {
                 auto [it,unique]=normalInputs.emplace(std::move(input),key);

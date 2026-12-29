@@ -51,20 +51,11 @@ struct WorldEmission {
         *capture=source.Get(); *output=dest.Get();
         return true;
     }
-    bool source(ID3D11Device *dev,ID3D11DeviceContext *ctx,SkyEmission &identity) {
-        for (UINT slot:{0u,1u}) {
-            ComPtr<ID3D11ShaderResourceView> view;
-            ctx->PSGetShaderResources(slot,1,&view);
-            const auto kind=identity.identify(dev,ctx,view.Get()).kind;
-            if ((kind&NorthlightEmission::Glow) && !(kind&NorthlightEmission::SkyLightning)) return true;
-        }
-        return false;
-    }
     struct NoOpacity { ID3D11PixelShader *operator()() const { return nullptr; } };
     template<class Draw,class Opacity=NoOpacity> bool draw(ID3D11Device *dev,ID3D11DeviceContext1 *ctx,Contact &renderer,
                                     ID3D11RenderTargetView *world,ID3D11DepthStencilView *worldDepth,
-                                    SkyEmission &identity,const Draw &call,Opacity lookup={},bool *nativeSquaredDraw=nullptr) {
-        if (!shader[0] || !shader[1] || !world || !worldDepth || !identity.catalog.size()) return false;
+                                    SkyEmission &identity,unsigned sampled,const Draw &call,Opacity lookup={},bool *nativeSquaredDraw=nullptr) {
+        if (!sampled || !shader[0] || !shader[1] || !world || !worldDepth || !identity.catalog.size()) return false;
         ComPtr<ID3D11BlendState> blend;
         float factor[4]; UINT sampleMask;
         ctx->OMGetBlendState(&blend,factor,&sampleMask);
@@ -93,7 +84,7 @@ struct WorldEmission {
         if (FAILED(target.As(&tex))) return false;
         D3D11_TEXTURE2D_DESC next{}; tex->GetDesc(&next);
         constexpr auto fmt=DXGI_FORMAT_R16G16B16A16_FLOAT;
-        if (next.Format!=fmt || next.MipLevels!=1 || next.ArraySize!=1 || !source(dev,ctx,identity)) return false;
+        if (next.Format!=fmt || next.MipLevels!=1 || next.ArraySize!=1 || !identity.glow(dev,ctx,sampled)) return false;
         ID3D11PixelShader *opacity=nullptr;
         if (squared) {
             ComPtr<ID3D11UnorderedAccessView> occupied;

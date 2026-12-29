@@ -46,8 +46,14 @@ _setup_commands = [
     *[([_glslang, '-V', '--target-env', 'vulkan1.2', '-o', str(shaders / name), str(fp.TESTS / source)], None, True)
       for source, name in (('vklayer_quad.vert', 'quad.vert.spv'), ('vklayer_quad.frag', 'quad.frag.spv'),
                            ('vklayer_actor.frag', 'actor.frag.spv'),
+                           ('vklayer_hdr_surface.frag', 'hdr-surface.frag.spv'),
+                           ('vklayer_hdr_material.vert', 'hdr-material.vert.spv'),
                            ('vklayer_reflection_water.vert', 'reflection_water.vert.spv'),
                            ('vklayer_liquid.frag', 'liquid.frag.spv'))],
+    ([_glslang, '-V', '--target-env', 'vulkan1.2', '-DSELF_LIT=1',
+      '-o', str(shaders / 'hdr-self.vert.spv'), str(fp.TESTS / 'vklayer_hdr_material.vert')], None, True),
+    ([_glslang, '-V', '--target-env', 'vulkan1.2', '-DCOVER=1',
+      '-o', str(shaders / 'hdr-cover.vert.spv'), str(fp.TESTS / 'vklayer_hdr_material.vert')], None, True),
     # Give models and ripples distinct SPIR-V identities while retaining the quad's geometry.
     ([_glslang, '-V', '-g', '--target-env', 'vulkan1.1', '-o', str(shaders / 'ripples.vert.spv'),
       str(fp.TESTS / 'vklayer_quad.vert')], None, True),

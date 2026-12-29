@@ -638,6 +638,9 @@ float4 Composite(float2 uv : TEXCOORD0) : COLOR0
     float legacyT=mad(LegacyFog.w,saturate(pow(max(mad(p.z,LegacyFog.x,LegacyFog.y),0),LegacyFog.z))-1,1);
     float3 fogPart=min((1-legacyT)*LegacyFogColor.rgb,original.rgb);
     float3 lit = mad(original.rgb-fogPart,ambient.a,fogPart);
+#ifdef NORTHLIGHT_ENCODED_CONTACT
+    [branch] if (Options.w>.5) lit=hdrContactEncoded(original.rgb,fogPart,ambient.a);
+#endif
     lit += ambient.rgb * Lighting.w * saturate(original.rgb + 0.1) * legacyT;
     lit += bloom * Options.x * (1.0 - saturate(lit));
     // Preserve encoded sky and particle headroom until the HDR resolve.

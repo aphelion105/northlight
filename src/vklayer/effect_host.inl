@@ -334,23 +334,28 @@ HostFrame* hostFrame(Device* dev,const HostWorld& world){
 
 // A named target of the frame, only if it already exists (never creates an uninitialized image). Under hostLock.
 const HostTarget* hostExistingTarget(const HostFrame& f,const char* name,uint32_t w,uint32_t h,VkFormat format){
-    for(const auto& t:f.targets)if(!strcmp(t.first,name))return t.second.view&&t.second.w==w&&t.second.h==h&&t.second.format==format?&t.second:nullptr;
+    for(const auto& t:f.targets)if(t.second.format==format&&!strcmp(t.first,name))
+        return t.second.view&&t.second.w==w&&t.second.h==h?&t.second:nullptr;
     return nullptr;
 }
 
-// A named target of the frame, made on first use (name: a string literal, compared by content). Under hostLock.
+// A target is identified by its name and format. The same pass may run
+// before and after the HDR boundary, or fall back to SDR. Under hostLock.
 const HostTarget* hostTarget(Device* dev,HostFrame& f,const char* name,uint32_t w,uint32_t h,VkFormat format,
                              VkImageUsageFlags extraUsage=0){
-    for(auto& t:f.targets)if(!strcmp(t.first,name))return t.second.view&&t.second.w==w&&t.second.h==h&&t.second.format==format?&t.second:nullptr;
+    for(auto& t:f.targets)if(t.second.format==format&&!strcmp(t.first,name))
+        return t.second.view&&t.second.w==w&&t.second.h==h?&t.second:nullptr;
     f.targets.emplace_back(name,HostTarget{});
     HostTarget& t=f.targets.back().second;
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
     if(const char* refused=std::getenv("NORTHLIGHT_TEST_REFUSE_TARGET");refused&&!strcmp(refused,name)){
-        logf("EFFECTHOST target %s refused by the test",name);return nullptr;
+        logf("EFFECTHOST target %s refused by the test",name);t.format=format;return nullptr;
     }
 #endif
     if(!hostImage(dev,w,h,format,t,VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_SAMPLED_BIT|extraUsage)){
-        logf("EFFECTHOST target %s %ux%u format=%d failed",name,w,h,int(format));hostFreeImage(dev,t);return nullptr;
+        logf("EFFECTHOST target %s %ux%u format=%d failed",name,w,h,int(format));hostFreeImage(dev,t);
+        t.format=format; // Preserve the failed cache key until the frame is released.
+        return nullptr;
     }
     return &t;
 }
@@ -835,8 +840,33 @@ struct HostDrawState {
 };
 
 // Resolves every resource before recording. Under hostLock.
+// Per-recording colour route. The cached frame and its real attachment key
+// are shared across recordings and must never be rebound in place.
+struct HostSceneScope {
+    const HostFrame* frame=nullptr;
+    HostWorld world{};
+    const HostSceneScope* previous=nullptr;
+    inline static thread_local const HostSceneScope* current=nullptr;
+    void enter(const HostFrame& f,const HostTarget& encoded){
+        frame=&f;world=f.world;
+        world.key.color=encoded.view;world.colorImage=encoded.image;
+        world.colorFormat=encoded.format;world.colorLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        world.transferColor=false;world.sampledColor=true;
+        previous=current;current=this;
+    }
+    void leave(){if(frame){current=previous;frame=nullptr;}}
+    ~HostSceneScope(){leave();}
+};
+inline bool hostFloatScene(const HostFrame& f){
+    const auto* route=HostSceneScope::current;
+    return route&&route->frame==&f;
+}
+inline const HostWorld& hostColour(const HostFrame& f){
+    return hostFloatScene(f)?HostSceneScope::current->world:f.world;
+}
+
 bool hostPrepareDraw(Device* dev,HostFrame& f,const HostPass& p,HostDrawState& draw){
-    const HostWorld& w=f.world;
+    const HostWorld& w=hostColour(f);
     const bool world=!p.target;
     const uint32_t tw=world?w.key.w:p.target->w,th=world?w.key.h:p.target->h;
     const bool skipSlot1=!world&&!p.more[0]&&p.more[1];
@@ -904,7 +934,7 @@ void hostRecordRows(Device* dev,VkCommandBuffer cb,const HostFrame& f,const Host
 
 // Records a prepared pass outside the caller's render pass.
 void hostRecordDraw(Device* dev,VkCommandBuffer cb,const HostFrame& f,const HostPass& p,const HostDrawState& draw){
-    const HostWorld& w=f.world;
+    const HostWorld& w=hostColour(f);
     const bool world=!p.target;
     const uint32_t tw=world?w.key.w:p.target->w,th=world?w.key.h:p.target->h;
     hostRecordRows(dev,cb,f,p);
@@ -1099,7 +1129,12 @@ void hostColorReadBarrier(Device* dev,VkCommandBuffer cb,const HostWorld& w,VkIm
     }else{
         b.srcAccessMask=VK_ACCESS_SHADER_READ_BIT;b.dstAccessMask=VK_ACCESS_COLOR_ATTACHMENT_READ_BIT|VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
         b.oldLayout=readLayout;b.newLayout=w.colorLayout;
-        dev->CmdPipelineBarrier(cb,shader,attachment,0,0,nullptr,0,nullptr,1,&b);
+        VkPipelineStageFlags next=attachment;
+        if(w.colorLayout==VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL||w.colorLayout==VK_IMAGE_LAYOUT_GENERAL){
+            b.dstAccessMask|=VK_ACCESS_SHADER_READ_BIT;
+            next|=shader;
+        }
+        dev->CmdPipelineBarrier(cb,shader,next,0,0,nullptr,0,nullptr,1,&b);
     }
 }
 
@@ -1107,9 +1142,10 @@ void hostColorReadBarrier(Device* dev,VkCommandBuffer cb,const HostWorld& w,VkIm
 // that read the scene while they write the world colour. Null when it cannot.
 // passName: the pass is timed by name, so callers that must be told apart give their copy its own.
 const HostTarget* hostSceneCopy(Device* dev,VkCommandBuffer cb,HostFrame& f,nlvk::Family family,
-                                const char* targetName="scene",const char* passName="scene copy",const HostTarget* destination=nullptr){
+                                const char* targetName="scene",const char* passName="scene copy",const HostTarget* destination=nullptr,
+                                VkRect2D scissor={}){
     const nlvk::CpuFamilyScope cpuFamily(family,passName);
-    const HostWorld& w=f.world;
+    const HostWorld& w=hostColour(f);
     if(!w.sampledColor)return nullptr;
     const HostTarget* scene=destination;
     if(!scene){std::lock_guard<std::mutex> g(hostLock);scene=hostTarget(dev,f,targetName,w.key.w,w.key.h,w.colorFormat);}
@@ -1119,6 +1155,7 @@ const HostTarget* hostSceneCopy(Device* dev,VkCommandBuffer cb,HostFrame& f,nlvk
     hostColorReadBarrier(dev,cb,w,readLayout,true);
     HostPass p;
     p.name=passName;p.code=effect_copy_frag_spv;p.bytes=sizeof effect_copy_frag_spv;p.target=scene;
+    p.scissor=scissor;
     p.textures[0]={w.key.color,false,readLayout};
     const bool ok=hostDraw(dev,cb,f,p,family);
     hostColorReadBarrier(dev,cb,w,readLayout,false);
@@ -1311,6 +1348,10 @@ void hostDeviceGone(Device* dev){
         if(entry.second.stock)dev->DestroyPipeline(device,entry.second.stock,nullptr);
     }
     for(const auto& entry:dev->nameMaskVariants)dev->DestroyPipeline(device,entry.second,nullptr);
+    for(const auto& entry:dev->hdrVariants){
+        dev->DestroyPipeline(device,entry.second.reference,nullptr);
+        if(entry.second.lifted)dev->DestroyPipeline(device,entry.second.lifted,nullptr);
+    }
     for(const auto& entry:dev->modelNormalVariants)dev->DestroyPipeline(device,entry.second,nullptr);
     for(const auto& entry:host.passes)dev->DestroyRenderPass(device,entry.pass,nullptr);
     for(const auto& entry:host.stencilPasses)dev->DestroyRenderPass(device,entry.pass,nullptr);
@@ -1323,6 +1364,7 @@ void hostDeviceGone(Device* dev){
     for(const auto& entry:dev->markerPasses)dev->DestroyRenderPass(device,entry.second,nullptr);
     for(const auto& entry:host.modules)dev->DestroyShaderModule(device,entry.second,nullptr);
     for(const auto& entry:dev->actorFragments)dev->DestroyShaderModule(device,entry.second,nullptr);
+    for(const auto& entry:dev->hdrDerivatives)dev->DestroyShaderModule(device,entry.second,nullptr);
     for(const auto& entry:dev->modelNormalVertices)dev->DestroyShaderModule(device,entry.second,nullptr);
     for(const auto& entry:dev->modelNormalFragments)dev->DestroyShaderModule(device,entry.second,nullptr);
     for(const auto& entry:dev->cameraFragments)dev->DestroyShaderModule(device,entry.second,nullptr);

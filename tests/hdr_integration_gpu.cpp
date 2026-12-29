@@ -70,6 +70,9 @@ int main(int argc,char** argv){
     const unsigned backWidth=full4k?3840:small?320:640,backHeight=full4k?2160:small?180:360;
     IDirect3D9* api=create(D3D_SDK_VERSION);assert(api);D3DPRESENT_PARAMETERS pp{};pp.Windowed=TRUE;pp.hDeviceWindow=window;pp.BackBufferWidth=backWidth;pp.BackBufferHeight=backHeight;pp.BackBufferFormat=D3DFMT_X8R8G8B8;pp.SwapEffect=D3DSWAPEFFECT_DISCARD;pp.PresentationInterval=D3DPRESENT_INTERVAL_IMMEDIATE;
     if(triple)pp.BackBufferCount=2;
+    // The client uses a lockable primary surface whenever MSAA is off.
+    const bool lockable=proxy&&!triple&&samples==D3DMULTISAMPLE_NONE;
+    if(lockable)pp.Flags|=D3DPRESENTFLAG_LOCKABLE_BACKBUFFER;
     pp.MultiSampleType=samples;pp.EnableAutoDepthStencil=samples!=D3DMULTISAMPLE_NONE;pp.AutoDepthStencilFormat=D3DFMT_D24S8;
     NorthlightHdr::Presentation presentation;
     if(!proxy&&!native)presentation.formatsPrepared=NorthlightHdr::unlockFormats(api);
@@ -173,7 +176,10 @@ int main(int argc,char** argv){
         };
         double ideal[256],truncated[256];
         for(unsigned i=0;i<256;++i){
-            const double linear=decode(i/255.);
+            // The game reads a quantized copy. The FP16 scene resolves the
+            // actual sample fraction, e.g. 1/2 even when the copy says 127.
+            const double coverage=std::round(i*double(samples)/255)/double(samples);
+            const double linear=decode(coverage);
             ideal[i]=worldNits(linear)/80;
             const double ui=truncateHalf(encode(worldNits(truncateHalf(linear))/160));
             truncated[i]=truncateHalf(decode(ui)*(160./80));
@@ -181,6 +187,8 @@ int main(int argc,char** argv){
         for(unsigned y=0;y<backHeight;++y)for(unsigned x=0;x<backWidth;++x){
             std::uint16_t encoded;std::memcpy(&encoded,static_cast<const char*>(hdrPixels.pBits)+y*hdrPixels.Pitch+x*8,2);
             const unsigned coverage=red[y*backWidth+x];
+            const double fraction=std::round(coverage*double(samples)/255)/double(samples);
+            assert(std::fabs(fraction*255-coverage)<=1);
             const double actual=half(encoded),error=std::fabs(actual-ideal[coverage]);
             maximum=std::max(maximum,error);
             if(!std::isfinite(actual)||(error>.003&&actual!=truncated[coverage])){
@@ -257,10 +265,36 @@ int main(int argc,char** argv){
                 for(unsigned c=0;c<3;++c){const double expected=decode(original[c])*2,error=std::fabs(rebound[c]-expected);maximum=std::max(maximum,error);if(!std::isfinite(rebound[c])||error>.002){if(failures++<4)std::printf("FAIL HDR UI target rebind channel=%u got=%.8f want=%.8f\n",c,rebound[c],expected);}}
                 ++cases;
             }
-            // A logical SDR copy after HDR UI is a fresh pre-grade scene,
-            // materialized only when requested. It never erases the HDR UI.
-            float copiedLegacy[4];pixel8(d,back,referenceRead,copiedLegacy);
-            for(unsigned c=0;c<3;++c)assert(std::fabs(copiedLegacy[c]-before[c])<.008);
+            // A requested screenshot contains the complete native UI.
+            // MSAA clients use a separate lockable resolve destination.
+            IDirect3DSurface9* screenshot=back;
+            if(samples!=D3DMULTISAMPLE_NONE){
+                ok(d->CreateRenderTarget(backWidth,backHeight,D3DFMT_X8R8G8B8,D3DMULTISAMPLE_NONE,0,TRUE,&screenshot,nullptr));
+                ok(d->StretchRect(back,nullptr,screenshot,nullptr,D3DTEXF_NONE));
+            }
+            float screenshotRgb[4],displayed[4];
+            pixel8(d,screenshot,referenceRead,screenshotRgb);
+            pixel(d,back,readback,displayed,true);
+            for(unsigned c=0;c<3;++c){
+                const double expected=std::min(1.,encode(displayed[c]/2));
+                if(std::fabs(screenshotRgb[c]-expected)>=.008){
+                    if(failures++<4)std::printf("FAIL SDR screenshot shader=%u channel=%u got=%.8f want=%.8f\n",program,c,screenshotRgb[c],expected);
+                }
+            }
+            if(lockable||screenshot!=back){
+                D3DLOCKED_RECT cpu{};ok(screenshot->LockRect(&cpu,nullptr,D3DLOCK_READONLY));
+                const auto* rgb=static_cast<const unsigned char*>(cpu.pBits)+2*cpu.Pitch+8;
+                for(unsigned c=0;c<3;++c)assert(std::abs(rgb[2-c]/255.f-screenshotRgb[c])<.008f);
+                ok(screenshot->UnlockRect());
+            }
+            if(screenshot!=back)screenshot->Release();
+            ++cases;
+            // A GPU texture copy must still see the ungraded game scene.
+            ok(d->StretchRect(back,nullptr,reference,nullptr,D3DTEXF_NONE));
+            float copiedLegacy[4];pixel8(d,reference,referenceRead,copiedLegacy);
+            for(unsigned c=0;c<3;++c)if(std::fabs(copiedLegacy[c]-before[c])>=.008){
+                if(failures++<4)std::printf("FAIL legacy scene copy shader=%u channel=%u got=%.8f want=%.8f\n",program,c,copiedLegacy[c],before[c]);
+            }
             float stillUi[4];pixel(d,back,readback,stillUi,true);
             if(program==2)for(unsigned c=0;c<3;++c)assert(std::fabs(stillUi[c]-actual[c])<.002);
             RECT partial={0,0,4,4};ok(d->ColorFill(back,&partial,D3DCOLOR_XRGB(26,51,77)));
@@ -275,6 +309,58 @@ int main(int argc,char** argv){
                 float outside[4];pixel8(d,back,referenceRead,outside);assert(std::fabs(outside[0]-26.f/255)<.0001);ok(d->SetRenderState(D3DRS_SCISSORTESTENABLE,FALSE));
             }
             ++cases;
+        }
+        if(!performance&&!graded){
+            // Preserve a perspective world value of 1.5 through the real proxy
+            // and a logical pre-UI read. No legacy expansion, bloom or lamps.
+            float projection[16];std::copy_n(matrix,16,projection);projection[14]=1;
+            ok(d->SetRenderTarget(0,back));ok(d->SetViewport(&offscreenVp));
+            ok(d->SetRenderState(D3DRS_ZWRITEENABLE,TRUE));ok(d->SetRenderState(D3DRS_ALPHABLENDENABLE,FALSE));
+            ok(d->SetVertexShader(vs[1]));ok(d->SetPixelShader(ps[1]));ok(d->SetVertexShaderConstantF(0,projection,4));
+            ok(d->Clear(0,nullptr,D3DCLEAR_TARGET,0,1,0));
+            float bright[]={3,1,.5f,1};UiVertex quad[4];vertices(quad,bright);
+            ok(d->BeginScene());ok(d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,quad,sizeof(UiVertex)));ok(d->EndScene());
+            if(lockable){
+                IDirect3DSwapChain9* chain=nullptr;
+                ok(back->GetContainer(__uuidof(IDirect3DSwapChain9),reinterpret_cast<void**>(&chain)));
+                IDirect3DSurface9* throughChain=nullptr;
+                ok(chain->GetBackBuffer(0,D3DBACKBUFFER_TYPE_MONO,&throughChain));
+                assert(throughChain==back);
+                chain->Release();throughChain->Release();
+                D3DLOCKED_RECT mapping{};
+                const RECT invalid={0,0,LONG(backWidth+1),LONG(backHeight)};
+                assert(FAILED(back->LockRect(&mapping,&invalid,0)));
+                ok(back->LockRect(&mapping,nullptr,D3DLOCK_READONLY));
+                const auto row=static_cast<const unsigned char*>(mapping.pBits)+mapping.Pitch*(backHeight/2);
+                const auto value=*reinterpret_cast<const DWORD*>(row+4*(backWidth/2));
+                assert(((value>>16)&255u)==255u&&std::abs(int((value>>8)&255u)-179)<=1);
+                ok(back->UnlockRect());
+            }
+            float legacy[4];pixel8(d,back,referenceRead,legacy);
+            ok(d->SetVertexShaderConstantF(0,matrix,4));ok(d->SetRenderState(D3DRS_ZWRITEENABLE,FALSE));
+            ok(d->SetRenderState(D3DRS_ALPHABLENDENABLE,TRUE));ok(d->SetRenderState(D3DRS_SRCBLEND,D3DBLEND_SRCALPHA));ok(d->SetRenderState(D3DRS_DESTBLEND,D3DBLEND_INVSRCALPHA));
+            float transparent[]={1,1,1,0};vertices(quad,transparent);
+            ok(d->BeginScene());ok(d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,quad,sizeof(UiVertex)));ok(d->EndScene());
+            float display[4];pixel(d,back,readback,display,true);
+            const double ratio=display[1]/std::max(.0001f,display[0]);
+            if(legacy[0]!=1.f||std::fabs(legacy[1]-.7)>.005||!std::isfinite(display[0])||!(display[0]>1.35*203/80)||
+               !std::isfinite(ratio)||std::fabs(ratio-decode(.7)/decode(1.5))>.004)++failures;
+            std::printf("HDR native scene red=%.6f legacyRed=%.6f greenRedRatio=%.6f\n",display[0],legacy[0],ratio);
+            ok(d->Present(nullptr,nullptr,nullptr,nullptr));++cases;
+        }
+        if(lockable&&!performance){
+            ok(d->Clear(0,nullptr,D3DCLEAR_TARGET,D3DCOLOR_XRGB(51,102,153),1,0));
+            const RECT area={1,1,2,2};
+            D3DLOCKED_RECT mapping{};
+            ok(back->LockRect(&mapping,&area,0));
+            *static_cast<DWORD*>(mapping.pBits)=D3DCOLOR_XRGB(204,85,34);
+            ok(back->UnlockRect());
+            ok(back->LockRect(&mapping,nullptr,D3DLOCK_READONLY));
+            const auto row=reinterpret_cast<const DWORD*>(static_cast<const unsigned char*>(mapping.pBits)+mapping.Pitch);
+            assert((row[0]&0xffffff)==0x336699&&(row[1]&0xffffff)==0xcc5522);
+            ok(back->UnlockRect());
+            ok(d->Present(nullptr,nullptr,nullptr,nullptr));++cases;
+            std::puts("HDR_LOCKABLE_SURFACE_PASS container=1 invalidLock=1 readOnly=1 partialWrite=1 outsidePreserved=1");
         }
         // Alternate complete frames without rebinding RT0. Present must return
         // rendering to the logical target, including SwapChain::Present.
