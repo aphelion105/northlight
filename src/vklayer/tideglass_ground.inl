@@ -65,17 +65,13 @@ void updateTideglassGround(Device* dev,const nlvk::FrameState& state,HostState::
         if(archive->window.cells)ground.window=archive->window;
     }
     ground.wanted=Ground::Field::keyAt(ground.map,state.position,ground.window,ground.terrain.scene);
-    ground.field.update(ground.wanted,{coarse,true,!coarse},[]{SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_BELOW_NORMAL);},
+    ground.field.update(ground.wanted,{coarse,true,!coarse,!coarse},[]{SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_BELOW_NORMAL);},
         [&](Ground::Field::Data& data){
             if(!data.liquid&&(coarse||!data.ground))return false;
             try {
                 auto next=std::make_shared<Ground::Heights>();
+                if(!coarse)NorthlightTideglass::fillShoreSwashField(data,next->shore);
                 next->bed=std::move(data.bed);
-                // Two channels would do, but filtering them is an optional feature of its own.
-                next->shore.resize(2*data.shore.size());
-                for(size_t i=0;i<data.shore.size();i+=2){
-                    next->shore[2*i]=data.shore[i];next->shore[2*i+1]=data.shore[i+1];
-                }
                 std::copy_n(data.origin,2,next->origin);
                 next->liquid=data.liquid;next->slime=data.slime;
                 ground.heights=std::move(next);

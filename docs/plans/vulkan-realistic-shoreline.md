@@ -158,7 +158,7 @@ Per `.agents/docs/testing-rules.md` and `AGENTS.md`:
 
 - *Depends on* nothing
 
-- [ ] **1.1 Record D3D hash baselines and build the fine Vulkan shore distance/height field** — Execution Order step 1; Constraints & Repository Rules; Required dry-side distance limit
+- [x] **1.1 Record D3D hash baselines and build the fine Vulkan shore distance/height field** — Execution Order step 1; Constraints & Repository Rules; Required dry-side distance limit
   - *Done when* D3D9/D3D11 source vs compiled hash baselines are recorded, `water_liquid_tiles.h` flags conflicting layers without changing the default lookup, `tideglass_ground.inl` uploads bounded 3 yd distance and source height to `sShore.ba`, and `scripts/build_vulkan_layer.py`, ground unit tests (lava/slime, overlapping water both orders + tie, zero-trust dry cells vs beyond-cap flat shelf, sloping river invalid stretches), and D3D baseline checks pass.
   - *Commit* `Build bounded fine Vulkan shore distance and height field`
 
