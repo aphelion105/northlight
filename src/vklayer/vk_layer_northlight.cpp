@@ -378,7 +378,7 @@ std::atomic<bool> equipmentFogTraceWanted{false};
     X(CmdCopyImage2) X(CmdCopyImage2KHR) X(CmdBlitImage2) X(CmdBlitImage2KHR) X(CmdResolveImage2) X(CmdResolveImage2KHR) \
     X(CmdCopyBufferToImage2) X(CmdCopyBufferToImage2KHR) \
     X(CmdClearAttachments) X(CmdClearColorImage) X(CmdClearDepthStencilImage) X(CmdPipelineBarrier) \
-    X(CmdExecuteCommands) X(CmdSetViewport) X(CmdSetScissor) \
+    X(CmdExecuteCommands) X(CmdSetViewport) X(CmdSetScissor) X(CmdSetDepthBias2EXT) \
     X(CmdCopyBuffer) X(CmdCopyBuffer2) X(CmdUpdateBuffer) X(CmdFillBuffer) X(CmdBindDescriptorSets2) X(CmdBindDescriptorSets2KHR) \
     X(BindBufferMemory2) X(BindBufferMemory2KHR) X(MapMemory2) X(MapMemory2KHR) X(UnmapMemory2) X(UnmapMemory2KHR) X(CmdPushConstants2) X(CmdPushConstants2KHR) \
     X(CmdDrawIndexedIndirectCount) X(CmdDrawIndexedIndirectCountKHR) X(CmdDrawIndirectCount) X(CmdDrawIndirectCountKHR) \
@@ -6285,8 +6285,18 @@ void flushWorld(Device* dev,VkCommandBuffer cb,bool restore){
     RestoreState restoreState{dev,cb,{}};
     if(replayEnabled&&restore){
         // Prove the state can be copied before taking ownership of the merge.
-        std::lock_guard<std::mutex> g(replayLock);
-        if(const char* lost=primaryStateOps(dev,cb,restoreState.ops)){
+        const char* lost;
+        {
+            std::lock_guard<std::mutex> g(replayLock);
+            lost=primaryStateOps(dev,cb,restoreState.ops);
+        }
+        if(lost){
+            // The caller has already advanced past this merge. Never replay it across the transfer.
+            {
+                std::lock_guard<std::mutex> g(passLock);
+                dev->frameWorld.reject(std::uintptr_t(cb));
+                dev->pendingWorld.erase(cb);
+            }
             if(worldFlushesSkipped.fetch_add(1)<8)logf("EFFECTS skipped for a frame: the primary's state at the flush is unknown (%s)",lost);
             return;
         }
@@ -7527,6 +7537,26 @@ NL_STENCIL_OP(CmdSetStencilOpEXT)
 #undef NL_DEPTH_SET
 NL_REPLAY_SET(CmdSetLineWidth,(,float w),(,w),restart::LineWidth)
 NL_REPLAY_SET(CmdSetDepthBias,(,float a,float b,float s),(,a,b,s),restart::Bias)
+VKAPI_ATTR void VKAPI_CALL CmdSetDepthBias2EXT(VkCommandBuffer cb,const VkDepthBiasInfoEXT* info){
+    if(replayEnabled){
+        const auto* next=static_cast<const VkBaseInStructure*>(info->pNext);
+        if(next&&(next->sType!=VK_STRUCTURE_TYPE_DEPTH_BIAS_REPRESENTATION_INFO_EXT||next->pNext)){
+            replayBroken(cb,"unsupported depth bias extension");
+        }else{
+            // The game owns both structures. Rebuild the pointer on each replay.
+            auto bias=*info;
+            bias.pNext=nullptr;
+            const auto representation=next?*static_cast<const VkDepthBiasRepresentationInfoEXT*>(info->pNext):
+                                           VkDepthBiasRepresentationInfoEXT{};
+            replayState(cb,[bias,representation](Device* d,VkCommandBuffer c){
+                auto value=bias;
+                if(representation.sType)value.pNext=&representation;
+                d->CmdSetDepthBias2EXT(c,&value);
+            },restart::Bias);
+        }
+    }
+    deviceOf(cb)->CmdSetDepthBias2EXT(cb,info);
+}
 NL_REPLAY_SET(CmdSetDepthBounds,(,float a,float b),(,a,b),restart::Bounds)
 NL_REPLAY_SET(CmdSetStencilCompareMask,(,VkStencilFaceFlags f,uint32_t v),(,f,v),f*restart::CompareMask)
 NL_REPLAY_SET(CmdSetStencilWriteMask,(,VkStencilFaceFlags f,uint32_t v),(,f,v),f*restart::WriteMask)
@@ -7925,6 +7955,29 @@ VKAPI_ATTR void VKAPI_CALL DestroySurfaceKHR(VkInstance instance,VkSurfaceKHR su
 } // namespace
 
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+// Model an unrecorded binding between a held world pass and a transfer, followed by
+// a secondary world pass that makes the previous primary bindings irrelevant.
+NL_EXPORT int nlvk_failed_flush_selftest(VkCommandBuffer cb,VkImage color){
+    auto* dev=deviceOf(cb);
+    auto* list=replayListOf(cb);
+    if(!list||list->active||list->boundaryStateLost)return -1;
+    using Action=nlvk::FrameWorldPasses::Action;
+    const auto key=std::uintptr_t(cb);
+    {
+        std::lock_guard<std::mutex> guard(passLock);
+        if(dev->frameWorld.end(key,true,true,false,0,0)!=Action::Defer)return -1;
+        auto& held=dev->pendingWorld[cb];
+        held.colorImage=color;
+        dev->frameWorld.mergePass(key,held.journals,false,false);
+    }
+    list->boundaryStateLost=true;
+    flushOnWorldImage(dev,cb,[&](auto use){use(color,-1);});
+    list->boundaryStateLost=false;
+    std::lock_guard<std::mutex> guard(passLock);
+    return !dev->pendingWorld.count(cb)&&dev->frameWorld.end(key,true,true,false,0,0)==Action::None&&
+           dev->frameWorld.transfer(key)==Action::None&&dev->frameWorld.finish(key)==Action::None;
+}
+
 // Probe a rejected shape without ever submitting an incompatible pass. Only the
 // actual open pass can be interrupted, and only at the fixture's explicit request.
 NL_EXPORT int nlvk_restart_selftest(VkCommandBuffer cb,VkRenderPass candidate,bool interrupt){

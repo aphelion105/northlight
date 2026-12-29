@@ -21,9 +21,9 @@ assert 'first injection' not in log, 'mode 0 injected a pass'
 assert all(p == WHITE for row in pixels for p in row), 'mode 0 changed the frame'
 
 # Interrupt before the first client draw without a learned world or a water draw.
-for case in ('color', 'depth', 'secondary', 'partial', 'extension', 'missing', 'layout',
+for case in ('color', 'bias', 'depth', 'secondary', 'partial', 'extension', 'missing', 'layout',
              'dependency', 'color-load', 'depth-load', 'stencil-load', 'conditional', 'feedback'):
-    view = case if case in ('color', 'depth') else None
+    view = 'color' if case == 'bias' else case if case in ('color', 'depth') else None
     pixels, log = run(3, quads=True, water_snapshot=0, tideglass_surface=0, water_view=view,
                       test_env={'NORTHLIGHT_TEST_RESTART': case, 'NORTHLIGHT_TEST_WORLD_DIRECT': '1'})
     if view:

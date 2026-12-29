@@ -432,7 +432,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     const char* restart=std::getenv("NORTHLIGHT_TEST_RESTART");
     const auto scenario=[&](const char* name){return restart&&!std::strcmp(restart,name);};
     const bool stateRestart=scenario("state");
-    const bool checkContents=scenario("color")||scenario("depth");
+    const bool checkContents=scenario("color")||scenario("depth")||scenario("bias");
     const bool readStencil=checkContents||std::getenv("NORTHLIGHT_TEST_RECEIVER_MARKS");
     VkImage color,depth;VkImageView colorView,depthView;
     if(!image(VK_FORMAT_B8G8R8A8_UNORM,VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
@@ -660,8 +660,9 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
         VkPipelineColorBlendAttachmentState blend{VK_TRUE,VK_BLEND_FACTOR_SRC_ALPHA,VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,VK_BLEND_OP_ADD,
                                                   VK_BLEND_FACTOR_SRC_ALPHA,VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,VK_BLEND_OP_ADD,0xf};
         VkPipelineColorBlendStateCreateInfo cbs{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};cbs.attachmentCount=1;cbs.pAttachments=&blend;
-        VkDynamicState dyn[2]={VK_DYNAMIC_STATE_VIEWPORT,VK_DYNAMIC_STATE_SCISSOR};
+        VkDynamicState dyn[]={VK_DYNAMIC_STATE_VIEWPORT,VK_DYNAMIC_STATE_SCISSOR,VK_DYNAMIC_STATE_DEPTH_BIAS};
         VkPipelineDynamicStateCreateInfo dsi{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};dsi.dynamicStateCount=2;dsi.pDynamicStates=dyn;
+        if(scenario("bias")){rs.depthBiasEnable=VK_TRUE;dsi.dynamicStateCount=3;}
         VkGraphicsPipelineCreateInfo gp{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
         gp.stageCount=2;gp.pStages=stages;gp.pVertexInputState=&vi;gp.pInputAssemblyState=&ia;gp.pViewportState=&vp;gp.pRasterizationState=&rs;
         gp.pMultisampleState=&ms;gp.pDepthStencilState=&ds;gp.pColorBlendState=&cbs;gp.pDynamicState=&dsi;gp.layout=quadLayout;gp.renderPass=pass;
@@ -1894,6 +1895,11 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
         using Probe=int(*)(VkCommandBuffer,VkRenderPass,bool);
         const auto probe=reinterpret_cast<Probe>(GetProcAddress(GetModuleHandleA("northlight.vulkan.dll"),"nlvk_restart_selftest"));
         if(!probe)FAIL("missing restart probe");
+        if(scenario("color")){
+            using FailedFlush=int(*)(VkCommandBuffer,VkImage);
+            const auto check=reinterpret_cast<FailedFlush>(GetProcAddress(GetModuleHandleA("northlight.vulkan.dll"),"nlvk_failed_flush_selftest"));
+            if(!check||check(cb,color)!=1)FAIL("failed restore retained world draws across transfer");
+        }
         clears[0].color={{.25f,.5f,.75f,1.f}};
         clears[1].depthStencil={.375f,0xa5};
         if(scenario("partial"))--rbi.renderArea.extent.width;
@@ -1953,6 +1959,15 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
                 vkCmdSetViewport(cb,0,1,&viewport);
             }
             vkCmdSetScissor(cb,0,1,&rect);
+        }
+        if(scenario("bias")){
+            // Restoring the old positive offset would hide the blue quad behind the cleared depth.
+            const auto oldBias=reinterpret_cast<PFN_vkCmdSetDepthBias>(vkGetDeviceProcAddr(device,"vkCmdSetDepthBias"));
+            const auto setBias=reinterpret_cast<PFN_vkCmdSetDepthBias2EXT>(vkGetDeviceProcAddr(device,"vkCmdSetDepthBias2EXT"));
+            if(!oldBias||!setBias)FAIL("missing depth bias control");
+            oldBias(cb,1.e9f,0,0);
+            VkDepthBiasInfoEXT bias{VK_STRUCTURE_TYPE_DEPTH_BIAS_INFO_EXT};
+            setBias(cb,&bias);
         }
         if(!stateRestart&&scenario("conditional")){
             VkConditionalRenderingBeginInfoEXT cond{VK_STRUCTURE_TYPE_CONDITIONAL_RENDERING_BEGIN_INFO_EXT};
@@ -2285,7 +2300,13 @@ int main(int argc,char** argv){
         extensions.push_back(VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME);
     }
     VkPhysicalDeviceConditionalRenderingFeaturesEXT conditional{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_CONDITIONAL_RENDERING_FEATURES_EXT};
+    VkPhysicalDeviceDepthBiasControlFeaturesEXT biasControl{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DEPTH_BIAS_CONTROL_FEATURES_EXT};
     if(const char* restart=std::getenv("NORTHLIGHT_TEST_RESTART")){
+        if(!std::strcmp(restart,"bias")){
+            biasControl.depthBiasControl=VK_TRUE;
+            biasControl.pNext=const_cast<void*>(dci.pNext);dci.pNext=&biasControl;
+            extensions.push_back(VK_EXT_DEPTH_BIAS_CONTROL_EXTENSION_NAME);
+        }
         if(!std::strcmp(restart,"conditional")){
             conditional.conditionalRendering=VK_TRUE;
             conditional.pNext=const_cast<void*>(dci.pNext);dci.pNext=&conditional;

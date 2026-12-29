@@ -694,12 +694,15 @@ public:
         unsigned passes=0,copies=0;
         unsigned nextSlot()const{return copies<MaxInlineCopies?copies+1:0;}
     };
-    // Losing a required list invalidates the whole recording, including later world passes.
+    // A failed copy or restore invalidates the whole recording, including later world passes.
+    void reject(std::uintptr_t primary){
+        auto& p=primaries_[primary];
+        p.pending=false;
+        p.incomplete=true;
+    }
     bool mergePass(std::uintptr_t primary,Merge& merge,bool inlineContents,bool copied){
         if(inlineContents&&(!copied||!merge.nextSlot())){
-            auto& p=primaries_[primary];
-            p.pending=false;
-            p.incomplete=true;
+            reject(primary);
             return false;
         }
         ++merge.passes;
