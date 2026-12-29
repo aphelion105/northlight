@@ -262,11 +262,19 @@ def check_fog_gpu(out, fixture_dir, run, width, height, sky_rows, write_world_ge
     results = batch({
         'one': ('regional', 0, dict(regionalfog=1)),
         'four': ('regional', 0, dict(regionalfog=1, extra_frames=3)),
+        'abandoned': ('regional', 0, dict(regionalfog=1, extra_frames=1, reuse_world='abandoned-framebuffer')),
         'stepped': ('regional', 0, dict(regionalfog=1, extra_frames=3, test_env=step)),
         'fresh': ('regional', 0, dict(regionalfog=1, test_env=dict(step, NORTHLIGHT_TEST_FOG_DEPTH_STEP_FROM='1'))),
     })
     assert lines(results['one'][1], 'FOGTEMPORAL') == ['FOGTEMPORAL reset kind=regional'], results['one'][1][-1200:]
     assert lines(results['four'][1], 'FOGTEMPORAL')[-1] == 'FOGTEMPORAL accepted kind=regional'
+    recovered, abandoned_log = results['abandoned']
+    # A pass with empty secondaries increments the pass count but never reaches fog.
+    frames = lines(abandoned_log, 'EFFECTHOST frame over colour view')
+    assert 'FRAMESTATE stats passes=3 ' in abandoned_log and len(frames) == 3, frames
+    transitions = lines(abandoned_log, 'FOGTEMPORAL')
+    assert transitions == ['FOGTEMPORAL reset kind=regional', 'FOGTEMPORAL accepted kind=regional'], transitions
+    assert _frames_near(results['one'][0], recovered), 'abandoning a framebuffer changed the next fog resolve'
     assert _frames_near(results['one'][0], results['four'][0]), 'the fog did not converge on a still camera'
     assert _frames_near(results['stepped'][0], results['fresh'][0]), 'fog temporal ghosted after a depth change'
     assert not _frames_near(results['stepped'][0], results['four'][0])

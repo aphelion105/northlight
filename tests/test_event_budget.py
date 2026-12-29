@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # northlight-test: requires=windows-exe,zig
-"""Execute the renderer's actual budget methods with deterministic stream waits."""
+"""Exercise D3D9 stream waits and Vulkan GPU sample coverage with deterministic inputs."""
 from pathlib import Path
 import subprocess
 import sys
@@ -10,15 +10,69 @@ import northlight_paths as fp
 renderer = fp.src('renderer.cpp').read_text()
 methods = renderer[renderer.index('    void gpuBudgetFrame(){'):renderer.index('    void flushFrameIntervals(')]
 submit = renderer[renderer.index('    enum class SceneBoundary'):renderer.index('    void waitPreviousFrameGpu()')]
+layer = fp.src('effect_host.inl').read_text()
+start = layer.index('    const float ms=float(t.pendingGpu.totalMs);')
+layer_budget = layer[start:layer.index('    NorthlightPerformance::Frame sample;', start)]
 source = r'''
 #include <algorithm>
+#include <atomic>
 #include <cassert>
 #include <cstdint>
 #include <cstdio>
+#include "effect_gpu_costs.h"
 #include "gpu_budget.h"
 #include "stream_stats.h"
 namespace NorthlightRenderThreadProbe {bool profiling(){return false;}}
 template<class... T>void logf(const char*,T...){}
+namespace layer {
+// Run the present-time budget and publication code without a device or query pool.
+struct Timer {
+    NorthlightGpuBudget::Controller budget;
+    NorthlightPerformance::EffectGpuCosts pendingGpu,lastGpu;
+    struct Passes {void clear(){}} pendingPasses,lastPasses;
+    unsigned lastGpuTick=0,budgetChanges=0,budgetSamples=0,budgetPresents=0;
+    double budgetMsSum=0;
+};
+std::atomic<unsigned> gpuBudgetLevel{0},gpuBudgetLastTick{0};
+std::atomic<float> gpuBudgetLastMs{-1.f};
+unsigned GetTickCount64(){return 1;}
+void present(Timer& t,double elapsed,bool partial,unsigned budgetMs=4){
+    constexpr float dt=1.f/60;
+    constexpr bool profile=true,diagnostics=false;
+    t.pendingGpu.add(NorthlightPerformance::Family::Fog,elapsed);
+    t.pendingGpu.partial=partial;
+''' + layer_budget + r'''
+}
+void checkCoverage(){
+    Timer t;
+    t.budget.level=1;
+    // 2.5 seconds at 1 ms with a missing 4 ms stage must not earn recovery.
+    for(unsigned i=0;i<150;++i)present(t,1,true);
+    assert(t.budget.level==1&&!t.budget.primed&&gpuBudgetLevel==1);
+    assert(t.budgetSamples==0&&t.budgetMsSum==0);
+    assert(t.lastGpu.partial&&t.lastGpu.totalMs==1&&gpuBudgetLastMs<0);
+    for(unsigned i=0;i<60;++i)present(t,1,false);
+    const auto held=t.budget;
+    for(unsigned i=0;i<150;++i)present(t,5,true);
+    assert(t.budget.level==1&&t.budget.under==held.under&&t.budget.smoothed==held.smoothed);
+    assert(t.lastGpu.partial&&t.lastGpu.totalMs==5&&gpuBudgetLastMs<0);
+    for(unsigned i=0;i<90;++i)present(t,1,false);
+    assert(t.budget.level==0&&t.budgetSamples==150&&t.budgetMsSum==150);
+    assert(!t.lastGpu.partial&&gpuBudgetLastMs==1);
+    // A busy query ring can lose every timestamp. Do not count the previous
+    // complete sum again as if it represented this interval.
+    present(t,-1,true);
+    assert(gpuBudgetLastMs<0&&t.budgetSamples==150);
+    present(t,0,false);
+    assert(gpuBudgetLastMs==0&&t.budgetSamples==151);
+    Timer heavy;
+    heavy.budget.level=1;
+    for(unsigned i=0;i<36;++i)present(heavy,5,false);
+    assert(heavy.budget.level==2&&heavy.budgetSamples==36);
+    present(heavy,1,true,0);
+    assert(heavy.budget.level==0&&!heavy.budget.primed);
+}
+}
 struct World {
     unsigned gpu=4,cpu=3,gl=0,cl=0;
     unsigned gpuBudgetMs(){return gpu;}unsigned actorShadowCpuMs(){return cpu;}
@@ -67,6 +121,7 @@ struct Submission : Device {
     void lighting(){submitSceneBeforeEffects(SceneBoundary::Lighting);}
 };
 int main(){
+    layer::checkCoverage();
     {Submission s;s.lighting();s.run(1000000,0);s.lighting();
         s.gpuBound.reset();s.run(0,1000000);s.lighting();s.run(1000000,1000000);
         s.nativeLightingSubmit=false;s.lighting();s.nativeLightingSubmit=true;

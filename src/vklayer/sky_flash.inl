@@ -103,9 +103,7 @@ void skyFlashFree(Device* dev) {
     for (auto& slot : dev->skyTextures.flashSlots) skyFreeFlashSlot(dev, slot);
 }
 
-// Command buffers can be discarded without a submission. Release the
-// recording only. Pending copies still belong to their submission fence.
-void hostForgetReadbacks(Device* dev, VkCommandPool pool, uint32_t count, const VkCommandBuffer* list) {
+void hostForgetRecordings(Device* dev, VkCommandPool pool, uint32_t count, const VkCommandBuffer* list) {
     std::vector<VkCommandBuffer> owned;
     if (pool) {
         std::lock_guard<std::mutex> g(replayLock);
@@ -115,19 +113,23 @@ void hostForgetReadbacks(Device* dev, VkCommandPool pool, uint32_t count, const 
     }
     if (!count) return;
     std::lock_guard<std::mutex> g(hostLock);
-    const auto forget = [&](VkCommandBuffer& cb) {
-        if (cb && std::find(list, list + count, cb) != list + count) cb = VK_NULL_HANDLE;
+    hostDiscardRecordingsLocked(dev,count,list);
+}
+
+// Called once before any device teardown, including destruction of the pipelines
+// used by the copies. An unfenced submit cannot be waited on via its marker.
+void drainSkyReadbacks(Device* dev) {
+    bool unfenced = false;
+    const auto finish = [&](nlvk::SkyReadbackFence& slot) {
+        if (!slot.pending()) return;
+        if (slot.phase == nlvk::SkyReadbackFence::Phase::Unfenced) unfenced = true;
+        else dev->WaitForFences(dev->handle, 1, &slot.fence, VK_TRUE, UINT64_MAX);
+        slot.phase = nlvk::SkyReadbackFence::Phase::Idle;
     };
-    for (auto& owner : dev->host.timer.owner) forget(owner);
-    for (auto& slot : dev->host.hiddenWater.slots) forget(slot.owner);
-    for (auto& slot : dev->skyTextures.flashSlots) forget(slot.recordedCb);
-    for (auto& slot : dev->skyTextures.visReadback) forget(slot.recordedCb);
-    forget(dev->host.tideglassSky.recording.cb);
-    for (auto& grid : dev->host.tideglassRipples.grids) {
-        forget(grid.recording.cb);
-        for (auto& cb : grid.superseded) forget(cb);
-        grid.superseded.erase(std::remove(grid.superseded.begin(), grid.superseded.end(), VkCommandBuffer(VK_NULL_HANDLE)), grid.superseded.end());
-    }
+    for (auto& slot : dev->skyTextures.flashSlots) finish(slot);
+    for (auto& slot : dev->skyTextures.visReadback) finish(slot);
+    finish(dev->aurora.angular);
+    if (unfenced) dev->DeviceWaitIdle(dev->handle);
 }
 
 template <typename HasCommand>
@@ -135,31 +137,57 @@ void skyReadbacksOnSubmit(Device* dev, VkQueue queue, const HasCommand& hasComma
     const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Sky);
     if (submitResult != VK_SUCCESS) return;
     std::lock_guard<std::mutex> g(hostLock);
-    const auto submit = [&](SkyReadback& slot) {
-        if (slot.pending || !slot.recordedCb || !slot.fence || !hasCommand(slot.recordedCb)) return;
-        slot.recordedCb = VK_NULL_HANDLE;
+    const auto submit = [&](nlvk::SkyReadbackFence& slot) {
+        using Phase = nlvk::SkyReadbackFence::Phase;
+        const bool retry = slot.phase == Phase::Unfenced;
+        if (retry) {
+            if (queue != slot.retryQueue) return;
+        } else {
+            if (slot.pending() || !slot.recordedCb || !slot.fence || !hasCommand(slot.recordedCb)) return;
+            slot.recordedCb = VK_NULL_HANDLE;
+        }
         if (dev->QueueSubmit(queue, 0, nullptr, slot.fence) == VK_SUCCESS) {
-            slot.pending = true;
+            slot.phase = retry ? Phase::Retiring : Phase::Pending;
+            slot.retryQueue = VK_NULL_HANDLE;
+        } else if (!retry) {
+            // The original copy was accepted. Pin the slot until a later
+            // submission on its queue can fence it, then drop this sample.
+            slot.phase = Phase::Unfenced;
+            slot.retryQueue = queue;
+            logf("Sky readback lost after fence submission failed. Slot held until queue completion.");
         }
     };
     for (auto& slot : dev->skyTextures.flashSlots) submit(slot);
     for (auto& slot : dev->skyTextures.visReadback) submit(slot);
+    auto& angular = dev->aurora.angular;
+    submit(angular);
+    if (!angular.recordedCb) angular.recordedPool = VK_NULL_HANDLE;
 }
 
 // Polls both ping-pong 80x45 readback slots without stalling and extracts the peak flash lobe.
 // Called at the start of drawWorldEffects before catalogueLamps (does not touch dev->catalogueLamps).
-std::optional<NorthlightParticleLights::Sample> pollSkyFlash(Device* dev, uint64_t frameNow) {
+std::optional<NorthlightParticleLights::Sample> pollSkyFlash(Device* dev, uint64_t frameNow, const char* map) {
     const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Sky);
     std::lock_guard<std::mutex> g(hostLock);
+    auto& sky = dev->skyTextures;
+    if (frameNow < sky.lastFlashPoll) return std::nullopt;
+    // A skipped world pass can hide a map change or a disabled camera.
+    if (sky.flashMap != map || frameNow - sky.lastFlashPoll > 1) {
+        sky.flashMap = map;
+        ++sky.flashSelection;
+    }
+    sky.lastFlashPoll = frameNow;
     SkyFlashSlot* latest = nullptr;
-    for (auto& slot : dev->skyTextures.flashSlots) {
+    for (auto& slot : sky.flashSlots) {
         if (!skyReadbackReady(dev, slot)) continue;
-        if (frameNow >= slot.submittedFrame && frameNow - slot.submittedFrame <= 2 &&
+        if (slot.selection == sky.flashSelection && slot.submittedFrame > sky.lastFlashFrame &&
+            frameNow >= slot.submittedFrame && frameNow - slot.submittedFrame <= 2 &&
             (!latest || slot.submittedFrame > latest->submittedFrame)) {
             latest = &slot;
         }
     }
     if (!latest || !latest->mapped) return std::nullopt;
+    sky.lastFlashFrame = latest->submittedFrame;
     NorthlightParticleLights::Sample sample{};
     if (!NorthlightNativeSkyFlashSample::extract(
             static_cast<const std::uint8_t*>(latest->mapped),
@@ -171,6 +199,12 @@ std::optional<NorthlightParticleLights::Sample> pollSkyFlash(Device* dev, uint64
             sample)) {
         return std::nullopt;
     }
+    // The sample is a view ray from the capture. Rotate it once here so a
+    // camera turn during readback cannot move the bolt around the sky.
+    const auto* basis = latest->inverseView;
+    const float x = sample.position[0], y = sample.position[1], z = sample.position[2];
+    for (unsigned j = 0; j < 3; ++j)
+        sample.position[j] = x * basis[j] + y * basis[4+j] + z * basis[8+j];
     const unsigned present = unsigned(presents.load(std::memory_order_relaxed));
     if (!dev->skyTextures.flashLogged.exchange(true, std::memory_order_relaxed) ||
         (present && present % 600 == 0 && NorthlightDiagnostics::enabled())) {
@@ -205,12 +239,14 @@ bool recordSkyFlash(Device* dev, VkCommandBuffer cb, const OpenPass& pass,
     {
         std::lock_guard<std::mutex> g(hostLock);
         for (auto& candidate : dev->skyTextures.flashSlots) {
-            if (!candidate.pending && candidate.recordedCb == VK_NULL_HANDLE) {
+            if (!candidate.pending() && candidate.recordedCb == VK_NULL_HANDLE) {
                 slot = &candidate;
                 break;
             }
         }
-        if (!slot || !skyCreateFlashSlot(dev, *slot, rp)) return false;
+        if (!slot || dev->skyTextures.lastFlashPoll != frameNow || dev->skyTextures.flashMap != state.map ||
+            !skyCreateFlashSlot(dev, *slot, rp)) return false;
+        slot->selection = dev->skyTextures.flashSelection;
         slot->recordedCb = cb;
     }
 
@@ -256,6 +292,7 @@ bool recordSkyFlash(Device* dev, VkCommandBuffer cb, const OpenPass& pass,
     {
         std::lock_guard<std::mutex> g(hostLock);
         slot->submittedFrame = frameNow;
+        std::copy_n(state.inverseView, 16, slot->inverseView);
         slot->projection[0] = state.projection.px;
         slot->projection[1] = state.projection.py;
         slot->projection[2] = 1.f;

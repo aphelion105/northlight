@@ -56,6 +56,7 @@ bool drawMenuWeatherFrame(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk
     const unsigned long long frameNow=worldFrame();
     if(m.drawnFrame.exchange(frameNow,std::memory_order_relaxed)==frameNow)return false;
     std::string scene;
+    uint64_t generation=0;
     NorthlightWeather::State climate;
     float camRows[NorthlightEffectRegisters::TargetSize+1][4]{};
     NorthlightMenuBackdrop::Light light{};
@@ -63,7 +64,7 @@ bool drawMenuWeatherFrame(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk
     {
         std::lock_guard<std::mutex> lk(m.lock);
         if(!m.proven.load(std::memory_order_relaxed))return false;
-        scene=m.scene;climate=m.climate;light=m.light;
+        scene=m.scene;generation=m.generation;climate=m.climate;light=m.light;
         std::memcpy(camRows,m.rows,sizeof camRows);
     }
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
@@ -77,10 +78,13 @@ bool drawMenuWeatherFrame(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk
     const bool snow=climate.kind==Kind::Snow;
     bool exposed=forcedExposed;
     if(!exposed){
-        menugeom::finish(dev);
-        menugeom::poll(dev,scene);
-        const auto bvh=menugeom::sceneFor(dev,scene);
-        if(!bvh){
+        const ULONGLONG now=GetTickCount64();
+        std::shared_ptr<const MenuGeometryCapture::Mesh> mesh;
+        {
+            std::lock_guard<std::mutex> lk(m.geometry.lock);
+            mesh=m.geometry.update(scene,generation,now);
+        }
+        if(!mesh){
             std::lock_guard<std::mutex> lk(m.lock);
             if(!(m.weatherSkipLogged&2)){
                 m.weatherSkipLogged|=2;
@@ -89,10 +93,10 @@ bool drawMenuWeatherFrame(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk
             return false;
         }
         const float eye[3]={camRows[6][0],camRows[6][1],camRows[6][2]};
-        const ULONGLONG now=GetTickCount64();
         std::lock_guard<std::mutex> lk(m.lock);
+        if(m.generation!=generation||!m.proven.load(std::memory_order_relaxed))return false;
         if(!m.shelter)m.shelter=std::make_unique<NorthlightWeatherShelter::Worker>();
-        exposed=m.shelter->sample(bvh,{eye[0],eye[1],eye[2]},scene.c_str(),now);
+        exposed=m.shelter->sample(mesh->bvh,{eye[0],eye[1],eye[2]},mesh->shelterKey,now);
         if(!exposed){
             if(!(m.weatherSkipLogged&4)){
                 m.weatherSkipLogged|=4;

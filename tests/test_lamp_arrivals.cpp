@@ -1,9 +1,14 @@
 #include "lamp_arrivals.h"
+#include "point_caster_jobs.h"
+#include "point_caster_library.h"
 #include "../src/lights/local_light_selection.h"
 #include <algorithm>
+#include <cassert>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <future>
+#include <stdexcept>
 
 // A ring of near lamps around the camera and more far ones than the selection holds, seen by a camera that turns.
 static std::vector<NorthlightLocalLights::Light> town(){
@@ -45,7 +50,109 @@ static void check(bool ok,const char* what,float value){
     std::printf("%s: %.2f\n",what,value);
     if(!ok){std::printf("FAILED\n");std::exit(1);}
 }
+static bool switchWhileLoading(bool ahead){
+    using Jobs=nlvk::PointCasterJobs<int>;
+    struct Cache { Jobs::Pending pending; };
+    struct Slot { Cache casters; };
+    Slot slots[1];
+    Cache lookahead[1];
+    Jobs jobs;
+    auto& load=ahead?lookahead[0].pending:slots[0].casters.pending;
+    nlvk::PointCasterKey a,b;
+    a.map="A";b.map="B";
+    std::promise<void> started,release,switching;
+    auto running=started.get_future(),changing=switching.get_future();
+    auto gate=release.get_future().share();
+    unsigned cancelled=0;
+    jobs.start(load,a,[&,gate](auto map){
+        started.set_value();
+        gate.wait();
+        if(map.expired())++cancelled;
+        return 1;
+    });
+    running.wait();
+    assert(load.active()&&!load.finished()&&!load.available());
+    auto change=std::async(std::launch::async,[&]{
+        switching.set_value();
+        jobs.changeMap(slots,lookahead);
+    });
+    changing.wait();
+    const bool returned=change.wait_for(std::chrono::seconds(1))==std::future_status::ready;
+    if(!returned){release.set_value();change.get();return false;}
+    change.get();
+    assert(!load.active()&&load.available());
+    // The new map can finish before the old loader returns.
+    jobs.start(load,b,[](auto map){return map.expired()?0:2;});
+    load.result.wait();
+    assert(load.finished()&&load.key==b&&load.result.get()==2);
+    // Fill retirement, then teleport back to A. Further jobs must stay
+    // in place, invisible even for an identical key, until they finish.
+    unsigned extra=1;
+    while(load.available()){
+        assert(extra<=Jobs::RetiredArenaBudget/Jobs::HeldArenaBytes);
+        jobs.start(load,a,[gate](auto map){gate.wait();return map.expired()?0:1;});
+        jobs.changeMap(slots,lookahead);
+        if(load.available())++extra;
+    }
+    assert(extra*Jobs::HeldArenaBytes==Jobs::RetiredArenaBudget);
+    for(int i=0;i<8;++i){
+        jobs.changeMap(slots,lookahead);
+        jobs.start(load,a,[](auto){return 3;});
+        assert(!load.active()&&!load.finished()&&!load.available());
+    }
+    release.set_value();
+    load.result.wait();
+    assert(!load.finished()&&load.available());
+    jobs.drain(slots,lookahead);
+    return cancelled==1;
+}
+static void checkUpload(){
+    using Key=nlvk::PointCasterKey;
+    struct Arena {std::vector<int> words{1};unsigned bytes=4,faceCount=1;};
+    struct Build {Arena arena;std::string rejection;unsigned triangles=1;};
+    using Jobs=nlvk::PointCasterJobs<Build>;
+    Jobs jobs;
+    struct Cache {
+        Jobs::Pending pending;
+        Key residentKey,rejectedKey;
+        std::shared_ptr<const Arena> resident;
+        uint64_t retryAt=0;
+    } cache;
+    nlvk::PointCasterLibrary<Key,Arena> library(1024);
+    int dev=0,uploads=0;
+    const uint64_t now=10;
+    const auto uploadStaticMirror=[&](int,const Arena& a){++uploads;return std::make_shared<Arena>(a);};
+    const auto logf=[](const char*,auto...){};
+    const auto adopt=[]{};
+    Key wanted;
+    wanted.map="A";wanted.source=1;wanted.slack=4;
+    auto old=wanted;old.pose[0]=10;
+#include "lamp_ready.inc"
+    const auto finish=[&](const Key& key,bool fail=false){
+        jobs.start(cache.pending,key,[=](auto){if(fail)throw std::runtime_error("load failed");return Build{};});
+        cache.pending.result.wait();
+        poll();
+        assert(cache.pending.available());
+    };
+    finish(old);
+    assert(!uploads&&!cache.resident);
+    finish(old,true);
+    assert(!cache.retryAt);
+    finish(wanted);
+    assert(uploads==1&&cache.resident&&cache.residentKey==wanted&&!library.has(wanted));
+    old.slack=0;
+    finish(old);
+    assert(uploads==2&&library.has(old));
+    finish(old,true);
+    assert(!cache.retryAt);
+    finish(wanted,true);
+    assert(cache.retryAt==now+3000&&cache.rejectedKey==wanted);
+}
 int main(){
+    checkUpload();
+    const bool active=switchWhileLoading(false),ahead=switchWhileLoading(true);
+    std::printf("map switch returned with blocked loaders: active=%d ahead=%d\n",active,ahead);
+    if(!active||!ahead)return 1;
     for(const float speed:{45.f,180.f,360.f,720.f}){
         const float shown=dimmest(speed);
         check(shown>.95f,"dimmest near lamp on screen while turning",shown);

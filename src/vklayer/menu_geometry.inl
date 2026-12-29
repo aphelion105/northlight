@@ -3,7 +3,6 @@
 // Captures single-instance triangle-list actor draws on proven backdrop frames (bind pose placed by bone 0's instance
 // transform, un-projected by the backdrop's inverse view) and builds a NorthlightGI::BVH off the render thread.
 namespace menugeom {
-constexpr size_t MaxTriangles=16384;
 struct Bound {
     VkCommandBuffer cb=VK_NULL_HANDLE;
     VkBuffer vertex[4]={};VkDeviceSize vertexOffset[4]={};
@@ -35,52 +34,21 @@ void indices(VkCommandBuffer cb,VkBuffer buffer,VkDeviceSize offset,VkIndexType 
     auto& b=bind(cb);b.index=buffer;b.indexOffset=offset;b.indexType=type;
 }
 
-void poll(Device* dev,const std::string& scene){
-    auto& g=dev->weatherLens.menu.geometry;
-    std::lock_guard<std::mutex> lk(g.lock);
-    if(g.pending.valid()&&g.pending.wait_for(std::chrono::seconds(0))==std::future_status::ready){
-        try{
-            auto mesh=g.pending.get();
-            if(g.packetScene==scene){g.published=std::move(mesh);g.residentScene=scene;}
-        }catch(const std::exception&){g.published.reset();}
-    }
-    if(g.residentScene!=scene)g.published.reset();
-    const ULONGLONG now=GetTickCount64();
-    if(!g.pending.valid()&&!g.recording&&now>=g.due){
-        g.recording=true;g.packetScene=scene;g.captured.clear();g.due=now+250;
-    }
-}
-
-void finish(Device* dev){
-    auto& g=dev->weatherLens.menu.geometry;
-    std::lock_guard<std::mutex> lk(g.lock);
-    if(!g.recording)return;
-    g.recording=false;
-    if(g.captured.size()<3){g.published.reset();g.residentScene=g.packetScene;return;}
-    auto points=std::move(g.captured);
-    g.captured.clear();
-    try{
-        g.pending=std::async(std::launch::async,NorthlightMenuBackdrop::buildTriangleBvh,std::move(points),true);
-    }catch(const std::system_error&){}
-}
-
-std::shared_ptr<const NorthlightGI::BVH> sceneFor(Device* dev,const std::string& scene){
-    auto& g=dev->weatherLens.menu.geometry;
-    std::lock_guard<std::mutex> lk(g.lock);
-    return g.residentScene==scene?g.published:nullptr;
-}
-
 void draw(Device* dev,VkCommandBuffer cb,nlvk::DrawClass cls,bool indexed,uint32_t count,uint32_t instances,
           uint32_t first,int32_t vertexOffset,uint32_t firstInstance){
     if(!menuBackdropWanted.load(std::memory_order_relaxed)||cls!=nlvk::DrawClass::Model)return;
     auto& m=dev->weatherLens.menu;
     if(!m.proven.load(std::memory_order_relaxed)||instances!=1||!count||(count%3)!=0)return;
-    const auto& bs=blobshadow::bind();
+    const auto& bs=blobshadow::bind(dev,cb);
     if(bs.cb!=cb||!bs.pipeline||bound.cb!=cb)return;
     MenuBackdropState::Geometry::Pipe pipe;
+    uint64_t packet=0,generation=0;
+    bool fits=false;
     {
         std::lock_guard<std::mutex> lk(m.geometry.lock);
-        if(!m.geometry.recording||m.geometry.captured.size()/3+count/3>MaxTriangles)return;
+        if(!m.geometry.recording)return;
+        fits=m.geometry.fits(count);
+        packet=m.geometry.capture;generation=m.geometry.generation;
         const auto it=m.geometry.pipes.find(bs.pipeline);
         if(it==m.geometry.pipes.end()||!it->second.triangles)return;
         pipe=it->second;
@@ -90,16 +58,16 @@ void draw(Device* dev,VkCommandBuffer cb,nlvk::DrawClass cls,bool indexed,uint32
     const VkBuffer ib=indexed?bound.index:VK_NULL_HANDLE;
     const VkDeviceSize ibOff=bound.indexOffset;
     const VkIndexType ibType=bound.indexType;
-    if(!vb||(indexed&&!ib))return;
     float invView[16];
     {
         std::lock_guard<std::mutex> lk(m.lock);
+        if(m.generation!=generation)return;
         std::memcpy(invView,m.rows[3],sizeof invView);
     }
     float bone[12];
     std::vector<NorthlightGI::Vec3> tris;
     {
-        std::lock_guard<std::mutex> lk(objectLock);
+        std::unique_lock<std::mutex> lk(objectLock);
         // Check skinnedActor (set 3 binding 0 boneOffset at +148 != 0) and read bone 0's 3x4 view-space transform.
         const auto set=dev->sets.find(bs.sets[3]);
         if(set==dev->sets.end()||!firstInstance)return;
@@ -108,7 +76,7 @@ void draw(Device* dev,VkCommandBuffer cb,nlvk::DrawClass cls,bool indexed,uint32
             if(item.binding==0)records=&item;
             if(item.binding==1)rows=&item;
         }
-        if(!records||!rows)return;
+        if(!records)return;
         const auto readBuf=[&](const SetBinding& s,VkDeviceSize off,size_t sz){
             if(off>s.range||sz>s.range-off||off>UINT64_MAX-s.offset)return static_cast<const unsigned char*>(nullptr);
             return bufferBytes(dev,s.buffer,s.offset+off,sz);
@@ -121,21 +89,29 @@ void draw(Device* dev,VkCommandBuffer cb,nlvk::DrawClass cls,bool indexed,uint32
         }
         uint32_t boneBase=0;std::memcpy(&boneBase,bonePtr,4);
         if(!boneBase)return;   // not a skinned actor draw
+        // A confirmed actor missing from the packet could have sheltered the camera.
+        const auto reject=[&]{
+            lk.unlock();
+            std::lock_guard<std::mutex> guard(m.geometry.lock);
+            m.geometry.reject(packet);
+        };
+        if(!fits||!rows||!vb||(indexed&&!ib))return reject();
         const auto* matPtr=readBuf(*rows,VkDeviceSize(boneBase)*16,sizeof bone);
         if(!matPtr){
             if(!(m.geometry.unreadableLogged.fetch_or(2)&2))
                 logf("MENUWEATHER backdrop geometry skipped: per-draw row buffer is not host-readable");
-            return;
+            return reject();
         }
         std::memcpy(bone,matPtr,sizeof bone);
         const size_t idxStride=ibType==VK_INDEX_TYPE_UINT32?4u:2u;
         const unsigned char* idxBytes=nullptr;
         if(indexed){
+            if(ibType!=VK_INDEX_TYPE_UINT16&&ibType!=VK_INDEX_TYPE_UINT32)return reject();
             idxBytes=bufferBytes(dev,ib,ibOff+VkDeviceSize(first)*idxStride,size_t(count)*idxStride);
             if(!idxBytes){
                 if(!(m.geometry.unreadableLogged.fetch_or(4)&4))
                     logf("MENUWEATHER backdrop geometry skipped: actor index buffer is not host-visible");
-                return;
+                return reject();
             }
         }
         // Check vertex buffer readability on the first vertex before allocating.
@@ -150,14 +126,14 @@ void draw(Device* dev,VkCommandBuffer cb,nlvk::DrawClass cls,bool indexed,uint32
         if(probe<0||!bufferBytes(dev,vb,vbOff+VkDeviceSize(probe)*pipe.stride+uint32_t(pipe.offset),12)){
             if(!(m.geometry.unreadableLogged.fetch_or(8)&8))
                 logf("MENUWEATHER backdrop geometry skipped: actor vertex buffer is not host-visible");
-            return;
+            return reject();
         }
         tris.reserve(count);
         for(uint32_t k=0;k<count;++k){
             const int64_t vi=vertexIndex(k);
-            if(vi<0){tris.clear();break;}
+            if(vi<0)return reject();
             const auto* vp=bufferBytes(dev,vb,vbOff+VkDeviceSize(vi)*pipe.stride+uint32_t(pipe.offset),12);
-            if(!vp){tris.clear();break;}
+            if(!vp)return reject();
             float p[3];std::memcpy(p,vp,12);
             // Bone 0 transform (local -> view) then backdrop inverse view (view -> backdrop world).
             const float vx=bone[0]*p[0]+bone[1]*p[1]+bone[2]*p[2]+bone[3];
@@ -169,9 +145,7 @@ void draw(Device* dev,VkCommandBuffer cb,nlvk::DrawClass cls,bool indexed,uint32
             tris.push_back({wx,wy,wz});
         }
     }
-    if(tris.size()<3)return;
     std::lock_guard<std::mutex> lk(m.geometry.lock);
-    if(m.geometry.recording&&m.geometry.captured.size()+tris.size()<=MaxTriangles*3)
-        m.geometry.captured.insert(m.geometry.captured.end(),tris.begin(),tris.end());
+    m.geometry.append(packet,tris);
 }
 }

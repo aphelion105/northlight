@@ -16,6 +16,7 @@
     struct DirectionalVisibility {
         bool actorTilesWide[2]={};
         bool softResolved=false,sharedResolved=false,contactResolved=false;
+        bool shadowedLighting=false;
     };
 
     // Normals and frame samplers are bound. Fog reuses the actor tiles after
@@ -28,7 +29,9 @@
                                       const BindSource& bindSource,DirectionalVisibility& result){
         bool actorPass[2]={},anyActorPass=false;
         for(int source=0;source<2;++source){
-            actorPass[source]=!((sourceWeights[source]<=0&&source!=firstSource)||!mapsReady||!sourceActive[source]||!actorValid[source]||!actorMaps.ready(source));
+            // A valid near-map handoff can publish a clear actor map. Its
+            // recorded count follows the map across retained frames.
+            actorPass[source]=!((sourceWeights[source]<=0&&source!=firstSource)||!mapsReady||!sourceActive[source]||!actorValid[source]||!actorCasterCount[source]||!actorMaps.ready(source));
             anyActorPass=anyActorPass||actorPass[source];
         }
         const bool sharedResolveRequested=anyActorPass&&quality.softShadows&&!anyShadowTransition&&
@@ -40,11 +43,13 @@
             if(profile)profile->mark("ActorTiles");
         }
         const auto resolveActorVisibility=[&]{
-            return !anyActorPass||actorMaps.resolveVisibility(d,w/2,h/2,actorPass,quality.softShadows,actorMatrices,
+            const bool resolved=!anyActorPass||actorMaps.resolveVisibility(d,w/2,h/2,actorPass,quality.softShadows,actorMatrices,
                 textures[10],checkActor,[&](int source){bindSource(source);});
+            if(anyActorPass&&profile)profile->mark("ActorShadow");
+            return resolved;
         };
         if(!sharedResolveRequested&&!resolveActorVisibility())return false;
-        if(profile)profile->mark("ActorShadow");bucket(NorthlightEffectsBuckets::ActorShadow);
+        bucket(NorthlightEffectsBuckets::ActorShadow);
         bool softResolved=false;
         const bool wantContacts=NorthlightQuality::contactShadowWork(quality);
         if((quality.softShadows||anyShadowTransition||wantContacts)&&mapsReady&&(sourceActive[0]||sourceActive[1])&&softShadowResources(w,h)){

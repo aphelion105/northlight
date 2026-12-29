@@ -59,10 +59,10 @@ void liquidUpload(Device* dev,VkBuffer source,VkImage image,uint32_t count,const
 
 bool felMagmaDraw(Device* dev,VkCommandBuffer cb,uint32_t firstInstance){
     if(!dev->liquidTextures.fel.load(std::memory_order_relaxed))return false;
-    const auto& bind=blobshadow::bind();
+    const auto& bind=blobshadow::bind(dev,cb);
     if(bind.cb!=cb)return false;
     std::lock_guard<std::mutex> guard(objectLock);
-    const auto& placed=blobshadow::state().placed;
+    const auto& placed=dev->blobShadow.placed;
     const auto fel=[&](VkImage image){
         const auto found=dev->liquidTextures.images.find(image);
         return found!=dev->liquidTextures.images.end()&&found->second.fel;

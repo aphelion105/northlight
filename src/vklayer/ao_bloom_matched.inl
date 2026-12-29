@@ -179,7 +179,7 @@ bool drawContactAo(VkCommandBuffer cb,Device* dev,HostFrame& f,const nlvk::Frame
     // (3) Cross-bilateral filter; water is masked out when the masks run.
     ambient(raw);
     ok=ok&&matchedPass(p,"ao filter",s.masks?nlvk::matchedAoBlur():nlvk::matchedAoBlurNoWater(),blur)&&hostDraw(dev,cb,f,p,nlvk::Family::AoBloom);
-    // (4) D3D9's Composite from the pre-AO copy; nothing was written since, so it replaces the colour.
+    // (4) Replace RGB using the latest lighting copy when the world changed after pre-AO.
     // Views 4 and 5 show the filtered and the raw AO texels; 3-7 replace Composite with DebugView.
     ambient(s.debug==5?raw:blur);
     if(composite)p.textures[6]={composite->view,true};

@@ -587,6 +587,25 @@ static void testDrawCamera(){
     s=before;CHECK(strafe.use(s,&rows)==0);
     s=after;
     CHECK(strafe.use(s,&rows)==1&&close(s.position[0],7));
+    // Matching rotations cannot put the old map's position under the new map's depth.
+    for(bool gap:{false,true}){
+        DrawCameraHold transfer;
+        s=before;std::strcpy(s.map,"Azeroth");
+        CHECK(transfer.use(s,&rows)==0);
+        if(gap){s.camera=false;CHECK(transfer.use(s,nullptr)==DrawCameraHold::NoDraw);}
+        auto arrived=camera(-.34f,800);std::strcpy(arrived.map,"Kalimdor");
+        arrived.source=FrameState::Source::Stack;
+        s=arrived;
+        CHECK(transfer.use(s,&rows)==0&&transfer.byRows());
+        CHECK(close(s.position[0],800)&&s.source==arrived.source);
+        CHECK(!std::memcmp(s.view,arrived.view,sizeof s.view)&&!std::memcmp(s.inverseView,arrived.inverseView,sizeof s.inverseView));
+        // The next same-map translation still prefers the previous read.
+        s=camera(-.34f,801);std::strcpy(s.map,"Kalimdor");
+        CHECK(transfer.use(s,&rows)==1&&close(s.position[0],800));
+        // Only the old map matches these rows. There is no evidence for that camera here.
+        s=a;std::strcpy(s.map,"Azeroth");
+        CHECK(transfer.use(s,&rows)==DrawCameraHold::Unmatched&&!transfer.byRows()&&close(s.position[0],5));
+    }
     // WMO and M2 shaders never read c0 and c1, so their rows can hold an older draw's camera for as long as no other
     // draw rewrites them. The read is still a frame ahead then.
     DrawCameraHold stale;

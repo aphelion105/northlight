@@ -7,8 +7,9 @@
 // every Clear/draw with the full state it saw, and the object reference counts
 // must be identical. Covered: all four draw kinds, leaked mask bindings, game
 // state blocks captured with a leaked mask and applied later, and a failure
-// injected at every Set/Clear/draw call of the mask pass in turn. Failing
-// getters (not a DXVK case) must leave the device state untouched.
+// injected at every Set/Clear/draw call of the mask pass in turn. Unsafe
+// detach failures skip the pass and compare the retry to the legacy pass.
+// Failing getters (not a DXVK case) must leave the device state untouched.
 // The new path must also leave the mirror consistent (audit). No graphics API,
 // driver, Wine or game is involved.
 // 0.3.214 (water MRT): the second-draw pass above stays the fallback, so its equivalence runs with the
@@ -80,7 +81,8 @@ struct Backend final:IDirect3DDevice9 {
     // Mask-pass failure injection: the failAt-th Set/Clear/draw while armed fails
     // without changing state. The mask draw disarms and records how many calls
     // preceded it (restores differ by design and are never injected).
-    bool armed=false;unsigned failAt=0,mutations=0,injected=0,forwardCalls=0;
+    bool armed=false,detachFailed=false;unsigned failAt=0,mutations=0,injected=0,forwardCalls=0;
+    unsigned targets=4,unsupported=0;
     std::vector<std::string>* trace=nullptr;
     template<class T> T* make(T* p){p->id=nextId++;arena.emplace_back(p);ids[static_cast<const void*>(p)]=p->id;return p;}
     FakeSurface* surface(UINT w,UINT h,D3DFORMAT f,DWORD usage){auto* p=make(new FakeSurface);p->desc.Width=w;p->desc.Height=h;p->desc.Format=f;p->desc.Usage=usage;return p;}
@@ -102,7 +104,12 @@ struct Backend final:IDirect3DDevice9 {
         if(kind!=5)for(auto* t:s.tex)for(auto& o:arena){auto* texture=dynamic_cast<FakeTexture*>(o.get());if(texture&&static_cast<IDirect3DBaseTexture9*>(texture)==t&&texture->level==s.rt[0])++aliases;}
         auto e=snapshot();e.insert(e.begin(),args);e.insert(e.begin(),kind);events.push_back(std::move(e));}
     bool mutate(const char* name,long long arg=-1){++sets;if(trace)trace->push_back(arg<0?std::string(name):std::string(name)+"("+std::to_string(arg)+")");
-        if(armed&&++mutations==failAt){++injected;return false;}return true;}
+        if(armed&&++mutations==failAt){
+            detachFailed=!std::strcmp(name,"SetTexture")||(!std::strcmp(name,"SetRenderTarget")&&arg>0)
+                ||(!std::strcmp(name,"SetDepthStencilSurface")&&arg==0);
+            ++injected;return false;
+        }
+        return true;}
     bool getFails(GetFail kind,unsigned arg=0)const{
         if(getFail==kind)return kind!=TextureGet&&kind!=TargetGet?true:arg==failStage;
         return false;}
@@ -136,9 +143,9 @@ struct Backend final:IDirect3DDevice9 {
     HRESULT SetScissorRect(const RECT* p)override{MUTATE("SetScissorRect");if(!p)return D3DERR_INVALIDCALL;s.scissor=*p;return D3D_OK;}
     HRESULT GetScissorRect(RECT* p)override{++gets;if(getFails(PureDevice)||getFails(ScissorGet)||!p)return D3DERR_INVALIDCALL;*p=s.scissor;return D3D_OK;}
     // D3D9: target 0 cannot be null, and binding it resets viewport and scissor rect.
-    HRESULT SetRenderTarget(DWORD n,IDirect3DSurface9* p)override{MUTATE("SetRenderTarget",n);if(n>=4||(!n&&!p))return D3DERR_INVALIDCALL;s.rt[n]=p;
+    HRESULT SetRenderTarget(DWORD n,IDirect3DSurface9* p)override{MUTATE("SetRenderTarget",n);if(n>=targets){++unsupported;return D3DERR_INVALIDCALL;}if(!n&&!p)return D3DERR_INVALIDCALL;s.rt[n]=p;
         if(!n){D3DSURFACE_DESC d;p->GetDesc(&d);s.vp={0,0,d.Width,d.Height,0,1};s.scissor={0,0,LONG(d.Width),LONG(d.Height)};}return D3D_OK;}
-    HRESULT GetRenderTarget(DWORD n,IDirect3DSurface9** p)override{++gets;if(n>=4||!p)return D3DERR_INVALIDCALL;if(getFails(TargetGet,n)){*p=nullptr;return D3DERR_INVALIDCALL;}
+    HRESULT GetRenderTarget(DWORD n,IDirect3DSurface9** p)override{++gets;if(n>=targets){++unsupported;return D3DERR_INVALIDCALL;}if(!p)return D3DERR_INVALIDCALL;if(getFails(TargetGet,n)){*p=nullptr;return D3DERR_INVALIDCALL;}
         give(s.rt[n],p);return s.rt[n]?D3D_OK:D3DERR_NOTFOUND;}
     HRESULT SetDepthStencilSurface(IDirect3DSurface9* p)override{MUTATE("SetDepthStencilSurface",p?1:0);s.ds=p;return D3D_OK;}
     HRESULT GetDepthStencilSurface(IDirect3DSurface9** p)override{++gets;if(!p)return D3DERR_INVALIDCALL;give(s.ds,p);return s.ds?D3D_OK:D3DERR_NOTFOUND;}
@@ -295,12 +302,21 @@ static void compare(const std::vector<Step>& steps,unsigned getFail,unsigned fai
     assert(a.b.snapshot()==bRun.b.snapshot());
     for(const auto& step:steps){
         const size_t eventsBefore=a.b.events.size();
-        execute<legacy::NorthlightWaterRenderer,true>(a,oldWater,step);
         execute<NorthlightWaterRenderer,false>(bRun,newWater,step);
+        if(step.failAt&&bRun.b.detachFailed){
+            // The legacy pass would clear or draw with a binding still in
+            // place. Verify rejection, then compare the retry as usual.
+            assert(a.b.snapshot()==bRun.b.snapshot()&&a.b.events==bRun.b.events);
+            assert(oldWater.hasCapturedWater()==newWater.hasCapturedWater()&&!bRun.ext->audit());
+            Step retry=step;retry.failAt=0;
+            execute<NorthlightWaterRenderer,false>(bRun,newWater,retry);
+            execute<legacy::NorthlightWaterRenderer,true>(a,oldWater,retry);
+        }else execute<legacy::NorthlightWaterRenderer,true>(a,oldWater,step);
         // Full device state, every Clear/draw with the state it saw, identical objects.
         assert(a.b.snapshot()==bRun.b.snapshot());
         assert(a.b.events==bRun.b.events);
-        assert(a.b.nextId==bRun.b.nextId&&a.b.aliases==bRun.b.aliases&&a.b.injected==bRun.b.injected);
+        assert(a.b.nextId==bRun.b.nextId&&!a.b.aliases&&!bRun.b.aliases);
+        assert(a.b.injected+unsigned(bRun.b.detachFailed)==bRun.b.injected);
         for(size_t i=0;i<a.b.arena.size();++i)assert(a.b.arena[i]->refs==bRun.b.arena[i]->refs);
         assert(oldWater.hasCapturedWater()==newWater.hasCapturedWater());
         assert(a.m.enabled==bRun.m.enabled);
@@ -316,13 +332,10 @@ static void compare(const std::vector<Step>& steps,unsigned getFail,unsigned fai
             total.leakRestores+=drew&&leaked;
         }
     }}
-    // No draw ever aliases, except where both versions cannot see the leak: an
-    // injected SetTexture failure, or a failing GetTexture on the leaked stage.
-    if(!a.b.injected&&getFail!=TextureGet)assert(a.b.aliases==0);
     // Every game object is back to its creator's single reference.
     for(Run* r:{&a,&bRun})for(size_t i=0;i<r->gameObjects;++i)assert(r->b.arena[i]->refs==1);
     // Game blocks are the only state blocks the new path's backend ever sees.
-    total.oldApplies+=a.b.applies-bRun.b.applies;total.newBlocks+=bRun.b.blocks-unsigned(bRun.blocks.size());total.gameApplies+=bRun.b.applies;total.injected+=a.b.injected;
+    total.oldApplies+=a.b.applies-bRun.b.applies;total.newBlocks+=bRun.b.blocks-unsigned(bRun.blocks.size());total.gameApplies+=bRun.b.applies;total.injected+=bRun.b.injected;
     total.oldForwarded+=a.forwardedProbe;total.newForwarded+=bRun.forwardedProbe;
     total.oldInvalidations+=unsigned(a.m.invalidations);total.newInvalidations+=unsigned(bRun.m.invalidations);
 }
@@ -409,6 +422,111 @@ struct MrtRun {
     size_t events(long long kind)const{size_t n=0;for(auto& e:run.b.events)n+=e[0]==kind;return n;}
 };
 static bool has(const std::vector<std::string>& trace,const std::string& name){for(auto& t:trace)if(t==name)return true;return false;}
+// A rejected detach must not clear a native colour target or draw into a
+// sampled mask. Exercise partial progress and the next indexed UP draw.
+static void maskDetachFailures(){
+    bool safe=true;
+    for(unsigned failAt:{0u,1u,3u,6u}){
+        MrtRun m;m.game();auto& run=m.run;
+        Step step{Op::Capture};step.kind=3;
+        capture<NorthlightWaterRenderer,false>(run,m.water,step);
+        auto* mask=m.water.maskTextureForDepth(0,1);assert(mask);
+        m.water.endFrame();
+        run.game.SetStreamSource(0,run.vb[1],16,32);run.game.SetIndices(run.ib[1]);
+        run.game.SetRenderTarget(1,run.extraRT[0]);run.game.SetRenderTarget(2,run.extraRT[1]);
+        run.game.SetTexture(2,mask);run.game.SetTexture(11,mask);
+        IDirect3DStateBlock9* block=nullptr;
+        assert(SUCCEEDED(run.game.CreateStateBlock(D3DSBT_ALL,&block)));
+        run.game.SetTexture(11,nullptr);
+        assert(SUCCEEDED(block->Apply()));block->Release();
+        // 0: failed GetTexture on the second leaked stage. Other faults:
+        // depth detach, RT2 detach after RT1, texture 11 detach after 2.
+        if(!failAt){run.b.getFail=TextureGet;run.b.failStage=11;}
+        step.failAt=failAt;
+        const auto before=run.b.snapshot();
+        const size_t events=run.b.events.size();
+        capture<NorthlightWaterRenderer,false>(run,m.water,step);
+        assert(run.b.snapshot()==before&&run.b.injected==unsigned(failAt!=0));
+        if(run.b.events.size()!=events||run.b.aliases||m.water.frameCaptures()||(!failAt&&!run.readFailures)){
+            std::fprintf(stderr,"Unsafe mask detach fault=%u events=%zu aliases=%u readFailures=%u\n",
+                         failAt,run.b.events.size()-events,run.b.aliases,run.readFailures);
+            safe=false;continue;
+        }
+        run.b.getFail=GetsWork;step.failAt=0;
+        capture<NorthlightWaterRenderer,false>(run,m.water,step);
+        assert(run.b.snapshot()==before&&run.b.events.size()==events+2&&run.b.events.back()[0]==4);
+        assert(m.water.frameCaptures()==1&&m.water.frameClears()==1&&!run.b.aliases&&!run.ext->audit());
+    }
+    // The full-screen legacy decode can also clear the still-bound target.
+    MrtRun m;m.game();assert(m.begin(D3DMULTISAMPLE_NONE));m.water.endMrt(true);m.water.unbindMrt();
+    m.run.game.SetRenderTarget(1,m.run.extraRT[0]);
+    auto& b=m.run.b;const auto before=b.snapshot();const auto events=b.events.size();
+    b.armed=true;b.failAt=2;b.mutations=0;
+    const bool resolved=m.water.resolveMask();b.armed=false;
+    assert(b.injected==1&&b.snapshot()==before);
+    if(resolved||b.events.size()!=events){
+        std::fprintf(stderr,"Unsafe mask resolve on failed RT1 detach, events=%zu\n",b.events.size()-events);
+        safe=false;
+    }
+    assert(safe);
+    assert(m.water.resolveMask()&&b.snapshot()==before&&b.events.size()==events+2);
+}
+static void maskTargetCounts(){
+    for(unsigned count:{1u,2u,3u,4u}){
+        MrtRun m;m.game();auto& b=m.run.b;
+        b.targets=count;m.water.setMrtCaps(count>=2,count);
+        const auto before=b.snapshot();
+        if(count>=2){
+            b.refuseColorFill=true; // Force the separate clear and its restore.
+            assert(m.begin(D3DMULTISAMPLE_NONE));m.water.endMrt(true);
+            assert(m.water.resolveMask()&&b.snapshot()==before);
+            m.water.endFrame();
+        }
+        capture<NorthlightWaterRenderer,false>(m.run,m.water,Step{Op::Capture});
+        assert(m.water.frameCaptures()==1&&!b.unsupported&&b.snapshot()==before);
+    }
+    // Unknown caps must never turn an unreadable target into an empty slot.
+    MrtRun m;m.game();m.water.setMrtCaps(false,0);
+    auto& run=m.run;run.game.SetRenderTarget(2,run.extraRT[1]);
+    run.m.invalidate();run.b.getFail=TargetGet;run.b.failStage=2;
+    const auto before=run.b.snapshot();
+    capture<NorthlightWaterRenderer,false>(run,m.water,Step{Op::Capture});
+    assert(run.b.events.empty()&&run.readFailures==1&&run.b.snapshot()==before);
+    run.b.getFail=GetsWork;
+    capture<NorthlightWaterRenderer,false>(run,m.water,Step{Op::Capture});
+    assert(m.water.frameCaptures()==1&&run.b.snapshot()==before);
+}
+static void compactDetachFailures(){
+    bool safe=true;
+    for(unsigned failAt:{12u,18u}){
+        MrtRun m;m.game();auto& run=m.run;
+        m.water.setDistanceBackend(true);m.water.setDistanceCaps(true,false);
+        run.game.SetRenderState(D3DRS_SCISSORTESTENABLE,FALSE);
+        // A mixed frame merges MRT distance into a mask from a second draw.
+        capture<NorthlightWaterRenderer,false>(run,m.water,Step{Op::Capture});
+        auto* mask=m.water.maskTextureForDepth(0,1);assert(mask);
+        assert(m.begin(D3DMULTISAMPLE_NONE));m.water.endMrt(true);m.water.unbindMrt();
+        run.game.SetTexture(11,mask);run.game.SetRenderTarget(1,run.extraRT[0]);
+        auto& b=run.b;const auto before=b.snapshot();const auto events=b.events.size();
+        b.armed=true;b.failAt=failAt;b.mutations=0; // Stage 11 or RT1.
+        const bool resolved=m.water.resolveMask();b.armed=false;
+        assert(b.injected==1&&b.snapshot()==before);
+        if(resolved||b.events.size()!=events||b.aliases){
+            std::fprintf(stderr,"Unsafe compact detach fault=%u events=%zu aliases=%u\n",failAt,b.events.size()-events,b.aliases);
+            safe=false;
+        }else{
+            b.targets=2;m.water.setMrtCaps(true,b.targets);
+            assert(!m.water.maskTextureForDepth(0,1)&&m.water.resolveMask()&&m.water.maskTextureForDepth(0,1)==mask);
+            assert(!b.unsupported&&!b.aliases&&b.snapshot()==before&&b.events.size()==events+1);
+        }
+    }
+    MrtRun m;m.game();m.run.game.SetRenderTarget(1,m.run.extraRT[0]);
+    const auto before=m.run.b.snapshot();
+    if(m.begin(D3DMULTISAMPLE_NONE)||m.run.b.snapshot()!=before){
+        std::fprintf(stderr,"Legacy MRT replaced native RT1\n");safe=false;
+    }
+    assert(safe);
+}
 static void mrtPath(){
     {
         MrtRun m;m.game();m.water.setDistanceBackend(true,true);
@@ -554,6 +672,9 @@ int main(){
     water.registerVertex(run.vs[1],kVertexHash,kWaterTestOriginalPS,std::size(kWaterTestOriginalPS));
     assert(!water.hasVertex(run.vs[1])&&water.hasVertex(run.vs[0])&&water.usable());}
     directed();
+    maskDetachFailures();
+    maskTargetCounts();
+    compactDetachFailures();
     userPointerEndState();
     mrtPath();
     Totals total;
@@ -583,6 +704,6 @@ int main(){
         Totals dry;std::vector<unsigned> forward;compare(base,mode,0,dry,&forward);
         for(size_t k=0;k<base.size();++k)for(unsigned n=1;n<=forward[k];++n){auto steps=base;steps[k].failAt=n;compare(steps,mode,0,sweep);++sweep.sweeps;}}
     assert(sweep.injected==sweep.sweeps&&sweep.sweeps>1000);
-    std::printf("failure sweep: %u runs, %u injected Set/Clear/draw failures: state, draws and refcounts identical to 0.3.140\n",sweep.sweeps,sweep.injected);
+    std::printf("failure sweep: %u runs, %u injected failures: unsafe detaches skipped, safe draws and retries match 0.3.140\n",sweep.sweeps,sweep.injected);
     return 0;
 }

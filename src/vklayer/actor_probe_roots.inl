@@ -28,15 +28,20 @@ std::vector<NorthlightGI::Vec3> readActorRoots(Device* dev,const OpenPass& world
     return nlvk::quantizeActorRoots(xyz.data(),xyz.size()/3,NorthlightGI::Vec3(state.position[0],state.position[1],state.position[2]));
 }
 
-// The roots the probe request carries: walked at most every 200 ms, the last set held between walks; empty when the key is off.
+// Reuse a walk for 200 ms on the same map, including a successful walk with no actors.
 const std::vector<NorthlightGI::Vec3>& actorProbeRoots(Device* dev,const OpenPass& world,const nlvk::FrameState& state,const nlvk::AoSettings& settings){
     const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Gi);
     auto& gi=dev->probeGi;
-    if(!settings.gi.dynamicProbes){gi.roots.clear();gi.rootsAt={};return gi.roots;}
+    if(!settings.gi.dynamicProbes){gi.clearRoots();return gi.roots;}
     const auto now=fixtureSteadyNow();
-    if(gi.rootsAt==std::chrono::steady_clock::time_point{}||now-gi.rootsAt>=std::chrono::milliseconds(200)){
-        gi.rootsAt=now;
-        gi.roots=readActorRoots(dev,world,state);
+    if(gi.rootsMap!=state.map||now<gi.rootsAt||now-gi.rootsAt>=std::chrono::milliseconds(200)){
+        try{
+            gi.roots=readActorRoots(dev,world,state);
+            gi.rootsMap=state.map;
+            gi.rootsAt=now;
+        }catch(const std::bad_alloc&){
+            gi.clearRoots(); // Keep the static solve and retry the walk on the next request.
+        }
     }
     return gi.roots;
 }

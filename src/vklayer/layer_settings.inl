@@ -9,9 +9,7 @@ struct LayerSettings {
     std::shared_ptr<const ShimmerModels> shimmerModels;
     nlvk::WaterFrames water;   // guarded by aoLock after startup
     std::array<float,NorthlightHdrSettingsContract::Count> hdr=NorthlightHdrSettingsContract::defaults();
-    std::mutex celestialLock;
     std::shared_ptr<const NorthlightCelestialProfiles::Table> celestial;
-    bool celestialValid=false;
     nlvk::Evidence evidence;
     int instances = 0;
 };
@@ -21,10 +19,6 @@ bool skyFamilyOn() { return nlvk::familyOn(nlvk::Family::Sky, layerSettings.evid
 bool shadowsFamilyOn() { return nlvk::familyOn(nlvk::Family::Shadows, layerSettings.evidence); }
 bool tideglassFamilyOn() { return nlvk::familyOn(nlvk::Family::Tideglass, layerSettings.evidence); }
 bool screenWeatherFamilyOn() { return nlvk::familyOn(nlvk::Family::ScreenWeather, layerSettings.evidence); }
-std::shared_ptr<const NorthlightCelestialProfiles::Table> layerCelestialTable() {
-    std::lock_guard<std::mutex> guard(layerSettings.celestialLock);
-    return layerSettings.celestialValid ? layerSettings.celestial : nullptr;
-}
 
 std::string waterSettingsPath() { return (settingsRoot() / "water.ini").string(); }
 
@@ -95,11 +89,7 @@ void layerSettingsStartup() {
             celestialError = "selected appearance preset unavailable";
         }
         const size_t celestialZones = celestialOk ? celestial->zones.size() : 0;
-        {
-            std::lock_guard<std::mutex> guard(L.celestialLock);
-            L.celestialValid = celestialOk;
-            L.celestial = celestialOk ? std::move(celestial) : nullptr;
-        }
+        L.celestial = celestialOk ? std::move(celestial) : nullptr;
         logf("CELESTIAL profiles loaded=%d zones=%zu %s", int(celestialOk), celestialZones, celestialError.c_str());
         logf("QUALITY shared profile preset=%s effects=%u", NorthlightQuality::name(L.quality.preset), L.quality.effects);
     } catch (const std::exception& ex) {
@@ -150,17 +140,24 @@ bool layerSettingsPoll() {
     try {
         const auto update = L.service->after(L.revision);
         if (!update) return dirty;
-        L.quality = update->runtime->quality;
-        NorthlightDiagnostics::configure(L.quality.diagnostics != 0);
-        L.hdr = update->runtime->hdr;
-        {
-            std::lock_guard<std::mutex> guard(L.celestialLock);
-            L.celestial = std::make_shared<NorthlightCelestialProfiles::Table>(update->runtime->celestial);
-            L.celestialValid = true;
+        // Prepare everything that can throw before acknowledging the revision.
+        // A staged water.ini load inherits the last valid settings if parsing fails.
+        auto revision = update->revision;
+        std::optional<nlvk::WaterFrames> water;
+        if (nlvk::WaterFrames::fileChanged(L.revision, revision)) {
+            water.emplace(L.water);
+            water->load(waterSettingsPath());
         }
-        const auto applied = std::exchange(L.revision, update->revision);
+        // The service already owns an immutable table. Pin it for this revision.
+        std::shared_ptr<const NorthlightCelestialProfiles::Table> celestial(update->runtime, &update->runtime->celestial);
+        static_assert(noexcept(L.water = std::move(*water)));
         L.service->acknowledge(*update);
-        L.water.update(waterSettingsPath(), applied, L.revision);
+        if (water) L.water = std::move(*water);
+        L.celestial = std::move(celestial);
+        L.quality = update->runtime->quality;
+        L.hdr = update->runtime->hdr;
+        L.revision.swap(revision);
+        NorthlightDiagnostics::configure(L.quality.diagnostics != 0);
         logf("SETTINGS applied preset=%s", NorthlightQuality::name(L.quality.preset));
         return true;
     } catch (...) {
@@ -176,6 +173,7 @@ void applyLayerSettings(nlvk::AoSettings& s) {
     layerEffectsOn.store(quality.effects != 0, std::memory_order_relaxed);
     s.shimmerModels = L.shimmerModels;
     s.water = L.water.current();
+    s.celestial = L.celestial;
     nlvk::applySharedQuality(s, quality, s.water->shared, L.evidence);
     s.bloomStrength = L.hdr[NorthlightHdrSettingsContract::BloomStrength];
     s.wideBloom = NorthlightBloom::useWide(s.bloomStrength, L.hdr[NorthlightHdrSettingsContract::WideBloom]);

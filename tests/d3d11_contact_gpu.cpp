@@ -30,7 +30,9 @@
 
 using namespace nl11;
 static void check(bool valid,const char *message) { if (!valid) throw std::runtime_error(message); }
+#define NORTHLIGHT_D3D11_PROBE_UPDATES_TEST 1
 #include "d3d11_lighting_cases.inl"
+#include "d3d11_particle_readback_cases.inl"
 #include "d3d11_point_transmission_case.inl"
 #include "d3d11_quest_marker_case.inl"
 #include "d3d11_water_contact_cases.inl"
@@ -38,6 +40,9 @@ static void check(bool valid,const char *message) { if (!valid) throw std::runti
 #include "d3d11_underwater_surface_case.inl"
 #include "d3d11_displacement_case.inl"
 #include "d3d11_sky_cases.inl"
+#include "d3d11_flash_readback.inl"
+#include "d3d11_direct_flash.inl"
+#include "d3d11_probe_updates.inl"
 #include "d3d11_native_shadow_case.inl"
 static void testConstantRing(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx) {
     D3D11_BUFFER_DESC small{}; small.BindFlags=D3D11_BIND_CONSTANT_BUFFER; small.ByteWidth=256*16;
@@ -409,7 +414,7 @@ static void testActorPenumbra(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Conta
     ctx->UpdateSubresource(depth.texture.Get(),0,nullptr,z.data(),2*W*sizeof(float),0);
     ctx->UpdateSubresource(normals.texture.Get(),0,nullptr,normal,sizeof normal,0);
     using Scanline=std::array<float,W>;
-    const auto sample=[&](float blocker,bool soft,float softness) {
+    const auto sample=[&](float blocker,bool soft,float softness,const Pass *variant=nullptr) {
         for(unsigned y=0;y<N;++y)std::fill_n(map.data()+y*N,N/2,blocker);
         ctx->UpdateSubresource(actor.texture.Get(),0,nullptr,map.data(),N*sizeof(float),0);
         ctx->UpdateSubresource(tiles.texture.Get(),0,nullptr,&blocker,sizeof(float),0);
@@ -420,28 +425,41 @@ static void testActorPenumbra(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Conta
         ctx->VSSetShader(contact.vs.Get(),nullptr,0);
         ID3D11SamplerState *samplers[16];std::fill_n(samplers,16,contact.point.Get());ctx->PSSetSamplers(0,16,samplers);
         ID3D11ShaderResourceView *maps[]={nullptr,nullptr,normals.srv.Get(),actor.srv.Get(),tiles.srv.Get()};
-        const auto &filter=soft?contact.actorShadow:contact.actorUniform;
+        const auto &filter=variant?*variant:contact.selectActorFilter(c[115]);
         filter.draw(ctx,output.rtv.Get(),W,1,nullptr,depth.srv.Get(),nullptr,nullptr,maps);
         ctx->ClearState();
         ctx->CopyResource(staging.Get(),output.texture.Get());
         D3D11_MAPPED_SUBRESOURCE mapped{};
         check(SUCCEEDED(ctx->Map(staging.Get(),0,D3D11_MAP_READ,0,&mapped)),"Read actor PCSS edge");
         Scanline pixels{};
-        std::memcpy(pixels.data(),mapped.pData,sizeof pixels);
+        if (desc.Format==DXGI_FORMAT_R16_FLOAT) {
+            const auto *half=static_cast<const uint16_t*>(mapped.pData);
+            for (unsigned i=0;i<W;++i) pixels[i]=DirectX::PackedVector::XMConvertHalfToFloat(half[i]);
+        } else std::memcpy(pixels.data(),mapped.pData,sizeof pixels);
         ctx->Unmap(staging.Get(),0);
         check(pixels.front()==0 && pixels.back()==1,"Actor PCSS retains umbra and fully lit receiver");
         for(unsigned i=1;i<W;++i)check(pixels[i]>=pixels[i-1]-.001f,"Actor PCSS has no halo");
         return pixels;
     };
+    check(&contact.selectActorFilter(c[115])==&contact.actorShadow,"An unset shadow bank keeps legacy softness");
     const auto hard=sample(.57f,false,.5f);
+    check(&contact.selectActorFilter(c[115])==&contact.actorUniform,"Disabled PCSS uses the uniform filter");
     const auto width=[](const auto &pixels){
         return int(std::count_if(pixels.begin(),pixels.end(),[](float v){return v>.1f && v<.9f;}));
     };
     const int close=width(sample(.598f,true,.5f)),middle=width(sample(.58f,true,.5f)),wide=width(sample(.57f,true,.5f));
     std::printf("SM5 actor PCSS 10-90%% widths in samples: hard %d contact %d middle %d wide %d\n",width(hard),close,middle,wide);
     check(hard==sample(.57f,true,0) && width(hard)==close && close>=6 && close<=8,"Zero softness and contact retain sharp character detail");
+    check(&contact.selectActorFilter(c[115])==&contact.actorUniform,"Zero softness skips the wider tile search");
     check(close<middle && middle<wide && wide==width(sample(.51f,true,.5f)),"Actor PCSS widens with separation and stops at the limit");
     check(width(sample(.58f,true,.25f))<middle,"Softness scales the penumbra");
+
+    // Also compare the two shader binaries independently at the runtime visibility precision.
+    desc.Format=DXGI_FORMAT_R16_FLOAT;
+    check(output.create(dev,W,1,desc.Format,desc.Format,{1,0},true) &&
+          SUCCEEDED(dev->CreateTexture2D(&desc,nullptr,&staging)),"Actor R16 visibility target");
+    const auto uniform=sample(.57f,false,.5f,&contact.actorUniform);
+    check(uniform==sample(.57f,true,0,&contact.actorShadow),"Both zero-softness variants agree in R16 visibility");
 }
 
 static void testFogActorTileGuard(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &contact) {
@@ -2275,7 +2293,8 @@ static void testMovingParticleLights(ID3D11Device1 *dev,ID3D11DeviceContext1 *ct
         ComPtr<ID3D11RenderTargetView> restored; ComPtr<ID3D11DepthStencilView> restoredDepth;
         ctx->OMGetRenderTargets(1,&restored,&restoredDepth);
         check(restored==f.scene.rtv && restoredDepth==f.depth,"Particle capture restores native targets");
-        capture.finish(ctx); ctx->Flush();
+        withFalsePredicate(dev,ctx,[&]{capture.finish(ctx);});
+        ctx->Flush();
         bool ready=false;
         for (unsigned attempt=0;attempt<500 && !ready;++attempt) {
             ready=capture.sample(ctx,"Fixture",eye);
@@ -2519,6 +2538,22 @@ int wmain(int argc,wchar_t **argv) try {
     ComPtr<ID3D11DeviceContext1> ctx;
     check(SUCCEEDED(device.As(&dev)),"Device 11.1 interface");
     dev->GetImmediateContext1(&ctx);
+    if (argc==2 && std::wstring_view(argv[1])==L"--probe-updates") {
+        probeUpdates::test(dev.Get(),ctx.Get(),true);
+        return 0;
+    }
+    if (argc==2 && std::wstring_view(argv[1])==L"--flash-readback") {
+        flashReadback::test(dev.Get(),ctx.Get(),true);
+        return 0;
+    }
+    if (argc==2 && std::wstring_view(argv[1])==L"--flash-demand") {
+        Contact renderer;
+        check(renderer.init(dev.Get()),"Sky lighting initialization");
+        testSkyEmission(dev.Get(),ctx.Get(),renderer);
+        testAngularSky(dev.Get(),ctx.Get(),renderer);
+        testDirectFlash(dev.Get(),ctx.Get(),renderer);
+        return 0;
+    }
     if (argc==3 && std::wstring_view(argv[1])==L"--grizzly-transmission-cache") {
         testArchivedGrizzlyLamp(dev.Get(),ctx.Get(),argv[2]);
         return 0;
@@ -2626,6 +2661,7 @@ int wmain(int argc,wchar_t **argv) try {
     run(testPointTransmission);
     run(testConstantRing);
     run(testNativeLights);
+    run(testParticleReadbacks);
     run(testMovingParticleLights,contact);
     run(testWorldEmission,contact);
     run(testSpellFog);
@@ -2654,6 +2690,7 @@ int wmain(int argc,wchar_t **argv) try {
     run(testWorldNames,contact,1);
     run(testWorldNames,contact,4);
     run(testWaterInteractions,contact);
+    probeUpdates::test(dev.Get(),ctx.Get(),false);
     run(testProbeLighting,contact);
     run(testMaterialHeightProfile,contact);
     run(testDisplacement,contact);
@@ -2690,6 +2727,8 @@ int wmain(int argc,wchar_t **argv) try {
     run(testSkyEmission,contact);
     run(testNativeGlare,contact);
     run(testAngularSky,contact);
+    run(testDirectFlash,contact);
+    run(flashReadback::test,false);
     run(test,contact,1,128,80);
     return failed?1:0;
 } catch (const std::exception &e) {

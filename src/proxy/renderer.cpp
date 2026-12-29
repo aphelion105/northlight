@@ -2896,7 +2896,7 @@ private:
         water->setDistanceCaps(scalar,scalar&&got&&caps.NumSimultaneousRTs>=3&&blendTarget(D3DFMT_L8),directCoverage);
         drop(d3d);
         const bool ok=got&&SUCCEEDED(formatHr)&&caps.NumSimultaneousRTs>=2&&(caps.PrimitiveMiscCaps&D3DPMISCCAPS_INDEPENDENTWRITEMASKS)&&(caps.PrimitiveMiscCaps&D3DPMISCCAPS_MRTINDEPENDENTBITDEPTHS)&&(caps.PrimitiveMiscCaps&D3DPMISCCAPS_MRTPOSTPIXELSHADERBLENDING)&&caps.PixelShaderVersion>=D3DPS_VERSION(2,0);
-        water->setMrtCaps(ok);
+        water->setMrtCaps(ok,got?caps.NumSimultaneousRTs:0);
         if(!ok)logf("WATER mask MRT disabled: caps got=%d G32R32F-blending-target=0x%08lx simultaneousRTs=%lu independentWriteMasks=%d independentBitDepths=%d mrtBlending=%d pixelShader=0x%08lx (second draw per water draw)",int(got),(unsigned long)formatHr,(unsigned long)caps.NumSimultaneousRTs,int((caps.PrimitiveMiscCaps&D3DPMISCCAPS_INDEPENDENTWRITEMASKS)!=0),int((caps.PrimitiveMiscCaps&D3DPMISCCAPS_MRTINDEPENDENTBITDEPTHS)!=0),int((caps.PrimitiveMiscCaps&D3DPMISCCAPS_MRTPOSTPIXELSHADERBLENDING)!=0),(unsigned long)caps.PixelShaderVersion);
     }
     // The next draw uses a water vertex shader (an identity lookup of the bound shader; false when the binding is not known).
@@ -5938,22 +5938,24 @@ public:
                         if(suspended!=memoryGuard.surfacesSuspended())
                             logf("MEMORY surfaces suspended=%u availableMiB=%llu largestMiB=%llu",unsigned(memoryGuard.surfacesSuspended()),
                                  (unsigned long long)(sample.availableVirtual>>20),(unsigned long long)(sample.largestFree>>20));
+                        if(decision.fresh){
 #if defined(NORTHLIGHT_WATER) && !defined(_WIN64)
-                        lastWaterGap=sample.largestFree;
-                        waterBudgetAt=0;
-                        trimSuspendedWater=cooperativeWaterEnabled&&memoryGuard.surfacesSuspended()&&memoryGuard.canDeferInputs()&&
-                            selectedBackend==NorthlightBackend::Kind::Native&&!useWineVirtualMemoryBias();
-                        if(!coordinatedWater)deferWaterInputs.store(trimSuspendedWater,std::memory_order_release);
+                            lastWaterGap=sample.largestFree;
+                            waterBudgetAt=0;
+                            trimSuspendedWater=cooperativeWaterEnabled&&memoryGuard.surfacesSuspended()&&memoryGuard.canDeferInputs()&&
+                                selectedBackend==NorthlightBackend::Kind::Native&&!useWineVirtualMemoryBias();
+                            if(!coordinatedWater)deferWaterInputs.store(trimSuspendedWater,std::memory_order_release);
 #endif
-                        if(world)world->coldLargestFree=sample.largestFree;
-                        memoryTrim=decision.trim;
-                        if(sizeof(void*)==4&&selectedBackend==NorthlightBackend::Kind::Native&&
-                           !useWineVirtualMemoryBias()&&nativeViewMemory.update(sample.availableVirtual,sample.largestFree,DWORD(sample.tick))){
-                            NorthlightNativeViewDistance::pressureLimit.store(nativeViewMemory.limited(),std::memory_order_release);
-                            logf("MEMORY native view-distance pressure=%u capYards=%u availableMiB=%llu largestMiB=%llu",
-                                 unsigned(nativeViewMemory.limited()),NorthlightNativeViewDistance::PressureYards,
-                                 (unsigned long long)(sample.availableVirtual>>20),(unsigned long long)(sample.largestFree>>20));
+                            if(world)world->coldLargestFree=sample.largestFree;
+                            if(sizeof(void*)==4&&selectedBackend==NorthlightBackend::Kind::Native&&
+                               !useWineVirtualMemoryBias()&&nativeViewMemory.update(sample.availableVirtual,sample.largestFree,DWORD(sample.tick))){
+                                NorthlightNativeViewDistance::pressureLimit.store(nativeViewMemory.limited(),std::memory_order_release);
+                                logf("MEMORY native view-distance pressure=%u capYards=%u availableMiB=%llu largestMiB=%llu",
+                                     unsigned(nativeViewMemory.limited()),NorthlightNativeViewDistance::PressureYards,
+                                     (unsigned long long)(sample.availableVirtual>>20),(unsigned long long)(sample.largestFree>>20));
+                            }
                         }
+                        memoryTrim=decision.trim;
                         if(decision.afterTrim)logf("MEMORY guard after-trim exactWalk=1 availableVirtualMiB=%llu largestFreeMiB=%llu regions=%llu pressure=%u trims=%u sampleTick=%llu",
                             (unsigned long long)(sample.availableVirtual>>20),(unsigned long long)(sample.largestFree>>20),(unsigned long long)sample.regions,unsigned(memoryGuard.pressure()),memoryGuard.trims(),(unsigned long long)sample.tick);
                         if(decision.entered||decision.recovered||decision.capsChanged){

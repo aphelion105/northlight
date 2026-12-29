@@ -335,27 +335,83 @@ VkResult hdrWsiWait(Device* dev,VkQueue queue){
     return dev->QueueSubmit(queue,1,&wait,VK_NULL_HANDLE);
 }
 
+// A batch error can belong to a different swapchain. A driver that aborts
+// without writing an entry must not expose an old result from the caller.
+VkResult presentOutcome(const VkPresentInfoKHR& batch,uint32_t index,VkResult aggregate){
+    if(batch.swapchainCount<=1||!batch.pResults||batch.pResults[index]==VK_RESULT_MAX_ENUM)return aggregate;
+    return batch.pResults[index];
+}
+
+template<class Send,class Shown>
+VkResult presentBatch(const VkPresentInfoKHR& info,Send send,Shown shown){
+    VkPresentInfoKHR batch=info;
+    VkResult local[4];
+    std::unique_ptr<VkResult[]> extra;
+    if(info.swapchainCount>1){
+        if(info.swapchainCount>4){
+            extra.reset(new(std::nothrow) VkResult[info.swapchainCount]);
+            if(!extra)return VK_ERROR_OUT_OF_HOST_MEMORY;
+        }
+        batch.pResults=extra?extra.get():local;
+        std::fill_n(batch.pResults,info.swapchainCount,VK_RESULT_MAX_ENUM);
+    }
+    const VkResult result=send(&batch);
+    for(uint32_t i=0;i<info.swapchainCount;++i){
+        const VkResult presented=presentOutcome(batch,i,result);
+        if(info.swapchainCount>1&&info.pResults)info.pResults[i]=presented;
+        if(presented==VK_SUCCESS||presented==VK_SUBOPTIMAL_KHR)shown(info.pSwapchains[i],presented);
+    }
+    return result;
+}
+
 VkResult hdrWsiPresent(Device* dev,VkQueue queue,const VkPresentInfoKHR* info){
     auto& wsi=dev->hdrWsi;
     if(!wsi.hasProxies)return dev->QueuePresentKHR(queue,info);
     HdrWsiTurn order(wsi,true);
     VkPresentInfoKHR present=*info;
-    uint64_t converted=0;
+    uint64_t generation=0;
+    uint32_t current=0;
+    const auto abortBatch=[&](VkResult result){
+        if(info->pResults)std::fill_n(info->pResults,info->swapchainCount,result);
+        if(generation)stockHdrPresentEnded(dev,result,generation);
+        return result;
+    };
+    VkPipelineStageFlags local[4];
+    std::unique_ptr<VkPipelineStageFlags[]> extra;
+    VkPipelineStageFlags* waits=nullptr;
     for(uint32_t i=0;i<info->swapchainCount;++i){
         HdrWsiSwap* swap=nullptr;
         {
             std::lock_guard<std::mutex> guard(dev->presentationLock);
+            // A failed conversion aborts the whole batch, even when it
+            // precedes the current chain. Retired-only batches own no EV.
+            if(!i&&wsi.current){
+                for(uint32_t j=0;j<info->swapchainCount;++j)if(info->pSwapchains[j]==wsi.current){
+                    generation=wsi.generation.load();current=j;break;
+                }
+            }
             const auto it=wsi.swaps.find(info->pSwapchains[i]);
             if(it==wsi.swaps.end())continue;
             // The application externally synchronizes the swapchain and queue.
             swap=it->second.get();
         }
+        // Allocate before the first conversion consumes any waits. Each
+        // following conversion waits on one semaphore, even if the first
+        // had no waits. Batches without a proxy need no storage.
+        if(!waits){
+            const uint32_t count=present.waitSemaphoreCount?present.waitSemaphoreCount:1;
+            if(count>std::size(local)){
+                extra.reset(new(std::nothrow) VkPipelineStageFlags[count]);
+                if(!extra)return abortBatch(VK_ERROR_OUT_OF_HOST_MEMORY);
+            }
+            waits=extra?extra.get():local;
+            std::fill_n(waits,count,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
+        }
         const auto index=info->pImageIndices[i];
-        const std::vector<VkPipelineStageFlags> waits(present.waitSemaphoreCount,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
         VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
         submit.waitSemaphoreCount=present.waitSemaphoreCount;
         submit.pWaitSemaphores=present.pWaitSemaphores;
-        submit.pWaitDstStageMask=waits.data();
+        submit.pWaitDstStageMask=waits;
         VkResult result=VK_ERROR_INITIALIZATION_FAILED;
         if(hdrWsiGraphicsQueue(dev,queue)&&index<swap->images.size()){
             auto& slot=swap->images[index];
@@ -383,7 +439,6 @@ VkResult hdrWsiPresent(Device* dev,VkQueue queue,const VkPresentInfoKHR* info){
             }
             if(result==VK_SUCCESS){
                 slot.submitted=true;
-                if(swap->generation==wsi.generation.load())converted=swap->generation;
                 present.waitSemaphoreCount=1;
                 present.pWaitSemaphores=&slot.done;
                 continue;
@@ -401,11 +456,9 @@ VkResult hdrWsiPresent(Device* dev,VkQueue queue,const VkPresentInfoKHR* info){
             const VkResult consumed=dev->QueueSubmit(queue,1,&submit,VK_NULL_HANDLE);
             result=consumed==VK_SUCCESS?VK_ERROR_OUT_OF_DATE_KHR:consumed;
         }
-        if(info->pResults)std::fill_n(info->pResults,info->swapchainCount,result);
-        stockHdrPresentEnded(dev,result,converted?converted:swap->generation);
-        return result;
+        return abortBatch(result);
     }
     const VkResult result=dev->QueuePresentKHR(queue,&present);
-    if(converted)stockHdrPresentEnded(dev,result,converted);
+    if(generation)stockHdrPresentEnded(dev,presentOutcome(present,current,result),generation);
     return result;
 }

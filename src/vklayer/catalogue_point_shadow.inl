@@ -7,7 +7,8 @@ std::shared_ptr<const DeviceArena> cataloguePointCasters(Device* dev,nlvk::Catal
                                                          const nlvk::CataloguePointCasters::Key& wanted,unsigned workers){
     // The wider crop of a held light lists many triangles in several faces.
     const uint32_t FaceLimit=wanted.slack?32768:16384;
-    const uint64_t ByteLimit=(wanted.slack?16ull:8ull)*1024*1024;
+    auto& jobs=dev->pointCubes.jobs;
+    const uint64_t ByteLimit=wanted.slack?jobs.HeldArenaBytes:jobs.ArenaBytes;
     bool wait=false,reference=false;
     uint32_t faceLimit=FaceLimit,delay=0;
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
@@ -31,18 +32,21 @@ std::shared_ptr<const DeviceArena> cataloguePointCasters(Device* dev,nlvk::Catal
     if(adopt())return cache.resident;
     const uint64_t now=GetTickCount64();
     auto poll=[&]{
-        if(!cache.pending.valid()||cache.pending.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return;
+        if(!cache.pending.finished())return;
+        const auto& key=cache.pending.key;
+        const bool requested=key==wanted;
+        // A moved carrier cannot use this crop and held crops never enter the library.
+        if(key.slack&&!requested){cache.pending.result={};return;}
         std::string reason="cache build failed";
         try {
-            auto built=cache.pending.get();
-            const auto key=cache.pendingKey;
+            auto built=cache.pending.result.get();
             reason=std::move(built.rejection);
             // A finished build is kept even when this slot moved on: its lamp may come back.
             if(!built.arena.words.empty()){
                 if(auto uploaded=uploadStaticMirror(dev,built.arena)){
                     if(key.slack){
                         // Not for the library: a walking carrier would push the uploads of the lamps out of it.
-                        if(key==wanted){cache.residentKey=key;cache.resident=std::move(uploaded);}
+                        cache.residentKey=key;cache.resident=std::move(uploaded);
                         return;
                     }
                     logf("CATALOGUEPOINTSHADOW caster cache ready map=%s id=%llu triangles=%u bytes=%llu faceRefs=%u",key.map.c_str(),
@@ -54,8 +58,8 @@ std::shared_ptr<const DeviceArena> cataloguePointCasters(Device* dev,nlvk::Catal
                 }
                 reason="caster upload failed";
             }
-            if(!(key==wanted))return;
         }catch(const std::exception&){}
+        if(!requested)return; // A failure only delays retries of the key that failed.
         if(!(cache.rejectedKey==wanted))
             logf("CATALOGUEPOINTSHADOW caster cache rejected map=%s id=%llu reason=%s",wanted.map.c_str(),
                  (unsigned long long)wanted.source,reason.empty()?"no usable casters":reason.c_str());
@@ -64,17 +68,19 @@ std::shared_ptr<const DeviceArena> cataloguePointCasters(Device* dev,nlvk::Catal
     };
     poll();
     if(cache.resident&&cache.residentKey==wanted)return cache.resident;
-    if(!cache.pending.valid()&&(!(cache.rejectedKey==wanted)||now>=cache.retryAt)){
+    if(cache.pending.available()&&(!(cache.rejectedKey==wanted)||now>=cache.retryAt)){
         try {
             const auto root=std::filesystem::path(layerDir).parent_path()/"world-cache";
             const Location here{wanted.map,{wanted.pose[0],wanted.pose[1],wanted.pose[2]}};
             // The receiver normal and depth comparison use a 0.065-yard bias.
             const float range=wanted.pose[3],radius=range+.125f;
             const NorthlightGI::Vec3 extent(radius,radius,radius);
-            cache.pendingKey=wanted;
-            cache.pending=std::async(std::launch::async,[root,here,extent,range,faceLimit,byteLimit=ByteLimit,delay,geometry,workers,reference,slack=wanted.slack,source=wanted.source,skipOwnModel=wanted.skipOwnModel,skipUid=wanted.skipUid,skipModelKey=wanted.skipModelKey]{
+            jobs.start(cache.pending,wanted,[root,here,extent,range,faceLimit,byteLimit=ByteLimit,delay,geometry,workers,reference,
+                    slack=wanted.slack,source=wanted.source,skipOwnModel=wanted.skipOwnModel,skipUid=wanted.skipUid,
+                    skipModelKey=wanted.skipModelKey](auto map){
                 nlvk::CataloguePointCasters::Build built;
                 if(delay)Sleep(delay);
+                if(map.expired())return built;
                 SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_BELOW_NORMAL);
                 const auto low=here.eye-extent,high=here.eye+extent;
                 const auto files=casterTileFiles(root,here,low,high,true);
@@ -83,8 +89,9 @@ std::shared_ptr<const DeviceArena> cataloguePointCasters(Device* dev,nlvk::Catal
                 // the same complete-tile, face and allocation limits.
                 if(files.empty())built.rejection="missing required tiles";
                 else if(NorthlightGI::loadInstancedScenes(files,NorthlightFiles::pathUtf8(root/"models"),
-                        low,high,scene,built.rejection,15,[byteLimit](uint64_t bytes){return bytes<=2*byteLimit;},
+                        low,high,scene,built.rejection,15,[byteLimit,&map](uint64_t bytes){return !map.expired()&&bytes<=2*byteLimit;},
                         {},{},nullptr,geometry->sources.provider())){
+                    if(map.expired())return built;
                     built.triangles=uint32_t(scene.triangles.size());
                     NorthlightLocalLights::Light light{};
                     light.position[0]=here.eye.x;light.position[1]=here.eye.y;light.position[2]=here.eye.z;
@@ -138,6 +145,7 @@ std::shared_ptr<const DeviceArena> cataloguePointCasters(Device* dev,nlvk::Catal
                     }
                     CubeLists lists;
                     for(uint32_t i=0;i<built.triangles;++i){
+                        if(i%Grain==0&&map.expired())return built;
                         const unsigned faces=masks.empty()?classify(i):masks[i];
                         for(unsigned f=0;f<6;++f)if(faces&(1u<<f)){
                             // Preserve the per-draw and total work limits. Never truncate a shadow.
@@ -145,7 +153,9 @@ std::shared_ptr<const DeviceArena> cataloguePointCasters(Device* dev,nlvk::Catal
                             lists[f].push_back(i);
                         }
                     }
+                    if(map.expired())return built;
                     built.arena=packRasterCasters(here,scene,nullptr,extent.x,byteLimit,built.rejection,&lists);
+                    if(map.expired())return nlvk::CataloguePointCasters::Build{};
                     const auto placedModel=[&](const NorthlightGI::WorldPlacementCoverage& placement){
                         if(placement.category==1||placement.category==3)built.arena.placedModels.push_back(placement);
                     };
@@ -154,7 +164,7 @@ std::shared_ptr<const DeviceArena> cataloguePointCasters(Device* dev,nlvk::Catal
                 }
                 return built;
             });
-            if(wait){cache.pending.wait();poll();}
+            if(wait){cache.pending.result.wait();poll();}
         }catch(const std::exception&){}
     }
     return cache.resident&&cache.residentKey==wanted?cache.resident:nullptr;

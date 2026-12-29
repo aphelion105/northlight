@@ -32,7 +32,7 @@ def check_blob_decal(out, exe, runtime, *, validation_logs):
     settings_root = out / 'blob-settings-root'
     settings_root.mkdir(exist_ok=True)
 
-    def render(name, blob_shadows, strength, *, terrain_shadow=False, family=True, path='record', effects=1):
+    def render(name, blob_shadows, strength, *, terrain_shadow=False, family=True, path='record', effects=1, upload=None):
         image = out / f'blob-{path}-{name}.bgra'
         call_settings = settings_root / f'{path}-{name}'
         call_settings.mkdir(exist_ok=True)
@@ -50,6 +50,8 @@ def check_blob_decal(out, exe, runtime, *, validation_logs):
             env['NORTHLIGHT_VKLAYER_EVIDENCE'] = 'Shadows'
         if terrain_shadow:
             env['NORTHLIGHT_TEST_BLOB_TERRAIN_SHADOW'] = '1'
+        if upload:
+            env['NORTHLIGHT_TEST_BLOB_UPLOAD'] = upload
         (call_settings / 'northlight-quality.ini').write_text(
             '[Quality]\nEffects=%d\nBlobShadows=%d\nBlobShadowStrength=%d\nActorShadows=1\nWorldShadows=1\nShadowStrength=0\nAutoCavity=0\nAOStrength=0\n'
             'HorizonHaze=0\nNightBrightness=0\nWorldFog=0\nFogClouds=0\nLocalLights=0\nGI=0\nSkyClouds=0\n'
@@ -73,6 +75,8 @@ def check_blob_decal(out, exe, runtime, *, validation_logs):
             ((path, 'effects-off-blobs-on'), ('effects-off-blobs-on', 1, 50), {'terrain_shadow': True, 'path': path, 'effects': 0}),
             ((path, 'strength50'), ('strength50', 1, 50), {'terrain_shadow': True, 'path': path}),
         ]
+        for mutation in ('abandoned', 'rewritten', 'cleared'):
+            jobs.append(((path, mutation), (mutation, 0, 100), {'path': path, 'upload': mutation}))
     with ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 4)) as pool:
         results = dict(zip((k for k, _, _ in jobs), pool.map(lambda j: render(*j[1], **j[2]), jobs)))
 
@@ -92,11 +96,18 @@ def check_blob_decal(out, exe, runtime, *, validation_logs):
             'no-terrain-shadow': bytes(3),
             'effects-off': bytes(3),   # the client's own decal stays, whatever BlobShadows says
             'effects-off-blobs-on': bytes(3),
+            'abandoned': bytes(3),
+            'rewritten': bytes(3),
+            'cleared': bytes(3),
         }
         for name, expected in expected_right.items():
             left, right, log = results[(path, name)]
             assert left == bytes(3), (path, name, left)
             assert right == expected, (path, name, right, expected)
+            if name in ('abandoned', 'rewritten'):
+                assert 'BLOBSHADOW decal image=' not in log, (path, name, 'unsubmitted pixels were accepted')
+            elif name == 'cleared':
+                assert 'BLOBSHADOW decal image=' in log, (path, 'the initial upload never matched')
 
         left, faint, log = results[(path, 'strength50')]
         assert 'BLOBSHADOW faint pipeline' in log, log[-1500:]

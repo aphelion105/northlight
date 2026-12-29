@@ -1,9 +1,12 @@
 #include "mesh_buffer_store.h"
 #include "geometry_memory.h"
+#include "deferred_gpu_release.h"
 #include <cassert>
 #include <cstdio>
+#include <memory>
 #include <random>
 #include <set>
+#include <string>
 
 namespace S=NorthlightMeshBufferStore;
 using S::Key;
@@ -31,7 +34,89 @@ static void verifyInvariants(const S::Store& st){
         if(!st.stagingOpen())assert(e.use!=S::Use::Claimed);
     }
 }
+namespace publication {
+struct IDirect3DTexture9 {unsigned releases=0;void Release(){++releases;}};
+using Queue=NorthlightStreaming::DeferredRelease<IDirect3DTexture9>;
+template<int Kind> struct Counted {
+    inline static unsigned copies=0;
+    Counted()=default;
+    Counted(const Counted&){++copies;}
+};
+using Batch=Counted<0>;
+using Ranges=Counted<1>;
+using Tree=Counted<2>;
+struct Pages {std::vector<Batch> batches{1},pointSubBatches{1};Ranges pointSubRanges;Tree pointTree;};
+struct Material {bool alphaOnly=false;float alphaCutoff=0;bool whiteMask()const{return false;}};
+struct MaterialPixels {
+    inline static unsigned allocations=0;
+    explicit MaterialPixels(size_t){++allocations;}
+};
+using FixedChunks=int;
+struct Plan {FixedChunks fixedTerrainChunks=1;};
+struct Prepared {Plan* plan;std::shared_ptr<const FixedChunks> fixed,owners;};
+struct Pending {std::string map;unsigned bvh;std::shared_ptr<Plan> plan=std::make_shared<Plan>();Prepared* prepared=nullptr;};
+static int ownerPlacements(const Plan&){return 1;}
+namespace StaticShadow {static auto makeOwners(int n){return std::make_shared<const int>(n);}}
+static void traceUpload(const char*){}
+#include "mesh_commit_orphan.inl"
+
+static void pressure(bool byteLimit){
+    IDirect3DTexture9 old,retiring;
+    Queue retiredMaterials;
+    std::vector<IDirect3DTexture9*> materials{&old};
+    for(unsigned i=0;i<(byteLimit?1u:8u);++i){
+        std::vector<IDirect3DTexture9*> batch{&retiring};
+        assert(retiredMaterials.enqueue(batch,byteLimit?Queue::MaxBytes:1));
+    }
+    Pages pages;
+    struct Payload {std::vector<Material> materials;Pages* pages;} payload{{Material{}},&pages};
+    unsigned preparedOwnerCommits=0;
+    const auto prepare=[&](Pending& next,size_t uploadedTextureBytes){
+        auto& plan=*next.plan;
+#include "mesh_commit_gate.inl"
+        (void)committedPointRanges;(void)committedPointTree;(void)retainedPixels;
+        return true;
+    };
+    S::Store store;
+    build(store,keys({1}));
+    const auto live=store.table();
+    assert(store.beginStaging(keys({2})));createResources(store);
+    Pending a{"A",1},b{"B",2};
+    // Oversized sets are released synchronously by clearMesh. Empty sets need no slot.
+    assert(prepare(a,Queue::MaxBytes+1)&&materials.size()==1&&!old.releases);
+    materials.clear();
+    assert(prepare(a,1)&&materials.empty());
+    materials.push_back(&old);
+    Prepared ready{a.plan.get(),std::make_shared<int>(1),std::make_shared<int>(2)};
+    a.prepared=&ready;
+    Batch::copies=Ranges::copies=Tree::copies=MaterialPixels::allocations=0;
+    NorthlightStreaming::Budget expired(1,0);
+    for(unsigned attempt=0;attempt<4;++attempt){
+        retiredMaterials.drain(expired);
+        assert(!prepare(a,1));
+        assert(store.table()==live&&materials.size()==1&&materials[0]==&old&&!old.releases);
+    }
+    if(Batch::copies||Ranges::copies||Tree::copies||MaterialPixels::allocations)
+        std::fprintf(stderr,"Denied commits copied batches=%u ranges=%u trees=%u and allocated pixel tables=%u\n",
+                     Batch::copies,Ranges::copies,Tree::copies,MaterialPixels::allocations);
+    assert(!Batch::copies&&!Ranges::copies&&!Tree::copies&&!MaterialPixels::allocations&&!preparedOwnerCommits);
+    // Supersede A while retirement is blocked. B must take its own claims.
+    assert(pendingOrphaned(&a,&b));
+    store.cancel();
+    assert(store.beginStaging(keys({3})));createResources(store);
+    assert(!prepare(b,1)&&store.table()==live);
+    retiredMaterials.clear();
+    assert(prepare(b,1)&&materials.empty()&&!old.releases);
+    assert(Batch::copies==2&&Ranges::copies==1&&Tree::copies==1&&MaterialPixels::allocations==1);
+    store.commit();verifyInvariants(store);
+    assert(store.table()!=live);
+    retiredMaterials.clear();
+    assert(old.releases==1);
+}
+}
 int main(){
+    publication::pressure(false);
+    publication::pressure(true);
     // Count allocations, not payload writes: reused idle resources cost no new VA.
     {S::Store st;uint64_t v=17,i=19;auto has=[&](uint32_t id,bool vertex){return vertex?st.entries()[id].vbCapacity!=0:st.entries()[id].ibCapacity!=0;};
      assert(!st.stagingGrowth(has,v,i)&&v==17&&i==19);assert(st.beginStaging(keys({1,2})));

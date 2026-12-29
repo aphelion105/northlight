@@ -207,16 +207,18 @@ public:
         std::memcpy(now.map,s.map,sizeof now.map);
         std::memcpy(now.view,s.view,sizeof now.view);std::memcpy(now.inverseView,s.inverseView,sizeof now.inverseView);
         std::memcpy(now.position,s.position,sizeof now.position);
+        // A draw can still match the last read after a gap, but rotation alone cannot bridge maps.
+        const bool sameMap=held_&&!std::strncmp(previous_.map,s.map,sizeof s.map);
+        const bool follows=consecutive_&&sameMap;
         int age=NoDraw;
         if(rows&&(drawProjection||s.projectionLive)&&drawRowsHoldCamera(*rows,projection)){
             // The rows hold only the rotation. While the camera moves without turning both reads match; the read is
             // normally a frame ahead of the draws, so the previous one wins a tie (its position is the drawn one).
-            if(held_&&viewMatchesDrawRows(previous_.view,*rows,projection))age=1;
+            if(sameMap&&viewMatchesDrawRows(previous_.view,*rows,projection))age=1;
             else if(viewMatchesDrawRows(s.view,*rows,projection))age=0;
             else age=Unmatched;
         }
         byRows_=age>=0;
-        const bool follows=consecutive_&&!std::strncmp(previous_.map,s.map,sizeof s.map);
         if(!follows){placements_.clear();older_=picked_=false;}
         still_=follows&&sameCamera(previous_,now)?still_+1:0;
         stillOnStack_=(still_&&stillOnStack_)||now.source==FrameState::Source::Stack;

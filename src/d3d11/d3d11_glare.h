@@ -1,5 +1,6 @@
 #pragma once
 #include "celestial_glow.h"
+#include "d3d11_sky_outputs.h"
 #include "PlanetAnchor.h"
 #include "PlanetGlareVS.h"
 #include "PlanetGlarePS.h"
@@ -47,7 +48,7 @@ struct PlanetGlare {
     void anchor(ID3D11DeviceContext *ctx,const DrawCall &call,unsigned body) {
         // Leave an application's stream-output offsets and query state intact.
         ComPtr<ID3D11GeometryShader> gs; ctx->GSGetShader(&gs,nullptr,nullptr);
-        if (gs || !block || !valid) return;
+        if (gs || !block || !valid || hasPredication(ctx)) return;
         ID3D11Buffer *streams[D3D11_SO_BUFFER_SLOT_COUNT]{};
         ctx->SOGetTargets(D3D11_SO_BUFFER_SLOT_COUNT,streams);
         bool busy=false;
@@ -66,10 +67,11 @@ struct PlanetGlare {
     // blended skyboxes. Replay their original pixel shaders and raster coverage.
     void skyLayer(ID3D11Device *d,ID3D11DeviceContext *ctx,const DrawCall &call) {
         if (!captured || !valid) return;
-        ComPtr<ID3D11RenderTargetView> target,extra; ComPtr<ID3D11DepthStencilView> depth;
-        ID3D11RenderTargetView *pair[2]{}; ctx->OMGetRenderTargets(2,pair,&depth);
-        target.Attach(pair[0]); extra.Attach(pair[1]);
-        if (target!=skyTarget || extra) return;
+        ComPtr<ID3D11RenderTargetView> target; ComPtr<ID3D11DepthStencilView> depth;
+        const bool eligible=skyDrawTargets(d,ctx,target,depth);
+        if (target!=skyTarget) return;
+        // An unobserved occluder makes the transmission mask incomplete.
+        if (!eligible) {valid=false; return;}
         ComPtr<ID3D11BlendState> blend; float factors[4]{}; UINT sampling=~0u;
         ctx->OMGetBlendState(&blend,factors,&sampling);
         D3D11_BLEND_DESC b{}; if (blend) blend->GetDesc(&b);

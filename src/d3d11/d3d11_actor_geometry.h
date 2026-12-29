@@ -1,6 +1,7 @@
 #pragma once
 #include "d3d11_actor.h"
 #include "d3d11_actor_packet.h"
+#include "d3d11_predication.h"
 #include "ActorProbeCapture.h"
 #include "../world/menu_backdrop_bvh.h"
 #include <future>
@@ -11,7 +12,6 @@ namespace nl11 {
 class ActorGeometry {
     static constexpr unsigned Side=256,Capacity=Side*Side/4;
     using Vertex=ActorPacket::Vertex;
-    using Batch=ActorPacket::Batch;
     ComPtr<ID3D11GeometryShader> captureGS;
     ComPtr<ID3D11Buffer> stream,staging,constants;
     ComPtr<ID3D11Texture2D> samples,copy;
@@ -23,37 +23,55 @@ class ActorGeometry {
     std::future<std::shared_ptr<const NorthlightGI::BVH>> pending;
     std::shared_ptr<const NorthlightGI::BVH> published;
     std::string packetMap,residentMap;
-    std::vector<Batch> batches;
+    ActorPacket packet;
     unsigned used=0;
-    bool reading=false,recording=false;
+    bool reading=false,recording=false,current=false;
     ULONGLONG due=0;
 
     static std::shared_ptr<const NorthlightGI::BVH> build(ActorPacket packet,NorthlightJobs::System *pool) {
         SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_BELOW_NORMAL);
         return NorthlightMenuBackdrop::buildBvh(packet.decode(pool));
     }
-    void poll(ID3D11DeviceContext1 *ctx,const char *map) {
+    template<class Context> void poll(Context *ctx,const char *map) {
         if (pending.valid() && pending.wait_for(std::chrono::seconds(0))==std::future_status::ready) {
             try {
                 auto mesh=pending.get();
-                if (packetMap==map) { published=std::move(mesh); residentMap=map; }
+                if (current) { published=std::move(mesh); residentMap=map; }
             } catch (const std::exception &) { published.reset(); }
         }
-        if (!reading || ctx->GetData(fence.Get(),nullptr,0,D3D11_ASYNC_GETDATA_DONOTFLUSH)!=S_OK) return;
+        if (!reading) return;
+        const auto status=ctx->GetData(fence.Get(),nullptr,0,D3D11_ASYNC_GETDATA_DONOTFLUSH);
+        if (status==S_FALSE) return;
         reading=false;
-        if (packetMap!=map) return;
-        ActorPacket packet; packet.batches=std::move(batches);
-        packet.vertices.resize(used*4); packet.coverage.resize(used*4);
-        D3D11_MAPPED_SUBRESOURCE data{};
-        if (FAILED(ctx->Map(staging.Get(),0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&data))) return;
-        std::memcpy(packet.vertices.data(),data.pData,packet.vertices.size()*sizeof(Vertex)); ctx->Unmap(staging.Get(),0);
-        if (FAILED(ctx->Map(copy.Get(),0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&data))) return;
+        if (status!=S_OK || !current) return;
+        // The event can complete before either staging resource accepts a
+        // nonblocking map. Keep both buffers and the draws for a later poll.
+        try {
+            packet.vertices.resize(used*4); packet.coverage.resize(used*4);
+        } catch (const std::bad_alloc &) { return; }
+        D3D11_MAPPED_SUBRESOURCE vertices{},coverage{};
+        auto hr=ctx->Map(staging.Get(),0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&vertices);
+        if (FAILED(hr)) { reading=hr==DXGI_ERROR_WAS_STILL_DRAWING; return; }
+        hr=ctx->Map(copy.Get(),0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&coverage);
+        if (FAILED(hr)) {
+            ctx->Unmap(staging.Get(),0);
+            reading=hr==DXGI_ERROR_WAS_STILL_DRAWING;
+            return;
+        }
+        std::memcpy(packet.vertices.data(),vertices.pData,packet.vertices.size()*sizeof(Vertex));
+        ctx->Unmap(staging.Get(),0);
         for (unsigned i=0;i<used*4;i+=Side)
-            std::memcpy(packet.coverage.data()+i,static_cast<const char*>(data.pData)+size_t(i/Side)*data.RowPitch,
+            std::memcpy(packet.coverage.data()+i,static_cast<const char*>(coverage.pData)+size_t(i/Side)*coverage.RowPitch,
                         std::min(Side,used*4-i)*sizeof(uint16_t));
         ctx->Unmap(copy.Get(),0);
-        auto *pool=geometryJobs?geometryJobs->acquire(used,ActorPacket::Grain):nullptr;
-        try { pending=std::async(std::launch::async,build,std::move(packet),pool); } catch (const std::system_error &) {}
+        try {
+            auto *pool=geometryJobs?geometryJobs->acquire(used,ActorPacket::Grain):nullptr;
+            pending=std::async(std::launch::async,build,std::move(packet),pool);
+        } catch (const std::system_error &) {
+            return;
+        } catch (const std::bad_alloc &) {
+            return;
+        }
     }
 public:
     explicit ActorGeometry(std::shared_ptr<GeometryJobs> jobs={}):geometryJobs(std::move(jobs)) {}
@@ -79,12 +97,16 @@ public:
                SUCCEEDED(dev->CreateRasterizerState(&rs,&raster));
     }
     std::shared_ptr<const NorthlightGI::BVH> sceneFor(const char *map) const { return residentMap==map?published:nullptr; }
-    void startFrame(ID3D11DeviceContext1 *ctx,const char *map,ULONGLONG now) {
-        poll(ctx,map);
+    void observeMap(const char *map) {
+        // A return to the same map must not revive an earlier fence or worker.
+        if (current && packetMap!=map) {current=false;recording=false;due=0;}
         if (residentMap!=map) published.reset();
+    }
+    template<class Context> void startFrame(Context *ctx,const char *map,ULONGLONG now) {
+        observeMap(map);
+        poll(ctx,map);
         if (reading || pending.valid() || recording || now<due) return;
-        recording=true; packetMap=map; used=0; batches.clear();
-        ctx->ClearDepthStencilView(depth.Get(),D3D11_CLEAR_DEPTH,1,0);
+        packetMap=map; current=recording=true; used=0; packet.batches.clear();
         due=now+250;
     }
     void finish(ID3D11DeviceContext1 *ctx) {
@@ -92,6 +114,7 @@ public:
         recording=false;
         if (!used) { published.reset(); residentMap=packetMap; return; }
         D3D11_BOX usedBytes{0,0,0,UINT(used*4*sizeof(Vertex)),1,1};
+        UnpredicatedCopy scope{ctx};
         ctx->CopySubresourceRegion(staging.Get(),0,0,0,0,stream.Get(),0,&usedBytes);
         ctx->CopyResource(copy.Get(),samples.Get()); ctx->End(fence.Get()); reading=true;
     }
@@ -104,10 +127,15 @@ public:
         if (!recording || draw.instances!=1 || !draw.count || draw.count%3 || draw.count/3>Capacity-used) return false;
         if (state.grass || !state.eligible() || state.topology!=D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST) return false;
         auto *ctx=state.ctx;
+        if (hasPredication(ctx)) return false;
         const auto *rows=state.rows;
         ID3D11Buffer *so[D3D11_SO_BUFFER_SLOT_COUNT]{}; ctx->SOGetTargets(D3D11_SO_BUFFER_SLOT_COUNT,so);
         bool occupied=false; for (auto *b:so) if (b) { occupied=true; b->Release(); }
         if (occupied) return false;
+        try { packet.batches.push_back({used,draw.count/3}); }
+        catch (const std::bad_alloc &) { return false; }
+        // Clear only when the first unconditional draw actually contributes.
+        if (!used) ctx->ClearDepthStencilView(depth.Get(),D3D11_CLEAR_DEPTH,1,0);
         ComPtr<ID3D11Buffer> oldCB; UINT first=0,length=0; ctx->GSGetConstantBuffers1(2,1,&oldCB,&first,&length);
         ComPtr<ID3D11ShaderResourceView> oldView,diffuse;
         ComPtr<ID3D11SamplerState> oldFilter,filter; ComPtr<ID3D11RasterizerState> oldRS;
@@ -139,7 +167,7 @@ public:
         ctx->GSSetShaderResources(0,1,oldView.GetAddressOf()); ctx->GSSetSamplers(0,1,oldFilter.GetAddressOf());
         ctx->RSSetState(oldRS.Get()); ctx->RSSetViewports(1,&state.viewport);
         ctx->OMSetRenderTargets(1,&state.color,state.worldDepth); ctx->OMSetDepthStencilState(state.z.Get(),state.ref);
-        batches.push_back({used,draw.count/3}); used+=draw.count/3;
+        used+=draw.count/3;
         return true;
     }
 };

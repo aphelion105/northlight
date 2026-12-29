@@ -16,7 +16,7 @@
     // The current visibility and normals are bound. Write the raw light and
     // baseline for temporal resolve, plus the optional prelit daylight target.
     template<class BindSource>
-    bool renderCelestialLighting(const CelestialLightingInput& in,const DirectionalVisibility& visibility,
+    bool renderCelestialLighting(const CelestialLightingInput& in,DirectionalVisibility& visibility,
                                  NorthlightGpuProfile* profile,NorthlightLightingCapture::Capture* lightingCapture,
                                  const BindSource& bindSource,const std::string* lightHistoryAudit){
         const float bumpControl[]={materialDetail?materialBumpGain:0.f,materialBumpDistance,in.fullMaterial?1.f:0.f,0};
@@ -45,6 +45,7 @@
         }
         return screenLighting.draw(d,pass,audit,profile,effectsBuckets,
             [&](HRESULT hr,const char* name){return check(hr,name);},bindSource,[&](bool unshadowedLighting){
+                visibility.shadowedLighting=in.applyDirectionalShadows&&!unshadowedLighting;
                 if(!profileSampled())return;
                 logf("WORLD_LIGHTING rendererFrame=%u variant=%s shadows=%u geometry=%u gi=%u probes=%u fogShadowMaps=%u shadowTransitionStarts=%u shadowTransitionFailures=%u moonFade=%u,%u moonWeights=%.4f,%.4f",in.rendererFrame,unshadowedLighting?"unshadowed":visibility.softResolved?"soft":"standard",unsigned(in.applyDirectionalShadows),unsigned(in.geometryReady),unsigned(in.probes),unsigned(in.probeGridActive>.5f),unsigned(in.geometryReady&&in.applyDirectionalShadows),shadowTransitionStarts,shadowTransition.failures(),unsigned(shadowTransition[2].state.fading()),unsigned(shadowTransition[3].state.fading()),shadowTransition[2].state.weight(),shadowTransition[3].state.weight());
                 logf("WORLD screen geometry=%u meshReason=%s material=%u fog=%u regional=%u heightBounds=%u colorScratch=%u map=\"%s\"",unsigned(in.geometryReady),in.geometryReason,unsigned(in.fullMaterial),unsigned(effects.fog),unsigned(regionalFog.field()!=nullptr),unsigned(regionalFog.field()&&regionalFog.heightTexture()),unsigned(composite.scratchTexture()!=nullptr),in.map.c_str());

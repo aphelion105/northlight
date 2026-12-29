@@ -11,10 +11,15 @@ SDK=fp.windows_headers()/'d3d9.h'
 NAMES=['IDirect3DResource9','IDirect3DBaseTexture9','IDirect3DSurface9','IDirect3DTexture9','IDirect3DCubeTexture9','IDirect3DVolumeTexture9','IDirect3DVolume9','IDirect3DVertexShader9','IDirect3DPixelShader9','IDirect3DVertexDeclaration9','IDirect3DQuery9']
 def stub():
     text=SDK.read_text()
-    out=['#pragma once','#include <cstdint>','#define STDMETHODCALLTYPE','template<class T>struct IID;','#define __uuidof(T) IID<T>::value','using HRESULT=int32_t;using ULONG=uint32_t;using DWORD=uint32_t;using UINT=uint32_t;using REFIID=const int&;using REFGUID=const int&;using D3DRESOURCETYPE=unsigned;using D3DTEXTUREFILTERTYPE=unsigned;using D3DCUBEMAP_FACES=unsigned;using D3DQUERYTYPE=unsigned;using HDC=void*;','constexpr HRESULT S_OK=0,D3D_OK=0,E_POINTER=-1,E_NOINTERFACE=-2,D3DERR_INVALIDCALL=-3;inline bool SUCCEEDED(HRESULT h){return h>=0;}','constexpr unsigned D3DRTYPE_SURFACE=1,D3DRTYPE_TEXTURE=3,D3DRTYPE_VOLUMETEXTURE=4,D3DRTYPE_CUBETEXTURE=5;','struct D3DSURFACE_DESC{};struct D3DLOCKED_RECT{};struct RECT{};struct D3DVOLUME_DESC{};struct D3DLOCKED_BOX{};struct D3DBOX{};struct D3DVERTEXELEMENT9{};','struct IUnknown {virtual HRESULT QueryInterface(REFIID,void**)=0;virtual ULONG AddRef()=0;virtual ULONG Release()=0;protected:virtual ~IUnknown()=default;};','struct IDirect3DDevice9:IUnknown{};']
-    out += [f'constexpr int iid_{name}={i};' for i,name in enumerate(['IUnknown','IDirect3DDevice9']+NAMES,1)]
+    out=['#pragma once','#include <cstdint>','#define STDMETHODCALLTYPE','template<class T>struct IID;','#define __uuidof(T) IID<T>::value','using HRESULT=int32_t;using ULONG=uint32_t;using DWORD=uint32_t;using UINT=uint32_t;using REFIID=const int&;using REFGUID=const int&;using D3DRESOURCETYPE=unsigned;using D3DTEXTUREFILTERTYPE=unsigned;using D3DCUBEMAP_FACES=unsigned;using D3DQUERYTYPE=unsigned;using HDC=void*;','constexpr HRESULT S_OK=0,D3D_OK=0,E_POINTER=-1,E_NOINTERFACE=-2,D3DERR_INVALIDCALL=-3;inline bool SUCCEEDED(HRESULT h){return h>=0;}','constexpr unsigned D3DRTYPE_SURFACE=1,D3DRTYPE_TEXTURE=3,D3DRTYPE_VOLUMETEXTURE=4,D3DRTYPE_CUBETEXTURE=5;','struct D3DSURFACE_DESC{};struct D3DLOCKED_RECT{};struct RECT{};struct D3DVOLUME_DESC{};struct D3DLOCKED_BOX{};struct D3DBOX{};struct D3DVERTEXELEMENT9{};','struct IUnknown {virtual HRESULT QueryInterface(REFIID,void**)=0;virtual ULONG AddRef()=0;virtual ULONG Release()=0;protected:virtual ~IUnknown()=default;};',
+         'inline bool FAILED(HRESULT h){return h<0;}','#define D3DLOCK_READONLY 0x10',
+         'struct IDirect3DDevice9;',
+         'struct IDirect3DSwapChain9:IUnknown{virtual HRESULT GetDevice(IDirect3DDevice9**)=0;};',
+         'struct IDirect3DDevice9:IUnknown{virtual HRESULT GetSwapChain(UINT,IDirect3DSwapChain9**)=0;};']
+    interfaces=['IUnknown','IDirect3DDevice9']+NAMES+['IDirect3DSwapChain9']
+    out += [f'constexpr int iid_{name}={i};' for i,name in enumerate(interfaces,1)]
     out += [f'struct {name};' for name in NAMES]
-    out += [f'template<>struct IID<{name}>{{static constexpr int value=iid_{name};}};' for name in ['IUnknown','IDirect3DDevice9']+NAMES]
+    out += [f'template<>struct IID<{name}>{{static constexpr int value=iid_{name};}};' for name in interfaces]
     for name in NAMES:
         body=text.split('DECLARE_INTERFACE_IID_('+name+',')[1].split('};')[0]
         base=body.split(',')[0].strip();out += [f'struct {name}:{base} {{']
@@ -60,6 +65,11 @@ static unsigned devicesDestroyed=0;
 struct Device final:IDirect3DDevice9 {
  std::atomic<unsigned> refs{1};bool selfDelete=false,disabled=false;unsigned disables=0;
  MirrorGate gate;Registry registry;
+ IDirect3DSwapChain9* primary=nullptr;
+ HRESULT GetSwapChain(UINT index,IDirect3DSwapChain9** out)override{
+  if(index||!primary||!out)return D3DERR_INVALIDCALL;
+  *out=primary;primary->AddRef();return S_OK;
+ }
  Device(IDirect3DDevice9* raw=nullptr):registry(this,gate,&stop,this,raw?raw:this){}
  static void stop(void* c,const char*){auto& d=*static_cast<Device*>(c);d.disabled=true;++d.disables;}
  HRESULT QueryInterface(REFIID id,void** out)override{if(!out)return E_POINTER;*out=nullptr;if(id!=iid_IUnknown&&id!=iid_IDirect3DDevice9)return E_NOINTERFACE;*out=this;AddRef();return S_OK;}
@@ -126,6 +136,46 @@ static void containment(){
  s->Release();t->Release();assert(texture.refs==0&&surface.refs==1&&d.registry.size()==0&&d.refs==1);
  Resource<IDirect3DCubeTexture9> cube(d);cube.type=D3DRTYPE_CUBETEXTURE;cube.surface=&surface;IDirect3DCubeTexture9* c=&cube;d.registry.wrap(&c);assert(c->GetCubeMapSurface(2,3,&s)==S_OK&&s!=&surface);s->Release();c->Release();
  Resource<IDirect3DVolumeTexture9> vt(d);vt.type=D3DRTYPE_VOLUMETEXTURE;Resource<IDirect3DVolume9> volume(d);vt.volume=&volume;volume.container=&vt;IDirect3DVolumeTexture9* v=&vt;d.registry.wrap(&v);IDirect3DVolume9* level=nullptr;assert(v->GetVolumeLevel(0,&level)==S_OK&&level!=&volume);void* parent=nullptr;assert(level->GetContainer(iid_IDirect3DBaseTexture9,&parent)==S_OK&&parent==v);static_cast<IDirect3DBaseTexture9*>(parent)->Release();level->Release();v->Release();assert(d.registry.size()==0&&d.refs==1);
+}
+static void primarySurface(){
+ struct Surface final:Resource<IDirect3DSurface9> {
+  using Resource::Resource;
+  bool locked=false,readOnly=false;
+  unsigned attempts=0,writes=0;
+  HRESULT LockRect(D3DLOCKED_RECT*,const RECT*,DWORD flags)override{
+   ++attempts;assert(readOnly==bool(flags&D3DLOCK_READONLY));
+   if(locked)return D3DERR_INVALIDCALL;
+   locked=true;return S_OK;
+  }
+  HRESULT UnlockRect()override{
+   if(!locked)return D3DERR_INVALIDCALL;
+   locked=false;return S_OK;
+  }
+ };
+ Device d;Resource<IDirect3DSwapChain9> chain(d);d.primary=&chain;
+ Surface raw(d);raw.type=D3DRTYPE_SURFACE;raw.container=&d;
+ d.registry.primarySurface=d.registry.cpuSurface=&raw;
+ d.registry.cpuAccess=[](IDirect3DDevice9* owner,IDirect3DSurface9* surface,bool written,bool readOnly){
+  auto& r=*static_cast<Surface*>(surface);assert(owner==r.device&&MirrorGuard::heldByThisThread(r.device->gate));
+  if(written){assert(!r.locked&&!readOnly);++r.writes;}else r.readOnly=readOnly;
+  return S_OK;
+ };
+ IDirect3DSurface9* s=&raw;d.registry.wrap(&s);
+ for(int iid:{iid_IUnknown,iid_IDirect3DSwapChain9}){
+  void* result=nullptr;assert(s->GetContainer(iid,&result)==S_OK&&result==&chain&&chain.refs==2);
+  static_cast<IDirect3DSwapChain9*>(result)->Release();
+ }
+ void* device=nullptr;assert(s->GetContainer(iid_IDirect3DDevice9,&device)==S_OK&&device==&d);
+ static_cast<IDirect3DDevice9*>(device)->Release();
+ D3DLOCKED_RECT rect{};
+ assert(s->LockRect(&rect,nullptr,D3DLOCK_READONLY)==S_OK&&raw.readOnly);
+ assert(s->LockRect(&rect,nullptr,0)==D3DERR_INVALIDCALL);
+ assert(s->UnlockRect()==S_OK&&raw.writes==0);
+ assert(s->LockRect(&rect,nullptr,0)==S_OK&&!raw.readOnly&&raw.writes==0);
+ assert(s->LockRect(&rect,nullptr,D3DLOCK_READONLY)==D3DERR_INVALIDCALL);
+ assert(s->UnlockRect()==S_OK&&raw.writes==1&&raw.attempts==4);
+ assert(s->UnlockRect()==D3DERR_INVALIDCALL&&raw.writes==1);
+ s->Release();assert(raw.refs==0&&chain.refs==1&&d.refs==1&&!d.disabled);
 }
 static void escapes(){
  Device d;Resource<IDirect3DTexture9> raw(d);raw.type=D3DRTYPE_TEXTURE;raw.mustDisable=&d.disabled;IDirect3DTexture9* p=&raw;d.registry.wrap(&p);
@@ -257,7 +307,7 @@ int main(int argc,char** argv){
  shapeUnwrap();
  queryProfiling();
  lifetime<IDirect3DSurface9>(D3DRTYPE_SURFACE);lifetime<IDirect3DTexture9>(D3DRTYPE_TEXTURE);lifetime<IDirect3DCubeTexture9>(D3DRTYPE_CUBETEXTURE);lifetime<IDirect3DVolumeTexture9>(D3DRTYPE_VOLUMETEXTURE);lifetime<IDirect3DVolume9>();lifetime<IDirect3DVertexShader9>();lifetime<IDirect3DPixelShader9>();lifetime<IDirect3DVertexDeclaration9>();lifetime<IDirect3DQuery9>();
- containment();escapes();rawLookup();failures();threads();foreignInputs();ownerLifetime();
+ containment();primarySurface();escapes();rawLookup();failures();threads();foreignInputs();ownerLifetime();
  std::puts("PASS gate census: one real acquisition per wrapping device call, registry/resource classes, foreign resource calls with the first {tid,site}, owner-thread final release destroys the device after its guard; rawOf map-only lookup (miss 0 while active, pass-through after escape); O(1) shape unwrap for nine proxy classes incl. base-texture views, foreign-registry and raw inputs keep the map path; nine resource types, COM identity/refcounts, child/container wrapping, foreign device escape, allocation failures, raw input disables, 8000 concurrent wraps, 4000 foreign unwraps, 64 pointer reuse cycles, final owner/gate lifetime");
 }
 '''

@@ -67,7 +67,7 @@ for shader in (fp.SHADERS / "surface_effects.hlsl", fp.src("d3d11_heat_shimmer.h
     text = shader.read_text(encoding="utf-8")
     assert 'heat_shimmer.hlsli"' in text and 'heatSample(' in text, shader
 
-atlas_hosts = ("world_probe_atlas.h", "d3d11_probe_atlas.h", "probe_gi.inl")
+atlas_hosts = ("world_probe_atlas.h", "d3d11_probe_atlas.h", "probe_gi_upload.inl")
 consumers("NorthlightImportedFog::", "world_atmospheric_fog.inl", "world_atmosphere_frame.inl", "fog_state.h")
 for call in ("admit(", "reprojectRows(", "record("):
     consumers("NorthlightAtmosphereFroxels::" + call, "VulkanEffects.cpp", "fog_froxels.inl")

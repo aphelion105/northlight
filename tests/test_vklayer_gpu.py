@@ -437,7 +437,8 @@ assert r > g + 40 and b > g + 40, f'NameMaskDebug did not tint the name magenta:
 assert debug[20] == masked[20], 'NameMaskDebug changed pixels outside the name'
 
 # The version.dll loader stub, as installed in the client folder: the exe beside version.dll and
-# northlight/, nothing in the environment. The layer loads and runs contact AO, its default.
+# northlight/, no layer or Northlight configuration. Keep the driver's selection filters
+# so both sides of the byte comparison run on the same adapter on multi-GPU hosts.
 sys.path.insert(0, str(fp.REPO / 'scripts'))
 import package_vulkan_layer as package  # noqa: E402
 client = out / 'stub-client'
@@ -449,7 +450,8 @@ for name in package.LAYER_FILES:
     (client / 'northlight' / name).write_bytes((layer_dir / name).read_bytes())
 (client / exe.name).write_bytes(exe.read_bytes())
 env = {k: v for k, v in os.environ.items()
-       if not k.startswith(('NORTHLIGHT_', 'VK_')) and k != 'GX_VULKAN_SHADERS'}
+       if k in ('VK_LOADER_DRIVERS_SELECT', 'VK_LOADER_DRIVERS_DISABLE') or
+       (not k.startswith(('NORTHLIGHT_', 'VK_')) and k != 'GX_VULKAN_SHADERS')}
 env['VK_LOADER_LAYERS_DISABLE'] = '~implicit~'
 image = client / 'frame.bgra'
 result = subprocess.run([str(client / exe.name), str(image)], env=env, capture_output=True, text=True, timeout=60)
@@ -464,7 +466,11 @@ stub_ring = min(map(luma, ring(pixels, 1, 6)))
 print(f'contact AO through the stub: next to the box {stub_ring}')
 assert 'CONTACTBLOOM active' in log, 'the stub did not load Contact Bloom by default'
 # The stub client has no verified world: the environment run takes the same bounce.
-default_frame, _ = run(3, bloom=1, world_ready=0)
+default_frame, default_log = run(3, bloom=1, world_ready=0)
+device_pattern = r'DEVICE .*? vendor=(\w+) device=(\w+) driver=(\w+)'
+stub_device = re.findall(device_pattern, log)
+default_device = re.findall(device_pattern, default_log)
+assert stub_device and stub_device == default_device, (stub_device, default_device)
 assert pixels == default_frame, 'the stub run differs from the environment run'
 
 vk_validation.check_logs(validation_logs)

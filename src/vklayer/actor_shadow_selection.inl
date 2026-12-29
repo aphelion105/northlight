@@ -8,51 +8,61 @@
 // - identity key: the pipeline, the draw's triangle count and the record's texture indices (+128);
 // - size: the triangle count the hook records on the ReplayOp (the stream has no buffer sizes).
 // Indirect draws carry none of these (their range is read by the GPU) and are always kept.
-struct ActorSelectionDevice {
-    nlvk::actor_selection::Selector selector;
-    std::vector<char> keep;
-    LARGE_INTEGER lastEnd{};
-#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
-    std::chrono::steady_clock::time_point lastSteady{};
-#endif
-    bool logged=false;unsigned lastLog=0;
-    std::unordered_set<uint32_t> inDetail; // palette groups whose caster is in the detail map (Stay hysteresis)
-    float selfAt[3]={};unsigned selfPresent=0;bool hasSelf=false;
-};
-std::unordered_map<Device*,ActorSelectionDevice> actorSelections;
-
 bool actorSelfPosition(Device* dev,unsigned present,float (&out)[3]){
     std::lock_guard<std::mutex> guard(hostLock);
-    const auto found=actorSelections.find(dev);
-    if(found==actorSelections.end()||!found->second.hasSelf||present-found->second.selfPresent>4u)return false;
-    std::memcpy(out,found->second.selfAt,sizeof out);
+    const auto& state=dev->actorSun.selection;
+    if(!state.hasSelf||present-state.selfPresent>4u)return false;
+    std::memcpy(out,state.selfAt,sizeof out);
     return true;
 }
 
-// The CPU time of one drawWorldEffects (the layer's effects and the actor replay recording they hold) feeds
-// D3D9's controller; its level lowers the actor radius. Budget 0 records nothing.
+// One controller sample per drawWorldEffects. Only actor selection and replay for directional and lamp maps
+// count towards the radius budget. Keep partial costs local to this recording, including on early returns.
 struct ActorCpuTimer {
-    Device* dev;unsigned budget;LARGE_INTEGER start{};
-    ActorCpuTimer(Device* d,unsigned b):dev(d),budget(b){if(budget)QueryPerformanceCounter(&start);}
+    Device* dev;unsigned budget;
+    int64_t ticks=0,ended=0;
+    ActorCpuTimer(Device* d,unsigned b):dev(d),budget(b){}
+    struct Span {
+        ActorCpuTimer& timer;
+        LARGE_INTEGER start{};
+        explicit Span(ActorCpuTimer& t):timer(t){if(timer.budget)QueryPerformanceCounter(&start);}
+        ~Span(){
+            if(!timer.budget)return;
+            LARGE_INTEGER end{};QueryPerformanceCounter(&end);
+            if(end.QuadPart<=start.QuadPart)return;
+            timer.ticks+=end.QuadPart-start.QuadPart;
+            timer.ended=end.QuadPart;
+        }
+    };
     ~ActorCpuTimer(){
-        if(!budget)return;
-        LARGE_INTEGER end,frequency;QueryPerformanceCounter(&end);QueryPerformanceFrequency(&frequency);
-        if(frequency.QuadPart<=0)return;
-        const float ms=float(double(end.QuadPart-start.QuadPart)*1000.0/double(frequency.QuadPart));
-        std::lock_guard<std::mutex> guard(hostLock);
-        try{
-            auto& state=actorSelections[dev];
-            float dt=state.lastEnd.QuadPart?float(double(end.QuadPart-state.lastEnd.QuadPart)/double(frequency.QuadPart)):0.f;
-            state.lastEnd=end;
+        auto& state=dev->actorSun.selection;
+        if(!budget){
+            if(!state.lastEnd.load(std::memory_order_relaxed))return;
+            std::lock_guard<std::mutex> guard(hostLock);
+            state.selector.updateCpu(0,0,0);
+            state.lastEnd.store(0,std::memory_order_relaxed);
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
-            if(getenv("NORTHLIGHT_TEST_CLOCK_OFFSET_MS")){
-                const auto steady=fixtureSteadyNow();
-                dt=state.lastSteady.time_since_epoch().count()?std::chrono::duration<float>(steady-state.lastSteady).count():0.f;
-                state.lastSteady=steady;
-            }
+            state.lastSteady={};
 #endif
-            state.selector.updateCpu(budget,ms,dt);
-        }catch(const std::bad_alloc&){}
+            return;
+        }
+        if(!ticks)return;
+        LARGE_INTEGER frequency{};QueryPerformanceFrequency(&frequency);
+        if(frequency.QuadPart<=0)return;
+        const float ms=float(double(ticks)*1000.0/double(frequency.QuadPart));
+        std::lock_guard<std::mutex> guard(hostLock);
+        const auto previous=state.lastEnd.load(std::memory_order_relaxed);
+        if(ended<=previous)return;
+        float dt=previous?float(double(ended-previous)/double(frequency.QuadPart)):0.f;
+        state.lastEnd.store(ended,std::memory_order_relaxed);
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+        if(getenv("NORTHLIGHT_TEST_CLOCK_OFFSET_MS")){
+            const auto steady=fixtureSteadyNow();
+            dt=state.lastSteady.time_since_epoch().count()?std::chrono::duration<float>(steady-state.lastSteady).count():0.f;
+            state.lastSteady=steady;
+        }
+#endif
+        state.selector.updateCpu(budget,ms,dt);
     }
 };
 
@@ -64,7 +74,7 @@ struct ActorSelection {
     std::vector<ActorCommand> commands;
     std::vector<std::vector<char>> split;
     std::deque<ReplayOp> expanded; // direct draw ops expanded from GPU-culled indirect batches
-    bool complete=true;
+    bool complete=true,hasDetail=false,knownCaster=false;
 };
 
 // What the host reads of one indirect draw's command: the first instance's palette block and every instance's root
@@ -171,7 +181,7 @@ ActorRecord readActorRecord(Device* dev,const ReplayOp& op,const nlvk::FrameStat
 }
 ActorSelection selectActorCasters(Device* dev,const OpenPass& world,const nlvk::FrameState& state,
         const std::unordered_map<VkPipeline,nlvk::actor_shadow::Variant>& variants,const float* pivot,const nlvk::AoSettings& settings,
-        const float* detailMatrix=nullptr) try {
+        nlvk::actor_selection::Source source,const float* detailMatrix) try {
     namespace A=nlvk::actor_selection;
     ActorSelection result;
     const A::Config config{settings.shadow.actorRadius,settings.shadow.actorBudgetMiB,settings.shadow.actorCpuMs,settings.shadow.minSkinnedTriangles};
@@ -210,6 +220,7 @@ ActorSelection selectActorCasters(Device* dev,const OpenPass& world,const nlvk::
                         auto& single=result.expanded.emplace_back();
                         single.kind=ReplayOp::Actor;single.pipeline=op.pipeline;single.actor={op.actor.set,draw.firstInstance};
                         single.instances=draw.instances;single.primitives=draw.indices/3;
+                        if(single.instances&&single.primitives)result.knownCaster=true;
                         const VkDrawIndexedIndirectCommand call{draw.indices,draw.instances,draw.firstIndex,draw.vertexOffset,draw.firstInstance};
                         single.run=[call](Device* d,VkCommandBuffer c){
                             d->CmdDrawIndexed(c,call.indexCount,call.instanceCount,call.firstIndex,call.vertexOffset,call.firstInstance);
@@ -242,7 +253,6 @@ ActorSelection selectActorCasters(Device* dev,const OpenPass& world,const nlvk::
         candidate.key=A::drawKey(uint64_t(reinterpret_cast<uintptr_t>(current)),candidate.triangles,record.textures);
         candidates.push_back(candidate);ops.push_back(index);
     }
-    if(candidates.empty()&&indirects.empty()&&culledSplits.empty())return result;
     A::SelfRayPick selfPick;
     {
         float fwd[3]={state.inverseView[8],state.inverseView[9],state.inverseView[10]};
@@ -260,19 +270,27 @@ ActorSelection selectActorCasters(Device* dev,const OpenPass& world,const nlvk::
     }
     std::lock_guard<std::mutex> guard(hostLock);
     {
-        auto& device=actorSelections[dev];
+        auto& device=dev->actorSun.selection;
+        auto& inDetail=device.inDetail[unsigned(source)];
+        if(candidates.empty()&&indirects.empty()&&culledSplits.empty()){
+            inDetail.clear();
+            return result;
+        }
         const unsigned present=unsigned(presents.load(std::memory_order_relaxed));
         if(selfPick.found){std::memcpy(device.selfAt,selfPick.at,sizeof device.selfAt);device.selfPresent=present;device.hasSelf=true;}
         nlvk::actor_selection::Report report;
         if(!candidates.empty()){
-            report=device.selector.select(candidates,device.keep,config,state.position,pivot);
-            for(size_t i=0;i<ops.size();++i)if(!device.keep[i])result.commands[ops[i]].region=ActorRegion::Dropped;
+            report=device.selector.select(candidates,device.keep,config,state.position,pivot,source);
+            for(size_t i=0;i<ops.size();++i){
+                if(device.keep[i])result.knownCaster=true;
+                else result.commands[ops[i]].region=ActorRegion::Dropped;
+            }
         }
         if(detailMatrix){
             std::unordered_set<uint32_t> now;
             for(size_t i=0;i<ops.size();++i){
                 if(!device.keep[i]||!candidates[i].hasRoot)continue;
-                if(A::detailInside(candidates[i].root,detailMatrix,device.inDetail.count(candidates[i].group)!=0)){
+                if(A::detailInside(candidates[i].root,detailMatrix,inDetail.count(candidates[i].group)!=0)){
                     result.commands[ops[i]].region=ActorRegion::Detail;now.insert(candidates[i].group);
                 }
             }
@@ -282,7 +300,8 @@ ActorSelection selectActorCasters(Device* dev,const OpenPass& world,const nlvk::
                 for(size_t i=0;i<read.subs.size();++i){
                     const auto& sub=read.subs[i];
                     if(!sub.instances)continue;
-                    const bool stay=device.inDetail.count(sub.bone)!=0;
+                    result.knownCaster=true;
+                    const bool stay=inDetail.count(sub.bone)!=0;
                     bool in=true;
                     for(uint32_t k=0;k<sub.instances&&in;++k)in=A::detailInside(&read.roots[sub.first+3*size_t(k)],detailMatrix,stay);
                     if(!in)continue;
@@ -299,7 +318,7 @@ ActorSelection selectActorCasters(Device* dev,const OpenPass& world,const nlvk::
                 for(size_t i=0;i<cs.read.subs.size();++i){
                     const auto& sub=cs.read.subs[i];
                     if(!sub.instances)continue;
-                    const bool stay=device.inDetail.count(sub.bone)!=0;
+                    const bool stay=inDetail.count(sub.bone)!=0;
                     bool in=true;
                     for(uint32_t k=0;k<sub.instances&&in;++k)in=A::detailInside(&cs.read.roots[sub.first+3*size_t(k)],detailMatrix,stay);
                     if(!in)continue;
@@ -308,8 +327,9 @@ ActorSelection selectActorCasters(Device* dev,const OpenPass& world,const nlvk::
                 }
                 if(any)++splitOps;
             }
-            device.inDetail.swap(now);
-        }else device.inDetail.clear();
+            result.hasDetail=!now.empty();
+            inDetail.swap(now);
+        }else inDetail.clear();
         if(!device.logged||(present-device.lastLog>=600u&&NorthlightDiagnostics::enabled())){
             device.logged=true;device.lastLog=present;
             logf("ACTORSHADOW selected=%zu radius=%u level=%u candidates=%zu small=%zu mode=%d",

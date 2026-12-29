@@ -1055,7 +1055,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
         info.queryType=VK_QUERY_TYPE_OCCLUSION;info.queryCount=1;
         VKCHECK(vkCreateQueryPool(device,&info,nullptr,&directQueryPool));
     }
-    const auto recordWorld=[&]()->int{
+    const auto recordWorld=[&](VkCommandBuffer* secondaries)->int{
     for(unsigned i=0;i<secondaryCount;++i){
         if(!direct)VKCHECK(vkBeginCommandBuffer(secondaries[i],&sbi));
         if(materialShader&&i==1){
@@ -1480,7 +1480,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     }
     return 0;
     };
-    if(!direct&&recordWorld())return 1;
+    if(!direct&&recordWorld(secondaries))return 1;
 
     VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};bi.flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     if(std::getenv("NORTHLIGHT_TEST_REGIONAL_APPEARANCE_REUSABLE"))bi.flags=0;
@@ -1545,6 +1545,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     VkFramebuffer earlierFramebuffer=VK_NULL_HANDLE;
     if(const char* reuse=std::getenv("NORTHLIGHT_TEST_REUSE_WORLD")){
         VkRenderPassBeginInfo earlier=rbi;
+        const bool abandon=!std::strcmp(reuse,"abandoned-framebuffer");
         if(!std::strcmp(reuse,"layouts")){
             VkAttachmentDescription general[]{att[0],att[1]};
             general[0].finalLayout=general[1].finalLayout=VK_IMAGE_LAYOUT_GENERAL;
@@ -1555,31 +1556,33 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
             earlier.renderArea={{int32_t(W/2),0},{W/2,H}};
         }else if(!std::strcmp(reuse,"submitted")||!std::strcmp(reuse,"submitted-inline")){
             // The same pass, submitted on its own first: the measured pass is then a later frame.
-        }else if(!std::strcmp(reuse,"other-framebuffer")||!std::strcmp(reuse,"destroyed-framebuffer")){
-            // Prove the world on a second framebuffer over the same views. "destroyed-framebuffer" submits
-            // that pass on its own and destroys the framebuffer before the measured pass is recorded.
+        }else if(!std::strcmp(reuse,"other-framebuffer")||!std::strcmp(reuse,"destroyed-framebuffer")||abandon){
+            // Prove the world on a second framebuffer over the same views.
             VKCHECK(vkCreateFramebuffer(device,&fbi,nullptr,&earlierFramebuffer));
             earlier.framebuffer=earlierFramebuffer;
         }else FAIL("unknown world reuse mode: %s",reuse);
-        const bool destroyEarlier=!std::strcmp(reuse,"destroyed-framebuffer");
-        // The layer's effects go in once per primary's frame, after its last world pass: a priming pass that must get
-        // effects of its own (its own host frame) is a frame of its own, submitted first.
+        const bool destroyEarlier=abandon||!std::strcmp(reuse,"destroyed-framebuffer");
+        // A priming pass needs its own primary to receive independent effects.
         const bool inlineEarlier=!std::strcmp(reuse,"submitted-inline");
-        const bool submitEarlier=destroyEarlier||inlineEarlier||!std::strcmp(reuse,"submitted")||!std::strcmp(reuse,"layouts")||!std::strcmp(reuse,"area");
+        const bool separate=destroyEarlier||inlineEarlier||!std::strcmp(reuse,"submitted")||!std::strcmp(reuse,"layouts")||!std::strcmp(reuse,"area");
         VkCommandBuffer primeCb=cb;
-        if(submitEarlier){
+        if(separate){
             VkCommandBufferAllocateInfo primary=cai;primary.level=VK_COMMAND_BUFFER_LEVEL_PRIMARY;primary.commandBufferCount=1;
             VKCHECK(vkAllocateCommandBuffers(device,&primary,&primeCb));
             VkCommandBufferBeginInfo once{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};once.flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
             VKCHECK(vkBeginCommandBuffer(primeCb,&once));
         }
-        VkCommandBuffer empty[5];
-        cai.commandBufferCount=5;
-        VKCHECK(vkAllocateCommandBuffers(device,&cai,empty));
+        VkCommandBuffer priming[6];
+        cai.commandBufferCount=abandon?secondaryCount:5;
+        VKCHECK(vkAllocateCommandBuffers(device,&cai,priming));
         inherit.renderPass=earlier.renderPass;inherit.framebuffer=earlier.framebuffer;
-        for(auto secondary:empty){
-            VKCHECK(vkBeginCommandBuffer(secondary,&sbi));
-            VKCHECK(vkEndCommandBuffer(secondary));
+        if(abandon){
+            // Fog needs opaque draw rows. Empty secondaries never claim history.
+            if(!hazePose||direct)FAIL("abandoned-framebuffer needs a secondary fog scene");
+            if(recordWorld(priming))return 1;
+        }else for(unsigned i=0;i<cai.commandBufferCount;++i){
+            VKCHECK(vkBeginCommandBuffer(priming[i],&sbi));
+            VKCHECK(vkEndCommandBuffer(priming[i]));
         }
         if(inlineEarlier){
             if(!effectPipe||colorOnly)FAIL("submitted-inline needs the quad shaders and a depth attachment");
@@ -1594,14 +1597,20 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
             vkCmdDraw(primeCb,4,1,0,0);
         }else{
             vkCmdBeginRenderPass(primeCb,&earlier,VK_SUBPASS_CONTENTS_SECONDARY_COMMAND_BUFFERS);
-            vkCmdExecuteCommands(primeCb,5,empty);
+            vkCmdExecuteCommands(primeCb,cai.commandBufferCount,priming);
         }
         vkCmdEndRenderPass(primeCb);
-        if(submitEarlier){
+        if(separate){
             VKCHECK(vkEndCommandBuffer(primeCb));
-            VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};si.commandBufferCount=1;si.pCommandBuffers=&primeCb;
-            VKCHECK(vkQueueSubmit(queue,1,&si,VK_NULL_HANDLE));
-            VKCHECK(vkQueueWaitIdle(queue));
+            if(abandon){
+                // Invalidate only the first recording. Its pool and the shared
+                // views live through submission of the measured primary.
+                _putenv_s("NORTHLIGHT_TEST_REUSE_WORLD","");
+            }else{
+                VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};si.commandBufferCount=1;si.pCommandBuffers=&primeCb;
+                VKCHECK(vkQueueSubmit(queue,1,&si,VK_NULL_HANDLE));
+                VKCHECK(vkQueueWaitIdle(queue));
+            }
             if(destroyEarlier){
                 vkDestroyFramebuffer(device,earlierFramebuffer,nullptr);
                 earlierFramebuffer=VK_NULL_HANDLE;
@@ -1704,7 +1713,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
         const bool queryFirst=!std::strcmp(order,"query-first"),queryOpen=!std::strcmp(order,"query-open");
         if(queryFirst||queryOpen)vkCmdBeginQuery(cb,directQueryPool,0,0);
         if(queryFirst)vkCmdEndQuery(cb,directQueryPool,0);
-        if(recordWorld())return 1;
+        if(recordWorld(secondaries))return 1;
         if(!queryFirst&&!queryOpen)vkCmdBeginQuery(cb,directQueryPool,0,0);
         if(!queryFirst)vkCmdEndQuery(cb,directQueryPool,0);
         vkCmdEndRenderPass(cb);   // held: the layer injects its passes at the readback barrier below

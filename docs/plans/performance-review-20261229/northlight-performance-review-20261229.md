@@ -8,6 +8,153 @@ Start with [frame attribution](northlight-01-frame-pacing.PLAN.md). In parallel,
 
 **Bug-fix rule for every plan.** Write the smallest reproducing test first. Observe the expected failure on the target path before editing production code. Fix one cause, rerun the failing test and its negative control, then run the affected gates. If the test already passes, document the protecting invariant or revise the hypothesis. A code observation establishes what a branch does. It does not establish a crash, visible artifact or speedup.
 
+## First implementation pass on stock x64 Vulkan
+
+These regressions exercise production code on the CPU. Frame costs, rendered images and device synchronization still need the checks below.
+
+| Plan | Corrected behaviour | Regression |
+|---|---|---|
+| 01 | Partial GPU samples hold adaptive quality and stay out of profile averages. A busy timer ring cannot repeat a previous sum as a fresh reading. | [Budget replay](../../../tests/test_event_budget.py) |
+| 10 | An atlas from another map stays hidden. A transfer needs its own completion signal before it can serve as a patch base. A timed-out upload can use one spare set of images and staging buffers. | [Asynchronous pack and simulated device](../../../tests/vklayer_probe_upload.cpp) |
+| 12 | Extended terrain requests retain their location and reach on rejection. Geometry, packed size and device range limits trigger a base-reach retry. Stale completions cannot lower the new region's reach. | [Terrain worker and scheduler](../../../tests/test_static_sun_rejection.cpp) |
+| 14 | A map change cancels old lamp loads without joining them during recording. Obsolete held-light crops skip upload. A failed request delays only its own key. | [Blocked loaders and upload counter](../../../tests/test_lamp_arrivals.cpp) |
+| 19 | Terrain and noise upload barriers cover compute reads on supported queues, including repeated uploads. Graphics-only queues use the fragment fallback. | [Recorded stage masks](../../../tests/vklayer_fog_barriers.cpp) |
+
+Next, run Vulkan synchronization validation on repeated and discarded uploads, check map changes with distinct probe colours and inspect lamp and terrain coverage after teleports. Measure frame tails and time to the first correct frame with the same settings on both builds.
+
+## Second implementation pass on cache identity and settings
+
+| Plan | Corrected behaviour | Regression |
+|---|---|---|
+| 07 | D3D11 sky emission caches identity on the shader resource view. Each lookup respects its format and mip range. A resource write invalidates every view. | [Two views in both orders](../../../tests/d3d11_sky_identity_cases.h) |
+| 13 | A Vulkan worker checks the light catalogue and its metadata separately. A stationary camera can recover a missing file or see a metadata-only edit. | [Real FGL and FGM files with controlled completion](../../../tests/vklayer_region_refresh.cpp) |
+| 19 | A failed fog launch, missing central tile or failed field build can retry. A valid empty field clears obsolete ground and stays cached. | [Fog retry and teleport controls](../../../tests/vklayer_region_refresh.cpp) |
+| 25 | The regional grading worker receives the newest requested key immediately. A failed launch or bake retries after 250 ms, doubling to a maximum of 4 s. | [Controlled failures and asynchronous worker](../../../tests/vklayer_grade_requests.cpp) |
+| 26 | Saving supersedes queued drafts. Vulkan stages the settings change before acknowledgement and each frame retains its own celestial table. | [Queue ordering](../../../tests/test_settings_service.cpp) and [frame publication](../../../tests/vklayer_water_settings.cpp) |
+
+Light file checks compare size and modification time. Replacing bytes while preserving both can evade detection. Device checks still need real D3D11 views, region transitions at dusk and settings changes with concurrent recording. The water reader retains its last valid values if the file is absent or invalid.
+
+## Third implementation pass on publication and readbacks
+
+| Plan | Corrected behaviour | Regression |
+|---|---|---|
+| 09 | The device thread checks retirement slots and bytes before preparing a world mesh commit. Four denied commits now make zero copies of the counted metadata and allocate zero material pixel tables. The current mesh stays available. | [Commit gate with a full queue](../../../tests/test_mesh_buffer_store.cpp) |
+| 18 | Vulkan keeps a readback slot busy if the copy succeeds and its fence submit fails. A later submit on the same queue fences the lost sample for retirement. Aurora GI expires 1,500 ms after capture. Flash direction uses the capture camera and old or duplicate results are dropped. | [Simulated queues, camera turns and selection changes](../../../tests/vklayer_sky_readbacks.cpp) |
+| 18 | The D3D11 lightning accumulator compares unclamped peaks across all six faces before limiting the emitted sample. A peak of 18 can no longer replace a peak of 24. | [Both face orders](../../../tests/test_aurora_source.cpp) |
+| 27 | Vulkan menu geometry and shelter results follow the current scene generation and vertex revision. Incomplete captures of confirmed actors keep precipitation off. An unchanged vertex packet reuses the previous build. | [Delayed A to B to A, changed pose and failed captures](../../../tests/vklayer_menu_geometry.cpp) |
+| 30 | A walk started before or on the trim completion tick cannot resume surfaces or start the recovery hold. A fresh observation is required, including across tick wrap. | [Memory recovery and surface admission](../../../tests/test_surface_memory_admission.py) |
+
+These are CPU regressions. Check the Vulkan queue and resource lifetime on a device, test the actual menu shelter rays and capture D3D11 lightning before drawing conclusions about visual impact. The D3D11 staging readback still runs synchronously. The queue preflight relies on single-threaded device ownership.
+
+## Fourth implementation pass on temporal history and recovery
+
+| Plan | Corrected behaviour | Regression |
+|---|---|---|
+| 03 | Vulkan publishes the light, distance and fog slots with their camera on successful submit. Reset, failed recording and handle reuse discard provisional state. Another primary can still produce its own current frame. The fifth pass extends the lifetime of the last submitted history across target recreation. | [Both submit APIs, discarded writes and recycled handles](../../../tests/vklayer_temporal_publication.cpp) |
+| 04 | Failed dynamic depth creation wakes waiters and releases temporary modules and pipelines. A registration failure releases derived shaders across eight tables and leaves the game's original module usable. | [Factory failures, concurrent retirement and shader hooks](../../../tests/vklayer_dynamic_depth_lifetime.cpp) |
+| 06 | The actor preparation worker starts only when the renderer can retain its inputs after a timeout. Allocation failure selects inline preparation. The timeout path no longer waits again for the worker. Shader registration reserves retirement space before publishing program pointers. Pressure releases the idle spare even when skinned captures stop. | [Stalled worker, shader registration and allocation failure](../../../tests/prepare_watchdog.cpp) |
+| 17 | Each celestial body has one background job for reading, decoding and generating mip levels. A pending or missing disc keeps the native billboard visible. A failed upload can reuse a finished bake. Cloud noise jobs retain the successful half of a pair. | [Delayed jobs, missing artwork and independent retries](../../../tests/vklayer_cloud_recovery.cpp) |
+| 19 | The froxel atlas now shares submission and lifetime rules with screen-space histories. A failed prefix can use the current build. Failed image, layout and compute pipeline allocations can recover. Noise and its quantiles stay together through an upload retry. | [Froxel history and compute failures](../../../tests/vklayer_froxel_history_cases.inl) and [noise recovery and barriers](../../../tests/vklayer_fog_barriers.cpp) |
+| 21 | A stationary camera can retry a failed roof or fire lookup independently. A completed empty catalogue remains cached. A larger heat query cannot reuse a smaller shelter region. | [Slow workers, regions and cached empty results](../../../tests/vklayer_lens_region.cpp) |
+| 29 | Reuse checks cover tiles, referenced models, light sidecars and point transmission. A non-dry run saves validated legacy inventories. Replaying a swap preserves staged manifest rows. An ambiguous legacy swap rebuilds the affected lighting while retaining verified geometry. | [Installer repair and migration](../../../tests/test_install_world_cache.py) and [interrupted swaps](../../../tests/test_point_transmission_install.py) |
+
+In 200 alternating passes, the simulated device created 12 light, distance and regional fog images across two live sizes (previously 1,200). A separate 640×480 and 641×481 test needed six froxel images (previously 600). These counts measure creation calls. GPU memory, frame times and image equivalence still need device tests. Check how often stock recordings qualify for reuse, especially with several graphics queues and frames in flight. Validate the first visible celestial disc during a slow load. The stock visible cloud volume remains disabled. Installer inventories detect missing paths and changed coverage. They do not authenticate the contents of a file under the same name.
+
+## Fifth implementation pass on frame ownership and failure recovery
+
+| Plan | Corrected behaviour | Regression |
+|---|---|---|
+| 02 | A new map or render area invalidates held projection candidates. A matched camera change cannot inherit incompatible haze rows. Releasing a command pool also retires its synthetic replay keys. | [Projection and fog](../../../tests/vklayer_projection_history.cpp), [draw camera](../../../tests/vklayer_frame_state.cpp) and [command journals](../../../tests/vklayer_temporal_publication.cpp) |
+| 03, 19 | Destroying the sources of an unsubmitted recording releases its history, timers and readback slots. A submitted history survives destruction of every source view and command pool. At most one idle image set survives. A successful extent change releases the old idle set immediately. Both submit APIs keep the old set on failure. | [Recreated targets, 4K replacement and retries](../../../tests/vklayer_temporal_publication.cpp) and [on-device fog](../../../tests/test_vklayer_gpu_atmosphere.py) |
+| 05 | An ordered read observes the native failure in its replay epoch, even for an end issued during a pumped reset wait. A failed begin remains failed through the matching end. Status-only polls and wrapped generations cannot expose earlier data. | [Native issue faults](../../../tests/query_issue.cpp) and [terminal reuse](../../../tests/test_event_terminal_reuse.py) |
+| 07, 10, 13 | A busy D3D11 map keeps the posed vertices, coverage and draw list together. A scene change invalidates pending geometry and both particle slots. Later client predicates cannot cancel copies. Failed timer and coverage queries release their slots without publishing results. | [Moving geometry](../../../tests/d3d11_lighting_cases.inl), [particle order](../../../tests/d3d11_particle_readback_cases.inl) and [query recovery](../../../tests/d3d11_gpu_timers.cpp) |
+| 08 | A linked-client budget, preset or effective render-profile change retires queued timing samples before gameplay rearms the timer. | [Timing and frame ownership in the integration patch](../../../tests/linked_frame_contract.cpp) |
+| 10 | D3D11 scopes the five-second retry to failed inputs and publishes geometry with its atlas. The linked Vulkan host retries a failed job after one second or reuses the completed solve on an upload retry. Changed maps and device generations can recover immediately. | [D3D11 acquisition](../../../tests/d3d11_probe_retry.cpp), [hardware atlas checks](../../../tests/d3d11_probe_updates.inl) and [linked cascades and detail](../../../tests/linked_probe_contract.cpp) |
+| 10 | The Vulkan worker invalidates both grids on ray-count changes or new geometry. A failed worker start, light preparation or actor replacement can recover. The 200 ms actor cache belongs to one device and map and clears on disable. | [Solver and publication](../../../tests/vklayer_probe_worker.cpp) and [actor roots](../../../tests/vklayer_actor_probe_roots.cpp) |
+| 11 | A marked world composite prepares every required receiver draw before writing the scene. The fallback can still apply the sun once if preparation fails. | [SDR, seeded HDR, fused HDR and individual room levels](../../../tests/vklayer_world_composite.cpp) |
+| 12 | Explicit zero softness selects the uniform D3D11 actor filter for the sun and moon. Unbound tuning rows keep the legacy default. The shared directional benchmark drains the queue after at most 16 draws, with separate timestamps per chunk. | [R32 edges and R16 visibility](../../../tests/d3d11_contact_gpu.cpp) and [D3D9 comparison](../../../tests/shared_directional_gpu.cpp) |
+| 12 | D3D9 skips empty actor maps. Vulkan tracks sun, moon and lamp selection separately, charges only actor work to the CPU budget and restores near coverage when detail allocation fails. Static depth maps and fades follow accepted submissions. | [D3D9 empty, mixed and failed passes](../../../tests/world_screen_effects_gpu.cpp), [selection and timing](../../../tests/vklayer_actor_detail.cpp), [cascade lifetime](../../../tests/vklayer_sun_publication.cpp) and [GPU recovery](../../../tests/test_vklayer_gpu_lighting.py) |
+| 12 | Automatic terrain and decal replacement needs a successfully submitted visibility result. Descriptors and decal identity follow their device, recording and successful uploads, including staged rewrites and secondary execution. | [Descriptor and upload lifetimes](../../../tests/vklayer_blob_lifetime.cpp), [rendered decals](../../../tests/vklayer_blob_gpu.py) and [stock terrain](../../../tests/vklayer_terrain_weather_gpu.py) |
+| 15, 16 | A failed post-lighting copy skips destructive AO and any bloom that needs the missing copy. Direct sun bloom retains its independent input. | [Exact RGBA comparisons for direct sun, deferred sun and lamps](../../../tests/test_vklayer_gpu_lighting.py) |
+| 17, 18, 23, 28 | D3D11 uses the finest catalogued mip visible to the view. Sky capture preserves extra render targets, UAVs and predicates. Predicated first reads cannot cache a sky, planet or liquid identity. Liquid readback rejects a changed texture revision. Aurora requires the same complete asset family and expires from capture time. Lightning uses a same-frame peak reduction. | [Mip and texture identity](../../../tests/d3d11_sky_identity_cases.h), [native sky](../../../tests/d3d11_sky_cases.inl), [output bindings](../../../tests/d3d11_sky_targets.inl) and [flash parity](../../../tests/d3d11_flash_readback.inl) |
+| 20 | A failed early spell curve publication leaves the inline draw native. A split secondary resumes once even when publication fails. | [Failed storage and curve updates](../../../tests/vklayer_spell_fog_publication.cpp) |
+| 22 | A failed CPU height recovery uses one read opportunity per texture revision, model and frame. Other materials can still recover. The next frame can retry. | [Height ownership and injected failures](../../../tests/height_gpu_ownership.cpp) |
+| 24 | D3D9 nonblocking presentation refuses synchronous staging. Vulkan resolves mixed batch results per swapchain and obtains wait storage before submitting conversions. The HDR fixture supplies all eight sampled inputs. | [Native retries](../../../tests/hdr_native_nonblocking.cpp), [mixed batches and allocation failures](../../../tests/vklayer_hdr_publication.cpp) and [stock resolve](../../../tests/vklayer_hdr_gpu.inl) |
+| 28 | D3D9 water capture and both resolves stop on failed sampler reads or incomplete target detachment. They restore partial state and honour the device's MRT limit. Vulkan represents missing fragment outputs explicitly while keeping the framebuffer compact. | [D3D9 mask and resolve](../../../tests/test_water_mask_state.cpp) and [Vulkan colour outputs](../../../tests/vklayer_color_outputs.cpp) |
+| 31 | The x86 worker rejects foreign attachments and checks the previous immutable packet before reusing a bone palette. A larger palette or changed combination requires fresh preparation. | [M2 worker guards](../../../tests/m2_worker_guards.cpp) |
+
+The stock Vulkan atmosphere test exposed four consecutive frames without froxel reuse when it recreated all targets. The corrected test reuses history and rejects a 41-yard camera jump. The CPU fixture recreates the source targets eight times with six light, distance and fog image allocations. Device tests also exposed a missing HDR descriptor range and unused fragment output warnings. The water, depth, lighting, atmosphere and core fixtures were exercised with Khronos synchronization validation enabled.
+
+### Probe publication and availability
+
+The [D3D11 test](../../../tests/d3d11_probe_updates.inl) compares every channel of both 22³ layers, including previous SH, with an independent full CPU publication. It covers invalidated keys, a skipped base and a map change. Consecutive slots in the same row now use one box per affected plane. Runs stop at row and slice boundaries. Each layer accepts up to 16 runs, then repacks the affected channels. A dense repack reuses the same-map layout. A stale nonzero base requires fresh textures.
+
+On the Ryzen 9 9950X3D and RTX 4090, driver 621.47, five ABBA blocks gave ten process launches per version. Each launch discarded five iterations and measured 61 per pattern. The table shows medians of the ten launch percentiles in microseconds, before → after. Submission includes CPU publication and D3D11 updates. Availability ends at a flushed GPU event. Both exclude input preparation, worker comparison and the readback used for verification.
+
+| Changed slots | Update calls | Bytes submitted | Submit p50 | Available p50 | Available p95 |
+|---|---:|---:|---:|---:|---:|
+| 2 adjacent | 24 → 12 | 384 → 384 | 126.7 → 119.9 | 180.8 → 170.2 | 231.5 → 221.7 |
+| 3 adjacent | 19 → 12 | 1,022,496 → 576 | 317.8 → 123.2 | 393.6 → 175.1 | 533.0 → 222.1 |
+| 16 adjacent | 50 → 12 | 1,534,080 → 3,072 | 373.8 → 119.2 | 508.4 → 171.1 | 645.0 → 219.3 |
+| 3 across a slice boundary | 19 → 24 | 1,022,496 → 576 | 284.6 → 126.7 | 382.5 → 182.5 | 508.7 → 228.8 |
+| 3 scattered | 19 → 36 | 1,022,496 → 576 | 299.1 → 132.9 | 385.1 → 198.9 | 515.8 → 260.8 |
+| 16 scattered | 50 → 192 | 1,534,080 → 3,072 | 356.2 → 240.1 | 492.2 → 372.3 | 619.7 → 437.7 |
+| 17 scattered | 5 → 5 | 2,044,416 → 2,044,416 | 365.4 → 360.3 | 498.9 → 494.6 | 648.6 → 589.5 |
+| Dense | 12 → 12 | 4,429,568 → 4,429,568 | 724.5 → 693.0 | 957.0 → 921.3 | 1,100.0 → 1,039.5 |
+
+The higher call count for scattered changes is a trade-off. The worst case is now 208 calls per layer when all 13 planes change. A separate six-launch comparison limited multi-plane updates to five runs. At 16 scattered slots its median availability was 534 µs against 424 µs with the 16-run limit. Recheck driver overhead before generalising to other hardware. The test stops at availability and does not include solving, the first visible frame or the 300 ms blend.
+
+The [Vulkan worker fixture](../../../tests/vklayer_probe_worker.cpp) loads two tiny scenes with different ground heights. Changing 16 rays to 64 previously returned the cached 16-ray near result. A failed light setup after replacing geometry could also expose the previous map's coefficients on retry. Both cascades now use the new generation. A different pending world prevents an interrupted solve from evicting the displayed one.
+
+The worker now pins the immutable previous snapshot under the request mutex and copies the fine fallback outside it. A second thread acquired the mutex during the copy. A CPU microbenchmark instrumented the same fallback block with uncontended lock timing. Six launches per version used 25 warmups and 401 copies per size. Median lock p95 at 16³, 22³, 32³ and 42³ went from 8.8, 25.1, 81.5 and 223.5 µs to 0.1 µs at the timer's resolution. Total 42³ fallback p95 remained about 270 µs. A live render-thread wait under contention remains unmeasured.
+
+### Aurora capture and integration
+
+The [sector table](../../../src/sky/aurora_angular_integrate.h) stores 13,312 bytes of sector indices and solid-angle weights for 32×32 captures. Other sizes and the reference retain direct integration. The [CPU test](../../../tests/test_aurora_source.cpp) compares all sums, weights and final sectors bit for bit. The [Vulkan readback test](../../../tests/vklayer_sky_readbacks.cpp) overwrites the original mapping during integration and interleaves newer, black, expired, different-device and A→B→A captures.
+
+Run `python tests/test_aurora_source.py --benchmark-radiance` for the [native comparison](../../../tests/aurora_radiance_bench.cpp). Six launches on the same CPU used 40 warmups and 1,200 iterations per input and mode. Median p50 in microseconds for direct integration → private 48 KiB copy plus table integration was 81.25 → 4.5 on empty input, 81.7 → 4.6 on sparse input and 86.05 → 8.8 on dense input. First use of the table took 60.6–68.0 µs. The warm comparison excludes GPU completion, the mutex and downstream probe work.
+
+### D3D11 lightning readback
+
+The [hardware comparison](../../../tests/d3d11_flash_readback.inl) uses six 64×64 RGBA16F faces and one capture group. Run `d3d11_contact_gpu.exe --flash-readback` after the [D3D11 hardware build](../../x64-d3d11.md#angular-sky-and-lightning). Six launches on a Ryzen 9 9950X3D and GeForce RTX 4090, driver 621.47, used the working tree based on `3a2f8d6a`. Each launch alternated forward and reverse order, discarded 20 warmups and measured 1,200 samples per input and route.
+
+These are medians of the six per-launch host percentiles in microseconds. The interval starts before submitting a copy or reduction and ends after reading and unmapping the result. It excludes drawing the source, lamp selection and the rest of the frame.
+
+| Input | Readback | p50 | p95 | p99 |
+|---|---|---:|---:|---:|
+| Sparse | Six maps and sector integration | 580.0 | 704.1 | 938.7 |
+| Sparse | Five maps and CPU peak search | 80.8 | 207.6 | 592.5 |
+| Sparse | One map after GPU reduction | 43.6 | 99.3 | 455.2 |
+| Dense | Six maps and sector integration | 577.8 | 713.8 | 949.9 |
+| Dense | Five maps and CPU peak search | 74.2 | 178.5 | 379.9 |
+| Dense | One map after GPU reduction | 40.2 | 72.4 | 364.4 |
+
+The default CPU peak search copies all groups before the first map. With no lamp capacity it skips flash projection. With no matching region at the world boundary it skips readback. The optional compute route reduced p50 and p95 on both inputs in every run. Its p99 exceeded the CPU peak search in one launch for each input. A synchronous wait remains. The compact path therefore stays opt-in with `NORTHLIGHT_D3D11_FLASH_REDUCTION=1`. It copies 80 bytes per group, down from 192 KiB, and maps all groups once. It matched the reference on empty, sparse, dense, tied, nonfinite and multi-group inputs.
+
+A [direct GPU prototype](../../../tests/d3d11_direct_flash.inl) queues the reduction, lamp constants and the real receiver before reading any pixels. All 24,576 RGBA pixels across six frames matched exactly on the RTX 4090, including onset, ties and retirement. This fixture has a single unshadowed source without competing lamps or local fog. Production still requires the current flash for CPU merging, lamp selection, shadow assignment and fog. The full same-frame stall removal remains open.
+
+### Shared directional resolve on GeForce RTX 4090
+
+The [directional fixture](../../../tests/gpu/test_shared_directional_gpu.py) recorded the NVIDIA adapter and driver 621.47 was active for all three backends. All 60 output comparisons per backend matched the separate FP16 reference exactly. Each of three launches timed five 1920×1080 scenes in an ABBA order. A block comprises 32 separately timed groups of eight iterations. Each group finishes before the next starts. Timing excludes the queue drains and the comparison-only combine draw. The grouped workload differs from older continuous benchmarks.
+
+The table gives GPU microseconds per iteration for separate passes → shared resolve. Each entry is the median of three launch medians, with six measured blocks per mode per launch after warmup.
+
+| Synthetic input | Native D3D9 | DXVK 2 | DXVK 3 |
+|---|---:|---:|---:|
+| 0, clear | 53.2 → 45.0 | 61.9 → 57.1 | 50.2 → 45.6 |
+| 1, all maps blocked | 131.4 → 73.9 | 139.6 → 102.0 | 118.8 → 75.7 |
+| 2, empty actor map and striped world | 76.6 → 68.0 | 85.0 → 93.6 | 72.3 → 70.9 |
+| 4, actor bands and world edge | 85.8 → 63.0 | 92.6 → 81.3 | 78.2 → 62.6 |
+| 7, sloped depth | 61.9 → 42.2 | 69.4 → 51.7 | 56.9 → 41.8 |
+
+DXVK 2 took longer with the shared resolve on input 2 in all three launches. The fixture supplies an active actor map containing only clear depth. The D3D9 scheduler now omits empty actor maps, including their tile and shared filter draws. The device fixture checks mixed sources, both sources empty and failure on the second source at 1× and 2× MSAA. The x86 stress fixture uses a large-address-aware test executable to match the client while keeping the explicit address-space admission checks. These results cover the filters alone and give no estimate of frame rate in a live scene.
+
+### Integration limits
+
+The [source-linked build](../../native-vulkan.md) compiled the patched Vulkan effects and linked `WowClientNorthlight64.exe` and `XvidDecoder.dll` against the pinned engine revision in an isolated tree. Runtime validation of that client remains open.
+
+Remaining limits include live camera changes without new draw evidence, real display transitions and persistent device loss. A D3D9 caller restricted to nonblocking retries can remain busy on a staging-only device. The device tests use offline scenes. They do not measure gameplay FPS.
+
 ## Where to start
 
 | Symptom | First comparison | Decision |

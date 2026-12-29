@@ -46,6 +46,7 @@ bool drawTideglassLampGlints(Device* dev,VkCommandBuffer cb,HostFrame& frame,Hos
     }
     pass.rows=rows;pass.rowCount=std::size(rows);
     pass.name="Tideglass lamp glints";pass.code=tideglass_lamp_glints_spv;pass.bytes=sizeof tideglass_lamp_glints_spv;
+    pass.colorOutputs=1;
     pass.blend.blendEnable=VK_TRUE;
     pass.blend.srcColorBlendFactor=pass.blend.dstColorBlendFactor=VK_BLEND_FACTOR_ONE;
     pass.blend.colorBlendOp=VK_BLEND_OP_ADD;
@@ -240,6 +241,7 @@ bool drawTideglassSurface(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
 
     HostPass depth;
     depth.name="Tideglass surface depth";depth.code=tideglass_surface_depth_frag_spv;
+    depth.colorOutputs=2;
     depth.bytes=sizeof tideglass_surface_depth_frag_spv;depth.target=surface;
     depth.textures[0]={strictWater.view};
     depth.textures[1]={frame.depth,false,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
@@ -307,6 +309,7 @@ bool drawTideglassSurface(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
     }
     const bool fine=config.fineHighlights&&config.specular>0;
     pass.name="Tideglass surface";pass.target=nullptr;
+    pass.colorOutputs=3;
     pass.code=fine?tideglass_surface_composite_fine_spv:tideglass_surface_composite_spv;
     pass.bytes=fine?sizeof tideglass_surface_composite_fine_spv:sizeof tideglass_surface_composite_spv;
     pass.blend.colorWriteMask=VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT;

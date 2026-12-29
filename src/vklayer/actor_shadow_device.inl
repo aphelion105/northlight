@@ -66,9 +66,7 @@ void actorShadowVertex(Device* dev,VkShaderModule original,const nlvk::actor_spi
         info.codeSize=words.size()*sizeof(uint32_t);info.pCode=words.data();
         VkShaderModule shader=VK_NULL_HANDLE;
         if(dev->CreateShaderModule(dev->handle,&info,nullptr,&shader)!=VK_SUCCESS)return false;
-        std::lock_guard<std::mutex> guard(objectLock);
-        store.emplace(original,shader);
-        return true;
+        return registerDerivedModule(dev,store,original,shader);
     };
     if(make(dev->actorSun.vertex,nlvk::actor_shadow_spirv::vertex(code))&&(dev->actorSun.shadows||dev->actorSun.mirror)){
         bool guardsProjection=false;

@@ -162,7 +162,7 @@ struct PointCubeWork {
     float sphere[4]{};   // LocalSphere
 };
 unsigned drawLampActors(Device*,VkCommandBuffer,HostFrame&,const OpenPass&,const nlvk::FrameState&,const nlvk::AoSettings&,
-                        const std::vector<PointCubeWork>&);
+                        const std::vector<PointCubeWork>&,ActorCpuTimer&);
 
 // Loads the casters of the nearest lamps in shadow distance that have none yet, on screen or not. A lamp that turns into view
 // before its casters are loaded shines through walls until they are.
@@ -174,16 +174,17 @@ void loadLampCastersAhead(Device* dev,const nlvk::FrameState& state,float distan
     if(const char* fixture=getenv("NORTHLIGHT_TEST_CASTERS_AHEAD"))duplicate=!std::strcmp(fixture,"duplicate");
 #endif
     for(auto& load:c.ahead){
-        Key wanted=load.pendingKey;
-        if(load.pending.valid()){
+        Key wanted=load.pending.key;
+        if(load.pending.active()){
             std::lock_guard<std::mutex> guard(hostLock);
             if(c.library.has(wanted)){   // a slot loaded this lamp first
                 // Dropping an unfinished future would wait for it.
-                if(load.pending.wait_for(std::chrono::seconds(0))!=std::future_status::ready)continue;
-                load.pending={};
+                if(!load.pending.finished())continue;
+                load.pending.result={};
             }
         }
-        if(!load.pending.valid()){
+        if(!load.pending.active()){
+            if(!load.pending.available())continue;
             std::lock_guard<std::mutex> guard(hostLock);
             const auto& region=dev->catalogueLamps.resident;
             if(region.map!=state.map||!c.library.roomAhead())continue;
@@ -197,7 +198,7 @@ void loadLampCastersAhead(Device* dev,const nlvk::FrameState& state,float distan
                 if(d2>reach*reach||(nearest&&d2>=best))continue;
                 Key key{state.map,light.sourceId,{light.position[0],light.position[1],light.position[2],light.attenuationEnd}};
                 key.skipOwnModel=nlvk::lightEmitterControl().resolveSkipOwnModel(light.sourceId,key.skipUid,key.skipModelKey);
-                const auto loading=[&](const nlvk::CataloguePointCasters& item){return item.pending.valid()&&item.pendingKey==key;};
+                const auto loading=[&](const nlvk::CataloguePointCasters& item){return item.pending.active()&&item.pending.key==key;};
                 if(c.library.has(key)||std::any_of(c.ahead.begin(),c.ahead.end(),loading)||
                    std::find(c.aheadRejected.begin(),c.aheadRejected.end(),key)!=c.aheadRejected.end()||
                    std::any_of(c.perSlot.begin(),c.perSlot.end(),[&](const auto& slot){return (loading(slot.casters)&&!duplicate)||slot.casters.rejectedKey==key;}))continue;
@@ -208,7 +209,7 @@ void loadLampCastersAhead(Device* dev,const nlvk::FrameState& state,float distan
         }
         cataloguePointCasters(dev,load,c.library,c.geometry,wanted,workers);
         load.resident.reset();load.residentKey={};   // the library keeps it
-        if(!load.pending.valid()&&load.rejectedKey==wanted){
+        if(!load.pending.active()&&load.rejectedKey==wanted){
             if(c.aheadRejected.size()==256)c.aheadRejected.erase(c.aheadRejected.begin());
             c.aheadRejected.push_back(wanted);
         }
@@ -219,7 +220,8 @@ void loadLampCastersAhead(Device* dev,const nlvk::FrameState& state,float distan
 // `lamps` is the frame's whole selection (the direct batches already added every lamp's unshadowed light).
 // Returns the number of slots whose cube was subtracted.
 unsigned drawPointShadows(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPass& world,const nlvk::FrameState& state,const nlvk::AoSettings& settings,
-                          const nlvk::SkyFrame& sky,const NorthlightLocalLightSelection::Selection& lamps,const WorldLightingFrame& lighting,const HostTarget& local){
+                          const nlvk::SkyFrame& sky,const NorthlightLocalLightSelection::Selection& lamps,const WorldLightingFrame& lighting,const HostTarget& local,
+                          ActorCpuTimer& cpuTimer){
     const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Lights);
     using nlvk::PointShadowCubes;
     const nlvk::PacingScope shadowTime(framePacing,nlvk::FramePacing::PointShadowCpu);
@@ -240,12 +242,13 @@ unsigned drawPointShadows(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
     const auto view=catalogueLampView(state,frame.world.key.w,frame.world.key.h);
     if(c.trackerMap!=state.map){
         c.tracker.reset();c.trackerMap=state.map;
-        for(auto& slot:c.perSlot){slot.bound=false;slot.schedule.invalidate();slot.cycle.reset();slot.casters.resident.reset();slot.casters.pending={};}
-        for(auto& load:c.ahead){load.pending={};load.resident.reset();}
+        c.jobs.changeMap(c.perSlot,c.ahead);
+        for(auto& slot:c.perSlot){slot.bound=false;slot.schedule.invalidate();slot.cycle.reset();slot.casters.resident.reset();}
+        for(auto& load:c.ahead)load.resident.reset();
         c.aheadRejected.clear();
         std::lock_guard<std::mutex> guard(hostLock);
         c.library.clear();
-    }
+    }else c.jobs.collect();
     const auto picks=c.tracker.update(lamps.sources.data(),lamps.count,state.position,std::min(config.shadowLimit,c.slots),now,&view,
                                       float(config.shadowDistance));
     using Pacing=nlvk::FramePacing;
@@ -254,6 +257,8 @@ unsigned drawPointShadows(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
     const NorthlightShadowRefreshBudget budget(config.refreshCpuMs,std::chrono::steady_clock::duration::zero());
     for(unsigned slotIndex=0;slotIndex<c.slots;++slotIndex){
         auto& slot=c.perSlot[slotIndex];
+        // Even a hidden slot can still own an old map's job when retirement filled up.
+        slot.casters.pending.discardCancelled();
         const auto& pick=picks[slotIndex];
         if(pick.index<0){slot.bound=false;slot.schedule.invalidate();slot.cycle.reset();slot.casters.resident.reset();continue;}
         const auto& light=lamps.sources[pick.index];
@@ -390,7 +395,7 @@ unsigned drawPointShadows(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
         if(before<0||(NorthlightDiagnostics::enabled()&&(before!=key||(present&&present%600==0))))
             logf("POINTSHADOW refresh map=%s slots=%u faces=%u limit=%u",state.map,unsigned(work.size()),covered,config.shadowLimit);
     }
-    if(!work.empty())drawLampActors(dev,cb,frame,world,state,settings,work);
+    if(!work.empty())drawLampActors(dev,cb,frame,world,state,settings,work,cpuTimer);
 
     // The subtract passes: one LocalLighting* per slot whose cube holds a complete draw of its light.
     const bool soft=settings.shadow.soft;

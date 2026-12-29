@@ -19,6 +19,7 @@
 #include <condition_variable>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <thread>
 
 namespace nlvk {
@@ -60,21 +61,33 @@ struct ProbeGi {
         uint32_t width=0,height=0;VkFormat format=VK_FORMAT_UNDEFINED;VkDeviceSize bytes=0;
     };
     static constexpr unsigned Channels=NorthlightGI::ProbeAtlasChannels,Layers=NorthlightGI::ProbeCascadeCount;
-    struct Atlas3 {
+    struct AtlasImages {
         Image channel[Channels],previous,local,detail;
-        bool detailAvailable=false,detailReady=false;
+        VkEvent uploaded=VK_NULL_HANDLE;
+        uint32_t n=0;
+        bool detailAvailable=false;
+    };
+    struct Atlas3 : AtlasImages {
+        // Only the render thread publishes a serial. A recorded copy is usable in
+        // its own command buffer, but not a patch base until its event signals.
+        struct Publication {
+            std::string map;
+            uint64_t serial=0;
+            V origin;
+            bool pending=false;
+            uint64_t pendingSince=0;
+            bool matches(const std::string& requested)const{return serial&&map==requested;}
+        } publication;
+        // A timeout cannot prove abandonment. Keep at most one spare set and
+        // reuse its storage only after its own copy completes.
+        std::optional<AtlasImages> retired;
+        bool detailReady=false;
         std::weak_ptr<const NorthlightGI::DetailProbeVolume> uploadedDetail;
         std::array<float,8> detailWindow{};
-        VkEvent uploaded=VK_NULL_HANDLE;bool uploadPending=false;uint64_t pendingSince=0;
-        std::vector<VkEvent> retiredEvents;
-        uint32_t n=0;bool ready=false,hasPrevious=false;
-        uint64_t uploadedSerial=0;
         NorthlightProbeActivation activation,coarseActivation;
         NorthlightProbeBlend::Mirror blend,coarseBlend;
         NorthlightProbeUpload::LocalVisibilityMirror localMirror;
         std::weak_ptr<const Atlas> uploadedCoarse;
-        std::string uploadedMap;
-        V origin;
     } atlas;
 
     // The CPU half of an atlas upload (texel selection and staging writes) runs on its own thread, so the render thread only
@@ -82,7 +95,8 @@ struct ProbeGi {
     struct Packed {
         enum class Outcome{Skipped,Unchanged,Copy};
         std::shared_ptr<const Snapshot> snapshot;
-        uint64_t serial=0;
+        uint64_t serial=0,baseSerial=0;
+        bool sameMap=false;
         float now=0;
         Outcome outcome=Outcome::Skipped;
         bool patch=false;
@@ -100,9 +114,11 @@ struct ProbeGi {
         Packed job,result;
     } pack;
 
-    // Actor roots read from the replay (render thread only), refreshed every 200 ms.
+    // Actor roots read from the replay (render thread only). An empty map means no valid sample.
+    std::string rootsMap;
     std::chrono::steady_clock::time_point rootsAt;
     std::vector<V> roots;
+    void clearRoots(){rootsMap.clear();roots.clear();rootsAt={};}
 
     ~ProbeGi(){
         {std::lock_guard<std::mutex> lock(mutex);stopping=true;stopFlag.store(true);}

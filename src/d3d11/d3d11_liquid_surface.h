@@ -1,5 +1,6 @@
 #pragma once
 #include "d3d11_material_cache.h"
+#include "d3d11_predication.h"
 #include "liquid_texture_identity.h"
 #include "TideglassSlime.h"
 #include "TideglassLava.h"
@@ -59,6 +60,8 @@ struct LiquidTextures {
             D3D11_MAPPED_SUBRESOURCE mapped{};
             const auto status=ctx->Map(readback.Get(),0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&mapped);
             if (status==S_OK) {
+                uint64_t current=0;UINT bytes=sizeof current;
+                const bool valid=SUCCEEDED(source->GetPrivateData(materialVersion,&bytes,&current)) && current==submitted;
                 const bool bc=format==DXGI_FORMAT_BC1_TYPELESS || format==DXGI_FORMAT_BC2_TYPELESS || format==DXGI_FORMAT_BC3_TYPELESS;
                 const unsigned pitch=format==DXGI_FORMAT_BC1_TYPELESS?32u:64u;
                 uint64_t hash=14695981039346656037ull;
@@ -71,7 +74,7 @@ struct LiquidTextures {
                 }
                 ctx->Unmap(readback.Get(),0);
                 Match loaded{submitted,identifyLiquidMip(hash)};
-                source->SetPrivateData(key,sizeof loaded,&loaded);
+                if (valid) source->SetPrivateData(key,sizeof loaded,&loaded);
             }
             if (status!=DXGI_ERROR_WAS_STILL_DRAWING) source.Reset();
         }
@@ -79,9 +82,9 @@ struct LiquidTextures {
         if (!srv) return LiquidSurface::Unknown;
         ComPtr<ID3D11Resource> resource;srv->GetResource(&resource);
         uint64_t version=0;UINT size=sizeof version;
-        if (FAILED(resource->GetPrivateData(materialVersion,&size,&version))) resource->SetPrivateData(materialVersion,sizeof version,&version);
+        const bool versioned=SUCCEEDED(resource->GetPrivateData(materialVersion,&size,&version));
         Match match{};size=sizeof match;
-        if (SUCCEEDED(resource->GetPrivateData(key,&size,&match)) && match.version==version) return match.kind;
+        if (versioned && SUCCEEDED(resource->GetPrivateData(key,&size,&match)) && match.version==version) return match.kind;
         if (source) return LiquidSurface::Unknown;
         ComPtr<ID3D11Texture2D> texture;
         if (FAILED(resource.As(&texture))) return LiquidSurface::Unknown;
@@ -98,6 +101,9 @@ struct LiquidTextures {
         case DXGI_FORMAT_B8G8R8A8_UNORM:case DXGI_FORMAT_B8G8R8A8_UNORM_SRGB:case DXGI_FORMAT_B8G8R8A8_TYPELESS:desc.Format=DXGI_FORMAT_B8G8R8A8_TYPELESS;break;
         default:return LiquidSurface::Unknown;
         }
+        // A skipped copy would attribute the previous staging contents to this resource.
+        if (hasPredication(ctx)) return LiquidSurface::Unknown;
+        if (!versioned && FAILED(resource->SetPrivateData(materialVersion,sizeof version,&version))) return LiquidSurface::Unknown;
         if (!readback || format!=desc.Format) {
             readback.Reset();format=desc.Format;
             desc.Width=desc.Height=16;desc.MipLevels=1;desc.BindFlags=desc.MiscFlags=0;

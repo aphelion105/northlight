@@ -87,12 +87,19 @@ tiles=owner[owner.index('bool buildTiles('):owner.index('bool resolveVisibility(
 visibility=owner[owner.index('bool resolveVisibility('):owner.index('private:')]
 checks['separate resolve only for admitted actor sources, including failed shared resolution']=(
     resolve.index('actorPass[source]=!(')<resolve.index('if(anyActorPass){')<resolve.index('!anyActorPass||actorMaps.resolveVisibility(')
-    and '||!mapsReady||!sourceActive[source]||!actorValid[source]||!actorMaps.ready(source));' in resolve
+    and '||!mapsReady||!sourceActive[source]||!actorValid[source]||!actorCasterCount[source]||!actorMaps.ready(source));' in resolve
     and 'const bool fogShadowMapsReady=geometryReady&&applyDirectionalShadows;' in render
     and 'resolveDirectionalVisibility(w,h,firstSource,sourceActive,fogShadowMapsReady,anyShadowTransition,' in render
     and 'if(!sharedResolveRequested&&!resolveActorVisibility())return false;' in resolve
     and 'if(!softResolved&&!resolveActorVisibility())return false;' in resolve
     and 'if(!active[source])continue;' in visibility and visibility.count('0xffffffff')==1)
+checks['only the separate actor resolve closes an ActorShadow GPU interval']=(
+    resolve.count('profile->mark("ActorShadow")')==1 and
+    resolve.index('actorMaps.resolveVisibility(')<resolve.index('if(anyActorPass&&profile)profile->mark("ActorShadow");')<resolve.index('if(!sharedResolveRequested&&!resolveActorVisibility())'))
+checks['stress reports casters used by shadowed lighting after a successful map union']=(
+    union<loop.index('cascadeHasReplays[slot]=replayDraws!=0;')
+    and 'visibility.shadowedLighting=in.applyDirectionalShadows&&!unshadowedLighting;' in screen_lighting
+    and 'unsigned(actorShadowsUsed(visibility.shadowedLighting,firstSource,sourceActive))' in render)
 checks['tile reduction uses shared scratch, then a per-source target, then marks the pass']=(
     tiles.index('SetRenderTarget(0,tileScratch_.surface)')<tiles.index('drawViewportQuad(d,Mid,Mid)')<
     tiles.index('SetRenderTarget(0,tiles(source).surface)')<tiles.index('SetTexture(12,tileScratch_.texture)')<

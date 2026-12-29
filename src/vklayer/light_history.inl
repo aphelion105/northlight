@@ -1,9 +1,10 @@
 // D3D9's light history (src/world/world_light_history.h), step 6 of the lights-gi plan: the half-resolution lighting buffer is
 // smoothed (RemovalSmooth, when a shadowed sun makes the distance pass run) and accumulated over frames (TemporalLight) into
 // two ping-pong slots of {light RGBA16F, distance R32F}. Steps 7 and 8 read the produced light. The history lives on the
-// device (dev->host.lightHistory), not in a HostFrame, because the world framebuffer alternates between swapchain images.
+// device. World framebuffers of the same size share and pin one bank of images.
 
-// Clears one history image so the first read of a fresh slot is defined (and in SHADER_READ_ONLY layout).
+// The local-light accumulation target starts at zero. Temporal histories
+// instead bind current inputs until their first submitted write.
 bool lightHistoryClear(Device* dev,VkCommandBuffer cb,HostFrame& frame,const HostTarget& target){
     HostPass pass;
     pass.name="light history clear";pass.code=effect_copy_frag_spv;pass.bytes=sizeof effect_copy_frag_spv;
@@ -13,41 +14,34 @@ bool lightHistoryClear(Device* dev,VkCommandBuffer cb,HostFrame& frame,const Hos
     return hostDraw(dev,cb,frame,pass,nlvk::Family::Other);
 }
 
-// Makes the slots at the lighting buffer's size (a size change drops the history). False when they cannot be made.
-bool lightHistorySlots(Device* dev,VkCommandBuffer cb,HostFrame& frame,uint32_t width,uint32_t height){
-    auto& history=dev->host.lightHistory;
-    if(history.w==width&&history.h==height&&history.light[0].view)return true;
-    auto retire=[&](HostState::LightHistory& h){
-        for(auto& image:h.light){if(image.image||image.view||image.memory)h.retired.push_back(image);image=HostTarget{};}
-        for(auto& image:h.distance){if(image.image||image.view||image.memory)h.retired.push_back(image);image=HostTarget{};}
-    };
-    {
+nlvk::TemporalHistory::Snapshot* temporalRecording(Device* dev,VkCommandBuffer cb,HostFrame& frame,uint64_t serial){
+    if(!serial||frame.world.key.owner!=cb||frame.skippedHistoryFrame==serial)return nullptr;
+    const auto* list=replayListOf(cb);
+    std::lock_guard<std::mutex> guard(hostLock);
+    const auto& key=frame.world.key;
+    auto* recording=dev->host.temporal.begin(dev,cb,list&&list->oneTime,
+        {frame.sourceFramebuffer,frame.sourcePass,key.color,key.depth,frame.world.colorImage,key.depthImage});
+    // Lighting and both fog variants must make one admission decision.
+    if(!recording)frame.skippedHistoryFrame=serial;
+    return recording;
+}
+
+// A bank has an allocation serial since the driver may recycle view handles.
+bool lightHistorySlots(Device* dev,HostHistoryImages& images,nlvk::TemporalHistory::Light& history){
+    if(!images.light[0].view){
         std::lock_guard<std::mutex> guard(hostLock);
-        retire(history);
-        auto retired=std::move(history.retired);
-        history=HostState::LightHistory{};
-        history.retired=std::move(retired);
-        constexpr auto usage=VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_SAMPLED_BIT;
         bool made=true;
-        for(auto& image:history.light)made=made&&hostImage(dev,width,height,VK_FORMAT_R16G16B16A16_SFLOAT,image,usage);
-        for(auto& image:history.distance)made=made&&hostImage(dev,width,height,VK_FORMAT_R32_SFLOAT,image,usage);
+        for(auto& image:images.light)made=made&&hostImage(dev,images.w,images.h,VK_FORMAT_R16G16B16A16_SFLOAT,image);
+        for(auto& image:images.distance)made=made&&hostImage(dev,images.w,images.h,VK_FORMAT_R32_SFLOAT,image);
         if(!made){
-            for(auto& image:history.light)hostFreeImage(dev,image);
-            for(auto& image:history.distance)hostFreeImage(dev,image);
-            logf("LIGHTHISTORY targets unavailable %ux%u",width,height);return false;
+            for(auto& image:images.light)hostFreeImage(dev,image);
+            for(auto& image:images.distance)hostFreeImage(dev,image);
+            logf("LIGHTHISTORY targets unavailable %ux%u",images.w,images.h);return false;
         }
-        history.w=width;history.h=height;
     }
-    bool cleared=true;
-    for(auto& image:history.light)cleared=cleared&&lightHistoryClear(dev,cb,frame,image);
-    for(auto& image:history.distance)cleared=cleared&&lightHistoryClear(dev,cb,frame,image);
-    if(!cleared){
-        std::lock_guard<std::mutex> guard(hostLock);
-        retire(history);
-        auto retired=std::move(history.retired);
-        history=HostState::LightHistory{};
-        history.retired=std::move(retired);
-        return false;
+    if(history.bank!=images.id){
+        history={};
+        history.bank=images.id;
     }
     return true;
 }
@@ -57,17 +51,25 @@ bool lightHistorySlots(Device* dev,VkCommandBuffer cb,HostFrame& frame,uint32_t 
 bool drawLightHistory(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk::FrameState& state,const nlvk::AoSettings& settings,
                       const nlvk::SkyFrame& sky,WorldLightingFrame& lighting){
     using namespace nlvk::worldlighting;
-    auto& history=dev->host.lightHistory;
+    auto* recording=temporalRecording(dev,cb,frame,state.serial);
     const uint32_t half_w=lighting.raw->w,half_h=lighting.raw->h;
-    if(!lightHistorySlots(dev,cb,frame,half_w,half_h)){history.valid=false;return false;}
+    auto* images=recording?hostHistoryBank(dev,frame,half_w,half_h):nullptr;
+    if(recording&&(!images||!lightHistorySlots(dev,*images,recording->light))){
+        frame.skippedHistoryFrame=state.serial;
+        recording=nullptr;
+    }
+    nlvk::TemporalHistory::Light currentOnly;
+    auto& history=recording?recording->light:currentOnly;
 
     float camera[3]={state.position[0],state.position[1],state.position[2]};
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
     // Test knob: the camera jumps by this many yards (along x) on the fourth published frame, for the reset case.
     if(const char* jump=getenv("NORTHLIGHT_TEST_LIGHT_HISTORY_JUMP");jump&&history.produced==3)camera[0]+=float(std::atof(jump));
 #endif
-    const bool accepted=history.contactShadows==settings.contactShadows&&
-        nlvk::lightHistoryAccepts(history.valid,history.lighting,true,!std::strcmp(history.map,state.map),
+    const unsigned pending=history.next,previous=1-pending;
+    const bool accepted=history.distance[previous].precedes(state.serial,lighting.bottom!=nullptr)&&
+        history.contactShadows==settings.contactShadows&&
+        nlvk::lightHistoryAccepts(history.valid,true,true,!std::strcmp(history.map,state.map),
                                   history.camera,camera,settings.debug);
     const bool skyDual=settings.skyParity&&sky.valid;
     const float w0=skyDual?std::max(sky.sourceWeights[0],0.f):1.f;
@@ -114,11 +116,18 @@ bool drawLightHistory(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk
         rows[15][3]=std::max({state.direct[0],state.direct[1],state.direct[2]});
     }
 
-    const auto& pending=history.next;
-    const HostTarget& writeLight=history.light[pending];
-    const HostTarget& writeDistance=history.distance[pending];
-    const HostTarget& oldLight=history.light[1-pending];
-    const HostTarget& oldDistance=history.distance[1-pending];
+    const HostTarget *writeLight=nullptr,*writeDistance=nullptr;
+    if(recording){
+        writeLight=&images->light[pending];
+        writeDistance=&images->distance[pending];
+    }else{
+        // The composite needs both outputs even without temporal reuse.
+        // Lighting frames are private to the primary command buffer.
+        std::lock_guard<std::mutex> guard(hostLock);
+        writeLight=hostTarget(dev,frame,"current light",half_w,half_h,VK_FORMAT_R16G16B16A16_SFLOAT);
+        writeDistance=hostTarget(dev,frame,"current distance",half_w,half_h,VK_FORMAT_R32_SFLOAT);
+        if(!writeLight||!writeDistance)return false;
+    }
     const auto bind=[&](HostPass& pass){
         pass.rows=rows;pass.rowCount=166;
         for(auto& texture:pass.textures)texture={lighting.zero->view};   // every declared sampler needs a valid view
@@ -127,7 +136,7 @@ bool drawLightHistory(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk
     if(distanceFromNormals){
         HostPass pass;
         pass.name="world distance";pass.code=nlvk::worldDistance().code;pass.bytes=nlvk::worldDistance().bytes;
-        pass.target=&writeDistance;bind(pass);
+        pass.target=writeDistance;bind(pass);
         if(!hostDraw(dev,cb,frame,pass,nlvk::Family::Other))return history.valid=false;
         HostPass removal;
         removal.name="removal smooth";removal.code=nlvk::removalSmooth().code;removal.bytes=nlvk::removalSmooth().bytes;
@@ -137,35 +146,37 @@ bool drawLightHistory(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk
         removal.textures[removalSmooth::AmbientOcclusion]={ao->view};
         removal.textures[removalSmooth::NormalBuffer]={lighting.normals->view};
         removal.textures[removalSmooth::LightingBuffer]={lighting.raw->view};
-        removal.textures[removalSmooth::CurrentDistance]={writeDistance.view};   // point, clamp
+        removal.textures[removalSmooth::CurrentDistance]={writeDistance->view};   // point, clamp
         if(!hostDraw(dev,cb,frame,removal,nlvk::Family::Other))return history.valid=false;
     }
     HostPass pass;
     const auto temporal=distanceFromNormals?nlvk::temporalLightOnly():nlvk::temporalLight();
     pass.name="temporal light";pass.code=temporal.code;pass.bytes=temporal.bytes;
-    pass.target=&writeLight;
+    pass.target=writeLight;
     // The distance MRT stays unbound when the distance pass ran (WorldNormals produced it); else TemporalLight writes it.
-    if(!distanceFromNormals)pass.more[0]=&writeDistance;
+    if(!distanceFromNormals)pass.more[0]=writeDistance;
     bind(pass);
     pass.textures[temporalLight::LightingBuffer]={lighting.raw->view};
     pass.textures[temporalLight::BaselineLighting]={lighting.baseline->view};
     pass.textures[temporalLight::Scene]={(scene?scene:lighting.zero)->view};
     pass.textures[temporalLight::AmbientOcclusion]={ao->view};
     pass.textures[temporalLight::NormalBuffer]={lighting.normals->view};
-    if(distanceFromNormals)pass.textures[temporalLight::CurrentDistance]={writeDistance.view};
+    if(distanceFromNormals)pass.textures[temporalLight::CurrentDistance]={writeDistance->view};
     pass.textures[temporalLight::SmoothedLighting]={(smooth?smooth:lighting.raw)->view};
-    pass.textures[temporalLight::DepthHistory]={oldDistance.view};                 // point
-    pass.textures[temporalLight::LightHistory]={oldLight.view,true};               // bilinear reprojection, clamp
+    pass.textures[temporalLight::DepthHistory]={accepted?images->distance[previous].view:lighting.zero->view};
+    pass.textures[temporalLight::LightHistory]={accepted?images->light[previous].view:lighting.raw->view,true};
     if(!hostDraw(dev,cb,frame,pass,nlvk::Family::Other))return history.valid=false;
 
-    // publish: the slot just written is the produced one.
-    history.distanceFrame[pending]=dev->skyTextures.worldPasses.load(std::memory_order_relaxed);
+    lighting.light=writeLight;lighting.distance=writeDistance;
+    if(!recording)return true;
+    // Visible to later passes in this primary. Submission publishes all metadata together.
+    recording->lastBank=images->id;
+    history.distance[pending]={state.serial,lighting.bottom!=nullptr};
     history.contactShadows=settings.contactShadows;
-    history.next=1-pending;history.valid=true;history.lighting=true;++history.produced;
+    history.next=previous;history.valid=true;++history.produced;
     std::memcpy(history.view,state.view,sizeof history.view);
     std::copy(camera,camera+3,history.camera);
     std::snprintf(history.map,sizeof history.map,"%s",state.map);
-    lighting.light=&writeLight;lighting.distance=&writeDistance;
 
     const unsigned present=unsigned(presents.load(std::memory_order_relaxed));
     const int key=int(accepted)|int(distanceFromNormals)<<1;

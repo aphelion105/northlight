@@ -174,20 +174,35 @@ def check_sky_gpu(out, fixture_dir, run, width, height, sky_rows):
                      worldfog=0, celestialeffects=1, sky_band='dome,cloud', extra_frames=1)
     sun_hash = f'{_fnv1a64(bytes((k * 13 + 7) & 0xFF for k in range(64))):x}'
     bill_x, bill_y = int(width * 0.30), int(height * 0.12)
-    bill_opts = dict(directory=sky_layer, haze_scene='level', day_fraction='0.5', ao_strength=0, haze=0,
+    bill_opts = dict(directory=sky_layer, haze_scene='solar-clear', day_fraction='0.5', ao_strength=0, haze=0,
                      worldfog=0, celestialeffects=1, celestialstyle=0, sun_hash=sun_hash)
     vis_opts = dict(directory=sky_layer, haze_scene='solar-clear', day_fraction='0.5', ao_strength=0, haze=0,
                     worldfog=0, celestialeffects=1, celestialstyle=0, extra_frames=1)
-    ((default_sky, default_log), (forever_sky, forever_log),
-     (frame1_bill, frame1_log), (frame2_bill, frame2_log), (frame2_query, query_log),
+    cel_dir = sky_root / 'world-cache' / 'celestial'
+    cel_dir.mkdir(parents=True, exist_ok=True)
+    sun_fct = cel_dir / 'sun.fct'
+    moon_fct = cel_dir / 'moon.fct'
+    sun_fct.unlink(missing_ok=True)
+    moon_fct.unlink(missing_ok=True)
+    ((default_sky, default_log), (forever_sky, forever_log), (native_bill, native_log),
      (_, clear_vis_log), (_, cloud_vis_log)) = run_batch([
         dict(celestialstyle=0, **dome_opts),
         dict(celestialstyle=1, **dome_opts),
+        dict(sky_band='billboard', extra_frames=1, **bill_opts),
+        dict(sky_band='dome', **vis_opts),
+        dict(sky_band='dome,cloud', **vis_opts),
+    ])
+    assert 'CELESTIAL artwork unavailable body=sun' in native_log, native_log[-1200:]
+    assert 'SKYLAYERS clock artwork replaced index=0' not in native_log
+    assert native_bill[bill_y][bill_x][2] > 200 and native_bill[bill_y][bill_x][1] > 200
+    disc_rgba = bytes(v for y in range(32) for x in range(32) for v in
+                      (240, 240, 240, 255 if (2*x + 1 - 32)**2 + (2*y + 1 - 32)**2 <= 28**2 else 0))
+    fct_bytes = struct.pack('<4sIII', b'FCT1', 1, 32, 32) + disc_rgba
+    sun_fct.write_bytes(fct_bytes)
+    (frame1_bill, frame1_log), (frame2_bill, frame2_log), (frame2_query, query_log) = run_batch([
         dict(sky_band='billboard', **bill_opts),
         dict(sky_band='billboard', extra_frames=1, **bill_opts),
         dict(sky_band='query', extra_frames=1, **bill_opts),
-        dict(sky_band='dome', **vis_opts),
-        dict(sky_band='dome,cloud', **vis_opts),
     ])
     assert 'SKYDOME forever active' not in default_log
     assert 'SKYDOME forever active' in forever_log, forever_log[-1200:]
@@ -212,12 +227,7 @@ def check_sky_gpu(out, fixture_dir, run, width, height, sky_rows):
     print(f'Sky parity GPU (Step 6): Forever sky dome, skyLayers cloud transmission, 1-frame billboard suppression, query preservation, and visibility readback ({clear_vis:.2f} -> {cloud_vis:.2f}) verified')
 
     # Step 7: Mipmapped sun.fct/moon.fct discs, profile-tuned glare, skyLayers cloud occlusion, and post-haze fallback veil.
-    cel_dir = sky_root / 'world-cache' / 'celestial'
-    cel_dir.mkdir(parents=True, exist_ok=True)
-    sun_fct = cel_dir / 'sun.fct'
-    moon_fct = cel_dir / 'moon.fct'
     sun_fct.unlink(missing_ok=True)
-    moon_fct.unlink(missing_ok=True)
 
     # 7a: Missing .fct files skip cleanly without crashing.
     profiles_ini.write_text('[default]\n', encoding='ascii')
@@ -226,9 +236,6 @@ def check_sky_gpu(out, fixture_dir, run, width, height, sky_rows):
     assert miss_on == miss_off and 'CELESTIAL artwork unavailable body=sun' in miss_log, miss_log[-800:]
 
     # Stage synthetic 32x32 sun.fct and moon.fct.
-    disc_rgba = bytes(v for y in range(32) for x in range(32) for v in
-                      (240, 240, 240, 255 if (2*x + 1 - 32)**2 + (2*y + 1 - 32)**2 <= 28**2 else 0))
-    fct_bytes = struct.pack('<4sIII', b'FCT1', 1, 32, 32) + disc_rgba
     sun_fct.write_bytes(fct_bytes)
     moon_fct.write_bytes(fct_bytes)
 

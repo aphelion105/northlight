@@ -949,6 +949,47 @@ static void testProbeLights(const NorthlightGI::BVH &floor) {
           "Missing world lights preserve a valid sky solve without the previous scene's lamps");
 }
 
+template<class Work>
+static void withFalsePredicate(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Work work) {
+    D3D11_QUERY_DESC desc{D3D11_QUERY_OCCLUSION_PREDICATE,0};
+    ComPtr<ID3D11Predicate> predicate,current;
+    check(SUCCEEDED(dev->CreatePredicate(&desc,&predicate)),"Readback predicate");
+    ctx->Begin(predicate.Get()); ctx->End(predicate.Get());
+    ctx->SetPredication(predicate.Get(),FALSE);
+    work();
+    BOOL value=TRUE;
+    ctx->GetPredication(&current,&value);
+    ctx->SetPredication(nullptr,FALSE);
+    check(current==predicate && value==FALSE,"Readback restores the native predicate");
+}
+
+// Keep the real event and staging resources. Delay each map once even on
+// drivers that normally make both immediately available after the event.
+struct ActorReadbackProbe {
+    ID3D11DeviceContext1 *ctx;
+    HRESULT eventResult=S_OK;
+    unsigned attempts=0,mapped=0,unmapped=0,completed=0;
+    HRESULT GetData(ID3D11Query *event,void *data,UINT size,UINT flags) {
+        check(flags==D3D11_ASYNC_GETDATA_DONOTFLUSH,"Actor readback cannot force a flush");
+        if (eventResult==S_FALSE) return S_FALSE;
+        const auto hr=ctx->GetData(event,data,size,flags);
+        if (hr!=S_OK) return hr;
+        ++completed;
+        return eventResult;
+    }
+    HRESULT Map(ID3D11Resource *resource,UINT sub,D3D11_MAP mode,UINT flags,D3D11_MAPPED_SUBRESOURCE *out) {
+        check(mode==D3D11_MAP_READ && flags==D3D11_MAP_FLAG_DO_NOT_WAIT,"Actor maps remain nonblocking");
+        D3D11_RESOURCE_DIMENSION kind;
+        resource->GetType(&kind);
+        const unsigned bit=kind==D3D11_RESOURCE_DIMENSION_BUFFER?1:2;
+        if (!(attempts&bit)) {attempts|=bit;return DXGI_ERROR_WAS_STILL_DRAWING;}
+        const auto hr=ctx->Map(resource,sub,mode,flags,out);
+        if (hr==S_OK) ++mapped;
+        return hr;
+    }
+    void Unmap(ID3D11Resource *resource,UINT sub) {++unmapped;ctx->Unmap(resource,sub);}
+};
+
 static void testActorLighting(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &renderer) {
     LightingFixture f(dev,ctx);
     ActorCasters casters;
@@ -1270,8 +1311,9 @@ static void testActorLighting(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Conta
     check(twilight.init(dev,true,false),"Alternate directional map initialization");
     Texture red; check(red.create(dev,1,1,DXGI_FORMAT_R8G8B8A8_UNORM,DXGI_FORMAT_R8G8B8A8_UNORM,{1,0},false),"Actor reflectance texture");
     uint32_t rgba=0xff0000ff; ctx->UpdateSubresource(red.texture.Get(),0,nullptr,&rgba,4,0);
-    auto posedMesh=[&](float shift,ULONGLONG now,const NorthlightGI::BVH *old) {
-        ctx->ClearState(); geometry.startFrame(ctx,"fixture",now);
+    auto submitPose=[&](float shift,ULONGLONG now) {
+        ctx->ClearState();
+        withFalsePredicate(dev,ctx,[&]{geometry.startFrame(ctx,"fixture",now);});
         D3D11_VIEWPORT vp{0,0,64,64,0,1}; ctx->RSSetViewports(1,&vp);
         ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         const float offset[]={shift,0,0,0}; ctx->UpdateSubresource(pose.Get(),0,nullptr,offset,0,0);
@@ -1281,6 +1323,9 @@ static void testActorLighting(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Conta
         ctx->OMSetRenderTargets(1,f.scene.rtv.GetAddressOf(),f.depth.Get());
         const DrawCall call{6,1,0,0,0,false};
         ActorDrawState state{ctx,f.scene.rtv.Get(),f.depth.Get(),f.world};
+        withFalsePredicate(dev,ctx,[&]{
+            check(!geometry.capture(state,call,0,true),"A predicated actor cannot reserve stream output");
+        });
         check(geometry.capture(state,call,0,true) && state.checked && state.accepted,"Capture posed probe geometry");
         ctx->GSSetConstantBuffers(0,1,pose.GetAddressOf());
         const float alternate[]={0,.6f,.8f};
@@ -1308,11 +1353,20 @@ static void testActorLighting(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Conta
         ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_LINELIST);
         ActorDrawState changed{ctx,f.scene.rtv.Get(),f.depth.Get(),f.world};
         check(!changed.eligible(),"Draw proof cannot carry over to another topology");
-        geometry.finish(ctx); ctx->Flush();
+        withFalsePredicate(dev,ctx,[&]{geometry.finish(ctx);});
+        ctx->Flush();
+    };
+    auto posedMesh=[&](float shift,ULONGLONG now,const NorthlightGI::BVH *old) {
+        submitPose(shift,now);
+        ActorReadbackProbe probe{ctx};
         for (unsigned i=0;i<1000;++i) {
-            geometry.startFrame(ctx,"fixture",now);
+            geometry.startFrame(&probe,"fixture",now);
             auto mesh=geometry.sceneFor("fixture");
-            if (mesh && mesh.get()!=old) return mesh;
+            if (mesh && mesh.get()!=old) {
+                check(probe.attempts==3 && probe.mapped>=3 && probe.mapped==probe.unmapped,
+                      "Both busy maps retry without losing the batch or leaking a mapping");
+                return mesh;
+            }
             Sleep(1);
         }
         throw std::runtime_error("Timed out waiting for posed probe geometry");
@@ -1343,6 +1397,23 @@ static void testActorLighting(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Conta
     printf("Moving probe geometry: %zu triangles, red/green irradiance %.3f/%.3f beside actor, %.3f/%.3f after move\n",
            first->triangleCount(),close.x,close.y,away.x,away.y);
     check(close.x>away.x+.15f && close.y<away.y-.05f,"Actor bounce and occlusion follow the captured pose");
+    for (bool change:{true,false}) {
+        const ULONGLONG now=change?1600:1900;
+        submitPose(4,now);
+        ActorReadbackProbe probe{ctx,S_FALSE};
+        if (change) geometry.observeMap("Menu:no eligible draws");
+        geometry.startFrame(&probe,"fixture",now);
+        probe.eventResult=change?S_OK:E_FAIL;
+        for (unsigned i=0;i<1000 && !probe.completed;++i) {
+            geometry.startFrame(&probe,"fixture",now);
+            if (!probe.completed) Sleep(1);
+        }
+        geometry.startFrame(&probe,"fixture",now);
+        check(probe.completed==1 && !probe.attempts && !geometry.sceneFor("fixture"),
+              "A previous visit or failed fence retires once without publishing a pose");
+        geometry.finish(ctx);
+    }
+    check(posedMesh(0,2200,nullptr)->triangleCount()==first->triangleCount(),"Capture recovers after a failed fence");
     LightingFixture resized(dev,ctx,81,53);
     D3D11_VIEWPORT changed{0,0,81,53,0,1}; ctx->RSSetViewports(1,&changed);
     ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);

@@ -19,9 +19,9 @@ void collectHeatFires(Device* dev,const nlvk::FrameState& state,bool exposure,
     std::shared_ptr<const NorthlightLightOverrides::Metadata> metadata;
     {
         std::lock_guard<std::mutex> guard(hostLock);
-        const auto& lamps=dev->catalogueLamps;
-        if(lamps.metadataMap!=state.map||!lamps.metadataCache)return;
-        metadata=lamps.metadataCache;
+        const auto& region=dev->catalogueLamps.resident;
+        if(region.map!=state.map||!region.metadata)return;
+        metadata=region.metadata;
     }
     std::shared_ptr<const nlvk::LensFires> fires;
     {

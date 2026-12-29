@@ -79,8 +79,15 @@ struct DisplacementStateTestAccess {
         }
         for(int failure=9;failure<=15;++failure){HeightDevice device;auto* source=new HeightTexture(128,128,D3DFMT_A8R8G8B8,D3DPOOL_MANAGED,&device.fault);
             {NorthlightAutoDisplacement g(&device);auto* h=get(g,source,false,false);assert(h);const auto expected=h->values;auto* map=upload(g,source,false);assert(map);
-             device.fault=failure;assert(!get(g,source,false,true)&&h->gpuOnly()&&!liveSurfaces&&liveTextures==2);
-             assert(get(g,source,false,false)==h&&upload(g,source,false)==map);device.fault=0;g.endFrame();assert(get(g,source,false,true)==h&&h->values==expected&&!liveSurfaces);}
+             g.endFrame();device.fault=failure;assert(!get(g,source,false,true)&&h->gpuOnly()&&!liveSurfaces&&liveTextures==2);
+             // Repeated mixed draws must leave one read for another texture this frame.
+             assert(!get(g,source,false,true)&&g.heightReadbackFailures==1&&g.readsThisFrame==1);
+             assert(get(g,source,false,false)==h&&upload(g,source,false)==map);
+             device.fault=0;
+             auto* other=new HeightTexture(128,128,D3DFMT_A8R8G8B8,D3DPOOL_MANAGED,&device.fault);
+             assert(get(g,other,false,true)&&g.readsThisFrame==2);other->Release();
+             g.endFrame();h=get(g,source,false,true);
+             assert(h&&h->values==expected&&!liveSurfaces&&g.heightReadbacks==1&&upload(g,source,false)==map);}
             source->Release();assert(!liveTextures);}
         // A read budget refusal cannot turn a GPU-only field into flat CPU relief.
         HeightDevice device;auto* source=new HeightTexture(128,128,D3DFMT_A8R8G8B8,D3DPOOL_MANAGED,&device.fault);

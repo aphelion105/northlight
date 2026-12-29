@@ -32,7 +32,9 @@ struct StreamQuery final:IDirect3DQuery9,ProxyBase {
         eventDoneGen.store(issueSeen,std::memory_order_release);
     }
     std::atomic<std::uint32_t> gen{0},readyGen{0};   // gen: END issues by the game; readyGen: the replay's polled result belongs to it
-    std::atomic<std::uint32_t> failedGen{0};   // non-EVENT: the replay's poll of this generation failed and stopped
+    std::atomic<std::uint32_t> failedGen{0};   // non-EVENT: the issue or background poll failed
+    bool beginRecorded=false; // producer: BEGIN hides the preceding cached result until END
+    bool beginSeen=false;HRESULT issueStatus=D3D_OK; // replay: native issue status in issueSeenEpoch
     unsigned char result[64]{};DWORD resultSize=0;std::uint32_t issueSeen=0,issueSeenEpoch=0;   // replay thread: END generation and device-reset epoch
     bool inPending=false;   // replay thread: listed in Replayer::pending_
     std::atomic<std::uint32_t> resultSeq{0};   // seqlock around result/resultSize: odd while the replay thread writes, so a stale read (FLUSH, below) never sees a torn result
@@ -57,10 +59,19 @@ struct StreamQuery final:IDirect3DQuery9,ProxyBase {
         *args={this,flags};
         if(type!=8)core->frameHazards|=StreamCore::kHazardQuery;
         if(flags&D3::kIssueEnd){
+            beginRecorded=false;
             eventEpoch=core->queryEpoch.load();eventPendingSince=0;eventStagePending=false;
             // Reserve can pump calls. The sequence becomes exact after reserve.
             eventEndSequence=type==8?q.recordedSeq()+1:0;
-            gen.fetch_add(1);
+            if(gen.fetch_add(1)==UINT32_MAX){
+                // Generation zero already uses ordered GetData. Retire old
+                // publications before the producer can reuse their numbers.
+                readyGen.store(0,std::memory_order_relaxed);
+                failedGen.store(0,std::memory_order_relaxed);
+                eventDoneGen.store(0,std::memory_order_relaxed);
+            }
+        }else if(flags&D3::kIssueBegin){
+            beginRecorded=true;eventEpoch=core->queryEpoch.load();
         }
         q.commit();return D3D_OK;
     }
@@ -98,11 +109,12 @@ struct StreamQuery final:IDirect3DQuery9,ProxyBase {
     HRESULT STDMETHODCALLTYPE GetData(void* data,DWORD size,DWORD flags) override{
         Queue& q=core->q;
         if(dead.load())return D3DERR_INVALIDCALL;   // the real create failed: an error, not S_FALSE forever
+        if(!size)data=nullptr; // Both forms of a status-only poll must observe the same Issue result.
         if(type==8&&flags==D3::kGetDataFlush&&!eventCallerLogged&&core->timing&&core->queryCaller){
             eventCallerLogged=true;core->queryCaller(core->frameNo,this,__builtin_return_address(0));
         }
         const std::uint32_t issued=gen.load();
-        if(type==8&&issued&&eventEpoch==core->queryEpoch.load()&&core->coopState.load()==D3D_OK&&(flags==0||flags==D3::kGetDataFlush)&&
+        if(type==8&&!beginRecorded&&issued&&eventEpoch==core->queryEpoch.load()&&core->coopState.load()==D3D_OK&&(flags==0||flags==D3::kGetDataFlush)&&
            ((!data&&!size)||(data&&size==dataSize))){
             const bool done=eventDoneGen.load(std::memory_order_acquire)==issued;
             if(!done&&flags==D3::kGetDataFlush){
@@ -139,7 +151,7 @@ struct StreamQuery final:IDirect3DQuery9,ProxyBase {
         // occlusion result can describe a different object or alpha threshold.
         {
             const bool localFlush=flags==D3::kGetDataFlush&&type==9&&core->occlusionLocal;
-            if((flags==0||localFlush)&&issued&&readyGen.load(std::memory_order_acquire)==issued&&
+            if((flags==0||localFlush)&&!beginRecorded&&issued&&readyGen.load(std::memory_order_acquire)==issued&&
                eventEpoch==core->queryEpoch.load()&&core->coopState.load()==D3D_OK&&
                ((!data&&!size)||(data&&size==dataSize))){
                 if(flags==0)q.publish();else own(q.stats.queryFlushLocal);
@@ -147,7 +159,7 @@ struct StreamQuery final:IDirect3DQuery9,ProxyBase {
             }
         }
         pumped:
-        if(flags||!issued||eventEpoch!=core->queryEpoch.load()||core->coopState.load()!=D3D_OK||
+        if(flags||beginRecorded||!issued||eventEpoch!=core->queryEpoch.load()||core->coopState.load()!=D3D_OK||
            failedGen.load(std::memory_order_acquire)==issued||
            dataSize>sizeof result||(data?size!=dataSize:size!=0)){   // Invalidated/uncached/failed requests use the real query after all recorded work.
             // Sent-message handlers may release the last external reference
@@ -159,7 +171,7 @@ struct StreamQuery final:IDirect3DQuery9,ProxyBase {
             const bool unissued=measure&&!gen.load();
             // Keep an ordinary GPU frame inside the pumped wait. The deadline
             // bounds an unresponsive query; completion returns immediately.
-            const bool event=type==8&&flags==D3::kGetDataFlush&&gen.load();
+            const bool event=type==8&&!beginRecorded&&flags==D3::kGetDataFlush&&gen.load();
             const auto tripStart=measure||event?nowNs():0;std::uint64_t replayStart=0,replayEnd=0;
             EventPauseProfile eventPauses;bool eventLongPhase=false,shortGpuTrip=false;EventPendingKind backendPending=EventPendingKind::None;
             std::uint64_t eventCpuCycles=0,eventCpuSamples=0;
@@ -167,7 +179,13 @@ struct StreamQuery final:IDirect3DQuery9,ProxyBase {
             std::uint64_t firstEventPoll=0,lastNotEncoded=0,firstGpuPending=0,lastGpuPending=0;
             const auto epoch=eventEpoch;
             auto body=[&](bool cached){if(measure||event)replayStart=nowNs();if(event)eventLongPhase=eventWaitExpired;if(inner){
-                if(cached&&eventDoneGen.load(std::memory_order_acquire)==issued){
+                // A pumped wait can record END behind a queued Reset before its epoch advances.
+                // Ordered reads see the last replayed Issue. Express reads already match the captured END.
+                if(FAILED(issueStatus)&&issueSeenEpoch==core->queryEpoch.load()&&
+                   (flags==0||flags==D3::kGetDataFlush)&&
+                   ((!data&&!size)||(data&&size==dataSize))){
+                    hr=issueStatus;
+                }else if(cached&&eventDoneGen.load(std::memory_order_acquire)==issued){
                     hr=eventStatus.load(std::memory_order_relaxed);
                     if(hr==S_OK&&data){const BOOL value=eventValue.load(std::memory_order_relaxed);std::memcpy(data,&value,sizeof value);}
                 }else{
@@ -208,7 +226,7 @@ struct StreamQuery final:IDirect3DQuery9,ProxyBase {
                     if(event&&hr!=S_FALSE&&issueSeen==issued&&issueSeenEpoch==epoch&&core->queryEpoch.load()==epoch&&
                        ((data&&size==sizeof(BOOL))||(!data&&!size&&(hr<0||eventPayloadKnown))))
                         completeEvent(hr,eventPayloadKnown?reinterpret_cast<const unsigned char*>(&eventPayload):static_cast<const unsigned char*>(data));
-                    if(!event&&hr==S_OK&&issued&&data&&size==dataSize&&size<=sizeof result&&issueSeen==issued&&
+                    if(!event&&!beginSeen&&!FAILED(issueStatus)&&hr==S_OK&&issued&&data&&size==dataSize&&size<=sizeof result&&issueSeen==issued&&
                        issueSeenEpoch==epoch&&core->queryEpoch.load()==epoch&&gen.load()==issued&&core->coopState.load()==D3D_OK){
                         writeResult(static_cast<const unsigned char*>(data),size);readyGen.store(issued,std::memory_order_release);
                     }

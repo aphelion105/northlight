@@ -29,8 +29,7 @@ assert 'auditedPayload&&eventSpinHistory.sustained()&&adaptiveEventSpin()' in qu
 poll = method(replay, 'void pollQueries()')
 terminal = method(query, 'void completeEvent(')
 write = method(query, 'void writeResult(')
-issue_start = replay.index('if((a->dwIssueFlags&D3::kIssueEnd)&&!q->dead.load())')
-issue = method(replay[issue_start:], 'if((a->dwIssueFlags&D3::kIssueEnd)&&!q->dead.load())')
+issue = method(replay, 'void issueQuery(')
 report = method(proxies, 'void reportQueryFrame(')
 report_wait = method(proxies, 'void reportQueryWait(')
 clear_wait = method(proxies, 'void clearQueryWait(')
@@ -63,7 +62,10 @@ prefix = r'''
 #include <vector>
 using HRESULT=std::int32_t;using BOOL=std::int32_t;using DWORD=std::uint32_t;
 constexpr HRESULT S_OK=0,S_FALSE=1,E_FAIL=-1;constexpr BOOL FALSE=0;
-namespace D3 {constexpr unsigned kIssueEnd=1;}
+namespace D3 {
+constexpr unsigned kIssueEnd=1,kIssueBegin=2,kQEvent=8,kQOcclusion=9,kQDisjoint=11;
+constexpr unsigned kQPipelineTimings=13,kQCacheUtilization=18;
+}
 #define FAILED(value) ((value)<0)
 #include "query_poll.h"
 struct IDirect3DQuery9 {
@@ -79,6 +81,7 @@ std::uint64_t get(const std::atomic<std::uint64_t>& count){return count.load();}
 struct StreamQuery {
     unsigned type=8,dataSize=4;std::uint32_t issueSeen=1,issueSeenEpoch=0;
     bool eventWaitExpired=false;std::uint64_t issueSequence=0,issueReadbacks=0;
+    bool beginSeen=false;HRESULT issueStatus=S_OK;
     NorthlightStream::EventSpinHistory eventSpinHistory;
     std::atomic<bool> dead{false};IDirect3DQuery9 driver;IDirect3DQuery9* inner=&driver;
     std::atomic<std::uint32_t> eventDoneGen{0},readyGen{0},failedGen{0},resultSeq{0};
@@ -91,11 +94,8 @@ struct Replayer {
     struct {struct {struct {std::atomic<std::uint64_t> queryPolls{0},expressReadbacks{0};} stats;std::uint64_t replayedSeq()const{return 17;}} q;std::atomic<std::uint32_t> queryEpoch{0};} core;
     std::vector<StreamQuery*> pending_;
 '''
-issue_wrapper = '''
-    void issue(StreamQuery* q,unsigned flags){
-        struct Args {unsigned dwIssueFlags;};Args args{flags};const Args* a=&args;
-''' + issue + '''
-    }
+issue_wrapper = issue + '''
+    void issue(StreamQuery* q,unsigned flags){issueQuery(q,flags,S_OK);}
 '''
 reporter = '''
 };

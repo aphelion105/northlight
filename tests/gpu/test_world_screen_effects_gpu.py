@@ -27,6 +27,8 @@ sources=['world_gi.cpp','world_mesh_plan.cpp','static_shadow_scene.cpp','setting
 inputs={str(p):sha(p) for p in [fp.TESTS/'world_screen_effects_gpu.cpp',fp.TESTS/'capture_file_reader.h',fp.TESTS/'world_screen_fixture.inl',fp.TESTS/'world_screen_fixture_io.h',fp.src('diagnostic_files.h'),*(fp.src(s) for s in sources),fp.src('hdr_compiled_shaders.h'),fp.src('world_renderer.h'),fp.src('world_fog_screen.h'),fp.src('world_regional_fog_gpu.h'),fp.src('world_fog_field.h'),fp.src('world_light_history.h'),fp.src('world_normals_pass.h'),fp.src('world_actor_shadows.h'),fp.src('world_directional_targets.h'),fp.src('world_directional_pass.inl'),fp.src('world_soft_shadows.inl'),fp.src('world_screen_lighting.inl'),fp.src('world_screen_lighting.h'),fp.src('world_local_lighting.inl'),fp.src('world_local_lighting.h'),fp.src('world_atmospheric_fog.inl'),fp.src('world_frame_constants.inl'),fp.src('world_composite.h'),fp.src('saved_state.h'),fp.src('world_screen_resources.inl'),fp.src('renderer.cpp'),fp.src('settings_service.h'),backend]}
 imported_fog=fp.src('world_forever_fog_shaders.h')
 inputs[str(imported_fog)]=sha(imported_fog)
+for path in (fp.TESTS/'actor_shadow_pose.inl',fp.src('world_directional_actor_draw.inl')):
+    inputs[str(path)]=sha(path)
 directional_visibility=fp.src('world_directional_visibility.h')
 inputs[str(directional_visibility)]=sha(directional_visibility)
 for name in ('world_flash_shadows.h','world_flash_rendering.inl','world_atmosphere_commands.h','world_moon_floor_fog.h','material_pixel_audit.h'):
@@ -121,6 +123,8 @@ try:
     if 'NorthlightWorldFogField regionalFog' not in selected_text:
         includes+=['-DNORTHLIGHT_LEGACY_FOG_FIELD_FIXTURE=1']
     visibility_owner='#include "world_directional_visibility.h"' in selected_text
+    empty_actors=visibility_owner and not (baseline or reference_header)
+    if empty_actors:includes+=['-DNORTHLIGHT_EMPTY_ACTOR_TEST=1']
     local_light_owner='NorthlightWorldLocalLighting localLighting' in selected_text
     local_surface=False
     if not local_light_owner:
@@ -155,6 +159,18 @@ try:
     target='x86_64-windows-gnu' if machine==0x8664 else 'x86-windows-gnu'
     common=[sourceRoot/fp.src(s).relative_to(fp.REPO) for s in sources] if baseline else common_inputs(target)
     guard.processes();fp.build_fixture([fp.zig(),'c++','-target',target,'-O1','-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec','-DIMGUI_USER_CONFIG="northlight_imconfig.h"',*includes,'-I'+str(fp.TESTS),fp.TESTS/'world_screen_effects_gpu.cpp',*common,'-luser32','-luuid','-o',exe],env=env,log=out/'compile.log',timeout=240);report['commands'].append({'label':'compile','exit_code':0})
+    if machine==0x14c:
+        # Match the x86 client's address space. The pressure cases reserve
+        # memory down to their own explicit budgets after the shadow draws.
+        with exe.open('r+b') as image:
+            image.seek(0x3c)
+            pe_offset,=struct.unpack('<I',image.read(4))
+            image.seek(pe_offset)
+            assert image.read(6)==b'PE\0\0\x4c\x01'
+            image.seek(pe_offset+22)
+            flags,=struct.unpack('<H',image.read(2))
+            image.seek(pe_offset+22)
+            image.write(struct.pack('<H',flags|0x20))
     for samples in [0,2]:
         settings=out/('settings-msaa'+str(samples));settings.mkdir()
         # Diagnostic captures are written below the executable's folder.
@@ -200,6 +216,8 @@ try:
         if visibility_owner:
             assert 'WORLD_VISIBILITY_TARGET_PASS ' in log
             assert 'WORLD_VISIBILITY_DEVICE_RESET_PASS ' in log
+        if empty_actors:
+            assert 'WORLD_EMPTY_ACTOR_PASS zeroDraws=1 mixedSources=1 partialFailurePixels=exact' in log
     report['pass']=True
 finally:
     guard.processes();report['inputs_unchanged']=all(sha(Path(p))==v for p,v in inputs.items());report['pass']&=report['inputs_unchanged'];(out/'validation.json').write_text(json.dumps(report,indent=2)+'\n')

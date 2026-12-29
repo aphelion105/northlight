@@ -16617,10 +16617,10 @@ index 0000000..dc6c618
 +}
 diff --git a/WoW/Source/WorldClient/Northlight/VulkanEffects.cpp b/WoW/Source/WorldClient/Northlight/VulkanEffects.cpp
 new file mode 100644
-index 0000000..69b6fd7
+index 0000000..474216c
 --- /dev/null
 +++ b/WoW/Source/WorldClient/Northlight/VulkanEffects.cpp
-@@ -0,0 +1,6595 @@
+@@ -0,0 +1,6599 @@
 +#ifdef WOWDECOMP_NORTHLIGHT
 +#include "color_transfer.h"
 +#include "benchmark_present_windows.h"
@@ -20714,9 +20714,13 @@ index 0000000..69b6fd7
 +    update(weatherLens, quality.weather, next.weather);
 +    if (next.actorShadowCpuMs != quality.actorShadowCpuMs) actorShadowBudget.reset();
 +    if (!next.replayJobs && quality.replayJobs) effectPrepJobs.shutdown();
-+    if (next.gpuBudgetMs != quality.gpuBudgetMs) {
++    if (next.gpuBudgetMs != quality.gpuBudgetMs || next.preset != quality.preset ||
++        NorthlightQuality::renderProfile(next) != NorthlightQuality::renderProfile(quality)) {
++        // Old timing slots can still be in flight. Drop them before the
++        // next gameplay update rearms measurement for the new settings.
++        GxEffects::SetEffectsTiming(false);
 +        effectsGpuBudget.reset();
-+        effectsGpuSampleSerial = GxEffects::LatestEffectsTiming().serial;
++        effectsGpuSampleSerial = 0;
 +        effectsGpuSampleAt = {};
 +    }
 +    quality = next;
@@ -27785,10 +27789,10 @@ index 0000000..f6df8d8
 +}
 diff --git a/WoW/Source/WorldClient/Northlight/VulkanProbes.cpp b/WoW/Source/WorldClient/Northlight/VulkanProbes.cpp
 new file mode 100644
-index 0000000..5b4f028
+index 0000000..9bddd7d
 --- /dev/null
 +++ b/WoW/Source/WorldClient/Northlight/VulkanProbes.cpp
-@@ -0,0 +1,753 @@
+@@ -0,0 +1,792 @@
 +#ifdef WOWDECOMP_NORTHLIGHT
 +#include "WoW/Source/WorldClient/Northlight/VulkanProbes.h"
 +#include "WoW/Source/WorldClient/Northlight/VulkanAtmosphere.h"
@@ -28002,9 +28006,21 @@ index 0000000..5b4f028
 +    }
 +};
 +using ProbeClock = std::chrono::steady_clock;
++// A failed launch or worker needs a new solve. A failed immutable upload
++// keeps the finished bank and retries only the device work.
++struct ProbeRetry {
++    ProbeClock::time_point at{};
++
++    void defer() { at = ProbeClock::now() + std::chrono::seconds(1); }
++    bool scheduled() const { return at != ProbeClock::time_point{}; }
++    bool due(ProbeClock::time_point now) const { return scheduled() && now >= at; }
++};
++ProbeRetry nearRetry, coarseRetry;
++
 +struct ResidentCascade {
 +    Bank bank;
 +    ProbeTextures radiance, visibility, detail;
++    ProbeRetry restoreRetry, detailRetry;
 +    ProbeClock::time_point detailAt{};
 +    Vec3 previousOrigin;
 +    ProbeClock::time_point publishedAt;
@@ -28014,6 +28030,7 @@ index 0000000..5b4f028
 +        radiance.replace(device, nullptr, false);
 +        visibility.replace(device, nullptr, false);
 +        detail.replace(device, nullptr, false);
++        restoreRetry = detailRetry = {};
 +    }
 +
 +    bool upload(GxEffects::Device& device, const Bank& next, bool retainPrevious) {
@@ -28043,12 +28060,10 @@ index 0000000..5b4f028
 +        }
 +        radiance.replace(device, coefficients, retainPrevious);
 +        visibility.replace(device, image, retainPrevious);
-+        if (!next.detail) detail.replace(device, nullptr, false);
-+        else if (next.detail != bank.detail || !detail.current) {
-+            using Volume = NorthlightGI::DetailProbeVolume;
-+            const void* pixels = next.detail->pixels.data();
-+            detail.replace(device, device.CreateFilled(Volume::Width, Volume::Height, 1, GxEffects::Format::RGBA16F, &pixels), false);
-+            detailAt = ProbeClock::now();
++        restoreRetry = {};
++        if (next.detail != bank.detail) {
++            detail.replace(device, nullptr, false);
++            detailRetry = {};
 +        }
 +        return true;
 +    }
@@ -28074,7 +28089,23 @@ index 0000000..5b4f028
 +    }
 +
 +    NorthlightVulkan::ProbeCascade view(GxEffects::Device& device, ProbeClock::time_point now) {
-+        if (!radiance.current && !upload(device, bank, false)) return {};
++        if (!radiance.current) {
++            if (now < restoreRetry.at) return {};
++            if (!upload(device, bank, false)) {
++                restoreRetry.defer();
++                return {};
++            }
++        }
++        // Optional detail can recover independently, even without another solve.
++        if (bank.detail && !detail.current && now >= detailRetry.at) {
++            using Volume = NorthlightGI::DetailProbeVolume;
++            const void* pixels = bank.detail->pixels.data();
++            detail.replace(device, device.CreateFilled(Volume::Width, Volume::Height, 1, GxEffects::Format::RGBA16F, &pixels), false);
++            if (detail.current) {
++                detailAt = ProbeClock::now();
++                detailRetry = {};
++            } else detailRetry.defer();
++        }
 +        const Vec3 origin = bank.region.origin();
 +        const float fade = std::clamp(std::chrono::duration<float>(now - publishedAt).count() / transitionSeconds, 0.0f, 1.0f);
 +        if (fade >= 1.0f) {
@@ -28368,29 +28399,36 @@ index 0000000..5b4f028
 +                                           const Bank& local, ProbeClock::time_point now) {
 +    if (pendingCoarse.valid() && pendingCoarse.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
 +        try { readyCoarse = pendingCoarse.get(); }
-+        catch (const std::exception&) { readyCoarse = {}; }
++        catch (const std::exception&) { readyCoarse = {}; coarseRetry.defer(); }
 +        if (cancelCoarse.exchange(false, std::memory_order_relaxed)) {
 +            readyCoarse = {};
 +            submittedCoarse = {};
++            coarseRetry = {};
 +        }
 +    }
 +    if (pendingCoarse.valid() && !submittedCoarse.sameGeometry(requested))
 +        cancelCoarse.store(true, std::memory_order_relaxed);
 +
 +    if (readyCoarse.texels) {
-+        if (!readyCoarse.region.sameRadiance(requested) || !readyCoarse.region.sharedCells(requested))
++        if (!readyCoarse.region.sameRadiance(requested) || !readyCoarse.region.sharedCells(requested) ||
++            (coarseRetry.scheduled() && !(readyCoarse.region == requested))) {
 +            readyCoarse = {};
-+        else if (coarseCascade.settled(now))
-+            coarseCascade.publish(graphics, readyCoarse, now, 0.45f);
++            submittedCoarse = {};
++            coarseRetry = {};
++        } else if (now >= coarseRetry.at && coarseCascade.settled(now)) {
++            if (coarseCascade.publish(graphics, readyCoarse, now, 0.45f)) coarseRetry = {};
++            else coarseRetry.defer();
++        }
 +    }
 +    // The independent worker traces only static geometry and can never hold up a near publication.
 +    if (local.source && local.region.sameRadiance(requested) && !pendingCoarse.valid() &&
-+        !readyCoarse.texels && !(requested == submittedCoarse)) {
++        !readyCoarse.texels && (!(requested == submittedCoarse) || coarseRetry.due(now))) {
++        coarseRetry = {};
++        submittedCoarse = requested;
 +        try {
 +            pendingCoarse = std::async(std::launch::async, SolveCoarse, requested, local.source, coarseCascade.bank);
-+            submittedCoarse = requested;
 +        } catch (const std::exception&) {
-+            submittedCoarse = requested;
++            coarseRetry.defer();
 +        }
 +    }
 +    return coarseCascade.covers(requested) ? coarseCascade.view(graphics, now) : NorthlightVulkan::ProbeCascade{};
@@ -28457,11 +28495,14 @@ index 0000000..5b4f028
 +    if (deviceGeneration != generation) {
 +        nearCascade.releaseTextures(graphics);
 +        coarseCascade.releaseTextures(graphics);
++        if (ready.texels) nearRetry = {};
++        if (readyCoarse.texels) coarseRetry = {};
 +        deviceGeneration = generation;
 +    }
 +    if (pending.valid() && pending.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
++        nearRetry = {};
 +        try { ready = pending.get(); }
-+        catch (const std::exception&) { ready = Bank{submitted, {}, "probe worker failed"}; }
++        catch (const std::exception&) { ready = Bank{submitted, {}, "probe worker failed"}; nearRetry.defer(); }
 +    }
 +    const auto now = std::chrono::steady_clock::now();
 +    const bool dynamicEnabled = quality.gi && quality.giDynamicProbes;
@@ -28479,7 +28520,9 @@ index 0000000..5b4f028
 +        nextActorCapture = now + std::chrono::milliseconds(250);
 +    }
 +    requested.actorRevision = actorPacket ? actorRevision : 0;
-+    if (!pending.valid() && !(requested == submitted)) {
++    if (!pending.valid() && (!(requested == submitted) || (!ready.texels && nearRetry.due(now)))) {
++        if (nearRetry.scheduled()) ready = {};
++        nearRetry = {};
 +        constexpr float pi = 3.14159265f;
 +        NorthlightGI::Lighting lighting;
 +        lighting.sunDirection = NorthlightGI::normalized(Vec3(-light.m_dir.x, -light.m_dir.y, -light.m_dir.z));
@@ -28505,7 +28548,7 @@ index 0000000..5b4f028
 +        submitted = requested;
 +        const auto budget = NorthlightJobs::hostWorkerBudget(quality);
 +        try { pending = std::async(std::launch::async, Solve, requested, std::move(lighting), budget, actorPacket); }
-+        catch (const std::exception&) { ready = Bank{submitted, {}, "probe worker unavailable"}; }
++        catch (const std::exception&) { ready = Bank{submitted, {}, "probe worker unavailable"}; nearRetry.defer(); }
 +    }
 +    auto& resident = nearCascade.bank;
 +    if (ready.region.map == requested.map && ready.region.pointRevision == requested.pointRevision &&
@@ -28514,13 +28557,12 @@ index 0000000..5b4f028
 +        ready.region.skyDirectKey == requested.skyDirectKey &&
 +        ready.region.sameSampling(requested) &&
 +        (dynamicEnabled || !ready.region.actorRevision) &&
-+        ready.texels && ready.region.sharedCells(requested) && nearCascade.settled(now)) {
++        ready.texels && ready.region.sharedCells(requested) && now >= nearRetry.at && nearCascade.settled(now)) {
 +        const bool actorUpdate = ready.region.sameRadiance(resident.region) &&
 +            ready.region.cell == resident.region.cell && ready.region.actorRevision != resident.region.actorRevision;
-+        if (!nearCascade.publish(graphics, ready, now, actorUpdate ? 0.18f : 0.45f)) {
-+            ready.texels.reset();
-+            ready.status = "probe upload unavailable";
-+        }
++        if (nearCascade.publish(graphics, ready, now, actorUpdate ? 0.18f : 0.45f)) nearRetry = {};
++        else if (ready.region == requested) nearRetry.defer();
++        else ready = {};
 +    }
 +    auto coarseRequest = requested;
 +    const auto coarseAxis = [](float anchor, unsigned count) {
@@ -28532,7 +28574,8 @@ index 0000000..5b4f028
 +    const auto coarse = UpdateCoarse(graphics, coarseRequest, resident, now);
 +    const bool nearAvailable = nearCascade.covers(requested);
 +    const auto local = nearAvailable ? nearCascade.view(graphics, now) : ProbeCascade{};
-+    const char* status = local.atlas ? resident.status : nearAvailable ? "probe upload unavailable" :
++    const char* status = local.atlas ? resident.status :
++        (nearAvailable || (nearRetry.scheduled() && ready.texels)) ? "probe upload unavailable" :
 +        pending.valid() ? "building static probes" : ready.status;
 +    if (coarse.atlas) {
 +        if (!local.atlas) status = "active coarse cascade";

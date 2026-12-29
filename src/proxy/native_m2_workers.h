@@ -74,8 +74,10 @@ struct Queue {
     bool collect(Ptr scene){
         count=0;
         for(auto m=field<Ptr>(scene,0x28);m;m=next(m)){
+            // Each worker animates the whole tree, including its attachments.
+            if(field<Ptr>(m,0x28)!=scene)return false;
             if(!root(m))continue;
-            if(count==Limit||field<Ptr>(m,0x28)!=scene)return false;
+            if(count==Limit)return false;
             models[count++]=m;
         }
         view=scene+0x84;

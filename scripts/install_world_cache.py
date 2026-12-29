@@ -407,9 +407,101 @@ def read_json(path):
         return None
 
 
-def present(output, step, maps):
+def file_names(folder, suffix):
+    try:
+        with os.scandir(folder) as entries:
+            return {e.name for e in entries if e.name.endswith(suffix) and e.is_file()}
+    except (FileNotFoundError, NotADirectoryError):
+        return set()
+
+
+def mesh_inventory(root, maps, *, check_tiles=False):
+    """Keep the validated tile list and only the models those maps use. Other layers share models/."""
+    keys = set()
+    tiles = {}
+    for m in maps:
+        tiles[m] = sorted(file_names(root / m, '.fg3'))
+        keys.update(tile_keys(root / m, check=check_tiles))
+    return {'tiles': tiles, 'models': sorted(key + '.fgs' for key in keys)}
+
+
+def mesh_present(root, maps, inventory, catalogs, *, optional=False):
+    """Check names without opening every tile or model on a normal rerun."""
+    cache_key = (root, tuple(maps))
+    if inventory is None:
+        # Older installs have no inventory. Combine reports from all bands and resumed runs.
+        # A report need not cover every installed tile, but its generated tiles must still exist.
+        if cache_key in catalogs:
+            return catalogs[cache_key] is not None
+        catalogs[cache_key] = None
+        try:
+            inventory = mesh_inventory(root, maps, check_tiles=True)
+        except (OSError, ValueError):
+            return False
+        if not optional:
+            for m in maps:
+                for report in root.glob(f'build-{m}-*.json'):
+                    try:
+                        expected = {f'{x}_{y}.fg3' for x, y in (r['tile'] for r in read_json(report)['generated'])}
+                    except (KeyError, TypeError, ValueError):
+                        continue
+                    if not expected.issubset(inventory['tiles'][m]):
+                        return False
+    elif not isinstance(inventory, dict) or not isinstance(inventory.get('tiles'), dict) or \
+            not isinstance(inventory.get('models'), list) or not all(isinstance(k, str) for k in inventory['models']):
+        return False
+    elif any(sorted(file_names(root / m, '.fg3')) != inventory['tiles'].get(m) for m in maps):
+        return False
+    if not optional and any(not inventory['tiles'][m] for m in maps):
+        return False
+    if inventory['models']:
+        if root not in catalogs:
+            catalogs[root] = file_names(root / 'models', '.fgs')
+        if not catalogs[root].issuperset(inventory['models']):
+            return False
+    if cache_key in catalogs:
+        catalogs[cache_key] = inventory
+    return True
+
+
+def light_inventory(output, maps, transmission=None):
+    lights = output / 'lights'
+    return {'sidecars': [f'{m}.{ext}' for m in maps for ext in ('fga', 'fgm') if (lights / f'{m}.{ext}').is_file()],
+            'transmission': transmission or mesh_inventory(lights / 'point-transmission', maps)}
+
+
+def upgrade_inventory(output, record, catalogs):
+    """Only store a legacy inventory after its tiles and referenced models passed the checks."""
+    maps = tuple(record.get('maps_built') or record.get('inputs', {}).get('maps') or [])
+    scene = catalogs.get((output, maps))
+    transmission = catalogs.get((output / 'lights/point-transmission', maps))
+    if scene:
+        record['scene_files'] = scene
+    if transmission:
+        record['light_files'] = light_inventory(output, maps, transmission)
+    return bool(scene or transmission)
+
+
+def replace_manifest(path, record):
+    tmp = path.with_name(path.name + f'.{os.getpid()}.tmp')
+    tmp.write_text(json.dumps(record, indent=2) + '\n', encoding='utf-8')
+    retry(os.replace, tmp, path)
+
+
+def lights_present(output, maps, record, catalogs):
+    lights = output / 'lights'
+    inventory = record.get('light_files', {})
+    if not isinstance(inventory, dict) or not isinstance(inventory.get('sidecars', []), list):
+        return False
+    sidecars = {f'{m}.{ext}' for m in maps for ext in ('fga', 'fgm')}
+    return (lights / 'native-fixtures.bin').is_file() and all((lights / f'{m}.fgl').is_file() for m in maps) and \
+        all(isinstance(name, str) and name in sidecars and (lights / name).is_file() for name in inventory.get('sidecars', [])) and \
+        mesh_present(lights / 'point-transmission', maps, inventory.get('transmission'), catalogs, optional=True)
+
+
+def present(output, step, maps, record, catalogs):
     if step == 'lights':
-        return (output / 'lights/native-fixtures.bin').is_file() and all((output / 'lights' / f'{m}.fgl').is_file() for m in maps)
+        return lights_present(output, maps, record, catalogs)
     if step == 'fog':
         return (output / 'fog' / 'manifest.json').is_file()
     if step == 'transports':
@@ -458,19 +550,21 @@ def equivalent_digests(recorded, digests, output, without, built):
     return new
 
 
-def plan(digests, recorded, output, force, without):
+def plan(digests, recorded, output, force, without, catalogs=None):
     """('full', POST) | ('partial', stale post steps) | ('up_to_date', [])."""
     if force or recorded is None:
         return 'full', POST
+    if catalogs is None:
+        catalogs = {}
     old = recorded_digests(recorded, without)
     scenes = [k for k in digests if k.startswith('scene:')]
     built = recorded.get('maps_built') or recorded.get('inputs', {}).get('maps') or []
     if old != digests:
         old = equivalent_digests(recorded, digests, output, without, built) or old
     if sorted(k for k in old if k.startswith('scene:')) != sorted(scenes) or \
-            any(old[k] != digests[k] for k in scenes) or not all((output / m).is_dir() for m in built):
+            any(old[k] != digests[k] for k in scenes) or not mesh_present(output, built, recorded.get('scene_files'), catalogs):
         return 'full', POST
-    stale = [s for s in POST if old.get(s) != digests[s] or not present(output, s, built)]
+    stale = [s for s in POST if old.get(s) != digests[s] or not present(output, s, built, recorded, catalogs)]
     return ('partial', stale) if stale else ('up_to_date', [])
 
 
@@ -943,14 +1037,19 @@ def stage_instance_files(output, staging, maps, lights=False):
                     link(source, staging / source.relative_to(output))
 
 
-def tile_keys(folder):
+def tile_keys(folder, *, check=False):
     """The model keys (first 32 bytes of each record, hex) the FGS3 tiles of a folder reference."""
     keys = set()
     for path in folder.glob('*.fg3'):
         try:
             data = path.read_bytes()
         except OSError:
+            if check:
+                raise
             continue
+        if check and (len(data) < 12 or data[:8] != b'FGS3\x03\0\0\0' or
+                      len(data) != 12 + 116 * struct.unpack_from('<I', data, 8)[0]):
+            raise ValueError(f'Invalid scene tile: {path}')
         if data[:4] != b'FGS3' or len(data) < 12:
             continue
         for i in range(min(struct.unpack_from('<I', data, 8)[0], (len(data) - 12) // 116)):
@@ -971,22 +1070,20 @@ def present_instance_maps(output, maps):
     return [m for m in maps if (output / m).exists() or (output / 'lights' / f'{m}.fgl').exists()]
 
 
-def group_present(output, record):
-    maps = record.get('maps_built') or []
-    return bool(maps) and (output / 'lights/native-fixtures.bin').is_file() and all(any((output / m).glob('*.fg3')) and
-                             (output / 'lights' / f'{m}.fgl').is_file() for m in maps)
-
-
-def instance_plan(digests, selected, recorded, output, force=False):
+def instance_plan(digests, selected, recorded, output, force=False, catalogs=None):
     """(build, keep, remove) group keys. Selected groups with a changed digest or missing folders are built; deselected
     ones that are recorded or have leftovers in `output` are removed; the rest is kept."""
     groups = (recorded or {}).get('groups') or {}
+    if catalogs is None:
+        catalogs = {}
     build, keep, remove = [], [], []
     for key in instance_maps.KEYS:
         record = groups.get(key)
         if key in selected:
-            ok = record and record.get('digest') == digests[key] and group_present(output, record)
-            (keep if ok and not force else build).append(key)
+            maps = (record or {}).get('maps_built')
+            ok = not force and maps and record.get('digest') == digests[key] and \
+                mesh_present(output, maps, record.get('scene_files'), catalogs) and lights_present(output, maps, record, catalogs)
+            (keep if ok else build).append(key)
         elif record or present_instance_maps(output, instance_maps.maps_for([key])):
             remove.append(key)
     return build, keep, remove
@@ -1057,7 +1154,7 @@ def carry_instance_lights(old, new):
     merge_point_transmission(old,new,instance_maps.ALL_MAPS)
 
 
-def merge_point_transmission(old, new, maps, replace=False):
+def merge_point_transmission(old, new, maps, replace=False, *, expected=()):
     """Keep auxiliary geometry with its map's light transaction and source models."""
     maps=tuple(maps)
     if any(name not in instance_maps.ALL_MAPS for name in maps):raise ValueError('Unknown transmission instance map')
@@ -1073,7 +1170,9 @@ def merge_point_transmission(old, new, maps, replace=False):
         src,dst=source/name,target/name
         if replace and dst.exists():
             if not dst.resolve().is_relative_to(target.resolve()):raise ValueError('Transmission path escapes cache')
-            retry(shutil.rmtree,dst)
+            # A staged map missing on retry has already moved. Its models may still be staged.
+            if src.is_dir() or name not in expected:
+                retry(shutil.rmtree,dst)
         if src.is_dir() and not dst.exists():
             dst.parent.mkdir(parents=True,exist_ok=True);retry(src.rename,dst)
         if dst.is_dir():needed.update(tile_keys(dst))
@@ -1176,14 +1275,63 @@ def merge_lights_manifest(output, staging, affected):
         retry(os.replace, tmp, old)
     else:
         old.unlink(missing_ok=True)
-    new.unlink(missing_ok=True)
+    # Keep the fresh rows in staging until commit so replay can merge them again.
+
+
+def cleanup_instance_swap(staging):
+    retry((staging / INSTANCE_READY).unlink)   # a partially cleaned staging folder must not replay
+    retry(shutil.rmtree, staging)
+
+
+def legacy_swap_committed(staging, output, ready):
+    # Older installers consumed the staged light rows before committing the root manifest.
+    manifest = ready['manifest']
+    return (manifest or {}).get('built_unix') and not (staging / 'lights' / INSTANCE_MANIFEST).exists() \
+        and manifest == read_json(output / INSTANCE_MANIFEST)
+
+
+def retry_legacy_lights(staging, output, ready):
+    """Resolve an interrupted legacy move when the old files cannot prove what was published."""
+    if 'transmission_maps' in ready or legacy_swap_committed(staging, output, ready):
+        return False
+    lights = staging / 'lights'
+    moved = {m for m in ready.get('lights_maps', ready['built_maps']) if not (lights / f'{m}.fgl').is_file()}
+    if not moved:
+        return False
+    # A missing staged point map may have moved, or the new light build may have
+    # produced no transmission at all. Consumed manifest rows cannot be replayed either.
+    ambiguous = any(not (lights / 'point-transmission' / m).is_dir() and
+                    (output / 'lights/point-transmission' / m).is_dir() for m in moved)
+    if not ambiguous and (lights / INSTANCE_MANIFEST).is_file():
+        return False
+    # Persist the retry before removing the journal. Keep proven geometry reusable.
+    installed = read_json(output / INSTANCE_MANIFEST)
+    if installed:
+        for group in installed.get('groups', {}).values():
+            if moved.intersection(group.get('maps_built') or []):
+                group.pop('digest', None)
+                (group.get('digests') or {}).pop('lights', None)
+        replace_manifest(output / INSTANCE_MANIFEST, installed)
+    cleanup_instance_swap(staging)
+    return True
 
 
 def apply_instances(staging, output):
     """Move a finished staging folder's instance layer into output; every step can be repeated after a kill.
     staging/instances-ready.json holds what to move, drop and prune and the manifest to write last.
     Returns the number of models pruned."""
-    ready = read_json(staging / INSTANCE_READY)
+    ready_path = staging / INSTANCE_READY
+    ready = read_json(ready_path)
+    light_maps = ready.get('lights_maps', ready['built_maps'])
+    if 'transmission_maps' not in ready:
+        if legacy_swap_committed(staging, output, ready):
+            cleanup_instance_swap(staging)
+            return 0
+        # Upgrade unambiguous legacy transactions before moving anything.
+        ready['transmission_maps'] = [m for m in light_maps if (staging / 'lights/point-transmission' / m).is_dir()]
+        tmp = ready_path.with_suffix('.tmp')
+        tmp.write_text(json.dumps(ready) + '\n', encoding='utf-8')
+        retry(os.replace, tmp, ready_path)
     models, lights = output / 'models', output / 'lights'
     models.mkdir(parents=True, exist_ok=True)
     lights.mkdir(parents=True, exist_ok=True)
@@ -1205,7 +1353,7 @@ def apply_instances(staging, output):
             if (output / m).exists():
                 retry(shutil.rmtree, output / m)
             retry((staging / m).rename, output / m)
-        if m not in ready.get('lights_maps', ready['built_maps']):
+        if m not in light_maps:
             continue
         if (staging / 'lights' / f'{m}.fgl').is_file():
             retry(os.replace, staging / 'lights' / f'{m}.fgl', lights / f'{m}.fgl')
@@ -1216,8 +1364,9 @@ def apply_instances(staging, output):
     catalog = staging / 'lights/native-fixtures.bin'
     if catalog.is_file():
         retry(os.replace, catalog, lights / catalog.name)
-    affected_lights = [*ready['drop_maps'], *ready.get('lights_maps', ready['built_maps'])]
-    merge_point_transmission(staging/'lights',lights,affected_lights,replace=True)
+    affected_lights = [*ready['drop_maps'], *light_maps]
+    merge_point_transmission(staging/'lights', lights, affected_lights, replace=True,
+                             expected=set(ready['transmission_maps']))
     point_root=lights/'point-transmission'
     point_keys=all_tile_keys(point_root)
     for path in (point_root/'models').glob('*.fgs'):
@@ -1234,12 +1383,10 @@ def apply_instances(staging, output):
         (models / f'{key}.fgv').unlink(missing_ok=True)
     manifest = output / INSTANCE_MANIFEST
     if ready['manifest']:
-        tmp = manifest.with_name(manifest.name + f'.{os.getpid()}.tmp')
-        tmp.write_text(json.dumps(ready['manifest'], indent=2) + '\n')
-        retry(os.replace, tmp, manifest)
+        replace_manifest(manifest, ready['manifest'])
     else:
         manifest.unlink(missing_ok=True)
-    retry(shutil.rmtree, staging)
+    cleanup_instance_swap(staging)
     return len(stale)
 
 
@@ -1252,6 +1399,8 @@ def finish_instances(staging, output, digests):
         return False
     if any(digests.get(k) != d for k, d in ready['digests'].items()):
         retry(shutil.rmtree, staging)
+        return False
+    if retry_legacy_lights(staging, output, ready):
         return False
     emit(event='finish_staging', staging=str(staging))
     apply_instances(staging, output)
@@ -1268,8 +1417,8 @@ def run_instances(args, client, locale, output, inputs, started):
     digest = _hash(digests)
     staging = instance_staging(output)
     base = {'layer': 'instances', 'output': str(output)}
-    recorded = rebase_instance_scenes(output, args.without)
     if args.instances_plan:   # a dry run for the installer's disk check
+        recorded = rebase_instance_scenes(output, args.without)
         build, keep, remove = instance_plan(digests, selected, recorded, output, args.force)
         print(json.dumps({'event': 'instances_plan', 'build': build, 'keep': keep, 'remove': remove}), flush=True)
         return 0
@@ -1283,15 +1432,18 @@ def run_instances(args, client, locale, output, inputs, started):
     if finish_instances(staging, output, digests):
         return final('done', 0, **base, fingerprint=digest, seconds=round(time.time() - started, 1),
                      completed_interrupted_swap=True)
-    build, keep, remove = instance_plan(digests, selected, recorded, output, args.force)
+    recorded = rebase_instance_scenes(output, args.without)
+    catalogs = {}
+    build, keep, remove = instance_plan(digests, selected, recorded, output, args.force, catalogs)
     step_digests = instance_step_digests(inputs)
     # Upgrade a current legacy record without rebuilding its content. Dry runs never write.
-    if recorded and any(recorded['groups'][k].get('digests') != step_digests[k] for k in keep):
-        for k in keep:
-            recorded['groups'][k]['digests'] = step_digests[k]
-        temp = output / (INSTANCE_MANIFEST + '.tmp')
-        temp.write_text(json.dumps(recorded, indent=2) + '\n', encoding='utf-8')
-        retry(os.replace, temp, output / INSTANCE_MANIFEST)
+    upgraded = False
+    for k in keep:
+        group = recorded['groups'][k]
+        upgraded |= upgrade_inventory(output, group, catalogs) or group.get('digests') != step_digests[k]
+        group['digests'] = step_digests[k]
+    if upgraded:
+        replace_manifest(output / INSTANCE_MANIFEST, recorded)
     if not build and not remove:
         if staging.is_dir() and not (staging / 'install-state.json').is_file():
             retry(shutil.rmtree, staging)   # a leftover of a completed move
@@ -1299,13 +1451,11 @@ def run_instances(args, client, locale, output, inputs, started):
     old_groups = dict((recorded or {}).get('groups') or {})
     reuse = [k for k in build if not args.force and old_groups.get(k, {}).get('maps_built') and
              (old_groups.get(k, {}).get('digests') or {}).get('scene') == step_digests[k]['scene'] and
-             all(any((output / m).glob('*.fg3')) and
-                 all((output / 'models' / f'{key}.fgs').is_file() for key in tile_keys(output / m))
-                 for m in old_groups[k]['maps_built'])]
+             mesh_present(output, old_groups[k]['maps_built'], old_groups[k].get('scene_files'), catalogs)]
     scene_build = [k for k in build if k not in reuse]
     light_build = [k for k in build if k not in reuse or
                    (old_groups[k].get('digests') or {}).get('lights') != step_digests[k]['lights'] or
-                   not group_present(output, old_groups[k])]
+                   not lights_present(output, old_groups[k]['maps_built'], old_groups[k], catalogs)]
     state = staging / 'install-state.json'
     wanted = {k: digests[k] for k in build}
     if staging.exists():
@@ -1374,7 +1524,13 @@ def run_instances(args, client, locale, output, inputs, started):
     # the new record: kept groups as they were, built ones from this run, removed ones gone
     groups = {k: v for k, v in old_groups.items() if k in keep}
     for k, (built, failures, empty, clamped, _) in results.items():
+        prior = old_groups.get(k, {}) if k in reuse else {}
+        if prior:
+            upgrade_inventory(output, prior, catalogs)
         groups[k] = {'digest': digests[k], 'maps_built': built, 'tile_failures': failures, 'empty_source_tiles': empty,
+                     'scene_files': prior.get('scene_files') or mesh_inventory(staging, built),
+                     'light_files': light_inventory(staging, built) if k in light_build else
+                                    prior.get('light_files') or light_inventory(output, built),
                      'clamped_wmo_groups': clamped if isinstance(clamped, int) else len(clamped),
                      'archive_warnings': results[k][4], 'digests': step_digests[k]}
     built_maps = [m for k in build for m in results[k][0]]
@@ -1394,9 +1550,12 @@ def run_instances(args, client, locale, output, inputs, started):
         if folder.is_dir() and folder.name not in NOT_MAPS and \
                 (folder.name in reused_maps or folder.name not in (*drop, *built_maps)):
             outside |= tile_keys(folder)
+    transmission_maps = [m for k in light_build for m, tiles in groups[k]['light_files']['transmission']['tiles'].items()
+                         if tiles]
     (staging / INSTANCE_READY).write_text(json.dumps({'digests': wanted, 'built_maps': built_maps, 'drop_maps': drop,
                                                        'reused_maps': reused_maps,
                                                        'lights_maps': [m for k in light_build for m in results[k][0]],
+                                                       'transmission_maps': transmission_maps,
                                                        'prune': sorted(prune), 'replace': sorted(prune - outside),
                                                        'manifest': manifest}) + '\n')
     state.unlink(missing_ok=True)
@@ -1457,8 +1616,12 @@ def main(argv=None):
     recorded = read_json(manifest_path) if manifest_path.is_file() else None
     if recorded is not None and not args.keep_previous:
         drop_previous(output)
-    mode, steps = plan(digests, recorded, output, args.force, args.without)
+    catalogs = {}
+    mode, steps = plan(digests, recorded, output, args.force, args.without, catalogs)
+    upgraded = mode != 'full' and upgrade_inventory(output, recorded, catalogs)
     if mode == 'up_to_date':
+        if upgraded:
+            replace_manifest(manifest_path, recorded)
         return final('up_to_date', 0, output=str(output), fingerprint=digest)
     total = total_memory()
     refusal = memory_refusal(mode, total)
@@ -1522,7 +1685,11 @@ def main(argv=None):
         emit(event='tolerated', **{k: len(tolerance[k]) for k in ('clamped_wmo_groups', 'fog_unreadable_wmos')})
     for warning in tolerance['archive_warnings']:
         warn_archive(warning)
+    prior = recorded if mode == 'partial' else {}
     manifest = {'format': FORMAT, 'fingerprint': digest, 'digests': digests, 'inputs': inputs, 'maps_built': built,
+                'scene_files': prior.get('scene_files') or mesh_inventory(cache, built),
+                'light_files': light_inventory(staging, built) if 'lights' in steps else
+                               prior.get('light_files') or light_inventory(output, built),
                 'swap': 'full' if mode == 'full' else steps, 'built_unix': time.time(),
                 'seconds': round(time.time() - started, 1), 'jobs': jobs,
                 'steps': previous_steps + [s.record() for s in ran], 'tile_failures': tile_failures, 'tolerated': tolerance,

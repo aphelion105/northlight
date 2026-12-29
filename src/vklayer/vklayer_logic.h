@@ -20,6 +20,8 @@
 #include "../sky/stock_weather_art.h"
 #include "../world/receiver_light_bank.h"
 
+namespace NorthlightCelestialProfiles {struct Table;}
+
 namespace nlvk {
 
 enum class LiquidSurface {Unknown,Water,Magma};
@@ -382,6 +384,7 @@ struct AoSettings {float nearZ=.2f,farZ=2500.f,fov=92.2f,depthMax=.94f,radius=2.
     bool tideglassSlime=false,tideglassSlimeReflections=false,tideglassSlimeMirror=false,tideglassRipples=false,tideglassGround=false,tideglassUnderwaterScenery=false;
     bool tideglassWetness=false;   // follows the rain with Puddles at 0 too, so they fit the weather once they're turned on
     std::shared_ptr<const WaterFrame> water;   // the water.ini values these switches came from
+    std::shared_ptr<const NorthlightCelestialProfiles::Table> celestial;
     unsigned method=0,quality=0,nightBrightness=50,aurora=0;
     bool contactShadows=false;
     unsigned staticShadows=0,staticShadowSoftness=50,staticShadowContactRadius=100;

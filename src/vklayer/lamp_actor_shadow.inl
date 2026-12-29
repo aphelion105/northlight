@@ -13,7 +13,7 @@ nlvk::lamp_actors::Casters lampActorCasters(Device* dev,const OpenPass& world,co
     {
         std::lock_guard<std::mutex> guard(hostLock);
         A::Config config;config.radius=settings.shadow.actorRadius;config.cpuMs=settings.shadow.actorCpuMs;
-        radius=float(actorSelections[dev].selector.radius(config));
+        radius=float(dev->actorSun.selection.selector.radius(config));
     }
     ActorFunnel unused;
     struct Visited {ActorCommand command;bool rigid;};
@@ -254,12 +254,22 @@ void recordLampMerge(Device* dev,VkCommandBuffer cb,VkDescriptorSet set,unsigned
 
 // Draws the actors into the faces `cubes` refreshed this frame. Returns the number of faces merged.
 unsigned drawLampActors(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPass& world,const nlvk::FrameState& state,
-                        const nlvk::AoSettings& settings,const std::vector<PointCubeWork>& cubes) try {
+                        const nlvk::AoSettings& settings,const std::vector<PointCubeWork>& cubes,ActorCpuTimer& cpuTimer) try {
     using nlvk::PointShadowCubes;
     const nlvk::PacingScope actorTime(framePacing,nlvk::FramePacing::LampActorsCpu);
     nlvk::PacingSteps steps(framePacing,nlvk::FramePacing::LampActorVisit);
     auto& c=dev->pointCubes;
     if(!settings.actorShadows||!dev->actorSun.enabled||!dev->actorSun.pass||!frame.regs||!state.hazeInputs)return 0;
+    const ActorCpuTimer::Span actorCost(cpuTimer);
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+    // The tiny actor fixture normally costs less than its 1 ms budget.
+    // Exercise the real timer and controller independently of unrelated passes.
+    if(std::getenv("NORTHLIGHT_TEST_SLOW_LAMP_ACTORS")){
+        Sleep(3);
+        std::lock_guard<std::mutex> guard(hostLock);
+        if(dev->actorSun.selection.selector.level()==3)logf("POINTSHADOW fixture actor budget level=3");
+    }
+#endif
     std::vector<ActorCommand> commands;
     std::vector<uint32_t> subDraws;
     std::deque<ReplayOp> direct;

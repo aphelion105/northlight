@@ -24,7 +24,7 @@ const HostTarget* convertSunMap(Device* dev,VkCommandBuffer cb,HostFrame& frame,
 // Visibility of one source (0 = sun -> .r, 1 = moon -> .g) for every half-resolution cell into `visibility`.
 bool drawSunStaticVisibility(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk::FrameState& state,
                              const nlvk::AoSettings& settings,const HostTarget& water,unsigned src,
-                             const StaticSunSource& sun,const HostTarget* normals,const HostTarget& visibility,
+                             StaticSunSource& sun,const HostTarget* normals,const HostTarget& visibility,
                              VkColorComponentFlags channelMask){
     const uint32_t width=frame.world.key.w,height=frame.world.key.h;
     const HostTarget* nearMap=convertSunMap(dev,cb,frame,*sun.nearMap,
@@ -34,6 +34,7 @@ bool drawSunStaticVisibility(Device* dev,VkCommandBuffer cb,HostFrame& frame,con
     const HostTarget* farMap=sun.farMap?convertSunMap(dev,cb,frame,*sun.farMap,
         src?"static moon far map d3d9":"static sun far map d3d9",
         src?"static moon far map convert":"static sun far map convert",sun.farActors):nullptr;
+    sun.farConverted=farMap!=nullptr;
 
     // D3D9's register rows (its numbers; see the decisions log for the resource list of each entry).
     float rows[116][4]{};
@@ -188,7 +189,7 @@ bool drawSunActorVisibility(Device* dev,VkCommandBuffer cb,HostFrame& frame,cons
 }
 
 const HostTarget* drawSunReceiver(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk::FrameState& state,
-                                  const nlvk::AoSettings& settings,const HostTarget& water,const StaticSunFrame& sun){
+                                  const nlvk::AoSettings& settings,const HostTarget& water,StaticSunFrame& sun){
     const uint32_t width=frame.world.key.w,height=frame.world.key.h;
     const HostTarget* visibility;
     {

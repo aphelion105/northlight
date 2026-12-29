@@ -204,7 +204,7 @@ void actorMapMatrix(const nlvk::FrameState& state,const float (&rows)[3][4],cons
 const HostTarget* drawActorMap(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPass& world,const nlvk::FrameState& state,
                                const char* targetName,const float (&matrix)[4][4],
                                const ActorSelection& selection,SplitPass splitPass,
-                               ActorProjectionDraws& draws){
+                               ActorProjectionDraws& draws,bool* recorded=nullptr){
     if(!dev->actorSun.enabled||!frame.regs||!state.hazeInputs)return nullptr;
     const auto pass=dev->actorSun.pass;
     if(!pass)return nullptr;
@@ -214,11 +214,20 @@ const HostTarget* drawActorMap(Device* dev,VkCommandBuffer cb,HostFrame& frame,c
         std::lock_guard<std::mutex> guard(hostLock);
         for(const auto& item:frame.targets)if(!std::strcmp(item.first,targetName))map=&item.second;
         if(!map){
-            frame.targets.emplace_back(targetName,HostTarget{});
+            try{frame.targets.emplace_back(targetName,HostTarget{});}
+            catch(const std::bad_alloc&){return nullptr;}
             auto& target=frame.targets.back().second;
-            if(!hostImage(dev,SunMapSize,SunMapSize,VK_FORMAT_D32_SFLOAT,target,
-                          VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT|VK_IMAGE_USAGE_SAMPLED_BIT,1,VK_IMAGE_ASPECT_DEPTH_BIT)){
-                hostFreeImage(dev,target);return nullptr;
+            bool ready=hostImage(dev,SunMapSize,SunMapSize,VK_FORMAT_D32_SFLOAT,target,
+                                 VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT|VK_IMAGE_USAGE_SAMPLED_BIT,1,VK_IMAGE_ASPECT_DEPTH_BIT);
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+            if(const char* refused=std::getenv("NORTHLIGHT_TEST_REFUSE_TARGET");ready&&refused&&!std::strcmp(refused,targetName)){
+                logf("EFFECTHOST target %s refused by the test",targetName);ready=false;
+            }
+#endif
+            if(!ready){
+                hostFreeImage(dev,target);
+                frame.targets.pop_back();
+                return nullptr;
             }
             map=&target;
         }
@@ -229,6 +238,7 @@ const HostTarget* drawActorMap(Device* dev,VkCommandBuffer cb,HostFrame& frame,c
     }
     draws=replayActorProjection(dev,cb,frame,world,state,dev->actorSun.variants,pass,framebuffer,
                                 SunMapSize,SunMapSize,matrix,false,targetName,nlvk::Family::Shadows,nullptr,&selection,splitPass);
+    if(recorded)*recorded=true;
     if(!draws.direct&&!draws.indirect)return nullptr;
     if(!dev->actorSun.drawn.exchange(true))logf("STATICSUN actors active map=%s direct draws=%u",state.map,draws.direct);
     if(draws.indirect&&!dev->actorSun.indirectDrawn.exchange(true))logf("STATICSUN actor indirect replay batches=%u",draws.indirect);
@@ -237,7 +247,8 @@ const HostTarget* drawActorMap(Device* dev,VkCommandBuffer cb,HostFrame& frame,c
 
 void drawSunActors(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPass& world,const nlvk::FrameState& state,
                    const nlvk::AoSettings& settings,unsigned source,SunSourceCascades& cascades,const nlvk::SunCascadeState& sunState,
-                   const nlvk::SunMatrixRows& nearRows,const nlvk::SunMatrixRows* farRows,NorthlightGI::Vec3 direction,StaticSunSource& output){
+                   const nlvk::SunMatrixRows& nearRows,const nlvk::SunMatrixRows* farRows,NorthlightGI::Vec3 direction,StaticSunSource& output,ActorCpuTimer& cpuTimer){
+    const ActorCpuTimer::Span actorCost(cpuTimer);
     const auto firstRows=[](const nlvk::SunMatrixRows& rows)->const float (&)[3][4]{return reinterpret_cast<const float (&)[3][4]>(rows);};
     // The detail map (ActorShadowDetail=1): D3D9's 1024 map around the raw pivot, leashed, placed with the kept source direction.
     float mapMatrix[16]{};
@@ -251,12 +262,26 @@ void drawSunActors(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPas
         detail=NorthlightActorShadowMap::finiteMatrix(mapMatrix);
     }
     const auto selection=selectActorCasters(dev,world,state,dev->actorSun.variants,sunState.rawPivotValid?sunState.rawPivot:nullptr,settings,
-                                            detail?mapMatrix:nullptr);
+                                            source?nlvk::actor_selection::Source::Moon:nlvk::actor_selection::Source::Sun,detail?mapMatrix:nullptr);
     float matrix[4][4];
     ActorProjectionDraws draws;
-    // The near cascade skips the casters the detail map draws, as D3D9 does (nearActorSkip).
+    // Skip detail casters in the near cascade only after their replacement has been recorded.
+    output.detailMap=nullptr;
+    if(selection.hasDetail){
+        float rows[3][4];
+        for(unsigned r=0;r<3;++r){for(unsigned k=0;k<3;++k)rows[r][k]=mapMatrix[4*k+r];rows[r][3]=mapMatrix[12+r];}
+        actorMapMatrix(state,rows,nullptr,false,matrix);
+        output.detailMap=drawActorMap(dev,cb,frame,world,state,source?"actor moon detail map":"actor detail map",matrix,selection,SplitPass::Detail,draws);
+        if(output.detailMap)record(cb,fmt("NORTHLIGHT_ACTOR_DETAIL_PASS direct=%u indirect=%u",draws.direct,draws.indirect));
+    }
     actorMapMatrix(state,firstRows(nearRows),nearRows[3],true,matrix);
-    output.nearActors=drawActorMap(dev,cb,frame,world,state,source?"actor moon map":"actor sun map",matrix,selection,SplitPass::Near,draws);
+    const auto nearPass=output.detailMap?SplitPass::Near:SplitPass::Whole;
+    bool nearRecorded=false;
+    output.nearActors=drawActorMap(dev,cb,frame,world,state,source?"actor moon map":"actor sun map",matrix,selection,nearPass,draws,&nearRecorded);
+    // An empty near pass is valid when every actor is in the detail map.
+    // Recording an indirect op alone cannot prove that the GPU has casters.
+    // Use only existing selection reads and keep replaying uncertain batches.
+    output.actorCoverage=nearRecorded&&selection.knownCaster&&(output.nearActors||output.detailMap);
     if(output.nearActors)record(cb,fmt("NORTHLIGHT_ACTOR_SUN_PASS direct=%u indirect=%u",draws.direct,draws.indirect));
     // The far cascade replays every selected caster with its own matrix, so actors beyond the near map still cast.
     if(farRows&&output.farMap){
@@ -264,13 +289,7 @@ void drawSunActors(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPas
         output.farActors=drawActorMap(dev,cb,frame,world,state,source?"actor moon far map":"actor far map",matrix,selection,SplitPass::Whole,draws);
         if(output.farActors)record(cb,fmt("NORTHLIGHT_ACTOR_FAR_PASS direct=%u indirect=%u",draws.direct,draws.indirect));
     }
-    if(!detail)return;
-    float rows[3][4];
-    for(unsigned r=0;r<3;++r){for(unsigned k=0;k<3;++k)rows[r][k]=mapMatrix[4*k+r];rows[r][3]=mapMatrix[12+r];}
-    actorMapMatrix(state,rows,nullptr,false,matrix);
-    output.detailMap=drawActorMap(dev,cb,frame,world,state,source?"actor moon detail map":"actor detail map",matrix,selection,SplitPass::Detail,draws);
     if(!output.detailMap)return;
-    record(cb,fmt("NORTHLIGHT_ACTOR_DETAIL_PASS direct=%u indirect=%u",draws.direct,draws.indirect));
     // The compiled actor filter reads the map as D3D9's pixel grid does: rows flipped (v = .5 - y/2) and a half texel added.
     // The layer rasters ideally, so the matrix handed to it carries the flip and cancels the half texel.
     constexpr float texel=1.f/NorthlightActorShadowMap::Size;

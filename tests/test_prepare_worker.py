@@ -71,17 +71,25 @@ checks.update({
     'bool prepareOffload()const{return prepareCores>=6&&quality.actorShadows&&selectionTuning().stableIdentity&&!prepareWorker.abandoned();}' in x
     and 'profiling()' not in body(x,'    void prepareOpen(){') and 'GetTickCount()' not in body(x,'    void prepareOpen(){'),
  'an abandoned worker: its frame\'s replays quarantined (recycle, resize, clear) until it settles; stamped at publish, cleared at release (0.3.183)':
-    'if(prepareHeld(*raw)){try{prepareQuarantine.emplace_back(raw);}catch(...){} return;}' in w and 'prepareUnsettled()' not in body(w,'    void recycleReplay(Replay* raw){')
+    'if(prepareHeld(*raw)){prepareQuarantine.emplace_back(raw);return;}' in w and 'prepareUnsettled()' not in body(w,'    void recycleReplay(Replay* raw){')
     and 'bool prepareHeld(const Replay& p)const{return prepareUnsettled()&&p.prepareStamp==prepareAbandonedEpoch;}' in x
     and body(x,'    void preparePublish(){').split('{',1)[1].lstrip().startswith('replays.back()->prepareStamp=prepareEpoch;')
     and 'std::uint64_t prepareStamp=0;' in w and 'program=nullptr;declCopy=nullptr;prepareStamp=0;' in body(w,'        void releaseResources(bool retainSnapshot=false){')
     and 'std::uint64_t prepareEpoch=1,prepareAbandonedEpoch=0;' in x and x.count('prepareEpoch++')==1
-    and (lambda a:all(s in a for s in ('prepareQuarantinedPrograms.reserve(captureShaders.size()+actorPrograms.size()+retiredPrograms.size());prepareQuarantinedDecls.reserve(1);',
+    and (lambda a:all(s in a for s in ('prepareCaches.swap(prepareAbandonedCaches);prepareCachesOpen();',
         'for(const auto& s:captureShaders)if(s.second.program)prepareQuarantinedPrograms.push_back(s.second.program);','for(const auto& a:actorPrograms)if(a.second)prepareQuarantinedPrograms.push_back(a.second);',
-        'for(const auto& r:retiredPrograms)if(r)prepareQuarantinedPrograms.push_back(r);','prepareQuarantinedDecls.push_back(std::move(prepareDecls));try{prepareDecls=std::make_unique<NorthlightActorPrepare::DeclArena>();}catch(...){}',
+        'for(const auto& r:retiredPrograms)if(r)prepareQuarantinedPrograms.push_back(r);','prepareQuarantinedDecls.push_back(std::move(prepareDecls));',
         'prepareAbandonedEpoch=prepareEpoch++;')))(body(x,'    void prepareAbandon(){'))
     and 'if(prepareUnsettled())for(size_t i=fit;i<replays.size();++i)recycleReplay(replays[i].release());' in upload
     and 'if(prepareUnsettled()){for(auto& p:replays)recycleReplay(p.release());for(auto& p:heldShadowReplays)recycleReplay(p.release());}' in w,
+ 'watchdog capacity covers every accepted record, and program growth is guarded before either map insertion':
+    capture.index('if(replays.size()>=4096)')<capture.index('preparePublish();') and 'Capacity=4096;' in worker
+    and (lambda a:all(a.index(s)<a.index('prepareWorker.begin(') for s in (
+        'prepareProgramRoom(prepareQuarantinedPrograms,0)','prepareQuarantine.reserve(NorthlightActorPrepare::Worker<Replay>::Capacity);',
+        'prepareQuarantinedDecls.reserve(1);','prepareAbandonedCaches=std::make_unique<NorthlightActorPrepare::Caches>();')))(body(x,'    void prepareOpen(){'))
+    and register.index('if(!prepareProgramRoom(retiredPrograms,2))return;')<register.index('prepareProgramRoom(prepareQuarantinedPrograms,2)')<
+        register.index('prepareQuiesce();')<register.index('actorPrograms.emplace(')<register.index('captureShaders.emplace(')
+    and not any(s in body(x,'    void prepareAbandon(){') for s in ('pause()', 'reserve(', 'std::make_unique')),
  'watchdog re-arm: only in endFrame, after the settled worker released its quarantine, arena, pinned programs and caches; 10 s after the abandon, at most 4 a session; counted in the log and the fields':
     (lambda e:e.index('recycleReplay(p.release());')<e.index('prepareQuarantinedDecls.clear();')<e.index('prepareQuarantinedPrograms.clear();')<e.index('prepareAbandonedCaches.reset();')<e.index('prepareWorker.rearm()'))(body(x,'    void prepareEndFrame(){'))
     and x.count('prepareQuarantinedDecls.clear()')==1 and x.count('prepareQuarantinedPrograms.clear()')==1

@@ -50,6 +50,10 @@
     // reusable data until the incoming shadow mesh has finished staging.
     // Called after the draw consumers and their per-frame references are done.
     void updateRecoveryCacheLimits(){
+        // Pressure can begin after the last skinned draw. An open worker still
+        // needs the spare, and after a timeout it owns these caches until settled.
+        if(memoryPressure&&prepareFrame!=PrepareFrame::Worker&&!prepareWorker.abandoned())
+            prepareAbandonedCaches.reset();
         // A map transition or a rejected upload can precede the periodic
         // pressure signal. Still require a measured shortage below and
         // leave all per-page and contiguous allocation checks in place.

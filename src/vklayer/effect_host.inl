@@ -26,13 +26,20 @@ bool hostCreateRegs(Device* dev,VkBuffer& buffer,VkDeviceMemory& memory){
     const VkDevice device=dev->handle;
     VkBufferCreateInfo bc{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
     bc.size=RegsBytes;bc.usage=VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT;
-    if(dev->CreateBuffer(device,&bc,nullptr,&buffer)!=VK_SUCCESS)return false;
+    VkBuffer regs;
+    if(dev->CreateBuffer(device,&bc,nullptr,&regs)!=VK_SUCCESS)return false;
     VkMemoryRequirements req{};
-    dev->GetBufferMemoryRequirements(device,buffer,&req);
+    dev->GetBufferMemoryRequirements(device,regs,&req);
     VkMemoryAllocateInfo mi{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};mi.allocationSize=req.size;
     mi.memoryTypeIndex=deviceMemoryType(dev,req.memoryTypeBits);
-    return mi.memoryTypeIndex!=~0u&&dev->AllocateMemory(device,&mi,nullptr,&memory)==VK_SUCCESS&&
-        dev->BindBufferMemory(device,buffer,memory,0)==VK_SUCCESS;
+    VkDeviceMemory allocation;
+    if(mi.memoryTypeIndex==~0u||dev->AllocateMemory(device,&mi,nullptr,&allocation)!=VK_SUCCESS){
+        dev->DestroyBuffer(device,regs,nullptr);return false;
+    }
+    if(dev->BindBufferMemory(device,regs,allocation,0)!=VK_SUCCESS){
+        dev->DestroyBuffer(device,regs,nullptr);dev->FreeMemory(device,allocation,nullptr);return false;
+    }
+    buffer=regs;memory=allocation;return true;
 }
 
 // Under hostLock.
@@ -152,29 +159,23 @@ VkRenderPass hostRenderPassStencil(Device* dev,VkFormat color,VkFormat depth,VkI
     return out;
 }
 
-// A multiple-render-target pass: `count` colour slots of these formats, all stored and left in SHADER_READ_ONLY.
-// When `skipSlot1` is true (count == 3), attachment 0 maps to slot 0, slot 1 is VK_ATTACHMENT_UNUSED, and attachment 1 maps to slot 2. Under hostLock.
-VkRenderPass hostRenderPassMulti(Device* dev,const VkFormat (&formats)[3],uint32_t count,VkAttachmentLoadOp load,VkImageLayout initial,bool skipSlot1=false,
+// The subpass describes every fragment output. Only bound images appear in
+// the attachment descriptions, framebuffer and clear values. Under hostLock.
+VkRenderPass hostRenderPassMulti(Device* dev,const VkFormat (&formats)[3],uint32_t count,VkAttachmentLoadOp load,VkImageLayout initial,
                                  VkImageLayout worldLayout=VK_IMAGE_LAYOUT_UNDEFINED){
+    if(!count||count>3||formats[0]==VK_FORMAT_UNDEFINED)return VK_NULL_HANDLE;
     for(const auto& p:dev->host.multiPasses)
-        if(p.count==count&&p.worldLayout==worldLayout&&p.skipSlot1==skipSlot1&&p.load==load&&p.initial==initial&&std::equal(formats,formats+3,p.format))return p.pass;
+        if(p.count==count&&p.worldLayout==worldLayout&&p.load==load&&p.initial==initial&&std::equal(formats,formats+3,p.format))return p.pass;
     VkAttachmentDescription a[3];VkAttachmentReference ref[3];
-    uint32_t descCount=count;
-    if(skipSlot1){
-        a[0]={0,formats[0],VK_SAMPLE_COUNT_1_BIT,load,VK_ATTACHMENT_STORE_OP_STORE,VK_ATTACHMENT_LOAD_OP_DONT_CARE,VK_ATTACHMENT_STORE_OP_DONT_CARE,
-              initial,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-        a[1]={0,formats[2],VK_SAMPLE_COUNT_1_BIT,load,VK_ATTACHMENT_STORE_OP_STORE,VK_ATTACHMENT_LOAD_OP_DONT_CARE,VK_ATTACHMENT_STORE_OP_DONT_CARE,
-              initial,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-        ref[0]={0,VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
-        ref[1]={VK_ATTACHMENT_UNUSED,VK_IMAGE_LAYOUT_UNDEFINED};
-        ref[2]={1,VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
-        descCount=2;
-    }else{
-        for(uint32_t i=0;i<count;++i){
-            a[i]={0,formats[i],VK_SAMPLE_COUNT_1_BIT,load,VK_ATTACHMENT_STORE_OP_STORE,VK_ATTACHMENT_LOAD_OP_DONT_CARE,VK_ATTACHMENT_STORE_OP_DONT_CARE,
-                  initial,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-            ref[i]={i,VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
+    uint32_t descCount=0;
+    for(uint32_t i=0;i<count;++i){
+        if(formats[i]==VK_FORMAT_UNDEFINED){
+            ref[i]={VK_ATTACHMENT_UNUSED,VK_IMAGE_LAYOUT_UNDEFINED};
+            continue;
         }
+        a[descCount]={0,formats[i],VK_SAMPLE_COUNT_1_BIT,load,VK_ATTACHMENT_STORE_OP_STORE,VK_ATTACHMENT_LOAD_OP_DONT_CARE,VK_ATTACHMENT_STORE_OP_DONT_CARE,
+                      initial,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+        ref[i]={descCount++,VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
     }
     // The world attachment must survive discarded water pixels. Only the transmission target clears.
     if(worldLayout!=VK_IMAGE_LAYOUT_UNDEFINED){
@@ -193,7 +194,7 @@ VkRenderPass hostRenderPassMulti(Device* dev,const VkFormat (&formats)[3],uint32
     rc.attachmentCount=descCount;rc.pAttachments=a;rc.subpassCount=1;rc.pSubpasses=&sp;rc.dependencyCount=2;rc.pDependencies=deps;
     VkRenderPass out=VK_NULL_HANDLE;
     if(dev->CreateRenderPass(dev->handle,&rc,nullptr,&out)!=VK_SUCCESS)out=VK_NULL_HANDLE;
-    HostState::MultiPassKey key{{formats[0],formats[1],formats[2]},count,load,initial,out,skipSlot1,worldLayout};
+    HostState::MultiPassKey key{{formats[0],formats[1],formats[2]},count,load,initial,out,worldLayout};
     dev->host.multiPasses.push_back(key);
     return out;
 }
@@ -215,14 +216,14 @@ VkPipeline hostPipeline(Device* dev,const HostPass& p,VkRenderPass pass,VkFormat
     // render-pass compatibility, so the startup pipeline can be reused.
 
     const VkPipelineLayout layout=p.extraLayout?p.extraLayout:dev->host.layout;
-    const bool skipSlot1=p.target&&!p.more[0]&&p.more[1];
-    const uint32_t count=skipSlot1?3u:(1+(p.target&&p.more[0]?1u:0u)+(p.target&&p.more[0]&&p.more[1]?1u:0u));
+    const uint32_t count=p.colorSlots();
+    if(count>3)return VK_NULL_HANDLE;
     const VkFormat moreFormat[2]={
         p.target&&p.more[0]?p.more[0]->format:VK_FORMAT_UNDEFINED,
         p.target&&p.more[1]?p.more[1]->format:VK_FORMAT_UNDEFINED};
     for(const auto& e:dev->host.pipelines)
         if(e.code==p.code&&e.vertexCode==p.vertexCode&&e.format==format&&e.layout==layout&&!std::memcmp(&e.blend,&p.blend,sizeof p.blend)&&
-           e.stencil==p.stencil.on&&(!e.stencil||e.pass==pass)&&e.count==count&&e.skipSlot1==skipSlot1&&
+           e.stencil==p.stencil.on&&(!e.stencil||e.pass==pass)&&e.count==count&&
            std::equal(moreFormat,moreFormat+2,e.moreFormat)&&!std::memcmp(e.moreBlend,p.moreBlend,sizeof p.moreBlend))return e.pipeline;
     auto module=[&](const uint32_t* code,size_t bytes){return hostShaderModule(dev,code,bytes,p.name);};
     VkShaderModule vs=p.vertexCode?module(p.vertexCode,p.vertexBytes):dev->host.vertex, fs=module(p.code,p.bytes);
@@ -237,7 +238,11 @@ VkPipeline hostPipeline(Device* dev,const HostPass& p,VkRenderPass pass,VkFormat
     rs.polygonMode=VK_POLYGON_MODE_FILL;rs.cullMode=VK_CULL_MODE_NONE;rs.frontFace=VK_FRONT_FACE_COUNTER_CLOCKWISE;rs.lineWidth=1.f;
     VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};ms.rasterizationSamples=VK_SAMPLE_COUNT_1_BIT;
     VkPipelineColorBlendStateCreateInfo cbs{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};cbs.attachmentCount=count;
-    const VkPipelineColorBlendAttachmentState blends[3]={p.blend,p.moreBlend[0],p.moreBlend[1]};cbs.pAttachments=blends;
+    // Without independentBlend even unused locations must match slot zero.
+    const VkPipelineColorBlendAttachmentState blends[3]={p.blend,
+        moreFormat[0]==VK_FORMAT_UNDEFINED?p.blend:p.moreBlend[0],
+        moreFormat[1]==VK_FORMAT_UNDEFINED?p.blend:p.moreBlend[1]};
+    cbs.pAttachments=blends;
     if(count>1&&!dev->independentBlend){
         for(uint32_t i=1;i<count;++i)
             if(std::memcmp(&blends[i],&blends[0],sizeof blends[0])!=0){
@@ -260,7 +265,7 @@ VkPipeline hostPipeline(Device* dev,const HostPass& p,VkRenderPass pass,VkFormat
     if(r!=VK_SUCCESS){logf("EFFECTHOST %s: pipeline failed r=%d",p.name,int(r));out=VK_NULL_HANDLE;}
     HostState::Pipe entry{p.code,p.vertexCode,format,layout,p.blend,out,count};
     std::copy(moreFormat,moreFormat+2,entry.moreFormat);std::copy(p.moreBlend,p.moreBlend+2,entry.moreBlend);
-    entry.stencil=p.stencil.on;entry.pass=pass;entry.skipSlot1=skipSlot1;
+    entry.stencil=p.stencil.on;entry.pass=pass;
     dev->host.pipelines.push_back(entry);
     return out;
 }
@@ -268,19 +273,28 @@ VkPipeline hostPipeline(Device* dev,const HostPass& p,VkRenderPass pass,VkFormat
 bool hostImage(Device* dev,uint32_t w,uint32_t h,VkFormat format,HostTarget& t,
                VkImageUsageFlags usage=VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_SAMPLED_BIT,uint32_t depth=1,
                VkImageAspectFlags aspect=VK_IMAGE_ASPECT_COLOR_BIT,uint32_t mipLevels=1,uint32_t viewLevels=1){
-    t.w=w;t.h=h;t.format=format;
+    // Failed Vulkan calls may leave their output handles undefined. Publish only a complete image.
+    VkImage image;
+    VkDeviceMemory memory;
+    VkImageView view;
     VkImageCreateInfo ic{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
     ic.imageType=depth>1?VK_IMAGE_TYPE_3D:VK_IMAGE_TYPE_2D;ic.format=format;ic.extent={w,h,depth};ic.mipLevels=mipLevels;ic.arrayLayers=1;
     ic.samples=VK_SAMPLE_COUNT_1_BIT;ic.tiling=VK_IMAGE_TILING_OPTIMAL;
     ic.usage=usage;ic.initialLayout=VK_IMAGE_LAYOUT_UNDEFINED;
-    if(dev->CreateImage(dev->handle,&ic,nullptr,&t.image)!=VK_SUCCESS)return false;
-    VkMemoryRequirements req{};dev->GetImageMemoryRequirements(dev->handle,t.image,&req);
+    if(dev->CreateImage(dev->handle,&ic,nullptr,&image)!=VK_SUCCESS)return false;
+    VkMemoryRequirements req{};dev->GetImageMemoryRequirements(dev->handle,image,&req);
     VkMemoryAllocateInfo mi{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};mi.allocationSize=req.size;mi.memoryTypeIndex=deviceMemoryType(dev,req.memoryTypeBits);
-    if(mi.memoryTypeIndex==~0u||dev->AllocateMemory(dev->handle,&mi,nullptr,&t.memory)!=VK_SUCCESS||
-       dev->BindImageMemory(dev->handle,t.image,t.memory,0)!=VK_SUCCESS)return false;
+    if(mi.memoryTypeIndex==~0u||dev->AllocateMemory(dev->handle,&mi,nullptr,&memory)!=VK_SUCCESS){
+        dev->DestroyImage(dev->handle,image,nullptr);return false;
+    }
     VkImageViewCreateInfo vc{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
-    vc.image=t.image;vc.viewType=depth>1?VK_IMAGE_VIEW_TYPE_3D:VK_IMAGE_VIEW_TYPE_2D;vc.format=format;vc.subresourceRange={aspect,0,viewLevels,0,1};
-    return dev->CreateImageView(dev->handle,&vc,nullptr,&t.view)==VK_SUCCESS;
+    vc.image=image;vc.viewType=depth>1?VK_IMAGE_VIEW_TYPE_3D:VK_IMAGE_VIEW_TYPE_2D;vc.format=format;vc.subresourceRange={aspect,0,viewLevels,0,1};
+    if(dev->BindImageMemory(dev->handle,image,memory,0)!=VK_SUCCESS||
+       dev->CreateImageView(dev->handle,&vc,nullptr,&view)!=VK_SUCCESS){
+        dev->DestroyImage(dev->handle,image,nullptr);dev->FreeMemory(dev->handle,memory,nullptr);return false;
+    }
+    t={image,memory,view,w,h,format};
+    return true;
 }
 void hostFreeImage(Device* dev,HostTarget& t){
     if(t.view)dev->DestroyImageView(dev->handle,t.view,nullptr);
@@ -314,17 +328,27 @@ bool hostWorld(Device* dev,const OpenPass& pass,HostWorld& out){
 HostFrame* hostFrame(Device* dev,const HostWorld& world){
     if(!hostInit(dev))return nullptr;
     auto f=dev->host.frames.find(world.key);
-    if(f!=dev->host.frames.end())return f->second.ok?&f->second:nullptr;
-    HostFrame& r=dev->host.frames[world.key];
+    if(f!=dev->host.frames.end()&&f->second.ok)return &f->second;
+    const auto now=uint32_t(worldFrame());
+    if(f==dev->host.frames.end()){
+        try{f=dev->host.frames.try_emplace(world.key).first;}
+        catch(const std::bad_alloc&){return nullptr;}
+    }else if(f->second.failedFrame==now)return nullptr;
+    HostFrame& r=f->second;
     r.world=world;
     VkImageViewCreateInfo vc{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
     vc.image=world.key.depthImage;vc.viewType=VK_IMAGE_VIEW_TYPE_2D;vc.format=world.depthFormat;vc.subresourceRange={VK_IMAGE_ASPECT_DEPTH_BIT,0,1,0,1};
     // A snapshot owner can execute on a different graphics queue from another world recording.
-    r.ok=dev->CreateImageView(dev->handle,&vc,nullptr,&r.depth)==VK_SUCCESS&&
-        (!world.key.owner||hostCreateRegs(dev,r.regs,r.regsMemory));
-    if(r.depth&&(world.depthFormat==VK_FORMAT_D32_SFLOAT_S8_UINT||world.depthFormat==VK_FORMAT_D24_UNORM_S8_UINT||world.depthFormat==VK_FORMAT_D16_UNORM_S8_UINT)){
+    VkImageView depth;
+    if(dev->CreateImageView(dev->handle,&vc,nullptr,&depth)==VK_SUCCESS){
+        if(!world.key.owner||hostCreateRegs(dev,r.regs,r.regsMemory)){r.depth=depth;r.ok=true;}
+        else dev->DestroyImageView(dev->handle,depth,nullptr);
+    }
+    if(!r.ok)r.failedFrame=now;
+    else if(world.depthFormat==VK_FORMAT_D32_SFLOAT_S8_UINT||world.depthFormat==VK_FORMAT_D24_UNORM_S8_UINT||world.depthFormat==VK_FORMAT_D16_UNORM_S8_UINT){
         vc.subresourceRange.aspectMask=VK_IMAGE_ASPECT_DEPTH_BIT|VK_IMAGE_ASPECT_STENCIL_BIT;
-        if(dev->CreateImageView(dev->handle,&vc,nullptr,&r.depthStencil)!=VK_SUCCESS)r.depthStencil=VK_NULL_HANDLE;
+        VkImageView stencil;
+        if(dev->CreateImageView(dev->handle,&vc,nullptr,&stencil)==VK_SUCCESS)r.depthStencil=stencil;
     }
     logf("EFFECTHOST frame over colour view %llx depth image %llx %ux%u colour format=%d layout=%d depth format=%d layout=%d: ok=%d",
          hid(world.key.color),hid(world.key.depthImage),world.key.w,world.key.h,int(world.colorFormat),int(world.colorLayout),
@@ -343,21 +367,26 @@ const HostTarget* hostExistingTarget(const HostFrame& f,const char* name,uint32_
 // before and after the HDR boundary, or fall back to SDR. Under hostLock.
 const HostTarget* hostTarget(Device* dev,HostFrame& f,const char* name,uint32_t w,uint32_t h,VkFormat format,
                              VkImageUsageFlags extraUsage=0){
-    for(auto& t:f.targets)if(t.second.format==format&&!strcmp(t.first,name))
-        return t.second.view&&t.second.w==w&&t.second.h==h?&t.second:nullptr;
-    f.targets.emplace_back(name,HostTarget{});
-    HostTarget& t=f.targets.back().second;
+    HostTarget* target=nullptr;
+    for(auto& item:f.targets)if(item.second.format==format&&!strcmp(item.first,name)){target=&item.second;break;}
+    if(target&&target->view)return target->w==w&&target->h==h?target:nullptr;
+    // Several passes may request a failed target. Retry the same empty node once the frame changes.
+    const auto now=uint32_t(worldFrame());
+    if(!target){
+        try{target=&f.targets.emplace_back(name,HostTarget{}).second;}
+        catch(const std::bad_alloc&){return nullptr;}
+    }else if(target->failedFrame==now)return nullptr;
+    target->format=format;target->failedFrame=now;
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
     if(const char* refused=std::getenv("NORTHLIGHT_TEST_REFUSE_TARGET");refused&&!strcmp(refused,name)){
-        logf("EFFECTHOST target %s refused by the test",name);t.format=format;return nullptr;
+        logf("EFFECTHOST target %s refused by the test",name);return nullptr;
     }
 #endif
-    if(!hostImage(dev,w,h,format,t,VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_SAMPLED_BIT|extraUsage)){
-        logf("EFFECTHOST target %s %ux%u format=%d failed",name,w,h,int(format));hostFreeImage(dev,t);
-        t.format=format; // Preserve the failed cache key until the frame is released.
+    if(!hostImage(dev,w,h,format,*target,VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_SAMPLED_BIT|extraUsage)){
+        logf("EFFECTHOST target %s %ux%u format=%d failed",name,w,h,int(format));
         return nullptr;
     }
-    return &t;
+    return target;
 }
 
 // A target of the device rather than one frame, made on first use; null when it cannot be made. Under hostLock.
@@ -373,10 +402,13 @@ VkFramebuffer hostFramebuffer(Device* dev,HostFrame& f,VkRenderPass pass,std::in
     for(const auto& e:f.framebuffers)if(e.pass==pass&&e.views.size()==views.size()&&std::equal(views.begin(),views.end(),e.views.begin()))return e.fb;
     VkFramebufferCreateInfo fc{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
     fc.renderPass=pass;fc.attachmentCount=uint32_t(views.size());fc.pAttachments=views.begin();fc.width=w;fc.height=h;fc.layers=1;
-    VkFramebuffer out=VK_NULL_HANDLE;
-    if(dev->CreateFramebuffer(dev->handle,&fc,nullptr,&out)!=VK_SUCCESS)out=VK_NULL_HANDLE;
-    f.framebuffers.push_back({pass,std::vector<VkImageView>(views),out});
-    return out;
+    // Reserve ownership before creating the handle. Only successful creations can satisfy a later lookup.
+    try{f.framebuffers.push_back({pass,std::vector<VkImageView>(views),VK_NULL_HANDLE});}
+    catch(const std::bad_alloc&){return VK_NULL_HANDLE;}
+    auto& out=f.framebuffers.back().fb;
+    if(dev->CreateFramebuffer(dev->handle,&fc,nullptr,&out)==VK_SUCCESS)return out;
+    f.framebuffers.pop_back();
+    return VK_NULL_HANDLE;
 }
 
 // A descriptor set of the frame with these textures and the Regs buffer, made on first use. Under hostLock.
@@ -473,7 +505,7 @@ bool hostHarvest(Device* dev,unsigned slot,bool last=false){
     const bool tracked=t.tags[slot].recording!=0;
     if(tracked)stages.reserve(t.used[slot]);
     for(unsigned i=0;i<t.used[slot];++i){
-        if(!q[2*i][1]||!q[2*i+1][1])continue;
+        if(!q[2*i][1]||!q[2*i+1][1]){t.pendingGpu.partial=true;continue;}
         const double ms=double((q[2*i+1][0]-q[2*i][0])&t.mask)*t.msPerTick;
         t.pendingGpu.add(t.families[slot][i],ms);
         const char* name=t.names[slot][i];
@@ -521,8 +553,8 @@ void hostLogTiming(Device* dev,const char* when){
 }
 // GpuBudgetMs level the layer's passes currently run at (0 = full image). Written once per present, read when rows are filled.
 std::atomic<unsigned> gpuBudgetLevel{0};
-// The layer's GPU ms of the last present interval that had a reading (-1 until one exists) and its GetTickCount64 time;
-// The global reading serves pacing and diagnostics. Each device keeps its own complete sample for the performance page.
+// Pacing and diagnostics have no coverage flag. Only publish complete readings there.
+// The performance page can also display partial samples and the passes we measured.
 std::atomic<float> gpuBudgetLastMs{-1.f};
 std::atomic<unsigned long long> gpuBudgetLastTick{0};
 float gpuBudgetReadingMs(){
@@ -537,16 +569,19 @@ NorthlightPerformance::Frame gpuBudgetFrame(Device* dev,unsigned budgetMs,bool p
     const float dt=t.lastQpc&&freq.QuadPart?float(double(static_cast<unsigned long long>(now.QuadPart)-t.lastQpc)/double(freq.QuadPart)):0.f;
     t.lastQpc=static_cast<unsigned long long>(now.QuadPart);
     const float ms=float(t.pendingGpu.totalMs);
+    // Missing stages can make a costly frame look cheap. Hold the controller's
+    // timers and smoothing until the next complete interval, including on overflow.
+    const bool complete=ms>=0&&!t.pendingGpu.partial;
     const unsigned before=t.budget.level;
     if(budgetMs==0){t.budget.reset();}
-    else if(ms>=0)t.budget.update(float(budgetMs),ms,dt);
+    else if(complete)t.budget.update(float(budgetMs),ms,dt);
     const unsigned level=t.budget.level;
     gpuBudgetLevel.store(level,std::memory_order_relaxed);
-    if(ms>=0){
+    if(ms>=0||t.pendingGpu.partial){
         t.lastGpu=t.pendingGpu;
         t.lastPasses=t.pendingPasses;
         t.lastGpuTick=GetTickCount64();
-        gpuBudgetLastMs.store(ms,std::memory_order_relaxed);
+        gpuBudgetLastMs.store(complete?ms:-1.f,std::memory_order_relaxed);
         gpuBudgetLastTick.store(t.lastGpuTick,std::memory_order_relaxed);
     }
     t.pendingGpu={};
@@ -556,7 +591,7 @@ NorthlightPerformance::Frame gpuBudgetFrame(Device* dev,unsigned budgetMs,bool p
         if(t.budgetChanges<=32||diagnostics)
             logf("GPUBUDGET level %u -> %u (layer gpu %.2f ms, budget %u ms)",before,level,ms<0?0.f:ms,budgetMs);
     }
-    if(profile&&budgetMs>0&&ms>=0){
+    if(profile&&budgetMs>0&&complete){
         t.budgetMsSum+=ms;++t.budgetSamples;
         if(++t.budgetPresents%600==0){
             logf("GPUBUDGET sample level %u layer gpu avg %.2f ms over %u frames (smoothed %.2f ms, budget %u ms)",level,t.budgetMsSum/t.budgetSamples,t.budgetSamples,t.budget.smoothed,budgetMs);
@@ -712,7 +747,11 @@ bool hostAllocateImmutable(Device* dev,HostImmutableTexture& state,const uint8_t
 
 bool hostCreateImmutable(Device* dev,HostImmutableTexture& state,const uint8_t* const* levels,uint32_t count,
                          uint32_t w,uint32_t h,uint32_t depth,VkFormat format,uint32_t texelBytes,bool repeat){
-    if(!hostAllocateImmutable(dev,state,levels,count,w,h,depth,format,texelBytes,repeat))hostFreeImmutable(dev,state);
+    // Building the copy list can throw after image, event and sampler creation.
+    bool allocated=false;
+    try {allocated=hostAllocateImmutable(dev,state,levels,count,w,h,depth,format,texelBytes,repeat);}
+    catch(const std::exception&){}
+    if(!allocated)hostFreeImmutable(dev,state);
     else state.usable=true;
     state.tried=true;
     return state.usable;
@@ -738,8 +777,16 @@ bool hostUploadImmutable(Device* dev,HostImmutableTexture& state,const void* byt
     return true;
 }
 
+// The fog field and noise may be sampled by either froxel compute or the
+// fragment fallback. Protect both readers even when a later recording reuploads.
+VkPipelineStageFlags hostFogReaders(const Device* dev){
+    VkPipelineStageFlags readers=VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+    if(dev->host.compute.storageImages)readers|=VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
+    return readers;
+}
+
 HostTexture hostImmutableTexture(Device* dev,VkCommandBuffer cb,HostImmutableTexture& state,nlvk::Family family,const char* stage,
-                                  const char* residentLine=nullptr){
+                                  const char* residentLine=nullptr,VkPipelineStageFlags readers=VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT){
     const nlvk::CpuFamilyScope cpuFamily(family,stage);
     const HostTexture texture{state.image.view,true,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,state.wrap};
     {
@@ -754,19 +801,19 @@ HostTexture hostImmutableTexture(Device* dev,VkCommandBuffer cb,HostImmutableTex
     }
     // A discarded recording cannot make the volume resident. Any copies
     // already recorded use the same immutable bytes and stay valid.
-    constexpr auto transfer=VK_PIPELINE_STAGE_TRANSFER_BIT,fragment=VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+    constexpr auto transfer=VK_PIPELINE_STAGE_TRANSFER_BIT;
     HostStage timing(dev,cb,stage,family);
     VkImageMemoryBarrier image{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
     image.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;image.dstAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;
     image.oldLayout=VK_IMAGE_LAYOUT_UNDEFINED;image.newLayout=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
     image.srcQueueFamilyIndex=image.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
     image.image=state.image.image;image.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,uint32_t(state.copies.size()),0,1};
-    dev->CmdPipelineBarrier(cb,fragment|transfer,transfer,0,0,nullptr,0,nullptr,1,&image);
+    dev->CmdPipelineBarrier(cb,readers|transfer,transfer,0,0,nullptr,0,nullptr,1,&image);
     dev->CmdCopyBufferToImage(cb,state.staging,state.image.image,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                               uint32_t(state.copies.size()),state.copies.data());
     image.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;image.dstAccessMask=VK_ACCESS_SHADER_READ_BIT;
     image.oldLayout=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;image.newLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-    dev->CmdPipelineBarrier(cb,transfer,fragment,0,0,nullptr,0,nullptr,1,&image);
+    dev->CmdPipelineBarrier(cb,transfer,readers,0,0,nullptr,0,nullptr,1,&image);
     dev->CmdSetEvent(cb,state.uploaded,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
     return texture;
 }
@@ -776,7 +823,14 @@ HostTexture hostMoonCloudAtlas(Device* dev,VkCommandBuffer cb){
     {
         std::lock_guard<std::mutex> guard(hostLock);
         constexpr unsigned size=NorthlightMoonClouds::Size;
-        if(!atlas.tried&&!hostCreateImmutableR8(dev,atlas,NorthlightMoonClouds::atlas().data(),size,size,1,true))return {};
+        if(!atlas.usable){
+            auto& retry=dev->host.skyCloudAtlasRetry;
+            if(retry.waiting(GetTickCount64()))return {};
+            if(!hostCreateImmutableR8(dev,atlas,NorthlightMoonClouds::atlas().data(),size,size,1,true)){
+                retry.fail(GetTickCount64());return {};
+            }
+            retry={};
+        }
     }
     return hostImmutableTexture(dev,cb,atlas,nlvk::Family::Sky,"sky cloud atlas upload");
 }
@@ -785,34 +839,41 @@ HostTexture hostAtmosphereNoise(Device* dev,VkCommandBuffer cb,NorthlightFogClou
     auto& noise=dev->host.noise;
     {
         std::lock_guard<std::mutex> guard(hostLock);
-        if(!noise.requested){
-            noise.requested=true;
+        if(!noise.texture.usable){
+            if(noise.retry.waiting(GetTickCount64()))return {};
+            bool baked=false;
             try {
-                noise.generation=std::async(std::launch::async,[]{
+                if(!noise.generation.valid())noise.generation=std::async(std::launch::async,[]{
                     SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_BELOW_NORMAL);
                     auto voxels=NorthlightFogClouds::generate();
+                    constexpr auto n=NorthlightFogClouds::N;
+                    if(voxels.size()!=size_t(n)*n*n)return HostState::NoiseVolume::Source{};
                     const auto quantiles=NorthlightFogClouds::quantiles(voxels.data());
                     return HostState::NoiseVolume::Source{std::move(voxels),quantiles};
-                });
-            } catch(const std::system_error&){}
+                }).share();
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
-            // The offscreen fixture records immediately and has no warm-up frames.
-            if(noise.generation.valid())noise.generation.wait();
+                // The offscreen fixture records immediately and has no warm-up frames.
+                noise.generation.wait();
 #endif
-        }
-        if(noise.generation.valid()&&noise.generation.wait_for(std::chrono::seconds(0))==std::future_status::ready){
-            try {
-                const auto source=noise.generation.get();
+                if(noise.generation.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return {};
+                const auto& source=noise.generation.get();
                 constexpr auto n=NorthlightFogClouds::N;
-                if(source.voxels.size()==size_t(n)*n*n&&hostCreateImmutableR8(dev,noise.texture,source.voxels.data(),n,n,n,true))
+                baked=!source.voxels.empty();
+                if(baked&&hostCreateImmutableR8(dev,noise.texture,source.voxels.data(),n,n,n,true))
                     noise.distribution=source.distribution;
             } catch(const std::exception&){}
-            if(!noise.texture.usable)logf("WORLDFOG noise volume unavailable");
+            // Retry an upload from the same voxels and matching quantiles.
+            if(!baked||noise.texture.usable)noise.generation={};
+            if(!noise.texture.usable){
+                if(!noise.retry.delay)logf("WORLDFOG noise volume unavailable");
+                noise.retry.fail(GetTickCount64());return {};
+            }
+            noise.retry={};
         }
-        if(!noise.texture.usable)return {};
         if(distribution)*distribution=noise.distribution;
     }
-    return hostImmutableTexture(dev,cb,noise.texture,nlvk::Family::Fog,"atmosphere noise upload","WORLDFOG noise volume resident");
+    return hostImmutableTexture(dev,cb,noise.texture,nlvk::Family::Fog,"atmosphere noise upload","WORLDFOG noise volume resident",
+                                hostFogReaders(dev));
 }
 // ---- recording ----
 // The world depth moves to DEPTH_STENCIL_READ_ONLY for the passes that sample it, and back.
@@ -878,32 +939,31 @@ bool hostPrepareDraw(Device* dev,HostFrame& f,const HostPass& p,HostDrawState& d
     const HostWorld& w=hostColour(f);
     const bool world=!p.target;
     const uint32_t tw=world?w.key.w:p.target->w,th=world?w.key.h:p.target->h;
-    const bool skipSlot1=!world&&!p.more[0]&&p.more[1];
-    const uint32_t attachments=skipSlot1?3u:(1+(!world&&p.more[0]?1u:0u)+(!world&&p.more[0]&&p.more[1]?1u:0u));
+    const uint32_t slots=p.colorSlots();
+    if(slots>3||(p.stencil.on&&slots!=1))return false;
     const auto loadOp=p.clearTarget?VK_ATTACHMENT_LOAD_OP_CLEAR:p.loadTarget?VK_ATTACHMENT_LOAD_OP_LOAD:VK_ATTACHMENT_LOAD_OP_DONT_CARE;
     const auto initialLayout=p.loadTarget&&!p.clearTarget?VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:VK_IMAGE_LAYOUT_UNDEFINED;
     const VkFormat targetFormats[3]={
-        world?VK_FORMAT_UNDEFINED:p.target->format,
+        world?w.colorFormat:p.target->format,
         (!world&&p.more[0])?p.more[0]->format:VK_FORMAT_UNDEFINED,
         (!world&&p.more[1])?p.more[1]->format:VK_FORMAT_UNDEFINED};
-    if(attachments>1){
-        draw.pass=hostRenderPassMulti(dev,targetFormats,attachments,loadOp,initialLayout,skipSlot1,
-            p.target->view==w.key.color?w.colorLayout:VK_IMAGE_LAYOUT_UNDEFINED);
-        draw.framebuffer=draw.pass?(skipSlot1?hostFramebuffer(dev,f,draw.pass,{p.target->view,p.more[1]->view},tw,th)
-                                    :attachments==2?hostFramebuffer(dev,f,draw.pass,{p.target->view,p.more[0]->view},tw,th)
-                                                   :hostFramebuffer(dev,f,draw.pass,{p.target->view,p.more[0]->view,p.more[1]->view},tw,th)):VK_NULL_HANDLE;
-    }else
-    draw.pass=world?hostRenderPass(dev,w.colorFormat,VK_ATTACHMENT_LOAD_OP_LOAD,w.colorLayout,w.colorLayout)
-                :hostRenderPass(dev,p.target->format,p.clearTarget?VK_ATTACHMENT_LOAD_OP_CLEAR:p.loadTarget?VK_ATTACHMENT_LOAD_OP_LOAD:VK_ATTACHMENT_LOAD_OP_DONT_CARE,
-                                p.loadTarget&&!p.clearTarget?VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:VK_IMAGE_LAYOUT_UNDEFINED,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    const auto color=world?w.key.color:p.target->view;
     if(p.stencil.on){   // Full-size world colour or a populated linear copy, with the same receiver marks.
-        if(!world&&(!p.loadTarget||p.clearTarget||attachments!=1||tw!=w.key.w||th!=w.key.h))return false;
-        draw.pass=hostRenderPassStencil(dev,world?w.colorFormat:p.target->format,w.depthFormat,
+        if(!world&&(!p.loadTarget||p.clearTarget||tw!=w.key.w||th!=w.key.h))return false;
+        draw.pass=hostRenderPassStencil(dev,targetFormats[0],w.depthFormat,
                                        world?w.colorLayout:VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-        draw.framebuffer=draw.pass&&f.depthStencil?hostFramebuffer(dev,f,draw.pass,{world?w.key.color:p.target->view,f.depthStencil},tw,th):VK_NULL_HANDLE;
-    }else
-    if(attachments==1)draw.framebuffer=draw.pass?hostFramebuffer(dev,f,draw.pass,{world?w.key.color:p.target->view},tw,th):VK_NULL_HANDLE;
-    draw.pipeline=draw.framebuffer?hostPipeline(dev,p,draw.pass,world?w.colorFormat:p.target->format):VK_NULL_HANDLE;
+        draw.framebuffer=draw.pass&&f.depthStencil?hostFramebuffer(dev,f,draw.pass,{color,f.depthStencil},tw,th):VK_NULL_HANDLE;
+    }else{
+        if(slots>1)draw.pass=hostRenderPassMulti(dev,targetFormats,slots,loadOp,initialLayout,
+            color==w.key.color?w.colorLayout:VK_IMAGE_LAYOUT_UNDEFINED);
+        else draw.pass=world?hostRenderPass(dev,w.colorFormat,VK_ATTACHMENT_LOAD_OP_LOAD,w.colorLayout,w.colorLayout)
+                            :hostRenderPass(dev,p.target->format,loadOp,initialLayout,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        if(!draw.pass)return false;
+        if(world||(!p.more[0]&&!p.more[1]))draw.framebuffer=hostFramebuffer(dev,f,draw.pass,{color},tw,th);
+        else if(p.more[0]&&p.more[1])draw.framebuffer=hostFramebuffer(dev,f,draw.pass,{color,p.more[0]->view,p.more[1]->view},tw,th);
+        else draw.framebuffer=hostFramebuffer(dev,f,draw.pass,{color,(p.more[0]?p.more[0]:p.more[1])->view},tw,th);
+    }
+    draw.pipeline=draw.framebuffer?hostPipeline(dev,p,draw.pass,targetFormats[0]):VK_NULL_HANDLE;
     draw.set=draw.pipeline?hostSet(dev,f,p.textures,p.weatherArt):VK_NULL_HANDLE;
     return draw.set!=VK_NULL_HANDLE;
 }
@@ -933,7 +993,7 @@ void hostRecordRows(Device* dev,VkCommandBuffer cb,const HostFrame& f,const Host
         }
         // Earlier passes' reads finish before the rows change; the new rows are visible to this pass.
         VkMemoryBarrier before{VK_STRUCTURE_TYPE_MEMORY_BARRIER,nullptr,VK_ACCESS_UNIFORM_READ_BIT,VK_ACCESS_TRANSFER_WRITE_BIT};
-        constexpr auto readers=VK_PIPELINE_STAGE_VERTEX_SHADER_BIT|VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT|VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
+        const auto readers=VK_PIPELINE_STAGE_VERTEX_SHADER_BIT|hostFogReaders(dev);
         dev->CmdPipelineBarrier(cb,readers,VK_PIPELINE_STAGE_TRANSFER_BIT,0,1,&before,0,nullptr,0,nullptr);
         dev->CmdUpdateBuffer(cb,regs,0,VkDeviceSize(count)*16,p.rows);
         VkMemoryBarrier after{VK_STRUCTURE_TYPE_MEMORY_BARRIER,nullptr,VK_ACCESS_TRANSFER_WRITE_BIT,VK_ACCESS_UNIFORM_READ_BIT};
@@ -999,45 +1059,77 @@ bool hostDraw(Device* dev,VkCommandBuffer cb,HostFrame& f,const HostPass& p,nlvk
 // Storage images are RGBA16F with STORAGE|SAMPLED usage. A dispatch overwrites everything it later reads, so it moves the
 // image in from UNDEFINED, and leaves it in SHADER_READ_ONLY for the passes that sample it.
 
+bool hostComputeTransient(VkResult result){
+    return result==VK_ERROR_OUT_OF_HOST_MEMORY||result==VK_ERROR_OUT_OF_DEVICE_MEMORY||
+           result==VK_PIPELINE_COMPILE_REQUIRED;
+}
+
 // The compute descriptor layout and pipeline layout, made on first use. Under hostLock.
 bool hostComputeInit(Device* dev){
     auto& compute=dev->host.compute;
-    if(compute.tried)return compute.layout!=VK_NULL_HANDLE;
+    if(compute.layout)return true;
+    auto& retry=compute.layoutRetry;
+    if(compute.tried&&(!retry.delay||retry.waiting(GetTickCount64())))return false;
     compute.tried=true;
     VkDescriptorSetLayoutBinding bindings[HostTextures+2];
     for(uint32_t i=0;i<HostTextures;++i)bindings[i]={i,VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1,VK_SHADER_STAGE_COMPUTE_BIT,nullptr};
     bindings[HostTextures]={RegsBinding,VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,1,VK_SHADER_STAGE_COMPUTE_BIT,nullptr};
     bindings[HostTextures+1]={StorageImageBinding,VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,1,VK_SHADER_STAGE_COMPUTE_BIT,nullptr};
     VkDescriptorSetLayoutCreateInfo dl{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};dl.bindingCount=HostTextures+2;dl.pBindings=bindings;
-    VkPipelineLayoutCreateInfo plc{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};plc.setLayoutCount=1;plc.pSetLayouts=&compute.setLayout;
-    if(dev->CreateDescriptorSetLayout(dev->handle,&dl,nullptr,&compute.setLayout)!=VK_SUCCESS||
-       dev->CreatePipelineLayout(dev->handle,&plc,nullptr,&compute.layout)!=VK_SUCCESS){
-        logf("EFFECTHOST compute layout failed");
-        dev->DestroyDescriptorSetLayout(dev->handle,compute.setLayout,nullptr);compute.setLayout=VK_NULL_HANDLE;compute.layout=VK_NULL_HANDLE;
-        return false;
+    VkDescriptorSetLayout setLayout{};
+    VkResult result=dev->CreateDescriptorSetLayout(dev->handle,&dl,nullptr,&setLayout);
+    if(result==VK_SUCCESS){
+        VkPipelineLayoutCreateInfo plc{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};plc.setLayoutCount=1;plc.pSetLayouts=&setLayout;
+        VkPipelineLayout layout{};
+        result=dev->CreatePipelineLayout(dev->handle,&plc,nullptr,&layout);
+        if(result==VK_SUCCESS){
+            compute.setLayout=setLayout;compute.layout=layout;retry={};
+            return true;
+        }
+        dev->DestroyDescriptorSetLayout(dev->handle,setLayout,nullptr);
     }
-    return true;
+    if(!retry.delay)logf("EFFECTHOST compute layout failed r=%d",int(result));
+    if(hostComputeTransient(result))retry.fail(GetTickCount64());else retry={};
+    return false;
 }
 
-// Under hostLock. A pipeline that failed is remembered as null, so it is logged and tried once.
+// Under hostLock. Reserve the cache entry before asking the driver for a handle.
+// A temporarily unavailable prefix pipeline must not block a single-pass build.
 VkPipeline hostComputePipeline(Device* dev,const HostCompute& c){
     auto& compute=dev->host.compute;
-    for(const auto& e:compute.pipelines)if(e.code==c.code)return e.pipeline;
-    VkPipeline out=VK_NULL_HANDLE;
-    if(const VkShaderModule module=hostShaderModule(dev,c.code,c.bytes,c.name)){
+    auto& pipes=compute.pipelines;
+    auto entry=std::find_if(pipes.begin(),pipes.end(),[&](const auto& e){return e.code==c.code;});
+    if(entry!=pipes.end()){
+        if(entry->pipeline||!entry->retry.delay||entry->retry.waiting(GetTickCount64()))return entry->pipeline;
+    }else{
+        try{pipes.push_back({c.code,VK_NULL_HANDLE,{}});}
+        catch(const std::bad_alloc&){return VK_NULL_HANDLE;}
+        entry=pipes.end()-1;
+    }
+    VkShaderModule module{};
+    try{module=hostShaderModule(dev,c.code,c.bytes,c.name);}
+    catch(const std::bad_alloc&){}
+    if(module){
         VkComputePipelineCreateInfo ci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
         ci.stage={VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,nullptr,0,VK_SHADER_STAGE_COMPUTE_BIT,module,"main",nullptr};
         ci.layout=compute.layout;ci.basePipelineIndex=-1;
+        VkPipeline out{};
         const VkResult r=dev->CreateComputePipelines(dev->handle,dev->northlightPipelineCache,1,&ci,nullptr,&out);
-        if(r!=VK_SUCCESS){logf("EFFECTHOST %s: compute pipeline failed r=%d",c.name,int(r));out=VK_NULL_HANDLE;}
+        if(r==VK_SUCCESS){entry->retry={};return entry->pipeline=out;}
+        if(!entry->retry.delay)logf("EFFECTHOST %s: compute pipeline failed r=%d",c.name,int(r));
+        if(!hostComputeTransient(r)){entry->retry={};return VK_NULL_HANDLE;}
     }
-    compute.pipelines.push_back({c.code,out});
-    return out;
+    entry->retry.fail(GetTickCount64());
+    return VK_NULL_HANDLE;
 }
 
 // A compute descriptor set of the frame, made on first use. Under hostLock.
 VkDescriptorSet hostComputeSet(Device* dev,HostFrame& f,const HostTexture (&t)[HostTextures],VkImageView storage){
     for(const auto& e:f.computeSets)if(e.storage==storage&&std::equal(t,t+HostTextures,e.t))return e.set;
+    if(f.computeSets.size()==f.computeSets.capacity()){
+        try{f.computeSets.reserve(2*f.computeSets.size()+1);}
+        catch(const std::bad_alloc&){return VK_NULL_HANDLE;}
+    }
     VkDescriptorPool pool=VK_NULL_HANDLE;
     const VkDescriptorSet set=hostAllocateSet(dev,dev->host.compute.setLayout,pool);
     if(!set){logf("EFFECTHOST compute descriptor set failed (pool full?)");return VK_NULL_HANDLE;}
@@ -1064,33 +1156,11 @@ VkDescriptorSet hostComputeSet(Device* dev,HostFrame& f,const HostTexture (&t)[H
     return set;
 }
 
-// A storage image at this size with its written-event; false (nothing kept) when it cannot be made. Under hostLock.
-bool hostCreateStorage(Device* dev,HostStorage& s,uint32_t w,uint32_t h){
-    VkEventCreateInfo event{VK_STRUCTURE_TYPE_EVENT_CREATE_INFO};
-    if(hostImage(dev,w,h,VK_FORMAT_R16G16B16A16_SFLOAT,s.target,VK_IMAGE_USAGE_STORAGE_BIT|VK_IMAGE_USAGE_SAMPLED_BIT)&&
-       dev->CreateEvent(dev->handle,&event,nullptr,&s.written)==VK_SUCCESS)return true;
-    if(s.written)dev->DestroyEvent(dev->handle,s.written,nullptr);
-    hostFreeImage(dev,s.target);
-    s=HostStorage{};
-    return false;
-}
-void hostFreeStorage(Device* dev,HostStorage& s){
-    if(s.written)dev->DestroyEvent(dev->handle,s.written,nullptr);
-    hostFreeImage(dev,s.target);
-    s=HostStorage{};
-}
-// True once the GPU has run a command buffer that wrote the image. A recording may then read what an earlier frame wrote
-// (it is in SHADER_READ_ONLY); before that, a discarded recording could have left it UNDEFINED. Under hostLock.
-bool hostStorageConfirmed(Device* dev,HostStorage& s){
-    if(!s.confirmed&&s.written&&dev->GetEventStatus(dev->handle,s.written)==VK_EVENT_SET)s.confirmed=true;
-    return s.confirmed;
-}
-
 // Records one dispatch. Outside a render pass; false (nothing recorded) when storage images, the pipeline or a set are unavailable.
 bool hostDispatch(Device* dev,VkCommandBuffer cb,HostFrame& f,const HostCompute& c,nlvk::Family family){
     const nlvk::CpuFamilyScope cpuFamily(family,c.name);
     VkPipeline pipeline=VK_NULL_HANDLE;VkDescriptorSet set=VK_NULL_HANDLE;
-    int q=-1;bool signal=false;
+    int q=-1;
     {
         std::lock_guard<std::mutex> g(hostLock);
         auto& compute=dev->host.compute;
@@ -1098,11 +1168,10 @@ bool hostDispatch(Device* dev,VkCommandBuffer cb,HostFrame& f,const HostCompute&
             if(!compute.unavailableLogged){compute.unavailableLogged=true;logf("FOGFROXELS storage images unavailable");}
             return false;
         }
-        if(!c.image||!c.image->target.view||!hostInit(dev)||!hostComputeInit(dev))return false;
+        if(!c.image||!c.image->view||!hostInit(dev)||!hostComputeInit(dev))return false;
         pipeline=hostComputePipeline(dev,c);
-        if(pipeline)set=hostComputeSet(dev,f,c.textures,c.image->target.view);
+        if(pipeline)set=hostComputeSet(dev,f,c.textures,c.image->view);
         if(!set)return false;
-        signal=!hostStorageConfirmed(dev,*c.image);
         q=hostStageBegin(dev,cb,c.name,family);
     }
     HostPass rows;rows.rows=c.rows;rows.rowCount=c.rowCount;
@@ -1111,7 +1180,7 @@ bool hostDispatch(Device* dev,VkCommandBuffer cb,HostFrame& f,const HostCompute&
         sampled=VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT|VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
     VkImageMemoryBarrier image{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
     image.srcQueueFamilyIndex=image.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
-    image.image=c.image->target.image;image.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
+    image.image=c.image->image;image.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
     // Earlier readers and writers of the image finish first; its old contents are not needed.
     image.srcAccessMask=VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT;image.dstAccessMask=VK_ACCESS_SHADER_WRITE_BIT;
     image.oldLayout=VK_IMAGE_LAYOUT_UNDEFINED;image.newLayout=VK_IMAGE_LAYOUT_GENERAL;
@@ -1122,7 +1191,6 @@ bool hostDispatch(Device* dev,VkCommandBuffer cb,HostFrame& f,const HostCompute&
     image.srcAccessMask=VK_ACCESS_SHADER_WRITE_BIT;image.dstAccessMask=VK_ACCESS_SHADER_READ_BIT;
     image.oldLayout=VK_IMAGE_LAYOUT_GENERAL;image.newLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     dev->CmdPipelineBarrier(cb,computeStage,sampled,0,0,nullptr,0,nullptr,1,&image);
-    if(signal)dev->CmdSetEvent(cb,c.image->written,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
     hostStageEnd(dev,cb,q);
     return true;
 }
@@ -1181,12 +1249,62 @@ void freeStockAppearanceUpload(Device* dev,HostFrame::AppearanceUpload& upload){
     upload={};
 }
 
+// A HostFrame has one fixed world extent. Its cached framebuffers and
+// descriptor sets keep the matching history bank alive across CB resets.
+uint64_t historyExtent(uint32_t w,uint32_t h){return (uint64_t(w)<<32)|h;}
+
+HostHistoryImages* hostHistoryBank(Device* dev,HostFrame& f,uint32_t w,uint32_t h){
+    if(w!=std::max(1u,f.world.key.w/2)||h!=std::max(1u,f.world.key.h/2))return nullptr;
+    if(f.history)return f.history;
+    std::lock_guard<std::mutex> guard(hostLock);
+    auto& host=dev->host;
+    try{
+        auto& bank=host.historyBanks[historyExtent(f.world.key.w,f.world.key.h)];
+        if(!bank.id){bank.w=w;bank.h=h;bank.id=++host.historyId;}
+        ++bank.frames;
+        return f.history=&bank;
+    }catch(const std::bad_alloc&){return nullptr;}
+}
+
+// A client can destroy every source view and command pool between frames.
+// Keep at most one unreferenced set, selected by successful submission.
+// Under hostLock or during teardown, after cached references are destroyed.
+void hostPruneHistoryBanks(Device* dev,uint64_t keep){
+    auto& banks=dev->host.historyBanks;
+    for(auto it=banks.begin();it!=banks.end();){
+        auto& bank=it->second;
+        const auto& history=dev->host.temporal;
+        if(bank.frames||bank.id==keep||(history.submitting.load()&&bank.id==history.recording.lastBank)){++it;continue;}
+        for(auto& image:bank.light)hostFreeImage(dev,image);
+        for(auto& image:bank.distance)hostFreeImage(dev,image);
+        for(auto& kind:bank.fog)for(auto& image:kind)hostFreeImage(dev,image);
+        for(auto& image:bank.froxels)hostFreeImage(dev,image);
+        it=banks.erase(it);
+    }
+}
+
+// The old extent can be idle before the new extent first succeeds. Its
+// replacement may then stay attached for the rest of the session.
+template<class Batch,class HasCommand,class Call>
+VkResult hostSubmitHistory(Device* dev,VkQueue queue,uint32_t count,const Batch* batches,
+                           const HasCommand& hasCommand,const Call& call){
+    return dev->host.temporal.submit(hostLock,queue,count,batches,hasCommand,call,
+        [dev](uint64_t keep){hostPruneHistoryBanks(dev,keep);});
+}
+
+void hostReleaseHistoryBank(Device* dev,HostFrame& f){
+    auto* bank=f.history;
+    f.history=nullptr;
+    if(bank&&!--bank->frames)hostPruneHistoryBanks(dev,dev->host.temporal.submitted.lastBank);
+}
+
 void hostFreeFrame(Device* dev,HostFrame& f){
     if(f.actorSunSet)dev->FreeDescriptorSets(dev->handle,dev->actorSun.pool,1,&f.actorSunSet);
     if(f.lampMergeSet)dev->FreeDescriptorSets(dev->handle,f.lampMergePool,1,&f.lampMergeSet);
     for(const auto& s:f.sets)if(s.set)dev->FreeDescriptorSets(dev->handle,s.pool,1,&s.set);
     for(const auto& s:f.computeSets)if(s.set)dev->FreeDescriptorSets(dev->handle,s.pool,1,&s.set);
     for(const auto& e:f.framebuffers)if(e.fb)dev->DestroyFramebuffer(dev->handle,e.fb,nullptr);
+    hostReleaseHistoryBank(dev,f);
     if(f.magmaGlowMips)dev->DestroyImageView(dev->handle,f.magmaGlowMips,nullptr);
     hostFreeImage(dev,f.magmaGlowHalo);
     if(f.magmaGlowColourMips)dev->DestroyImageView(dev->handle,f.magmaGlowColourMips,nullptr);
@@ -1221,14 +1339,51 @@ template<class HasCommand> void hostObserveWorldQueue(Device* dev,VkQueue queue,
     }
 }
 
+// Discard only provisional state. Submitted history and pending copies
+// belong to the queue and must survive a command buffer reset.
+void hostDiscardRecordingsLocked(Device* dev,uint32_t count,const VkCommandBuffer* list){
+    dev->host.temporal.discard(count, list);
+    const auto forget = [&](VkCommandBuffer& cb) {
+        if (cb && std::find(list, list + count, cb) != list + count) cb = VK_NULL_HANDLE;
+    };
+    for (auto& owner : dev->host.timer.owner) forget(owner);
+    for (auto& slot : dev->host.hiddenWater.slots) forget(slot.owner);
+    for (auto& slot : dev->skyTextures.flashSlots) forget(slot.recordedCb);
+    for (auto& slot : dev->skyTextures.visReadback) forget(slot.recordedCb);
+    forget(dev->host.tideglassSky.recording.cb);
+    for (auto& grid : dev->host.tideglassRipples.grids) {
+        forget(grid.recording.cb);
+        for (auto& cb : grid.superseded) forget(cb);
+        grid.superseded.erase(std::remove(grid.superseded.begin(), grid.superseded.end(), VkCommandBuffer(VK_NULL_HANDLE)), grid.superseded.end());
+    }
+}
+
+// The recorded pass refers to the client's framebuffer and render pass.
+// Neither handle is part of the frame cache key.
+void hostInvalidateSourceLocked(Device* dev,VkFramebuffer fb,VkRenderPass pass,VkImageView view,VkImage image){
+    const auto& history=dev->host.temporal;
+    const auto active=history.owner.load();
+    if(active&&!history.submitting.load()&&history.uses(fb,pass,view,image))
+        hostDiscardRecordingsLocked(dev,1,&active);
+}
+
+void hostForgetHistoryPass(Device* dev,VkFramebuffer fb,VkRenderPass pass){
+    if(!dev->host.temporal.owner.load())return;
+    std::lock_guard<std::mutex> guard(hostLock);
+    hostInvalidateSourceLocked(dev,fb,pass,VK_NULL_HANDLE,VK_NULL_HANDLE);
+}
+
 // Frees the frames made over one application resource.
 unsigned hostForget(Device* dev,VkImageView view,VkImage image,VkCommandBuffer owner=VK_NULL_HANDLE){
     std::lock_guard<std::mutex> g(hostLock);
+    if(view||image)hostInvalidateSourceLocked(dev,VK_NULL_HANDLE,VK_NULL_HANDLE,view,image);
     unsigned freed=0;
     for(auto i=dev->host.frames.begin();i!=dev->host.frames.end();){
         const HostKey& k=i->first;
-        if((view&&(k.color==view||k.depth==view))||(image&&k.depthImage==image)||(owner&&k.owner==owner)){
-            hostFreeFrame(dev,i->second);i=dev->host.frames.erase(i);++freed;
+        auto& frame=i->second;
+        if((view&&(k.color==view||k.depth==view))||(image&&(k.depthImage==image||frame.world.colorImage==image))||
+           (owner&&k.owner==owner)){
+            hostFreeFrame(dev,frame);i=dev->host.frames.erase(i);++freed;
         }
         else ++i;
     }
@@ -1264,6 +1419,7 @@ HostFrame* hostOpen(Device* dev,VkCommandBuffer cb,const OpenPass& pass,bool own
     if(owner||pass.earlySpellSplit)world.key.owner=cb;
     std::lock_guard<std::mutex> g(hostLock);
     HostFrame* f=hostFrame(dev,world);
+    if(f&&world.key.owner){f->sourceFramebuffer=pass.fb;f->sourcePass=pass.rp;}
     if(f&&!pass.earlySpellSplit)hostBeginFrame(dev,cb);
     return f;
 }
@@ -1278,29 +1434,20 @@ void hostDeviceGone(Device* dev){
     hostLogTiming(dev,"device destroyed");
     if(host.timer.pool)for(const auto& line:host.timer.stageWindow.finish(presents.load()))logf("%s",line.c_str());
     for(auto& frame:host.frames)hostFreeFrame(dev,frame.second);
-    for(auto& image:host.lightHistory.light)hostFreeImage(dev,image);
+    hostPruneHistoryBanks(dev,0);
+    if(host.temporal.timeline)dev->DestroySemaphore(device,host.temporal.timeline,nullptr);
     for(auto& image:host.sunFar)hostFreeImage(dev,image);
     for(auto& grid:host.tideglassRipples.grids)for(auto& image:grid.image)hostFreeImage(dev,image);
     for(auto& image:host.tideglassRipples.marks)hostFreeImage(dev,image);
     hostFreeImage(dev,host.tideglassSky.sky);hostFreeImage(dev,host.tideglassSky.update);
     for(auto& image:host.sunFarHistory)hostFreeImage(dev,image);
-    for(auto& image:host.lightHistory.distance)hostFreeImage(dev,image);
-    for(auto& image:host.lightHistory.retired)hostFreeImage(dev,image);
-    host.lightHistory.retired.clear();
-    for(auto& history:host.fogHistory){
-        for(auto& image:history.slot)hostFreeImage(dev,image);
-        for(auto& image:history.retired)hostFreeImage(dev,image);
-        history.retired.clear();
-    }
-    for(auto* storage:{&host.froxels.prefix,&host.froxels.injected,&host.froxels.history})hostFreeStorage(dev,*storage);
-    for(auto& storage:host.froxels.retired)hostFreeStorage(dev,storage);
-    host.froxels.retired.clear();
     host.magmaPatterns.reset();
     probeGiFree(dev);
     {
         auto& cubes=dev->pointCubes;
-        for(auto& slot:cubes.perSlot){slot.casters.pending={};slot.casters.resident.reset();}
-        for(auto& load:cubes.ahead){load.pending={};load.resident.reset();}
+        cubes.jobs.drain(cubes.perSlot,cubes.ahead);
+        for(auto& slot:cubes.perSlot)slot.casters.resident.reset();
+        for(auto& load:cubes.ahead)load.resident.reset();
         cubes.aheadRejected.clear();
         cubes.library.clear();
         const VkDevice vk=dev->handle;

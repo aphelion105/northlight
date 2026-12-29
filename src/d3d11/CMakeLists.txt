@@ -180,6 +180,7 @@ shader(SkyEmissionMS ps_5_0 d3d11_sky_emission.hlsl "${shader_root}/aurora_light
 shader(SkyAngularProject gs_5_0 d3d11_angular_sky.hlsl "${shader_root}/world_effects_transfer.hlsl")
 shader(SkyAngularFaces gs_5_0 d3d11_angular_sky.hlsl "${shader_root}/world_effects_transfer.hlsl")
 shader(SkyAngularRadiance ps_5_0 d3d11_angular_sky.hlsl "${shader_root}/world_effects_transfer.hlsl")
+shader(SkyFlashPeak cs_5_0 d3d11_flash_peak.hlsl)
 shader(HudEncoded ps_5_0 d3d11_hud.hlsl)
 shader(HdrWorldEmission ps_5_0 d3d11_hdr_emission.hlsl "${shader_root}/world_effects_transfer.hlsl" "${shader_root}/hdr_emission.hlsli")
 shader(HdrWeightedEmission ps_5_0 d3d11_hdr_emission.hlsl "${shader_root}/world_effects_transfer.hlsl" "${shader_root}/hdr_emission.hlsli")

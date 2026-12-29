@@ -126,8 +126,10 @@ struct SelfRayPick {
 };
 inline std::size_t budgetBytes(const Config& c){return std::size_t(c.budgetMiB)*1048576;}
 
+enum class Source {Sun,Moon};
 class Selector {
-    NorthlightActorShadowSelection::History history_;
+    // Both maps use the same CPU budget and scratch space. Only admission depends on past calls for that source.
+    NorthlightActorShadowSelection::History histories_[2];
     NorthlightActorShadowSelection::Scratch scratch_;
     std::vector<NorthlightActorShadowSelection::Draw> draws_;
     std::vector<NorthlightReplayShadowPolicy::Candidate> capped_;
@@ -142,7 +144,11 @@ public:
     unsigned radius(const Config& c)const{return NorthlightGpuBudget::actorShadowRadius(c.radius,c.cpuMs?cpu_.level:0u);}
     // keep[i] says whether candidate i casts. A candidate without a position is kept (distance unknown).
     Report select(const std::vector<Candidate>& in,std::vector<char>& keep,const Config& c,const float eye[3],const float* origin){
+        return select(in,keep,c,eye,origin,Source::Sun);
+    }
+    Report select(const std::vector<Candidate>& in,std::vector<char>& keep,const Config& c,const float eye[3],const float* origin,Source source){
         namespace S=NorthlightActorShadowSelection;
+        auto& history=histories_[unsigned(source)];
         Report r;r.candidates=in.size();r.level=c.cpuMs?cpu_.level:0u;r.radius=radius(c);
         keep.assign(in.size(),1);draws_.clear();
         std::size_t bytes=0;
@@ -159,11 +165,11 @@ public:
         }
         const std::size_t budget=budgetBytes(c);
         const bool radiusOn=r.radius>0;
-        if(!radiusOn&&history_.radiusSize())history_.clearRadius();
+        if(!radiusOn&&history.radiusSize())history.clearRadius();
         const auto tuning=S::active();
-        if(radiusOn||(budget&&history_.shouldRank(bytes,budget,tuning))){
+        if(radiusOn||(budget&&history.shouldRank(bytes,budget,tuning))){
             const S::Radius radius{float(r.radius),eye,true,true};
-            S::choose(draws_,scratch_,budget,history_,false,origin,tuning,radiusOn?&radius:nullptr);
+            S::choose(draws_,scratch_,budget,history,false,origin,tuning,radiusOn?&radius:nullptr);
             for(const auto& d:draws_)keep[d.index]=d.keep;
             r.mode=Mode::Choose;
         }else if(budget&&bytes>budget){
@@ -175,8 +181,8 @@ public:
             NorthlightReplayShadowPolicy::choose(capped_,budget);
             for(const auto& item:capped_)keep[item.index]=item.keep;
             r.mode=Mode::Cap;
-        }else if(budget)history_.keptAll();
-        else history_.clear();
+        }else if(budget)history.keptAll();
+        else history.clear();
         for(const char k:keep)r.selected+=k!=0;
         return r;
     }

@@ -66,20 +66,20 @@ VkRenderPass skyLayersRenderPass(Device* dev) {
     return rp;
 }
 
-// Both sky readbacks use host-coherent memory. A fence submitted after
-// the owning command buffer provides the host dependency for the copy.
-bool skyReadbackReady(Device* dev, SkyReadback& slot) {
-    if (!slot.pending || !slot.fence) return false;
+// Sky readbacks use host-coherent memory. A marker on the same queue proves
+// completion of the copy. Never poll a fence that failed to enter the queue.
+bool skyReadbackReady(Device* dev, nlvk::SkyReadbackFence& slot) {
+    using Phase = nlvk::SkyReadbackFence::Phase;
+    if (slot.phase != Phase::Pending && slot.phase != Phase::Retiring) return false;
     if (dev->WaitForFences(dev->handle, 1, &slot.fence, VK_TRUE, 0) != VK_SUCCESS) return false;
     if (dev->ResetFences(dev->handle, 1, &slot.fence) != VK_SUCCESS) return false;
-    slot.pending = false;
-    return true;
+    const bool deliver = slot.phase == Phase::Pending;
+    slot.phase = Phase::Idle;
+    return deliver;
 }
 
-void skyFreeReadbackFence(Device* dev, SkyReadback& slot) {
-    if (!slot.fence) return;
-    if (slot.pending) dev->WaitForFences(dev->handle, 1, &slot.fence, VK_TRUE, UINT64_MAX);
-    dev->DestroyFence(dev->handle, slot.fence, nullptr);
+void skyFreeReadbackFence(Device* dev, nlvk::SkyReadbackFence& slot) {
+    if (slot.fence) dev->DestroyFence(dev->handle, slot.fence, nullptr);
 }
 
 bool skyCreateVisReadback(Device* dev, SkyVisReadback& slot) {
@@ -393,7 +393,7 @@ SkyDrawAction skyDrawAction(Device* dev, VkCommandBuffer cb, VkPipeline effect, 
     if (!skyFamilyOn() || !count || !instanceCount) return SkyDrawAction::None;
     ReplayList* l = replayOf(cb);
     if (!l || !nlvk::aurora::skyViewport(l->aurora.viewport) || l->activeQueries > 0) return SkyDrawAction::None;
-    const auto& b = blobshadow::bind();
+    const auto& b = blobshadow::bind(dev,cb);
     if (b.cb != cb || !b.pipeline) return SkyDrawAction::None;
 
     bool celestialOn = false;
@@ -441,18 +441,19 @@ SkyDrawAction skyDrawAction(Device* dev, VkCommandBuffer cb, VkPipeline effect, 
         return pick.billboard();
     };
 
-    auto& placed = blobshadow::state().placed;
+    auto& placed = dev->blobShadow.placed;
     unsigned setIndex = 0;
     if (!boundSetHit(placed, b.sets, b.pushed, inspect, setIndex))
         recordHit(dev, placed, b.sets, firstInstance, inspect);
 
     const uint64_t currentFrame = st.worldPasses.load(std::memory_order_relaxed) + 1;
-    const uint64_t lastCelestial = st.lastCelestialFrame.load(std::memory_order_relaxed);
-    const bool canSuppress = nlvk::skytex::canSuppressBillboard(lastCelestial, currentFrame, celestialOn);
+    const bool canSuppress = st.celestialWarmup.suppress(billboardIdx, currentFrame, celestialOn);
 
     // 1. Stock sun/moon billboard & glare suppression (with 1-frame warm-up).
-    if (count <= 6 && billboardIdx >= 0 && canSuppress && !l->skyPreserveNative) {
-        if (billboardIdx < 2) l->skySuppressedMask |= (1u << billboardIdx);
+    if (count <= 6 && billboardIdx >= 0) {
+        // The dome subtracts its captured background. Keep native discs out of that capture.
+        if (!canSuppress || l->skyPreserveNative) return SkyDrawAction::None;
+        if (billboardIdx <= 2) l->skySuppressedMask |= (billboardIdx == 0 ? 1u : 2u);
         const uint32_t bit = 1u << unsigned(billboardIdx);
         if ((st.billboardLogged.fetch_or(bit, std::memory_order_relaxed) & bit) == 0)
             logf("SKYLAYERS clock artwork replaced index=%d", billboardIdx);
@@ -705,7 +706,7 @@ void drawForeverDome(Device* dev, VkCommandBuffer cb, HostFrame& f, const nlvk::
         const HostTarget* visTarget = nullptr;
         {
             std::lock_guard<std::mutex> g(hostLock);
-            if (slot.pending || slot.recordedCb ||
+            if (slot.pending() || slot.recordedCb ||
                 (slot.submittedFrame && frameNow - slot.submittedFrame < minInterval)) continue;
             visTarget = hostTarget(dev, f, body == 0 ? "sky vis 0" : "sky vis 1", 1, 1,
                                    VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
