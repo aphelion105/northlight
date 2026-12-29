@@ -13,7 +13,7 @@ class OwnedWaterReceivers
     struct Bucket { int x,y; unsigned surface; };
     std::vector<unsigned> m_body;
     std::vector<Bucket> m_buckets;
-    static constexpr float Step=16, EdgeTolerance=.02f, HeightTolerance=.1f;
+    static constexpr float Step=16, EdgeTolerance=.02f, HeightTolerance=.1f, CoordinateLimit=50000;
     static int Cell(double x){return int(std::floor(x/Step));}
     static bool Less(const Bucket& a,const Bucket& b){return a.x!=b.x?a.x<b.x:a.y<b.y;}
     static double Height(const reflection::WaterSurface& s,double x,double y)
@@ -79,7 +79,7 @@ public:
         for(const auto& s:surfaces){
             if(!std::isfinite(s.normal[2])||s.normal[2]<.25)return false;
             for(unsigned c=0;c<3;++c)if(!std::isfinite(s.normal[c])||!std::isfinite(s.anchor[c])||!std::isfinite(s.bounds[c])||
-                !std::isfinite(s.bounds[c+3])||s.bounds[c]>s.bounds[c+3]||std::abs(s.bounds[c])>50000||std::abs(s.bounds[c+3])>50000)return false;
+                !std::isfinite(s.bounds[c+3])||s.bounds[c]>s.bounds[c+3]||std::abs(s.bounds[c])>CoordinateLimit||std::abs(s.bounds[c+3])>CoordinateLimit)return false;
             const int w=Cell(s.bounds[3])-Cell(s.bounds[0])+1,h=Cell(s.bounds[4])-Cell(s.bounds[1])+1;
             if(w>8||h>8)return false;
             count+=unsigned(w*h);
@@ -95,8 +95,10 @@ public:
             for(int x=Cell(s.bounds[0]-EdgeTolerance);x<=Cell(s.bounds[3]+EdgeTolerance);++x)
                 for(int y=Cell(s.bounds[1]-EdgeTolerance);y<=Cell(s.bounds[4]+EdgeTolerance);++y){
                     auto p=std::lower_bound(m_buckets.begin(),m_buckets.end(),Bucket{x,y,0},Less);
-                    for(;p!=m_buckets.end()&&p->x==x&&p->y==y;++p)if(p->surface<i && Joined(s,surfaces[p->surface])){
-                        const auto a=root(i),b=root(p->surface);m_body[std::max(a,b)]=std::min(a,b);}
+                    for(;p!=m_buckets.end()&&p->x==x&&p->y==y;++p)if(p->surface<i){
+                        const auto a=root(i),b=root(p->surface);
+                        if(a!=b && Joined(s,surfaces[p->surface]))m_body[std::max(a,b)]=std::min(a,b);
+                    }
                 }
         }
         for(unsigned i=0;i<m_body.size();++i)m_body[i]=root(i);
@@ -138,13 +140,32 @@ public:
     }
     bool HeightAt(const std::vector<reflection::WaterSurface>& surfaces,unsigned body,float x,float y,float& height)const
     {
+        if(body==Missing || surfaces.size()!=m_body.size() || !std::isfinite(x) || !std::isfinite(y))return false;
         double best=std::numeric_limits<double>::infinity();unsigned chosen=Missing;
-        for(unsigned i=0;i<surfaces.size();++i)if(Body(i)==body){const auto& s=surfaces[i];
+        const auto consider=[&](unsigned i){
+            if(m_body[i]!=body)return;
+            const auto& s=surfaces[i];
             const double px=std::clamp(double(x),double(s.bounds[0]),double(s.bounds[3]));
             const double py=std::clamp(double(y),double(s.bounds[1]),double(s.bounds[4]));
             const double d=(px-x)*(px-x)+(py-y)*(py-y);
-            if(d<best){best=d;chosen=i;height=float(Height(s,px,py));}
+            if(d<best || (d==best && i<chosen)){best=d;chosen=i;height=float(Height(s,px,py));}
+        };
+        if(std::abs(x)<=CoordinateLimit && std::abs(y)<=CoordinateLimit){
+            const int cx=Cell(x),cy=Cell(y);
+            const auto visit=[&](int col,int first,int last){
+                auto p=std::lower_bound(m_buckets.begin(),m_buckets.end(),Bucket{col,first,0},Less);
+                for(;p!=m_buckets.end() && p->x==col && p->y<=last;++p)consider(p->surface);
+            };
+            // Every containing box, including one ending on an edge, occurs
+            // in this bucket. Preserve source order when heights tie.
+            visit(cx,cy,cy);
+            if(best==0)return std::isfinite(height);
+            // A tile outside the 3x3 neighbourhood is at least one cell away.
+            // Retain the full search for distant points and ties on the boundary.
+            for(int col=cx-1;col<=cx+1;++col)visit(col,cy-1,cy+1);
+            if(best<Step*Step)return std::isfinite(height);
         }
+        for(unsigned i=0;i<surfaces.size();++i)consider(i);
         return chosen!=Missing && std::isfinite(height);
     }
 

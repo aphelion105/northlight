@@ -37,24 +37,32 @@ static const float kCoverReach = 0.25;
 static const float kCoverFull = 0.25;
 static const float kCoverHeight = 0.5;
 
-float3 MetAt(float2 pixel)
+// Missing neighbours cannot define a normal. Never reconstruct a position
+// from a sky or far-plane depth, even when both sides of an axis are empty.
+bool ContactStep(float3 met, float2 pixel, float2 delta, out float3 step)
 {
-    return WorldPosition(ViewPosition(pixel, ViewZ(SampleRawDepth(sOpaqueDepth, pixel))));
+    step = 0.0;
+    float2 samplePixel = clamp(pixel + delta, cViewportPx.xy, cViewportPx.xy + cViewportPx.zw - 1.0);
+    float raw = SampleRawDepth(sOpaqueDepth, samplePixel);
+    bool valid = any(samplePixel != pixel) && !BeyondFarClip(raw) && !IsTrueSky(raw);
+    [branch] if (valid)
+        step = WorldPosition(ViewPosition(samplePixel, ViewZ(raw))) - met;
+    return valid;
 }
 
-// The side of the neighbour on either side nearer to met (the other may lie across an edge, on something else).
-float3 NearerStep(float3 met, float2 pixel, float2 step)
+float3 NearerStep(float3 met, float2 pixel, float2 axis)
 {
-    float3 ahead = MetAt(pixel + step) - met;
-    float3 behind = met - MetAt(pixel - step);
-    return dot(ahead, ahead) < dot(behind, behind) ? ahead : behind;
+    float3 ahead, behind;
+    bool a = ContactStep(met, pixel, axis, ahead);
+    bool b = ContactStep(met, pixel, -axis, behind);
+    return a && (!b || dot(ahead, ahead) < dot(behind, behind)) ? ahead : -behind;
 }
 
-// How upright the surface drawn at pixel is, from the positions beside it.
 float Upright(float3 met, float2 pixel)
 {
     float3 facing = cross(NearerStep(met, pixel, float2(1, 0)), NearerStep(met, pixel, float2(0, 1)));
-    return 1.0 - abs(facing.z) / max(length(facing), 1.0e-6);
+    float magnitude = length(facing);
+    return magnitude > 1.0e-6 ? 1.0 - abs(facing.z) / max(magnitude, 1.0e-6) : 0.0;
 }
 
 float4 main(float2 cell : VPOS) : COLOR0
@@ -66,15 +74,16 @@ float4 main(float2 cell : VPOS) : COLOR0
     if (WaterHeightAt(water.xy, height))
     {
         water.z = height;
-        float2 pixel = ViewToPixel(WorldToView(water));
-        // (A point behind the camera projects onto the screen too, where what is drawn lies far from it.)
-        float raw = InsideViewport(pixel) ? SampleRawDepth(sOpaqueDepth, pixel) : 1.0;
-        // Only solid ground and things (the sky's depth lies at infinity, whose position is not a number and, marked,
-        // spread through the whole grid). Branches rather than selects: the compiler may multiply a select through.
-        if (length(water - cViewToWorld3.xyz) < kContactReach && InsideViewport(pixel) && !BeyondFarClip(raw) &&
-            raw < kSkyDepth)
+        float3 view = WorldToView(water);
+        [branch] if (view.z <= kMinRayViewZ || length(water - cViewToWorld3.xyz) >= kContactReach)
+            return float4(mark, 0, 0, 0);
+        float2 pixel = ViewToPixel(view);
+        [branch] if (!InsideViewport(pixel))
+            return float4(mark, 0, 0, 0);
+        float raw = SampleRawDepth(sOpaqueDepth, pixel);
+        [branch] if (!BeyondFarClip(raw) && !IsTrueSky(raw))
         {
-            float3 met = MetAt(pixel);
+            float3 met = WorldPosition(ViewPosition(pixel, ViewZ(raw)));
             float2 mapUv = RippleUv(met.xy);
             float4 map = grounded && InsideRippleArea(mapUv) ? tex2Dlod(sSeabed, float4(mapUv, 0, 0)) : 0.0;
             if (!grounded || (map.g > 0.5 && met.z - map.r > kOnGround))
@@ -83,7 +92,9 @@ float4 main(float2 cell : VPOS) : COLOR0
                 // all the water over them, a wide disc of foam).
                 float near = (1.0 - smoothstep(kContactBand * 0.5, kContactBand, length(met - water))) *
                              (1.0 - smoothstep(kContactBelow * 0.5, kContactBelow, water.z - met.z));
-                float crossing = near * (grounded ? smoothstep(kUprightFrom, kUprightFull, Upright(met, pixel)) : 1.0);
+                float crossing = near;
+                [branch] if (grounded && near > 0.0)
+                    crossing *= smoothstep(kUprightFrom, kUprightFull, Upright(met, pixel));
                 float above = met.z - water.z;
                 float covered = 0.0;
                 if (length(met - cViewToWorld3.xyz) < length(water - cViewToWorld3.xyz) - kContactBand)

@@ -59,6 +59,8 @@ void Renderer::ReleaseSurface(SurfaceSim& sim)
 // (the wake fades out before the path ends). A texture rather than constants, so the shaders can walk a path in a loop.
 IDirect3DTexture9* Renderer::BoatPathTexture(IDirect3DDevice9* dev, const FrameInputs& in)
 {
+    if (in.boatCount <= 0) return nullptr;
+    if (m_boatPaths && m_boatPathsFrame == m_worldFrame) return m_boatPaths;
     if (!m_boatPaths && FAILED(dev->CreateTexture(kBoatTrailPoints, kMaxBoats, 1, 0, D3DFMT_A32B32G32R32F,
                                                   D3DPOOL_MANAGED, &m_boatPaths, nullptr)))
     {
@@ -82,7 +84,8 @@ IDirect3DTexture9* Renderer::BoatPathTexture(IDirect3DDevice9* dev, const FrameI
             row[4 * point + 3] = from.speed;
         }
     }
-    m_boatPaths->UnlockRect(0);
+    if (FAILED(m_boatPaths->UnlockRect(0))) return nullptr;
+    m_boatPathsFrame = m_worldFrame;
     return m_boatPaths;
 }
 
@@ -238,7 +241,7 @@ bool Renderer::AdvanceSurface(IDirect3DDevice9* dev, SurfaceSim& sim, IDirect3DT
     // The same square as the ground map, so the two line up cell for cell.
     const float origin[2] = {in.ground ? in.ground->Origin()[0] : GroundMap::OriginFor(in.cameraPosition[0]),
                              in.ground ? in.ground->Origin()[1] : GroundMap::OriginFor(in.cameraPosition[1])};
-    const bool pulsePending = std::any_of(in.movers, in.movers + in.moverCount,
+    const bool pulsePending = std::any_of(in.movers, in.movers + MoverCount(in.moverCount),
                                           [](const Mover& mover) { return !mover.continuous; });
     const GridPlan plan = AdvanceGrid(sim, origin, frameSeconds, pulsePending);
     const D3DVIEWPORT9 grid = {0, 0, kRippleCells, kRippleCells, 0.0f, 1.0f};

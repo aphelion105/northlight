@@ -52,7 +52,9 @@ struct GroundMap::Worker {
             try{if(!rebuild && (shiftX||shiftY))map.ShiftDerived(shiftX,shiftY);
                 if(rebuild)map.BuildShoreDistances();map.PackTexture();}catch(...){failure=std::current_exception();}
             elapsed=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
-            done.store(true,std::memory_order_release);wake.notify_all();
+            // Do not publish between the owner's predicate check and its wait.
+            {std::lock_guard<std::mutex> lock(mutex);done.store(true,std::memory_order_release);}
+            wake.notify_all();
         }
     }
     void Submit(bool build,int dx,int dy){

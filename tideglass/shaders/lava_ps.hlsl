@@ -233,7 +233,8 @@ LavaOutput Shade(float2 pixel, float surfaceDepth, float fel)
     // changed with the camera, and coarser levels turned its edge to scallops that slid as the camera moved. Where it meets
     // nothing it lies past the wander of the border's edge, or the border showed in patches wherever the pattern ran low.
     float borderYards = shore;
-    if (screenShore > 0.0)
+    // A delayed occlusion result may suppress the halo on the first visible frame.
+    [branch] if (screenShore > 0.0 && cLiquidOptions.w < 0.5)
     {
         float meets = saturate(tex2Dlod(sLavaHalo, float4((pixel + 0.5) * cTexelGrid.xy, 0, 0)).a * 4.8);
         borderYards = min(shore, lerp(kFarFromShore, kLavaBorderWidth * 2.5 * (1.0 - meets), screenShore));

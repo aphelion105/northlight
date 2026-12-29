@@ -15,6 +15,7 @@ constexpr float kMagmaRedOverGreen = 1.1f;
 // (0.14 0.47 0.09), while greenish-teal water like Booty Bay's ramp (0.23 0.42 0.36), grey-green (0.3 0.4 0.3) and
 // blue water stay water.
 constexpr DWORD kVerdictLifetimeMs = 1000;
+constexpr DWORD kDefaultPoolLifetimeMs = 100;
 constexpr float kSlimeMinGreen = 0.12f;
 constexpr float kSlimeGreenOverRed = 1.45f;
 constexpr float kSlimeGreenOverBlue = 1.6f;
@@ -151,19 +152,24 @@ LiquidKind LiquidClassifier::Classify(IDirect3DBaseTexture9* texture)
         return LiquidKind::Water;
     const DWORD now = GetTickCount();
     auto found = m_kinds.find(texture);
-    if (found != m_kinds.end() && now - found->second.checkedAt < kVerdictLifetimeMs)
-        return found->second.kind;
+    const bool known = found != m_kinds.end();
+    if (known)
+    {
+        m_recent.splice(m_recent.begin(), m_recent, found->second.recent);
+        if (now - found->second.checkedAt < found->second.lifetime)
+            return found->second.kind;
+    }
 
     float rgb[3] = {};
     D3DSURFACE_DESC desc = {};
     LiquidKind kind = LiquidKind::Water;
     const bool averaged = AverageTextureColor(texture, rgb, desc);
-    if (desc.Pool == D3DPOOL_DEFAULT)
-        return kind;
+    const bool transient = desc.Pool == D3DPOOL_DEFAULT;
+    if (transient && !desc.Width) return kind; // no usable texture description
+    const auto lifetime = transient ? kDefaultPoolLifetimeMs : kVerdictLifetimeMs;
     if (averaged)
         kind = ClassifyLiquidColor(rgb[0], rgb[1], rgb[2]);
-    const bool known = found != m_kinds.end();
-    if (!known || found->second.kind != kind)
+    if (!transient && (!known || found->second.kind != kind))
     {
         if (averaged)
             WATER_LOG_INFO("liquid texture %p (%ux%u, format 0x%X): average colour %.2f %.2f %.2f -> %s%s",
@@ -174,11 +180,20 @@ LiquidKind LiquidClassifier::Classify(IDirect3DBaseTexture9* texture)
                            static_cast<void*>(texture), static_cast<unsigned>(desc.Format));
     }
     if (known)
-        found->second = {kind, now};
+        found->second = {kind, now, lifetime, m_recent.begin()};
     else
     {
+        m_recent.push_front(texture);
+        try { m_kinds.emplace(texture, Verdict{kind, now, lifetime, m_recent.begin()}); }
+        catch (...) { m_recent.pop_front(); throw; }
         texture->AddRef();
-        m_kinds.emplace(texture, Verdict{kind, now});
+        if (m_recent.size() > kMaxVerdicts)
+        {
+            auto* retired = m_recent.back();
+            m_recent.pop_back();
+            m_kinds.erase(retired);
+            retired->Release();
+        }
     }
     return kind;
 }
@@ -188,4 +203,5 @@ void LiquidClassifier::ReleaseAll()
     for (auto& entry : m_kinds)
         entry.first->Release();
     m_kinds.clear();
+    m_recent.clear();
 }

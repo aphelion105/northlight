@@ -79,21 +79,25 @@ float4 main(float2 pixel : VPOS) : COLOR0
 
     float3 normal = SurfaceNormal(pixel, centre);
     float spin = InterleavedNoise(pixel) * kTwoPi;
+    float sine, cosine;
+    sincos(spin, sine, cosine);
     float radius2 = radius * radius;
     float bias = kBias * max(1.0, centre.z / kBiasGrowth);
     float sum = 0.0;
     [unroll] for (int i = 0; i < kTaps; ++i)
     {
         float along = (i + 0.5) / kTaps;
-        float angle = along * kTurns * kTwoPi + spin;
-        float2 tap = ClampToViewport(floor(pixel + float2(cos(angle), sin(angle)) * along * radiusPixels + 0.5));
+        float angle = along * kTurns * kTwoPi;
+        float2 direction = cos(angle) * float2(cosine, sine) + sin(angle) * float2(-sine, cosine);
+        float2 tap = ClampToViewport(floor(pixel + direction * along * radiusPixels + 0.5));
         float tapDepth = SampleRawDepth(sDepth, tap);
-        if (NoSurface(tapDepth))
-            continue;
-        float3 v = ViewPosition(tap, ViewZ(tapDepth)) - centre;
-        float vv = dot(v, v);
-        float room = max(radius2 - vv, 0.0);
-        sum += room * room * room * max((dot(v, normal) - kAngleBias * sqrt(vv) - bias) / (0.01 + vv), 0.0);
+        if (!NoSurface(tapDepth))
+        {
+            float3 v = ViewPosition(tap, ViewZ(tapDepth)) - centre;
+            float vv = dot(v, v);
+            float room = max(radius2 - vv, 0.0);
+            sum += room * room * room * max((dot(v, normal) - kAngleBias * sqrt(vv) - bias) / (0.01 + vv), 0.0);
+        }
     }
     // The angle bias takes a share off what does count, most near the corner's edge; it is given back (twice over, as
     // measured on a wall meeting the floor) so corners keep their depth of shade.

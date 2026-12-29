@@ -4,6 +4,8 @@
 #include <chrono>
 #include <cmath>
 #include <new>
+#include <string_view>
+#include <unordered_map>
 #include <windows.h>
 
 namespace water
@@ -325,11 +327,17 @@ bool OwnedScenePreparation::Prepare(const Request& request, OwnedCpuScene& scene
                 job->root=request.world->textureCacheDirectory;job->limit=request.world->textureCacheLimit;
                 job->identity=world::TextureCacheIdentity(archives,world::TextureRecipe());
                 job->used=m_worldResult.textureCacheBuckets;
+                std::unordered_map<std::string_view,unsigned> sources;
+                if(!m_worldResult.textureBakeCandidates.empty()) {
+                    sources.reserve(job->scene->sources.size());
+                    for(unsigned i=0;i<job->scene->sources.size();++i)sources.emplace(job->scene->sources[i].name,i);
+                }
                 for(auto index:m_worldResult.textureBakeCandidates) {
                     const auto& texture=job->scene->textures[index];
-                    const auto origin=std::find_if(job->scene->sources.begin(),job->scene->sources.end(),[&](const auto& s){return s.name==texture.name;});
-                    if(origin==job->scene->sources.end())continue;
-                    unsigned ordinal=0;while(ordinal<archives.SourceCount() && archives.Source(ordinal)->path!=origin->archive.path)++ordinal;
+                    const auto origin=sources.find(texture.name);
+                    if(origin==sources.end())continue;
+                    const auto& path=job->scene->sources[origin->second].archive.path;
+                    unsigned ordinal=0;while(ordinal<archives.SourceCount() && archives.Source(ordinal)->path!=path)++ordinal;
                     if(ordinal==archives.SourceCount())continue;
                     const auto bucket=world::TextureStore::Bucket(texture.name);job->used|=uint64_t(1)<<bucket;
                     job->assets[bucket].push_back({{texture.name,texture.maxDimension,options.textureMipBias,

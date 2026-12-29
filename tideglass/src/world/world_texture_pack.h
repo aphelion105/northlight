@@ -73,6 +73,8 @@ private:
     std::ifstream m_file;
     std::vector<TexturePackEntry> m_entries;
     std::vector<Chunk> m_chunks;
+    std::vector<unsigned> m_byKey;
+    std::size_t m_entryBytes = 0;
 };
 
 // Offline/batch producer for this first implementation. Payload admission is

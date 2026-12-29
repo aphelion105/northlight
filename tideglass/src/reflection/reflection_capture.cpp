@@ -243,7 +243,7 @@ bool CaptureBurst::Queue(IDirect3DDevice9* dev, IDirect3DTexture9* texture, cons
         ok = saved.valid && SUCCEEDED(dev->CreateTexture(desc.Width,desc.Height,levels,D3DUSAGE_RENDERTARGET,
             format,D3DPOOL_DEFAULT,&copy,nullptr)) && SUCCEEDED(p_ps_reflection_capture_copy.Create(dev,&shader));
         for (DWORD i = 1; i < 4; ++i) dev->SetRenderTarget(i,nullptr);
-        ok=CopyState(dev,shader,texture) && ok;
+        ok=ok && SUCCEEDED(dev->SetDepthStencilSurface(nullptr)) && CopyState(dev,shader,texture);
         for (UINT i = 0; i < levels && ok; ++i)
         {
             D3DSURFACE_DESC mip = {}; IDirect3DSurface9* surface = nullptr;

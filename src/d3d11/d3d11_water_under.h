@@ -22,7 +22,7 @@ struct UnderwaterAir {
                   const NorthlightWeather::State &current,ULONGLONG now) {
         const float rightZ=c[4][2]/c[2][0],upZ=c[5][2]/c[2][1];
         const float top=c[6][2]-rightZ*c[2][2]-upZ*c[2][3]+std::abs(rightZ)+std::abs(upZ);
-        if (top<=0 || (capturedAt && now-capturedAt<200)) return;
+        if (!TideglassUnderwater::observeAir(top>0,capturedAt!=0,now-capturedAt)) return;
         const auto fmt=DXGI_FORMAT_R32G32B32A32_FLOAT;
         if ((!shader.shader && !shader.init(dev,bytes_TideglassObservedAir)) ||
             (!observation.rtv && !observation.create(dev,2,8,fmt,fmt,{1,0},true))) return;

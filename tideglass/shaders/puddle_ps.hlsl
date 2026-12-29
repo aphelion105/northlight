@@ -65,11 +65,13 @@ float3 PuddleReflection(float3 world, float3 direction, float3 sky)
 {
     if (direction.z <= 0.01) return sky;
     float3 start = world + float3(0, 0, .055);
+    float3 viewStart = WorldToView(start);
+    float3 viewDir = direction.x * cWorldToView0.xyz + direction.y * cWorldToView1.xyz + direction.z * cWorldToView2.xyz;
     float low = 0.0;
     float high = .24;
     [loop] for (int stepIndex = 0; stepIndex < 20; ++stepIndex)
     {
-        float3 view = WorldToView(start + direction * high);
+        float3 view = viewStart + viewDir * high;
         if (view.z < .1) break;
         float2 at = floor(ViewToPixel(view) + .5);
         float2 edge = min(at - cViewportPx.xy, cViewportPx.xy + cViewportPx.zw - 1 - at);
@@ -80,7 +82,7 @@ float3 PuddleReflection(float3 world, float3 direction, float3 sky)
             [unroll] for (int refine = 0; refine < 4; ++refine)
             {
                 float mid = (low + high) * .5;
-                float3 probe = WorldToView(start + direction * mid);
+                float3 probe = viewStart + viewDir * mid;
                 float2 pt = floor(ViewToPixel(probe) + .5);
                 float z = SampleRawDepth(sDepth, pt);
                 if (!IsTrueSky(z) && !BeyondFarClip(z) && ViewZ(z) <= probe.z)
@@ -133,26 +135,30 @@ float4 main(float2 pixel : VPOS) : COLOR0
     float2 south = GroundAt(world.xy - float2(0, cell));
     float slope = length(float2(east.x - west.x, north.x - south.x)) / (2.0 * cell);
     float known = min(min(east.y, west.y), min(north.y, south.y));
-    float nearRing = 0.0;
-    float wideRing = 0.0;
-    [unroll] for (int i = 0; i < 8; ++i)
-    {
-        float angle = i * 0.7853982;
-        float2 around = float2(cos(angle), sin(angle));
-        float2 nearSample = GroundAt(world.xy + around * kNearRing);
-        float2 wideSample = GroundAt(world.xy + around * kWideRing);
-        nearRing += nearSample.x;
-        wideRing += wideSample.x;
-        known = min(known, min(nearSample.y, wideSample.y));
-    }
-    float hollow = (0.6 * (nearRing / 8.0 - ground.r) + 0.4 * (wideRing / 8.0 - ground.r)) / kHollowDepth;
     float flat = 1.0 - smoothstep(kFlatSlope, kSteepSlope, slope);
-    float2 wobbled = world.xy + (float2(ValueNoise(world.xy * kWobbleScale), ValueNoise(world.xy * kWobbleScale + 31.0))
-                                 - 0.5) * 2.0 * kWobble;
-    float patches = ValueNoise(wobbled * kPatchScale) * 0.7 + ValueNoise(wobbled * kPatchScale * 2.3 + 17.0) * 0.3;
-    float breakup = (ValueNoise(world.xy * kBreakupScale + 53.0) - 0.5) * 2.0 * kBreakup;
-    // Where water gathers first: hollows, then flat patches; the fuller the puddles, the lower the bar.
-    float gathers = (saturate(hollow) * 0.5 + patches * 0.6 + breakup) * flat * saturate(known * 2.0 - 1.0);
+    float gathers = 0.0;
+    [branch] if (flat > 0.0 && known > 0.5)
+    {
+        float nearRing = 0.0;
+        float wideRing = 0.0;
+        [unroll] for (int i = 0; i < 8; ++i)
+        {
+            float angle = i * 0.7853982;
+            float2 around = float2(cos(angle), sin(angle));
+            float2 nearSample = GroundAt(world.xy + around * kNearRing);
+            float2 wideSample = GroundAt(world.xy + around * kWideRing);
+            nearRing += nearSample.x;
+            wideRing += wideSample.x;
+            known = min(known, min(nearSample.y, wideSample.y));
+        }
+        float hollow = (0.6 * (nearRing / 8.0 - ground.r) + 0.4 * (wideRing / 8.0 - ground.r)) / kHollowDepth;
+        float2 wobbled = world.xy + (float2(ValueNoise(world.xy * kWobbleScale), ValueNoise(world.xy * kWobbleScale + 31.0))
+                                     - 0.5) * 2.0 * kWobble;
+        float patches = ValueNoise(wobbled * kPatchScale) * 0.7 + ValueNoise(wobbled * kPatchScale * 2.3 + 17.0) * 0.3;
+        float breakup = (ValueNoise(world.xy * kBreakupScale + 53.0) - 0.5) * 2.0 * kBreakup;
+        // Where water gathers first: hollows, then flat patches; the fuller the puddles, the lower the bar.
+        gathers = (saturate(hollow) * 0.5 + patches * 0.6 + breakup) * flat * saturate(known * 2.0 - 1.0);
+    }
     float bar = 1.0 - Wetness() * 0.6;
     float puddle = smoothstep(bar, bar + kPuddleEdge, gathers) * onGround * reach * cPuddles.z;
     float damp = saturate(Wetness() * 4.0) * onGround * reach * saturate(cPuddles.z);

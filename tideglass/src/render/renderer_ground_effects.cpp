@@ -129,7 +129,8 @@ bool Renderer::DrawRainRings(IDirect3DDevice9* dev, IDirect3DSurface9* boundDept
 {
     m_ringFrame = m_worldFrame;
     m_ringMapReach = 0.0f;
-    if (in.splashCount <= 0 || !in.splashes || cfg.rainRings <= 0.0f || !EnsureRingMap(dev))
+    m_ringCount = 0;
+    if (in.splashCount <= 0 || !in.splashes || cfg.rainRings <= 0.0f)
         return false;
     const float cell = kRingMapArea / kRingMapCells;
     m_ringMapOrigin[0] = std::floor((in.cameraPosition[0] - kRingMapArea * 0.5f) / cell) * cell;
@@ -159,6 +160,7 @@ bool Renderer::DrawRainRings(IDirect3DDevice9* dev, IDirect3DSurface9* boundDept
                                 {corner[0] * kRingExtent, corner[1] * kRingExtent, phase, 0.0f}});
         }
     }
+    if (vertices.empty() || !EnsureRingMap(dev)) return false;
     SavedTargets saved(m_passRestoreFailed);
     if (!BeginPass(dev, boundDepth, saved))
         return false;
@@ -166,18 +168,15 @@ bool Renderer::DrawRainRings(IDirect3DDevice9* dev, IDirect3DSurface9* boundDept
     D3DVIEWPORT9 vp = {0, 0, kRingMapCells, kRingMapCells, 0.0f, 1.0f};
     dev->SetViewport(&vp);
     dev->Clear(0, nullptr, D3DCLEAR_TARGET, 0, 1.0f, 0);
-    if (!vertices.empty())
-    {
-        dev->SetVertexShader(m_ringVs);
-        dev->SetVertexDeclaration(m_ringDecl);
-        if (FAILED(BindPixelShader(dev, m_ringPs))) return false;
-        dev->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
-        dev->SetRenderState(D3DRS_BLENDOP, D3DBLENDOP_ADD);
-        dev->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_ONE);
-        dev->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ONE);
-        if (FAILED(dev->DrawPrimitiveUP(D3DPT_TRIANGLELIST, static_cast<UINT>(vertices.size() / 3), vertices.data(),
-                                        sizeof(RingVertex)))) return false;
-    }
+    dev->SetVertexShader(m_ringVs);
+    dev->SetVertexDeclaration(m_ringDecl);
+    if (FAILED(BindPixelShader(dev, m_ringPs))) return false;
+    dev->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
+    dev->SetRenderState(D3DRS_BLENDOP, D3DBLENDOP_ADD);
+    dev->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_ONE);
+    dev->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ONE);
+    if (FAILED(dev->DrawPrimitiveUP(D3DPT_TRIANGLELIST, static_cast<UINT>(vertices.size() / 3), vertices.data(),
+                                    sizeof(RingVertex)))) return false;
     if (!saved.Restore()) return false;
     m_ringMapReach = in.splashReach;
     m_ringCount = static_cast<unsigned>(vertices.size() / 6);

@@ -244,7 +244,7 @@ WaterHostFrame* CaptureClientInputs(const WaterHostCamera* camera,WaterHostTextu
                 WATER_LOG_INFO("input capture parts ground_time_ms=%.4f liquids_ms=%.4f frame_ms=%.4f movers_ms=%.4f rain_ms=%.4f publish_ms=%.4f movers=%d lights=%u textures=%u",
                     (marks[1]-marks[0])*ms,(marks[2]-marks[1])*ms,(marks[3]-marks[2])*ms,
                     (marks[4]-marks[3])*ms,(marks[5]-marks[4])*ms,(marks[6]-marks[5])*ms,
-                    input.moverCount,unsigned(input.nativeLiquids.lights.size()),unsigned(input.nativeLiquids.textures.size()));
+                    input.moverCount,unsigned(input.Liquids().lights.size()),unsigned(input.Liquids().textures.size()));
             }
         }
         return result;
@@ -292,7 +292,7 @@ FrameInputs LiquidInputs(WaterHostContext* context)
     input.stockFogPushed = input.stockFogPushed || context->fog == WaterHostFogCoversWater;
     // Some outdoor slime uses a native water type. Keep the immutable captured
     // frame intact; correct only this context's view after observing its draws.
-    if (!input.nativeLiquids.known && context->outdoorSlimeSeen && !context->waterSeen && input.cameraInWater) {
+    if (!input.Liquids().known && context->outdoorSlimeSeen && !context->waterSeen && input.cameraInWater) {
         input.cameraInWater = false;
         input.cameraInSlime = true;
     }
@@ -304,7 +304,7 @@ WaterHostLiquidKind __cdecl ClassifyLiquid(WaterHostContext* context, WaterHostS
     return Boundary([&] {
         if (!Current(context, stamp) || !texture || texture->GetType() != D3DRTYPE_TEXTURE)
             return WaterHostLiquidUnknown;
-        const auto& names=context->frame->snapshot->Inputs().nativeLiquids;
+        const auto& names=context->frame->snapshot->Inputs().Liquids();
         const auto kind=context->liquids.Classify(texture,names,bounds,ramp);
         if(context->config.Get().traceLiquids){
             static unsigned previous=~0u;
@@ -381,7 +381,7 @@ int __cdecl BeforeSurface(WaterHostContext* context, WaterHostStamp stamp, const
             return 0;
         const bool wanted = kind == WaterHostLiquidSlime || kind == WaterHostLiquidFade ? context->config.Get().slime :
             kind == WaterHostLiquidMagma && context->config.Get().lava &&
-            context->frame->snapshot->Inputs().nativeLiquids.camera != LiquidKind::Magma;
+            context->frame->snapshot->Inputs().Liquids().camera != LiquidKind::Magma;
         if (!wanted) return 0;
         if (kind == WaterHostLiquidMagma) engine::NoteLavaDrawn();
         auto& session = context->session;
@@ -417,10 +417,11 @@ int __cdecl CompositeSurfaces(WaterHostContext* context, WaterHostStamp stamp, c
 {
     return Boundary([&] {
         if (!LiquidResources(context, stamp, resources) || context->slimePending) return 0;
+        const auto input = LiquidInputs(context);
         const bool slime = context->session.CompositeDeferredSlime(context->device, resources->depth, resources->boundDepth,
-            LiquidInputs(context), context->config.Get());
+            input, context->config.Get());
         const bool lava = context->session.CompositeDeferredLava(context->device, resources->depth, resources->boundDepth,
-            LiquidInputs(context), context->config.Get());
+            input, context->config.Get());
         return slime || lava ? 1 : 0;
     });
 }
@@ -556,35 +557,39 @@ int DrawPass(WaterHostContext* context, WaterHostStamp stamp, WaterHostPass pass
         }
         if (!puddles && !caustics && !bed && !ResourcesSize(resources)) return 0;
         if (pass == WaterHostHasCausticDetail) return 1;
+        const auto& cfg = context->config.Get();
+        if (!cfg.enable) return 0;
+        if (pass == WaterHostBeforeModels) return 1; // retired
+        if (pass == WaterHostBeforeLiquid)
+            return int(context->session.SnapshotBeforeLiquid(context->device, resources->depth, resources->boundDepth,
+                                                           cfg.surface || cfg.slime));
+        if (pass == WaterHostCausticBounce && !caustics) return 0;
+        if (pass == WaterHostWantsUnderwaterShadows && (!cfg.underwater || cfg.caustics <= 0)) return 0;
         auto input = LiquidInputs(context);
         if (caustics) input.caustics = reinterpret_cast<const WaterHostCausticResources*>(resources);
         if (bed) input.caustics = reinterpret_cast<const WaterHostShadowedSurface*>(resources)->shadows;
         if (puddles) input.puddles = reinterpret_cast<const WaterHostPuddleResources*>(resources);
-        const auto& cfg = context->config.Get();
         if(pass==WaterHostWorldDone&&cfg.traceLiquids){
             const unsigned environment=cfg.waterAtmosphere ? context->session.EnvironmentFallback() : WaterEnvironmentDisabled;
             const unsigned state=unsigned(input.cameraInWater)|(unsigned(input.cameraInSlime)<<1)|
                 (unsigned(context->outdoorSlimeSeen)<<2)|(unsigned(context->waterSeen)<<3)|(environment<<4);
             if(state!=context->liquidViewLogged){
-                WATER_LOG_INFO("host liquid view water=%u slime=%u observed_slime=%u observed_water=%u native=%u camera=%s ocean=%s river=%s textures=%u environment=%u",state&1,(state>>1)&1,(state>>2)&1,(state>>3)&1,unsigned(input.nativeLiquids.known),LiquidKindName(input.nativeLiquids.camera),LiquidKindName(input.nativeLiquids.water[0]),LiquidKindName(input.nativeLiquids.water[1]),unsigned(input.nativeLiquids.textures.size()),environment);
+                WATER_LOG_INFO("host liquid view water=%u slime=%u observed_slime=%u observed_water=%u native=%u camera=%s ocean=%s river=%s textures=%u environment=%u",state&1,(state>>1)&1,(state>>2)&1,(state>>3)&1,unsigned(input.Liquids().known),LiquidKindName(input.Liquids().camera),LiquidKindName(input.Liquids().water[0]),LiquidKindName(input.Liquids().water[1]),unsigned(input.Liquids().textures.size()),environment);
                 context->liquidViewLogged=state;
             }
         }
-        if (!cfg.enable) return 0;
         auto* d = context->device;
         auto* t = resources->depth;
         auto* z = resources->boundDepth;
         auto& session = context->session;
         bool result = false;
         switch (pass) {
-        case WaterHostBeforeModels: result = true; break; // retired; no current host asks for it
         case WaterHostAmbientOcclusion: result = session.AmbientOcclusion(d, t, z, input, cfg); break;
         case WaterHostRainRings: result = session.DrawRainRings(d, z, input, cfg); break;
         case WaterHostWantsUnderwaterShadows:
             return int(cfg.underwater && cfg.caustics > 0 && input.cameraInWater && !input.cameraInSlime);
-        case WaterHostCausticBounce: result = caustics && session.CausticBounce(d, t, z, input, cfg); break;
+        case WaterHostCausticBounce: result = session.CausticBounce(d, t, z, input, cfg); break;
         case WaterHostPuddles: result = session.Puddles(d, t, z, input, cfg); break;
-        case WaterHostBeforeLiquid: result = session.SnapshotBeforeLiquid(d, t, z, cfg.surface || cfg.slime); break;
         case WaterHostCompositeWater:
             if (resources->size >= sizeof(WaterHostFogResources)) {
                 const auto& fog = reinterpret_cast<const WaterHostFogResources*>(resources)->fog;

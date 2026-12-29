@@ -8,6 +8,7 @@
 #include <cctype>
 #include <cstring>
 #include <cstdio>
+#include <functional>
 
 namespace water::world
 {
@@ -27,15 +28,94 @@ uint32_t SourcePolicy(const SceneOptions& o)
 uint32_t U32(Bytes b,std::size_t at) { uint32_t v=0; b.U32(at,v); return v; }
 uint16_t U16(Bytes b,std::size_t at) { uint16_t v=0; b.U16(at,v); return v; }
 bool Float(Bytes b,std::size_t at,float& v) { return b.F32(at,v) && std::isfinite(v); }
-template<class T> uint32_t Find(const std::vector<T>& values,const std::string& name)
+// Builder catalogs only append until final texture compaction. One-based
+// indices survive vector growth and do not duplicate or borrow asset names.
+template<unsigned Limit> struct NameIndex
 {
-    for (unsigned i=0;i<values.size();++i) if (values[i].name==name) return i;
-    return MissingSceneAsset;
-}
+    static_assert((Limit&(Limit-1))==0 && Limit<=UINT16_MAX);
+    std::array<uint16_t,2*Limit> slots{};
+    unsigned indexed=0;
+    template<class T> uint32_t Find(const std::vector<T>& values,const std::string& name)
+    {
+        const auto slot=[&](const std::string& key) {
+            std::size_t at=std::hash<std::string>{}(key)&(slots.size()-1);
+            while(slots[at] && values[slots[at]-1].name!=key)at=(at+1)&(slots.size()-1);
+            return at;
+        };
+        while(indexed<values.size() && indexed<Limit) {
+            auto& target=slots[slot(values[indexed].name)];
+            ++indexed;
+            if(!target)target=static_cast<uint16_t>(indexed);
+        }
+        const auto found=slots[slot(name)];
+        if(found)return found-1;
+        for(unsigned i=indexed;i<values.size();++i)if(values[i].name==name)return i;
+        return MissingSceneAsset;
+    }
+};
 std::size_t TerrainPayloadBytes(const SceneTerrain& terrain)
 {
     return terrain.tile.Bytes()-sizeof(AdtTile)+terrain.textures.capacity()*sizeof(uint32_t);
 }
+std::size_t Payload(const SceneModel& m)
+{return m.geometry->mesh.Bytes()+m.geometry->motion.Bytes()+m.textures.capacity()*sizeof(uint32_t);}
+std::size_t Payload(const SceneTexture& t) {return t.pixels->Bytes()+NameBytes(t.name);}
+std::size_t Payload(const SceneModelSource& m) {return NameBytes(m.name);}
+std::size_t Payload(const SceneTextureIssue& t) {return NameBytes(t.name);}
+std::size_t Payload(const SceneWmoSource& s)
+{return NameBytes(s.name)+s.models.capacity()*sizeof(uint32_t)+s.attachments.capacity()*sizeof(SceneWmoSource::Attachment);}
+std::size_t Payload(const SceneSource& s) {return NameBytes(s.name)+(s.archive.path.capacity()+1)*sizeof(wchar_t);}
+
+// Each payload is charged once as its catalog grows. Capacity of the catalog
+// itself stays live. Replacements and nested reserves adjust the existing charge.
+struct CatalogBytes
+{
+    std::size_t count=0,payload=0;
+    template<class T> std::size_t Measure(const std::vector<T>& items)
+    {
+        if(count>items.size())*this={};
+        while(count<items.size())payload+=Payload(items[count++]);
+        return items.capacity()*sizeof(T)+payload;
+    }
+};
+struct SceneCatalogBytes
+{
+    CatalogBytes models,textures,modelSources,textureIssues,wmoSources,sources;
+    std::size_t Measure(const WorldScene& scene)
+    {
+        const auto& region=scene.region.Read();
+        return sizeof(scene)+NameBytes(scene.sourceIdentity)+sizeof(RegionGeometry)+region.horizon.Bytes()-sizeof(StaticModel)
+            +region.terrain.capacity()*sizeof(SceneTerrain)+region.instances.capacity()*sizeof(SceneInstance)
+            +scene.liveAssets.capacity()*sizeof(SceneLiveAsset)+region.water.capacity()*sizeof(reflection::WaterSurface)
+            +region.waterTypes.capacity()*sizeof(uint16_t)+models.Measure(scene.models)+textures.Measure(scene.textures)
+            +modelSources.Measure(scene.modelSources)+textureIssues.Measure(scene.textureIssues)
+            +wmoSources.Measure(scene.wmoSources)+sources.Measure(scene.sources);
+    }
+};
+// Tile order determines duplicate resolution. Keep it intact for Instances,
+// while linking each model's placements for detail and water admission.
+template<class T,unsigned Limit> struct Placements
+{
+    struct Item {
+        // A live extension may detach the shared region while admitting water.
+        // Keep ordinals, not addresses into the original terrain allocation.
+        uint32_t tile,index;
+        uint32_t source,next=0;
+        std::array<float,16> transform{};
+    };
+    std::vector<Item> items;
+    std::array<uint32_t,Limit> first{},last{};
+    std::size_t Bytes() const {return items.capacity()*sizeof(Item);}
+    bool Add(const T& placement,uint32_t source,uint32_t tile,uint32_t index)
+    {
+        if(source>=Limit)return false;
+        items.push_back({tile,index,source});
+        if(!PlacementMatrix(placement.pose,items.back().transform))return false;
+        auto& link=last[source]?items[last[source]-1].next:first[source];
+        link=last[source]=static_cast<uint32_t>(items.size());
+        return true;
+    }
+};
 class Builder
 {
 public:
@@ -49,24 +129,33 @@ public:
     std::atomic<uint64_t>* progress = nullptr;
     SceneOptions options;
     AdtAlphaFormat alpha=AdtAlphaFormat::Packed4;
-    // Completed tiles retain their storage through material remapping. The current
-    // tile can still shrink during LOD selection and must be counted live.
+    SceneCatalogBytes catalogs{};
+    NameIndex<MaxTextures> textureNames{};
+    NameIndex<MaxModelSources> modelNames{};
+    NameIndex<MaxSceneBuildings> buildingNames{};
+    NameIndex<MaxSources> sourceNames{};
+    Placements<AdtModelPlacement,MaxModelSources> props{};
+    Placements<AdtWmoPlacement,MaxSceneBuildings> buildings{};
     std::size_t finishedTiles=0, finishedTerrainBytes=0;
 #if defined(_WIN32) && !defined(_WIN64)
+    NameIndex<MaxTextures> seedTextures{},seedIssues{};
+    NameIndex<MaxSources> seedSources{};
+    NameIndex<MaxSceneBuildings> seedBuildings{};
     // Only credit immutable payloads shared by reference. Keep the existing
     // scene and workspace checks including the full logical payload.
     std::size_t sharedBytes=0;
     bool SeedTexture(SceneTexture& texture){
         if(!options.seed)return false;
         const auto& seed=*options.seed;
-        const auto id=Find(seed.textures,texture.name);
+        const auto id=seedTextures.Find(seed.textures,texture.name);
         if(id==MissingSceneAsset)return false;
         const auto& previous=seed.textures[id];
         if(previous.maxDimension!=texture.maxDimension||previous.pixels->mips.empty()||
-           previous.contentKey==SceneTextureKey{}||Find(seed.textureIssues,texture.name)!=MissingSceneAsset)return false;
-        const auto source=Find(seed.sources,texture.name);
+           previous.contentKey==SceneTextureKey{}||seedIssues.Find(seed.textureIssues,texture.name)!=MissingSceneAsset)return false;
+        const auto source=seedSources.Find(seed.sources,texture.name);
         if(source==MissingSceneAsset||scene.sources.size()>=MaxSources)return false;
-        if(Find(scene.sources,texture.name)==MissingSceneAsset)scene.sources.push_back(seed.sources[source]);
+        if(sourceNames.Find(scene.sources,texture.name)==MissingSceneAsset)scene.sources.push_back(seed.sources[source]);
+        catalogs.textures.payload+=previous.pixels->Bytes()-texture.pixels->Bytes();
         texture.pixels=previous.pixels;texture.contentKey=previous.contentKey;
         sharedBytes+=texture.pixels->Bytes();
         return true;
@@ -75,7 +164,7 @@ public:
         group.buildingGroup=ordinal;
         if(!options.seed)return false;
         const auto& seed=*options.seed;
-        const auto id=Find(seed.wmoSources,root);
+        const auto id=seedBuildings.Find(seed.wmoSources,root);
         if(id==MissingSceneAsset)return false;
         for(auto index:seed.wmoSources[id].models){
             const auto& prior=seed.models[index];
@@ -91,9 +180,9 @@ public:
         while (finishedTiles<scene.region->terrain.size())
             finishedTerrainBytes+=TerrainPayloadBytes(scene.region->terrain[finishedTiles++]);
     }
-    std::size_t RetainedBytes() const
+    std::size_t RetainedBytes()
     {
-        auto bytes=scene.BytesExcludingTerrainPayload()+finishedTerrainBytes;
+        auto bytes=catalogs.Measure(scene)+finishedTerrainBytes;
         for (auto i=finishedTiles;i<scene.region->terrain.size();++i)
             bytes+=TerrainPayloadBytes(scene.region->terrain[i]);
         return bytes;
@@ -102,7 +191,7 @@ public:
     bool Stop() { if(!cancelled.load(std::memory_order_relaxed))return false;Fail(SceneError::Cancelled);return true; }
     bool Fits(std::size_t scratch=0,std::size_t decoded=0)
     {
-        scratch=std::max(scratch,inputBytes)+WaterScratchBytes(); decoded=std::max(decoded,pendingBytes);
+        scratch=std::max(scratch,inputBytes)+ScratchBytes(); decoded=std::max(decoded,pendingBytes);
         const auto bytes=RetainedBytes();
         if (bytes>sceneLimit || bytes>workspaceLimit || decoded>sceneLimit-bytes ||
             scratch>workspaceLimit-bytes || decoded>workspaceLimit-bytes-scratch) return Fail(SceneError::Budget);
@@ -115,13 +204,13 @@ public:
     {
         if (!Fits(scratch)) return 0;
         const auto retained=RetainedBytes();
-        return std::min(sceneLimit-retained,workspaceLimit-retained-scratch-WaterScratchBytes());
+        return std::min(sceneLimit-retained,workspaceLimit-retained-scratch-ScratchBytes());
     }
     bool Read(const std::string& name,ArchiveEntry& entry,std::size_t scratch=0)
     {
         inputBytes=scratch;
         if (Stop() || !Fits()) return false;
-        const auto available=workspaceLimit-RetainedBytes()-scratch-WaterScratchBytes();
+        const auto available=workspaceLimit-RetainedBytes()-scratch-ScratchBytes();
         result.archiveError=options.snapshotReads?archives.ReadSnapshot(name,cancelled,entry,available):
             archives.Read(name,cancelled,entry,available);
         if (result.archiveError!=ArchiveError::None)
@@ -134,7 +223,7 @@ public:
     }
     bool Source(ArchiveEntry& entry)
     {
-        if(Find(scene.sources,entry.name)!=MissingSceneAsset)return Fits(entry.bytes.capacity());
+        if(sourceNames.Find(scene.sources,entry.name)!=MissingSceneAsset)return Fits(entry.bytes.capacity());
         if (scene.sources.size()==MaxSources) return Fail(SceneError::Budget,entry.name);
         scene.sources.push_back({std::move(entry.name),std::move(entry.source)});
         return Fits(entry.bytes.capacity());
@@ -161,7 +250,7 @@ public:
     }
     uint32_t Texture(const std::string& name,unsigned maxDimension=0)
     {
-        const auto found=Find(scene.textures,name);
+        const auto found=textureNames.Find(scene.textures,name);
         if(found!=MissingSceneAsset){auto& retained=scene.textures[found].maxDimension;
             retained=retained&&maxDimension?std::max(retained,maxDimension):0;return found;}
         if (scene.textures.size()==MaxTextures) { Fail(SceneError::Budget,name); return MissingSceneAsset; }
@@ -177,9 +266,9 @@ public:
     std::vector<WaterBounds> shoreCells{};
     float widestShoreCell=0;
     static constexpr float ShoreRadius=32;
-    std::size_t WaterScratchBytes() const
+    std::size_t ScratchBytes() const
     {
-        return furtherWater.capacity()*sizeof(FurtherWater)+shoreCells.capacity()*sizeof(WaterBounds);
+        return furtherWater.capacity()*sizeof(FurtherWater)+shoreCells.capacity()*sizeof(WaterBounds)+props.Bytes()+buildings.Bytes();
     }
     bool IndexTerrainShore()
     {
@@ -403,14 +492,56 @@ public:
     bool Model(const AdtModelPlacement& p)const
     {
         if(!options.streaming)return true;
-        std::array<float,16> transform;
-        return PlacementMatrix(p.pose,transform)&&options.region.Contains(transform.data()+12,options.modelReach>0?options.modelReach:options.SourceReachLimit()+64);
+        const auto xy=PlacementOriginXY(p.pose);
+        return options.region.Contains(xy.data(),options.modelReach>0?options.modelReach:options.SourceReachLimit()+64);
     }
-    unsigned ModelDetail(const StaticModel& mesh,const PlacementPose& pose)const
+    bool IndexPlacements(unsigned firstSource=MissingSceneAsset)
+    {
+        const bool liveOnly=firstSource!=MissingSceneAsset;
+        const bool allBuildings=!liveOnly && options.buildings;
+        // A live extension only decodes the appended roots. Count and store
+        // the same placements so already resident scenery costs no workspace.
+        const auto needed=[&](unsigned source){
+            return allBuildings || (source!=MissingSceneAsset && (!liveOnly || source>=firstSource));
+        };
+        std::size_t modelCount=0,buildingCount=0;
+        for(const auto& terrain:scene.region->terrain) {
+            if(!liveOnly)for(const auto& p:terrain.tile.placements)if(Model(p))++modelCount;
+            if(options.buildings||!scene.liveAssets.empty())
+                for(const auto& p:terrain.tile.wmoInstances){
+                    if(!Building(p))continue;
+                    if(allBuildings || needed(buildingNames.Find(scene.wmoSources,terrain.tile.wmoModels[p.model])))++buildingCount;
+                }
+        }
+        if(!Fits(inputBytes+modelCount*sizeof(decltype(props)::Item)+buildingCount*sizeof(decltype(buildings)::Item)))return false;
+        props.items.reserve(modelCount);buildings.items.reserve(buildingCount);
+        for(uint32_t t=0;t<scene.region->terrain.size();++t){
+            if(Stop())return false;
+            const auto& tile=scene.region->terrain[t].tile;
+            if(!liveOnly)for(uint32_t i=0;i<tile.placements.size();++i){
+                const auto& p=tile.placements[i];
+                if(!Model(p))continue;
+                const auto source=modelNames.Find(scene.modelSources,tile.models[p.model]);
+                if(!props.Add(p,source,t,i))return Fail(SceneError::Placement);
+            }
+            if(options.buildings||!scene.liveAssets.empty())for(uint32_t i=0;i<tile.wmoInstances.size();++i){
+                const auto& p=tile.wmoInstances[i];
+                if(!Building(p)){
+                    if(!liveOnly && options.buildings && (p.flags&~4u))++scene.omittedFlagReferences;
+                    continue;
+                }
+                const auto source=buildingNames.Find(scene.wmoSources,tile.wmoModels[p.model]);
+                if(!needed(source))continue;
+                if(!buildings.Add(p,source,t,i))return Fail(SceneError::Placement);
+            }
+        }
+        return Fits();
+    }
+    unsigned ModelDetail(const StaticModel& mesh,const std::array<float,16>& transform)const
     {
         if(!options.streaming)return 0;
-        std::array<float,16> transform;std::array<float,3> low,high;
-        if(!PlacementMatrix(pose,transform)||!TransformBounds(mesh.minimum,mesh.maximum,transform.data(),low,high))return MissingSceneAsset;
+        std::array<float,3> low,high;
+        if(!TransformBounds(mesh.minimum,mesh.maximum,transform.data(),low,high))return MissingSceneAsset;
         if(!options.region.Overlaps(low,high,options.SourceReachLimit()))return MissingSceneAsset;
         if(options.region.Overlaps(low,high,OwnedWorldRegion::NearReach))return 0;
         const float distance=std::max(std::abs(transform[12]-options.region.Centre(0)),std::abs(transform[13]-options.region.Centre(1)));
@@ -420,32 +551,31 @@ public:
         if(diameter<distance*.005f)return MissingSceneAsset;
         return distance<=OwnedWorldRegion::MiddleReach?128:64;
     }
-    unsigned ModelDetail(const StaticModel& mesh,const std::string& name)const
+    unsigned ModelDetail(const StaticModel& mesh,std::size_t source)const
     {
         if(!options.streaming)return 0;
         unsigned detail=MissingSceneAsset;
-        for(const auto& terrain:scene.region->terrain)for(const auto& p:terrain.tile.placements)
-            if(terrain.tile.models[p.model]==name && Model(p)){
-                const auto selected=ModelDetail(mesh,p.pose);
-                if(selected==0)return 0;
-                if(selected!=MissingSceneAsset)detail=detail==MissingSceneAsset?selected:std::max(detail,selected);
-            }
+        for(auto link=props.first[source];link;link=props.items[link-1].next){
+            const auto selected=ModelDetail(mesh,props.items[link-1].transform);
+            if(selected==0)return 0;
+            if(selected!=MissingSceneAsset)detail=detail==MissingSceneAsset?selected:std::max(detail,selected);
+        }
         return detail;
     }
-    unsigned BuildingDetail(const std::string& name,const StaticModel& mesh)const
+    unsigned BuildingDetail(std::size_t source,const StaticModel& mesh)const
     {
         if(!options.streaming)return 0;
         unsigned detail=MissingSceneAsset;
-        for(const auto& terrain:scene.region->terrain)for(const auto& p:terrain.tile.wmoInstances)
-            if(terrain.tile.wmoModels[p.model]==name && Building(p)){
-                std::array<float,16> transform;std::array<float,3> low,high;
-                if(!PlacementMatrix(p.pose,transform)||!TransformBounds(mesh.minimum,mesh.maximum,transform.data(),low,high))continue;
-                if(options.region.Overlaps(low,high,OwnedWorldRegion::NearReach))return 0;
-                if(options.region.Overlaps(low,high,options.SourceReachLimit())){
-                    const unsigned selected=options.region.Overlaps(low,high,OwnedWorldRegion::MiddleReach)?128:64;
-                    detail=detail==MissingSceneAsset?selected:std::max(detail,selected);
-                }
+        for(auto link=buildings.first[source];link;link=buildings.items[link-1].next){
+            const auto& transform=buildings.items[link-1].transform;
+            std::array<float,3> low,high;
+            if(!TransformBounds(mesh.minimum,mesh.maximum,transform.data(),low,high))continue;
+            if(options.region.Overlaps(low,high,OwnedWorldRegion::NearReach))return 0;
+            if(options.region.Overlaps(low,high,options.SourceReachLimit())){
+                const unsigned selected=options.region.Overlaps(low,high,OwnedWorldRegion::MiddleReach)?128:64;
+                detail=detail==MissingSceneAsset?selected:std::max(detail,selected);
             }
+        }
         return detail;
     }
     bool MapMetadata()
@@ -493,6 +623,7 @@ public:
             // Install immutable geometry before fitting the source water; its
             // residency is then included in every subsequent admission check.
             scene.region.Edit().terrain.push_back(std::move(terrain));
+            FinishTiles();
             if (!Water({entry.bytes.data(),entry.bytes.size()},scene.region.Edit().terrain.back().tile,ordinal++,entry.bytes.capacity())) {
                 if(result.asset.empty())result.asset=entry.name;return false;
             }
@@ -500,18 +631,25 @@ public:
             auto& target=scene.region.Edit().terrain.back();
             if(options.streaming){
                 auto& cells=target.tile.cells;
+                finishedTerrainBytes-=TerrainPayloadBytes(target);
                 cells.erase(std::remove_if(cells.begin(),cells.end(),[&](const auto& c){return c.indices.empty()||!options.region.Overlaps(c.minimum,c.maximum,options.SourceReachLimit());}),cells.end());
+                finishedTerrainBytes+=TerrainPayloadBytes(target);
                 for(auto& cell:cells){
                     const bool detailed=options.region.Overlaps(cell.minimum,cell.maximum,OwnedWorldRegion::NearReach);
                     const bool middle=options.region.Overlaps(cell.minimum,cell.maximum,OwnedWorldRegion::MiddleReach);
                     if(!Fits(inputBytes,8192))return false;
+                    finishedTerrainBytes-=cell.PayloadBytes();
                     if(!ReduceTerrainCell(cell,detailed?1:middle?4:8,detailed?64:middle?16:4))return Fail(SceneError::Terrain,name);
+                    finishedTerrainBytes+=cell.PayloadBytes();
                 }
+                finishedTerrainBytes-=cells.capacity()*sizeof(TerrainCell);
                 cells.shrink_to_fit();
+                finishedTerrainBytes+=cells.capacity()*sizeof(TerrainCell);
             }
 
             if (!Fits(0,target.tile.textures.size()*sizeof(uint32_t))) return false;
             target.textures.resize(target.tile.textures.size(),MissingSceneAsset);
+            finishedTerrainBytes+=target.textures.capacity()*sizeof(uint32_t);
             std::vector<std::string> layerTextures(target.tile.textures.size());
             for (const auto& cell : target.tile.cells) if(!cell.indices.empty())for (const auto& layer : cell.layers) {
                 auto& chosen=layerTextures[layer.texture];
@@ -524,7 +662,7 @@ public:
             if(options.buildings)for(const auto& placement:target.tile.wmoInstances) {
                 if(!Building(placement))continue;
                 const auto& name=target.tile.wmoModels[placement.model];
-                if(Find(scene.wmoSources,name)==MissingSceneAsset) {
+                if(buildingNames.Find(scene.wmoSources,name)==MissingSceneAsset) {
                     if(scene.wmoSources.size()==MaxSceneBuildings)return Fail(SceneError::Budget,name);
                     if(!Fits(0,NameBytes(name)))return false;
                     scene.wmoSources.push_back({name,{},WmoError::None,0,{}});
@@ -533,11 +671,10 @@ public:
             for (const auto& placement : target.tile.placements) {
                 if(!Model(placement))continue;
                 const auto& model=target.tile.models[placement.model];
-                if (Find(scene.modelSources,model)!=MissingSceneAsset) continue;
+                if (modelNames.Find(scene.modelSources,model)!=MissingSceneAsset) continue;
                 if (scene.modelSources.size()==MaxModelSources) return Fail(SceneError::Budget,model);
                 scene.modelSources.push_back({model,MissingSceneAsset,ModelError::None});
             }
-            FinishTiles();
             if (!Fits()) return false;
         }
         inputBytes=0;return true;
@@ -563,14 +700,16 @@ public:
             }
             // Unsupported live displays do not discard otherwise valid static scenery.
             if(name.size()<4 || name.substr(name.size()-4)!=".wmo")continue;
-            auto source=Find(scene.wmoSources,name);
+            auto source=buildingNames.Find(scene.wmoSources,name);
             if(source==MissingSceneAsset){
                 if(scene.wmoSources.size()==MaxSceneBuildings)return Fail(SceneError::Budget,name);
                 source=unsigned(scene.wmoSources.size());scene.wmoSources.push_back({name,{},WmoError::None,0,{}});
             }
             scene.liveAssets.push_back({display,source});
         }
-        return Source(entry);
+        if(!Source(entry))return false;
+        inputBytes=0; // The display table is released before placement indexing.
+        return true;
     }
     bool Models(bool attachments=false)
     {
@@ -609,7 +748,7 @@ public:
             }
             if (error==ModelError::Budget) return Fail(SceneError::Budget,source.name);
             source.unsupported=error;
-            const auto detail=error!=ModelError::None?MissingSceneAsset:attachments?0:ModelDetail(decoded.geometry->mesh,source.name);
+            const auto detail=error!=ModelError::None?MissingSceneAsset:attachments?0:ModelDetail(decoded.geometry->mesh,i);
             if (error==ModelError::None && detail!=MissingSceneAsset) {
                 if(scene.models.size()==MaxModels)return Fail(SceneError::Budget,source.name);
                 pendingBytes=decoded.geometry->mesh.Bytes()+decoded.geometry->motion.Bytes()+decoded.geometry->mesh.textures.size()*sizeof(uint32_t);
@@ -628,32 +767,38 @@ public:
         }
         inputBytes=0;
         if(!options.streaming)for (const auto* name : Required) {
-            const auto found=Find(scene.modelSources,name);
+            const auto found=modelNames.Find(scene.modelSources,name);
             if (found==MissingSceneAsset || scene.modelSources[found].model==MissingSceneAsset) return Fail(SceneError::Required,name);
         }
         return true;
     }
-    bool BuildingWater(Bytes input,const std::string& name,unsigned group,WmoLiquid& liquid)
+    bool BuildingWater(const WmoGroupView& view,std::size_t source,unsigned group,WmoLiquid& liquid)
     {
-        if(DecodeWmoLiquid(input,liquid)!=WmoError::None)return Fail(SceneError::Water,name);
+        const auto& name=scene.wmoSources[source].name;
+        if(view.Liquid(liquid)!=WmoError::None)return Fail(SceneError::Water,name);
         if(!liquid.width)return true;
-        const bool indoors=WmoGroupOnlyIndoors(input);
+        const bool indoors=view.OnlyIndoors();
         // ADT borders repeat a building placement. Its water is admitted once,
         // in the same world transform as its scenery, before receiver selection.
-        std::vector<const AdtWmoPlacement*> seen;
-        for(const auto& terrain:scene.region->terrain)for(const auto& placement:terrain.tile.wmoInstances){
-            if((placement.flags&~4u)||!Building(placement)||terrain.tile.wmoModels[placement.model]!=name)continue;
-            const auto previous=std::find_if(seen.begin(),seen.end(),[&](const auto* p){return p->uid==placement.uid;});
+        const auto placementAt=[&](uint32_t link)->const AdtWmoPlacement&{
+            const auto& item=buildings.items[link-1];
+            return scene.region->terrain[item.tile].tile.wmoInstances[item.index];
+        };
+        std::vector<uint32_t> seen;
+        for(auto link=buildings.first[source];link;link=buildings.items[link-1].next){
+            const auto& item=buildings.items[link-1];
+            const auto placement=placementAt(link);
+            if(placement.flags&~4u)continue;
+            const auto previous=std::find_if(seen.begin(),seen.end(),[&](auto prior){return placementAt(prior).uid==placement.uid;});
             if(previous!=seen.end()){
-                const auto& pose=(*previous)->pose;
+                const auto& pose=placementAt(*previous).pose;
                 if(!SamePlacement(pose,placement.pose))
                     return Fail(SceneError::Placement,name);
                 continue;
             }
             if(seen.size()==MaxInstances||!Fits(inputBytes+(seen.size()+1)*2*sizeof(seen[0])))return Fail(SceneError::Budget,name);
-            seen.push_back(&placement);
-            std::array<float,16> transform;
-            if(!PlacementMatrix(placement.pose,transform))return Fail(SceneError::Placement,name);
+            seen.push_back(link);
+            const auto& transform=item.transform;
             for(unsigned y=0;y<liquid.height;++y){
                 if(Stop())return false;
                 for(unsigned x=0;x<liquid.width;++x){
@@ -699,6 +844,7 @@ public:
             pendingBytes=rootBytes;
             if(!Fits(0,rootBytes+root.groups*sizeof(uint32_t)))return false;
             source.models.reserve(root.groups);
+            catalogs.wmoSources.payload+=source.models.capacity()*sizeof(uint32_t);
             const auto first=scene.models.size();
             for(unsigned i=0;i<root.groups;++i) {
                 if(Stop())return false;
@@ -706,7 +852,8 @@ public:
                 const auto name=source.name.substr(0,source.name.size()-4)+suffix;
                 ArchiveEntry entry;if(!Read(name,entry))return false;
                 WmoLiquid liquid;
-                if(!BuildingWater({entry.bytes.data(),entry.bytes.size()},source.name,i,liquid))return false;
+                const WmoGroupView view({entry.bytes.data(),entry.bytes.size()});
+                if(!BuildingWater(view,sourceIndex,i,liquid))return false;
                 // Unsupported scenery does not discard valid liquid in later groups.
                 if(source.unsupported!=WmoError::None){if(!Source(entry))return false;continue;}
                 SceneModel group;
@@ -716,19 +863,19 @@ public:
                 if(SeedBuilding(group,source.name,i))error=WmoError::None;
                 else
 #endif
-                error=DecodeWmoGroup({entry.bytes.data(),entry.bytes.size()},root,cap>rootBytes?cap-rootBytes:0,group.geometry.Edit().mesh);
+                error=view.Geometry(root,cap>rootBytes?cap-rootBytes:0,group.geometry.Edit().mesh);
                 if(error==WmoError::Budget)return Fail(SceneError::Budget,name);
-                const bool exterior=!shoreCells.empty() && !WmoGroupOnlyIndoors({entry.bytes.data(),entry.bytes.size()});
+                const bool exterior=!shoreCells.empty() && !view.OnlyIndoors();
                 if((live || liquid.width || exterior) && loadAttachments && source.attachmentError==WmoError::None){
                     const auto occupied=rootBytes+group.geometry->mesh.Bytes();
-                    source.attachmentError=DecodeWmoReferences({entry.bytes.data(),entry.bytes.size()},static_cast<uint32_t>(attachments.models.size()),cap>occupied?cap-occupied:0,references);
+                    source.attachmentError=view.References(static_cast<uint32_t>(attachments.models.size()),cap>occupied?cap-occupied:0,references);
                     if(source.attachmentError==WmoError::Budget)return Fail(SceneError::Budget,name);
                 }
                 if(error==WmoError::None) {
-                    auto detail=live?0:BuildingDetail(source.name,group.geometry->mesh);
+                    auto detail=live?0:BuildingDetail(sourceIndex,group.geometry->mesh);
                     // Inside a building beyond the near reach, nothing shows in a reflection: most of Dalaran's bytes are rooms.
                     // A cave's interior does, through its mouth: without it the water mirrored sky into the cave (Daggercap, 2026-11-28).
-                    if(detail!=0&&WmoGroupOnlyIndoors({entry.bytes.data(),entry.bytes.size()})&&!WmoGroupSeenFromAfar(root,i))detail=MissingSceneAsset;
+                    if(detail!=0&&view.OnlyIndoors()&&!WmoGroupSeenFromAfar(root,i))detail=MissingSceneAsset;
                     if(detail==MissingSceneAsset){
                         pendingBytes=rootBytes+references.capacity()*sizeof(uint16_t);
                         if(!Source(entry))return false;
@@ -760,11 +907,12 @@ public:
             if(error==WmoError::None&&loadAttachments&&source.attachmentError==WmoError::None){
                 // One root can occur at the shore and inland, with different active doodad sets.
                 if(std::any_of(referenced.begin(),referenced.end(),[](uint8_t r){return (r&Exterior)!=0;})){
-                    for(const auto& terrain:scene.region->terrain)for(const auto& placement:terrain.tile.wmoInstances){
-                        if((placement.flags&~4u) || terrain.tile.wmoModels[placement.model]!=source.name ||
+                    for(auto link=buildings.first[sourceIndex];link;link=buildings.items[link-1].next){
+                        const auto& item=buildings.items[link-1];
+                        const auto& placement=scene.region->terrain[item.tile].tile.wmoInstances[item.index];
+                        if((placement.flags&~4u) ||
                            !options.region.Overlaps(placement.minimum,placement.maximum,OwnedWorldRegion::NearReach))continue;
-                        std::array<float,16> parent;
-                        if(!PlacementMatrix(placement.pose,parent))return Fail(SceneError::Placement,source.name);
+                        const auto& parent=item.transform;
                         for(std::size_t i=0;i<referenced.size();++i){
                             const auto& a=attachments.models[i];
                             if((referenced[i]&(Exterior|Placed))==Exterior && (a.set==0 || a.set==placement.doodadSet) &&
@@ -775,11 +923,12 @@ public:
                 const auto count=std::count_if(referenced.begin(),referenced.end(),[](uint8_t r){return (r&Admitted)!=0;});
                 if(!Fits(0,rootBytes+count*sizeof(SceneWmoSource::Attachment)))return false;
                 source.attachments.reserve(count);
+                catalogs.wmoSources.payload+=source.attachments.capacity()*sizeof(SceneWmoSource::Attachment);
                 for(unsigned i=0;i<attachments.models.size();++i){
                     const auto& a=attachments.models[i];
                     const bool placedAttachment=(referenced[i]&Placed)!=0;
                     if(!(referenced[i]&Admitted)||a.set==0xffff||(!placedAttachment&&a.set!=0))continue;
-                    auto model=Find(scene.modelSources,a.name);
+                    auto model=modelNames.Find(scene.modelSources,a.name);
                     if(model==MissingSceneAsset){
                         if(scene.modelSources.size()==MaxModelSources)return Fail(SceneError::Budget,a.name);
                         model=static_cast<uint32_t>(scene.modelSources.size());
@@ -810,11 +959,12 @@ public:
         if(cache.Bytes()) {
             const auto start=Clock::now();TexturePackReadStats stats;
             const auto resident=RetainedBytes();
-            const auto available=resident<=workspaceLimit && cache.Bytes()<=workspaceLimit-resident ?
-                std::min(sceneLimit-resident,workspaceLimit-resident-cache.Bytes()) : 0;
+            const auto scratch=cache.Bytes()+ScratchBytes();
+            const auto available=resident<=sceneLimit && resident<=workspaceLimit && scratch<=workspaceLimit-resident ?
+                std::min(sceneLimit-resident,workspaceLimit-resident-scratch) : 0;
             const auto loaded=cache.Read({texture.name,texture.maxDimension,options.textureMipBias,policy},cancelled,available,decoded,entry.source,stats);
             result.textureCacheMilliseconds+=elapsed(start);result.textureCacheBytes+=stats.inputBytes;
-            result.peakWorkspaceBytes=std::max(result.peakWorkspaceBytes,resident+cache.Bytes()+stats.peakWorkspaceBytes);
+            result.peakWorkspaceBytes=std::max(result.peakWorkspaceBytes,resident+scratch+stats.peakWorkspaceBytes);
             if(loaded==TexturePackError::None) {
                 ++result.textureCacheHits;result.textureCacheBuckets|=uint64_t(1)<<TextureStore::Bucket(texture.name);entry.name=texture.name;error=TextureError::None;
                 return Fits(cache.Bytes(),decoded.Bytes());
@@ -853,18 +1003,37 @@ public:
     }
     bool Textures(const std::vector<unsigned>* previousDimensions=nullptr)
     {
+        if(scene.textures.size()>MaxTextures)return Fail(SceneError::Budget);
         TextureCache cache;inputBytes=0;
         if(!options.texturePack.empty() || !options.textureCacheDirectory.empty()) {
             const auto start=std::chrono::steady_clock::now();
+            if(!Fits())return false;
+            const auto occupied=RetainedBytes()+ScratchBytes();
             result.textureCacheOpen=options.texturePack.empty() ?
-                cache.OpenDirectory(archives,options.textureCacheDirectory,cancelled,workspaceLimit-RetainedBytes()) :
-                cache.Open(archives,options.texturePack,cancelled,workspaceLimit-RetainedBytes());
+                cache.OpenDirectory(archives,options.textureCacheDirectory,cancelled,workspaceLimit-occupied) :
+                cache.Open(archives,options.texturePack,cancelled,workspaceLimit-occupied);
             result.textureCacheMilliseconds=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
             if(result.textureCacheOpen==TexturePackError::Cancelled)return Fail(SceneError::Cancelled);
-            if(workspaceLimit-RetainedBytes()>=TextureCache::OpenReservation)
-                result.peakWorkspaceBytes=std::max(result.peakWorkspaceBytes,RetainedBytes()+TextureCache::OpenReservation);
+            const auto reservation=options.texturePack.empty()?TextureStore::IndexWorkspace:TextureCache::OpenReservation;
+            if(workspaceLimit-occupied>=reservation)
+                result.peakWorkspaceBytes=std::max(result.peakWorkspaceBytes,occupied+reservation);
         }
-        for (unsigned index=0;index<scene.textures.size();++index) {
+        // Group directory accesses by bucket without disturbing texture ordinals.
+        std::array<unsigned,MaxTextures> order;
+        const bool directory=cache.Bytes() && !options.textureCacheDirectory.empty();
+        if(directory) {
+            std::array<unsigned,TextureStore::Buckets> offsets{};
+            std::array<uint8_t,MaxTextures> buckets;
+            for(unsigned i=0;i<scene.textures.size();++i) {
+                buckets[i]=static_cast<uint8_t>(TextureStore::Bucket(scene.textures[i].name));
+                ++offsets[buckets[i]];
+            }
+            unsigned start=0;
+            for(auto& offset:offsets){const auto count=offset;offset=start;start+=count;}
+            for(unsigned i=0;i<scene.textures.size();++i)order[offsets[buckets[i]]++]=i;
+        }
+        for (unsigned next=0;next<scene.textures.size();++next) {
+            const auto index=directory?order[next]:next;
             auto& texture=scene.textures[index];ArchiveEntry entry;world::Texture decoded;TextureError error;
             if(previousDimensions && index<previousDimensions->size() &&
                texture.maxDimension==(*previousDimensions)[index])continue;
@@ -892,13 +1061,17 @@ public:
             else if(decoded.rejectedMipLevel) scene.textureIssues.push_back({texture.name,TextureError::None,
                 static_cast<unsigned>(decoded.mips.size()),decoded.rejectedMipLevel});
             inputBytes=entry.bytes.capacity()+cache.Bytes();
+            catalogs.textures.payload+=decoded.Bytes()-texture.pixels->Bytes();
             texture.pixels.Replace(std::move(decoded));texture.contentKey={};
+            const auto priorSources=scene.sources.size();
             if (!Source(entry)) {
                 if(result.error!=SceneError::Budget || !cache.Bytes())return false;
                 cache.Close();inputBytes=entry.bytes.capacity();
                 ++result.textureCacheFailures;result.textureCacheLast=TexturePackError::Budget;
                 result.error=SceneError::None;result.asset.clear();
-                if(!Fits())return false;
+                // Source can fail before insertion (the hard descriptor cap) or after
+                // moving the entry into the scene (workspace pressure from the cache).
+                if(scene.sources.size()==priorSources ? !Source(entry) : !Fits())return false;
             }
         }
         cache.Close();inputBytes=0;
@@ -973,7 +1146,8 @@ public:
         }
         return slot;
     }
-    bool Place(uint32_t model,uint32_t uid,const PlacementPose& pose,uint16_t group=0xffff,const float* local=nullptr)
+    bool Place(uint32_t model,uint32_t uid,const PlacementPose& pose,const std::array<float,16>& transform,
+               uint16_t group=0xffff,const float* local=nullptr)
     {
         const auto& instances=scene.region->instances;
         const unsigned slot=placementSlots ? PlacementSlot(uid,group) : 0;
@@ -993,7 +1167,7 @@ public:
             return Fail(SceneError::Placement);
         }
         SceneInstance instance;instance.model=model;instance.uid=uid;instance.group=group;instance.pose=pose;
-        if(!PlacementMatrix(pose,instance.transform))return Fail(SceneError::Placement);
+        instance.transform=transform;
         if(local && !ComposePlacement(local,instance.transform.data(),instance.transform))return Fail(SceneError::Placement);
         const auto& mesh=scene.models[model].geometry->mesh;
         if(!TransformBounds(mesh.minimum,mesh.maximum,instance.transform.data(),instance.minimum,instance.maximum))return Fail(SceneError::Placement);
@@ -1008,37 +1182,33 @@ public:
     bool Instances()
     {
         if (!Fits()) return false;
-        const auto scratch=inputBytes+WaterScratchBytes();
+        const auto scratch=inputBytes+ScratchBytes();
         const auto retained=RetainedBytes();
         constexpr auto indexBytes=PlacementSlots*sizeof(uint16_t);
         if (workspaceLimit-retained-scratch>=indexBytes) {
             placementSlots.reset(new (std::nothrow) uint16_t[PlacementSlots]{});
             if (placementSlots) result.peakWorkspaceBytes=std::max(result.peakWorkspaceBytes,retained+scratch+indexBytes);
         }
-        for (const auto& terrain : scene.region->terrain) for (const auto& placement : terrain.tile.placements) {
+        for(const auto& item:props.items){
             if (Stop()) return false;
-            if(!Model(placement))continue;
+            const auto& placement=scene.region->terrain[item.tile].tile.placements[item.index];
             if (placement.flags) { ++scene.omittedFlagReferences; continue; }
-            const auto source=Find(scene.modelSources,terrain.tile.models[placement.model]);
-            if (source==MissingSceneAsset) return Fail(SceneError::Placement);
-            const auto model=scene.modelSources[source].model;
+            const auto model=scene.modelSources[item.source].model;
             if (model==MissingSceneAsset) { ++scene.omittedModelReferences; continue; }
-            if(ModelDetail(scene.models[model].geometry->mesh,placement.pose)==MissingSceneAsset){++scene.omittedModelReferences;continue;}
-            if(!Place(model,placement.uid,placement.pose))return false;
+            if(ModelDetail(scene.models[model].geometry->mesh,item.transform)==MissingSceneAsset){++scene.omittedModelReferences;continue;}
+            if(!Place(model,placement.uid,placement.pose,item.transform))return false;
         }
-        if(options.buildings)for(const auto& terrain:scene.region->terrain)for(const auto& placement:terrain.tile.wmoInstances) {
+        if(options.buildings)for(const auto& item:buildings.items) {
             if(Stop())return false;
+            const auto& placement=scene.region->terrain[item.tile].tile.wmoInstances[item.index];
             if(placement.flags&~4u){++scene.omittedFlagReferences;continue;}
-            if(!Building(placement))continue;
-            const auto source=Find(scene.wmoSources,terrain.tile.wmoModels[placement.model]);
-            if(source==MissingSceneAsset)return Fail(SceneError::Placement);
+            const auto source=item.source;
             const auto& groups=scene.wmoSources[source].models;if(groups.empty())continue;
             if(scene.omittedWmoReferences)--scene.omittedWmoReferences;
             for(unsigned group=0;group<groups.size();++group)
-                if(!Place(groups[group],placement.uid,placement.pose,static_cast<uint16_t>(group)))return false;
+                if(!Place(groups[group],placement.uid,placement.pose,item.transform,static_cast<uint16_t>(group)))return false;
             const auto& attachments=scene.wmoSources[source].attachments;
-            std::array<float,16> parent;
-            if(!attachments.empty()&&!PlacementMatrix(placement.pose,parent))return Fail(SceneError::Placement);
+            const auto& parent=item.transform;
             for(std::size_t i=0;i<attachments.size();++i){
                 const auto& a=attachments[i];
                 if(a.terrainShoreOnly&&!ShoreAttachment(parent,a.transform))continue;
@@ -1047,11 +1217,11 @@ public:
                 if(model==MissingSceneAsset)continue;
                 const auto group=groups.size()+i;
                 if(group>=0xffff)return Fail(SceneError::Budget);
-                if(!Place(model,placement.uid,placement.pose,static_cast<uint16_t>(group),a.transform.data()))return false;
+                if(!Place(model,placement.uid,placement.pose,item.transform,static_cast<uint16_t>(group),a.transform.data()))return false;
             }
         }
         if(!options.streaming)for (const auto* name : Required) {
-            const auto model=scene.modelSources[Find(scene.modelSources,name)].model;
+            const auto model=scene.modelSources[modelNames.Find(scene.modelSources,name)].model;
             if (std::none_of(scene.region->instances.begin(),scene.region->instances.end(),[&](const auto& p){return p.model==model;})) return Fail(SceneError::Required,name);
         }
         return Fits();
@@ -1068,18 +1238,7 @@ std::size_t WorldScene::Bytes() const
 }
 std::size_t WorldScene::BytesExcludingTerrainPayload() const
 {
-    std::size_t n=sizeof(*this)+NameBytes(sourceIdentity)+region->terrain.capacity()*sizeof(SceneTerrain)+models.capacity()*sizeof(SceneModel)+
-        textures.capacity()*sizeof(SceneTexture)+textureIssues.capacity()*sizeof(SceneTextureIssue)+
-        modelSources.capacity()*sizeof(SceneModelSource)+wmoSources.capacity()*sizeof(SceneWmoSource)+sources.capacity()*sizeof(SceneSource)+
-        region->instances.capacity()*sizeof(SceneInstance)+liveAssets.capacity()*sizeof(SceneLiveAsset)+region->water.capacity()*sizeof(reflection::WaterSurface)+region->waterTypes.capacity()*sizeof(uint16_t);
-    n+=sizeof(RegionGeometry)+region->horizon.Bytes()-sizeof(StaticModel);
-    for (const auto& m : models) n+=m.geometry->mesh.Bytes()+m.geometry->motion.Bytes()+m.textures.capacity()*sizeof(uint32_t);
-    for (const auto& t : textures) n+=t.pixels->Bytes()+NameBytes(t.name);
-    for (const auto& m : modelSources) n+=NameBytes(m.name);
-    for (const auto& t : textureIssues) n+=NameBytes(t.name);
-    for(const auto& source:wmoSources)n+=NameBytes(source.name)+source.models.capacity()*sizeof(uint32_t)+source.attachments.capacity()*sizeof(SceneWmoSource::Attachment);
-    for (const auto& s : sources) n+=NameBytes(s.name)+(s.archive.path.capacity()+1)*sizeof(wchar_t);
-    return n;
+    return SceneCatalogBytes{}.Measure(*this);
 }
 SceneResult LoadRiverScene(ArchiveReader& archives,const std::atomic<bool>& cancelled,WorldScene& output,
                           std::size_t sceneLimit,std::size_t workspaceLimit,std::atomic<uint64_t>* sourceProgress,SceneOptions options)
@@ -1122,7 +1281,7 @@ SceneResult LoadRiverScene(ArchiveReader& archives,const std::atomic<bool>& canc
         if(options.streaming&&b.furtherWater.empty()&&b.scene.wmoSources.empty()){b.Fail(SceneError::NoWater);return false;}
         return true;
     };
-    if (b.Fits() && timed(0,b.Tiles() && potentialWater()) && timed(1,b.LiveAssets()) && timed(2,b.Models()) &&
+    if (b.Fits() && timed(0,b.Tiles() && potentialWater()) && timed(1,b.LiveAssets() && b.IndexPlacements()) && timed(2,b.Models()) &&
         timed(3,b.IndexTerrainShore() && b.Buildings() && b.AdmitFurtherWater() && hasWater()) && timed(4,b.Textures()) && timed(5,b.Instances()) && !b.Stop()) {
         b.scene.region.Edit().terrain.erase(std::remove_if(b.scene.region.Edit().terrain.begin(),b.scene.region.Edit().terrain.end(),[](const auto& t){return t.tile.cells.empty();}),b.scene.region->terrain.end());
         b.result.archiveError=archives.Validate();
@@ -1155,7 +1314,7 @@ SceneResult ExtendLiveScene(ArchiveReader& archives,const std::atomic<bool>& can
     if(b.scene.liveAssets.size()>MaxLiveAssets){b.Fail(SceneError::Budget);return b.result;}
     for(unsigned i=previousLive;i<b.scene.liveAssets.size();++i)
         if(b.scene.liveAssets[i].source<firstSource){b.Fail(SceneError::Descriptor);return b.result;}
-    if(b.Buildings(firstSource) && b.Textures(&dimensions) && !b.Stop()){
+    if(b.IndexPlacements(firstSource) && b.Buildings(firstSource) && b.Textures(&dimensions) && !b.Stop()){
         b.result.archiveError=archives.Validate();
         if(b.result.archiveError!=ArchiveError::None)b.Fail(SceneError::Archive);
         else {

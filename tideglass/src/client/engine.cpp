@@ -656,23 +656,33 @@ bool CameraWaterHeight(float& height){
     height=z+depth;return std::isfinite(height);
 }
 
-NativeLiquidFrame g_liquidIdentity;
-const NativeLiquidFrame& LiquidIdentity(){return g_liquidIdentity;}
+std::shared_ptr<const NativeLiquidFrame> g_liquidIdentity;
+const NativeLiquidFrame& LiquidIdentity(){
+    return g_liquidIdentity ? *g_liquidIdentity : NativeLiquidFrame::Empty();
+}
 void CaptureLiquidIdentity(LiquidTextureMap map,void* context){
     static const bool supported=IsSupportedClient()&&water::client12340::LiquidSourceSupported(ReadMemory);
-    g_liquidIdentity={};
     // A real native capture that cannot be decoded stays unknown. The colour
     // fallback is reserved for callers supplying independent copied frames.
-    g_liquidIdentity.known=true;
-    if(!supported)return;
-    g_liquidIdentity=water::client12340::LiquidSource<decltype(&ReadMemory)>(&ReadMemory).Capture([&](uintptr_t p){
+    if(!supported){
+        if(!g_liquidIdentity){
+            auto unknown=std::make_shared<NativeLiquidFrame>();
+            unknown->known=true;
+            g_liquidIdentity=std::move(unknown);
+        }
+        return;
+    }
+    // Only the capture thread touches the DBC cache. Each publish creates a
+    // fresh, immutable result so queued frames retain their own texture maps.
+    static water::client12340::LiquidSource source(&ReadMemory);
+    g_liquidIdentity=std::make_shared<const NativeLiquidFrame>(source.Capture([&](uintptr_t p){
         return map?map(context,p):p;
-    });
+    }));
     if(GlobalConfig().Get().traceLiquids){
         static unsigned previous=~0u;
-        const unsigned state=unsigned(g_liquidIdentity.camera)|(unsigned(g_liquidIdentity.water[0])<<2)|(unsigned(g_liquidIdentity.water[1])<<4);
+        const unsigned state=unsigned(LiquidIdentity().camera)|(unsigned(LiquidIdentity().water[0])<<2)|(unsigned(LiquidIdentity().water[1])<<4);
         if(previous!=state){
-            WATER_LOG_INFO("native liquid identity camera=%s ocean=%s river=%s textures=%u",LiquidKindName(g_liquidIdentity.camera),LiquidKindName(g_liquidIdentity.water[0]),LiquidKindName(g_liquidIdentity.water[1]),unsigned(g_liquidIdentity.textures.size()));
+            WATER_LOG_INFO("native liquid identity camera=%s ocean=%s river=%s textures=%u",LiquidKindName(LiquidIdentity().camera),LiquidKindName(LiquidIdentity().water[0]),LiquidKindName(LiquidIdentity().water[1]),unsigned(LiquidIdentity().textures.size()));
             previous=state;
         }
     }
@@ -680,12 +690,12 @@ void CaptureLiquidIdentity(LiquidTextureMap map,void* context){
 
 bool CameraInSlime()
 {
-    return CameraLiquidType()!=0 && g_liquidIdentity.camera==LiquidKind::Slime;
+    return CameraLiquidType()!=0 && LiquidIdentity().camera==LiquidKind::Slime;
 }
 
 bool CameraInWater()
 {
-    return CameraLiquidType()!=0 && g_liquidIdentity.camera==LiquidKind::Water;
+    return CameraLiquidType()!=0 && LiquidIdentity().camera==LiquidKind::Water;
 }
 
 // Standalone only: the cooperative core never writes to the client, so it has no way to.
@@ -853,7 +863,10 @@ int ReadMovers(const float* camera, Mover* out, int max, Boat* boats, int maxBoa
 {
     if(reflectionCount)*reflectionCount=0;
     boatCount = 0;
-    std::vector<SeenObject> objects;
+    // The game-thread capture repeats every frame. Keep capacity but never
+    // retain pointers to previous-frame client objects in the active range.
+    static thread_local std::vector<SeenObject> objects;
+    objects.clear();
     objects.reserve(512);
     uint64_t localGuid = 0;
     const int walked = WalkObjects(objects, localGuid);
@@ -866,11 +879,18 @@ int ReadMovers(const float* camera, Mover* out, int max, Boat* boats, int maxBoa
         float distance;
         Mover mover;
     };
-    std::vector<Candidate> candidates;
-    std::vector<uint64_t> seenShips;
-    std::vector<uint64_t> sailingShips;
-    std::vector<uint64_t> resetShips;
-    static std::unordered_map<uint32_t,water::client12340::UnitModelSize> sizes;
+    static thread_local std::vector<Candidate> candidates;
+    static thread_local std::vector<uint64_t> seenShips, sailingShips, resetShips;
+    candidates.clear();
+    seenShips.clear();
+    sailingShips.clear();
+    resetShips.clear();
+    struct Measurement {
+        water::client12340::UnitModelSize size{};
+        DWORD checkedAt=0;
+        bool valid=false;
+    };
+    static thread_local std::unordered_map<uint32_t,Measurement> sizes;
     // Capture factual sizing once; each render context selects its comparison.
     for (const SeenObject& o : objects)
     {
@@ -954,13 +974,16 @@ int ReadMovers(const float* camera, Mover* out, int max, Boat* boats, int maxBoa
                 Read(fields+4*4,scale);Read(fields+0x41*4,boundary);
                 if (Read(fields+0x43*4,display)) {
                     auto found=sizes.find(display);
-                    if (found==sizes.end()) {
-                        water::client12340::UnitModelSize measured;
-                        if (water::client12340::ReadUnitModelSize(ReadMemory,display,measured)) {
-                            if(sizes.size()>=256)sizes.clear();found=sizes.emplace(display,measured).first;
-                        }
+                    const bool missing=found==sizes.end();
+                    if (missing || (!found->second.valid && now-found->second.checkedAt>=1000)) {
+                        // A missing model may be streaming. Retry it after a second.
+                        Measurement result{};
+                        result.checkedAt=now;
+                        result.valid=water::client12340::ReadUnitModelSize(ReadMemory,display,result.size);
+                        if(missing && sizes.size()>=256)sizes.clear();
+                        found=sizes.insert_or_assign(display,result).first;
                     }
-                    if(found!=sizes.end())size=water::client12340::RippleSize(found->second,scale);
+                    if(found->second.valid)size=water::client12340::RippleSize(found->second.size,scale);
                     else if(std::isfinite(boundary)&&boundary>0) {
                         // Server collision radii already include object scale.
                         const float r=std::clamp(boundary*.65f,.075f,3.f);size={r,std::clamp(r/.25f,.15f,3.f),r*.5f};
@@ -1020,8 +1043,7 @@ namespace
 {
 GroundMap g_ground;
 GroundMap g_farGround(2.4f, true);
-DWORD g_lavaDrawnAt = 0;
-bool g_lavaDrawn = false;
+std::atomic<uint64_t> g_lavaDrawnAt{0};
 constexpr DWORD kFarGroundKeptMs = 5000;
 constexpr double kFarGroundBudgetSeconds = 0.0005;
 
@@ -1168,8 +1190,13 @@ int ReadRainSplashes(const float* camera, Splash* out, int max, float& reach)
 
 void NoteLavaDrawn()
 {
-    g_lavaDrawnAt = GetTickCount();
-    g_lavaDrawn = true;
+    g_lavaDrawnAt.store(GetTickCount64(), std::memory_order_release);
+}
+
+static bool LavaDrawnRecently()
+{
+    const auto at = g_lavaDrawnAt.load(std::memory_order_acquire);
+    return at && GetTickCount64() - at < kFarGroundKeptMs;
 }
 
 void UpdateGround(double budgetSeconds)
@@ -1186,7 +1213,7 @@ void UpdateGround(double budgetSeconds, bool worker)
     QueryPerformanceCounter(&before);
     const int filledBefore = g_ground.Filled();
     g_ground.Update(camera, &GroundHeight, &LiquidHeight, budgetSeconds, worker, &HotLiquid);
-    if (g_lavaDrawn && GetTickCount() - g_lavaDrawnAt < kFarGroundKeptMs)
+    if (LavaDrawnRecently())
         g_farGround.Update(camera, &GroundHeight, &LiquidHeight, kFarGroundBudgetSeconds, worker, &HotLiquid);
     QueryPerformanceCounter(&after);
     QueryPerformanceFrequency(&frequency);
@@ -1253,7 +1280,7 @@ bool FillFrameInputs(const OpaqueState& camera, FrameInputs& out)
     out.cameraWaterHeightKnown = CameraWaterHeight(out.cameraWaterHeight);
     out.stockFogPushed = g_stockFog.Active();
     out.ground = g_ground.Valid() ? &g_ground : nullptr;
-    out.farGround = g_lavaDrawn && GetTickCount() - g_lavaDrawnAt < kFarGroundKeptMs && g_farGround.Valid() ? &g_farGround : nullptr;
+    out.farGround = LavaDrawnRecently() && g_farGround.Valid() ? &g_farGround : nullptr;
     return ReadMemory(kCameraPosition, out.cameraPosition, sizeof(out.cameraPosition)) &&
            water::client12340::AllFinite(out.cameraPosition, 3) && ReadLight(out);
 }

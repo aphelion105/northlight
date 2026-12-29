@@ -266,6 +266,10 @@ bool OwnedReflection::Begin(IDirect3DDevice9* device, FrameStamp frame, const Fr
     }
     const auto prepared = m_preparation.Read();
     m_diagnosticState=prepared;
+    // The slot can be retired or transferred during this very frame. Only
+    // the local snapshot may borrow its payload while the owner holds it.
+    m_diagnosticState.scene=nullptr;
+    m_diagnosticState.worldResult=nullptr;
     if(prepared.state!=OwnedPreparationState::Busy && prepared.bake.batches!=m_reportedBakeBatches) {
         const auto& b=prepared.bake;m_reportedBakeBatches=b.batches;
         WATER_LOG_INFO("owned texture bake batches=%llu written=%llu reused=%llu skipped=%llu evicted=%llu failures=%llu cancelled=%llu last=%u disk_bytes=%llu written_bytes=%llu ms=%.3f max_batch_ms=%.3f pending=%d",

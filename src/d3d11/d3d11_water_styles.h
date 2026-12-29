@@ -10,6 +10,8 @@ struct WaterStyles {
     struct Light {float centre[3],inner,outer,colour[2][3];};
     std::map<std::string,std::vector<Light>> maps;
     NativeLiquidFrame frame;
+    struct Candidate {size_t index;float distance,outside;};
+    std::vector<Candidate> nearby;
     Texture regions;
     std::shared_ptr<const LiquidTiles::Region> resident;
     int startX=0,startY=0;
@@ -49,19 +51,13 @@ struct WaterStyles {
         if (found==maps.end()) return;
         const auto &lights=found->second;
         for (unsigned kind=0;kind<2;++kind) std::copy_n(lights.front().colour[kind],3,frame.base[kind]);
-        struct Candidate {size_t index;float distance,outside;};
-        std::vector<Candidate> nearby;
+        nearby.clear();
         for (size_t i=1;i<lights.size();++i) {
             const auto &l=lights[i];
             const float distance=std::hypot(eye[0]-l.centre[0],eye[1]-l.centre[1],eye[2]-l.centre[2]);
             if (l.inner>=0 && l.outer>l.inner && distance-l.outer<2000) nearby.push_back({i,distance,distance-l.outer});
         }
-        const size_t count=std::min<size_t>(nearby.size(),NativeLiquidFrame::MaxStyleLights);
-        std::partial_sort(nearby.begin(),nearby.begin()+count,nearby.end(),[](auto a,auto b) {
-            return std::tie(a.outside,a.index)<std::tie(b.outside,b.index);
-        });
-        nearby.resize(count);
-        std::stable_sort(nearby.begin(),nearby.end(),[](auto a,auto b) {return a.distance>b.distance;});
+        NativeLiquidFrame::SelectStyleLights(nearby);
         for (auto candidate:nearby) {
             const auto &l=lights[candidate.index];
             auto &out=frame.lights.emplace_back();
