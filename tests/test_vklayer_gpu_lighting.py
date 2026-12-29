@@ -1089,9 +1089,13 @@ point_options = dict(probe_options, directory=probe_lamp_layer, catalogue_lamps=
 dyn_options = dict(directory=probe_lamp_layer, haze_scene='static-sun-actor', ao_strength=0, haze=0,
                    static_shadows=0, extra_frames=8)
 
+ray_query_fixtures = ['', 'unsupported', 'missing-function']
+if not os.environ.get(vk_validation.KNOB):   # validation reports the feature this one asks for on purpose
+    ray_query_fixtures.append('refused')
+
 ((clear, clear_log), (lit, probe_log), (off, off_log), (strong, _),
  (direct_only, _), (point_bounce, point_log),
- (_, dyn_off_log), (_, dyn_on_log), (_, no_cache_log)) = run_parallel([
+ (_, dyn_off_log), (_, dyn_on_log), (_, no_cache_log), *ray_query_runs) = run_parallel([
     (3, dict(probe_gi=0, **probe_options)),
     (3, dict(probe_gi=1, **probe_options)),
     (3, dict(probe_gi=1, probe_gi_strength=0, **probe_options)),
@@ -1103,6 +1107,9 @@ dyn_options = dict(directory=probe_lamp_layer, haze_scene='static-sun-actor', ao
     (3, dict(catalogue_lamps=1, probe_gi=1, extra_frames=6,
              test_env={'NORTHLIGHT_TEST_PROBE_RETRY_MS': '30', 'NORTHLIGHT_TEST_EXTRA_FRAME_SLEEP_MS': '15'},
              **dict(lamp_options, directory=no_cache_layer))),
+    # The actor scene passes its own Vulkan 1.2 features, so the layer has to extend a copy of them.
+    *[(3, dict(probe_gi=1, test_env={'NORTHLIGHT_VKLAYER_GI_RAY_QUERY': '1', 'NORTHLIGHT_TEST_RAY_QUERY': fixture}, **options))
+      for fixture in ray_query_fixtures for options in (probe_options, dict(dyn_options, gi_dynamic_probes=1))],
 ])
 
 assert 'LOCALPROBEGI active' not in clear_log
@@ -1131,6 +1138,24 @@ assert 'LOCALPROBEGI actors map=Kalimdor count=1' in dyn_on_log, dyn_on_log[-150
 assert no_cache_log.count('LOCALLIGHTS cache missing map=Kalimdor') == 1, no_cache_log[-1500:]
 assert no_cache_log.count('LOCALPROBEGI geometry missing map=Kalimdor') == 1, no_cache_log[-1500:]
 print('missing world cache: one LOCALLIGHTS and one LOCALPROBEGI line for the map')
+
+# Ray query support is optional: whatever the device answers, it starts and probe GI looks the same.
+assert 'GIRAYQUERY off: not requested' in probe_log, probe_log[-1500:]
+ray_query_reasons = {}
+for fixture, static_run, actor_run in zip(ray_query_fixtures, ray_query_runs[::2], ray_query_runs[1::2]):
+    reasons = [re.findall(r'GIRAYQUERY (.+)', log) for _, log in (static_run, actor_run)]
+    assert reasons[0] == reasons[1] and len(reasons[0]) == 1, (fixture, reasons)
+    ray_query_reasons[fixture] = reasons[0][0].strip()
+    assert all('LOCALPROBEGI active map=Kalimdor' in log for _, log in (static_run, actor_run)), fixture
+    assert static_run[0] == lit, f'ray query case "{fixture}" changed probe GI'
+if ray_query_reasons[''] == 'available':
+    assert ray_query_reasons['unsupported'] == 'off: no rayQuery feature', ray_query_reasons
+    assert ray_query_reasons['missing-function'] == 'off: missing vkCmdBuildAccelerationStructuresKHR', ray_query_reasons
+    # A driver that can build on the CPU accepts the request the others refuse.
+    assert ray_query_reasons.get('refused') in (None, 'off: driver refused a feature', 'available'), ray_query_reasons
+else:
+    assert all(reason.startswith('off: ') for reason in ray_query_reasons.values()), ray_query_reasons
+print(f'optional ray queries: {ray_query_reasons}; probe GI is the same in each')
 
 # Lights-gi step 16 (AC-6): with both gates off the output equals the build from before the Lights/Gi split.
 check_gates_off(run, write_world_geometry, fixture_dir)

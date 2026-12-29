@@ -295,7 +295,7 @@ beside this plan when settled.
 
 - *Depends on* Group 3 (passing the Step 3 stop-gate)
 
-- [ ] **4.1 Add opt-in Vulkan RT capability negotiation and safe fallback** — step 4
+- [x] **4.1 Add opt-in Vulkan RT capability negotiation and safe fallback** — step 4
   - *Done when* `tests/vklayer_logic.cpp` covers missing extensions/features, already-enabled features, duplicate structs, incompatible queues, opt-out, and baseline retry; unsupported devices start with GI active and no RT allocations or commands.
   - *Satisfies* AC-2, AC-3, AC-4
   - *Commit* `Negotiate optional Vulkan ray-query support in CreateDevice`

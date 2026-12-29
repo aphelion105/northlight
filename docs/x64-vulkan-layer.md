@@ -161,7 +161,9 @@ proxy, through the same settings service, and no longer from `northlight.debug.i
   `HIDE`, `LIVE_PROJECTION`, `SCAN_PROJECTION`, `AURORA_CAPTURE`,
   `EQUIPMENT_FOG_TRACE`, `SPELL_FOG_TRACE`, `TIDEGLASS_REFLECTION_VIEW`,
   `TIDEGLASS_MAGMA_BRACKET`, `WATER_SNAPSHOT`, `NO_BLOOM`, `EFFECT_TIMING_PERIOD`, `GI_MEASURE` (`1` = log static GI first-hit cost and how
-  long requested probes take to reach a frame) and `EVIDENCE`.
+  long requested probes take to reach a frame), `GI_RAY_QUERY` (`1` = create the device with ray query support for probe GI when
+  the graphics card has it; one `GIRAYQUERY` log line per device says whether it's
+  available or why not. Nothing traces with it yet) and `EVIDENCE`.
   `NORTHLIGHT_VKLAYER_GPU_FIXTURE` and `NORTHLIGHT_VKLAYER_POINT_ATLAS` are
   build-time macros, not environment variables. `MAGMA_RECEIVER_VIEW` and
   `SKYCLOUD_VOLUME_UNAVAILABLE` are read only in GPU-fixture builds, as are the

@@ -3,6 +3,7 @@
 #include "vklayer_logic.h"
 #include "dynamic_depth_key.h"
 #include "wall_upload_barriers.h"
+#include "ray_query_device.h"
 #include "effect_row_reuse.h"
 #include "shared_quality.h"
 #include "liquid_texture_identity.h"
@@ -3785,7 +3786,246 @@ static void wallBarrierScopes(){
     CHECK(memory[1].dstStageMask==frag&&buffer.srcStageMask==VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT);
 }
 
+static nlvk::RayQuerySupport rayQueryDevice(){
+    nlvk::RayQuerySupport s;
+    s.requested=true;
+    s.instanceApi=VK_API_VERSION_1_2;s.deviceApi=VK_API_VERSION_1_3;
+    s.deferredHostExtension=s.accelerationExtension=s.rayQueryExtension=true;
+    s.accelerationStructure=s.rayQuery=s.bufferDeviceAddress=s.vertexFormat=true;
+    s.maxGeometry=s.maxInstance=(1u<<24)-1;s.maxPrimitive=(1u<<29)-1;
+    s.stageIndexes=s.setIndexes=16;s.scratchAlignment=128;
+    s.queueFamily=0;
+    return s;
+}
+
+static void rayQueryDecision(){
+    CHECK(!nlvk::rayQueryRefusal(rayQueryDevice()));
+    CHECK(nlvk::rayQueryRefusal({}));
+    using S=nlvk::RayQuerySupport;
+    // Each gap alone refuses the device, with its own reason.
+    void (*const gaps[])(S&)={
+        [](S& s){s.requested=false;},[](S& s){s.instanceApi=VK_API_VERSION_1_1;},[](S& s){s.deviceApi=VK_API_VERSION_1_1;},
+        [](S& s){s.deferredHostExtension=false;},[](S& s){s.accelerationExtension=false;},[](S& s){s.rayQueryExtension=false;},
+        [](S& s){s.accelerationStructure=false;},[](S& s){s.rayQuery=false;},[](S& s){s.bufferDeviceAddress=false;},
+        [](S& s){s.vertexFormat=false;},[](S& s){s.queueFamily=UINT32_MAX;},[](S& s){s.maxGeometry=1;}};
+    std::vector<std::string> reasons;
+    for(auto* gap:gaps){
+        S s=rayQueryDevice();
+        gap(s);
+        const char* reason=nlvk::rayQueryRefusal(s);
+        CHECK(reason);
+        if(!reason)continue;
+        CHECK(std::find(reasons.begin(),reasons.end(),reason)==reasons.end());
+        reasons.push_back(reason);
+    }
+    void (*const limits[])(S&)={[](S& s){s.maxInstance=0;},[](S& s){s.maxPrimitive=0;},[](S& s){s.stageIndexes=0;},
+        [](S& s){s.setIndexes=0;},[](S& s){s.scratchAlignment=0;}};
+    for(auto* limit:limits){S s=rayQueryDevice();limit(s);CHECK(nlvk::rayQueryRefusal(s));}
+}
+
+static void rayQueryQueues(){
+    VkQueueFamilyProperties families[4]{};
+    families[0].queueFlags=VK_QUEUE_GRAPHICS_BIT|VK_QUEUE_COMPUTE_BIT;
+    families[1].queueFlags=VK_QUEUE_TRANSFER_BIT;
+    families[2].queueFlags=VK_QUEUE_COMPUTE_BIT;
+    families[3].queueFlags=VK_QUEUE_GRAPHICS_BIT;
+    const auto choose=[&](std::vector<std::pair<uint32_t,VkDeviceQueueCreateFlags>> asked,uint32_t count=1){
+        std::vector<VkDeviceQueueCreateInfo> queues(asked.size());
+        for(size_t i=0;i<asked.size();++i){
+            queues[i].queueFamilyIndex=asked[i].first;queues[i].flags=asked[i].second;queues[i].queueCount=count;
+        }
+        return nlvk::rayQueryQueueFamily(queues.data(),uint32_t(queues.size()),families,4);
+    };
+    CHECK(choose({{0,0}})==0);
+    CHECK(choose({{2,0},{0,0}})==0);
+    CHECK(choose({{1,0},{2,0}})==2);
+    CHECK(choose({{1,0},{3,0}})==UINT32_MAX);
+    CHECK(choose({{0,VK_DEVICE_QUEUE_CREATE_PROTECTED_BIT}})==UINT32_MAX);
+    CHECK(choose({{0,VK_DEVICE_QUEUE_CREATE_PROTECTED_BIT},{2,0}})==2);
+    CHECK(choose({{7,0}})==UINT32_MAX);
+    CHECK(choose({{0,0}},0)==UINT32_MAX);
+    CHECK(choose({})==UINT32_MAX);
+}
+
+template<class T> static T vkNode(VkStructureType type,const void* next=nullptr){
+    T node{};node.sType=type;node.pNext=static_cast<decltype(node.pNext)>(const_cast<void*>(next));return node;
+}
+template<class T> static const T* onlyNode(const VkDeviceCreateInfo& info,VkStructureType type){
+    const T* found=nullptr;
+    for(auto* s=static_cast<const VkBaseInStructure*>(info.pNext);s;s=s->pNext)if(s->sType==type){CHECK(!found);found=reinterpret_cast<const T*>(s);}
+    return found;
+}
+static int extensionCount(const VkDeviceCreateInfo& info,const char* name){
+    int n=0;
+    for(uint32_t i=0;i<info.enabledExtensionCount;++i)n+=!std::strcmp(info.ppEnabledExtensionNames[i],name);
+    return n;
+}
+
+static void rayQueryRequest(){
+    constexpr auto Index=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR;
+    constexpr auto Query=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR;
+    constexpr auto Address=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES;
+    constexpr auto V12=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
+    using IndexNode=VkPhysicalDeviceAccelerationStructureFeaturesKHR;
+    using QueryNode=VkPhysicalDeviceRayQueryFeaturesKHR;
+    using AddressNode=VkPhysicalDeviceBufferDeviceAddressFeatures;
+    using V12Node=VkPhysicalDeviceVulkan12Features;
+    const auto check=[&](const nlvk::RayQueryRequest& request){
+        const auto& info=request.info();
+        for(const char* name:nlvk::RayQueryExtensions)CHECK(extensionCount(info,name)==1);
+        const auto* index=onlyNode<IndexNode>(info,Index);
+        const auto* query=onlyNode<QueryNode>(info,Query);
+        const auto* address=onlyNode<AddressNode>(info,Address);
+        const auto* v12=onlyNode<V12Node>(info,V12);
+        CHECK(index&&index->accelerationStructure&&!index->accelerationStructureHostCommands);
+        CHECK(query&&query->rayQuery);
+        CHECK((address!=nullptr)!=(v12!=nullptr));
+        CHECK(address?address->bufferDeviceAddress:v12&&v12->bufferDeviceAddress);
+    };
+    {   // nothing to begin with, and core features stay where they were
+        VkPhysicalDeviceFeatures core{};
+        VkDeviceCreateInfo base=vkNode<VkDeviceCreateInfo>(VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO);
+        base.pEnabledFeatures=&core;
+        nlvk::RayQueryRequest request;
+        CHECK(!request.extend(base));
+        check(request);
+        CHECK(request.info().pEnabledFeatures==&core&&!base.pNext&&!base.enabledExtensionCount);
+    }
+    {   // names given twice or already enabled
+        const char* names[]={"VK_KHR_swapchain",VK_KHR_RAY_QUERY_EXTENSION_NAME,"VK_KHR_swapchain"};
+        VkDeviceCreateInfo base=vkNode<VkDeviceCreateInfo>(VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO);
+        base.enabledExtensionCount=3;base.ppEnabledExtensionNames=names;
+        nlvk::RayQueryRequest request;
+        CHECK(!request.extend(base));
+        check(request);
+        CHECK(extensionCount(request.info(),"VK_KHR_swapchain")==1&&request.info().enabledExtensionCount==4);
+    }
+    {   // everything already on: the caller's own chain is used as it is
+        auto query=vkNode<QueryNode>(Query);query.rayQuery=VK_TRUE;
+        auto index=vkNode<IndexNode>(Index,&query);index.accelerationStructure=VK_TRUE;
+        auto v12=vkNode<V12Node>(V12,&index);v12.bufferDeviceAddress=VK_TRUE;
+        const auto base=vkNode<VkDeviceCreateInfo>(VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,&v12);
+        nlvk::RayQueryRequest request;
+        CHECK(!request.extend(base));
+        check(request);
+        CHECK(request.info().pNext==&v12);
+    }
+    {   // the aggregate has the bit off: a copy turns it on, other bits and the rest of the chain stay
+        auto tail=vkNode<VkBaseInStructure>(VkStructureType(0x7ffffff0));
+        auto v12=vkNode<V12Node>(V12,&tail);v12.timelineSemaphore=VK_TRUE;
+        auto loader=vkNode<VkLayerDeviceCreateInfo>(VK_STRUCTURE_TYPE_LOADER_DEVICE_CREATE_INFO,&v12);
+        const auto base=vkNode<VkDeviceCreateInfo>(VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,&loader);
+        nlvk::RayQueryRequest request;
+        CHECK(!request.extend(base));
+        check(request);
+        const auto* copy=onlyNode<V12Node>(request.info(),V12);
+        CHECK(copy&&copy!=&v12&&copy->timelineSemaphore&&copy->pNext==&tail);
+        CHECK(!v12.bufferDeviceAddress&&v12.pNext==&tail&&loader.pNext==&v12);
+    }
+    {   // the stock client's chain, with the ray structures present but off
+        auto query=vkNode<QueryNode>(Query);
+        auto index=vkNode<IndexNode>(Index,&query);
+        auto address=vkNode<AddressNode>(Address,&index);
+        auto timeline=vkNode<VkPhysicalDeviceTimelineSemaphoreFeatures>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_FEATURES,&address);
+        timeline.timelineSemaphore=VK_TRUE;
+        auto fault=vkNode<VkPhysicalDeviceFaultFeaturesEXT>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT,&timeline);
+        auto dynamic=vkNode<VkPhysicalDeviceExtendedDynamicStateFeaturesEXT>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_FEATURES_EXT,&fault);
+        const auto base=vkNode<VkDeviceCreateInfo>(VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,&dynamic);
+        nlvk::RayQueryRequest request;
+        CHECK(!request.extend(base));
+        check(request);
+        const auto* copy=onlyNode<VkPhysicalDeviceTimelineSemaphoreFeatures>(request.info(),VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_FEATURES);
+        CHECK(copy&&copy->timelineSemaphore);
+        CHECK(!address.bufferDeviceAddress&&!index.accelerationStructure&&!query.rayQuery);
+    }
+    const auto refused=[](const void* chain,const char* extension=nullptr){
+        VkDeviceCreateInfo base=vkNode<VkDeviceCreateInfo>(VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,chain);
+        if(extension){base.enabledExtensionCount=1;base.ppEnabledExtensionNames=&extension;}
+        nlvk::RayQueryRequest request;
+        return request.extend(base)!=nullptr;
+    };
+    auto on=vkNode<QueryNode>(Query);on.rayQuery=VK_TRUE;
+    auto twice=vkNode<QueryNode>(Query,&on);twice.rayQuery=VK_TRUE;
+    CHECK(refused(&twice));
+    auto address=vkNode<AddressNode>(Address);address.bufferDeviceAddress=VK_TRUE;
+    auto both=vkNode<V12Node>(V12,&address);both.bufferDeviceAddress=VK_TRUE;
+    CHECK(refused(&both));
+    auto old=vkNode<VkPhysicalDeviceBufferDeviceAddressFeaturesEXT>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES_EXT);
+    CHECK(refused(&old));
+    CHECK(refused(nullptr,VK_EXT_BUFFER_DEVICE_ADDRESS_EXTENSION_NAME));
+    // An unknown structure only matters when it sits before one that has to change.
+    auto off=vkNode<AddressNode>(Address);
+    auto unknown=vkNode<VkBaseInStructure>(VkStructureType(0x7ffffff0),&off);
+    CHECK(refused(&unknown));
+    off.bufferDeviceAddress=VK_TRUE;
+    CHECK(!refused(&unknown));
+}
+
+static void rayQueryCreation(){
+    VkLayerDeviceLink below{},next{};
+    next.pNext=&below;
+    auto loader=vkNode<VkLayerDeviceCreateInfo>(VK_STRUCTURE_TYPE_LOADER_DEVICE_CREATE_INFO);
+    loader.function=VK_LAYER_LINK_INFO;
+    const auto base=vkNode<VkDeviceCreateInfo>(VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,&loader);
+    nlvk::RayQueryRequest request;
+    CHECK(!request.extend(base));
+    const auto entry=reinterpret_cast<VkDevice>(uintptr_t(0x10)),done=reinterpret_cast<VkDevice>(uintptr_t(0x20));
+    std::vector<const VkDeviceCreateInfo*> calls;
+    const auto attempt=[&](VkResult first,VkResult second,const VkDeviceCreateInfo* optional){
+        calls.clear();
+        loader.u.pLayerInfo=&next;
+        VkDevice out=entry;
+        const auto made=nlvk::createRayQueryDevice(base,optional,&out,[&](const VkDeviceCreateInfo* info,VkDevice* device){
+            CHECK(loader.u.pLayerInfo==&next&&*device==entry);
+            loader.u.pLayerInfo=loader.u.pLayerInfo->pNext;
+            calls.push_back(info);
+            const VkResult r=calls.size()==1?first:second;
+            *device=r==VK_SUCCESS?done:VK_NULL_HANDLE;
+            return r;
+        });
+        CHECK((out==done)==(made.result==VK_SUCCESS));
+        return made;
+    };
+    auto made=attempt(VK_SUCCESS,VK_SUCCESS,&request.info());
+    CHECK(made.result==VK_SUCCESS&&made.enabled&&made.refused==VK_SUCCESS&&calls.size()==1&&calls[0]==&request.info());
+    made=attempt(VK_SUCCESS,VK_SUCCESS,nullptr);
+    CHECK(made.result==VK_SUCCESS&&!made.enabled&&calls.size()==1&&calls[0]==&base);
+    for(VkResult error:{VK_ERROR_FEATURE_NOT_PRESENT,VK_ERROR_EXTENSION_NOT_PRESENT}){
+        made=attempt(error,VK_SUCCESS,&request.info());
+        CHECK(made.result==VK_SUCCESS&&!made.enabled&&made.refused==error&&calls.size()==2&&calls[1]==&base);
+        made=attempt(error,VK_ERROR_DEVICE_LOST,&request.info());
+        CHECK(made.result==VK_ERROR_DEVICE_LOST&&!made.enabled&&calls.size()==2);
+        made=attempt(error,error,nullptr);
+        CHECK(made.result==error&&calls.size()==1);
+    }
+    for(VkResult error:{VK_ERROR_DEVICE_LOST,VK_ERROR_OUT_OF_DEVICE_MEMORY,VK_ERROR_OUT_OF_HOST_MEMORY,VK_ERROR_TOO_MANY_OBJECTS,VK_ERROR_INITIALIZATION_FAILED}){
+        made=attempt(error,VK_SUCCESS,&request.info());
+        CHECK(made.result==error&&!made.enabled&&calls.size()==1);
+    }
+}
+
+static VKAPI_ATTR void VKAPI_CALL rayQueryStub(){}
+static void rayQueryFunctions(){
+    std::vector<std::string> names;
+    nlvk::RayQueryDevice device;
+    const auto support=rayQueryDevice();
+    CHECK(!device.load(support,[&](const char* name)->PFN_vkVoidFunction{names.push_back(name);return &rayQueryStub;}));
+    CHECK(device.ready&&device.queueFamily==0&&device.maxPrimitives==support.maxPrimitive&&device.scratchAlignment==128);
+    CHECK(names.size()==6);
+    for(const auto& absent:names){
+        nlvk::RayQueryDevice partial;
+        const char* missing=partial.load(support,[&](const char* name)->PFN_vkVoidFunction{return absent==name?nullptr:&rayQueryStub;});
+        CHECK(missing&&absent==missing);
+        CHECK(!partial.ready&&!partial.CreateAccelerationStructureKHR&&!partial.GetBufferDeviceAddress);
+    }
+}
+
 int main(int argc,char** argv){
+    rayQueryDecision();
+    rayQueryQueues();
+    rayQueryRequest();
+    rayQueryCreation();
+    rayQueryFunctions();
     wallBarrierScopes();
     mappedBlocks();
     gpuTimerSlots();

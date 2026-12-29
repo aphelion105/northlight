@@ -19,6 +19,7 @@
 #include "vulkan_effect_cache.h"
 #include "dynamic_depth_key.h"
 #include "wall_upload_barriers.h"
+#include "ray_query_device.h"
 #include <algorithm>
 #include <atomic>
 #include <condition_variable>
@@ -472,6 +473,7 @@ struct Device {
     PFN_vkSetDeviceLoaderData setDeviceLoaderData=nullptr;
     bool independentBlend=false;
     bool depth32Format=false;
+    nlvk::RayQueryDevice rayQuery;
 #define NL_MEMBER(name) PFN_vk##name name=nullptr;
     NL_DEVICE_FUNCS(NL_MEMBER)
     NL_DEVICE_EXTRA(NL_MEMBER)
@@ -1066,6 +1068,7 @@ template<class F> void blobDrawn(Device* dev,VkCommandBuffer cb,const BlobDraw& 
 }
 
 #include "pipeline_warmup_cache.inl"
+#include "ray_query_device.inl"
 
 VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical,const VkDeviceCreateInfo* info,const VkAllocationCallbacks* alloc,VkDevice* out){
     Instance* inst=instanceOf(physical);
@@ -1138,7 +1141,20 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical,const VkDe
             createInfo=&patchedInfo;
         }
     }
-    const VkResult r=create(physical,createInfo,alloc,out);
+    const nlvk::RayQuerySupport raySupport=rayQuerySupport(*inst,physical,*createInfo,nextI);
+    nlvk::RayQueryRequest rayRequest;
+    const char* rayRefusal=nlvk::rayQueryRefusal(raySupport);
+    if(!rayRefusal)rayRefusal=rayRequest.extend(*createInfo);
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+    // Building on the CPU is a feature hardly any driver has, so asking for it gets the whole request refused.
+    if(const char* fixture=getenv("NORTHLIGHT_TEST_RAY_QUERY");!rayRefusal&&fixture&&!std::strcmp(fixture,"refused"))
+        for(auto* s=static_cast<VkBaseOutStructure*>(const_cast<void*>(rayRequest.info().pNext));s;s=s->pNext)
+            if(s->sType==VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR)
+                reinterpret_cast<VkPhysicalDeviceAccelerationStructureFeaturesKHR*>(s)->accelerationStructureHostCommands=VK_TRUE;
+#endif
+    const nlvk::RayQueryCreate made=nlvk::createRayQueryDevice(*createInfo,rayRefusal?nullptr:&rayRequest.info(),out,
+        [&](const VkDeviceCreateInfo* request,VkDevice* device){return create(physical,request,alloc,device);});
+    const VkResult r=made.result;
     if(r!=VK_SUCCESS)return r;
     logf("X64 camera layout %s",NorthlightX64World::verifiedImage().vulkanDeviceVtable?"resolved":"unavailable");
     auto* dev=new Device;
@@ -1166,6 +1182,16 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical,const VkDe
     NL_DEVICE_FUNCS(NL_LOAD)
     NL_DEVICE_EXTRA(NL_LOAD)
 #undef NL_LOAD
+    if(made.refused!=VK_SUCCESS)rayRefusal=made.refused==VK_ERROR_FEATURE_NOT_PRESENT?"driver refused a feature":"driver refused an extension";
+    if(made.enabled)rayRefusal=dev->rayQuery.load(raySupport,[&](const char* name)->PFN_vkVoidFunction{
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+        if(const char* fixture=getenv("NORTHLIGHT_TEST_RAY_QUERY");fixture&&!std::strcmp(fixture,"missing-function")&&
+           !std::strcmp(name,"vkCmdBuildAccelerationStructuresKHR"))return nullptr;
+#endif
+        return nextD(*out,name);
+    });
+    if(raySupport.requested||NorthlightDiagnostics::enabled())
+        logf("GIRAYQUERY %s%s%s",dev->rayQuery.ready?"available":"off: ",made.enabled&&rayRefusal?"missing ":"",rayRefusal?rayRefusal:"");
     inst->GetPhysicalDeviceMemoryProperties(physical,&dev->memory);
     {std::lock_guard<std::mutex> g(dispatchLock);devices[key(*out)]=dev;}
     deviceEpoch.fetch_add(1,std::memory_order_release);

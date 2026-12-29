@@ -7,3 +7,5 @@
 - 3.1: scenes built with `GIFastBVH=0` stay on the CPU as a whole, because the median tree itself misses surfaces that the GPU finds.
 - 3.1: known limit: a ray within about .001 radians of a triangle's plane that also grazes its edge can pick another triangle (6 of 8.4 million rays aimed at edges, 0 of 700,000 recorded solver rays); closing it needs extra geometry on every edge.
 - 3.1: added a `ray-query` test requirement to `run_tests.py`, so a machine without the hardware reports SKIP.
+- 4.1: the opt-in is `NORTHLIGHT_VKLAYER_GI_RAY_QUERY=1`; the outcome is one `GIRAYQUERY` log line per device, printed when opted in or with `Diagnostics=1`. It has its own prefix because existing tests treat any `LOCALPROBEGI` line as probe GI running.
+- 4.1: a feature chain is only copied when a bit in it has to change, and only if every structure up to that one is in `deviceNodeSize` (the stock client's are); otherwise the normal device request is used.
