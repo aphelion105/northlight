@@ -400,19 +400,19 @@ with ThreadPoolExecutor(max_workers=5) as checks:
         checks.submit(check_tideglass_surface_controls, isolated_frame, fixture_dir, out / 'tideglass-surface-controls'),
         checks.submit(check_tideglass_surface_light, run_parallel, write_world_geometry, fixture_dir, out / 'tideglass-surface-light'),
         checks.submit(check_tideglass_caustics, run_parallel, write_world_geometry, fixture_dir, out / 'tideglass-caustics'),
-        checks.submit(check_tideglass_caustic_clouds, run_parallel, write_world_geometry, fixture_dir, out / 'tideglass-caustic-clouds'),
+        checks.submit(check_tideglass_caustic_clouds, run_parallel, write_world_geometry, fixture_dir, out / 'clouds'),
         checks.submit(check_tideglass_caustic_bounce, run_parallel, write_world_geometry, fixture_dir, out / 'tideglass-caustic-bounce'),
         checks.submit(check_tideglass_ripples, run, run_parallel, fixture_dir, out / 'tideglass-ripples'),
         checks.submit(check_tideglass_ground, run_parallel, write_world_geometry, fixture_dir, out / 'tideglass-ground'),
         checks.submit(check_tideglass_wetness, run_parallel, fixture_dir, out / 'tideglass-wetness'),
         checks.submit(check_tideglass_puddles, run_parallel, write_world_geometry, fixture_dir, out / 'tideglass-puddles'),
         checks.submit(check_tideglass_slime, run_parallel, write_world_geometry, fixture_dir, out / 'tideglass-slime'),
-        checks.submit(check_tideglass_reflection_scenery, run_parallel, write_world_geometry, fixture_dir, out / 'tideglass-reflection-scenery'),
+        checks.submit(check_tideglass_reflection_scenery, run_parallel, write_world_geometry, fixture_dir, out / 'scenery'),
         checks.submit(check_tideglass_reflection_sources, run_parallel, write_world_geometry, fixture_dir, out / 'tideglass-reflection-sources'),
         checks.submit(check_tideglass_reflected_fog_clouds, run_parallel, fixture_dir, out / 'tideglass-reflected-fog-clouds'),
         checks.submit(check_tideglass_reflection_sampling, run_parallel, write_world_geometry, fixture_dir, out / 'tideglass-reflection-sampling'),
-        checks.submit(check_tideglass_actor_reflections, run_parallel, write_world_geometry, receiver_archive, fixture_dir, out / 'tideglass-actor-reflections'),
-        checks.submit(check_tideglass_ship_reflections, run_parallel, write_world_geometry, receiver_archive, fixture_dir, out / 'tideglass-ship-reflections'),
+        checks.submit(check_tideglass_actor_reflections, run_parallel, write_world_geometry, receiver_archive, fixture_dir, out / 'actors'),
+        checks.submit(check_tideglass_ship_reflections, run_parallel, write_world_geometry, receiver_archive, fixture_dir, out / 'ships'),
     ]
     for check in pending:
         check.result()
