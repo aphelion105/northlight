@@ -107,7 +107,7 @@ int main(){
 source=source.replace('__GETTERS__','\n'.join(method(world,s) for s in (
     'unsigned blobShadowStrength()const','bool blobShadowsEnabled()const','bool actorShadowsEnabled()const')))
 source=source.replace('__PREDICATE__',method(renderer,'bool blobFilterActive()const'))
-output=fp.out()/'blob-shadow-toggle';output.mkdir(parents=True,exist_ok=True)
+output=fp.output_dir();output.mkdir(parents=True,exist_ok=True)
 cpp=output/'toggle.cpp';cpp.write_text(source,encoding='utf-8')
 for opt in ('-O0','-O2'):
     exe=output/('toggle-'+opt[1:]+'.exe')

@@ -16,7 +16,7 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--baseline-ref')
 parser.add_argument('--model', action='append', type=Path, default=[])
 args = parser.parse_args()
-out = fp.out()/'static-shadow-grouping'
+out = fp.output_dir()
 out.mkdir(parents=True, exist_ok=True)
 sources = [('current', [])]
 if args.baseline_ref:

@@ -5,7 +5,7 @@ from pathlib import Path
 import hashlib,json,subprocess,sys
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 import northlight_paths as fp
-out=fp.out()/"shared-static-preparation";out.mkdir(parents=True,exist_ok=True)
+out=fp.output_dir();out.mkdir(parents=True,exist_ok=True)
 models=[fp.world_cache()/"models"/(key+".fgs") for key in ("2ea94a11618b725ac3c52510584a9c07d816ec0254fbacb99ca85226e2fec973","71fa9df1ff2709956faebf9fada7cb6a1e46eb2833b092727f6e83e38c2b6cbd","ce84f4425c1fc8f1895785a840c96613823e818f07afe1d7262604fcf2033a17")]
 before={str(p):hashlib.sha256(p.read_bytes()).hexdigest() for p in models}
 exe=out/"shared-static.exe"

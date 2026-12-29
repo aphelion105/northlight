@@ -132,15 +132,28 @@ The runner probes prerequisites before lookup. Failures and timeouts invalidate
 old successes. Stale runs cannot publish entries.
 
 Each group lists explicit test names and the repository inputs they share.
+The `requires` set must match the driver's current tags. The `external` list
+identifies additional data such as Git control revisions, client files or
+directories, archive views, installed Python packages and optional captures.
 The runner always includes the individual driver and harness. It computes
 each group's source digest and each tool digest once per input snapshot.
-A trailing slash selects a directory tree. Wildcards match one path component. Include transitive inputs when adding or changing a test.
+A trailing slash selects a directory tree. Wildcards match one path component.
+The special pattern `**` covers the entire repository snapshot. Use a narrower
+group when the complete dependency list is known. A `disk:` entry also
+checks ignored files used by tests that scan directories directly. Include transitive inputs when adding or changing a test.
 Leave tests with unknown dependencies, GPU work, timing or shared builds out
 of the manifest. An unavailable input or unsupported rule forces execution.
 
-The key includes the Python environment and platform. Zig entries hash
-the compiler on Windows and run fresh on other hosts where drivers may
-select a host compiler. Synthetic archive tests hash StormLib.
+The key includes the Python environment, platform and local configuration.
+Zig drivers on Windows include the compiler and selected architecture.
+Linux host C++ tests include the compiler, linker, runtime libraries and
+header search directories. Unsupported platforms and compiler overrides
+force execution. The DXVK engine name test uses simulated Vulkan calls
+and still requires the live prerequisite probe.
+Synthetic archive tests hash StormLib. Client archive tests include patch-Z,
+locale and legacy file membership. Archive contents are shared across
+lookups within a snapshot. A hit reflects inputs at lookup time.
+Tests with conditional unittest skips do not publish results.
 The art test hashes both ordered MPQ views, StormLib, fog tiles, emitter data
 and the creature cache. Checking
 this key reads the archive bytes even when file sizes and timestamps match.

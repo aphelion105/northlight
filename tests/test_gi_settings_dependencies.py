@@ -67,7 +67,7 @@ int main(){unsigned qualityCases=0,profileCases=0;
  std::cout<<"PASS GI settings invalidation: qualityKeys="<<qualityCases<<" profileFields="<<profileCases<<" noOpHDR=1000 pendingPreserved=1 equalFallbackZones=2 GIReactivation=1 dynamicActorRemoval=1\n";
 }
 '''
-out=fp.out()/'gi-settings-dependencies';out.mkdir(parents=True,exist_ok=True)
+out=fp.output_dir();out.mkdir(parents=True,exist_ok=True)
 (out/'dependencies.cpp').write_bytes((fixture+body).encode())
 for label,flags in [('O2',['-O2']),('debug',['-O0','-g'])]:
     exe=out/(label+'.exe')

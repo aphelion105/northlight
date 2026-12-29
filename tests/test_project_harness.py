@@ -120,8 +120,18 @@ class ResultCacheContracts(unittest.TestCase):
         with contextlib.ExitStack() as stack:
             # Exercise every key on all hosts without probing a compiler or client.
             stack.enter_context(mock.patch.object(sys, 'platform', 'win32'))
+            stack.enter_context(mock.patch.dict(os.environ, CPATH='', CPLUS_INCLUDE_PATH='', C_INCLUDE_PATH='',
+                                                ZIG_LIB_DIR='', GCC_EXEC_PREFIX='', COMPILER_PATH='',
+                                                LIBRARY_PATH='', LD_PRELOAD=''))
             stack.enter_context(mock.patch.object(cache.platform, 'platform', return_value='test'))
-            stack.enter_context(mock.patch.object(cache, 'art_inputs', return_value='client'))
+            real_external = cache.Inputs.external
+
+            def external(self, name):
+                return real_external(self, name) if name in ('zig', 'stormlib') else name
+
+            stack.enter_context(mock.patch.object(cache.Inputs, 'external', external))
+            stack.enter_context(mock.patch.object(fp, 'test_arch', return_value='x86'))
+            stack.enter_context(mock.patch.object(fp, 'LOCAL_INI', fp.REPO / 'unused-config'))
             stack.enter_context(mock.patch.object(fp, 'zig', return_value=fp.REPO / 'zig'))
             stack.enter_context(mock.patch.object(fp, 'stormlib', return_value=fp.REPO / 'stormlib'))
             files = stack.enter_context(mock.patch.object(cache, 'file_digest', return_value='binary'))
@@ -131,8 +141,41 @@ class ResultCacheContracts(unittest.TestCase):
                     script = drivers[name]
                     requires, flags = runner.tags(script)
                     self.assertLessEqual(flags, {'slow'})
-                    self.assertIsNotNone(inputs.key(script, requires))
+                    with mock.patch.object(sys, 'platform', 'linux' if 'cxx' in requires else 'win32'):
+                        self.assertIsNotNone(inputs.key(script, requires))
             self.assertEqual(files.call_count, 2)  # One digest per shared binary.
+
+    def test_disk_scan_and_git_reference_inputs_are_checked(self):
+        cache = runner.result_cache
+        with tempfile.TemporaryDirectory() as root, mock.patch.object(fp, 'REPO', Path(root)):
+            source = Path(root) / 'src'
+            source.mkdir()
+            previous = cache.Inputs({}).external('disk:src')
+            (source / 'ignored.h').write_bytes(b'ignored header')
+            self.assertNotEqual(previous, cache.Inputs({}).external('disk:src'))
+            with mock.patch.object(subprocess, 'check_output', return_value=b'abc') as command:
+                self.assertEqual('abc', cache.Inputs({}).external('git:1404591:src/file.h'))
+                self.assertIn('1404591:src/file.h', command.call_args.args[0])
+            with self.assertRaises(ValueError):
+                cache.Inputs({}).external('git:--help')
+
+    def test_active_patch_changes_the_client_key_but_not_the_art_view(self):
+        cache = runner.result_cache
+        with tempfile.TemporaryDirectory() as root, mock.patch.object(fp, 'client_root', return_value=Path(root)):
+            client = Path(root)
+            data = client / 'Data'
+            (data / 'enUS').mkdir(parents=True)
+            (data / 'enUS/locale-enUS.MPQ').write_bytes(b'locale')
+            (data / 'common.MPQ').write_bytes(b'common')
+            with mock.patch('mpq.Archive'), mock.patch.object(cache, 'file_digest', wraps=cache.file_digest) as read:
+                initial = cache.Inputs({})
+                active = initial.external('archives')
+                art = initial.external('art')
+                self.assertEqual(read.call_count, 2)
+                (data / 'patch-Z.MPQ').write_bytes(b'new')
+                updated = cache.Inputs({})
+                self.assertNotEqual(active, updated.external('archives'))
+                self.assertEqual(art, updated.external('art'))
 
     def test_only_affected_groups_change_when_a_source_changes(self):
         cache = runner.result_cache
@@ -756,6 +799,21 @@ class ProjectHarness(unittest.TestCase):
         self.run.return_value.returncode = 0
         with mock.patch.object(runner, 'git_state', side_effect=[{'commit': 'abc'}, {'commit': 'def'}]):
             self.assertEqual(self.invoke_automatic('--discard-passed', expected=1)['status'], 'STALE')
+        self.assertEqual(self.invoke_automatic('--discard-passed')['status'], 'PASS')
+        self.assertEqual(self.run.call_count, 3)
+
+    def test_skipped_cases_and_changed_external_data_never_populate_cache(self):
+        key = self.mock_result_key()
+        key.side_effect = ['a' * 64, 'b' * 64]
+        self.invoke_automatic('--discard-passed')
+        key.side_effect = None
+        def skipped(*args, **kwargs):
+            kwargs['stdout'].write(b'OK (skipped=1)')
+            kwargs['stdout'].flush()
+            return subprocess.CompletedProcess([], 0)
+        self.run.side_effect = skipped
+        self.invoke_automatic('--discard-passed')
+        self.run.side_effect = None
         self.assertEqual(self.invoke_automatic('--discard-passed')['status'], 'PASS')
         self.assertEqual(self.run.call_count, 3)
 

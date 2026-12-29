@@ -584,7 +584,7 @@ def run_tests(argv, cleanup):
                     r = execute(prefix + [sys.executable, '-u', str(t)], cwd=fp.TESTS, env=env,
                                        stdout=output, stderr=subprocess.STDOUT, timeout=args.timeout)
                 status = 'PASS' if r.returncode == 0 else 'FAIL'
-                if digest and status == 'PASS' and result_cache.complete(t, folder):
+                if digest and status == 'PASS' and not result_cache.skipped_cases(log) and result_cache.complete(t, folder):
                     with builds_lock:
                         pending[t.name] = digest
             except subprocess.TimeoutExpired:
