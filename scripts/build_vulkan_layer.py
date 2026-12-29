@@ -1554,6 +1554,7 @@ float4 main(float4 raster : SV_Position) : SV_Target0
                  northlight_paths.SRC / 'vklayer' / 'tideglass_cloud_reach.hlsli',
                  northlight_paths.SRC / 'vklayer' / 'tideglass_caustics.hlsl',
                  northlight_paths.SRC / 'vklayer' / 'tideglass_caustic_bounce.hlsl',
+                 northlight_paths.SRC / 'vklayer' / 'tideglass_shore_swash.hlsl',
                  northlight_paths.SRC / 'vklayer' / 'tideglass_reflection_resolve.hlsl',
                  northlight_paths.SRC / 'vklayer' / 'tideglass_static_mirror.hlsli',
                  northlight_paths.SRC / 'vklayer' / 'tideglass_underwater_mirror.hlsl',
@@ -1566,6 +1567,8 @@ float4 main(float4 raster : SV_Position) : SV_Target0
     compile_tideglass_fragment(tool, generated, water / 'tideglass_cloud_rays.hlsl', 'tideglass_cloud_rays')
     compile_tideglass_fragment(tool, generated, water / 'tideglass_caustics.hlsl', 'tideglass_caustics')
     compile_tideglass_fragment(tool, generated, water / 'tideglass_caustic_bounce.hlsl', 'tideglass_caustic_bounce')
+    compile_tideglass_fragment(tool, generated, water / 'tideglass_shore_swash.hlsl', 'tideglass_shore_swash',
+                               defines=('NORTHLIGHT_VKLAYER_SHORE_EDGE=1',))
     caustic_visibility = water / 'tideglass_caustic_visibility.hlsl'
     caustic_visibility.write_text('#define CAUSTIC_VISIBILITY 1\n#include "tideglass_caustics.hlsl"\n', encoding='utf-8')
     compile_tideglass_fragment(tool, generated, caustic_visibility, 'tideglass_caustic_visibility')

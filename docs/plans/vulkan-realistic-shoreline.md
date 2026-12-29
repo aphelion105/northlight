@@ -179,7 +179,7 @@ Per `.agents/docs/testing-rules.md` and `AGENTS.md`:
 - *Depends on* Group 1
 - *Try it* Run `python scripts/run_tests.py --agent --discard-passed test_vklayer_gpu_water.py`, or launch the x64 Vulkan client on a sandy beach (Westfall, Stranglethorn, Tanaris, or Darkshore) to watch waves advance onto dry sand and leave a dark, glossy wet-sand band as they drain.
 
-- [ ] **2.1 Add the dry-beach swash shader and Vulkan host pass** — Execution Order step 3; Part 2 (Files, Pass Placement, Shader Logic)
+- [x] **2.1 Add the dry-beach swash shader and Vulkan host pass** — Execution Order step 3; Part 2 (Files, Pass Placement, Shader Logic)
   - *Done when* `src/vklayer/tideglass_shore_swash.hlsl` and `src/vklayer/tideglass_shore_swash.inl` are added and compiled in `scripts/build_vulkan_layer.py` with `-DNORTHLIGHT_VKLAYER_SHORE_EDGE=1`, `drawTideglassShoreSwash` is wired in `vk_layer_northlight.cpp` after `drawTideglassCausticBounce` and before `drawTideglassPuddles` gated on `drawTideglassSurface` success with `NORTHLIGHT_TIDEGLASS_SHORE_SWASH_PASS` recorded, and `scripts/check_layout.py` and `scripts/build_vulkan_layer.py` (`--spirv-val`) pass.
   - *Commit* `Add Vulkan dry-beach swash shader and host pass`
 

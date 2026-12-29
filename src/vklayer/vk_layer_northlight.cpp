@@ -3809,6 +3809,7 @@ ReplayStats replayMasks(Device* dev,VkCommandBuffer cb,const std::vector<VkComma
 #include "tideglass_caustics.inl"
 #include "tideglass_slime.inl"
 #include "tideglass_puddles.inl"
+#include "tideglass_shore_swash.inl"
 #include "tideglass_liquid_medium.inl"
 #include "tideglass_caustic_bounce.inl"
 #include "tideglass_magma_receiver.inl"
@@ -5336,6 +5337,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         bool eligible=false;
         bool enabled=false;
         bool surfaceDrawn=false;
+        bool swashDrawn=false;
         const HostTarget* opaqueActor=nullptr;
         const HostTarget* opaqueTerrain=nullptr;
         const HostTarget* visibleTerrain=nullptr;
@@ -5560,6 +5562,8 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         cloudLight=skyCloudLight(dev,cb,*f,state,s,skyFrame,cloudSeconds);
     if(causticLight)drawTideglassCaustics(dev,cb,*f,state,skyFrame,surfaceViewport,*causticLight,*effect,sunShadows,cloudLight);
     if(causticBounce&&sunMaps)drawTideglassCausticBounce(dev,cb,*f,state,s,skyFrame,ground,*water,*effect,sunShadows,storm,cloudLight);
+    if(shoreSwash.enabled&&shoreSwash.surfaceDrawn&&!r.broken&&!r.missing)
+        shoreSwash.swashDrawn=drawTideglassShoreSwash(dev,cb,*f,state,s,ground,shoreSwash.visibleActor,shoreSwash.visibleTerrain,*water,*effect,skyFrame,storm);
     // After the light and shade on the ground, as a puddle mirrors the sky. Before the fog that covers both.
     if(puddles)drawTideglassPuddles(dev,cb,*f,state,s,ground,r.broken||r.missing?nullptr:actorMask,*water,*effect,skyFrame,storm);
     shotStage(2);
