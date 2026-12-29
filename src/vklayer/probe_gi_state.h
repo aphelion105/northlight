@@ -137,10 +137,14 @@ struct ProbeGi {
     std::vector<V> roots;
     void clearRoots(){rootsMap.clear();roots.clear();rootsAt={};}
 
-    ~ProbeGi(){
+    // The solver owns Vulkan objects, so it has to end before the device does.
+    void stopSolver(){
         {std::lock_guard<std::mutex> lock(mutex);stopping=true;stopFlag.store(true);}
         wake.notify_all();
         if(thread.joinable())thread.join();
+    }
+    ~ProbeGi(){
+        stopSolver();
         {std::lock_guard<std::mutex> lock(pack.mutex);pack.stopping=true;}
         pack.wake.notify_all();
         if(pack.thread.joinable())pack.thread.join();

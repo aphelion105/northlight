@@ -9,3 +9,8 @@
 - 3.1: added a `ray-query` test requirement to `run_tests.py`, so a machine without the hardware reports SKIP.
 - 4.1: the opt-in is `NORTHLIGHT_VKLAYER_GI_RAY_QUERY=1`; the outcome is one `GIRAYQUERY` log line per device, printed when opted in or with `Diagnostics=1`. It has its own prefix because existing tests treat any `LOCALPROBEGI` line as probe GI running.
 - 4.1: a feature chain is only copied when a bit in it has to change, and only if every structure up to that one is in `deviceNodeSize` (the stock client's are); otherwise the normal device request is used.
+- 5.1: `ProbeIndex` allocates and uploads everything and holds the filled-in build infos, but nothing records the builds yet; that belongs to 5.3 (Submission). The ray and result buffers (32,768 rays) are counted in the budget and are also left for 5.3 to allocate.
+- 5.1: the budget is the smaller of 256 MiB and an eighth of the largest video memory heap. Triangles plus index took 24 MiB (Goldshire) to 132 MiB (Dalaran), before scratch memory, at the default crop. A refused geometry revision is not tried again.
+- 5.1: the index is prepared after the nearest eight probes are solved, because preparing it took up to 94 ms (Dalaran) and would delay the first lighting.
+- 5.1: the solver thread owns the index, so `hostDeviceGone` now stops that thread before the device is destroyed. 5.3 has to keep a submitted index alive through its `shared_ptr` until the fence signals, and release it before that point.
+- 5.1: index results are logged as `GIRAYINDEX`, because the 4.1 test expects exactly one `GIRAYQUERY` line per device.

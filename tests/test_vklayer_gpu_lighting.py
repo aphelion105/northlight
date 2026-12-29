@@ -1089,7 +1089,7 @@ point_options = dict(probe_options, directory=probe_lamp_layer, catalogue_lamps=
 dyn_options = dict(directory=probe_lamp_layer, haze_scene='static-sun-actor', ao_strength=0, haze=0,
                    static_shadows=0, extra_frames=8)
 
-ray_query_fixtures = ['', 'unsupported', 'missing-function']
+ray_query_fixtures = ['', 'unsupported', 'missing-function', 'no-budget']
 if not os.environ.get(vk_validation.KNOB):   # validation reports the feature this one asks for on purpose
     ray_query_fixtures.append('refused')
 
@@ -1140,7 +1140,7 @@ assert no_cache_log.count('LOCALPROBEGI geometry missing map=Kalimdor') == 1, no
 print('missing world cache: one LOCALLIGHTS and one LOCALPROBEGI line for the map')
 
 # Ray query support is optional: whatever the device answers, it starts and probe GI looks the same.
-assert 'GIRAYQUERY off: not requested' in probe_log, probe_log[-1500:]
+assert 'GIRAYQUERY off: not requested' in probe_log and 'GIRAYINDEX' not in probe_log, probe_log[-1500:]
 ray_query_reasons = {}
 for fixture, static_run, actor_run in zip(ray_query_fixtures, ray_query_runs[::2], ray_query_runs[1::2]):
     reasons = [re.findall(r'GIRAYQUERY (.+)', log) for _, log in (static_run, actor_run)]
@@ -1148,6 +1148,11 @@ for fixture, static_run, actor_run in zip(ray_query_fixtures, ray_query_runs[::2
     ray_query_reasons[fixture] = reasons[0][0].strip()
     assert all('LOCALPROBEGI active map=Kalimdor' in log for _, log in (static_run, actor_run)), fixture
     assert static_run[0] == lit, f'ray query case "{fixture}" changed probe GI'
+    # One triangle index per geometry, and only on a device that can use it.
+    for _, log in (static_run, actor_run):
+        indexes = re.findall(r'GIRAYINDEX revision=(\d+) (prepared|on the CPU: over the memory budget)', log)
+        assert log.count('GIRAYINDEX') == len(indexes) == (reasons[0][0].strip() == 'available'), (fixture, log[-1500:])
+        assert indexes in ([], [('1', 'on the CPU: over the memory budget' if fixture == 'no-budget' else 'prepared')]), (fixture, indexes)
 if ray_query_reasons[''] == 'available':
     assert ray_query_reasons['unsupported'] == 'off: no rayQuery feature', ray_query_reasons
     assert ray_query_reasons['missing-function'] == 'off: missing vkCmdBuildAccelerationStructuresKHR', ray_query_reasons

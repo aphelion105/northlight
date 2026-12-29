@@ -1480,6 +1480,7 @@ void hostDeviceGone(Device* dev){
     hostFreeImage(dev,host.tideglassSky.sky);hostFreeImage(dev,host.tideglassSky.update);
     for(auto& image:host.sunFarHistory)hostFreeImage(dev,image);
     host.magmaPatterns.reset();
+    dev->probeGi.stopSolver();
     probeGiFree(dev);
     {
         auto& cubes=dev->pointCubes;

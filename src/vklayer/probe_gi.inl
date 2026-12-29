@@ -15,7 +15,8 @@ bool measureEnabled(){
 
 // Solver-thread state: geometry, the shared solve caches and the pool.
 struct Worker {
-    unsigned cancellations=0,geometryReplacements=0;   // since the layer started
+    Device* dev=nullptr;
+    unsigned cancellations=0;   // since the layer started
     nlvk::ProbeGi::Request measured;                   // the last solved request, with its arrival tag as solved
     uint64_t measuredGeneration=0;                     // `generation` it was solved under
     std::filesystem::path cacheRoot;
@@ -24,6 +25,8 @@ struct Worker {
     NorthlightGI::BVH geometry;
     nlvk::ProbeGi::Request geometrySource;
     bool haveGeometry=false;
+    uint64_t geometryRevision=0;   // counts the geometries installed, 0 before the first
+    nlvk::ProbeIndexSlot<Device> index;   // GPU copy of `geometry`, when the device can trace it
     std::string missingMap;   // the map whose missing geometry was logged (once per map)
     std::unique_ptr<NorthlightLocalLights::Cache> lights;
     NorthlightGI::ProbeCache probeCache;
@@ -72,14 +75,31 @@ bool loadGeometry(Worker& w,const nlvk::ProbeGi::Request& request,std::atomic<bo
                                request.fast,w.sources.provider(),revision)||geometry.scene().triangles.empty())return false;
     // A retry can reuse the new geometry even if preparing its lighting throws.
     // Invalidate the old solve before publishing the replacement crop.
-    if(w.haveGeometry)++w.geometryReplacements;
     w.haveGeometry=false;
     w.preparedRays=0;
     w.relight.reset();w.visibility.reset();
     w.geometrySource=request;
     w.geometry=std::move(geometry);
+    ++w.geometryRevision;
     w.haveGeometry=true;
     return true;
+}
+
+// Lighting-only changes keep the revision, so they reuse the index.
+void updateIndex(Worker& w){
+    VkDeviceSize budget=nlvk::probeIndexBudget(w.dev->memory);
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+    if(const char* fixture=getenv("NORTHLIGHT_TEST_RAY_QUERY");fixture&&!std::strcmp(fixture,"no-budget"))budget=0;
+#endif
+    const auto start=nlvk::FramePacing::nowNs();
+    if(!w.index.update(w.dev,w.geometry,w.geometryRevision,budget))return;
+    const unsigned long long revision=w.geometryRevision;
+    if(!w.index.index){logf("GIRAYINDEX revision=%llu on the CPU: %s",revision,w.index.refusal);return;}
+    const auto& memory=w.index.index->memory;
+    const auto mb=[](VkDeviceSize bytes){return double(bytes)/1048576.;};
+    logf("GIRAYINDEX revision=%llu prepared triangles=%u input=%.1f index=%.1f scratch=%.1f total=%.1f MB in %.1f ms",revision,
+         w.index.index->bottomRanges[0].primitiveCount,mb(memory.input),mb(memory.index),mb(memory.scratch),mb(memory.total()),
+         double(nlvk::FramePacing::nowNs()-start)/1e6);
 }
 
 // One request, solved the way D3D9's worker solves the static grid. Returns false when the geometry is unavailable (retry later).
@@ -207,13 +227,14 @@ bool solve(nlvk::ProbeGi& gi,Worker& w,const nlvk::ProbeGi::Request& r,std::atom
              (unsigned long long)(newProbes>traced?newProbes-traced:0),(unsigned long long)totals.eligibleRays.load(),
              double(nlvk::FramePacing::nowNs()-passStart)/1e6,(unsigned long long)totals.probes[1].load(),average(1),
              totals.probes[1]?double(totals.hitNs)/1e6/double(totals.probes[1]):0.,
-             (unsigned long long)totals.probes[0].load(),average(0),w.cancellations,w.geometryReplacements);
+             (unsigned long long)totals.probes[0].load(),average(0),w.cancellations,unsigned(w.geometryRevision-1));
     };
     solveProbePass(w.pool.get(),w.probeCache,origin,order,solveStatic,
         [&](unsigned cursor){
             totals.timing.store((cursor/8)%2==0,std::memory_order_relaxed);
             if(superseded()){cancelled=true;return false;}
             if(const auto now=GetTickCount64();now-lastPublish>=250){publish(false,w.coarse.atlas(r.map));lastPublish=now;}
+            if(cursor)updateIndex(w);   // the nearest group goes first, so lighting is not held up
             return true;
         },
         [](Vec3){},   // a window position outside the grid has no probe: skipped
@@ -246,7 +267,9 @@ bool solve(nlvk::ProbeGi& gi,Worker& w,const nlvk::ProbeGi::Request& r,std::atom
     return true;
 }
 
-void run(nlvk::ProbeGi* gi,std::filesystem::path cacheRoot,std::atomic<bool>* stop){
+void run(Device* dev,std::filesystem::path cacheRoot){
+    auto* gi=&dev->probeGi;
+    auto* stop=&gi->stopFlag;
     SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_BELOW_NORMAL);
     std::unique_ptr<Worker> worker;
     for(;;){
@@ -265,6 +288,7 @@ void run(nlvk::ProbeGi* gi,std::filesystem::path cacheRoot,std::atomic<bool>* st
             // allocation follows the same interruptible retry as a solve.
             if(!worker){
                 auto next=std::make_unique<Worker>();
+                next->dev=dev;
                 next->cacheRoot=cacheRoot;
                 next->lights=std::make_unique<NorthlightLocalLights::Cache>(NorthlightFiles::pathUtf8(cacheRoot/"lights"));
                 worker=std::move(next);
@@ -334,7 +358,7 @@ void probeGiRequest(Device* dev,const nlvk::FrameState& state,const nlvk::AoSett
     if(!gi.thread.joinable()){
         try{
             const auto root=std::filesystem::path(layerDir).parent_path()/"world-cache";
-            gi.thread=std::thread(probegi::run,&gi,root,&gi.stopFlag);
+            gi.thread=std::thread(probegi::run,dev,root);
         }catch(const std::exception&){return;}   // No submission yet. Retry on the next request.
     }
     const bool solveInFlight=gi.pending||gi.solving.load(std::memory_order_relaxed);

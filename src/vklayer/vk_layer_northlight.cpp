@@ -206,6 +206,7 @@
 #include "../world/composite_distance.h"
 #include "receiver_marks_state.h"
 #include "probe_gi_state.h"
+#include "probe_index.h"
 #include "native_shadow_state.h"
 #include "../world/native_shadow_x64.h"
 #include "static_sun_cascades.h"

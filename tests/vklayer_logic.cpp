@@ -4,6 +4,7 @@
 #include "dynamic_depth_key.h"
 #include "wall_upload_barriers.h"
 #include "ray_query_device.h"
+#include "probe_index.h"
 #include "effect_row_reuse.h"
 #include "shared_quality.h"
 #include "liquid_texture_identity.h"
@@ -4020,12 +4021,162 @@ static void rayQueryFunctions(){
     }
 }
 
+// A device that hands out real host memory and counts what is alive.
+struct IndexDevice {
+    static inline int buffers=0,memories=0,levels=0,allocations=0,failAllocation=-1;
+    static inline VkDeviceSize scale=1;
+    static inline std::vector<uint8_t> mapped;
+    static inline std::vector<VkDeviceSize> bufferBytes;
+    VkDevice handle=VK_NULL_HANDLE;
+    nlvk::RayQueryDevice rayQuery;
+    VkPhysicalDeviceMemoryProperties memory{};
+    static uint64_t next(){static uint64_t id=0;return ++id;}
+    static VKAPI_ATTR VkResult VKAPI_CALL CreateBuffer(VkDevice,const VkBufferCreateInfo* info,const VkAllocationCallbacks*,VkBuffer* out){
+        CHECK(info->size&&(info->usage&VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT));
+        ++buffers;bufferBytes.push_back(info->size);*out=reinterpret_cast<VkBuffer>(uintptr_t(bufferBytes.size()));return VK_SUCCESS;
+    }
+    static VKAPI_ATTR void VKAPI_CALL DestroyBuffer(VkDevice,VkBuffer,const VkAllocationCallbacks*){--buffers;}
+    static VKAPI_ATTR void VKAPI_CALL GetBufferMemoryRequirements(VkDevice,VkBuffer b,VkMemoryRequirements* out){
+        *out={bufferBytes[size_t(reinterpret_cast<uintptr_t>(b))-1],256,3};
+    }
+    static VKAPI_ATTR VkResult VKAPI_CALL AllocateMemory(VkDevice,const VkMemoryAllocateInfo* info,const VkAllocationCallbacks*,VkDeviceMemory* out){
+        if(allocations++==failAllocation)return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+        if(info->memoryTypeIndex==1)mapped.assign(size_t(info->allocationSize),0);
+        ++memories;*out=reinterpret_cast<VkDeviceMemory>(uintptr_t(next()));return VK_SUCCESS;
+    }
+    static VKAPI_ATTR void VKAPI_CALL FreeMemory(VkDevice,VkDeviceMemory,const VkAllocationCallbacks*){--memories;}
+    static VKAPI_ATTR VkResult VKAPI_CALL BindBufferMemory(VkDevice,VkBuffer,VkDeviceMemory,VkDeviceSize){return VK_SUCCESS;}
+    static VKAPI_ATTR VkResult VKAPI_CALL MapMemory(VkDevice,VkDeviceMemory,VkDeviceSize,VkDeviceSize,VkMemoryMapFlags,void** out){*out=mapped.data();return VK_SUCCESS;}
+    static VKAPI_ATTR void VKAPI_CALL UnmapMemory(VkDevice,VkDeviceMemory){}
+
+    static VKAPI_ATTR VkResult VKAPI_CALL createLevel(VkDevice,const VkAccelerationStructureCreateInfoKHR* info,const VkAllocationCallbacks*,VkAccelerationStructureKHR* out){
+        CHECK(info->offset%256==0&&info->offset+info->size<=bufferBytes[size_t(reinterpret_cast<uintptr_t>(info->buffer))-1]);
+        ++levels;*out=reinterpret_cast<VkAccelerationStructureKHR>(uintptr_t(next()));return VK_SUCCESS;
+    }
+    static VKAPI_ATTR void VKAPI_CALL destroyLevel(VkDevice,VkAccelerationStructureKHR,const VkAllocationCallbacks*){--levels;}
+    static VKAPI_ATTR void VKAPI_CALL levelSizes(VkDevice,VkAccelerationStructureBuildTypeKHR,const VkAccelerationStructureBuildGeometryInfoKHR* info,
+                                                 const uint32_t* counts,VkAccelerationStructureBuildSizesInfoKHR* out){
+        VkDeviceSize triangles=0;
+        for(uint32_t i=0;i<info->geometryCount;++i)triangles+=counts[i];
+        out->accelerationStructureSize=(triangles*100+1)*scale;out->buildScratchSize=triangles*50*scale;
+    }
+    static VKAPI_ATTR VkDeviceAddress VKAPI_CALL levelAddress(VkDevice,const VkAccelerationStructureDeviceAddressInfoKHR*){return 0x5000;}
+    static VKAPI_ATTR VkDeviceAddress VKAPI_CALL bufferAddress(VkDevice,const VkBufferDeviceAddressInfo* info){
+        return VkDeviceAddress(reinterpret_cast<uintptr_t>(info->buffer))*0x100000+16;
+    }
+
+    IndexDevice(){
+        rayQuery.ready=true;rayQuery.maxPrimitives=1000;rayQuery.scratchAlignment=128;
+        rayQuery.CreateAccelerationStructureKHR=createLevel;rayQuery.DestroyAccelerationStructureKHR=destroyLevel;
+        rayQuery.GetAccelerationStructureBuildSizesKHR=levelSizes;rayQuery.GetAccelerationStructureDeviceAddressKHR=levelAddress;
+        rayQuery.GetBufferDeviceAddress=bufferAddress;
+        memory.memoryTypeCount=2;
+        memory.memoryTypes[0].propertyFlags=VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+        memory.memoryTypes[1].propertyFlags=VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+        allocations=0;failAllocation=-1;scale=1;
+    }
+    static bool empty(){return !buffers&&!memories&&!levels;}
+};
+
+static NorthlightGI::BVH indexScene(bool fast,bool needle,float reach=32){
+    NorthlightGI::WorldScene s;
+    s.materials.emplace_back();
+    s.vertices.push_back({{-32,-32,0},{0,0,1},0,0});s.vertices.push_back({{reach,-32,0},{0,0,1},1,0});
+    s.vertices.push_back({{32,32,0},{0,0,1},1,1});s.vertices.push_back({{-32,32,0},{0,0,1},0,1});
+    s.vertices.push_back({{0,-31.9f,0},{0,0,1},0,1});
+    s.triangles.push_back({0,1,2,0});s.triangles.push_back({0,2,3,0});
+    if(needle)s.triangles.push_back({0,1,4,0});
+    NorthlightGI::BVH bvh;std::string error;
+    CHECK(bvh.build(std::move(s),error,fast));
+    return bvh;
+}
+
+static void probeIndex(){
+    constexpr VkDeviceSize plenty=nlvk::ProbeIndexBudget;
+    const auto plain=indexScene(true,false),mixed=indexScene(true,true);
+    {
+        IndexDevice dev;
+        nlvk::ProbeIndexSlot<IndexDevice> slot;
+        CHECK(slot.update(&dev,plain,1,plenty)&&slot.index&&!slot.refusal);
+        const auto* first=slot.index.get();
+        CHECK(first->bottomBuild.geometryCount==1&&first->bottomRanges[0].primitiveCount==2&&first->topRange.primitiveCount==1);
+        CHECK(first->scene.positions.empty()&&first->scene.alwaysOpaque.size()==1);
+        const int allocated=IndexDevice::allocations;
+        // The same geometry under new lighting.
+        CHECK(!slot.update(&dev,plain,1,plenty)&&slot.index.get()==first&&IndexDevice::allocations==allocated);
+
+        CHECK(slot.update(&dev,mixed,2,plenty)&&slot.index);
+        const auto& index=*slot.index;
+        CHECK(index.bottomBuild.geometryCount==2&&index.bottomRanges[0].primitiveCount==3&&index.bottomRanges[1].primitiveCount==1);
+        CHECK(IndexDevice::buffers==3&&IndexDevice::memories==3&&IndexDevice::levels==2);
+        CHECK(index.memory.input==64+4*36&&index.memory.rays==512*64*32&&index.memory.readback==512*64*8);
+        CHECK(index.memory.total()==index.memory.input+index.memory.index+index.memory.scratch+index.memory.rays+index.memory.readback);
+        const auto* g=index.bottomBuild.pGeometries;
+        CHECK((g[0].flags&VK_GEOMETRY_OPAQUE_BIT_KHR)&&!(g[1].flags&VK_GEOMETRY_OPAQUE_BIT_KHR));
+        CHECK(g[1].geometry.triangles.vertexData.deviceAddress==g[0].geometry.triangles.vertexData.deviceAddress+3*36);
+        CHECK(index.topBuild.pGeometries->geometry.instances.data.deviceAddress+64==g[0].geometry.triangles.vertexData.deviceAddress);
+        CHECK(index.bottomBuild.scratchData.deviceAddress%128==0&&index.bottomBuild.dstAccelerationStructure==index.bottom);
+        VkAccelerationStructureInstanceKHR instance;
+        std::memcpy(&instance,IndexDevice::mapped.data(),sizeof instance);
+        CHECK(instance.accelerationStructureReference==0x5000&&instance.mask==0xff&&instance.transform.matrix[2][2]==1);
+        nlvk::ProbeHitScene expected;
+        CHECK(nlvk::prepareProbeHitScene(mixed,expected));
+        CHECK(!std::memcmp(IndexDevice::mapped.data()+64,expected.positions.data(),3*36));
+        CHECK(!std::memcmp(IndexDevice::mapped.data()+64+3*36,expected.needles.data(),36));
+
+        // Exactly enough memory is accepted, one byte less is not. A refused geometry is not tried again.
+        const VkDeviceSize need=index.memory.total();
+        CHECK(slot.update(&dev,mixed,3,need)&&slot.index);
+        CHECK(slot.update(&dev,mixed,4,need-1)&&!slot.index&&slot.refusal&&IndexDevice::empty());
+        CHECK(!slot.update(&dev,mixed,4,plenty)&&!slot.index);
+        CHECK(slot.update(&dev,mixed,5,plenty)&&slot.index&&!slot.refusal);
+    }
+    CHECK(IndexDevice::empty());
+    const auto refused=[&](IndexDevice& dev,const NorthlightGI::BVH& bvh,const char* reason){
+        nlvk::ProbeIndexSlot<IndexDevice> slot;
+        CHECK(slot.update(&dev,bvh,1,plenty)&&!slot.index&&slot.refusal&&!std::strcmp(slot.refusal,reason));
+        CHECK(IndexDevice::empty());
+    };
+    {
+        IndexDevice dev;
+        refused(dev,indexScene(false,false),"scene can't be searched on the GPU");
+        refused(dev,indexScene(true,false,5000),"scene can't be searched on the GPU");
+        CHECK(!IndexDevice::allocations);
+        // The needle counts twice: it is in both geometries.
+        dev.rayQuery.maxPrimitives=3;
+        refused(dev,mixed,"too many triangles for this device");
+        IndexDevice::scale=plenty/100;
+        refused(dev,plain,"over the memory budget");
+        CHECK(!IndexDevice::allocations);
+    }
+    for(int failing=0;failing<3;++failing){
+        IndexDevice dev;
+        IndexDevice::failAllocation=failing;
+        refused(dev,plain,"allocation failed");
+    }
+    {
+        IndexDevice dev;
+        dev.rayQuery.ready=false;
+        nlvk::ProbeIndexSlot<IndexDevice> slot;
+        CHECK(!slot.update(&dev,plain,1,plenty)&&!slot.index&&!IndexDevice::allocations&&!IndexDevice::buffers);
+    }
+    VkPhysicalDeviceMemoryProperties memory{};
+    CHECK(!nlvk::probeIndexBudget(memory));
+    memory.memoryHeapCount=2;
+    memory.memoryHeaps[0]={VkDeviceSize(64)<<30,0};
+    memory.memoryHeaps[1]={VkDeviceSize(512)<<20,VK_MEMORY_HEAP_DEVICE_LOCAL_BIT};
+    CHECK(nlvk::probeIndexBudget(memory)==VkDeviceSize(64)<<20);
+    memory.memoryHeaps[1].size=VkDeviceSize(8)<<30;
+    CHECK(nlvk::probeIndexBudget(memory)==plenty);
+}
+
 int main(int argc,char** argv){
     rayQueryDecision();
     rayQueryQueues();
     rayQueryRequest();
     rayQueryCreation();
     rayQueryFunctions();
+    probeIndex();
     wallBarrierScopes();
     mappedBlocks();
     gpuTimerSlots();

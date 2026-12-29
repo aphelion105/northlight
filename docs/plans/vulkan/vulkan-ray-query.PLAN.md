@@ -304,7 +304,7 @@ beside this plan when settled.
 
 - *Depends on* Groups 2, 3, 4
 
-- [ ] **5.1 Track geometry revisions and manage bounded GPU triangle index** — step 5 (Geometry)
+- [x] **5.1 Track geometry revisions and manage bounded GPU triangle index** — step 5 (Geometry)
   - *Done when* Geometry revision advances only after `w.geometry` replacement, lighting-only changes reuse the static triangle search index, memory budget denials or oversized scenes fall back to CPU, and existing tests pass.
   - *Satisfies* AC-2, AC-3, AC-5
   - *Commit* `Track GI geometry revisions and bounded RT index memory`
