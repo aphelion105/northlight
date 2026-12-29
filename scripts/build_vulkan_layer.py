@@ -215,13 +215,13 @@ const MaterialRelief nl = MaterialRelief(
     (generated / 'StockMaterialRelief.glsl').write_text(adapted, encoding='utf-8')
 
 
-def compile_hlsl_fragment(tool, generated, shader, source, entry, output_type, swizzle=''):
+def compile_hlsl_fragment(tool, generated, shader, source, entry, output_type, swizzle='', defines=()):
     wrapper = (source + f'\n{output_type} main([[vk::location(0)]] float2 uv : TEXCOORD0) : SV_Target0 {{ '
                f'return {entry}(uv){swizzle}; }}\n')
     _submit_shader(
         _run_glslang,
         [str(tool), '--stdin', '-D', '-V', '-S', 'frag', '-e', 'main', '--hlsl-dx9-compatible',
-         '--target-env', 'vulkan1.2', '-Os', '--spirv-val', '--vn', shader + '_spv',
+         '--target-env', 'vulkan1.2', '-Os', '--spirv-val', *(f'-D{d}' for d in defines), '--vn', shader + '_spv',
          '-o', str(generated / (shader + '.h'))],
         entry,
         input=wrapper,
@@ -1167,11 +1167,11 @@ float3 viewPositionDistance(float2 uv,float z) {
     compile_hlsl_fragment(tool, generated, 'sky_cloud_light', volume, 'LayerSkyCloudLight', 'float4')
 
 
-def compile_tideglass_fragment(tool, generated, source, shader, stage="frag"):
+def compile_tideglass_fragment(tool, generated, source, shader, stage="frag", defines=()):
     _submit_shader(
         _run_glslang,
         [str(tool), '-D', '-V', '-S', stage, '-e', 'main', '--hlsl-dx9-compatible',
-         '--target-env', 'vulkan1.2', '-Os', '--spirv-val', '--vn', shader + '_spv',
+         '--target-env', 'vulkan1.2', '-Os', '--spirv-val', *(f'-D{d}' for d in defines), '--vn', shader + '_spv',
          '-o', str(generated / (shader + '.h')), str(source)],
         shader,
     )
@@ -1345,7 +1345,7 @@ float4 main(float4 raster : SV_Position) : SV_Target0
     return shadeSurfaceDetail(raster.xy - 0.5).{field};
 }}
 ''', encoding='utf-8')
-        compile_tideglass_fragment(tool, generated, wrapper, shader)
+        compile_tideglass_fragment(tool, generated, wrapper, shader, defines=('NORTHLIGHT_VKLAYER_SHORE_EDGE=1',) if shader.startswith('tideglass_surface_') else ())
 
     composite = (water / 'water_ps.hlsl').read_text(encoding='utf-8')
     entry = 'float2 pixel = nlRaster.xy - 0.5;\n#endif\n\n    float surfaceDepth = SampleRawDepth(sDepth, pixel);'
@@ -1391,10 +1391,62 @@ float4 main(float4 raster : SV_Position) : SV_Target0
     seen = 'SeenThrough(refracted*sceneExposure, world, toCamera, bentThickness, distance, stock, light)'
     surface = before + entry + after
     for text, replacement in (
-            ('static float4 diffuseWater = 0;\n', 'static float4 diffuseWater = 0;\nstatic float4 causticWater = 0;\n'),
+            ('static float4 diffuseWater = 0;\n', '''#if defined(NORTHLIGHT_VKLAYER_SHORE_EDGE) && !defined(DEFERRED_SLIME)
+struct WetShoreResult
+{
+    float weight;
+    float shown;
+    float foamLip;
+    float3 wetBase;
+};
+
+WetShoreResult EvaluateWetShore(float2 pixel, float2 uv, float thickness, float stockShown, float3 unbentScene)
+{
+    WetShoreResult r;
+    r.weight = 0.0;
+    r.shown = stockShown;
+    r.foamLip = 0.0;
+    r.wetBase = unbentScene;
+    if (nlRegisters[57].z <= 0.5)
+        return r;
+    float raw = SampleRawDepth(sOpaqueDepth, pixel);
+    if (BeyondFarClip(raw) || raw >= kSkyDepth)
+        return r;
+    // Free Vulkan composite bindings: slot 14 = opaque actor mask, slot 15 = opaque terrain mask (0.0 on hit, 1.0 clear).
+    if (tex2Dlod(sUnderwaterScene, float4(uv, 0.0, 0.0)).r < 0.5)
+        return r;
+    if (tex2Dlod(sUnderwaterThickness, float4(uv, 0.0, 0.0)).r >= 0.5)
+        return r;
+    float3 met = WorldPosition(ViewPosition(pixel, ViewZ(raw)));
+    float2 mapUv = RippleUv(met.xy);
+    float4 map = InsideRippleArea(mapUv) ? tex2Dlod(sSeabed, float4(mapUv, 0.0, 0.0)) : 0.0;
+    if (map.g <= 0.5 || met.z - map.r > kOnGround)
+        return r;
+    ShoreSwashState swash;
+    if (!ReadShoreSwash(met.xy, met.z, swash))
+        return r;
+    float3 terrainNormal;
+    float weight = ShoreSurfaceWeight(met, swash.distanceFade, terrainNormal);
+    if (weight <= 0.0)
+        return r;
+    r.weight = weight;
+    r.shown = lerp(stockShown, swash.coverage, weight);
+    r.foamLip = swash.swashFoamLip * weight;
+    r.wetBase = ShoreWetSandColor(unbentScene, met, terrainNormal, swash.wetMemory, raw);
+    return r;
+}
+#endif
+
+static float4 diffuseWater = 0;
+static float4 causticWater = 0;
+'''),
             ('    float3 refracted = Refracted(pixel, world, normal, thickness, surfaceDepth, bentThickness);\n',
              '''    float3 refracted = Refracted(pixel, world, normal, thickness, surfaceDepth, bentThickness);
     float3 gathered = 0;
+#if defined(NORTHLIGHT_VKLAYER_SHORE_EDGE) && !defined(DEFERRED_SLIME)
+    float3 shoreUnbent = tex2Dlod(sSceneBefore, float4(uv, 0.0, 0.0)).rgb;
+    WetShoreResult shoreEdge = EvaluateWetShore(pixel, uv, thickness, LiquidShown(pixel, thickness), shoreUnbent);
+#endif
 '''),
             ('        refracted = WithCaustics(refracted, world, toCamera, bentThickness, thickness, pixel);\n', '''    {
         gathered = (WithCaustics(refracted, world, toCamera, bentThickness, thickness, pixel) - refracted);
@@ -1408,21 +1460,41 @@ float4 main(float4 raster : SV_Position) : SV_Target0
             (f'    float3 underwater = {seen};\n', f'''    float3 underwater = {seen};
     float3 gatheredSeen = {seen.replace('refracted*', '(refracted + gathered)*')} - underwater;
 '''),
+            ('    // Resolve the shore fade before the filtered loops to stay within the SM3 register limit.\n    float shown = LiquidShown(pixel, thickness);\n', '''#if defined(NORTHLIGHT_VKLAYER_SHORE_EDGE) && !defined(DEFERRED_SLIME)
+    float shown = shoreEdge.shown;
+#else
+    float shown = LiquidShown(pixel, thickness);
+#endif
+'''),
             ('    diffuseWater = float4(lerp(refracted, underwater * through, shown), 1);\n',
-             '''    diffuseWater = float4(lerp(refracted, underwater * through, shown), 1);
+             '''#if defined(NORTHLIGHT_VKLAYER_SHORE_EDGE) && !defined(DEFERRED_SLIME)
+    float3 shoreBase = lerp(refracted, shoreEdge.wetBase, shoreEdge.weight);
+    float3 shoreLipLit = lerp(FoamLight(directVisibility) * foamColour, cFogColor.rgb, GameFog(surfaceDepth));
+    diffuseWater = float4(lerp(shoreBase, underwater * through, shown) * (1.0 - shoreEdge.foamLip), 1);
+    float beyond = openWater>.5 && cSkyLayout.x<1.5 && cGameFog.x<.5 ? DistanceFade(distance) : 0;
+    causticWater = float4(lerp(gathered * (1.0 - shoreEdge.weight), gatheredSeen * (through * (1 - beyond)), shown), distance + bentThickness);
+#else
+    diffuseWater = float4(lerp(refracted, underwater * through, shown), 1);
     float beyond = openWater>.5 && cSkyLayout.x<1.5 && cGameFog.x<.5 ? DistanceFade(distance) : 0;
     causticWater = float4(lerp(gathered, gatheredSeen * (through * (1 - beyond)), shown), distance + bentThickness);
+#endif
+'''),
+            ('    float4 shaded = float4(lerp(refracted, color, shown), 1.0);\n', '''#if defined(NORTHLIGHT_VKLAYER_SHORE_EDGE) && !defined(DEFERRED_SLIME)
+    float4 shaded = float4(lerp(lerp(shoreBase, color, shown), shoreLipLit, shoreEdge.foamLip), 1.0);
+#else
+    float4 shaded = float4(lerp(refracted, color, shown), 1.0);
+#endif
 '''),
             ('float4 diffuse : SV_Target1; };', 'float4 diffuse : SV_Target1; float4 caustics : SV_Target2; };'),
             ('    result.diffuse = diffuseWater;\n', '    result.diffuse = diffuseWater;\n    result.caustics = causticWater;\n')):
         if surface.count(text) != 1:
-            raise SystemExit('Tideglass: surface caustics changed')
+            raise SystemExit(f'Tideglass: surface caustics changed ({text!r}, count={surface.count(text)})')
         surface = surface.replace(text, replacement)
     for shader, variant in (('tideglass_surface_composite', ''),
                             ('tideglass_surface_composite_fine', '#define FINE_HIGHLIGHTS 1\n')):
         wrapper = water / (shader + '.hlsl')
         wrapper.write_text(variant + surface, encoding='utf-8')
-        compile_tideglass_fragment(tool, generated, wrapper, shader)
+        compile_tideglass_fragment(tool, generated, wrapper, shader, defines=('NORTHLIGHT_VKLAYER_SHORE_EDGE=1',) if shader.startswith('tideglass_surface_') else ())
     for shader, variant in (('tideglass_slime_composite', ''),
                             ('tideglass_slime_composite_fine', '#define FINE_HIGHLIGHTS 1\n')):
         wrapper = water / (shader + '.hlsl')
@@ -1438,7 +1510,7 @@ float4 main(float4 raster : SV_Position) : SV_Target0
     return ShadeLiquid(pixel, surface.r, thickness);
 }
 ''', encoding='utf-8')
-        compile_tideglass_fragment(tool, generated, wrapper, shader)
+        compile_tideglass_fragment(tool, generated, wrapper, shader, defines=('NORTHLIGHT_VKLAYER_SHORE_EDGE=1',) if shader.startswith('tideglass_surface_') else ())
 
     lamp_glints = water / 'tideglass_lamp_glints.hlsl'
     lamp_glints.write_text('''#define main tideglassLampGlints
@@ -1501,7 +1573,7 @@ float4 main(float4 raster : SV_Position) : SV_Target0
                             ('tideglass_reflected_clouds', '#define REFLECTED_CLOUDS 1\n')):
         wrapper = water / (shader + '.hlsl')
         wrapper.write_text(variant + '#include "tideglass_reflection_resolve.hlsl"\n', encoding='utf-8')
-        compile_tideglass_fragment(tool, generated, wrapper, shader)
+        compile_tideglass_fragment(tool, generated, wrapper, shader, defines=('NORTHLIGHT_VKLAYER_SHORE_EDGE=1',) if shader.startswith('tideglass_surface_') else ())
     static_reflection = water / 'tideglass_static_reflection.hlsl'
     static_reflection.write_text('#define NORTHLIGHT_STATIC_MIRROR 1\n#include "tideglass_reflection.hlsl"\n', encoding='utf-8')
     compile_tideglass_fragment(tool, generated, static_reflection, 'tideglass_static_reflection')
@@ -1509,7 +1581,7 @@ float4 main(float4 raster : SV_Position) : SV_Target0
                             ('tideglass_slime_static_reflection', 'tideglass_static_reflection')):
         wrapper = water / (shader + '.hlsl')
         wrapper.write_text(f'#define DEFERRED_SLIME 1\n#include "{include}.hlsl"\n', encoding='utf-8')
-        compile_tideglass_fragment(tool, generated, wrapper, shader)
+        compile_tideglass_fragment(tool, generated, wrapper, shader, defines=('NORTHLIGHT_VKLAYER_SHORE_EDGE=1',) if shader.startswith('tideglass_surface_') else ())
     actor_reflection = water / 'tideglass_actor_reflection.hlsl'
     actor_reflection.write_text('#define NORTHLIGHT_STATIC_MIRROR 1\n#define NORTHLIGHT_ACTOR_MIRROR 1\n'
                                 '#include "tideglass_reflection.hlsl"\n', encoding='utf-8')

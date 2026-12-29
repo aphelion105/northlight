@@ -9,6 +9,17 @@ static const float kShoreSwashWobble = 0.025;
 static const float kShoreSwashLipWidth = 0.045;
 static const float kShoreSwashWetDecay = 0.75;
 static const float kShoreSwashMaxWetHeight = 0.35;
+static const float kShoreSwashFadeStart = 35.0;
+static const float kShoreSwashFadeEnd = 70.0;
+static const float kShoreSwashOnGroundNear = 0.15;
+static const float kShoreSwashOnGroundFar = 0.40;
+static const float kShoreSwashSlopeFlat = 0.25;
+static const float kShoreSwashSlopeSteep = 0.45;
+static const float kShoreSwashWetDarken = 0.35;
+static const float kShoreSwashWetF0 = 0.04;
+static const float kShoreSwashWetMirror = 0.35;
+static const float kShoreSwashWetGlint = 420.0;
+static const float kShoreSwashWetGlintStrength = 0.35;
 
 struct ShoreSwashState
 {
@@ -159,4 +170,71 @@ bool ReadShoreSwash(float2 p, float terrainZ, out ShoreSwashState state, float e
     state.waterHeight = waterHeight;
     state.distanceFade = distanceFade;
     return state.valid;
+}
+
+// Estimate local terrain slope and normal from sSeabed neighbours.
+bool ShoreTerrainSlopeAndNormal(float2 p, out float slope, out float3 terrainNormal)
+{
+    slope = 0.0;
+    terrainNormal = float3(0.0, 0.0, 1.0);
+    float cell = GroundCellSize();
+    float uvStep = cRippleArea.z * cell;
+    float2 uv = RippleUv(p);
+    if (cell <= 1.0e-4 || uvStep <= 0.0 ||
+        uv.x < uvStep || uv.x > 1.0 - uvStep ||
+        uv.y < uvStep || uv.y > 1.0 - uvStep)
+        return false;
+    float2 e = tex2Dlod(sSeabed, float4(uv + float2(uvStep, 0.0), 0.0, 0.0)).rg;
+    float2 w = tex2Dlod(sSeabed, float4(uv - float2(uvStep, 0.0), 0.0, 0.0)).rg;
+    float2 n = tex2Dlod(sSeabed, float4(uv + float2(0.0, uvStep), 0.0, 0.0)).rg;
+    float2 s = tex2Dlod(sSeabed, float4(uv - float2(0.0, uvStep), 0.0, 0.0)).rg;
+    if (min(min(e.y, w.y), min(n.y, s.y)) <= 0.5)
+        return false;
+    float2 grad = float2(e.x - w.x, n.x - s.x) / (2.0 * cell);
+    slope = length(grad);
+    terrainNormal = normalize(float3(-grad, 1.0));
+    return true;
+}
+
+// Shared shoreline eligibility weight (ground proximity, slope guard, view fade, and field distance fade).
+float ShoreSurfaceWeight(float3 terrainWorld, float distanceFade, out float3 terrainNormal)
+{
+    terrainNormal = float3(0.0, 0.0, 1.0);
+    if (distanceFade <= 0.0)
+        return 0.0;
+    float2 uv = RippleUv(terrainWorld.xy);
+    if (!InsideRippleArea(uv))
+        return 0.0;
+    float4 ground = tex2Dlod(sSeabed, float4(uv, 0.0, 0.0));
+    if (ground.g <= 0.5)
+        return 0.0;
+    float onGround = ground.g * (1.0 - smoothstep(kShoreSwashOnGroundNear, kShoreSwashOnGroundFar,
+                                                  abs(terrainWorld.z - ground.r)));
+    if (onGround <= 0.0)
+        return 0.0;
+    float slope;
+    if (!ShoreTerrainSlopeAndNormal(terrainWorld.xy, slope, terrainNormal))
+        return 0.0;
+    float slopeFade = 1.0 - smoothstep(kShoreSwashSlopeFlat, kShoreSwashSlopeSteep, slope);
+    float viewDistance = length(terrainWorld - cViewToWorld3.xyz);
+    float viewFade = 1.0 - smoothstep(kShoreSwashFadeStart, kShoreSwashFadeEnd, viewDistance);
+    return saturate(distanceFade * viewFade * slopeFade * onGround);
+}
+
+// Shared wet-sand base (darkened albedo + Fresnel sky reflection + soft sun glint) for wet and dry halves.
+float3 ShoreWetSandColor(float3 scene, float3 terrainWorld, float3 terrainNormal, float wetBand, float rawDepth)
+{
+    float band = saturate(wetBand);
+    if (band <= 0.0)
+        return scene;
+    float3 toCamera = normalize(cViewToWorld3.xyz - terrainWorld);
+    float3 reflected = reflect(-toCamera, terrainNormal);
+    float facing = saturate(dot(terrainNormal, toCamera));
+    float fresnel = lerp(kShoreSwashWetF0, kShoreSwashWetMirror, pow(1.0 - facing, 5.0));
+    float3 darkened = scene * lerp(1.0, 1.0 - kShoreSwashWetDarken, band);
+    float3 skySpec = SkyColor(reflected);
+    float glint = pow(saturate(dot(reflected, cToLight.xyz)), kShoreSwashWetGlint) *
+                  SunVisibility() * cToLight.w * kShoreSwashWetGlintStrength;
+    float fogKeep = 1.0 - GameFog(rawDepth);
+    return lerp(darkened, skySpec, fresnel * band * fogKeep) + cSunColor.rgb * (glint * band * fogKeep);
 }

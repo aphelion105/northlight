@@ -166,11 +166,11 @@ Per `.agents/docs/testing-rules.md` and `AGENTS.md`:
   - *Done when* `ShoreSwashState` is added after `ShoreFoam` under `#ifdef NORTHLIGHT_VKLAYER_SHORE_EDGE` (shared `sShore.ba` sampling with invalid-sample rejection, `ReadShoreWaves` phase warp, symmetric `wash` across phase wrap, micro-wobble, `coverage`, `swashFoamLip`, `wetMemory`), `scripts/build_vulkan_layer.py` (`--spirv-val`) passes, and D3D9/D3D11 builds/hashes match baseline.
   - *Commit* `Add guarded shared shoreline swash helper to water_common`
 
-- [ ] **1.3 Capture terrain and actor visibility masks and wire per-frame shoreline eligibility** — Execution Order step 1; Part 1 (item 1); Part 2 (Files & Pass Placement)
+- [x] **1.3 Capture terrain and actor visibility masks and wire per-frame shoreline eligibility** — Execution Order step 1; Part 1 (item 1); Part 2 (Files & Pass Placement)
   - *Done when* terrain capture and `actorReplayWanted` are requested before world draws, terrain replay against opaque depth and actor coverage acquisition (including submerged feet) run before `drawTideglassSurface`, `actorMask` / `emptyAllowed` include `shoreSwash`, the single per-frame eligibility check is wired with the runtime gate off, and `scripts/build_vulkan_layer.py` plus existing Vulkan water tests pass with unchanged output.
   - *Commit* `Capture terrain and actor masks for Vulkan shoreline eligibility`
 
-- [ ] **1.4 Implement wet-side edge retreat, wet-sand base, caustic fade, and foam lip** — Execution Order step 2; Part 1
+- [x] **1.4 Implement wet-side edge retreat, wet-sand base, caustic fade, and foam lip** — Execution Order step 2; Part 1
   - *Done when* `water_ps.hlsl` applies actor coverage, dynamic `LiquidShown` from opaque terrain depth `met`, wet-sand base, and moving foam lip under `NORTHLIGHT_VKLAYER_SHORE_EDGE`, `SURFACE_DETAIL_PASS` alignment is verified, `scripts/build_vulkan_layer.py` enables `-DNORTHLIGHT_VKLAYER_SHORE_EDGE=1` and fades gathered caustic light once in both `refracted += gathered` and `causticWater` paths (keeping match-count checks) with the runtime gate still off, and Vulkan SPIR-V (`--spirv-val`), existing Vulkan water tests, and D3D hash/build checks pass.
   - *Commit* `Add guarded wet-side shoreline retreat and foam lip in Vulkan water`
 

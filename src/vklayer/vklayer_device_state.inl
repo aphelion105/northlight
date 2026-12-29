@@ -89,7 +89,7 @@ struct ReplayRun {
     void operator()(Device* d,VkCommandBuffer c) const;   // defined after Device
 };
 struct ReplayOp {
-    enum Kind:uint8_t {State,Pipeline,Draw,Actor,SceneDraw,Receiver,SkyEmission} kind;
+    enum Kind:uint8_t {State,Pipeline,Draw,Actor,SceneDraw,Receiver,SkyEmission,Terrain} kind;
     VkPipeline pipeline;
     ReplayRun run;
     HazeDraw actor{};
@@ -113,8 +113,9 @@ struct ReplayOp {
 struct ReplayList {
     bool active=false,broken=false;std::vector<ReplayOp> ops;
     bool oneTime=false;
-    unsigned actorDraws=0,nameDraws=0,skyLayerDraws=0,skyFlashDraws=0,felDraws=0,sceneDraws=0;   // sceneDraws: nlvk::sceneDrawClass
+    unsigned actorDraws=0,terrainDraws=0,nameDraws=0,skyLayerDraws=0,skyFlashDraws=0,felDraws=0,sceneDraws=0;   // sceneDraws: nlvk::sceneDrawClass
     unsigned hdrDraws=0,hdrLightDraws=0,skyEmitterDraws=0;
+    bool actorCaptured=false,terrainCaptured=false;
     unsigned receiverDraws=0;  // draws that receivermarks::mark may replay
     unsigned surfaceDraws=0;   // nlvk::worldSurfaceClass, counted without a journal too
     bool skyPreserveNative=false,skyDomeSeen=false,skyForegroundSeen=false;
