@@ -5,6 +5,7 @@ import os
 import platform
 import subprocess
 import sys
+import threading
 import uuid
 from fnmatch import fnmatchcase
 
@@ -13,7 +14,7 @@ import northlight_paths as fp
 
 
 MANIFEST = 'tests/result-cache.json'
-COMMON = (MANIFEST, 'northlight_paths.py', 'scripts/run_tests.py', 'scripts/runner_result_cache.py')
+COMMON = ('northlight_paths.py', 'scripts/run_tests.py', 'scripts/runner_result_cache.py')
 
 
 def file_digest(path):
@@ -56,44 +57,90 @@ def selected(pattern, name):
     return name.count('/') == pattern.count('/') and fnmatchcase(name, pattern)
 
 
-def key(script, inputs, requires):
-    """Combine the runner's source snapshot with the test's non-repository inputs."""
-    if sys.flags.optimize:
-        return None  # Many test scripts use Python asserts.
-    try:
-        manifest = (fp.REPO / MANIFEST).read_bytes()
-        if hashlib.sha256(manifest).hexdigest() != inputs.get(MANIFEST):
+REQUIREMENTS = {
+    None: [set()],
+    'art': [{'client', 'stormlib'}],
+    'stormlib': [{'stormlib'}],
+    'zig': [{'zig'}, {'zig', 'windows-exe'}],
+}
+
+
+def rules(inputs):
+    manifest = (fp.REPO / MANIFEST).read_bytes()
+    if hashlib.sha256(manifest).hexdigest() != inputs.get(MANIFEST):
+        return {}
+    result = {}
+    for group in json.loads(manifest):
+        if (set(group) - {'inputs', 'external', 'tests'} or group.get('external') not in REQUIREMENTS
+                or not isinstance(group['inputs'], list) or not isinstance(group['tests'], list)):
+            raise ValueError('Invalid cache group')
+        for name in group['tests']:
+            if name in result:
+                raise ValueError(f'Duplicate result cache rule for {name}')
+            result[name] = (group.get('external'), tuple(group['inputs']))
+    return result
+
+
+def digest_json(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
+
+
+class Inputs:
+    """Share group and tool digests across workers for one snapshot only."""
+
+    def __init__(self, inputs):
+        self.inputs = inputs
+        self.lock = threading.Lock()
+        self.groups = {}
+        self.tools = {}
+        try:
+            self.rules = rules(inputs)
+        except (OSError, ValueError, TypeError, KeyError, AttributeError):
+            self.rules = {}  # Missing or malformed manifest forces execution.
+
+    def group_digest(self, patterns):
+        if patterns not in self.groups:
+            names = set(COMMON)
+            for pattern in patterns:
+                matches = {name for name in self.inputs if selected(pattern, name)}
+                if not matches:
+                    raise ValueError(f'No inputs match {pattern}')
+                names.update(matches)
+            sources = {name: self.inputs[name] for name in names}
+            if not all(sources.values()):
+                raise ValueError('Missing source input')
+            self.groups[patterns] = digest_json(sources)
+        return self.groups[patterns]
+
+    def tool_digest(self, kind):
+        if kind not in self.tools:
+            path = fp.zig() if kind == 'zig' else fp.stormlib()
+            if not path.is_absolute():
+                raise ValueError('Test working directories may resolve relative tools differently')
+            self.tools[kind] = (str(path), file_digest(path))
+        return self.tools[kind]
+
+    def key(self, script, requires):
+        if sys.flags.optimize or script.name not in self.rules:
             return None
-        rule = json.loads(manifest)[script.name]
-        names = {*COMMON, script.relative_to(fp.REPO).as_posix()}
-        if set(rule) - {'inputs', 'external'} or not isinstance(rule['inputs'], list):
-            return None
-        for pattern in rule['inputs']:
-            matches = {name for name in inputs if selected(pattern, name)}
-            if not matches:
+        try:
+            kind, patterns = self.rules[script.name]
+            if kind == 'zig' and sys.platform != 'win32':
+                return None  # Several drivers switch to host C++ compilers on POSIX.
+            driver = script.relative_to(fp.REPO).as_posix()
+            if not self.inputs.get(driver) or set(requires) not in REQUIREMENTS[kind]:
                 return None
-            names.update(matches)
-        sources = {name: inputs[name] for name in names}
-        if not all(sources.values()):
+            with self.lock:
+                group = self.group_digest(patterns)
+                external = self.tool_digest(kind) if kind in ('zig', 'stormlib') else None
+            if kind == 'art':
+                external = art_inputs()  # Read the large client archives outside the lock.
+            env = {k: v for k, v in os.environ.items() if k.startswith(('PYTHON', 'ZIG_', 'NORTHLIGHT_'))
+                   or k in ('PATH', 'CPATH', 'CPLUS_INCLUDE_PATH', 'LANG', 'LC_ALL')}
+            return digest_json([driver, self.inputs[driver], group, kind, external, str(fp.REPO),
+                                sys.version, sys.executable, platform.platform(), platform.machine(), env])
+        except (OSError, ValueError, TypeError, KeyError, AttributeError, RuntimeError, subprocess.SubprocessError):
             return None
-        external = rule.get('external')
-        requirements = {None: set(), 'art': {'client', 'stormlib'}, 'zig': {'zig', 'windows-exe'}}
-        if set(requires) != requirements[external]:
-            return None
-        if external == 'art':
-            external = art_inputs()
-        elif external == 'zig':
-            zig = fp.zig()
-            if not zig.is_absolute():
-                return None
-            external = [str(zig), fp.ZIG_VERSION, file_digest(zig)]
-        env = {k: v for k, v in os.environ.items() if k.startswith(('PYTHON', 'ZIG_', 'NORTHLIGHT_'))
-               or k in ('PATH', 'CPATH', 'CPLUS_INCLUDE_PATH', 'LANG', 'LC_ALL')}
-        data = [sources, external, str(fp.REPO), sys.version, sys.executable,
-                platform.platform(), platform.machine(), env]
-        return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
-    except (OSError, ValueError, TypeError, KeyError, AttributeError, RuntimeError, subprocess.SubprocessError):
-        return None
 
 
 def complete(script, folder):

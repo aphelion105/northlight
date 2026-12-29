@@ -503,6 +503,7 @@ def run_tests(argv, cleanup):
     builds = {}   # test name -> compile seconds and fixture cache hits/misses, from fixture-builds.jsonl
     builds_lock = threading.Lock()
     reuse = args.discard_passed and not (args.output or args.record or args.strict or args.no_result_cache)
+    cache = result_cache.Inputs(before) if reuse else None
     pending = {}  # Publish successful results only after the final checkout check.
 
     def note_builds(name, folder):
@@ -569,8 +570,8 @@ def run_tests(argv, cleanup):
             running[label] = start
         log = out_root / 'logs' / (t.stem + ('.build' if build_only else '') + '.log')
         digest = None
-        if reuse and not build_only and t in info and flags <= {'slow'}:
-            digest = result_cache.key(t, before, info[t][0])
+        if cache and not build_only and t in info and flags <= {'slow'}:
+            digest = cache.key(t, info[t][0])
             if digest and result_cache.hit(t.name, digest):
                 with builds_lock:
                     running.pop(label, None)
@@ -583,8 +584,7 @@ def run_tests(argv, cleanup):
                     r = execute(prefix + [sys.executable, '-u', str(t)], cwd=fp.TESTS, env=env,
                                        stdout=output, stderr=subprocess.STDOUT, timeout=args.timeout)
                 status = 'PASS' if r.returncode == 0 else 'FAIL'
-                if (digest and status == 'PASS' and result_cache.complete(t, folder)
-                        and result_cache.key(t, before, info[t][0]) == digest):
+                if digest and status == 'PASS' and result_cache.complete(t, folder):
                     with builds_lock:
                         pending[t.name] = digest
             except subprocess.TimeoutExpired:
@@ -728,6 +728,13 @@ def run_tests(argv, cleanup):
     cached = sum(v[0] == 'CACHED' for v in results.values())
     if cached:
         counts['CACHED'] = cached
+    if pending:
+        # Re-read external dependencies once, before the final source and Git checks.
+        final = result_cache.Inputs(before)
+        for name in list(pending):
+            script = paths_by_name[name]
+            if final.key(script, info[script][0]) != pending[name]:
+                del pending[name]
     after = input_snapshot()
     git_after = git_state()
     # A missing tracked file hashes to None. Removing it from the index

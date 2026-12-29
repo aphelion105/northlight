@@ -131,15 +131,18 @@ output directories, records and runs retaining fixtures always execute the tests
 The runner probes prerequisites before lookup. Failures and timeouts invalidate
 old successes. Stale runs cannot publish entries.
 
-Each entry declares the repository inputs in addition to the test driver and
-runner. A trailing slash selects a whole directory tree and wildcards match
-one path component. Include transitive inputs when adding or changing a test.
+Each group lists explicit test names and the repository inputs they share.
+The runner always includes the individual driver and harness. It computes
+each group's source digest and each tool digest once per input snapshot.
+A trailing slash selects a directory tree. Wildcards match one path component. Include transitive inputs when adding or changing a test.
 Leave tests with unknown dependencies, GPU work, timing or shared builds out
 of the manifest. An unavailable input or unsupported rule forces execution.
 
-The key includes the Python environment and platform. Zig entries also hash
-the compiler. The art test hashes client data including both
-ordered MPQ views, StormLib, fog tiles, emitter data and creature cache. Checking
+The key includes the Python environment and platform. Zig entries hash
+the compiler on Windows and run fresh on other hosts where drivers may
+select a host compiler. Synthetic archive tests hash StormLib.
+The art test hashes both ordered MPQ views, StormLib, fog tiles, emitter data
+and the creature cache. Checking
 this key reads the archive bytes even when file sizes and timestamps match.
 The runner checks external inputs again after execution and requires complete
 archive lists for all three builds before saving an art result.

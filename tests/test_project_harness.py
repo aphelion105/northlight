@@ -103,6 +103,51 @@ class DuskwoodCapture(unittest.TestCase):
         self.assertIn(names[0], REAL_PROBE('duskwood'))
 
 
+class ResultCacheContracts(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # Use the runner's file list even after another test has mocked the environment.
+        cls.snapshot = dict.fromkeys(fp._checkout_files(()) or REAL_GIT_FILES(), 'source')
+        manifest = runner.result_cache.MANIFEST
+        cls.snapshot[manifest] = runner.hash_input(manifest)
+
+    def test_registered_drivers_have_complete_rules_and_eligible_tags(self):
+        cache = runner.result_cache
+        snapshot = self.snapshot
+        rules = cache.rules(snapshot)
+        self.assertIn('test_art_layer.py', rules)
+        drivers = {p.name: p for p in runner.all_tests()}
+        with contextlib.ExitStack() as stack:
+            # Exercise every key on all hosts without probing a compiler or client.
+            stack.enter_context(mock.patch.object(sys, 'platform', 'win32'))
+            stack.enter_context(mock.patch.object(cache.platform, 'platform', return_value='test'))
+            stack.enter_context(mock.patch.object(cache, 'art_inputs', return_value='client'))
+            stack.enter_context(mock.patch.object(fp, 'zig', return_value=fp.REPO / 'zig'))
+            stack.enter_context(mock.patch.object(fp, 'stormlib', return_value=fp.REPO / 'stormlib'))
+            files = stack.enter_context(mock.patch.object(cache, 'file_digest', return_value='binary'))
+            inputs = cache.Inputs(snapshot)
+            for name in rules:
+                with self.subTest(script=name):
+                    script = drivers[name]
+                    requires, flags = runner.tags(script)
+                    self.assertLessEqual(flags, {'slow'})
+                    self.assertIsNotNone(inputs.key(script, requires))
+            self.assertEqual(files.call_count, 2)  # One digest per shared binary.
+
+    def test_only_affected_groups_change_when_a_source_changes(self):
+        cache = runner.result_cache
+        snapshot = self.snapshot
+        before = cache.Inputs(snapshot)
+        after = cache.Inputs({**snapshot, 'shaders/effects.hlsl': 'edited'})
+        for name in ('test_ao_rotation_stripes.py', 'test_ao_texel_snap.py'):
+            script = fp.TESTS / name
+            self.assertIsNotNone(before.key(script, []))
+            self.assertNotEqual(before.key(script, []), after.key(script, []))
+        other = fp.TESTS / 'test_client_archives.py'
+        self.assertIsNotNone(before.key(other, []))
+        self.assertEqual(before.key(other, []), after.key(other, []))
+
+
 class ProjectHarness(unittest.TestCase):
     def setUp(self):
         self.stack=contextlib.ExitStack();self.addCleanup(self.stack.close)
@@ -640,12 +685,12 @@ class ProjectHarness(unittest.TestCase):
         self.stack.enter_context(mock.patch.object(fp, 'stormlib', return_value=storm))
 
         def digest():
-            key = runner.result_cache.key(script, inputs, ['client', 'stormlib'])
+            key = runner.result_cache.Inputs(inputs).key(script, ['client', 'stormlib'])
             self.assertIsNotNone(key)
             return key
 
         original = digest()
-        self.assertIsNone(runner.result_cache.key(script, inputs, ['client', 'stormlib', 'windows-gpu']))
+        self.assertIsNone(runner.result_cache.Inputs(inputs).key(script, ['client', 'stormlib', 'windows-gpu']))
         (self.root / 'docs/notes.md').write_text('Unrelated change')
         inputs['docs/notes.md'] = runner.hash_input('docs/notes.md')
         self.assertEqual(digest(), original)
@@ -662,7 +707,7 @@ class ProjectHarness(unittest.TestCase):
         optional.write_text('{"models": []}')
         self.assertNotEqual(digest(), patched)
         inputs['renderer/outdoor-light-profiles.json'] = None
-        self.assertIsNone(runner.result_cache.key(script, inputs, ['client', 'stormlib']))
+        self.assertIsNone(runner.result_cache.Inputs(inputs).key(script, ['client', 'stormlib']))
 
         archives = runner.result_cache.client_archives
         for directory, view in (('stock', 'stock'), ('own', 'all'), ('own-again', 'all')):
@@ -679,7 +724,7 @@ class ProjectHarness(unittest.TestCase):
 
     def mock_result_key(self):
         self.stack.enter_context(mock.patch.dict(os.environ, NORTHLIGHT_FIXTURE_CACHE=str(self.root / 'cache')))
-        return self.stack.enter_context(mock.patch.object(runner.result_cache, 'key', return_value='a' * 64))
+        return self.stack.enter_context(mock.patch.object(runner.result_cache.Inputs, 'key', return_value='a' * 64))
 
     def invoke_automatic(self, *arguments, expected=0):
         with mock.patch.object(runner, 'prune_test_runs') as prune, contextlib.redirect_stdout(io.StringIO()):
