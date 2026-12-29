@@ -194,13 +194,58 @@ bool splitWaterScene(Device* dev,VkCommandBuffer cb,const OpenPass& pass,uint32_
     return true;
 }
 
+// Preflight only. The caller still owns the live pass and all pending work on rejection.
+VkRenderPassBeginInfo inlineRestart(Device* dev,VkCommandBuffer cb,const OpenPass& pass){
+    const auto* l=replayListOf(cb);
+    if(!dev->inlineSplitSupported||!pass.inlinePass||pass.executes||!pass.secondaries.empty()||
+       !l||!l->primaryJournal||l->activeQueries||l->conditionalRendering||l->transformFeedback)return {};
+    {
+        std::lock_guard<std::mutex> guard(replayLock);
+        if(!dev->waterCommandPools.count(cb)||l->simultaneousUse)return {};
+    }
+    HostWorld world;
+    if(!hostWorld(dev,pass,world)||!world.sampledColor||
+       (world.colorFormat!=VK_FORMAT_B8G8R8A8_UNORM&&world.colorFormat!=VK_FORMAT_R8G8B8A8_UNORM)||
+       pass.area.offset.x||pass.area.offset.y||pass.area.extent.width!=world.key.w||pass.area.extent.height!=world.key.h||
+       (world.colorLayout!=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL&&world.colorLayout!=VK_IMAGE_LAYOUT_GENERAL&&
+        world.colorLayout!=VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL)||
+       (world.depthLayout!=VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL&&world.depthLayout!=VK_IMAGE_LAYOUT_GENERAL))return {};
+    {
+        std::lock_guard<std::mutex> guard(objectLock);
+        if(!dev->framebuffers.at(pass.fb).plain||!dev->views.at(world.key.color).baseView||
+           !dev->views.at(world.key.depth).baseView)return {};
+    }
+    VkRenderPassBeginInfo info{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
+    info.renderPass=waterResumePass(dev,pass.rp);
+    info.framebuffer=pass.fb;info.renderArea=pass.area;
+    return info;
+}
+
+// The effect host transitions each image to its read layout and back. Also order the
+// implicit end/begin transitions and LOADs, including blending against the effect output.
+void endInlinePass(Device* dev,VkCommandBuffer cb){
+    dev->CmdEndRenderPass(cb);
+    VkMemoryBarrier barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+    barrier.srcAccessMask=VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT|VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+    barrier.dstAccessMask=VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_COLOR_ATTACHMENT_READ_BIT|VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT|
+                          VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT|VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+    dev->CmdPipelineBarrier(cb,VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT,VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT,0,1,&barrier,0,nullptr,0,nullptr);
+}
+
+void resumeInlinePass(Device* dev,VkCommandBuffer cb,const VkRenderPassBeginInfo& info){
+    VkMemoryBarrier barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+    barrier.srcAccessMask=VK_ACCESS_MEMORY_WRITE_BIT;
+    barrier.dstAccessMask=VK_ACCESS_COLOR_ATTACHMENT_READ_BIT|VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT|
+                          VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT|VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+    dev->CmdPipelineBarrier(cb,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT,0,1,&barrier,0,nullptr,0,nullptr);
+    dev->CmdBeginRenderPass(cb,&info,VK_SUBPASS_CONTENTS_INLINE);
+}
+
 // The same copy for a world pass that the client draws into the primary. Runs before its first liquid draw.
 void captureDirectWater(Device* dev,VkCommandBuffer cb){
     if(!waterSnapshotForced&&!waterSurfaceWanted.load(std::memory_order_relaxed))return;
     auto* journal=replayOf(cb);
     if(!journal||!journal->directWater||journal->waterDraw||journal->waterUnsupported)return;
-    // A query has to end in the render pass instance it began in.
-    if(journal->activeQueries){journal->waterUnsupported=true;return;}
     OpenPass pass;
     {
         std::lock_guard<std::mutex> guard(passLock);
@@ -209,19 +254,17 @@ void captureDirectWater(Device* dev,VkCommandBuffer cb){
         pass=open->second;
     }
     if(waterCapturedEarlier(dev,cb))return;
-    const auto resume=waterResumePass(dev,pass.rp);
+    const auto resume=inlineRestart(dev,cb,pass);
     WaterSceneCopy water;
-    if(!resume||!prepareWaterScene(dev,cb,pass,water))return;
+    if(!resume.renderPass||!prepareWaterScene(dev,cb,pass,water))return;
     RestoreState state{dev,cb,{}};
     {
         std::lock_guard<std::mutex> guard(replayLock);
         if(primaryStateOps(dev,cb,state.ops))return;
     }
-    dev->CmdEndRenderPass(cb);
+    endInlinePass(dev,cb);
     snapshotWaterScene(dev,cb,water);
-    VkRenderPassBeginInfo info{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
-    info.renderPass=resume;info.framebuffer=pass.fb;info.renderArea=pass.area;
-    dev->CmdBeginRenderPass(cb,&info,VK_SUBPASS_CONTENTS_INLINE);
+    resumeInlinePass(dev,cb,resume);
     {
         std::lock_guard<std::mutex> guard(passLock);
         dev->openPasses.at(cb).waterCaptured=true;

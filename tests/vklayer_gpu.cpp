@@ -429,11 +429,15 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     if(const char* cases=std::getenv("NORTHLIGHT_TEST_NATIVE_WATER_VISIBILITY"))
         return nativeWaterVisibility(device,queue,family,image,shaderDir,cases,output);
     VkDeviceMemory colorMemory,depthMemory;
+    const char* restart=std::getenv("NORTHLIGHT_TEST_RESTART");
+    const auto scenario=[&](const char* name){return restart&&!std::strcmp(restart,name);};
+    const bool checkContents=scenario("color")||scenario("depth");
+    const bool readStencil=checkContents||std::getenv("NORTHLIGHT_TEST_RECEIVER_MARKS");
     VkImage color,depth;VkImageView colorView,depthView;
     if(!image(VK_FORMAT_B8G8R8A8_UNORM,VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
               VK_IMAGE_ASPECT_COLOR_BIT,color,colorView,colorMemory))FAIL("colour target");
     if(!image(VK_FORMAT_D32_SFLOAT_S8_UINT,VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT|VK_IMAGE_USAGE_SAMPLED_BIT|
-              (std::getenv("NORTHLIGHT_TEST_RECEIVER_MARKS")?VK_IMAGE_USAGE_TRANSFER_SRC_BIT:0),
+              (readStencil?VK_IMAGE_USAGE_TRANSFER_SRC_BIT:0),
               VK_IMAGE_ASPECT_DEPTH_BIT|VK_IMAGE_ASPECT_STENCIL_BIT,depth,depthView,depthMemory))FAIL("depth target");
     StockHdrFixture hdr;
     if(hdrReference&&(!shaderDir||hdr.create(device,shaderDir,colorView,image,hdrReference)))
@@ -465,14 +469,22 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     const char* curvePose=std::getenv("NORTHLIGHT_TEST_HAZE_SCENE");
     const bool earlyCurve=(curveMode&&std::atoi(curveMode)>=3)||(useSpellFog&&!std::strcmp(useSpellFog,"1"));
     const bool noCurveResume=skipSpellResume||(curvePose&&!std::strcmp(curvePose,"spell-fog-no-resume"));
-    if((waterScene||earlyCurve)&&!colorOnly&&!missingResume&&!noCurveResume){
+    if((waterScene||earlyCurve||restart)&&!colorOnly&&!missingResume&&!noCurveResume&&!scenario("missing")){
         VkAttachmentDescription loaded[2]={att[0],att[1]};
         for(auto& attachment:loaded){
             attachment.loadOp=VK_ATTACHMENT_LOAD_OP_LOAD;
             attachment.initialLayout=attachment.finalLayout;
         }
         loaded[1].stencilLoadOp=VK_ATTACHMENT_LOAD_OP_LOAD;
+        if(scenario("color-load"))loaded[0].loadOp=VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+        if(scenario("depth-load"))loaded[1].loadOp=VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+        if(scenario("stencil-load"))loaded[1].stencilLoadOp=VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+        if(scenario("layout"))loaded[0].initialLayout=VK_IMAGE_LAYOUT_GENERAL;
         auto resumed=rpi;
+        VkSubpassDependency dependency{VK_SUBPASS_EXTERNAL,0,VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                                       VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+                                       VK_ACCESS_COLOR_ATTACHMENT_READ_BIT,0};
+        if(scenario("dependency")){resumed.dependencyCount=1;resumed.pDependencies=&dependency;}
         resumed.pAttachments=loaded;
         VKCHECK(vkCreateRenderPass(device,&resumed,nullptr,&resumedPass));
     }
@@ -483,6 +495,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
 
     VkBufferCreateInfo bci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
     bci.size=W*H*4;bci.usage=VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+    if(scenario("conditional"))bci.usage|=VK_BUFFER_USAGE_CONDITIONAL_RENDERING_BIT_EXT;
     VkBuffer readback;VKCHECK(vkCreateBuffer(device,&bci,nullptr,&readback));
     VkMemoryRequirements breq;vkGetBufferMemoryRequirements(device,readback,&breq);
     VkMemoryAllocateInfo bai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
@@ -491,7 +504,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     VkDeviceMemory readbackMemory;VKCHECK(vkAllocateMemory(device,&bai,nullptr,&readbackMemory));
     VKCHECK(vkBindBufferMemory(device,readback,readbackMemory,0));
     // NORTHLIGHT_TEST_RECEIVER_MARKS also reads the world depth-stencil's stencil back (one byte a texel) into <frame>.stencil.
-    VkBufferCreateInfo sci=bci;sci.size=W*H;
+    VkBufferCreateInfo sci=bci;sci.size=W*H*(checkContents?5:1);
     VkBuffer stencilReadback;VKCHECK(vkCreateBuffer(device,&sci,nullptr,&stencilReadback));
     VkMemoryRequirements sreq;vkGetBufferMemoryRequirements(device,stencilReadback,&sreq);
     VkMemoryAllocateInfo sai=bai;sai.allocationSize=sreq.size;sai.memoryTypeIndex=memoryType(sreq.memoryTypeBits,VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
@@ -1859,6 +1872,69 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
         vkCmdSetScissor(cb,0,1,&scissor);
         fogConsumer.draw(cb);
         vkCmdEndRenderPass(cb);   // held: the layer injects its passes at the readback barrier below
+    }else if(restart){
+        using Probe=int(*)(VkCommandBuffer,VkRenderPass,bool);
+        const auto probe=reinterpret_cast<Probe>(GetProcAddress(GetModuleHandleA("northlight.vulkan.dll"),"nlvk_restart_selftest"));
+        if(!probe)FAIL("missing restart probe");
+        clears[0].color={{.25f,.5f,.75f,1.f}};
+        clears[1].depthStencil={.375f,0xa5};
+        if(scenario("partial"))--rbi.renderArea.extent.width;
+        VkDeviceGroupRenderPassBeginInfo group{VK_STRUCTURE_TYPE_DEVICE_GROUP_RENDER_PASS_BEGIN_INFO};
+        group.deviceMask=1;
+        if(scenario("extension"))rbi.pNext=&group;
+        vkCmdResetQueryPool(cb,directQueryPool,0,1);
+        vkCmdBeginRenderPass(cb,&rbi,scenario("secondary")?VK_SUBPASS_CONTENTS_SECONDARY_COMMAND_BUFFERS:VK_SUBPASS_CONTENTS_INLINE);
+        if(scenario("conditional")){
+            VkConditionalRenderingBeginInfoEXT cond{VK_STRUCTURE_TYPE_CONDITIONAL_RENDERING_BEGIN_INFO_EXT};
+            cond.buffer=readback;
+            const auto begin=reinterpret_cast<PFN_vkCmdBeginConditionalRenderingEXT>(vkGetDeviceProcAddr(device,"vkCmdBeginConditionalRenderingEXT"));
+            const auto end=reinterpret_cast<PFN_vkCmdEndConditionalRenderingEXT>(vkGetDeviceProcAddr(device,"vkCmdEndConditionalRenderingEXT"));
+            if(!begin||!end)FAIL("missing conditional rendering");
+            begin(cb,&cond);
+            if(probe(cb,VK_NULL_HANDLE,false)!=0)FAIL("accepted conditional rendering");
+            end(cb);
+        }else if(checkContents){
+            vkCmdBeginQuery(cb,directQueryPool,0,0);
+            if(probe(cb,VK_NULL_HANDLE,false)!=0)FAIL("accepted active query");
+            vkCmdEndQuery(cb,directQueryPool,0);
+            // Change one property at a time without ever binding a mismatched pass to the framebuffer.
+            auto reject=[&](const VkRenderPassCreateInfo& info){
+                VkRenderPass other{};
+                if(vkCreateRenderPass(device,&info,nullptr,&other)!=VK_SUCCESS)return false;
+                const int result=probe(cb,other,false);
+                vkDestroyRenderPass(device,other,nullptr);
+                return result==0;
+            };
+            for(unsigned i=0;i<3;++i){
+                VkAttachmentDescription attachments[]={att[0],att[1]};
+                if(i<2)attachments[i].storeOp=VK_ATTACHMENT_STORE_OP_DONT_CARE;
+                else attachments[1].stencilStoreOp=VK_ATTACHMENT_STORE_OP_DONT_CARE;
+                auto info=rpi;info.pAttachments=attachments;
+                if(!reject(info))FAIL("unsafe store %u",i);
+            }
+            auto info=rpi;
+            VkSubpassDescription steps[]={sub,sub};
+            info.pSubpasses=steps;info.subpassCount=2;
+            if(!reject(info))FAIL("multiple subpasses");
+            info.subpassCount=1;
+            steps[0].pDepthStencilAttachment=nullptr;
+            if(!reject(info))FAIL("missing depth");
+            steps[0]=sub;
+            VkAttachmentReference unused{VK_ATTACHMENT_UNUSED,VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
+            steps[0].pResolveAttachments=&unused;
+            if(!reject(info))FAIL("resolve array");
+            steps[0]=sub;
+            VkAttachmentReference colors[]={colorRef,unused};
+            steps[0].colorAttachmentCount=2;steps[0].pColorAttachments=colors;
+            if(!reject(info))FAIL("extra color slot");
+            steps[0]=sub;
+            VkAttachmentDescription multi[]={att[0],att[1]};
+            multi[0].samples=multi[1].samples=VK_SAMPLE_COUNT_4_BIT;
+            info.pAttachments=multi;
+            if(!reject(info))FAIL("multiple samples");
+            if(probe(cb,VK_NULL_HANDLE,true)!=1)FAIL("inline restart failed");
+        }else if(probe(cb,VK_NULL_HANDLE,false)!=0)FAIL("unsafe restart: %s",restart);
+        vkCmdEndRenderPass(cb);
     }else if(direct){
         const std::vector<VkCommandBuffer> lists(secondaries,secondaries+secondaryCount);
         std::fill_n(secondaries,secondaryCount,cb);
@@ -1923,7 +1999,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     VkBufferImageCopy region{};
     region.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};region.imageExtent={W,H,1};
     vkCmdCopyImageToBuffer(cb,color,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,readback,1,&region);
-    if(std::getenv("NORTHLIGHT_TEST_RECEIVER_MARKS")){
+    if(readStencil){
         VkImageMemoryBarrier toStencil=toCopy;
         toStencil.srcAccessMask=VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;toStencil.oldLayout=VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
         toStencil.image=depth;toStencil.subresourceRange={VK_IMAGE_ASPECT_DEPTH_BIT|VK_IMAGE_ASPECT_STENCIL_BIT,0,1,0,1};
@@ -1931,6 +2007,11 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
         VkBufferImageCopy stencilRegion{};
         stencilRegion.imageSubresource={VK_IMAGE_ASPECT_STENCIL_BIT,0,0,1};stencilRegion.imageExtent={W,H,1};
         vkCmdCopyImageToBuffer(cb,depth,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,stencilReadback,1,&stencilRegion);
+        if(checkContents){
+            stencilRegion.bufferOffset=W*H;
+            stencilRegion.imageSubresource.aspectMask=VK_IMAGE_ASPECT_DEPTH_BIT;
+            vkCmdCopyImageToBuffer(cb,depth,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,stencilReadback,1,&stencilRegion);
+        }
     }
     VKCHECK(vkEndCommandBuffer(cb));
 
@@ -1951,8 +2032,16 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
         std::fclose(f);
         std::printf("wrote %ux%u BGRA to %s\n",W,H,frameOutput.c_str());
         vkUnmapMemory(device,readbackMemory);
-        if(std::getenv("NORTHLIGHT_TEST_RECEIVER_MARKS")){
-            void* stencil;VKCHECK(vkMapMemory(device,stencilMemory,0,W*H,0,&stencil));
+        if(readStencil){
+            void* stencil;VKCHECK(vkMapMemory(device,stencilMemory,0,sci.size,0,&stencil));
+            if(checkContents){
+                const auto* bytes=static_cast<const unsigned char*>(stencil);
+                for(unsigned i=0;i<W*H;++i){
+                    float z{};
+                    std::memcpy(&z,bytes+W*H+4*i,sizeof z);
+                    if(bytes[i]!=0xa5||z!=.375f)FAIL("restart changed stencil or depth at %u",i);
+                }
+            }
             const std::string stencilOutput=frameOutput+".stencil";
             FILE* sf=std::fopen(stencilOutput.c_str(),"wb");
             if(!sf||std::fwrite(stencil,1,W*H,sf)!=W*H)FAIL("cannot write %s",stencilOutput.c_str());
@@ -2116,6 +2205,15 @@ int main(int argc,char** argv){
         sync2.synchronization2=VK_TRUE;sync2.pNext=const_cast<void*>(dci.pNext);
         dci.pNext=&sync2;
         extensions.push_back(VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME);
+    }
+    VkPhysicalDeviceConditionalRenderingFeaturesEXT conditional{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_CONDITIONAL_RENDERING_FEATURES_EXT};
+    if(const char* restart=std::getenv("NORTHLIGHT_TEST_RESTART")){
+        if(!std::strcmp(restart,"conditional")){
+            conditional.conditionalRendering=VK_TRUE;
+            conditional.pNext=const_cast<void*>(dci.pNext);dci.pNext=&conditional;
+            extensions.push_back(VK_EXT_CONDITIONAL_RENDERING_EXTENSION_NAME);
+        }
+        if(!std::strcmp(restart,"feedback"))extensions.push_back(VK_EXT_TRANSFORM_FEEDBACK_EXTENSION_NAME);
     }
     dci.enabledExtensionCount=uint32_t(extensions.size());dci.ppEnabledExtensionNames=extensions.data();
     VKCHECK(vkCreateDevice(physical,&dci,nullptr,&device));

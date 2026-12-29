@@ -383,7 +383,7 @@ std::atomic<bool> equipmentFogTraceWanted{false};
     X(BindBufferMemory2) X(BindBufferMemory2KHR) X(MapMemory2) X(MapMemory2KHR) X(UnmapMemory2) X(UnmapMemory2KHR) X(CmdPushConstants2) X(CmdPushConstants2KHR) \
     X(CmdDrawIndexedIndirectCount) X(CmdDrawIndexedIndirectCountKHR) X(CmdDrawIndirectCount) X(CmdDrawIndirectCountKHR) \
     X(CmdDrawMultiIndexedEXT) X(CmdDrawMultiEXT) X(CreateImageView) X(DestroyPipeline) X(DestroyImageView) X(DestroyImage) X(DestroyFramebuffer)     X(CmdBindVertexBuffers) X(CmdBindVertexBuffers2) X(CmdBindVertexBuffers2EXT) X(CmdBindIndexBuffer) X(CmdBindIndexBuffer2)     X(CmdBindIndexBuffer2KHR) X(CmdSetLineWidth) X(CmdSetDepthBias) X(CmdSetBlendConstants) X(CmdSetDepthBounds)     X(CmdSetStencilCompareMask) X(CmdSetStencilWriteMask) X(CmdSetStencilReference) X(CmdSetCullMode) X(CmdSetCullModeEXT)     X(CmdSetFrontFace) X(CmdSetFrontFaceEXT) X(CmdSetPrimitiveTopology) X(CmdSetPrimitiveTopologyEXT) \
-    X(CmdBeginQuery) X(CmdBeginQueryIndexedEXT) X(CmdEndQuery) X(CmdEndQueryIndexedEXT) X(CmdBeginConditionalRenderingEXT) X(CmdBeginTransformFeedbackEXT) \
+    X(CmdBeginQuery) X(CmdBeginQueryIndexedEXT) X(CmdEndQuery) X(CmdEndQueryIndexedEXT) X(CmdBeginConditionalRenderingEXT) X(CmdEndConditionalRenderingEXT) X(CmdBeginTransformFeedbackEXT) X(CmdEndTransformFeedbackEXT) \
     X(CmdPipelineBarrier2) X(CmdPipelineBarrier2KHR) X(CmdWriteTimestamp) X(CmdWriteTimestamp2) X(CmdWriteTimestamp2KHR) \
     X(CmdSetEvent) X(CmdSetEvent2) X(CmdSetEvent2KHR) X(CmdResetEvent) X(CmdResetEvent2) X(CmdResetEvent2KHR) \
     X(CmdWaitEvents) X(CmdWaitEvents2) X(CmdWaitEvents2KHR) \
@@ -630,7 +630,7 @@ struct Device {
     // Replay journals also need a pool owner when water snapshots are unavailable.
     std::unordered_map<VkCommandBuffer,VkCommandPool> waterCommandPools;
     const uint64_t createdAt=GetTickCount64();
-    bool waterSceneDevice=false;
+    bool waterSceneDevice=false,inlineSplitSupported=true;
     std::atomic<bool> waterBoundaryLogged{false},waterMixedLogged{false},waterReleaseLogged{false};
     nlvk::FrameState frameState;
     std::atomic<VkDescriptorSet> lastSet3{VK_NULL_HANDLE};
@@ -1212,13 +1212,15 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical,const VkDe
     dev->hdrWsi.surfaceSupport=reinterpret_cast<PFN_vkGetPhysicalDeviceSurfaceSupportKHR>(nextI(inst->handle,"vkGetPhysicalDeviceSurfaceSupportKHR"));
     dev->waterSceneDevice=waterSnapshotEnabled;
     // These extensions can issue draws or bind draw state outside the legacy graphics journal.
-    for(uint32_t i=0;dev->waterSceneDevice&&i<info->enabledExtensionCount;++i){
+    for(uint32_t i=0;i<info->enabledExtensionCount;++i){
         const std::string_view ext=info->ppEnabledExtensionNames[i];
         if(ext=="VK_EXT_mesh_shader"||ext=="VK_NV_mesh_shader"||ext=="VK_EXT_shader_object"||ext=="VK_EXT_descriptor_buffer"||
            ext=="VK_EXT_device_generated_commands"||ext=="VK_NV_device_generated_commands"||ext=="VK_HUAWEI_cluster_culling_shader"||
            ext=="VK_KHR_device_address_commands"||ext=="VK_EXT_transform_feedback"){
+            dev->inlineSplitSupported=false;
+            if(dev->waterSceneDevice)logf("WATERSCENE unavailable with %s",info->ppEnabledExtensionNames[i]);
             dev->waterSceneDevice=false;
-            logf("WATERSCENE unavailable with %s",info->ppEnabledExtensionNames[i]);
+            break;
         }
     }
 #define NL_LOAD(name) dev->name=reinterpret_cast<PFN_vk##name>(nextD(*out,"vk" #name));
@@ -1953,6 +1955,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateFramebuffer(VkDevice device,const VkFramebu
     if(r==VK_SUCCESS&&info->pAttachments){
         std::lock_guard<std::mutex> g(objectLock);
         dev->framebuffers[*out]=FramebufferInfo{std::vector<VkImageView>(info->pAttachments,info->pAttachments+info->attachmentCount),info->width,info->height,info->layers};
+        dev->framebuffers[*out].plain=!info->pNext&&!info->flags&&info->layers==1;
     }
     if(!NorthlightDiagnostics::enabled())return r;
     std::string s;
@@ -1990,7 +1993,9 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateImageView(VkDevice device,const VkImageView
         const auto target=dev->targetUsage.find(info->image);
         const auto usage=target==dev->targetUsage.end()?0:target->second;
         dev->views[*out]={info->image,info->format,info->subresourceRange.aspectMask,
-                         viewAllowsSampling&&(usage&VK_IMAGE_USAGE_SAMPLED_BIT)!=0,(usage&VK_IMAGE_USAGE_TRANSFER_SRC_BIT)!=0};
+                         viewAllowsSampling&&(usage&VK_IMAGE_USAGE_SAMPLED_BIT)!=0,(usage&VK_IMAGE_USAGE_TRANSFER_SRC_BIT)!=0,
+                         info->viewType==VK_IMAGE_VIEW_TYPE_2D&&!info->subresourceRange.baseMipLevel&&
+                         !info->subresourceRange.baseArrayLayer&&info->subresourceRange.levelCount==1&&info->subresourceRange.layerCount==1};
         auroraView(dev,*out,*info);
     }
     return r;
@@ -2705,6 +2710,7 @@ void replayBegin(Device* dev,VkCommandBuffer cb,const VkCommandBufferBeginInfo* 
     l->terrainCaptured=terrainReplayWanted.load(std::memory_order_relaxed);
     l->skyPreserveNative=l->skyDomeSeen=l->skyForegroundSeen=false;
     l->skySuppressedMask=0;
+    l->conditionalRendering=l->transformFeedback=false;
     l->activeQueries=0;l->dynamicTopology=VK_PRIMITIVE_TOPOLOGY_MAX_ENUM;
     l->aurora={};
     l->set3=VK_NULL_HANDLE;l->modelCount=l->buildingCount=l->buildingBatchCount=0;l->rainPrimitives=l->snowPrimitives=l->sandPrimitives=0;
@@ -2718,7 +2724,8 @@ void replayBegin(Device* dev,VkCommandBuffer cb,const VkCommandBufferBeginInfo* 
     l->waterJournal=legacy&&journalWater&&dev->waterSceneDevice&&!inherited->occlusionQueryEnable&&!inherited->queryFlags&&!inherited->pipelineStatistics;
     l->waterUnsupported=false;l->firstLiquid=0;
     l->viewport={};l->waterViewport={};l->waterDraw=false;l->waterViewportChanged=false;
-    l->waterPrimaryGuard=(info->flags&VK_COMMAND_BUFFER_USAGE_SIMULTANEOUS_USE_BIT)!=0;
+    l->simultaneousUse=(info->flags&VK_COMMAND_BUFFER_USAGE_SIMULTANEOUS_USE_BIT)!=0;
+    l->waterPrimaryGuard=l->simultaneousUse;
     l->earlySpellStamp=legacy&&(spellFogEarlyWanted()||equipmentFogWanted.load(std::memory_order_relaxed))?spellFogOpenFrame(true,true):0;
     l->liquidOrder=legacy&&((waterSnapshotEnabled&&journalWater)||capturing.load(std::memory_order_relaxed))?nlvk::LiquidOrder::Empty:nlvk::LiquidOrder::Unclassified;
 }
@@ -5915,7 +5922,7 @@ const char* primaryStateOps(Device* dev,VkCommandBuffer cb,std::vector<ReplayOp>
 #include "menu_backdrop.inl"
 #include "quest_marker_draw.inl"
 bool fullWorldTarget(Device* dev,const OpenPass& pass);
-void passBegun(Device* dev,VkCommandBuffer cb,const VkRenderPassBeginInfo* b,bool legacySecondary,VkSubpassContents contents){
+void passBegun(Device* dev,VkCommandBuffer cb,const VkRenderPassBeginInfo* b,bool legacyBegin,VkSubpassContents contents){
     if(markerEnabled){
         // Flush rule (a): a pass that cannot be world ends the primary's held world passes; their effects go in first.
         bool worldFb;
@@ -5935,12 +5942,13 @@ void passBegun(Device* dev,VkCommandBuffer cb,const VkRenderPassBeginInfo* b,boo
         const auto record=dev->replayLists.find(cb);
         blocked=!dev->waterCommandPools.count(cb)||record==dev->replayLists.end()||record->second->waterPrimaryGuard;
     }
-    const bool legacy=legacySecondary&&!b->pNext;
+    const bool legacy=legacyBegin&&contents==VK_SUBPASS_CONTENTS_SECONDARY_COMMAND_BUFFERS&&!b->pNext;
     const bool frameStamp=legacy&&((!blocked&&(spellFogEarlyWanted()||equipmentFogWanted.load(std::memory_order_relaxed)))||dev->appearance.supported);
     const uint64_t stamp=frameStamp?spellFogOpenFrame(true):0;
     {
         std::lock_guard<std::mutex> g(passLock);
         dev->openPasses[cb]=OpenPass{b->renderPass,b->framebuffer,b->renderArea,0,{},legacy,false,blocked,stamp};
+        dev->openPasses[cb].inlinePass=legacyBegin&&contents==VK_SUBPASS_CONTENTS_INLINE&&!b->pNext;
     }
     // An inline world pass draws from its primary: record the spell-fog curve ahead of those draws.
     if(contents==VK_SUBPASS_CONTENTS_INLINE&&!b->pNext&&spellFogEarlyWanted()){
@@ -5960,7 +5968,7 @@ void passBegun(Device* dev,VkCommandBuffer cb,const VkRenderPassBeginInfo* b,boo
         std::lock_guard<std::mutex> g(replayLock);
         auto& l=dev->replayLists[cb];
         if(!l)l=std::make_unique<ReplayList>();
-        l->ops=l->primaryState;l->broken=!l->primaryJournal||l->primaryBroken;l->primaryStateLost=false;l->actorDraws=0;l->grassDraws=0;l->terrainDraws=0;l->actorCaptured=actorReplayWanted.load(std::memory_order_relaxed);l->terrainCaptured=terrainReplayWanted.load(std::memory_order_relaxed);l->skyLayerDraws=0;l->felDraws=0;l->receiverDraws=0;l->sceneDraws=l->surfaceDraws=l->hdrDraws=l->hdrLightDraws=0;l->skyFlashDraws=l->particleLightDraws=l->skyEmitterDraws=0;l->skyPreserveNative=l->skyDomeSeen=l->skyForegroundSeen=false;l->activeQueries=0;l->dynamicTopology=VK_PRIMITIVE_TOPOLOGY_MAX_ENUM;l->modelCount=l->buildingCount=l->buildingBatchCount=0;
+        l->ops=l->primaryState;l->broken=!l->primaryJournal||l->primaryBroken;l->primaryStateLost=false;l->actorDraws=0;l->grassDraws=0;l->terrainDraws=0;l->actorCaptured=actorReplayWanted.load(std::memory_order_relaxed);l->terrainCaptured=terrainReplayWanted.load(std::memory_order_relaxed);l->skyLayerDraws=0;l->felDraws=0;l->receiverDraws=0;l->sceneDraws=l->surfaceDraws=l->hdrDraws=l->hdrLightDraws=0;l->skyFlashDraws=l->particleLightDraws=l->skyEmitterDraws=0;l->skyPreserveNative=l->skyDomeSeen=l->skyForegroundSeen=false;l->dynamicTopology=VK_PRIMITIVE_TOPOLOGY_MAX_ENUM;l->modelCount=l->buildingCount=l->buildingBatchCount=0;
         l->rainPrimitives=l->snowPrimitives=l->sandPrimitives=0;l->aurora={};l->viewport={};l->waterDraw=l->waterViewportChanged=l->waterUnsupported=false;
         l->directWater=contents==VK_SUBPASS_CONTENTS_INLINE&&!b->pNext&&!blocked&&dev->waterSceneDevice&&waterJournalWanted.load(std::memory_order_relaxed);
         l->inheritedPass=b->renderPass;l->inheritedFramebuffer=b->framebuffer;
@@ -5985,6 +5993,11 @@ VkRenderPass waterResumePass(Device* dev,VkRenderPass original){
     const auto source=dev->passShapes.find(original);
     if(source==dev->passShapes.end()||!source->second.waterLayout)return VK_NULL_HANDLE;
     const auto& from=source->second;
+    const auto& depth=from.attachments[1];
+    const bool stencil=depth.format==VK_FORMAT_D32_SFLOAT_S8_UINT||depth.format==VK_FORMAT_D24_UNORM_S8_UINT||
+                       depth.format==VK_FORMAT_D16_UNORM_S8_UINT;
+    if((stencil&&depth.stencilStoreOp!=VK_ATTACHMENT_STORE_OP_STORE)||
+       depth.samples!=VK_SAMPLE_COUNT_1_BIT||from.attachments[0].samples!=VK_SAMPLE_COUNT_1_BIT)return VK_NULL_HANDLE;
     const auto loadMatches=[](const VkAttachmentDescription& before,const VkAttachmentDescription& resume){
         return before.flags==resume.flags&&before.format==resume.format&&before.samples==resume.samples&&
             before.storeOp==VK_ATTACHMENT_STORE_OP_STORE&&resume.storeOp==before.storeOp&&
@@ -5999,7 +6012,7 @@ VkRenderPass waterResumePass(Device* dev,VkRenderPass original){
     const auto compatible=[&](const PassShape& resume){
         return resume.waterLayout&&loadMatches(from.attachments[0],resume.attachments[0])&&
             loadMatches(from.attachments[1],resume.attachments[1])&&
-            (from.attachments[1].stencilStoreOp!=VK_ATTACHMENT_STORE_OP_STORE||
+            (!stencil||
              resume.attachments[1].stencilLoadOp==VK_ATTACHMENT_LOAD_OP_LOAD)&&
             std::equal(from.dependencies.begin(),from.dependencies.end(),resume.dependencies.begin(),resume.dependencies.end(),sameDependency);
     };
@@ -6556,7 +6569,7 @@ std::string passBegin(Device* dev,const VkRenderPassBeginInfo* b){
 }
 VKAPI_ATTR void VKAPI_CALL CmdBeginRenderPass(VkCommandBuffer cb,const VkRenderPassBeginInfo* b,VkSubpassContents c){
     Device* dev=deviceOf(cb);
-    passBegun(dev,cb,b,c==VK_SUBPASS_CONTENTS_SECONDARY_COMMAND_BUFFERS,c);
+    passBegun(dev,cb,b,true,c);
     if(capturing.load(std::memory_order_relaxed))record(cb,passBegin(dev,b));
     const auto begin=hdrWsiBegin(dev,*b);
     dev->CmdBeginRenderPass(cb,&begin,c);
@@ -6796,6 +6809,15 @@ void prepareDrawDepth(Device* dev,VkCommandBuffer cb,bool nonempty){
         l->boundaryPipeline.beforeDraw(l->boundary,boundClass,binding.values,l->boundaryViewport,
                                        l->boundaryExtent,l->ops.size());
         const auto& b=l->boundary;
+        if(b.event==nlvk::WorldBoundary::Event::ClassUI||b.event==nlvk::WorldBoundary::Event::ShaderPair){
+            OpenPass pass;
+            {
+                std::lock_guard<std::mutex> guard(passLock);
+                const auto open=dev->openPasses.find(cb);
+                if(open!=dev->openPasses.end())pass=open->second;
+            }
+            NL_RECORD(cb,"WORLD_BOUNDARY restart=%s",inlineRestart(dev,cb,pass).renderPass?"supported":"unsafe");
+        }
         if(NorthlightDiagnostics::enabled()){
             const auto& d=b.observed;
             const auto& v=l->boundaryPipeline.dynamicViewport?l->boundaryViewport:l->boundaryPipeline.viewport;
@@ -7193,8 +7215,24 @@ VKAPI_ATTR void VKAPI_CALL CmdEndQueryIndexedEXT(VkCommandBuffer cb,VkQueryPool 
     skyQueryEnd(cb);
     deviceOf(cb)->CmdEndQueryIndexedEXT(cb,pool,query,index);
 }
-NL_WATER_GUARD(CmdBeginConditionalRenderingEXT,true,true,(,const VkConditionalRenderingBeginInfoEXT* info),(,info))
-NL_WATER_GUARD(CmdBeginTransformFeedbackEXT,true,true,(,uint32_t first,uint32_t n,const VkBuffer* b,const VkDeviceSize* o),(,first,n,b,o))
+VKAPI_ATTR void VKAPI_CALL CmdBeginConditionalRenderingEXT(VkCommandBuffer cb,const VkConditionalRenderingBeginInfoEXT* info){
+    if(auto* l=replayListOf(cb))l->conditionalRendering=true;
+    blockWaterScene(cb,true,true);
+    deviceOf(cb)->CmdBeginConditionalRenderingEXT(cb,info);
+}
+VKAPI_ATTR void VKAPI_CALL CmdEndConditionalRenderingEXT(VkCommandBuffer cb){
+    deviceOf(cb)->CmdEndConditionalRenderingEXT(cb);
+    if(auto* l=replayListOf(cb))l->conditionalRendering=false;
+}
+VKAPI_ATTR void VKAPI_CALL CmdBeginTransformFeedbackEXT(VkCommandBuffer cb,uint32_t first,uint32_t n,const VkBuffer* b,const VkDeviceSize* o){
+    if(auto* l=replayListOf(cb))l->transformFeedback=true;
+    blockWaterScene(cb,true,true);
+    deviceOf(cb)->CmdBeginTransformFeedbackEXT(cb,first,n,b,o);
+}
+VKAPI_ATTR void VKAPI_CALL CmdEndTransformFeedbackEXT(VkCommandBuffer cb,uint32_t first,uint32_t n,const VkBuffer* b,const VkDeviceSize* o){
+    deviceOf(cb)->CmdEndTransformFeedbackEXT(cb,first,n,b,o);
+    if(auto* l=replayListOf(cb))l->transformFeedback=false;
+}
 #define NL_BARRIER2(name) \
     VKAPI_ATTR void VKAPI_CALL name(VkCommandBuffer cb,const VkDependencyInfo* info){ \
         flushOnWorldImage(deviceOf(cb),cb,[&](auto use){ \
@@ -7736,6 +7774,30 @@ VKAPI_ATTR void VKAPI_CALL DestroySurfaceKHR(VkInstance instance,VkSurfaceKHR su
 } // namespace
 
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+// Probe a rejected shape without ever submitting an incompatible pass. Only the
+// actual open pass can be interrupted, and only at the fixture's explicit request.
+NL_EXPORT int nlvk_restart_selftest(VkCommandBuffer cb,VkRenderPass candidate,bool interrupt){
+    auto* dev=deviceOf(cb);
+    OpenPass pass;
+    {
+        std::lock_guard<std::mutex> guard(passLock);
+        const auto open=dev->openPasses.find(cb);
+        if(open==dev->openPasses.end())return -1;
+        pass=open->second;
+    }
+    if(candidate&&!interrupt)pass.rp=candidate;
+    const auto resume=inlineRestart(dev,cb,pass);
+    if(!resume.renderPass)return 0;
+    if(!interrupt)return 1;
+    WaterSceneCopy copy;
+    if(!prepareWaterScene(dev,cb,pass,copy))return -1;
+    endInlinePass(dev,cb);
+    snapshotWaterScene(dev,cb,copy);
+    const bool drawn=drawWaterSceneFixture(dev,cb,pass);
+    resumeInlinePass(dev,cb,resume);
+    return drawn?1:-1;
+}
+
 // Draws a clipped quad list onto an offscreen image through the overlay's recording path (tests/vklayer_gpu.cpp).
 NL_EXPORT int nlvk_overlay_selftest(VkDevice device,VkQueue queue,uint32_t family,uint32_t* covered,uint32_t* uncovered,uint32_t* clippedOut){
     return overlaySelftest(device,queue,family,covered,uncovered,clippedOut);

@@ -27,11 +27,12 @@ struct PassShape {
     bool simple=false,waterLayout=false;
     std::vector<VkSubpassDependency> dependencies;
 };
-struct ViewInfo {VkImage image;VkFormat format;VkImageAspectFlags aspect;bool sampled=false,transferSource=false;};
+struct ViewInfo {VkImage image;VkFormat format;VkImageAspectFlags aspect;bool sampled=false,transferSource=false,baseView=false;};
 struct FramebufferInfo {
     std::vector<VkImageView> views;
     uint32_t width,height,layers=1;
     VkFramebuffer marker=VK_NULL_HANDLE;
+    bool plain=false;
 };
 // The client can finish writing uniform data between recording and submission.
 struct PendingRead {const float* ptr;bool full;int kind=0;const float* rows=nullptr;size_t rowCount=0;};
@@ -48,7 +49,8 @@ struct Recording {
 };
 struct OpenPass {VkRenderPass rp=VK_NULL_HANDLE;VkFramebuffer fb=VK_NULL_HANDLE;VkRect2D area{};unsigned executes=0;
                 std::vector<VkCommandBuffer> secondaries;bool legacySecondary=false,waterCaptured=false,waterBlocked=false;
-                uint64_t earlySpellStamp=0;bool earlySpellSplit=false,magmaBracket=false,magmaColourBracket=false;};
+                uint64_t earlySpellStamp=0;bool earlySpellSplit=false,magmaBracket=false,magmaColourBracket=false;
+                bool inlinePass=false;};
 struct LiveProjection {
     nlvk::Projection value,logged;
     VkRect2D area{};
@@ -133,6 +135,7 @@ struct ReplayList {
     bool skyPreserveNative=false,skyDomeSeen=false,skyForegroundSeen=false;
     uint32_t skySuppressedMask=0;
     unsigned activeQueries=0;
+    bool simultaneousUse=false,conditionalRendering=false,transformFeedback=false;
     VkPrimitiveTopology dynamicTopology=VK_PRIMITIVE_TOPOLOGY_MAX_ENUM;
     VkDescriptorSet set3{};HazeDraw models[4]{},buildings[4]{};BuildingBatch buildingBatches[4]{};unsigned modelCount=0,buildingCount=0,buildingBatchCount=0,rainPrimitives=0,snowPrimitives=0,sandPrimitives=0;
     nlvk::LiquidOrder liquidOrder=nlvk::LiquidOrder::Unclassified;

@@ -95,7 +95,7 @@ See [pipeline binding lifetime](https://docs.vulkan.org/refpages/latest/refpages
 
 - *Depends on* Group 1
 
-- [ ] **2.1 Share the water and UI safety checks** — §2 bullets 1–3
+- [x] **2.1 Share the water and UI safety checks** — §2 bullets 1–3
   - *Done when* GPU fixtures exercise the supported inline pass and reject every unsupported configuration or active operation listed in §2 before interruption. Verify compatible restart on the same framebuffer and area, separate colour, depth and stencil preservation, and ordered GPU reads and writes in both directions. Checks work with water disabled.
   - *Commit* `Share Vulkan pass interruption checks across water and UI`
 

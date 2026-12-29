@@ -60,6 +60,10 @@ def _distant_water_call(tag, tideglass_surface=1, **extra):
                     haze_scene='tideglass-surface', tideglass_surface=tideglass_surface, ao_strength=0, haze=0, depth_max=1, **extra))
 
 
+_, discarded_log = run(3, water_scene='ready', water_snapshot=1, ao_strength=0, haze=0,
+                       test_env={'NORTHLIGHT_TEST_RECEIVER_FIXTURE': 'store-dont-care'})
+assert 'WATERSCENE captured prefix=' not in discarded_log, 'water split discarded live stencil'
+
 _water_batch = run_parallel([
     *[item for scene in _snapshot_scenes for item in (
         _water_snapshot_call(scene, False),
