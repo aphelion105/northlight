@@ -162,7 +162,7 @@ Per `.agents/docs/testing-rules.md` and `AGENTS.md`:
   - *Done when* D3D9/D3D11 source vs compiled hash baselines are recorded, `water_liquid_tiles.h` flags conflicting layers without changing the default lookup, `tideglass_ground.inl` uploads bounded 3 yd distance and source height to `sShore.ba`, and `scripts/build_vulkan_layer.py`, ground unit tests (lava/slime, overlapping water both orders + tie, zero-trust dry cells vs beyond-cap flat shelf, sloping river invalid stretches), and D3D baseline checks pass.
   - *Commit* `Build bounded fine Vulkan shore distance and height field`
 
-- [ ] **1.2 Add the guarded shared wave-edge helper in `water_common.hlsli`** — Execution Order step 1; Architecture Overview
+- [x] **1.2 Add the guarded shared wave-edge helper in `water_common.hlsli`** — Execution Order step 1; Architecture Overview
   - *Done when* `ShoreSwashState` is added after `ShoreFoam` under `#ifdef NORTHLIGHT_VKLAYER_SHORE_EDGE` (shared `sShore.ba` sampling with invalid-sample rejection, `ReadShoreWaves` phase warp, symmetric `wash` across phase wrap, micro-wobble, `coverage`, `swashFoamLip`, `wetMemory`), `scripts/build_vulkan_layer.py` (`--spirv-val`) passes, and D3D9/D3D11 builds/hashes match baseline.
   - *Commit* `Add guarded shared shoreline swash helper to water_common`
 

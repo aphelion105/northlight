@@ -1192,6 +1192,8 @@ def compile_tideglass(tool, generated):
     inputs += tuple(f'lava_bake_{material}_ps.hlsl' for material in magma_bakes)
     water = generated / 'tideglass'
     materialize((source / name for name in inputs), water)
+    (water / 'tideglass_shore_swash.hlsli').write_bytes(
+        (northlight_paths.SRC / 'vklayer' / 'tideglass_shore_swash.hlsli').read_bytes())
     for name in inputs:
         path = water / name
         data = path.read_text(encoding='utf-8').replace('cbuffer NorthlightRegisters : register(b0)',
@@ -1203,6 +1205,14 @@ def compile_tideglass(tool, generated):
             if data.count(point) != 1:
                 raise SystemExit('Tideglass: ship wake path input changed')
             data = data.replace(point, 'return nlRegisters[112 + b * kBoatTrailPoints + n];')
+            shore_foam_end = '        flow = FoamAxis(float2(-waves.toShore.y, waves.toShore.x)) * density;\n    }\n}\n#endif\n'
+            if data.count(shore_foam_end) != 1:
+                raise SystemExit('Tideglass: ShoreFoam anchor changed')
+            data = data.replace(shore_foam_end, shore_foam_end + '''
+#if defined(NORTHLIGHT_VKLAYER_SHORE_EDGE) && !defined(DEFERRED_SLIME)
+#include "tideglass_shore_swash.hlsli"
+#endif
+''')
         if name == 'underwater_surface.hlsli':
             native_level = 'float4 level = tex2Dlod(sWaterLevel, float4(0.5, 0.5, 0, 0));'
             if data.count(native_level) != 1:
