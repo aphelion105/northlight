@@ -101,17 +101,20 @@ unsigned IndexCount(uint16_t holes)
     return count;
 }
 }
+std::size_t TerrainCell::PayloadBytes() const
+{
+    auto n=shadow.capacity()+vertices.capacity()*sizeof(TerrainVertex)+indices.capacity()*sizeof(uint16_t)
+        +layers.capacity()*sizeof(TerrainLayer)+colours.capacity()*sizeof(uint32_t);
+    for(const auto& layer:layers)n+=layer.alpha.capacity();
+    return n;
+}
 std::size_t AdtTile::Bytes() const
 {
     std::size_t n=sizeof(*this)+cells.capacity()*sizeof(TerrainCell)+placements.capacity()*sizeof(AdtModelPlacement)+
                   wmoInstances.capacity()*sizeof(AdtWmoPlacement)+
                   (textures.capacity()+models.capacity()+wmoModels.capacity())*sizeof(std::string);
     for (const auto* names : {&textures,&models,&wmoModels}) for (const auto& name : *names) n+=name.capacity()+1;
-    for (const auto& cell : cells) {
-        n+=cell.shadow.capacity()+cell.vertices.capacity()*sizeof(TerrainVertex)+cell.indices.capacity()*sizeof(uint16_t)+cell.layers.capacity()*sizeof(TerrainLayer);
-        for (const auto& layer : cell.layers) n+=layer.alpha.capacity();
-        n+=cell.colours.capacity()*sizeof(uint32_t);
-    }
+    for(const auto& cell:cells)n+=cell.PayloadBytes();
     return n;
 }
 

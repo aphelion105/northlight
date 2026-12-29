@@ -34,5 +34,6 @@ private:
     std::wstring m_root;
     std::string m_identity;
     unsigned m_bucket=TextureStore::Buckets;
+    uint64_t m_missingBuckets=0;
 };
 }

@@ -28,12 +28,16 @@ void ConfigFile::Load(const std::string& path)
 {
     m_path = path;
     m_writeTime = LastWriteTime(path);
+    m_lastPoll = GetTickCount64();
     Parse();
 }
 
 void ConfigFile::ReloadIfChanged(bool reloadEnable)
 {
-    unsigned long long writeTime = LastWriteTime(m_path);
+    const auto now = GetTickCount64();
+    if (now - m_lastPoll < 250) return;
+    m_lastPoll = now;
+    const auto writeTime = LastWriteTime(m_path);
     if (writeTime == m_writeTime)
         return;
     m_writeTime = writeTime;

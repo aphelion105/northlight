@@ -1,6 +1,7 @@
 // Shaders, shared targets and the frame itself: the snapshot before liquid, the water composite and the release paths.
 // The other parts of Renderer are in renderer_*.cpp and lava_resources.cpp.
 #include "render/renderer_internal.h"
+#include "render/underwater_lighting.h"
 #include "ps_ao.h"
 #include "ps_ao_blur.h"
 #include "ps_fxaa.h"
@@ -238,14 +239,14 @@ bool LiquidScreenArea(const FrameInputs& in, const float* bounds, RECT& area, in
     if (!bounds || !in.viewport.Width || !in.viewport.Height) return false;
     for (unsigned c = 0; c < 3; ++c)
         if (!std::isfinite(bounds[c]) || !std::isfinite(bounds[c+3]) || bounds[c] > bounds[c+3]) return false;
-    if (fadeRamp >= 0 && fadeRamp < 2 && in.nativeLiquids.baseKnown) {
+    if (fadeRamp >= 0 && fadeRamp < 2 && in.Liquids().baseKnown) {
         // Fade shading only contributes where the authored style has some slime. Split ambiguous boxes conservatively;
         // a tiny green fringe must not make a large, otherwise-water chunk shade the whole viewport. At most 32 leaves.
         area = {LONG(in.viewport.X), LONG(in.viewport.Y), LONG(in.viewport.X), LONG(in.viewport.Y)};
         bool bounded = true, any = false;
         auto include = [&](auto&& self, const float* box, unsigned depth) -> void {
             if (!bounded) return;
-            const auto style = in.nativeLiquids.StyleAt(box, unsigned(fadeRamp));
+            const auto style = in.Liquids().StyleAt(box, unsigned(fadeRamp));
             if (style == LiquidKind::Water) return;
             unsigned axis = 0;
             for (unsigned c = 1; c < 3; ++c) if (box[c+3]-box[c] > box[axis+3]-box[axis]) axis = c;
@@ -325,10 +326,10 @@ bool Renderer::BindWaterTextures(IDirect3DDevice9* dev, IDirect3DTexture9* depth
 // Before a pass that works out the ships' wakes (the surface detail pass, the underwater view): the optimisations being
 // tried, and each ship's box, drawing the wake map (and binding it) when it is on. Leaves the render targets, viewport,
 // pixel shader, stages 10, 12 and 13 and the first constants changed.
-bool Renderer::BindLiquidOptions(IDirect3DDevice9* dev, const Config& cfg, bool mapped)
+bool Renderer::BindLiquidOptions(IDirect3DDevice9* dev, const Config& cfg, bool mapped, bool skipHalo)
 {
     const float options[4] = {mapped ? 1.0f : 0.0f, cfg.reflectionSurfaceFlat ? 1.0f : 0.0f,
-                              static_cast<float>(cfg.reflectionView), 0.0f};
+                              static_cast<float>(cfg.reflectionView), skipHalo ? 1.0f : 0.0f};
     if(FAILED(dev->SetPixelShaderConstantF(kLiquidOptionsRegister, options, 1)))return false;
     const float reflectionOptions[2][4] = {
         {0.0f, 0.0f, cfg.reflectionScenery ? 1.0f : 0.0f, 0.0f},
@@ -487,7 +488,10 @@ bool Renderer::CompositeWater(IDirect3DDevice9* dev, IDirect3DTexture9* depthTex
     m_distanceAtmosphereShaded=false;
     if(m_surfaceResult==SurfaceResult::AbortFrame)return Skip("water frame already abandoned after unrecoverable failure");
     m_surfaceResult=SurfaceResult::Unchanged;
-    shadeSurface=shadeSurface&&cfg.surface;
+    // Below the surface the underwater pass still needs level and contact tracking.
+    const bool seenFromBelow = cfg.underwater && in.cameraInWater;
+    const bool drawSurface = shadeSurface && cfg.surface && !seenFromBelow;
+    if (!drawSurface && !seenFromBelow) return true;
     PrepareRainRings(dev,boundDepth,in,cfg);
     m_usingEnvironment=cfg.waterAtmosphere&&m_environment&&m_environment->Available();
     m_usingWaveMoments = false;
@@ -526,9 +530,6 @@ bool Renderer::CompositeWater(IDirect3DDevice9* dev, IDirect3DTexture9* depthTex
     if (!BuildWaterConstants(in, cfg, Weathered(ConfigFile::WaterStyle(cfg), in, cfg), m_waterSurface, frame, constants))
         return false;
 
-    // From below, the underwater view draws the surface itself from the scene captured before the liquid pass;
-    // shading the client's surface as seen from above would only put a wrong layer over it.
-    const bool seenFromBelow = cfg.underwater && in.cameraInWater;
     // SurfaceDepth merges the mask with the final scene depth. Comparing it
     // with an earlier snapshot would turn every late depth writer (including
     // a fading model) into water. Use the same input for all surface passes,
@@ -586,7 +587,6 @@ bool Renderer::CompositeWater(IDirect3DDevice9* dev, IDirect3DTexture9* depthTex
     };
     // Level tracking and simulation use depth. Only the above-water draw reads
     // native colour or needs it to recover from a partial write to the target.
-    const bool drawSurface = shadeSurface && !seenFromBelow;
     bool ok = !drawSurface || CopyToTexture(dev,saved.color[0],m_sceneWithWater);
     if (ok)
     {
@@ -822,9 +822,13 @@ bool Renderer::Render(IDirect3DDevice9* dev, IDirect3DTexture9* depthTexture, ID
     }
     const bool overlay = cfg.debugView != DebugView::Off;
     const bool underwater = (cfg.underwater && in.cameraInWater) || (cfg.slime && in.cameraInSlime);
-    // (With water this frame, the sky is remembered for its reflections whatever else is drawn: going no further without
-    // anti-aliasing, the sky memory never changed.)
-    if (!overlay && !cfg.antiAliasing && !underwater && !m_snapshotValid)
+    const DWORD now = GetTickCount();
+    const bool airCandidate = cfg.underwater && m_surfaceResult == SurfaceResult::Shaded &&
+        !in.cameraInWater && !in.cameraInSlime && in.mapId >= 0;
+    const bool needsSky = m_snapshotValid && (!cfg.waterAtmosphere || !m_environment || !m_environment->Available() ||
+        m_slimeCaptured || m_lava.drewThisFrame || !m_reflectionCaptureDirectory.empty());
+    const bool airDue = m_snapshotValid && TideglassUnderwater::observeAir(airCandidate, m_airTick != 0, now - m_airTick);
+    if (!overlay && !cfg.antiAliasing && !underwater && !needsSky && !airDue)
     {
         if (captureNow)
             Capture(dev, cfg.captureFrame, cfg.captureFrames);
@@ -839,7 +843,10 @@ bool Renderer::Render(IDirect3DDevice9* dev, IDirect3DTexture9* depthTexture, ID
         return false;
     IDirect3DSurface9* target = saved.color[0];
     D3DSURFACE_DESC targetDesc = {};
-    const bool copied = m_snapshotValid && SUCCEEDED(target->GetDesc(&targetDesc)) &&
+    const float rightZ = constants[4][2] / proj[0], upZ = constants[5][2] / proj[5];
+    const float highestRay = constants[6][2] - rightZ * proj[8] - upZ * proj[9] + std::abs(rightZ) + std::abs(upZ);
+    const bool observeAir = airDue && highestRay > 0;
+    const bool copied = (needsSky || observeAir) && SUCCEEDED(target->GetDesc(&targetDesc)) &&
                         EnsureSceneTargets(dev, targetDesc) && CopyToTexture(dev, target, m_sceneWithWater);
     if (copied)
     {
@@ -850,10 +857,7 @@ bool Renderer::Render(IDirect3DDevice9* dev, IDirect3DTexture9* depthTexture, ID
         ColorToFloat(in.fogColor, 1.0f, fog);
         dev->SetPixelShaderConstantF(kFogColorRegister, fog, 1);
         if(cfg.waterWorkAudit)TimeBegin(GpuTimer::SkyMemory);
-        // Looking down to dive must not erase the sky just seen above the bank.
-        const float rightZ = constants[4][2] / proj[0], upZ = constants[5][2] / proj[5];
-        const float highestRay = constants[6][2] - rightZ * proj[8] - upZ * proj[9] + std::abs(rightZ) + std::abs(upZ);
-        RememberSky(dev, depthTexture, m_sceneWithWater, in, cfg, highestRay > 0);
+        RememberSky(dev, depthTexture, m_sceneWithWater, in, observeAir, now);
         if(cfg.waterWorkAudit)TimeEnd(GpuTimer::SkyMemory);
         dev->SetRenderTarget(0, target);
     }

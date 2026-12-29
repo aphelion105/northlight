@@ -86,6 +86,35 @@ int main()
     }
     constexpr uint32_t Indoor=0x2000,Outdoor=0x8;
     {
+        // A group with a large shared palette only owns its drawable materials.
+        // Preserve draw order, reuse repeated IDs and skip transparent batches.
+        std::vector<uint8_t> header,group(68),file,normals,batches(4*24);
+        Put32(header,17);Chunk(file,"MVER",header);
+        group[9]=Indoor>>8;
+        Chunk(group,"MOPY",std::vector<uint8_t>(2));
+        Chunk(group,"MOVI",{0,0,1,0,2,0});
+        Chunk(group,"MOVT",std::vector<uint8_t>(36));
+        for(int i=0;i<3;++i){PutF(normals,0);PutF(normals,0);PutF(normals,1);}
+        Chunk(group,"MONR",normals);
+        Chunk(group,"MOTV",std::vector<uint8_t>(24));
+        for(int i=0;i<4;++i){batches[i*24+16]=3;batches[i*24+20]=2;}
+        batches[23]=255;batches[47]=4;batches[71]=255;batches[95]=9;
+        Chunk(group,"MOBA",batches);Chunk(group,"MODR",{3,0});
+        Chunk(file,"MOGP",group);
+        WmoGroupView view({file.data(),file.size()});
+        WmoRoot root;root.materials.resize(256);
+        root.materials[255].texture.name="wall.blp";root.materials[255].nightEmission=77;
+        root.materials[4].blend=2;
+        root.materials[9].texture.name="door.blp";root.materials[9].blend=1;
+        WmoLiquid liquid;std::vector<uint16_t> references;StaticModel mesh;
+        assert(view.OnlyIndoors() && view.Liquid(liquid)==WmoError::None && !liquid.width);
+        assert(view.References(4,8,references)==WmoError::None && references==std::vector<uint16_t>{3});
+        assert(view.Geometry(root,4096,mesh)==WmoError::None);
+        assert(mesh.textures.size()==2 && mesh.textures[0].name=="wall.blp" && mesh.textures[1].name=="door.blp");
+        assert(mesh.draws.size()==3 && mesh.draws[0].texture==0 && mesh.draws[1].texture==0 && mesh.draws[2].texture==1);
+        assert(mesh.draws[0].nightEmission==77 && mesh.draws[2].blend==1);
+    }
+    {
         // A converted dry building can have stale outer length metadata.
         // The contained chunks must still end exactly at the physical EOF.
         std::vector<uint8_t> header,group(68),file;

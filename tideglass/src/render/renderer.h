@@ -121,8 +121,6 @@ public:
         m_distanceAtmosphereShaded=false;
         m_surfaceResult=SurfaceResult::Unchanged;
         EndReflectionCapture();
-        if (m_state) m_state->Release();
-        m_state = nullptr;
         m_candidateFailure = nullptr;
         m_snapshotValid = false;
         m_sceneValid = false;
@@ -245,13 +243,13 @@ private:
     bool BindSurfaceDetail(IDirect3DDevice9* dev);
     bool DrawShipWakeMap(IDirect3DDevice9* dev, const FrameInputs& in, const float (&frame)[9][4],
                          const float (&constants)[kWaterConstants][4], float (&squares)[kMaxBoats][4]);
-    bool BindLiquidOptions(IDirect3DDevice9* dev, const Config& cfg, bool mapped);
+    bool BindLiquidOptions(IDirect3DDevice9* dev, const Config& cfg, bool mapped, bool skipHalo = false);
     bool PrepareShipWakes(IDirect3DDevice9* dev, const FrameInputs& in, const Config& cfg, const float (&frame)[9][4],
                           const float (&constants)[kWaterConstants][4]);
     void WriteDepthAlways(IDirect3DDevice9* dev, IDirect3DSurface9* target, IDirect3DSurface9* boundDepth,
                           const D3DVIEWPORT9& viewport);
     void RememberSky(IDirect3DDevice9* dev, IDirect3DTexture9* depth, IDirect3DTexture9* finished, const FrameInputs& in,
-                     const Config& cfg, bool seesAboveHorizon);
+                     bool observeAir, DWORD now);
     bool AdvanceSurface(IDirect3DDevice9* dev, SurfaceSim& sim, IDirect3DTexture9* level,
                         const SurfacePhysics& physics, const FrameInputs& in, const Config& cfg,
                         const float (&frame)[9][4], float (&constants)[kWaterConstants][4]);
@@ -456,6 +454,7 @@ private:
     IDirect3DTexture9* m_shore = nullptr;
     // The ships' paths for their wakes (see BoatPathTexture).
     IDirect3DTexture9* m_boatPaths = nullptr;
+    unsigned m_boatPathsFrame = 0;
     IDirect3DTexture9* m_farGround = nullptr;
     uint64_t m_farGroundSource = 0;
     unsigned m_farGroundRevision = 0;

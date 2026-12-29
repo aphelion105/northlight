@@ -119,10 +119,16 @@ inline GridPlan AdvanceGrid(GridState& grid, const float (&origin)[2], double fr
     return plan;
 }
 
+inline int MoverCount(int count)
+{
+    return std::clamp(count, 0, kWaterMaxMovers);
+}
+
 // The constants of one ripple_ps pass (c0 onwards). seconds: the liquid clock at the frame's first pass.
 inline void StepRows(float (&rows)[kRippleRows][4], const SurfacePhysics& physics, const GridState& grid,
                      const GridPlan& plan, int pass, float seconds, const WaterMover* movers, int moverCount)
 {
+    moverCount = MoverCount(moverCount);
     std::memset(rows, 0, sizeof(rows));
     const auto set = [&rows](unsigned row, float x, float y, float z, float w) {
         rows[row][0] = x;

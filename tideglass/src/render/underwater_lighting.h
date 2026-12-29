@@ -3,6 +3,12 @@
 #include <cmath>
 
 namespace TideglassUnderwater {
+constexpr unsigned AirObservationMs = 200;
+
+inline bool observeAir(bool seesSky, bool hasObservation, unsigned long long elapsedMs) {
+    return seesSky && (!hasObservation || elapsedMs >= AirObservationMs);
+}
+
 struct Lighting {
     float daylight, distanceAsDepth;
 };

@@ -6,6 +6,7 @@
 #include "water_environment.h"
 #include "frame/reflection_object.h"
 #include "client/native_liquid.h"
+#include <memory>
 
 class GroundMap;
 struct WaterHostPuddleResources;
@@ -24,7 +25,10 @@ constexpr int kMaxSplashes = kWaterMaxSplashes;
 
 struct FrameInputs : WaterFrameValues
 {
-    NativeLiquidFrame nativeLiquids;
+    // Queue snapshots and pass-local copies share immutable material vectors.
+    // CopyFrame hosts provide no private client data.
+    std::shared_ptr<const NativeLiquidFrame> nativeLiquids;
+    const NativeLiquidFrame& Liquids() const { return nativeLiquids ? *nativeLiquids : NativeLiquidFrame::Empty(); }
     bool cacheRainPicks = false; // x86 native capture only, internal to the core
     float reflectedFogWeight = 0;
     float fogPower = 1;

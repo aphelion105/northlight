@@ -50,7 +50,10 @@ std::string TextureCacheIdentity(const ArchiveReader& archives, const std::strin
 }
 
 void TextureCache::Close()
-{ m_archives=nullptr; m_pack=TexturePackReader{}; std::wstring{}.swap(m_root);std::string{}.swap(m_identity);m_bucket=TextureStore::Buckets; }
+{
+    m_archives=nullptr; m_pack=TexturePackReader{}; std::wstring{}.swap(m_root);std::string{}.swap(m_identity);
+    m_bucket=TextureStore::Buckets;m_missingBuckets=0;
+}
 
 TexturePackError TextureCache::Open(const ArchiveReader& archives, const std::wstring& path,
                                    const std::atomic<bool>& cancelled, std::size_t workspaceLimit)
@@ -89,13 +92,18 @@ TexturePackError TextureCache::Read(const TexturePackKey& key, const std::atomic
 {
     if(cancelled.load(std::memory_order_relaxed))return TexturePackError::Cancelled;
     if(!m_archives)return TexturePackError::Missing;
-    if(!m_root.empty() && m_bucket!=TextureStore::Bucket(key.name)) {
+    static_assert(TextureStore::Buckets<=64);
+    const unsigned bucket=m_root.empty()?TextureStore::Buckets:TextureStore::Bucket(key.name);
+    if(m_bucket!=bucket) {
+        const uint64_t mask=uint64_t(1)<<bucket;
+        if(m_missingBuckets&mask)return TexturePackError::Missing;
         m_pack=TexturePackReader(TextureStore::Limits());m_bucket=TextureStore::Buckets;
         if(workspaceLimit<TextureStore::IndexWorkspace)return TexturePackError::Budget;
-        const auto error=m_pack.Open(TextureStore::Pack(m_root,TextureStore::Bucket(key.name)),m_identity,cancelled);
+        const auto error=m_pack.Open(TextureStore::Pack(m_root,bucket),m_identity,cancelled);
         stats.peakWorkspaceBytes=TextureStore::IndexWorkspace;
+        if(error==TexturePackError::Missing)m_missingBuckets|=mask;
         if(error!=TexturePackError::None)return error;
-        m_bucket=TextureStore::Bucket(key.name);
+        m_bucket=bucket;
     }
     unsigned index=0;const auto* entry=m_pack.Find(key,index);
     if(!entry)return TexturePackError::Missing;

@@ -34,18 +34,21 @@ inline WaterHostFrameRef CaptureNorthlightWater(const D3DVIEWPORT9& viewport,Wat
     WaterHostCamera camera = {};
     camera.size = sizeof(camera);
     camera.viewport = viewport;
-    SIZE_T read = 0;
     constexpr uintptr_t viewAddress = 0x00ADF5E8, projectionAddress = 0x00ADF628;
-    if (!ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<const void*>(viewAddress),
-                           camera.view, sizeof(camera.view), &read) || read != sizeof(camera.view) ||
-        !ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<const void*>(projectionAddress),
-                           camera.projection, sizeof(camera.projection), &read) || read != sizeof(camera.projection)) return {};
+    const auto readMatrix = [&](uintptr_t address, auto& matrix) {
+        if (readInput) return readInput(address, matrix, sizeof(matrix)) != 0;
+        SIZE_T read = 0;
+        return ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<const void*>(address),
+                                 matrix, sizeof(matrix), &read) && read == sizeof(matrix);
+    };
+    if (!readMatrix(viewAddress, camera.view) || !readMatrix(projectionAddress, camera.projection)) return {};
     return northlightWaterSettings.Module().Capture(camera,map,context,readInput,historyOnly);
 }
 
 class NorthlightWaterBridge
 {
 public:
+    ~NorthlightWaterBridge() { Shutdown(); }
     WaterSceneryPoseRequests* sceneryPoses=nullptr; // borrowed on the device thread
     void ExpireSceneryPoses(){
         if(!sceneryPoses||!sceneryPoses->waiting)return;

@@ -183,8 +183,8 @@ float3 FallbackSkyColor(float3 direction)
     float3 result=cFogColor.rgb;
     [branch]if(cSkyLayout.x>1.5)result=SurfaceEnvironmentColor(direction);
     else {
-        float row = sqrt(saturate((saturate(direction.z) - kSkyLowest) / kSkySpan)) * kSkyRows - 0.5;
-        float2 across = direction.xy / max(length(direction.xy), 1.0e-4);
+        float row = sqrt(clamp((saturate(direction.z) - kSkyLowest) / kSkySpan, 1.0e-8, 1.0)) * kSkyRows - 0.5;
+        float2 across = direction.xy * rsqrt(max(dot(direction.xy, direction.xy), 1.0e-8));
         float2 sun = cToLight.xy / max(length(cToLight.xy), 1.0e-4);
         float sunward = smoothstep(-0.6, 0.6, dot(across, sun));
         float4 away = SkyMemory(0.0, row);
@@ -357,7 +357,7 @@ float2 RainRings(float3 world, float rain, float distance, float strength)
 // from one pixel to the next, stepping and speckling the reflection; real water averages them within the pixel).
 float Resolved(float cell, float footprint)
 {
-    return footprint > 0.0 ? saturate(cell / footprint * 0.5 - 1.0) : 1.0;
+    return footprint > 0.0 ? saturate(cell / max(footprint, 1.0e-12) * 0.5 - 1.0) : 1.0;
 }
 
 // The yards of surface a pixel covers at a distance, stretched by how glancing the view is (elevation: the sine of the
@@ -1670,7 +1670,8 @@ PathPlace PlaceOnPath(int b, float2 p, float nearest)
         float distance = length(offset - back * clamp(along, 0.0, segmentLength));
         // Weighed against the best stretch so far (rescaling the sums when a better one turns up), so however far past
         // every stretch's ends p lies, the best still counts fully.
-        float score = pow(overrun / kPathOverrun, 2.0) + max(distance - nearest - kPathFarMargin, 0.0) / kPathFarFade;
+        float excess = overrun / kPathOverrun;
+        float score = excess * excess + max(distance - nearest - kPathFarMargin, 0.0) / kPathFarFade;
         if (score < lowestScore)
         {
             float rescale = exp(score - lowestScore);
@@ -1787,11 +1788,10 @@ float3 Churn(float2 p)
 {
     float2 q = p * kChurnScale;
     float2 flow = float2(Seconds() * 0.12, -Seconds() * 0.09);
-    float e = 0.15;
-    float centre = ValueNoise(q + flow) + ValueNoise(q * 2.3 - flow * 1.4) * 0.5;
-    float right = ValueNoise(q + float2(e, 0) + flow) + ValueNoise((q + float2(e, 0)) * 2.3 - flow * 1.4) * 0.5;
-    float up = ValueNoise(q + float2(0, e) + flow) + ValueNoise((q + float2(0, e)) * 2.3 - flow * 1.4) * 0.5;
-    return float3(float2(right - centre, up - centre) / e, centre / 1.5);
+    float broad, fine;
+    float2 slope = NoiseSlope(q + flow, broad);
+    slope += NoiseSlope(q * 2.3 - flow * 1.4, fine) * (2.3 * 0.5);
+    return float3(slope, (broad + fine * 0.5) / 1.5);
 }
 
 // One ship's wake added to the wake so far at p, which lies at place along ship b's path.
@@ -1807,7 +1807,7 @@ float4 WithShipWake(float4 wake, int b, float2 p, PathPlace place, float footpri
     float behind = place.behind;
     float hullBehind = behind - kWakeAhead;
     // Measured from the hull's side (narrowing to a point at the bow), so the swell leaves from along it.
-    float taper = halfLength * kBowTaper;
+    float taper = max(halfLength * kBowTaper, 1.0e-6);
     float hullSide = beam * pow(saturate(behind / taper), kBowShape);
     float side = place.side - hullSide;
 
@@ -1863,9 +1863,10 @@ float4 WithShipWake(float4 wake, int b, float2 p, PathPlace place, float footpri
     // The churned strip behind the stern.
     float behindStern = hullBehind - 2.0 * halfLength;
     float churnWidth = beam * kChurnWidth + max(behindStern, 0.0) * kChurnWidening;
-    float churnAmount = exp(-pow(place.side / churnWidth, 2.0)) * exp(-max(behindStern, 0.0) / kChurnLength) *
+    float across = place.side / max(churnWidth, 1.0e-6);
+    float churnAmount = exp(-across * across) * exp(-max(behindStern, 0.0) / kChurnLength) *
                         smoothstep(-halfLength * 0.5, halfLength * 0.25, behindStern) * moving;
-    if (churnAmount > 0.01)
+    [branch] if (churnAmount > 0.01)
     {
         float3 churn = Churn(p);
         wake.xy += churn.xy * churnAmount * kChurnSlope;
@@ -1888,14 +1889,14 @@ float4 ShipWake(float2 p, float surfaceHeight, float footprint)
         // continue: Microsoft's compiler mishandles continue in this unrolled loop, dropping most of the path's blend.)
         // Outside the box its wake can reach, the path (two walks along it) is not looked at.
         bool inBox = all(p >= SHIP_ROW(cShipBox, b).xy) && all(p <= SHIP_ROW(cShipBox, b).zw);
-        if (SHIP_ROW(cBoatShape, b).z > 0.0 && abs(SHIP_ROW(cBoat, b).z - surfaceHeight) <= kBoatNearSurface && inBox)
+        [branch] if (SHIP_ROW(cBoatShape, b).z > 0.0 && abs(SHIP_ROW(cBoat, b).z - surfaceHeight) <= kBoatNearSurface && inBox)
         {
             PathPlace place;
             if (cLiquidOptions.x > 0.5)
                 place = MappedPlace(b, p);
             else
                 place = AlongPath(b, p);
-            if (place.near)
+            [branch] if (place.near)
                 wake = WithShipWake(wake, b, p, place, footprint);
         }
     }

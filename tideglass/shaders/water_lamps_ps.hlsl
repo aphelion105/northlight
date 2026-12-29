@@ -7,17 +7,20 @@ float4 cLampColours[4] : WATER_C_REGISTER(WATER_SLOT_cLampColours);
 
 float4 main(float2 pixel : VPOS) : COLOR0
 {
-    float depth=SampleRawDepth(sDepth,pixel);
-    float thickness=WaterThickness(pixel,depth);
-    clip(thickness);
-    float3 world=WorldPosition(ViewPosition(pixel,ViewZ(depth)));
-    float3 toCamera=cViewToWorld3.xyz-world;
-    float distance=length(toCamera);
-    float3 view=toCamera/max(.0001,distance);
+    // Derivatives must be evaluated before clipping any lanes in the quad.
     float4 detail=tex2Dlod(sSurfaceDetail,float4((pixel+.5)*cTexelGrid.xy,0,0));
     float3 normal=normalize(float3(detail.xy,1));
     float3 change = abs(ddx(normal)) + abs(ddy(normal));
     float variance = dot(change, change) / 12.0;
+    float depth=SampleRawDepth(sDepth,pixel);
+    float thickness=WaterThickness(pixel,depth);
+    // Keep variance live here so FXC cannot sink the quad derivatives
+    // into the divergent lamp loop. A squared length is nonnegative.
+    clip(float2(thickness, variance));
+    float3 world=WorldPosition(ViewPosition(pixel,ViewZ(depth)));
+    float3 toCamera=cViewToWorld3.xyz-world;
+    float distance=length(toCamera);
+    float3 view=toCamera/max(.0001,distance);
     float3 sum = 0;
     [loop] for (int i = 0; i < 4; ++i)
     {

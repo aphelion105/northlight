@@ -48,7 +48,7 @@ bool PartsOf(Bytes b,Parts& p)
     }
     return true;
 }
-bool GroupOf(Bytes input,Parts& outer)
+bool GroupOf(Bytes input,Parts& outer,Parts& nested)
 {
     if(PartsOf(input,outer))return true;
     // Some converted v17 buildings retained a longer MOGP envelope after
@@ -62,7 +62,7 @@ bool GroupOf(Bytes input,Parts& outer)
     if(declared<=length||declared-length>128||(declared-length)%32)return false;
     const Bytes group{input.data+start,length};
     if((U32(group,8)&0x1000)||U32(group,52))return false;
-    Parts p;
+    auto& p=nested;
     if(!PartsOf({group.data+header,length-header},p)||p.liquid.data||
        !p.vertices.size||p.vertices.size%12||p.normals.size!=p.vertices.size||
        p.uv.size!=p.vertices.size/12*8||!p.indices.size||p.indices.size%6||
@@ -214,11 +214,25 @@ WmoError DecodeWmoAttachments(Bytes input,std::size_t limit,WmoAttachments& outp
     if(candidate.Bytes()>limit)return WmoError::Budget;
     output=std::move(candidate);return WmoError::None;
 }
-WmoError DecodeWmoReferences(Bytes input,uint32_t doodadCount,std::size_t limit,std::vector<uint16_t>& output)
+WmoGroupView::WmoGroupView(Bytes input)
 {
-    Parts outer,p;if(!GroupOf(input,outer))return WmoError::Layout;
-    if(outer.version.size!=4||U32(outer.version,0)!=17||!outer.group.Contains(0,68))return WmoError::Header;
-    if(!PartsOf({outer.group.data+68,outer.group.size-68},p)||p.doodadRefs.size%2)return WmoError::Layout;
+    Parts outer,p;
+    if(!GroupOf(input,outer,p))return;
+    group=outer.group;
+    if(outer.version.size!=4||U32(outer.version,0)!=17||!group.Contains(0,68)){error=WmoError::Header;return;}
+    // The converted dry-group fallback already validated its nested chunks.
+    if(!p.vertices.data && !PartsOf({group.data+68,group.size-68},p))return;
+    vertices=p.vertices;normals=p.normals;uv=p.uv;secondaryUv=p.secondaryUv;
+    indices=p.indices;batches=p.batches;polygons=p.polygons;doodadRefs=p.doodadRefs;
+    liquid=p.liquid;vertexLight=p.vertexLight;error=WmoError::None;
+}
+WmoError DecodeWmoReferences(Bytes input,uint32_t doodadCount,std::size_t limit,std::vector<uint16_t>& output)
+{return WmoGroupView(input).References(doodadCount,limit,output);}
+WmoError WmoGroupView::References(uint32_t doodadCount,std::size_t limit,std::vector<uint16_t>& output) const
+{
+    if(error!=WmoError::None)return error;
+    const auto& p=*this;
+    if(p.doodadRefs.size%2)return WmoError::Layout;
     if(p.doodadRefs.size>limit)return WmoError::Budget;
     for(std::size_t i=0;i<p.doodadRefs.size;i+=2)if(U16(p.doodadRefs,i)>=doodadCount)return WmoError::Layout;
     std::vector<uint16_t> candidate(p.doodadRefs.size/2);
@@ -260,20 +274,19 @@ bool WmoLiquid::NearSurface(const float* point,double reach) const
     return false;
 }
 WmoError DecodeWmoLiquid(Bytes input,WmoLiquid& output)
+{return WmoGroupView(input).Liquid(output);}
+WmoError WmoGroupView::Liquid(WmoLiquid& output) const
 {
-    Parts outer,p;
-    if(!GroupOf(input,outer))return WmoError::Layout;
-    if(outer.version.size!=4||U32(outer.version,0)!=17||!outer.group.Contains(0,68))return WmoError::Header;
-    if(!PartsOf({outer.group.data+68,outer.group.size-68},p))return WmoError::Layout;
+    if(error!=WmoError::None)return error;
     WmoLiquid candidate;
-    if(p.liquid.data){
-        const auto b=p.liquid;
+    if(liquid.data){
+        const auto b=liquid;
         if(!b.Contains(0,30))return WmoError::Layout;
         const unsigned vx=U32(b,0),vy=U32(b,4),w=U32(b,8),h=U32(b,12);
         if(!w||!h||w>255||h>255||vx!=w+1||vy!=h+1||b.size!=30+std::size_t(vx)*vy*8+std::size_t(w)*h)
             return WmoError::Layout;
         for(unsigned c=0;c<3;++c)if(!Float(b,16+c*4,candidate.origin[c]))return WmoError::Geometry;
-        const auto type=U32(outer.group,52);
+        const auto type=U32(group,52);
         if(type>65535)return WmoError::Layout;
         candidate.width=w;candidate.height=h;candidate.type=static_cast<uint16_t>(type);
         candidate.vertices={b.data+30,std::size_t(vx)*vy*8};
@@ -287,24 +300,26 @@ WmoError DecodeWmoLiquid(Bytes input,WmoLiquid& output)
     output=candidate;return WmoError::None;
 }
 bool WmoGroupOnlyIndoors(Bytes input)
+{return WmoGroupView(input).OnlyIndoors();}
+bool WmoGroupView::OnlyIndoors() const
 {
-    Parts outer;if(!GroupOf(input,outer)||outer.group.size<68)return false;
-    const auto flags=U32(outer.group,8);
+    if(group.size<68)return false;
+    const auto flags=U32(group,8);
     return (flags&0x2000)&&!(flags&0x8);
 }
 WmoError DecodeWmoGroup(Bytes input,const WmoRoot& root,std::size_t limit,StaticModel& output)
+{return WmoGroupView(input).Geometry(root,limit,output);}
+WmoError WmoGroupView::Geometry(const WmoRoot& root,std::size_t limit,StaticModel& output) const
 {
-    Parts outer,p;if(!GroupOf(input,outer))return WmoError::Layout;
-    if(outer.version.size!=4||U32(outer.version,0)!=17||!outer.group.Contains(0,68))return WmoError::Header;
-    if(!PartsOf({outer.group.data+68,outer.group.size-68},p))return WmoError::Layout;
+    if(error!=WmoError::None)return error;
+    const auto& p=*this;
     const auto vertices=p.vertices.size/12,indices=p.indices.size/2,batches=p.batches.size/24;
     if(!vertices||vertices>65536||p.vertices.size%12||p.normals.size!=p.vertices.size||p.uv.size!=vertices*8||(p.secondaryUv.data&&p.secondaryUv.size!=vertices*8)||
        !indices||p.indices.size%6||p.polygons.size!=indices/3*2||p.batches.size%24||!batches||batches>65536||root.materials.empty()||root.materials.size()>256)return WmoError::Layout;
     std::size_t left=limit;
     if(!Charge(left,1,sizeof(StaticModel))||!Charge(left,vertices,sizeof(ModelVertex))||!Charge(left,indices,2)||
-       !Charge(left,batches,sizeof(ModelDraw))||!Charge(left,root.materials.size(),sizeof(ModelTexture)))return WmoError::Budget;
-    for(const auto& material:root.materials)if(!Charge(left,std::max(material.texture.name.size()+1,std::string().capacity()+1),1))return WmoError::Budget;
-    const auto groupFlags=U32(outer.group,8);
+       !Charge(left,batches,sizeof(ModelDraw)))return WmoError::Budget;
+    const auto groupFlags=U32(group,8);
     const bool indoorLight=(groupFlags&0x2004)==0x2004 && !(groupFlags&0x48) && p.vertexLight.size==vertices*4;
     if(indoorLight && !Charge(left,vertices,sizeof(uint32_t)))return WmoError::Budget;
     // Validate the actual MOBA geometry before allocating output. Extra MOVI
@@ -316,14 +331,24 @@ WmoError DecodeWmoGroup(Bytes input,const WmoRoot& root,std::size_t limit,Static
         if(n2<.25||n2>2.25)return WmoError::Geometry;
     }
     for(std::size_t i=0;i<indices;++i)if(U16(p.indices,i*2)>=vertices)return WmoError::Geometry;
+    std::array<unsigned,256> remap{};
+    unsigned materials=0;
     for(std::size_t i=0;i<batches;++i) {
         const auto at=i*24;const auto first=U32(p.batches,at+12);const auto count=U16(p.batches,at+16),lo=U16(p.batches,at+18),hi=U16(p.batches,at+20);
         if(p.batches.data[at+22]||p.batches.data[at+23]>=root.materials.size())return WmoError::Unsupported;
+        const auto id=p.batches.data[at+23];
+        const auto& material=root.materials[id];
+        if(material.blend<=1 && !remap[id]){
+            if(!Charge(left,1,sizeof(ModelTexture))||
+               !Charge(left,std::max(material.texture.name.size()+1,std::string().capacity()+1),1))return WmoError::Budget;
+            remap[id]=++materials;
+        }
         if(!count||count%3||first%3||first>indices||count>indices-first||lo>hi||hi>=vertices)return WmoError::Geometry;
         for(std::size_t j=first;j<first+count;++j)if(U16(p.indices,j*2)<lo||U16(p.indices,j*2)>hi)return WmoError::Geometry;
     }
-    StaticModel candidate;candidate.vertices.resize(vertices);candidate.indices.resize(indices);candidate.draws.resize(batches);candidate.textures.reserve(root.materials.size());
-    for(const auto& m:root.materials)candidate.textures.push_back(m.texture);
+    StaticModel candidate;candidate.vertices.resize(vertices);candidate.indices.resize(indices);candidate.draws.reserve(batches);candidate.textures.resize(materials);
+    for(unsigned i=0;i<root.materials.size();++i)
+        if(remap[i])candidate.textures[remap[i]-1]=root.materials[i].texture;
     if(indoorLight){
         candidate.interiorLight.resize(vertices);
         std::memcpy(candidate.interiorLight.data(),p.vertexLight.data,vertices*4);
@@ -336,10 +361,11 @@ WmoError DecodeWmoGroup(Bytes input,const WmoRoot& root,std::size_t limit,Static
     }
     for(std::size_t i=0;i<indices;++i)candidate.indices[i]=U16(p.indices,i*2);
     for(std::size_t i=0;i<batches;++i) {
-        const auto at=i*24;auto& d=candidate.draws[i];d.firstIndex=U32(p.batches,at+12);d.indexCount=U16(p.batches,at+16);d.texture=p.batches.data[at+23];
-        const auto& material=root.materials[d.texture];d.blend=static_cast<uint16_t>(material.blend);d.materialFlags=static_cast<uint16_t>(material.flags&7);d.nightEmission=material.nightEmission;
+        const auto at=i*24;const auto id=p.batches.data[at+23];
+        if(!remap[id])continue;
+        auto& d=candidate.draws.emplace_back();d.firstIndex=U32(p.batches,at+12);d.indexCount=U16(p.batches,at+16);d.texture=remap[id]-1;
+        const auto& material=root.materials[id];d.blend=static_cast<uint16_t>(material.blend);d.materialFlags=static_cast<uint16_t>(material.flags&7);d.nightEmission=material.nightEmission;
     }
-    candidate.draws.erase(std::remove_if(candidate.draws.begin(),candidate.draws.end(),[](const ModelDraw& d){return d.blend>1;}),candidate.draws.end());
     if(candidate.Bytes()>limit)return WmoError::Budget;
     output=std::move(candidate);return WmoError::None;
 }

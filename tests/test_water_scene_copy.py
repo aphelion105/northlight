@@ -13,7 +13,8 @@ renderer = (root / 'renderer.cpp').read_text()
 dive = (root / 'renderer_underwater.cpp').read_text().split('void Renderer::DrawUnderwater(', 1)[1]
 finish = renderer.split('bool Renderer::Render(', 1)[1]
 aa = renderer.split('void Renderer::Antialias(', 1)[1]
-copy = finish[finish.index('const bool copied ='):finish.index('if (copied)')]
+sky_gate = finish[finish.index('const bool needsSky ='):finish.index('const bool airDue =')]
+copy = finish[finish.index('const bool observeAir ='):finish.index('if (copied)')]
 passes = finish[finish.index('if (underwater)'):finish.index('if (overlay)')]
 assert 'RememberSky(dev, depthTexture, m_sceneWithWater,' in finish
 assert finish.index('RememberSky(') < finish.index('if (underwater)')
@@ -36,7 +37,12 @@ struct Case {
     Surface* m_sceneWithWater=&texture;
     bool m_snapshotValid,failFirst;
     int attempts=0,under=-1,aa=-1;
-    struct Options {bool antiAliasing;} cfg;
+    struct Options {bool antiAliasing,waterAtmosphere;} cfg;
+    struct Environment {bool Available()const{return true;}} environment;
+    Environment* m_environment=&environment;
+    bool m_slimeCaptured=false;
+    struct Lava {bool drewThisFrame=false;} m_lava;
+    struct Capture {bool empty()const{return true;}} m_reflectionCaptureDirectory;
     bool EnsureSceneTargets(int,int){return true;}
     bool CopyToTexture(int,Surface* from,Surface* to){
         if(++attempts==1&&failFirst)return false;
@@ -55,31 +61,35 @@ struct Case {
         aa=texture.value;
         target->value=aa*2;
     }
-    void render(bool underwater){
+    void render(bool underwater,bool airDue,float highestRay){
         Surface* target=&colour;
         int dev=0,depthTexture=0,boundDepth=0,stencilBit=0,in=0,constants=0,targetDesc=0;
-        """ + copy + r"""
+        """ + sky_gate + copy + r"""
         if(copied)assert(texture.value==colour.value);
         """ + passes + r"""
     }
 };
 int main(){
-    for(unsigned flags=0;flags<16;++flags){
+    for(unsigned flags=0;flags<256;++flags){
         Case c{};
         c.m_snapshotValid=flags&1;c.failFirst=flags&2;
         const bool dive=flags&4,aa=flags&8;
         c.cfg.antiAliasing=aa;
-        c.render(dive);
-        const int copies=int(c.m_snapshotValid)+dive+aa-(c.m_snapshotValid&&!c.failFirst&&(dive||aa));
+        c.cfg.waterAtmosphere=flags&16;
+        c.m_slimeCaptured=flags&32;
+        const bool due=flags&64,above=flags&128;
+        c.render(dive,c.m_snapshotValid&&due,above?1.f:-1.f);
+        const bool remember=c.m_snapshotValid&&(!c.cfg.waterAtmosphere||c.m_slimeCaptured||(due&&above));
+        const int copies=int(remember)+dive+aa-(remember&&!c.failFirst&&(dive||aa));
         assert(c.attempts==copies);
-        const bool failed=!c.m_snapshotValid&&c.failFirst;
+        const bool failed=!remember&&c.failFirst;
         const int first=dive&&!failed?199:123;
         const bool applied=aa&&(dive||!failed);
         assert(c.under==(dive&&!failed?123:-1));
         assert(c.aa==(applied?first:-1));
         assert(c.colour.value==(applied?first*2:first));
     }
-    std::puts("PASS 16 finished scene cases, exact inputs, refresh after underwater and retry on copy failure");
+    std::puts("PASS 256 finished scene cases, exact inputs, refresh after underwater and retry on copy failure");
 }
 """
 out = fp.output_dir()

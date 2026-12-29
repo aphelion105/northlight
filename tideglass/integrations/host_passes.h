@@ -38,7 +38,13 @@ public:
     WaterHostLiquidKind ClassifyLiquid(IDirect3DBaseTexture9* texture,const float* bounds=nullptr,int* ramp=nullptr)
     { return Current() && m_liquidAPI ? m_liquidAPI->classify(m_context,m_stamp,texture,bounds,ramp) : WaterHostLiquidUnknown; }
     bool ObserveLiquid(WaterHostLiquidKind kind,const float* bounds=nullptr)
-    { return Current() && m_liquidAPI && m_liquidAPI->observe_draw(m_context,m_stamp,kind,bounds); }
+    {
+        if (!Current() || !m_liquidAPI) return false;
+        if (m_liquidAPI->abi >= 9 && m_liquidAPI->size >= offsetof(WaterHostLiquidAPI, composite_masked_water) &&
+            m_liquidAPI->observe_draw)
+            return m_liquidAPI->observe_draw(m_context, m_stamp, kind, bounds);
+        return m_liquidAPI->observe && m_liquidAPI->observe(m_context, m_stamp, kind);
+    }
     bool BeforeSurface(const WaterHostResources& resources,bool outdoors,WaterHostLiquidKind kind,const float* bounds=nullptr,int ramp=-1)
     { return Current() && m_liquidAPI && m_liquidAPI->before_surface(m_context,m_stamp,&resources,outdoors,kind,bounds,ramp); }
     bool AfterSurface(const WaterHostResources& resources,bool drawn)
@@ -50,7 +56,9 @@ public:
     bool SceneBeforeLiquid(IDirect3DTexture9*& colour, IDirect3DTexture9*& depth)
     {
         colour = depth = nullptr;
-        return Current() && m_liquidAPI && m_liquidAPI->scene_before(m_context, m_stamp, &colour, &depth);
+        return Current() && m_liquidAPI && m_liquidAPI->abi >= 7 &&
+               m_liquidAPI->size >= offsetof(WaterHostLiquidAPI, observe_draw) && m_liquidAPI->scene_before &&
+               m_liquidAPI->scene_before(m_context, m_stamp, &colour, &depth);
     }
     bool CapturePass(const char* name,bool after)
     { return Current()&&m_capture&&m_capture->pass(m_context,m_stamp,name,after?1:0); }

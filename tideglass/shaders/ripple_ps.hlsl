@@ -80,11 +80,11 @@ float4 main(float2 pixel : VPOS) : COLOR0
     {
         bool continuous = cMoverRadius[i].y > 0.5;
         bool injectsThisStep = continuous ? advances : cMoverCount.y > 0.5;
-        if (i < cMoverCount.x && injectsThisStep && TouchesWater(cMover[i].z, level))
+        [branch] if (i < cMoverCount.x && injectsThisStep && TouchesWater(cMover[i].z, level))
         {
             float2 offset = world - cMover[i].xy;
             float radius = cMoverRadius[i].x;
-            float distance2 = dot(offset, offset) / (radius * radius);
+            float distance2 = dot(offset, offset) / max(radius * radius, 1.0e-6);
             height -= cMover[i].w * (exp(-distance2) - 0.25 * exp(-distance2 * 0.25));
         }
     }

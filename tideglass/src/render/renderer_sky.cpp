@@ -21,7 +21,7 @@ bool Renderer::EnsureMemoryTargets(IDirect3DDevice9* dev, IDirect3DTexture9* (&t
 
 // From the finished image (after the fog), so the sky is remembered as it is seen, fog glow and all.
 void Renderer::RememberSky(IDirect3DDevice9* dev, IDirect3DTexture9* depth, IDirect3DTexture9* finished, const FrameInputs& in,
-                           const Config& cfg, bool seesAboveHorizon)
+                           bool airDue, DWORD now)
 {
     if (!EnsureMemoryTargets(dev, m_sky, kSkySides, kSkyRows))
         return;
@@ -37,10 +37,8 @@ void Renderer::RememberSky(IDirect3DDevice9* dev, IDirect3DTexture9* depth, IDir
     BindPointTexture(dev, 1, m_snapshot);
     BindPointTexture(dev, 2, finished);
     BindPointTexture(dev, 3, m_sky[m_skyIndex]);
-    const DWORD now = GetTickCount();
     bool observeAir = false;
-    if (cfg.underwater && seesAboveHorizon && m_surfaceResult == SurfaceResult::Shaded &&
-        !in.cameraInWater && !in.cameraInSlime && in.mapId >= 0 && (!m_airTick || now - m_airTick >= 200))
+    if (airDue)
     {
         m_airTick = now;
         m_airMap = -1;

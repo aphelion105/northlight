@@ -34,6 +34,10 @@ inline LiquidKind StyledLiquid(const double* c)
 // compared with real bound textures on replay. Never call a captured address.
 struct NativeLiquidFrame {
     static constexpr unsigned MaxTextures=4096;
+    static const NativeLiquidFrame& Empty() {
+        static const NativeLiquidFrame empty;
+        return empty;
+    }
     // Negative selectors never index the ocean/river arrays. The host passes the selector back with its draw.
     static constexpr int FelMagma = -2;
     struct Texture { uintptr_t identity; LiquidKind kind; bool fel = false; };
@@ -53,6 +57,19 @@ struct NativeLiquidFrame {
     // same lights in the same order) and the judgement of each draw agree.
     struct StyleLight {double centre[3],inner,outer;double colour[2][3];bool usable[2];};
     static constexpr unsigned MaxStyleLights=16;
+    // Keep the nearest influence volumes, then blend back to front. Equal
+    // distances keep their first ranking without a temporary stable-sort buffer.
+    template<class Candidate> static void SelectStyleLights(std::vector<Candidate>& nearby) {
+        const auto kept=std::min<size_t>(nearby.size(),MaxStyleLights);
+        const auto rank=[](const Candidate& a,const Candidate& b){
+            return a.outside==b.outside ? a.index<b.index : a.outside<b.outside;
+        };
+        std::partial_sort(nearby.begin(),nearby.begin()+kept,nearby.end(),rank);
+        nearby.resize(kept);
+        std::sort(nearby.begin(),nearby.end(),[&](const Candidate& a,const Candidate& b){
+            return a.distance==b.distance ? rank(a,b) : a.distance>b.distance;
+        });
+    }
     double base[2][3]={};bool baseKnown=false;
     std::vector<StyleLight> lights;
     uintptr_t ramp[2]={0,0}; // the generated ocean and river ramps (mapped identities)
@@ -105,18 +122,36 @@ struct NativeLiquidFrame {
     }
     // The ramp a texture is, 0 ocean, 1 river, -1 neither.
     int Ramp(uintptr_t identity)const{for(int i=0;i<2;++i)if(ramp[i]&&ramp[i]==identity)return i;return -1;}
-    bool Lists(uintptr_t identity) const {
-        for(const auto& t:textures)if(t.identity==identity)return true;
-        return false;
+    // Publish one verdict per mapped identity. Conflicting declarations stay
+    // listed as Unknown, so replay never falls back to sampling their pixels.
+    void IndexTextures() {
+        std::sort(textures.begin(),textures.end(),[](const Texture& a,const Texture& b){
+            return a.identity<b.identity;
+        });
+        size_t used=0;
+        for(const auto& t:textures){
+            if(!used||textures[used-1].identity!=t.identity)textures[used++]=t;
+            else{
+                auto& merged=textures[used-1];
+                if(merged.kind!=t.kind)merged.kind=LiquidKind::Unknown;
+                merged.fel &= t.fel;
+            }
+        }
+        textures.resize(used);
+    }
+    const Texture* Lookup(uintptr_t identity) const {
+        const auto it=std::lower_bound(textures.begin(),textures.end(),identity,
+            [](const Texture& t,uintptr_t id){return t.identity<id;});
+        return it!=textures.end() && it->identity==identity ? &*it : nullptr;
+    }
+    bool Lists(uintptr_t identity) const { return Lookup(identity)!=nullptr; }
+    static LiquidKind Verdict(const Texture& t,int* style) {
+        if(style && t.kind==LiquidKind::Magma && t.fel)*style=FelMagma;
+        return t.kind;
     }
     LiquidKind Find(uintptr_t identity, int* style = nullptr) const {
-        LiquidKind result=LiquidKind::Unknown;bool found=false, fel=true;
-        for(const auto& t:textures)if(t.identity==identity){
-            if(found&&result!=t.kind)return LiquidKind::Unknown;
-            result=t.kind;found=true;fel &= t.fel;
-        }
-        if(style && result==LiquidKind::Magma && fel)*style=FelMagma;
-        return result;
+        const auto* t=Lookup(identity);
+        return t ? Verdict(*t,style) : LiquidKind::Unknown;
     }
 };
 
@@ -138,44 +173,93 @@ template<class Read> bool LiquidSourceSupported(Read read){
 // 8a27c0/8a1d60 (liquid materials), 4b6cb0/6a492e (texture identity).
 template<class Read> class LiquidSource {
     Read read;
+    struct Candidate {
+        float spatial[5];
+        uint32_t profile;
+        unsigned index;
+        double distance;
+        double outside;
+    };
+    // These are capture-thread scratch arrays. None are retained by a frame.
+    std::vector<uint32_t> pointers, materials;
+    std::vector<Candidate> nearby;
+    // Direct-mapped entries bound the cache even on custom databases. Key on
+    // both index and record address so table reloads don't reuse stale values.
+    enum class Material { Water, Ocean, River, Magma, Slime, Unknown };
+    struct TypeEntry { uint32_t row=0, id=0; Material material=Material::Unknown; };
+    struct BandEntry {
+        uint32_t row=0, id=0;
+        unsigned char compressed=0;
+        std::array<double,3> colour{};
+    };
+    std::array<TypeEntry,256> types{};
+    std::array<BandEntry,256> bands{};
     template<class T> bool Get(uintptr_t p,T& value)const{return p&&read(p,&value,sizeof(value));}
     bool Words(uintptr_t p,uint32_t* out,unsigned count)const{return p&&read(p,out,count*4);}
-    uint32_t Record(uintptr_t table,uint32_t id,bool checkId=true,uint32_t maximumSpan=65536)const {
-        uint32_t high=0,low=0,array=0,p=0,actual=0;
-        if(!Get(table+12,high)||!Get(table+16,low)||high<low||high-low>maximumSpan||
-           id<low||id>high||!Get(table+32,array)||!array||
-           !Get(uintptr_t(array)+4*(id-low),p)||!p||
-           (checkId&&(!Get(p,actual)||actual!=id)))return 0;
-        return p;
+    uint32_t Record(uintptr_t table,uint32_t id,uint32_t maximumSpan=65536)const {
+        uint32_t fields[6]{},row=0;
+        if(!Words(table+12,fields,6))return 0;
+        const auto high=fields[0],low=fields[1],array=fields[5];
+        return high>=low && high-low<=maximumSpan && id>=low && id<=high && array &&
+               Get(uintptr_t(array)+4*(id-low),row) ? row : 0;
     }
-    bool Text(uint32_t p,const char* expected)const {
-        if(!p)return false;
-        for(unsigned i=0;i<80;++i){char c=0;if(!Get(uintptr_t(p)+i,c))return false;
-            if(c>='A'&&c<='Z')c+=char('a'-'A');
-            if(c!=expected[i])return false;
-            if(!c)return true;
+    bool ReadMaterial(uint32_t row,uint32_t id,Material& result)const {
+        uint32_t r[45]={};
+        if(!Words(row,r,45)||r[0]!=id)return false;
+        if(r[3]>1){
+            result=r[3]==2 ? Material::Magma : r[3]==3 ? Material::Slime : Material::Unknown;
+            return true;
         }
-        return false;
+        result=Material::Water;
+        if(!r[16])return true;
+        // The procedural names have the same length, including the terminator.
+        char name[sizeof("proceduraloceandepthtex")]{};
+        if(!read(r[16],name,sizeof name)){
+            // A shorter name can end immediately before an unreadable page.
+            for(unsigned i=0;i<sizeof name;++i){
+                if(!Get(uintptr_t(r[16])+i,name[i]))return false;
+                if(!name[i])break;
+            }
+        }
+        for(char& c:name)if(c>='A'&&c<='Z')c+=char('a'-'A');
+        if(!std::memcmp(name,"proceduraloceandepthtex",sizeof name))result=Material::Ocean;
+        if(!std::memcmp(name,"proceduralriverdepthtex",sizeof name))result=Material::River;
+        return true;
     }
-    bool MeanBand(uint32_t param,unsigned channel,std::array<double,3>& colour)const {
+    bool MeanBand(uint32_t param,unsigned channel,std::array<double,3>& colour) {
         if(!param||param>65536)return false;
         const unsigned id=(param-1)*18+channel+1;
-        const auto p=Record(0xaf49bc,id,false,18*65536);
+        const auto p=Record(0xaf49bc,id,18*65536);
         uint32_t b[34]={};unsigned char compressed=0;
         if(!p||!Get(0xc5dea0,compressed))return false;
+        auto& cached=bands[id%bands.size()];
+        if(cached.row==p && cached.id==id && cached.compressed==compressed){
+            colour=cached.colour;
+            return true;
+        }
         if(compressed){
             // Native 4cfbb0's byte-run encoding. Decode into bounded CPU
             // storage rather than invoking client code or reading past a row.
+            // The final row can end just before an unreadable page. If the
+            // bounded prefetch fails, fall back to reading exact bytes.
+            unsigned char encoded[sizeof(b)*2];
+            const bool prefetched=read(p,encoded,sizeof encoded);
             auto* dst=reinterpret_cast<unsigned char*>(b);unsigned at=0,n=0;
+            auto nextByte=[&](unsigned char& v){
+                if(at>=sizeof encoded)return false;
+                if(!prefetched)return Get(uintptr_t(p)+at++,v);
+                v=encoded[at++];
+                return true;
+            };
             unsigned char previous=0,value=0;
-            if(!Get(p+at++,previous))return false;
+            if(!nextByte(previous))return false;
             dst[n++]=previous;
             while(n<sizeof b){
-                if(at>sizeof(b)*2||!Get(p+at++,value))return false;
+                if(!nextByte(value))return false;
                 dst[n++]=value;
-                if(value==previous){unsigned char count=0;if(!Get(p+at++,count)||count>sizeof(b)-n)return false;
+                if(value==previous){unsigned char count=0;if(!nextByte(count)||count>sizeof(b)-n)return false;
                     std::fill(dst+n,dst+n+count,value);n+=count;
-                    if(n<sizeof b){if(!Get(p+at++,value))return false;dst[n++]=value;}}
+                    if(n<sizeof b){if(!nextByte(value))return false;dst[n++]=value;}}
                 previous=value;
             }
         }else if(!Words(p,b,34))return false;
@@ -190,26 +274,20 @@ template<class Read> class LiquidSource {
             for(unsigned c=0;c<3;++c){const unsigned shift=(2-c)*8;
                 colour[c]+=duration*(((b[18+i]>>shift)&255)+((b[18+next]>>shift)&255))/(2.*2880.*255.);}
         }
+        cached={p,id,compressed,colour};
         return true;
     }
     // The zone's own ocean/river colours and the lights within reach of the camera, then the style at the camera. Lights
     // farther than this from the camera cannot touch a surface in view.
     static constexpr double kStyleReach=2000.0;
-    bool Styles(NativeLiquidFrame& out)const {
+    bool Styles(NativeLiquidFrame& out) {
         uint32_t count=0,array=0;float position[3]={};
         if(!Get(0xd39008,count)||!count||count>2048||!Get(0xd3900c,array)||!array||
            !read(0xd38b24,position,sizeof position))return false;
         for(float v:position)if(!std::isfinite(v))return false;
-        struct Candidate {
-            float spatial[5];
-            uint32_t profile;
-            unsigned index;
-            double distance;
-            double outside;
-        };
-        std::vector<uint32_t> pointers(count);
+        pointers.resize(count);
         if(!Words(array,pointers.data(),count))return false;
-        std::vector<Candidate> nearby;
+        nearby.clear();
         uint32_t base=0;
         for(unsigned i=0;i<count;++i){
             uint32_t row[15]={};
@@ -232,16 +310,8 @@ template<class Read> class LiquidSource {
             light.index=i;
             nearby.push_back(light);
         }
-        // The source order breaks ties at the cutoff. Equal centre distances
-        // retain that first ranking when the lights are blended farthest first.
-        const auto kept=std::min<size_t>(nearby.size(),NativeLiquidFrame::MaxStyleLights);
-        std::partial_sort(nearby.begin(),nearby.begin()+kept,nearby.end(),[](const Candidate& a,const Candidate& b){
-            return a.outside==b.outside ? a.index<b.index : a.outside<b.outside;
-        });
-        nearby.resize(kept);
-        std::stable_sort(nearby.begin(),nearby.end(),[](const Candidate& a,const Candidate& b){
-            return a.distance>b.distance;
-        });
+        NativeLiquidFrame::SelectStyleLights(nearby);
+        const auto kept=nearby.size();
 
         // Several retained lights can reference the same authored colours.
         // Keep both successful and missing bands for this capture only.
@@ -250,16 +320,15 @@ template<class Read> class LiquidSource {
             std::array<double,3> colour[2];
             bool usable[2];
         };
-        std::vector<Palette> palettes;
-        palettes.reserve(kept+1);
+        std::array<Palette,NativeLiquidFrame::MaxStyleLights+1> palettes{};
+        unsigned paletteCount=0;
         auto paletteFor=[&](uint32_t profile) -> const Palette& {
-            for(const auto& p:palettes)if(p.profile==profile)return p;
-            Palette p{};
+            for(unsigned i=0;i<paletteCount;++i)if(palettes[i].profile==profile)return palettes[i];
+            auto& p=palettes[paletteCount++];
             p.profile=profile;
             for(unsigned kind=0;kind<2;++kind)
                 p.usable[kind]=MeanBand(profile,15+kind*2,p.colour[kind]);
-            palettes.push_back(p);
-            return palettes.back();
+            return p;
         };
         const auto& zone=paletteFor(base);
         for(unsigned kind=0;kind<2;++kind){
@@ -288,16 +357,24 @@ template<class Read> class LiquidSource {
         }
         return true;
     }
-    LiquidKind Kind(uint32_t id,const LiquidKind* styles)const {
-        uint32_t r[45]={};const auto p=Record(0xad4064,id);
-        if(!p||!Words(p,r,45))return LiquidKind::Unknown;
-        if(r[3]==2)return LiquidKind::Magma;
-        if(r[3]==3)return LiquidKind::Slime;
-        if(r[3]>1)return LiquidKind::Unknown;
-        // Ocean is style 0, river 1 (the ramps' and bands' order; river liquid took the ocean's style before 2026-11-09).
-        if(Text(r[16],"proceduraloceandepthtex"))return styles[0];
-        if(Text(r[16],"proceduralriverdepthtex"))return styles[1];
-        return LiquidKind::Water;
+    LiquidKind Kind(uint32_t id,const LiquidKind* styles) {
+        const auto row=Record(0xad4064,id);
+        if(!row)return LiquidKind::Unknown;
+        auto& entry=types[id%types.size()];
+        if(entry.row!=row||entry.id!=id){
+            Material material{};
+            if(!ReadMaterial(row,id,material))return LiquidKind::Unknown;
+            entry={row,id,material};
+        }
+        // Cache the ramp selector, never the dynamic camera classification.
+        switch(entry.material){
+            case Material::Ocean: return styles[0];
+            case Material::River: return styles[1];
+            case Material::Magma: return LiquidKind::Magma;
+            case Material::Slime: return LiquidKind::Slime;
+            case Material::Water: return LiquidKind::Water;
+            default: return LiquidKind::Unknown;
+        }
     }
     uintptr_t Texture(uint32_t handle)const {
         uint32_t words[24]={};if(!handle||!Words(handle,words,24))return 0;
@@ -307,17 +384,17 @@ template<class Read> class LiquidSource {
     }
 public:
     explicit LiquidSource(Read reader):read(reader){}
-    NativeLiquidFrame CaptureView(uint32_t camera)const {
+    NativeLiquidFrame CaptureView(uint32_t camera) {
         NativeLiquidFrame out;out.known=true;if(!Styles(out)){out.lights.clear();out.baseKnown=false;}
         if(camera)out.camera=Kind(camera,out.water);
         return out;
     }
-    template<class Map> NativeLiquidFrame Capture(Map map)const {
+    template<class Map> NativeLiquidFrame Capture(Map map) {
         uint32_t camera=0;Get(0xcd8794,camera);
         auto out=CaptureView(camera);
         uint32_t count=0,array=0;
         if(!Get(0xd43b18,count)||count>65536||!Get(0xd43b1c,array)||!array)return out;
-        std::vector<uint32_t> materials(count);
+        materials.resize(count);
         if(count&&!Words(array,materials.data(),count))return out;
         bool overflow=false;
         auto add=[&](uint32_t handle,LiquidKind kind,bool fel=false){const auto identity=Texture(handle);
@@ -346,6 +423,7 @@ public:
         // A truncated list could miss a conflicting declaration for the same
         // texture. Leave native surfaces intact rather than publish that guess.
         if(overflow)out.textures.clear();
+        else out.IndexTextures();
         return out;
     }
 };

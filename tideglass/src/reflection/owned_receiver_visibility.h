@@ -63,11 +63,26 @@ private:
     bool m_valid=false;
 };
 
-// The visible part of a box has vertices at its surviving corners and where
-// its edges cross the near plane. Project those points before rounding to pixels.
-inline bool ReceiverScreenArea(const FrameInputs& frame,const std::array<float,6>& bounds,float padding,RECT& area)
+// One camera-relative transform for all wet quads, observed draws and the
+// matching owned geometry. Translation is applied before projection.
+inline bool ReceiverClipMatrix(const FrameInputs& frame,double (&clip)[4][4])
 {
     float projection[16];if(!math::ClientToDeviceProjection(frame.glProjection,projection))return false;
+    for(unsigned c=0;c<4;++c){
+        for(unsigned r=0;r<3;++r){
+            clip[r][c]=0;
+            for(unsigned k=0;k<3;++k)clip[r][c]+=double(frame.cameraRelativeView[r*4+k])*projection[k*4+c];
+        }
+        clip[3][c]=projection[12+c];
+    }
+    return true;
+}
+
+// The visible part of a box has vertices at its surviving corners and where
+// its edges cross the near plane. Project those points before rounding to pixels.
+inline bool ReceiverScreenArea(const FrameInputs& frame,const double (&matrix)[4][4],
+                               const std::array<float,6>& bounds,float padding,RECT& area)
+{
     const auto& v=frame.viewport;
     area={LONG(v.X),LONG(v.Y),LONG(v.X+v.Width),LONG(v.Y+v.Height)};
     double low[2]={1e30,1e30},high[2]={-1e30,-1e30};unsigned common=63;bool crossing=false;
@@ -79,11 +94,12 @@ inline bool ReceiverScreenArea(const FrameInputs& frame,const std::array<float,6
         }
     };
     for(unsigned corner=0;corner<8;++corner){
-        double view[4]={0,0,0,1};
         auto& clip=corners[corner];
-        for(unsigned c=0;c<3;++c)for(unsigned r=0;r<3;++r)
-            view[c]+=(bounds[r+((corner&(1u<<r))?3:0)]-frame.cameraPosition[r])*frame.cameraRelativeView[r*4+c];
-        for(unsigned c=0;c<4;++c)for(unsigned r=0;r<4;++r)clip[c]+=view[r]*projection[r*4+c];
+        for(unsigned r=0;r<3;++r){
+            const double offset=double(bounds[r+((corner&(1u<<r))?3:0)])-frame.cameraPosition[r];
+            for(unsigned c=0;c<4;++c)clip[c]+=offset*matrix[r][c];
+        }
+        for(unsigned c=0;c<4;++c)clip[c]+=matrix[3][c];
         for(double x:clip)if(!std::isfinite(x))return false;
         common&=(clip[0]<-clip[3]?1u:0)|(clip[0]>clip[3]?2u:0)|(clip[1]<-clip[3]?4u:0)|
             (clip[1]>clip[3]?8u:0)|(clip[2]<0?16u:0)|(clip[2]>clip[3]?32u:0);
@@ -122,12 +138,13 @@ inline bool ObservedReceiverScreenArea(const FrameInputs& frame,const LiquidDraw
                                        const std::array<float,2>& heights,RECT& area,
                                        const std::array<float,6>* source=nullptr)
 {
+    double matrix[4][4];if(!ReceiverClipMatrix(frame,matrix))return false;
     bool visible=false;
     for(const auto& bounds:coverage.Draws()){
         if(bounds[5]<heights[0] || bounds[2]>heights[1])continue;
         if(source && (bounds[3]<(*source)[0]-.02f || bounds[0]>(*source)[3]+.02f ||
                       bounds[4]<(*source)[1]-.02f || bounds[1]>(*source)[4]+.02f))continue;
-        RECT draw{};if(!ReceiverScreenArea(frame,bounds,1,draw))continue;
+        RECT draw{};if(!ReceiverScreenArea(frame,matrix,bounds,1,draw))continue;
         if(!visible)area=draw;
         else {area.left=std::min(area.left,draw.left);area.top=std::min(area.top,draw.top);
               area.right=std::max(area.right,draw.right);area.bottom=std::max(area.bottom,draw.bottom);}
@@ -212,16 +229,17 @@ inline bool ReceiverHeightScreenArea(const FrameInputs& frame,const std::array<f
 inline bool ReceiverViewScreenArea(const FrameInputs& frame,const OwnedReceiverView& view,
                                   const std::vector<reflection::WaterSurface>& surfaces,RECT& area,float worldMargin=0)
 {
+    double matrix[4][4];if(!ReceiverClipMatrix(frame,matrix))return false;
     const auto expanded=[&](std::array<float,6> bounds){
         for(unsigned c=0;c<3;++c){bounds[c]-=worldMargin;bounds[c+3]+=worldMargin;}return bounds;
     };
-    RECT broad{};if(!ReceiverScreenArea(frame,expanded(view.bounds),1,broad))return false;
+    RECT broad{};if(!ReceiverScreenArea(frame,matrix,expanded(view.bounds),1,broad))return false;
     bool found=false;
     const auto contains=[](const RECT& outer,const RECT& inner){
         return outer.left<=inner.left && outer.top<=inner.top && outer.right>=inner.right && outer.bottom>=inner.bottom;
     };
     const auto add=[&](unsigned index){
-        RECT tile{};if(!ReceiverScreenArea(frame,expanded(surfaces[index].bounds),1,tile))return;
+        RECT tile{};if(!ReceiverScreenArea(frame,matrix,expanded(surfaces[index].bounds),1,tile))return;
         if(!found)area=tile;
         else {area.left=std::min(area.left,tile.left);area.top=std::min(area.top,tile.top);
               area.right=std::max(area.right,tile.right);area.bottom=std::max(area.bottom,tile.bottom);}
@@ -233,7 +251,7 @@ inline bool ReceiverViewScreenArea(const FrameInputs& frame,const OwnedReceiverV
         for(unsigned index:view.surfaces){add(index);if(found && contains(area,broad))break;}
     }else for(const auto& group:view.surfaceGroups){
         RECT groupArea{};
-        if(!ReceiverScreenArea(frame,expanded(group.bounds),1,groupArea) || (found && contains(area,groupArea)))continue;
+        if(!ReceiverScreenArea(frame,matrix,expanded(group.bounds),1,groupArea) || (found && contains(area,groupArea)))continue;
         for(unsigned i=group.first;i<group.first+group.count;++i){
             add(view.surfaces[i]);if(found && contains(area,groupArea))break;
         }
