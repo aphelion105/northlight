@@ -267,9 +267,6 @@ int main(int argc,char** argv){
             }
             // A requested screenshot contains the complete native UI.
             // MSAA clients use a separate lockable resolve destination.
-            // A rejected CPU upload must leave the captured UI available.
-            const POINT outsideBack={LONG(backWidth),LONG(backHeight)};
-            assert(FAILED(d->UpdateSurface(referenceRead,nullptr,back,&outsideBack)));
             IDirect3DSurface9* screenshot=back;
             if(samples!=D3DMULTISAMPLE_NONE){
                 ok(d->CreateRenderTarget(backWidth,backHeight,D3DFMT_X8R8G8B8,D3DMULTISAMPLE_NONE,0,TRUE,&screenshot,nullptr));
@@ -326,9 +323,6 @@ int main(int argc,char** argv){
             ok(d->Clear(0,nullptr,D3DCLEAR_TARGET,0,1,0));
             float bright[]={3,1,.5f,1};UiVertex quad[4];vertices(quad,bright);
             ok(d->BeginScene());ok(d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,quad,sizeof(UiVertex)));ok(d->EndScene());
-            // A failed UpdateSurface must not discard the over-white scene.
-            const POINT rejected={LONG(backWidth),LONG(backHeight)};
-            assert(FAILED(d->UpdateSurface(referenceRead,nullptr,back,&rejected)));
             if(lockable){
                 IDirect3DSwapChain9* chain=nullptr;
                 ok(back->GetContainer(__uuidof(IDirect3DSwapChain9),reinterpret_cast<void**>(&chain)));

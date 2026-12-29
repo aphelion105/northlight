@@ -21,6 +21,8 @@ methods = source[start:inputs_end] + source[resume:end]
 boundary_start = source.index('    void rememberUiTextVs(){')
 boundary_end = source.index('    HRESULT hdrLogicalCopy(', boundary_start)
 methods = source[boundary_start:boundary_end] + methods
+copy_start = source.index('    HRESULT hdrCopyResult(')
+copy_result = source[copy_start:source.index('    void hdrBoundaryLog(', copy_start)]
 identity_start = source.index('    bool uiTextVs(')
 methods += source[identity_start:source.index('\n', identity_start)] + '\n'
 sky_start = source.index('    bool hdrSkyAdmission(){')
@@ -41,6 +43,7 @@ runs = []
 with tempfile.TemporaryDirectory(prefix='northlight-hdr-boundary-') as tmp:
     root = Path(tmp)
     (root / 'hdr_boundary_texture.h').write_text(texture_test)
+    (root / 'hdr_boundary_copy.h').write_text(copy_result)
     for label, flags, production in [
         ('optimized', ['-O2'], methods),
         ('sanitizers', ['-O1', '-g', '-fsanitize=address,undefined', '-fno-omit-frame-pointer'], methods),

@@ -130,7 +130,27 @@ struct Fixture{
 #include "hdr_boundary_methods.h"
     HRESULT draw(int color){return hdrDraw([&]{backend.nativeWrite(color);return S_OK;});}
 };
+// The queued D3D9 entry points report D3D_OK before the worker calls the driver.
+// Feed the worker's HRESULT directly into its production completion handler.
+struct CopyFixture{
+    struct IDirect3DSurface9{} logical,other;
+    IDirect3DSurface9* hdrLegacyBack=&logical;
+    unsigned writes=0;
+    HRESULT rebind=S_OK;
+    HRESULT hdrLegacyWritten(){++writes;return rebind;}
+    #include "hdr_boundary_copy.h"
+};
 int main(){
+    {
+        CopyFixture f;
+        assert(f.hdrCopyResult(D3DERR_INVALIDCALL,&f.logical)==D3DERR_INVALIDCALL);
+        assert(f.hdrCopyResult(E_FAIL,&f.logical)==E_FAIL);
+        assert(f.hdrCopyResult(S_OK,&f.other)==S_OK);
+        assert(f.hdrCopyResult(S_OK,nullptr)==S_OK&&f.writes==0);
+        assert(f.hdrCopyResult(S_OK,&f.logical)==S_OK&&f.writes==1);
+        f.rebind=E_FAIL;
+        assert(f.hdrCopyResult(S_OK,&f.logical)==E_FAIL&&f.writes==2);
+    }
     for(DWORD source:{0u,D3DBLEND_DESTALPHA,D3DBLEND_SRCALPHASAT})
         for(DWORD dest:{0u,D3DBLEND_INVDESTALPHA})
             for(DWORD bits=0;bits<8;++bits){
