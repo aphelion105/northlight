@@ -470,6 +470,42 @@ struct StockHdrState {
     ULONGLONG updated=0,pending=0;
     unsigned index=0;
 };
+// Requirements for a single-viewport inline restart. Values that cannot be
+// proved from the journal make the pipeline ineligible for interruption.
+struct RestartPipeline {
+    VkPipelineLayout layout{};
+    uint32_t dynamic=0,depth=0,buffers=0;
+};
+struct RestartLayout {
+    uint32_t sets=0;
+    VkShaderStageFlags push[ReplayRun::MaxPushBytes/4]{};
+};
+namespace restart {
+enum : uint32_t {
+    Viewport=1,Scissor=2,LineWidth=4,Bias=8,Blend=16,Bounds=32,Cull=64,Front=128,Topology=256,
+    CompareMask=512,WriteMask=2048,Reference=8192,Index=32768,Vertex=65536
+};
+uint32_t dynamicBit(VkDynamicState state){
+    switch(state){
+    case VK_DYNAMIC_STATE_VIEWPORT:return Viewport;
+    case VK_DYNAMIC_STATE_SCISSOR:return Scissor;
+    case VK_DYNAMIC_STATE_LINE_WIDTH:return LineWidth;
+    case VK_DYNAMIC_STATE_DEPTH_BIAS:return Bias;
+    case VK_DYNAMIC_STATE_BLEND_CONSTANTS:return Blend;
+    case VK_DYNAMIC_STATE_DEPTH_BOUNDS:return Bounds;
+    case VK_DYNAMIC_STATE_CULL_MODE:return Cull;
+    case VK_DYNAMIC_STATE_FRONT_FACE:return Front;
+    case VK_DYNAMIC_STATE_PRIMITIVE_TOPOLOGY:return Topology;
+    case VK_DYNAMIC_STATE_STENCIL_COMPARE_MASK:return CompareMask*VK_STENCIL_FACE_FRONT_AND_BACK;
+    case VK_DYNAMIC_STATE_STENCIL_WRITE_MASK:return WriteMask*VK_STENCIL_FACE_FRONT_AND_BACK;
+    case VK_DYNAMIC_STATE_STENCIL_REFERENCE:return Reference*VK_STENCIL_FACE_FRONT_AND_BACK;
+    default:return 0;
+    }
+}
+uint32_t vertices(uint32_t first,uint32_t count){
+    return first<16&&count<=16-first?((1u<<count)-1)<<(16+first):0;
+}
+}
 struct Device {
     bool wallTessellation=false;
     std::unordered_map<VkDescriptorSetLayout,unsigned> wallSets;
@@ -597,6 +633,8 @@ struct Device {
     std::unordered_map<VkShaderModule,VkShaderModule> terrainShadowFragments;   // original -> no-shadow terrain fragment
     std::unordered_map<VkPipeline,VkPipeline> terrainShadowVariants;            // original -> no-shadow pipeline (classLock)
     std::unordered_set<uint64_t> terrainShadowLogged;
+    std::unordered_map<VkPipeline,RestartPipeline> restartPipelines;
+    std::unordered_map<VkPipelineLayout,RestartLayout> restartLayouts;
     std::unordered_map<VkPipeline,nlvk::DrawClass> pipelineClasses;
     std::unordered_set<VkPipeline> worldGlowPipelines;
     std::atomic<unsigned long long> worldGlowFrame{~0ull};
@@ -1654,6 +1692,27 @@ void registerGraphicsPipelines(Device* dev,uint32_t count,const VkGraphicsPipeli
         std::string label;
         for(uint32_t s=0;s<c.stageCount;++s)label+=(s?" | ":"")+moduleLabel(dev,c.pStages[s].module);
         dev->pipelines[out[i]]=label;
+        if(!effectCopy&&c.renderPass&&!c.subpass&&!(c.flags&VK_PIPELINE_CREATE_LIBRARY_BIT_KHR)&&
+           c.pViewportState&&c.pViewportState->viewportCount==1&&c.pViewportState->scissorCount==1){
+            RestartPipeline requirements{c.layout,0,depthMask};
+            bool supported=true;
+            if(const auto* d=c.pDynamicState)for(uint32_t j=0;j<d->dynamicStateCount;++j){
+                const auto state=d->pDynamicStates[j];
+                if(nlvk::dynamicDepthBit(state))continue;
+                const auto bits=restart::dynamicBit(state);
+                if(!bits)supported=false;
+                requirements.dynamic|=bits;
+            }
+            if(supported&&c.pVertexInputState){
+                const auto& vi=*c.pVertexInputState;
+                for(uint32_t j=0;j<vi.vertexAttributeDescriptionCount;++j){
+                    const auto bit=restart::vertices(vi.pVertexAttributeDescriptions[j].binding,1);
+                    if(!bit)supported=false;
+                    requirements.buffers|=bit;
+                }
+                if(supported)dev->restartPipelines.emplace(out[i],requirements);
+            }
+        }
         ModuleClass vertex,pixel;
         for(uint32_t s=0;s<c.stageCount;++s){
             auto m=dev->moduleClasses.find(c.pStages[s].module);
@@ -1797,6 +1856,18 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateGraphicsPipelines(VkDevice device,VkPipelin
 VKAPI_ATTR VkResult VKAPI_CALL CreatePipelineLayout(VkDevice device,const VkPipelineLayoutCreateInfo* info,const VkAllocationCallbacks* alloc,VkPipelineLayout* out){
     auto* dev=deviceOf(device);
     const VkResult r=dev->CreatePipelineLayout(device,info,alloc,out);
+    if(r==VK_SUCCESS&&info->setLayoutCount<=ReplayRun::MaxSets&&!info->flags){
+        RestartLayout layout{(1u<<info->setLayoutCount)-1};
+        bool supported=true;
+        for(uint32_t i=0;i<info->pushConstantRangeCount;++i){
+            const auto& range=info->pPushConstantRanges[i];
+            if(range.offset+range.size>ReplayRun::MaxPushBytes){supported=false;break;}
+            for(uint32_t j=range.offset/4;j<(range.offset+range.size)/4;++j)
+                layout.push[j]|=range.stageFlags&VK_SHADER_STAGE_ALL_GRAPHICS;
+        }
+        std::lock_guard<std::mutex> guard(objectLock);
+        if(supported)dev->restartLayouts.emplace(*out,layout);
+    }
     if(r==VK_SUCCESS&&dev->wallTessellation&&info->setLayoutCount==4){
         std::lock_guard<std::mutex> guard(objectLock);
         auto textures=dev->wallSets.find(info->pSetLayouts[2]),rows=dev->wallSets.find(info->pSetLayouts[3]);
@@ -1826,7 +1897,11 @@ VKAPI_ATTR void VKAPI_CALL DestroyPipelineLayout(VkDevice device,VkPipelineLayou
             std::unique_lock<std::shared_mutex> guard(dev->dynamicDepth.objects);
             dev->dynamicDepth.layouts.erase(layout);
         }
-        if(dev->wallTessellation){std::lock_guard<std::mutex> guard(objectLock);dev->wallLayouts.erase(layout);}
+        {
+            std::lock_guard<std::mutex> guard(objectLock);
+            dev->restartLayouts.erase(layout);
+            dev->wallLayouts.erase(layout);
+        }
         auroraForgetLayout(dev,layout);
         terrainAutoForgetLayout(dev,layout);
         spellConsumerForgetLayout(dev,layout);
@@ -2867,9 +2942,11 @@ void replayKeep(VkCommandBuffer cb,ReplayOp&& op){
     if(l->primaryState.size()>=PrimaryStateCap){l->primaryBroken=true;l->primaryState.clear();return;}
     l->primaryState.push_back(std::move(op));
 }
-template<class F> void replayState(VkCommandBuffer cb,F&& f){
+template<class F> void replayState(VkCommandBuffer cb,F&& f,uint32_t state=0){
     if(!replayEnabled)return;
-    replayKeep(cb,{ReplayOp::State,VK_NULL_HANDLE,std::forward<F>(f)});
+    ReplayOp op{ReplayOp::State,VK_NULL_HANDLE,std::forward<F>(f)};
+    op.restartState=state;
+    replayKeep(cb,std::move(op));
 }
 void replayPushConstants(VkCommandBuffer cb,VkPipelineLayout layout,VkShaderStageFlags stages,uint32_t offset,uint32_t size,const void* values){
     if(!replayEnabled)return;
@@ -3052,7 +3129,10 @@ template<class F> void replayDraw(VkCommandBuffer cb,nlvk::DrawClass c,F&& f,uin
     const bool emitter=mask&&direct&&instances==1&&primitives&&sky&&!skyBand&&!sky->activeQueries&&boundCb==cb&&
         particleLightClass(c)&&particleLightsWanted.load(std::memory_order_relaxed)&&
         sky->particleLightDraws<NorthlightParticleLights::DrawLimit&&particleLightDraw(deviceOf(cb),cb,boundEffectPipeline,firstInstance);
-    if(!mask&&!native&&!waterSnapshotEnabled&&!capturing.load(std::memory_order_relaxed))return;
+    // A learned inline pass normally omits terrain when no effect asks for
+    // it. Keep the same first-draw coverage as the provisional journal.
+    const bool boundaryDraw=sky&&sky->boundary.collecting&&!sky->boundary.proposed&&nlvk::sceneDrawClass(c);
+    if(!mask&&!native&&!boundaryDraw&&!waterSnapshotEnabled&&!capturing.load(std::memory_order_relaxed))return;
     if(ReplayList* l=replayOf(cb)){
         const auto previous=l->liquidOrder;
         nlvk::noteLiquidOrder(l->liquidOrder,c==nlvk::DrawClass::Liquid&&!direct?nlvk::DrawClass::Unknown:c);
@@ -3061,7 +3141,14 @@ template<class F> void replayDraw(VkCommandBuffer cb,nlvk::DrawClass c,F&& f,uin
             if(!l->waterDraw){l->waterDraw=true;l->waterViewport=l->viewport;}
             else if(std::memcmp(&l->waterViewport,&l->viewport,sizeof(VkViewport))!=0)l->waterViewportChanged=true;
         }
-        if(!mask&&!native&&!l->waterJournal)return;
+        if(!mask&&!native&&!l->waterJournal){
+            if(boundaryDraw){
+                l->ops.push_back({ReplayOp::SceneDraw,boundEffectPipeline,std::forward<F>(f)});
+                l->ops.back().usesDrawPipeline=true;
+                if(!boundEffectPipeline)l->boundary.uncertain=true;
+            }
+            return;
+        }
         if(boundCb==cb&&boundWeather!=NorthlightWeather::Kind::None){
             using NorthlightWeather::Kind;
             auto& count=boundWeather==Kind::Rain?l->rainPrimitives:boundWeather==Kind::Snow?l->snowPrimitives:l->sandPrimitives;
@@ -3674,7 +3761,7 @@ void destroyGraphicsPipeline(Device* dev,VkPipeline pipeline,const VkAllocationC
         }
         {
             std::lock_guard<std::mutex> g(objectLock);
-            dev->pipelines.erase(pipeline);
+            dev->pipelines.erase(pipeline);dev->restartPipelines.erase(pipeline);
         }
         {
             std::unique_lock<std::shared_mutex> w(classLock);
@@ -5894,6 +5981,7 @@ bool inlineEarlySpellFog(Device* dev,VkCommandBuffer cb,const OpenPass& pass);
 struct RestoreState {
     Device* dev;VkCommandBuffer cb;std::vector<ReplayOp> ops;
     ~RestoreState(){
+        if(ops.empty())return;
         VkPipeline pipeline=VK_NULL_HANDLE;
         for(const auto& op:ops){
             if(op.kind==ReplayOp::State)op.run(dev,cb);
@@ -5913,9 +6001,60 @@ const char* primaryStateOps(Device* dev,VkCommandBuffer cb,std::vector<ReplayOp>
     const char* lost=l==dev->replayLists.end()?"no journal":!l->second->primaryJournal?"primary recorded as render pass continue":
                     inPass&&l->second->broken?"pass journal broken":!inPass&&l->second->primaryBroken?"primary journal broken":nullptr;
     if(lost)return lost;
+    if(l->second->primaryStateLost||l->second->boundaryStateLost)return "primary state lost";
     for(const auto& op:inPass?l->second->ops:l->second->primaryState)
         if(op.kind==ReplayOp::State||op.kind==ReplayOp::Pipeline)ops.push_back(op);
     return nullptr;
+}
+// Scan only at an interruption candidate. Static pipeline state invalidates
+// earlier dynamic commands, while descriptors and buffers survive a bind.
+bool restartStateReady(Device* dev,VkCommandBuffer cb,const ReplayList& list,bool indexed){
+    if(list.primaryBroken||list.primaryStateLost||list.boundaryStateLost||list.broken)return false;
+    const auto& ops=list.active?list.ops:list.primaryState;
+    const auto binding=dynamicDepthBinding(dev,cb);
+    std::lock_guard<std::mutex> guard(objectLock);
+    const auto pipeline=dev->restartPipelines.find(binding.game);
+    if(pipeline==dev->restartPipelines.end()||!binding.live)return false;
+    const auto& need=pipeline->second;
+    const auto layout=dev->restartLayouts.find(need.layout);
+    if(layout==dev->restartLayouts.end())return false;
+    const auto& depth=binding.values;
+    if((need.depth&~nlvk::StencilOps)&~depth.valid)return false;
+    if((need.depth&nlvk::StencilOps)&&(!depth.frontValid||!depth.backValid))return false;
+    const ReplayOp* last=nullptr;
+    uint32_t available=0;
+    RestartLayout supplied{};
+    for(const auto& op:ops){
+        if(op.kind==ReplayOp::Pipeline){
+            last=&op;
+            const auto p=dev->restartPipelines.find(op.pipeline);
+            available&=~(restart::Index-1u)|(p==dev->restartPipelines.end()?0:p->second.dynamic);
+        }else if(op.kind==ReplayOp::State){
+            if(!op.run)return false;
+            available|=op.restartState;
+            if(op.run.tag==ReplayRun::Tag::Sets){
+                const auto& sets=op.run.sets;
+                if(sets.point!=VK_PIPELINE_BIND_POINT_GRAPHICS)continue;
+                if(sets.layout!=need.layout){supplied.sets=0;continue;}
+                for(uint32_t i=0;i<sets.setCount;++i){
+                    if(!sets.sets[i])return false;
+                    supplied.sets|=1u<<(sets.first+i);
+                }
+            }else if(op.run.tag==ReplayRun::Tag::Push){
+                const auto& push=op.run.push;
+                for(uint32_t j=push.offset/4;j<(push.offset+push.size)/4&&j<std::size(supplied.push);++j){
+                    if(push.layout==need.layout)supplied.push[j]|=push.stages;
+                    else supplied.push[j]&=~push.stages;
+                }
+            }
+        }
+    }
+    if(!last||last->pipeline!=binding.game||last->livePipeline!=binding.live)return false;
+    if((need.dynamic|need.buffers|(indexed?restart::Index:0))&~available)return false;
+    if(layout->second.sets&~supplied.sets)return false;
+    for(size_t i=0;i<std::size(supplied.push);++i)
+        if(layout->second.push[i]&~supplied.push[i])return false;
+    return true;
 }
 #include "weather_textures.inl"
 #include "menu_geometry.inl"
@@ -5976,7 +6115,11 @@ void passBegun(Device* dev,VkCommandBuffer cb,const VkRenderPassBeginInfo* b,boo
         l->earlySpellStamp=inlineStamp;
         l->active=true;
     }
-    if(replayEnabled&&capturing.load(std::memory_order_relaxed)&&contents==VK_SUBPASS_CONTENTS_INLINE&&
+    bool observeBoundary=capturing.load(std::memory_order_relaxed);
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+    if(const char* probe=std::getenv("NORTHLIGHT_TEST_RESTART");probe&&!std::strcmp(probe,"state"))observeBoundary=true;
+#endif
+    if(replayEnabled&&observeBoundary&&contents==VK_SUBPASS_CONTENTS_INLINE&&
        fullWorldTarget(dev,OpenPass{b->renderPass,b->framebuffer,b->renderArea})){
         if(auto* l=replayListOf(cb);l&&l->primaryJournal){
             l->boundaryExtent=b->renderArea.extent;
@@ -6139,16 +6282,24 @@ std::atomic<unsigned long long> worldFlushesSkipped{0};
 // pass. restore: the primary records on afterwards, so its state is rebound as its journal knows it at this point; when the
 // journal is broken the frame gets no effects rather than leaving the client's next commands on the layer's state.
 void flushWorld(Device* dev,VkCommandBuffer cb,bool restore){
+    RestoreState restoreState{dev,cb,{}};
+    if(replayEnabled&&restore){
+        // Prove the state can be copied before taking ownership of the merge.
+        std::lock_guard<std::mutex> g(replayLock);
+        if(const char* lost=primaryStateOps(dev,cb,restoreState.ops)){
+            if(worldFlushesSkipped.fetch_add(1)<8)logf("EFFECTS skipped for a frame: the primary's state at the flush is unknown (%s)",lost);
+            return;
+        }
+    }
     Device::PendingWorld pending;
     {
         std::lock_guard<std::mutex> g(passLock);
         const auto i=dev->pendingWorld.find(cb);
-        if(i==dev->pendingWorld.end())return;
+        if(i==dev->pendingWorld.end()){restoreState.ops.clear();return;}
         pending=std::move(i->second);
         dev->pendingWorld.erase(i);
     }
     OpenPass& pass=pending.merged;
-    RestoreState restoreState{dev,cb,{}};
     if(replayEnabled){
         std::lock_guard<std::mutex> g(replayLock);
         // The copied inline journals replay with the merged pass (the client's passes on the world framebuffer are
@@ -6157,12 +6308,6 @@ void flushWorld(Device* dev,VkCommandBuffer cb,bool restore){
             if(!isInlineCopyKey(list))continue;
             const auto l=dev->replayLists.find(list);
             if(l!=dev->replayLists.end()){l->second->inheritedPass=pass.rp;l->second->inheritedFramebuffer=pass.fb;}
-        }
-        if(restore){
-            if(const char* lost=primaryStateOps(dev,cb,restoreState.ops)){
-                if(worldFlushesSkipped.fetch_add(1)<8)logf("EFFECTS skipped for a frame: the primary's state at the flush is unknown (%s)",lost);
-                return;
-            }
         }
     }
     injectWorld(dev,cb,pass);
@@ -6806,7 +6951,7 @@ void recordDraw(VkCommandBuffer cb,std::string line,uint32_t firstInstance){
 
 // Every draw hook: count the draw for its class, drop it when the class is hidden (the capture still shows
 // it, marked HIDDEN), and add class=<name> to the capture line.
-void prepareDrawDepth(Device* dev,VkCommandBuffer cb,bool nonempty){
+void prepareDrawDepth(Device* dev,VkCommandBuffer cb,bool nonempty,bool indexed=false){
     const auto binding=dynamicDepthBinding(dev,cb);
     if(boundCb!=cb||boundPipeline!=binding.game)bindClass(dev,cb,binding.game);
     if(!replayEnabled)return;
@@ -6822,7 +6967,7 @@ void prepareDrawDepth(Device* dev,VkCommandBuffer cb,bool nonempty){
                 const auto open=dev->openPasses.find(cb);
                 if(open!=dev->openPasses.end())pass=open->second;
             }
-            NL_RECORD(cb,"WORLD_BOUNDARY restart=%s",inlineRestart(dev,cb,pass).renderPass?"supported":"unsafe");
+            NL_RECORD(cb,"WORLD_BOUNDARY restart=%s",inlineRestart(dev,cb,pass,indexed).renderPass?"supported":"unsafe");
         }
         if(NorthlightDiagnostics::enabled()){
             const auto& d=b.observed;
@@ -6889,9 +7034,9 @@ VKAPI_ATTR void VKAPI_CALL CmdDraw(VkCommandBuffer cb,uint32_t v,uint32_t inst,u
 VKAPI_ATTR void VKAPI_CALL CmdDrawIndexed(VkCommandBuffer cb,uint32_t n,uint32_t inst,uint32_t fi,int32_t vo,uint32_t finst){
     Device* dev=deviceOf(cb);
     noteDraw(dev,finst);
-    prepareDrawDepth(deviceOf(cb),cb,n&&inst);
+    prepareDrawDepth(deviceOf(cb),cb,n&&inst,true);
     NL_DRAW_GATE(cb);
-    if(keep&&cls==nlvk::DrawClass::Liquid)captureDirectWater(dev,cb);
+    if(keep&&cls==nlvk::DrawClass::Liquid)captureDirectWater(dev,cb,true);
     if(keep&&cls==nlvk::DrawClass::PostFx&&skipWorldGlow(dev,n,inst))return;
     lightprobe::draw(dev,cb,true,n,fi,vo,finst);
     if(boundFogSource&&boundCb==cb){
@@ -6942,7 +7087,7 @@ VKAPI_ATTR void VKAPI_CALL CmdDrawIndirect(VkCommandBuffer cb,VkBuffer b,VkDevic
 }
 VKAPI_ATTR void VKAPI_CALL CmdDrawIndexedIndirect(VkCommandBuffer cb,VkBuffer b,VkDeviceSize o,uint32_t n,uint32_t s){
     auto* dev=deviceOf(cb);
-    prepareDrawDepth(dev,cb,n);BlobScope blobScope(dev,cb,blobIndirect(dev,cb,n));if(blobScope.blob.skip)return;
+    prepareDrawDepth(dev,cb,n,true);BlobScope blobScope(dev,cb,blobIndirect(dev,cb,n));if(blobScope.blob.skip)return;
     NL_DRAW_GATE(cb);
     if(capturing.load(std::memory_order_relaxed))record(cb,fmt("DRAW_INDEXED_INDIRECT count=%u",n)+NL_CLASS_TEXT);
     if(keep){
@@ -6959,7 +7104,7 @@ VKAPI_ATTR void VKAPI_CALL CmdDrawIndexedIndirect(VkCommandBuffer cb,VkBuffer b,
 }
 VKAPI_ATTR void VKAPI_CALL CmdDrawIndexedIndirectCount(VkCommandBuffer cb,VkBuffer b,VkDeviceSize o,VkBuffer cbuf,VkDeviceSize co,uint32_t max,uint32_t s){
     auto* dev=deviceOf(cb);
-    prepareDrawDepth(dev,cb,max);BlobScope blobScope(dev,cb,blobIndirect(dev,cb,max));if(blobScope.blob.skip)return;
+    prepareDrawDepth(dev,cb,max,true);BlobScope blobScope(dev,cb,blobIndirect(dev,cb,max));if(blobScope.blob.skip)return;
     NL_DRAW_GATE(cb);
     if(capturing.load(std::memory_order_relaxed))
         record(cb,fmt("DRAW_INDEXED_INDIRECT_COUNT buffer=%llx+%llu count=%llx+%llu max=%u stride=%u",hid(b),(unsigned long long)o,hid(cbuf),(unsigned long long)co,max,s)+NL_CLASS_TEXT);
@@ -6973,7 +7118,7 @@ VKAPI_ATTR void VKAPI_CALL CmdDrawIndexedIndirectCount(VkCommandBuffer cb,VkBuff
 }
 VKAPI_ATTR void VKAPI_CALL CmdDrawIndexedIndirectCountKHR(VkCommandBuffer cb,VkBuffer b,VkDeviceSize o,VkBuffer cbuf,VkDeviceSize co,uint32_t max,uint32_t s){
     auto* dev=deviceOf(cb);
-    prepareDrawDepth(dev,cb,max);BlobScope blobScope(dev,cb,blobIndirect(dev,cb,max));if(blobScope.blob.skip)return;
+    prepareDrawDepth(dev,cb,max,true);BlobScope blobScope(dev,cb,blobIndirect(dev,cb,max));if(blobScope.blob.skip)return;
     NL_DRAW_GATE(cb);
     if(capturing.load(std::memory_order_relaxed))
         record(cb,fmt("DRAW_INDEXED_INDIRECT_COUNT buffer=%llx+%llu count=%llx+%llu max=%u stride=%u",hid(b),(unsigned long long)o,hid(cbuf),(unsigned long long)co,max,s)+NL_CLASS_TEXT);
@@ -7014,7 +7159,7 @@ VKAPI_ATTR void VKAPI_CALL CmdDrawIndirectCountKHR(VkCommandBuffer cb,VkBuffer b
     }
 }
 VKAPI_ATTR void VKAPI_CALL CmdDrawMultiIndexedEXT(VkCommandBuffer cb,uint32_t n,const VkMultiDrawIndexedInfoEXT* d,uint32_t inst,uint32_t fi,uint32_t stride,const int32_t* vo){
-    prepareDrawDepth(deviceOf(cb),cb,n&&inst);
+    prepareDrawDepth(deviceOf(cb),cb,n&&inst,true);
     NL_DRAW_GATE(cb);
     if(capturing.load(std::memory_order_relaxed))
         recordDraw(cb,fmt("DRAW_MULTI_INDEXED draws=%u instances=%u firstInstance=%u first.indices=%u",n,inst,fi,n?d->indexCount:0)+NL_CLASS_TEXT,fi);
@@ -7306,11 +7451,11 @@ VKAPI_ATTR void VKAPI_CALL CmdSetViewport(VkCommandBuffer cb,uint32_t first,uint
     if(first==0&&n)if(auto* replay=replayOf(cb))replay->aurora.viewport=v[0];
     if(n)NL_RECORD(cb,"VIEWPORT %.0f,%.0f %.0fx%.0f depth=%.2f..%.2f",v[0].x,v[0].y,v[0].width,v[0].height,v[0].minDepth,v[0].maxDepth);
     if(waterSnapshotEnabled&&first==0&&n)if(auto* replay=replayOf(cb))replay->viewport=v[0];
-    replayState(cb,[first,list=std::vector<VkViewport>(v,v+n)](Device* d,VkCommandBuffer c){d->CmdSetViewport(c,first,uint32_t(list.size()),list.data());});
+    replayState(cb,[first,list=std::vector<VkViewport>(v,v+n)](Device* d,VkCommandBuffer c){d->CmdSetViewport(c,first,uint32_t(list.size()),list.data());},!first&&n?restart::Viewport:0);
     deviceOf(cb)->CmdSetViewport(cb,first,n,v);
 }
 VKAPI_ATTR void VKAPI_CALL CmdSetScissor(VkCommandBuffer cb,uint32_t first,uint32_t n,const VkRect2D* r){
-    replayState(cb,[first,list=std::vector<VkRect2D>(r,r+n)](Device* d,VkCommandBuffer c){d->CmdSetScissor(c,first,uint32_t(list.size()),list.data());});
+    replayState(cb,[first,list=std::vector<VkRect2D>(r,r+n)](Device* d,VkCommandBuffer c){d->CmdSetScissor(c,first,uint32_t(list.size()),list.data());},!first&&n?restart::Scissor:0);
     deviceOf(cb)->CmdSetScissor(cb,first,n,r);
 }
 
@@ -7320,7 +7465,7 @@ VKAPI_ATTR void VKAPI_CALL CmdBindVertexBuffers(VkCommandBuffer cb,uint32_t firs
     menugeom::vertex(cb,first,n,b,o);
     if(!first&&n){auto& input=splashBinding(cb);input.buffer=b[0];input.offset=o[0];}
     replayState(cb,[first,bs=std::vector<VkBuffer>(b,b+n),os=std::vector<VkDeviceSize>(o,o+n)](Device* d,VkCommandBuffer c){
-        d->CmdBindVertexBuffers(c,first,uint32_t(bs.size()),bs.data(),os.data());});
+        d->CmdBindVertexBuffers(c,first,uint32_t(bs.size()),bs.data(),os.data());},restart::vertices(first,n));
     deviceOf(cb)->CmdBindVertexBuffers(cb,first,n,b,o);
 }
 void replayVertexBuffers2(VkCommandBuffer cb,uint32_t first,uint32_t n,const VkBuffer* b,const VkDeviceSize* o,const VkDeviceSize* sizes,const VkDeviceSize* strides){
@@ -7332,7 +7477,7 @@ void replayVertexBuffers2(VkCommandBuffer cb,uint32_t first,uint32_t n,const VkB
                     st=strides?std::vector<VkDeviceSize>(strides,strides+n):std::vector<VkDeviceSize>()](Device* d,VkCommandBuffer c){
         // The command buffer was recorded through one of the two names; the device has that one.
         auto f=d->CmdBindVertexBuffers2?d->CmdBindVertexBuffers2:d->CmdBindVertexBuffers2EXT;
-        f(c,first,uint32_t(bs.size()),bs.data(),os.data(),ss.empty()?nullptr:ss.data(),st.empty()?nullptr:st.data());});
+        f(c,first,uint32_t(bs.size()),bs.data(),os.data(),ss.empty()?nullptr:ss.data(),st.empty()?nullptr:st.data());},restart::vertices(first,n));
 }
 VKAPI_ATTR void VKAPI_CALL CmdBindVertexBuffers2(VkCommandBuffer cb,uint32_t first,uint32_t n,const VkBuffer* b,const VkDeviceSize* o,const VkDeviceSize* s,const VkDeviceSize* st){
     replayVertexBuffers2(cb,first,n,b,o,s,st);deviceOf(cb)->CmdBindVertexBuffers2(cb,first,n,b,o,s,st);}
@@ -7341,20 +7486,20 @@ VKAPI_ATTR void VKAPI_CALL CmdBindVertexBuffers2EXT(VkCommandBuffer cb,uint32_t 
 VKAPI_ATTR void VKAPI_CALL CmdBindIndexBuffer(VkCommandBuffer cb,VkBuffer b,VkDeviceSize o,VkIndexType type){
     lightprobe::indices(cb,b,o,type);
     menugeom::indices(cb,b,o,type);
-    replayState(cb,[=](Device* d,VkCommandBuffer c){d->CmdBindIndexBuffer(c,b,o,type);});
+    replayState(cb,[=](Device* d,VkCommandBuffer c){d->CmdBindIndexBuffer(c,b,o,type);},b?restart::Index:0);
     deviceOf(cb)->CmdBindIndexBuffer(cb,b,o,type);
 }
 VKAPI_ATTR void VKAPI_CALL CmdBindIndexBuffer2(VkCommandBuffer cb,VkBuffer b,VkDeviceSize o,VkDeviceSize size,VkIndexType type){
-    replayState(cb,[=](Device* d,VkCommandBuffer c){d->CmdBindIndexBuffer2(c,b,o,size,type);});
+    replayState(cb,[=](Device* d,VkCommandBuffer c){d->CmdBindIndexBuffer2(c,b,o,size,type);},b?restart::Index:0);
     deviceOf(cb)->CmdBindIndexBuffer2(cb,b,o,size,type);
 }
 VKAPI_ATTR void VKAPI_CALL CmdBindIndexBuffer2KHR(VkCommandBuffer cb,VkBuffer b,VkDeviceSize o,VkDeviceSize size,VkIndexType type){
-    replayState(cb,[=](Device* d,VkCommandBuffer c){d->CmdBindIndexBuffer2KHR(c,b,o,size,type);});
+    replayState(cb,[=](Device* d,VkCommandBuffer c){d->CmdBindIndexBuffer2KHR(c,b,o,size,type);},b?restart::Index:0);
     deviceOf(cb)->CmdBindIndexBuffer2KHR(cb,b,o,size,type);
 }
-#define NL_REPLAY_SET(name,params,args) \
+#define NL_REPLAY_SET(name,params,args,bits) \
     VKAPI_ATTR void VKAPI_CALL name(VkCommandBuffer cb NL_UNPAREN params){ \
-        replayState(cb,[=](Device* d,VkCommandBuffer c){d->name(c NL_UNPAREN args);}); \
+        replayState(cb,[=](Device* d,VkCommandBuffer c){d->name(c NL_UNPAREN args);},bits); \
         deviceOf(cb)->name(cb NL_UNPAREN args); \
     }
 #define NL_UNPAREN(...) __VA_ARGS__
@@ -7380,38 +7525,38 @@ NL_STENCIL_OP(CmdSetStencilOpEXT)
 #undef NL_STENCIL_OP
 #undef NL_DEPTH_FIELD
 #undef NL_DEPTH_SET
-NL_REPLAY_SET(CmdSetLineWidth,(,float w),(,w))
-NL_REPLAY_SET(CmdSetDepthBias,(,float a,float b,float s),(,a,b,s))
-NL_REPLAY_SET(CmdSetDepthBounds,(,float a,float b),(,a,b))
-NL_REPLAY_SET(CmdSetStencilCompareMask,(,VkStencilFaceFlags f,uint32_t v),(,f,v))
-NL_REPLAY_SET(CmdSetStencilWriteMask,(,VkStencilFaceFlags f,uint32_t v),(,f,v))
+NL_REPLAY_SET(CmdSetLineWidth,(,float w),(,w),restart::LineWidth)
+NL_REPLAY_SET(CmdSetDepthBias,(,float a,float b,float s),(,a,b,s),restart::Bias)
+NL_REPLAY_SET(CmdSetDepthBounds,(,float a,float b),(,a,b),restart::Bounds)
+NL_REPLAY_SET(CmdSetStencilCompareMask,(,VkStencilFaceFlags f,uint32_t v),(,f,v),f*restart::CompareMask)
+NL_REPLAY_SET(CmdSetStencilWriteMask,(,VkStencilFaceFlags f,uint32_t v),(,f,v),f*restart::WriteMask)
 VKAPI_ATTR void VKAPI_CALL CmdSetStencilReference(VkCommandBuffer cb,VkStencilFaceFlags faces,uint32_t reference){
     auto* dev=deviceOf(cb);
     changeDepthBinding(dev,cb,[&](DynamicDepthBinding& binding){
         if(faces&VK_STENCIL_FACE_FRONT_BIT)binding.frontReference=reference;
         if(faces&VK_STENCIL_FACE_BACK_BIT)binding.backReference=reference;
     });
-    replayState(cb,[=](Device* d,VkCommandBuffer c){d->CmdSetStencilReference(c,faces,reference);});
+    replayState(cb,[=](Device* d,VkCommandBuffer c){d->CmdSetStencilReference(c,faces,reference);},faces*restart::Reference);
     dev->CmdSetStencilReference(cb,faces,reference);
 }
-NL_REPLAY_SET(CmdSetCullMode,(,VkCullModeFlags m),(,m))
-NL_REPLAY_SET(CmdSetCullModeEXT,(,VkCullModeFlags m),(,m))
-NL_REPLAY_SET(CmdSetFrontFace,(,VkFrontFace f),(,f))
-NL_REPLAY_SET(CmdSetFrontFaceEXT,(,VkFrontFace f),(,f))
+NL_REPLAY_SET(CmdSetCullMode,(,VkCullModeFlags m),(,m),restart::Cull)
+NL_REPLAY_SET(CmdSetCullModeEXT,(,VkCullModeFlags m),(,m),restart::Cull)
+NL_REPLAY_SET(CmdSetFrontFace,(,VkFrontFace f),(,f),restart::Front)
+NL_REPLAY_SET(CmdSetFrontFaceEXT,(,VkFrontFace f),(,f),restart::Front)
 VKAPI_ATTR void VKAPI_CALL CmdSetPrimitiveTopology(VkCommandBuffer cb,VkPrimitiveTopology p){
     skyTopology(cb,p);
-    replayState(cb,[=](Device* d,VkCommandBuffer c){d->CmdSetPrimitiveTopology(c,p);});
+    replayState(cb,[=](Device* d,VkCommandBuffer c){d->CmdSetPrimitiveTopology(c,p);},restart::Topology);
     deviceOf(cb)->CmdSetPrimitiveTopology(cb,p);
 }
 VKAPI_ATTR void VKAPI_CALL CmdSetPrimitiveTopologyEXT(VkCommandBuffer cb,VkPrimitiveTopology p){
     skyTopology(cb,p);
-    replayState(cb,[=](Device* d,VkCommandBuffer c){d->CmdSetPrimitiveTopologyEXT(c,p);});
+    replayState(cb,[=](Device* d,VkCommandBuffer c){d->CmdSetPrimitiveTopologyEXT(c,p);},restart::Topology);
     deviceOf(cb)->CmdSetPrimitiveTopologyEXT(cb,p);
 }
 #undef NL_REPLAY_SET
 #undef NL_UNPAREN
 VKAPI_ATTR void VKAPI_CALL CmdSetBlendConstants(VkCommandBuffer cb,const float k[4]){
-    replayState(cb,[a=k[0],b=k[1],c2=k[2],e=k[3]](Device* d,VkCommandBuffer c){const float v[4]={a,b,c2,e};d->CmdSetBlendConstants(c,v);});
+    replayState(cb,[a=k[0],b=k[1],c2=k[2],e=k[3]](Device* d,VkCommandBuffer c){const float v[4]={a,b,c2,e};d->CmdSetBlendConstants(c,v);},restart::Blend);
     deviceOf(cb)->CmdSetBlendConstants(cb,k);
 }
 
@@ -7792,9 +7937,29 @@ NL_EXPORT int nlvk_restart_selftest(VkCommandBuffer cb,VkRenderPass candidate,bo
         pass=open->second;
     }
     if(candidate&&!interrupt)pass.rp=candidate;
-    const auto resume=inlineRestart(dev,cb,pass);
+    const char* scenario=std::getenv("NORTHLIGHT_TEST_RESTART");
+    const bool indexed=scenario&&!std::strcmp(scenario,"state");
+    const auto resume=inlineRestart(dev,cb,pass,indexed);
     if(!resume.renderPass)return 0;
     if(!interrupt)return 1;
+    if(indexed){
+        const auto* list=replayListOf(cb);
+        auto boundary=list->boundary;
+        list->boundaryPipeline.beforeDraw(boundary,boundClass,dynamicDepthBinding(dev,cb).values,
+                                          list->boundaryViewport,list->boundaryExtent,list->ops.size());
+        if(!boundary.usable()||boundary.event!=nlvk::WorldBoundary::Event::ClassUI||boundary.worldDraws!=1||
+           !boundary.requiredEnd||boundary.requiredEnd>boundary.end||
+           list->ops[boundary.requiredEnd-1].kind!=ReplayOp::SceneDraw){
+            logf("Restart fixture: event=%s world=%d uncertain=%d draws=%u first=%zu end=%zu",
+                 boundary.eventName(),int(boundary.world),int(boundary.uncertain),boundary.worldDraws,boundary.requiredEnd,boundary.end);
+            return -1;
+        }
+    }
+    RestoreState state{dev,cb,{}};
+    {
+        std::lock_guard<std::mutex> guard(replayLock);
+        if(primaryStateOps(dev,cb,state.ops))return 0;
+    }
     WaterSceneCopy copy;
     if(!prepareWaterScene(dev,cb,pass,copy))return -1;
     endInlinePass(dev,cb);

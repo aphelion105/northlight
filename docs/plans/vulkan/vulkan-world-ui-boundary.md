@@ -103,7 +103,7 @@ See [pipeline binding lifetime](https://docs.vulkan.org/refpages/latest/refpages
   - *Done when* Tests accept three ordered journal copies, reject a fourth required copy and reject a failed copy within capacity. Only successful copies count. An incomplete merge stays ineligible through later transfers.
   - *Commit* `Reject incomplete Vulkan world journal merges`
 
-- [ ] **2.3 Verify client state before interruption** — §2 bullet 5 and gate
+- [x] **2.3 Verify client state before interruption** — §2 bullet 5 and gate
   - *Done when* Reject missing or invalidated state before consuming pending work. GPU fixtures verify all §2 state on the first resumed UI draw, preserved image contents and no new validation errors. Compare first-terrain coverage and equivalent decisions at cold start, on repeat and immediately after resize.
   - *Commit* `Check Vulkan client state before resuming UI drawing`
 

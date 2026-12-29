@@ -110,6 +110,7 @@ struct ReplayOp {
     bool skyOpaqueBg=false;    // true when opaque SkyBackground (for after-foreground fail-closed guard)
     VkPipeline livePipeline=VK_NULL_HANDLE; // driver-facing game bind, used for restore
     bool dynamicPipeline=false;
+    uint32_t restartState=0; // dynamic values or buffer bindings supplied by this command
     bool usesDrawPipeline=false;
     bool felMagma=false;       // a liquid draw that samples a fel magma texture (ReplayMask::FelMagma)
     bool rigidReceiver=false,unlitReceiver=false;

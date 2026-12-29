@@ -195,7 +195,7 @@ bool splitWaterScene(Device* dev,VkCommandBuffer cb,const OpenPass& pass,uint32_
 }
 
 // Preflight only. The caller still owns the live pass and all pending work on rejection.
-VkRenderPassBeginInfo inlineRestart(Device* dev,VkCommandBuffer cb,const OpenPass& pass){
+VkRenderPassBeginInfo inlineRestart(Device* dev,VkCommandBuffer cb,const OpenPass& pass,bool indexed=false){
     const auto* l=replayListOf(cb);
     if(!dev->inlineSplitSupported||!pass.inlinePass||pass.executes||!pass.secondaries.empty()||
        !l||!l->primaryJournal||l->activeQueries||l->conditionalRendering||l->transformFeedback)return {};
@@ -216,6 +216,7 @@ VkRenderPassBeginInfo inlineRestart(Device* dev,VkCommandBuffer cb,const OpenPas
            !dev->views.at(world.key.depth).baseView)return {};
     }
     VkRenderPassBeginInfo info{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
+    if(!restartStateReady(dev,cb,*l,indexed))return {};
     info.renderPass=waterResumePass(dev,pass.rp);
     info.framebuffer=pass.fb;info.renderArea=pass.area;
     return info;
@@ -242,7 +243,7 @@ void resumeInlinePass(Device* dev,VkCommandBuffer cb,const VkRenderPassBeginInfo
 }
 
 // The same copy for a world pass that the client draws into the primary. Runs before its first liquid draw.
-void captureDirectWater(Device* dev,VkCommandBuffer cb){
+void captureDirectWater(Device* dev,VkCommandBuffer cb,bool indexed=false){
     if(!waterSnapshotForced&&!waterSurfaceWanted.load(std::memory_order_relaxed))return;
     auto* journal=replayOf(cb);
     if(!journal||!journal->directWater||journal->waterDraw||journal->waterUnsupported)return;
@@ -254,7 +255,7 @@ void captureDirectWater(Device* dev,VkCommandBuffer cb){
         pass=open->second;
     }
     if(waterCapturedEarlier(dev,cb))return;
-    const auto resume=inlineRestart(dev,cb,pass);
+    const auto resume=inlineRestart(dev,cb,pass,indexed);
     WaterSceneCopy water;
     if(!resume.renderPass||!prepareWaterScene(dev,cb,pass,water))return;
     RestoreState state{dev,cb,{}};

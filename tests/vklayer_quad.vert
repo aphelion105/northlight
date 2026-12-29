@@ -10,9 +10,17 @@ layout(std430, set = 3, binding = 1) readonly buffer RegisterRows { vec4 rows[];
 // tests/vklayer_gpu.cpp: a screen rectangle (NDC x0, y0, x1, y1) at one depth, drawn as a 4-vertex strip.
 layout(push_constant) uniform Quad { vec4 rect; vec4 color; float depth; } quad;
 
+#ifdef NORTHLIGHT_TEST_RESTART
+layout(location = 0) in vec4 vertex;
+layout(set = 1, binding = 0) uniform Registers { vec4 rows[18]; };
+#endif
+
 void main()
 {
     vec2 corner = vec2(gl_VertexIndex & 1, gl_VertexIndex >> 1);
+#ifdef NORTHLIGHT_TEST_RESTART
+    corner = vertex.xy / vertex.z * .5 + rows[17].xx * .5;
+#endif
     vec4 rectangle = quad.rect;
 #ifdef NORTHLIGHT_TEST_INDIRECT_ACTOR
     vDrawIndex = uint(gl_InstanceIndex);

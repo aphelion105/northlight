@@ -54,6 +54,8 @@ _setup_commands = [
       '-o', str(shaders / 'hdr-self.vert.spv'), str(fp.TESTS / 'vklayer_hdr_material.vert')], None, True),
     ([_glslang, '-V', '--target-env', 'vulkan1.2', '-DCOVER=1',
       '-o', str(shaders / 'hdr-cover.vert.spv'), str(fp.TESTS / 'vklayer_hdr_material.vert')], None, True),
+    ([_glslang, '-V', '--target-env', 'vulkan1.2', '-DNORTHLIGHT_TEST_RESTART=1',
+      '-o', str(shaders / 'restart.vert.spv'), str(fp.TESTS / 'vklayer_quad.vert')], None, True),
     # Give models and ripples distinct SPIR-V identities while retaining the quad's geometry.
     ([_glslang, '-V', '-g', '--target-env', 'vulkan1.1', '-o', str(shaders / 'ripples.vert.spv'),
       str(fp.TESTS / 'vklayer_quad.vert')], None, True),

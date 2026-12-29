@@ -20,16 +20,30 @@ assert 'LAYER VK_LAYER_NORTHLIGHT loaded into' in log and 'vklayer-gpu.exe' in l
 assert 'first injection' not in log, 'mode 0 injected a pass'
 assert all(p == WHITE for row in pixels for p in row), 'mode 0 changed the frame'
 
-# Explicitly interrupt a clear-only pass without a learned world or a water draw.
+# Interrupt before the first client draw without a learned world or a water draw.
 for case in ('color', 'depth', 'secondary', 'partial', 'extension', 'missing', 'layout',
              'dependency', 'color-load', 'depth-load', 'stencil-load', 'conditional', 'feedback'):
     view = case if case in ('color', 'depth') else None
-    pixels, log = run(3, water_snapshot=0, tideglass_surface=0, water_view=view,
+    pixels, log = run(3, quads=True, water_snapshot=0, tideglass_surface=0, water_view=view,
                       test_env={'NORTHLIGHT_TEST_RESTART': case, 'NORTHLIGHT_TEST_WORLD_DIRECT': '1'})
     if view:
         expected = (191, 128, 64, 255) if view == 'color' else (0, 0, 96, 255)
-        assert all(all(abs(a - b) <= 1 for a, b in zip(pixel, expected))
-                   for row in pixels for pixel in row), (case, pixels[0][0])
+        for y, row in enumerate(pixels):
+            for x, pixel in enumerate(row):
+                target = (0, 0, 255, 255) if 8 <= x < 24 and 8 <= y < 24 else expected
+                assert all(abs(a - b) <= 1 for a, b in zip(pixel, target)), (case, x, y, pixel)
+
+# The first terrain draw and the indexed UI draw use distinct shader identities.
+manifest = shaders / 'manifest.txt'
+original = manifest.read_bytes()
+try:
+    manifest.write_bytes(original + b'record abc vertex vs_3_0 quad.vert.spv\nname TerrainFixture:0\n'
+                          b'record def vertex vs_3_0 restart.vert.spv\nname UI:0\n')
+    run(3, quads=True, water_snapshot=0, tideglass_surface=0, water_view='color',
+        test_env={'NORTHLIGHT_TEST_RESTART': 'state', 'NORTHLIGHT_TEST_WORLD_DIRECT': '1',
+                  'NORTHLIGHT_TEST_DYNAMIC_DEPTH': '1'})
+finally:
+    manifest.write_bytes(original)
 
 compile_hdr_fixture(layer.glslang(None), fp.REPO, shaders)
 
