@@ -339,6 +339,39 @@ class ProjectHarness(unittest.TestCase):
         requires, _ = runner.tags(Path(__file__).with_name('test_vklayer_manifest.py'))
         self.assertEqual(requires, ['zig', 'client', 'vulkan-headers'])
 
+    def test_vulkan_compiler_follows_the_build_host(self):
+        import build_vulkan_layer as layer
+
+        def tool(name):
+            path = self.root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.touch()
+            path.chmod(0o755)
+            return path
+
+        windows = tool('sdk/Bin/glslang.exe')
+        tool('tools/glslang-9/bin/glslang.exe')
+        sdk = tool('sdk/bin/glslangValidator')
+        local = tool('tools/glslang-2/bin/glslang')
+        native = tool('system/glslang')
+        header = tool('sdk/include/vulkan/vk_layer.h')
+        self.stack.enter_context(mock.patch.object(fp, 'tools', return_value=self.root / 'tools'))
+        self.stack.enter_context(mock.patch.dict(os.environ, VULKAN_SDK=str(self.root / 'sdk')))
+        self.stack.enter_context(mock.patch.object(layer.shutil, 'which', return_value=str(native)))
+        with mock.patch.object(sys, 'platform', 'win32'):
+            self.assertEqual(layer.glslang(None), windows)
+        with mock.patch.object(sys, 'platform', 'linux'):
+            self.assertEqual(layer.glslang(None), sdk)
+            self.assertEqual(layer.headers(None), header.parents[1])
+            self.assertEqual(layer.glslang(local), local)
+            sdk.unlink()
+            self.assertEqual(layer.glslang(None), local)
+            local.unlink()
+            self.assertEqual(layer.glslang(None), native)
+            with mock.patch.object(layer.shutil, 'which', return_value=None):
+                with self.assertRaisesRegex(SystemExit, 'glslang not found'):
+                    layer.glslang(None)
+
     def test_longest_previous_tests_start_first_and_durations_are_recorded(self):
         self.add_test('test_other.py');started=[]
         (self.root/'out').mkdir();(self.root/'out/test-durations.json').write_text(json.dumps({'test_sample.py':50,'test_other.py':1}))

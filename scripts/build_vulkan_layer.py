@@ -5,7 +5,7 @@ Compiles src/vklayer/*.vert and *.frag to SPIR-V headers, then writes northlight
 loader manifest northlight.vulkan.manifest.json. Load it into the stock client with
 scripts/launch_vulkan_layer.ps1 (development), or package it for players with scripts/package_vulkan_layer.py.
 Vulkan headers: --vulkan-headers, VULKAN_SDK, or tools/Vulkan-Headers-*/ (KhronosGroup/Vulkan-Headers).
-glslang: --glslang, VULKAN_SDK, or tools/glslang-*/bin (KhronosGroup/glslang release).
+glslang: --glslang, VULKAN_SDK, tools/glslang-*/bin or a native compiler on the POSIX PATH.
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -33,7 +33,8 @@ OVERLAY_SOURCES = (('overlay', 'settings_overlay.cpp'), ('overlay', 'settings_pa
 def headers(explicit):
     candidates = [Path(explicit)] if explicit else []
     if os.environ.get('VULKAN_SDK'):
-        candidates.append(Path(os.environ['VULKAN_SDK']) / 'Include')
+        sdk = Path(os.environ['VULKAN_SDK'])
+        candidates.extend((sdk / 'Include', sdk / 'include') if sys.platform == 'win32' else (sdk / 'include', sdk / 'Include'))
     candidates += [p / 'include' for p in sorted(northlight_paths.tools().glob('Vulkan-Headers-*'), reverse=True)]
     for c in candidates:
         if (c / 'vulkan' / 'vk_layer.h').is_file():
@@ -44,12 +45,23 @@ def headers(explicit):
 
 def glslang(explicit):
     candidates = [Path(explicit)] if explicit else []
+    # A shared WSL checkout can contain both toolchains. A Windows compiler
+    # cannot consume the POSIX fixture paths passed by the Linux runner.
+    windows = sys.platform == 'win32'
+    names = ('glslang.exe', 'glslangValidator.exe') if windows else ('glslang', 'glslangValidator')
+    folders = []
     if os.environ.get('VULKAN_SDK'):
-        candidates.append(Path(os.environ['VULKAN_SDK']) / 'Bin' / 'glslang.exe')
-    candidates += sorted(northlight_paths.tools().glob('glslang-*/bin/glslang*'), reverse=True)
+        folders.append(Path(os.environ['VULKAN_SDK']) / ('Bin' if windows else 'bin'))
+    folders.extend(sorted(northlight_paths.tools().glob('glslang-*/bin'), reverse=True))
+    candidates.extend(folder / name for folder in folders for name in names)
     for c in candidates:
-        if c.is_file():
+        if c.is_file() and (windows or os.access(c, os.X_OK)):
             return c
+    if not windows:
+        for name in names:
+            native = shutil.which(name)
+            if native:
+                return Path(native)
     raise SystemExit('build_vulkan_layer.py: glslang not found (pass --glslang, set VULKAN_SDK, '
                      'or extract a KhronosGroup/glslang release to tools/glslang-<version>).')
 

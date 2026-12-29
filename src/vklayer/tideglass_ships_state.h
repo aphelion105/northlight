@@ -1,6 +1,6 @@
 #pragma once
 #include "tideglass_static_mirror_state.h"
-#include "../water/tideglass_x64_inputs.h"
+#include "frame/reflection_object.h"
 #include <vector>
 
 // The ships a reflection shows. Their models load once per display, their poses change every frame.

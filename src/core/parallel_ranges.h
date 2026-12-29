@@ -2,7 +2,7 @@
 #include "job_system.h"
 #include "windows_worker_policy.h"
 #include <cstddef>
-#if defined(NORTHLIGHT_WINDOWS_CPU) && (defined(__SSE2__) || defined(_M_X64))
+#if (defined(NORTHLIGHT_WINDOWS_CPU) || defined(NORTHLIGHT_WINDOWS_GI_WORKERS)) && (defined(__SSE2__) || defined(_M_X64))
 #include <xmmintrin.h>
 #endif
 
@@ -52,7 +52,8 @@ template<class Work> RangeResult parallelRanges(System& pool,std::size_t count,s
     return result;
 }
 
-#if defined(NORTHLIGHT_WINDOWS_CPU)
+// The probe worker also uses these modes in offline solver tests on POSIX.
+#if defined(NORTHLIGHT_WINDOWS_CPU) || defined(NORTHLIGHT_WINDOWS_GI_WORKERS)
 struct FloatMode {
     // x64 uses SSE for floating point. The 32-bit client also needs x87.
     // Keep both control words within the geometry plan's four-byte field.

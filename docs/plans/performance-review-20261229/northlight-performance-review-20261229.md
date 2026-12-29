@@ -154,6 +154,8 @@ DXVK 2 took longer with the shared resolve on input 2 in all three launches. The
 
 ### Integration limits
 
+The [CPU-only Vulkan logic](../../../tests/test_vklayer_logic.py) and [GI worker](../../../tests/test_vklayer_probe_worker.py) also run on Linux. Only Win32 builds use the client memory readers and Windows thread pool for geometry. Ship reflections depend on the shared reflection object. A [tool selection test](../../../tests/test_project_harness.py) covers shared Windows and WSL checkouts. On Linux the layer build prefers native SDK and project compilers, then searches PATH for glslang or glslangValidator.
+
 The [source-linked build](../../native-vulkan.md) compiled the patched Vulkan effects and linked `WowClientNorthlight64.exe` and `XvidDecoder.dll` against the pinned engine revision in an isolated tree. Runtime validation of that client remains open.
 
 Remaining limits include live camera changes without new draw evidence, real display transitions and persistent device loss. A D3D9 caller restricted to nonblocking retries can remain busy on a staging-only device. The device tests use offline scenes. They do not measure gameplay FPS.

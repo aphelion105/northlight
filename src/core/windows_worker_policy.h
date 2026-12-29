@@ -18,7 +18,8 @@
 
 // Keep the Win32 stand's original paged geometry builder. Other hosts
 // enter the parallel builder only when a worker budget is in scope.
-#if defined(NORTHLIGHT_WINDOWS_GI_WORKERS) || (defined(_WIN32) && !defined(_WIN64) && defined(__SSE2__))
+// SahBatch uses Windows thread-pool callbacks even when the solver is portable.
+#if defined(_WIN32) && (defined(NORTHLIGHT_WINDOWS_GI_WORKERS) || (!defined(_WIN64) && defined(__SSE2__)))
 #define NORTHLIGHT_PARALLEL_SAH 1
 #endif
 

@@ -8,7 +8,9 @@
 #include <cstring>
 #include <limits>
 #include <vector>
+#ifdef _WIN32
 #include "../world/world_context_x64_image.h"
+#endif
 #include "../world/world_camera_decode.h"
 #include "../world/sky_lighting_decode.h"
 #include "../world/stock_precipitation_x64.h"
@@ -319,6 +321,7 @@ inline const char* worldReadName(WorldRead r){
     return "unknown";
 }
 
+#ifdef _WIN32
 // Reads the camera, map and sky into out (other fields untouched). get is bool(uintptr_t, void*, size_t).
 // The view comes from the Gx view stack when its top is the world view; at other moments of the frame (UI,
 // sky, a portrait) it is rebuilt from the camera's basis, with the side axis's sign learned from a stack read.
@@ -375,6 +378,7 @@ inline NorthlightX64World::StockPrecipitationStatus readStockWeather(NorthlightX
     static const auto source=stockPrecipitationSource(verifiedImage());
     return probeStockPrecipitation(get,source,sample);
 }
+#endif
 
 // One frame of weather for the fog, the sky and the water: the client's own value if it can be read, else the counted draws.
 // rain, snow: how much of a full storm the frame drew, 0 to 1.
@@ -404,6 +408,7 @@ private:
     uint64_t readAt_=0;
 };
 
+#ifdef _WIN32
 // Cloud bands and weather come from one open renderer frame and one game update.
 inline WorldRead readWorld(FrameState& out,NorthlightWorldCamera::Reject* reject=nullptr,bool cloudInputs=false){
     using namespace NorthlightX64World;
@@ -418,6 +423,7 @@ inline WorldRead readWorld(FrameState& out,NorthlightWorldCamera::Reject* reject
        admitStockPrecipitation(early,current,early.frameSerial))out.cloudWeather=current;
     return result;
 }
+#endif
 
 // The world grid debug view's Regs rows (world_grid.frag): src/core/effect_registers.h's camera rows (the
 // projection, the viewport's depth range [0, depthMax] and the inverse view) and c7 = spacing, on (0 without

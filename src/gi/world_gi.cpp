@@ -629,7 +629,7 @@ bool BVH::buildImpl(WorldScene&& s,std::string& error,bool fast,std::shared_ptr<
         }
         if constexpr(TracePairNodes){
             if(next.sah_){
-#if defined(NORTHLIGHT_WINDOWS_GI_WORKERS)
+#if defined(NORTHLIGHT_WINDOWS_GI_WORKERS) && defined(NORTHLIGHT_PARALLEL_SAH)
                 if(!actorPool||!next.actorSah(*actorPool))
 #endif
                 next.buildSahTree(admit);
