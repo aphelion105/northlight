@@ -689,6 +689,23 @@ inline bool scenePassInjects(unsigned executes,bool fullTarget,unsigned sceneDra
 class FrameWorldPasses {
 public:
     enum class Action {None,Flush,Defer,Reinject};
+    struct Merge {
+        static constexpr unsigned MaxInlineCopies=3;
+        unsigned passes=0,copies=0;
+        unsigned nextSlot()const{return copies<MaxInlineCopies?copies+1:0;}
+    };
+    // Losing a required list invalidates the whole recording, including later world passes.
+    bool mergePass(std::uintptr_t primary,Merge& merge,bool inlineContents,bool copied){
+        if(inlineContents&&(!copied||!merge.nextSlot())){
+            auto& p=primaries_[primary];
+            p.pending=false;
+            p.incomplete=true;
+            return false;
+        }
+        ++merge.passes;
+        if(copied)++merge.copies;
+        return true;
+    }
     // A render pass begins in primary. worldFramebuffer: on the world framebuffer. inlineContents: begun inline.
     Action begin(std::uintptr_t primary,bool worldFramebuffer,bool inlineContents){
         const auto p=primaries_.find(primary);
@@ -705,6 +722,7 @@ public:
     Action end(std::uintptr_t primary,bool worldFramebuffer,bool world,bool inlineContents,unsigned sceneDraws,unsigned skyDraws){
         if(!worldFramebuffer)return Action::None;
         auto& p=primaries_[primary];
+        if(p.incomplete)return Action::None;
         if(p.probe){
             p.probe=false;
             if(inlineTails_.size()<p.probes)inlineTails_.resize(p.probes);
@@ -740,7 +758,7 @@ public:
 private:
     // probe: an inline pass on the world framebuffer begun with passes held; heldInline: it was held, not flushed.
     // probes: how many of them this primary has begun.
-    struct Primary {bool pending=false,flushed=false,probe=false,heldInline=false;std::size_t probes=0;};
+    struct Primary {bool pending=false,flushed=false,probe=false,heldInline=false,incomplete=false;std::size_t probes=0;};
     static Action flush(Primary& p){p.pending=false;p.flushed=true;return Action::Flush;}
     std::unordered_map<std::uintptr_t,Primary> primaries_;
     // Whether the nth probe drew scene last time (all primaries draw the same frames). Keep one entry per place: the UI

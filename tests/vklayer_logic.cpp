@@ -309,6 +309,32 @@ static void worldProof(){
 static void frameWorldPasses(){
     using A=nlvk::FrameWorldPasses::Action;
     const std::uintptr_t cb=0x8d0;
+    for(unsigned required:{3u,4u,2u}){
+        nlvk::FrameWorldPasses f;
+        nlvk::FrameWorldPasses::Merge merge;
+        CHECK(f.end(cb,true,true,false,0,0)==A::Defer);
+        CHECK(f.mergePass(cb,merge,false,false)); // Secondary lists need no inline slot.
+        std::vector<unsigned> slots;
+        for(unsigned i=1;i<=required;++i){
+            const unsigned slot=merge.nextSlot();
+            const bool copied=slot&&!(required==2&&i==2);
+            if(copied)slots.push_back(slot);
+            CHECK(f.mergePass(cb,merge,true,copied)==copied);
+        }
+        CHECK(merge.copies==slots.size()&&merge.passes==1+slots.size());
+        if(required==3){
+            CHECK((slots==std::vector<unsigned>{1,2,3}));
+            CHECK(f.transfer(cb)==A::Flush);
+        }else{
+            CHECK(merge.copies==(required==4?3u:1u));
+            CHECK(f.transfer(cb)==A::None);
+            CHECK(f.end(cb,true,true,false,0,0)==A::None);
+            CHECK(f.transfer(cb)==A::None);
+        }
+        CHECK(f.finish(cb)==A::None);
+        CHECK(f.end(cb,true,true,false,0,0)==A::Defer);
+        CHECK(f.finish(cb)==A::Flush);
+    }
     {   // The same inline model, sky, UI sequence follows either an overlay or a scene tail.
         nlvk::FrameWorldPasses f;
         for(bool previousScene:{false,true,false,true}){

@@ -620,7 +620,7 @@ struct Device {
     std::map<std::pair<VkRenderPass,VkFramebuffer>,WorldPass> worldPasses;
     // The world passes each primary holds until its frame's last one, merged, and the images their effects assume in
     // their pass's final layout (passLock); see passEnded and flushWorld.
-    struct PendingWorld {OpenPass merged;unsigned passes=0,copies=0;VkImage colorImage=VK_NULL_HANDLE,depthImage=VK_NULL_HANDLE;
+    struct PendingWorld {OpenPass merged;nlvk::FrameWorldPasses::Merge journals;VkImage colorImage=VK_NULL_HANDLE,depthImage=VK_NULL_HANDLE;
                          VkImageLayout colorLayout=VK_IMAGE_LAYOUT_UNDEFINED,depthLayout=VK_IMAGE_LAYOUT_UNDEFINED;};
     std::unordered_map<VkCommandBuffer,PendingWorld> pendingWorld;
     nlvk::FrameWorldPasses frameWorld;   // passLock
@@ -5885,7 +5885,7 @@ bool journalWorldPass(Device* dev,VkRenderPass rp,VkFramebuffer fb){
 // The keys in replayLists of the copied journals of a primary's held inline world passes (copyInlineJournal): the
 // primary's handle with slot 1..MaxInlineCopies in its low bits. Dispatchable handles are pointers to aligned objects,
 // so these are never real command buffers.
-constexpr unsigned MaxInlineCopies=3;
+constexpr unsigned MaxInlineCopies=nlvk::FrameWorldPasses::Merge::MaxInlineCopies;
 VkCommandBuffer inlineCopyKey(VkCommandBuffer primary,unsigned slot){return reinterpret_cast<VkCommandBuffer>(std::uintptr_t(primary)|slot);}
 bool isInlineCopyKey(VkCommandBuffer list){return (std::uintptr_t(list)&MaxInlineCopies)!=0;}
 void flushWorld(Device* dev,VkCommandBuffer cb,bool restore);
@@ -6331,18 +6331,20 @@ void passEnded(Device* dev,VkCommandBuffer cb){
                 if(op.kind==ReplayOp::State||op.kind==ReplayOp::Pipeline)restoreState.ops.push_back(op);
         }
         pass.secondaries.clear();
-        if(const VkCommandBuffer copy=copyInlineJournal(dev,cb,1,pass.rp,pass.fb))pass.secondaries.push_back(copy);
+        const VkCommandBuffer copy=copyInlineJournal(dev,cb,1,pass.rp,pass.fb);
+        if(!copy)return;
+        pass.secondaries.push_back(copy);
         injectWorld(dev,cb,pass);
         return;
     }
     // Defer: the pass joins the primary's held world passes; flushWorld runs their effects once.
     bool copied=false;
+    unsigned slot=0;
     if(!pass.executes){
-        unsigned slot;
         {
             std::lock_guard<std::mutex> g(passLock);
             const auto p=dev->pendingWorld.find(cb);
-            slot=(p==dev->pendingWorld.end()?0:p->second.copies)+1;
+            slot=p==dev->pendingWorld.end()?1:p->second.journals.nextSlot();
         }
         pass.secondaries.clear();
         if(const VkCommandBuffer copy=copyInlineJournal(dev,cb,slot,pass.rp,pass.fb)){pass.secondaries.push_back(copy);copied=true;}
@@ -6351,8 +6353,14 @@ void passEnded(Device* dev,VkCommandBuffer cb){
     const bool imagesKnown=hostWorld(dev,pass,images);
     std::lock_guard<std::mutex> g(passLock);
     auto& held=dev->pendingWorld[cb];
+    if(!dev->frameWorld.mergePass(std::uintptr_t(cb),held.journals,!pass.executes,copied)){
+        dev->pendingWorld.erase(cb);
+        if(worldFlushesSkipped.fetch_add(1)<8)logf("EFFECTS skipped for a frame: %s",
+            slot?"inline world journal copy failed":"inline world journal capacity exceeded");
+        return;
+    }
     OpenPass& merged=held.merged;
-    if(!held.passes)merged=std::move(pass);
+    if(held.journals.passes==1)merged=std::move(pass);
     else{
         // The merged pass: every list in execution order, the last pass's render pass, framebuffer and area.
         merged.secondaries.insert(merged.secondaries.end(),pass.secondaries.begin(),pass.secondaries.end());
@@ -6361,8 +6369,6 @@ void passEnded(Device* dev,VkCommandBuffer cb){
         merged.earlySpellSplit|=pass.earlySpellSplit;merged.magmaBracket|=pass.magmaBracket;merged.magmaColourBracket|=pass.magmaColourBracket;
         if(pass.earlySpellStamp)merged.earlySpellStamp=pass.earlySpellStamp;
     }
-    ++held.passes;
-    if(copied)++held.copies;
     if(imagesKnown){
         held.colorImage=images.colorImage;held.colorLayout=images.colorLayout;
         held.depthImage=images.key.depthImage;held.depthLayout=images.depthLayout;

@@ -99,7 +99,7 @@ See [pipeline binding lifetime](https://docs.vulkan.org/refpages/latest/refpages
   - *Done when* GPU fixtures exercise the supported inline pass and reject every unsupported configuration or active operation listed in §2 before interruption. Verify compatible restart on the same framebuffer and area, separate colour, depth and stencil preservation, and ordered GPU reads and writes in both directions. Checks work with water disabled.
   - *Commit* `Share Vulkan pass interruption checks across water and UI`
 
-- [ ] **2.2 Require complete world draw lists** — §2 bullet 4
+- [x] **2.2 Require complete world draw lists** — §2 bullet 4
   - *Done when* Tests accept three ordered journal copies, reject a fourth required copy and reject a failed copy within capacity. Only successful copies count. An incomplete merge stays ineligible through later transfers.
   - *Commit* `Reject incomplete Vulkan world journal merges`
 
