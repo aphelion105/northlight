@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# northlight-test: requires=client,stormlib
+# northlight-test: requires=client,stormlib slow
 """build_art_layer on the configured client (reads its MPQs and world-cache/fog; writes only to
 the test output):
 - stock view: the relighting plus the Mulgore and Stormwind bands. Mulgore (Light 201/202/234)

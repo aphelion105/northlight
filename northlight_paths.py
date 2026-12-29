@@ -374,27 +374,43 @@ def test_scripts(pattern='test_*.py'):
         yield from directory.glob(pattern)
 
 
+def _checkout_files(roots):
+    # The runner has already read these inputs. Never share a listing with a
+    # different checkout, such as a historical tree opened by a comparison.
+    inventory = os.environ.get('NORTHLIGHT_TEST_INVENTORY')
+    if inventory:
+        try:
+            snapshot = json.loads(Path(inventory).read_text(encoding='utf-8'))
+            if snapshot['root'] == str(REPO):
+                return snapshot['files']
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+    r = subprocess.run(['git', 'ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', *roots],
+                       cwd=REPO, capture_output=True, timeout=60)
+    if r.returncode == 0:
+        names = set(r.stdout.decode('utf-8', 'surrogateescape').split('\0'))
+        return [n for n in names if n and (REPO / n).is_file()]
+    return None
+
+
 def _list_dirs(dirs):
-    """List files under each directory in `dirs` using a single `git ls-files` call when in a checkout."""
+    """List each directory from the current run's inventory or one Git query."""
     if (REPO / '.git').exists():
         roots = sorted({d.relative_to(REPO).parts[0] for d in dirs})
         try:
-            r = subprocess.run(['git', 'ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', *roots],
-                               cwd=REPO, capture_output=True, timeout=60)
-            if r.returncode == 0:
-                by_dir = {d.relative_to(REPO).as_posix(): [] for d in dirs}
-                for n in {n for n in r.stdout.decode('utf-8', 'surrogateescape').split('\0') if n}:
-                    if not (REPO / n).is_file():
-                        continue
-                    idx = n.find('/')
-                    while idx != -1:
-                        bucket = by_dir.get(n[:idx])
-                        if bucket is not None:
-                            bucket.append(Path(n[idx + 1:]))
-                        idx = n.find('/', idx + 1)
-                return {d: sorted(by_dir[d.relative_to(REPO).as_posix()]) for d in dirs}
+            names = _checkout_files(roots)
         except OSError:
-            pass
+            names = None
+        if names is not None:
+            by_dir = {d.relative_to(REPO).as_posix(): [] for d in dirs}
+            for n in names:
+                idx = n.find('/')
+                while idx != -1:
+                    bucket = by_dir.get(n[:idx])
+                    if bucket is not None:
+                        bucket.append(Path(n[idx + 1:]))
+                    idx = n.find('/', idx + 1)
+            return {d: sorted(by_dir[d.relative_to(REPO).as_posix()]) for d in dirs}
     return {d: _walk(d) for d in dirs}
 
 
@@ -483,13 +499,17 @@ def fixture_cache_dir():
     return Path(value) if value else out() / 'fixture-cache'
 
 
+def build_only():
+    return os.environ.get('NORTHLIGHT_TEST_BUILD_ONLY') == '1'
+
+
 def build_only_done():
     """End a script that has built its fixtures when run_tests.py only wants the build.
 
     The runner's build phase sets NORTHLIGHT_TEST_BUILD_ONLY=1 for `timing` tests, so their compiles run
     in the parallel pool; the measurement then runs alone and finds every object cached. Call it after
     the last build and before anything that touches a device, the client or a timer."""
-    if os.environ.get('NORTHLIGHT_TEST_BUILD_ONLY') == '1':
+    if build_only():
         raise SystemExit(0)
 
 
@@ -829,7 +849,8 @@ def build_fixture(command, *, env=None, log=None, timeout=None):
                 if len(sources) == 1:
                     objects = [compile_source(sources[0])]
                 else:
-                    with ThreadPoolExecutor(max_workers=max(1, min(len(sources), os.cpu_count() or 1))) as pool:
+                    limit = int(os.environ.get('NORTHLIGHT_TEST_COMPILE_JOBS', os.cpu_count() or 1))
+                    with ThreadPoolExecutor(max_workers=max(1, min(len(sources), limit))) as pool:
                         objects = list(pool.map(compile_source, sources))
                 if compile_only:
                     shutil.copyfile(objects[0], exe)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# northlight-test: requires=windows-gpu,zig,world-cache timing
+# northlight-test: requires=windows-gpu,zig,world-cache timing prebuild
 """Real cached scene point pass: exact visible cubes and optional paired timings; no game."""
 import argparse
 import hashlib
@@ -26,27 +26,26 @@ p.add_argument('--center',type=float,nargs=3,default=(278.582,6001.27,144.73))
 a=p.parse_args()
 if a.output is None:
     a.output = fp.output_dir() / 'run'
-if a.backend is None:
-    a.backend = [default_d3d9()]
 assert a.map and all(c.isalnum() or c in "_ -'" for c in a.map), 'Invalid map name'
 assert all(math.isfinite(v) and abs(v)<100000 for v in a.center), 'Invalid scene center'
 out=a.output.resolve();out.mkdir(parents=True,exist_ok=False)
-spec=importlib.util.spec_from_file_location('point_guard',fp.TESTS/'validate_native_scene_trace.py')
-guard=importlib.util.module_from_spec(spec);spec.loader.exec_module(guard);guard.processes()
-sha=lambda path:hashlib.sha256(path.read_bytes()).hexdigest()
-inputs={str(path):sha(path) for folder in [fp.SRC,fp.SHADERS] for path in folder.rglob('*') if path.is_file()}
-inputs.update({str(path):sha(path) for path in [Path(__file__),fp.TESTS/'point_shadow_visibility_gpu.cpp',fp.TESTS/'scene_pressure_fixture.h']})
-cache=fp.world_cache();cache_files={cache/'lights'/f'{a.map}.fgl'}
-tx=math.floor((17066.666666666666-a.center[1])/533.3333333333333)
-ty=math.floor((17066.666666666666-a.center[0])/533.3333333333333)
-for y in range(ty-2,ty+3):
-    for x in range(tx-2,tx+3):
-        tile=cache/a.map/f'{x}_{y}.fg3'
-        if not tile.is_file():continue
-        data=tile.read_bytes();assert (len(data)-12)%116==0 and struct.unpack_from('<4sII',data)==(b'FGS3',3,(len(data)-12)//116)
-        cache_files.add(tile)
-        for offset in range(12,len(data),116):cache_files.add(cache/'models'/(data[offset:offset+32].hex()+'.fgs'))
-cache_inputs={str(path):{'sha256':sha(path),'bytes':path.stat().st_size} for path in sorted(cache_files)}
+if not fp.build_only():
+    spec=importlib.util.spec_from_file_location('point_guard',fp.TESTS/'validate_native_scene_trace.py')
+    guard=importlib.util.module_from_spec(spec);spec.loader.exec_module(guard);guard.processes()
+    sha=lambda path:hashlib.sha256(path.read_bytes()).hexdigest()
+    inputs={str(path):sha(path) for folder in [fp.SRC,fp.SHADERS] for path in folder.rglob('*') if path.is_file()}
+    inputs.update({str(path):sha(path) for path in [Path(__file__),fp.TESTS/'point_shadow_visibility_gpu.cpp',fp.TESTS/'scene_pressure_fixture.h']})
+    cache=fp.world_cache();cache_files={cache/'lights'/f'{a.map}.fgl'}
+    tx=math.floor((17066.666666666666-a.center[1])/533.3333333333333)
+    ty=math.floor((17066.666666666666-a.center[0])/533.3333333333333)
+    for y in range(ty-2,ty+3):
+        for x in range(tx-2,tx+3):
+            tile=cache/a.map/f'{x}_{y}.fg3'
+            if not tile.is_file():continue
+            data=tile.read_bytes();assert (len(data)-12)%116==0 and struct.unpack_from('<4sII',data)==(b'FGS3',3,(len(data)-12)//116)
+            cache_files.add(tile)
+            for offset in range(12,len(data),116):cache_files.add(cache/'models'/(data[offset:offset+32].hex()+'.fgs'))
+    cache_inputs={str(path):{'sha256':sha(path),'bytes':path.stat().st_size} for path in sorted(cache_files)}
 env=fp.zig_env()
 for key,name in [('TEMP','temp'),('TMP','temp'),('DXVK_SHADER_CACHE_PATH','shader-cache'),('DXVK_STATE_CACHE_PATH','state-cache')]:
     (out/name).mkdir(exist_ok=True);env[key]=str(out/name)
@@ -55,8 +54,11 @@ env.update(DXVK_LOG_PATH=str(out),DXVK_CONFIG_FILE=str(out/'dxvk.conf'),DISABLE_
 exe=out/'point-visibility.exe'
 sources=['world_gi.cpp','world_mesh_plan.cpp','static_shadow_scene.cpp','settings_overlay.cpp','settings_panel.cpp','imgui.cpp','imgui_draw.cpp','imgui_tables.cpp','imgui_widgets.cpp','imgui_impl_dx9.cpp']
 command=[fp.zig(),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec','-DIMGUI_USER_CONFIG="northlight_imconfig.h"',*fp.test_include_flags(),fp.TESTS/'point_shadow_visibility_gpu.cpp',*(fp.src(s) for s in sources),'-luser32','-luuid','-o',exe]
-report={'pass':False,'map':a.map,'center':a.center,'inputs':inputs,'cache_inputs':cache_inputs,'command':list(map(str,command)),'game_launched':False,'HDR':False,'benchmark':a.benchmark,'cases':[]}
 fp.build_fixture(command,env=env,log=(out/'compile.log'),timeout=300)
+fp.build_only_done()
+report={'pass':False,'map':a.map,'center':a.center,'inputs':inputs,'cache_inputs':cache_inputs,'command':list(map(str,command)),'game_launched':False,'HDR':False,'benchmark':a.benchmark,'cases':[]}
+if a.backend is None:
+    a.backend = [default_d3d9()]
 for index,backend in enumerate(a.backend):
     guard.processes();run=out/str(index);run.mkdir();settings=run/'settings';settings.mkdir()
     (settings/'northlight-quality.ini').write_text('[Quality]\nPreset=Quality\n[Experimental]\nHDR=0\n')

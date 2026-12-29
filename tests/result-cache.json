@@ -1,0 +1,251 @@
+[
+  {
+    "inputs": ["src/", "shaders/", "scripts/", "renderer/*.py", "tests/source_units.py", "tests/test_solar_volume.py", "tests/test_concurrent_geometry_build.py", "tests/fixtures/"],
+    "tests": [
+      "test_actor_shadow_radius_wiring.py",
+      "test_actor_shadows_wiring.py",
+      "test_ao_actor_build.py",
+      "test_ao_blur.py",
+      "test_ao_fold.py",
+      "test_capture_skip_wiring.py",
+      "test_colour_tent_2d.py",
+      "test_command_stream_wiring.py",
+      "test_contact_fog.py",
+      "test_contact_lighting.py",
+      "test_diagnostics_switch.py",
+      "test_effect_diagnostic_wiring.py",
+      "test_fog_clouds_wiring.py",
+      "test_fog_empty_intervals.py",
+      "test_fog_motion.py",
+      "test_fog_source_visibility.py",
+      "test_fog_strength_wiring.py",
+      "test_fog_volume_build.py",
+      "test_independent_fog.py",
+      "test_instance_map_name_filter.py",
+      "test_lens_wiring.py",
+      "test_local_fog_batching.py",
+      "test_native_derivative_hoist.py",
+      "test_pending_release_wiring.py",
+      "test_rain_mask.py",
+      "test_raster_reconstruction.py",
+      "test_regional_surface_shadow.py",
+      "test_reset_stack_wiring.py",
+      "test_shadow_transition_build.py",
+      "test_solar_volume.py",
+      "test_synced_slots_wiring.py",
+      "test_temporal_history.py",
+      "test_terrain_reach_fallback_wiring.py",
+      "test_translucent_depth_census.py",
+      "test_uncached_map_skip_wiring.py",
+      "test_water_geometry.py",
+      "test_weather_effects_wiring.py",
+      "test_weather_wiring.py",
+      "test_world_probe_coverage.py",
+      "test_world_shader_manifest.py",
+      "test_zone_tuning_wiring.py"
+    ]
+  },
+  {
+    "inputs": ["shaders/effects.hlsl", "shaders/shader-build.json"],
+    "tests": [
+      "test_ao_rotation_stripes.py",
+      "test_ao_texel_snap.py"
+    ]
+  },
+  {
+    "inputs": ["src/world/world_renderer.h", "src/shadows/shadow_fate.h"],
+    "tests": ["test_actor_fade_capture.py"]
+  },
+  {
+    "inputs": ["client_archives.py"],
+    "tests": ["test_client_archives.py"]
+  },
+  {
+    "inputs": ["renderer/effects_cost_report.py"],
+    "tests": ["test_effects_cost_report.py"]
+  },
+  {
+    "inputs": ["renderer/", "tests/fixtures/compact-emitter-references.json"],
+    "tests": ["test_emitter_fixture_policy.py"]
+  },
+  {
+    "inputs": ["renderer/world_fixture_emission.py", "renderer/*.json"],
+    "tests": ["test_fixture_light_resolution.py"]
+  },
+  {
+    "inputs": ["scripts/inspect_forever_shadows.py"],
+    "tests": ["test_forever_shader_evidence.py"]
+  },
+  {
+    "inputs": ["scripts/analyze_hdr_log.py"],
+    "tests": ["test_hdr_log_summary.py"]
+  },
+  {
+    "inputs": ["renderer/instance_maps.py"],
+    "tests": ["test_instance_maps.py"]
+  },
+  {
+    "inputs": [],
+    "tests": ["test_local_fog_profile.py"]
+  },
+  {
+    "inputs": ["scripts/build_renderer.py", "scripts/shaders/compile_local_light_shaders.py"],
+    "tests": ["test_local_light_transform_freshness.py"]
+  },
+  {
+    "inputs": ["renderer/m2_light_geometry.py"],
+    "tests": ["test_m2_light_geometry.py"]
+  },
+  {
+    "inputs": ["src/core/quality_settings.h", "renderer/windows-package/"],
+    "tests": ["test_quality_docs.py"]
+  },
+  {
+    "inputs": ["tests/validate_scene_entry_reclaim.py"],
+    "tests": ["test_scene_entry_reclaim_inputs.py"]
+  },
+  {
+    "inputs": ["scripts/"],
+    "tests": ["test_scene_profile_analysis.py"]
+  },
+  {
+    "inputs": ["tests/shader_opt_material_height.py", "tests/shader_opt_world_support.py", "scripts/shaders/shader_sources.py", "shaders/"],
+    "tests": ["test_shader_optimization_cpu.py"]
+  },
+  {
+    "inputs": ["renderer/instance_maps.py", "scripts/world_cache_diff.py"],
+    "tests": ["test_world_cache_diff.py"]
+  },
+  {
+    "external": "art",
+    "inputs": ["*.py", "renderer/*.py", "renderer/*.json", "scripts/*.py", "scripts/shaders/*.py"],
+    "tests": ["test_art_layer.py"]
+  },
+  {
+    "external": "stormlib",
+    "inputs": ["*.py", "renderer/*.py", "renderer/*.json", "scripts/", "tests/test_spell_emitter_patch.py", "tests/test_mount_emitter_patch.py", "tests/test_attached_emitter_sources.py", "tests/test_world_emitter_coverage.py"],
+    "tests": [
+      "test_attached_emitter_sources.py",
+      "test_band_retime.py",
+      "test_emitter_patch.py",
+      "test_emitter_tracks.py",
+      "test_equipment_emitter_patch.py",
+      "test_glue_emitters.py",
+      "test_m2_visibility.py",
+      "test_mount_emitter_patch.py",
+      "test_outdoor_moon_inputs.py",
+      "test_spell_asset_manifest.py",
+      "test_spell_emitter_patch.py",
+      "test_storm_bands.py",
+      "test_underwater_daylight.py",
+      "test_unlisted_archive.py",
+      "test_weather_textures.py",
+      "test_world_emitter_coverage.py",
+      "test_world_emitter_index.py",
+      "test_world_light_placements.py"
+    ]
+  },
+  {
+    "external": "zig",
+    "inputs": ["src/", "shaders/", "tests/*.cpp", "tests/*.h", "tests/support/", "tests/source_units.py", "tests/test_terrain_snapshot.py", "tests/test_live_settings.py", "tideglass/src/", "tideglass/shaders/lava_ps.hlsl"],
+    "tests": [
+      "test_atlas_upload_proof.py",
+      "test_aurora_illumination.py",
+      "test_aurora_source.py",
+      "test_aurora_transport.py",
+      "test_auto_normal_memory.py",
+      "test_blob_shadow_toggle.py",
+      "test_celestial_native_suppress.py",
+      "test_celestial_skybox.py",
+      "test_directional_gpu_pass.py",
+      "test_directional_refresh.py",
+      "test_effect_registers.py",
+      "test_effects_buckets.py",
+      "test_event_budget.py",
+      "test_expansion_atmosphere.py",
+      "test_geometry_handoff.py",
+      "test_gi_settings_dependencies.py",
+      "test_hdr_boundary.py",
+      "test_hdr_color_lifetime.py",
+      "test_hdr_reset.py",
+      "test_hdr_ui_patch.py",
+      "test_lamp_arrivals.py",
+      "test_live_settings.py",
+      "test_local_light_trace.py",
+      "test_local_single_selection.py",
+      "test_material_profile.py",
+      "test_material_texture_simd.py",
+      "test_model_normal_consumers.py",
+      "test_native_direct_ownership.py",
+      "test_particle_light_diagnostics.py",
+      "test_particle_lights.py",
+      "test_particle_texture_stats.py",
+      "test_point_face_pass.py",
+      "test_point_shadow_selection.py",
+      "test_position_bounds.py",
+      "test_probe_preflight.py",
+      "test_production_draw_timers.py",
+      "test_saved_state.py",
+      "test_shadow_replay_submit.py",
+      "test_shadow_transition_math.py",
+      "test_shared_preparation_lifetime.py",
+      "test_shared_terrain_bounds.py",
+      "test_sky_background_order.py",
+      "test_sky_planets.py",
+      "test_sky_restore.py",
+      "test_static_sun_cascades.py",
+      "test_terrain_capture_phases.py",
+      "test_tideglass_surface_capture.py",
+      "test_tideglass_x64_inputs.py",
+      "test_vklayer_settings_fields.py",
+      "test_water_scene_copy.py",
+      "test_weather_detect.py",
+      "test_weather_effects.py",
+      "test_wmo_vertex_color.py",
+      "test_world_environment.py",
+      "test_world_fog_field.py",
+      "test_world_shader_contract.py",
+      "test_world_update_profile.py"
+    ]
+  },
+  {
+    "external": "zig",
+    "inputs": ["tests/test_fog_ambient.cpp", "src/sky/fog_ambient.h"],
+    "tests": ["test_fog_ambient.py"]
+  },
+  {
+    "external": "zig",
+    "inputs": ["tests/material_epoch_guard.cpp", "tests/displacement_state_reuse.cpp", "tests/native_m2_section_fixture.h", "tests/native_world_batch_fixture.h", "src/", "tests/support/", "shaders/"],
+    "tests": ["test_material_epoch_guard.py"]
+  },
+  {
+    "external": "zig",
+    "inputs": ["tests/test_material_private_depth.cpp", "tests/test_material_batch_bindings.cpp", "tests/displacement_state_reuse.cpp", "tests/native_m2_section_fixture.h", "tests/native_world_batch_fixture.h", "src/", "tests/support/", "shaders/"],
+    "tests": ["test_material_private_depth.py"]
+  },
+  {
+    "external": "zig",
+    "inputs": ["tests/test_menu_backdrop.cpp", "src/world/menu_backdrop.h"],
+    "tests": ["test_menu_backdrop.py"]
+  },
+  {
+    "external": "zig",
+    "inputs": ["tests/test_stock_weather_art.cpp", "src/sky/stock_weather_art.h"],
+    "tests": ["test_stock_weather_art.py"]
+  },
+  {
+    "external": "zig",
+    "inputs": ["tests/test_tideglass_texture_blp.cpp", "tideglass/src/"],
+    "tests": ["test_tideglass_texture_blp.py"]
+  },
+  {
+    "external": "zig",
+    "inputs": ["tests/test_tideglass_wmo_openings.cpp", "tideglass/src/"],
+    "tests": ["test_tideglass_wmo_openings.py"]
+  },
+  {
+    "external": "zig",
+    "inputs": ["tests/test_weather_lens_clock.cpp", "src/sky/weather_lens_clock.h"],
+    "tests": ["test_weather_lens_clock.py"]
+  }
+]

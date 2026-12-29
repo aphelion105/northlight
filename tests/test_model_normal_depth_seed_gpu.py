@@ -1,30 +1,34 @@
-# northlight-test: requires=windows-gpu,zig,client timing
+# northlight-test: requires=windows-gpu,zig,client timing prebuild
 """Paired private-depth seed -> actual WorldNormals; no game control."""
 import argparse,hashlib,json,os,shutil,subprocess,sys
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1];sys.path[:0]=[str(ROOT),str(ROOT/'tests')]
 import northlight_paths as fp
-from fixture_inputs import default_d3d9
-fp.use_source_modules()
-import client_fixtures
-from world_scene_builder import Assets
-from extract_signatures import variants
-from windows_gpu_guard import processes
+if not fp.build_only():
+    from fixture_inputs import default_d3d9
+    fp.use_source_modules()
+    import client_fixtures
+    from world_scene_builder import Assets
+    from extract_signatures import variants
+    from windows_gpu_guard import processes
 p=argparse.ArgumentParser(__doc__);p.add_argument('--output',type=Path);p.add_argument('--backend',type=Path,action='append');p.add_argument('--timing',action='store_true');p.add_argument('--format',choices=['R32F','DF24','INTZ'],action='append');a=p.parse_args()
 if a.output is None:
     a.output = fp.output_dir() / 'run'
-if a.backend is None:
+if not fp.build_only() and a.backend is None:
     a.backend = [default_d3d9()]
-out=a.output.resolve();out.mkdir(parents=True,exist_ok=True);games=processes()
-shutil.copyfile(client_fixtures.four_bone_body_vs3(),out/'body.bin');assets=Assets()
-try:
- for family,name in [('opaque','pixel.bin'),('mod','alpha.bin')]:
-  (out/name).write_bytes(next(code for i,_,code in variants(assets.read('shaders\\pixel\\ps_3_0\\combiners_'+family+'.bls')) if i==0))
-finally:assets.close()
-sha=lambda path:hashlib.sha256(path.read_bytes()).hexdigest()
-inputs={str(f):sha(f) for f in [*fp.SRC.rglob('*.h'),*fp.SRC.rglob('*.inl'),ROOT/'tests/model_normals_gpu.cpp',ROOT/'tests/model_normal_depth_seed_gpu.cpp',Path(__file__).resolve(),out/'body.bin',out/'pixel.bin',out/'alpha.bin']}
+out=a.output.resolve();out.mkdir(parents=True,exist_ok=True)
+if not fp.build_only():
+    games=processes()
+    shutil.copyfile(client_fixtures.four_bone_body_vs3(),out/'body.bin');assets=Assets()
+    try:
+        for family,name in [('opaque','pixel.bin'),('mod','alpha.bin')]:
+            (out/name).write_bytes(next(code for i,_,code in variants(assets.read('shaders\\pixel\\ps_3_0\\combiners_'+family+'.bls')) if i==0))
+    finally:assets.close()
+    sha=lambda path:hashlib.sha256(path.read_bytes()).hexdigest()
+    inputs={str(f):sha(f) for f in [*fp.SRC.rglob('*.h'),*fp.SRC.rglob('*.inl'),ROOT/'tests/model_normals_gpu.cpp',ROOT/'tests/model_normal_depth_seed_gpu.cpp',Path(__file__).resolve(),out/'body.bin',out/'pixel.bin',out/'alpha.bin']}
 exe=out/'depth-seed.exe';command=[fp.zig(),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec',*fp.test_include_flags(),'-I'+str(ROOT/'tests'),ROOT/'tests/model_normal_depth_seed_gpu.cpp',fp.src('world_gi.cpp'),'-luser32','-luuid','-o',exe]
-with (out/'compile.log').open('w') as log:subprocess.run(list(map(str,command)),env=fp.zig_env(),stdout=log,stderr=subprocess.STDOUT,check=True,timeout=240)
+fp.build_fixture(command,env=fp.zig_env(),log=out/'compile.log',timeout=240)
+fp.build_only_done()
 results=[]
 for index,backend in enumerate(a.backend):
  for fmt in a.format or ['R32F']:

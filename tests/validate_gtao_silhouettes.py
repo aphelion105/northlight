@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# northlight-test: requires=windows-gpu,zig manual
+# northlight-test: requires=windows-gpu,zig manual mutex=NorthlightOfflineGPU
 """Production GTAO versus cosine-weighted rays through finite authored boxes.
 
 No game data. Thin, suspended and deep occluders; three camera pitches. The

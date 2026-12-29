@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# northlight-test: requires=windows-gpu,zig,client shared-build=d3d9_gpu_common_build.py
+# northlight-test: requires=windows-gpu,zig,client shared-build=d3d9_gpu_common_build.py slow
 """Consumer-free terrain capture skips D3D/CPU reads and retains warm shadow geometry."""
 import hashlib
 import json

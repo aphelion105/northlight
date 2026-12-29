@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# northlight-test: requires=windows-gpu,zig,client timing
+# northlight-test: requires=windows-gpu,zig,client timing prebuild slow
 """Init-only point pipelines: real state/faults and exact 42-face cold/warm control.
 
 Private snapshots avoid holding production headers open during compilation.
@@ -19,7 +19,7 @@ import northlight_paths as fp
 
 parser = argparse.ArgumentParser(__doc__)
 parser.add_argument('--output', type=Path, default=fp.output_dir() / 'point-pipeline-init')
-parser.add_argument('--backend', type=Path, default=fp.client_root() / 'renderer-backends/dxvk/dxvk_d3d9.dll')
+parser.add_argument('--backend', type=Path)
 args = parser.parse_args()
 out = args.output.resolve()
 out.mkdir(parents=True, exist_ok=False)
@@ -48,8 +48,10 @@ command = [str(fp.zig()), 'c++', '-target', fp.zig_target(), '-O2', '-UNDEBUG', 
            *(arg for directory in includes for arg in ['-I', str(directory)]),
            str(snapshot / 'tests/point_pipeline_init_gpu.cpp'), *(source(name) for name in units),
            '-luser32', '-luuid', '-o', str(exe)]
-with (out / 'compile.log').open('w') as log:
-    subprocess.run(command, env=fp.zig_env(), stdout=log, stderr=subprocess.STDOUT, check=True, timeout=300)
+fp.build_fixture(command, env=fp.zig_env(), log=out / 'compile.log', timeout=300)
+fp.build_only_done()
+if args.backend is None:
+    args.backend = fp.client_root() / 'renderer-backends/dxvk/dxvk_d3d9.dll'
 for mode in [9, 0, 1]:
     run = out / str(mode)
     run.mkdir()

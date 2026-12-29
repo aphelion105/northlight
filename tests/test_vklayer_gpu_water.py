@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# northlight-test: requires=windows-exe,zig,vulkan shared-build=vklayer_gpu_build.py
+# northlight-test: requires=windows-exe,zig,vulkan shared-build=vklayer_gpu_build.py slow
 """Vulkan water, magma, underwater effects and reflected actors."""
 from concurrent.futures import ThreadPoolExecutor
 from itertools import islice

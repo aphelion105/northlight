@@ -24,8 +24,8 @@ def main():
     paths=[Path(__file__),fp.TESTS/'test_stand_inputs.cpp',fp.src('stand_inputs.h'),fp.src('client_image.h'),
            fp.src('world_context.h'),fp.src('snapshot_store.h'),args.client.resolve(),fp.zig()]
     before={str(p.resolve()):sha(p) for p in paths}
-    env=os.environ.copy()
-    for key in ('TEMP','TMP','ZIG_LOCAL_CACHE_DIR','ZIG_GLOBAL_CACHE_DIR'):
+    env=fp.zig_env()
+    for key in ('TEMP','TMP','ZIG_LOCAL_CACHE_DIR'):
         path=args.output/key.lower();path.mkdir();env[key]=str(path.resolve())
     records=[]
     try:
