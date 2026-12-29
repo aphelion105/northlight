@@ -79,6 +79,8 @@ bool Renderer::CaptureAndUndoSurface(IDirect3DDevice9* dev, IDirect3DTexture9* d
                                      IDirect3DSurface9* boundDepth, const FrameInputs& in, const Config& cfg,
                                      bool inLiquidPass, LiquidKind kind, bool undo, const RECT* area, int ramp)
 {
+    if (area && IsRectEmpty(area))
+        return false;
     DeferredSurface& surface = kind == LiquidKind::Magma ? m_lava.surface : m_slime;
     // The lava is drawn from nothing but where the surface lies; slime keeps the client's colour as well.
     const bool keepStock = kind != LiquidKind::Magma;
@@ -95,48 +97,44 @@ bool Renderer::CaptureAndUndoSurface(IDirect3DDevice9* dev, IDirect3DTexture9* d
     if (!BeginPass(dev, boundDepth, saved))
         return false;
     D3DSURFACE_DESC colorDesc = {};
-    bool ok = SUCCEEDED(saved.color[0]->GetDesc(&colorDesc)) && EnsureDeferredTargets(dev, surface, colorDesc, keepStock) &&
-              (!keepStock || CopyToTexture(dev, saved.color[0], m_sceneWithWater));
+    bool ok = SUCCEEDED(saved.color[0]->GetDesc(&colorDesc)) && EnsureDeferredTargets(dev, surface, colorDesc, keepStock);
+    if (ok && keepStock)
+    {
+        // Multisampled colour must be resolved as a whole. Some drivers
+        // reject partial copies between otherwise compatible formats too.
+        const RECT* region = colorDesc.MultiSampleType == D3DMULTISAMPLE_NONE ? area : nullptr;
+        ok = CopyToTexture(dev, saved.color[0], m_sceneWithWater, region) ||
+             (region && CopyToTexture(dev, saved.color[0], m_sceneWithWater));
+    }
     if (ok)
     {
         const D3DVIEWPORT9 full = {0, 0, desc.Width, desc.Height, 0.0f, 1.0f};
         dev->SetPixelShaderConstantF(0, &frame[0][0], kFrameConstants);
-        if (!surface.thisFrame)
-        {
-            if (keepStock) m_buildingSlime = false;
-            if (!keepStock) m_lava.ordinarySeen = m_lava.felSeen = false;
-            if(!SetTarget(dev, surface.depth))return false;
-            dev->SetViewport(&full);
-            dev->Clear(0, nullptr, D3DCLEAR_TARGET, 0xFFFFFFFF, 1.0f, 0);
-            surface.area = area ? *area : RECT{};
-            surface.areaWhole = !area;
-            surface.thisFrame = true;
-        }
-        if (!area) surface.areaWhole = true;
-        else if (!surface.areaWhole) {
-            surface.area.left = std::min(surface.area.left, area->left);
-            surface.area.top = std::min(surface.area.top, area->top);
-            surface.area.right = std::max(surface.area.right, area->right);
-            surface.area.bottom = std::max(surface.area.bottom, area->bottom);
-        }
-        if (FAILED(BindPixelShader(dev, m_slimeCapturePs))) return false;
-        BindPointTexture(dev, 0, depthTexture);
-        BindPointTexture(dev, 1, depthBefore);
-        BindPointTexture(dev, 2, keepStock ? m_sceneWithWater : nullptr);
-        // Depth magnitude stays exact. Its sign carries the palette without another full-size target.
+        if (!SetTarget(dev, surface.depth) || FAILED(dev->SetViewport(&full)))
+            return false;
+        if (!surface.thisFrame && FAILED(dev->Clear(0, nullptr, D3DCLEAR_TARGET, 0xFFFFFFFF, 1.0f, 0)))
+            return false;
         const bool fel = !keepStock && ramp == NativeLiquidFrame::FelMagma;
-        const float captureDepth[4] = {0.0f, fel ? -1.0f : 1.0f, 0.0f, 1.0f};
-        const float captureColor[4] = {1.0f, 0.0f, 0.0f, 1.0f};
-        if(!SetTarget(dev, surface.depth))return false;
-        dev->SetViewport(&full);
-        dev->SetPixelShaderConstantF(8, captureDepth, 1);
-        DrawScreenArea(dev, area);
-        if (keepStock)
+        // Write the stock colour alongside depth on MRT devices. Retain the
+        // single-target path when the driver rejects this format combination.
+        const bool paired = keepStock && SUCCEEDED(dev->SetRenderState(D3DRS_COLORWRITEENABLE1, 0xF)) &&
+                            SetTarget(dev, surface.stock, 1);
+        if (FAILED(BindPixelShader(dev, m_slimeCapturePs)) || !BindPointTexture(dev, 0, depthTexture) ||
+            !BindPointTexture(dev, 1, depthBefore) || !BindPointTexture(dev, 2, keepStock ? m_sceneWithWater : nullptr))
+            return false;
+        const auto capture = [&](float mode, bool mrt) {
+            const float controls[4] = {mode, fel ? -1.0f : 1.0f, mrt ? 1.0f : 0.0f, 1.0f};
+            return SUCCEEDED(dev->SetPixelShaderConstantF(8, controls, 1)) && SUCCEEDED(DrawScreenArea(dev, area));
+        };
+        // D3D9 may defer validation of mixed bit depths until the first draw.
+        const bool capturedPair = paired && capture(0.0f, true);
+        if (paired && FAILED(dev->SetRenderTarget(1, nullptr)))
+            return false;
+        if (!capturedPair)
         {
-            if(!SetTarget(dev, surface.stock))return false;
-            dev->SetViewport(&full);
-            dev->SetPixelShaderConstantF(8, captureColor, 1);
-            DrawScreenArea(dev, area);
+            if (!capture(0.0f, false)) return false;
+            if (keepStock && (!SetTarget(dev, surface.stock) || FAILED(dev->SetViewport(&full)) || !capture(1.0f, false)))
+                return false;
         }
         // A fade draw is water as well: mark where it lies (with the depth under it), so the composite lays the slime
         // over the water there.
@@ -147,15 +145,12 @@ bool Renderer::CaptureAndUndoSurface(IDirect3DDevice9* dev, IDirect3DTexture9* d
                 ok = Skip("slime fade target creation failed");
             if (ok)
             {
-                if (!SetTarget(dev, surface.fade)) return false;
-                dev->SetViewport(&full);
-                if (!surface.fadeThisFrame)
-                    dev->Clear(0, nullptr, D3DCLEAR_TARGET, 0, 1.0f, 0);
-                surface.fadeThisFrame = true;
-                surface.fadeKept |= kind == LiquidKind::Fade && !undo;
+                if (!SetTarget(dev, surface.fade) || FAILED(dev->SetViewport(&full))) return false;
+                if (!surface.fadeThisFrame && FAILED(dev->Clear(0, nullptr, D3DCLEAR_TARGET, 0, 1.0f, 0)))
+                    return false;
                 const float captureFade[4] = {2.0f, kind != LiquidKind::Fade ? 0.0f : (ramp == 0 ? -1.0f : 1.0f), 0.0f, 1.0f};
-                dev->SetPixelShaderConstantF(8, captureFade, 1);
-                DrawScreenArea(dev, area);
+                if (FAILED(dev->SetPixelShaderConstantF(8, captureFade, 1)) || FAILED(DrawScreenArea(dev, area)))
+                    return false;
             }
         }
 
@@ -163,17 +158,28 @@ bool Renderer::CaptureAndUndoSurface(IDirect3DDevice9* dev, IDirect3DTexture9* d
         {
             WriteDepthAlways(dev, saved.color[0], boundDepth, full);
             if (FAILED(BindPixelShader(dev, m_slimeUndoPs))) return false;
-            BindPointTexture(dev, 0, surface.depth);
-            BindPointTexture(dev, 1, depthBefore);
-            BindPointTexture(dev, 2, m_sceneBefore);
-            DrawScreenArea(dev, area);
+            if (!BindPointTexture(dev, 0, surface.depth) || !BindPointTexture(dev, 1, depthBefore) ||
+                !BindPointTexture(dev, 2, m_sceneBefore) || FAILED(DrawScreenArea(dev, area)))
+                return false;
         }
     }
-    if (!saved.Restore()) return false;
-    surface.outdoorThisFrame |= ok && inLiquidPass;
-    m_buildingSlime |= ok && keepStock && !inLiquidPass;
-    m_slimeCaptured |= ok && keepStock;
-    if (ok && !keepStock) {
+    if (!saved.Restore() || !ok) return false;
+    if (!surface.thisFrame)
+    {
+        if (keepStock) m_buildingSlime = false;
+        else m_lava.ordinarySeen = m_lava.felSeen = false;
+        surface.area = {};
+        surface.areaWhole = false;
+    }
+    if (!area) surface.areaWhole = true;
+    else if (!surface.areaWhole) UnionRect(&surface.area, &surface.area, area);
+    surface.thisFrame = true;
+    surface.fadeThisFrame |= kind == LiquidKind::Fade;
+    surface.fadeKept |= kind == LiquidKind::Fade && !undo;
+    surface.outdoorThisFrame |= inLiquidPass;
+    m_buildingSlime |= keepStock && !inLiquidPass;
+    m_slimeCaptured |= keepStock;
+    if (!keepStock) {
         ++m_lava.work.captures;
         m_lava.felSeen |= ramp == NativeLiquidFrame::FelMagma;
         m_lava.ordinarySeen |= ramp != NativeLiquidFrame::FelMagma;
@@ -255,7 +261,7 @@ bool Renderer::CompositeDeferredSlime(IDirect3DDevice9* dev, IDirect3DTexture9* 
     bound=SUCCEEDED(dev->SetPixelShaderConstantF(kReflectionRegister,grid,1))&&bound;
     bound=BindPointTexture(dev,kReflectionStage,drawn?m_reflections[0]:nullptr)&&bound;
     bound=BindPointTexture(dev,kReflectionHitStage,drawn?m_reflections[1]:nullptr)&&bound;
-    bound=BindSlimeFade(dev,fade?m_slime.fade:nullptr,in.nativeLiquids)&&bound;
+    bound=BindSlimeFade(dev,fade?m_slime.fade:nullptr,in.Liquids())&&bound;
     const bool shaded=bound&&SUCCEEDED(DrawScreenArea(dev,m_slime.areaWhole?nullptr:&m_slime.area));
     TimeEnd(GpuTimer::SlimeShade);
     const bool restored=saved.Restore();
@@ -410,7 +416,7 @@ bool Renderer::AdvanceLavaStir(IDirect3DDevice9* dev, IDirect3DTexture9* level, 
     float movers[kMaxMovers][4] = {};
     float radii[kMaxMovers][4] = {};
     int count = 0;
-    for (int i = 0; i < in.moverCount; ++i)
+    for (int i = 0; i < MoverCount(in.moverCount); ++i)
     {
         const auto& mover = in.movers[i];
         if (!mover.continuous)
@@ -467,10 +473,13 @@ bool Renderer::CompositeDeferredLava(IDirect3DDevice9* dev, IDirect3DTexture9* d
     TimeBegin(GpuTimer::LavaStir);
     prepared = prepared && AdvanceLavaStir(dev, level, in, cfg, frame, constants);
     TimeEnd(GpuTimer::LavaStir);
-    TimeBegin(GpuTimer::LavaHalo);
-    prepared = prepared && DrawLavaHalo(dev, desc, frame);
-    TimeEnd(GpuTimer::LavaHalo);
-    prepared = prepared && BindLiquidOptions(dev, cfg, false) && BindWaterControls(dev, cfg, in, false);
+    if (!m_lava.hidden)
+    {
+        TimeBegin(GpuTimer::LavaHalo);
+        prepared = prepared && DrawLavaHalo(dev, desc, frame);
+        TimeEnd(GpuTimer::LavaHalo);
+    }
+    prepared = prepared && BindLiquidOptions(dev, cfg, false, m_lava.hidden) && BindWaterControls(dev, cfg, in, false);
     if (!prepared)
     {
         saved.Restore();
@@ -505,21 +514,26 @@ bool Renderer::CompositeDeferredLava(IDirect3DDevice9* dev, IDirect3DTexture9* d
     bound = bindPattern(11, m_lava.foam, true) && bound;
     bound = bindPattern(13, m_lava.flow, false) && bound;
     bound = BindPointTexture(dev, 12, m_lava.rand) && bound;
-    bound = BindLinearTexture(dev, 14, m_lava.halo) && bound;
+    bound = BindLinearTexture(dev, 14, m_lava.hidden ? nullptr : m_lava.halo) && bound;
     bound = SUCCEEDED(dev->SetSamplerState(14, D3DSAMP_MIPFILTER, D3DTEXF_LINEAR)) && bound;
     for (DWORD axis : {D3DSAMP_ADDRESSU, D3DSAMP_ADDRESSV})
         bound = SUCCEEDED(dev->SetSamplerState(12, static_cast<D3DSAMPLERSTATETYPE>(axis), D3DTADDRESS_WRAP)) && bound;
     TimeBegin(GpuTimer::LavaSurface);
     const bool counting = m_lava.visibleQuery && !m_lava.visiblePending && SUCCEEDED(m_lava.visibleQuery->Issue(D3DISSUE_BEGIN));
-    const bool shaded = bound && SUCCEEDED(DrawScreenTriangle(dev));
+    const RECT* area = m_lava.surface.areaWhole ? nullptr : &m_lava.surface.area;
+    const bool shaded = bound && SUCCEEDED(DrawScreenArea(dev, area));
     if (counting) m_lava.visiblePending = SUCCEEDED(m_lava.visibleQuery->Issue(D3DISSUE_END));
     TimeEnd(GpuTimer::LavaSurface);
-    TimeBegin(GpuTimer::LavaGlow);
-    const float farArea[4] = {in.farGround ? in.farGround->Origin()[0] : 0.0f, in.farGround ? in.farGround->Origin()[1] : 0.0f,
-                              in.farGround ? 1.0f / in.farGround->Area() : 0.0f, 0.0f};
-    const bool farBound = BindLinearTexture(dev, 4, FarGroundTexture(dev, in.farGround)) && SUCCEEDED(dev->SetPixelShaderConstantF(kFarAreaRegister, farArea, 1));
-    const bool glowed = shaded && farBound && DrawLavaGlow(dev, desc, in.viewport, saved.color[0]);
-    TimeEnd(GpuTimer::LavaGlow);
+    bool glowed = shaded;
+    if (shaded && !m_lava.hidden)
+    {
+        TimeBegin(GpuTimer::LavaGlow);
+        const float farArea[4] = {in.farGround ? in.farGround->Origin()[0] : 0.0f, in.farGround ? in.farGround->Origin()[1] : 0.0f,
+                                  in.farGround ? 1.0f / in.farGround->Area() : 0.0f, 0.0f};
+        const bool farBound = BindLinearTexture(dev, 4, FarGroundTexture(dev, in.farGround)) && SUCCEEDED(dev->SetPixelShaderConstantF(kFarAreaRegister, farArea, 1));
+        glowed = farBound && DrawLavaGlow(dev, desc, in.viewport, saved.color[0]);
+        TimeEnd(GpuTimer::LavaGlow);
+    }
     const bool restored = saved.Restore();
     m_lava.drewThisFrame = shaded && restored;
     return glowed && restored;

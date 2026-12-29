@@ -63,11 +63,21 @@ bool ArchiveReader::Check(const std::wstring& path,ArchiveIdentity& identity,uin
 }
 ArchiveReader::~ArchiveReader() { Close(); }
 bool ArchiveReader::Owner() const { return m_owner == std::this_thread::get_id(); }
-void ArchiveReader::Close()
+void ArchiveReader::ClearNames()
 {
     assert(Owner());
-    for (auto& slot : m_slots) if (slot.handle) SFileCloseArchive(slot.handle);
-    m_slots.clear(); m_tables = m_namesBytes = 0; m_names = 0;
+    // StormLib retains the names found on each handle. Evict both copies
+    // together so reusing a reader across zones stays inside its byte limit.
+    for (auto& slot : m_slots) if (slot.handle) {
+        SFileCloseArchive(slot.handle);
+        slot.handle=nullptr;
+    }
+    m_names.clear();m_namesBytes=0;
+}
+void ArchiveReader::Close()
+{
+    ClearNames();
+    m_slots.clear(); m_tables = 0;
     m_descriptor = {};
 }
 unsigned ArchiveReader::OpenArchives() const
@@ -131,7 +141,7 @@ ArchiveError ArchiveReader::OpenList(const std::wstring& path, const ArchiveLimi
     if (!Check(path, now) || !Same(now, descriptor)) return ArchiveError::Changed;
     Close();
     m_limits = candidate.m_limits; m_slots = std::move(candidate.m_slots);
-    m_tables = candidate.m_tables; m_namesBytes = candidate.m_namesBytes; m_names = candidate.m_names;
+    m_tables = candidate.m_tables; m_namesBytes = candidate.m_namesBytes; m_names = std::move(candidate.m_names);
     m_descriptor = std::move(descriptor);
     return ArchiveError::None;
 }
@@ -208,13 +218,18 @@ ArchiveError ArchiveReader::FindEntry(const std::string& canonical,const std::at
     if (cancelled.load()) return ArchiveError::Cancelled;
     auto valid = completeView?Validate():(m_slots.empty()?ArchiveError::Descriptor:ArchiveError::None);
     if (valid != ArchiveError::None) return valid;
+    const auto hit=m_names.find(canonical);
+    if(hit!=m_names.end()){
+        slot=hit->second;
+        if(SFileOpenFileEx(m_slots[slot].handle,canonical.c_str(),SFILE_OPEN_FROM_MPQ,&file))return ArchiveError::None;
+        return ArchiveError::Io;
+    }
+    const auto nameBytes=2*(canonical.size()+1);
+    if(nameBytes>m_limits.nameBytes)return ArchiveError::Budget;
+    if(m_names.size()>=m_limits.cachedEntries || nameBytes>m_limits.nameBytes-m_namesBytes)ClearNames();
     for (std::size_t n = m_slots.size(); n-- > 0;) {
         auto* i = &m_slots[n];
         if (cancelled.load()) return ArchiveError::Cancelled;
-        const bool known = i->names.count(canonical) != 0;
-        const auto nameBytes = 2*(canonical.size()+1);
-        if (!known && (m_names >= m_limits.cachedEntries || nameBytes > m_limits.nameBytes-m_namesBytes))
-            return ArchiveError::Budget;
         // Hash lookup needs neither the potentially large name list nor attributes.
         if (!i->handle && !SFileOpenArchive(i->identity.path.c_str(), 0,
                 MPQ_OPEN_READ_ONLY | MPQ_OPEN_NO_LISTFILE | MPQ_OPEN_NO_ATTRIBUTES, &i->handle))
@@ -224,8 +239,8 @@ ArchiveError ArchiveReader::FindEntry(const std::string& canonical,const std::at
             if (GetLastError() == ERROR_FILE_NOT_FOUND) continue;
             return ArchiveError::Io;
         }
-        if (!known) { m_namesBytes += nameBytes; ++m_names; i->names.insert(canonical); }
         slot = n; file = opened;
+        m_names.emplace(canonical,n);m_namesBytes+=nameBytes;
         return ArchiveError::None;
     }
     return ArchiveError::Missing;

@@ -120,6 +120,7 @@ float3 BlurredBottom(float2 centre, float3 world, float thickness, float surface
     float share = Unfolded(0.5) / kBlurTaps;
     // (A loop rather than unrolled: unrolled, its taps were all held at once, and with the foam the shader ran out of
     // registers.)
+    float surfaceZ = ViewZ(surfaceDepth);
     [loop] for (int i = 0; i < kBlurTaps; ++i)
     {
         float2 tap = centre + direction * sqrt(share) * pixels;
@@ -127,15 +128,13 @@ float3 BlurredBottom(float2 centre, float3 world, float thickness, float surface
                            direction.x * sin(kBlurTurn) + direction.y * cos(kBlurTurn));
         share += Unfolded(1.0) / kBlurTaps;
         // (Selected rather than skipped with continue: Microsoft's compiler mishandles continue in unrolled loops.)
-        float tapDepth = SampleRawDepth(sOpaqueDepth, tap);
-        float beyond = BeyondFarClip(tapDepth) ? 1.0e4 : ViewZ(tapDepth);
-        bool usable = InsideViewport(tap) && beyond > ViewZ(surfaceDepth) + kRefractionEase;
-        float3 tapColour = tex2Dlod(sSceneBefore, float4((tap + 0.5) * cTexelGrid.xy, 0, 0)).rgb;
+        bool usable;
+        float3 tapColour;
 #ifndef DEFERRED_SLIME
         // What lies under the water is filled in where something stands out of it; a tap counts where it lies at least
         // as deep as the bottom being blurred: nearer things (a plant, a character's legs) stand sharp in front of it,
         // and taken into its blur drew a soft ghost of them, bent with the bottom, round where they are.
-        if (UnderwaterSceneDrawn())
+        [branch] if (UnderwaterSceneDrawn())
         {
             float2 clamped = clamp(tap, cViewportPx.xy, cViewportPx.xy + cViewportPx.zw - 1.0);
             float2 clampedUv = (clamped + 0.5) * cTexelGrid.xy;
@@ -147,7 +146,14 @@ float3 BlurredBottom(float2 centre, float3 world, float thickness, float surface
             float4 tapHit = float4(own > 0.0 ? 3.0 : 1.0, own, 0.0, 0.0);
             usable = tapHit.r > 2.5 && tapHit.r < 3.5 && tapHit.g > thickness - kBlurDepthTolerance;
         }
+        else
 #endif
+        {
+            float tapDepth = SampleRawDepth(sOpaqueDepth, tap);
+            float beyond = BeyondFarClip(tapDepth) ? 1.0e4 : ViewZ(tapDepth);
+            usable = InsideViewport(tap) && beyond > surfaceZ + kRefractionEase;
+            tapColour = tex2Dlod(sSceneBefore, float4((tap + 0.5) * cTexelGrid.xy, 0, 0)).rgb;
+        }
         sum += usable ? tapColour : 0.0;
         count += usable ? 1.0 : 0.0;
     }
@@ -234,6 +240,7 @@ float3 Refracted(float2 pixel, float3 world, float3 normal, float thickness, flo
     // refraction in its shape.
     float2 bent = pixel + ViewToPixel(WorldToView(world - slope * kRefractionReach)) - ViewToPixel(WorldToView(world));
     // (One return at the end: Microsoft's compiler mishandles an early one inside a branch.)
+    bool blur = false;
     bool filled = false;
 #ifndef DEFERRED_SLIME
     // Bent into what lies under the water, filled in where something stands out of it (a character's body, a plant):
@@ -263,21 +270,29 @@ float3 Refracted(float2 pixel, float3 world, float3 normal, float thickness, flo
         // in round the body almost untinted, a bright copy of the body's outline. (The shore's ground is kept, not
         // filled, see underwater_scene_ps.) Bent onto nothing, this pixel's own.
         bentThickness = bentHit.r > 2.5 ? bentHit.g : thickness;
-        colour = BlurredBottom(bent, world, bentThickness, surfaceDepth, colour);
+        blur = true;
         // Bent onto nothing (dry land along the shore with no water near to fill it from): the foam's colour rather
         // than dark.
         if (bentHit.r < 1.5)
+        {
+            blur = false;
             colour = FoamLight(DirectLightVisibility(pixel, ExteriorWater(pixel))) * cFoamColor.rgb;
+        }
     }
 #endif
-    float bentDepth = SampleRawDepth(sOpaqueDepth, bent);
-    float beyond = BeyondFarClip(bentDepth) ? 1.0e4 : ViewZ(bentDepth);
-    if (!filled && InsideViewport(bent) && beyond > ViewZ(surfaceDepth) + kRefractionEase)
+    [branch] if (!filled && InsideViewport(bent))
     {
-        colour = tex2Dlod(sSceneBefore, float4((bent + 0.5) * cTexelGrid.xy, 0, 0)).rgb;
-        bentThickness = max(WaterThickness(bent, surfaceDepth), 0.0);
-        colour = BlurredBottom(bent, world, bentThickness, surfaceDepth, colour);
+        float bentDepth = SampleRawDepth(sOpaqueDepth, bent);
+        float beyond = BeyondFarClip(bentDepth) ? 1.0e4 : ViewZ(bentDepth);
+        [branch] if (beyond > ViewZ(surfaceDepth) + kRefractionEase)
+        {
+            colour = tex2Dlod(sSceneBefore, float4((bent + 0.5) * cTexelGrid.xy, 0, 0)).rgb;
+            bentThickness = max(WaterThickness(bent, surfaceDepth), 0.0);
+            blur = true;
+        }
     }
+    [branch] if (blur)
+        colour = BlurredBottom(bent, world, bentThickness, surfaceDepth, colour);
     return colour;
 }
 
@@ -945,7 +960,7 @@ float MaterialFresnel(float3 normal, float3 toCamera, float3 baseNormal, float d
 
 #ifdef WATER_WAVE_MOMENT_MATERIAL
 // Positive-semidefinite slope covariance, stored by the same detail producer as the mean.
-float2 MomentSlopeOffset(float2 sign, float2 uv)
+float3 MomentSlopeBasis(float2 uv)
 {
     float4 detail = tex2Dlod(sSurfaceDetail, float4(uv * cModeProbe.w, 0, 0));
     // Keep these late reads separate from SurfaceAt: retaining unused covariance channels
@@ -955,7 +970,7 @@ float2 MomentSlopeOffset(float2 sign, float2 uv)
     float xy = clamp(slopes.w, -sqrt(xx * yy), sqrt(xx * yy));
     float root = sqrt(max(xx, 1.0e-12));
     float cross = xy / root;
-    return float2(root * sign.x, cross * sign.x + sqrt(max(yy - cross * cross, 0.0)) * sign.y);
+    return float3(root, cross, sqrt(max(yy - cross * cross, 0.0)));
 }
 #endif
 
@@ -969,12 +984,18 @@ void AddFilteredSwellEnvironment(float3 normal, float3 toCamera, float3 baseNorm
                                  )
 {
     float2 slope = -normal.xy / max(normal.z, 1.0e-3);
+#ifdef WATER_WAVE_MOMENT_MATERIAL
+    float3 basis = MomentSlopeBasis(sampleUv);
+#else
     float sigma = sqrt(max(variance, 0.0));
+#endif
     [loop] for (int tap = 0; tap < 4; ++tap)
     {
-        float2 offset = float2(tap < 2 ? -1.0 : 1.0, fmod(tap, 2) < 0.5 ? -1.0 : 1.0) * sigma;
+        float2 corner = float2(tap < 2 ? -1.0 : 1.0, fmod(tap, 2) < 0.5 ? -1.0 : 1.0);
 #ifdef WATER_WAVE_MOMENT_MATERIAL
-        offset = MomentSlopeOffset(float2(tap < 2 ? -1.0 : 1.0, fmod(tap, 2) < 0.5 ? -1.0 : 1.0), sampleUv);
+        float2 offset = float2(basis.x * corner.x, dot(basis.yz, corner));
+#else
+        float2 offset = corner * sigma;
 #endif
         float3 facet = normalize(float3(-(slope + offset), 1));
         float3 direction;
@@ -990,13 +1011,19 @@ float3 FilteredSwellSun(float3 normal, float3 toCamera, float variance, float sc
                        )
 {
     float2 slope = -normal.xy / max(normal.z, 1.0e-3);
+#ifdef WATER_WAVE_MOMENT_MATERIAL
+    float3 basis = MomentSlopeBasis(sampleUv);
+#else
     float sigma = sqrt(max(variance, 0.0));
+#endif
     float response = 0;
     [loop] for (int tap = 0; tap < 4; ++tap)
     {
-        float2 offset = float2(tap < 2 ? -1.0 : 1.0, fmod(tap, 2) < 0.5 ? -1.0 : 1.0) * sigma;
+        float2 corner = float2(tap < 2 ? -1.0 : 1.0, fmod(tap, 2) < 0.5 ? -1.0 : 1.0);
 #ifdef WATER_WAVE_MOMENT_MATERIAL
-        offset = MomentSlopeOffset(float2(tap < 2 ? -1.0 : 1.0, fmod(tap, 2) < 0.5 ? -1.0 : 1.0), sampleUv);
+        float2 offset = float2(basis.x * corner.x, dot(basis.yz, corner));
+#else
+        float2 offset = corner * sigma;
 #endif
         float3 facet = normalize(float3(-(slope + offset), 1));
         response += SunReflectionResponse(facet, toCamera, screenVariance) * 0.25;
@@ -1156,9 +1183,10 @@ float4 ShadeLiquid(float2 pixel, float surfaceDepth, float thickness)
 #ifndef DEFERRED_SLIME
     [branch] if (FilterDistantSwell())
         sun = FilteredSwellSun(glintNormal, toCamera,
-            UnresolvedSwellVariance(PixelFootprint(distance, dot(toCamera, surface.baseNormal))), screenVariance
 #ifdef WATER_WAVE_MOMENT_MATERIAL
-            , uv
+            0.0, screenVariance, uv
+#else
+            UnresolvedSwellVariance(PixelFootprint(distance, dot(toCamera, surface.baseNormal))), screenVariance
 #endif
             );
     else
@@ -1177,9 +1205,10 @@ float4 ShadeLiquid(float2 pixel, float surfaceDepth, float thickness)
         color -= skyWeight * lerp(underwater, MissedReflection(reflected, light), fresnel);
         float3 baseNormal = surface.baseNormal;
         AddFilteredSwellEnvironment(normal, toCamera, baseNormal, distanceRamp,
-            UnresolvedSwellVariance(PixelFootprint(distance, dot(toCamera, baseNormal))), underwater, skyWeight, color
 #ifdef WATER_WAVE_MOMENT_MATERIAL
-            , uv
+            0.0, underwater, skyWeight, color, uv
+#else
+            UnresolvedSwellVariance(PixelFootprint(distance, dot(toCamera, baseNormal))), underwater, skyWeight, color
 #endif
             );
     }
@@ -1264,10 +1293,14 @@ float4 ShadeLiquid(float2 pixel, float surfaceDepth, float thickness)
 
     // (Each debug view into its own colour: || does not stop at the first here, so the reflection view's colour
     // overwrote the seabed view's.)
-    float4 seabedDebug;
-    float4 reflectionDebug;
-    bool seabedShown = DebugColour(world, drawnHeight, foam, seabedDebug);
-    bool reflectionShown = ReflectionDebugColour(pixel, surface, reflectionDebug);
+    float4 seabedDebug = 0, reflectionDebug = 0;
+    bool seabedShown = false, reflectionShown = false;
+#ifndef DEFERRED_SLIME
+    [branch] if (cGroundInfo.x > 0.5)
+        seabedShown = DebugColour(world, drawnHeight, foam, seabedDebug);
+    [branch] if (cReflectionGrid.w > 0.5)
+        reflectionShown = ReflectionDebugColour(pixel, surface, reflectionDebug);
+#endif
 #ifndef DEFERRED_SLIME
     float through = diffuseWeight * (1 - foam) * (1 - GameFog(surfaceDepth));
     diffuseWater = float4(lerp(refracted, underwater * through, shown), 1);

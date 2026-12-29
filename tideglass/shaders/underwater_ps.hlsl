@@ -277,9 +277,9 @@ float3 MirroredUnderwater(float3 hit, float3 direction, float3 downward, float c
     // As above water, a ray a steep wave sends back into the surface is turned back rather than laid flat.
     mirrored.z = -max(abs(mirrored.z), kLowestMirrorDip);
     mirrored = normalize(mirrored);
-    float3 standIn = SeabedInMirror(hit, mirrored, cameraDepth, before);
 #ifdef UNDERWATER_SCENERY
-    float3 result=standIn;
+    float3 result = 0;
+    bool hitScenery = false;
     [branch] if(cUnderwaterScenery.x>.5){
         float3 virtualPoint=hit+mirrored*min(Visibility(),10.0);
         virtualPoint.z=2*cUnderwaterScenery.y-virtualPoint.z;
@@ -287,7 +287,8 @@ float3 MirroredUnderwater(float3 hit, float3 direction, float3 downward, float c
         float2 pixel=ViewToPixel(view);
         float2 uv=(pixel-cViewportPx.xy+.5)/cViewportPx.zw;
         float raw=tex2Dlod(sUnderwaterSceneryDepth,float4(uv,0,0)).r;
-        if(view.z>kMinRayViewZ && all(uv>=0) && all(uv<=1) && raw>0 && raw<1){
+        hitScenery = view.z>kMinRayViewZ && all(uv>=0) && all(uv<=1) && raw>0 && raw<1;
+        [branch] if(hitScenery){
             // The mirror uses a full-range native D3D projection. Scene depth
             // has the client's GL remap/viewport squeeze and cannot decode it.
             float sourceZ=cUnderwaterSceneryProjection.y/(raw-cUnderwaterSceneryProjection.x);
@@ -297,9 +298,11 @@ float3 MirroredUnderwater(float3 hit, float3 direction, float3 downward, float c
             result=SeenOverPath(ScreenColourWhereShown(object,color),object,before+length(object-hit),cameraDepth);
         }
     }
+    [branch] if (!hitScenery)
+        result = SeabedInMirror(hit, mirrored, cameraDepth, before);
     return result;
 #else
-    return standIn;
+    return SeabedInMirror(hit, mirrored, cameraDepth, before);
 #endif
 }
 
@@ -488,11 +491,15 @@ float4 main(float2 pixel : VPOS) : COLOR0
             float3 surfaceWater = WaterColorAlong(direction, toSurface, depthBelow);
             float3 surfaceSeen =
                 SurfaceFromBelow(pixel, camera + direction * toSurface, direction, toSurface, depthBelow, surfaceWater, baseNormal, IsTrueSky(raw));
-            // Keep the refracted scene out of the ship wake loop on SM3.
-            float3 sceneSeen = Absorbed(WithCaustics(pixel, tex2Dlod(sSceneBefore, float4(uv, 0, 0)).rgb, camera + direction *
-                                                     sceneDistance, level), sceneDistance, waterColor);
             float join = saturate((sceneDistance - toSurface) / kWaterlineBlend);
-            float3 seenUp = lerp(sceneSeen, surfaceSeen, join);
+            float3 seenUp = surfaceSeen;
+            [branch] if (join < 1.0)
+            {
+                float3 scene = tex2Dlod(sSceneBefore, float4(uv, 0, 0)).rgb;
+                float3 sceneSeen = Absorbed(WithCaustics(pixel, scene, camera + direction * sceneDistance, level),
+                                            sceneDistance, waterColor);
+                seenUp = lerp(sceneSeen, surfaceSeen, join);
+            }
 #ifdef SHARED_UNDERWATER_FOAM
             // The waterline blend hides a surface mirror against a nearby bank or post. Foam lies on that
             // contact, so composite it afterwards; fading it with the mirror erased precisely those rims.

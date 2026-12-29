@@ -68,21 +68,6 @@ float4 HaloAt(sampler2D halo, float2 uv, float reachPixels)
             tex2Dlod(halo, float4(uv + spread * float2(-1, -1), 0, lod))) * 0.25;
 }
 
-// How much this point stands on the ground rather than being the ground.
-float StandsOnGround(float3 world)
-{
-    float standing = 0.0;
-    float2 uv = (world.xy - cRippleArea.xy) * cRippleArea.z;
-    if (all(uv > 0.0) && all(uv < 1.0))
-    {
-        float4 ground = tex2Dlod(sSeabed, float4(uv, 0, 0));
-        // (Beside a cell with no height, the height read is half made of nothing.)
-        if (ground.g > 0.99)
-            standing = smoothstep(kStandsFrom, kStandsFull, world.z - ground.r) *
-                       (1.0 - smoothstep(kStandsKnownFrom, kStandsKnownTo, length(world.xy - cViewToWorld3.xy)));
-    }
-    return standing;
-}
 
 // How much of a point the air between it and the camera leaves to be seen.
 float AirLeaves(float viewZ, float3 world)
@@ -169,8 +154,12 @@ float4 main(float2 pixel : VPOS) : COLOR0
                 float reachWide = 1.0 - smoothstep(0.0, kWideReach, land);
                 float glow = (0.55 * reachNear + 0.45 * reachWide) * rises;
                 keep = glow - 0.015;
-                float3 scene = tex2Dlod(sLavaScene, float4(uv, 0, 0)).rgb;
-                result = float4(Lit(scene, glow, reachNear * reachNear * rises, StandsOnGround(world), uv, viewZ), 1.0);
+                [branch] if (keep >= 0.0)
+                {
+                    float standing = smoothstep(kStandsFrom, kStandsFull, world.z - ground.r) * known;
+                    float3 scene = tex2Dlod(sLavaScene, float4(uv, 0, 0)).rgb;
+                    result = float4(Lit(scene, glow, reachNear * reachNear * rises, standing, uv, viewZ), 1.0);
+                }
             }
         }
         else
@@ -192,9 +181,12 @@ float4 main(float2 pixel : VPOS) : COLOR0
                     float reachWide = smoothstep(0.02, 0.5, wide.r);
                     float glow = (0.55 * reachNear + 0.45 * reachWide) * depthAgrees * rises;
                     keep = glow - 0.015;
-                    float3 scene = tex2Dlod(sLavaScene, float4(uv, 0, 0)).rgb;
-                    // Screen proximity identifies nearby heat, but cannot identify a terrain receiver.
-                    result = float4(Lit(scene, glow, 0.0, 1.0, uv, viewZ), 1.0);
+                    [branch] if (keep >= 0.0)
+                    {
+                        float3 scene = tex2Dlod(sLavaScene, float4(uv, 0, 0)).rgb;
+                        // Screen proximity identifies nearby heat, but cannot identify a terrain receiver.
+                        result = float4(Lit(scene, glow, 0.0, 1.0, uv, viewZ), 1.0);
+                    }
                 }
             }
         }

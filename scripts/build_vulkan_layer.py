@@ -1327,7 +1327,7 @@ float4 main(float4 raster : SV_Position) : SV_Target0
     }''')
     # Depth is read per texel but colour is filtered, so a tap beside something in front of the water would mix it in.
     refracted_tap = 'colour = tex2Dlod(sSceneBefore, float4((bent + 0.5) * cTexelGrid.xy, 0, 0)).rgb;'
-    blurred_tap = 'float3 tapColour = tex2Dlod(sSceneBefore, float4((tap + 0.5) * cTexelGrid.xy, 0, 0)).rgb;'
+    blurred_tap = 'tapColour = tex2Dlod(sSceneBefore, float4((tap + 0.5) * cTexelGrid.xy, 0, 0)).rgb;'
     blur = 'float3 BlurredBottom('
     if any(before.count(text) != 1 for text in (refracted_tap, blurred_tap, blur)):
         raise SystemExit('Tideglass: refraction taps changed')

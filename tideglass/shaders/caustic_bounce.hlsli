@@ -20,9 +20,10 @@ static const float2 kBounceWaves[4] = {float2(0.2, 0.07), float2(-0.07, 0.2), fl
 float BounceLayer(float2 p, float t, float footprint)
 {
     float blurred = smoothstep(0.25, 1.0, footprint);
-    [branch] if (blurred >= 1.0)
-        return kBounceMean;
-    return lerp(CausticLayer(p, t), kBounceMean, blurred);
+    float value = kBounceMean;
+    [branch] if (blurred < 1.0)
+        value = lerp(CausticLayer(p, t), kBounceMean, blurred);
+    return value;
 }
 
 // footprint: how many yards a pixel covers.
@@ -35,19 +36,26 @@ float BouncePattern(float2 p, float footprint)
 }
 
 // Multiplies the scene: sunlight off the waves on what stands beside or hangs over the water.
-float4 CausticBounce(float2 pixel, float2 mapped, float overcast, float sourceFade)
+void ComputeCausticBounce(float2 pixel, float2 mapped, float overcast, float sourceFade, out float4 result)
 {
+    result = 0.0;
     float raw = SampleRawDepth(sOpaqueDepth, pixel);
-    if (BeyondFarClip(raw))
+    [branch] if (BeyondFarClip(raw))
+    {
         discard;
+        return;
+    }
     float3 view = ViewPosition(pixel, ViewZ(raw));
     float3 here = FromCamera(view);
     float distance = length(here);
     // Past the shadow maps nothing tells a sunlit canal from water indoors.
     float proximity = (1.0 - smoothstep(kBounceDistance.x, kBounceDistance.y, distance)) * (1.0 - smoothstep(mapped.x, mapped.y, distance));
     float3 light = normalize(cToLight.xyz);
-    if (proximity <= 0.0 || light.z < 0.1)
+    [branch] if (proximity <= 0.0 || light.z < 0.1)
+    {
         discard;
+        return;
+    }
 
     float3 normal = OpaqueNormal(pixel, view);
     float4 rays[4];   // w: how squarely the ray meets the surface
@@ -64,8 +72,11 @@ float4 CausticBounce(float2 pixel, float2 mapped, float overcast, float sourceFa
     float2 outward = normal.xy / max(side, 1.0e-4);
     // Under a bridge the sun only reaches the water beside it, which glitters up at the underside from there.
     float under = smoothstep(0.3, 0.7, -normal.z);
-    if (max(max(most, upright), under) <= 0.0)
+    [branch] if (max(max(most, upright), under) <= 0.0)
+    {
         discard;
+        return;
+    }
 
     // The mirrored ray left the water somewhere towards the light. Steps of 4 yards do not skip a cell.
     float3 world = here + cViewToWorld3.xyz;
@@ -85,12 +96,18 @@ float4 CausticBounce(float2 pixel, float2 mapped, float overcast, float sourceFa
                 water = max(water, top);
         }
     float height = world.z - water;
-    if (height < 0.02 || height > kBounceTop.y)
+    [branch] if (height < 0.02 || height > kBounceTop.y)
+    {
         discard;
+        return;
+    }
 
     float uncovered = CausticCoverage(pixel);
-    if (uncovered <= 0.0)
+    [branch] if (uncovered <= 0.0)
+    {
         discard;
+        return;
+    }
 
     // Without the step away from a wall, a high sun would smear the pattern into vertical stripes.
     // On a wall that faces away, the light's own shift would undo that step.
@@ -102,8 +119,11 @@ float4 CausticBounce(float2 pixel, float2 mapped, float overcast, float sourceFa
     float strength = exp(-height / kBounceFade) * (1.0 - smoothstep(kBounceTop.x, kBounceTop.y, height));
     float foot = upright * exp(-height / kFootFade) * (1.0 - smoothstep(kFootTop.x, kFootTop.y, height)) * kFootGain;
     float brightness = BouncePattern(source, footprint) * sun * kBounceGain * proximity * uncovered;
-    if (brightness * (strength * max(most, under * kUnderGain) + foot) < 0.002)
+    [branch] if (brightness * (strength * max(most, under * kUnderGain) + foot) < 0.002)
+    {
         discard;
+        return;
+    }
 
     float reaches = 0.0;
     [unroll] for (int n = 0; n < 4; ++n)
@@ -144,5 +164,12 @@ float4 CausticBounce(float2 pixel, float2 mapped, float overcast, float sourceFa
                 }
         around = saturate(around * kUnderSpread) * over * under * kUnderGain;
     }
-    return float4(((max(reaches * 0.25, around) * strength + lit / 3.0 * foot) * brightness).xxx, 0.0);
+    result = float4(((max(reaches * 0.25, around) * strength + lit / 3.0 * foot) * brightness).xxx, 0.0);
+}
+
+float4 CausticBounce(float2 pixel, float2 mapped, float overcast, float sourceFade)
+{
+    float4 result;
+    ComputeCausticBounce(pixel, mapped, overcast, sourceFade, result);
+    return result;
 }

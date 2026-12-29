@@ -240,6 +240,7 @@ private:
 
     std::string m_path;
     unsigned long long m_writeTime = 0;
+    unsigned long long m_lastPoll = 0;
     const Config& StockView() const;
 
     Config m_config;

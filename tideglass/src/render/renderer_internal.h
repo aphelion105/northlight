@@ -267,11 +267,11 @@ inline void ColorToFloat(uint32_t argb, float scale, float* out)
     out[3] = 1.0f;
 }
 
-inline bool CopyToTexture(IDirect3DDevice9* dev, IDirect3DSurface9* source, IDirect3DTexture9* texture)
+inline bool CopyToTexture(IDirect3DDevice9* dev, IDirect3DSurface9* source, IDirect3DTexture9* texture, const RECT* area = nullptr)
 {
     IDirect3DSurface9* surface = nullptr;
     bool ok = SUCCEEDED(texture->GetSurfaceLevel(0, &surface)) &&
-              SUCCEEDED(dev->StretchRect(source, nullptr, surface, nullptr, D3DTEXF_NONE));
+              SUCCEEDED(dev->StretchRect(source, area, surface, area, D3DTEXF_NONE));
     if (surface)
         surface->Release();
     return ok;

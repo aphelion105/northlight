@@ -32,15 +32,18 @@ SceneOutput main(float2 texel : VPOS)
     float2 pixel = texel * 2.0;
     float thickness = WaterThickness(pixel, SampleRawDepth(sDepth, pixel));
     float3 colour = tex2Dlod(sSceneBefore, float4((pixel + 0.5) * cTexelGrid.xy, 0, 0)).rgb;
-    float raw = SampleRawDepth(sOpaqueDepth, pixel);
-    float3 ground = WorldPosition(ViewPosition(pixel, ViewZ(raw)));
-    float height;
-    float2 mapUv = RippleUv(ground.xy);
-    float4 map = InsideRippleArea(mapUv) ? tex2Dlod(sSeabed, float4(mapUv, 0, 0)) : 0.0;
-    bool onGround = map.g > 0.5 && abs(ground.z - map.r) < kOnGround;
-    bool shore = !BeyondFarClip(raw) && onGround && WaterHeightAt(ground.xy, height) && ground.z - height < kShoreGround;
-    // (Selected rather than returned early: Microsoft's compiler mishandles an early return inside a branch.)
     bool water = thickness > 0.0;
+    bool shore = false;
+    [branch] if (!water)
+    {
+        float raw = SampleRawDepth(sOpaqueDepth, pixel);
+        float3 ground = WorldPosition(ViewPosition(pixel, ViewZ(raw)));
+        float height;
+        float2 mapUv = RippleUv(ground.xy);
+        float4 map = InsideRippleArea(mapUv) ? tex2Dlod(sSeabed, float4(mapUv, 0, 0)) : 0.0;
+        bool onGround = map.g > 0.5 && abs(ground.z - map.r) < kOnGround;
+        shore = !BeyondFarClip(raw) && onGround && WaterHeightAt(ground.xy, height) && ground.z - height < kShoreGround;
+    }
     SceneOutput output;
     output.colour = water || shore ? float4(colour, water ? thickness : 0.0) : 0.0;
     output.hit = water   ? float4(3.0, max(smoothstep(kFillFromDepth, kFillFullDepth, thickness), kFillShallowShare), 0.0, 0.0)

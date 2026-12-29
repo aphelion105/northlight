@@ -4,6 +4,7 @@
 
 #include <d3d9.h>
 
+#include <list>
 #include <unordered_map>
 #include "client/native_liquid.h"
 
@@ -14,6 +15,9 @@ bool AverageTextureColor(IDirect3DBaseTexture9* texture, float* rgb, D3DSURFACE_
 class LiquidClassifier
 {
 public:
+    LiquidClassifier() = default;
+    LiquidClassifier(const LiquidClassifier&) = delete;
+    LiquidClassifier& operator=(const LiquidClassifier&) = delete;
     ~LiquidClassifier() { ReleaseAll(); }
 
     LiquidKind Classify(IDirect3DBaseTexture9* texture);
@@ -28,16 +32,20 @@ public:
         const auto identity=reinterpret_cast<uintptr_t>(texture);
         const int ramp=frame.Ramp(identity);
         if(style)*style=ramp;
-        if(!frame.known || !frame.Lists(identity))return Classify(texture);
-        return bounds && ramp>=0 ? frame.StyleAt(bounds,unsigned(ramp)) : frame.Find(identity,style);
+        const auto* listed=frame.known ? frame.Lookup(identity) : nullptr;
+        if(!listed)return Classify(texture);
+        return bounds && ramp>=0 ? frame.StyleAt(bounds,unsigned(ramp)) : NativeLiquidFrame::Verdict(*listed,style);
     }
     void ReleaseAll();
 
 private:
+    static constexpr size_t kMaxVerdicts = 256;
+    std::list<IDirect3DBaseTexture9*> m_recent;
     struct Verdict
     {
         LiquidKind kind;
-        unsigned long checkedAt;
+        DWORD checkedAt, lifetime;
+        std::list<IDirect3DBaseTexture9*>::iterator recent;
     };
     // The client recycles texture objects for new images of the same size (a Felwood slime ramp can become an
     // Elwynn water ramp), so a verdict is only trusted for a short while before the texture is looked at again.

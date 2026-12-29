@@ -45,6 +45,21 @@ struct WmoLiquid
 };
 enum class WmoError { None,Header,Layout,Geometry,Material,Unsupported,Budget };
 
+// All views borrow the same archive entry. The scene builder visits a group
+// once, then consumes its independent geometry, liquid and doodad streams.
+class WmoGroupView
+{
+public:
+    explicit WmoGroupView(Bytes input);
+    bool OnlyIndoors() const;
+    WmoError Liquid(WmoLiquid& output) const;
+    WmoError References(uint32_t doodadCount,std::size_t limit,std::vector<uint16_t>& output) const;
+    WmoError Geometry(const WmoRoot& root,std::size_t limit,StaticModel& output) const;
+private:
+    WmoError error=WmoError::Layout;
+    Bytes group,vertices,normals,uv,secondaryUv,indices,batches,polygons,doodadRefs,liquid,vertexLight;
+};
+
 // Version 17, opaque/alpha-key base-texture geometry. Render only MOBA ranges,
 // never collision-only triangles. Embedded attachment poses/sets and group references
 // are retained; their model animation/material admission belongs to the scene consumer.

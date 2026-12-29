@@ -33,6 +33,7 @@ struct TerrainCell
     std::array<float,3> minimum{}, maximum{};
     // The consumer must respect the source's edge-fix policy when sampling alpha.
     bool FixAlphaEdges() const { return !(flags&0x8000); }
+    std::size_t PayloadBytes() const;
 };
 // A cell's liquid in the format before MH2O: Outland's. Heights are absolute; a tile with its bit 3 set is not drawn and its
 // corners may hold no height at all.

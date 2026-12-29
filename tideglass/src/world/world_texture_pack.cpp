@@ -6,7 +6,6 @@
 #include <array>
 #include <limits>
 #include <new>
-#include <set>
 #include <tuple>
 
 namespace water::world
@@ -14,6 +13,10 @@ namespace water::world
 namespace
 {
 using Blob = std::vector<uint8_t>;
+bool KeyLess(const TexturePackKey& a,const TexturePackKey& b)
+{
+    return std::tie(a.name,a.maxDimension,a.mipBias,a.policy)<std::tie(b.name,b.maxDimension,b.mipBias,b.policy);
+}
 constexpr uint32_t Magic = 0x324b4254, Version = 2, HeaderBytes = 88;
 struct Failure { TexturePackError error; };
 void Need(bool okay, TexturePackError error) { if (!okay) throw Failure{error}; }
@@ -194,7 +197,8 @@ TexturePackError TexturePackReader::Open(const std::filesystem::path& path, cons
         Need(Crc(index)==crc, TexturePackError::Corrupt); Cursor r{index};
         const auto count=r.Get(); Need(count<=m_limits.textures, TexturePackError::Budget);
         std::vector<TexturePackEntry> entries; entries.reserve(count);
-        std::set<std::tuple<std::string,unsigned,unsigned,TextureMips>> keys;
+        std::vector<unsigned> byKey(count);
+        std::size_t entryBytes=0;
         for (unsigned i=0; i<count; ++i) {
             CheckCancelled(cancelled);
             TexturePackEntry entry; entry.key.name=r.Text(); entry.key.maxDimension=r.Get();
@@ -204,9 +208,15 @@ TexturePackError TexturePackReader::Open(const std::filesystem::path& path, cons
             const auto levels=r.Get(); Need(levels<=16, TexturePackError::Format); entry.mips.reserve(levels);
             for (unsigned level=0; level<levels; ++level) entry.mips.push_back({r.Get(),r.Get(),r.Get()});
             Metadata(entry);
-            Need(keys.emplace(entry.key.name,entry.key.maxDimension,entry.key.mipBias,entry.key.policy).second, TexturePackError::Format);
+            byKey[i]=i;
             entries.push_back(std::move(entry));
+            entryBytes+=entries.back().key.name.capacity()+1+entries.back().mips.capacity()*sizeof(TexturePackEntry::Mip);
         }
+        // Preserve producer ordinals. Sorting only the index also validates key uniqueness
+        // without allocating a second copy of every path during Open.
+        std::sort(byKey.begin(),byKey.end(),[&](unsigned a,unsigned b){return KeyLess(entries[a].key,entries[b].key);});
+        for(unsigned i=1;i<count;++i)
+            Need(!(entries[byKey[i-1]].key==entries[byKey[i]].key),TexturePackError::Format);
         const auto countChunks=r.Get(); Need(countChunks<=m_limits.chunks, TexturePackError::Budget);
         std::vector<Chunk> chunks; chunks.reserve(countChunks); uint64_t end=HeaderBytes;
         for (unsigned i=0; i<countChunks; ++i) {
@@ -223,20 +233,22 @@ TexturePackError TexturePackReader::Open(const std::filesystem::path& path, cons
         }
         CheckCancelled(cancelled);
         m_file=std::move(file); m_entries=std::move(entries); m_chunks=std::move(chunks);
+        m_byKey=std::move(byKey);m_entryBytes=entryBytes;
     });
 }
 
 std::size_t TexturePackReader::Bytes() const
 {
-    std::size_t bytes=sizeof(*this)+m_entries.capacity()*sizeof(TexturePackEntry)+m_chunks.capacity()*sizeof(Chunk);
-    for (const auto& entry:m_entries) bytes+=entry.key.name.capacity()+1+entry.mips.capacity()*sizeof(TexturePackEntry::Mip);
-    return bytes;
+    return sizeof(*this)+m_entries.capacity()*sizeof(TexturePackEntry)+m_chunks.capacity()*sizeof(Chunk)
+        +m_byKey.capacity()*sizeof(unsigned)+m_entryBytes;
 }
 
 const TexturePackEntry* TexturePackReader::Find(const TexturePackKey& key, unsigned& index) const
 {
-    for (unsigned i=0; i<m_entries.size(); ++i) if (m_entries[i].key==key) { index=i; return &m_entries[i]; }
-    return nullptr;
+    const auto found=std::lower_bound(m_byKey.begin(),m_byKey.end(),key,
+        [&](unsigned i,const TexturePackKey& value){return KeyLess(m_entries[i].key,value);});
+    if(found==m_byKey.end() || !(m_entries[*found].key==key))return nullptr;
+    index=*found;return &m_entries[index];
 }
 
 TexturePackError TexturePackReader::Read(unsigned index, const std::atomic<bool>& cancelled,

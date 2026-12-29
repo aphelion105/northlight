@@ -20629,7 +20629,7 @@ index 0000000..5f6eee2
 +#endif
 +    const auto now = std::chrono::steady_clock::now();
 +    const bool observe = UnderwaterEnabled() &&
-+        (air.map != s_mapId || now - air.observedAt >= std::chrono::milliseconds(200));
++        (air.map != s_mapId || now - air.observedAt >= std::chrono::milliseconds(TideglassUnderwater::AirObservationMs));
 +    if (!remember && !observe) return;
 +    const GxEffects::EffectsTimingScope timing(GxEffects::EffectStage::LiquidCapture);
 +    auto* device = Prepare();

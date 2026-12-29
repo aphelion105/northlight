@@ -7,7 +7,7 @@
 #include <limits>
 #include <string>
 #include <thread>
-#include <unordered_set>
+#include <unordered_map>
 #include <vector>
 
 namespace water::world
@@ -79,7 +79,8 @@ public:
     const ArchiveStats& Stats() const { return m_stats; }
     static bool CanonicalName(const std::string& input, std::string& output);
 private:
-    struct Slot { ArchiveIdentity identity; void* handle = nullptr; std::unordered_set<std::string> names; };
+    struct Slot { ArchiveIdentity identity; void* handle = nullptr; };
+    void ClearNames();
     ArchiveError ReadEntry(const std::string&,const std::atomic<bool>&,ArchiveEntry&,std::size_t,bool);
     ArchiveError FindEntry(const std::string&,const std::atomic<bool>&,bool,std::size_t&,void*&);
     bool Owner() const;
@@ -88,7 +89,7 @@ private:
     std::vector<Slot> m_slots;
     std::size_t m_tables = 0;
     std::size_t m_namesBytes = 0;
-    unsigned m_names = 0;
+    std::unordered_map<std::string,std::size_t> m_names;
     ArchiveIdentity m_descriptor;
     mutable ArchiveStats m_stats;
     bool Check(const std::wstring& path,ArchiveIdentity& identity,uint8_t* header=nullptr) const;

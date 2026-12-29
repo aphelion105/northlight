@@ -204,10 +204,14 @@ bool OwnedSceneRenderer::Draw(IDirect3DDevice9* device, const FrameInputs& frame
     for (float value : frame.cameraRelativeView) if (!std::isfinite(value)) return false;
     ScreenPassState saved;
     if (!saved.Capture(device, m_state)) return false;
-    bool ok = SetScreenPassState(device, m_worldReady ? m_worldVs : m_vertexShader, m_worldReady ? m_worldDeclaration : m_declaration);
+    // The mask and colour targets share the viewport and depth buffer. Start
+    // with the mask so the first receiver never clears colour twice.
+    const bool drawMask=m_worldReady && m_receiverMask && !m_maskDrawn;
+    bool ok = SetScreenPassState(device, drawMask ? m_receiverVs : m_worldReady ? m_worldVs : m_vertexShader,
+                                 drawMask ? m_receiverDeclaration : m_worldReady ? m_worldDeclaration : m_declaration);
     for (DWORD i = 1; i < 4; ++i) device->SetRenderTarget(i, nullptr);
     for (DWORD i = 0; i < 16; ++i) ok = SUCCEEDED(device->SetTexture(i, nullptr)) && ok;
-    ok = SUCCEEDED(device->SetRenderTarget(0, m_colourSurface)) &&
+    ok = SUCCEEDED(device->SetRenderTarget(0, drawMask ? m_receiverSurface : m_colourSurface)) &&
          SUCCEEDED(device->SetDepthStencilSurface(m_depthSurface)) && ok;
     const D3DVIEWPORT9 viewport = {0, 0, m_width, m_height, 0, 1};
     ok = SUCCEEDED(device->SetViewport(&viewport)) &&
@@ -219,7 +223,7 @@ bool OwnedSceneRenderer::Draw(IDirect3DDevice9* device, const FrameInputs& frame
          SUCCEEDED(device->SetRenderState(D3DRS_CLIPPING, TRUE)) &&
          SUCCEEDED(device->SetRenderState(D3DRS_WRAP0, 0)) &&
          SUCCEEDED(device->SetRenderState(D3DRS_WRAP1, 0)) &&
-         SUCCEEDED(device->SetPixelShader(m_worldReady ? m_worldPs : m_pixelShader)) &&
+         SUCCEEDED(device->SetPixelShader(drawMask ? m_receiverPs : m_worldReady ? m_worldPs : m_pixelShader)) &&
          (m_worldReady || (SUCCEEDED(device->SetStreamSource(0, m_vertices, 0, sizeof(OwnedSceneVertex))) &&
                           SUCCEEDED(device->SetIndices(m_indices)))) &&
          SUCCEEDED(device->Clear(0, nullptr, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER, 0, 1, 0)) && ok;
@@ -230,16 +234,12 @@ bool OwnedSceneRenderer::Draw(IDirect3DDevice9* device, const FrameInputs& frame
     ok = SUCCEEDED(device->SetVertexShaderConstantF(4, camera, 1)) &&
          SUCCEEDED(device->SetPixelShaderConstantF(0, fogRange, 1)) &&
          SUCCEEDED(device->SetPixelShaderConstantF(1, fog, 1)) && ok;
-    if(m_worldReady && m_receiverMask && !m_maskDrawn && ok){
-        ok=SUCCEEDED(device->SetRenderTarget(0,m_receiverSurface)) &&
-            SUCCEEDED(device->SetVertexShader(m_receiverVs)) && SUCCEEDED(device->SetPixelShader(m_receiverPs)) &&
-            SUCCEEDED(device->SetVertexDeclaration(m_receiverDeclaration)) &&
-            SUCCEEDED(device->Clear(0,nullptr,D3DCLEAR_TARGET|D3DCLEAR_ZBUFFER,0,1,0)) &&
-            m_world.DrawReceivers(device,frame);
+    if(drawMask && ok){
+        ok=m_world.DrawReceivers(device,frame);
         m_maskDrawn=ok;
-        ok=SUCCEEDED(device->SetRenderTarget(0,m_colourSurface)) && SUCCEEDED(device->SetPixelShader(m_worldPs)) &&
+        ok=ok && SUCCEEDED(device->SetRenderTarget(0,m_colourSurface)) && SUCCEEDED(device->SetPixelShader(m_worldPs)) &&
             SUCCEEDED(device->SetVertexShader(m_worldVs)) && SUCCEEDED(device->SetVertexDeclaration(m_worldDeclaration)) &&
-            SUCCEEDED(device->Clear(0,nullptr,D3DCLEAR_TARGET|D3DCLEAR_ZBUFFER,0,1,0)) && ok;
+            SUCCEEDED(device->Clear(0,nullptr,D3DCLEAR_TARGET|D3DCLEAR_ZBUFFER,0,1,0));
     }
     if (m_worldReady && ok) {
         const auto before=m_world.Draws();

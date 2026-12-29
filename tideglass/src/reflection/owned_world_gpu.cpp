@@ -3,7 +3,6 @@
 #include "reflection/owned_world_gpu.h"
 #include "reflection/owned_receiver_visibility.h"
 #include "base/log.h"
-#include "math/projection.h"
 #include "math/clip_volume.h"
 #include "reflection/water_reference_height.h"
 #include <algorithm>
@@ -169,6 +168,9 @@ bool OwnedWorldGpu::Initialize(const world::WorldScene& scene,const OwnedWorldRe
     }
     for (unsigned i=0;i<scene.models.size();++i) {
         const auto& model=scene.models[i];auto& mesh=m_models[i];
+        // A WMO group can contain only filtered, blended batches. Preserve
+        // its model index without allocating vertex or index buffers.
+        if (model.geometry->mesh.draws.empty()) continue;
         // Animated vertices are rewritten on the device owner for each pose.
         if (resident && i<resident->m_scene->models.size() &&
             model.geometry.SharesStorage(resident->m_scene->models[i].geometry) &&
@@ -186,7 +188,7 @@ bool OwnedWorldGpu::Initialize(const world::WorldScene& scene,const OwnedWorldRe
         mesh.vertexCount=static_cast<unsigned>(model.geometry->mesh.vertices.size());mesh.indexCount=static_cast<unsigned>(model.geometry->mesh.indices.size());
         for (auto index : model.geometry->mesh.indices) if (index>=mesh.vertexCount) return Fail("model index");
         const auto& scroll=model.geometry->mesh.scroll;
-        const bool translucent=!model.geometry->mesh.draws.empty() && model.geometry->mesh.draws.front().blend==2;
+        const bool translucent=model.geometry->mesh.draws.front().blend==2;
         for (const auto& layer:scroll) {
             if (!layer.period || layer.keys.size()<2 || layer.keys.front().time!=0 || layer.keys.back().time!=layer.period || !std::all_of(layer.centre.begin(),layer.centre.end(),
                     [](float v){return std::isfinite(v);})) return Fail("scrolling layer");
@@ -522,12 +524,9 @@ bool OwnedWorldGpu::ReceiverBuffer(IDirect3DDevice9* device,const OwnedWorldRend
 bool OwnedWorldGpu::DrawReceivers(IDirect3DDevice9* device,const FrameInputs& frame)
 {
     if(!m_ready || m_receiverBuffers.empty() || !m_receiverBuffers[0])return false;
-    float projection[16],columns[16]={};
-    if(!math::ClientToDeviceProjection(frame.glProjection,projection))return false;
-    for(unsigned c=0;c<4;++c){
-        for(unsigned r=0;r<3;++r)for(unsigned k=0;k<3;++k)columns[c*4+r]+=frame.cameraRelativeView[r*4+k]*projection[k*4+c];
-        columns[c*4+3]=projection[12+c];
-    }
+    double clip[4][4];float columns[16];
+    if(!ReceiverClipMatrix(frame,clip))return false;
+    for(unsigned c=0;c<4;++c)for(unsigned r=0;r<4;++r)columns[c*4+r]=static_cast<float>(clip[r][c]);
     const float camera[]={frame.cameraPosition[0],frame.cameraPosition[1],frame.cameraPosition[2],0};
     return SUCCEEDED(device->SetVertexShaderConstantF(0,columns,4)) && SUCCEEDED(device->SetVertexShaderConstantF(4,camera,1)) &&
         SUCCEEDED(device->SetRenderState(D3DRS_CULLMODE,D3DCULL_NONE)) &&
@@ -628,12 +627,8 @@ bool OwnedWorldGpu::Draw(IDirect3DDevice9* device,const FrameInputs& frame,const
     };
     const auto submitted=[&]() {++m_draws;++m_stats.draws;};
     const auto cull=determinant<0 ? D3DCULL_CCW : D3DCULL_CW;
-    double clip[4][4]={};float columns[16],projection[16];
-    if (!math::ClientToDeviceProjection(frame.glProjection,projection)) return false;
-    for (unsigned c=0;c<4;++c) {
-        for (unsigned r=0;r<3;++r) for (unsigned k=0;k<3;++k) clip[r][c]+=double(frame.cameraRelativeView[r*4+k])*projection[k*4+c];
-        clip[3][c]=projection[12+c];
-    }
+    double clip[4][4];float columns[16];
+    if (!ReceiverClipMatrix(frame,clip)) return false;
     // Share the validated client-to-device depth convention with the fixture.
     for (unsigned c=0;c<4;++c) for (unsigned r=0;r<4;++r) columns[c*4+r]=static_cast<float>(clip[r][c]);
     // The reflected scene fogs by its own axial view depth (owned_world_ps). A mirror image lying wholly past the fog's
@@ -757,13 +752,13 @@ bool OwnedWorldGpu::Draw(IDirect3DDevice9* device,const FrameInputs& frame,const
     };
     const bool terrainDrawn=(parts&Part::Terrain) && shaders.terrainVs && shaders.terrainDeclaration;
     if (terrainDrawn) ok=SUCCEEDED(device->SetVertexShader(shaders.terrainVs)) && SUCCEEDED(device->SetVertexDeclaration(shaders.terrainDeclaration)) && ok;
-    // Below the surface the vertex shader mirrors every terrain vertex about the current
+    // Below the surface the vertex shader mirrors terrain and models about the current
     // camera water height, including in a sloping or multi-level body.
-    const float terrainHeight = below ? frame.cameraWaterHeight : receiverHeight;
-    const auto mirroredBounds = [terrainHeight](std::array<float,6> box) {
+    const float mirrorHeight = below ? frame.cameraWaterHeight : receiverHeight;
+    const auto mirroredBounds = [mirrorHeight](std::array<float,6> box) {
         const float low = box[2];
-        box[2] = 2 * terrainHeight - box[5];
-        box[5] = 2 * terrainHeight - low;
+        box[2] = 2 * mirrorHeight - box[5];
+        box[5] = 2 * mirrorHeight - low;
         return box;
     };
     for (unsigned t=0;t<m_terrain.size() && ok && terrainDrawn;++t) {
@@ -773,14 +768,14 @@ bool OwnedWorldGpu::Draw(IDirect3DDevice9* device,const FrameInputs& frame,const
         const bool flatTerrainMirror = boundedBelow || (!below && receiver && receiver->horizontal);
         uint16_t visibleGroups=0xffff;
         if ((!below && receiver) || (boundedBelow && terrain.groupMask)) {
-            if (below && terrain.sourceExtent[2] > terrainHeight) continue;
+            if (below && terrain.sourceExtent[2] > mirrorHeight) continue;
             const auto box = flatTerrainMirror ? mirroredBounds(terrain.sourceExtent) : receiver->terrainExtents[t];
             if (visible.Outside(box)) continue;
             visibleGroups=0;
             for(unsigned g=0;g<OwnedTerrainRenderData::GroupCount;++g){
                 if(!(terrain.groupMask&(1u<<g)))continue;
                 const auto& source = terrain.sourceGroups[g];
-                if (below && source[2] > terrainHeight) continue;
+                if (below && source[2] > mirrorHeight) continue;
                 const auto bounds = flatTerrainMirror ? mirroredBounds(source) :
                     receiver->terrainGroups[t*OwnedTerrainRenderData::GroupCount+g];
                 if(!visible.Outside(bounds))visibleGroups|=uint16_t(1u<<g);
@@ -802,7 +797,7 @@ bool OwnedWorldGpu::Draw(IDirect3DDevice9* device,const FrameInputs& frame,const
             auto bounds = terrain.reflectedBounds[c];
             if (flatTerrainMirror) {
                 const auto& source = terrain.sourceBounds[c];
-                if (below && source[2] > terrainHeight) {outside(c);continue;}
+                if (below && source[2] > mirrorHeight) {outside(c);continue;}
                 bounds = mirroredBounds(source);
             } else if (!below && receiver) {
                 bounds = receiver->reflectedBounds[m_terrainCellOffsets[t]+c];
@@ -852,20 +847,31 @@ bool OwnedWorldGpu::Draw(IDirect3DDevice9* device,const FrameInputs& frame,const
     }
     // One model batch's material state, shared by single and instanced draws.
     unsigned modelAddress=3; // slot zero starts wrapped on both axes in this pass
+    unsigned modelTexture=world::MissingSceneAsset;
+    D3DCULL modelCull{};
+    std::array<float,4> modelMaterial{};
+    uint32_t modelEmission=0;
     const auto batchState=[&](const world::SceneModel& model,const world::ModelDraw& draw){
         const float uvOffset=(parts&Part::Animation) && draw.uvTrack!=UINT32_MAX && draw.blend<=1 ? model.geometry->mesh.scroll[draw.uvTrack].Offset(frame.modelMilliseconds) : 0.f;
-        const float material[]={0,draw.blend==1 ? .5f : 0.f,uvOffset,float(draw.materialFlags&3)};
-        float emission[4];colour(draw.nightEmission,emission);
-        for(unsigned channel=0;channel<3;++channel)emission[channel]*=night;
+        const std::array<float,4> material={0,draw.blend==1 ? .5f : 0.f,uvOffset,float(draw.materialFlags&3)};
+        const auto texture=model.textures[draw.texture];
+        const auto mode=draw.materialFlags&4 ? D3DCULL_NONE : cull;
+        const bool first=modelTexture==world::MissingSceneAsset;
         const unsigned flags=model.geometry->mesh.textures[draw.texture].flags&3u;
         if (flags!=modelAddress) {
             if (!address(0,flags)) return false;
             modelAddress=flags;
         }
-        return SUCCEEDED(device->SetTexture(0,m_textures[model.textures[draw.texture]])) &&
-            SUCCEEDED(device->SetPixelShaderConstantF(2,material,1)) &&
-            SUCCEEDED(device->SetPixelShaderConstantF(10,emission,1)) &&
-            SUCCEEDED(device->SetRenderState(D3DRS_CULLMODE,draw.materialFlags&4 ? D3DCULL_NONE : cull));
+        if(texture!=modelTexture && FAILED(device->SetTexture(0,m_textures[texture])))return false;
+        if((first || material!=modelMaterial) && FAILED(device->SetPixelShaderConstantF(2,material.data(),1)))return false;
+        if(first || draw.nightEmission!=modelEmission){
+            float emission[4];colour(draw.nightEmission,emission);
+            for(unsigned channel=0;channel<3;++channel)emission[channel]*=night;
+            if(FAILED(device->SetPixelShaderConstantF(10,emission,1)))return false;
+        }
+        if(mode!=modelCull && FAILED(device->SetRenderState(D3DRS_CULLMODE,mode)))return false;
+        modelTexture=texture;modelMaterial=material;modelEmission=draw.nightEmission;modelCull=mode;
+        return true;
     };
     m_queued.clear();
     struct CascadeDraw {
@@ -875,23 +881,26 @@ bool OwnedWorldGpu::Draw(IDirect3DDevice9* device,const FrameInputs& frame,const
     };
     std::vector<CascadeDraw> cascades;
     const auto drawInstance=[&](const world::SceneInstance& instance,float height){
-        if(instance.model>=m_models.size())return false;
+        // The optional horizon has a GPU mesh but no scene model.
+        if(instance.model>=scene.models.size() || instance.model>=m_models.size())return false;
         if (below?instance.minimum[2]>height:instance.maximum[2]<height) return true;
         const std::array<float,6> reflected={instance.minimum[0],instance.minimum[1],2*height-instance.maximum[2],
                                           instance.maximum[0],instance.maximum[1],2*height-instance.minimum[2]};
         if (visible.Outside(reflected)) return true;
         if (fogSkip && fogVolume.Contains(reflected)) {++m_stats.fogSkipped;return true;}
+        const auto& model=scene.models[instance.model];
+        const auto& draws=model.geometry->mesh.draws;
+        if (draws.empty()) return true;
         if (pastFogSkip && pastFog(reflected)) {
-            const auto& draws=scene.models[instance.model].geometry->mesh.draws;
             if (std::none_of(draws.begin(),draws.end(),[](const auto& draw){return (draw.materialFlags&2)!=0;})) {++m_stats.pastFog;return true;}
         }
         ++m_stats.instances;
         const auto bucket=m_options.census ? SizeBucket(ScreenSize(reflected,frame.cameraPosition,clip,frame.viewport)) : OwnedWorldDrawStats::kSizes-1;
         if (m_options.census) modelKeys.push_back(instance.model);
-        auto& mesh=m_models[instance.model];const auto& model=scene.models[instance.model];
-        for (const auto& draw : model.geometry->mesh.draws) counted(bucket,draw.indexCount);
+        auto& mesh=m_models[instance.model];
+        for (const auto& draw : draws) counted(bucket,draw.indexCount);
         const float mode[]={1,height,below?1.f:0.f,frame.cameraWaterHeight};
-        const bool translucent=model.geometry->mesh.draws.front().blend==2;
+        const bool translucent=draws.front().blend==2;
         if(translucent && (!(parts&Part::Animation) || m_cascadeUnavailable))return true;
         // Multiple placements and receivers can use the same visible pose.
         if(!translucent && (parts&Part::Animation) && model.geometry->motion.duration && !UpdatePose(mesh,model,frame.modelMilliseconds))return false;
@@ -919,7 +928,7 @@ bool OwnedWorldGpu::Draw(IDirect3DDevice9* device,const FrameInputs& frame,const
         }
         ok=matrix(instance.transform.data()) && SUCCEEDED(device->SetVertexShaderConstantF(10,mode,1)) &&
             SUCCEEDED(device->SetStreamSource(0,mesh.vertices,0,sizeof(OwnedWorldVertex))) && SUCCEEDED(device->SetIndices(mesh.indices));
-        for (const auto& draw : model.geometry->mesh.draws) {
+        for (const auto& draw : draws) {
             if (!ok) break;
             ok=batchState(model,draw);
             if (ok) {ok=SUCCEEDED(device->DrawIndexedPrimitive(D3DPT_TRIANGLELIST,0,0,mesh.vertexCount,draw.firstIndex,draw.indexCount/3));if(ok)submitted();}
@@ -928,11 +937,11 @@ bool OwnedWorldGpu::Draw(IDirect3DDevice9* device,const FrameInputs& frame,const
     };
     const auto instanceAt=[&](unsigned i){return drawInstance(scene.region->instances[i],below?frame.cameraWaterHeight:receiver?
         (receiver->horizontal?receiver->height:receiver->instanceHeights[i]):data.instanceHeights[i]);};
-    if(receiver && !below && !data.instanceGroups.empty()){
+    if((receiver || below) && !data.instanceGroups.empty()){
         for(unsigned g=0;g<data.instanceGroups.size() && ok && (parts&Part::Models);++g){
             const auto& group=data.instanceGroups[g];
-            auto box=receiver->horizontal?group.bounds:receiver->instanceGroupBounds[g];
-            if(receiver->horizontal){const auto low=box[2];box[2]=2*receiverHeight-box[5];box[5]=2*receiverHeight-low;}
+            if(below && group.bounds[2]>mirrorHeight)continue;
+            const auto box=(below || receiver->horizontal)?mirroredBounds(group.bounds):receiver->instanceGroupBounds[g];
             if(visible.Outside(box))continue;
             for(unsigned i:group.instances){ok=instanceAt(i);if(!ok)break;}
         }
@@ -975,6 +984,8 @@ bool OwnedWorldGpu::Draw(IDirect3DDevice9* device,const FrameInputs& frame,const
         if (m_cascadeUnavailable) WATER_LOG_INFO("cascade shader unavailable; retaining the reflected opaque scene");
     }
     if (ok && !cascades.empty() && m_cascadeShader) {
+        // The native waterfall supplies the pose, even above a cropped mirror.
+        const math::ClipVolume nativeView(frame.cameraPosition,clip,{-1,-1,1,1});
         std::stable_sort(cascades.begin(),cascades.end(),[](const auto& a,const auto& b){return a.distance>b.distance;});
         IDirect3DPixelShader9* previous=nullptr;
         ok=SUCCEEDED(device->GetPixelShader(&previous)) &&
@@ -996,7 +1007,7 @@ bool OwnedWorldGpu::Draw(IDirect3DDevice9* device,const FrameInputs& frame,const
             if(geometry.motion.duration){
                 const std::array<float,6> nativeBounds={instance.minimum[0],instance.minimum[1],instance.minimum[2],
                                                        instance.maximum[0],instance.maximum[1],instance.maximum[2]};
-                if(!CascadeClock(frame,instance,model,!visible.Outside(nativeBounds),time))continue;
+                if(!CascadeClock(frame,instance,model,!nativeView.Outside(nativeBounds),time))continue;
             }
             if(model.geometry->motion.duration && !UpdatePose(mesh,model,time)){ok=false;break;}
             const auto& draw=model.geometry->mesh.draws[cascade.layer];

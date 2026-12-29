@@ -17,7 +17,7 @@ public:
         if (in.moverCount < 0 || in.moverCount > kMaxMovers ||
             in.boatCount < 0 || in.boatCount > kMaxBoats ||
             in.splashCount < 0 || in.splashCount > kMaxSplashes ||
-            in.nativeLiquids.textures.size()>NativeLiquidFrame::MaxTextures ||
+            in.Liquids().textures.size()>NativeLiquidFrame::MaxTextures ||
             (in.splashCount && !in.splashes))
             return nullptr;
         for (int i = 0; i < in.boatCount; ++i)
