@@ -55,10 +55,11 @@ public:
             return nullptr;
         }
         if(sent==VK_ERROR_DEVICE_LOST)return stop(mailbox,"device lost");
-        if(++failures_>=MaxFailures)return stop(mailbox,"submits keep failing");
-        mailbox.finish({});
+        const char* ended=nullptr;
+        if(++failures_>=MaxFailures)ended=stop(mailbox,"submits keep failing");
+        else mailbox.finish({});
         batch_.reset();
-        return nullptr;
+        return ended;
     }
 
     // Waits for the GPU and frees everything. The solver thread must have ended.

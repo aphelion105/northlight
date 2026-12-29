@@ -4323,7 +4323,10 @@ static void probeTracer(){
         CHECK(!rig.pump(graphics)&&rig.box.collect(results));
         rig.slot.index->built=false;
         CHECK(!fail()&&!fail()&&fail()&&!rig.tracer.usable()&&rig.tracer.off());
-        rig.slot.index.reset();rig.tracer.drain(&rig.dev,rig.box);
+        // The GPU never took the last batch, so the index goes with the solver's reference.
+        rig.slot.index.reset();
+        CHECK(!TraceDevice::levels);
+        rig.tracer.drain(&rig.dev,rig.box);
     }
     CHECK(TraceDevice::empty());
     for(const bool onSubmit:{true,false}){

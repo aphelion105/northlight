@@ -4,15 +4,17 @@ import re
 
 from vklayer_gpu_harness import private_layer, write_world_geometry
 
-FRAMES = 120
+# The picture is still settling for a while after the lighting is complete, with the CPU alone too.
+FRAMES = 400
 CASES = {
     'cpu': {},
     'gpu': {'NORTHLIGHT_VKLAYER_GI_RAY_QUERY': '1'},
     'submit2': {'NORTHLIGHT_VKLAYER_GI_RAY_QUERY': '1', 'NORTHLIGHT_TEST_SUBMIT2': '1'},
     'empty-index': {'NORTHLIGHT_VKLAYER_GI_RAY_QUERY': '1', 'NORTHLIGHT_TEST_RAY_QUERY': 'empty-index'},
-    # Each camera is a new window, so a pass is cancelled while its batch is out.
+    # Each camera is a new window, so a pass is cancelled while its batch is out. Every other one also needs new geometry.
+    # Only x <= 0 lies in the tile that has geometry.
     'moving': {'NORTHLIGHT_VKLAYER_GI_RAY_QUERY': '1', 'NORTHLIGHT_VKLAYER_GI_MEASURE': '1',
-               'NORTHLIGHT_TEST_LAST_CAMERAS': ';'.join(f'{x},0,0' for x in range(16, 26 * 16, 16))},
+               'NORTHLIGHT_TEST_LAST_CAMERAS': ';'.join(f'{x},0,0' for x in range(-16, -26 * 16, -16) for _ in range(3))},
 }
 
 
@@ -42,12 +44,20 @@ def check_ray_query_gi(run_parallel):
     # The window sits ahead of the camera, so the probes in view are not among the nearest ones, which the CPU always solves.
     options = dict(directory=write_valley(), haze_scene='ray-query-gi', ao_strength=0, haze=0, static_shadows=0,
                    catalogue_lamps=0, probe_gi=1, gi_threads=1, gi_rays=64, gi_bounces=3, gi_probe_ahead=48, extra_frames=FRAMES)
-    runs = dict(zip(CASES, run_parallel([(3, dict(options, test_env=dict(env, NORTHLIGHT_TEST_PROBE_GROUP_MS='4'))) for env in CASES.values()])))
+
+    def run(*names):
+        jobs = [(3, dict(options, test_env=dict(CASES[name], NORTHLIGHT_TEST_PROBE_GROUP_MS='4'))) for name in names]
+        return dict(zip(names, run_parallel(jobs)))
+
+    runs = run('cpu', 'gpu')
     logs = {name: log for name, (_, log) in runs.items()}
     assert not re.search('GIRAYTRACE|GIRAYLIT|GIRAYBATCH', logs['cpu']), logs['cpu'][-1500:]
     if 'GIRAYQUERY available' not in logs['gpu']:
         print('no ray query support: probe GI frames were not traced on the graphics card')
         return
+    # A device without ray queries may also lack the synchronization2 extension that submit2 needs.
+    runs |= run('submit2', 'empty-index', 'moving')
+    logs = {name: log for name, (_, log) in runs.items()}
     for name in ('gpu', 'submit2', 'empty-index', 'moving'):
         log = logs[name]
         assert 'GIRAYTRACE off' not in log, (name, log[-2000:])
@@ -55,7 +65,11 @@ def check_ray_query_gi(run_parallel):
         assert ended, (name, log[-2000:])
         builds, submitted, answered = map(int, ended.groups())
         assert submitted > 1 and answered, (name, ended[0])
-        assert builds == log.count('GIRAYINDEX'), (name, ended[0], 'an index was built again')
+        prepared = log.count('GIRAYINDEX')
+        if name == 'moving':   # the last index may come too late for a batch
+            assert 1 < builds <= prepared, (name, ended[0], prepared, 'the geometry was never replaced')
+        else:
+            assert builds == prepared, (name, ended[0], 'an index was built again')
     for name in ('gpu', 'submit2', 'empty-index'):
         log = logs[name]
         assert re.search(r'LOCALPROBEGI upload .* complete=1', log), (name, 'the frames ran out before the lighting was complete', log[-2000:])

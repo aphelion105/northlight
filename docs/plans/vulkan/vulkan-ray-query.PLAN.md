@@ -244,7 +244,7 @@ and override in `docs/x64-vulkan-layer.md`.
 ## Acceptance criteria
 
 - [x] AC-1 — Steps 1–3 quantify the opportunity and verify equivalent first hits and lighting before changing game device creation.
-- [x] AC-2 — Steps 2, 4–5 preserve CPU GI on unsupported GPUs, small batches, cache hits, unavailable results and recoverable RT failures.
+- [ ] AC-2 — Steps 2, 4–5 preserve CPU GI on unsupported GPUs, small batches, cache hits, unavailable results and recoverable RT failures.
 - [x] AC-3 — Steps 2–5 leave other renderers, moving corrections, publication order and visual settings unchanged.
 - [ ] AC-4 — Steps 4–6 demonstrate successful startup, safe resource retirement and clean Vulkan validation through recreation and cancellation.
 - [ ] AC-5 — Steps 5–6 prove index reuse and actual consumption of GPU results without render-thread waits.
