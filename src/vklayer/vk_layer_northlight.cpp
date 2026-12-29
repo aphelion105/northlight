@@ -3839,9 +3839,14 @@ bool wantsActorMask(const nlvk::AoSettings& s){
     return s.masks&&(s.debug==nlvk::ActorMaskView||
         (!s.debug&&s.quality==0&&NorthlightAOActorPolicy::enabled(true,true,s.method,s.strength,s.radius)));
 }
-constexpr bool ShoreSwashRuntimeGate=false;   // stays off until both halves are wired (Task 2.3)
+bool shoreSwashRuntimeEnabled(){
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+    if(const char* v=getenv("NORTHLIGHT_TEST_SHORE_SWASH"))return atoi(v)!=0;
+#endif
+    return true;
+}
 bool wantsShoreSwashCapture(const nlvk::AoSettings& s){
-    return ShoreSwashRuntimeGate&&s.masks&&s.live&&!s.debug&&s.tideglassSurface&&s.water&&s.water->config.enable&&
+    return shoreSwashRuntimeEnabled()&&s.masks&&s.live&&!s.debug&&s.tideglassSurface&&s.water&&s.water->config.enable&&
            s.water->config.surface&&ConfigFile::WaterStyle(s.water->config).waveStrength>0.f;
 }
 const NorthlightOverlay::ShaderWarmupProgress* advanceVulkanWarmup(Device* dev,VkFormat format);
@@ -4900,6 +4905,9 @@ const HostTarget* restoreOpaqueDepth(Device* dev,VkCommandBuffer cb,HostFrame& f
 }
 
 bool shoreCaptureReady(Device* dev,const OpenPass& pass){
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+    if(std::getenv("NORTHLIGHT_TEST_SHORE_MISSING_REPLAY"))return false;
+#endif
     if(pass.secondaries.empty())return false;
     std::lock_guard<std::mutex> guard(replayLock);
     for(const auto secondary:pass.secondaries){
@@ -5342,6 +5350,8 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         const HostTarget* opaqueTerrain=nullptr;
         const HostTarget* visibleTerrain=nullptr;
         const HostTarget* visibleActor=nullptr;
+        const HostTarget* aoCoverage=nullptr;
+        const HostTarget* aoDepth=nullptr;
     } shoreSwash;
     const bool shoreWanted=liquidSurface&&wantsShoreSwashCapture(s)&&submerged.depth<=0.f&&
                            ground.bed.view&&ground.shore.view&&ground.liquid&&!r.broken&&!r.missing&&shoreCaptureReady(dev,pass);
@@ -5389,7 +5399,14 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
                             shoreSwash.visibleTerrain=drawExactDepthMaskOn(dev,cb,*f,pass,ReplayMask::Terrain,false,visibleTerrainDraws,true,-1,VK_NULL_HANDLE,"terrain mask");
                             shoreSwash.visibleActor=actorMask;
                             shoreSwash.eligible=shoreSwash.visibleActor&&shoreSwash.opaqueActor&&shoreSwash.opaqueTerrain&&shoreSwash.visibleTerrain;
-                            shoreSwash.enabled=ShoreSwashRuntimeGate&&shoreSwash.eligible;
+                            if(shoreSwash.eligible&&ao&&s.debug!=nlvk::ActorMaskView){
+                                const auto shoreAo=prepareTideglassShoreAoCoverage(dev,cb,*f,state,s,ground,*prefixDepth,*water,*effect,
+                                    *shoreSwash.opaqueActor,*shoreSwash.opaqueTerrain,*shoreSwash.visibleActor,*shoreSwash.visibleTerrain,skyFrame,storm);
+                                shoreSwash.aoCoverage=shoreAo.coverage;
+                                shoreSwash.aoDepth=shoreAo.depth;
+                                if(!shoreSwash.aoCoverage||!shoreSwash.aoDepth)shoreSwash.eligible=false;
+                            }
+                            shoreSwash.enabled=shoreSwashRuntimeEnabled()&&shoreSwash.eligible;
                         }
                     }
                     const TideglassShoreInputs shoreInputs{shoreSwash.enabled,shoreSwash.opaqueActor,shoreSwash.opaqueTerrain};
@@ -5547,7 +5564,9 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     // The AO kernel can sample preAo, but its final pass replaces RGB.
     // Keep successful lighting in the world if its colour copy failed.
     const bool aoReady=s.debug||(!sunResolved&&!composited)||aoShadowed;
-    if(ao&&aoReady&&drawContactAo(cb,dev,*f,state,s,*water,*effect,actor,actorDraws,indirect,preAo,aoShadowed)){
+    const HostTarget& aoWater=shoreSwash.enabled&&shoreSwash.surfaceDrawn&&shoreSwash.aoCoverage?*shoreSwash.aoCoverage:*water;
+    const HostTarget* aoDepth=shoreSwash.enabled&&shoreSwash.surfaceDrawn&&shoreSwash.aoDepth?shoreSwash.aoDepth:nullptr;
+    if(ao&&aoReady&&drawContactAo(cb,dev,*f,state,s,aoWater,*effect,actor,actorDraws,indirect,preAo,aoShadowed,aoDepth)){
         if(markers.fetch_add(1)==0)logf("CONTACTAO first injection after world pass rp=%llx fb=%llx executes=%u",hid(pass.rp),hid(pass.fb),pass.executes);
         record(cb,"NORTHLIGHT_CONTACT_AO_PASS");
     }
@@ -5565,7 +5584,8 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     if(shoreSwash.enabled&&shoreSwash.surfaceDrawn&&!r.broken&&!r.missing)
         shoreSwash.swashDrawn=drawTideglassShoreSwash(dev,cb,*f,state,s,ground,shoreSwash.visibleActor,shoreSwash.visibleTerrain,*water,*effect,skyFrame,storm);
     // After the light and shade on the ground, as a puddle mirrors the sky. Before the fog that covers both.
-    if(puddles)drawTideglassPuddles(dev,cb,*f,state,s,ground,r.broken||r.missing?nullptr:actorMask,*water,*effect,skyFrame,storm);
+    if(puddles)drawTideglassPuddles(dev,cb,*f,state,s,ground,r.broken||r.missing?nullptr:actorMask,*water,*effect,skyFrame,storm,
+                                    shoreSwash.swashDrawn?shoreSwash.visibleTerrain:nullptr);
     shotStage(2);
     const bool localFog=(s.catalogueFog||s.equipmentFog)&&s.lights.limit&&!underwater&&submerged.depth<=0.f;
     std::shared_ptr<const NorthlightRegionalFog::Field> lampField;

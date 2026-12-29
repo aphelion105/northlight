@@ -183,11 +183,11 @@ Per `.agents/docs/testing-rules.md` and `AGENTS.md`:
   - *Done when* `src/vklayer/tideglass_shore_swash.hlsl` and `src/vklayer/tideglass_shore_swash.inl` are added and compiled in `scripts/build_vulkan_layer.py` with `-DNORTHLIGHT_VKLAYER_SHORE_EDGE=1`, `drawTideglassShoreSwash` is wired in `vk_layer_northlight.cpp` after `drawTideglassCausticBounce` and before `drawTideglassPuddles` gated on `drawTideglassSurface` success with `NORTHLIGHT_TIDEGLASS_SHORE_SWASH_PASS` recorded, and `scripts/check_layout.py` and `scripts/build_vulkan_layer.py` (`--spirv-val`) pass.
   - *Commit* `Add Vulkan dry-beach swash shader and host pass`
 
-- [ ] **2.2 Add contact AO shoreline coverage and Vulkan puddle exclusion** — Execution Order step 3; Part 2 (Pass Placement)
+- [x] **2.2 Add contact AO shoreline coverage and Vulkan puddle exclusion** — Execution Order step 3; Part 2 (Pass Placement)
   - *Done when* contact AO uses a separate shoreline coverage view (opaque terrain depth for exposed sand, covered water excluded from sampling/blur, applied shadow weighted once, original water mask preserved), the Vulkan puddle variant discards shoreline-covered pixels when swash recorded successfully without pulling foam into adjacent puddles, and `scripts/build_vulkan_layer.py` (`--spirv-val`) plus existing Vulkan puddle/AO tests pass.
   - *Commit* `Integrate Vulkan shoreline coverage with contact AO and rain puddles`
 
-- [ ] **2.3 Enable the shoreline runtime gate and add fixed-time GPU tests** — Execution Order steps 1 & 3; Testing & Verification Plan (item 2)
+- [x] **2.3 Enable the shoreline runtime gate and add fixed-time GPU tests** — Execution Order steps 1 & 3; Testing & Verification Plan (item 2)
   - *Done when* the shared per-frame shoreline gate enables both halves together and `python scripts/run_tests.py --agent --discard-passed test_vklayer_gpu_water.py` passes all fixed-time shoreline cases (crest/trough/drain/join continuity, 0.1 yd low dock, both caustic paths with shadows on/off, empty beach with rain off, protected actors/shallow feet, non-water liquids, flat inland terrain, invalid masks/ground, underwater view, failed surface setup, missing replay, AO contact shadow across the static line, rain+puddles toggle, and sloping river).
   - *Commit* `Enable Vulkan realistic shoreline and add GPU regression tests`
 
