@@ -1018,6 +1018,21 @@ class GameplayBenchmarkTests(unittest.TestCase):
                     self.assertFalse((client / liquid_archive).exists())
                     self.assertFalse((client / aurora_asset).exists())
                     self.assertFalse((client / quality).exists())
+            (package / aurora_asset).unlink()
+            args.locale = 'enGB'
+            for ready in (True, False):
+                client = root / f'layer-aurora-{ready}'
+                receipt = {'runtime': {}}
+                with patch('renderer.aurora_mask_art.read', return_value=b'local-mask',
+                           side_effect=None if ready else ValueError('Custom mask')) as fetch:
+                    bench.stage(args, 'aurora', client, receipt)
+                fetch.assert_called_once_with(client, 'enGB')
+                if ready:
+                    self.assertEqual((client / aurora_asset).read_bytes(), b'local-mask')
+                    self.assertEqual(receipt['runtime_sha256'][aurora_asset], bench.live.digest(client / aurora_asset))
+                else:
+                    self.assertFalse((client / aurora_asset).exists())
+                    self.assertEqual(receipt['aurora_mask_unavailable'], 'Custom mask')
             profile = Path('northlight/northlight.debug.ini')
             (package / profile).write_text('radius = 3\nstrength = 21\nhaze = 7\ndebug = 2\nhide = model\n')
             args.horizon_haze = 100
@@ -1307,6 +1322,22 @@ class GameplayBenchmarkTests(unittest.TestCase):
                 log.write_text(settings + evidence)
                 checked = bench.backend_evidence(args, root)
                 self.assertEqual((checked['contact_ao'], checked['bloom']), (bool(effects), bool(effects)))
+                self.assertFalse(checked['hdr_bloom'])
+                if effects:
+                    # An SDR pass may not be recorded when every frame uses HDR.
+                    linear = (settings + header + ao + shot +
+                              'WSI first present swapchain=3abcd frame=2 format=97 colorSpace=1000104002 scrgb=1 result=0\n'
+                              'HDR stock world 1280x720 linearLighting=1 storage=fp16\n')
+                    log.write_text(linear)
+                    with self.assertRaisesRegex(ValueError, 'active Vulkan layer world pass'):
+                        bench.backend_evidence(args, root)
+                    log.write_text(linear + 'HDR world bloom active\n')
+                    hdr = bench.backend_evidence(args, root)
+                    self.assertTrue(hdr['hdr_bloom'] and hdr['bloom'])
+                    log.write_text(linear.replace('scrgb=1', 'scrgb=0') + 'HDR world bloom active\n')
+                    with self.assertRaisesRegex(ValueError, 'active Vulkan layer world pass'):
+                        bench.backend_evidence(args, root)
+                    log.write_text(settings + evidence)
                 with log.open('a') as stream:
                     stream.write(off if effects else ao)
                 with self.assertRaisesRegex(ValueError, f'Effects={effects}'):

@@ -156,8 +156,15 @@ const HostTarget* composite(Passes& p,const WorldLightingFrame& lighting,const H
     // The early resolve consumed the material replay. Reuse its FP16
     // storage only on the working scene, never on a deferred fallback.
     auto* light=p.working&&p.material?p.material:p.target("hdr lighting",scene.w,scene.h);
-    if(!base||!light||!p.decode(scene,base,Controls(settings()).legacyExpansion))return nullptr;
-    if(!drawWorldComposite(p.dev,p.cb,p.f,lighting,scene,marks,fog,effect,base,light))return nullptr;
+    const float expansion=Controls(settings()).legacyExpansion;
+    const bool fused=p.working&&expansion<=0;
+    if(!light)return nullptr;
+    if(fused){
+        // Stencil draws can leave pixels untouched. Seed those pixels directly
+        // in the destination and eliminate the full-screen HDR base copy.
+        if(marks.levels&&p.f.depthStencil&&!p.decode(scene,light,0))return nullptr;
+    }else if(!base||!p.decode(scene,base,expansion))return nullptr;
+    if(!drawWorldComposite(p.dev,p.cb,p.f,lighting,scene,marks,fog,effect,fused?nullptr:base,light))return nullptr;
     return p.resolve(scene,*light,nullptr)?light:nullptr;
 }
 
@@ -437,6 +444,7 @@ bool display(Passes& p,const HostTarget& proxy,float displayPeak,const StockHdrR
     const Controls controls(values);
     const auto output=NorthlightHdrSettingsContract::outputNits(values,displayPeak);
     const HostTarget* graded=nullptr;
+    bool bloomSampled=false;
     if(record.images)hdr.pending=0;
     if(controls.requested&&record.images){
         const auto& scene=record.images->linear;
@@ -445,7 +453,9 @@ bool display(Passes& p,const HostTarget& proxy,float displayPeak,const StockHdrR
         const auto* glow=p.bloom(scene,controls,halo);
         presentation(controls,output,ev!=nullptr,glow!=nullptr,halo,scene.w,scene.h,p.rows);
         const auto* world=p.target("hdr graded",proxy.w,proxy.h);
-        if(p.draw("hdr grade",nlvk::hdrWorldLinearOnly(),world,scene,ev,glow))graded=world;
+        if(p.draw("hdr grade",nlvk::hdrWorldLinearOnly(),world,scene,ev,glow)){
+            graded=world;bloomSampled=glow!=nullptr;
+        }
     }
     if(record.images&&!graded)hdr.pending=0;
     HostPass pass;
@@ -454,7 +464,9 @@ bool display(Passes& p,const HostTarget& proxy,float displayPeak,const StockHdrR
     pass.textures[2]={graded?graded->view:proxy.view};
     p.rows[0][0]=controls.requested?scRgb(output.uiWhite):1.f;p.rows[0][1]=graded?1.f:0.f;
     pass.rows=p.rows;pass.rowCount=1;
-    return hostDraw(p.dev,p.cb,p.f,pass,nlvk::Family::Hdr);
+    const bool drawn=hostDraw(p.dev,p.cb,p.f,pass,nlvk::Family::Hdr);
+    if(drawn&&bloomSampled&&!p.dev->hdrBloomLogged.exchange(true))logf("HDR world bloom active");
+    return drawn;
 }
 } // namespace stockhdr
 

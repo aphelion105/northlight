@@ -611,7 +611,7 @@ struct Device {
     std::unordered_map<VkPipeline,VkPipeline> nameMaskVariants;   // world-name program pipeline -> its name-mask variant
     struct HdrVariants { VkPipeline reference=VK_NULL_HANDLE,lifted=VK_NULL_HANDLE; };
     std::unordered_map<VkPipeline,HdrVariants> hdrVariants;
-    std::atomic<bool> hdrOpaqueLogged{false},hdrLightLogged{false},hdrSkyLogged{false};
+    std::atomic<bool> hdrOpaqueLogged{false},hdrLightLogged{false},hdrSkyLogged{false},hdrBloomLogged{false};
     std::unordered_map<VkPipeline,VkPipeline> modelNormalVariants; // lit opaque M2 pipeline -> posed model-normal variant
     std::atomic<bool> nameMaskActive{false},nameMaskFailed{false},modelNormalsLogged{false};
     std::unordered_map<int,VkRenderPass> maskPasses;
@@ -2773,6 +2773,18 @@ template<class F> void replayReceiverDraw(VkCommandBuffer cb,nlvk::DrawClass c,u
 // All sky bindings below use the same verified catalog as the other hosts.
 // A bindless table is not evidence that a draw sampled a star: the screen
 // shader checks texture zero per record, including GPU-culled indirect draws.
+// Set 0 is used when the per-draw sampler index is zero. Only inspect the
+// actual binding, never another image left in a spare descriptor.
+VkImage skyFallbackImage(VkCommandBuffer cb,uint32_t binding){
+    const auto& b=blobshadow::bind();
+    if(b.cb!=cb)return {};
+    const auto& placed=blobshadow::state().placed;
+    const auto set=placed.find(b.sets[0]);
+    const auto& images=set!=placed.end()&&b.sets[0]?set->second:b.pushed[0];
+    const auto slot=images.find(placedKey(binding,0));
+    return slot!=images.end()?slot->second:VkImage{};
+}
+
 bool skyStarImage(const SkyTrackedImage& img){
     return img.skyHash&&img.skyFormat&&NorthlightSkyComposition::starMaterial(
         img.skyHash,img.skyFormat,img.skyWidth,img.skyHeight,0);
@@ -2797,12 +2809,7 @@ void replayStarDraw(VkCommandBuffer cb,ReplayList& list,const Submit& submit,boo
             return it!=dev->skyTextures.images.end()&&skyStarImage(it->second);
         };
         auto& placed=blobshadow::state().placed;
-        if(direct){
-            auto set=placed.find(b.sets[0]);
-            const auto& images=set!=placed.end()&&b.sets[0]?set->second:b.pushed[0];
-            const auto diffuse=images.find(placedKey(0,0));
-            if(diffuse!=images.end()&&isStar(diffuse->second))screen.push.style[0]=1.f;
-        }
+        if(isStar(skyFallbackImage(cb,0)))screen.push.style[0]=1.f;
         auto& sky=dev->skyTextures;
         if(sky.starSet!=list.aurora.bindless){
             sky.starSet=list.aurora.bindless;
@@ -5196,7 +5203,10 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
             logf("WORLDCOMPOSITE active map=%s local=%d shadowed=%d gi=%d",state.map,int(lighting.local!=nullptr),int(lighting.shadowed),int(s.gi.on));
         record(cb,"NORTHLIGHT_WORLD_COMPOSITE_PASS");
         // Keep a copy of the composite only for passes that sample it.
-        if(ao||bloom)aoShadowed=hostSceneCopy(dev,cb,*f,nlvk::Family::AoBloom,"ao shadowed scene","ao shadowed copy");
+        // Relighting has consumed the linear base. AO finishes sampling
+        // this copy before capture decodes the final scene into the same image.
+        if(ao||bloom)aoShadowed=hostSceneCopy(dev,cb,*f,nlvk::Family::AoBloom,"ao shadowed scene","ao shadowed copy",
+                                              hdrPasses.working?&hdrPasses.working->linear:nullptr);
     }
     if(!hdrPasses.working&&!relight&&hdrPasses.opaque&&preAo){
         // Compare original raster output before the later AO, sun and fog

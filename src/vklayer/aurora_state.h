@@ -89,6 +89,7 @@ struct Draw {
     VkPipeline original{},styled{},angular{},screen{};
     VkPipelineLayout originalLayout{},styledLayout{},angularLayout{};
     VkDescriptorSet mask{};
+    uint16_t screenFallback=0;  // material tags for set 0 bindings 0 and 1
     Push push;
     std::array<uint8_t,pushBytes> previous{};
 };

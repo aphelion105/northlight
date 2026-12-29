@@ -39,7 +39,8 @@ float4 nlFogSpell(float4 color,float4 position) {
         // Apply emitter gain before fog and before native blending. Coverage
         // changes the amount contributed, not the measured core temperature.
         if (spellBankScatter.w>1) {
-            float weight=spellBankScatter.w==3?color.a:1.0;
+            // ONE, INV_SRC_ALPHA also allows pure emission with zero opacity.
+            float weight=spellBankScatter.w==3 && color.a>0?color.a:1.0;
             float3 source=clamp(color.rgb/max(weight,1e-5),0,16);
             float3 light=hdrDecode(source);
             color.rgb=hdrEncode(hdrEmitterRadiance(light))*weight;

@@ -17,10 +17,27 @@ float3 horizonHaze(float3 color,float2 uv,float viewZ,bool sky,bool hdrMode,floa
     float3 haze=horizonScatter(hdrMode?worldHdrDecode(HorizonHaze.rgb):HorizonHaze.rgb,ShadowRange.yzw,lift);
     return lerp(color,haze*coverageTransmission,amount);
 }
+#ifdef NORTHLIGHT_ADDITIVE_EFFECT_MASK
+#include "hdr_emission.hlsli"
+#include "hdr_additive_mask.hlsli"
+#endif
 // Coverage protects alpha overlays. Additive RGB is a separate native radiance
 // contribution, not opacity: leave the remaining receiver open to lighting.
 float3 effectWeight(float2 uv,float3 source,bool hdrMode,out float coverageTransmission) {
     float4 effect=tex2Dlod(EffectCoverage,float4(uv,0,0));
+#ifdef NORTHLIGHT_ADDITIVE_EFFECT_MASK
+    // A separate coverage plane stores alpha without the foreground RGB.
+    // Undo the emissive lift before separating the bounded additive term.
+    // The usual case has no emission and needs only the alpha sample.
+    coverageTransmission=1-saturate(effect.a);
+    float peak=max(effect.r,max(effect.g,effect.b));
+    [branch]if(!hdrMode||peak<=0||coverageTransmission<=0)return coverageTransmission;
+    float3 linearScene=worldHdrDecode(source);
+    [branch]if(EffectCoverageInfo.y>.5&&peak>.735)
+        source=worldHdrEncode(max(linearScene-hdrAdditiveExcess(effect.rgb),0));
+    float3 behind=worldHdrDecode(max(source-effect.rgb,0));
+    return coverageTransmission*saturate(mad(behind-linearScene,rcp(max(linearScene,.000001)),1));
+#else
     if(EffectCoverageInfo.y<.5){coverageTransmission=1-saturate(effect.r);return coverageTransmission;}
     coverageTransmission=1-saturate(effect.a);
     float3 remaining=max(source-effect.rgb,0);
@@ -28,6 +45,7 @@ float3 effectWeight(float2 uv,float3 source,bool hdrMode,out float coverageTrans
     // The RGB plane already contains native alpha-over colour. Applying the
     // coverage a second time would preserve some of the surface as foreground.
     return mad(remaining-source,rcp(max(source,.000001)),1);
+#endif
 }
 // Imported atmospheres use the final pass in place of conventional horizon
 // haze. The client's horizon has a separate perspective and depth viewport.

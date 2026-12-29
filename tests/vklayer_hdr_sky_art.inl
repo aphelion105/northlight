@@ -62,7 +62,9 @@ struct HdrSkyArt {
         VKCHECK(vkQueueSubmit(queue,1,&submit,VK_NULL_HANDLE));VKCHECK(vkQueueWaitIdle(queue));
         vkUnmapMemory(device,staging);vkDestroyBuffer(device,buffer,nullptr);vkFreeMemory(device,staging,nullptr);
         const VkDescriptorImageInfo sampled{material.sampler,view,barrier.newLayout};
-        const VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,nullptr,material.sets[2],0,slot,1,
+        const bool bound=std::getenv("NORTHLIGHT_TEST_SKY_BOUND")!=nullptr;
+        const VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,nullptr,material.sets[bound?0:2],
+                                         bound?slot-1u:0u,bound?0u:slot,1,
                                          VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,&sampled,nullptr,nullptr};
         vkUpdateDescriptorSets(device,1,&write,0,nullptr);
         return 0;

@@ -527,9 +527,12 @@ Working:
   The layer identifies the authored stock sky draws. The local mask path
   blends the ribbons after the world pass, against the final depth and
   with destination alpha preserved.
-  On client builds that reject the incomplete Icecrown mip chain, prepare the
-  original mask from the installed game data next to the layer DLL. The player
-  ZIP contains the integration code and leaves game artwork in the local client.
+  Some client builds reject the incomplete Icecrown mip chain. The installer
+  reads the mask from the highest-priority local game archive, verifies its
+  file and mip identities and stages it next to the layer DLL if missing.
+  A custom or unavailable mask leaves the game texture path in place. The
+  Aurora benchmark can do the same in its private client. The ZIP contains
+  no game artwork. For a manual installation, run the following command.
 
   ```powershell
   python scripts/build_aurora_catalog.py --client D:\Games\wow64 --stock-mask-out D:\Games\wow64\northlight\aurora-mask.blp

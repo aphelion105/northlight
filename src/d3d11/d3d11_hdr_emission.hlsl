@@ -14,6 +14,24 @@ float4 transfer(float4 before,float4 after) {
     float3 radiance=hdrDecode(before.rgb)+hdrEmitterRadiance(light);
     return float4(source>0?hdrEncode(radiance):after.rgb,after.a);
 }
+// A captured SRC_ALPHA, ONE group contains sum(rgb * alpha). Unassociate
+// the group before decoding and keep the aggregate weight above one for
+// overlapping particles.
+float4 transferWeighted(float4 before,float4 layer) {
+    if (layer.a<=0 && !any(layer.rgb>0)) discard;
+    float weight=max(layer.a,0);
+    float3 source=clamp(layer.rgb/max(weight,1e-5),0,16);
+    float3 light=hdrEmitterRadiance(hdrDecode(source))*weight;
+    return float4(light>0?hdrEncode(hdrDecode(before.rgb)+light):before.rgb,weight);
+}
+float4 HdrWeightedEmission(float4 pos:SV_Position):SV_Target {
+    int3 pixel=int3(pos.xy,0);
+    return transferWeighted(beforeDraw.Load(pixel),afterDraw.Load(pixel));
+}
+float4 HdrWeightedEmissionMS(float4 pos:SV_Position,uint sample:SV_SampleIndex):SV_Target {
+    int2 pixel=int2(pos.xy);
+    return transferWeighted(beforeSamples.Load(pixel,sample),afterSamples.Load(pixel,sample));
+}
 float4 transferAlpha(float4 before,float4 layer) {
     if (!any(layer>0)) discard;
     const float alpha=saturate(layer.a);

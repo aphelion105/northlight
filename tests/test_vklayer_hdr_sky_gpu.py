@@ -62,7 +62,7 @@ layer, _ = private_layer('hdr-sky')
 for mode in ('fade', 'add', 'aurora'):
     is_ribbon = mode == 'aurora'
     options = dict(directory=layer, haze_scene='catalogue-lamps', ao_strength=0, haze=0, static_shadows=0,
-                   catalogue_lamps=0, extra_frames=1, shaders_dir=aurora if is_ribbon else stars)
+                   catalogue_lamps=0, extra_frames=1, fixed_clock=1, shaders_dir=aurora if is_ribbon else stars)
     params = dict(NORTHLIGHT_VKLAYER_EVIDENCE='0', NORTHLIGHT_TEST_HDR_LIGHTING='1',
                   NORTHLIGHT_TEST_HDR_SKY=mode, NORTHLIGHT_TEST_HDR_SKY_ART=ribbon if is_ribbon else star,
                   NORTHLIGHT_TEST_HDR_SKY_MASK=mask)
@@ -72,7 +72,12 @@ for mode in ('fade', 'add', 'aurora'):
     assert 'HDR sky emission draws=' in log, log[-1000:]
     separate, direct_log = run(3, test_env=dict(params, NORTHLIGHT_TEST_SKY_DIRECT='1'), **options)
     assert 'HDR sky emission draws=' in direct_log, direct_log[-1000:]
-    assert separate == frame, f'{mode} differs between direct draws and a mixed indirect batch'
+    if separate != frame:
+        changed = [(x, y, p, q) for y, (a, b) in enumerate(zip(separate, frame))
+                   for x, (p, q) in enumerate(zip(a, b)) if p != q]
+        raise AssertionError(f'{mode} direct and indirect differ at {len(changed)} pixels, first {changed[0]}')
+    bound, _ = run(3, test_env=dict(params, NORTHLIGHT_TEST_SKY_DIRECT='1', NORTHLIGHT_TEST_SKY_BOUND='1'), **options)
+    assert bound == frame, f'{mode} differs between bound and indexed samplers'
     assert frame[SKY_ROWS:] == reference[SKY_ROWS:], 'excess must not cross the depth silhouette'
     assert all(a[W//2:] == b[W//2:] for a, b in zip(frame, reference)), 'other record in indirect batch changed'
     assert all(p[3] == q[3] for a, b in zip(frame, reference) for p, q in zip(a, b)), 'alpha changed'

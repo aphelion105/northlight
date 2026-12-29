@@ -4,7 +4,7 @@
 float4 SpellFogFixture(float4 position:SV_Position):SV_Target {
     clip(position.x-1);
     // Include a core well above the .5 linear threshold plus a midtone.
-    return nlFogSpell(float4(position.x>=2?.9:.5,.25,.125,.375),position);
+    return nlFogSpell(float4(position.x>=2?.9:.5,.25,.125,position.x>=3?0:.375),position);
 }
 
 MarkerVertex QuestFixtureVertex(uint id:SV_VertexID) {

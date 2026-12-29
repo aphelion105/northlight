@@ -404,7 +404,7 @@
       "test_hdr_color_lifetime.py",
       "test_hdr_reset.py",
       "test_hdr_ui_patch.py",
-      "test_settings_service.py",
+      "test_draw_submission_route.py",
       "test_shader_pipeline_map.py",
       "test_shared_effect_helpers.py",
       "test_sky_background_order.py",

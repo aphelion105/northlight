@@ -885,6 +885,12 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
             if(hdrMaterial){
                 if(!module("hdr-surface.frag.spv",actorFs))FAIL("HDR material shader in %s",shaderDir);
                 stages[1].module=actorFs;
+            }else if(skyEmitter){
+                // The receiver is a push-constant quad. It has neither the
+                // star vertex stream nor the sky shader's texture descriptors.
+                vi.vertexBindingDescriptionCount=vi.vertexAttributeDescriptionCount=0;
+                if(!module("quad.frag.spv",actorFs))FAIL("Missing sky receiver shader");
+                stages[1].module=actorFs;
             }else if(actorScene||shadowActor){
                 if(!module(indirectActor||shadowActor?"indirect.frag.spv":"actor.frag.spv",actorFs))FAIL("actor shader in %s",shaderDir);
                 stages[1].module=actorFs;
@@ -901,7 +907,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
                 ds.stencilTestEnable=!stencilToggle;
                 ds.front=ds.back={VK_STENCIL_OP_KEEP,VK_STENCIL_OP_REPLACE,VK_STENCIL_OP_KEEP,VK_COMPARE_OP_ALWAYS,0xFF,0x10,0};
             }
-            if(actorFs&&!hdrMaterial&&NorthlightActorDraw::cameraCulling()){
+            if(actorFs&&!hdrMaterial&&!skyEmitter&&NorthlightActorDraw::cameraCulling()){
                 VkPipelineShaderStageCreateInfo early[2];
                 const auto lookup=[&](VkShaderModule shader){return shader==actorFs?cameraFs:VK_NULL_HANDLE;};
                 if(!cameraFs||NorthlightActorDraw::cameraStages(gp,early,lookup))
@@ -1199,7 +1205,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
             if(groundPlane)q=Quad{{i==1?-.95f:.65f,.3f,i==1?-.65f:.95f,.9f},{.8f,.3f,.2f,alpha},.5f};
             VkViewport viewport{0,0,float(W),float(H),0.f,1.f};VkRect2D scissor{{0,0},{W,H}};
             if(i==1&&(fogTorch||fogWeb)){
-                q.color[0]=fogTorch?.55f:0.f;
+                q.color[0]=fogTorch?(std::getenv("NORTHLIGHT_TEST_HDR_TORCH")?.95f:.55f):0.f;
                 q.color[1]=fogTorch?.16f:0.f;
                 q.color[2]=0.f;
             }

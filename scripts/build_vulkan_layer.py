@@ -983,11 +983,7 @@ def compile_world_lighting(tool, generated):
 }
 """ + marker, 1)
         if table == 'Composite':
-            # The layer's effect mask keeps coverage in .a (rgb is additive light); D3D9's composite reads coverage from .r.
-            old = 'coverageTransmission=1-saturate(effect.r);'
-            if source.count(old) != 1:
-                raise SystemExit('world composite: effect coverage read changed')
-            source = source.replace(old, 'coverageTransmission=1-saturate(effect.a);')
+            source = '#define NORTHLIGHT_ADDITIVE_EFFECT_MASK 1\n' + source
         if entry == 'FogTemporalKeepAlpha':
             source = fog_temporal_keep_alpha(source)
         build(name, source + wrapper.replace('{entry}', entry), 'frag', table)

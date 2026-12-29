@@ -450,7 +450,7 @@ void main()
     for suffix in ("", "Receivers"):
         sources["NightFloor" + suffix] = sources["ProbeComposite" + suffix].replace(
             "#version 450", "#version 450\n#define NIGHT_FLOOR_ONLY 1", 1)
-    for name in ("HdrInterfaceTransmission", "HdrInterfaceComposite", "HdrLegacyOpaque", "RegionalAppearance"):
+    for name in ("HdrInterfaceTransmission", "HdrInterfaceComposite", "HdrLegacyOpaque", "HdrLegacyEmission", "RegionalAppearance"):
         sources[name] = (native_shaders / (name + ".frag")).read_text(encoding="utf-8")
     legacy_translucency = (native_shaders / "HdrLegacyTranslucency.frag").read_text(encoding="utf-8")
     sources["HdrLegacyTranslucency"] = legacy_translucency

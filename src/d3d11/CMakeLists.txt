@@ -182,6 +182,8 @@ shader(SkyAngularFaces gs_5_0 d3d11_angular_sky.hlsl "${shader_root}/world_effec
 shader(SkyAngularRadiance ps_5_0 d3d11_angular_sky.hlsl "${shader_root}/world_effects_transfer.hlsl")
 shader(HudEncoded ps_5_0 d3d11_hud.hlsl)
 shader(HdrWorldEmission ps_5_0 d3d11_hdr_emission.hlsl "${shader_root}/world_effects_transfer.hlsl" "${shader_root}/hdr_emission.hlsli")
+shader(HdrWeightedEmission ps_5_0 d3d11_hdr_emission.hlsl "${shader_root}/world_effects_transfer.hlsl" "${shader_root}/hdr_emission.hlsli")
+shader(HdrWeightedEmissionMS ps_5_0 d3d11_hdr_emission.hlsl "${shader_root}/world_effects_transfer.hlsl" "${shader_root}/hdr_emission.hlsli")
 shader(HdrWorldEmissionMS ps_5_0 d3d11_hdr_emission.hlsl "${shader_root}/world_effects_transfer.hlsl" "${shader_root}/hdr_emission.hlsli")
 shader(HdrWorldAlphaEmission ps_5_0 d3d11_hdr_emission.hlsl "${shader_root}/world_effects_transfer.hlsl" "${shader_root}/hdr_emission.hlsli")
 shader(HdrWorldAlphaEmissionMS ps_5_0 d3d11_hdr_emission.hlsl "${shader_root}/world_effects_transfer.hlsl" "${shader_root}/hdr_emission.hlsli")

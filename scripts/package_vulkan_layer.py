@@ -39,6 +39,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import northlight_paths  # noqa: E402
+from renderer import aurora_mask_art  # noqa: E402
 from renderer.northlight_install import INSTALL as windows, Failed, Installer, Package, Refusal, locked  # noqa: E402
 
 STUB_SOURCE = northlight_paths.SRC / 'vklayer' / 'version_stub.cpp'
@@ -127,6 +128,7 @@ PLAYER_APP_FILES = (
     'northlight_paths.py',
     'client_archives.py',
     'renderer/northlight_install.py',
+    'renderer/aurora_mask_art.py',
     'renderer/instance_maps.py',
     'renderer/windows-package/install.py',
     *DEFAULT_FILES.values(),
@@ -210,6 +212,7 @@ def check_package_output(folder, archive_name=None, *, allow_unrelated=False, ar
                         previous.update(defaults)
                     if 'Install.cmd' in previous:
                         previous.add('app/' + DEFAULT_FILES[SHIMMER_FILE])
+                        previous.add('app/renderer/aurora_mask_art.py')
                     owned = previous in (
                         archive_members,
                         prior or None,
@@ -361,6 +364,17 @@ def install(package, folder, *, cache_only=False):
         # game or replacing any file fails.
         with tempfile.TemporaryDirectory(dir=folder) as temp, ExitStack() as rollback:
             scratch = Path(temp)
+            # Some clients reject the original incomplete BC3 chain. Keep a verified
+            # copy in the local install transaction, outside the distributable ZIP.
+            mask = windows.safe_path(folder, aurora_mask_art.MASK.as_posix())
+            if not mask.exists():
+                blob, error = aurora_mask_art.optional(folder)
+                if blob is None:
+                    print(f'Optional Aurora mask unavailable ({error}). Using client textures.')
+                else:
+                    staged = scratch / mask.name
+                    staged.write_bytes(blob)
+                    files.append((staged, mask))
             for index, (name, _) in enumerate(windows.legacy_scene_files(folder)):
                 dest = windows.safe_path(folder, name)
                 previous = scratch / f'retired-{index}'

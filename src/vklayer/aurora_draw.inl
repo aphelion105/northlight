@@ -9,7 +9,8 @@ const unsigned char* bufferBytes(Device* dev,VkBuffer buffer,VkDeviceSize offset
 uint32_t deviceMemoryType(Device* dev,uint32_t bits,VkMemoryPropertyFlags flags);
 template<class F> void replayDraw(VkCommandBuffer cb,nlvk::DrawClass cls,F&& draw,uint64_t primitives=1,bool direct=false,bool felMagma=false,uint32_t firstInstance=0,uint32_t instances=0,bool inspectSky=true);
 template<class Submit> void replayStarDraw(VkCommandBuffer,ReplayList&,const Submit&,bool,nlvk::aurora::Draw* foreground=nullptr);
-VkRenderPass skyLayersRenderPass(Device* dev);
+namespace { VkRenderPass skyLayersRenderPass(Device* dev); }
+VkImage skyFallbackImage(VkCommandBuffer cb,uint32_t binding);
 
 VkPipelineColorBlendAttachmentState skyTransmissionBlend(VkBlendFactor dst){
     VkPipelineColorBlendAttachmentState out{};
@@ -478,9 +479,12 @@ nlvk::aurora::Draw auroraDraw(Device* dev,VkCommandBuffer cb,nlvk::aurora::Indir
             }
         indirect.records=replay->set3;
         if(!screenOnly&&capturing.load(std::memory_order_relaxed)&&indirect.records)current.witness={indirect,result.push,current.bindless};
-        const bool hasPair=((materials&0x1e)&&(materials&(1u<<5)))||
-                           ((materials&((1u<<4)|(1u<<8)))&&(materials&(1u<<6)))||
-                           ((materials&0x700)&&(materials&(1u<<11)));
+        const auto pair=[](unsigned tags){
+            return ((tags&0x1e)&&(tags&(1u<<5)))||
+                   ((tags&((1u<<4)|(1u<<8)))&&(tags&(1u<<6)))||
+                   ((tags&0x700)&&(tags&(1u<<11)));
+        };
+        const bool hasPair=pair(materials);
         const auto layout=variant->second.layout;
         if(probe&&dev->aurora.probeDraws<=4)logf("AURORA probe slots=%u materials=%x style=%d pushLayout=%llx bindlessLayout=%llx expected=%llx",
             count,materials,dev->aurora.enabled,hid(current.pushLayout),hid(current.bindlessLayout),hid(layout));
@@ -489,17 +493,28 @@ nlvk::aurora::Draw auroraDraw(Device* dev,VkCommandBuffer cb,nlvk::aurora::Indir
         const bool angularOn=dev->aurora.angularEnabled.load(std::memory_order_relaxed);
         const VkPipeline styledPipe=dev->aurora.enabled?(repair?variant->second.repaired:variant->second.styled):VK_NULL_HANDLE;
         const VkPipeline angularPipe=angularOn?(repair?variant->second.angularRepaired:variant->second.angularStyled):VK_NULL_HANDLE;
-        // Reserve the final word for the display gain only in the HDR
-        // replay. Preserve all 28 entries for native and angular transfers.
-        if(count<slotLimit&&!replay->activeQueries&&layerHdrPeak(dev)>0&&replay->set3)
-            result.screen=repair?(styledPipe?variant->second.screenRepaired:VK_NULL_HANDLE):variant->second.screen;
-        if((!repair&&!hasPair)||(!styledPipe&&!angularPipe&&!result.screen)||!dev->aurora.layouts.count(current.pushLayout)||
+        // HDR reserves one word for gain and the exact fallback sampler
+        // identities. The native and angular transfers retain all 28 slots.
+        if(count<slotLimit&&!replay->activeQueries&&layerHdrPeak(dev)>0&&replay->set3){
+            unsigned available=materials;
+            for(unsigned binding=0;binding<2;++binding){
+                const auto image=dev->aurora.images.find(skyFallbackImage(cb,binding));
+                if(image==dev->aurora.images.end())continue;
+                const auto tag=image->second.material;
+                if(!tag||tag>11)continue;
+                available|=1u<<tag;
+                result.screenFallback|=uint16_t(tag<<(binding*8));
+            }
+            if(repair||pair(available))
+                result.screen=repair?(styledPipe?variant->second.screenRepaired:VK_NULL_HANDLE):variant->second.screen;
+        }
+        if((!result.screen&&((!repair&&!hasPair)||(!styledPipe&&!angularPipe)))||!dev->aurora.layouts.count(current.pushLayout)||
            bound==dev->aurora.layouts.end()||expected==dev->aurora.layouts.end()||
            !std::equal(bound->second.sets.begin(),bound->second.sets.begin()+3,expected->second.sets.begin()))return {};
         result.original=variant->second.original;result.originalLayout=layout;
-        result.styled=styledPipe;
+        result.styled=hasPair||repair?styledPipe:VK_NULL_HANDLE;
         result.styledLayout=repair?variant->second.repairedLayout:layout;
-        result.angular=angularPipe;
+        result.angular=hasPair||repair?angularPipe:VK_NULL_HANDLE;
         result.angularLayout=variant->second.angularLayout;
         if(repair)result.mask=dev->aurora.mask.descriptor;
         result.previous=current.nativePush;
@@ -544,7 +559,7 @@ void recordSkyEmission(ReplayList* replay,const nlvk::aurora::Draw& draw,const S
 }
 
 nlvk::aurora::Draw ribbonScreen(nlvk::aurora::Draw draw){
-    draw.push.slots[nlvk::aurora::slotLimit-1]=uint32_t(skyAuroraGain()*4096.f+0.5f)<<16;
+    draw.push.slots[nlvk::aurora::slotLimit-1]=(uint32_t(skyAuroraGain()*4096.f+0.5f)<<16)|draw.screenFallback;
     return draw;
 }
 

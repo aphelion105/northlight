@@ -25,14 +25,7 @@ vec3 composedSky(ivec2 pixel,vec3 native,vec4 layers){
     return skyDomeBackground(native,sky,layers.rgb,layers.a);
 }
 
-vec3 additiveExcess(vec3 emitter) {
-    // The mask accumulates multiple already-blended emitters. Extend
-    // linearly after white so two sparks do not become five light units.
-    vec3 source = hdrDecode(clamp(emitter, vec3(0.0), vec3(1.0))) +
-              clamp(emitter - 1.0, vec3(0.0), vec3(15.0));
-    return max(source - 1.0, vec3(0.0)) + hdrEmitterExcess(source);
-}
-
+#include "hdr_additive_mask.hlsli"
 void main() {
     vec4 stock = texture(scene, uv);
     if (regs.c[0].x < -0.5) {
@@ -57,7 +50,7 @@ void main() {
         vec3 encoded = match && !covered ? raw : stock.rgb;
         if (regs.c[0].x < -1.5 && !liquid) {
             vec3 extra = vec3(0.0);
-            if (any(greaterThan(effects.rgb, vec3(0.735)))) extra = additiveExcess(effects.rgb);
+            if (any(greaterThan(effects.rgb, vec3(0.735)))) extra = hdrAdditiveExcess(effects.rgb);
             if (regs.c[0].y > 1.5 && effects.a < 1.0 &&
                 texelFetch(sceneDepth, pixel, 0).r >= 1.0 - 1.0 / 16777216.0) {
                 vec4 layers = regs.c[1].w > 0.5 ? texelFetch(skyLayers, pixel, 0) : vec4(0,0,0,1);
@@ -96,7 +89,7 @@ void main() {
     // once to the remaining excess. Opaque textures alone cannot light up.
     if (regs.c[0].z > 0.5) {
         vec3 emitter = texelFetch(additiveMask, ivec2(gl_FragCoord.xy), 0).rgb;
-        light += additiveExcess(emitter);
+        light += hdrAdditiveExcess(emitter);
     }
     colour = vec4(max(observed + (light - reference) * transmission, vec3(0)), stock.a);
 }

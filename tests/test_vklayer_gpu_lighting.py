@@ -642,6 +642,19 @@ assert max(max(p[:3]) for row in hdr_base for p in row) <= 65
 hdr_pixels = sum(r > 70 and r > max(b, g) for row in hdr_lit for b, g, r, _ in row)
 assert 20 < hdr_pixels < W*H//3, hdr_pixels
 print(f'Vulkan HDR local light above reference white on {hdr_pixels} receiver pixels')
+# A hot additive quad on a black receiver has no red albedo to relight.
+# Holding it over the lamp must leave the recovered flame and alpha intact.
+torch_cases = dict(hdr_cases, quads=True, test_env=dict(
+    hdr_cases['test_env'], NORTHLIGHT_TEST_FOG_EFFECT='torch', NORTHLIGHT_TEST_HDR_TORCH='1'))
+torch_only, _ = run(3, catalogue_lamps=0, **torch_cases)
+torch_lit, torch_log = run(3, catalogue_lamps=1, **torch_cases)
+assert 'HDR fixture linearLighting=1 output=1' in torch_log, torch_log[-1200:]
+flame = [(a, b) for first, second in zip(torch_only[SKY_ROWS:], torch_lit[SKY_ROWS:])
+         for a, b in zip(first[:W//2-1], second[:W//2-1]) if a[2] > 100]
+assert len(flame) > W * H // 5, len(flame)
+assert all(a[3] == b[3] for a, b in flame)
+assert max(abs(a[2] - b[2]) for a, b in flame) <= 2, max(abs(a[2] - b[2]) for a, b in flame)
+
 # Same draw and same 8-bit back buffer. Only a recognised shader pair can
 # recover the native 1.7 red channel before tone mapping at -2 EV.
 native_shaders = manifest_shaders('hdr-native', original +

@@ -1502,6 +1502,18 @@ def stage(args, scene, client, report):
             shutil.copyfile(source, target)
             inputs[relative.as_posix()] = live.digest(target)
 
+    if args.case == 'x64-vklayer' and scene == 'aurora':
+        from renderer import aurora_mask_art
+        mask = client / aurora_mask_art.MASK
+        if not mask.exists():
+            blob, error = aurora_mask_art.optional(client, getattr(args, 'locale', None))
+            if blob is None:
+                report['aurora_mask_unavailable'] = error
+            else:
+                mask.parent.mkdir(parents=True, exist_ok=True)
+                mask.write_bytes(blob)
+                inputs[aurora_mask_art.MASK.as_posix()] = live.digest(mask)
+
     if args.case in ('x64-vklayer', 'x64-d3d11') and (
             getattr(args, 'require_hdr', False) or getattr(args, 'require_sdr', False)):
         # Both integrations read renderer settings beside the executable.
@@ -2213,6 +2225,9 @@ def backend_evidence(args, output, scene=None):
             aurora = next((match for line in layer if (match := re.search(
                 r'AURORA active admitted=([1-9]\d*) executed=(\d+) ribbon=([\da-f]+) mask=([\da-f]+)', line))), None)
             bloom = any('CONTACTBLOOM active' in line for line in layer)
+            # HDR owns bloom when the world uses the linear presentation path.
+            hdr_bloom = bool(result.get('hdr_output') and result['hdr_scene_fp16'] and
+                             any('HDR world bloom active' in line for line in layer))
             world_fog = any('WORLDFOG active' in line for line in layer)
             regional_fog = any('REGIONALFOG active' in line for line in layer)
             night_brightness = any('NIGHTBRIGHTNESS active' in line for line in layer)
@@ -2269,7 +2284,7 @@ def backend_evidence(args, output, scene=None):
                                                           sky_dome, sky_layers, sky_flash, aurora_gi,
                                                           regional_appearance))):
                     raise ValueError('Expected the Vulkan layer to confirm Effects=0 with no injected world effects')
-                if effects == 1 and (disabled or not (contact and bloom)):
+                if effects == 1 and (disabled or not (contact and (bloom or hdr_bloom))):
                     raise ValueError('Expected an active Vulkan layer world pass with Effects=1')
                 if effects == 1 and scene in SHADOW_EVIDENCE_SCENES and family_on('Shadows', 'Directional shadows'):
                     # The client's own shadow quality is staged to 0 (stage_native_shadow_quality), so the layer owns the producer.
@@ -2350,7 +2365,7 @@ def backend_evidence(args, output, scene=None):
                 result['aurora'] = dict(admitted=int(aurora[1]), executed=int(aurora[2]), ribbon=aurora[3], mask=aurora[4])
             result.update(layer_loaded=True, tideglass_draws=tideglass_draws, world_pass=world, shaders_hashed=int(manifest[3]),
                           contact_ao=contact, horizon_haze=haze, haze_edge=haze_edge, haze_solar=haze_solar,
-                          bloom=bloom, world_fog=world_fog, rain_fog=rain_fog, fog_clouds=fog_clouds, sky_clouds=sky_clouds,
+                          bloom=bloom or hdr_bloom, hdr_bloom=hdr_bloom, world_fog=world_fog, rain_fog=rain_fog, fog_clouds=fog_clouds, sky_clouds=sky_clouds,
                           regional_fog=regional_fog, night_brightness=night_brightness, rain_lens=rain,
                           snow_lens=snow, snow_frost=frost, sand_lens=sand, local_lights=local_lights,
                           catalogue_fog=catalogue_fog, point_shadow_slots=point_shadow_slots, world_composite=world_composite,

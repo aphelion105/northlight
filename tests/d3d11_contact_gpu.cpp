@@ -1945,9 +1945,13 @@ static void testWorldEmission(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Conta
     check(emission.init(dev),"World emission shaders");
     const char fixture[]=R"(
         Texture2D<float4> art:register(t0);
+        float4 trailingVS(uint i:SV_VertexID,uint instance:SV_InstanceID):SV_Position {
+            float2 uv=float2((i<<1)&2,i&2);
+            return float4(uv*float2(2,-2)+float2(-1,1),instance?.875:0,1);
+        }
         float4 main(float4 p:SV_Position):SV_Target {
             clip(p.x-4);
-            return float4(p.x>7?3.0:.5,.25,.125,.5)*art.Load(int3(0,0,0)).r;
+            return float4(p.x>7?3.0:.5,.25,.125,p.z==.875?0:.5)*art.Load(int3(0,0,0)).r;
         }
         struct Layers {float4 color:SV_Target0; float4 opacity:SV_Target1;};
         Layers mrt(float4 p:SV_Position) {Layers o; o.color=main(p); o.opacity=o.color; return o;}
@@ -1962,6 +1966,11 @@ static void testWorldEmission(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Conta
     code.Reset();
     check(SUCCEEDED(D3DCompile(fixture,sizeof fixture,nullptr,nullptr,nullptr,"mrt","ps_5_0",0,0,&code,nullptr)) &&
           SUCCEEDED(dev->CreatePixelShader(code->GetBufferPointer(),code->GetBufferSize(),nullptr,&withOpacity)),"World emitter opacity fixture shader");
+    ComPtr<ID3D11VertexShader> trailing;
+    check(SUCCEEDED(D3DCompile(fixture,sizeof fixture,nullptr,nullptr,nullptr,"trailingVS","vs_5_0",0,0,
+                               code.ReleaseAndGetAddressOf(),nullptr)) &&
+          SUCCEEDED(dev->CreateVertexShader(code->GetBufferPointer(),code->GetBufferSize(),nullptr,&trailing)),
+          "World emitter trailing transparent instance");
     Texture art;
     constexpr auto fmt=DXGI_FORMAT_R16G16B16A16_FLOAT;
     constexpr auto artFormat=DXGI_FORMAT_B8G8R8A8_UNORM;
@@ -1983,7 +1992,8 @@ static void testWorldEmission(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Conta
     const bool loaded=identity.catalog.read(file);
     DeleteFileW(file);
     check(loaded,"World emitter fixture catalog");
-    for (UINT samples:{1u,4u}) for (unsigned mode:{0u,1u,2u,3u,4u}) {
+    for (UINT samples:{1u,4u}) for (unsigned mode:{0u,1u,2u,3u,4u,5u,6u,7u,8u,9u,10u}) {
+        const bool over=mode>=1&&mode<=4;
         Texture color,resolve;
         check(color.create(dev,8,8,fmt,fmt,{samples,0},true) && resolve.create(dev,8,8,fmt,fmt,{1,0},false),"HDR emitter targets");
         D3D11_TEXTURE2D_DESC desc{}; color.texture->GetDesc(&desc);
@@ -1996,11 +2006,11 @@ static void testWorldEmission(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Conta
         check(SUCCEEDED(dev->CreateTexture2D(&desc,nullptr,&staging)),"HDR emitter readback texture");
         D3D11_BLEND_DESC bs{}; auto &rt=bs.RenderTarget[0];
         rt.BlendEnable=TRUE; rt.SrcBlend=mode==2?D3D11_BLEND_ONE:D3D11_BLEND_SRC_ALPHA;
-        rt.DestBlend=mode?D3D11_BLEND_INV_SRC_ALPHA:D3D11_BLEND_ONE;
+        rt.DestBlend=over?D3D11_BLEND_INV_SRC_ALPHA:D3D11_BLEND_ONE;
         rt.BlendOp=rt.BlendOpAlpha=D3D11_BLEND_OP_ADD;
-        rt.SrcBlendAlpha=mode>=3?D3D11_BLEND_SRC_ALPHA:D3D11_BLEND_ONE;
-        rt.DestBlendAlpha=mode?D3D11_BLEND_INV_SRC_ALPHA:D3D11_BLEND_ZERO;
-        rt.RenderTargetWriteMask=mode==3?7:D3D11_COLOR_WRITE_ENABLE_ALL;
+        rt.SrcBlendAlpha=(mode==3||mode==4)?D3D11_BLEND_SRC_ALPHA:D3D11_BLEND_ONE;
+        rt.DestBlendAlpha=over?D3D11_BLEND_INV_SRC_ALPHA:mode==7?D3D11_BLEND_ONE:D3D11_BLEND_ZERO;
+        rt.RenderTargetWriteMask=(mode==3||mode==6)?7:D3D11_COLOR_WRITE_ENABLE_ALL;
         ComPtr<ID3D11BlendState> blend;
         check(SUCCEEDED(dev->CreateBlendState(&bs,&blend)),"HDR emitter native blend state");
         D3D11_DEPTH_STENCIL_DESC depthState{};
@@ -2009,7 +2019,7 @@ static void testWorldEmission(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Conta
         check(SUCCEEDED(dev->CreateDepthStencilState(&depthState,&readOnly)),"HDR emitter read-only scene depth");
         const float background[]={.125f,.125f,.125f,.375f};
         ctx->ClearRenderTargetView(color.rtv.Get(),background); ctx->ClearDepthStencilView(dsv.Get(),D3D11_CLEAR_DEPTH,1,0);
-        ctx->VSSetShader(renderer.vs.Get(),nullptr,0); ctx->PSSetShader(native.Get(),nullptr,0);
+        ctx->VSSetShader(mode>=9?trailing.Get():renderer.vs.Get(),nullptr,0); ctx->PSSetShader(native.Get(),nullptr,0);
         ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         D3D11_VIEWPORT viewport{0,0,8,8,0,1}; ctx->RSSetViewports(1,&viewport);
         ctx->OMSetRenderTargets(1,color.rtv.GetAddressOf(),dsv.Get()); ctx->OMSetBlendState(blend.Get(),nullptr,5);
@@ -2022,7 +2032,7 @@ static void testWorldEmission(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Conta
             check(!emission.draw(dev,ctx,renderer,color.rtv.Get(),dsv.Get(),identity,sampled,triangle),"HDR squared alpha requires exact opacity program");
             ctx->PSSetConstantBuffers(13,1,renderer.constants.GetAddressOf());
         }
-        const auto opacity=[&] { return withOpacity.Get(); };
+        const auto opacity=[&] { return (mode==8||mode==9)?nullptr:withOpacity.Get(); };
         check(emission.draw(dev,ctx,renderer,color.rtv.Get(),dsv.Get(),identity,sampled,triangle,opacity),"Catalogued world emission capture");
         ComPtr<ID3D11PixelShader> restored; ComPtr<ID3D11BlendState> restoredBlend; UINT mask=0;
         ctx->PSGetShader(&restored,nullptr,nullptr); ctx->OMGetBlendState(&restoredBlend,nullptr,&mask);
@@ -2044,16 +2054,18 @@ static void testWorldEmission(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Conta
         const float measured=channel(6,0), alpha=channel(6,3), cutout=channel(2,0);
         const float hot=channel(7,0), hotAlpha=channel(7,3);
         ctx->Unmap(staging.Get(),0);
-        const float weighted=mode==2?.75f:mode?.375f:.25f;
-        const float opacityWeight=mode?.75f:1.f;
+        const float weighted=mode==2?.75f:over?.375f:mode&&mode<9?.5f:.25f;
+        const float opacityWeight=over?.75f:mode&&mode<10?1.f:.5f;
         const float emitter=std::pow((weighted/opacityWeight+.055f)/1.055f,2.4f);
         const float t=std::clamp(2*emitter-1,0.f,1.f);
-        const float linear=std::pow((.125f+.055f)/1.055f,2.4f)*(mode?.25f:1)+emitter*(1+2*t*t*(3-2*t))*opacityWeight;
+        const float linear=std::pow((.125f+.055f)/1.055f,2.4f)*(over?.25f:1)+emitter*(1+2*t*t*(3-2*t))*opacityWeight;
         const float encoded=1.055f*std::pow(linear,1/2.4f)-.055f;
         const float expected=samples==4?(encoded+.125f)*.5f:encoded;
-        const float coveredAlpha=mode==4?.46875f:mode==3?.375f:mode?.84375f:.5f;
+        const float coveredAlpha=mode==4?.46875f:(mode==3||mode==6)?.375f:over?.84375f:mode==7?1.375f:mode>=9?0.f:.5f;
         const float expectedAlpha=samples==4?(coveredAlpha+.375f)*.5f:coveredAlpha;
-        const char *names[]={"additive","straight alpha","premultiplied","RGB-only straight alpha","stock straight alpha"};
+        const char *names[]={"additive","straight alpha","premultiplied","RGB-only straight alpha","stock straight alpha",
+                             "overlapping additive","RGB-only additive","additive alpha sum",
+                             "native additive delta","native trailing zero","MRT trailing zero"};
         std::printf("World HDR %s emission %ux MSAA: %.4f, alpha %.4f, cutout %.4f\n",names[mode],samples,measured,alpha,cutout);
         check((samples>1 || hot>1) && hotAlpha==expectedAlpha,"Hot core retains HDR and native opacity");
         check(std::abs(measured-expected)<.002f && alpha==expectedAlpha && cutout==.125f,
@@ -2086,6 +2098,9 @@ static void testSpellFog(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx) {
     rt.RenderTargetWriteMask=D3D11_COLOR_WRITE_ENABLE_ALL;
     ComPtr<ID3D11BlendState> blend;
     check(SUCCEEDED(dev->CreateBlendState(&bs,&blend)),"SpellFog alpha blend");
+    ComPtr<ID3D11BlendState> premultiplied;
+    rt.SrcBlend=D3D11_BLEND_ONE;
+    check(SUCCEEDED(dev->CreateBlendState(&bs,&premultiplied)),"SpellFog premultiplied blend");
     D3D11_DEPTH_STENCIL_DESC zs{}; zs.DepthEnable=TRUE; zs.DepthWriteMask=D3D11_DEPTH_WRITE_MASK_ZERO; zs.DepthFunc=D3D11_COMPARISON_LESS_EQUAL;
     ComPtr<ID3D11DepthStencilState> readOnly;
     check(SUCCEEDED(dev->CreateDepthStencilState(&zs,&readOnly)),"SpellFog read-only depth state");
@@ -2096,7 +2111,7 @@ static void testSpellFog(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx) {
         ctx->ClearState(); f.clear();
         const auto clear=f.pixel(0,2);
         ctx->ClearDepthStencilView(f.depth.Get(),D3D11_CLEAR_DEPTH,opaqueDepth,0);
-        ctx->OMSetRenderTargets(1,f.scene.rtv.GetAddressOf(),f.depth.Get()); ctx->OMSetBlendState(blend.Get(),nullptr,~0u);
+        ctx->OMSetRenderTargets(1,f.scene.rtv.GetAddressOf(),f.depth.Get()); ctx->OMSetBlendState(source==3?premultiplied.Get():blend.Get(),nullptr,~0u);
         D3D11_VIEWPORT vp{0,0,4,4,0,1}; ctx->RSSetViewports(1,&vp);
         check(!fog.admission(ctx,f.scene.rtv.Get(),f.depth.Get(),f.screen[3]),"SpellFog rejects writable depth");
         ctx->OMSetDepthStencilState(readOnly.Get(),0);
@@ -2107,14 +2122,14 @@ static void testSpellFog(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx) {
         ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         {
             SpellFog::Binding binding;
-            check(mode==2 && fog.bind(dev,ctx,variant,mode,binding,source),"SpellFog admitted straight-alpha draw");
+            check(mode==(source==3?1u:2u) && fog.bind(dev,ctx,variant,mode,binding,source),"SpellFog admitted the native blend");
             ctx->Draw(3,0);
         }
         ComPtr<ID3D11PixelShader> restored; ctx->PSGetShader(&restored,nullptr,nullptr);
         check(!restored,"SpellFog native pixel shader restored");
         ctx->ClearState();
         check(f.pixel(0,2)==clear,"SpellFog retains native clip");
-        return f.pixel(2,2);
+        return f.pixel(source==3?3:2,2);
     };
     const auto nearby=measure(6,1),distant=measure(96,1),occluded=measure(96,.25f);
     std::printf("SpellFog native straight alpha: near RGB %d/%d/%d, far RGB %d/%d/%d\n",
@@ -2122,6 +2137,9 @@ static void testSpellFog(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx) {
     check(nearby[0]>150 && distant[0]<nearby[0]-24 && distant[1]>nearby[1]+11 && std::abs(occluded[0]-128)<=1,
           "SpellFog fragment depth, in-scatter and opaque occlusion");
     fog.hasHdr=true;
+    const auto pure=measure(6,1,3);
+    check(pure[0]>220 && pure[3]==nearby[3] && measure(96,.25f,3)==occluded,
+          "Premultiplied zero-alpha light survives while preserving native depth and alpha");
     const auto flame=measure(6,1,2),veiled=measure(96,1,2);
     check(flame[0]>nearby[0]+4 && flame[3]==nearby[3] && veiled[0]<flame[0] &&
           measure(96,.25f,2)==occluded && measure(6,1,1)==nearby && measure(6,1)==nearby,

@@ -108,8 +108,8 @@ alpha tests, depth and UI coverage outside the RGB transfer.
 | Path | How the scene retains highlights |
 | --- | --- |
 | D3D9, D3D9Ex and DXVK | Use a private blendable FP16 scene when the device, swap effect and sample count support it. Mirror reads to the logical game surface on demand. A legacy write, destination-alpha blend or hardware sRGB write can switch back to that surface. |
-| D3D11 | Use the FP16 back buffer and restore a cached game target after a flip only if DXGI unbound it. The material cache pairs unclamped native vertex shaders with their receiver-normal variants. |
-| Source-linked Vulkan | Translate the native lighting instruction with an HDR flag and preserve the original alpha. Resolve legacy translucent draws with bounded colour and transmission in FP16. |
+| D3D11 | Use the FP16 back buffer and restore a cached game target after a flip only if DXGI unbound it. The material cache pairs unclamped native vertex shaders with their receiver-normal variants. For additive replay, use the captured opacity sum to unassociate the source before applying the emission curve. Preserve native alpha separately. |
+| Source-linked Vulkan | Translate the native lighting instruction with an HDR flag and preserve the original alpha. Keep a second FP16 colour attachment for linear emission during legacy translucency. Ordinary opacity attenuates that attachment and modulation tints it. Merge it with the original colour once. Use bounded colour and transmission when split emission is unavailable. |
 | Stock Vulkan layer | Reconstruct visible native lighting in private depth-equal passes and check the reference against the final stock pixel. Keep uncertain pixels and unsupported shaders on the stock path. Carry the effects through FP16, then return an encoded copy to the client before UI. |
 
 `shaders/hdr_emission.hlsli` defines the response of verified hot emitters.

@@ -1,7 +1,7 @@
 // Offscreen HDR boundary proof. Native water also uses its fullscreen pipeline, bindings and FP16 readback.
 struct StockHdrFixture {
     enum Target { Linear, Graded, Interface, Present, Additive, TargetCount };
-    enum Draw { Decode, Emission, Grade, Copy, Transmission, Ui, Panel, Composite, DrawCount };
+    enum Draw { Decode, Emission, Grade, Copy, Transmission, Ui, Panel, Composite, AddLight, OverLight, TintLight, DrawCount };
     struct Image {
         VkImage image{};
         VkImageView view{};
@@ -11,7 +11,9 @@ struct StockHdrFixture {
     struct Buffer { VkBuffer buffer{}; VkDeviceMemory memory{}; };
 
     VkDevice device{};
-    VkRenderPass fp16{}, bgra{};
+    VkRenderPass fp16{}, bgra{}, dual{};
+    VkFramebuffer dualFrame{};
+    bool split = false;
     VkSampler sampler{};
     VkDescriptorSetLayout bindings{};
     VkDescriptorPool pool{};
@@ -42,18 +44,21 @@ struct StockHdrFixture {
         return 0;
     }
 
-    int renderPass(VkRenderPass& pass, VkFormat format) const {
+    int renderPass(VkRenderPass& pass, VkFormat format, bool pair = false) const {
         const VkAttachmentDescription colour{0, format, VK_SAMPLE_COUNT_1_BIT, VK_ATTACHMENT_LOAD_OP_DONT_CARE,
             VK_ATTACHMENT_STORE_OP_STORE, VK_ATTACHMENT_LOAD_OP_DONT_CARE, VK_ATTACHMENT_STORE_OP_DONT_CARE,
             VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-        const VkAttachmentReference ref{0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
+        VkAttachmentDescription attachments[] = {colour, colour};
+        if (pair) attachments[0].loadOp = attachments[1].loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+        const VkAttachmentReference refs[] = {{0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL},
+                                              {1, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL}};
         VkSubpassDescription sub{};
         sub.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
-        sub.colorAttachmentCount = 1;
-        sub.pColorAttachments = &ref;
+        sub.colorAttachmentCount = pair ? 2 : 1;
+        sub.pColorAttachments = refs;
         const VkSubpassDependency visible{0, VK_SUBPASS_EXTERNAL, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
             VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT, 0};
-        const VkRenderPassCreateInfo info{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO, nullptr, 0, 1, &colour,
+        const VkRenderPassCreateInfo info{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO, nullptr, 0, sub.colorAttachmentCount, attachments,
                                           1, &sub, 1, &visible};
         VKCHECK(vkCreateRenderPass(device, &info, nullptr, &pass));
         return 0;
@@ -101,8 +106,9 @@ struct StockHdrFixture {
         VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
         ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
         VkPipelineColorBlendStateCreateInfo cb{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
-        cb.attachmentCount = 1;
-        cb.pAttachments = &blend;
+        const VkPipelineColorBlendAttachmentState blends[] = {blend, blend};
+        cb.attachmentCount = pass == dual ? 2 : 1;
+        cb.pAttachments = blends;
         VkGraphicsPipelineCreateInfo info{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
         info.stageCount = 2; info.pStages = stages; info.pVertexInputState = &vi; info.pInputAssemblyState = &ia;
         info.pViewportState = &vp; info.pRasterizationState = &rs; info.pMultisampleState = &ms;
@@ -176,7 +182,8 @@ struct StockHdrFixture {
     int create(VkDevice vk, const char* directory, VkImageView stock, MakeImage image, const char* reference) {
         device = vk;
         if (renderPass(fp16, VK_FORMAT_R16G16B16A16_SFLOAT) || renderPass(bgra, VK_FORMAT_B8G8R8A8_UNORM)) return 1;
-        if (!std::strcmp(reference, "legacy")) mode = LegacyLayer;
+        split = !std::strcmp(reference, "legacy-emission");
+        if (split || !std::strcmp(reference, "legacy")) mode = LegacyLayer;
         for (unsigned i = 0; i < TargetCount; ++i)
             if (createTarget(i, image)) return 1;
         if (createBindings(5, 4)) return 1;
@@ -199,6 +206,14 @@ struct StockHdrFixture {
             views[3][0] = targets[Interface].view;
             views[3][1] = mode == StockResolve ? targets[Linear].view : stock;
             views[3][2] = targets[Graded].view;
+        }
+        if (split) {
+            views[3][0] = targets[Interface].view;
+            views[3][1] = targets[Additive].view;
+            if (renderPass(dual, VK_FORMAT_R16G16B16A16_SFLOAT, true)) return 1;
+            const VkFramebufferCreateInfo info{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO, nullptr, 0,
+                                               dual, 2, views[3], W, H, 1};
+            VKCHECK(vkCreateFramebuffer(device, &info, nullptr, &dualFrame));
         }
         for (unsigned i = 0; i < 4; ++i) {
             float rows[256][4]{};
@@ -226,6 +241,18 @@ struct StockHdrFixture {
         transmission.colorWriteMask = VK_COLOR_COMPONENT_A_BIT;
         const VkPipelineColorBlendAttachmentState ui{VK_TRUE, VK_BLEND_FACTOR_SRC_ALPHA, VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
             VK_BLEND_OP_ADD, VK_BLEND_FACTOR_ZERO, VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA, VK_BLEND_OP_ADD, 0xf};
+        if (split) {
+            auto add = emission, tint = emission, over = ui;
+            add.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+            tint.srcColorBlendFactor = VK_BLEND_FACTOR_DST_COLOR;
+            tint.dstColorBlendFactor = VK_BLEND_FACTOR_ZERO;
+            over.colorWriteMask = 7;
+            return pipeline(AddLight, directory, "hdr_layer.frag.spv", true, dual, add) ||
+                   pipeline(OverLight, directory, "hdr_layer.frag.spv", true, dual, over) ||
+                   pipeline(TintLight, directory, "hdr_layer.frag.spv", true, dual, tint) ||
+                   pipeline(Composite, directory, "hdr_legacy_emission.frag.spv", false, fp16, replace) ||
+                   buffer(readback, W * H * 8, VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+        }
         const auto layerPass = mode == LegacyLayer ? fp16 : bgra;
         const char* proxy = mode == LegacyLayer ? "hdr_legacy_prepare.frag.spv" :
                             mode == StockResolve ? "stock_hdr_resolve.frag.spv" : "hdr_copy.frag.spv";
@@ -261,7 +288,25 @@ struct StockHdrFixture {
         vkCmdDraw(cb, 4, 1, 0, 0);
     }
 
-    void record(VkCommandBuffer cb) const {
+    void recordLegacyEmission(VkCommandBuffer cb) const {
+        VkClearValue clears[2]{};
+        clears[0].color = {{3.f, 1.f, .25f, .375f}};
+        const VkRenderPassBeginInfo pass{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO, nullptr,
+            dual, dualFrame, {{0, 0}, {W, H}}, 2, clears};
+        vkCmdBeginRenderPass(cb, &pass, VK_SUBPASS_CONTENTS_INLINE);
+        // From left to right: direct, two half-strength draws, alpha over,
+        // black modulation before a dim spark, and an untouched control.
+        geometry(cb, AddLight, {{-1, -1, -.6f, 1}, {1, 1, 1, 1}, .5f});
+        for (int i = 0; i < 2; ++i)
+            geometry(cb, AddLight, {{-.6f, -1, -.2f, 1}, {1, 1, 1, .5f}, .5f});
+        geometry(cb, AddLight, {{-.2f, -1, .6f, 1}, {1, 1, 1, 1}, .5f});
+        geometry(cb, OverLight, {{-.2f, -1, .2f, 1}, {0, 0, 0, .5f}, .1f});
+        geometry(cb, TintLight, {{.2f, -1, .6f, 1}, {0, 0, 0, 1}, .9f});
+        geometry(cb, AddLight, {{.2f, -1, .6f, 1}, {.5f, .5f, .5f, 1}, .5f});
+        vkCmdEndRenderPass(cb);
+    }
+
+    void recordWorld(VkCommandBuffer cb) const {
         const VkMemoryBarrier stock{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
                                     VK_ACCESS_SHADER_READ_BIT};
         vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
@@ -334,6 +379,11 @@ struct StockHdrFixture {
         if (mode == NativeUi || mode == StockWorld || mode == StockMenu)
             geometry(cb, Panel, {{-.38f, -.25f, -.22f, .25f}, {0.f, 0.f, 0.f, .5f}, 0.f});
         vkCmdEndRenderPass(cb);
+    }
+
+    void record(VkCommandBuffer cb) const {
+        if (split) recordLegacyEmission(cb);
+        else recordWorld(cb);
         begin(cb, Present);
         fullscreen(cb, Composite, 3);
         vkCmdEndRenderPass(cb);
@@ -368,6 +418,8 @@ struct StockHdrFixture {
 
     ~StockHdrFixture() {
         if (!device) return;
+        vkDestroyFramebuffer(device, dualFrame, nullptr);
+        vkDestroyRenderPass(device, dual, nullptr);
         for (auto pipeline : pipelines) vkDestroyPipeline(device, pipeline, nullptr);
         vkDestroyPipelineLayout(device, layout, nullptr);
         vkDestroyDescriptorPool(device, pool, nullptr);

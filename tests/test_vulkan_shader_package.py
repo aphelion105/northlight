@@ -44,9 +44,10 @@ with tempfile.TemporaryDirectory(prefix="vulkan-package-", dir=fp.output_dir()) 
         records.append(f"record {md5} pixel ps_3_0 pixel/{md5}.spv\n{kind} pixel/relief.spv\n"
                        "geometry pixel/a.spv pixel/b.spv\nmodel_normal base")
         modules.update((f"pixel/{md5}.spv", f"pixel/{md5}-model-normal.spv"))
-    records[-1] += "\nspell_fog pixel/fog.spv\ncanopy pixel/canopy.spv\nmodel_normal canopy\nmodel_normal geometry"
+    records[-1] += "\nhdr_emission\nspell_fog pixel/fog.spv\ncanopy pixel/canopy.spv\nmodel_normal canopy\nmodel_normal geometry"
     modules.update((f"pixel/{md5}-canopy-model-normal.spv", f"pixel/{md5}-relief-model-normal.spv",
                     f"pixel/{md5}-model-normal-tesc.spv", f"pixel/{md5}-model-normal-tese.spv"))
+    modules.update((f"pixel/{md5}-emission.spv", f"pixel/{md5}-spell-emission.spv"))
     records[-4] += "\nrelief_normals"
     records[-3] += "\nflag terrain_shadow"
     manifest.write_text("\n\n".join(records), encoding="utf-8")
@@ -55,6 +56,16 @@ with tempfile.TemporaryDirectory(prefix="vulkan-package-", dir=fp.output_dir()) 
     for module in modules:
         (root / module).write_bytes(b"\x03\x02\x23\x07" + b"\0" * 16)
     assert package.validate_package(root) == modules
+    for suffix in ("emission", "spell-emission"):
+        variant = root / f"pixel/{md5}-{suffix}.spv"
+        contents = variant.read_bytes()
+        variant.unlink()
+        rejected(root, f"Missing or truncated Vulkan module: pixel/{variant.name}")
+        variant.write_bytes(contents)
+    valid = manifest.read_text(encoding="utf-8")
+    manifest.write_text(valid.replace("hdr_emission", "hdr_emission bad"), encoding="utf-8")
+    rejected(root, "Invalid HDR emission marker")
+    manifest.write_text(valid, encoding="utf-8")
 
     manifest.write_text("\n\n".join(records).replace("\nflag terrain_shadow", ""), encoding="utf-8")
     rejected(root, "terrain_shadow")

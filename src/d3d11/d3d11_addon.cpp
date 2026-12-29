@@ -2674,7 +2674,7 @@ bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
         }
     }
     const auto opacity=[&]()->ID3D11PixelShader * {
-        if (!s->spellGeometry || !s->boundSpellFog || !s->spellFog->hasOpacity) return nullptr;
+        if (!s->spellGeometry || !s->boundSpellFog || !s->spellFog || !s->spellFog->hasOpacity) return nullptr;
         return s->spellFog->pixel(s->device.Get(),*s->boundSpellFog);
     };
     HdrVertexBinding hdrVertex;
@@ -2685,8 +2685,8 @@ bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
         return true;
     }
     bool nativeSquaredDraw=false;
-    if (s->hdr && frame.hasScene && !frame.lensChecked && !s->settings.debug && call.count && call.instances &&
-        s->hdr->emission.draw(s->device.Get(),s->context.Get(),s->contact,frame.color.Get(),frame.depth.Get(),s->textureIdentity,s->sampledTextures,call,
+    if (s->hdr && frame.hasScene && !frame.lensChecked && !s->settings.debug && s->particleQueries.empty() &&
+        call.count && call.instances && s->hdr->emission.draw(s->device.Get(),s->context.Get(),s->contact,frame.color.Get(),frame.depth.Get(),s->textureIdentity,s->sampledTextures,call,
                              opacity,&nativeSquaredDraw)) {
         if (!s->reportedHdrEmission) log::message(log::level::info,"Northlight D3D11 HDR world emission");
         if (nativeSquaredDraw && !s->reportedHdrSquaredEmission) {

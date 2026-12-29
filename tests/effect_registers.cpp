@@ -3,6 +3,7 @@
 // Projection and WorldCamera (wowdecomp patch, VulkanEffects.cpp) and the D3D9 proxy's setScreenCamera
 // (src/world/world_frame_constants.inl). Built and run by tests/test_effect_registers.py.
 #include "effect_registers.h"
+#include "hdr_pipeline.h"
 #include "atmosphere_parameters.h"
 #include "color_transfer.h"
 #include "directional_shadow_parameters.h"
@@ -219,6 +220,30 @@ static void underwater(){
 }
 
 static void hdrTransport(){
+    namespace H=NorthlightHdrSettingsContract;
+    namespace P=NorthlightHdrPipeline;
+    auto values=H::defaults();
+    P::Controls controls(values);
+    CHECK(controls.deband && controls.lightBoost==1.f && controls.legacyExpansion==0.f);
+    values[H::Enabled]=1;values[H::LightBoost]=1.5f;values[H::LegacyExpansion]=.75f;values[H::BloomStrength]=.5f;
+    controls.apply(values);
+    CHECK(controls.requested && controls.lightBoost==1.5f && controls.legacyExpansion==.75f);
+    const auto output=H::outputNits(values,1000);
+    float rows[4][4]{};
+    for(bool blur:{false,true}){
+        P::presentation(controls,output,false,blur,{},3840,2160,rows);
+        CHECK(rows[3][0]==1.f/3840 && rows[3][1]==1.f/2160);
+        CHECK(rows[3][2]==1 && rows[3][3]==float(blur));
+        CHECK(rows[1][3]==(blur?.5f:0.f));
+    }
+    values[H::Deband]=0;
+    controls.apply(values);
+    P::presentation(controls,output,false,true,{},3840,2160,rows);
+    CHECK(rows[3][2]==0 && rows[3][3]==0);
+    values[H::Deband]=1;controls.apply(values);
+    P::presentation(controls,output,false,true,{},0,0,rows);
+    CHECK(rows[3][0]==0 && rows[3][1]==0 && rows[3][2]==0 && rows[3][3]==0);
+
     namespace A=NorthlightAtmosphere;
     CHECK(A::scatterCeiling(false)==.38f);
     CHECK(A::scatterCeiling(true)>32.f);

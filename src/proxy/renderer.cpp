@@ -980,7 +980,9 @@ private:
     }
     HRESULT hdrLogicalCopy(const char* operation,IDirect3DSurface9* source,IDirect3DSurface9* destination){
         if(!hdr.active||(source!=hdrLegacyBack&&destination!=hdrLegacyBack))return S_OK;
-        if(!hdrUiPhase)return hdrMirrorWorld(destination==hdrLegacyBack);
+        // Preserve the untouched region. Failed copies must not change the
+        // physical draw target or disqualify an otherwise valid UI resolve.
+        if(!hdrUiPhase)return hdrMirrorWorld(false);
         // Most frames never read the logical SDR image after UI begins. Retain
         // its exact pre-grade contents on demand, including before partial writes.
         if(!hdrLegacySynced){
@@ -988,12 +990,15 @@ private:
             const HRESULT hr=hdrFrame.mirrorLegacy(ext,hdrLegacyBack,&stateBlocks);
             if(ownScene)ext->EndScene();if(FAILED(hr))return hr;hdrLegacySynced=true;
         }
-        if(destination==hdrLegacyBack){
-            hdrUiLegacyEdited=true;
-            if(hdrEncoded.surface())hdrLegacyWrite=true;
-        }
         if(diagnostics()&&++hdrLogicalCopies<=8)logf("HDR logical copy after UI frame=%u operation=%s readLegacy=%u writeLegacy=%u count=%u",frame,operation,unsigned(source==hdrLegacyBack),unsigned(destination==hdrLegacyBack),hdrLogicalCopies);
         return S_OK;
+    }
+    HRESULT hdrCopyResult(HRESULT result,IDirect3DSurface9* destination){
+        if(SUCCEEDED(result)&&destination&&destination==hdrLegacyBack){
+            const HRESULT written=hdrLegacyWritten();
+            if(FAILED(written))return written;
+        }
+        return result;
     }
     void hdrBoundaryLog(const char* boundary,unsigned boundaryFrame,bool effectsApplied,bool worldSeen){
         if(hdrBoundaryLogs<12||(hdrBoundaryLogs<64&&hdrLastBoundary!=boundary)){
@@ -4772,7 +4777,7 @@ public:
         return hr;
     }
     HRESULT STDMETHODCALLTYPE CreateDepthStencilSurface(UINT Width, UINT Height, D3DFORMAT Format, D3DMULTISAMPLE_TYPE MultiSample, DWORD MultisampleQuality, WINBOOL Discard, IDirect3DSurface9** ppSurface, HANDLE* pSharedHandle) override{Guard mirrorLock(mirrorState.gate);{const D3DFORMAT upgraded=D3DFORMAT(NorthlightStream::upgradedDepthFormat(unsigned(Format)));if(upgraded!=Format){Format=upgraded;static bool logged=false;if(!logged){logged=true;logf("NAMEMASK depth upgraded D24X8->D24S8 where=CreateDepthStencilSurface");}}} /* 0.3.212 (task 32): depthUpgrade is set only with NameMask on, as on the StreamDevice path */HRESULT hr=ext->CreateDepthStencilSurface(Width, Height, Format, MultiSample, MultisampleQuality, Discard, ppSurface, pSharedHandle);if(SUCCEEDED(hr)){mirrorResources.wrap(ppSurface);}return hr;}
-    HRESULT STDMETHODCALLTYPE UpdateSurface(IDirect3DSurface9 *src_surface, const RECT *src_rect, IDirect3DSurface9 *dst_surface, const POINT *dst_point) override{Guard mirrorLock(mirrorState.gate);if(autoBump)autoBump->beforeDepthChange();rainMrtUnbind(); /* 0.3.202 (rain mask MRT) */IDirect3DSurface9* rawSource=mirrorResources.unwrap(src_surface);IDirect3DSurface9* rawDestination=mirrorResources.unwrap(dst_surface);const bool clearHybridNormals=modelNormals&&modelNormals->nativeSurfaceWrite(rawDestination);const HRESULT sync=hdrLogicalCopy("UpdateSurface",rawSource,rawDestination);if(FAILED(sync)){return sync;}if(rawDestination&&rawDestination==worldDepth)earlyCrowd.invalidate();if(spellOn)spellCopy(rawSource,rawDestination);const HRESULT result=ext->UpdateSurface(rawSource,src_rect,rawDestination,dst_point);NorthlightMaterialHeight::copiedSurface(rawSource,src_rect,rawDestination,dst_point,SUCCEEDED(result));if(SUCCEEDED(result)){if(clearHybridNormals)modelNormals->clearHybridDepthCopy();effectCoverage.colorWrite(rawDestination);skyLayers.colorWrite(reinterpret_cast<std::uintptr_t>(rawDestination));}return result;}
+    HRESULT STDMETHODCALLTYPE UpdateSurface(IDirect3DSurface9 *src_surface, const RECT *src_rect, IDirect3DSurface9 *dst_surface, const POINT *dst_point) override{Guard mirrorLock(mirrorState.gate);if(autoBump)autoBump->beforeDepthChange();rainMrtUnbind(); /* 0.3.202 (rain mask MRT) */IDirect3DSurface9* rawSource=mirrorResources.unwrap(src_surface);IDirect3DSurface9* rawDestination=mirrorResources.unwrap(dst_surface);const bool clearHybridNormals=modelNormals&&modelNormals->nativeSurfaceWrite(rawDestination);const HRESULT sync=hdrLogicalCopy("UpdateSurface",rawSource,rawDestination);if(FAILED(sync)){return sync;}if(rawDestination&&rawDestination==worldDepth)earlyCrowd.invalidate();if(spellOn)spellCopy(rawSource,rawDestination);const HRESULT result=ext->UpdateSurface(rawSource,src_rect,rawDestination,dst_point);NorthlightMaterialHeight::copiedSurface(rawSource,src_rect,rawDestination,dst_point,SUCCEEDED(result));if(SUCCEEDED(result)){if(clearHybridNormals)modelNormals->clearHybridDepthCopy();effectCoverage.colorWrite(rawDestination);skyLayers.colorWrite(reinterpret_cast<std::uintptr_t>(rawDestination));}return hdrCopyResult(result,rawDestination);}
     HRESULT STDMETHODCALLTYPE UpdateTexture(IDirect3DBaseTexture9* pSourceTexture, IDirect3DBaseTexture9* pDestinationTexture) override{Guard mirrorLock(mirrorState.gate);if(autoBump)autoBump->beforeDepthChange();rainMrtUnbind(); /* 0.3.202 (rain mask MRT) */IDirect3DBaseTexture9* rawDestination=mirrorResources.unwrap(pDestinationTexture);if(spellOn)spellTextureWrite(static_cast<void*>(rawDestination));auto* rawSource=mirrorResources.unwrap(pSourceTexture);const HRESULT result=ext->UpdateTexture(rawSource,rawDestination);NorthlightMaterialHeight::copiedTexture(rawSource,rawDestination,SUCCEEDED(result));return result;}
     HRESULT STDMETHODCALLTYPE GetRenderTargetData(IDirect3DSurface9* pRenderTarget, IDirect3DSurface9* pDestSurface) override{Guard mirrorLock(mirrorState.gate);rainMrtUnbind(); /* 0.3.202 (rain mask MRT) */IDirect3DSurface9* rawSource=mirrorResources.unwrap(pRenderTarget);IDirect3DSurface9* rawDestination=mirrorResources.unwrap(pDestSurface);
         // Explicit FP16 captures return linear scRGB. A full-size CPU
@@ -4795,18 +4800,21 @@ public:
             if(FAILED(hr)){drop(resolved);return hr;}
             rawSource=resolved;
         }}
-        const HRESULT sync=hdrLogicalCopy("GetRenderTargetData",rawSource,rawDestination);if(FAILED(sync)){drop(resolved);return sync;}if(rawDestination&&rawDestination==worldDepth)earlyCrowd.invalidate();if(spellOn)spellCopy(rawSource,rawDestination);const HRESULT hr=ext->GetRenderTargetData(rawSource,rawDestination);drop(resolved);return hr;}
+        const HRESULT sync=hdrLogicalCopy("GetRenderTargetData",rawSource,rawDestination);if(FAILED(sync)){drop(resolved);return sync;}if(rawDestination&&rawDestination==worldDepth)earlyCrowd.invalidate();if(spellOn)spellCopy(rawSource,rawDestination);const HRESULT hr=ext->GetRenderTargetData(rawSource,rawDestination);drop(resolved);return hdrCopyResult(hr,rawDestination);}
     HRESULT STDMETHODCALLTYPE GetFrontBufferData(UINT iSwapChain, IDirect3DSurface9* pDestSurface) override{Guard mirrorLock(mirrorState.gate);return ext->GetFrontBufferData(iSwapChain, mirrorResources.unwrap(pDestSurface));}
     HRESULT STDMETHODCALLTYPE StretchRect(IDirect3DSurface9 *src_surface, const RECT *src_rect, IDirect3DSurface9 *dst_surface, const RECT *dst_rect, D3DTEXTUREFILTERTYPE filter) override{Guard mirrorLock(mirrorState.gate);if(autoBump)autoBump->beforeDepthChange();rainMrtUnbind(); /* 0.3.202 (rain mask MRT) */IDirect3DSurface9* rawSource=mirrorResources.unwrap(src_surface);IDirect3DSurface9* rawDestination=mirrorResources.unwrap(dst_surface);const bool clearHybridNormals=modelNormals&&modelNormals->nativeSurfaceWrite(rawDestination);
         // MSAA clients resolve screenshots to a lockable standalone RT.
-        if(!src_rect&&!dst_rect&&hdrScreenshot(rawSource)&&rawDestination&&mirrorResources.readableTarget(dst_surface)){
+        const auto whole=[&](const RECT* r){
+            return !r||(!r->left&&!r->top&&r->right==LONG(hdr.logical.BackBufferWidth)&&r->bottom==LONG(hdr.logical.BackBufferHeight));
+        };
+        if(hdrScreenshot(rawSource)&&rawDestination&&whole(src_rect)&&whole(dst_rect)&&mirrorResources.readableTarget(dst_surface)){
             D3DSURFACE_DESC desc{};
             if(SUCCEEDED(rawDestination->GetDesc(&desc))&&desc.Format==hdr.logical.BackBufferFormat&&
                desc.Width==hdr.logical.BackBufferWidth&&desc.Height==hdr.logical.BackBufferHeight&&
                desc.MultiSampleType==D3DMULTISAMPLE_NONE)return hdrResolveUi(rawDestination,true);
         }
-        const HRESULT sync=hdrLogicalCopy("StretchRect",rawSource,rawDestination);if(FAILED(sync)){return sync;}if(rawDestination&&rawDestination==worldDepth)earlyCrowd.invalidate();if(spellOn)spellCopy(rawSource,rawDestination);const HRESULT hr=ext->StretchRect(rawSource, src_rect, rawDestination, dst_rect, filter);if(SUCCEEDED(hr)){if(clearHybridNormals)modelNormals->clearHybridDepthCopy();effectCoverage.colorWrite(rawDestination);skyLayers.colorWrite(reinterpret_cast<std::uintptr_t>(rawDestination));}return hr;}
-    HRESULT STDMETHODCALLTYPE ColorFill(IDirect3DSurface9 *surface, const RECT *rect, D3DCOLOR color) override{Guard mirrorLock(mirrorState.gate);rainMrtUnbind(); /* 0.3.202 (rain mask MRT) */IDirect3DSurface9* rawSurface=mirrorResources.unwrap(surface);if(modelNormals)modelNormals->nativeSurfaceWrite(rawSurface);const HRESULT sync=hdrLogicalCopy("ColorFill",nullptr,rawSurface);if(FAILED(sync))return sync;if(spellOn)spellCopy(nullptr,rawSurface);const HRESULT hr=ext->ColorFill(rawSurface, rect, color);if(SUCCEEDED(hr)){effectCoverage.colorWrite(rawSurface);skyLayers.colorWrite(reinterpret_cast<std::uintptr_t>(rawSurface));}return hr;}
+        const HRESULT sync=hdrLogicalCopy("StretchRect",rawSource,rawDestination);if(FAILED(sync)){return sync;}if(rawDestination&&rawDestination==worldDepth)earlyCrowd.invalidate();if(spellOn)spellCopy(rawSource,rawDestination);const HRESULT hr=ext->StretchRect(rawSource, src_rect, rawDestination, dst_rect, filter);if(SUCCEEDED(hr)){if(clearHybridNormals)modelNormals->clearHybridDepthCopy();effectCoverage.colorWrite(rawDestination);skyLayers.colorWrite(reinterpret_cast<std::uintptr_t>(rawDestination));}return hdrCopyResult(hr,rawDestination);}
+    HRESULT STDMETHODCALLTYPE ColorFill(IDirect3DSurface9 *surface, const RECT *rect, D3DCOLOR color) override{Guard mirrorLock(mirrorState.gate);rainMrtUnbind(); /* 0.3.202 (rain mask MRT) */IDirect3DSurface9* rawSurface=mirrorResources.unwrap(surface);if(modelNormals)modelNormals->nativeSurfaceWrite(rawSurface);const HRESULT sync=hdrLogicalCopy("ColorFill",nullptr,rawSurface);if(FAILED(sync))return sync;if(spellOn)spellCopy(nullptr,rawSurface);const HRESULT hr=ext->ColorFill(rawSurface, rect, color);if(SUCCEEDED(hr)){effectCoverage.colorWrite(rawSurface);skyLayers.colorWrite(reinterpret_cast<std::uintptr_t>(rawSurface));}return hdrCopyResult(hr,rawSurface);}
     HRESULT STDMETHODCALLTYPE CreateOffscreenPlainSurface(UINT Width, UINT Height, D3DFORMAT Format, D3DPOOL Pool, IDirect3DSurface9** ppSurface, HANDLE* pSharedHandle) override{Guard mirrorLock(mirrorState.gate);HRESULT hr=ext->CreateOffscreenPlainSurface(Width, Height, Format, Pool, ppSurface, pSharedHandle);if(SUCCEEDED(hr)){mirrorResources.wrap(ppSurface);}return hr;}
     HRESULT STDMETHODCALLTYPE SetRenderTarget(DWORD RenderTargetIndex, IDirect3DSurface9* pRenderTarget) override{Guard mirrorLock(mirrorState.gate);rainMrtUnbind(); /* render target 1 (rain or water mask) never meets a target the game sets */if(autoBump)autoBump->beforeDepthChange();auto* target=mirrorResources.unwrap(pRenderTarget);if(hdr.active&&RenderTargetIndex==0&&target==hdrLegacyBack)target=hdrUiPhase?hdrPresentBack:hdrWorldBack();const HRESULT hr=ext->SetRenderTarget(RenderTargetIndex,target);if(SUCCEEDED(hr)&&RenderTargetIndex==0)skyLayers.targetSet(reinterpret_cast<std::uintptr_t>(target));return hr;}
     HRESULT STDMETHODCALLTYPE GetRenderTarget(DWORD RenderTargetIndex, IDirect3DSurface9** ppRenderTarget) override{Guard mirrorLock(mirrorState.gate);if(RenderTargetIndex&&!mirrorState.finishDeferredTargets())return E_FAIL;HRESULT hr=ext->GetRenderTarget(RenderTargetIndex, ppRenderTarget);if(SUCCEEDED(hr)&&ppRenderTarget&&*ppRenderTarget){if(hdr.active&&RenderTargetIndex==0&&(*ppRenderTarget==hdrPresentBack||*ppRenderTarget==hdrEncoded.surface())){(*ppRenderTarget)->Release();*ppRenderTarget=hdrLegacyBack;hdrLegacyBack->AddRef();}mirrorResources.wrap(ppRenderTarget);}return hr;}
@@ -5359,7 +5367,7 @@ public:
             if(!hdrEncoded.surface())hr=ext->SetRenderTarget(0,hdrLegacyBack);
             // The client requests LOCKABLE for single-sample modes. Keep
             // this contract on its real X8/A8 surface and resolve on demand.
-            mirrorResources.cpuSurface=hdrEncoded.surface()&&(hdr.logical.Flags&D3DPRESENTFLAG_LOCKABLE_BACKBUFFER)?hdrLegacyBack:nullptr;
+            mirrorResources.cpuSurface=(hdr.logical.Flags&D3DPRESENTFLAG_LOCKABLE_BACKBUFFER)?hdrLegacyBack:nullptr;
             mirrorResources.cpuAccess=[](IDirect3DDevice9* owner,IDirect3DSurface9* surface,bool written,bool readOnly){
                 auto* device=static_cast<Device*>(owner);
                 if(readOnly&&device->hdrScreenshot(surface)&&device->hdr.logical.SwapEffect==D3DSWAPEFFECT_DISCARD){
@@ -6484,6 +6492,7 @@ public:
             aoActorMask->invalidate(); // Unknown stencil clears cannot supply a depth-matched ownership mask.
         // Preserve client writes across Present, including the pixels outside a
         // partial viewport. Only a full clear makes those contents disposable.
+        bool resumeFloat=false;
         if(hdrLegacyWrite&&!hdrUiPhase&&hdrEncoded.surface()&&(flags&D3DCLEAR_TARGET)&&!mirrorState.recording){
             DWORD scissor=TRUE;D3DVIEWPORT9 vp{};D3DSURFACE_DESC desc{};RECT area{};
             if(SUCCEEDED(ext->GetRenderState(D3DRS_SCISSORTESTENABLE,&scissor))&&
@@ -6492,10 +6501,14 @@ public:
                (!n||(n==1&&rects&&rects->x1==0&&rects->y1==0&&rects->x2==LONG(vp.Width)&&rects->y2==LONG(vp.Height)))&&
                (!scissor||(SUCCEEDED(ext->GetScissorRect(&area))&&!area.left&&!area.top&&area.right==LONG(vp.Width)&&area.bottom==LONG(vp.Height)))&&
                hdrBackTarget()&&
-               SUCCEEDED(hdrBindBack(hdrEncoded.surface())))hdrLegacyWrite=false;
+               SUCCEEDED(hdrBindBack(hdrEncoded.surface())))resumeFloat=true;
         }
         if(spellOn)spellClear(flags); /* task 34 */
         const HRESULT hr=ext->Clear(n,rects,flags,color,z,stencil);
+        if(resumeFloat){
+            if(SUCCEEDED(hr))hdrLegacyWrite=false;
+            else hdrBindBack(hdrLegacyBack);
+        }
         if(SUCCEEDED(hr)&&clearHybridNormals)modelNormals->clearHybridRegion(n,rects);
         if(SUCCEEDED(hr)&&(flags&D3DCLEAR_TARGET)&&effectCoverage.active()){IDirect3DSurface9* target=nullptr;if(SUCCEEDED(ext->GetRenderTarget(0,&target))){effectCoverage.colorWrite(target);drop(target);}}
         if(SUCCEEDED(hr)&&(flags&D3DCLEAR_TARGET)){IDirect3DSurface9* target=nullptr;if(SUCCEEDED(ext->GetRenderTarget(0,&target))){skyLayers.colorWrite(reinterpret_cast<std::uintptr_t>(target));drop(target);}}

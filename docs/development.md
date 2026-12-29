@@ -1238,6 +1238,11 @@ python scripts/run_tests.py --suite gpu --strict --jobs 1
 python scripts/run_tests.py --suite packaging --strict
 ```
 
+The HDR smoke suite checks the shared settings contract, presentation rows
+and draw routing. To exercise transactional INI migration and preview workers
+after changing persistence, also run
+`python scripts/run_tests.py --agent --discard-passed test_settings_service.py`.
+
 On Windows, compilation and native/GPU execution run outside the restricted
 execution sandbox through the normal approval mechanism, as described in
 [AGENTS.md](../AGENTS.md). `--list` never probes or starts a compiler/device.

@@ -132,7 +132,8 @@ struct StockMaterialData {
                 // Record 2 has the star in a spare slot, or a ribbon with
                 // the wrong second sampler. It must remain exactly native.
                 const uint32_t base=60+3*i;
-                const uint32_t data[]={i&&!ribbon?3u:1u,i?(ribbon?3u:1u):2u,0,0,1,base,1,0};
+                const bool bound=std::getenv("NORTHLIGHT_TEST_SKY_BOUND")!=nullptr;
+                const uint32_t data[]={i&&!ribbon?3u:bound?0u:1u,i?(ribbon?3u:1u):bound?0u:2u,0,0,1,base,1,0};
                 std::memcpy(bytes+DrawOffset+(i+1)*160+128,data,sizeof data);
                 row(base,.5f,0,0,i&&!overlap?.5f:-.5f);row(base+1,0,1,0,0);row(base+2,0,0,1,0);
             }

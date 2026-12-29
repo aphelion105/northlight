@@ -2,7 +2,9 @@
 
 import argparse
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
+import os
 from pathlib import Path
 import re
 import shutil
@@ -43,6 +45,12 @@ def validate_package(directory):
             raise ValueError(f"Duplicate Vulkan shader record {md5}")
         hashes.add(md5)
         modules.add(path)
+        if rows["hdr_emission"]:
+            if kind != "pixel" or rows["hdr_emission"] != [[]]:
+                raise ValueError(f"Invalid HDR emission marker on {md5}")
+            modules.add(f"pixel/{md5}-emission.spv")
+            if rows["spell_fog"]:
+                modules.add(f"pixel/{md5}-spell-emission.spv")
         for key in (*relief, "canopy", "spell_fog", "geometry"):
             for paths in rows[key]:
                 modules.update(paths)
@@ -81,7 +89,23 @@ def validate_package(directory):
     return modules
 
 
-def build(engine, client, shaders, output, glslang):
+def compile_modules(glslang, plan, jobs):
+    """Compile each output once. Only the standalone translator needs disassembly."""
+    def compile_one(item):
+        output, (source, stage) = item
+        result = subprocess.run([str(glslang), "-V", "--target-env", "vulkan1.0", "--spirv-val",
+                                 "-S", stage, "-o", output, source], capture_output=True, text=True)
+        if result.returncode or not Path(output).is_file():
+            raise RuntimeError(f"Vulkan shader compilation failed for {source}\n{result.stdout}{result.stderr}")
+
+    if not plan:
+        raise RuntimeError("The Vulkan translator produced no shader modules")
+    with ThreadPoolExecutor(max_workers=jobs) as pool:
+        for _ in pool.map(compile_one, plan.items()):
+            pass
+
+
+def build(engine, client, shaders, output, glslang, jobs=None):
     if output.exists():
         raise FileExistsError(output)
     sys.path.insert(0, str(engine / "Tools" / "VulkanShaders"))
@@ -117,10 +141,12 @@ def build(engine, client, shaders, output, glslang):
         if shaders:
             validate_package(shaders)
             args += ["--names", ",".join(names)]
-        result = translate.main(args)
+        plan = {}
+        result = translate.main(args, compile_plan=plan)
         if result:
             raise RuntimeError(f"Retail glow translation failed ({result})")
 
+        compile_modules(glslang, plan, jobs if jobs is not None else min(6, os.cpu_count() or 1))
         expected = {hashlib.md5((patched / f"{name}.bin").read_bytes()).hexdigest() for name in names}
         manifest = (translated / "manifest.txt").read_text(encoding="utf-8")
         pixel_hashes = set(re.findall(r"^record ([0-9a-f]{32}) pixel ps_3_0 ", manifest, re.M))
@@ -154,6 +180,9 @@ if __name__ == "__main__":
     for flag in ("engine", "client", "out", "glslang"):
         parser.add_argument("--" + flag, type=Path, required=True)
     parser.add_argument("--shaders", type=Path, help="reuse an already validated full base shader set")
+    parser.add_argument("--jobs", type=int, help="parallel shader compilers (default up to six)")
     a = parser.parse_args()
+    if a.jobs is not None and a.jobs < 1:
+        parser.error("--jobs must be positive")
     build(a.engine.resolve(), a.client.resolve(), a.shaders.resolve() if a.shaders else None,
-          a.out.resolve(), a.glslang.resolve())
+          a.out.resolve(), a.glslang.resolve(), a.jobs)
