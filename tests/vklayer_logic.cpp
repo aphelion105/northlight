@@ -5,6 +5,7 @@
 #include "wall_upload_barriers.h"
 #include "ray_query_device.h"
 #include "probe_index.h"
+#include "gi_solve_pool.h"
 #include "effect_row_reuse.h"
 #include "shared_quality.h"
 #include "liquid_texture_identity.h"
@@ -4170,6 +4171,174 @@ static void probeIndex(){
     CHECK(nlvk::probeIndexBudget(memory)==plenty);
 }
 
+struct BatchIndex {nlvk::ProbeHitScene scene;};
+using BatchMailbox=nlvk::ProbeBatchMailbox<BatchIndex>;
+using BatchSchedule=nlvk::ProbeBatchSchedule<BatchIndex>;
+using BatchInput=std::shared_ptr<const nlvk::ProbeBatch<BatchIndex>>;
+
+// What the shader would answer, or a miss for every ray.
+static BatchMailbox::Results batchAnswers(const NorthlightGI::BVH& bvh,const nlvk::ProbeBatch<BatchIndex>& batch,bool wrong=false){
+    BatchMailbox::Results out;
+    for(const auto& ray:batch.input){
+        const NorthlightGI::Vec3 o{ray.origin[0],ray.origin[1],ray.origin[2]},d{ray.direction[0],ray.direction[1],ray.direction[2]};
+        const auto hit=wrong?NorthlightGI::RayHit{}:bvh.trace(o+batch.index->scene.centre,d,.0005f,ray.reach);
+        out.push_back({hit.hit?hit.triangle:nlvk::ProbeHitMiss,hit.distance});
+    }
+    return out;
+}
+
+static void probeBatchMailbox(){
+    BatchMailbox box;
+    BatchMailbox::Results results;
+    const auto batch=std::make_shared<const nlvk::ProbeBatch<BatchIndex>>();
+    CHECK(box.idle()&&!box.take()&&!box.collect(results));
+    box.finish({{1,1.f}});   // nobody took anything
+    CHECK(box.idle());
+    CHECK(box.offer(batch)&&!box.idle()&&!box.offer(batch)&&!box.collect(results));
+    CHECK(box.take()==batch&&!box.take()&&!box.offer(batch)&&!box.collect(results));
+    box.finish({{1,1.f}});
+    CHECK(!box.idle()&&!box.offer(batch));
+    CHECK(box.collect(results)==batch&&results.size()==1&&box.idle()&&!box.collect(results));
+    // Withdrawn while queued, while the GPU has it and once it is done.
+    CHECK(box.offer(batch));
+    box.withdraw();
+    CHECK(box.idle()&&!box.take());
+    CHECK(box.offer(batch)&&box.take());
+    box.withdraw();
+    CHECK(!box.idle()&&!box.offer(batch));
+    box.finish({{1,1.f}});
+    CHECK(box.idle()&&!box.collect(results));
+    CHECK(box.offer(batch)&&box.take());
+    box.finish({{1,1.f}});
+    CHECK(!box.idle());
+    box.withdraw();
+    CHECK(box.idle()&&!box.collect(results)&&batch.use_count()==1);
+}
+
+static void probeBatchSchedule(){
+    using namespace NorthlightGI;
+    constexpr unsigned Rays=16;
+    const auto bvh=indexScene(true,false);
+    const auto index=std::make_shared<BatchIndex>();
+    CHECK(nlvk::prepareProbeHitScene(bvh,index->scene));
+    Lighting l;
+    l.sunDirection={0,0,1};l.sunIrradiance={1,1,1};l.skyRadiance={.1f,.2f,.3f};
+    const auto light=prepareLighting(l);
+    const float reach=light.values().maxDistance;
+    const Vec3 camera{1,1,9},origin=probeWindowOrigin(camera);
+    const auto order=probeSolveOrder(camera);
+    CHECK(order.size()>2*nlvk::ProbeBatchProbes);
+    const auto keyAt=[&](unsigned at){ProbeGridKey key;CHECK(probeGridKey(probeWindowPosition(origin,order[at]),key));return key;};
+
+    struct Run {std::vector<ProbeAtlasEntry> atlas;BatchSchedule::Counts counts;};
+    // `gpu(cursor)` plays the queue owner before each group.
+    const auto run=[&](BatchMailbox& box,const std::shared_ptr<BatchIndex>& with,SolvePool* pool,uint64_t request,auto gpu){
+        ProbeRelightCache relight;ProbeVisibilityCache visibility;ProbeCache cache;
+        relight.configure(light,Rays);
+        BatchSchedule batches(box,{request,1,bvh,cache,relight,origin,order,Rays,reach});
+        StaticProbeSolve<ProbeRelightCache> solver{relight,visibility,bvh,light,Rays};
+        solver.firstHits=&batches.hits;solver.request=request;solver.geometry=1;
+        CHECK(solveProbePass(pool,cache,origin,order,solver,[&](unsigned cursor){gpu(cursor);if(cursor)batches.advance(cursor,with);return true;},
+                             [](Vec3){CHECK(false);},[](bool,bool){}));
+        return Run{cache.atlas(),batches.counts};
+    };
+    const auto same=[](const Run& a,const Run& b){
+        for(size_t i=0;i<a.atlas.size();++i){
+            const auto& x=a.atlas[i];const auto& y=b.atlas[i];
+            if(x.occupied!=y.occupied||!(x.key==y.key))return false;
+            if(x.occupied&&(x.probe.valid!=y.probe.valid||std::memcmp(x.probe.sh,y.probe.sh,sizeof x.probe.sh)||
+                            std::memcmp(x.probe.moments,y.probe.moments,sizeof x.probe.moments)))return false;
+        }
+        return true;
+    };
+    const auto idle=[](unsigned){};
+    BatchMailbox box;
+    const Run cpu=run(box,nullptr,nullptr,1,idle);
+    CHECK(!cpu.counts.batches&&box.idle());
+
+    SolvePool pool(3,[]{});
+    // Nobody ever takes the batch: each one is dropped when its window has passed.
+    const Run busy=run(box,index,&pool,2,idle);
+    CHECK(busy.counts.batches>1&&!busy.counts.supplied&&same(cpu,busy)&&box.idle());
+    CHECK(index.use_count()==1);
+
+    // Answers arrive some groups after the batch was taken.
+    const auto delayed=[&](unsigned groups,bool wrong,bool fail){
+        return [&,groups,wrong,fail,taken=BatchInput(),at=0u](unsigned cursor)mutable{
+            if(!taken){taken=box.take();at=cursor;}
+            if(taken&&cursor>=at+groups*8){box.finish(fail?BatchMailbox::Results{}:batchAnswers(bvh,*taken,wrong));taken=nullptr;}
+        };
+    };
+    const Run prompt=run(box,index,&pool,3,delayed(0,false,false));
+    CHECK(prompt.counts.supplied==order.size()-16&&prompt.counts.probes==prompt.counts.supplied&&!prompt.counts.discarded&&same(cpu,prompt));
+    const Run serial=run(box,index,nullptr,4,delayed(0,false,false));
+    CHECK(serial.counts.supplied==prompt.counts.supplied&&same(cpu,serial));
+    const Run slow=run(box,index,&pool,5,delayed(20,false,false));
+    CHECK(slow.counts.supplied&&slow.counts.supplied<slow.counts.probes&&same(cpu,slow));
+    const Run late=run(box,index,&pool,6,delayed(nlvk::ProbeBatchProbes/8+4,false,false));
+    CHECK(!late.counts.supplied&&late.counts.discarded&&same(cpu,late));
+    box.finish({});   // the GPU may still have the last one
+    CHECK(box.idle());
+    const Run failed=run(box,index,&pool,7,delayed(0,false,true));
+    CHECK(!failed.counts.supplied&&failed.counts.discarded&&same(cpu,failed));
+    // The solver does use what it is given.
+    CHECK(!same(cpu,run(box,index,&pool,8,delayed(0,true,false))));
+    CHECK(box.idle()&&index.use_count()==1);
+
+    // A pass that ends with its batch on the GPU: the next pass runs on the CPU until the slot is back, and never sees the answers.
+    ProbeCache cache;ProbeRelightCache relight;
+    relight.configure(light,Rays);
+    BatchInput old;
+    {
+        BatchSchedule batches(box,{9,1,bvh,cache,relight,origin,order,Rays,reach});
+        batches.advance(8,index);
+        old=box.take();
+        CHECK(old&&old->request==9&&old->geometry==1);
+    }
+    const Run next=run(box,index,&pool,10,[&](unsigned cursor){
+        if(cursor==80)box.finish(batchAnswers(bvh,*old,true));
+        if(cursor<=80)CHECK(!box.take());
+    });
+    CHECK(next.counts.batches&&!next.counts.supplied&&same(cpu,next)&&box.idle());
+
+    // Only probes that still have to be traced, in solve order, from the second group after the cursor.
+    ProbeVisibilityCache visibility;
+    const StaticProbeSolve<ProbeRelightCache> solver{relight,visibility,bvh,light,Rays};
+    cache.put(keyAt(17),Probe{});
+    solver(keyAt(20),probeWindowPosition(origin,order[20]));
+    {
+        BatchSchedule batches(box,{11,1,bvh,cache,relight,origin,order,Rays,reach});
+        batches.advance(8,nullptr);
+        CHECK(box.idle()&&!batches.counts.batches);
+        batches.advance(8,index);
+        const auto batch=box.take();
+        CHECK(batch&&batch->probes.size()<=nlvk::ProbeBatchProbes&&batch->probes.size()+8>nlvk::ProbeBatchProbes);
+        CHECK(batch->input.size()==batch->probes.size()*Rays&&batch->probes.front().at==16);
+        for(size_t i=0;i<batch->probes.size();++i){
+            const auto& probe=batch->probes[i];
+            CHECK(probe.at!=17&&probe.at!=20&&(!i||probe.at>batch->probes[i-1].at)&&probe.seed==probeSeed(keyAt(probe.at)));
+        }
+        const unsigned end=batch->probes.back().at+1;
+        CHECK(end%8==0);
+        box.finish(batchAnswers(bvh,*batch));
+        batches.advance(16,index);
+        CHECK(batches.hits.probes.size()==6&&batches.hits.find(11,1,batch->probes[0].position,batch->probes[0].seed,Rays,reach));
+        // The next batch starts where this one ends, and waits its turn.
+        const auto following=box.take();
+        CHECK(following&&following->probes.front().at==end);
+        box.finish(batchAnswers(bvh,*following));
+        batches.advance(24,index);
+        CHECK(batches.hits.probes.size()==8&&!box.idle());
+        batches.advance(end,index);
+        CHECK(batches.hits.probes.size()==8&&batches.hits.probes[0].seed==following->probes[0].seed);
+    }
+    CHECK(box.idle());
+    // Ray counts the solver can't take hits for.
+    BatchSchedule wide(box,{12,1,bvh,cache,relight,origin,order,65,reach});
+    wide.advance(8,index);
+    CHECK(box.idle());
+}
+
 int main(int argc,char** argv){
     rayQueryDecision();
     rayQueryQueues();
@@ -4177,6 +4346,8 @@ int main(int argc,char** argv){
     rayQueryCreation();
     rayQueryFunctions();
     probeIndex();
+    probeBatchMailbox();
+    probeBatchSchedule();
     wallBarrierScopes();
     mappedBlocks();
     gpuTimerSlots();

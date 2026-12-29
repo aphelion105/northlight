@@ -27,6 +27,7 @@ struct Worker {
     bool haveGeometry=false;
     uint64_t geometryRevision=0;   // counts the geometries installed, 0 before the first
     nlvk::ProbeIndexSlot<Device> index;   // GPU copy of `geometry`, when the device can trace it
+    uint64_t staticPasses=0;       // names the pass a batch of GPU hits belongs to
     std::string missingMap;   // the map whose missing geometry was logged (once per map)
     std::unique_ptr<NorthlightLocalLights::Cache> lights;
     NorthlightGI::ProbeCache probeCache;
@@ -211,6 +212,10 @@ bool solve(nlvk::ProbeGi& gi,Worker& w,const nlvk::ProbeGi::Request& r,std::atom
     };
     StaticProbeSolve<decltype(w.relight)> solveStatic{w.relight,w.visibility,w.geometry,w.prepared,r.rays};
     const auto order=probeSolveOrder(r.centre);
+    using Batches=nlvk::ProbeBatchSchedule<nlvk::ProbeIndex<Device>>;
+    Batches batches(w.dev->probeBatches,{++w.staticPasses,w.geometryRevision,w.geometry,w.probeCache,w.relight,origin,order,
+                                         r.rays,w.prepared.values().maxDistance});
+    solveStatic.firstHits=&batches.hits;solveStatic.request=w.staticPasses;solveStatic.geometry=w.geometryRevision;
     uint64_t lastPublish=started;
     bool cancelled=false;
     ProbeFirstHitTotals totals;
@@ -234,7 +239,7 @@ bool solve(nlvk::ProbeGi& gi,Worker& w,const nlvk::ProbeGi::Request& r,std::atom
             totals.timing.store((cursor/8)%2==0,std::memory_order_relaxed);
             if(superseded()){cancelled=true;return false;}
             if(const auto now=GetTickCount64();now-lastPublish>=250){publish(false,w.coarse.atlas(r.map));lastPublish=now;}
-            if(cursor)updateIndex(w);   // the nearest group goes first, so lighting is not held up
+            if(cursor){updateIndex(w);batches.advance(cursor,w.index.index);}   // the nearest group goes first, so lighting is not held up
             return true;
         },
         [](Vec3){},   // a window position outside the grid has no probe: skipped
@@ -242,6 +247,8 @@ bool solve(nlvk::ProbeGi& gi,Worker& w,const nlvk::ProbeGi::Request& r,std::atom
             if(!cached)++newProbes;
             if(valid){++validCount;if(!cached)++tag.solved;}
         });
+    if(const auto& n=batches.counts;n.batches)
+        logf("GIRAYBATCH pass=%llu offered=%u probes=%u supplied=%u discarded=%u",(unsigned long long)w.staticPasses,n.batches,n.probes,n.supplied,n.discarded);
     if(cancelled){++w.cancellations;report("cancelled");publish(false,w.coarse.atlas(r.map));remember();return true;}   // the caches keep what was solved
     report("static pass done");
     // The static pass is complete: solve the moving correction (D3D9's final apply). An actor change cancels it, not the static pass.

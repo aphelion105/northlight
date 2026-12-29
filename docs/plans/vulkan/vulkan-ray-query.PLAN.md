@@ -309,7 +309,7 @@ beside this plan when settled.
   - *Satisfies* AC-2, AC-3, AC-5
   - *Commit* `Track GI geometry revisions and bounded RT index memory`
 
-- [ ] **5.2 Schedule bounded future probe windows through a worker mailbox** — step 5 (Scheduling)
+- [x] **5.2 Schedule bounded future probe windows through a worker mailbox** — step 5 (Scheduling)
   - *Done when* Nearest eight-probe group stays on CPU, cached/relightable probes are skipped, busy/late slots fall back to CPU immediately, stale results are discarded, and existing tests pass.
   - *Satisfies* AC-2, AC-3
   - *Commit* `Schedule future static GI probe batches for async RT`

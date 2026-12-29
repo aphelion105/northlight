@@ -1,12 +1,11 @@
 #pragma once
 // The GPU's searchable copy of the static GI triangles (an acceleration structure), one per geometry revision.
 // `Dev` is the layer's Device, or anything with the same Vulkan members.
-#include "probe_first_hit.h"
+#include "probe_batch.h"
 #include "ray_query_device.h"
 #include <new>
 
 namespace nlvk {
-inline constexpr uint32_t ProbeBatchRays=512*64;   // the most rays one GPU batch may hold
 inline constexpr VkDeviceSize ProbeIndexBudget=VkDeviceSize(256)<<20;
 
 struct ProbeIndexMemory {

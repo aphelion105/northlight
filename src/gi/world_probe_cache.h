@@ -286,6 +286,16 @@ private:
     }
 public:
 #endif
+#ifdef NORTHLIGHT_PROBE_FIRST_HITS
+    // True when solve() would answer from this cache instead of tracing.
+    bool reusable(ProbeGridKey key,Vec3 position,unsigned rays,uint32_t seed,float maxDistance)const{
+        std::lock_guard<std::mutex> lock(mutex_);
+        if(!ready_)return false;
+        const auto& e=entries_[slotIndex(key)];const auto& f=e.response.fixed;
+        if(!(e.key==key)||e.seed!=seed||!same(f.position,position))return false;
+        return e.epoch==epoch_||(e.geometryEpoch==geometryEpoch_&&!f.valid&&f.samples==rays&&f.maxDistance==maxDistance);
+    }
+#endif
     Probe solve(const BVH& bvh,ProbeGridKey key,Vec3 position,const PreparedLighting& prepared,unsigned rays,uint32_t seed
 #ifdef NORTHLIGHT_PROBE_FIRST_HITS
         ,const ProbeFirstHits* supplied=nullptr

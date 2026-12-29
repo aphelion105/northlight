@@ -552,6 +552,7 @@ struct Device {
     std::atomic<int> localLightsLogKey{-1};
     nlvk::CatalogueLamps catalogueLamps;
     nlvk::PointShadowCubes pointCubes;
+    nlvk::ProbeBatchMailbox<nlvk::ProbeIndex<Device>> probeBatches;   // before probeGi, whose solver thread uses it
     nlvk::ProbeGi probeGi;
     bool staticSunFormat=false;
     std::mutex wakeLock;

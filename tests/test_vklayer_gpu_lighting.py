@@ -1153,6 +1153,10 @@ for fixture, static_run, actor_run in zip(ray_query_fixtures, ray_query_runs[::2
         indexes = re.findall(r'GIRAYINDEX revision=(\d+) (prepared|on the CPU: over the memory budget)', log)
         assert log.count('GIRAYINDEX') == len(indexes) == (reasons[0][0].strip() == 'available'), (fixture, log[-1500:])
         assert indexes in ([], [('1', 'on the CPU: over the memory budget' if fixture == 'no-budget' else 'prepared')]), (fixture, indexes)
+        # Probes are offered to the GPU only with an index, and nothing answers yet.
+        batches = re.findall(r'GIRAYBATCH pass=\d+ offered=[1-9]\d* probes=[1-9]\d* supplied=(\d+) ', log)
+        assert log.count('GIRAYBATCH') == len(batches) and bool(batches) == (('1', 'prepared') in indexes), (fixture, log[-1500:])
+        assert set(batches) <= {'0'}, (fixture, batches)
 if ray_query_reasons[''] == 'available':
     assert ray_query_reasons['unsupported'] == 'off: no rayQuery feature', ray_query_reasons
     assert ray_query_reasons['missing-function'] == 'off: missing vkCmdBuildAccelerationStructuresKHR', ray_query_reasons

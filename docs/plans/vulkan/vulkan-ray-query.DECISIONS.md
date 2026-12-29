@@ -14,3 +14,8 @@
 - 5.1: the index is prepared after the nearest eight probes are solved, because preparing it took up to 94 ms (Dalaran) and would delay the first lighting.
 - 5.1: the solver thread owns the index, so `hostDeviceGone` now stops that thread before the device is destroyed. 5.3 has to keep a submitted index alive through its `shared_ptr` until the fence signals, and release it before that point.
 - 5.1: index results are logged as `GIRAYINDEX`, because the 4.1 test expects exactly one `GIRAYQUERY` line per device.
+- 5.2: the mailbox and the scheduling are in a new Vulkan-free header, `probe_batch.h`, so `tests/vklayer_logic.cpp` can play the queue owner. The mailbox is a member of `Device` and not of `ProbeGi`, because it holds a `ProbeIndex<Device>`.
+- 5.2: nothing takes batches from the mailbox until 5.3, so with the opt-in on each one is offered, dropped once the solver has passed its probes, and traced on the CPU. 5.3 calls `take()` and `finish()`; empty results mean the batch failed.
+- 5.2: a batch holds up to 512 uncached probes and starts one group after the one being solved. While its answers are in use the next batch, which starts where it ends, can already be on the GPU. There is no minimum batch size yet; that is 6.1's threshold.
+- 5.2: answers are turned into CPU hits only for the eight probes about to be solved, because one probe's hits take several KB and every solve searches the whole list.
+- 5.2: hits are bound to one static pass, so a batch still on the GPU when the pass ends is thrown away even if the next pass uses the same geometry. It keeps the slot, and its index, until `finish()`.
