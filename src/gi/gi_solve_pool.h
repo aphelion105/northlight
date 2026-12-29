@@ -119,6 +119,11 @@ template<class Cache> struct StaticProbeSolve {
 #ifdef NORTHLIGHT_PROBE_MEASURE
     ProbeFirstHitTotals* measure=nullptr;
 #endif
+#ifdef NORTHLIGHT_PROBE_FIRST_HITS
+    // Optional. Used only when the batch was made for this request and geometry revision.
+    const ProbeFirstHitBatch* firstHits=nullptr;
+    uint64_t request=0,geometry=0;
+#endif
     Probe operator()(ProbeGridKey key,Vec3 p)const{
 #ifdef NORTHLIGHT_PROBE_MEASURE
         if(measure){
@@ -133,7 +138,11 @@ template<class Cache> struct StaticProbeSolve {
         return solve(key,p);
     }
     Probe solve(ProbeGridKey key,Vec3 p)const{
-        auto value=relight.solve(bvh,key,p,light,rays,probeSeed(key));
+        auto value=relight.solve(bvh,key,p,light,rays,probeSeed(key)
+#ifdef NORTHLIGHT_PROBE_FIRST_HITS
+            ,firstHits?firstHits->find(request,geometry,p,probeSeed(key),rays,light.values().maxDistance):nullptr
+#endif
+            );
         if(value.valid)value.localVisibility=visibility.get(bvh,key,p);
         return value;
     }

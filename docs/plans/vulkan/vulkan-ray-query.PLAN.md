@@ -277,7 +277,7 @@ beside this plan when settled.
 
 - *Depends on* Group 1 (passing the Step 1 stop-gate)
 
-- [ ] **2.1 Accept optional precomputed first hits with exact CPU fallback** — step 2
+- [x] **2.1 Accept optional precomputed first hits with exact CPU fallback** — step 2
   - *Done when* `tests/test_probe_preflight.py` passes x86 bit-for-bit checks and new x64 cases (hits, misses, partial/rejected data, coincident triangles in fast and legacy BVH modes, `0.02f` boundary, cached relighting, and ray-search counters).
   - *Satisfies* AC-1, AC-2, AC-3
   - *Commit* `Accept optional static GI first hits with exact CPU fallback`

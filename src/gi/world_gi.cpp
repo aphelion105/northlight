@@ -2245,7 +2245,11 @@ Probe accumulateProbe(Vec3 position,const Lighting& l,unsigned rays,uint32_t see
     return out;
 }
 }
-Probe solveProbePrepared(const BVH& bvh,Vec3 position,const PreparedLighting& prepared,unsigned rays,uint32_t seed,const BVH* movingGeometry){
+Probe solveProbePrepared(const BVH& bvh,Vec3 position,const PreparedLighting& prepared,unsigned rays,uint32_t seed,const BVH* movingGeometry
+#ifdef NORTHLIGHT_PROBE_FIRST_HITS
+    ,const ProbeFirstHits* supplied
+#endif
+    ){
     if(!prepared.valid()||!finite(position)||rays<6||rays>1048576){Probe out;out.position=position;return out;}
     const Lighting& l=prepared.values();
     const auto clouds=cloudTransmission(l,position);
@@ -2255,21 +2259,37 @@ Probe solveProbePrepared(const BVH& bvh,Vec3 position,const PreparedLighting& pr
     if(!movingGeometry&&probeFirstHitSample)probeFirstHitSample->traced=true;
 #endif
     if(preflight){
+#ifdef NORTHLIGHT_PROBE_FIRST_HITS
+        if(supplied&&!supplied->matches(position,seed,rays,l.maxDistance))supplied=nullptr;
+#endif
 #ifdef NORTHLIGHT_PROBE_MEASURE
         const ProbeFirstHitTimer timer(rays);
 #endif
         const auto geometry=accumulateProbe(position,l,rays,seed,[&](unsigned i,Vec3 direction,RNG&,float& distance,bool& backFace){
-            auto& h=firstHits[i];h=bvh.trace(position,direction,.0005f,l.maxDistance);distance=h.hit?h.distance:l.maxDistance;backFace=h.hit&&h.backFace;return Vec3{};});
+            auto& h=firstHits[i];
+#ifdef NORTHLIGHT_PROBE_FIRST_HITS
+            if(supplied&&(supplied->ready>>i&1))h=supplied->hits[i];else
+#endif
+            h=bvh.trace(position,direction,.0005f,l.maxDistance);
+            distance=h.hit?h.distance:l.maxDistance;backFace=h.hit&&h.backFace;return Vec3{};});
         if(!geometry.valid)return geometry;
     }
     return accumulateProbe(position,l,rays,seed,[&](unsigned i,Vec3 direction,RNG& rng,float& distance,bool& backFace){
         return transport(bvh,position,direction,l,movingGeometry,rng,distance,backFace,clouds,nullptr,nullptr,nullptr,preflight?&firstHits[i]:nullptr);});
 }
-Probe solveProbeResponse(const BVH& bvh,Vec3 position,const PreparedLighting& prepared,unsigned rays,uint32_t seed,ProbeResponse& response,AngularSkyResponse* angular){
+Probe solveProbeResponse(const BVH& bvh,Vec3 position,const PreparedLighting& prepared,unsigned rays,uint32_t seed,ProbeResponse& response,AngularSkyResponse* angular
+#ifdef NORTHLIGHT_PROBE_FIRST_HITS
+    ,const ProbeFirstHits* supplied
+#endif
+    ){
     response={};
     if(angular)*angular={};
     if(!prepared.valid()||prepared.values().additionalDirections.size()>1||!finite(position)||rays<6||rays>1048576)
-        return solveProbePrepared(bvh,position,prepared,rays,seed);
+        return solveProbePrepared(bvh,position,prepared,rays,seed,nullptr
+#ifdef NORTHLIGHT_PROBE_FIRST_HITS
+            ,supplied
+#endif
+            );
     Vec3 fixed[4];const auto& l=prepared.values();
     const auto clouds=cloudTransmission(l,position);
     std::array<RayHit,64> firstHits;
@@ -2278,11 +2298,19 @@ Probe solveProbeResponse(const BVH& bvh,Vec3 position,const PreparedLighting& pr
     if(probeFirstHitSample)probeFirstHitSample->traced=true;
 #endif
     if(preflight){
+#ifdef NORTHLIGHT_PROBE_FIRST_HITS
+        if(supplied&&!supplied->matches(position,seed,rays,l.maxDistance))supplied=nullptr;
+#endif
 #ifdef NORTHLIGHT_PROBE_MEASURE
         const ProbeFirstHitTimer timer(rays);
 #endif
         const auto geometry=accumulateProbe(position,l,rays,seed,[&](unsigned i,Vec3 direction,RNG&,float& distance,bool& backFace){
-            auto& h=firstHits[i];h=bvh.trace(position,direction,.0005f,l.maxDistance);distance=h.hit?h.distance:l.maxDistance;backFace=h.hit&&h.backFace;return Vec3{};});
+            auto& h=firstHits[i];
+#ifdef NORTHLIGHT_PROBE_FIRST_HITS
+            if(supplied&&(supplied->ready>>i&1))h=supplied->hits[i];else
+#endif
+            h=bvh.trace(position,direction,.0005f,l.maxDistance);
+            distance=h.hit?h.distance:l.maxDistance;backFace=h.hit&&h.backFace;return Vec3{};});
         if(!geometry.valid){response.fixed=geometry;return geometry;}
     }
     Probe out=accumulateProbe(position,l,rays,seed,[&](unsigned i,Vec3 direction,RNG& rng,float& distance,bool& backFace){

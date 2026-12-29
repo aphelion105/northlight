@@ -9,7 +9,11 @@
 using namespace NorthlightGI;
 static std::atomic<int> stage{2};
 namespace NorthlightGI {
-static Probe gatedSolve(const BVH& b,Vec3 p,const PreparedLighting& l,unsigned rays,uint32_t seed,ProbeResponse& out,AngularSkyResponse* angular){
+static Probe gatedSolve(const BVH& b,Vec3 p,const PreparedLighting& l,unsigned rays,uint32_t seed,ProbeResponse& out,AngularSkyResponse* angular
+#ifdef NORTHLIGHT_PROBE_FIRST_HITS
+    ,const ProbeFirstHits* =nullptr
+#endif
+    ){
     Probe answer=solveProbeResponse(b,p,l,rays,seed,out,angular);
     if(stage==0){
         stage=1;
