@@ -6,7 +6,7 @@ import subprocess, sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import northlight_paths as fp
 import replay_gpu_fixture as gpu
-out=fp.out()/'pipeline-wave-cpu'
+out=fp.output_dir()
 out.mkdir(parents=True, exist_ok=True)
 stub=gpu.stub
 a=stub.index('using UINT'); b=stub.index('constexpr unsigned D3DUSAGE')

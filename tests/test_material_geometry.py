@@ -8,7 +8,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import northlight_paths as fp
 
-out = fp.out()/'material-cpu'
+out = fp.output_dir()
 out.mkdir(parents=True, exist_ok=True)
 for name, source, extra in (
     ('geometry', 'test_displacement_geometry.cpp', []),

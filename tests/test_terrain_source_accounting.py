@@ -7,7 +7,7 @@ import subprocess
 import sys
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 import northlight_paths as fp
-out=fp.out()/'terrain-source-accounting';out.mkdir(parents=True,exist_ok=True)
+out=fp.output_dir();out.mkdir(parents=True,exist_ok=True)
 tree=ast.parse((fp.TESTS/'test_terrain_snapshot.py').read_text())
 values={n.targets[0].id:ast.literal_eval(n.value) for n in tree.body if isinstance(n,ast.Assign) and isinstance(n.targets[0],ast.Name) and n.targets[0].id in ('stub','harness')}
 stub=values['stub']
