@@ -268,7 +268,7 @@ beside this plan when settled.
   - *Satisfies* AC-1
   - *Commit* `Add opt-in timing and counters for static GI first hits`
 
-- [ ] **1.2 Add ideal first-hit replay to bound the speedup** — step 1 (replay & stop-gate)
+- [x] **1.2 Add ideal first-hit replay to bound the speedup** — step 1 (replay & stop-gate)
   - *Done when* Test harness replays recorded requests with precomputed first hits and reports the best possible completion gain against repeated CPU runs.
   - *Satisfies* AC-1
   - *Commit* `Add ideal first-hit replay harness for static GI probes`

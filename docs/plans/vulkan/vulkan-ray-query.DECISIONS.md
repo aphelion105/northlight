@@ -1,0 +1,2 @@
+- 1.2: the replay records its own requests from fixed positions on the real world cache, because task 1.1 logs counters only and no game-recorded requests exist.
+- 1.2: the user accepted the step 1 gate as passed. Ideal first hits cut completion 10-22% (15 runs, 48 rays, 3 bounces); only 7 of 14 cases beat CPU run variation, measured on a busy PC.
