@@ -89,12 +89,27 @@ struct Surface {
     void lens(IDirect3DSurface9*,Texture*,IDirect3DSurface9*,unsigned,unsigned,bool,double,float visibility,IDirect3DSurface9*,float,float,float size,bool streams,float edge,const SavedState* saved,Audit audit){assert(saved&&saved->ok);++lenses;lensSize=size;rivulets=streams;frost=edge;lensVisibility=visibility;audit("WeatherLensParticle",1);}
     void sandLens(IDirect3DSurface9*,unsigned,unsigned,double,float visibility,IDirect3DSurface9*,float,float,const SavedState* saved,Audit audit){assert(saved&&saved->ok&&visibility>0);++sand;audit("SandLens",16);}
 };
+namespace NorthlightD3D9Timing {
+struct Recorder {
+    unsigned scopes=0,particles=0;
+    struct Scope {
+        Recorder* owner;
+        template<class Profile> Scope(Recorder* recorder,const char* tail,Profile* profile):owner(recorder){
+            assert(profile&&std::strcmp(tail,"WeatherFinish")==0);
+            ++owner->scopes;
+        }
+        void mark(const char* label){assert(std::strcmp(label,"Precipitation")==0);++owner->particles;}
+    };
+};
+}
 struct Host {
     World instance;World* world=&instance;Surface draw;Surface* surface=&draw;
     bool applied=true,enabled=true,failed=false,debugMode=false,worldDebug=false,skyBandSeen=true,hdrSceneReady=false,maskStencil=false,menuScene=false;
     struct Guard {bool surfacesSuspended()const{return false;}} memoryGuard;
     struct Mask {bool armed()const{return false;}bool hasMarks()const{return false;}} nameMask;
-    struct Profile {void mark(const char*){}} profiler;Profile* gpuProfile=&profiler;
+    struct Profile {void mark(const char*){}} profiler;
+    std::shared_ptr<Profile> gpuProfile{std::shared_ptr<Profile>{},&profiler};
+    std::unique_ptr<NorthlightD3D9Timing::Recorder> monitorFamilies=std::make_unique<NorthlightD3D9Timing::Recorder>();
     ExtensionDevice device;ExtensionDevice* ext=&device;int stateBlocks=0;
     Texture texture;Texture* depthTex=&texture;
     IDirect3DSurface9 image;IDirect3DSurface9 *worldDepth=&image,*hdrPresentBack=&image;
@@ -126,7 +141,9 @@ int main(){
         menu.instance.q.rainLens=menu.instance.q.snowLens=menu.instance.q.snowFrost=0;
         menu.instance.q.rainDropSize=125;menu.instance.q.snowFlakeSize=150;
         menu.surfaceWeather();assert(menu.draw.particles==0&&menu.draw.lenses==0);
+        assert(!menu.monitorFamilies->scopes&&!menu.monitorFamilies->particles);
         menu.instance.exposed=true;menu.surfaceWeather();assert(menu.draw.particles==1&&menu.draw.lenses==0&&menu.draw.particleAmount>0);
+        assert(menu.monitorFamilies->scopes==1&&menu.monitorFamilies->particles==1);
         assert(menu.draw.snow==(kind==NorthlightWeather::Kind::Snow)&&menu.draw.particleSize==(menu.draw.snow?.5f:.25f));
         menu.menuScene=false;menu.surfaceWeather();assert(menu.draw.particles==1);
         menu.menuScene=true;menu.instance.q.weather=0;menu.surfaceWeather();assert(menu.draw.particles==1);
@@ -138,6 +155,7 @@ int main(){
         assert(h.instance.shelterQueries==1);
         h.instance.exposed=true;h.surfaceWeather();assert(h.draw.particles==0&&h.draw.lenses==1);
         const float gate=h.weatherLayerGate;
+        assert(h.monitorFamilies->scopes==1&&!h.monitorFamilies->particles);
         h.skyBandSeen=false;h.surfaceWeather();assert(h.draw.particles==0&&h.draw.lenses==2&&h.weatherLayerGate>gate);
         h.skyBandSeen=true;h.instance.q.weather=0;h.surfaceWeather();assert(h.draw.particles==0&&h.draw.lenses==2);
         h.instance.q.weather=1;h.instance.state.kind=NorthlightWeather::Kind::Sand;h.surfaceWeather();assert(h.draw.particles==0&&h.draw.lenses==2&&h.draw.sand==1);
