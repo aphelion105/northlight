@@ -323,13 +323,20 @@ int main(int argc,char** argv){
             ok(d->Clear(0,nullptr,D3DCLEAR_TARGET,0,1,0));
             float bright[]={3,1,.5f,1};UiVertex quad[4];vertices(quad,bright);
             ok(d->BeginScene());ok(d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,quad,sizeof(UiVertex)));ok(d->EndScene());
-            if(lockable){
+            for(bool byIdentity:{false,true}){
                 IDirect3DSwapChain9* chain=nullptr;
-                ok(back->GetContainer(__uuidof(IDirect3DSwapChain9),reinterpret_cast<void**>(&chain)));
+                if(byIdentity){
+                    IUnknown* owner=nullptr;
+                    ok(back->GetContainer(__uuidof(IUnknown),reinterpret_cast<void**>(&owner)));
+                    ok(owner->QueryInterface(__uuidof(IDirect3DSwapChain9),reinterpret_cast<void**>(&chain)));
+                    owner->Release();
+                }else ok(back->GetContainer(__uuidof(IDirect3DSwapChain9),reinterpret_cast<void**>(&chain)));
                 IDirect3DSurface9* throughChain=nullptr;
                 ok(chain->GetBackBuffer(0,D3DBACKBUFFER_TYPE_MONO,&throughChain));
                 assert(throughChain==back);
                 chain->Release();throughChain->Release();
+            }
+            if(lockable){
                 D3DLOCKED_RECT mapping{};
                 const RECT invalid={0,0,LONG(backWidth+1),LONG(backHeight)};
                 assert(FAILED(back->LockRect(&mapping,&invalid,0)));

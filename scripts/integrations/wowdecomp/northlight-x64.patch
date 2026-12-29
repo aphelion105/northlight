@@ -343,7 +343,7 @@ index 4eab209..1dc1985 100644
      int32_t IPlaceD3d(VkViewport& viewport, VkRect2D& scissor);
      void IModelViewProj(float out[16]);
 diff --git a/Engine/Source/Gx/CGxDeviceVulkan/CGxDeviceVulkanDraw.cpp b/Engine/Source/Gx/CGxDeviceVulkan/CGxDeviceVulkanDraw.cpp
-index bfcad75..aabccff 100644
+index bfcad75..da1a3cf 100644
 --- a/Engine/Source/Gx/CGxDeviceVulkan/CGxDeviceVulkanDraw.cpp
 +++ b/Engine/Source/Gx/CGxDeviceVulkan/CGxDeviceVulkanDraw.cpp
 @@ -3,10 +3,17 @@
@@ -445,7 +445,7 @@ index bfcad75..aabccff 100644
  
      if (!this->IPlaceD3d(d.viewport, d.scissor)) {
          return;
-@@ -257,14 +308,325 @@ void CGxDeviceVulkan::Draw(CGxBatch* batch, int32_t count) {
+@@ -257,14 +308,339 @@ void CGxDeviceVulkan::Draw(CGxBatch* batch, int32_t count) {
      d.viewport.x += kD3d9CentreShift;
      d.viewport.y += kD3d9CentreShift;
  
@@ -488,7 +488,14 @@ index bfcad75..aabccff 100644
 +    }
 +#endif
 +
-+    // The texture update or the celestial backdrop copy may have ended the engine pass.
++#ifdef WOWDECOMP_NORTHLIGHT
++    // Open the secondary attachment only on the first actual emitter. Copy
++    // the already blended scene before obtaining this draw's render pass.
++    if (!d.uiTransmission && gxvk::vk::effects::PrepareHdrLegacyDraw((uint32_t(d.misc[1]) & 8u) != 0))
++        d.colourMask &= 7u;
++#endif
++
++    // Texture updates and HDR layer transitions can end the engine pass.
      VkCommandBuffer cmd = frame::Pass();
  
      if (!cmd) {
@@ -534,7 +541,14 @@ index bfcad75..aabccff 100644
 +    const auto submit = [&](const pipelines::Draw& draw) {
 +        if (hdrLegacyLayer) {
 +            auto legacy = draw;
-+            legacy.uiTransmission = (legacy.colourMask & 0x7u) != 0;
++            // The one-target fallback stores transmission in A. The split
++            // resolve uses RGB only and retains the scene's original alpha.
++            if (frame::HasHdrEmissionAttachment()) {
++                legacy.uiTransmission = false;
++                legacy.colourMask &= 7u;
++            } else {
++                legacy.uiTransmission = (legacy.colourMask & 0x7u) != 0;
++            }
 +            // The three destination-colour blend modes also tint accumulated
 +            // radiance. Preserve the low stage bits used by fixed function.
 +            if (legacy.blend >= 4 && legacy.blend <= 6) {
@@ -773,7 +787,7 @@ index bfcad75..aabccff 100644
      static bool loggedLiquid = false;
      if (!loggedLiquid && d.fragmentRecord && std::strstr(gxvk::vk::manifest::FirstName(*d.fragmentRecord), "Liquid")) {
          loggedLiquid = true;
-@@ -276,7 +638,12 @@ void CGxDeviceVulkan::Draw(CGxBatch* batch, int32_t count) {
+@@ -276,7 +652,12 @@ void CGxDeviceVulkan::Draw(CGxBatch* batch, int32_t count) {
          return;
      }
  
@@ -2170,7 +2184,7 @@ index ddefe61..327382e 100644
 +}
 +#endif
 diff --git a/Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Effects.cpp b/Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Effects.cpp
-index 6a98b13..daf2cbd 100644
+index 6a98b13..eb92c71 100644
 --- a/Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Effects.cpp
 +++ b/Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Effects.cpp
 @@ -15,6 +15,7 @@
@@ -2663,14 +2677,14 @@ index 6a98b13..daf2cbd 100644
              for (const GxEffects::Binding& b : pass.textures)
 -                if (b.texture && b.texture == pass.target) return false;
 +                if ((b.texture && b.texture == pass.target) || (b.scene && !pass.target)) return false;
- 
--            const PassPair* passes = PassesFor(format);
--            const VkPipeline pipeline = passes ? PipelineFor(pass.program, pass.points ? pass.vertexProgram : nullptr, format, pass.blend, pass.writeMask) : VK_NULL_HANDLE;
++
 +            if (pass.clearTile &&
 +                (!pass.target || pass.depthResult || pass.clear || pass.x < 0 || pass.y < 0 ||
 +                 !pass.width || !pass.height || uint64_t(pass.x) + pass.width > extent.width ||
 +                 uint64_t(pass.y) + pass.height > extent.height)) return false;
-+
+
+-            const PassPair* passes = PassesFor(format);
+-            const VkPipeline pipeline = passes ? PipelineFor(pass.program, pass.points ? pass.vertexProgram : nullptr, format, pass.blend, pass.writeMask) : VK_NULL_HANDLE;
 +            struct RestoreTarget
 +            {
 +                const texture::Image* previous = nullptr;
@@ -2942,7 +2956,7 @@ index 6a98b13..daf2cbd 100644
              if (t->rawView != VK_NULL_HANDLE) s.dapi->DestroyImageView(s.device, t->rawView, nullptr);
              if (t->raw != VK_NULL_HANDLE) s.dapi->DestroyImage(s.device, t->raw, nullptr);
              memory::Free(t->rawBlock);
-@@ -1208,6 +1552,928 @@ namespace
+@@ -1208,6 +1552,962 @@ namespace
          uint32_t            key     = 0;
      };
      DrawOverride g_drawOverride[pipelines::kTextureStages];
@@ -3065,6 +3079,11 @@ index 6a98b13..daf2cbd 100644
 +    uint64_t g_hdrSerial = 0;
 +    std::vector<GxEffects::HdrCalibrationPatch> g_hdrCalibration;
 +    const texture::Image* g_hdrLegacyLayer = nullptr;
++    struct PendingHdrLight {
++        uint64_t serial = 0;
++        bool (*activate)() = nullptr;
++        bool direct = false;
++    } g_pendingHdrLight;
 +}
 +
 +void GxEffects::TrackNativeSkyboxDraw(bool active)
@@ -3708,6 +3727,33 @@ index 6a98b13..daf2cbd 100644
 +    return g_composeHdr && g_hdrSerial == frame::Serial() && !frame::Target();
 +}
 +
++bool GxEffects::DeferHdrLegacyLayer(bool (*activate)())
++{
++    const auto* device = context::Get();
++    if (!device || !device->independentBlend || !activate || g_hdrLegacyLayer ||
++        frame::Target() || frame::QueryActive()) return false;
++    g_pendingHdrLight = {frame::Serial(), activate, true};
++    return true;
++}
++
++bool gxvk::vk::effects::PrepareHdrLegacyDraw(bool emitter)
++{
++    auto& pending = g_pendingHdrLight;
++    if (!pending.direct || frame::Target()) return false;
++    if (pending.serial != frame::Serial()) {
++        pending = {};
++        return false;
++    }
++    // With no emission yet, attenuation and modulation of the light plane
++    // are identities. Preserve destination alpha exactly as the resolve does.
++    if (!emitter || !pending.activate || frame::QueryActive()) return true;
++    const auto activate = pending.activate;
++    pending.activate = nullptr;
++    pending.direct = false;
++    pending.direct = !activate();
++    return pending.direct;
++}
++
 +bool GxEffects::BeginHdrLegacyLayer(Texture* layer, Texture* emission)
 +{
 +    if (g_hdrLegacyLayer || !layer || !layer->target || layer->format != Format::RGBA16F ||
@@ -3729,12 +3775,14 @@ index 6a98b13..daf2cbd 100644
 +    return true;
 +}
 +
-+void GxEffects::EndHdrLegacyLayer()
++bool GxEffects::EndHdrLegacyLayer()
 +{
-+    if (!g_hdrLegacyLayer) return;
++    g_pendingHdrLight = {};
++    if (!g_hdrLegacyLayer) return false;
 +    frame::EndHdrEmission();
 +    g_hdrLegacyLayer = nullptr;
 +    frame::SetTarget(nullptr, 0);
++    return true;
 +}
 +
 +bool gxvk::vk::effects::HdrLegacyLayerActive()
@@ -3871,7 +3919,7 @@ index 6a98b13..daf2cbd 100644
  }
  
  void GxEffects::SetDrawTexture(uint32_t stage, Texture* texture, bool linear, bool wrap, bool mips)
-@@ -1235,3 +2501,140 @@ GxEffects::Device* GxEffects::Get()
+@@ -1235,3 +2535,140 @@ GxEffects::Device* GxEffects::Get()
  {
      return context::Live() && !s.failed && !frame::Failed() ? &g_device : nullptr;
  }
@@ -4013,7 +4061,7 @@ index 6a98b13..daf2cbd 100644
 +}
 +#endif
 diff --git a/Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Effects.hpp b/Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Effects.hpp
-index a076256..4d13a3d 100644
+index a076256..d73e1ff 100644
 --- a/Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Effects.hpp
 +++ b/Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Effects.hpp
 @@ -3,6 +3,13 @@
@@ -4030,7 +4078,7 @@ index a076256..4d13a3d 100644
  
  namespace gxvk::vk::effects
  {
-@@ -21,4 +28,66 @@ namespace gxvk::vk::effects
+@@ -21,4 +28,67 @@ namespace gxvk::vk::effects
  
      /// True, and the override, when stage `stage` of the engine's draws has one; stamps the image as used by this frame.
      bool DrawTextureFor(uint32_t stage, DrawTexture& out);
@@ -4062,6 +4110,7 @@ index a076256..4d13a3d 100644
 +    void CollectAurora(const float* vertexRows, float alphaRef, const uint32_t (&samplers)[2], int cull, bool sourceAlpha);
 +    bool HdrInterfaceActive();
 +    bool HdrLegacyLayerActive();
++    bool PrepareHdrLegacyDraw(bool emitter);
 +    void FinishHdrInterface();
 +#ifdef WOWDECOMP_NORTHLIGHT
 +    enum DrawEffect : unsigned {
@@ -7329,7 +7378,7 @@ index 5cb93da..2f4b53b 100644
      return GxApi_Vulkan;
  #else
 diff --git a/Engine/Source/Gx/GxEffects.h b/Engine/Source/Gx/GxEffects.h
-index 99cfc3f..5433ead 100644
+index 99cfc3f..8f86abc 100644
 --- a/Engine/Source/Gx/GxEffects.h
 +++ b/Engine/Source/Gx/GxEffects.h
 @@ -3,8 +3,13 @@
@@ -7461,7 +7510,7 @@ index 99cfc3f..5433ead 100644
  
      // Blocks until the frame so far has run, then reads a rectangle of a BGRA8 or float target, as its texels
      // lie. For tests and rare probes only.
-@@ -167,6 +209,164 @@ class Device {
+@@ -167,6 +209,166 @@ class Device {
  // the stage; the texture must not be a target of the draw. mips: filter between its mip levels (trilinear).
  void SetDrawTexture(uint32_t stage, Texture* texture, bool linear = false, bool wrap = false, bool mips = false);
  
@@ -7613,8 +7662,10 @@ index 99cfc3f..5433ead 100644
 +
 +// Track interface transmission in the scene alpha channel until the pre-present compose.
 +bool BeginHdrInterface(void (*compose)());
++// Keep the scene in place until the first draw that contributes to the light plane.
++bool DeferHdrLegacyLayer(bool (*activate)());
 +bool BeginHdrLegacyLayer(Texture* layer, Texture* emission = nullptr);
-+void EndHdrLegacyLayer();
++bool EndHdrLegacyLayer();
 +bool CopyHdrLegacyLayerToScene(Texture* layer);
 +bool PresentHdr(Texture* image);
 +struct HdrCalibrationPatch {
@@ -7626,7 +7677,7 @@ index 99cfc3f..5433ead 100644
  // While on, the engine's draws write depth whatever their own state says (Lumenveil turns it on through the liquid
  // pass, which the client draws without depth writes, so the water surface is in the depth the passes read).
  void ForceDepthWrite(bool on);
-@@ -174,6 +374,7 @@ bool DepthWriteForced();
+@@ -174,6 +376,7 @@ bool DepthWriteForced();
  
  // The active backend's device, or null when it has none (or it is not up yet).
  Device* Get();
@@ -16566,10 +16617,10 @@ index 0000000..dc6c618
 +}
 diff --git a/WoW/Source/WorldClient/Northlight/VulkanEffects.cpp b/WoW/Source/WorldClient/Northlight/VulkanEffects.cpp
 new file mode 100644
-index 0000000..822aa26
+index 0000000..69b6fd7
 --- /dev/null
 +++ b/WoW/Source/WorldClient/Northlight/VulkanEffects.cpp
-@@ -0,0 +1,6593 @@
+@@ -0,0 +1,6595 @@
 +#ifdef WOWDECOMP_NORTHLIGHT
 +#include "color_transfer.h"
 +#include "benchmark_present_windows.h"
@@ -22082,7 +22133,9 @@ index 0000000..822aa26
 +void DrawWaterLamps(GxEffects::Device& device, const GxEffects::Pass& water, const float (&surface)[96][4]) {
 +    if (!quality.localLights || !quality.localLightLimit || !OptionCVars::Bool(pointLights, false)) return;
 +    const auto& day = *DayNight::GetInfo();
-+    const auto lamps = NorthlightVulkan::WaterLampSamples(CMap::mapName, day.m_cameraPos, quality.localLightLimit);
++    const bool hdr = GxVulkanSceneHasHdrHeadroom() && GxGetVulkanHdrSdrWhiteNits() > 0.0f;
++    const auto lamps = NorthlightVulkan::WaterLampSamples(CMap::mapName, day.m_cameraPos, quality.localLightLimit,
++                                                          hdr ? NorthlightVulkan::HdrLightBoost() : 0.0f);
 +    if (!lamps.count) return;
 +
 +    auto pass = water;
@@ -23249,10 +23302,10 @@ index 0000000..4ce0840
 +}
 diff --git a/WoW/Source/WorldClient/Northlight/VulkanHdr.cpp b/WoW/Source/WorldClient/Northlight/VulkanHdr.cpp
 new file mode 100644
-index 0000000..73901ae
+index 0000000..452b28c
 --- /dev/null
 +++ b/WoW/Source/WorldClient/Northlight/VulkanHdr.cpp
-@@ -0,0 +1,509 @@
+@@ -0,0 +1,516 @@
 +#ifdef WOWDECOMP_NORTHLIGHT
 +#include "WoW/Source/WorldClient/Northlight/VulkanHdr.h"
 +#include "WoW/Source/WorldClient/Northlight/VulkanEffects.h"
@@ -23661,7 +23714,7 @@ index 0000000..73901ae
 +        [](const auto& key) { return key.strength != 0; });
 +}
 +
-+bool NorthlightVulkan::BeginHdrLegacyTranslucency()
++static bool ActivateHdrLegacyTranslucency()
 +{
 +    if (!(GxGetVulkanHdrSdrWhiteNits() > 0.0f)) return false;
 +    auto* device = GxEffects::Get();
@@ -23689,9 +23742,16 @@ index 0000000..73901ae
 +           GxEffects::BeginHdrLegacyLayer(state.legacyTranslucency);
 +}
 +
++bool NorthlightVulkan::BeginHdrLegacyTranslucency()
++{
++    if (!(GxGetVulkanHdrSdrWhiteNits() > 0.0f) || !GxVulkanSceneHasHdrHeadroom()) return false;
++    return GxEffects::DeferHdrLegacyLayer(ActivateHdrLegacyTranslucency) ||
++           ActivateHdrLegacyTranslucency();
++}
++
 +void NorthlightVulkan::EndHdrLegacyTranslucency()
 +{
-+    GxEffects::EndHdrLegacyLayer();
++    if (!GxEffects::EndHdrLegacyLayer()) return;
 +    if (auto* device = GxEffects::Get()) {
 +        const Registers regs = {};
 +        const bool ok = state.separateEmission
@@ -25936,10 +25996,10 @@ index 0000000..4b803ee
 +}
 diff --git a/WoW/Source/WorldClient/Northlight/VulkanPointLights.cpp b/WoW/Source/WorldClient/Northlight/VulkanPointLights.cpp
 new file mode 100644
-index 0000000..bb05ff8
+index 0000000..2ac2618
 --- /dev/null
 +++ b/WoW/Source/WorldClient/Northlight/VulkanPointLights.cpp
-@@ -0,0 +1,1098 @@
+@@ -0,0 +1,1100 @@
 +#ifdef WOWDECOMP_NORTHLIGHT
 +#include "WoW/Source/WorldClient/Northlight/VulkanPointLights.h"
 +#include "WoW/Source/WorldClient/Northlight/VulkanStaticSun.h"
@@ -26767,16 +26827,18 @@ index 0000000..bb05ff8
 +    return result;
 +}
 +
-+Selection::Batch<4> NorthlightVulkan::WaterLampSamples(const char* map, const C3Vector& eye, unsigned limit) {
++Selection::Batch<4> NorthlightVulkan::WaterLampSamples(const char* map, const C3Vector& eye, unsigned limit, float boost) {
 +    if (!limit || !map || resident.region.map != map || resident.fixtureSources.empty()) return {};
 +    static Selection::Batch<4> lamps;
 +    static C3Vector oldEye;
 +    static uint64_t revision = 0;
 +    static unsigned limitUsed = 0;
++    static float boostUsed = 0.0f;
 +    limit = std::min(limit, 4u);
-+    if (lightRevision != revision || (eye - oldEye).SquaredMag() > 4.0f || limit != limitUsed) {
++    if (lightRevision != revision || (eye - oldEye).SquaredMag() > 4.0f || limit != limitUsed || boost != boostUsed) {
 +        const float camera[] = {eye.x, eye.y, eye.z};
-+        lamps = Selection::select(resident.fixtureSources, camera, limit).batch<4>(0);
++        lamps = Selection::selectWaterLamps(resident.fixtureSources, camera, limit, boost);
++        boostUsed = boost;
 +        oldEye = eye;
 +        revision = lightRevision;
 +        limitUsed = limit;
@@ -27040,7 +27102,7 @@ index 0000000..bb05ff8
 +#endif
 diff --git a/WoW/Source/WorldClient/Northlight/VulkanPointLights.h b/WoW/Source/WorldClient/Northlight/VulkanPointLights.h
 new file mode 100644
-index 0000000..8d9da30
+index 0000000..9a6e42f
 --- /dev/null
 +++ b/WoW/Source/WorldClient/Northlight/VulkanPointLights.h
 @@ -0,0 +1,74 @@
@@ -27113,7 +27175,7 @@ index 0000000..8d9da30
 +PointLights PointLightsWithEmitters(const PointLights& fixtures, unsigned limit, float dt, bool reflect,
 +                                   const C3Vector& focus, const C3Vector& eye, bool particlesReady, unsigned nativeMask);
 +GxEffects::Texture* PointLightParameters(GxEffects::Device& device, const PointLights& lights, float boost);
-+NorthlightLocalLightSelection::Batch<4> WaterLampSamples(const char* map, const C3Vector& eye, unsigned limit);
++NorthlightLocalLightSelection::Batch<4> WaterLampSamples(const char* map, const C3Vector& eye, unsigned limit, float boost);
 +const NorthlightHeat::Models* HeatModels();
 +const NorthlightHeat::Fires* HeatFires(const char* map);
 +float WeatherLensHeat(const char* map, const C3Vector& camera, const C3Vector& player);

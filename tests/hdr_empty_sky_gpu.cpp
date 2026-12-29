@@ -15,7 +15,6 @@ struct EmptySky {
     bool hdrSkyValid=true,hdrSkyEmission=false,hdrSkyReplaying=false,hdrSkyRejected=false;
     bool auroraDrawProven=false;unsigned hdrSkyZeroSkips=0,auroraHdrDraws=0;
     float auroraDrawScale=0,auroraDrawIntensity=1;
-    struct {float legacyExpansion=0;}hdrFrameSettings;
     struct Discs {
         IDirect3DSurface9* hdrSkyTarget=nullptr;bool hdrSkyWritten=false;
         #include "empty_sky_disc_methods.h"
@@ -24,7 +23,7 @@ struct EmptySky {
     struct Aurora {
         template<class Draw>bool draw(ExtensionDevice*,bool,float,Draw draw,HRESULT& hr,float,float){hr=draw();return true;}
     } auroraRenderer;
-    struct {bool active=true;}hdr;
+    struct {bool active=true;struct {float legacyExpansion=0;} settings;}hdr;
     bool effectCoverageNative=true,hdrUiPhase=false,hdrAtUiBoundary=false,enabled=true,failed=false,applied=false;
     unsigned debugMode=0,worldDebug=0;bool drawUiHashVS=false,hdrRainDraw=false;
     float worldMinDepth=0,worldMaxDepth=.94f;

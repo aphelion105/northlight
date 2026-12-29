@@ -1297,6 +1297,15 @@ static void framePacingLampActorSteps(){
 // The GPU can still work on the last three frames while the next one is recorded, and a frame has three timed recordings.
 static void gpuTimerSlots(){
     using nlvk::TimerSlot;
+    nlvk::WorldTimerPrefix prefix;
+    CHECK(!prefix.reuse(false,true)); // the first pre-water copy opens a slot
+    CHECK(prefix.reuse(true,true));   // a second split shares it
+    CHECK(prefix.reuse(true,false));  // the world consumes the prefix exactly once
+    CHECK(!prefix.reuse(true,false));
+    CHECK(prefix.reuse(true,true));   // an early spell pass already owns the slot
+    CHECK(!prefix.reuse(true,false));
+    CHECK(!prefix.reuse(false,true));
+    CHECK(!prefix.reuse(false,false)); // another command buffer must never steal the slot
     constexpr unsigned PerFrame=3,InFlight=3;
     for(unsigned recording=nlvk::TimerSlots;recording<20*PerFrame;++recording){
         const unsigned returning=(recording-nlvk::TimerSlots)/PerFrame,frame=recording/PerFrame;

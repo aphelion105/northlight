@@ -69,9 +69,10 @@ class Registry {
 public:
     NorthlightFrameStalls::Queries queryProfile;
     // The logical back buffer can have a private physical colour target.
-    // Synchronize only on CPU access to that specific surface. Both pointers
-    // are borrowed from the device and protected by its resource gate.
-    IDirect3DSurface9* cpuSurface=nullptr;
+    // The logical primary always owns a wrapped swap chain. Only a
+    // lockable one needs CPU synchronization. Both pointers are borrowed
+    // from the device and protected by its resource gate.
+    IDirect3DSurface9 *primarySurface=nullptr,*cpuSurface=nullptr;
     HRESULT (*cpuAccess)(IDirect3DDevice9*,IDirect3DSurface9*,bool,bool)=nullptr;
     Registry(IDirect3DDevice9* owner,MirrorGate& gate,void(*disable)(void*,const char*),void* context,IDirect3DDevice9* rawDevice=nullptr)
         :owner_(owner),rawDevice_(rawDevice),gate_(gate),disable_(disable),context_(context){}
@@ -231,7 +232,8 @@ public:
     using Base::Base;
     HRESULT STDMETHODCALLTYPE GetContainer(REFIID id,void** out)override{
         MirrorGuard lock(this->registry.gate(),MirrorSite::Resource);
-        if(this->registry.cpuSurface==this->real&&id==__uuidof(IDirect3DSwapChain9))
+        if(this->registry.primarySurface==this->real&&
+           (id==__uuidof(IDirect3DSwapChain9)||id==__uuidof(IUnknown)))
             return this->registry.owner()->GetSwapChain(0,reinterpret_cast<IDirect3DSwapChain9**>(out));
         return Base::GetContainer(id,out);
     }

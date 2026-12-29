@@ -26,6 +26,10 @@ build = read('scripts/build_vulkan_layer.py')
 assert 'pass.textures[slot::EffectCoverage]={effect->view}' in composite, 'the composite is not given the effect mask'
 assert 'rows[79][0]=1.f' in composite, 'EffectCoverageInfo.x is not switched on'
 assert 'drawWorldComposite(dev,cb,*f,lighting,*preAo,receiverMarks,state.fog,effect)' in layer, 'the call site passes no effect mask'
-assert "if table == 'Composite':" in build and 'coverageTransmission=1-saturate(effect.a);' in build, \
-    "the layer's composite shader still reads coverage from .r"
+variant = build.split("if table == 'Composite':", 1)[1].splitlines()[1]
+assert '#define NORTHLIGHT_ADDITIVE_EFFECT_MASK 1' in variant
+weight = read('shaders/world_effects_composite.hlsl').split('float3 effectWeight(', 1)[1]
+mask = weight.split('#ifdef NORTHLIGHT_ADDITIVE_EFFECT_MASK', 1)[1].split('#else', 1)[0]
+assert 'coverageTransmission=1-saturate(effect.a);' in mask and 'saturate(effect.r)' not in mask, \
+    "the layer's composite shader must read coverage from alpha"
 print('world composite coverage: ok')

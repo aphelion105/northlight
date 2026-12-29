@@ -84,7 +84,7 @@
         if(!cooperativeWater.WantsEnvironment(wantsLamps))return;
         WaterEnvironmentValues values{};
         WaterLampSamples lamps{};
-        if(world->tideglassEnvironment(values,lamps,wantsLamps,farZ))
+        if(world->tideglassEnvironment(values,lamps,wantsLamps,farZ,hdr.active?hdr.settings.lightBoost:0.f))
             cooperativeWater.Environment(values,nullptr,0.f,lamps);
     }
 

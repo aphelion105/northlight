@@ -2670,7 +2670,7 @@ public:
         gain[1]=NorthlightCaustics::cloudGain(moonClouds.layer,context.camera,moonClouds.moon);
         return true;
     }
-    bool tideglassEnvironment(WaterEnvironmentValues& values,WaterLampSamples& lamps,bool wantsLamps,float farZ){
+    bool tideglassEnvironment(WaterEnvironmentValues& values,WaterLampSamples& lamps,bool wantsLamps,float farZ,float boost){
         if(!hasContext()||menuDomain||!lightSlotsValid||!celestialValid||!std::isfinite(farZ)||farZ<=1.f)return false;
         const bool moon=celestial.moonWeight>celestial.sunWeight;
         const auto& body=moon?celestial.moon:celestial.sun;
@@ -2688,11 +2688,12 @@ public:
             const unsigned limit=std::min(4u,unsigned(quality.localLightLimit));
             const V delta=camera-tideglassLampCamera;
             const auto windows=windowSources();
-            if(tideglassLampScene.lock()!=active||NorthlightGI::dot(delta,delta)>4.f||tideglassLampLimit!=limit||tideglassWindowGain!=windows.gain){
+            if(tideglassLampScene.lock()!=active||NorthlightGI::dot(delta,delta)>4.f||tideglassLampLimit!=limit||
+               tideglassWindowGain!=windows.gain||tideglassLampBoost!=boost){
                 tideglassLampScene=active;tideglassLampCamera=camera;tideglassLampLimit=limit;
-                tideglassWindowGain=windows.gain;
+                tideglassWindowGain=windows.gain;tideglassLampBoost=boost;
                 tideglassLamps={};
-                const auto selected=NorthlightLocalLightSelection::select(active->localLights,context.camera,limit,windows);
+                const auto selected=NorthlightLocalLightSelection::selectWaterLamps(active->localLights,context.camera,limit,boost,windows);
                 for(unsigned i=0;i<selected.count;++i){
                     std::copy_n(selected.position[i].data(),4,tideglassLamps.positions[i]);
                     std::copy_n(selected.color[i].data(),4,tideglassLamps.colours[i]);
@@ -2706,7 +2707,7 @@ private:
     std::weak_ptr<const Snapshot> tideglassLampScene;
     V tideglassLampCamera{};
     unsigned tideglassLampLimit=0;
-    float tideglassWindowGain=0;
+    float tideglassWindowGain=0,tideglassLampBoost=0;
     WaterLampSamples tideglassLamps{};
 public:
 #endif

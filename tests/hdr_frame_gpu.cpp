@@ -565,8 +565,13 @@ static unsigned nativeUiOracle(IDirect3DDevice9* d,IDirect3DSurface9* source,IDi
             ok(d->SetRenderState(D3DRS_DESTBLEND,D3DBLEND_INVSRCALPHA));
             ok(transfer.drawNativeUi(d,[&]{return NorthlightHdr::drawQuad(d,W,H);}));
             ok(d->EndScene());resolve(actual);
+            // Recover SDR with the original interface after a failed HDR Present.
+            ok(d->BeginScene());ok(frame.mirrorLegacy(d,target,nullptr,true));ok(d->EndScene());
+            float fallback[4];sample(d,target,staging,fallback,W/2,H/2);
+            assert(std::fabs(fallback[3]-actual[3])<.002f);
             for(unsigned c=0;c<3;++c){
                 const double v=(1-alpha)+ink[c]*(premultiplied?1.f:alpha);
+                assert(std::fabs(fallback[c]-v)<.003);
                 const double expected=2*(v<=.04045?v/12.92:std::pow((v+.055)/1.055,2.4));
                 assert(std::fabs(actual[c]-expected)<.005);
             }

@@ -895,7 +895,9 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
                 if(!module(indirectActor||shadowActor?"indirect.frag.spv":"actor.frag.spv",actorFs))FAIL("actor shader in %s",shaderDir);
                 stages[1].module=actorFs;
             }
-            gp.layout=model.layout;ds.depthWriteEnable=VK_TRUE;ds.depthCompareOp=VK_COMPARE_OP_LESS_OR_EQUAL;
+            gp.layout=model.layout;ds.depthWriteEnable=VK_TRUE;
+            ds.depthCompareOp=hdrMaterial&&std::getenv("NORTHLIGHT_TEST_HDR_STRICT_LESS")?
+                VK_COMPARE_OP_LESS:VK_COMPARE_OP_LESS_OR_EQUAL;
             blend.blendEnable=VK_FALSE;
             const VkVertexInputBindingDescription boneBinding{0,4,VK_VERTEX_INPUT_RATE_VERTEX};
             const VkVertexInputAttributeDescription boneAttribute{7,0,VK_FORMAT_R8G8B8A8_UINT,0};

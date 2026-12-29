@@ -690,6 +690,10 @@ for material, perm in (('material', 1), ('self', 0)):
         assert ('HDR material replay draws=' in log) == (perm == declared), (material, declared, log[-1600:])
         variants.append(image)
         if material == 'self' and perm == declared:
+            strict = dict(options, test_env=dict(options['test_env'], NORTHLIGHT_TEST_HDR_STRICT_LESS='1'))
+            bounded, strict_log = run(3, catalogue_lamps=0, shaders_dir=folder, **strict)
+            assert 'HDR material replay draws=' not in strict_log
+            assert max(p[2] for row in bounded for p in row) <= 65
             options['test_env']['NORTHLIGHT_TEST_HDR_COVER'] = '1'
             covered, covered_log = run(3, catalogue_lamps=0, shaders_dir=folder, **options)
             assert 'HDR material replay draws=' in covered_log and max(p[2] for row in covered for p in row) <= 65

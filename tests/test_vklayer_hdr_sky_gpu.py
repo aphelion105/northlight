@@ -85,6 +85,11 @@ for mode in ('fade', 'add', 'aurora'):
     print(f'{mode} HDR emitter pixels {hot}, reference {reference[10][10]}, emitted {frame[10][10]}')
     assert hot >= W * SKY_ROWS // 4, (mode, hot, log[-1000:])
     if mode == 'fade':
+        dynamic = dict(params, NORTHLIGHT_TEST_DYNAMIC_DEPTH='1')
+        for draw in (dynamic, dict(dynamic, NORTHLIGHT_TEST_SKY_DIRECT='1')):
+            baked, baked_log = run(3, test_env=draw, **options)
+            assert 'key=1/0/op3/' in baked_log and 'HDR sky emission draws=' in baked_log, baked_log[-1800:]
+            assert baked == frame, 'dynamic depth state changed stellar emission'
         for front in ('cloud', 'star'):
             stacked = dict(params, NORTHLIGHT_TEST_SKY_STACK=front)
             lit, _ = run(3, test_env=stacked, **options)

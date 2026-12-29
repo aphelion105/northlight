@@ -154,6 +154,14 @@ inline Selection select(const std::vector<NorthlightLocalLights::Light>& lights,
     }
     return out;
 }
+// Water glints use the same emission gain as the direct and fog passes.
+// Apply it only when filling a new batch, never to the resident catalogue.
+inline Batch<4> selectWaterLamps(const std::vector<NorthlightLocalLights::Light>& lights,const float* camera,
+                                 unsigned limit,float boost,WindowSources windows={}){
+    auto selected=select(lights,camera,std::min(limit,4u),windows);
+    if(boost>0.f)EmitterLighting(boost).apply(selected);
+    return selected.batch<4>(0);
+}
 // Off-screen preference (view given): a light whose attenuation sphere lies outside the view pyramid lights no pixel this
 // frame. Over the cap it ranks after every light in view (OffscreenPenalty on its biased score), so the slots go to lights the
 // camera can see; under the cap nothing changes. The test is the sphere against the pyramid's four side planes (they meet at

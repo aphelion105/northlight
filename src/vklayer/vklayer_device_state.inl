@@ -315,6 +315,7 @@ struct HostTimer {
     static constexpr unsigned Slots=nlvk::TimerSlots,Stages=128,LogFrames=3600;
     VkQueryPool pool=VK_NULL_HANDLE;double msPerTick=0;uint64_t mask=~0ull;
     unsigned slot=0,used[Slots]={};bool overflow[Slots]={},open=false;
+    nlvk::WorldTimerPrefix prefix;
     VkCommandBuffer owner[Slots]={};
     VkEvent reset[Slots]={};
     const char* names[Slots][Stages]={};

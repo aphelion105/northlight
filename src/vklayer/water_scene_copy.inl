@@ -31,6 +31,8 @@ bool prepareMagmaAttachment(Device* dev,HostFrame& frame,const char* name,bool c
 }
 
 void snapshotMagmaAttachment(Device* dev,VkCommandBuffer cb,const HostFrame& frame,bool colour,const MagmaAttachmentCopy& copy){
+    const EffectCpuScope cpu(dev);
+    const HostStage stage(dev,cb,copy.pass.name,nlvk::Family::Tideglass);
     if(colour)hostColorReadBarrier(dev,cb,frame.world,copy.pass.textures[0].layout,true);
     else hostDepthBarrier(dev,cb,frame.world,true);
     hostRecordDraw(dev,cb,frame,copy.pass,copy.draw);
@@ -69,17 +71,23 @@ bool prepareWaterScene(Device* dev,VkCommandBuffer cb,const OpenPass& pass,Water
 
 // Both snapshots finish shader-readable before the caller resumes the native render pass.
 void snapshotWaterScene(Device* dev,VkCommandBuffer cb,const WaterSceneCopy& copy){
+    const EffectCpuScope cpu(dev);
     const auto& world=copy.frame->world;
-    constexpr auto shader=VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,color=VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-    dev->CmdPipelineBarrier(cb,shader,color,0,0,nullptr,0,nullptr,0,nullptr);
-
     const auto colorLayout=copy.color.textures[0].layout;
-    hostColorReadBarrier(dev,cb,world,colorLayout,true);
-    hostDepthBarrier(dev,cb,world,true);
-    hostRecordDraw(dev,cb,*copy.frame,copy.color,copy.colorDraw);
-    hostRecordDraw(dev,cb,*copy.frame,copy.depth,copy.depthDraw);
-    hostDepthBarrier(dev,cb,world,false);
-    hostColorReadBarrier(dev,cb,world,colorLayout,false);
+    {
+        const HostStage stage(dev,cb,copy.color.name,nlvk::Family::Tideglass,true);
+        constexpr auto shader=VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,color=VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+        dev->CmdPipelineBarrier(cb,shader,color,0,0,nullptr,0,nullptr,0,nullptr);
+        hostColorReadBarrier(dev,cb,world,colorLayout,true);
+        hostDepthBarrier(dev,cb,world,true);
+        hostRecordDraw(dev,cb,*copy.frame,copy.color,copy.colorDraw);
+    }
+    {
+        const HostStage stage(dev,cb,copy.depth.name,nlvk::Family::Tideglass);
+        hostRecordDraw(dev,cb,*copy.frame,copy.depth,copy.depthDraw);
+        hostDepthBarrier(dev,cb,world,false);
+        hostColorReadBarrier(dev,cb,world,colorLayout,false);
+    }
 }
 
 // The caller holds hostLock.

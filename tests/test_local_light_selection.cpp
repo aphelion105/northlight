@@ -197,7 +197,7 @@ static void benchmark(){
 static void checkEmitterLighting(){
     using namespace NorthlightLocalLights;
     Selection s{};
-    const unsigned flags[]={0,FirePulse,CandlePulse,GlassEmitter,Attached,Flash,Moonwell,NightOnly,Baked};
+    const unsigned flags[]={0,FirePulse,CandlePulse,Baked|CastShadow|GlassEmitter,Attached,Flash,Moonwell,NightOnly,Baked};
     for(unsigned i=0;i<9;++i){
         auto l=lamp(i+1);l.flags=flags[i];
         if(i==1||i==2||i==6||i==7)l.kind=3;
@@ -215,6 +215,19 @@ static void checkEmitterLighting(){
             assert(s.color[i][k]==shadow[k]&&s.sources[i].diffuse[k]==l.diffuse[k]);
         }
         assert(s.color[i][3]==original.color[i][3]);
+    }
+    const float eye[]={0,0,0};
+    const std::vector<Light> water={original.sources[1],original.sources[3],original.sources[8]};
+    for(const auto& lamp:water)assert(valid(lamp));
+    const auto normal=select(water,eye,4);
+    const auto bright=selectWaterLamps(water,eye,4,1);
+    const auto reset=selectWaterLamps(water,eye,4,0);
+    assert(bright.count==3&&reset.count==3&&normal.count==3);
+    for(unsigned i=0;i<normal.count;++i){
+        assert(bright.position[i]==normal.position[i]&&reset.color[i]==normal.color[i]);
+        assert(bright.color[i][3]==normal.color[i][3]);
+        for(unsigned k=0;k<3;++k)
+            assert(bright.color[i][k]==normal.color[i][k]*(emissive(normal.sources[i])?2.f:1.f));
     }
     EmitterLighting(0).apply(s);
     for(unsigned i=0;i<s.count;++i)assert(s.color[i][0]==original.sources[i].diffuse[0]);

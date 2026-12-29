@@ -2792,13 +2792,15 @@ bool skyStarImage(const SkyTrackedImage& img){
 template<class Submit>
 void replayStarDraw(VkCommandBuffer cb,ReplayList& list,const Submit& submit,bool direct,nlvk::aurora::Draw* foreground){
     const auto& b=blobshadow::bind();
-    if(list.broken||list.activeQueries||b.cb!=cb||!b.pipeline||!list.set3)return;
+    if(list.broken||list.activeQueries||b.cb!=cb||!list.aurora.pipeline||!list.set3)return;
     auto* dev=deviceOf(cb);
     if(!dev||!dev->hdrPipelines||layerHdrPeak(dev)<=0)return;
     nlvk::aurora::Draw screen;
     {
         std::lock_guard<std::mutex> guard(objectLock);
-        const auto variant=dev->aurora.variants.find(b.pipeline);
+        // The texture registry tracks the original pipeline. The Aurora
+        // binding follows its effective dynamic depth variant.
+        const auto variant=dev->aurora.variants.find(list.aurora.pipeline);
         if(variant==dev->aurora.variants.end()||!variant->second.stars)return;
         const auto layout=dev->aurora.layouts.find(variant->second.layout);
         const auto bound=dev->aurora.layouts.find(list.aurora.bindlessLayout);
@@ -3050,7 +3052,9 @@ void createDepthEqualVariant(Device* dev,const VkGraphicsPipelineCreateInfo& c,V
     if(hdr&&(c.pNext||c.subpass||ds->depthBoundsTestEnable||c.pColorBlendState->logicOpEnable||
         c.pMultisampleState->alphaToCoverageEnable||c.pMultisampleState->alphaToOneEnable||
         (c.pColorBlendState->pAttachments[0].colorWriteMask&7)!=7||
-        (ds->depthCompareOp!=VK_COMPARE_OP_LESS&&ds->depthCompareOp!=VK_COMPARE_OP_LESS_OR_EQUAL)))return;
+        // EQUAL replay cannot prove which fragment won a strict LESS tie.
+        // LEQUAL permits a later coplanar surface to replace the first.
+        ds->depthCompareOp!=VK_COMPARE_OP_LESS_OR_EQUAL))return;
     if(c.pDynamicState)
         for(uint32_t i=0;i<c.pDynamicState->dynamicStateCount;++i)
             if(!replayableDynamic(c.pDynamicState->pDynamicStates[i]))return;
@@ -5036,7 +5040,9 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     const uint64_t skyPassIndex=dev->skyTextures.worldPasses.fetch_add(1,std::memory_order_relaxed)+1;
     auto skyLayersRes=captureSkyLayers(dev,cb,*f,pass,s,skyFrame,fullSdr);
     stockhdr::Passes hdrPasses{dev,cb,*f};
-    stockhdr::Scene hdrScene{hdrPasses,repairedAurora};
+    // A later opaque sky invalidates transmission for both stars and ribbons.
+    const bool skyVisible=!skyLayersRes.preserveNative;
+    stockhdr::Scene hdrScene{hdrPasses,skyVisible?repairedAurora:nullptr};
     if(hdr){
         if(s.masks&&!r.broken&&!r.missing){
             bool hasMaterials=false;
@@ -5047,7 +5053,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         }
         const bool dome=skyLayersRes.layers&&s.skyParity&&skyFrame.valid&&s.foreverCelestial&&
                         skyFrame.foreverSkyActive&&skyFrame.environment.skyValid;
-        hdrScene.begin(r.effect&&!r.broken&&!r.missing,pass,skyLayersRes.emitters,skyLayersRes.layers,
+        hdrScene.begin(r.effect&&!r.broken&&!r.missing,pass,skyVisible&&skyLayersRes.emitters,skyLayersRes.layers,
                        state,dome?&skyFrame:nullptr);
         skyLayersRes.foreverReplaced=hdrPasses.working&&hdrPasses.replaceDome;
         if(skyLayersRes.foreverReplaced&&!dev->skyTextures.foreverDomeLogged.exchange(true))
@@ -6897,12 +6903,10 @@ VKAPI_ATTR VkResult VKAPI_CALL QueueSubmit(VkQueue queue,uint32_t count,const Vk
         if(terrainWeatherAuto.load(std::memory_order_relaxed))
             for(uint32_t i=0;i<count;++i)for(uint32_t k=0;k<submits[i].commandBufferCount;++k)
                 terrainAutoSubmit(dev,submits[i].pCommandBuffers[k],activated);
-        effectCpu.pause();
-        const auto result=stockhdr::submit(dev,queue,count,submits,[&](uint32_t n,const auto* batch){
+        const auto result=stockhdr::submit(dev,queue,count,submits,effectCpu,[&](uint32_t n,const auto* batch){
             nlvk::PacingScope driverTime(framePacing,nlvk::FramePacing::SubmitDriver);
             return dev->QueueSubmit(queue,n,batch,fence);
         });
-        effectCpu.resume();
         terrainAutoSubmitResult(dev,activated,result);
         skyReadbacksOnSubmit(dev,queue,hasCommand,result);
         tideglassRipplesOnSubmit(dev,hasCommand,result);
@@ -6936,12 +6940,10 @@ VkResult submit2(PFN_vkQueueSubmit2 next,VkQueue queue,uint32_t count,const VkSu
         if(terrainWeatherAuto.load(std::memory_order_relaxed))
             for(uint32_t i=0;i<count;++i)for(uint32_t k=0;k<submits[i].commandBufferInfoCount;++k)
                 terrainAutoSubmit(dev,submits[i].pCommandBufferInfos[k].commandBuffer,activated);
-        effectCpu.pause();
-        const auto result=stockhdr::submit(dev,queue,count,submits,[&](uint32_t n,const auto* batch){
+        const auto result=stockhdr::submit(dev,queue,count,submits,effectCpu,[&](uint32_t n,const auto* batch){
             nlvk::PacingScope driverTime(framePacing,nlvk::FramePacing::SubmitDriver);
             return next(queue,n,batch,fence);
         });
-        effectCpu.resume();
         terrainAutoSubmitResult(dev,activated,result);
         skyReadbacksOnSubmit(dev,queue,hasCommand,result);
         tideglassRipplesOnSubmit(dev,hasCommand,result);

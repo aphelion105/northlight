@@ -350,9 +350,16 @@ void forget(Device* dev,VkCommandPool pool,uint32_t count,const VkCommandBuffer*
 // only successful submissions, in command order. Resetting the recording
 // later cannot invalidate a previously submitted device image.
 template<class Submit,class Call>
-VkResult submit(Device* dev,VkQueue queue,uint32_t count,const Submit* batches,Call&& call){
+VkResult submit(Device* dev,VkQueue queue,uint32_t count,const Submit* batches,EffectCpuScope& cpu,Call&& driver){
+    const auto call=[&](uint32_t n,const Submit* batch){
+        cpu.pause();
+        const VkResult result=driver(n,batch);
+        cpu.resume();
+        return result;
+    };
     auto& hdr=dev->hdrWorld;
     if(!hdr.used.load(std::memory_order_relaxed))return call(count,batches);
+    const nlvk::CpuFamilyScope scope(nlvk::Family::Hdr,"HDR world submission");
     StockHdrRecording last;
     bool writes=false;
     {
@@ -373,7 +380,9 @@ VkResult submit(Device* dev,VkQueue queue,uint32_t count,const Submit* batches,C
     if(!writes)return call(count,batches);
     auto& wsi=dev->hdrWsi;
     HdrWsiTurn order(wsi,true);
+    cpu.pause();
     const VkResult waited=hdrWsiWait(dev,queue);
+    cpu.resume();
     if(waited!=VK_SUCCESS)return waited;
     // Append a signal batch to the same submission. Leave the client's
     // semaphore arrays, pNext chains, protected batches and fence intact.

@@ -895,7 +895,7 @@ private:
         if(celestialDiscs)celestialDiscs->setHdrSkyTarget(nullptr);hdrSkyValid=false;
         drop(hdrNameContrastPS);
         if(hdrLegacyBack&&hdrPresentBack){IDirect3DSurface9* target=nullptr;if(SUCCEEDED(ext->GetRenderTarget(0,&target))&&target){if(target==hdrPresentBack||target==hdrEncoded.surface())hdrBindBack(hdrLegacyBack);target->Release();}}
-        mirrorResources.cpuSurface=nullptr;
+        mirrorResources.primarySurface=mirrorResources.cpuSurface=nullptr;
         hdrNativeLighting.reset();hdrEncoded.reset();hdrLegacyWrite=false;
         drop(hdrLegacyBack);drop(hdrPresentBack);
         for(auto*& target:hdrLegacyExtra)drop(target);hdrLegacyExtra.clear();
@@ -5367,6 +5367,7 @@ public:
             if(!hdrEncoded.surface())hr=ext->SetRenderTarget(0,hdrLegacyBack);
             // The client requests LOCKABLE for single-sample modes. Keep
             // this contract on its real X8/A8 surface and resolve on demand.
+            mirrorResources.primarySurface=hdrLegacyBack;
             mirrorResources.cpuSurface=(hdr.logical.Flags&D3DPRESENTFLAG_LOCKABLE_BACKBUFFER)?hdrLegacyBack:nullptr;
             mirrorResources.cpuAccess=[](IDirect3DDevice9* owner,IDirect3DSurface9* surface,bool written,bool readOnly){
                 auto* device=static_cast<Device*>(owner);
@@ -5414,6 +5415,15 @@ public:
         *result=hdrOutput.present(src,dst,window,dirty,flags,&stateBlocks);
         if((hdr.nativeOutput||hdr10)&&FAILED(*result)){
             if(*result==DXGI_ERROR_WAS_STILL_DRAWING){*result=D3DERR_WASSTILLDRAWING;return true;}
+            // DISCARD leaves the logical back buffer untouched on normal
+            // frames. Recover this frame before destroying the FP16 targets.
+            if(hdrLegacyBack&&!hdrUiLegacyEdited&&!mirrorState.recording){
+                ExtensionDevice::RawScope raw(*ext);
+                const bool ownScene=SUCCEEDED(ext->BeginScene());
+                const HRESULT mirrored=hdrUiPhase?hdrFrame.mirrorLegacy(ext,hdrLegacyBack,&stateBlocks,true):E_FAIL;
+                if(ownScene)ext->EndScene();
+                if(FAILED(mirrored))hdrMirrorWorld(false);
+            }
             stateBlocks.clear();releaseHdrTargets();hdr.active=false;
             hdr.reason=hdr10?"HDR10 Present failed. Using SDR.":"native-scRGB-present-failed";hdr.lastStatus=*result;reportHdrStatus();
             return false;

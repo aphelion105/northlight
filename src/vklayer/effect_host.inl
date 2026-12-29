@@ -598,8 +598,11 @@ public:
         :FamilyCpuClock(dev->host.timer.pendingCpu,effectWork&&NorthlightPerformance::store().active(),&dev->host.timer.cpuPasses){}
 };
 // Starts a world pass's passes: reads the slot's last results and resets its queries. Under hostLock.
-void hostBeginFrame(Device* dev,VkCommandBuffer cb){
+void hostBeginFrame(Device* dev,VkCommandBuffer cb,bool snapshot=false){
     auto& t=dev->host.timer;
+    // The pre-water snapshot precedes hostOpen. Keep its queries in the
+    // world slot, or append to a spell pass already owned by this recording.
+    if(t.prefix.reuse(t.open&&t.owner[t.slot]==cb,snapshot))return;
     t.open=false;
     if(!t.pool)return;
     t.slot=(t.slot+1)%HostTimer::Slots;
@@ -643,7 +646,13 @@ void hostStageEnd(Device* dev,VkCommandBuffer cb,int q){
 struct HostStage {   // no name: the caller's stage times it
     const nlvk::CpuFamilyScope cpuFamily;
     Device* dev;VkCommandBuffer cb;int q;
-    HostStage(Device* d,VkCommandBuffer c,const char* name,nlvk::Family family):cpuFamily(family,name),dev(d),cb(c){if(!name){q=-1;return;}std::lock_guard<std::mutex> g(hostLock);q=hostStageBegin(d,c,name,family);}
+    HostStage(Device* d,VkCommandBuffer c,const char* name,nlvk::Family family,bool snapshot=false)
+        :cpuFamily(family,name),dev(d),cb(c){
+        if(!name){q=-1;return;}
+        std::lock_guard<std::mutex> g(hostLock);
+        if(snapshot)hostBeginFrame(d,c,true);
+        q=hostStageBegin(d,c,name,family);
+    }
     ~HostStage(){hostStageEnd(dev,cb,q);}
 };
 
