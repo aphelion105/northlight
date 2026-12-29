@@ -29,6 +29,8 @@ struct ProbeGi {
     using Atlas=std::vector<NorthlightGI::ProbeAtlasEntry>;
 
     using Request=ProbeRequest;
+    // A probe solved with hits from the GPU, followed until a frame draws from it.
+    struct TracedProbe {uint64_t pass=0;V position;unsigned hits=0;uint64_t serial=0;bool uploaded=false;};
     // One published solve: the near atlas, the coarse bank and the window origin they belong to.
     struct Snapshot {
         std::string map;
@@ -40,6 +42,7 @@ struct ProbeGi {
         unsigned valid=0;
         bool complete=false;
         ProbeArrivalTag measure;
+        TracedProbe traced;
     };
     ProbeArrival arrival;            // render thread only
     uint64_t measureRequests=0;      // render thread only
@@ -104,6 +107,7 @@ struct ProbeGi {
         NorthlightProbeBlend::Mirror blend,coarseBlend;
         NorthlightProbeUpload::LocalVisibilityMirror localMirror;
         std::weak_ptr<const Atlas> uploadedCoarse;
+        TracedProbe traced;bool tracedLogged=false;
     } atlas;
 
     // The CPU half of an atlas upload (texel selection and staging writes) runs on its own thread, so the render thread only

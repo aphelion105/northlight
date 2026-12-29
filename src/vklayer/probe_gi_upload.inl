@@ -183,7 +183,7 @@ bool probeGiUpload(Device* dev,VkCommandBuffer cb,const std::shared_ptr<const nl
     // The layout is fixed before worker creation. Never free a live atlas on a read path.
     if(a.n&&a.n!=n)return false;
     const auto invalidate=[&]{
-        published={};a.detailReady=false;a.uploadedDetail.reset();
+        published={};a.detailReady=false;a.uploadedDetail.reset();a.traced={};
     };
     if(published.pending){
         // A reset writer cannot execute again. Its signal still proves a
@@ -198,7 +198,7 @@ bool probeGiUpload(Device* dev,VkCommandBuffer cb,const std::shared_ptr<const nl
         };
         const auto state=retire(a);
         if(!a.uploaded){
-            if(state==VK_EVENT_SET)published.pending=false;
+            if(state==VK_EVENT_SET){published.pending=false;a.traced.uploaded=a.traced.hits!=0;}
             else invalidate();
         }else{
             if(unsigned(presents.load(std::memory_order_relaxed))-unsigned(published.pendingSince)<=300)return false;
@@ -318,6 +318,7 @@ bool probeGiUpload(Device* dev,VkCommandBuffer cb,const std::shared_ptr<const nl
     if(!job.sameMap)published.map.swap(job.newMap);
     published.serial=job.serial;published.origin=snapshot.origin;
     published.pending=true;published.pendingSince=presents.load(std::memory_order_relaxed);
+    if(!a.traced.uploaded){a.traced=snapshot.traced;a.traced.serial=job.serial;}
     probeGiArrived(dev->probeGi,snapshot.measure);
     if(job.changeDetail){
         a.detailReady=true;a.detailWindow=snapshot.detail->window(now);a.uploadedDetail=snapshot.detail;

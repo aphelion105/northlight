@@ -1647,7 +1647,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
         clears[0].color={{.24f,.24f,.24f,.375f}};
         clears[1].depthStencil.depth=.9334f;
     }
-    if(hazePose&&!std::strcmp(hazePose,"local-probe-gi")){
+    if(hazePose&&(!std::strcmp(hazePose,"local-probe-gi")||!std::strcmp(hazePose,"ray-query-gi"))){
         clears[0].color={{.24f,.24f,.24f,.375f}};
         clears[1].depthStencil.depth=.918f;
     }
@@ -1896,7 +1896,13 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
 
     if(submit){
         VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};si.commandBufferCount=1;si.pCommandBuffers=&cb;
-        VKCHECK(vkQueueSubmit(queue,1,&si,VK_NULL_HANDLE));
+        if(std::getenv("NORTHLIGHT_TEST_SUBMIT2")){
+            const auto submit2=reinterpret_cast<PFN_vkQueueSubmit2KHR>(vkGetDeviceProcAddr(device,"vkQueueSubmit2KHR"));
+            if(!submit2)FAIL("missing vkQueueSubmit2KHR");
+            VkCommandBufferSubmitInfo frame{VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO};frame.commandBuffer=cb;
+            VkSubmitInfo2 si2{VK_STRUCTURE_TYPE_SUBMIT_INFO_2};si2.commandBufferInfoCount=1;si2.pCommandBufferInfos=&frame;
+            VKCHECK(submit2(queue,1,&si2,VK_NULL_HANDLE));
+        }else VKCHECK(vkQueueSubmit(queue,1,&si,VK_NULL_HANDLE));
         VKCHECK(vkQueueWaitIdle(queue));
         if(hdrReference&&hdr.save(frameOutput.c_str()))return 1;
         void* mapped;VKCHECK(vkMapMemory(device,readbackMemory,0,W*H*4,0,&mapped));
@@ -2064,6 +2070,12 @@ int main(int argc,char** argv){
         eds.pNext=const_cast<void*>(dci.pNext);
         dci.pNext=&eds;
         extensions.push_back(VK_EXT_EXTENDED_DYNAMIC_STATE_EXTENSION_NAME);
+    }
+    VkPhysicalDeviceSynchronization2Features sync2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES};
+    if(std::getenv("NORTHLIGHT_TEST_SUBMIT2")){
+        sync2.synchronization2=VK_TRUE;sync2.pNext=const_cast<void*>(dci.pNext);
+        dci.pNext=&sync2;
+        extensions.push_back(VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME);
     }
     dci.enabledExtensionCount=uint32_t(extensions.size());dci.ppEnabledExtensionNames=extensions.data();
     VKCHECK(vkCreateDevice(physical,&dci,nullptr,&device));

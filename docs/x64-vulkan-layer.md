@@ -165,7 +165,8 @@ proxy, through the same settings service, and no longer from `northlight.debug.i
   the graphics card has it; one `GIRAYQUERY` log line per device says whether it's
   available or why not, and one `GIRAYINDEX` line per loaded area gives the memory its triangle index takes or why the area
   stays on the CPU. Each static pass that offered probes to the graphics card logs one `GIRAYBATCH` line with how many it
-  offered and how many answers it used. Nothing traces them yet, so the CPU still does all of it) and `EVIDENCE`.
+  offered and how many answers it used. `GIRAYLIT` marks the first frame lit by a probe that used such an answer, and
+  `GIRAYTRACE` says why tracing stopped, or at shutdown how many batches were traced) and `EVIDENCE`.
   `NORTHLIGHT_VKLAYER_GPU_FIXTURE` and `NORTHLIGHT_VKLAYER_POINT_ATLAS` are
   build-time macros, not environment variables. `MAGMA_RECEIVER_VIEW` and
   `SKYCLOUD_VOLUME_UNAVAILABLE` are read only in GPU-fixture builds, as are the

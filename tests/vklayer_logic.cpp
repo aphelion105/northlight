@@ -4,7 +4,7 @@
 #include "dynamic_depth_key.h"
 #include "wall_upload_barriers.h"
 #include "ray_query_device.h"
-#include "probe_index.h"
+#include "probe_tracer.h"
 #include "gi_solve_pool.h"
 #include "effect_row_reuse.h"
 #include "shared_quality.h"
@@ -49,6 +49,7 @@
 #include <cstdio>
 #include <cstring>
 #include <initializer_list>
+#include <map>
 #include <random>
 #include <sstream>
 #include <string>
@@ -4026,6 +4027,7 @@ static void rayQueryFunctions(){
 struct IndexDevice {
     static inline int buffers=0,memories=0,levels=0,allocations=0,failAllocation=-1;
     static inline VkDeviceSize scale=1;
+    static inline uint32_t typeBits=3;
     static inline std::vector<uint8_t> mapped;
     static inline std::vector<VkDeviceSize> bufferBytes;
     VkDevice handle=VK_NULL_HANDLE;
@@ -4033,12 +4035,12 @@ struct IndexDevice {
     VkPhysicalDeviceMemoryProperties memory{};
     static uint64_t next(){static uint64_t id=0;return ++id;}
     static VKAPI_ATTR VkResult VKAPI_CALL CreateBuffer(VkDevice,const VkBufferCreateInfo* info,const VkAllocationCallbacks*,VkBuffer* out){
-        CHECK(info->size&&(info->usage&VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT));
+        CHECK(info->size&&(info->usage&(VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT|VK_BUFFER_USAGE_STORAGE_BUFFER_BIT)));
         ++buffers;bufferBytes.push_back(info->size);*out=reinterpret_cast<VkBuffer>(uintptr_t(bufferBytes.size()));return VK_SUCCESS;
     }
     static VKAPI_ATTR void VKAPI_CALL DestroyBuffer(VkDevice,VkBuffer,const VkAllocationCallbacks*){--buffers;}
     static VKAPI_ATTR void VKAPI_CALL GetBufferMemoryRequirements(VkDevice,VkBuffer b,VkMemoryRequirements* out){
-        *out={bufferBytes[size_t(reinterpret_cast<uintptr_t>(b))-1],256,3};
+        *out={bufferBytes[size_t(reinterpret_cast<uintptr_t>(b))-1],256,typeBits};
     }
     static VKAPI_ATTR VkResult VKAPI_CALL AllocateMemory(VkDevice,const VkMemoryAllocateInfo* info,const VkAllocationCallbacks*,VkDeviceMemory* out){
         if(allocations++==failAllocation)return VK_ERROR_OUT_OF_DEVICE_MEMORY;
@@ -4169,6 +4171,181 @@ static void probeIndex(){
     CHECK(nlvk::probeIndexBudget(memory)==VkDeviceSize(64)<<20);
     memory.memoryHeaps[1].size=VkDeviceSize(8)<<30;
     CHECK(nlvk::probeIndexBudget(memory)==plenty);
+}
+
+// An IndexDevice that can also take a batch. The test signals the fence and picks what fails.
+struct TraceDevice:IndexDevice {
+    static inline std::map<VkDeviceMemory,std::vector<uint8_t>> storage;
+    static inline std::vector<std::string> calls;
+    static inline int objects=0,failObject=-1,created=0,invalidated=0,idleWaits=0;
+    static inline uint64_t longestWait=0;
+    static inline VkResult fence=VK_TIMEOUT,sent=VK_SUCCESS;
+    static inline void* commandBuffer[1]={};
+    void* dispatch[1]={this};
+    PFN_vkSetDeviceLoaderData setDeviceLoaderData=nullptr;
+
+    static VKAPI_ATTR VkResult VKAPI_CALL AllocateMemory(VkDevice d,const VkMemoryAllocateInfo* info,const VkAllocationCallbacks* a,VkDeviceMemory* out){
+        const VkResult r=IndexDevice::AllocateMemory(d,info,a,out);
+        if(r==VK_SUCCESS)storage[*out].resize(size_t(info->allocationSize));
+        return r;
+    }
+    static VKAPI_ATTR void VKAPI_CALL FreeMemory(VkDevice d,VkDeviceMemory m,const VkAllocationCallbacks* a){storage.erase(m);IndexDevice::FreeMemory(d,m,a);}
+    static VKAPI_ATTR VkResult VKAPI_CALL MapMemory(VkDevice,VkDeviceMemory m,VkDeviceSize,VkDeviceSize,VkMemoryMapFlags,void** out){*out=storage.at(m).data();return VK_SUCCESS;}
+    template<class Handle> static VkResult make(Handle* out){
+        if(created++==failObject)return VK_ERROR_OUT_OF_HOST_MEMORY;
+        ++objects;*out=reinterpret_cast<Handle>(uintptr_t(next()));return VK_SUCCESS;
+    }
+#define FAKE_OBJECT(name,Handle,Info) \
+    static VKAPI_ATTR VkResult VKAPI_CALL Create##name(VkDevice,const Info*,const VkAllocationCallbacks*,Handle* out){return make(out);} \
+    static VKAPI_ATTR void VKAPI_CALL Destroy##name(VkDevice,Handle,const VkAllocationCallbacks*){--objects;}
+    FAKE_OBJECT(DescriptorSetLayout,VkDescriptorSetLayout,VkDescriptorSetLayoutCreateInfo)
+    FAKE_OBJECT(DescriptorPool,VkDescriptorPool,VkDescriptorPoolCreateInfo)
+    FAKE_OBJECT(PipelineLayout,VkPipelineLayout,VkPipelineLayoutCreateInfo)
+    FAKE_OBJECT(ShaderModule,VkShaderModule,VkShaderModuleCreateInfo)
+    FAKE_OBJECT(CommandPool,VkCommandPool,VkCommandPoolCreateInfo)
+    FAKE_OBJECT(Fence,VkFence,VkFenceCreateInfo)
+#undef FAKE_OBJECT
+    static VKAPI_ATTR VkResult VKAPI_CALL CreateComputePipelines(VkDevice,VkPipelineCache,uint32_t,const VkComputePipelineCreateInfo*,const VkAllocationCallbacks*,VkPipeline* out){return make(out);}
+    static VKAPI_ATTR void VKAPI_CALL DestroyPipeline(VkDevice,VkPipeline,const VkAllocationCallbacks*){--objects;}
+    static VKAPI_ATTR VkResult VKAPI_CALL AllocateDescriptorSets(VkDevice,const VkDescriptorSetAllocateInfo*,VkDescriptorSet* out){*out=reinterpret_cast<VkDescriptorSet>(uintptr_t(next()));return VK_SUCCESS;}
+    static VKAPI_ATTR void VKAPI_CALL UpdateDescriptorSets(VkDevice,uint32_t,const VkWriteDescriptorSet*,uint32_t,const VkCopyDescriptorSet*){}
+    static VKAPI_ATTR VkResult VKAPI_CALL AllocateCommandBuffers(VkDevice,const VkCommandBufferAllocateInfo*,VkCommandBuffer* out){*out=reinterpret_cast<VkCommandBuffer>(commandBuffer);return VK_SUCCESS;}
+    static VKAPI_ATTR VkResult VKAPI_CALL BeginCommandBuffer(VkCommandBuffer,const VkCommandBufferBeginInfo*){calls.clear();return VK_SUCCESS;}
+    static VKAPI_ATTR VkResult VKAPI_CALL EndCommandBuffer(VkCommandBuffer){return VK_SUCCESS;}
+    static VKAPI_ATTR void VKAPI_CALL CmdBindPipeline(VkCommandBuffer,VkPipelineBindPoint,VkPipeline){}
+    static VKAPI_ATTR void VKAPI_CALL CmdBindDescriptorSets(VkCommandBuffer,VkPipelineBindPoint,VkPipelineLayout,uint32_t,uint32_t,const VkDescriptorSet*,uint32_t,const uint32_t*){}
+    static VKAPI_ATTR void VKAPI_CALL CmdPushConstants(VkCommandBuffer,VkPipelineLayout,VkShaderStageFlags,uint32_t,uint32_t,const void*){}
+    static VKAPI_ATTR void VKAPI_CALL CmdDispatch(VkCommandBuffer,uint32_t groups,uint32_t,uint32_t){calls.push_back("dispatch "+std::to_string(groups));}
+    static VKAPI_ATTR void VKAPI_CALL CmdPipelineBarrier(VkCommandBuffer,VkPipelineStageFlags,VkPipelineStageFlags,VkDependencyFlags,uint32_t,const VkMemoryBarrier*,uint32_t,
+                                                        const VkBufferMemoryBarrier*,uint32_t,const VkImageMemoryBarrier*){calls.push_back("barrier");}
+    static VKAPI_ATTR void VKAPI_CALL build(VkCommandBuffer,uint32_t,const VkAccelerationStructureBuildGeometryInfoKHR*,const VkAccelerationStructureBuildRangeInfoKHR* const*){calls.push_back("build");}
+    static VKAPI_ATTR VkResult VKAPI_CALL QueueSubmit(VkQueue,uint32_t,const VkSubmitInfo*,VkFence f){CHECK(f);calls.push_back("submit");return sent;}
+    static VKAPI_ATTR VkResult VKAPI_CALL WaitForFences(VkDevice,uint32_t,const VkFence*,VkBool32,uint64_t timeout){
+        longestWait=std::max(longestWait,timeout);
+        return timeout&&fence==VK_TIMEOUT?VK_SUCCESS:fence;
+    }
+    static VKAPI_ATTR VkResult VKAPI_CALL ResetFences(VkDevice,uint32_t,const VkFence*){fence=VK_TIMEOUT;return VK_SUCCESS;}
+    static VKAPI_ATTR VkResult VKAPI_CALL InvalidateMappedMemoryRanges(VkDevice,uint32_t,const VkMappedMemoryRange*){++invalidated;return VK_SUCCESS;}
+    static VKAPI_ATTR VkResult VKAPI_CALL DeviceWaitIdle(VkDevice){++idleWaits;return VK_SUCCESS;}
+
+    TraceDevice(){
+        handle=reinterpret_cast<VkDevice>(dispatch);
+        rayQuery.queueFamily=2;rayQuery.CmdBuildAccelerationStructuresKHR=build;
+        calls.clear();created=invalidated=idleWaits=0;failObject=-1;longestWait=0;fence=VK_TIMEOUT;sent=VK_SUCCESS;commandBuffer[0]=nullptr;
+    }
+    static bool empty(){return IndexDevice::empty()&&!objects&&storage.empty();}
+};
+
+static void probeTracer(){
+    using Tracer=nlvk::ProbeTracer<TraceDevice>;
+    using Calls=std::vector<std::string>;
+    constexpr VkDeviceSize plenty=nlvk::ProbeIndexBudget;
+    const auto plain=indexScene(true,false),mixed=indexScene(true,true);
+    const uint32_t shader[1]={};
+    const auto queueAt=[](uintptr_t id){return reinterpret_cast<VkQueue>(id);};
+    const auto graphics=queueAt(1),second=queueAt(2),foreign=queueAt(3);
+    const Calls first={"build","barrier","build","barrier","dispatch 2","barrier","submit"},again={"dispatch 2","barrier","submit"};
+    struct Rig {
+        TraceDevice dev;Tracer::Mailbox box;Tracer tracer;nlvk::ProbeIndexSlot<TraceDevice> slot;
+        bool offer(){
+            auto batch=std::make_shared<nlvk::ProbeBatch<nlvk::ProbeIndex<TraceDevice>>>();
+            batch->input.resize(65);batch->index=slot.index;
+            return box.offer(std::move(batch));
+        }
+        const char* pump(VkQueue queue){return tracer.pump(&dev,box,queue);}
+    };
+    const auto start=[&](Rig& rig){
+        CHECK(!rig.tracer.usable()&&!rig.pump(graphics));
+        CHECK(!rig.tracer.prepare(&rig.dev,shader,sizeof shader,VK_NULL_HANDLE)&&rig.tracer.usable());
+        CHECK(TraceDevice::commandBuffer[0]==&rig.dev);   // the loader's dispatch pointer
+        rig.tracer.addQueue(&rig.dev,graphics,2);rig.tracer.addQueue(&rig.dev,second,2);rig.tracer.addQueue(&rig.dev,foreign,0);
+        CHECK(rig.slot.update(&rig.dev,plain,1,plenty)&&rig.slot.index);
+    };
+    Tracer::Mailbox::Results results;
+    {
+        Rig rig;start(rig);
+        CHECK(!rig.pump(graphics)&&TraceDevice::calls.empty());
+        CHECK(rig.offer()&&!rig.pump(foreign)&&TraceDevice::calls.empty());
+        CHECK(!rig.pump(graphics)&&TraceDevice::calls==first);
+        // Still running: later submits return at once and leave it alone.
+        CHECK(!rig.pump(graphics)&&TraceDevice::calls==first&&!rig.box.collect(results)&&!rig.box.idle());
+        TraceDevice::fence=VK_SUCCESS;
+        CHECK(!rig.pump(foreign)&&rig.box.collect(results)&&results.size()==65);
+        // The index is built once, and only the queue that built it gets the next batch.
+        CHECK(rig.offer()&&!rig.pump(second)&&TraceDevice::calls==first);
+        CHECK(!rig.pump(graphics)&&TraceDevice::calls==again);
+
+        // The pass ends with its batch on the GPU. New geometry waits for the index, and the answers go nowhere.
+        rig.box.withdraw();
+        CHECK(!rig.slot.update(&rig.dev,mixed,2,plenty)&&!rig.slot.find(2)&&rig.slot.find(1)&&TraceDevice::levels==2);
+        TraceDevice::fence=VK_SUCCESS;
+        CHECK(!rig.pump(graphics)&&rig.box.idle()&&!rig.box.collect(results));
+        CHECK(rig.slot.update(&rig.dev,mixed,2,plenty)&&rig.slot.find(2)&&!rig.slot.find(1)&&TraceDevice::levels==2);
+        CHECK(rig.offer()&&!rig.pump(graphics)&&TraceDevice::calls==first);
+        CHECK(!TraceDevice::longestWait);
+
+        // Teardown with a batch on the GPU: wait first, then free. The solver's own reference is already gone.
+        rig.slot.index.reset();
+        CHECK(TraceDevice::levels==2);
+        const auto counts=rig.tracer.drain(&rig.dev,rig.box);
+        CHECK(counts.builds==2&&counts.submitted==3&&counts.answered==2&&TraceDevice::longestWait==UINT64_MAX&&!TraceDevice::idleWaits);
+        rig.box.withdraw();
+        CHECK(TraceDevice::empty()&&!rig.tracer.usable()&&!rig.pump(graphics));
+    }
+    {
+        // Cached memory that isn't coherent has to be invalidated first.
+        Rig rig;
+        rig.dev.memory.memoryTypeCount=3;
+        rig.dev.memory.memoryTypes[2].propertyFlags=VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
+        TraceDevice::typeBits=7;
+        start(rig);
+        CHECK(rig.offer()&&!rig.pump(graphics));
+        TraceDevice::fence=VK_SUCCESS;
+        CHECK(!rig.pump(graphics)&&rig.box.collect(results)&&TraceDevice::invalidated==1);
+        rig.slot.index.reset();rig.tracer.drain(&rig.dev,rig.box);
+        TraceDevice::typeBits=3;
+    }
+    CHECK(TraceDevice::empty());
+    {
+        // A failed submit gives the batch back empty. Three in a row end it, one that works starts the count again.
+        Rig rig;start(rig);
+        const auto fail=[&]{
+            TraceDevice::sent=VK_ERROR_OUT_OF_DEVICE_MEMORY;
+            CHECK(rig.offer());
+            const char* ended=rig.pump(graphics);
+            CHECK(rig.box.collect(results)&&results.empty()&&!rig.slot.index->built);
+            return ended;
+        };
+        CHECK(!fail()&&!fail());
+        TraceDevice::sent=VK_SUCCESS;
+        CHECK(rig.offer()&&!rig.pump(graphics)&&TraceDevice::calls==first);
+        TraceDevice::fence=VK_SUCCESS;
+        CHECK(!rig.pump(graphics)&&rig.box.collect(results));
+        rig.slot.index->built=false;
+        CHECK(!fail()&&!fail()&&fail()&&!rig.tracer.usable()&&rig.tracer.off());
+        rig.slot.index.reset();rig.tracer.drain(&rig.dev,rig.box);
+    }
+    CHECK(TraceDevice::empty());
+    for(const bool onSubmit:{true,false}){
+        // A lost device ends tracing at once, and nothing is freed before the teardown.
+        Rig rig;start(rig);
+        if(onSubmit)TraceDevice::sent=VK_ERROR_DEVICE_LOST;
+        CHECK(rig.offer());
+        const char* ended=rig.pump(graphics);
+        CHECK((ended!=nullptr)==onSubmit);
+        TraceDevice::fence=VK_ERROR_DEVICE_LOST;
+        if(!onSubmit)CHECK(rig.pump(graphics));
+        CHECK(!rig.tracer.usable()&&rig.box.collect(results)&&results.empty());
+        rig.slot.index.reset();
+        CHECK(TraceDevice::levels==2&&!rig.pump(graphics));
+        rig.tracer.drain(&rig.dev,rig.box);
+        CHECK(TraceDevice::empty());
+    }
+    for(int failing=0;failing<7;++failing){
+        TraceDevice dev;Tracer tracer;
+        TraceDevice::failObject=failing;
+        CHECK(tracer.prepare(&dev,shader,sizeof shader,VK_NULL_HANDLE)&&tracer.off()&&!tracer.usable()&&TraceDevice::empty());
+    }
 }
 
 struct BatchIndex {nlvk::ProbeHitScene scene;};
@@ -4346,6 +4523,7 @@ int main(int argc,char** argv){
     rayQueryCreation();
     rayQueryFunctions();
     probeIndex();
+    probeTracer();
     probeBatchMailbox();
     probeBatchSchedule();
     wallBarrierScopes();

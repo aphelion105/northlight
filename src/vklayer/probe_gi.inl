@@ -3,6 +3,8 @@
 // The probe layout, centre and atlas shapes come from src/gi (probe_centre.h, probe_atlas_layout.h), the writers from
 // probe_texture_upload.h, exactly as D3D9's atlas uses them. Dynamic probes (actor roots, step 15) correct the atlas with D3D9's DynamicProbeLayer; the roots come from actor_probe_roots.inl.
 
+#include "probe_first_hit_comp.h"
+
 namespace probegi {
 using V=NorthlightGI::Vec3;
 constexpr float Pi=3.14159265f,GeometryReuse=32.f;
@@ -88,6 +90,7 @@ bool loadGeometry(Worker& w,const nlvk::ProbeGi::Request& request,std::atomic<bo
 
 // Lighting-only changes keep the revision, so they reuse the index.
 void updateIndex(Worker& w){
+    if(w.dev->probeTracer.off()){w.index.index.reset();return;}
     VkDeviceSize budget=nlvk::probeIndexBudget(w.dev->memory);
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
     if(const char* fixture=getenv("NORTHLIGHT_TEST_RAY_QUERY");fixture&&!std::strcmp(fixture,"no-budget"))budget=0;
@@ -101,6 +104,16 @@ void updateIndex(Worker& w){
     logf("GIRAYINDEX revision=%llu prepared triangles=%u input=%.1f index=%.1f scratch=%.1f total=%.1f MB in %.1f ms",revision,
          w.index.index->bottomRanges[0].primitiveCount,mb(memory.input),mb(memory.index),mb(memory.scratch),mb(memory.total()),
          double(nlvk::FramePacing::nowNs()-start)/1e6);
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+    // Every ray misses, so the picture shows whether the GPU's answers reach it.
+    if(const char* fixture=getenv("NORTHLIGHT_TEST_RAY_QUERY");fixture&&!std::strcmp(fixture,"empty-index"))
+        for(auto& range:w.index.index->bottomRanges)range.primitiveCount=0;
+#endif
+    if(w.dev->probeTracer.usable())return;
+    if(const char* failed=w.dev->probeTracer.prepare(w.dev,probe_first_hit_comp_spv,sizeof probe_first_hit_comp_spv,w.dev->northlightPipelineCache)){
+        logf("GIRAYTRACE off: %s",failed);
+        w.index.index.reset();
+    }
 }
 
 // One request, solved the way D3D9's worker solves the static grid. Returns false when the geometry is unavailable (retry later).
@@ -180,6 +193,7 @@ bool solve(nlvk::ProbeGi& gi,Worker& w,const nlvk::ProbeGi::Request& r,std::atom
     // The static atlas with the dynamic correction applied by the last completed `apply`; empty until then.
     nlvk::ProbeGi::Atlas corrected;
     bool haveCorrected=false;
+    std::vector<nlvk::ProbeGi::TracedProbe> traced;   // one per group that had hits from the GPU
     const auto publish=[&](bool complete,std::shared_ptr<const nlvk::ProbeGi::Atlas> coarse){
         auto snapshot=std::make_shared<nlvk::ProbeGi::Snapshot>();
         snapshot->map=r.map;snapshot->origin=origin;
@@ -194,6 +208,12 @@ bool solve(nlvk::ProbeGi& gi,Worker& w,const nlvk::ProbeGi::Request& r,std::atom
         snapshot->coarse=std::move(coarse);snapshot->valid=validCount;snapshot->complete=complete;
         snapshot->measure=tag;
         snapshot->measure.complete=complete;   // a continued tag may already be complete, a partial publication never is
+        for(const auto& probe:traced){
+            ProbeGridKey key;
+            if(!probeGridKey(probe.position,key))continue;
+            const auto& entry=snapshot->atlas[probeAtlasIndex(key)];
+            if(entry.occupied&&entry.key==key&&entry.probe.valid){snapshot->traced=probe;break;}
+        }
         // One solver publishes. Keep the comparison outside the render thread's lock.
         std::shared_ptr<const nlvk::ProbeGi::Snapshot> prior;
         uint64_t base=0;
@@ -237,9 +257,24 @@ bool solve(nlvk::ProbeGi& gi,Worker& w,const nlvk::ProbeGi::Request& r,std::atom
     solveProbePass(w.pool.get(),w.probeCache,origin,order,solveStatic,
         [&](unsigned cursor){
             totals.timing.store((cursor/8)%2==0,std::memory_order_relaxed);
+            for(const auto& probe:batches.hits.probes)if(probe.ready){
+                traced.push_back({w.staticPasses,probe.position,unsigned(std::bitset<64>(probe.ready).count())});
+                break;
+            }
             if(superseded()){cancelled=true;return false;}
             if(const auto now=GetTickCount64();now-lastPublish>=250){publish(false,w.coarse.atlas(r.map));lastPublish=now;}
-            if(cursor){updateIndex(w);batches.advance(cursor,w.index.index);}   // the nearest group goes first, so lighting is not held up
+            if(cursor){updateIndex(w);batches.advance(cursor,w.index.find(w.geometryRevision));}   // the nearest group goes first, so lighting is not held up
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+            // Room for a few frames per batch, however fast this CPU is.
+            static const unsigned groupMs=[]{const char* v=getenv("NORTHLIGHT_TEST_PROBE_GROUP_MS");return v?unsigned(std::atoi(v)):0u;}();
+            if(groupMs&&cursor<1024)std::this_thread::sleep_for(std::chrono::milliseconds(groupMs));
+            // The wrong answers have to reach the probes in view, so none of them may be late.
+            if(const char* fixture=getenv("NORTHLIGHT_TEST_RAY_QUERY");cursor==16&&fixture&&!std::strcmp(fixture,"empty-index"))
+                for(unsigned waited=0;waited<2000&&batches.hits.probes.empty();++waited){
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                    batches.advance(cursor,w.index.find(w.geometryRevision));
+                }
+#endif
             return true;
         },
         [](Vec3){},   // a window position outside the grid has no probe: skipped
@@ -402,6 +437,18 @@ std::shared_ptr<const nlvk::ProbeGi::Snapshot> probeGiLatest(Device* dev,const n
     return gi.published&&gi.published->map==state.map?gi.published:nullptr;
 }
 
+// Both submit hooks, once the game's own submit went through.
+void probeTracerOnSubmit(Device* dev,VkQueue queue,VkResult submitted){
+    if(submitted!=VK_SUCCESS||!dev->probeTracer.usable())return;
+    const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Gi);
+    if(const char* ended=dev->probeTracer.pump(dev,dev->probeBatches,queue))logf("GIRAYTRACE off: %s",ended);
+}
+
+void probeTracerFree(Device* dev){
+    const auto counts=dev->probeTracer.drain(dev,dev->probeBatches);
+    if(counts.submitted)logf("GIRAYTRACE ended builds=%u submitted=%u answered=%u",counts.builds,counts.submitted,counts.answered);
+}
+
 bool probeGiImage(Device* dev,nlvk::ProbeGi::Image& image,uint32_t width,uint32_t height,VkFormat format,uint32_t texelBytes){
     const auto vk=dev->handle;
     HostTarget target;
@@ -480,5 +527,12 @@ ProbeGiFrame probeGiFrame(Device* dev,VkCommandBuffer cb,const nlvk::FrameState&
     const auto layout=NorthlightGI::LocalProbeVisibility::atlas(a.n,nlvk::ProbeGi::Layers);
     frame.columns=float(layout.columns);frame.width=float(layout.width);frame.height=float(layout.height);
     frame.ready=true;
+    // The copy ran on the GPU in an earlier frame, so this one samples it.
+    if(a.traced.uploaded&&!a.tracedLogged){
+        a.tracedLogged=true;
+        const auto& p=a.traced.position;
+        logf("GIRAYLIT pass=%llu probe=%.0f,%.0f,%.0f gpuHits=%u uploaded=%llu drawn=%llu",(unsigned long long)a.traced.pass,p.x,p.y,p.z,
+             a.traced.hits,(unsigned long long)a.traced.serial,(unsigned long long)a.publication.serial);
+    }
     return frame;
 }

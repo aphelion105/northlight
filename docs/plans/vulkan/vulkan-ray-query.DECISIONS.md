@@ -19,3 +19,8 @@
 - 5.2: a batch holds up to 512 uncached probes and starts one group after the one being solved. While its answers are in use the next batch, which starts where it ends, can already be on the GPU. There is no minimum batch size yet; that is 6.1's threshold.
 - 5.2: answers are turned into CPU hits only for the eight probes about to be solved, because one probe's hits take several KB and every solve searches the whole list.
 - 5.2: hits are bound to one static pass, so a batch still on the GPU when the pass ends is thrown away even if the next pass uses the same geometry. It keeps the slot, and its index, until `finish()`.
+- 5.3: the ray buffers and compute pipeline are created on the solver thread, so the queue owner only records and submits; the first unprotected queue of the ray query family that submits gets every batch.
+- 5.3: a new geometry revision stays on the CPU until the GPU has finished with the old index, so only one index is ever budgeted and none is freed on the frame path.
+- 5.3: tracing ends for the device after a setup failure, a fence or readback error, device loss or three failed submits in a row; the CPU carries on.
+- 5.3: `GIRAYLIT` logs the first frame drawn from a probe with GPU hits, and `GIRAYTRACE` logs why tracing stopped plus the batch counts at shutdown.
+- 5.3: the integration test slows the solver's first groups (`NORTHLIGHT_TEST_PROBE_GROUP_MS`), because the small scene is otherwise solved before the GPU answers, and an empty GPU index must change the picture, which proves the answers are used.

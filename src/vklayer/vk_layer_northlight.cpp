@@ -35,6 +35,7 @@
 #include <list>
 #include <map>
 #include <memory>
+#include <bitset>
 #include <mutex>
 #include <optional>
 #include <shared_mutex>
@@ -206,7 +207,7 @@
 #include "../world/composite_distance.h"
 #include "receiver_marks_state.h"
 #include "probe_gi_state.h"
-#include "probe_index.h"
+#include "probe_tracer.h"
 #include "native_shadow_state.h"
 #include "../world/native_shadow_x64.h"
 #include "static_sun_cascades.h"
@@ -385,7 +386,7 @@ std::atomic<bool> equipmentFogTraceWanted{false};
     X(CreateQueryPool) X(CmdResetQueryPool) X(GetQueryPoolResults) \
     X(CreateEvent) X(DestroyEvent) X(GetEventStatus) X(ResetEvent) X(CreateSemaphore) X(DestroySemaphore) \
     X(GetSemaphoreCounterValue) X(GetSemaphoreCounterValueKHR) \
-    X(CreateFence) X(DestroyFence) X(ResetFences) X(CreateCommandPool)
+    X(CreateFence) X(DestroyFence) X(ResetFences) X(CreateCommandPool) X(InvalidateMappedMemoryRanges)
 
 #include "vklayer_device_state.inl"
 #include "blob_shadow_state.h"
@@ -552,7 +553,8 @@ struct Device {
     std::atomic<int> localLightsLogKey{-1};
     nlvk::CatalogueLamps catalogueLamps;
     nlvk::PointShadowCubes pointCubes;
-    nlvk::ProbeBatchMailbox<nlvk::ProbeIndex<Device>> probeBatches;   // before probeGi, whose solver thread uses it
+    nlvk::ProbeBatchMailbox<nlvk::ProbeIndex<Device>> probeBatches;   // both before probeGi, whose solver thread uses them
+    nlvk::ProbeTracer<Device> probeTracer;
     nlvk::ProbeGi probeGi;
     bool staticSunFormat=false;
     std::mutex wakeLock;
@@ -1325,12 +1327,14 @@ VKAPI_ATTR void VKAPI_CALL GetDeviceQueue(VkDevice device,uint32_t family,uint32
     Device* dev=deviceOf(device);
     dev->GetDeviceQueue(device,family,index,queue);
     overlayQueue(dev,*queue,family);
+    dev->probeTracer.addQueue(dev,*queue,family);
     logf("QUEUE %llx family=%u index=%u",hid(*queue),family,index);
 }
 VKAPI_ATTR void VKAPI_CALL GetDeviceQueue2(VkDevice device,const VkDeviceQueueInfo2* info,VkQueue* queue){
     Device* dev=deviceOf(device);
     dev->GetDeviceQueue2(device,info,queue);
     overlayQueue(dev,*queue,info->queueFamilyIndex);
+    if(!info->flags)dev->probeTracer.addQueue(dev,*queue,info->queueFamilyIndex);
     logf("QUEUE %llx family=%u index=%u (2)",hid(*queue),info->queueFamilyIndex,info->queueIndex);
 }
 
@@ -7391,6 +7395,7 @@ VKAPI_ATTR VkResult VKAPI_CALL QueueSubmit(VkQueue queue,uint32_t count,const Vk
         skyReadbacksOnSubmit(dev,queue,hasCommand,result);
         tideglassRipplesOnSubmit(dev,hasCommand,result);
         tideglassSkyOnSubmit(dev,hasCommand,result);
+        probeTracerOnSubmit(dev,queue,result);
         return result;
     };
     return blobSubmit(dev,count,submits,[&]{
@@ -7431,6 +7436,7 @@ VkResult submit2(PFN_vkQueueSubmit2 next,VkQueue queue,uint32_t count,const VkSu
         skyReadbacksOnSubmit(dev,queue,hasCommand,result);
         tideglassRipplesOnSubmit(dev,hasCommand,result);
         tideglassSkyOnSubmit(dev,hasCommand,result);
+        probeTracerOnSubmit(dev,queue,result);
         return result;
     };
     return blobSubmit(dev,count,submits,[&]{

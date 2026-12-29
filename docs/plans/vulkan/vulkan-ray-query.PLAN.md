@@ -244,8 +244,8 @@ and override in `docs/x64-vulkan-layer.md`.
 ## Acceptance criteria
 
 - [x] AC-1 — Steps 1–3 quantify the opportunity and verify equivalent first hits and lighting before changing game device creation.
-- [ ] AC-2 — Steps 2, 4–5 preserve CPU GI on unsupported GPUs, small batches, cache hits, unavailable results and recoverable RT failures.
-- [ ] AC-3 — Steps 2–5 leave other renderers, moving corrections, publication order and visual settings unchanged.
+- [x] AC-2 — Steps 2, 4–5 preserve CPU GI on unsupported GPUs, small batches, cache hits, unavailable results and recoverable RT failures.
+- [x] AC-3 — Steps 2–5 leave other renderers, moving corrections, publication order and visual settings unchanged.
 - [ ] AC-4 — Steps 4–6 demonstrate successful startup, safe resource retirement and clean Vulkan validation through recreation and cancellation.
 - [ ] AC-5 — Steps 5–6 prove index reuse and actual consumption of GPU results without render-thread waits.
 - [ ] AC-6 — Step 6 records matched gameplay measurements and justifies automatic selection or continued opt-in (manual — leave unticked, report as pending).
@@ -314,7 +314,7 @@ beside this plan when settled.
   - *Satisfies* AC-2, AC-3
   - *Commit* `Schedule future static GI probe batches for async RT`
 
-- [ ] **5.3 Submit async RT batches, drain safely, and verify end-to-end display** — step 5 (Submission, Lifetime, Integration test)
+- [x] **5.3 Submit async RT batches, drain safely, and verify end-to-end display** — step 5 (Submission, Lifetime, Integration test)
   - *Done when* Queue owner submits outside render passes on both submit paths with non-blocking fence polling, `DestroyDevice`/map-change/cancellation drain safely, and the multi-frame integration test proves a consumed GPU hit reaches uploaded lighting data used by a later frame.
   - *Satisfies* AC-2, AC-3, AC-4, AC-5
   - *Commit* `Submit async GI ray-query batches with safe lifetime drain`
