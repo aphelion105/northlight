@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Run the renderer test suite in parallel at low CPU priority.
 
-    python3 scripts/run_tests.py                     # every tests/test_*.py
+    python3 scripts/run_tests.py                     # default regressions
+    python3 scripts/run_tests.py --include-experiments  # also run unshipped experiments
     python3 scripts/run_tests.py test_replay_*       # by name pattern (validate_*/verify_* only when named)
     python3 scripts/run_tests.py --require client    # a missing client FAILs instead of SKIPping
     python3 scripts/run_tests.py --record 0.3.158    # reports go to renderer/records/validation-0.3.158
@@ -344,9 +345,11 @@ def main(argv=None):
 def run_tests(argv, cleanup):
     started = time.perf_counter()
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('patterns', nargs='*', help='test names or fnmatch patterns (default: tests/test_*.py)')
+    ap.add_argument('patterns', nargs='*', help='test names or fnmatch patterns (default: regression tests)')
     ap.add_argument('-j', '--jobs', type=int, help='parallel tests (default max(4, cpus/2)); -j 1 runs everything serially; timing tests always run alone')
     ap.add_argument('--suite', help='named test suite from tests/suites.json')
+    ap.add_argument('--include-experiments', action='store_true',
+                    help='include experimental tests in the default selection (named tests and suites are always explicit)')
     ap.add_argument('--list', action='store_true', help='list the selection without probing tools or running tests')
     ap.add_argument('--strict', action='store_true', help='require PASS for every selected test; no skips or known failures')
     ap.add_argument('--output', type=Path, help='new run directory (must not already exist)')
@@ -364,7 +367,7 @@ def run_tests(argv, cleanup):
     args = ap.parse_args(argv)
     if args.suite and args.patterns:
         ap.error('Choose a suite or test patterns, not both.')
-    if args.verify_report and (args.suite or args.patterns or args.list or args.update_discovery or args.output or args.record or args.discard_passed):
+    if args.verify_report and (args.include_experiments or args.suite or args.patterns or args.list or args.update_discovery or args.output or args.record or args.discard_passed):
         ap.error('--verify-report is a separate read-only operation.')
     if args.record and args.output:
         ap.error('Choose --record or --output, not both.')
@@ -427,10 +430,14 @@ def run_tests(argv, cleanup):
         if not discover([pattern], everything):
             ap.error(f'No tests match {pattern!r}.')
     tests = discover(patterns, everything)
+    info = {t: tags(t) for t in tests}
+    excluded_experiments = []
+    if not patterns and not args.include_experiments:
+        excluded_experiments = [t.name for t in tests if 'experiment' in info[t][1]]
+        tests = [t for t in tests if 'experiment' not in info[t][1]]
     if not tests:
         print('No tests match.', file=sys.stderr)
         return 2
-    info = {t: tags(t) for t in tests}
     if args.list:
         for t in tests:
             requires, flags = info[t]
@@ -756,6 +763,7 @@ def run_tests(argv, cleanup):
     exit_code = int(stale or failed or (args.strict and incomplete))
     seconds = round(time.perf_counter() - started, 2)   # wall time of the whole run
     report = dict(schema_version=1, suite=args.suite, patterns=patterns, strict=args.strict, seconds=seconds,
+                  excluded_experiments=excluded_experiments,
                   scope=definitions[args.suite]['description'] if args.suite else 'Selected repository tests; not a live-game performance measurement.',
                   phase_seconds=dict(parallel=round(serial_started - pool_started, 2),
                                      serial=round(serial_finished - serial_started, 2)),

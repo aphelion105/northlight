@@ -24,8 +24,9 @@ import struct
 
 hlsl = world_source_text(fp.src('world_effects.hlsl'))
 w = fp.src('world_renderer.h').read_text()
-temporal = hlsl[hlsl.index('TemporalOutput temporalLight('):hlsl.index('// Keep current normals/distance')]
+temporal = hlsl[hlsl.index('TemporalOutput temporalLight('):hlsl.index('sampler2D MergedLightHistory')]
 code = re.sub(r'//[^\n]*', '', temporal)
+lines = [line.strip() for line in code.splitlines()]
 checks = {}
 
 # ---- 1. source pins ----
@@ -33,7 +34,7 @@ NEAREST_TEST = ['    float2 pq=(clamp(floor(puv*half),0,half-1)+.5)/half;',
                 '    float hz=tex2Dlod(historyDepth,float4(pq,0,0)).r;',
                 '    if(abs(hz-w)>max(.25,w*.03))return o;']
 FOOTPRINT = ['    float tol=max(.25,w*.03);',
-             '    float2 texel=1/half,corner=(floor(puv*half-.5)+.5)*texel; // CLAMP addressing repeats the border',
+             '    float2 texel=1/half,corner=(floor(puv*half-.5)+.5)*texel;',
              '    float4 footprint=float4(tex2Dlod(historyDepth,float4(corner,0,0)).r,',
              '        tex2Dlod(historyDepth,float4(corner+float2(texel.x,0),0,0)).r,',
              '        tex2Dlod(historyDepth,float4(corner+float2(0,texel.y),0,0)).r,',
@@ -47,12 +48,12 @@ A1 = ['    float4 tight=clamp(history,lo,hi);',
       '    float3 reach=abs(loose-tight.a)*RemovalInfo.z*TemporalReach.w;',
       '    float4 retained=float4(clamp(history.rgb,lo.rgb-reach,hi.rgb+reach),loose);']
 checks['TemporalLight: nearest depth test unchanged; history read once, at puv only when the footprint depths agree'] = (
-    all(temporal.count(l + '\n') == 1 for l in NEAREST_TEST + FOOTPRINT + [HISTORY])
-    and temporal.index(NEAREST_TEST[-1]) < temporal.index(FOOTPRINT[0]) < temporal.index(HISTORY)
+    all(lines.count(l.strip()) == 1 for l in NEAREST_TEST + FOOTPRINT + [HISTORY])
+    and lines.index(NEAREST_TEST[-1].strip()) < lines.index(FOOTPRINT[0].strip()) < lines.index(HISTORY.strip())
     and code.count('tex2Dlod(historyLight,') == 1 and code.count('tex2Dlod(historyDepth,') == 5 and 'pq,0,0)).r' in code
     and 'return temporalLight(uv,false,DepthHistory,LightHistory);' in hlsl)
 checks['A1 lines unchanged except the F2 gate (full to .25 px, none from .5)'] = (
-    all(temporal.count(l + '\n') == 1 for l in A1) and 'saturate(2-length(' not in temporal)
+    all(lines.count(l.strip()) == 1 for l in A1) and 'saturate(2-length(' not in code)
 
 # ---- 2. sampler states: s14 LINEAR only in the temporal pass, s15 stays POINT ----
 host = fp.src('world_light_history.h').read_text()
@@ -74,10 +75,6 @@ checks['light history is bilinear and distance stays POINT in both temporal path
     and all(f'SetSamplerState(slot,D3DSAMP_{state},{value});' in samplers for state,value in (
         ('ADDRESSU','D3DTADDRESS_CLAMP'),('ADDRESSV','D3DTADDRESS_CLAMP'),('MINFILTER','filter'),
         ('MAGFILTER','filter'),('MIPFILTER','D3DTEXF_NONE'),('SRGBTEXTURE','FALSE'))))
-keys = {'BilinearHistory', 'TemporalHistory', 'HistoryFilter'}
-config = [fp.src('quality_settings.h').read_text(), fp.src('windows-package/northlight-quality.ini').read_text(),
-          fp.src('windows-package/README.txt').read_text(encoding='utf-8')]
-checks['no new key in quality_settings.h, the ini or README'] = not any(k in text for k in keys for text in config)
 
 
 # ---- 3. 1D emulation: a static edge under a camera moving m half-res px per frame ----

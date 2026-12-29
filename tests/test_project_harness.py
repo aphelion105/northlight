@@ -27,6 +27,55 @@ REAL_EXECUTE=runner.execute
 REAL_CHECK=check_layout.check
 
 
+class SharedRegressionFixtures(unittest.TestCase):
+    def test_native_light_control_matrix(self):
+        from native_local_comparison import cases
+        devices = ('native', 'dxvk', 'dxvk2')
+        matrix = list(cases(devices))
+        self.assertEqual(len(matrix), 18)
+        for backend in devices:
+            self.assertEqual({p.parts[1:] for p in matrix if p.parts[0] == backend}, {
+                ('light', 'm2', 'default'), ('light', 'wmo', 'default'),
+                ('pom', 'm2', 'default'), ('pom', 'wmo', 'default'),
+                ('displacement', 'opaque-m2', 'cpu'), ('displacement', 'opaque-m2', 'gpu'),
+            })
+
+    def test_device_profiles_keep_all_rounds_and_separate_warmup(self):
+        from pipeline_device_build import device_rows
+        markers = 'ALL_OFF_PIPELINE_PASS ALL_OFF_IMAGE_PASS ALL_OFF_WORKER_PASS ACTIVE_ROUTE_DEVICE_PASS\n'
+        draws = ''.join(f'ALL_OFF_CPU mode={m} round={n}\n' for m in range(3) for n in range(3))
+        frames = draws.replace('ALL_OFF_CPU', 'ALL_OFF_FRAME_CPU frames=200')
+        cold = markers + draws + frames
+        warm = cold + 'ACTIVE_ROUTE_SETUP reads=0\n' * 30
+        self.assertEqual(len(device_rows(cold)), 18)
+        self.assertEqual(device_rows(warm, warmed=True), device_rows(cold))
+        for output, warmed in ((warm, False), (cold, True), (markers + draws, False),
+                               (cold.replace('frames=200', 'frames=20'), False)):
+            with self.assertRaises(AssertionError):
+                device_rows(output, warmed=warmed)
+
+    def test_height_consumers_reject_incomplete_or_changed_cpu_builds(self):
+        import height_ownership_build as height
+        with tempfile.TemporaryDirectory() as name, mock.patch.object(height, 'source_hashes', return_value={}), \
+                mock.patch.dict(os.environ, NORTHLIGHT_TEST_SHARED_BUILD=name):
+            shared = Path(name)
+            out = shared / 'consumer'
+            out.mkdir()
+            exe = shared / 'height-O2.exe'
+            exe.write_bytes(b'original')
+            runs = [dict(mode=m, output='HEIGHT_OWNERSHIP_PASS') for m in ('O2', 'O0')]
+            receipt = dict(inputs={}, runs=runs, target=fp.zig_target(), sha256=height.sha(exe))
+            (shared / 'cpu.json').write_text(json.dumps(receipt))
+            self.assertEqual(height.prepare_cpu(out)[1], runs)
+            exe.write_bytes(b'changed')
+            with self.assertRaises(AssertionError):
+                height.prepare_cpu(out)
+            exe.write_bytes(b'original')
+            (shared / 'cpu.json').write_text(json.dumps(dict(receipt, runs=runs[:1])))
+            with self.assertRaises(AssertionError):
+                height.prepare_cpu(out)
+
+
 class DuskwoodCapture(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -365,6 +414,22 @@ class ProjectHarness(unittest.TestCase):
         self.probe.side_effect=probe
         self.assertEqual(self.invoke('--strict'),0)
         self.assertEqual(self.report()['requirements'],{'zig':None,'client':None})
+
+    def test_experiments_require_explicit_selection_without_losing_discovery(self):
+        target = 'test_prototype.py'
+        self.add_test(target, '# northlight-test: experiment timing requires=windows-gpu\n')
+        self.suites.write_text(json.dumps({'prototype': {'description': 'Experimental', 'tests': [target]}}))
+        default = self.invoke_automatic('--strict')
+        self.assertEqual(list(default['tests']), [self.test.name])
+        self.assertEqual(default['excluded_experiments'], [target])
+        self.probe.assert_not_called()
+        for args in [('--include-experiments',), ('--suite', 'prototype'), (target,), ('test_proto*',)]:
+            with self.subTest(args=args):
+                report = self.invoke_automatic(*args)
+                self.assertEqual(report['tests'][target]['status'], 'PASS')
+                self.assertFalse(report['excluded_experiments'])
+        self.assertEqual(self.probe.call_count, 4)
+        self.assertIn(target, self.inventory.read_text())
 
     def test_each_test_header_is_parsed_once(self):
         with mock.patch.object(runner,'tags',wraps=runner.tags) as tags:

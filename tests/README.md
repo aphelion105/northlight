@@ -13,8 +13,12 @@ STALE and INCOMPLETE reports do not establish a passing gate.
 
 The runner discovers `tests/test_*.py` and `tests/gpu/test_*.py`. Each is a plain script that exits non-zero on failure. Many build
 a native C++ harness (`tests/test_<name>.cpp`, `tests/*.h` or an inline string) against the
-production headers in `src/` and `shaders/`. The whole suite takes about 13 minutes: run it for a
-release or to verify main, not after every edit.
+production headers in `src/` and `shaders/`. Run the full regression suite for a release or to verify main.
+
+The default selection excludes four unshipped prototypes. Use `--include-experiments`
+to include all four, or select `--suite shadow-experiments`, `--suite weather-experiments`
+or `--suite gpu-bvh-prototype`. Explicit names and patterns still work. Discovery
+tracks every script. A default report lists omitted names in `excluded_experiments`.
 
 ## Run only what a change affects
 
@@ -22,7 +26,7 @@ release or to verify main, not after every edit.
 python3 scripts/affected_tests.py                # list the tests covering your changes (git: working tree, index, commits since main, new files)
 python3 scripts/affected_tests.py --why          # ... and how each one reaches a changed file
 python3 scripts/affected_tests.py src/proxy/spell_layer.h shaders/effects.hlsl   # for named files
-python3 scripts/affected_tests.py --run          # run exactly those tests with scripts/run_tests.py
+python3 scripts/affected_tests.py --run          # run affected regressions (add --include-experiments for prototypes)
 python3 scripts/run_tests.py test_spell_layer    # one test by name
 python3 scripts/run_tests.py 'test_replay_*'     # a name pattern
 python3 tests/test_spell_layer.py                # one test directly (it prints its checks)
@@ -98,7 +102,7 @@ selection.
 ## The full suite
 
 ```sh
-python3 scripts/run_tests.py                     # all discovered tests, in parallel (max(4, cpus/2) jobs; -j N to change), nice 15
+python3 scripts/run_tests.py                     # default regressions, in parallel (max(4, cpus/2) jobs; -j N to change), nice 15
 python3 scripts/run_tests.py --require client    # a missing client FAILs instead of SKIPping
 python3 scripts/run_tests.py --agent             # compact output for AI agents (non-passing tests and summary)
 python3 scripts/run_tests.py --agent --heartbeat # progress on stderr once a minute, compact summary on stdout
@@ -115,6 +119,14 @@ incompatible with `--record`. Each run saves per-test durations to
 `out/test-durations.json`; the next run starts the longest tests first. A timed-out test is killed
 with everything it started, and an unexpected runner error fails only that test. `validate_*.py` and `verify_*.py` run only when
 named; `verify_packages.py` checks the zips `renderer/build_packages.py` wrote.
+
+Within one run, the native-light comparisons share 18 control scenes across
+native D3D9, DXVK and DXVK2. Both candidate modes compare their own readbacks
+against the controls. The height checks share both CPU optimization levels
+and use the optimized executable for GPU pixels. The all-off and draw-route
+tests share one current Device executable. Cold draws and warmed comparisons
+against the historical renderer still run separately. Each helper writes into
+the current run directory. Direct test scripts prepare their own inputs.
 
 ## Reusing test results
 
@@ -237,6 +249,7 @@ A test declares what it needs on one line within its first 30 lines:
 | `prebuild` | only with `timing`: the runner builds the test's fixtures earlier, in the parallel pool, by running the script with `NORTHLIGHT_TEST_BUILD_ONLY=1`. The script builds through `fp.build_fixture(...)` and calls `fp.build_only_done()` after its last build, before touching any device, client or timer; the measurement then runs alone and finds every object cached. A build failure FAILs the test without its serial run. With `NORTHLIGHT_FIXTURE_CACHE=0` there is no build phase |
 | `mutex=<name>` | Queue tests that need the same exclusive resource one at a time within this run. Keep each script's own system mutex for protection across separate invocations. |
 | `slow` | Start early on a cold run. A new prebuild uses the previous whole-test time until it has a measured build duration. |
+| `experiment` | Included by name, pattern, suite or `--include-experiments`. The same flag applies to `affected_tests.py --run`. |
 | `manual` | needs arguments; runs only when named (`affected_tests.py --run` leaves it out) |
 | `known-fail=<reason>` | last on the line; fails at the current version for a known reason (listed in [KNOWN_FAILURES.md](KNOWN_FAILURES.md)): still runs, reported XFAIL (XPASS if it passes, then remove the tag), does not fail the run |
 

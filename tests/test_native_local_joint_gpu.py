@@ -10,6 +10,7 @@ ap=argparse.ArgumentParser();ap.add_argument('--output',type=Path);ap.add_argume
 if args.output is None:
     args.output = fp.output_dir() / 'run'
 out=args.output.resolve();out.mkdir(parents=True,exist_ok=True)
+shared = os.environ.get('NORTHLIGHT_TEST_SHARED_BUILD') and args.baseline_receipt is None
 if args.baseline_receipt is None:
     args.baseline_receipt = comparison_receipt(out / 'control', control=True)
     if args.sampler_bulk_mode is None:
@@ -18,7 +19,9 @@ if args.baseline_receipt is None:
         args.sampler_bulk_mode = 1
 receipt = comparison_receipt(out)
 guard = json.loads(receipt.read_text())['source_sha256']
-cmd=[sys.executable,str(fp.TESTS/'test_native_local_vertex_reuse_gpu.py'),'--candidate-receipt',str(receipt),'--baseline-receipt',str(args.baseline_receipt.resolve()),'--output',str(out/'gpu')]
+cmd=[sys.executable,str(fp.TESTS/'test_native_local_vertex_reuse_gpu.py'),'--output',str(out/'gpu')]
+if not shared:
+    cmd += ['--candidate-receipt',str(receipt),'--baseline-receipt',str(args.baseline_receipt.resolve())]
 if args.allow_game_process:cmd.append('--allow-game-process')
 if args.sampler_bulk_mode is not None:cmd+=['--sampler-bulk-mode',str(args.sampler_bulk_mode)]
 subprocess.run(cmd,check=True)

@@ -2,6 +2,7 @@
 #define NORTHLIGHT_REPLAY_STAND 1
 #include "renderer.cpp"
 #include <cassert>
+#include <cstring>
 #include <fstream>
 
 struct PipelineMeter:ForwardIDirect3DDevice9 {
@@ -68,7 +69,7 @@ struct PipelineOffTest {
 #endif
     }
 #ifndef NORTHLIGHT_PIPELINE_BASELINE
-    static void active(Device& d,PipelineMeter& meter){
+    static void active(Device& d,PipelineMeter& meter,bool compareDrawRoutes){
         // Actual Device orchestration with native submissions stubbed. Fixed
         // function draws exercise the active gates; the route oracle supplies
         // recording material/normal/world consumers for capture handoff.
@@ -82,19 +83,19 @@ struct PipelineOffTest {
             if(!d.enabled||d.modelNormalsNeeded!=(mode==1||mode==2))std::printf("ACTIVE_CONFIG_MISMATCH mode=%u gates=%u enabled=%u normalDemand=%u effects=%u ao=%u materials=%u local=%u\n",mode,gates,unsigned(d.enabled),unsigned(d.modelNormalsNeeded),q.effects,q.contactAO,q.autoBump,q.localLights);
             assert(d.enabled&&d.modelNormalsNeeded==(mode==1||mode==2));d.applied=mode==3;d.failed=mode==4;
             d.SetVertexShader(nullptr);d.SetPixelShader(nullptr);meter.submit=false;meter.draws=meter.reads=0;
-#ifdef NORTHLIGHT_COMPARE_DRAW_ROUTES
-            // The first active draw initializes cached device state. Count
-            // that work separately so a getter in the hot loop cannot hide
-            // behind a revision-dependent change in initialization order.
-            const auto cold=d.drawCalls;
-            assert(d.DrawPrimitive(D3DPT_TRIANGLELIST,0,1)==D3D_OK);
-            assert(d.DrawIndexedPrimitive(D3DPT_TRIANGLELIST,0,0,3,0,1)==D3D_OK);
-            assert(d.DrawPrimitiveUP(D3DPT_TRIANGLELIST,1,v,sizeof(Vertex))==D3D_OK);
-            assert(d.DrawIndexedPrimitiveUP(D3DPT_TRIANGLELIST,0,3,1,indices,D3DFMT_INDEX16,v,sizeof(Vertex))==D3D_OK);
-            assert(meter.draws==4&&d.drawCalls-cold==4&&meter.reads<=2);
-            std::printf("ACTIVE_ROUTE_SETUP mode=%u gates=%u round=%u reads=%llu\n",mode,gates,round,(unsigned long long)meter.reads);
-            meter.draws=meter.reads=0;
-#endif
+            if(compareDrawRoutes){
+                // The first active draw initializes cached device state. Count
+                // that work separately so a getter in the hot loop cannot hide
+                // behind a revision-dependent change in initialization order.
+                const auto cold=d.drawCalls;
+                assert(d.DrawPrimitive(D3DPT_TRIANGLELIST,0,1)==D3D_OK);
+                assert(d.DrawIndexedPrimitive(D3DPT_TRIANGLELIST,0,0,3,0,1)==D3D_OK);
+                assert(d.DrawPrimitiveUP(D3DPT_TRIANGLELIST,1,v,sizeof(Vertex))==D3D_OK);
+                assert(d.DrawIndexedPrimitiveUP(D3DPT_TRIANGLELIST,0,3,1,indices,D3DFMT_INDEX16,v,sizeof(Vertex))==D3D_OK);
+                assert(meter.draws==4&&d.drawCalls-cold==4&&meter.reads<=2);
+                std::printf("ACTIVE_ROUTE_SETUP mode=%u gates=%u round=%u reads=%llu\n",mode,gates,round,(unsigned long long)meter.reads);
+                meter.draws=meter.reads=0;
+            }
             const auto before=d.drawCalls;
             const auto start=std::chrono::steady_clock::now();
             for(unsigned i=0;i<iterations;++i){
@@ -126,7 +127,7 @@ struct PipelineOffTest {
 };
 int main(int argc,char** argv){
     std::setvbuf(stdout,nullptr,_IONBF,0);
-    assert(argc==3);std::string root=std::string(argv[2])+"/";assert(MultiByteToWideChar(CP_UTF8,0,root.c_str(),-1,rootPath,MAX_PATH));
+    assert(argc==3||(argc==4&&std::strcmp(argv[3],"--compare-draw-routes")==0));std::string root=std::string(argv[2])+"/";assert(MultiByteToWideChar(CP_UTF8,0,root.c_str(),-1,rootPath,MAX_PATH));
     WNDCLASSW wc{};wc.lpfnWndProc=DefWindowProcW;wc.lpszClassName=L"NorthlightAllOffStand";wc.hInstance=GetModuleHandleW(nullptr);assert(RegisterClassW(&wc));
     HWND window=CreateWindowExW(0,wc.lpszClassName,L"",WS_OVERLAPPED,0,0,128,80,nullptr,nullptr,wc.hInstance,nullptr);assert(window);
     HMODULE module=LoadLibraryA(argv[1]);assert(module);auto create=reinterpret_cast<IDirect3D9*(WINAPI*)(UINT)>(reinterpret_cast<void*>(GetProcAddress(module,"Direct3DCreate9")));auto* api=create(D3D_SDK_VERSION);assert(api);
@@ -135,7 +136,7 @@ int main(int argc,char** argv){
     PipelineMeter meter(raw);NorthlightHdr::Presentation presentation;presentation.logical=pp;presentation.settings.requested=false;raw->AddRef();auto* d=new Device(&meter,api,presentation);
     PipelineOffTest::cpu(*d,meter);PipelineOffTest::frames(*d,meter);PipelineOffTest::workerPause(*d);PipelineOffTest::diagnostics(*d,meter);
 #ifndef NORTHLIGHT_PIPELINE_BASELINE
-    PipelineOffTest::active(*d,meter);
+    PipelineOffTest::active(*d,meter,argc==4);
 #endif
     IDirect3DSurface9 *target=nullptr,*read=nullptr;assert(SUCCEEDED(raw->CreateRenderTarget(128,80,D3DFMT_A8R8G8B8,D3DMULTISAMPLE_NONE,0,FALSE,&target,nullptr)));assert(SUCCEEDED(raw->CreateOffscreenPlainSurface(128,80,D3DFMT_A8R8G8B8,D3DPOOL_SYSTEMMEM,&read,nullptr)));
     struct V {float x,y,z,rhw;DWORD color;};const V triangle[]={{0,0,.5f,1,0xff2080c0},{100,0,.5f,1,0xff2080c0},{0,70,.5f,1,0xff2080c0}};
