@@ -38,9 +38,14 @@ static IDirect3DTexture9* solid(IDirect3DDevice9* device,float r,float g,float b
 static unsigned hdr10Oracle(IDirect3DDevice9* device){
     const float input[][4]={{0,0,0,1},{1,1,1,1},{12.5f,12.5f,12.5f,1},{1,0,0,1},{0,1,0,1},{0,0,1,1},{-1,.5f,2,1}};
     const int expected[][3]={{0,0,0},{497,497,497},{769,769,769},{451,261,168},{390,489,279},{228,148,486},{0,411,559}};
-    constexpr unsigned width=sizeof input/sizeof input[0];
-    Image image{width,1,D3DFMT_A32B32G32R32F,16,std::vector<unsigned char>(sizeof input)};
+    constexpr unsigned vectors=sizeof input/sizeof input[0],width=4096;
+    Image image{width,1,D3DFMT_A32B32G32R32F,16,std::vector<unsigned char>(width*16)};
     std::memcpy(image.pixels.data(),input,sizeof input);
+    for(unsigned i=vectors;i<width;++i){
+        const float neutral=i<512?12.5f:(i-512)*125.f/(width-513);
+        const float pixel[]={neutral,neutral,neutral,1};
+        std::memcpy(image.pixels.data()+i*16,pixel,16);
+    }
     auto* linear=texture(device,image);
     IDirect3DPixelShader9* encoder=nullptr;
     IDirect3DSurface9 *pq=nullptr,*readback=nullptr;
@@ -62,7 +67,13 @@ static unsigned hdr10Oracle(IDirect3DDevice9* device){
     ok(readback->LockRect(&pixels,nullptr,D3DLOCK_READONLY));
     for(unsigned i=0;i<width;++i){
         const auto pixel=static_cast<const DWORD*>(pixels.pBits)[i];
-        for(unsigned c=0;c<3;++c)assert(std::abs(int((pixel>>(10*c))&1023)-expected[i][c])<=1);
+        if(i<vectors){
+            for(unsigned c=0;c<3;++c)assert(std::abs(int((pixel>>(10*c))&1023)-expected[i][c])<=1);
+        }else{
+            assert((pixel&1023)==((pixel>>10)&1023)&&(pixel&1023)==((pixel>>20)&1023));
+            if(i<512)assert(std::abs(int(pixel&1023)-769)<=1);
+            if(i==512)assert((pixel&1023)==0);
+        }
         assert(pixel>>30==3);
     }
     ok(readback->UnlockRect());
@@ -72,6 +83,47 @@ static unsigned hdr10Oracle(IDirect3DDevice9* device){
     linear->Release();
     std::printf("HDR10_OUTPUT_ORACLE cases=%u format=A2B10G10R10 encoding=Rec.2020-PQ\n",width);
     return width;
+}
+static unsigned gradientOracle(IDirect3DDevice9* d,IDirect3DSurface9* target,IDirect3DSurface9* staging,float glow,bool wide=false){
+    Image image{W,H,D3DFMT_A32B32G32R32F,16,std::vector<unsigned char>(W*H*16)};
+    for(unsigned y=0;y<H;++y)for(unsigned x=0;x<W;++x){
+        const float v=!wide&&x<8?0:!wide&&x>=56?1.5f:(84+x/8)/255.f;
+        const float rgba[]={v,v,v,(y&1)?.25f:.75f};
+        std::memcpy(image.pixels.data()+(y*W+x)*16,rgba,16);
+    }
+    auto* ramp=texture(d,image);
+    NorthlightHdr::Settings settings;settings.autoExposure=false;settings.bloom=glow;settings.wideBloom=wide;
+    settings.legacyExpansion=0;settings.paperWhite=80;
+    NorthlightHdr::Frame frame;
+    ok(d->BeginScene());ok(frame.prepareLegacy(d,ramp,nullptr,nullptr,W,H,0,1,settings));ok(d->EndScene());
+    ramp->Release();
+    std::array<float,W*H> before{},after{};
+    double squared[2]={};unsigned changed=0;
+    for(unsigned mode=0;mode<3;++mode){
+        settings.deband=mode!=0;
+        ok(d->BeginScene());ok(frame.finish(d,nullptr,target,settings,0,true,true));ok(d->EndScene());
+        ok(d->GetRenderTargetData(target,staging));D3DLOCKED_RECT lock{};
+        ok(staging->LockRect(&lock,nullptr,D3DLOCK_READONLY));
+        for(unsigned y=0;y<H;++y)for(unsigned x=0;x<W;++x){
+            auto* p=reinterpret_cast<const std::uint16_t*>(static_cast<const char*>(lock.pBits)+y*lock.Pitch)+4*x;
+            float v=half(p[0]);unsigned i=y*W+x;
+            assert(p[0]==p[1]&&p[0]==p[2]&&half(p[3])==((y&1)?.25f:.75f));
+            if(!mode)before[i]=v;
+            else if(mode==1)after[i]=v;
+            else assert(after[i]==v);
+            if(!wide&&(x<8||x>=56)){assert(v==before[i]&&(x<8?v==0:v>1));continue;}
+            if(mode==1&&before[i]!=v)++changed;
+            if(x>=16&&x<48&&mode<2){
+                double code=84+(x+.5)/8-.5;
+                const double error=std::pow((code/255+.055)/1.055,2.4)-v;
+                squared[mode]+=error*error;
+            }
+        }
+        ok(staging->UnlockRect());
+    }
+    std::printf("HDR_GRADIENT_ORACLE changed=%u squaredErrorRatio=%.4f stable=1 alpha=1 bloom=%.0f wide=%d\n",changed,squared[1]/squared[0],glow,int(wide));
+    assert(changed>W*H/6 && squared[1]<squared[0]*.85);
+    return 3;
 }
 static unsigned decodeOracle(IDirect3DDevice9* d){
     constexpr unsigned w=256,h=4;
@@ -513,8 +565,13 @@ static unsigned nativeUiOracle(IDirect3DDevice9* d,IDirect3DSurface9* source,IDi
             ok(d->SetRenderState(D3DRS_DESTBLEND,D3DBLEND_INVSRCALPHA));
             ok(transfer.drawNativeUi(d,[&]{return NorthlightHdr::drawQuad(d,W,H);}));
             ok(d->EndScene());resolve(actual);
+            // Recover SDR with the original interface after a failed HDR Present.
+            ok(d->BeginScene());ok(frame.mirrorLegacy(d,target,nullptr,true));ok(d->EndScene());
+            float fallback[4];sample(d,target,staging,fallback,W/2,H/2);
+            assert(std::fabs(fallback[3]-actual[3])<.002f);
             for(unsigned c=0;c<3;++c){
                 const double v=(1-alpha)+ink[c]*(premultiplied?1.f:alpha);
+                assert(std::fabs(fallback[c]-v)<.003);
                 const double expected=2*(v<=.04045?v/12.92:std::pow((v+.055)/1.055,2.4));
                 assert(std::fabs(actual[c]-expected)<.005);
             }
@@ -584,6 +641,8 @@ int main(int argc,char** argv){
     auto finish=[&](float dt=1.f/60,bool cut=false,bool validWorld=true){ok(device->BeginScene());ok(frame.finish(device,source,destination,settings,dt,validWorld,cut));ok(device->EndScene());};
     auto exposure=[&]{float value[4];sample(device,frame.exposureSurface(),scalar,value);return value[0];};
     prepare(white);unsigned cases=hdr10Oracle(device)+decodeOracle(device)+batchStateOracle(device,source,destination,white)+profileOracle(device,source,destination,white)+filterOracle(device)+uiStateOracle(device,destination,constant)+gradeOracle(device,source,destination,readback,constant,white);
+    for(float bloom:{0.f,1.f})cases+=gradientOracle(device,destination,readback,bloom);
+    cases+=gradientOracle(device,destination,readback,1.f,true);
     cases+=nativeUiOracle(device,source,destination,readback,constant);
 #if defined(_WIN32) && !defined(_WIN64)
     cases+=maskedBaseOracle(device,destination,readback,constant);

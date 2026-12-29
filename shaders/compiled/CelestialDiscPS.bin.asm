@@ -374,23 +374,23 @@
  307:           add r2.yzw, -r4.xxyz, c16.w
  308:           mul r3.xyw, r4.xyzz, c17.w
  309:           cmp r2.yzw, r2, r3.xxyw, r8.xxyz
- 310:           mul r2.yzw, r2, c49.y
- 311:           mov r3.x, c18.x
- 312:           add r3.xyw, r3.x, c50.xyzz
- 313:           mul r3.xyw, r3, c18.y
- 314:           log r8.x, r3.x
- 315:           log r8.y, r3.y
- 316:           log r8.z, r3.w
- 317:           mul r3.xyw, r8.xyzz, c18.z
- 318:           exp r8.x, r3.x
- 319:           exp r8.y, r3.y
- 320:           exp r8.z, r3.w
- 321:           mov r3.w, c16.w
- 322:           add r3.xyw, r3.w, -c50.xyzz
- 323:           mov r4.w, c17.w
- 324:           mul r10.xyz, r4.w, c50
- 325:           cmp r3.xyw, r3, r10.xyzz, r8.xyzz
- 326:           mul r2.yzw, r2, r3.xxyw
+ 310:           mov r3.x, c18.x
+ 311:           add r3.xyw, r3.x, c50.xyzz
+ 312:           mul r3.xyw, r3, c18.y
+ 313:           log r8.x, r3.x
+ 314:           log r8.y, r3.y
+ 315:           log r8.z, r3.w
+ 316:           mul r3.xyw, r8.xyzz, c18.z
+ 317:           exp r8.x, r3.x
+ 318:           exp r8.y, r3.y
+ 319:           exp r8.z, r3.w
+ 320:           mov r3.w, c16.w
+ 321:           add r3.xyw, r3.w, -c50.xyzz
+ 322:           mov r4.w, c17.w
+ 323:           mul r10.xyz, r4.w, c50
+ 324:           cmp r3.xyw, r3, r10.xyzz, r8.xyzz
+ 325:           mul r2.yzw, r2, c49.y
+ 326:           mul r2.yzw, r3.xxyw, r2
  327:           add r3.xy, -r9.x, c21.zyzw
  328:           cmp r3.x, r3.x, c19.y, c19.w
  329:           mul r2.yzw, r2, r3.x

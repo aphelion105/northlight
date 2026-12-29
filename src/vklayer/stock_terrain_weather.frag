@@ -162,7 +162,7 @@ vec3 terrainWeather(vec3 stock, uint shadowBase, float visible) {
     light *= inversesqrt(l2);
     float lobe = surfaceWeatherPositiveLobe(eye, n, n, light, p.z, farZ, true, 1.0, 0.0, snow);
     vec3 response = gain * (lobe * clamp(fog0, 0.0, 1.0) * visible);
-    return any(greaterThan(response, vec3(0.0))) ? hdrEncode(hdrDecode(clamp(stock, 0.0, 1.0)) + response) : stock;
+    return any(greaterThan(response, vec3(0.0))) ? hdrEncode(hdrDecode(max(stock, vec3(0.0))) + response) : stock;
 }
 #endif
 

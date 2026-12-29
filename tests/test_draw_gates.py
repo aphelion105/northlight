@@ -408,6 +408,7 @@ struct Base{
     bool submitPlainLayer()const{return plainLayer();}
     bool packetReady=false;
     bool ordinaryActor()const{return hybridNormalDraw&&packetReady;}
+    template<class F> F hdrSceneSubmit(bool,F draw,IDirect3DVertexShader9* =nullptr){return draw;}
     template<class Draw> HRESULT hdrDraw(Draw draw){return draw();}
     unsigned localDraws=0;
     template<class Draw> HRESULT nativeLocalSubmit(Draw draw,bool=false,IDirect3DVertexShader9* =nullptr){++localDraws;return draw();}

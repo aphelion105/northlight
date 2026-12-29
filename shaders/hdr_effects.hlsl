@@ -8,12 +8,13 @@ sampler2D HdrLegacy : register(s3);
 sampler2D EffectCoverage : register(s7);
 float4 EffectCoverageInfo : register(c79);
 float4 HdrParams : register(c2);
-float4 HdrAdaptation : register(c3); // dt, light T90, dark T90, authored reference grey
+float4 HdrAdaptation : register(c3); // Adaptation data, or (texel size, deband, filtered bloom) during grading
 float4 HdrLimits : register(c4); // automatic min/max EV, reset history, reserved
 float4 HdrLegacyFog : register(c5);
 float4 HdrLegacyFogColor : register(c6);
 float4 HdrLegacyTexel : register(c7);
 #include "world_effects_transfer.hlsl"
+#include "hdr_emission.hlsli"
 // The world already retains the native contribution after decoding its
 // gamma-space blend. Restore the difference to straight-alpha linear text
 // compositing. The stencil restricts this pass to visible name glyphs.
@@ -42,7 +43,17 @@ float4 HdrUi(float4 original:COLOR0):COLOR0 {
 float4 HdrParticle(float4 original:COLOR0):COLOR0 {
     // Proven additive particles retain authored RGB headroom. The bytecode
     // patch clamps source alpha before this transfer, even on ps_2_0.
-    return float4(hdrDecode(original.rgb)*HdrColor.rgb,original.a);
+    // The linker supplies zero in w for this straight-alpha transfer.
+    // Keep it dynamic so SM2 cannot assume the patched COLOR input is UNORM
+    // and remove the upper bound in the highlight roll-in.
+    float3 light=hdrDecode(original.rgb+HdrColor.www);
+    return float4((hdrEmitterRadiance(light))*HdrColor.rgb,original.a);
+}
+// Early world draws blend into the encoded FP16 scene. The late spell
+// replay above writes linear RGB directly. They share the same light curve.
+float4 HdrEncodedParticle(float4 original:COLOR0):COLOR0 {
+    float3 light=hdrDecode(original.rgb+HdrColor.www);
+    return float4(hdrEncode(hdrEmitterRadiance(light)),original.a);
 }
 // MRT companion of an ordinary native sky/foreground draw. Its complete colour
 // remains in COLOR0; only transmission acts on the extra HDR emission target.
@@ -129,7 +140,8 @@ float4 HdrDecodeWorld(float2 uv:TEXCOORD0):COLOR0 {
         [branch]if(statistics.g>=.20)return float4(color,source.a);
         // Legacy alpha cutouts can carry bright sky colour at their edges.
         // Preserve that colour without promoting it to an HDR bloom source.
-        [branch]if(HdrParams.z>.5){
+        // A quarter selects depth edge rejection without a separate sky.
+        [branch]if(HdrParams.z>0){
             float2 dx=float2(HdrLegacyTexel.x,0),dy=float2(0,HdrLegacyTexel.y);
             float edge=max(max(tex2Dlod(HdrAux,float4(uv-dx,0,0)).r,tex2Dlod(HdrAux,float4(uv+dx,0,0)).r),
                            max(tex2Dlod(HdrAux,float4(uv-dy,0,0)).r,tex2Dlod(HdrAux,float4(uv+dy,0,0)).r));
@@ -191,27 +203,74 @@ float4 HdrBloom(float2 uv:TEXCOORD0):COLOR0 {
     return float4(sum/16,1);
 }
 float4 HdrBloomHorizontal(float2 uv:TEXCOORD0):COLOR0 {
-    float3 sum=0;
+    float3 sum=0,local=0;
     [unroll]for(int i=-2;i<=2;++i){
-        float3 color=hdrBright(max(tex2D(HdrScene,uv+HdrParams.xy*i).rgb,0));
-        float weight=i==0?6:abs(i)==1?4:1;sum+=color*weight;
+        float3 tapColor=max(tex2D(HdrScene,uv+HdrParams.xy*i).rgb,0);
+        float weight=i==0?6:abs(i)==1?4:1;
+        sum+=hdrBright(tapColor)*weight;
+        local+=tapColor*weight;
     }
-    return float4(sum/16,1);
+    return float4(sum/16,HdrParams.w>.5?dot(local/16,float3(.2126,.7152,.0722)):1);
 }
 float4 HdrBloomVertical(float2 uv:TEXCOORD0):COLOR0 {
     // Half-texel pairs give exactly 1,4,6,4,1 with four samples. Unlike
     // 1.2-texel pairs, their weights survive hardware interpolation precision.
     float2 inner=float2(0,.5*HdrParams.y),outer=inner*3;
-    return float4((tex2D(HdrScene,uv-outer).rgb*2+tex2D(HdrScene,uv-inner).rgb*6+
-                   tex2D(HdrScene,uv+inner).rgb*6+tex2D(HdrScene,uv+outer).rgb*2)/16,1);
+    float4 sum=(tex2D(HdrScene,uv-outer)*2+tex2D(HdrScene,uv-inner)*6+
+                tex2D(HdrScene,uv+inner)*6+tex2D(HdrScene,uv+outer)*2)/16;
+    return float4(sum.rgb,HdrParams.w>.5?sum.a:1);
 }
 #include "wide_bloom.hlsl"
 struct HdrPresentationOutput {float4 hdr:COLOR0;float4 legacy:COLOR1;};
+// A stationary interleaved pattern avoids both a visible tap grid and temporal noise.
+float hdrPixelNoise(float2 pixel){
+    return frac(52.9829189*frac(dot(pixel,float2(.06711056,.00583715))));
+}
+// Accept opposite samples as a pair so a detail or silhouette cannot pull
+// the gradient toward the other side. One source code is estimated in linear
+// light. Only the displayed world changes, never the legacy copy or UI alpha.
+float3 hdrRampPair(float2 uv,float2 delta,float3 center,float3 invStep){
+    float3 a=tex2Dlod(HdrScene,float4(uv+delta,0,0)).rgb-center;
+    float3 b=tex2Dlod(HdrScene,float4(uv-delta,0,0)).rgb-center;
+    float3 change=max(abs(a),abs(b))*invStep;
+    float keep=saturate(2.5-max(change.x,max(change.y,change.z)));
+    return (a+b)*keep;
+}
+float3 hdrDeband(float2 uv,float3 center){
+    float peak=max(center.r,max(center.g,center.b));
+    float3 result=center;
+    [branch]if(peak>0 && peak<1.0){
+        float2 texel=HdrAdaptation.xy;
+        float n=hdrPixelNoise(floor(uv/texel));
+        float2 offset=floor(float2(2+10*n,16*frac(5.17*n)-7.5));
+        float3 code=max(.00030353,.0089*sqrt(center));
+        float3 invStep=rcp(code);
+        float3 sum=hdrRampPair(uv,offset*texel,center,invStep)
+                  +hdrRampPair(uv,float2(-offset.y,offset.x)*texel,center,invStep);
+        float3 limit=.5*code;
+        result=max(0,center+clamp(.20*sum,-limit,limit));
+    }
+    return result;
+}
 HdrPresentationOutput HdrWorldLinear(float2 uv:TEXCOORD0) {
     float4 source=tex2D(HdrScene,uv);float3 radiance=max(source.rgb,0);
+    // Both bloom paths already filtered the neighbourhood. Reuse their
+    // luminance sample at full resolution, without four more FP16 reads.
+    [branch]if(HdrAdaptation.z>.5&&HdrAdaptation.w<.5)radiance=hdrDeband(uv,radiance);
     [branch]if(HdrGrade.w>0){
-        [branch]if(HdrParams.z>0)radiance+=hdrWideHalo(uv,HdrParams.zw)*HdrGrade.w;
-        else radiance+=tex2D(HdrExtra,uv).rgb*HdrGrade.w;
+        float4 halo;
+        [branch]if(HdrParams.z>0)halo=hdrWideGradient(uv,HdrParams.zw);
+        else halo=tex2D(HdrExtra,uv);
+        [branch]if(HdrAdaptation.w>.5){
+            float y=dot(radiance,float3(.2126,.7152,.0722));
+            float code=max(.00030353,.0089*sqrt(y));
+            float error=halo.a-y;
+            float weight=saturate(1.75-abs(error)/code)*saturate((1-max(radiance.r,max(radiance.g,radiance.b)))*32);
+            // Limit the correction to half a source code. Scaling the
+            // current RGB leaves hue, black and the scene alpha intact.
+            radiance*=1+weight*clamp(error,-.5*code,.5*code)/max(y,.002);
+        }
+        radiance+=halo.rgb*HdrGrade.w;
     }
     float luminance=max(dot(radiance,float3(.2126,.7152,.0722)),.000001);
     float automatic=HdrGrade.z>.5?tex2D(HdrAux,float2(.5,.5)).r:0;
@@ -249,16 +308,19 @@ float4 HdrNativeUiOutput(float2 uv:TEXCOORD0):COLOR0 {
 float4 HdrLegacyEncode(float2 uv:TEXCOORD0):COLOR0 {return HdrWorldLinear(uv).legacy;}
 float4 HdrCalibration(float2 uv:TEXCOORD0):COLOR0 {return HdrColor;}
 
-float4 Hdr10Output(float2 uv:TEXCOORD0):COLOR0 {
+float4 Hdr10Output(float2 uv:TEXCOORD0,float2 pixel:VPOS):COLOR0 {
     float3 scRgb=tex2D(HdrScene,uv).rgb;
-    const float3x3 Rec709ToRec2020=float3x3(
-        0.627404,0.329283,0.043313,
-        0.069097,0.919540,0.011362,
-        0.016391,0.088013,0.895595);
+    // Express the Rec.709 to Rec.2020 matrix around green. The chroma
+    // deltas are exactly zero on a neutral ramp, including at a PQ step.
+    float3 wide=scRgb.ggg+(scRgb.r-scRgb.g)*float3(.627404,.069097,.016391)
+                          +(scRgb.b-scRgb.g)*float3(.043313,.011362,.895595);
     // scRGB uses 80 nits per unit. ST 2084 uses 10,000 nits per unit.
-    float3 luminance=saturate(mul(Rec709ToRec2020,scRgb)*0.008);
+    float3 luminance=saturate(wide*0.008);
     float3 y=pow(luminance,0.1593017578125);
-    return float4(pow((0.8359375+18.8515625*y)/(1.0+18.6875*y),78.84375),1.0);
+    float3 pq=pow((0.8359375+18.8515625*y)/(1.0+18.6875*y),78.84375);
+    // Dither at the destination quantizer. One common sample keeps greys neutral.
+    float noise=(hdrPixelNoise(floor(pixel))-.5)/1023.0;
+    return float4(saturate(pq+noise*step(.000001,luminance)),1.0);
 }
 float4 HdrLayer(float2 uv:TEXCOORD0):COLOR0 {
     float4 layer=tex2D(HdrScene,uv);float alpha=saturate(layer.a);
@@ -279,17 +341,18 @@ HdrBloomPairOutput HdrBloomWidePairHorizontal(float2 uv:TEXCOORD0,float2 pixel:V
     float2 center=(floor(pixel.x)*2+float2(.5,1.5))*HdrParams.z;
     float origin=floor(center.x)+.5;
     int shift=(int)(floor(center.y)-floor(center.x));
-    float3 first=0,second=0;float firstNorm=0,secondNorm=0;
+    float4 first=0,second=0;float firstNorm=0,secondNorm=0;
     [loop]for(int i=-16;i<=shift+16;++i){
         float position=origin+i;
         float2 weight=max(HdrParams.z-abs(position-center),0);
-        float3 bright=hdrBright(max(tex2Dlod(HdrScene,float4(position*HdrParams.x,uv.y,0,0)).rgb,0));
+        float3 rgb=max(tex2Dlod(HdrScene,float4(position*HdrParams.x,uv.y,0,0)).rgb,0);
+        float4 bright=float4(hdrBright(rgb),dot(rgb,float3(.2126,.7152,.0722)));
         first+=bright*weight.x;second+=bright*weight.y;
         firstNorm+=weight.x;secondNorm+=weight.y;
     }
     HdrBloomPairOutput result;
-    result.first=float4(first/max(firstNorm,.0001),1);
-    result.second=float4(second/max(secondNorm,.0001),1);
+    result.first=first/max(firstNorm,.0001);
+    result.second=second/max(secondNorm,.0001);
     return result;
 }
 float4 HdrBloomWidePairVertical(float2 uv:TEXCOORD0,float2 pixel:VPOS):COLOR0 {
@@ -308,8 +371,9 @@ float4 RegionalAppearance(float2 uv:TEXCOORD0):COLOR0 {
     float3 colour=saturate(pixel.rgb);
     float headroom=1;
     [branch]if(HdrGrade.w>.5){
-        headroom=max(1,max(pixel.r,max(pixel.g,pixel.b)));
-        float3 radiance=saturate(pixel.rgb/headroom);
+        float3 scene=HdrGrade.w>1.5?hdrDecode(pixel.rgb):pixel.rgb;
+        headroom=max(1,max(scene.r,max(scene.g,scene.b)));
+        float3 radiance=saturate(scene/headroom);
         colour=hdrEncode(radiance);
     }
     float4 address=float4(mad(colour,31.0/32,.5/32),0);
@@ -318,5 +382,6 @@ float4 RegionalAppearance(float2 uv:TEXCOORD0):COLOR0 {
     [branch]if(HdrGrade.y>0)graded+=tex3Dlod(AppearanceDusk,address).rgb*HdrGrade.y;
     [branch]if(HdrGrade.z>0)graded+=tex3Dlod(AppearanceNight,address).rgb*HdrGrade.z;
     [branch]if(HdrGrade.w>.5)graded=hdrDecode(graded)*headroom;
+    [branch]if(HdrGrade.w>1.5)graded=hdrEncode(graded);
     return float4(graded,pixel.a);
 }

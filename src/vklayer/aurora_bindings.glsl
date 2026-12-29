@@ -6,7 +6,7 @@ layout(location = 11) flat in uint vDrawIndex;
 layout(set = 2, binding = 0) uniform sampler2D bindlessTextures[];
 #ifdef AURORA_REPAIRED_MASK
 layout(set = 4, binding = 0) uniform sampler2D authoredMask;
-#ifndef AURORA_ANGULAR_LINEAR
+#if !defined(AURORA_ANGULAR_LINEAR) && !defined(AURORA_HDR_EXCESS)
 layout(depth_less) out float gl_FragDepth;
 #endif
 #endif
@@ -56,12 +56,23 @@ vec4 nativePixelRow(uint row)
 uint auroraMaterial()
 {
     uint a = stockSlot(0u), b = stockSlot(1u);
+#ifdef AURORA_HDR_EXCESS
+    // Set-zero bindings are tagged independently from the bindless array.
+    uint info = transfer.slots[6].w;
+    uint light = a == 0u ? info & 255u : 0u;
+    uint modulation = b == 0u ? (info >> 8u) & 255u : 0u;
+#else
     if (a == 0u || b == 0u) return 0u;
     uint light = 0u, modulation = 0u;
+#endif
     for (uint row = 0u; row < 7u; ++row) {
         for (uint lane = 0u; lane < 4u; ++lane) {
+#ifdef AURORA_HDR_EXCESS
+            if (row == 6u && lane == 3u) break;
+#endif
             uint entry = transfer.slots[row][lane];
             uint slot = entry & 65535u;
+            if (slot == 0u) continue;
             if (slot == a) light = entry >> 16;
             if (slot == b) modulation = entry >> 16;
         }

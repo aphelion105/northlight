@@ -19,6 +19,21 @@ inline constexpr VkShaderStageFlags stages=VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_
 inline constexpr unsigned pushBytes=128;
 inline constexpr uint64_t stockVertex=0x54ef4453a9e4ad90ull,stockFragment=0xb6da4e7d8433321eull;
 
+// Stock Diffuse_T1 and single-texture Combiners_Mod variants verified
+// against the native 160-byte draw record layout. The shader pair by itself
+// never proves emission. The sampled diffuse must also be a star material.
+inline constexpr uint64_t starVertex=0x11a9665afcc65ab8ull,starVertexStatic=0xaf308df8c131bb96ull;
+inline constexpr uint64_t starFragment=0xc9cc426dc6d7b5ebull;
+inline constexpr uint64_t dualStarVertex=0xb79ab0315f45d13aull,dualStarVertexLit=0x3cbe2375fbcb440eull;
+inline constexpr uint64_t dualStarFragment=0x242b910ddf400fb2ull;
+// 1 = Mod, 2 = Mod_Mod, 3 = Mod_Mod2x. Some two-texture sky materials
+// share the Aurora shader pair. Only their primary texture proves a star.
+inline constexpr unsigned starCombiner(uint64_t vs,uint64_t ps){
+    if((vs==starVertex||vs==starVertexStatic)&&ps==starFragment)return 1;
+    if(vs==dualStarVertex&&ps==dualStarFragment)return 2;
+    if((vs==stockVertex||vs==dualStarVertexLit)&&ps==stockFragment)return 3;
+    return 0;
+}
 inline unsigned blockBytes(VkFormat format){
     if(format==VK_FORMAT_BC1_RGB_UNORM_BLOCK||format==VK_FORMAT_BC1_RGB_SRGB_BLOCK||
        format==VK_FORMAT_BC1_RGBA_UNORM_BLOCK||format==VK_FORMAT_BC1_RGBA_SRGB_BLOCK)return 8;
@@ -66,13 +81,15 @@ struct Layout {
     VkPipelineLayout angular{};
 };
 struct Variant {
-    VkPipeline original{},styled{},repaired{},angularStyled{},angularRepaired{};
+    VkPipeline original{},styled{},repaired{},angularStyled{},angularRepaired{},screen{},screenRepaired{},stars{},starTransmission{};
     VkPipelineLayout layout{},repairedLayout{},angularLayout{};
+    unsigned combiner=0;
 };
 struct Draw {
-    VkPipeline original{},styled{},angular{};
+    VkPipeline original{},styled{},angular{},screen{};
     VkPipelineLayout originalLayout{},styledLayout{},angularLayout{};
     VkDescriptorSet mask{};
+    uint16_t screenFallback=0;  // material tags for set 0 bindings 0 and 1
     Push push;
     std::array<uint8_t,pushBytes> previous{};
 };
@@ -164,6 +181,7 @@ struct State {
     std::vector<VkPipelineLayout> retiredLayouts;
     std::unordered_map<VkPipeline,Variant> variants;
     VkShaderModule fragment{},repairedFragment{},angularGeom{},angularFragment{},angularRepairedFragment{};
+    VkShaderModule screenFragment{},screenRepairedFragment{},starFragment{},dualStarFragment{};
     std::mutex pipelineLock;
     std::unordered_map<VkImage,Texture> images;
     std::unordered_map<VkImage,ImageShape> shapes;
@@ -172,7 +190,7 @@ struct State {
     std::unordered_map<VkDescriptorSet,std::unordered_map<uint32_t,VkImageView>> allDescriptors;
     std::unordered_map<VkCommandBuffer,std::vector<Upload>> uploads;
     std::unordered_map<VkCommandBuffer,VkCommandPool> commandPools;
-    float style[4]{};
+    float style[4]{0.f,0.f,0.f,1.f};
     bool enabled=false,readyLogged=false,geometryShader=false;
     std::atomic<bool> angularEnabled{false};
     unsigned probeDraws=0,probeUploads=0;

@@ -55,13 +55,13 @@
     // Finalize the render-thread cloud admission before the spell fit chooses
     // its atmosphere sample and before the frame bank is published.
     void prepareAtmosphereConstants(float (&c)[68][4],const NorthlightWeatherEffects::Frame& wx,
-                                    NorthlightFogClouds::Frame& cf,NorthlightLocalLightSelection::LampGains gains,int debug){
+                                    NorthlightFogClouds::Frame& cf,NorthlightLocalLightSelection::LampGains gains,int debug,bool hdr){
         c[52][0]=float(std::min(localDirectCount,NorthlightLocalLightSelection::DirectBatchSize));c[52][1]=gains.surface;
         // Near fade: no added fog within 3.5 units of the viewer, full at 15.5.
         // Same soft ramp, shifted 0.5 world units closer.
         // Isotropic scattering is much weaker than the diffuse surface response.
         // Keep the real medium/range; do not amplify it into a luminous sphere.
-        NorthlightAtmosphere::lampRow(c[58],gains.fog,wx.lampFogGain(),quality.pointLightFogScatter);
+        NorthlightAtmosphere::lampRow(c[58],gains.fog,wx.lampFogGain(),quality.pointLightFogScatter,hdr);
         const float airFloor=atmosphere.airFloor; /* atmosphereWork: .0017f plus the rain's extra, thinned in dense zones */
         c[59][2]=std::max(wx.shadowSoften(),1.f-underwaterFade.scale()); /* underwater: the sun correction goes to 0 and the shadow softens fully (the rain path), alpha and baseline keep the true visibility */ c[59][3]=airFloor; /* 0.3.198 (rain): direct shadow softening (0 when dry), air extinction floor (WorldFog) */
         if(regionalFog.field()){c[31][0]=regionalFog.field()->originX;c[31][1]=regionalFog.field()->originY;}
@@ -111,7 +111,7 @@
         c[19][3]=8; /* c19.rgb: NightBrightness light per unit of albedo, from c18's ambient (WorldComposite only; 0 = off); c19.w: probe spacing */
         c[20][0]=float(NorthlightGI::probeLayout().atlas);c[20][1]=in.probes?NorthlightQuality::giIntensity(quality):0.f;c[20][2]=NorthlightDirectionalShadow::receiverGain(quality.shadowStrength);c[20][3]=in.probes&&probeAtlasReady(frameMap)?1.f:0.f;
         const DWORD now=visualTime();
-        c[21][0]=regionalFog.field()&&(regionalFog.field()->fogCells||regionalFog.field()->airCells)?1.f:0.f;c[21][1]=NorthlightAtmosphere::ShaftGain*wx.shaftGain();c[21][2]=hdrMode?64.f:.38f;c[21][3]=128; /* HDR retains radiance above diffuse white until output mapping. */
+        c[21][0]=regionalFog.field()&&(regionalFog.field()->fogCells||regionalFog.field()->airCells)?1.f:0.f;c[21][1]=NorthlightAtmosphere::ShaftGain*wx.shaftGain();c[21][2]=NorthlightAtmosphere::scatterCeiling(hdrMode);c[21][3]=128; /* HDR retains radiance above diffuse white until output mapping. */
         // 0.3.200 (gpu budget): fewer march intervals at reduced levels (c60.x clouds, c64.z WorldFog; both stay 0, the bank unchanged, at level 0).
         if(gpuBudgetLevel){if(cf.active)c[60][0]=NorthlightGpuBudget::spacingDelta(c[21][3],NorthlightGpuBudget::cloudSteps(gpuBudgetLevel),40);c[64][2]=NorthlightGpuBudget::spacingDelta(c[21][3],NorthlightGpuBudget::fogSteps(gpuBudgetLevel),48);}
         memcpy(c[23],context.camera,12);c[24][0]=NorthlightWorldMath::ShadowBiasWorld*NorthlightWorldMath::InverseShadowDepth;c[24][1]=2;c[24][2]=float(debug);c[24][3]=visualAnimationSeconds(now);

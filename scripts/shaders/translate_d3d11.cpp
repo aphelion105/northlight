@@ -2,6 +2,7 @@
 #include "Engine/Source/Gx/CGxDeviceD3d11/ShaderTranslator.h"
 #include "../../src/proxy/patch_terrain_shadow.h"
 #include "../../src/proxy/model_normal_mrt_patch.h"
+#include "native_hdr_lighting.h"
 #include <cstdio>
 #include <cwchar>
 #include <d3dcompiler.h>
@@ -28,24 +29,40 @@ static int compile(const wchar_t* stage,const wchar_t* source,const wchar_t* out
 int wmain(int argc,wchar_t **argv) {
     if (argc==5 && !std::wcscmp(argv[1],L"--compile")) return compile(argv[2],argv[3],argv[4]);
     const bool terrain=argc==4 && !std::wcscmp(argv[3],L"--neutral-terrain");
-    const bool terrainNormal=argc==4 && !std::wcscmp(argv[3],L"--normal-terrain");
-    const bool modelNormal=argc==4 && !std::wcscmp(argv[3],L"--normal-model");
-    if (argc!=3 && !terrain && !terrainNormal && !modelNormal) {
-        std::fprintf(stderr,"Usage: translate_d3d11 input.bin output.hlsl [--neutral-terrain|--normal-terrain|--normal-model]\n"); return 2;
+    const bool hdrTerrain=argc>=4 && !std::wcscmp(argv[3],L"--hdr-terrain");
+    const bool hdrModel=argc>=4 && !std::wcscmp(argv[3],L"--hdr-model");
+    const bool hdrEmitter=argc==4 && !std::wcscmp(argv[3],L"--hdr-emissive");
+    const bool hdrWorld=hdrEmitter || hdrTerrain || hdrModel || (argc>=4 && !std::wcscmp(argv[3],L"--hdr-wmo"));
+    const bool hdrNormal=hdrWorld && argc==5 && !std::wcscmp(argv[4],L"--normal");
+    const bool terrainNormal=(argc==4 && !std::wcscmp(argv[3],L"--normal-terrain")) || (hdrNormal && hdrTerrain);
+    const bool modelNormal=(argc==4 && !std::wcscmp(argv[3],L"--normal-model")) || (hdrNormal && !hdrTerrain);
+    if (argc!=3 && !terrain && !terrainNormal && !modelNormal && !(hdrWorld && argc==4)) {
+        std::fprintf(stderr,"Usage: translate_d3d11 input.bin output.hlsl [--neutral-terrain|--normal-terrain|--normal-model|--hdr-{terrain,model,wmo,emissive} [--normal]]\n"); return 2;
     }
     std::ifstream input(argv[1],std::ios::binary);
     if (!input) return 1;
     std::vector<uint8_t> code{std::istreambuf_iterator<char>(input),{}};
     unsigned semantic=0;
-    if (terrain || terrainNormal || modelNormal) {
+    if (terrain || terrainNormal || modelNormal || hdrWorld) {
         if (code.size()%4) return 3;
         std::vector<uint32_t> words(code.size()/4),neutral;
         std::memcpy(words.data(),code.data(),code.size());
+        if (hdrWorld) {
+            // Use the exact same RGB-only derivation as D3D9. The original
+            // program, including W, is still used for all non-HDR draws.
+            if (words.empty() || words[0]!=0xfffe0300u ||
+                !NorthlightNativeHdrLighting::transform(words.data(),words.size(),hdrTerrain,neutral,hdrEmitter)) return 3;
+            words.swap(neutral);
+            neutral.clear();
+        }
         // The extra varying will receive its own semantic after translation.
         // An empty valid SM3 pixel signature therefore reserves no texcoords.
         constexpr unsigned noInputs[]={0xffff0300u,0x02000001u,0x800f0800u,0xa0e40000u,65535u};
-        if (terrain ? !NorthlightTerrainShadow::patch(words.data(),words.size(),neutral) :
-                      !NorthlightModelNormalMrt::vertex(words.data(),words.size(),noInputs,std::size(noInputs),neutral,semantic,terrainNormal)) return 3;
+        if (terrain) {
+            if (!NorthlightTerrainShadow::patch(words.data(),words.size(),neutral)) return 3;
+        } else if (terrainNormal || modelNormal) {
+            if (!NorthlightModelNormalMrt::vertex(words.data(),words.size(),noInputs,std::size(noInputs),neutral,semantic,terrainNormal)) return 3;
+        } else neutral.swap(words);
         code.resize(neutral.size()*sizeof(uint32_t));
         std::memcpy(code.data(),neutral.data(),code.size());
     }

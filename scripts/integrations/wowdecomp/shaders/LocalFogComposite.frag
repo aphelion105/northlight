@@ -37,7 +37,7 @@ void main() {
         vec3 light = texelFetch(fog, tap, 0).rgb;
         // Apply the shared cap once, after all batches, and before filtering.
         float cap = regs.c[7].y;
-        light *= cap / (cap + max(light.r, max(light.g, light.b)));
+        light *= cap / max(cap + max(light.r, max(light.g, light.b)), 1e-6);
         scatter += light * weight;
         total += weight;
         if (delta < closest) {

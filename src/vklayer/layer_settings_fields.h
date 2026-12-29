@@ -60,6 +60,7 @@ inline const std::map<std::string, nlvk::Family>& gated() {
         {"ExperimentalHDR", F::Hdr}, {"HDRPaperWhite", F::Hdr}, {"HDRUIWhite", F::Hdr},
         {"HDRMaxNits", F::Hdr}, {"HDRPeakMode", F::Hdr}, {"HDRContrast", F::Hdr},
         {"HDRExposure", F::Hdr}, {"HDRExposureMode", F::Hdr}, {"HDRLegacyExpansion", F::Hdr},
+        {"HDRDeband", F::Hdr}, {"HDRLightBoost", F::Hdr},
         {"HDRAutoMinEV", F::Hdr}, {"HDRAutoMaxEV", F::Hdr},
         {"HDRLightAdaptation", F::Hdr}, {"HDRDarkAdaptation", F::Hdr},
         {"NameMask", F::AoBloom}, {"NameMaskDebug", F::AoBloom}};
@@ -118,6 +119,7 @@ inline bool availableLayerSetting(NorthlightSettings::Field& f, Evidence evidenc
     if (name == "AutoCavity" || name == "ExperimentalHDR") f.apply = NorthlightSettings::ApplyMode::Restart;
     if (layer_fields::running().count(name)) return true;
     const auto g = layer_fields::gated().find(name);
-    return g != layer_fields::gated().end() && familyOn(g->second, evidence);
+    if (g == layer_fields::gated().end()) return false;
+    return g->second == Family::Hdr ? hdrAvailable(evidence) : familyOn(g->second, evidence);
 }
 } // namespace nlvk

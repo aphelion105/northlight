@@ -339,6 +339,11 @@ struct Evidence{
     bool has(Family f) const {return (families>>unsigned(f))&1u;}
 };
 inline bool familyOn(Family f,Evidence evidence){return (familyAccepted[unsigned(f)]&&!((evidence.closed>>unsigned(f))&1u))||evidence.has(f);}
+// The scRGB path has its own output capability checks and a restart setting.
+// Its availability does not imply a visual parity sign-off on every display.
+inline bool hdrAvailable(Evidence evidence){
+    return !(evidence.closed&(1u<<unsigned(Family::Hdr)))||evidence.has(Family::Hdr);
+}
 // "1" = every family, "0"/""/null = none, else comma separated Family enumerator names (case-insensitive).
 // Unknown tokens are ignored and returned comma-joined in *unknown.
 inline const char* familyToken(Family f){

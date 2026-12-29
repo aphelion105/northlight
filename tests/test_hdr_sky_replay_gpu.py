@@ -38,7 +38,7 @@ struct ExtensionDevice:DeviceMeter {
 struct SkyReplay {
     ExtensionDevice* ext;IDirect3DSurface9* sky;NorthlightStateBlockPool stateBlocks;NorthlightHdr::Color hdrColor;bool hdrSkyReplaying=false;
     NorthlightAuroraNative::Renderer auroraRenderer;bool auroraDrawProven=false;unsigned auroraHdrDraws=0;NorthlightAuroraSource::RGB auroraDrawScale{};
-    NorthlightHdr::Settings hdrFrameSettings;
+    struct {NorthlightHdr::Settings settings;} hdr;
     float auroraDrawIntensity=1;
     bool hdrSkyValid=true,hdrSkyRejected=false,hdrSkyEmission=true;
     unsigned hdrSkyZeroSkips=0;

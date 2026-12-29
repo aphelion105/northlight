@@ -4,6 +4,7 @@
 #include NORTHLIGHT_MORE_LIGHTS_BASELINE_HEADER
 #else
 #include "native_more_light_renderer.h"
+#include "native_hdr_lighting.h"
 #endif
 #include "forwarders.h"
 #include <cassert>
@@ -72,9 +73,36 @@ static float numeric(IDirect3DDevice9* d,IDirect3DSurface9* target,const std::ve
     must(d->SetRenderState(D3DRS_ALPHATESTENABLE,FALSE));must(d->SetRenderState(D3DRS_CULLMODE,D3DCULL_NONE));must(d->SetRenderState(D3DRS_FOGENABLE,FALSE));must(d->SetRenderState(D3DRS_SRGBWRITEENABLE,FALSE));
     D3DVIEWPORT9 vp{0,0,32,32,0,1};must(d->SetViewport(&vp));
     const auto draw=[&]{return d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,vertices,sizeof(Vertex));};
-    const auto render=[&](IDirect3DVertexShader9* shader,unsigned first,unsigned count){float values[256][4];constants(values,terrain,first,count);must(d->SetVertexShaderConstantF(0,values[0],256));must(d->SetVertexShader(shader));
+    const auto render=[&](IDirect3DVertexShader9* shader,unsigned first,unsigned count,float strength=1.f){
+        float values[256][4];constants(values,terrain,first,count);
+        for(unsigned light=0;light<(terrain?3:4);++light)for(unsigned k=0;k<3;++k)
+            values[terrain?29+3*light:17+light][k]*=strength;
+        must(d->SetVertexShaderConstantF(0,values[0],256));must(d->SetVertexShader(shader));
         must(d->Clear(0,nullptr,D3DCLEAR_TARGET,0,1,0));must(d->BeginScene());must(draw());must(d->EndScene());return image(d,target);};
     const unsigned base=terrain?3:4;const auto zero=render(original,0,0),a=render(original,0,base),b=render(original,base,base),all=render(eight,0,base);
+#ifndef NORTHLIGHT_MORE_LIGHTS_BASELINE_HEADER
+    for(bool extra:{false,true}){
+        const auto* words=extra?expanded.data():reinterpret_cast<const std::uint32_t*>(source.data());
+        const auto count=extra?expanded.size():source.size();
+        std::vector<std::uint32_t> high;
+        assert(NorthlightNativeHdrLighting::transform(words,count,terrain,high));
+        assert(!NorthlightNativeHdrLighting::transform(words,count-1,terrain,high));
+        IDirect3DVertexShader9* program=nullptr;
+        must(d->CreateVertexShader(reinterpret_cast<const DWORD*>(high.data()),&program));
+        const auto dim=render(program,0,base);
+        compare(dim,extra?all:a);
+        const auto stock=render(extra?eight:original,0,base,256),bright=render(program,0,base,256);
+        unsigned raised=0;float peak=0;
+        for(unsigned i=0;i<bright.size();++i){
+            if(i%4==3){assert(bright[i]==stock[i]);continue;}
+            assert(std::isfinite(bright[i])&&bright[i]>=stock[i]-.0001f);
+            peak=std::max(peak,bright[i]);raised+=bright[i]>1&&bright[i]>stock[i]+.01f;
+        }
+        std::printf("HDR native lighting terrain=%u expanded=%u overWhite=%u peak=%.4f alpha=exact\n",unsigned(terrain),unsigned(extra),raised,peak);
+        assert(raised>0);
+        program->Release();
+    }
+#endif
     std::vector<float> expected(a.size());for(unsigned i=0;i<a.size();++i)expected[i]=a[i]+b[i]-zero[i];
     if(terrain){const auto tail=render(original,6,2);for(unsigned i=0;i<expected.size();++i)expected[i]+=tail[i]-zero[i];}
     float maximum=0;for(unsigned i=0;i<all.size();++i)if(i%4!=3)maximum=std::max(maximum,all[i]);assert(maximum>.001f);
@@ -211,6 +239,12 @@ int main(int argc,char** argv){
         }
         for(auto w:output)for(unsigned byte=0;byte<4;++byte)digest=(digest^((w>>(8*byte))&255))*1099511628211ull;
         std::vector<std::uint32_t> twice;Kind secondKind;bool secondAlready=false;assert(NorthlightNativeMoreLightShader::transform(output.data(),output.size(),terrain,twice,secondKind,secondAlready)&&secondAlready&&twice==output);
+#ifndef NORTHLIGHT_MORE_LIGHTS_BASELINE_HEADER
+        std::vector<std::uint32_t> high;
+        if(!NorthlightNativeHdrLighting::transform(reinterpret_cast<const std::uint32_t*>(source.data()),source.size(),terrain,high)||
+           !NorthlightNativeHdrLighting::transform(output.data(),output.size(),terrain,high))continue;
+        must(d->CreateVertexShader(reinterpret_cast<const DWORD*>(high.data()),&shader));shader->Release();
+#endif
         if(numericCandidate&&!already&&!done[terrain]&&source[0]==0xfffe0300u){std::printf("numeric terrain=%u variant=%u\n",unsigned(terrain),i);error=std::max(error,numeric(d,target,source,output,terrain));done[terrain]=true;++numericCases;}
     }
     assert(accepted&&models&&terrains&&numericCases==2);target->Release();d->Release();api->Release();DestroyWindow(window);FreeLibrary(dll);

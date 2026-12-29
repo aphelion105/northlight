@@ -55,7 +55,7 @@ renderer = fp.src('renderer.cpp').read_text(encoding='utf-8')
 generic_capture = renderer.partition('HRESULT effectCoverageDraw(')[2].partition('HRESULT projectedDraw(')[0]
 checks['dedicated rain attachments leave the generic colour plane intact'] = (
     'if(!replay&&hdrRainDraw&&rainColorBound)return fallback();' in generic_capture
-    and generic_capture.index('hdrRainDraw&&rainColorBound') < generic_capture.index('effectCoverage.draw(')
+    and generic_capture.index('hdrRainDraw&&rainColorBound') < generic_capture.index('effectCoverage.draw(ext,write,native,replay')
 )
 checks['rain packing retains alpha-only foreground colour when separate RGB is unavailable'] = (
     'foreground.rgb * ForegroundInfo.y + background * (oldCoverage * ForegroundInfo.x)' in rain

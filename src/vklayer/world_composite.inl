@@ -30,7 +30,10 @@ bool drawWorldComposite(Device* dev,VkCommandBuffer cb,HostFrame& frame,const Wo
     std::fill_n(rows[78],4,0.f);std::fill_n(rows[79],4,0.f);   // MaterialOcclusionInfo, EffectCoverageInfo
     // Alpha effects (webs, smoke) are already in the scene copy, fog included. Without the effect mask the composite relights them
     // as terrain and removes the fog they carry, and the fog pass then skips them because they are covered: they came out black.
-    if(effect)rows[79][0]=1.f;                         // EffectCoverageInfo.x: protect covered pixels (.y = 0: coverage in .r)
+    if(effect){
+        rows[79][0]=1.f;
+        rows[79][1]=hostFloatScene(frame)?1.f:0.f;     // The FP16 scene already carries emissive excess.
+    }
     rows[80][0]=1.f;rows[80][1]=lighting.local?0.f:1.f;rows[80][2]=0.f;rows[80][3]=0.f;   // CompositeWork: no fog buffer; local light when drawn
     std::fill_n(rows[81],4,0.f);
 
@@ -41,7 +44,10 @@ bool drawWorldComposite(Device* dev,VkCommandBuffer cb,HostFrame& frame,const Wo
         lighting.distance->h==lighting.light->h;
     const auto distance=NorthlightComposite::distancePasses(grid,false,false,true,true,
         NorthlightComposite::Fog::Separate,lighting.local!=nullptr);
-    const bool hdr=linearBase&&hdrTarget;
+    const bool hdr=hdrTarget!=nullptr;
+    // Without a separate base the HDR composite uses its native linear
+    // value for every pixel, including clear-depth sky.
+    if(hdr&&!linearBase)rows[78][2]=2.f;
     const auto main=hdr?(wet?nlvk::worldWaterCompositeHdr():nlvk::worldCompositeHdr()):
         wet?nlvk::worldWaterComposite():distance.main?nlvk::worldCompositeDistance():nlvk::worldComposite();
     pass.name="world composite";pass.code=main.code;pass.bytes=main.bytes;
@@ -67,16 +73,16 @@ bool drawWorldComposite(Device* dev,VkCommandBuffer cb,HostFrame& frame,const Wo
     namespace receiver=NorthlightUnlitReceiver;
     const bool marked=marks.levels&&frame.depthStencil;
     if(hdr){
-        pass.textures[slot::HdrLinearBase]={linearBase->view};
+        pass.textures[slot::HdrLinearBase]={linearBase?linearBase->view:scene.view};
         pass.target=hdrTarget;
         pass.blend.colorWriteMask=0xf;
-        if(marked){
+        if(marked&&linearBase){
             HostPass seed;
             seed.name="hdr receiver base";seed.code=effect_copy_frag_spv;seed.bytes=sizeof effect_copy_frag_spv;
             seed.target=hdrTarget;seed.textures[0]={linearBase->view};
             if(!hostDraw(dev,cb,frame,seed,nlvk::Family::Hdr))return false;
-            pass.loadTarget=true;
         }
+        if(marked)pass.loadTarget=true;
     }
     const unsigned rooms=marks.levels&((1u<<receiver::RoomLevelCount)-1);
     const bool unlit=(marks.levels&ReceiverUnlit)!=0;

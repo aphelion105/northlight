@@ -113,6 +113,13 @@ This overview covers D3D9. Available effects and defaults depend on the renderer
   Hidden edits remain in the draft and require confirmation before saving. Use Ctrl+K to search by label or INI key.
   On the supported x86 proxy, select **Off**, **Standard** or **Accelerated** under **Overview → Game engine**,
   save and restart the game. The other backends omit unsupported controls.
+- **HDR output.** In **Display & engine**, set **White point (nits)** for the world and
+  **UI brightness (nits)** for menus and text. Under **Advanced**, leave **Reduce color banding**
+  on for smoother sky and fog gradients. **Emitter lighting (EV)** defaults to +1 EV, doubling
+  the light from torches and other identified emitters before tone mapping. Set it to 0 EV
+  for the original light intensity. **Legacy highlight expansion (EV)** defaults to 0 EV.
+  Increase it only for highlights that still look flat. It estimates brightness from the
+  remaining colour when the game has already clipped the original light.
 - **Night brightness.** `NightBrightness` (0..100, default 50; 0 = Northlight's full night darkness) gives back the night ambient light the art layer takes away: 100 restores the original game's night ambient (the art layer scales it by .82 with a cool tint). It is added like light, so moon shadows, lamps and colours keep their contrast, and it assumes the Northlight art layer is installed. It ramps in at dusk and out at dawn; daytime, the sky, water and places without a sky of their own (dungeons, raids) are unchanged.
 - **Font mods.** Lexara, TweakWoW2 (HD Font on) and the AwesomeWotLK MSDF fork replace the game's UI shaders,
   which Northlight uses to find where the world ends and the UI begins. Northlight then learns the mod's UI draws

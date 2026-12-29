@@ -1,3 +1,12 @@
+// Solar emission must retain HDR headroom through daytime -2 EV adaptation
+// and atmospheric transmission; the lunar scale and SDR appearance stay fixed.
+static const float SunHdrScale=32;
+// Preserve texture contrast while giving the lunar surface headroom for bloom.
+static const float MoonHdrScale=8;
+float3 celestialSurfaceRadiance(float3 linearTexel,float emission,float3 linearTint,bool moon){
+    return linearTexel*emission*linearTint*(moon?MoonHdrScale:SunHdrScale);
+}
+
 // Same source test for the native billboard and the projected disc. Use raw
 // depth because distant silhouettes can lie past the world viewport's MaxZ.
 static const int SolarSamples=16;

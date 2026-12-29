@@ -277,6 +277,8 @@ template<class T> static uint64_t shaderHash(T* shader, std::vector<DWORD>& word
 #include "hdr_sky_residual.h"
 #include "hdr_output.h"
 #include "hdr_frame.h"
+#include "hdr_scene_target.h"
+#include "hdr_scene_lighting.h"
 
 #include "gpu_profile.h"
 #include "d3d9_effect_timing.h"
@@ -452,6 +454,12 @@ class Device final : public GuardedMirrorDevice, private NorthlightDeviceEffectT
     LONGLONG hdrTick=0;NorthlightHdrPipeline::CameraHistory hdrCamera;
     bool hdrRequestChanged=false,hdrFormatChanged=false;
     IDirect3DSurface9* hdrLegacyBack=nullptr;IDirect3DSurface9* hdrPresentBack=nullptr;
+    NorthlightHdr::SceneTarget hdrEncoded;
+    NorthlightHdr::SceneLighting hdrNativeLighting;
+    bool hdrLegacyWrite=false,hdrUiLegacyEdited=false;
+    IDirect3DSurface9* hdrWorldBack()const{
+        return !hdrLegacyWrite&&hdrEncoded.surface()?hdrEncoded.surface():hdrLegacyBack;
+    }
     std::vector<IDirect3DSurface9*> hdrLegacyExtra;
     bool hdrUiPhase=false;unsigned hdrFailuresLogged=0,hdrLogicalCopies=0;
     std::string hdrCaptureDirectory;
@@ -876,7 +884,7 @@ private:
         IDirect3DSurface9* target=nullptr;const bool borrowed=ext->peekRenderTarget(0,target);
         if(!borrowed&&FAILED(ext->GetRenderTarget(0,&target)))return false;
         // fullViewport caches the native back buffer before SDR boundary checks.
-        const bool back=target&&(hdr.active?(target==hdrLegacyBack||target==hdrPresentBack):target==backSurface);if(!borrowed)drop(target);return back;
+        const bool back=target&&(hdr.active?(target==hdrWorldBack()||target==hdrPresentBack):target==backSurface);if(!borrowed)drop(target);return back;
     }
     IDirect3DSurface9* hdrSkyTarget()const{
         // The non-MSAA sky can already live in the texture the world samples.
@@ -886,7 +894,9 @@ private:
     void releaseHdrTargets(){
         if(celestialDiscs)celestialDiscs->setHdrSkyTarget(nullptr);hdrSkyValid=false;
         drop(hdrNameContrastPS);
-        if(hdrLegacyBack&&hdrPresentBack){IDirect3DSurface9* target=nullptr;if(SUCCEEDED(ext->GetRenderTarget(0,&target))&&target){if(target==hdrPresentBack)hdrBindBack(hdrLegacyBack);target->Release();}}
+        if(hdrLegacyBack&&hdrPresentBack){IDirect3DSurface9* target=nullptr;if(SUCCEEDED(ext->GetRenderTarget(0,&target))&&target){if(target==hdrPresentBack||target==hdrEncoded.surface())hdrBindBack(hdrLegacyBack);target->Release();}}
+        mirrorResources.primarySurface=mirrorResources.cpuSurface=nullptr;
+        hdrNativeLighting.reset();hdrEncoded.reset();hdrLegacyWrite=false;
         drop(hdrLegacyBack);drop(hdrPresentBack);
         for(auto*& target:hdrLegacyExtra)drop(target);hdrLegacyExtra.clear();
         hdrOutput.reset();
@@ -899,6 +909,40 @@ private:
         if(SUCCEEDED(hr))hr=ext->SetViewport(&vp);
         if(SUCCEEDED(hr))hr=ext->SetScissorRect(&scissor);
         return hr;
+    }
+    HRESULT hdrMirrorWorld(bool writing){
+        auto* const encoded=hdrEncoded.surface();
+        if(!encoded||hdrLegacyWrite)return S_OK;
+        // A state block may record state changes, never insert a draw into it.
+        HRESULT hr;
+        if(mirrorState.recording)hr=ext->StretchRect(encoded,nullptr,hdrLegacyBack,nullptr,D3DTEXF_NONE);
+        else{
+            ExtensionDevice::RawScope raw(*ext);
+            const bool ownScene=SUCCEEDED(ext->BeginScene());
+            hr=hdrEncoded.mirror(ext,hdrLegacyBack,&stateBlocks);
+            if(ownScene)ext->EndScene();
+        }
+        if(FAILED(hr)||!writing)return hr;
+        return hdrLegacyWritten();
+    }
+    HRESULT hdrLegacyWritten(){
+        if(hdrUiPhase)hdrUiLegacyEdited=true;
+        if(!hdr.active||!hdrEncoded.surface()||hdrLegacyWrite)return S_OK;
+        if(hdrUiPhase){hdrLegacyWrite=true;return S_OK;}
+        auto* const encoded=hdrEncoded.surface();
+        HRESULT hr=S_OK;
+        // Preserve the untouched region of partial client writes. Subsequent
+        // draws must see the actual logical buffer until the next DISCARD.
+        IDirect3DSurface9* bound=nullptr;
+        if(FAILED(ext->GetRenderTarget(0,&bound)))return E_FAIL;
+        if(bound==encoded)hr=hdrBindBack(hdrLegacyBack);
+        drop(bound);
+        if(FAILED(hr))return hr;
+        hdrLegacyWrite=true;hdrLegacyPrepared=hdrSkyValid=false;
+        if(celestialDiscs)celestialDiscs->setHdrSkyTarget(nullptr);
+        effectCoverage.colorWrite(encoded);
+        skyLayers.colorWrite(reinterpret_cast<std::uintptr_t>(encoded));
+        return S_OK;
     }
     void rememberUiTextVs(){
         IDirect3DVertexShader9* vs=nullptr;const bool borrowed=ext->peekVertexShader(vs);
@@ -935,7 +979,10 @@ private:
         if(!borrowed)drop(vs);return source;
     }
     HRESULT hdrLogicalCopy(const char* operation,IDirect3DSurface9* source,IDirect3DSurface9* destination){
-        if(!hdr.active||!hdrUiPhase||(source!=hdrLegacyBack&&destination!=hdrLegacyBack))return S_OK;
+        if(!hdr.active||(source!=hdrLegacyBack&&destination!=hdrLegacyBack))return S_OK;
+        // Preserve the untouched region. Failed copies must not change the
+        // physical draw target or disqualify an otherwise valid UI resolve.
+        if(!hdrUiPhase)return hdrMirrorWorld(false);
         // Most frames never read the logical SDR image after UI begins. Retain
         // its exact pre-grade contents on demand, including before partial writes.
         if(!hdrLegacySynced){
@@ -945,6 +992,13 @@ private:
         }
         if(diagnostics()&&++hdrLogicalCopies<=8)logf("HDR logical copy after UI frame=%u operation=%s readLegacy=%u writeLegacy=%u count=%u",frame,operation,unsigned(source==hdrLegacyBack),unsigned(destination==hdrLegacyBack),hdrLogicalCopies);
         return S_OK;
+    }
+    HRESULT hdrCopyResult(HRESULT result,IDirect3DSurface9* destination){
+        if(SUCCEEDED(result)&&destination&&destination==hdrLegacyBack){
+            const HRESULT written=hdrLegacyWritten();
+            if(FAILED(written))return written;
+        }
+        return result;
     }
     void hdrBoundaryLog(const char* boundary,unsigned boundaryFrame,bool effectsApplied,bool worldSeen){
         if(hdrBoundaryLogs<12||(hdrBoundaryLogs<64&&hdrLastBoundary!=boundary)){
@@ -959,14 +1013,14 @@ private:
         if(hdrProfile)hdrProfile->mark("LateScene");
         NorthlightD3D9Timing::Recorder::Scope monitor(monitorFamilies.get(),"HDRFinish",hdrProfile);
         if(!hdrLegacyBack||!hdrPresentBack)return E_FAIL;
-        D3DSURFACE_DESC desc{};HRESULT hr=hdrLegacyBack->GetDesc(&desc);
+        D3DSURFACE_DESC desc{};HRESULT hr=hdrWorldBack()->GetDesc(&desc);
         if(SUCCEEDED(hr)&&!resources(desc.Width,desc.Height,desc.Format,true))hr=E_FAIL;
         bool ownScene=false;if(SUCCEEDED(hr)&&present)ownScene=SUCCEEDED(ext->BeginScene());
         if(SUCCEEDED(hr)){
             ExtensionDevice::RawScope raw(*ext);
             if(!hdrLegacyPrepared){
                 hdrFrameSettings=effectiveHdrSettings();
-                hr=ext->StretchRect(hdrLegacyBack,nullptr,sceneSurface.get(),nullptr,D3DTEXF_NONE);
+                hr=ext->StretchRect(hdrWorldBack(),nullptr,sceneSurface.get(),nullptr,D3DTEXF_NONE);
                 if(SUCCEEDED(hr))hr=hdrFrame.prepareLegacy(ext,scene.get(),nullptr,nullptr,desc.Width,desc.Height,0,1,hdrFrameSettings,&stateBlocks);
                 hdrLegacyPrepared=SUCCEEDED(hr);
             }
@@ -1007,11 +1061,12 @@ private:
         if(ownScene)ext->EndScene();
         if(SUCCEEDED(hr)&&!present)hr=hdrBindBack(hdrPresentBack);
         if(SUCCEEDED(hr)){
-            hdrUiPhase=true;hdrLegacySynced=hdr.logical.SwapEffect!=D3DSWAPEFFECT_DISCARD;
+            hdrUiPhase=true;hdrUiLegacyEdited=false;hdrLegacySynced=hdr.logical.SwapEffect!=D3DSWAPEFFECT_DISCARD;
             if(!present)hdrBoundaryLog(boundary,frame,applied,terrain);
         }
         else{
             if(hdrFailuresLogged++<8)logf("HDR conversion failed frame=%u HRESULT=0x%08lx; using SDR",frame,(unsigned long)hr);
+            hdrMirrorWorld(false);
             stateBlocks.clear();hdrFrame.reset();releaseHdrTargets();hdr.active=false;hdr.reason="hdr-frame-failed";hdr.lastStatus=hr;reportHdrStatus();
         }
         return hr;
@@ -1125,6 +1180,106 @@ private:
              stage(0,D3DTSS_COLOROP),stage(0,D3DTSS_COLORARG1),stage(0,D3DTSS_COLORARG2),stage(0,D3DTSS_ALPHAOP),stage(0,D3DTSS_ALPHAARG1),
              stage(0,D3DTSS_ALPHAARG2),stage(1,D3DTSS_COLOROP),stage(0,D3DTSS_TEXCOORDINDEX),stage(0,D3DTSS_TEXTURETRANSFORMFLAGS),stage(0,D3DTSS_RESULTARG));
     }
+    bool hdrEncodedDraw()const{
+        return hdr.active&&!hdrUiPhase&&!applied&&hdrEncoded.surface()&&!hdrLegacyWrite&&!mirrorState.recording;
+    }
+    template<class Draw> auto hdrSceneSubmit(bool sky,Draw draw,IDirect3DVertexShader9* preparedSource=nullptr){
+        using Kind=NorthlightNativeHdrLighting::Surface;
+        auto kind=Kind::None;
+        if(!sky&&hdrEncodedDraw()&&!questMarkerDraw){
+            IDirect3DVertexShader9* vs=nullptr;
+            const bool borrowed=ext->peekVertexShader(vs);
+            if(preparedSource)kind=hdrNativeLighting.kind(preparedSource);
+            else{
+                if(borrowed||SUCCEEDED(ext->GetVertexShader(&vs)))kind=hdrNativeLighting.kind(vs);
+                if(!borrowed)drop(vs);
+            }
+            if(kind!=Kind::None){
+                const bool write=drawRenderState(D3DRS_ZWRITEENABLE)!=FALSE;
+                const bool blend=drawRenderState(D3DRS_ALPHABLENDENABLE)!=FALSE;
+                const bool emission=kind==Kind::SelfLit&&blend&&!write&&drawRenderState(D3DRS_ZENABLE)&&
+                    drawRenderState(D3DRS_BLENDOP)==D3DBLENDOP_ADD&&drawRenderState(D3DRS_DESTBLEND)==D3DBLEND_ONE&&
+                    (drawRenderState(D3DRS_SRCBLEND)==D3DBLEND_SRCALPHA||drawRenderState(D3DRS_SRCBLEND)==D3DBLEND_ONE);
+                if(((!write||blend)&&!emission)||!hdrBackTarget())kind=Kind::None;
+            }
+        }
+        return [this,kind,draw]{
+            if(kind==Kind::None||!hdrEncodedDraw())return draw();
+            // The retained draw has already proved the installed MRT shader.
+            // The mirror exposes the game shader here. Rebinding it would
+            // discard the normal target, material state and instancing window.
+            if(hybridNormalDraw&&hybridNormalDraw->resident)return draw();
+#ifdef NORTHLIGHT_M2_RECEIVER
+            if(mirrorState.m2Receiver&&mirrorState.m2Receiver->resident)return draw();
+#endif
+            return hdrNativeLighting.draw(ext,kind,draw);
+        };
+    }
+    bool hdrEmitter(IDirect3DDevice9* device,IDirect3DVertexShader9* vs,IDirect3DPixelShader9* ps,bool additive)const{
+        if(!vs||!ps)return !vs&&!ps&&particleCapture.fixedGlow(device);
+        const auto tag=vsTags.find(vs);
+        const unsigned family=tag==vsTags.end()?0:(unsigned(tag->second)>>kFamilyShift)&7u;
+        const bool particle=family==NorthlightM2Family::kParticle||family==NorthlightM2Family::kParticleUnlit;
+        if(additive&&particle)return true;
+        return (particle||hdrNativeLighting.kind(vs)==NorthlightNativeHdrLighting::Surface::SelfLit)&&
+               (device==ext?particleCapture.glow(ext,ps):particleCapture.glow(device,ps));
+    }
+    bool hdrEmitterReplay(IDirect3DDevice9* device,IDirect3DVertexShader9* vs){
+        DWORD z=0,write=1,blend=0,op=0,src=0,dst=0;
+        if(questMarkerDraw||hdrRainDraw||FAILED(device->GetRenderState(D3DRS_ZENABLE,&z))||!z||
+           FAILED(device->GetRenderState(D3DRS_ZWRITEENABLE,&write))||write||
+           FAILED(device->GetRenderState(D3DRS_ALPHABLENDENABLE,&blend))||!blend||
+           FAILED(device->GetRenderState(D3DRS_BLENDOP,&op))||op!=D3DBLENDOP_ADD||
+           FAILED(device->GetRenderState(D3DRS_SRCBLEND,&src))||FAILED(device->GetRenderState(D3DRS_DESTBLEND,&dst))||
+           !((dst==D3DBLEND_ONE&&(src==D3DBLEND_ONE||src==D3DBLEND_SRCALPHA))||
+             (dst==D3DBLEND_INVSRCALPHA&&src==D3DBLEND_SRCALPHA)))return false;
+        IDirect3DPixelShader9* ps=nullptr;
+        if(FAILED(device->GetPixelShader(&ps)))return false;
+        const bool proven=hdrEmitter(device,vs,ps,dst==D3DBLEND_ONE);
+        drop(ps);return proven;
+    }
+    IDirect3DPixelShader9* hdrEncodedSource(bool sky){
+        if(!hdrEncodedDraw()||(sky&&!hdrStarDraw)||questMarkerDraw||hdrRainDraw)return nullptr;
+        const bool blended=drawRenderState(D3DRS_ALPHABLENDENABLE)!=FALSE;
+        if(!blended){
+            // A depth-disabled screen quad can still have a stale ZWRITE bit.
+            // Modulate and other later screen blends expect the original UNORM
+            // source range. A perspective world draw must retain its highlights.
+            float rows[16];
+            if(drawRenderState(D3DRS_ZENABLE)||!hdrBoundarySource()||
+                FAILED(ext->GetVertexShaderConstantF(0,rows,4))||!NorthlightUiBoundary::screenSpaceRows(rows))return nullptr;
+        }
+        if(!hdrBackTarget())return nullptr;
+        const auto src=blended?drawRenderState(D3DRS_SRCBLEND):0;
+        const auto dst=blended?drawRenderState(D3DRS_DESTBLEND):0;
+        const bool additive=blended&&dst==D3DBLEND_ONE&&(src==D3DBLEND_ONE||src==D3DBLEND_SRCALPHA)&&
+            drawRenderState(D3DRS_BLENDOP)==D3DBLENDOP_ADD&&!drawRenderState(D3DRS_ZWRITEENABLE);
+        const bool over=blended&&dst==D3DBLEND_INVSRCALPHA;
+        if(blended&&!additive&&!over&&src!=D3DBLEND_SRCALPHA&&src!=D3DBLEND_INVSRCALPHA&&dst!=D3DBLEND_SRCALPHA)return nullptr;
+        IDirect3DPixelShader9* ps=nullptr;
+        const bool borrowed=ext->peekPixelShader(ps);
+        if(!borrowed&&FAILED(ext->GetPixelShader(&ps)))return nullptr;
+        // Stock stars fade with SRC_ALPHA and either ONE or INV_SRC_ALPHA.
+        // Keep the native blend and alpha, including any second sky mask.
+        const bool fadingStar=hdrStarDraw&&over&&src==D3DBLEND_SRCALPHA&&
+            !drawRenderState(D3DRS_ZWRITEENABLE)&&drawRenderState(D3DRS_BLENDOP)==D3DBLENDOP_ADD;
+        bool glow=hdrStarDraw&&(additive||fadingStar)&&(ps||particleCapture.fixedModulate(ext));
+        if(hdrStarDraw&&!glow){if(!borrowed)drop(ps);return nullptr;}
+        if(!glow&&(additive||(over&&src==D3DBLEND_SRCALPHA&&!drawRenderState(D3DRS_ZWRITEENABLE)&&
+            drawRenderState(D3DRS_BLENDOP)==D3DBLENDOP_ADD))&&drawRenderState(D3DRS_ZENABLE)){
+            IDirect3DVertexShader9* vs=nullptr;
+            const bool known=ext->peekVertexShader(vs);
+            if(known||SUCCEEDED(ext->GetVertexShader(&vs)))glow=hdrEmitter(ext,vs,ps,additive);
+            if(!known)drop(vs);
+        }
+        // Keep source alpha in range even when the material has no emitter
+        // proof. Additive and inverted-alpha draws can still carry bright RGB.
+        const auto white=NorthlightHdrPipeline::ScRgbWhite;
+        auto* replacement=glow?(ps?hdrColor.replacement(ext,ps,white,5,true):hdrColor.fixedEmitter(ext,true)):nullptr;
+        if(!replacement&&ps)replacement=hdrColor.replacement(ext,ps,white,!blended||over?4:6,true);
+        if(!borrowed)drop(ps);
+        return replacement;
+    }
     template<class Draw> HRESULT effectCoverageDraw(Draw submit,bool replay=false,bool sky=false,bool* skyCaptured=nullptr,
                                                      const NorthlightDrawSnapshot::Draw* ordered=nullptr){
         bool foregroundCaptured=false;
@@ -1146,7 +1301,11 @@ private:
         auto finishIndexedCoverage=[&]{
             if(indexedPairGate&&gameIndexedPair->pendingCoverage())flushIndexedPair("coverageExit");
         };
-        auto fallback=[&]{finishIndexedCoverage();effectCoverage.endBatch();return native();};
+        auto* const hdrSource=hdrEncodedSource(sky);
+        auto fallback=[&]{
+            finishIndexedCoverage();effectCoverage.endBatch();
+            return hdrSource?effectCoverage.draw(ext,NorthlightEffectCoverage::Write::None,native,false,hdrSource):native();
+        };
 #ifdef NORTHLIGHT_PROFILE_BUILD
         static const bool measureWithoutCoverage=[] {
             const char* value=std::getenv("NORTHLIGHT_PROFILE_SCENE_ABLATION");
@@ -1231,7 +1390,7 @@ private:
             return native();
         }
         finishIndexedCoverage();
-        if(ordered&&particlePairGate&&effectCoverage.bothPlanesActive()&&
+        if(!hdrSource&&ordered&&particlePairGate&&effectCoverage.bothPlanesActive()&&
            (family==unsigned(NorthlightSpellLayer::Family::Particle)||family==unsigned(NorthlightSpellLayer::Family::ParticleUnlit))){
             // Bind just the shader that writes the coverage targets around
             // the combined physical draw.
@@ -1240,7 +1399,7 @@ private:
                 [&]{return effectCoverage.draw(ext,write,native,replay);},
                 {this,&Device::paintParticleCoverage,unsigned(write)});
         }
-        return effectCoverage.draw(ext,write,native,replay);
+        return effectCoverage.draw(ext,write,native,replay,hdrSource);
         };
         const auto rejected=effectCoverage.rejectedErases();
         const HRESULT hr=capture();
@@ -1269,9 +1428,10 @@ private:
                     const auto tag=owner.vsTags.find(vs);
                     if(tag!=owner.vsTags.end())family=unsigned(tag->second>>kFamilyShift)&7u;
                 }
+                const bool glow=owner.hdrEmitterReplay(device,vs);
                 if(vs)vs->Release();
                 const auto layersBefore=owner.hdrColor.layers;
-                const auto result=owner.hdrColor.draw(device,NorthlightHdrPipeline::ScRgbWhite,[&]{return args.submit(device);},family,&owner.stateBlocks);
+                const auto result=owner.hdrColor.draw(device,NorthlightHdrPipeline::ScRgbWhite,[&]{return args.submit(device);},glow?family:0,&owner.stateBlocks,glow);
                 if(owner.hdrColor.layers!=layersBefore)owner.hdrLayerDiagnostic("particle");
                 return result;
             }
@@ -1431,10 +1591,18 @@ private:
         // An early font/overlay draw can look like final UI before the first
         // world draw. Resume the untouched native target BEFORE capture reads
         // its format/depth; otherwise later scene copies sample the old frame.
-        const HRESULT hr=hdrBindBack(hdrLegacyBack);if(FAILED(hr))return hr;
+        const HRESULT hr=hdrBindBack(hdrWorldBack());if(FAILED(hr))return hr;
         hdrUiPhase=hdrAtUiBoundary=hdrLegacyPrepared=hdrSceneReady=hdrLegacySynced=false;
         hdrSkyValid=false;if(celestialDiscs)celestialDiscs->setHdrSkyTarget(nullptr);
         return S_OK;
+    }
+    bool hdrNeedsLegacyBlend(){
+        const auto usesDestinationAlpha=[](DWORD factor){
+            return factor==D3DBLEND_DESTALPHA||factor==D3DBLEND_INVDESTALPHA||factor==D3DBLEND_SRCALPHASAT;
+        };
+        const bool alpha=drawRenderState(D3DRS_ALPHABLENDENABLE)&&
+            (usesDestinationAlpha(drawRenderState(D3DRS_SRCBLEND))||usesDestinationAlpha(drawRenderState(D3DRS_DESTBLEND)));
+        return alpha||drawRenderState(D3DRS_SRGBWRITEENABLE);
     }
     template<class Draw> HRESULT hdrDraw(Draw draw){
         if(hdrSkyReplaying)return draw();
@@ -1458,7 +1626,17 @@ private:
             linear=hdrUiPhase&&hdrBackTarget();
             if(linear)rememberUiTextVs();
         });
-        if(!linear)return draw();
+        if(!linear){
+            if(hdrEncodedDraw()){
+                if(hdrNeedsLegacyBlend()&&hdrBackTarget()){
+                    // X8 has implicit destination alpha one. Hardware sRGB
+                    // conversion is also unavailable on some float targets.
+                    const HRESULT status=hdrMirrorWorld(true);
+                    if(FAILED(status))return status;
+                }
+            }
+            return draw();
+        }
         bool submitted=false;HRESULT hr=E_FAIL;const unsigned rejected=hdrColor.rejected;const auto previousLayers=hdrColor.layers;
         extensionWork("HDR UI draw",[&]{
             const bool sampledHdr=gateFrame;CpuScope hdrTimer(sampledHdr?&cpuHdrTransfer:nullptr);if(sampledHdr)++hdrTransferCalls;
@@ -1469,11 +1647,15 @@ private:
         if(hdrColor.rejected!=rejected&&hdrFailuresLogged++<8)logf("HDR legacy compatibility layer frame=%u shaderPatchFallbacks=%u",frame,hdrColor.rejected);
         return submitted?hr:draw();
     }
-    HRESULT hdrResolveUi(IDirect3DSurface9* destination){
+    bool hdrScreenshot(IDirect3DSurface9* source)const{
+        return hdr.active&&hdrUiPhase&&source==hdrLegacyBack&&hdrFrame.nativeUiActive()&&
+               !hdrUiLegacyEdited&&!mirrorState.recording;
+    }
+    HRESULT hdrResolveUi(IDirect3DSurface9* destination,bool screenshot=false){
         ExtensionDevice::RawScope raw(*ext);
         NorthlightD3D9Timing::Recorder::Scope monitor(monitorFamilies.get(),"HDRInterface");
         const bool ownScene=SUCCEEDED(ext->BeginScene());
-        const HRESULT hr=hdrFrame.resolveNativeUi(ext,hdrPresentBack,destination,&stateBlocks);
+        const HRESULT hr=hdrFrame.resolveNativeUi(ext,hdrPresentBack,destination,&stateBlocks,screenshot);
         if(ownScene)ext->EndScene();
         return hr;
     }
@@ -2189,9 +2371,9 @@ private:
         // caller has proved a bound skinned program and the world domain.
         if(!backendX86Dxvk32||!hdr.dxvk||!hdr.stream||!hdrWorldSeen||hdrAtUiBoundary||gateFrame||
            !hdrLegacyBack||hdr.logical.MultiSampleType!=D3DMULTISAMPLE_NONE||hdrRainDraw||drawUiHashVS||
-           !knownWorldViewport())return false;
+           !knownWorldViewport()||(hdrEncodedDraw()&&hdrNeedsLegacyBlend()))return false;
         IDirect3DSurface9* target=nullptr;
-        if(!ext->peekRenderTarget(0,target)||target!=hdrLegacyBack)return false;
+        if(!ext->peekRenderTarget(0,target)||target!=hdrWorldBack())return false;
         const auto* vs=mirrorState.vertexShader;
         const auto& tag=classifyVs(mirrorState.vertexShader);
         return (tag.entry&kTagMask)!=2&&!(tag.entry&kWaterTag)&&
@@ -2421,7 +2603,8 @@ private:
                (!autoBump||!autoBump->nativeMaterialPending()))return submitHybridModelNormals(draw,prove);
             return modelNormals->nativeDraw(draw,domain,prove);
         };
-        return world&&nativeLocalDomain&&enabled&&!applied&&!failed&&projectionValid&&!debugMode&&!worldDebug?world->nativeLocalDraw(frame,worldDepth,native,this,indexedCoverageDraw?&Device::paintNativeLightCoverage:nullptr,prepared,autoBump?autoBump->nativePOM():nullptr,source,autoBump?autoBump->nativeDisplacement():nullptr,effectCoverage.nativePixel()):native();
+        return world&&nativeLocalDomain&&enabled&&!applied&&!failed&&projectionValid&&!debugMode&&!worldDebug?world->nativeLocalDraw(frame,worldDepth,native,this,indexedCoverageDraw?&Device::paintNativeLightCoverage:nullptr,prepared,autoBump?autoBump->nativePOM():nullptr,source,autoBump?autoBump->nativeDisplacement():nullptr,effectCoverage.nativePixel(),
+            hdrEncodedDraw()&&drawRenderState(D3DRS_ZWRITEENABLE)&&!drawRenderState(D3DRS_ALPHABLENDENABLE)&&hdrBackTarget()):native();
     }
     template<class Draw> void captureModelNormals(IDirect3DVertexShader9* vs,Draw draw,bool userMemory,const NorthlightAutoDisplacement::Args& geometry,NorthlightAutoDisplacement::CaptureSource* source=nullptr){
         if(!modelNormals||!modelNormalsNeeded||!enabled||applied||failed)return;
@@ -2503,8 +2686,14 @@ private:
         const bool blend=mirrorState.renderStates[D3DRS_ALPHABLENDENABLE]!=0;
         const auto surface=NorthlightActorDraw::surface(write,blend,mirrorState.renderStates[D3DRS_COLORWRITEENABLE]);
         // Keep HDR UI, weather and all non-model shaders on their original path.
-        if(hdr.active&&(surface!=NorthlightActorDraw::Surface::Overlay||mirrorState.vertexShader!=vs||
-           !hybridNormalDraw||!classifyVs(vs).skinned||!nativeLocalDomain||!terrain||!ordinaryHdrActor()))return NativeCapture::Full;
+        if(hdr.active){
+            // Opaque skinned draws may skip speculative material capture only
+            // when the FP16 world and the original indexed geometry are live.
+            if(surface!=NorthlightActorDraw::Surface::Overlay&&
+               !(surface==NorthlightActorDraw::Surface::Opaque&&hdrEncodedDraw()))return NativeCapture::Full;
+            if(mirrorState.vertexShader!=vs||!hybridNormalDraw||!classifyVs(vs).skinned||
+               !nativeLocalDomain||!terrain||!ordinaryHdrActor())return NativeCapture::Full;
+        }
         if(surface==NorthlightActorDraw::Surface::Overlay&&(!hybridNormalDraw||!modelNormalsNeeded||modelNormals->hybridStarted())&&
            autoBump->readOnlyMaterialEmpty(vs,hdr.active?&a:nullptr)&&world->blendedCaptureEmpty(vs,a.primitives)){
             if(hybridNormalDraw)hybridNormalDraw->emptyLayer=vs;
@@ -2517,7 +2706,7 @@ private:
                 return NativeCapture::World;
             }
 #ifdef NORTHLIGHT_M2_RECEIVER
-            if(mirrorState.m2Receiver&&mirrorState.m2Receiver->warmInputs&&autoBump->active())return NativeCapture::OpaqueModel;
+            if(!hdr.active&&mirrorState.m2Receiver&&mirrorState.m2Receiver->warmInputs&&autoBump->active())return NativeCapture::OpaqueModel;
 #endif
         }
         return NativeCapture::Full;
@@ -2552,7 +2741,7 @@ private:
                     return !option||std::strcmp(option,"1")==0;
                 }();
                 IDirect3DSurface9* target=nullptr;
-                canFuse=fuseLegacyHdr&&ext->peekRenderTarget(0,target)&&target==hdrLegacyBack;
+                canFuse=fuseLegacyHdr&&ext->peekRenderTarget(0,target)&&target==hdrWorldBack();
             }
 #endif
             const bool materialEligible=(NorthlightBackend::isPackagedDxvk(selectedBackend)||selectedBackend==NorthlightBackend::Kind::Native)&&
@@ -3242,13 +3431,13 @@ private:
     NorthlightSkyComposition::Capture skyLayers;
     unsigned skyBackgroundFrame=~0u;
     bool replacesWorldSkyBackground()const{return skyLayers.ready(frame)&&!world->isMenu()&&world->celestialSkyPalette();}
-    void composeSkyBackground(){
+    void composeSkyBackground(bool beforeEmitter=false){
         if(skyBackgroundFrame==frame||!celestialDiscs||!celestialEnabled()||applied||debugMode||worldDebug)return;
         const bool menu=menuScene&&world->isMenu()&&world->hasContext();
         auto* layers=skyLayers.texture(frame);if(!layers&&!menu)return;
         D3DSURFACE_DESC desc{};D3DVIEWPORT9 vp{};
         if(!fullViewport(desc,&vp,true)||!hdrBackTarget()||
-           (!auroraDrawProven&&NorthlightWorldDrawDomain::classify(worldMinDepth,worldMaxDepth,vp.MinZ,vp.MaxZ)==NorthlightWorldDrawDomain::Band::Sky))return;
+           (!beforeEmitter&&NorthlightWorldDrawDomain::classify(worldMinDepth,worldMaxDepth,vp.MinZ,vp.MaxZ)==NorthlightWorldDrawDomain::Band::Sky))return;
         // Close the sky before the first native foreground draw. Never replace
         // its background underneath names, particles or native scene grading.
         // Menu backdrops can draw last without depth writes (Death Knight ice).
@@ -3275,7 +3464,7 @@ private:
             state.capture->bindings("CelestialSkyPS",0x43u,draw,nullptr,true);state.observed=true;
         };
         const bool drawn=celestialDiscs->renderSkyBackground(saved.targets[0],scene.get(),nullptr,layers,width,height,p,view,palette->color,menu,
-               audit?record:nullptr,&auditContext);
+               audit?record:nullptr,&auditContext,true);
         if(drawn&&!menu)world->recordSkyBackground(*palette);
         report(drawn?"drawn":"draw-failed");
     }
@@ -3285,7 +3474,7 @@ private:
     NorthlightAurora::Style auroraStyle;
     NorthlightAuroraSource::RGB auroraDrawScale{};
     float auroraDrawIntensity=1;
-    bool auroraDrawProven=false,auroraCameraValid=false;
+    bool auroraDrawProven=false,auroraCameraValid=false,hdrStarDraw=false;
     unsigned auroraFrame=~0u,auroraNativeDraws=0,auroraHdrDraws=0;DWORD auroraCaptureAt=0;
     float auroraInverse[16]{};std::string auroraMap;
     static bool auroraSky(const char* map,const NorthlightWorldCamera::Camera& camera,float& day,std::uint64_t& selection){
@@ -3347,8 +3536,9 @@ private:
     }
     template<class Draw> HRESULT auroraNativeDraw(Draw submit){
         if(auroraDrawProven&&!hdrSkyReplaying){HRESULT hr=E_FAIL;
-            const auto extra=hdr.active?NorthlightAuroraSource::RGB{}:auroraDrawScale;
-            if(auroraRenderer.draw(ext,false,extra,submit,hr,0,auroraDrawIntensity)){++auroraNativeDraws;return hr;}}
+            const bool residual=hdr.active&&hdrSkyValid&&!hdrSkyRejected;
+            const auto extra=residual?NorthlightAuroraSource::RGB{}:auroraDrawScale;
+            if(auroraRenderer.draw(ext,false,extra,submit,hr,0,auroraDrawIntensity,residual)){++auroraNativeDraws;return hr;}}
         return submit();
     }
     NorthlightSkyPlanet::Draw skyPlanet;
@@ -3483,11 +3673,12 @@ private:
     void skyLayersBefore(D3DPRIMITIVETYPE type,UINT count,NorthlightSkyComposition::Role& role,bool& skyboxFlash,bool& claimed){
         using NorthlightSkyComposition::Role;
         const bool captureLayers=celestialDiscs&&celestialEnabled()&&!debugMode&&!worldDebug;
+        const bool observeStars=hdrEncodedDraw()&&!debugMode&&!worldDebug;
         const bool observeAurora=!captureLayers&&enabled&&!failed&&world&&!debugMode&&!worldDebug&&
             world->auroraMap()=="Northrend";
         const bool needSkyBoundary=enabled&&!failed&&!projectionValid&&!skySeen&&skyProjectionWidth;
         // A proven world band cannot own a sky layer, a clock overlay or the sky boundary.
-        if(!count||(!captureLayers&&!observeAurora&&!needSkyBoundary)||knownWorldViewport())return;
+        if(!count||(!captureLayers&&!observeAurora&&!observeStars&&!needSkyBoundary)||knownWorldViewport())return;
         bool clockCandidate=false;
 #if defined(_WIN64) && !defined(NORTHLIGHT_NATIVE_GX)
         clockCandidate=captureLayers&&count<=4&&celestialDiscs->canClaimClockArtwork(applied);
@@ -3506,7 +3697,7 @@ private:
 #endif
         if(!skyBand&&!clockOverlay)return;
         if(needSkyBoundary&&band==Band::Sky&&hdrBackTarget())skySeen=true;
-        if(!captureLayers&&!observeAurora)return;
+        if(!captureLayers&&!observeAurora&&!observeStars)return;
         static const bool narrowScope=[] {
             const char* value=std::getenv("NORTHLIGHT_TEST_SKY_NARROW_RAW");
             return value&&std::strcmp(value,"1")==0;
@@ -3539,6 +3730,8 @@ private:
                 entry=skyTextures.emplace(texture,identity).first;
             }
             const auto& m=entry->second;
+            hdrStarDraw=observeStars&&blend&&band==Band::Sky&&
+                NorthlightSkyComposition::starMaterial(m.hash,m.format,m.width,m.height,count);
             // Zul'Drak's animated flash is an unlit M2 using the stock
             // Storm Peaks lightning texture and a separate cloud mask.
             skyboxFlash=captureLayers&&count==32&&m.format==D3DFMT_DXT1&&m.width==m.height&&
@@ -3570,7 +3763,7 @@ private:
         drop(texture);
         if(!captureLayers||!skyBand)return;
         if(role==Role::Native){skyLayers.preserveNative();role=Role::Background;}
-        if(classifyMirrored&&!raw&&skyLayers.ready(frame)){
+        if(classifyMirrored&&!raw&&!hdrStarDraw&&!auroraDrawProven&&skyLayers.ready(frame)){
             IDirect3DSurface9* target=nullptr;
             NorthlightDrawSnapshot::Ref<IDirect3DSurface9> owned;
             if(!ext->peekRenderTarget(0,target)&&SUCCEEDED(ext->GetRenderTarget(0,owned.out())))target=owned.p;
@@ -3578,11 +3771,10 @@ private:
         }
         requireRaw();
         if(!skyLayers.prepare(ext,&stateBlocks))role=Role::Unknown;
-        else if(auroraDrawProven&&!menuScene){
-            // Preserve the additive ribbon even when a procedural gradient
-            // supplied only transmission. A later replacement would blend
-            // the already saturated foreground back into the palette.
-            composeSkyBackground();
+        else if((auroraDrawProven||hdrStarDraw)&&!menuScene){
+            // Resolve a transmission-only gradient before stars and ribbons.
+            // A late resolve would apply the stellar fade twice.
+            composeSkyBackground(true);
             role=Role::Foreground;
         }
     }
@@ -3591,8 +3783,11 @@ private:
         extensionWork("sky layer transmission",[&]{ExtensionDevice::RawScope raw(*ext);
             if(!skyLayers.draw(ext,role,draw,&stateBlocks)){skyLayers.invalidate();if(skyLayerWarnings++<16)logf("SKYLAYERS capture failed frame=%u",frame);}});
     }
+    bool hdrSkyEnabled()const{
+        return celestialEnabled()||auroraDrawProven||hdrSkyHasEmission();
+    }
     bool hdrSkyDraw(){
-        if(!hdr.active||hdrUiPhase||hdrAtUiBoundary||hdrSkyRejected||!celestialEnabled()||debugMode||worldDebug)return false;
+        if(!hdr.active||hdrUiPhase||hdrAtUiBoundary||hdrSkyRejected||!hdrSkyEnabled()||debugMode||worldDebug)return false;
         D3DVIEWPORT9 viewport{};if(FAILED(ext->GetViewport(&viewport)))return false;
         const auto band=NorthlightWorldDrawDomain::classify(worldMinDepth,worldMaxDepth,viewport.MinZ,viewport.MaxZ);
         // Horizon is native opaque terrain, already retained by the legacy decode.
@@ -3601,7 +3796,7 @@ private:
         if(!hdrSkyValid){
             ExtensionDevice::RawScope raw(*ext);SavedState saved(ext,&stateBlocks);if(!saved.ok)return false;
             D3DSURFACE_DESC desc{};
-            if(FAILED(hdrLegacyBack->GetDesc(&desc))||!resources(desc.Width,desc.Height,desc.Format,true))return false;
+            if(FAILED(hdrWorldBack()->GetDesc(&desc))||!resources(desc.Width,desc.Height,desc.Format,true))return false;
             if(hdr.logical.MultiSampleType==D3DMULTISAMPLE_NONE&&FAILED(hdrFrame.ensure(ext,desc.Width,desc.Height)))return false;
             // Keep the authored sky in the native framebuffer. This target is
             // only additional linear emission, attenuated by native foreground.
@@ -3616,7 +3811,8 @@ private:
         return true;
     }
     bool hdrSkyAdmission(){
-        if(!hdr.active||hdrUiPhase||hdrSkyRejected||!celestialEnabled())return false;
+        hdrStarDraw=false;
+        if(!hdr.active||hdrUiPhase||hdrSkyRejected||!hdrSkyEnabled())return false;
 #ifndef _WIN64
         // The gate excludes pending viewport and target writes. A world
         // viewport cannot admit a sky layer, even before the first capture.
@@ -3664,7 +3860,7 @@ private:
            FAILED(ext->SetRenderState(D3DRS_ZWRITEENABLE,FALSE))||FAILED(ext->SetRenderState(D3DRS_STENCILWRITEMASK,0)))return;
         hdrSkyReplaying=true;
         HRESULT auroraResult=E_FAIL;
-        if(auroraDrawProven&&auroraRenderer.draw(ext,true,auroraDrawScale,draw,auroraResult,hdrFrameSettings.legacyExpansion,auroraDrawIntensity)){hdrSkyEmission=true;++auroraHdrDraws;}
+        if(auroraDrawProven&&auroraRenderer.draw(ext,true,auroraDrawScale,draw,auroraResult,hdr.settings.legacyExpansion,auroraDrawIntensity)){hdrSkyEmission=true;++auroraHdrDraws;}
         else auroraResult=NorthlightHdr::attenuateSky(ext,draw);
         hdrSkyReplaying=false;
         if(FAILED(auroraResult)){hdrSkyValid=false;hdrSkyRejected=true;if(celestialDiscs)celestialDiscs->setHdrSkyTarget(nullptr);}
@@ -4573,12 +4769,20 @@ public:
         if(SUCCEEDED(hr)){NorthlightReplayDrawState::noteTextureFormat(Format);weatherDetect.noteCreate(static_cast<IDirect3DBaseTexture9*>(*ppTexture),Width,Height,Levels,Format); /* 0.3.198 (rain): the raw pointer, before wrap */mirrorResources.wrap(ppTexture);}return hr;}
     HRESULT STDMETHODCALLTYPE CreateVolumeTexture(UINT Width, UINT Height, UINT Depth, UINT Levels, DWORD Usage, D3DFORMAT Format, D3DPOOL Pool, IDirect3DVolumeTexture9** ppVolumeTexture, HANDLE* pSharedHandle) override{Guard mirrorLock(mirrorState.gate);HRESULT hr=ext->CreateVolumeTexture(Width, Height, Depth, Levels, Usage, Format, Pool, ppVolumeTexture, pSharedHandle);if(SUCCEEDED(hr)){NorthlightReplayDrawState::noteTextureFormat(Format);weatherDetect.forget(static_cast<IDirect3DBaseTexture9*>(*ppVolumeTexture)); /* 0.3.198 (rain): address reuse */mirrorResources.wrap(ppVolumeTexture);}return hr;}
     HRESULT STDMETHODCALLTYPE CreateCubeTexture(UINT EdgeLength, UINT Levels, DWORD Usage, D3DFORMAT Format, D3DPOOL Pool, IDirect3DCubeTexture9** ppCubeTexture, HANDLE* pSharedHandle) override{Guard mirrorLock(mirrorState.gate);HRESULT hr=ext->CreateCubeTexture(EdgeLength, Levels, Usage, Format, Pool, ppCubeTexture, pSharedHandle);if(SUCCEEDED(hr)){NorthlightReplayDrawState::noteTextureFormat(Format);weatherDetect.forget(static_cast<IDirect3DBaseTexture9*>(*ppCubeTexture)); /* 0.3.198 (rain): address reuse */mirrorResources.wrap(ppCubeTexture);}return hr;}
-    HRESULT STDMETHODCALLTYPE CreateRenderTarget(UINT Width, UINT Height, D3DFORMAT Format, D3DMULTISAMPLE_TYPE MultiSample, DWORD MultisampleQuality, WINBOOL Lockable, IDirect3DSurface9** ppSurface, HANDLE* pSharedHandle) override{Guard mirrorLock(mirrorState.gate);HRESULT hr=ext->CreateRenderTarget(Width, Height, Format, MultiSample, MultisampleQuality, Lockable, ppSurface, pSharedHandle);if(SUCCEEDED(hr)){mirrorResources.wrap(ppSurface);}return hr;}
+    HRESULT STDMETHODCALLTYPE CreateRenderTarget(UINT Width, UINT Height, D3DFORMAT Format, D3DMULTISAMPLE_TYPE MultiSample, DWORD MultisampleQuality, WINBOOL Lockable, IDirect3DSurface9** ppSurface, HANDLE* pSharedHandle) override{Guard mirrorLock(mirrorState.gate);HRESULT hr=ext->CreateRenderTarget(Width, Height, Format, MultiSample, MultisampleQuality, Lockable, ppSurface, pSharedHandle);
+        if(SUCCEEDED(hr)){
+            mirrorResources.wrap(ppSurface);
+            if(Lockable&&ppSurface)mirrorResources.markReadableTarget(*ppSurface);
+        }
+        return hr;
+    }
     HRESULT STDMETHODCALLTYPE CreateDepthStencilSurface(UINT Width, UINT Height, D3DFORMAT Format, D3DMULTISAMPLE_TYPE MultiSample, DWORD MultisampleQuality, WINBOOL Discard, IDirect3DSurface9** ppSurface, HANDLE* pSharedHandle) override{Guard mirrorLock(mirrorState.gate);{const D3DFORMAT upgraded=D3DFORMAT(NorthlightStream::upgradedDepthFormat(unsigned(Format)));if(upgraded!=Format){Format=upgraded;static bool logged=false;if(!logged){logged=true;logf("NAMEMASK depth upgraded D24X8->D24S8 where=CreateDepthStencilSurface");}}} /* 0.3.212 (task 32): depthUpgrade is set only with NameMask on, as on the StreamDevice path */HRESULT hr=ext->CreateDepthStencilSurface(Width, Height, Format, MultiSample, MultisampleQuality, Discard, ppSurface, pSharedHandle);if(SUCCEEDED(hr)){mirrorResources.wrap(ppSurface);}return hr;}
-    HRESULT STDMETHODCALLTYPE UpdateSurface(IDirect3DSurface9 *src_surface, const RECT *src_rect, IDirect3DSurface9 *dst_surface, const POINT *dst_point) override{Guard mirrorLock(mirrorState.gate);if(autoBump)autoBump->beforeDepthChange();rainMrtUnbind(); /* 0.3.202 (rain mask MRT) */IDirect3DSurface9* rawSource=mirrorResources.unwrap(src_surface);IDirect3DSurface9* rawDestination=mirrorResources.unwrap(dst_surface);const bool clearHybridNormals=modelNormals&&modelNormals->nativeSurfaceWrite(rawDestination);const HRESULT sync=hdrLogicalCopy("UpdateSurface",rawSource,rawDestination);if(FAILED(sync)){return sync;}if(rawDestination&&rawDestination==worldDepth)earlyCrowd.invalidate();if(spellOn)spellCopy(rawSource,rawDestination);const HRESULT result=ext->UpdateSurface(rawSource,src_rect,rawDestination,dst_point);NorthlightMaterialHeight::copiedSurface(rawSource,src_rect,rawDestination,dst_point,SUCCEEDED(result));if(SUCCEEDED(result)){if(clearHybridNormals)modelNormals->clearHybridDepthCopy();effectCoverage.colorWrite(rawDestination);skyLayers.colorWrite(reinterpret_cast<std::uintptr_t>(rawDestination));}return result;}
+    HRESULT STDMETHODCALLTYPE UpdateSurface(IDirect3DSurface9 *src_surface, const RECT *src_rect, IDirect3DSurface9 *dst_surface, const POINT *dst_point) override{Guard mirrorLock(mirrorState.gate);if(autoBump)autoBump->beforeDepthChange();rainMrtUnbind(); /* 0.3.202 (rain mask MRT) */IDirect3DSurface9* rawSource=mirrorResources.unwrap(src_surface);IDirect3DSurface9* rawDestination=mirrorResources.unwrap(dst_surface);const bool clearHybridNormals=modelNormals&&modelNormals->nativeSurfaceWrite(rawDestination);const HRESULT sync=hdrLogicalCopy("UpdateSurface",rawSource,rawDestination);if(FAILED(sync)){return sync;}if(rawDestination&&rawDestination==worldDepth)earlyCrowd.invalidate();if(spellOn)spellCopy(rawSource,rawDestination);const HRESULT result=ext->UpdateSurface(rawSource,src_rect,rawDestination,dst_point);NorthlightMaterialHeight::copiedSurface(rawSource,src_rect,rawDestination,dst_point,SUCCEEDED(result));if(SUCCEEDED(result)){if(clearHybridNormals)modelNormals->clearHybridDepthCopy();effectCoverage.colorWrite(rawDestination);skyLayers.colorWrite(reinterpret_cast<std::uintptr_t>(rawDestination));}return hdrCopyResult(result,rawDestination);}
     HRESULT STDMETHODCALLTYPE UpdateTexture(IDirect3DBaseTexture9* pSourceTexture, IDirect3DBaseTexture9* pDestinationTexture) override{Guard mirrorLock(mirrorState.gate);if(autoBump)autoBump->beforeDepthChange();rainMrtUnbind(); /* 0.3.202 (rain mask MRT) */IDirect3DBaseTexture9* rawDestination=mirrorResources.unwrap(pDestinationTexture);if(spellOn)spellTextureWrite(static_cast<void*>(rawDestination));auto* rawSource=mirrorResources.unwrap(pSourceTexture);const HRESULT result=ext->UpdateTexture(rawSource,rawDestination);NorthlightMaterialHeight::copiedTexture(rawSource,rawDestination,SUCCEEDED(result));return result;}
     HRESULT STDMETHODCALLTYPE GetRenderTargetData(IDirect3DSurface9* pRenderTarget, IDirect3DSurface9* pDestSurface) override{Guard mirrorLock(mirrorState.gate);rainMrtUnbind(); /* 0.3.202 (rain mask MRT) */IDirect3DSurface9* rawSource=mirrorResources.unwrap(pRenderTarget);IDirect3DSurface9* rawDestination=mirrorResources.unwrap(pDestSurface);
-        // Explicit FP16 captures see the HDR image; ordinary SDR readbacks keep the legacy format.
+        // Explicit FP16 captures return linear scRGB. A full-size CPU
+        // screenshot receives the composited UI as encoded SDR. Texture
+        // copies for in-game effects retain the ungraded scene.
         IDirect3DSurface9* resolved=nullptr;
         if(hdr.active&&hdrUiPhase&&rawSource==hdrLegacyBack&&rawDestination){D3DSURFACE_DESC desc{};if(SUCCEEDED(rawDestination->GetDesc(&desc))&&desc.Format==D3DFMT_A16B16G16R16F){
             rawSource=hdrPresentBack;HRESULT hr=rawSource->GetDesc(&desc);if(FAILED(hr))return hr;
@@ -4588,14 +4792,32 @@ public:
                 if(SUCCEEDED(hr))hr=hdrFrame.nativeUiActive()?hdrResolveUi(resolved):ext->StretchRect(rawSource,nullptr,resolved,nullptr,D3DTEXF_NONE);
                 if(FAILED(hr)){drop(resolved);return hr;}rawSource=resolved;
             }
+        }else if(hdrScreenshot(rawSource)&&desc.Format==hdr.logical.BackBufferFormat&&
+                 desc.Width==hdr.logical.BackBufferWidth&&desc.Height==hdr.logical.BackBufferHeight&&
+                 desc.Pool==D3DPOOL_SYSTEMMEM&&hdr.logical.MultiSampleType==D3DMULTISAMPLE_NONE){
+            HRESULT hr=ext->CreateRenderTarget(desc.Width,desc.Height,desc.Format,D3DMULTISAMPLE_NONE,0,FALSE,&resolved,nullptr);
+            if(SUCCEEDED(hr))hr=hdrResolveUi(resolved,true);
+            if(FAILED(hr)){drop(resolved);return hr;}
+            rawSource=resolved;
         }}
-        const HRESULT sync=hdrLogicalCopy("GetRenderTargetData",rawSource,rawDestination);if(FAILED(sync)){drop(resolved);return sync;}if(rawDestination&&rawDestination==worldDepth)earlyCrowd.invalidate();if(spellOn)spellCopy(rawSource,rawDestination);const HRESULT hr=ext->GetRenderTargetData(rawSource,rawDestination);drop(resolved);return hr;}
+        const HRESULT sync=hdrLogicalCopy("GetRenderTargetData",rawSource,rawDestination);if(FAILED(sync)){drop(resolved);return sync;}if(rawDestination&&rawDestination==worldDepth)earlyCrowd.invalidate();if(spellOn)spellCopy(rawSource,rawDestination);const HRESULT hr=ext->GetRenderTargetData(rawSource,rawDestination);drop(resolved);return hdrCopyResult(hr,rawDestination);}
     HRESULT STDMETHODCALLTYPE GetFrontBufferData(UINT iSwapChain, IDirect3DSurface9* pDestSurface) override{Guard mirrorLock(mirrorState.gate);return ext->GetFrontBufferData(iSwapChain, mirrorResources.unwrap(pDestSurface));}
-    HRESULT STDMETHODCALLTYPE StretchRect(IDirect3DSurface9 *src_surface, const RECT *src_rect, IDirect3DSurface9 *dst_surface, const RECT *dst_rect, D3DTEXTUREFILTERTYPE filter) override{Guard mirrorLock(mirrorState.gate);if(autoBump)autoBump->beforeDepthChange();rainMrtUnbind(); /* 0.3.202 (rain mask MRT) */IDirect3DSurface9* rawSource=mirrorResources.unwrap(src_surface);IDirect3DSurface9* rawDestination=mirrorResources.unwrap(dst_surface);const bool clearHybridNormals=modelNormals&&modelNormals->nativeSurfaceWrite(rawDestination);const HRESULT sync=hdrLogicalCopy("StretchRect",rawSource,rawDestination);if(FAILED(sync)){return sync;}if(rawDestination&&rawDestination==worldDepth)earlyCrowd.invalidate();if(spellOn)spellCopy(rawSource,rawDestination);const HRESULT hr=ext->StretchRect(rawSource, src_rect, rawDestination, dst_rect, filter);if(SUCCEEDED(hr)){if(clearHybridNormals)modelNormals->clearHybridDepthCopy();effectCoverage.colorWrite(rawDestination);skyLayers.colorWrite(reinterpret_cast<std::uintptr_t>(rawDestination));}return hr;}
-    HRESULT STDMETHODCALLTYPE ColorFill(IDirect3DSurface9 *surface, const RECT *rect, D3DCOLOR color) override{Guard mirrorLock(mirrorState.gate);rainMrtUnbind(); /* 0.3.202 (rain mask MRT) */IDirect3DSurface9* rawSurface=mirrorResources.unwrap(surface);if(modelNormals)modelNormals->nativeSurfaceWrite(rawSurface);const HRESULT sync=hdrLogicalCopy("ColorFill",nullptr,rawSurface);if(FAILED(sync))return sync;if(spellOn)spellCopy(nullptr,rawSurface);const HRESULT hr=ext->ColorFill(rawSurface, rect, color);if(SUCCEEDED(hr)){effectCoverage.colorWrite(rawSurface);skyLayers.colorWrite(reinterpret_cast<std::uintptr_t>(rawSurface));}return hr;}
+    HRESULT STDMETHODCALLTYPE StretchRect(IDirect3DSurface9 *src_surface, const RECT *src_rect, IDirect3DSurface9 *dst_surface, const RECT *dst_rect, D3DTEXTUREFILTERTYPE filter) override{Guard mirrorLock(mirrorState.gate);if(autoBump)autoBump->beforeDepthChange();rainMrtUnbind(); /* 0.3.202 (rain mask MRT) */IDirect3DSurface9* rawSource=mirrorResources.unwrap(src_surface);IDirect3DSurface9* rawDestination=mirrorResources.unwrap(dst_surface);const bool clearHybridNormals=modelNormals&&modelNormals->nativeSurfaceWrite(rawDestination);
+        // MSAA clients resolve screenshots to a lockable standalone RT.
+        const auto whole=[&](const RECT* r){
+            return !r||(!r->left&&!r->top&&r->right==LONG(hdr.logical.BackBufferWidth)&&r->bottom==LONG(hdr.logical.BackBufferHeight));
+        };
+        if(hdrScreenshot(rawSource)&&rawDestination&&whole(src_rect)&&whole(dst_rect)&&mirrorResources.readableTarget(dst_surface)){
+            D3DSURFACE_DESC desc{};
+            if(SUCCEEDED(rawDestination->GetDesc(&desc))&&desc.Format==hdr.logical.BackBufferFormat&&
+               desc.Width==hdr.logical.BackBufferWidth&&desc.Height==hdr.logical.BackBufferHeight&&
+               desc.MultiSampleType==D3DMULTISAMPLE_NONE)return hdrResolveUi(rawDestination,true);
+        }
+        const HRESULT sync=hdrLogicalCopy("StretchRect",rawSource,rawDestination);if(FAILED(sync)){return sync;}if(rawDestination&&rawDestination==worldDepth)earlyCrowd.invalidate();if(spellOn)spellCopy(rawSource,rawDestination);const HRESULT hr=ext->StretchRect(rawSource, src_rect, rawDestination, dst_rect, filter);if(SUCCEEDED(hr)){if(clearHybridNormals)modelNormals->clearHybridDepthCopy();effectCoverage.colorWrite(rawDestination);skyLayers.colorWrite(reinterpret_cast<std::uintptr_t>(rawDestination));}return hdrCopyResult(hr,rawDestination);}
+    HRESULT STDMETHODCALLTYPE ColorFill(IDirect3DSurface9 *surface, const RECT *rect, D3DCOLOR color) override{Guard mirrorLock(mirrorState.gate);rainMrtUnbind(); /* 0.3.202 (rain mask MRT) */IDirect3DSurface9* rawSurface=mirrorResources.unwrap(surface);if(modelNormals)modelNormals->nativeSurfaceWrite(rawSurface);const HRESULT sync=hdrLogicalCopy("ColorFill",nullptr,rawSurface);if(FAILED(sync))return sync;if(spellOn)spellCopy(nullptr,rawSurface);const HRESULT hr=ext->ColorFill(rawSurface, rect, color);if(SUCCEEDED(hr)){effectCoverage.colorWrite(rawSurface);skyLayers.colorWrite(reinterpret_cast<std::uintptr_t>(rawSurface));}return hdrCopyResult(hr,rawSurface);}
     HRESULT STDMETHODCALLTYPE CreateOffscreenPlainSurface(UINT Width, UINT Height, D3DFORMAT Format, D3DPOOL Pool, IDirect3DSurface9** ppSurface, HANDLE* pSharedHandle) override{Guard mirrorLock(mirrorState.gate);HRESULT hr=ext->CreateOffscreenPlainSurface(Width, Height, Format, Pool, ppSurface, pSharedHandle);if(SUCCEEDED(hr)){mirrorResources.wrap(ppSurface);}return hr;}
-    HRESULT STDMETHODCALLTYPE SetRenderTarget(DWORD RenderTargetIndex, IDirect3DSurface9* pRenderTarget) override{Guard mirrorLock(mirrorState.gate);rainMrtUnbind(); /* render target 1 (rain or water mask) never meets a target the game sets */if(autoBump)autoBump->beforeDepthChange();auto* target=mirrorResources.unwrap(pRenderTarget);if(hdr.active&&hdrUiPhase&&RenderTargetIndex==0&&target==hdrLegacyBack)target=hdrPresentBack;const HRESULT hr=ext->SetRenderTarget(RenderTargetIndex,target);if(SUCCEEDED(hr)&&RenderTargetIndex==0)skyLayers.targetSet(reinterpret_cast<std::uintptr_t>(target));return hr;}
-    HRESULT STDMETHODCALLTYPE GetRenderTarget(DWORD RenderTargetIndex, IDirect3DSurface9** ppRenderTarget) override{Guard mirrorLock(mirrorState.gate);if(RenderTargetIndex&&!mirrorState.finishDeferredTargets())return E_FAIL;HRESULT hr=ext->GetRenderTarget(RenderTargetIndex, ppRenderTarget);if(SUCCEEDED(hr)&&ppRenderTarget&&*ppRenderTarget){if(hdr.active&&RenderTargetIndex==0&&*ppRenderTarget==hdrPresentBack){(*ppRenderTarget)->Release();*ppRenderTarget=hdrLegacyBack;hdrLegacyBack->AddRef();}mirrorResources.wrap(ppRenderTarget);}return hr;}
+    HRESULT STDMETHODCALLTYPE SetRenderTarget(DWORD RenderTargetIndex, IDirect3DSurface9* pRenderTarget) override{Guard mirrorLock(mirrorState.gate);rainMrtUnbind(); /* render target 1 (rain or water mask) never meets a target the game sets */if(autoBump)autoBump->beforeDepthChange();auto* target=mirrorResources.unwrap(pRenderTarget);if(hdr.active&&RenderTargetIndex==0&&target==hdrLegacyBack)target=hdrUiPhase?hdrPresentBack:hdrWorldBack();const HRESULT hr=ext->SetRenderTarget(RenderTargetIndex,target);if(SUCCEEDED(hr)&&RenderTargetIndex==0)skyLayers.targetSet(reinterpret_cast<std::uintptr_t>(target));return hr;}
+    HRESULT STDMETHODCALLTYPE GetRenderTarget(DWORD RenderTargetIndex, IDirect3DSurface9** ppRenderTarget) override{Guard mirrorLock(mirrorState.gate);if(RenderTargetIndex&&!mirrorState.finishDeferredTargets())return E_FAIL;HRESULT hr=ext->GetRenderTarget(RenderTargetIndex, ppRenderTarget);if(SUCCEEDED(hr)&&ppRenderTarget&&*ppRenderTarget){if(hdr.active&&RenderTargetIndex==0&&(*ppRenderTarget==hdrPresentBack||*ppRenderTarget==hdrEncoded.surface())){(*ppRenderTarget)->Release();*ppRenderTarget=hdrLegacyBack;hdrLegacyBack->AddRef();}mirrorResources.wrap(ppRenderTarget);}return hr;}
     HRESULT STDMETHODCALLTYPE SetDepthStencilSurface(IDirect3DSurface9* pNewZStencil) override{Guard mirrorLock(mirrorState.gate);rainMrtUnbind(); /* the masks match the world depth they were bound with */
         auto* surface=mirrorResources.unwrap(pNewZStencil);
         if(surface!=worldDepth)earlyCrowd.invalidate();
@@ -4956,6 +5178,12 @@ public:
             return device->constantMirror()->heldByThisThread()&&device->peekPixelShader(shader);
         });
         autoBump->setEmptyTargetSource(static_cast<IDirect3DDevice9*>(ext),[](void* context){return static_cast<ExtensionDevice*>(static_cast<IDirect3DDevice9*>(context))->emptyAuxiliaryTargets();});
+        modelNormals->setSceneProgram(this,[](void* context,IDirect3DVertexShader9* original,IDirect3DVertexShader9* source,IDirect3DVertexShader9* program){
+            auto& self=*static_cast<Device*>(context);
+            if(!self.hdrEncodedDraw()||self.questMarkerDraw||!self.hdrBackTarget()||
+               (source==original&&self.nativeMoreLights&&self.nativeMoreLights->needsExpansion(source)))return program;
+            return self.hdrNativeLighting.normal(self.ext,original,program);
+        });
         modelNormals->setRasterStateSource(static_cast<IDirect3DDevice9*>(ext),rasterSource);
         modelNormals->setEmptyTargetSource(static_cast<IDirect3DDevice9*>(ext),[](void* context){return static_cast<ExtensionDevice*>(static_cast<IDirect3DDevice9*>(context))->emptyAuxiliaryTargets();});
         autoBump->setSamplerStateSource(static_cast<IDirect3DDevice9*>(ext),[](void* context,DWORD stage,unsigned mask,DWORD* out){return static_cast<ExtensionDevice*>(static_cast<IDirect3DDevice9*>(context))->knownSamplerStates(stage,mask,out);});
@@ -5077,7 +5305,7 @@ public:
             NorthlightSettings::HdrStatus status;status.active=hdr.active;status.code=unsigned(hdr.lastStatus);status.reason=hdr.reason?hdr.reason:"";
             status.colorSpace=!hdr.active?"SDR (sRGB / Rec.709)":hdrOutput.hdr10()?"HDR10 (Rec.2020 / PQ)":"scRGB (linear Rec.709)";
             status.display=display.name;status.profile=display.profile;status.detectedPeak=display.maximum;status.effectivePeak=effective.maxNits;status.paperWhite=effective.paperWhite;status.uiWhite=effective.uiWhite;
-            status.payloadBytes=hdrFrame.payloadBytes()+hdrColor.payloadBytes();
+            status.payloadBytes=hdrFrame.payloadBytes()+hdrColor.payloadBytes()+hdrEncoded.payloadBytes();
             D3DSURFACE_DESC desc{};if(hdrPresentBack&&SUCCEEDED(hdrPresentBack->GetDesc(&desc)))status.payloadBytes+=std::uint64_t(desc.Width)*desc.Height*8*std::max(1u,unsigned(desc.MultiSampleType))*std::max(1u,hdr.logical.BackBufferCount);
             status.peakSource=!hdr.settings.autoPeak?"Manual":NorthlightHdrSettingsContract::validDisplayPeak(display.maximum)?"Windows calibration / display metadata":"Fallback";
             settingsService->setHdrStatus(std::move(status));}
@@ -5132,7 +5360,27 @@ public:
         if(SUCCEEDED(hr))hr=ext->GetBackBuffer(0,0,D3DBACKBUFFER_TYPE_MONO,&hdrLegacyBack);
         // DISCARD contents are undefined after Present; every exposed buffer keeps the game's 8-bit format.
         for(unsigned i=1;SUCCEEDED(hr)&&i<hdr.logical.BackBufferCount;++i){IDirect3DSurface9* target=nullptr;hr=ext->GetBackBuffer(0,i,D3DBACKBUFFER_TYPE_MONO,&target);if(SUCCEEDED(hr))hdrLegacyExtra.push_back(target);}
-        if(SUCCEEDED(hr))hr=ext->SetRenderTarget(0,hdrLegacyBack);
+        if(SUCCEEDED(hr)){
+            hdrLegacyWrite=false;
+            if(hdrEncoded.create(ext,hdrLegacyBack,hdr.logical)&&FAILED(ext->SetRenderTarget(0,hdrEncoded.surface())))
+                hdrEncoded.reset();
+            if(!hdrEncoded.surface())hr=ext->SetRenderTarget(0,hdrLegacyBack);
+            // The client requests LOCKABLE for single-sample modes. Keep
+            // this contract on its real X8/A8 surface and resolve on demand.
+            mirrorResources.primarySurface=hdrLegacyBack;
+            mirrorResources.cpuSurface=(hdr.logical.Flags&D3DPRESENTFLAG_LOCKABLE_BACKBUFFER)?hdrLegacyBack:nullptr;
+            mirrorResources.cpuAccess=[](IDirect3DDevice9* owner,IDirect3DSurface9* surface,bool written,bool readOnly){
+                auto* device=static_cast<Device*>(owner);
+                if(readOnly&&device->hdrScreenshot(surface)&&device->hdr.logical.SwapEffect==D3DSWAPEFFECT_DISCARD){
+                    device->hdrLegacySynced=false;
+                    return device->hdrResolveUi(surface,true);
+                }
+                return written?device->hdrLegacyWritten():device->hdrLogicalCopy("CPU",surface,nullptr);
+            };
+            logf("HDR native scene storage=%s msaa=%u lockable=%u swap=%u",hdrEncoded.surface()?"encoded-fp16":"legacy",
+                 unsigned(hdr.logical.MultiSampleType),unsigned(bool(hdr.logical.Flags&D3DPRESENTFLAG_LOCKABLE_BACKBUFFER)),
+                 unsigned(hdr.logical.SwapEffect));
+        }
         if(FAILED(hr)){releaseHdrTargets();hdr.active=false;hdr.reason="hdr-backbuffer-failed";hdr.lastStatus=hr;}
         if(hdr.active&&hdr.nativeOutput)nativeHdrWasActive=true;
         reportHdrStatus();
@@ -5167,6 +5415,15 @@ public:
         *result=hdrOutput.present(src,dst,window,dirty,flags,&stateBlocks);
         if((hdr.nativeOutput||hdr10)&&FAILED(*result)){
             if(*result==DXGI_ERROR_WAS_STILL_DRAWING){*result=D3DERR_WASSTILLDRAWING;return true;}
+            // DISCARD leaves the logical back buffer untouched on normal
+            // frames. Recover this frame before destroying the FP16 targets.
+            if(hdrLegacyBack&&!hdrUiLegacyEdited&&!mirrorState.recording){
+                ExtensionDevice::RawScope raw(*ext);
+                const bool ownScene=SUCCEEDED(ext->BeginScene());
+                const HRESULT mirrored=hdrUiPhase?hdrFrame.mirrorLegacy(ext,hdrLegacyBack,&stateBlocks,true):E_FAIL;
+                if(ownScene)ext->EndScene();
+                if(FAILED(mirrored))hdrMirrorWorld(false);
+            }
             stateBlocks.clear();releaseHdrTargets();hdr.active=false;
             hdr.reason=hdr10?"HDR10 Present failed. Using SDR.":"native-scRGB-present-failed";hdr.lastStatus=*result;reportHdrStatus();
             return false;
@@ -6167,7 +6424,15 @@ public:
     }
     // After the real Present, under the gate.
     void presented(const PresentTicks& t){
-        if(hdr.active&&hdrUiPhase){IDirect3DSurface9* target=nullptr;if(SUCCEEDED(ext->GetRenderTarget(0,&target))&&target){if(target==hdrPresentBack)hdrBindBack(hdrLegacyBack);target->Release();}}
+        if(hdr.active&&(hdrUiPhase||hdrLegacyWrite)){
+            IDirect3DSurface9* target=nullptr;
+            if(SUCCEEDED(ext->GetRenderTarget(0,&target))&&target){
+                if((target==hdrPresentBack||target==hdrLegacyBack)&&FAILED(hdrBindBack(hdrWorldBack()))){
+                    hdrLegacyWrite=true;hdrBindBack(hdrLegacyBack);
+                }
+                target->Release();
+            }
+        }
         hdrUiPhase=false;
         hdrAtUiBoundary=hdrLegacyPrepared=hdrSceneReady=hdrWorldSeen=hdrPresentFallback=hdrLegacySynced=false;
         hdrSkyValid=hdrSkyRejected=false;if(celestialDiscs)celestialDiscs->setHdrSkyTarget(nullptr);
@@ -6235,8 +6500,25 @@ public:
         }
         if((flags&D3DCLEAR_STENCIL)&&aoActorOn&&!captured&&aoActorMask->valid()&&boundDepthIs(worldDepth))
             aoActorMask->invalidate(); // Unknown stencil clears cannot supply a depth-matched ownership mask.
+        // Preserve client writes across Present, including the pixels outside a
+        // partial viewport. Only a full clear makes those contents disposable.
+        bool resumeFloat=false;
+        if(hdrLegacyWrite&&!hdrUiPhase&&hdrEncoded.surface()&&(flags&D3DCLEAR_TARGET)&&!mirrorState.recording){
+            DWORD scissor=TRUE;D3DVIEWPORT9 vp{};D3DSURFACE_DESC desc{};RECT area{};
+            if(SUCCEEDED(ext->GetRenderState(D3DRS_SCISSORTESTENABLE,&scissor))&&
+               SUCCEEDED(ext->GetViewport(&vp))&&!vp.X&&!vp.Y&&SUCCEEDED(hdrLegacyBack->GetDesc(&desc))&&
+               desc.Width==vp.Width&&desc.Height==vp.Height&&
+               (!n||(n==1&&rects&&rects->x1==0&&rects->y1==0&&rects->x2==LONG(vp.Width)&&rects->y2==LONG(vp.Height)))&&
+               (!scissor||(SUCCEEDED(ext->GetScissorRect(&area))&&!area.left&&!area.top&&area.right==LONG(vp.Width)&&area.bottom==LONG(vp.Height)))&&
+               hdrBackTarget()&&
+               SUCCEEDED(hdrBindBack(hdrEncoded.surface())))resumeFloat=true;
+        }
         if(spellOn)spellClear(flags); /* task 34 */
         const HRESULT hr=ext->Clear(n,rects,flags,color,z,stencil);
+        if(resumeFloat){
+            if(SUCCEEDED(hr))hdrLegacyWrite=false;
+            else hdrBindBack(hdrLegacyBack);
+        }
         if(SUCCEEDED(hr)&&clearHybridNormals)modelNormals->clearHybridRegion(n,rects);
         if(SUCCEEDED(hr)&&(flags&D3DCLEAR_TARGET)&&effectCoverage.active()){IDirect3DSurface9* target=nullptr;if(SUCCEEDED(ext->GetRenderTarget(0,&target))){effectCoverage.colorWrite(target);drop(target);}}
         if(SUCCEEDED(hr)&&(flags&D3DCLEAR_TARGET)){IDirect3DSurface9* target=nullptr;if(SUCCEEDED(ext->GetRenderTarget(0,&target))){skyLayers.colorWrite(reinterpret_cast<std::uintptr_t>(target));drop(target);}}
@@ -6296,8 +6578,12 @@ public:
                     return contains(kTerrainVS,NorthlightShaderTags::fnv1a(original,count*sizeof(uint32_t)));
                 });
             const bool terrainLights=extraTerrain||contains(kTerrainVS,h);
+            if(world)world->registerShader(*out,h);
+            const bool nativeWmo=world&&world->recognizesWmo(*out)&&
+                NorthlightUnlitReceiver::nativeLightingShader(reinterpret_cast<const uint32_t*>(words.data()),words.size());
+            hdrNativeLighting.registerShader(*out,terrainLights,(tag&kDiffuseModelTag)||nativeWmo,
+                m2ShaderFamily(h)==3&&(tag&kUnlitTag));
             if(world){
-                world->registerShader(*out,h);
                 const bool receiver=m2ShaderFamily(h)==3||world->recognizesWmo(*out)||terrainLights;
                 world->registerNativePointShader(*out,receiver?words.data():nullptr,receiver?words.size():0,m2ShaderFamily(h)==3,extraTerrain);
                 particleCapture.registerVertex(*out,m2ShaderFamily(h));
@@ -6432,8 +6718,9 @@ public:
     }
 
     // Keep native and prepared material submissions in one ordering for all Draw* forms.
-    template<class Draw> HRESULT submitGameDraw(UINT count,bool& nativeSky,bool* skyCaptured,Draw submit,
+    template<class Draw> HRESULT submitGameDraw(UINT count,bool& nativeSky,bool* skyCaptured,Draw rawDraw,
                                                const NorthlightDrawSnapshot::Draw* ordered=nullptr){
+        const auto submit=hdrSceneSubmit(nativeSky,rawDraw);
         const auto* lightPOM=autoBump?autoBump->nativePOM():nullptr;
         const auto kind=nativeMoreLights?nativeMoreLights->kind(mirrorState.vertexShader,mirrorState.pixelShader,lightPOM):NorthlightNativeMoreLightShader::Kind::None;
         if(world)world->requestNativeExtra(kind!=NorthlightNativeMoreLightShader::Kind::None,
@@ -6491,7 +6778,8 @@ public:
             };
             return projectedDraw(count,applied?1u:0u,[&]{
                 return autoBump&&enabled?autoBump->geometryDraw(raw,true,[&](auto prepared,IDirect3DVertexShader9* source){
-                    const auto finalPrepared=[&](){return expanded(prepared);};return nativeLocalSubmit(finalPrepared,true,source);
+                    const auto lit=hdrSceneSubmit(nativeSky,prepared,source);
+                    const auto finalPrepared=[&](){return expanded(lit);};return nativeLocalSubmit(finalPrepared,true,source);
                 }):raw();
             });
             };
@@ -6776,7 +7064,7 @@ public:
             receiverShader(mirrorState.vertexShader)&&
             (!hdr.active||(hdr.dxvk&&hdr.stream&&!hdrUiPhase&&!applied&&hdrLegacyBack&&
                 hdr.logical.MultiSampleType==D3DMULTISAMPLE_NONE&&
-                ext->peekRenderTarget(0,modelTarget)&&modelTarget==hdrLegacyBack));
+                ext->peekRenderTarget(0,modelTarget)&&modelTarget==hdrWorldBack()));
         NorthlightM2Receiver::Scope receiverScope(mirrorState.m2Receiver,prepare?&receiver:nullptr);
 #endif
 #ifdef NORTHLIGHT_PROFILE_BUILD

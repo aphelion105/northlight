@@ -929,8 +929,8 @@ def main():
     weather_fixture.add_argument('--weather', choices=WEATHER_STATES, help='Send a heavy weather fixture')
     parser.add_argument('--world-minute', type=int, choices=range(1440), default=WORLD_MINUTE,
                         metavar='0..1439', help='Frozen world clock, in minutes after midnight')
-    parser.add_argument('--menu-race', type=int, choices=(1, 3, 4), default=1,
-                        help='Human, dwarf or night elf character-menu backdrop, before entering the human gameplay fixture')
+    parser.add_argument('--menu-race', type=int, choices=(1, 2, 3, 4), default=1,
+                        help='Human, orc, dwarf or night elf character-menu backdrop, before entering the human gameplay fixture')
     parser.add_argument('--westfall-npcs', type=Path, help='Use a 512-creature Forever Westfall scene.json')
     parser.add_argument('--stress-roster', type=Path, help='Private stress route asset catalog')
     parser.add_argument('--stress-laps', type=int, choices=(1, 2), default=1)

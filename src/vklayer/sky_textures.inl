@@ -149,7 +149,7 @@ void skyImageCreated(Device* dev, VkImage image, const VkImageCreateInfo& info) 
     if (!skyFamilyOn()) return;
     std::lock_guard<std::mutex> g(objectLock);
     auto& images = dev->skyTextures.images;
-    images.erase(image);
+    if (images.erase(image)) dev->skyTextures.starSet = VK_NULL_HANDLE;
     unsigned code = 0;
     bool bgra = true;
     if (info.imageType != VK_IMAGE_TYPE_2D || info.arrayLayers != 1 || info.samples != VK_SAMPLE_COUNT_1_BIT ||
@@ -176,7 +176,7 @@ void skyImageCreated(Device* dev, VkImage image, const VkImageCreateInfo& info) 
 
 void skyImageGone(Device* dev, VkImage image) {
     std::lock_guard<std::mutex> g(objectLock);
-    dev->skyTextures.images.erase(image);
+    if (dev->skyTextures.images.erase(image)) dev->skyTextures.starSet = VK_NULL_HANDLE;
 }
 
 // CmdCopyBufferToImage hook: hashes staged bytes for both skyMip (<= 128) and emissionMip (<= 32).
@@ -214,6 +214,7 @@ void skyUpload(Device* dev, VkBuffer source, VkImage image, uint32_t count, cons
         found = images.find(image);
         if (found == images.end()) return;
         if (sky) {
+            dev->skyTextures.starSet = VK_NULL_HANDLE;
             found->second.skyHash = id.hash;
             found->second.skyFormat = id.format;
             found->second.skyBytes = std::move(packed);
@@ -320,16 +321,7 @@ void skyPipeline(Device* dev, VkPipeline original, const VkGraphicsPipelineCreat
             pi.bgPipeline = makeVariant(bgAtt);
             // SkyForeground blend (non-additive): multiply both RGB and alpha by dst (1 - src.a or 0).
             if (dst != VK_BLEND_FACTOR_ONE) {
-                VkPipelineColorBlendAttachmentState fgAtt{};
-                fgAtt.blendEnable = VK_TRUE;
-                fgAtt.colorBlendOp = VK_BLEND_OP_ADD;
-                fgAtt.srcColorBlendFactor = VK_BLEND_FACTOR_ZERO;
-                fgAtt.dstColorBlendFactor = dst;
-                fgAtt.alphaBlendOp = VK_BLEND_OP_ADD;
-                fgAtt.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
-                fgAtt.dstAlphaBlendFactor = dst;
-                fgAtt.colorWriteMask = 0xf;
-                pi.fgPipeline = makeVariant(fgAtt);
+                pi.fgPipeline = makeVariant(skyTransmissionBlend(dst));
             }
             pi.replayable = (pi.bgPipeline != VK_NULL_HANDLE);
         }
@@ -364,6 +356,7 @@ void skyTexturesFree(Device* dev) {
             if (kv.second.fgPipeline) toDestroy.push_back(kv.second.fgPipeline);
         }
         st.pipelines.clear();
+        st.starSet = VK_NULL_HANDLE;
         st.images.clear();
         rp = st.layersPass;
         st.layersPass = VK_NULL_HANDLE;
@@ -532,9 +525,23 @@ void skyRecordLayerDraw(VkCommandBuffer cb, VkPipeline effect, SkyDrawAction act
         // Opaque SkyBackground after SkyForeground could overwrite alpha with shader's fragOut.a; fail closed.
         l->skyPreserveNative = true;
     }
-    l->ops.push_back({ReplayOp::SceneDraw, effect, std::forward<F>(draw)});
-    l->ops.back().usesDrawPipeline = true;
-    l->ops.back().skyLayerRole = role;
+    nlvk::aurora::Draw filter;
+    if (role == 2u) replaySkyIllumination(cb, l, draw, true, &filter);
+    if (filter.screen) {
+        // This call may contain stars, ordinary clouds, or both. Preserve
+        // coverage only for the clouds, using the GPU's actual per-draw slot.
+        const auto transmit = [filter, draw](Device* device, VkCommandBuffer command) {
+            emitSkyLight(device, command, filter, draw);
+            device->CmdPushConstants(command, filter.styledLayout, nlvk::aurora::stages,
+                                     0, uint32_t(filter.previous.size()), filter.previous.data());
+        };
+        l->ops.push_back({ReplayOp::SceneDraw, effect, transmit});
+        l->ops.back().skyLayerRole = 3u;
+    } else {
+        l->ops.push_back({ReplayOp::SceneDraw, effect, std::forward<F>(draw)});
+        l->ops.back().usesDrawPipeline = true;
+        l->ops.back().skyLayerRole = role;
+    }
     l->ops.back().skyOpaqueBg = opaqueBg;
     ++l->skyLayerDraws;
 }
@@ -564,20 +571,19 @@ void pollSkyVisibility(Device* dev, nlvk::SkyFrame& sky, double nowSec, float st
 
 struct SkyLayersFrameResult {
     const HostTarget* layers = nullptr;
+    bool emitters = false;
     bool preserveNative = false;
     bool foreverReplaced = false;
     uint32_t suppressedMask = 0;
 };
 
-// Replays skyLayers, replaces Forever sky dome via CelestialSkyPS, and schedules async nativeSkyVisibility readback.
-// Runs in drawWorldEffects BEFORE preAo so AO, WorldComposite, and Bloom preserve the replaced sky.
-SkyLayersFrameResult drawSkyLayersAndForeverDome(
-    Device* dev, VkCommandBuffer cb, HostFrame& f, const OpenPass& pass,
-    const nlvk::FrameState& state, const nlvk::AoSettings& s, nlvk::SkyFrame& sky, bool fullSdr,
-    uint64_t skyPassIndex) {
+// Capture transmission before the HDR resolve. The optional dome is
+// composed in the FP16 resolve or in its own pass on the legacy route.
+SkyLayersFrameResult captureSkyLayers(Device* dev, VkCommandBuffer cb, HostFrame& f, const OpenPass& pass,
+                                     const nlvk::AoSettings& s, const nlvk::SkyFrame& sky, bool fullSdr) {
     const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Sky);
     SkyLayersFrameResult res;
-    if (!s.skyParity || !sky.valid || !fullSdr || s.debug) return res;
+    if (!fullSdr || s.debug || ((!s.skyParity || !sky.valid) && layerHdrPeak(dev)<=0)) return res;
 
     bool hasDraws = false;
     bool preserveNative = false;
@@ -589,6 +595,7 @@ SkyLayersFrameResult drawSkyLayersAndForeverDome(
             if (it == dev->replayLists.end() || !it->second->active || it->second->broken) continue;
             if (it->second->skyPreserveNative) preserveNative = true;
             if (it->second->skyLayerDraws > 0) hasDraws = true;
+            if (it->second->skyEmitterDraws > 0) res.emitters = true;
             suppressed |= it->second->skySuppressedMask;
         }
     }
@@ -624,9 +631,18 @@ SkyLayersFrameResult drawSkyLayersAndForeverDome(
         dev->CmdEndRenderPass(cb);
     }
     res.layers = layers;
+    return res;
+}
 
+void drawForeverDome(Device* dev, VkCommandBuffer cb, HostFrame& f, const nlvk::FrameState& state,
+                     const nlvk::AoSettings& s, nlvk::SkyFrame& sky, uint64_t skyPassIndex, SkyLayersFrameResult& res) {
+    if (!res.layers || !s.skyParity || !sky.valid) return;
+    const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Sky);
+    const auto* layers = res.layers;
+    const uint32_t suppressed = res.suppressedMask;
+    const uint32_t w = f.world.key.w, h = f.world.key.h;
     // Forever sky dome replacement (CelestialSkyPS): post-world-pass over skyLayers, before preAo.
-    if (s.foreverCelestial && sky.foreverSkyActive && sky.environment.skyValid) {
+    if (!res.foreverReplaced && s.foreverCelestial && sky.foreverSkyActive && sky.environment.skyValid) {
         if (const HostTarget* sceneCopy = hostSceneCopy(dev, cb, f, nlvk::Family::Sky, "sky scene", "sky scene copy")) {
             float rows[57][4]{};
             rows[0][0] = 1.f / float(w);
@@ -741,5 +757,5 @@ SkyLayersFrameResult drawSkyLayersAndForeverDome(
         slot.submittedFrame = frameNow;
     }
 
-    return res;
+    return;
 }

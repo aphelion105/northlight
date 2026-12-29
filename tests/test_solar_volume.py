@@ -177,7 +177,7 @@ def main():
     # the sun's c17 takes the glow hue, c18.rgb is cooled (w kept) for the fog loop only and
     # c17/c18 are restored from the bank before lamp fog, blur and composite. WorldFog unchanged.
     assert 'quality.godrays?NorthlightAtmosphere::ShaftGain*volumePalette.fogGain[source]*wx.shaftGain():0.f' in cpu
-    assert 'c[21][1]=fogGainFor(source);c[21][2]=hdrMode?64.f:source==0?NorthlightSunHue::SunForwardCap:NorthlightSunHue::MoonForwardCap' in cpu
+    assert 'c[21][1]=fogGainFor(source);c[21][2]=NorthlightAtmosphere::scatterCeiling(hdrMode,source==0?NorthlightSunHue::SunForwardCap:NorthlightSunHue::MoonForwardCap)' in cpu
     hue = fp.src('sun_hue.h').read_text()
     assert f'SunForwardCap={SUN_CAP:g}f,MoonForwardCap=.24f'.replace('0.', '.') in hue
     set_source = cpu[cpu.index('auto setSource=[&](int source,bool first,bool volume=false){'):]

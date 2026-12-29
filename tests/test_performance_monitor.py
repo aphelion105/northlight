@@ -3,6 +3,7 @@
 """Presentation history, percentile means, hitch accounting and consumer leases."""
 from pathlib import Path
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -17,6 +18,8 @@ addon = (root / 'src/d3d11/d3d11_addon.cpp').read_text(encoding='utf-8')
 families = (root / 'src/overlay/performance_family_ui.h').read_text(encoding='utf-8')
 monitor = (root / 'src/core/performance_monitor.h').read_text(encoding='utf-8')
 host = (root / 'src/vklayer/effect_host.inl').read_text(encoding='utf-8')
+water = (root / 'src/vklayer/water_scene_copy.inl').read_text(encoding='utf-8')
+submit = (root / 'src/vklayer/stock_hdr_world.inl').read_text(encoding='utf-8').split('VkResult submit(', 1)[1]
 sun = (root / 'src/vklayer/static_sun.inl').read_text(encoding='utf-8')
 sky = (root / 'src/vklayer/sky_textures.inl').read_text(encoding='utf-8')
 checks = {
@@ -53,10 +56,21 @@ checks = {
         'sample.details.merge(t.lastPasses)' in host,
     'Every timed pass charges its CPU time to the family of its GPU time':
         't.cpuPasses.take(sample.details)' in host and
-        all(f'CpuFamilyScope cpuFamily(family,{name});' in host[host.index(start):host.index(start) + 310]
+        all(re.search(re.escape(start) + r'[^;]*?\)\s*\{\s*const nlvk::CpuFamilyScope cpuFamily\(family,'
+                      + re.escape(name) + r'\);', host)
             for start, name in (('bool hostDraw(', 'p.name'), ('bool hostDispatch(', 'c.name'),
                                 ('const HostTarget* hostSceneCopy(', 'passName'), ('HostTexture hostImmutableTexture(', 'stage'))) and
         'nlvk::CpuFamilyScope cpuFamily;' in host,
+    'Pre-water and magma colour and depth copies share CPU and GPU labels':
+        all(f'HostStage stage(dev,cb,copy.{plane}.name,nlvk::Family::Tideglass' in water
+            for plane in ('color', 'depth', 'pass')) and water.count('EffectCpuScope cpu(dev)') == 2,
+    'The snapshot can continue an existing spell query slot on the same command buffer':
+        't.prefix.reuse(t.open&&t.owner[t.slot]==cb,snapshot)' in host and
+        'if(snapshot)hostBeginFrame(d,c,true);' in host,
+    'HDR submission charges only the application work to the presentation family':
+        'nlvk::Family::Hdr,"HDR world submission"' in submit and
+        all(re.search(r'cpu\.pause\(\);\s*const VkResult \w+=' + operation + r'\([^;]+;\s*cpu\.resume\(\);', submit)
+            for operation in ('driver', 'hdrWsiWait')),
     'Static sun and sky copies pass their family through to the timer':
         'Family::Shadows,"scene","static sun copy"' in sun and
         'Family::Sky, "sky scene", "sky scene copy"' in sky and

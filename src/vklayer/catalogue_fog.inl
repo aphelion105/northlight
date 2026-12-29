@@ -32,7 +32,7 @@ bool drawCatalogueFog(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk
     pass.blend={VK_TRUE,VK_BLEND_FACTOR_ONE,VK_BLEND_FACTOR_ONE,VK_BLEND_OP_ADD,VK_BLEND_FACTOR_ONE,VK_BLEND_FACTOR_ONE,VK_BLEND_OP_ADD,0xf};
     pass.rows=rows;
     pass.textures[1]={frame.depth,false,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
-    rows[7][1]=NorthlightAtmosphere::LampAbsorption*gain;
+    rows[7][1]=NorthlightAtmosphere::lampCeiling(hostFloatScene(frame),gain);
     const auto flush=[&]()->bool{
         if(!count)return true;
         const auto rect=Scissor::rect(view,chunk);

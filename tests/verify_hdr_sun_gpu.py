@@ -31,14 +31,19 @@ def main():
     assert dim!=source.read_text(encoding='utf-8')
     dim_source=out/'dim-solar-core.hlsl';dim_source.write_text(dim,encoding='utf-8',newline='\n')
     dim_binary=out/'dim-solar-core.bin';compiler.compile(dim_source,'CelestialDiscPS','ps_3_0',dim_binary);files.append(dim_binary)
-    weak=source.read_text(encoding='utf-8').replace('SunHdrScale=32','SunHdrScale=8')
-    assert weak!=source.read_text(encoding='utf-8')
+    profile=fp.SHADERS/'celestial_glare_profile.hlsli'
+    original=profile.read_text(encoding='utf-8')
+    assert original.count('SunHdrScale=32')==1
+    include='#include "celestial_glare_profile.hlsli"'
+    disc=source.read_text(encoding='utf-8')
+    assert disc.count(include)==1
+    weak=disc.replace(include,original.replace('SunHdrScale=32','SunHdrScale=8'))
     weak_source=out/'weak-daylight-sun.hlsl';weak_source.write_text(weak,encoding='utf-8',newline='\n')
     weak_binary=out/'weak-daylight-sun.bin';compiler.compile(weak_source,'CelestialDiscPS','ps_3_0',weak_binary);files.append(weak_binary)
     binary=out/'hdr_sun_glare_gpu.exe'
     fp.build_fixture([str(fp.zig()),'c++','-target',fp.zig_target(),'-std=c++17','-O2','-fno-rtti',*fp.include_flags(),str(fp.TESTS/'hdr_sun_glare_gpu.cpp'),'-luser32','-o',str(binary)])
     digest=lambda path:hashlib.sha256(path.read_bytes()).hexdigest()
-    report=dict(source_sha256=digest(source),harness_sha256=digest(fp.TESTS/'hdr_sun_glare_gpu.cpp'),
+    report=dict(source_sha256=digest(source),profile_sha256=digest(profile),harness_sha256=digest(fp.TESTS/'hdr_sun_glare_gpu.cpp'),
                 executable_sha256=digest(binary),production_header_sha256=digest(fp.GENERATED/'celestial_disc_compiled_shaders.h'),
                 counterfactual_source_sha256=digest(counter),counterfactual_shaders_sha256={p.name:digest(p) for p in files},
                 compiler=compiler.provenance,runs=[],game_launched=False,client_modified=False)

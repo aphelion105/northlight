@@ -30,7 +30,7 @@ struct SpellFog {
     float data[6][4]{};
     unsigned classes=0;
     int uploaded=0;
-    bool sampled=false,active=false,reported=false,hasOpacity=false,hasQuest=false;
+    bool sampled=false,active=false,reported=false,hasOpacity=false,hasQuest=false,hasHdr=false;
     bool bankContribution=false,reportedBanks=false,reportedEarly=false;
 
     bool init(ID3D11Device *dev) {
@@ -42,7 +42,7 @@ struct SpellFog {
         auto read=[&](auto &value){return bool(file.read(reinterpret_cast<char*>(&value),sizeof value));};
         char magic[8]; uint32_t nv=0,np=0;
         if (!read(magic) || (std::memcmp(magic,"NLSPELL1",8) && std::memcmp(magic,"NLSPELL2",8) &&
-            std::memcmp(magic,"NLSPELL3",8)) || !read(nv) || !read(np) ||
+            std::memcmp(magic,"NLSPELL3",8) && std::memcmp(magic,"NLSPELL4",8)) || !read(nv) || !read(np) ||
             !nv || nv>8192 || !np || np>8192) return false;
         for (uint32_t i=0;i<nv;++i) {
             uint64_t key=0; if (!read(key) || !key || !vertices.insert(key).second) return false;
@@ -55,7 +55,8 @@ struct SpellFog {
             if (!file.read(variant.code.data(),size) || std::memcmp(variant.code.data(),"DXBC",4) ||
                 !pixels.emplace(key,std::move(variant)).second) return false;
         }
-        hasQuest=!std::memcmp(magic,"NLSPELL3",8);
+        hasHdr=!std::memcmp(magic,"NLSPELL4",8);
+        hasQuest=hasHdr || !std::memcmp(magic,"NLSPELL3",8);
         hasOpacity=hasQuest || !std::memcmp(magic,"NLSPELL2",8);
         return file.peek()==std::char_traits<char>::eof() && !file.bad();
     }
@@ -114,15 +115,15 @@ struct SpellFog {
         active=tauBase+tauBank>.004f;
         bankContribution=tauBank>.004f;
     }
-    unsigned mode(const D3D11_RENDER_TARGET_BLEND_DESC &rt) const {
+    unsigned mode(const D3D11_RENDER_TARGET_BLEND_DESC &rt,bool all=false) const {
         if (!rt.BlendEnable || rt.BlendOp!=D3D11_BLEND_OP_ADD || !(rt.RenderTargetWriteMask&7)) return 0;
         const auto src=rt.SrcBlend,dest=rt.DestBlend;
-        if (dest==D3D11_BLEND_ONE && (src==D3D11_BLEND_ONE || src==D3D11_BLEND_SRC_ALPHA)) return classes&1?1:0;
+        if (dest==D3D11_BLEND_ONE && (src==D3D11_BLEND_ONE || src==D3D11_BLEND_SRC_ALPHA)) return (all||(classes&1))?1:0;
         if (dest==D3D11_BLEND_INV_SRC_ALPHA) {
-            if (src==D3D11_BLEND_ONE) return classes&2?1:0;
-            if (src==D3D11_BLEND_SRC_ALPHA) return classes&2?2:0;
+            if (src==D3D11_BLEND_ONE) return (all||(classes&2))?1:0;
+            if (src==D3D11_BLEND_SRC_ALPHA) return (all||(classes&2))?2:0;
         }
-        if (classes&4) {
+        if (all||(classes&4)) {
             if ((src==D3D11_BLEND_DEST_COLOR && dest==D3D11_BLEND_ZERO) ||
                 (src==D3D11_BLEND_ZERO && dest==D3D11_BLEND_SRC_COLOR)) return 3;
             if (src==D3D11_BLEND_DEST_COLOR && dest==D3D11_BLEND_SRC_COLOR) return 4;
@@ -130,7 +131,7 @@ struct SpellFog {
         return 0;
     }
     unsigned admission(ID3D11DeviceContext1 *ctx,ID3D11RenderTargetView *world,ID3D11DepthStencilView *worldDepth,
-                       const float *range) const {
+                       const float *range,D3D11_RENDER_TARGET_BLEND_DESC *hdrBlend=nullptr) const {
         if (!world || !worldDepth) return 0;
         ComPtr<ID3D11BlendState> blend;
         ComPtr<ID3D11DepthStencilState> depth;
@@ -138,7 +139,7 @@ struct SpellFog {
         if (!blend || !depth) return 0;
         D3D11_BLEND_DESC bs{}; blend->GetDesc(&bs);
         const auto transfer=mode(bs.RenderTarget[0]);
-        if (!transfer) return 0;
+        if (!transfer && (!hdrBlend || !mode(bs.RenderTarget[0],true))) return 0;
         D3D11_DEPTH_STENCIL_DESC ds{}; depth->GetDesc(&ds);
         if (!ds.DepthEnable || ds.DepthWriteMask!=D3D11_DEPTH_WRITE_MASK_ZERO || ds.StencilEnable ||
             (ds.DepthFunc!=D3D11_COMPARISON_LESS && ds.DepthFunc!=D3D11_COMPARISON_LESS_EQUAL)) return 0;
@@ -149,17 +150,24 @@ struct SpellFog {
         if (color.Get()!=world || actualDepth.Get()!=worldDepth || extra) return 0;
         D3D11_VIEWPORT viewport{}; UINT count=1;
         ctx->RSGetViewports(&count,&viewport);
-        return count==1 && viewport.MinDepth==range[0] && viewport.MaxDepth==range[2]?transfer:0;
+        if (count!=1 || viewport.MinDepth!=range[0] || viewport.MaxDepth!=range[2]) return 0;
+        if (hdrBlend) *hdrBlend=bs.RenderTarget[0];
+        return transfer;
     }
     ID3D11PixelShader *pixel(ID3D11Device *dev,Variant &variant) {
         if (!variant.shader && (variant.code.empty() ||
             FAILED(dev->CreatePixelShader(variant.code.data(),variant.code.size(),nullptr,&variant.shader)))) return nullptr;
         return variant.shader.Get();
     }
-    bool bind(ID3D11Device *dev,ID3D11DeviceContext1 *ctx,Variant &variant,int transfer,Binding &saved) {
-        if (!transfer || (transfer<0?!hasQuest:!active) || !pixel(dev,variant)) return false;
-        if (uploaded!=transfer) {
-            data[0][3]=float(transfer); uploaded=transfer;
+    bool bind(ID3D11Device *dev,ID3D11DeviceContext1 *ctx,Variant &variant,int transfer,Binding &saved,unsigned hdr=0) {
+        if ((hdr && !hasHdr) || (!hdr && !transfer) || (transfer<0 && !hasQuest) || !pixel(dev,variant)) return false;
+        if (transfer>0 && !active) {
+            if (!hdr) return false;
+            transfer=0;
+        }
+        const int key=transfer+int(hdr)*8;
+        if (uploaded!=key) {
+            data[0][3]=float(transfer); data[5][3]=float(hdr); uploaded=key;
             ctx->UpdateSubresource(buffer.Get(),0,nullptr,data,0,0);
         }
         saved.context=ctx;

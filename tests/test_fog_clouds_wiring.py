@@ -169,7 +169,9 @@ native_shader = (fp.SCRIPTS / 'integrations/wowdecomp/shaders/AtmosphereVolume.f
 checks['Vulkan cloud lighting uses the proxy ground and air attenuation and HDR radiance cap'] = (
     '(regionalGroundDensity(field, height) + regs.c[59].w)' in native_shader
     and 'float cap = regs.c[19].z;' in native_shader
-    and 'constants[19][2] = GxGetVulkanHdrSdrWhiteNits() > 0.0f ? 64.0f : 0.38f;' in volume)
+    and 'constants[19][2] = NorthlightAtmosphere::scatterCeiling(GxVulkanSceneHasHdrHeadroom() && GxGetVulkanHdrSdrWhiteNits() > 0.0f);' in volume
+        and 'scatterCeiling(bool hdr, float sdr = .38f)' in fp.src('atmosphere_parameters.h').read_text()
+        and 'return hdr ? 64.f : sdr;' in fp.src('atmosphere_parameters.h').read_text())
 palette = native.split('void NorthlightVulkan::UpdateAtmosphere(', 1)[1].split('bool NorthlightVulkan::AtmosphereSky(', 1)[0]
 orbit = native.split('bool NorthlightVulkan::ApplyCelestialOrbit(', 1)[1].split('void NorthlightVulkan::ApplyCelestialPalette(', 1)[0]
 checks['Vulkan Forever palette and orbit remain enabled with atmospheric fog off'] = (

@@ -166,7 +166,7 @@ checks['rain mask MRT: renderEffects unbinds before its first device work; drawH
     'rainMrtUnbind(); /* 0.3.202 (rain mask MRT) */\n        ExtensionDevice::RawScope rawEffects(*ext);' in r and 'if(rainMrtBound&&!rainBlend)rainMrtUnbind();' in hook and hook.index('if(rainMrtBound&&!rainBlend)rainMrtUnbind();')<hook.index('if(!frameDrawGates){')<hook.index('prepareDrawImpl(capture,count);'))
 depth_set=dmethod('SetDepthStencilSurface')
 checks['rain mask MRT: logical HDR mapping stays on the Device, depth changes invalidate queries and forward the original surface']=(
-    'if(hdr.active&&hdrUiPhase&&RenderTargetIndex==0&&target==hdrLegacyBack)target=hdrPresentBack;const HRESULT hr=ext->SetRenderTarget(RenderTargetIndex,target);if(SUCCEEDED(hr)&&RenderTargetIndex==0)skyLayers.targetSet(reinterpret_cast<std::uintptr_t>(target));return hr;' in r
+    'if(hdr.active&&RenderTargetIndex==0&&target==hdrLegacyBack)target=hdrUiPhase?hdrPresentBack:hdrWorldBack();const HRESULT hr=ext->SetRenderTarget(RenderTargetIndex,target);if(SUCCEEDED(hr)&&RenderTargetIndex==0)skyLayers.targetSet(reinterpret_cast<std::uintptr_t>(target));return hr;' in r
     and 'auto* surface=mirrorResources.unwrap(pNewZStencil);' in depth_set
     and 'if(surface!=worldDepth)earlyCrowd.invalidate();' in depth_set
     and 'return ext->SetDepthStencilSurface(surface);' in depth_set

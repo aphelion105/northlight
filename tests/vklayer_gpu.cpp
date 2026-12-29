@@ -110,7 +110,7 @@ struct ModelData {
         return {{{valid,1,0,0,1},{4,1,0,0,2},{4,1,0,0,0},{4,1,0,0,3}}};
     }
     unsigned char* hostCount=nullptr;
-    VkPipeline pipeline{};VkPipelineLayout layout{};
+    VkPipeline pipeline{},cover{};VkPipelineLayout layout{};
     VkDescriptorSetLayout emptyLayout{},dataLayout{};VkDescriptorPool pool{};VkDescriptorSet set{};
     VkBuffer buffer{};VkDeviceMemory memory{};
     static constexpr VkDeviceSize RowOffset=768,IndexOffset=1664,IndirectOffset=1728,CountOffset=1824,CullOffset=2048;
@@ -331,6 +331,7 @@ struct ModelData {
     }
 
     void destroy(VkDevice device){
+        vkDestroyPipeline(device,cover,nullptr);
         vkDestroyPipeline(device,pipeline,nullptr);vkDestroyPipelineLayout(device,layout,nullptr);
         vkDestroyDescriptorPool(device,pool,nullptr);
         vkDestroyDescriptorPool(device,cullPool,nullptr);vkDestroyDescriptorSetLayout(device,cullLayout,nullptr);
@@ -340,6 +341,7 @@ struct ModelData {
 };
 
 #include "vklayer_wmo_gpu.inl"
+#include "vklayer_hdr_sky_art.inl"
 #include "vklayer_blob_gpu.inl"
 #include "vklayer_hdr_gpu.inl"
 #include "native_water_visibility.inl"
@@ -516,6 +518,8 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     const char* skyBand=std::getenv("NORTHLIGHT_TEST_SKY_BAND");
     const char* materialShader=terrainShader?terrainShader:std::getenv("NORTHLIGHT_TEST_WMO_CAVITY");
     if(!materialShader)materialShader=blobDecal;
+    const auto* skyEmitter=std::getenv("NORTHLIGHT_TEST_HDR_SKY");
+    if(skyEmitter)materialShader="hdr-sky.frag.spv";
     const bool indirectActor=indirectActorFixture();
     const bool quads=shaderDir&&!hdrReference&&!actorScene&&!spellFog&&!materialShader&&(!hazePose||std::getenv("NORTHLIGHT_TEST_HAZE_QUADS"));
     const unsigned secondaryCount=hazePose||actorScene?6:5;
@@ -544,11 +548,19 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     const bool nameMaskFixture=std::getenv("NORTHLIGHT_TEST_NAME_MASK")!=nullptr;
     ModelData model;
     StockMaterialData material;
+    HdrSkyArt emitterArt[2];
     SpellFogConsumerFixture fogConsumer;
     if(waterScene&&!hazePose&&model.create(device,false,true))return 1;
     if(materialShader&&(!shaderDir||material.create(device,terrainShader!=nullptr)))return 1;
     BlobDecalData decal;
     if(blobDecal&&decal.create(device,family,material))return 1;
+    if(skyEmitter){
+        const bool ribbon=!std::strcmp(skyEmitter,"aurora");
+        auto* art=std::getenv("NORTHLIGHT_TEST_HDR_SKY_ART");
+        auto* mask=std::getenv("NORTHLIGHT_TEST_HDR_SKY_MASK");
+        if(!art||emitterArt[0].upload(device,queue,pool,material,art,1,ribbon?32:128,ribbon?16:128))return 1;
+        if(ribbon&&(!mask||emitterArt[1].upload(device,queue,pool,material,mask,2,32,16)))return 1;
+    }
     if(shaderDir&&!hdrReference){
         VkShaderModule cameraFs=VK_NULL_HANDLE;
         auto module=[&](const char* name,VkShaderModule& m){
@@ -568,7 +580,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
         const char* effect=materialShader?materialShader:spellFog&&!std::strcmp(spellFog,"on")?"SpellFogFixture.spv":
                            waterScene?"detail.frag.spv":"quad.frag.spv";
         const char* terrainVertex=std::getenv("NORTHLIGHT_TEST_TERRAIN_VERTEX");
-        const char* vertex=terrainShader?(terrainVertex?terrainVertex:"terrain.vert.spv"):materialShader?"wmo.vert.spv":"quad.vert.spv";
+        const char* vertex=skyEmitter?(std::getenv("NORTHLIGHT_TEST_SKY_UNLISTED")?"hdr-unlisted.vert.spv":"hdr-sky.vert.spv"):terrainShader?(terrainVertex?terrainVertex:"terrain.vert.spv"):materialShader?"wmo.vert.spv":"quad.vert.spv";
         if(!module(vertex,vs)||!module(effect,effectFs)||
            (!materialShader&&!module(surface?"liquid_surface.frag.spv":"liquid.frag.spv",liquidFs)))FAIL("fixture shaders in %s",shaderDir);
         VkPushConstantRange range{VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof(Quad)};
@@ -588,6 +600,13 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
         if(terrainShader){
             vi.vertexBindingDescriptionCount=1;vi.pVertexBindingDescriptions=&terrainBinding;
             vi.vertexAttributeDescriptionCount=2;vi.pVertexAttributeDescriptions=terrainAttributes;
+        }
+        const VkVertexInputAttributeDescription skyAttributes[]={
+            {0,0,VK_FORMAT_R32G32B32A32_SFLOAT,0},{4,0,VK_FORMAT_R32G32B32A32_SFLOAT,16},
+            {5,0,VK_FORMAT_R32G32B32A32_SFLOAT,16},{7,0,VK_FORMAT_R32G32B32A32_SFLOAT,16}};
+        if(skyEmitter){
+            vi.vertexBindingDescriptionCount=1;vi.pVertexBindingDescriptions=&terrainBinding;
+            vi.vertexAttributeDescriptionCount=4;vi.pVertexAttributeDescriptions=skyAttributes;
         }
         VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};ia.topology=VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP;
         VkPipelineViewportStateCreateInfo vp{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};vp.viewportCount=1;vp.scissorCount=1;
@@ -657,6 +676,11 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
             if(std::getenv("NORTHLIGHT_TEST_WMO_GEOMETRY")){
                 ia.topology=VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
                 ds.depthCompareOp=VK_COMPARE_OP_LESS_OR_EQUAL;
+            }
+            if(skyEmitter){
+                blend.blendEnable=VK_TRUE;ds.depthWriteEnable=VK_FALSE;ds.depthCompareOp=VK_COMPARE_OP_LESS_OR_EQUAL;
+                if(std::strcmp(skyEmitter,"fade"))blend.dstColorBlendFactor=VK_BLEND_FACTOR_ONE;
+                blend.colorWriteMask=7;
             }
             if(blobDecal){   // the client's decal blend: DST_COLOR*ZERO, a modulate
                 blend.blendEnable=VK_TRUE;ds.depthWriteEnable=VK_FALSE;
@@ -857,11 +881,23 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
                 FAIL("model shader in %s",shaderDir);
             stages[0].module=modelVs;stages[1].module=effectFs;
             VkShaderModule actorFs{};
-            if(actorScene||shadowActor){
+            const bool hdrMaterial=std::getenv("NORTHLIGHT_TEST_HDR_MATERIAL")!=nullptr;
+            if(hdrMaterial){
+                if(!module("hdr-surface.frag.spv",actorFs))FAIL("HDR material shader in %s",shaderDir);
+                stages[1].module=actorFs;
+            }else if(skyEmitter){
+                // The receiver is a push-constant quad. It has neither the
+                // star vertex stream nor the sky shader's texture descriptors.
+                vi.vertexBindingDescriptionCount=vi.vertexAttributeDescriptionCount=0;
+                if(!module("quad.frag.spv",actorFs))FAIL("Missing sky receiver shader");
+                stages[1].module=actorFs;
+            }else if(actorScene||shadowActor){
                 if(!module(indirectActor||shadowActor?"indirect.frag.spv":"actor.frag.spv",actorFs))FAIL("actor shader in %s",shaderDir);
                 stages[1].module=actorFs;
             }
-            gp.layout=model.layout;ds.depthWriteEnable=VK_TRUE;ds.depthCompareOp=VK_COMPARE_OP_LESS_OR_EQUAL;
+            gp.layout=model.layout;ds.depthWriteEnable=VK_TRUE;
+            ds.depthCompareOp=hdrMaterial&&std::getenv("NORTHLIGHT_TEST_HDR_STRICT_LESS")?
+                VK_COMPARE_OP_LESS:VK_COMPARE_OP_LESS_OR_EQUAL;
             blend.blendEnable=VK_FALSE;
             const VkVertexInputBindingDescription boneBinding{0,4,VK_VERTEX_INPUT_RATE_VERTEX};
             const VkVertexInputAttributeDescription boneAttribute{7,0,VK_FORMAT_R8G8B8A8_UINT,0};
@@ -873,7 +909,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
                 ds.stencilTestEnable=!stencilToggle;
                 ds.front=ds.back={VK_STENCIL_OP_KEEP,VK_STENCIL_OP_REPLACE,VK_STENCIL_OP_KEEP,VK_COMPARE_OP_ALWAYS,0xFF,0x10,0};
             }
-            if(actorFs&&NorthlightActorDraw::cameraCulling()){
+            if(actorFs&&!hdrMaterial&&!skyEmitter&&NorthlightActorDraw::cameraCulling()){
                 VkPipelineShaderStageCreateInfo early[2];
                 const auto lookup=[&](VkShaderModule shader){return shader==actorFs?cameraFs:VK_NULL_HANDLE;};
                 if(!cameraFs||NorthlightActorDraw::cameraStages(gp,early,lookup))
@@ -892,6 +928,13 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
             const bool dynamicStencilMasks=receiverFixture&&!std::strcmp(receiverFixture,"dynamic-masks");
             rs.cullMode=actorCull();
             VKCHECK(createQuadPipeline(&model.pipeline,dynamicStencilMasks,stencilToggle));
+            if(hdrMaterial&&std::getenv("NORTHLIGHT_TEST_HDR_COVER")){
+                VkShaderModule cover{};
+                if(!module("hdr-cover.vert.spv",cover))FAIL("Missing HDR cover vertex shader");
+                stages[0].module=cover;
+                VKCHECK(createQuadPipeline(&model.cover,dynamicStencilMasks,stencilToggle));
+                vkDestroyShaderModule(device,cover,nullptr);
+            }
             rs.cullMode=VK_CULL_MODE_NONE;
             ds.stencilTestEnable=VK_FALSE;
             vi.vertexBindingDescriptionCount=vi.vertexAttributeDescriptionCount=0;
@@ -1024,6 +1067,22 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
                 vkCmdBindIndexBuffer(secondaries[i],material.buffer,StockMaterialData::IndexOffset,VK_INDEX_TYPE_UINT16);
             }
             if(decal.stagedPages&&decal.drawRain(device,secondaries[i]))return 1;
+            if(skyEmitter){
+                const auto cmd=secondaries[i];
+                vkCmdBindVertexBuffers(cmd,0,1,&material.buffer,&StockMaterialData::VertexOffset);
+                vkCmdBindIndexBuffer(cmd,material.buffer,StockMaterialData::IndexOffset,VK_INDEX_TYPE_UINT16);
+                const VkViewport vp{0,0,float(W),float(H),1023.f/1024.f,1.f};
+                const VkRect2D rect{{0,0},{W,H}};
+                const uint32_t push[32]{};
+                vkCmdSetViewport(cmd,0,1,&vp);vkCmdSetScissor(cmd,0,1,&rect);
+                setFixtureDepth(cmd,VK_FALSE,VK_COMPARE_OP_LESS_OR_EQUAL);
+                vkCmdPushConstants(cmd,quadLayout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof push,push);
+                if(std::getenv("NORTHLIGHT_TEST_SKY_DIRECT")){
+                    vkCmdDrawIndexed(cmd,4,1,0,0,1);
+                    vkCmdDrawIndexed(cmd,4,1,0,0,2);
+                }else vkCmdDrawIndexedIndirectCount(cmd,material.buffer,StockMaterialData::IndirectOffset,
+                    material.buffer,StockMaterialData::CountOffset,2,sizeof(VkDrawIndexedIndirectCommand));
+            }else
             for(unsigned draw=0;draw<2;++draw){
                 // NORTHLIGHT_TEST_BACKDROP_FULL: both draws fill the target, as a menu backdrop's draws do.
                 const bool full=std::getenv("NORTHLIGHT_TEST_BACKDROP_FULL")!=nullptr;
@@ -1148,7 +1207,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
             if(groundPlane)q=Quad{{i==1?-.95f:.65f,.3f,i==1?-.65f:.95f,.9f},{.8f,.3f,.2f,alpha},.5f};
             VkViewport viewport{0,0,float(W),float(H),0.f,1.f};VkRect2D scissor{{0,0},{W,H}};
             if(i==1&&(fogTorch||fogWeb)){
-                q.color[0]=fogTorch?.55f:0.f;
+                q.color[0]=fogTorch?(std::getenv("NORTHLIGHT_TEST_HDR_TORCH")?.95f:.55f):0.f;
                 q.color[1]=fogTorch?.16f:0.f;
                 q.color[2]=0.f;
             }
@@ -1350,6 +1409,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
                 :actorScene?Quad{{.415f,0.f,.465f,.55f},{1,1,1,.375f},Box}
                                    :std::getenv("NORTHLIGHT_TEST_RECEIVER_MARKS")   // lower and darker, on the lamps' receivers
                                         ?Quad{{-.1f,.4f,.1f,.8f},{.3f,.3f,.3f,.375f},Background-.001f}:Quad{{-.1f,-.1f,.1f,.1f},{1,1,1,.375f},Box};
+            if(std::getenv("NORTHLIGHT_TEST_HDR_OPAQUE")){q.color[0]=1.7f;q.color[1]=.4f;q.color[2]=.15f;}
             if(shadowActor&&std::getenv("NORTHLIGHT_TEST_ACTOR_DISTANCE"))q.depth=float(std::atof(std::getenv("NORTHLIGHT_TEST_ACTOR_DISTANCE")));
             const VkViewport viewport{0,0,float(W),float(H),0,shadowActor&&!reflectionScene?.94f:1.f};const VkRect2D scissor{{0,0},{W,H}};
             vkCmdSetViewport(secondaries[i],0,1,&viewport);
@@ -1387,6 +1447,11 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
                 uint32_t first=1,count=1;
                 ModelData::actorRange(first,count);
                 vkCmdDrawIndexed(secondaries[i],4,count,0,0,first);
+            }
+            if(model.cover){
+                // Depth-equal ordinary material, after a lifted self-lit draw.
+                vkCmdBindPipeline(secondaries[i],VK_PIPELINE_BIND_POINT_GRAPHICS,model.cover);
+                vkCmdDrawIndexed(secondaries[i],4,1,0,0,1);
             }
             if(receiverFixture&&!std::strcmp(receiverFixture,"front")){
                 const Quad front{{0.f,.4f,.1f,.8f},{.9f,.6f,.3f,.375f},Background-.01f};
@@ -1754,6 +1819,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     vkDestroyPipelineLayout(device,quadLayout,nullptr);
     if(blobDecal)decal.destroy(device);
     if(materialShader)material.destroy(device);
+    for(auto& art:emitterArt)art.destroy(device);
     vkDestroyFramebuffer(device,framebuffer,nullptr);
     if(resumedPass)vkDestroyRenderPass(device,resumedPass,nullptr);
     if(inlineOverlayPass)vkDestroyRenderPass(device,inlineOverlayPass,nullptr);
@@ -1831,10 +1897,11 @@ int main(int argc,char** argv){
     dci.queueCreateInfoCount=1;dci.pQueueCreateInfos=&qci;
     VkPhysicalDeviceFeatures core{};
     VkPhysicalDeviceVulkan12Features v12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
-    const bool indirect=indirectActorFixture()||std::getenv("NORTHLIGHT_TEST_WATER_SCENE")||std::getenv("NORTHLIGHT_TEST_TERRAIN_WEATHER")||
+    const bool skyFixture=std::getenv("NORTHLIGHT_TEST_HDR_SKY")!=nullptr;
+    const bool indirect=skyFixture||indirectActorFixture()||std::getenv("NORTHLIGHT_TEST_WATER_SCENE")||std::getenv("NORTHLIGHT_TEST_TERRAIN_WEATHER")||
         ModelData::receiverBatch();
     const char* spellFogMode=std::getenv("NORTHLIGHT_TEST_SPELL_FOG");
-    const bool stockMaterial=std::getenv("NORTHLIGHT_TEST_WMO_CAVITY")||std::getenv("NORTHLIGHT_TEST_BLOB_DECAL")||std::getenv("NORTHLIGHT_TEST_TERRAIN_WEATHER")||
+    const bool stockMaterial=skyFixture||std::getenv("NORTHLIGHT_TEST_WMO_CAVITY")||std::getenv("NORTHLIGHT_TEST_BLOB_DECAL")||std::getenv("NORTHLIGHT_TEST_TERRAIN_WEATHER")||
                              (spellFogMode&&!std::strncmp(spellFogMode,"consumer-",9));
     if(indirect||stockMaterial||magmaQueues){
         VkPhysicalDeviceVulkan12Features supported{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
@@ -1847,6 +1914,10 @@ int main(int argc,char** argv){
                 FAIL("device has no indexed indirect-count drawing with first instance");
             v12.drawIndirectCount=VK_TRUE;
             core.multiDrawIndirect=core.drawIndirectFirstInstance=VK_TRUE;
+        }
+        if(skyFixture){
+            if(!features.features.textureCompressionBC)FAIL("device does not support BC3 sky art");
+            core.textureCompressionBC=VK_TRUE;
         }
         if(stockMaterial){
             if(!supported.runtimeDescriptorArray||!supported.shaderSampledImageArrayNonUniformIndexing)

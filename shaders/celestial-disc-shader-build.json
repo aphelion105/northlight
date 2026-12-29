@@ -1,8 +1,9 @@
 {
-  "source_sha256": "5329ba6d09b31ed9191ba582c7f8ee9e32a4c59bd0e803a75f1c083ce5f9c37e",
+  "source_sha256": "a1bb0a431ba0ce53f13cb3f40732ae7714f375315bc5c4e383e350ac511c8e72",
   "sources": {
-    "celestial_disc_effects.hlsl": "5329ba6d09b31ed9191ba582c7f8ee9e32a4c59bd0e803a75f1c083ce5f9c37e",
-    "celestial_glare_profile.hlsli": "87a83e1ad2179e2aa6f5958aa7da06bd0a4622fc7d8bffeb0dccd0af1a37e79d"
+    "celestial_disc_effects.hlsl": "a1bb0a431ba0ce53f13cb3f40732ae7714f375315bc5c4e383e350ac511c8e72",
+    "sky_dome_gradient.hlsli": "3a87e9afc6eba0a7635970f618a3df46f4647e431e3b5de3c216d1884b89c507",
+    "celestial_glare_profile.hlsli": "2fda51bc505e76160e7bc6d9a43e8a542af1a01cac73ef6943e9ef03d1cecc2e"
   },
   "compiler": "Microsoft d3dcompiler_47 10.0.26100.9457 IEEE strict",
   "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
@@ -11,7 +12,7 @@
   "shader": {
     "target": "ps_3_0",
     "bytes": 7592,
-    "sha256": "66420c0688a28192e16a18875b979e7111fd282c9ddfab228258ab71845201ca",
+    "sha256": "d17a9e3c1be6a07738d1364adc1c9fb7dfede4a142f67a3127e8f8bcc5c5723f",
     "static_instruction_slots": 454,
     "temporary_registers": 13,
     "samplers": [
@@ -48,7 +49,7 @@
     "CelestialDiscPS": {
       "target": "ps_3_0",
       "bytes": 7592,
-      "sha256": "66420c0688a28192e16a18875b979e7111fd282c9ddfab228258ab71845201ca",
+      "sha256": "d17a9e3c1be6a07738d1364adc1c9fb7dfede4a142f67a3127e8f8bcc5c5723f",
       "static_instruction_slots": 454,
       "temporary_registers": 13,
       "samplers": [
@@ -83,8 +84,8 @@
     },
     "CelestialSkyPS": {
       "target": "ps_3_0",
-      "bytes": 1984,
-      "sha256": "81279ff141c401064f7c5b8bfc3108f6672648405caa842fb32d44ecf3686927",
+      "bytes": 1980,
+      "sha256": "857b0ed02c9ff9670465b97a47bebc3cbb4822da436804aa4aee739f292c5f82",
       "static_instruction_slots": 91,
       "temporary_registers": 7,
       "samplers": [
@@ -96,13 +97,13 @@
         "mul": 24,
         "texldl": 3,
         "add": 27,
-        "cmp": 9,
+        "cmp": 8,
         "mov": 5,
         "texkill": 1,
         "rcp": 2,
-        "dp3": 2,
+        "dp3": 1,
         "rsq": 1,
-        "max": 1,
+        "max": 3,
         "log": 6,
         "exp": 6
       }

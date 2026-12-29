@@ -410,7 +410,7 @@
         NorthlightWorldAppearance::Stage stagedGrade{};
         if(linearHdr)hdrFrameSettings=effectiveHdrSettings();
         const bool inlineHdrBase=linearHdr&&!deferHdrWater&&!hdrWaterShaded&&!hdrWaterFinalized&&fold&&!maskOn&&!renderCelestialSky&&hdrFrameSettings.legacyExpansion==0&&
-            (sceneFormat==D3DFMT_A8R8G8B8||sceneFormat==D3DFMT_X8R8G8B8);
+            (sceneFormat==D3DFMT_A8R8G8B8||sceneFormat==D3DFMT_X8R8G8B8||sceneFormat==D3DFMT_A16B16G16R16F);
         auto decodeHdr=[&]{
             struct HdrSkyAudit{NorthlightLightingCapture::Capture* capture;bool drew=false;} skyAudit{atmosphereAudit?&*atmosphereAudit:nullptr};
             const auto recordSky=+[](void* context,HRESULT draw,IDirect3DSurface9* source){
@@ -517,7 +517,7 @@
 #ifdef NORTHLIGHT_WATER
                 ,prepareHdrWater
 #endif
-                );
+                ,hdrFrameSettings.lightBoost);
             diagnosticWorld=rendered;
 #ifdef NORTHLIGHT_WATER
             // A world skip before the callback still needs an encoded water

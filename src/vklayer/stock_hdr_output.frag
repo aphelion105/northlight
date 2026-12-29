@@ -12,11 +12,16 @@ layout(std140, set = 0, binding = 16) uniform Regs { vec4 c[256]; } regs;
 
 void main() {
     vec4 finalColour = texture(presented, uv);
+    // Compare both inputs in the client's bounded drawing space, even
+    // when the proxy is backed by the high-precision reference itself.
+    finalColour.rgb = clamp(finalColour.rgb, 0.0, 1.0);
     if (regs.c[0].y < 0.5) {
         colour = vec4(hdrDecode(finalColour.rgb) * regs.c[0].x, finalColour.a);
         return;
     }
-    vec3 before = texture(beforeInterface, uv).rgb;
+    // Compare the same bounded reference the client received. The private
+    // scene can retain highlights without being mistaken for UI coverage.
+    vec3 before = clamp(texture(beforeInterface, uv).rgb, 0.0, 1.0);
     vec3 world = texture(graded, uv).rgb;
     vec3 delta = finalColour.rgb - before;
     if (all(lessThanEqual(abs(delta), vec3(1.0 / 255.0)))) {

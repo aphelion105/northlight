@@ -99,6 +99,25 @@ struct Selection {
         return b; // All unused shader slots must be zero, including partial batches.
     }
 };
+// Only change the light delivered to the shader. Matching native lights,
+// ranking shadow casters and tracking fades require the original source.
+inline bool emissive(const NorthlightLocalLights::Light& light){
+    using namespace NorthlightLocalLights;
+    if(light.flags&(Flash|NightOnly|Moonwell))return false;
+    return light.kind==2 || light.kind==3 || (light.flags&GlassEmitter)!=0;
+}
+struct EmitterLighting {
+    float scale=1.f;
+    EmitterLighting()=default;
+    explicit EmitterLighting(float ev):scale(std::exp2(ev)){}
+    void write(float* rgb,const NorthlightLocalLights::Light& source)const{
+        const float gain=emissive(source)?scale:1.f;
+        for(unsigned k=0;k<3;++k)rgb[k]=source.diffuse[k]*gain;
+    }
+    void apply(Selection& lights)const{
+        for(unsigned i=0;i<lights.count;++i)write(lights.color[i].data(),lights.sources[i]);
+    }
+};
 // `limit` (northlight-quality.ini LocalLightLimit, clamped to Capacity) keeps the closest lights;
 // Limit (32) selects exactly what 0.3.136..0.3.139 did.
 inline Selection select(const std::vector<NorthlightLocalLights::Light>& lights,const float* camera,unsigned limit=Limit,WindowSources windows={}){
@@ -134,6 +153,14 @@ inline Selection select(const std::vector<NorthlightLocalLights::Light>& lights,
         out.sources[i]=l;for(unsigned k=0;k<3;++k)out.sources[i].diffuse[k]=out.color[i][k];
     }
     return out;
+}
+// Water glints use the same emission gain as the direct and fog passes.
+// Apply it only when filling a new batch, never to the resident catalogue.
+inline Batch<4> selectWaterLamps(const std::vector<NorthlightLocalLights::Light>& lights,const float* camera,
+                                 unsigned limit,float boost,WindowSources windows={}){
+    auto selected=select(lights,camera,std::min(limit,4u),windows);
+    if(boost>0.f)EmitterLighting(boost).apply(selected);
+    return selected.batch<4>(0);
 }
 // Off-screen preference (view given): a light whose attenuation sphere lies outside the view pyramid lights no pixel this
 // frame. Over the cap it ranks after every light in view (OffscreenPenalty on its biased score), so the slots go to lights the

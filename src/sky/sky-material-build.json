@@ -6,6 +6,7 @@
   "textures": 483,
   "identities": 6599,
   "native_materials": 847,
+  "star_mips": 202,
   "unavailable_skins": [
     "environments\\stars\\fiord(green)01.skin",
     "environments\\stars\\fiord(purple)01.skin",
@@ -18,8 +19,8 @@
     "environments\\stars\\orgrisunclouds11.bl"
   ],
   "roles_sha256": "2ceaf59b1176440a70a8dead31ace58bfd6dfad464c6dc5867b532ee543e817c",
-  "generator_sha256": "64a141c08d87c4cfd4f14a72f16ac9965c45122f63dfffa3f3ed977282211f81",
-  "header_sha256": "29f93e06278fb8cb19b7482b7ee8acd39a55526b7b7f11e061e78456abe423de",
+  "generator_sha256": "ebc4a179bb887750af61af050b8a649831437c6652b669343f7ba60ed0d7a3e5",
+  "header_sha256": "edd2a2acf74d97d675019397229af0f400c1416ea18677e11e8b39d0d7b322d3",
   "inputs": {
     "dbfilesclient\\lightskybox.dbc": "9d2aae2794ff6e01f2a620a59504a1fa5812929502e1d4218acc81c1b00cd35b",
     "environments\\stars\\03cam01.blp": "cf01189cbc229f7e7a30ba3a92997407fe1e0a16e63fd128a9f10f8e2ce8164d",

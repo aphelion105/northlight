@@ -1003,7 +1003,10 @@
         constants[1][0]=projection[0];constants[1][1]=projection[1];constants[1][2]=projection[2];constants[1][3]=minZ;
         constants[2][0]=1.f/(maxZ-minZ);constants[2][1]=waterMask?(lightThroughWater?-1.f:1.f):0.f;constants[2][2]=pointSlot().selectionGain;constants[2][3]=.025f;
         std::memcpy(constants[3],context.inverseView,64);
-        NorthlightPointShadow::receiverRows(constants,pointSlot().selected,pointSlot().selected.diffuse,PointResolution);
+        // The negative shadow correction must exactly match the direct pass.
+        float radiance[3];
+        emitterLighting.write(radiance,pointSlot().selected);
+        NorthlightPointShadow::receiverRows(constants,pointSlot().selected,radiance,PointResolution);
         constants[10][0]=strength;constants[10][1]=sunlitCut;constants[10][2]=shadowStrength;constants[10][3]=sunEnergy;
         constants[11][0]=sourceDirections[0].x;constants[11][1]=sourceDirections[0].y;constants[11][2]=sourceDirections[0].z;
         const auto* origin=pointSlot().cubeOrigin();

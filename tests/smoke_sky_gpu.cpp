@@ -36,7 +36,6 @@ struct Fixture {
     bool questMarkerDraw=false,coverageNameDraw=false,rainColorBound=false,indexedPairGate=false,indexedCoverageDraw=false,particlePairGate=false;
     unsigned effectCoverageShaderSkips=0,hdrSkyZeroSkips=0,auroraHdrDraws=0;
     float auroraDrawScale=0,auroraDrawIntensity=0;
-    struct{float legacyExpansion=1;}hdrFrameSettings;
     struct NoAurora {template<class...Args> bool draw(Args&&...){assert(false);return false;}}auroraRenderer;
     bool canDeferIndexedCoverage(){assert(false);return false;}
     struct NoPair {bool pendingCoverage(){assert(false);return false;}} noIndexedPair;
@@ -55,7 +54,8 @@ struct Fixture {
     NorthlightHdr::SkyForeground hdrSkyForeground{true};
     NorthlightStateBlockPool stateBlocks;
     NorthlightEffectCoverage::Capture effectCoverage;
-    struct {bool active=true;struct{D3DMULTISAMPLE_TYPE MultiSampleType=D3DMULTISAMPLE_NONE;} logical;} hdr;
+    IDirect3DPixelShader9* hdrEncodedSource(bool){return nullptr;}
+    struct {bool active=true;struct{float legacyExpansion=1;} settings;struct{D3DMULTISAMPLE_TYPE MultiSampleType=D3DMULTISAMPLE_NONE;} logical;} hdr;
     bool hdrSkyValid=true,hdrUiPhase=false,hdrAtUiBoundary=false,enabled=true,failed=false,applied=false;
     bool effectCoverageNative=true,terrain=true,projectionValid=true,hdrSkyReplaying=false,hdrRainDraw=false,drawUiHashVS=false;
     bool testRainMask=false,rainMaskDrawn=false;unsigned rainMaskDraws=0;

@@ -36,6 +36,27 @@ for helper in ("meterScene(", "decodeRows(", "adaptation(", "presentation(", "La
                "Layout::reduced(", "NorthlightBloom::useWide(", ".horizontal(", ".vertical("):
     consumers(helper, "hdr_frame.h", "d3d11_hdr.h", "VulkanHdr.cpp", "stock_hdr_world.inl")
 consumers("uiRow(", "hdr_frame.h", "d3d11_hdr.h")
+consumers("NorthlightSkyComposition::starMaterial(", "renderer.cpp", "d3d11_sky_emission.h", "vk_layer_northlight.cpp")
+consumers("EmitterLighting", "world_renderer.h", "d3d11_addon.cpp", "stock_hdr_world.inl",
+          "VulkanPointLights.cpp", "VulkanEffects.cpp")
+consumers("scatterCeiling(", "world_frame_constants.inl", "d3d11_addon.cpp", "fog_clouds.inl", "VulkanEffects.cpp")
+consumers("contactOutput(", "d3d11_addon.cpp", "ao_bloom_matched.inl")
+consumers("hdrEmitterRadiance(", "d3d11_spell_fog.hlsl", "d3d11_hdr_emission.hlsl", "d3d11_sky_emission.hlsl")
+consumers("celestialSurfaceRadiance(", "d3d11_planets.hlsl")
+consumers("skyDomeBackground(", "stock_hdr_resolve.frag")
+shared_vk = fp.SCRIPTS / "integrations/wowdecomp/shaders"
+for path, symbol in ((fp.SHADERS / "hdr_effects.hlsl", "hdrEmitterRadiance("),
+                     (shared_vk / "HdrForwardEmission.glsl", "hdrEmitterRadiance("),
+                     (shared_vk / "HdrContactComposite.glsl", "hdrContactEncoded("),
+                     (fp.SHADERS / "effects.hlsl", "hdrContactEncoded("),
+                     (fp.SHADERS / "celestial_disc_effects.hlsl", "celestialSurfaceRadiance("),
+                     (fp.SHADERS / "celestial_disc_effects.hlsl", "skyDomeBackground("),
+                     (fp.SHADERS / "aurora_emission.hlsl", "hdrAuroraRadiance("),
+                     (fp.src("d3d11_sky_emission.hlsl"), "hdrAuroraRadiance("),
+                     (fp.SCRIPTS / "build_vulkan_layer.py", "hdrAuroraRadiance(")):
+    assert symbol in path.read_text(encoding="utf-8"), (path.name, symbol)
+assert "hdrAuroraRadiance(" in (fp.SCRIPTS / "integrations/wowdecomp/northlight-x64.patch").read_text(encoding="utf-8")
+
 consumers("NorthlightCaustics::cloudGain(", "world_renderer.h", "d3d11_water.h", "VulkanEffects.cpp")
 consumers("NorthlightCaustics::cloudTransmission(", "sky_clouds.inl")
 consumers("NorthlightHeat::Frame", "world_renderer.h", "d3d11_addon.cpp", "heat_shimmer.inl", "VulkanEffects.cpp")

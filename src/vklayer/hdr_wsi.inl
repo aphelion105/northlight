@@ -129,7 +129,7 @@ VkResult hdrWsiCreate(Device* dev,const VkSwapchainCreateInfoKHR& info,const VkA
     }
     if(info.oldSwapchain){
         std::lock_guard<std::mutex> guard(dev->presentationLock);
-        if(wsi.current==info.oldSwapchain){wsi.current=VK_NULL_HANDLE;wsi.peak=0.f;}
+        if(wsi.current==info.oldSwapchain){wsi.current=VK_NULL_HANDLE;wsi.peak=0.f;++wsi.generation;}
     }
     if(peak<=0.f)return dev->CreateSwapchainKHR(dev->handle,&info,alloc,out);
     auto real=info;
@@ -151,6 +151,7 @@ VkResult hdrWsiCreate(Device* dev,const VkSwapchainCreateInfoKHR& info,const VkA
                  info.imageExtent.height,swap->images.size(),int(info.imageFormat),peak);
             {
                 std::lock_guard<std::mutex> guard(dev->presentationLock);
+                swap->generation=++wsi.generation;
                 wsi.swaps.emplace(chain,std::move(swap));
                 wsi.current=chain;
                 wsi.peak=peak;
@@ -178,7 +179,7 @@ void hdrWsiSwapchainGone(Device* dev,VkSwapchainKHR chain){
         if(it==wsi.swaps.end())return;
         swap=std::move(it->second);
         wsi.swaps.erase(it);
-        if(wsi.current==chain){wsi.current=VK_NULL_HANDLE;wsi.peak=0.f;}
+        if(wsi.current==chain){wsi.current=VK_NULL_HANDLE;wsi.peak=0.f;++wsi.generation;}
     }
     {
         std::lock_guard<std::mutex> guard(objectLock);
@@ -256,7 +257,7 @@ void hdrWsiStartTimer(Device* dev,HdrWsiImage& slot,bool active){
     timer.issuedAt=GetTickCount64();
 }
 
-VkResult hdrWsiRecord(Device* dev,HdrWsiImage& slot,float peak){
+VkResult hdrWsiRecord(Device* dev,HdrWsiImage& slot,float peak,uint64_t generation){
     const VkDevice h=dev->handle;
     const VkCommandBuffer cb=slot.command;
     const bool active=NorthlightPerformance::store().active();
@@ -294,7 +295,7 @@ VkResult hdrWsiRecord(Device* dev,HdrWsiImage& slot,float peak){
     {
         EffectCpuScope cpu(dev,active);
         const nlvk::CpuFamilyScope family(nlvk::Family::Hdr,"HDR presentation preparation");
-        if(!recordHdrOutput(dev,cb,slot.frame,slot.proxy,peak))return VK_ERROR_INITIALIZATION_FAILED;
+        if(!recordHdrOutput(dev,cb,slot.frame,slot.proxy,peak,generation))return VK_ERROR_INITIALIZATION_FAILED;
     }
     proxy.oldLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     proxy.newLayout=VK_IMAGE_LAYOUT_GENERAL;
@@ -315,19 +316,18 @@ bool hdrWsiGraphicsQueue(Device* dev,VkQueue queue){
     return q!=dev->overlay->queueFamily.end()&&q->second==dev->hdrWsi.family;
 }
 
-// The game's present waits make its world and UI writes visible to our
-// shader. For the reverse dependency, a world submit on another queue must
-// wait until this shader has finished reading the shared pre-interface pair.
+// The FP16 pair is shared by world producers and presentation. Order both
+// successive writers and the reader when the client changes graphics queues.
 // Caller owns an HdrWsiTurn through successful submission and publication.
 VkResult hdrWsiWait(Device* dev,VkQueue queue){
     auto& wsi=dev->hdrWsi;
     const auto semaphore=wsi.timeline.load();
-    if(!semaphore||!wsi.lastRead||wsi.lastQueue==queue)return VK_SUCCESS;
+    if(!semaphore||!wsi.lastUse||wsi.lastQueue==queue)return VK_SUCCESS;
     if(!hdrWsiGraphicsQueue(dev,queue))return VK_ERROR_INITIALIZATION_FAILED;
     const VkPipelineStageFlags stage=VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
     VkTimelineSemaphoreSubmitInfo timeline{VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO};
     timeline.waitSemaphoreValueCount=1;
-    timeline.pWaitSemaphoreValues=&wsi.lastRead;
+    timeline.pWaitSemaphoreValues=&wsi.lastUse;
     VkSubmitInfo wait{VK_STRUCTURE_TYPE_SUBMIT_INFO,&timeline};
     wait.waitSemaphoreCount=1;
     wait.pWaitSemaphores=&semaphore;
@@ -340,7 +340,7 @@ VkResult hdrWsiPresent(Device* dev,VkQueue queue,const VkPresentInfoKHR* info){
     if(!wsi.hasProxies)return dev->QueuePresentKHR(queue,info);
     HdrWsiTurn order(wsi,true);
     VkPresentInfoKHR present=*info;
-    bool converted=false;
+    uint64_t converted=0;
     for(uint32_t i=0;i<info->swapchainCount;++i){
         HdrWsiSwap* swap=nullptr;
         {
@@ -360,11 +360,11 @@ VkResult hdrWsiPresent(Device* dev,VkQueue queue,const VkPresentInfoKHR* info){
         if(hdrWsiGraphicsQueue(dev,queue)&&index<swap->images.size()){
             auto& slot=swap->images[index];
             result=hdrWsiWait(dev,queue);
-            if(result==VK_SUCCESS)result=hdrWsiRecord(dev,slot,swap->peak);
+            if(result==VK_SUCCESS)result=hdrWsiRecord(dev,slot,swap->peak,swap->generation);
             if(result==VK_SUCCESS)result=dev->ResetFences(dev->handle,1,&slot.fence);
             if(result==VK_SUCCESS){
                 const VkSemaphore signals[]={slot.done,wsi.timeline.load()};
-                const uint64_t values[]={0,wsi.lastRead+1};
+                const uint64_t values[]={0,wsi.lastUse+1};
                 VkTimelineSemaphoreSubmitInfo timeline{VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO};
                 submit.commandBufferCount=1;
                 submit.pCommandBuffers=&slot.command;
@@ -378,12 +378,12 @@ VkResult hdrWsiPresent(Device* dev,VkQueue queue,const VkPresentInfoKHR* info){
                 result=dev->QueueSubmit(queue,1,&submit,slot.fence);
                 if(result==VK_SUCCESS&&signals[1]){
                     wsi.lastQueue=queue;
-                    wsi.lastRead=values[1];
+                    wsi.lastUse=values[1];
                 }
             }
             if(result==VK_SUCCESS){
                 slot.submitted=true;
-                converted=true;
+                if(swap->generation==wsi.generation.load())converted=swap->generation;
                 present.waitSemaphoreCount=1;
                 present.pWaitSemaphores=&slot.done;
                 continue;
@@ -402,10 +402,10 @@ VkResult hdrWsiPresent(Device* dev,VkQueue queue,const VkPresentInfoKHR* info){
             result=consumed==VK_SUCCESS?VK_ERROR_OUT_OF_DATE_KHR:consumed;
         }
         if(info->pResults)std::fill_n(info->pResults,info->swapchainCount,result);
-        stockHdrPresentEnded(dev,result);
+        stockHdrPresentEnded(dev,result,converted?converted:swap->generation);
         return result;
     }
     const VkResult result=dev->QueuePresentKHR(queue,&present);
-    if(converted)stockHdrPresentEnded(dev,result);
+    if(converted)stockHdrPresentEnded(dev,result,converted);
     return result;
 }

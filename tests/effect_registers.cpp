@@ -3,6 +3,8 @@
 // Projection and WorldCamera (wowdecomp patch, VulkanEffects.cpp) and the D3D9 proxy's setScreenCamera
 // (src/world/world_frame_constants.inl). Built and run by tests/test_effect_registers.py.
 #include "effect_registers.h"
+#include "hdr_pipeline.h"
+#include "atmosphere_parameters.h"
 #include "color_transfer.h"
 #include "directional_shadow_parameters.h"
 #include "material_relief_parameters.h"
@@ -217,7 +219,52 @@ static void underwater(){
     CHECK(closeTo(dull.shallowColor[0],(.2126f*.1f+.7152f*.5f+.0722f*.4f)*.85f));
 }
 
+static void hdrTransport(){
+    namespace H=NorthlightHdrSettingsContract;
+    namespace P=NorthlightHdrPipeline;
+    auto values=H::defaults();
+    P::Controls controls(values);
+    CHECK(controls.deband && controls.lightBoost==1.f && controls.legacyExpansion==0.f);
+    values[H::Enabled]=1;values[H::LightBoost]=1.5f;values[H::LegacyExpansion]=.75f;values[H::BloomStrength]=.5f;
+    controls.apply(values);
+    CHECK(controls.requested && controls.lightBoost==1.5f && controls.legacyExpansion==.75f);
+    const auto output=H::outputNits(values,1000);
+    float rows[4][4]{};
+    for(bool blur:{false,true}){
+        P::presentation(controls,output,false,blur,{},3840,2160,rows);
+        CHECK(rows[3][0]==1.f/3840 && rows[3][1]==1.f/2160);
+        CHECK(rows[3][2]==1 && rows[3][3]==float(blur));
+        CHECK(rows[1][3]==(blur?.5f:0.f));
+    }
+    values[H::Deband]=0;
+    controls.apply(values);
+    P::presentation(controls,output,false,true,{},3840,2160,rows);
+    CHECK(rows[3][2]==0 && rows[3][3]==0);
+    values[H::Deband]=1;controls.apply(values);
+    P::presentation(controls,output,false,true,{},0,0,rows);
+    CHECK(rows[3][0]==0 && rows[3][1]==0 && rows[3][2]==0 && rows[3][3]==0);
+
+    namespace A=NorthlightAtmosphere;
+    CHECK(A::scatterCeiling(false)==.38f);
+    CHECK(A::scatterCeiling(true)>32.f);
+    float sdr[4]{},hdr[4]{};
+    A::lampRow(sdr,.75f,.5f,80,false);
+    A::lampRow(hdr,.75f,.5f,80,true);
+    CHECK(std::memcmp(sdr,hdr,sizeof(float)*3)==0);
+    CHECK(std::fabs(hdr[2]-.15f)<1.e-6f);
+    CHECK(sdr[3]==A::LampAbsorption*.375f && hdr[3]==A::scatterCeiling(true));
+    for(bool high:{false,true}){
+        A::lampRow(hdr,0.f,.5f,120,high);
+        CHECK(hdr[2]==0 && hdr[3]>0 && std::isfinite(hdr[2]/hdr[3]));
+        float rows[4][4]{};
+        rows[2][1]=.5f;
+        R::contactOutput(rows,high);
+        CHECK(rows[2][3]==float(high) && rows[2][1]==.5f);
+    }
+}
+
 int main(){
+    hdrTransport();
     airAndClouds();
     lightAndMaterials();
     underwater();

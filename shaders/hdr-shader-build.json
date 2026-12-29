@@ -1,7 +1,8 @@
 {
-  "source_sha256": "1a3b8a32b9ee5940795845b05bd87139bfa3fb051cd2cc195353f388354c3667",
+  "source_sha256": "779f64907797e10a609feabcd71eb08195807a864abfdbc05f322d9f08f688c3",
   "transfer_sha256": "568023960ee8cde643798f14f07c133817d442dd2b16d86ce2de00b91931c3db",
-  "wide_bloom_sha256": "2ad1e5d19a6ae76df3c93225397d4a9169e3695f60b335656dde0e637c3f03b6",
+  "emission_sha256": "d80b0df3f2a771a96abf944352430d653ca5f59cc8c8560e727548c29221811e",
+  "wide_bloom_sha256": "97a47014f5a38e74756b845e616a1f195b3618c1579ca97743409a36f6f6c582",
   "compiler": "Microsoft d3dcompiler_47 10.0.26100.9457 IEEE strict",
   "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
   "game_launched": false,
@@ -63,37 +64,76 @@
       "bytes": 116
     },
     "HdrParticle-ps_2_0": {
-      "static_instruction_slots": 15,
+      "static_instruction_slots": 32,
       "temporary_registers": 3,
       "samplers": [],
       "instructions": {
-        "add": 2,
-        "mul": 4,
+        "add": 7,
+        "max": 3,
+        "mul": 11,
         "log": 3,
         "exp": 3,
-        "cmp": 1,
+        "cmp": 2,
+        "rcp": 1,
         "mov": 2
       },
       "target": "ps_2_0",
-      "sha256": "5212e4ab6b20353ad39d97d7caf7af2f004d42547bfe26a4323c026172e04ee4",
-      "bytes": 412
+      "sha256": "4418fc77685f0bc73012b87e6cf0eef9d3997cbf2e053a8de92c39da7e15a11d",
+      "bytes": 708
     },
     "HdrParticle-ps_3_0": {
-      "static_instruction_slots": 15,
+      "static_instruction_slots": 31,
       "temporary_registers": 3,
       "samplers": [],
       "instructions": {
-        "max": 1,
-        "add": 2,
-        "mul": 4,
+        "add": 7,
+        "max": 3,
+        "mul": 11,
         "log": 3,
         "exp": 3,
-        "cmp": 1,
+        "cmp": 2,
+        "rcp": 1,
         "mov": 1
       },
       "target": "ps_3_0",
-      "sha256": "1fceb8a50c31acbe802c2ce0543e23b2071a228d9586dadf77aa55726a87177c",
-      "bytes": 416
+      "sha256": "5213397cdbacd9ca8126709a332d69402681efc0ec7fb41b226e5520281802ff",
+      "bytes": 696
+    },
+    "HdrEncodedParticle-ps_2_0": {
+      "static_instruction_slots": 43,
+      "temporary_registers": 3,
+      "samplers": [],
+      "instructions": {
+        "add": 9,
+        "max": 3,
+        "mul": 13,
+        "log": 6,
+        "exp": 6,
+        "cmp": 3,
+        "rcp": 1,
+        "mov": 2
+      },
+      "target": "ps_2_0",
+      "sha256": "f600feebe0897ba3af1c5ab6c5f6581ae33d2eb56f0fd08ac56cc49a25a9d90f",
+      "bytes": 888
+    },
+    "HdrEncodedParticle-ps_3_0": {
+      "static_instruction_slots": 42,
+      "temporary_registers": 3,
+      "samplers": [],
+      "instructions": {
+        "add": 9,
+        "max": 3,
+        "mul": 13,
+        "log": 6,
+        "exp": 6,
+        "cmp": 3,
+        "rcp": 1,
+        "mov": 1
+      },
+      "target": "ps_3_0",
+      "sha256": "ed3ec03a6ec891e1027ca9c6756347ff63228e96ba4651e58e572785439d7d5c",
+      "bytes": 876
     },
     "HdrSkyResidual-ps_2_0": {
       "static_instruction_slots": 5,
@@ -385,7 +425,7 @@
     },
     "HdrDecodeWorld": {
       "static_instruction_slots": 123,
-      "temporary_registers": 8,
+      "temporary_registers": 7,
       "samplers": [
         0,
         1,
@@ -409,7 +449,7 @@
         "dp3": 1
       },
       "target": "ps_3_0",
-      "sha256": "5d00b07acc93b315301ab8d851fa8d93371fa05c59e6a0099a893347b5c21ed7",
+      "sha256": "f4a66c40c4521f0406c6ffc0b85613e50f586a231e403ad6d7f1dba0b91221b4",
       "bytes": 2064
     },
     "HdrCopy": {
@@ -502,43 +542,45 @@
       "bytes": 1328
     },
     "HdrBloomHorizontal": {
-      "static_instruction_slots": 60,
-      "temporary_registers": 4,
+      "static_instruction_slots": 71,
+      "temporary_registers": 5,
       "samplers": [
         0
       ],
       "instructions": {
         "mov": 2,
-        "mul": 11,
-        "add": 17,
+        "mul": 15,
+        "add": 22,
         "texld": 5,
         "max": 15,
         "rcp": 5,
-        "cmp": 5
+        "cmp": 6,
+        "dp3": 1
       },
       "target": "ps_3_0",
-      "sha256": "d2fb9423d8b7fdfdaebf700334d5dfd4a9ef7d9c02dc189678a2968ca1a654e7",
-      "bytes": 1212
+      "sha256": "e1ea87a18ec7150935b15de0853d80b572a4cfe90cd0b686f6f1b2ff7756c247",
+      "bytes": 1416
     },
     "HdrBloomVertical": {
-      "static_instruction_slots": 20,
-      "temporary_registers": 4,
+      "static_instruction_slots": 23,
+      "temporary_registers": 5,
       "samplers": [
         0
       ],
       "instructions": {
-        "mov": 2,
+        "mov": 3,
         "mul": 7,
-        "add": 7,
-        "texld": 4
+        "add": 8,
+        "texld": 4,
+        "cmp": 1
       },
       "target": "ps_3_0",
-      "sha256": "63684eca83cbebb762391e3b84b83c61d29615796c5d04c911c3f52172dd0926",
-      "bytes": 572
+      "sha256": "3b05120c1114c1bc4fd5b47bc803b70b05d1edd0f01fc641fc10dd10e3c3030b",
+      "bytes": 620
     },
     "HdrBloomWideHorizontal": {
       "static_instruction_slots": 38,
-      "temporary_registers": 5,
+      "temporary_registers": 6,
       "samplers": [
         0
       ],
@@ -547,20 +589,21 @@
         "mul": 6,
         "frc": 1,
         "add": 11,
-        "mov": 4,
+        "mov": 3,
         "rep": 1,
         "texldl": 1,
         "max": 4,
+        "dp3": 1,
         "cmp": 2,
         "endrep": 1
       },
       "target": "ps_3_0",
-      "sha256": "4aff28a6e96e3749d99f961a3de006d2116ae2e240b95a3d0acba3f0259aa234",
-      "bytes": 784
+      "sha256": "99c7d877ed6644ab1b368e11a5f6a127d80c86bc74bb8e5f998c0be1ceb22a7f",
+      "bytes": 812
     },
     "HdrBloomWideVertical": {
-      "static_instruction_slots": 30,
-      "temporary_registers": 4,
+      "static_instruction_slots": 29,
+      "temporary_registers": 5,
       "samplers": [
         0
       ],
@@ -569,42 +612,43 @@
         "mul": 5,
         "frc": 1,
         "add": 9,
-        "mov": 4,
+        "mov": 3,
         "rep": 1,
-        "texldl": 1,
         "max": 1,
+        "texldl": 1,
         "endrep": 1,
         "cmp": 1
       },
       "target": "ps_3_0",
-      "sha256": "a5615b68b4a915dd96e03ea549e656172b0112d44b773ea78cf96bf54db89b73",
-      "bytes": 656
+      "sha256": "2f16b05209a2c1410ba84fdc42831d1e55c631a6a3b7fdee1ec035138500e498",
+      "bytes": 644
     },
     "HdrBloomWidePairHorizontal": {
-      "static_instruction_slots": 54,
-      "temporary_registers": 7,
+      "static_instruction_slots": 53,
+      "temporary_registers": 9,
       "samplers": [
         0
       ],
       "instructions": {
         "frc": 2,
-        "add": 17,
+        "add": 16,
         "mul": 9,
-        "mov": 6,
+        "mov": 5,
         "rep": 1,
         "break": 1,
         "texldl": 1,
         "max": 4,
+        "dp3": 1,
         "rcp": 3,
         "cmp": 3,
         "endrep": 1
       },
       "target": "ps_3_0",
-      "sha256": "aab2aa14be28953901e6883e29ac20152b4e6119b1e2981a12648ed31a01272e",
-      "bytes": 1032
+      "sha256": "701cab8505af357c89968e162fc2a5b95ba061de0c5dfbbe159b80e0b6c18f75",
+      "bytes": 1044
     },
     "HdrBloomWidePairVertical": {
-      "static_instruction_slots": 75,
+      "static_instruction_slots": 73,
       "temporary_registers": 5,
       "samplers": [
         0,
@@ -616,7 +660,7 @@
         "mul": 12,
         "rcp": 5,
         "if": 1,
-        "mov": 9,
+        "mov": 7,
         "rep": 2,
         "max": 2,
         "texldl": 2,
@@ -626,8 +670,8 @@
         "endif": 1
       },
       "target": "ps_3_0",
-      "sha256": "4d4ec783c365cd297f24350e1a51eaa36806bd004fe2964531138505762ddae0",
-      "bytes": 1284
+      "sha256": "999b888f75f48658a61186eda57b31af330256cf6d25fdaf3ed56f2084b45982",
+      "bytes": 1260
     },
     "HdrBloomWideResolve": {
       "static_instruction_slots": 39,
@@ -642,12 +686,12 @@
         "texld": 9
       },
       "target": "ps_3_0",
-      "sha256": "2e6b898d10efd460f1334bc12da3f743845729e9e95b65aa2d6982d07a57edfa",
+      "sha256": "8ee7eaa0a855da6bb4bcfb4d2c3aa8a04c3faa8e626625787def5c10e9daa24c",
       "bytes": 900
     },
     "HdrWorldLinear": {
-      "static_instruction_slots": 137,
-      "temporary_registers": 8,
+      "static_instruction_slots": 252,
+      "temporary_registers": 12,
       "samplers": [
         0,
         1,
@@ -655,55 +699,59 @@
       ],
       "instructions": {
         "texld": 3,
-        "mov": 9,
-        "add": 29,
-        "cmp": 6,
-        "mul": 36,
-        "if": 5,
+        "mov": 14,
+        "add": 54,
+        "cmp": 11,
+        "mul": 56,
+        "if": 8,
         "else": 2,
         "log": 4,
         "exp": 6,
-        "endif": 5,
-        "max": 4,
-        "frc": 1,
-        "rcp": 7,
-        "texldl": 4,
-        "dp3": 1,
-        "min": 1
+        "endif": 8,
+        "max": 19,
+        "rcp": 18,
+        "frc": 6,
+        "dp2add": 1,
+        "rsq": 4,
+        "texldl": 8,
+        "min": 3,
+        "dp3": 2
       },
       "target": "ps_3_0",
-      "sha256": "ddaf178b154cdc36410d07911d445f82d51e9113e6584fca3dfd7d9afa2a8293",
-      "bytes": 2284
+      "sha256": "7ade1221865812d95507d315791f8cdb7b845cd20d8eda7db17f39a2cab680e8",
+      "bytes": 3952
     },
     "HdrWorldLinearOnly": {
-      "static_instruction_slots": 113,
-      "temporary_registers": 8,
+      "static_instruction_slots": 228,
+      "temporary_registers": 12,
       "samplers": [
         0,
         1,
         2
       ],
       "instructions": {
+        "mov": 11,
+        "add": 52,
+        "cmp": 9,
         "texld": 3,
-        "max": 4,
-        "mov": 6,
-        "if": 4,
-        "mul": 30,
-        "add": 27,
-        "frc": 1,
-        "rcp": 7,
-        "texldl": 4,
+        "max": 19,
+        "if": 7,
+        "rcp": 18,
+        "mul": 50,
+        "frc": 6,
+        "dp2add": 1,
+        "rsq": 4,
+        "texldl": 8,
+        "min": 3,
+        "endif": 7,
         "else": 1,
-        "endif": 4,
+        "dp3": 2,
         "exp": 3,
-        "cmp": 4,
-        "dp3": 1,
-        "log": 1,
-        "min": 1
+        "log": 1
       },
       "target": "ps_3_0",
-      "sha256": "4031d5e2f9cd32d51d4fe6375313f1ea8841ce8591f67ec6c508fd4a30c22259",
-      "bytes": 1964
+      "sha256": "1182243f7261fcca5844447b0be38360ebbb77545193078dc272b52626684813",
+      "bytes": 3632
     },
     "HdrLegacyEncode": {
       "static_instruction_slots": 24,
@@ -739,24 +787,26 @@
       "bytes": 152
     },
     "Hdr10Output": {
-      "static_instruction_slots": 28,
-      "temporary_registers": 3,
+      "static_instruction_slots": 43,
+      "temporary_registers": 4,
       "samplers": [
         0
       ],
       "instructions": {
         "texld": 1,
-        "dp3": 3,
-        "mul": 6,
+        "add": 9,
+        "mul": 11,
         "log": 6,
+        "cmp": 1,
         "exp": 6,
-        "add": 2,
         "rcp": 3,
+        "frc": 3,
+        "dp2add": 1,
         "mov": 1
       },
       "target": "ps_3_0",
-      "sha256": "c6806c1103a660943e8bb91e09fabe7227859fe4225d4c6cbb5b77007a8d1ab3",
-      "bytes": 644
+      "sha256": "66548483fb3a28fd62e43d5c0e398c34613202c7bd1db263da4beeb14c5e7b59",
+      "bytes": 924
     },
     "HdrLayer": {
       "static_instruction_slots": 42,
@@ -783,8 +833,8 @@
       "bytes": 824
     },
     "RegionalAppearance": {
-      "static_instruction_slots": 77,
-      "temporary_registers": 7,
+      "static_instruction_slots": 109,
+      "temporary_registers": 6,
       "samplers": [
         0,
         1,
@@ -793,83 +843,87 @@
       ],
       "instructions": {
         "mov": 5,
-        "add": 10,
+        "add": 15,
         "texld": 1,
-        "if": 5,
-        "max": 4,
+        "if": 6,
+        "max": 6,
+        "mul": 20,
+        "log": 12,
+        "exp": 12,
+        "cmp": 5,
         "rcp": 1,
-        "mul": 14,
-        "log": 6,
-        "exp": 6,
-        "cmp": 2,
         "else": 1,
-        "endif": 5,
+        "endif": 6,
         "mad": 1,
         "texldl": 3
       },
       "target": "ps_3_0",
-      "sha256": "9640f3c5d1e35cee6f17a71eb02a29a38063d190640f918a2fd2f9c0c575061b",
-      "bytes": 1372
+      "sha256": "502e94698de3ee7feddbca9f7093458d2b327da0c9b5698ddafadb0b7f9b587c",
+      "bytes": 1800
     },
     "HdrWorldForNativeUi": {
-      "static_instruction_slots": 150,
-      "temporary_registers": 8,
+      "static_instruction_slots": 265,
+      "temporary_registers": 12,
       "samplers": [
         0,
         1,
         2
       ],
       "instructions": {
+        "mov": 13,
+        "add": 56,
+        "cmp": 12,
         "texld": 3,
-        "max": 5,
-        "mov": 8,
-        "if": 5,
-        "mul": 40,
-        "add": 31,
-        "frc": 1,
-        "rcp": 7,
-        "texldl": 4,
+        "max": 20,
+        "if": 8,
+        "rcp": 18,
+        "mul": 60,
+        "frc": 6,
+        "dp2add": 1,
+        "rsq": 4,
+        "texldl": 8,
+        "min": 3,
+        "endif": 8,
         "else": 2,
-        "endif": 5,
+        "dp3": 2,
         "exp": 9,
-        "cmp": 7,
-        "dp3": 1,
-        "log": 7,
-        "min": 1
+        "log": 7
       },
       "target": "ps_3_0",
-      "sha256": "773f0471495201123fa8c494d154846c8b15bce4fbc772e77db1d1b5f0a1d116",
-      "bytes": 2512
+      "sha256": "4ede51d124a09f846aa7c0c5fe8ba1f3ae1b6f48f65a8fba9c800dd3a699e442",
+      "bytes": 4180
     },
     "HdrWorldForNativeUiOnly": {
-      "static_instruction_slots": 127,
-      "temporary_registers": 7,
+      "static_instruction_slots": 242,
+      "temporary_registers": 11,
       "samplers": [
         0,
         1,
         2
       ],
       "instructions": {
+        "mov": 11,
+        "add": 54,
+        "cmp": 10,
         "texld": 3,
-        "max": 5,
-        "mov": 6,
-        "if": 4,
-        "mul": 34,
-        "add": 29,
-        "frc": 1,
-        "rcp": 7,
-        "texldl": 4,
+        "max": 20,
+        "if": 7,
+        "rcp": 18,
+        "mul": 54,
+        "frc": 6,
+        "dp2add": 1,
+        "rsq": 4,
+        "texldl": 8,
+        "min": 3,
+        "endif": 7,
         "else": 1,
-        "endif": 4,
+        "dp3": 2,
         "exp": 6,
-        "cmp": 5,
-        "dp3": 1,
-        "log": 4,
-        "min": 1
+        "log": 4
       },
       "target": "ps_3_0",
-      "sha256": "c41d01f3ef7f9a11856bd4332443da55bb6abb8d0f7dcfe185581dd1ef013122",
-      "bytes": 2228
+      "sha256": "1171062d17e0b7884f49c3006b99f670f51dede6ce37aa875f6b2b6ab77a9505",
+      "bytes": 3896
     },
     "HdrNativeUiOutput": {
       "static_instruction_slots": 16,

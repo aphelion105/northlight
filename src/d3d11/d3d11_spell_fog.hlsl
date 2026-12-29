@@ -1,11 +1,12 @@
 #include "../../shaders/world_effects_transfer.hlsl"
+#include "../../shaders/hdr_emission.hlsli"
 cbuffer NorthlightSpellMedium:register(b13) {
     float4 spellScatter; // Ambient source colour, native blend class
     float4 spellTau0;
     float4 spellTau1;
     float4 spellBankTau0;
     float4 spellBankTau1;
-    float4 spellBankScatter;
+    float4 spellBankScatter; // w = 1 HDR alpha, 2 emitter, 3 premultiplied emitter
 };
 
 float2 spellExtinction(float depth) {
@@ -33,6 +34,19 @@ float4 nlFogSpell(float4 color,float4 position) {
         }
         return color;
     }
+    if (spellBankScatter.w>0) {
+        color.a=saturate(color.a);
+        // Apply emitter gain before fog and before native blending. Coverage
+        // changes the amount contributed, not the measured core temperature.
+        if (spellBankScatter.w>1) {
+            // ONE, INV_SRC_ALPHA also allows pure emission with zero opacity.
+            float weight=spellBankScatter.w==3 && color.a>0?color.a:1.0;
+            float3 source=clamp(color.rgb/max(weight,1e-5),0,16);
+            float3 light=hdrDecode(source);
+            color.rgb=hdrEncode(hdrEmitterRadiance(light))*weight;
+        }
+    }
+    if (spellScatter.w==0) return color;
     const float depth=rcp(max(spellTau1.z+position.z*spellTau1.w,1e-6));
     const float2 extinction=spellExtinction(depth);
     if (extinction.x<1e-5) return color;
