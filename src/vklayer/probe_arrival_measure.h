@@ -10,6 +10,11 @@ struct ProbeArrivalTag {
     bool complete=false,distant=false;     // near window finished; publication carries new coarse probes
 };
 
+// A request for the same static probes takes over an unfinished measurement: it may find them all cached.
+inline ProbeArrivalTag continueArrival(const ProbeArrivalTag& unfinished,const ProbeArrivalTag& next,bool sameSolve){
+    return next.id&&sameSolve&&unfinished.id&&!unfinished.complete?unfinished:next;
+}
+
 // Render thread: feed it the tag of every publication that reaches the atlas.
 struct ProbeArrival {
     enum : unsigned {First=1,Complete=2,Distant=4,Abandoned=8};

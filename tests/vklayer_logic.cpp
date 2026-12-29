@@ -3002,6 +3002,18 @@ static void probeGiMeasurement(){
     tag={};tag.id=3;tag.solved=1;tag.complete=true;
     CHECK(a.consume(tag)==(ProbeArrival::First|ProbeArrival::Complete));
 
+    // An actor-only successor finds every probe cached, so it must finish its predecessor's measurement.
+    using nlvk::continueArrival;
+    nlvk::ProbeArrivalTag unfinished;unfinished.id=4;unfinished.startNs=40;unfinished.solved=3;
+    nlvk::ProbeArrivalTag next;next.id=5;next.startNs=50;
+    CHECK(a.consume(unfinished)==ProbeArrival::First);
+    tag=continueArrival(unfinished,next,true);
+    CHECK(tag.id==4&&tag.startNs==40&&tag.solved==3);
+    tag.complete=true;
+    CHECK(a.consume(tag)==ProbeArrival::Complete);
+    CHECK(continueArrival(unfinished,next,false).id==5);    // another window or lighting
+    CHECK(continueArrival(tag,next,true).id==5);            // predecessor already complete
+
 #ifdef NORTHLIGHT_PROBE_MEASURE
     using namespace NorthlightGI;
     BVH bvh;std::string error;

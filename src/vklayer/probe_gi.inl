@@ -7,15 +7,16 @@ namespace probegi {
 using V=NorthlightGI::Vec3;
 constexpr float Pi=3.14159265f,GeometryReuse=32.f;
 
-// NORTHLIGHT_GI_MEASURE=1 logs static first-hit cost and how long requested probes take to reach a frame.
+// NORTHLIGHT_VKLAYER_GI_MEASURE=1 logs static first-hit cost and how long requested probes take to reach a frame.
 bool measureEnabled(){
-    static const bool on=[]{const char* v=getenv("NORTHLIGHT_GI_MEASURE");return v&&!std::strcmp(v,"1");}();
+    static const bool on=[]{const char* v=getenv("NORTHLIGHT_VKLAYER_GI_MEASURE");return v&&!std::strcmp(v,"1");}();
     return on;
 }
 
 // Solver-thread state: geometry, the shared solve caches and the pool.
 struct Worker {
     unsigned cancellations=0,geometryReplacements=0;   // since the layer started
+    nlvk::ProbeGi::Request measured;                   // the last solved request, with its arrival tag as solved
     std::filesystem::path cacheRoot;
     NorthlightGI::SceneSourceCache sources;
     NorthlightGI::LocalSceneCache cache{NorthlightGI::LocalSceneCache::Limits{16u*1024u*1024u}};
@@ -147,7 +148,9 @@ bool solve(nlvk::ProbeGi& gi,Worker& w,const nlvk::ProbeGi::Request& r,std::atom
     }
     const auto origin=probeWindowOrigin(r.centre);
     unsigned validCount=0,newProbes=0;
-    nlvk::ProbeArrivalTag tag=r.measure;
+    nlvk::ProbeArrivalTag tag=nlvk::continueArrival(w.measured.measure,r.measure,r.sameSolve(w.measured));
+    // Keeps the tag for the successor on every exit.
+    const auto remember=[&]{if(r.measure.id){w.measured=r;w.measured.measure=tag;}};
     // The static atlas with the dynamic correction applied by the last completed `apply`; empty until then.
     nlvk::ProbeGi::Atlas corrected;
     bool haveCorrected=false;
@@ -212,7 +215,7 @@ bool solve(nlvk::ProbeGi& gi,Worker& w,const nlvk::ProbeGi::Request& r,std::atom
             if(!cached)++newProbes;
             if(valid){++validCount;if(!cached)++tag.solved;}
         });
-    if(cancelled){++w.cancellations;report("cancelled");publish(false,w.coarse.atlas(r.map));return true;}   // the caches keep what was solved
+    if(cancelled){++w.cancellations;report("cancelled");publish(false,w.coarse.atlas(r.map));remember();return true;}   // the caches keep what was solved
     report("static pass done");
     // The static pass is complete: solve the moving correction (D3D9's final apply). An actor change cancels it, not the static pass.
     corrected=w.probeCache.atlas();
@@ -224,10 +227,11 @@ bool solve(nlvk::ProbeGi& gi,Worker& w,const nlvk::ProbeGi::Request& r,std::atom
             return gi.stopping||(gi.pending&&(!gi.request.sameSolve(r)||gi.request.actorHash!=r.actorHash));
         },
         dynamicReused,dynamicSolved);
-    if(!applied){publish(false,w.coarse.atlas(r.map));return true;}   // the newer request solves the corrections it needs
+    if(!applied){publish(false,w.coarse.atlas(r.map));remember();return true;}   // the newer request solves the corrections it needs
     haveCorrected=true;
     w.detail.refine(r.camera,w.generation,r.map,w.pool.get(),w.geometry,w.prepared,r.rays,superseded,DetailProbeVolume::Count);
     tag.complete=true;
+    remember();
     publish(true,w.coarse.atlas(r.map));
     w.coarse.run(r.centre,r.geometryCentre,r.radius,w.geometry,w.prepared,r.rays,w.generation,r.map,superseded,
                  [&](auto atlas){tag.distant=true;publish(true,atlas);},[]{return uint32_t(GetTickCount());},

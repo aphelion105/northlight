@@ -217,6 +217,7 @@
       "test_forever_atmosphere.py",
       "test_probe_local_visibility.py",
       "test_probe_preflight.py",
+      "test_probe_first_hit_replay.py",
       "test_probe_relight_cache.py",
       "test_renderer_assets_native.py",
       "test_renderer_assets_dll.py",
