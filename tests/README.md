@@ -241,6 +241,7 @@ A test declares what it needs on one line within its first 30 lines:
 | `requires=patch-d-lamps` | a client whose lamp models carry native M2 lights (patch-D.mpq; stock lacks them): point `NORTHLIGHT_CLIENT` at one |
 | `requires=dll` | a built `renderer/frd9.dll` (build first) |
 | `requires=vulkan` | Windows with the Vulkan loader, a Vulkan device, and the headers and glslang that `scripts/build_vulkan_layer.py` finds; shares the job pool like any other test |
+| `requires=ray-query` | a Vulkan device with `VK_KHR_ray_query` (hardware ray tracing) |
 | `requires=backups`, `archive` | old renderer tarballs / the external archive, for differential tests |
 | `requires=duskwood` | One complete offline Duskwood session, as described above |
 | `requires=base` | `BASE=<pristine older renderer tree>` for a release gate |
@@ -401,6 +402,10 @@ Run the changed script alone first. After it passes, check that the groups still
 python scripts/run_tests.py --agent test_vklayer_gpu_water.py
 python scripts/run_tests.py --agent "test_vklayer_gpu*" test_vklayer_dynamic_depth.py
 ```
+
+[test_vklayer_probe_first_hit_gpu.py](test_vklayer_probe_first_hit_gpu.py) runs the optional indirect lighting
+ray query on its own device, without the layer or the shared build. It compares every hit with the CPU solver
+and reports batch timings.
 
 If a separate script is warranted, use the same `shared-build=vklayer_gpu_build.py` tag and requirements
 as its siblings, update discovery and register it in both `gpu_vulkan` and `vklayer` in `tests/suites.json`.

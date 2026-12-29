@@ -255,6 +255,8 @@ def probe(name):
         except SystemExit as e:
             return str(e)
         return None
+    if name == 'ray-query':
+        return vulkan_ray_query()
     if name == 'reshade-sdk':
         sdk = Path(os.environ.get('RESHADE_INCLUDE', fp.REPO / '.local/reshade-sdk-6.8.0/include'))
         return None if (sdk / 'reshade.hpp').is_file() else 'ReShade SDK headers not found: set RESHADE_INCLUDE or populate .local/reshade-sdk-6.8.0/include'
@@ -270,6 +272,45 @@ def probe(name):
     if name not in probes:
         return f'unknown requirement {name!r}'
     return found(probes[name])
+
+
+def vulkan_ray_query():
+    """None when some Vulkan device offers VK_KHR_ray_query."""
+    import ctypes
+    from ctypes import byref, c_char, c_char_p, c_uint32, c_void_p
+    missing = 'No Vulkan device here supports hardware ray queries (VK_KHR_ray_query)'
+    try:
+        vk = ctypes.WinDLL('vulkan-1.dll')
+    except (AttributeError, OSError):
+        return missing
+
+    class InstanceInfo(ctypes.Structure):
+        _fields_ = [('type', c_uint32), ('next', c_void_p), ('flags', c_uint32), ('app', c_void_p),
+                    ('layers', c_uint32), ('layer_names', c_void_p), ('extensions', c_uint32), ('extension_names', c_void_p)]
+
+    class Extension(ctypes.Structure):
+        _fields_ = [('name', c_char * 256), ('version', c_uint32)]
+
+    vk.vkEnumeratePhysicalDevices.argtypes = [c_void_p, c_void_p, c_void_p]
+    vk.vkEnumerateDeviceExtensionProperties.argtypes = [c_void_p, c_char_p, c_void_p, c_void_p]
+    vk.vkDestroyInstance.argtypes = [c_void_p, c_void_p]
+    instance = c_void_p()
+    if vk.vkCreateInstance(byref(InstanceInfo(type=1)), None, byref(instance)):
+        return missing
+    try:
+        count = c_uint32()
+        vk.vkEnumeratePhysicalDevices(instance, byref(count), None)
+        devices = (c_void_p * count.value)()
+        vk.vkEnumeratePhysicalDevices(instance, byref(count), devices)
+        for device in devices:
+            vk.vkEnumerateDeviceExtensionProperties(device, None, byref(count), None)
+            extensions = (Extension * count.value)()
+            vk.vkEnumerateDeviceExtensionProperties(device, None, byref(count), extensions)
+            if any(e.name == b'VK_KHR_ray_query' for e in extensions):
+                return None
+    finally:
+        vk.vkDestroyInstance(instance, None)
+    return missing
 
 
 def patch_d_lamps(client):

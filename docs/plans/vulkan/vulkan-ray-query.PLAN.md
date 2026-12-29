@@ -243,7 +243,7 @@ and override in `docs/x64-vulkan-layer.md`.
 
 ## Acceptance criteria
 
-- [ ] AC-1 — Steps 1–3 quantify the opportunity and verify equivalent first hits and lighting before changing game device creation.
+- [x] AC-1 — Steps 1–3 quantify the opportunity and verify equivalent first hits and lighting before changing game device creation.
 - [ ] AC-2 — Steps 2, 4–5 preserve CPU GI on unsupported GPUs, small batches, cache hits, unavailable results and recoverable RT failures.
 - [ ] AC-3 — Steps 2–5 leave other renderers, moving corrections, publication order and visual settings unchanged.
 - [ ] AC-4 — Steps 4–6 demonstrate successful startup, safe resource retirement and clean Vulkan validation through recreation and cancellation.
@@ -286,7 +286,7 @@ beside this plan when settled.
 
 - *Depends on* Group 2
 
-- [ ] **3.1 Add ray-query compute shader and standalone GPU verification fixture** — step 3
+- [x] **3.1 Add ray-query compute shader and standalone GPU verification fixture** — step 3
   - *Done when* `scripts/build_vulkan_layer.py` compiles `src/vklayer/probe_first_hit.comp` with a shader-scoped Vulkan 1.2 target, and the GPU fixture matches CPU hit decisions and lighting (including cutouts, ties, and `0.02f` boundary fallbacks) and reports 8/32/128/512-probe and recorded-workload timings.
   - *Satisfies* AC-1, AC-3
   - *Commit* `Add Vulkan ray-query shader and CPU comparison fixture`

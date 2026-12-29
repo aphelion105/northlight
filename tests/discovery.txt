@@ -743,6 +743,7 @@ test_vklayer_logic.py
 test_vklayer_manifest.py
 test_vklayer_menu_geometry.py
 test_vklayer_parity_inventory.py
+test_vklayer_probe_first_hit_gpu.py
 test_vklayer_probe_upload.py
 test_vklayer_probe_worker.py
 test_vklayer_projection_history.py

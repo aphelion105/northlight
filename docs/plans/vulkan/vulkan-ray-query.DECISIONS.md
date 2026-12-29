@@ -1,3 +1,9 @@
 - 1.2: the replay records its own requests from fixed positions on the real world cache, because task 1.1 logs counters only and no game-recorded requests exist.
 - 1.2: the user accepted the step 1 gate as passed. Ideal first hits cut completion 10-22% (15 runs, 48 rays, 3 bounces); only 7 of 14 cases beat CPU run variation, measured on a busy PC.
 - 2.1: supplied hits are complete `RayHit` values with a per-ray ready mask, so step 3 must rebuild the surface data before supplying them; a rejected ray is a cleared bit, and `ProbeFirstHitBatch` binds hits to a request and geometry revision.
+- 3.1: the fixture runs on its own Vulkan device, so it uses the build script and validation helper that `vklayer_gpu_harness.py` wraps but not the harness itself, which builds and stages the whole layer.
+- 3.1: the shader returns status, triangle and distance but no position within the triangle; the CPU repeats its own intersection test on that triangle, so an accepted hit is bit-identical to `BVH::trace`.
+- 3.1: the GPU index holds every triangle grown by .01 yd so an edge hit cannot go unseen, and thin triangles (height under 2% of length) sit in a second, non-opaque geometry whose rays always go to the CPU. The exact triangles gave wrong winners on edge-aimed rays.
+- 3.1: scenes built with `GIFastBVH=0` stay on the CPU as a whole, because the median tree itself misses surfaces that the GPU finds.
+- 3.1: known limit: a ray within about .001 radians of a triangle's plane that also grazes its edge can pick another triangle (6 of 8.4 million rays aimed at edges, 0 of 700,000 recorded solver rays); closing it needs extra geometry on every edge.
+- 3.1: added a `ray-query` test requirement to `run_tests.py`, so a machine without the hardware reports SKIP.

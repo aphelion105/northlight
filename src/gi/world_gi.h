@@ -327,6 +327,8 @@ struct ProbeFirstHits {
         return seed==key&&rays==count&&maxDistance==reach&&std::memcmp(&position,&p,sizeof position)==0;
     }
 };
+// The solver's own directions for one static probe's rays.
+void probeFirstHitDirections(uint32_t seed,unsigned rays,std::array<Vec3,64>& out);
 // Hits from another request or geometry revision must never reach a solve.
 struct ProbeFirstHitBatch {
     uint64_t request = 0, geometry = 0;
@@ -376,6 +378,18 @@ public:
     const WorldScene& scene() const { return scene_; }
     const std::vector<PieceReference>& pieces()const{return pieces_;}
     const WorldMaterial& material(size_t index)const;
+#ifdef NORTHLIGHT_PROBE_FIRST_HITS
+    // trace()'s answer when this triangle is known to win. False when trace() would reject the triangle
+    // or has to test its alpha. alwaysOpaque comes from opaqueMaterials().
+    bool surfaceHit(uint32_t triangle,Vec3 origin,Vec3 direction,float minDistance,float maxDistance,
+                    const std::vector<uint8_t>& alwaysOpaque,RayHit& hit)const;
+    // Per scene material: 1 when no texel can fail the alpha test.
+    std::vector<uint8_t> opaqueMaterials()const;
+    // The median tree (GIFastBVH=0) can miss surfaces at its unpadded boxes; the fast one cannot.
+    bool fast()const{return sah_;}
+    // False for the near-zero-area triangles the tree leaves out.
+    bool traceable(uint32_t triangle)const;
+#endif
     size_t triangleCount() const { return region_?regionTriangles_:order_.size(); }
     size_t fallbackTriangleCount()const{return region_?order_.size():0;}
     // Preorder boxes skip to 'end' on a miss. Leaves index global scene triangles,
