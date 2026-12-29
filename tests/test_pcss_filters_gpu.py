@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# northlight-test: requires=windows-gpu,zig
+# northlight-test: requires=windows-gpu,zig mutex=NorthlightOfflineGPU
 """PCSS contact/width and real local resolve state, on native D3D9 and DXVK."""
 import argparse,ctypes,hashlib,json,os,subprocess,sys
 from pathlib import Path

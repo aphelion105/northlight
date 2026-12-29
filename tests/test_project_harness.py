@@ -130,7 +130,8 @@ class ProjectHarness(unittest.TestCase):
 
     def invoke(self,*arguments):
         self.stdout=io.StringIO()
-        with contextlib.redirect_stdout(self.stdout),contextlib.redirect_stderr(io.StringIO()):
+        self.stderr=io.StringIO()
+        with contextlib.redirect_stdout(self.stdout),contextlib.redirect_stderr(self.stderr):
             return runner.main(['--no-nice','--output',str(self.output),*arguments])
 
     def report(self):
@@ -209,6 +210,60 @@ class ProjectHarness(unittest.TestCase):
         self.assertEqual(started,['test_sample.py','test_other.py'])
         self.assertEqual(set(json.loads((self.root/'out/test-durations.json').read_text())),{'test_sample.py','test_other.py'})
 
+    def test_new_prebuild_uses_the_previous_whole_test_cost_until_measured(self):
+        self.add_test('test_other.py')
+        calls = self.record_calls()
+        history = {'test_sample.py': 175, 'test_other.py': 5}
+        with mock.patch.object(runner, 'load_durations', return_value=history), \
+                mock.patch.dict(os.environ, NORTHLIGHT_FIXTURE_CACHE=str(self.root/'cache')):
+            self.assertEqual(self.invoke('-j', '1'), 0)
+        self.assertEqual([c[:2] for c in calls], [
+            ('test_sample.py', True), ('test_other.py', False), ('test_sample.py', False)])
+        calls.clear()
+        history['test_sample.py#build'] = 1
+        self.output = self.root/'out/next'
+        with mock.patch.object(runner, 'load_durations', return_value=history), \
+                mock.patch.dict(os.environ, NORTHLIGHT_FIXTURE_CACHE=str(self.root/'cache')):
+            self.assertEqual(self.invoke('-j', '1'), 0)
+        self.assertEqual([c[:2] for c in calls], [
+            ('test_other.py', False), ('test_sample.py', True), ('test_sample.py', False)])
+
+    def test_runner_reuses_only_its_own_file_inventory(self):
+        (self.root/'.git').touch()
+        nested = self.tests/'gpu'
+        nested.mkdir()
+        (nested/'new.py').touch()
+        runner.check_layout.git_files.return_value.extend(['tests/gpu/new.py', 'src/core/deleted.h'])
+        folders = [self.tests, nested, self.source.parent]
+        seen = []
+
+        def inspect(command, **kwargs):
+            with mock.patch.dict(os.environ, kwargs['env']), \
+                    mock.patch.object(fp.subprocess, 'run', side_effect=AssertionError('listed git again')):
+                seen.append(fp._list_dirs(folders))
+            return subprocess.CompletedProcess(command, 0)
+
+        self.run.side_effect = inspect
+        with mock.patch.dict(os.environ, NORTHLIGHT_TEST_INVENTORY='unrelated'):
+            self.assertEqual(self.invoke(), 0)
+        self.assertEqual(seen[0][self.source.parent], [Path('input.h')])
+        self.assertIn(Path('gpu/new.py'), seen[0][self.tests])
+        self.assertEqual(seen[0][nested], [Path('new.py')])
+        self.assertEqual(runner.check_layout.git_files.call_count, 2)  # independent final snapshot
+        inventory = Path(self.run.call_args.kwargs['env']['NORTHLIGHT_TEST_INVENTORY'])
+        self.assertFalse(inventory.exists())
+
+    def test_standalone_or_other_checkout_uses_its_own_git_files(self):
+        (self.root/'.git').touch()
+        other = self.root / 'foreign.json'
+        other.write_text(json.dumps({'root': str(self.root / 'elsewhere'), 'files': ['src/core/wrong.h']}))
+        listing = subprocess.CompletedProcess([], 0, b'src/core/input.h\0src/core/deleted.h\0')
+        for inventory in (other, self.root/'missing.json'):
+            with mock.patch.dict(os.environ, NORTHLIGHT_TEST_INVENTORY=str(inventory)), \
+                    mock.patch.object(fp.subprocess, 'run', return_value=listing) as git:
+                self.assertEqual(fp._list_dirs([self.source.parent]), {self.source.parent: [Path('input.h')]})
+                git.assert_called_once()
+
     def test_corrupt_duration_history_is_ignored(self):
         (self.root/'out').mkdir();(self.root/'out/test-durations.json').write_text('{broken')
         self.assertEqual(self.invoke('--strict'),0)
@@ -273,6 +328,41 @@ class ProjectHarness(unittest.TestCase):
         self.run.side_effect=run
         self.assertEqual(self.invoke('--suite','source',*arguments),0)
         return state['peak']
+
+    def test_pool_splits_compile_capacity_and_serial_releases_it(self):
+        self.add_test('test_other.py')
+        self.add_test('test_third.py')
+        calls = self.record_calls()
+        with mock.patch.object(runner.os, 'cpu_count', return_value=8), \
+                mock.patch.dict(os.environ, NORTHLIGHT_FIXTURE_CACHE=str(self.root/'cache')):
+            self.assertEqual(self.invoke('-j', '2'), 0)
+        self.assertEqual(len(calls), 4)
+        self.assertEqual([env.get('NORTHLIGHT_TEST_COMPILE_JOBS') for _, _, env in calls],
+                         ['4', '4', '4', None])
+
+    def test_mutex_users_do_not_overlap_or_block_independent_work(self):
+        tag = '# northlight-test: mutex=OfflineGPU\n'
+        self.test.write_text(tag)
+        self.add_test('test_second.py', tag)
+        self.add_test('test_unrelated.py', '# northlight-test: mutex=Other\n')
+        independent = threading.Event()
+        finished = threading.Event()
+        def run(command, **kwargs):
+            path = Path(command[-1])
+            if path == self.test:
+                self.assertTrue(independent.wait(timeout=3))
+                finished.set()
+                return subprocess.CompletedProcess(command, 1)
+            if path.name == 'test_second.py':
+                self.assertTrue(finished.is_set())
+            else:
+                independent.set()
+            return subprocess.CompletedProcess(command, 0)
+        self.run.side_effect = run
+        self.assertEqual(self.invoke('-j', '2'), 1)
+        self.assertEqual({name: row['status'] for name, row in self.report()['tests'].items()}, {
+            'test_sample.py': 'FAIL', 'test_second.py': 'PASS', 'test_unrelated.py': 'PASS'})
+        self.assertEqual(self.run.call_count, 3)
 
     def test_blocked_consumer_does_not_hold_a_worker(self):
         builder = self.tests / 'shared.py'
@@ -459,6 +549,13 @@ class ProjectHarness(unittest.TestCase):
         self.assertEqual(self.report()['status'],'STALE')
         self.assertEqual(self.report()['changed_inputs'],['src/core/input.h'])
 
+    def test_inventory_drift_detects_removal_of_already_missing_tracked_file(self):
+        names = runner.check_layout.git_files.return_value
+        runner.check_layout.git_files.side_effect = [names + ['src/core/removed.h'], names]
+        self.assertEqual(self.invoke('--strict'), 1)
+        self.assertEqual(self.report()['status'], 'STALE')
+        self.assertEqual(self.report()['changed_inputs'], ['src/core/removed.h'])
+
     def test_head_drift_invalidates_unchanged_file_hashes(self):
         with mock.patch.object(runner,'git_state',side_effect=[{'commit':'abc'},{'commit':'def'}]):
             self.assertEqual(self.invoke('--strict'),1)
@@ -585,6 +682,9 @@ class ProjectHarness(unittest.TestCase):
             runner.os.environ.pop('NORTHLIGHT_FIXTURE_CACHE',None)
             self.assertEqual(self.invoke('--suite','source','-j','2'),0)
         serial=events.index(('start','test_sample.py',False))
+        phases = self.report()['phase_seconds']
+        self.assertGreaterEqual(phases['parallel'], .19)
+        self.assertGreaterEqual(phases['serial'], .19)
         self.assertEqual(events[serial+1:],[('end','test_sample.py',False)])
         self.assertEqual(sorted(e[:2]+(e[2],) for e in events[:serial]),sorted(
             [('end','test_sample.py',True),('end','test_other.py',False),('start','test_sample.py',True),('start','test_other.py',False)]))
@@ -669,6 +769,13 @@ class ProjectHarness(unittest.TestCase):
         lines = self.stdout.getvalue().splitlines()
         self.assertEqual(len(lines), 1)
         self.assertRegex(lines[0], r'^PASS: PASS=2 in \d+m \d\ds \(.*results\.json\)$')
+
+    def test_agent_heartbeat_keeps_summary_on_stdout(self):
+        self.run.side_effect = lambda command, **kwargs: (time.sleep(.25), subprocess.CompletedProcess([], 0))[1]
+        with mock.patch.object(runner, 'HEARTBEAT_SECONDS', .03):
+            self.assertEqual(self.invoke('--agent', '--heartbeat'), 0)
+        self.assertIn('0/1 finished, 1 running, oldest test_sample.py', self.stderr.getvalue())
+        self.assertEqual(len(self.stdout.getvalue().splitlines()), 1)
 
     def test_agent_mode_reports_non_passing_tests_with_log_paths(self):
         self.add_test('test_fail.py')
@@ -1037,6 +1144,16 @@ class FixtureBuild(unittest.TestCase):
         self.assertEqual(len(compiles), 1)
         self.assertIn('H2', exe.read_text())
         self.assertEqual(self.build(sources=('a.cpp',))[1], [])
+
+    def test_parallel_suite_caps_fixture_compilers_without_dropping_sources(self):
+        for name in ('c.cpp', 'd.cpp'):
+            (self.src / name).write_text(name)
+        with mock.patch.dict(os.environ, NORTHLIGHT_TEST_COMPILE_JOBS='2'), \
+                mock.patch.object(fp, 'ThreadPoolExecutor', wraps=fp.ThreadPoolExecutor) as pool:
+            exe, compiles = self.build(sources=('a.cpp', 'b.cpp', 'c.cpp', 'd.cpp'))
+        pool.assert_called_once_with(max_workers=2)
+        self.assertEqual(len(compiles), 4)
+        self.assertEqual(exe.read_text().split('|')[1:], ['B', 'c.cpp', 'd.cpp'])
 
     def test_sources_compile_concurrently(self):
         both_running = threading.Barrier(2, timeout=5)   # a serial build never gets two compiles here

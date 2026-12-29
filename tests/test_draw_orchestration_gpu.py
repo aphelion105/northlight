@@ -1,4 +1,4 @@
-# northlight-test: requires=windows-gpu,zig,client timing
+# northlight-test: requires=windows-gpu,zig,client timing prebuild slow
 """Actual Device all-off/active draw gates, frozen/current x86 submit costs and native pixels."""
 from pathlib import Path
 import argparse,hashlib,json,os,re,statistics,subprocess,sys
@@ -9,9 +9,12 @@ p=argparse.ArgumentParser(__doc__);p.add_argument('--output',type=Path);p.add_ar
 if a.output is None:
     a.output = fp.output_dir() / 'run'
 assert 1<=a.pairs<=8
-out=a.output.resolve();out.mkdir(parents=True,exist_ok=True);backend=(a.backend or fp.client_root()/'renderer-backends/dxvk/dxvk_d3d9.dll').resolve()
+out=a.output.resolve();out.mkdir(parents=True,exist_ok=True)
 sources=['world_gi.cpp','world_mesh_plan.cpp','static_shadow_scene.cpp','settings_overlay.cpp','settings_panel.cpp','imgui.cpp','imgui_draw.cpp','imgui_tables.cpp','imgui_widgets.cpp','imgui_impl_dx9.cpp']
-sha=lambda p:hashlib.sha256(p.read_bytes()).hexdigest();inputs={str(f):sha(f) for f in [*fp.SRC.rglob('*.h'),*fp.SRC.rglob('*.inl'),*fp.SRC.rglob('*.cpp'),fp.TESTS/'pipeline_all_off_gpu.cpp',Path(__file__),backend]}
+sha=lambda p:hashlib.sha256(p.read_bytes()).hexdigest();inputs={str(f):sha(f) for f in [*fp.SRC.rglob('*.h'),*fp.SRC.rglob('*.inl'),*fp.SRC.rglob('*.cpp'),fp.TESTS/'pipeline_all_off_gpu.cpp',Path(__file__)]}
+if not fp.build_only():
+    backend=(a.backend or fp.client_root()/'renderer-backends/dxvk/dxvk_d3d9.dll').resolve()
+    inputs[str(backend)]=sha(backend)
 frozen = HistoricalHeaders(out, a.reference, sources=True)
 # Use one driver for both renderers, omitting only switches absent from
 # the old Quality structure. The frozen draw implementation stays intact.
@@ -42,6 +45,7 @@ for mode in ['reference','current']:
  fp.build_fixture([fp.zig(),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec','-DNORTHLIGHT_COMPARE_DRAW_ROUTES','-DIMGUI_USER_CONFIG="northlight_imconfig.h"',*includes,'-I'+str(fp.TESTS),source,*[root/fp.src(s).relative_to(ROOT) for s in sources],'-luser32','-luuid','-o',out/(mode+'.exe')],
      env=env,log=out/('compile-'+mode+'.log'),timeout=600)
  runs.append(dict(label='compile-'+mode,exit_code=0))
+fp.build_only_done()
 for pair in range(a.pairs):
  for mode in (['reference','current'] if pair%2==0 else ['current','reference']):
   settings=out/(mode+'-'+str(pair));settings.mkdir(exist_ok=True);(settings/'northlight-renderer.ini').write_text('[Renderer]\nSettingsOverlay=0\nExperimentalHDR=0\n[Quality]\nDiagnostics=0\nRenderProfile=0\n',encoding='utf-8')

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# northlight-test: requires=windows-gpu,zig
+# northlight-test: requires=windows-gpu,zig mutex=NorthlightOfflineGPU
 """Exact ambient fog GPU comparison; authored field/depth fixture, no client required."""
 from pathlib import Path
 import argparse,ctypes,importlib.util,json,os,struct,subprocess,sys

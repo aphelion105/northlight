@@ -1,22 +1,25 @@
-# northlight-test: requires=windows-gpu,zig,client timing
+# northlight-test: requires=windows-gpu,zig,client timing prebuild
 """Actual material pose producer -> normal capture, old/new policy in one executable."""
 from pathlib import Path
 import argparse,hashlib,json,os,shutil,subprocess,sys
 ROOT=Path(__file__).resolve().parents[1];sys.path[:0]=[str(ROOT),str(ROOT/'tests')]
 import northlight_paths as fp
-from fixture_inputs import default_d3d9
-fp.use_source_modules()
-import client_fixtures
-from world_scene_builder import Assets
-from extract_signatures import variants
-from windows_gpu_guard import processes
+if not fp.build_only():
+    from fixture_inputs import default_d3d9
+    fp.use_source_modules()
+    import client_fixtures
+    from world_scene_builder import Assets
+    from extract_signatures import variants
+    from windows_gpu_guard import processes
 p=argparse.ArgumentParser(__doc__);p.add_argument('--output',type=Path);p.add_argument('--backend',type=Path,action='append');p.add_argument('--benchmark',action='store_true');p.add_argument('--range-shortcut',action='store_true',help='Compare r107 range publication/query with the shortcut; handoff stays enabled in both policies.');p.add_argument('--source-budget',action='store_true',help='Compare repeated-source CPU charging with separate warm consumers and disabled GPU residency.');p.add_argument('--indexed',action='store_true',help='Use indexed geometry in the source-budget fixture.');p.add_argument('--source-pattern',choices=['repeat','pairs','interleaved'],default='repeat');p.add_argument('--budget-negative-control',action='store_true');p.add_argument('--residency',choices=['disabled','warm'],default='disabled');a=p.parse_args()
 if a.output is None:
     a.output = fp.output_dir() / 'run'
-if a.backend is None:
+if not fp.build_only() and a.backend is None:
     a.backend = [default_d3d9()]
 assert a.residency=='disabled' or a.source_budget;assert (a.source_pattern=='repeat' and not a.budget_negative_control) or a.source_budget;assert not (a.range_shortcut and a.source_budget);assert not a.indexed or a.source_budget
-games=[p for p in processes() if p['name'].lower().startswith('wow')];out=a.output.resolve();out.mkdir(exist_ok=True,parents=True);overlay=out/'overlay';overlay.mkdir(exist_ok=True)
+if not fp.build_only():
+    games=[p for p in processes() if p['name'].lower().startswith('wow')]
+out=a.output.resolve();out.mkdir(exist_ok=True,parents=True);overlay=out/'overlay';overlay.mkdir(exist_ok=True)
 source=fp.src('auto_displacement_renderer.h').read_text();marker='if(!reusePose&&(view.low[2]>48.f||view.high[2]<-48.f))publishPose(view);';assert source.count(marker)==1
 source=source.replace('class NorthlightAutoDisplacement {','extern bool northlightLocalPoseHandoff;\nclass NorthlightAutoDisplacement {',1).replace(marker,'if(northlightLocalPoseHandoff&&!reusePose&&(view.low[2]>48.f||view.high[2]<-48.f))publishPose(view);');(overlay/'auto_displacement_renderer.h').write_bytes(source.encode())
 cpp=ROOT/'tests/material_pose_handoff_gpu.cpp'
@@ -84,14 +87,16 @@ public:
     text=text[:where]+"""        NorthlightDrawSnapshot::Ref<IDirect3DTexture9> nativeWhite;ok(d->CreateTexture(1,1,1,0,D3DFMT_A8R8G8B8,D3DPOOL_MANAGED,nativeWhite.out(),nullptr));D3DLOCKED_RECT white{};ok(nativeWhite->LockRect(0,&white,nullptr,0));*static_cast<DWORD*>(white.pBits)=0xffb0a080;ok(nativeWhite->UnlockRect(0));ok(d->SetTexture(0,nativeWhite.p));const float nativeFog[]={.12f,.16f,.2f,1};ok(d->SetPixelShaderConstantF(2,nativeFog,1));
 """+text[where:]
     cpp=out/'source-budget-gpu.cpp';cpp.write_text(text,encoding='utf-8',newline='\n')
-shader=out/'body-vs.bin';shutil.copyfile(client_fixtures.four_bone_body_vs3(),shader)
-pixel=out/'native-ps.bin';assets=Assets()
-try:pixel.write_bytes(next(code for index,_,code in variants(assets.read('shaders\\pixel\\ps_3_0\\combiners_opaque.bls')) if index==0))
-finally:assets.close()
-inputs={str(f):hashlib.sha256(f.read_bytes()).hexdigest() for f in [*fp.SRC.rglob('*.h'),*fp.SRC.rglob('*.inl'),ROOT/'tests/model_normals_gpu.cpp',*sorted((ROOT/'tests').glob('model_normal_*.inc')),ROOT/'tests/material_pose_handoff_gpu.cpp',Path(__file__).resolve(),*overlay.glob('*.h'),cpp,shader,pixel]}
+if not fp.build_only():
+    shader=out/'body-vs.bin';shutil.copyfile(client_fixtures.four_bone_body_vs3(),shader)
+    pixel=out/'native-ps.bin';assets=Assets()
+    try:pixel.write_bytes(next(code for index,_,code in variants(assets.read('shaders\\pixel\\ps_3_0\\combiners_opaque.bls')) if index==0))
+    finally:assets.close()
+    inputs={str(f):hashlib.sha256(f.read_bytes()).hexdigest() for f in [*fp.SRC.rglob('*.h'),*fp.SRC.rglob('*.inl'),ROOT/'tests/model_normals_gpu.cpp',*sorted((ROOT/'tests').glob('model_normal_*.inc')),ROOT/'tests/material_pose_handoff_gpu.cpp',Path(__file__).resolve(),*overlay.glob('*.h'),cpp,shader,pixel]}
 exe=out/'pose-handoff.exe';command=[fp.zig(),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-std=c++17','-Wno-return-type','-Wno-microsoft-exception-spec','-I',overlay,'-I'+str(ROOT/'tests'),*fp.test_include_flags(),cpp,fp.src('world_gi.cpp'),'-luser32','-luuid','-o',exe]
 env={**fp.zig_env(),'DISABLE_VULKAN_OBS_CAPTURE':'1','DXVK_LOG_PATH':str(out),'PYTHONUTF8':'1'}
-with (out/'compile.log').open('w') as log:subprocess.run(list(map(str,command)),stdout=log,stderr=subprocess.STDOUT,check=True,env=env,timeout=300)
+fp.build_fixture(command,env=env,log=out/'compile.log',timeout=300)
+fp.build_only_done()
 results=[]
 for index,backend in enumerate(a.backend):
     processes();r=subprocess.run([str(exe),str(backend.resolve()),str(shader),str(pixel),*(['timing'] if a.benchmark else [])],env=env,cwd=ROOT,capture_output=True,timeout=180)

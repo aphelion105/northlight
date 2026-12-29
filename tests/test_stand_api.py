@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# northlight-test: requires=windows-exe,zig,client
+# northlight-test: requires=windows-exe,zig,client slow
 """Load the dedicated x86 DLL in a private CPU host; never create a graphics device."""
 import argparse
 import hashlib
@@ -43,8 +43,8 @@ def main():
     paths=[Path(__file__),Path(fp.__file__),fp.TESTS/'test_stand_api.cpp',args.dll.resolve(),args.client.resolve(),fp.zig(),
            fp.src('snapshot_archive.h'),fp.src('snapshot_store.h'),fp.src('client_code_observation.h'),fp.src('client_image.h')]
     before={str(p.resolve()):sha(p) for p in paths};records=[]
-    env=os.environ.copy()
-    for key in ('TEMP','TMP','ZIG_LOCAL_CACHE_DIR','ZIG_GLOBAL_CACHE_DIR'):
+    env=fp.zig_env()
+    for key in ('TEMP','TMP','ZIG_LOCAL_CACHE_DIR'):
         path=args.output/key.lower();path.mkdir();env[key]=str(path.resolve())
     private_dll=args.output/'subject.dll';shutil.copyfile(args.dll,private_dll)
     assert sha(private_dll)==before[str(args.dll.resolve())]

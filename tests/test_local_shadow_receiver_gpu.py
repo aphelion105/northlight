@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# northlight-test: requires=windows-gpu,zig
+# northlight-test: requires=windows-gpu,zig mutex=NorthlightOfflineGPU
 """Self-shadow stripes, grazing receivers and real blockers on all cube faces."""
 import argparse,ctypes,hashlib,importlib.util,json,os,subprocess,sys,time
 from pathlib import Path

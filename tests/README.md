@@ -101,6 +101,7 @@ selection.
 python3 scripts/run_tests.py                     # all discovered tests, in parallel (max(4, cpus/2) jobs; -j N to change), nice 15
 python3 scripts/run_tests.py --require client    # a missing client FAILs instead of SKIPping
 python3 scripts/run_tests.py --agent             # compact output for AI agents (non-passing tests and summary)
+python3 scripts/run_tests.py --agent --heartbeat # progress on stderr once a minute, compact summary on stdout
 python3 scripts/run_tests.py --record 0.3.158    # unique runs under renderer/records/validation-0.3.158/
 ```
 
@@ -119,6 +120,9 @@ named; `verify_packages.py` checks the zips `renderer/build_packages.py` wrote.
 
 Each build checks the content of its inputs, even when a generator preserves the
 file sizes and timestamps. Compiles within one build share header digests.
+Child scripts use the initial inventory for source lookup within this checkout.
+The final check lists files and hashes their contents again. Any change to the
+inventory, file contents or commit marks the run stale.
 
 Most Zig GPU test fixtures compile through `fp.build_fixture(command, env=, log=, timeout=)`
 (`northlight_paths.py`). It compiles each source to an object (`-c -MD`) and links with the original
@@ -134,8 +138,12 @@ The Python MPQ reader opens archives without StormLib's eager listfile index. Na
 use the archive hash table. Tests that enumerate names still read the listfile explicitly, and
 archive creation and the order used to select client assets are unchanged.
 
-Tests waiting for a shared build leave workers free for independent tests. Timing measurements still
-run alone. The Vulkan GPU suite builds both layer variants in parallel, generates shaders once, and
+Tests waiting for a shared build or the same named mutex leave workers free
+for independent tests. The runner divides the logical CPU count among parallel
+scripts for multi-source fixture builds, allowing at least two concurrent
+compiles when there are two or more sources. Standalone builds and serial timing
+runs retain their normal compiler concurrency. Timing measurements still run
+alone. The Vulkan GPU suite builds both layer variants in parallel, generates shaders once, and
 shares the immutable layer DLL by hard link when the filesystem supports it. Each scene keeps its
 own writable files. On D3D11 the GPU build uses up to eight parallel jobs with Ninja when available
 and falls back to NMake. Existing CMake trees retain their generator.
@@ -148,7 +156,11 @@ for the same checkout, runner input digest and build environment. CMake configur
 target on every invocation. All hardware checks run again, including on a cache hit. To clear the
 cache, delete `out/fixture-cache`.
 
-`results.json` records per test `build_seconds` (compile time of this test's fixtures, both phases),
+`results.json` records wall time for the worker pool and the isolated timing
+phase in `phase_seconds.parallel` and `phase_seconds.serial`. Overall `seconds`
+also includes setup and the final input checks.
+
+Each test records `build_seconds` (compile time of this test's fixtures, both phases),
 `fixture_cache_hits` and `fixture_cache_misses`. For a prebuilt `timing` test `seconds` is the serial
 run only; `out/test-durations.json` keeps `<test>#build` for the build phase. Each call also appends
 to `<test output folder>/fixture-builds.jsonl` (commands run, hits, misses, seconds).
@@ -179,7 +191,8 @@ A test declares what it needs on one line within its first 30 lines:
 | `timing` | CPU-time budgets: the test runs alone after the others, whatever `-j` says |
 | `shared-build=<script.py>` | Run a helper from `tests/` once in the job pool. Consumers get its completed output directory in `NORTHLIGHT_TEST_SHARED_BUILD` and must copy any mutable files into their own `fp.output_dir()`. A failed build fails all its consumers. |
 | `prebuild` | only with `timing`: the runner builds the test's fixtures earlier, in the parallel pool, by running the script with `NORTHLIGHT_TEST_BUILD_ONLY=1`. The script builds through `fp.build_fixture(...)` and calls `fp.build_only_done()` after its last build, before touching any device, client or timer; the measurement then runs alone and finds every object cached. A build failure FAILs the test without its serial run. With `NORTHLIGHT_FIXTURE_CACHE=0` there is no build phase |
-| `slow` | started first until the runner has a recorded duration for it |
+| `mutex=<name>` | Queue tests that need the same exclusive resource one at a time within this run. Keep each script's own system mutex for protection across separate invocations. |
+| `slow` | Start early on a cold run. A new prebuild uses the previous whole-test time until it has a measured build duration. |
 | `manual` | needs arguments; runs only when named (`affected_tests.py --run` leaves it out) |
 | `known-fail=<reason>` | last on the line; fails at the current version for a known reason (listed in [KNOWN_FAILURES.md](KNOWN_FAILURES.md)): still runs, reported XFAIL (XPASS if it passes, then remove the tag), does not fail the run |
 
