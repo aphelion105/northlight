@@ -141,6 +141,34 @@ for host in (panel, reshade):
     check('settings_index_catalog.h' in host and 'settings_index_ui.h' in host and 'Index::body(' in host and 'Index::pinButton(' in host,
           'Both ImGui hosts must use the shared Index layout and pins')
 
+# Every user-facing interactive widget (outside generic helper bodies whose callers attach tooltips)
+# must have hover description text.
+_WIDGET_RE = re.compile(
+    r'ImGui::(Button|SmallButton|InvisibleButton|Checkbox|CheckboxFlags|RadioButton|SliderFloat|SliderInt|'
+    r'DragFloat|DragInt|InputText|InputTextWithHint|InputFloat|InputInt|Combo|BeginCombo|Selectable|'
+    r'ColorEdit3|ColorEdit4|ColorButton|CollapsingHeader|TreeNode|TreeNodeEx|ArrowButton)\s*\('
+)
+_HOVER_RE = re.compile(r'SetTooltip|BeginTooltip|IsItemHovered|Index::hint|NorthlightIndex::hint|\bhint\(|interact\(|controlTooltip\(|carriedTip\(')
+_UI_HELPER_FILES = {
+    'settings_index_ui.h': {'choiceButton', 'Sliders', 'saveButton'},
+    'settings_panel.cpp': {'void control(const Field& f)'},
+}
+for ui_name in ('settings_index_ui.h', 'performance_monitor_ui.h', 'performance_family_ui.h',
+                'd3d11_settings.h', 'settings_panel.cpp', 'layer_settings.inl'):
+    ui_lines = uncomment(fp.src(ui_name).read_text(encoding='utf-8')).splitlines()
+    skip_markers = _UI_HELPER_FILES.get(ui_name, set())
+    for idx, line in enumerate(ui_lines):
+        if not _WIDGET_RE.search(line):
+            continue
+        window = '\n'.join(ui_lines[max(0, idx - 1):min(len(ui_lines), idx + 18)])
+        if _HOVER_RE.search(window):
+            continue
+        # Generic widget helpers attach tooltips at every call site.
+        context = '\n'.join(ui_lines[max(0, idx - 70):idx + 1])
+        if any(m in context for m in skip_markers):
+            continue
+        check(False, f'{ui_name}:{idx + 1}: interactive widget without hover description: {line.strip()[:80]}')
+
 # The embedded font: generated header present and loaded first; its licence ships.
 font_header = fp.GENERATED / 'overlay_font_roboto.h'
 check(font_header.is_file() and 'RobotoMediumCompressed' in font_header.read_text()[:2000], 'src/generated/overlay_font_roboto.h (scripts/generate_overlay_font.py)')

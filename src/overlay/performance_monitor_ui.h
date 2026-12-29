@@ -44,8 +44,10 @@ struct MonitorPanel {
         constexpr auto label="Show compact HUD while settings are closed (this session)";
         const float desired=ImGui::CalcTextSize(label).x+ImGui::GetFrameHeight()+ImGui::GetStyle().ItemInnerSpacing.x;
         ImGui::Checkbox(width<desired?"Show compact HUD":label,&hud);
+        NorthlightIndex::hint("Keep a compact performance overlay visible while the settings window is closed.");
         if(width>desired+ImGui::CalcTextSize("Reset samples").x+ImGui::GetFrameHeight())ImGui::SameLine();
         if(ImGui::Button("Reset samples"))resetSamples();
+        NorthlightIndex::hint("Clear frame time history, FPS lows and per-family peak timings.");
         contents(false,scale,advanced,mode);
     }
     void frameGraph(bool compact,float scale){
@@ -118,26 +120,43 @@ struct MonitorPanel {
             row("GPU",good,summary[0]);
             if(ImGui::IsItemHovered())ImGui::SetTooltip("Graphics load, temperature (C), power (W). -- means the driver does not expose this sensor.");
             row(boardMemory?"VRAM":"VRAM game",good,summary[1]);
-            row("CPU",NorthlightIndex::Ice,summary[2]);row("RAM",NorthlightIndex::Muted,summary[3]);
-            row("FPS",NorthlightIndex::Text,summary[4]);row("Frame",NorthlightIndex::Muted,summary[5]);ImGui::EndTable();
+            if(ImGui::IsItemHovered())ImGui::SetTooltip("%s",boardMemory?"Dedicated GPU memory used / total and current GPU clock (MHz).":"Local GPU memory used by this process / OS budget and current GPU clock (MHz).");
+            row("CPU",NorthlightIndex::Ice,summary[2]);
+            if(ImGui::IsItemHovered())ImGui::SetTooltip("Total system CPU usage and this game process's CPU usage.");
+            row("RAM",NorthlightIndex::Muted,summary[3]);
+            if(ImGui::IsItemHovered())ImGui::SetTooltip("System memory used / total and this game process's memory usage.");
+            row("FPS",NorthlightIndex::Text,summary[4]);
+            if(ImGui::IsItemHovered())ImGui::SetTooltip("Current frames per second over the last 250 ms, plus 1%% and 0.1%% slow-frame lows.");
+            row("Frame",NorthlightIndex::Muted,summary[5]);
+            if(ImGui::IsItemHovered())ImGui::SetTooltip("Mean and maximum frame interval in milliseconds across eligible samples.");
+            ImGui::EndTable();
         }
         frameGraph(compact,scale);
         if(ImGui::BeginTable("monitor-work",2,ImGuiTableFlags_SizingStretchProp)){
             ImGui::TableSetupColumn("label",ImGuiTableColumnFlags_WidthStretch,1.45f);ImGui::TableSetupColumn("value",ImGuiTableColumnFlags_WidthStretch);
             row("Effects CPU",NorthlightIndex::Text,metric(frameFresh?timing.frame.effectsCpuMs:-1," ms",2));
+            if(ImGui::IsItemHovered())ImGui::SetTooltip("Host CPU time spent preparing and submitting Northlight effects each frame.");
             auto gpu=metric(frameFresh?timing.frame.effectsGpuMs:-1," ms",2);
             if(frameFresh&&timing.frame.effectsGpuPartial)gpu+=" (Partial)";
             row(!interval?"GPU pass time (sum)":"Effects GPU interval",NorthlightIndex::Text,gpu);
-            if(!interval&&ImGui::IsItemHovered())
-                ImGui::SetTooltip("Pass timings can overlap. Partial samples omit some passes.");
+            if(ImGui::IsItemHovered())
+                ImGui::SetTooltip("%s",!interval?"Sum of measured Northlight GPU pass durations. Pass timings can overlap; partial samples omit some passes.":"GPU interval covering Northlight effects. Can include idle gaps between passes.");
             if(interval){
                 row("EVENT GPU wait",NorthlightIndex::Text,metric(frameFresh?timing.frame.eventWaitMs:-1," ms",2));
+                if(ImGui::IsItemHovered())ImGui::SetTooltip("Time spent waiting on GPU completion events.");
                 row("Render queue idle",NorthlightIndex::Text,metric(frameFresh?timing.frame.queueIdleMs:-1," ms",2));
+                if(ImGui::IsItemHovered())ImGui::SetTooltip("Time the render submission thread waited for new commands.");
             }
             row("Window",NorthlightIndex::Muted,fresh?std::to_string(hardware.windowWidth)+"x"+std::to_string(hardware.windowHeight):"--");
+            if(ImGui::IsItemHovered())ImGui::SetTooltip("Current game client window dimensions in pixels.");
             row("Scene target",NorthlightIndex::Muted,frameFresh&&timing.frame.sceneWidth?std::to_string(timing.frame.sceneWidth)+"x"+std::to_string(timing.frame.sceneHeight):"--");
+            if(ImGui::IsItemHovered())ImGui::SetTooltip("Internal world scene render target resolution.");
             const auto size=ImGui::GetIO().DisplaySize;row("Output",NorthlightIndex::Muted,std::to_string(unsigned(size.x))+"x"+std::to_string(unsigned(size.y)));
-            if(interval)row("D3D presentation",NorthlightIndex::Muted,presentation);
+            if(ImGui::IsItemHovered())ImGui::SetTooltip("Final presented display resolution.");
+            if(interval){
+                row("D3D presentation",NorthlightIndex::Muted,presentation);
+                if(ImGui::IsItemHovered())ImGui::SetTooltip("Active Direct3D swapchain presentation mode.");
+            }
             ImGui::EndTable();
         }
         if(compact)familyPanel.observe(timing.frame,frameFresh);

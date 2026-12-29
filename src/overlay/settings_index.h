@@ -17,16 +17,25 @@ struct PageInfo {
     const char* group;
     const char* quality;
     const char* aliases;
+    const char* description;
 };
 inline constexpr PageInfo Pages[]={
-    {Page::Overview,"Overview","",nullptr,"presets quick toggles pinned favourites favorites"},
-    {Page::Lighting,"Light & shadows","Scene","lighting","lighting shadows ambient occlusion"},
-    {Page::Atmosphere,"Sky & weather","Scene","atmosphere","sky celestial weather atmosphere fog regional appearance"},
-    {Page::Water,"Surfaces & water","Scene","materials","materials water tideglass"},
-    {Page::Grading,"Colour & effects","Scene","spells","color grading spells names"},
-    {Page::Renderer,"Display & engine","System","rendering","renderer HDR performance"},
-    {Page::Performance,"Performance","System",nullptr,"monitor"},
-    {Page::Diagnostics,"Diagnostics","System","diagnostics",""}
+    {Page::Overview,"Overview","",nullptr,"presets quick toggles pinned favourites favorites",
+        "Quality and appearance presets, quick toggles and pinned settings."},
+    {Page::Lighting,"Light & shadows","Scene","lighting","lighting shadows ambient occlusion",
+        "Global illumination, ambient occlusion, directional and local light shadows."},
+    {Page::Atmosphere,"Sky & weather","Scene","atmosphere","sky celestial weather atmosphere fog regional appearance",
+        "Sky style, clouds, weather, fog, haze and regional atmosphere."},
+    {Page::Water,"Surfaces & water","Scene","materials","materials water tideglass",
+        "Tideglass water, reflections, puddles, heat shimmer and material detail."},
+    {Page::Grading,"Colour & effects","Scene","spells","color grading spells names",
+        "Tone curves, colour ranges, spell protection and unit name masking."},
+    {Page::Renderer,"Display & engine","System","rendering","renderer HDR performance",
+        "Graphics backend, HDR display output, draw distance and engine threading."},
+    {Page::Performance,"Performance","System",nullptr,"monitor",
+        "Live frame times, hardware telemetry and per-family effect cost."},
+    {Page::Diagnostics,"Diagnostics","System","diagnostics","",
+        "Diagnostic captures, logging and renderer debugging tools."}
 };
 using Mask=std::uint32_t;
 inline constexpr Mask bit(Page page){return Mask{1}<<unsigned(page);}

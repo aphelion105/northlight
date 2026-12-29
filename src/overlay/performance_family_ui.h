@@ -15,6 +15,7 @@ inline void drawFamilyPanel(FamilyPanel& panel,const Frame& frame,bool fresh=tru
         ImGui::TableNextRow();
         ImGui::TableSetColumnIndex(0);
         show=ImGui::CollapsingHeader("Cost by family",ImGuiTreeNodeFlags_DefaultOpen);
+        if(ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))ImGui::SetTooltip("Show or hide GPU and CPU timing breakdown grouped by effect family.");
         ImGui::TableSetColumnIndex(1);
         ImGui::BeginDisabled(!panel.hasMax);
         if(ImGui::Button("Reset##family-max"))panel.reset();
@@ -64,7 +65,8 @@ inline void drawFamilyPanel(FamilyPanel& panel,const Frame& frame,bool fresh=tru
             "Local lights","GI","Materials","Weather","Tideglass","HDR","Settings","Other"};
         static_assert(sizeof(shortNames)/sizeof(*shortNames)==FamilyCostCount);
         const bool open=ImGui::TreeNodeEx(narrow?shortNames[i]:familyName(family),flags);
-        if(ImGui::IsItemHovered())ImGui::SetTooltip("%s",familyName(family));
+        if(ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
+            ImGui::SetTooltip("%s\n%s",familyName(family),children?"Click to expand or collapse measured passes.":"No measured passes recorded yet.");
         cell(1,gpu?frame.effectsGpuByFamilyMs[i]:-1,panel.gpuMax[i]>0?panel.gpuMax[i]:-1);
         cell(2,cpu?frame.effectsCpuByFamilyMs[i]:-1,panel.cpuMax[i]>0?panel.cpuMax[i]:-1);
         if(!children||!open)continue;
