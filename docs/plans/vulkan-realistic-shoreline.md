@@ -191,6 +191,6 @@ Per `.agents/docs/testing-rules.md` and `AGENTS.md`:
   - *Done when* the shared per-frame shoreline gate enables both halves together and `python scripts/run_tests.py --agent --discard-passed test_vklayer_gpu_water.py` passes all fixed-time shoreline cases (crest/trough/drain/join continuity, 0.1 yd low dock, both caustic paths with shadows on/off, empty beach with rain off, protected actors/shallow feet, non-water liquids, flat inland terrain, invalid masks/ground, underwater view, failed surface setup, missing replay, AO contact shadow across the static line, rain+puddles toggle, and sloping river).
   - *Commit* `Enable Vulkan realistic shoreline and add GPU regression tests`
 
-- [ ] **2.4 Run full test suite, D3D verification, and live-client visual checks/tuning** — Execution Order step 4; Testing & Verification Plan (items 1–3)
+- [x] **2.4 Run full test suite, D3D verification, and live-client visual checks/tuning** — Execution Order step 4; Testing & Verification Plan (items 1–3)
   - *Done when* `python scripts/run_tests.py --agent --discard-passed`, D3D9/D3D11 builds and hash checks, and live-client visual checks (gentle beaches, steep cliffs, wading actors/docks/rocks, indoor pools/canals, rain+puddles, distant fog, zero new Vulkan validation errors) pass with any needed constant tuning (`maxRunup`, `retreat`, `kWetSandDarken`, `slope` cutoff) applied.
   - *Commit* `Tune Vulkan shoreline constants and verify live client beaches`
