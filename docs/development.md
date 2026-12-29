@@ -1240,6 +1240,10 @@ On Windows, compilation and native/GPU execution run outside the restricted
 execution sandbox through the normal approval mechanism, as described in
 [AGENTS.md](../AGENTS.md). `--list` never probes or starts a compiler/device.
 
+The default regression run omits four unshipped shadow, weather and BVH
+experiments. Use `python scripts/run_tests.py --include-experiments` for all
+discovered tests, or [select an experiment suite](../tests/README.md#tests).
+
 Each run writes `results.json`, `results.tsv`, separate test outputs and UTF-8 logs.
 JSON binds the exact selection and commands to HEAD, the dirty-tree status and
 SHA-256 hashes of tracked/new non-ignored inputs. It distinguishes PASS, FAIL,

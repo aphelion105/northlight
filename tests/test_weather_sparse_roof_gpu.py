@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# northlight-test: requires=windows-gpu,zig,client timing
+# northlight-test: requires=windows-gpu,zig,client timing experiment
 """Experimental sparse roof queries: exact images and 4K shader timings; not enabled."""
 import argparse
 import hashlib

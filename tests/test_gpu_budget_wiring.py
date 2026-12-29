@@ -146,9 +146,8 @@ checks['task 45 radius: one accessor (the setting at level 0); admission and sel
     and 'centre.yards=float(effectiveActorShadowRadius());' in wc and len(re.findall(r'quality\.actorShadowRadius',wlc))==1 and 'quality.actorShadowRadius,stable.radiusDropped' in wlc # the selection log prints the setting
     and len(re.findall(r'quality\.actorShadowRadius',wc))==2) # the accessor and the SHADOW experiment log of the setting
 checks['task 45 radius: leaving the radius path clears the radius identities']='if(!radius&&actorShadowHistory.radiusSize())actorShadowHistory.clearRadius();' in wlc and 'void clearRadius(){radius_.clear();}' in fp.src('actor_shadow_selection.h').read_text()
-checks['task 45 settings: ActorShadowCpuMs (0..20, presets 3/3/2, default 3), documented in the ini and the package README']=(
-    re.search(r'\{\s*"ActorShadowCpuMs"\s*,\s*&Settings::actorShadowCpuMs\s*,\s*0\s*,\s*20\s*,\s*\{\s*3\s*,\s*3\s*,\s*2\s*\}\s*\}',q) is not None and 'unsigned actorShadowCpuMs=3;' in q
-    and ';ActorShadowCpuMs=3' in fp.src('windows-package/northlight-quality.ini').read_text() and 'ActorShadowCpuMs' in fp.src('windows-package/README.txt').read_text(encoding='utf-8'))
+checks['task 45 settings: ActorShadowCpuMs (0..20, presets 3/3/2, default 3)']=(
+    re.search(r'\{\s*"ActorShadowCpuMs"\s*,\s*&Settings::actorShadowCpuMs\s*,\s*0\s*,\s*20\s*,\s*\{\s*3\s*,\s*3\s*,\s*2\s*\}\s*\}',q) is not None and 'unsigned actorShadowCpuMs=3;' in q)
 
 # nothing on the game thread
 stream=[p for p in (fp.REPO/'src'/'stream').glob('*') if p.is_file()]

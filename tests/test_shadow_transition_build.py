@@ -27,12 +27,16 @@ h=fp.src('world_shadow_transition.h').read_text()
 resolve=fp.src('world_soft_shadows.inl').read_text()
 visibility=fp.src('world_directional_visibility.h').read_text()
 fog=fp.src('world_atmospheric_fog.inl').read_text()
-assert 'void invalidateShadowCache(bool retainPointStatic=false){\n        resetShadowTransitions();' in w
-assert 'releaseGeometryTargets(){\n        releaseShadowTransitions();releaseNearEnvironment();' in w
+# Keep the operations adjacent without depending on line breaks or indentation.
+def adjacent(text,*operations):
+    return re.search(r'\s*'.join(map(re.escape,operations)),text) is not None
+
+assert adjacent(w,'void invalidateShadowCache(bool retainPointStatic=false){','resetShadowTransitions();')
+assert adjacent(w,'releaseGeometryTargets(){','releaseShadowTransitions();','releaseNearEnvironment();')
 release=w[w.index('void releaseGPU(bool keepMesh=false){'):].split('\n    }\n',1)[0]
-assert 'releaseShadowTransitions();releaseNearEnvironment();' in release
+assert adjacent(release,'releaseShadowTransitions();','releaseNearEnvironment();')
 assert 'if(!next.shadows)releaseShadowTransitions();' in w
-assert 'if(memoryPressure||geometryMemoryDemand.load(std::memory_order_relaxed)){\n            shadowTransition.releaseHistory();shadowTransitionSource=-1;' in w
+assert adjacent(w,'if(memoryPressure||geometryMemoryDemand.load(std::memory_order_relaxed)){','shadowTransition.releaseHistory();','shadowTransitionSource=-1;')
 history_release=h.split('void releaseHistory(){',1)[1].split('void release(){',1)[0]
 assert 'releaseResources()' in history_release and 'state.reset()' in history_release and 'workingValid' not in history_release
 assert 'item.history,ShadowMaps' not in w and 'inventory.texture(transition.history,ShadowMaps)' in w and 'inventory.texture(transition.dynamic,ShadowMaps)' in w
@@ -42,7 +46,7 @@ assert 'sliceBand||wasSlicing||slices.active||(reason&&!directionStep)' in w
 assert 'localSame&&staticSame' in w and 'staticSignature(oldMatrix)' in w
 assert w.index('historyReady=preserveShadowStatic(slot)')<w.index('renderCache(directionalMaps.cache(slot).surface,partialStatic,true)')
 commit=w.index('transition.state.commit(');assert w.index('unionShadow(directionalMaps.current(slot).surface')<commit
-assert 'if(!environmentReuse){\n            const V selected=' in w
+assert adjacent(w,'if(!environmentReuse){','const V selected=')
 assert 'if(!complete)owner->resetShadowTransitions()' in w
 start=w.index('NorthlightDirectionalRefresh::Input refresh;')
 decision=w[start:w.index('cascadeActions[slot]=', start)]
@@ -66,8 +70,8 @@ assert 'SetTexture(0,crop.white)' in h and 'SetTexture(1,crop.cache)' in h
 assert 'screenFallbacks.white(),directionalMaps.cache(slot).texture,shadowPrograms.unionShader()' in coordination
 assert 'check(' not in h and 'target(' not in h
 assert 'quality.softShadows||anyShadowTransition' in resolve
-assert 'if(input.transition){\n                bindTransition(source,false);\n                d->SetPixelShader(input.current);' in visibility
-assert 'bindTransition(source,true);\n                d->SetPixelShader(input.previous);' in visibility
+assert adjacent(visibility,'if(input.transition){','bindTransition(source,false);','d->SetPixelShader(input.current);')
+assert adjacent(visibility,'bindTransition(source,true);','d->SetPixelShader(input.previous);')
 assert 'if(anyShadowTransition&&!softResolved)releaseShadowTransitions();' in resolve
 borrowed='if(transition)for(unsigned sampler=6;sampler<10;++sampler)'
 restore='if(input.transition)for(unsigned sampler=6;sampler<10;++sampler)'
@@ -77,9 +81,9 @@ assert visibility.index('drawSources(d,input,bindSource,bindTransition);')<visib
 assert resolve.index('directionalVisibility.resolve(')<resolve.index('if(!softResolved&&!resolveActorVisibility())')<resolve.index('result.sharedResolved=sharedResolved;')
 assert w.index('if(!resolveDirectionalVisibility(')<w.index('if(!renderCelestialLighting(celestialInputs,visibility,')
 assert 'sharedResolveRequested=anyActorPass&&quality.softShadows&&!anyShadowTransition' in resolve
-for selector in ['shadowTransition.fogShader(fogActorCurrent,fogActorTiledCurrent)','shadowTransition.cloudsShader(fogActorCurrent,fogActorTiledCurrent)','cloudFade=quality.godrays&&geometryReady&&shadowVolumeTransitionActive(firstSource)']:
- assert selector in fog,selector
-assert 'if(fading)bindShadowTransition(source)' in fog and 'if(cloudFade)bindShadowTransition(firstSource)' in fog
+# The cloud branch and its binding order are covered by test_fog_clouds_wiring.
+assert 'shadowTransition.fogShader(fogActorCurrent,fogActorTiledCurrent)' in fog
+assert 'if(fading)bindShadowTransition(source)' in fog
 print('PASS optional cap/budget/failure fallback; two-epoch resolve only during fades; GI/material sampler restore and current actor/tiled/HDR volume consumers')
 
 assert 'SetPixelShaderConstantF(113,currentNear,1)' in h and 'SetPixelShaderConstantF(114,currentFar,1)' in h
