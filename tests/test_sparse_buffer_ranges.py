@@ -1,4 +1,4 @@
-# northlight-test: requires=zig timing
+# northlight-test: requires=zig timing prebuild slow
 """Exact sparse writes through StreamDevice, frozen/current sync counts and CPU timings."""
 from pathlib import Path
 import hashlib
@@ -51,15 +51,19 @@ report={'reference':reference,'harness':harness,'full':os.name!='nt','pass':Fals
 for label,root,gen in [('before',baseline,baseline/'gen'),('after',fp.REPO,out)]:
     includes=[str(root/Path(f).relative_to(fp.REPO)) if Path(f).is_absolute() else f for f in fp.test_include_flags()]
     exe=out/(label+'.exe')
-    subprocess.run([str(fp.zig()),'c++',*(['-target',fp.zig_target()] if os.name=='nt' else []),'-std=c++17','-O2','-UNDEBUG','-DNL_STUB',f'-DNORTHLIGHT_EXPECT_SPARSE={int(label=="after")}','-pthread','-I',str(gen),*includes,str(root/'tests'/'sparse_buffer_ranges.cpp'),'-o',str(exe)],check=True,env=fp.zig_env())
-    report[label+'_exe_sha256']=hashlib.sha256(exe.read_bytes()).hexdigest()
+    fp.build_fixture([fp.zig(),'c++',*(['-target',fp.zig_target()] if os.name=='nt' else []),
+                      '-std=c++17','-O2','-UNDEBUG','-DNL_STUB',f'-DNORTHLIGHT_EXPECT_SPARSE={int(label=="after")}',
+                      '-pthread','-I',gen,*includes,root/'tests'/'sparse_buffer_ranges.cpp','-o',exe])
 proof_exes=[out/'after.exe']
 if os.name=='nt':
     exe=out/'after-x64.exe'
-    subprocess.run([str(fp.zig()),'c++','-target','x86_64-windows-gnu','-std=c++17','-O2','-UNDEBUG',
-                    '-DNL_STUB','-DNORTHLIGHT_EXPECT_SPARSE=1','-pthread','-I',str(out),*fp.test_include_flags(),
-                    str(fp.TESTS/'sparse_buffer_ranges.cpp'),'-o',str(exe)],check=True,env=fp.zig_env())
+    fp.build_fixture([fp.zig(),'c++','-target','x86_64-windows-gnu','-std=c++17','-O2','-UNDEBUG',
+                      '-DNL_STUB','-DNORTHLIGHT_EXPECT_SPARSE=1','-pthread','-I',out,*fp.test_include_flags(),
+                      fp.TESTS/'sparse_buffer_ranges.cpp','-o',exe])
     proof_exes.append(exe)
+fp.build_only_done()
+for label in ('before','after'):
+    report[label+'_exe_sha256']=hashlib.sha256((out/(label+'.exe')).read_bytes()).hexdigest()
 report['proofs']=[]
 for exe in proof_exes:
     result=subprocess.run([str(exe),'proofs'],capture_output=True,text=True,timeout=180)

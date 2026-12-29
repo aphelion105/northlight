@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# northlight-test: requires=windows-gpu,zig,client timing
+# northlight-test: requires=windows-gpu,zig,client timing prebuild slow
 """Actual WorldRenderer: world + detailed actors versus a shared fine cascade.
 
 The candidate lives in a generated test overlay. It is not shipped in the DLL.
@@ -127,8 +127,8 @@ def main():
     env=fp.zig_env();env.update(DISABLE_VULKAN_OBS_CAPTURE='1')
     exe=out/'common-pipeline.exe'
     cmd=[str(fp.zig()),'c++','-target',fp.zig_target(),'-std=c++17','-O2','-UNDEBUG','-Wno-return-type','-Wno-microsoft-exception-spec','-DIMGUI_USER_CONFIG="northlight_imconfig.h"','-I',str(out),*map(str,fp.test_include_flags()),str(fp.TESTS/'common_shadow_pipeline_gpu.cpp'),*(str(fp.src(s)) for s in sources),'-luser32','-luuid','-o',str(exe)]
-    with (out/'compile.log').open('w') as log:
-        subprocess.run(cmd,env=env,stdout=log,stderr=subprocess.STDOUT,check=True,timeout=300)
+    fp.build_fixture(cmd,env=env,log=out/'compile.log',timeout=300)
+    fp.build_only_done()
     for i,backend in enumerate(a.backend or [fp.system_d3d9(),fp.client_root()/'renderer-backends/dxvk2/dxvk2_d3d9.dll',fp.client_root()/'renderer-backends/dxvk/dxvk_d3d9.dll']):
         run=out/str(i);run.mkdir();(run/'dxvk.conf').write_text('d3d9.presentInterval = 0\ndxvk.enableStateCache = False\n')
         env.update(DXVK_CONFIG_FILE=str(run/'dxvk.conf'),DXVK_LOG_PATH=str(run))

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# northlight-test: requires=windows-exe,zig,vulkan shared-build=vklayer_gpu_build.py
+# northlight-test: requires=windows-exe,zig,vulkan shared-build=vklayer_gpu_build.py slow
 """Vulkan weather, cached geometry, shadows, local lights and indirect lighting."""
 from pathlib import Path
 from shutil import copy2

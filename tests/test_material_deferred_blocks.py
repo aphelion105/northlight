@@ -1,4 +1,4 @@
-# northlight-test: requires=windows-exe,zig timing
+# northlight-test: requires=windows-exe,zig timing prebuild
 """Exact deferred state traces and warm CPU submission versus the shipped build."""
 import json
 import re
@@ -24,9 +24,8 @@ for name in ('control', 'current'):
     command = [fp.zig(), 'c++', '-target', fp.zig_target(), '-O2', '-UNDEBUG', '-std=c++17',
                '-Wno-microsoft-exception-spec', *headers,
                fp.TESTS / 'material_deferred_blocks.cpp', '-luser32', '-luuid', '-o', exe]
-    with (out / (name + '-compile.log')).open('w') as log:
-        subprocess.run(list(map(str, command)), env=fp.zig_env(), stdout=log, stderr=subprocess.STDOUT, check=True)
-    exes[name] = exe
+    exes[name] = fp.build_fixture(command, log=out / (name + '-compile.log'))
+fp.build_only_done()
 records, reference = [], None
 for turn, name in enumerate(['control', 'current', 'current', 'control']):
     run = subprocess.run([str(exes[name])], capture_output=True, text=True, check=True)

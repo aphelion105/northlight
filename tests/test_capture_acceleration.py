@@ -1,4 +1,4 @@
-# northlight-test: requires=windows-exe,zig timing
+# northlight-test: requires=windows-exe,zig timing prebuild
 """Exact subdivision GPU leases and same-draw range-bank handoff; optional frozen-header A/B."""
 import argparse
 import hashlib
@@ -19,11 +19,14 @@ sha=lambda path:hashlib.sha256(path.read_bytes()).hexdigest()
 watched=[*fp.SRC.rglob('*.h'),*fp.SRC.rglob('*.inl'),Path(__file__),fp.TESTS/'capture_acceleration.cpp',fp.TESTS/'displacement_state_reuse.cpp',fp.TESTS/'displacement_subdivision.cpp',fp.TESTS/'test_replay_capture_constants.cpp']
 inputs={str(f):sha(f) for f in watched};variants=[('current',None)];executables={};runs=[]
 if args.baseline_ref:
-    frozen=out/'baseline';frozen.mkdir(exist_ok=True)
-    with tarfile.open(fileobj=io.BytesIO(subprocess.check_output(['git','archive',args.baseline_ref,'src']))) as archive:
+    revision=subprocess.check_output(['git','rev-parse','--verify','--end-of-options',args.baseline_ref+'^{tree}'],cwd=fp.REPO,text=True).strip()
+    frozen=out/'baseline'/revision
+    frozen.mkdir(parents=True,exist_ok=True)
+    with tarfile.open(fileobj=io.BytesIO(subprocess.check_output(['git','archive',revision,'src'],cwd=fp.REPO))) as archive:
         for member in archive:
             if member.isfile() and Path(member.name).suffix in ('.h','.inl'):(frozen/Path(member.name).name).write_bytes(archive.extractfile(member).read())
     variants.insert(0,('baseline',frozen))
+constant_exes={}
 for name,folder in variants:
     for opt in (['O2','O0'] if name=='current' else ['O2']):
         exe=out/(name+'-'+opt+'.exe');cmd=[str(fp.zig()),'c++','-target','x86-windows-gnu','-'+opt,'-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec']
@@ -31,12 +34,19 @@ for name,folder in variants:
         if folder is None or 'constantBankTransfers' in (folder/'auto_displacement_renderer.h').read_text():
             cmd+=['-DNORTHLIGHT_CAPTURE_ACCELERATION=1']
         cmd+=[*fp.test_include_flags(),str(fp.TESTS/'capture_acceleration.cpp'),'-luser32','-luuid','-o',str(exe)]
-        with (out/(exe.stem+'-build.log')).open('w') as log:subprocess.run(cmd,env=fp.zig_env(),stdout=log,stderr=subprocess.STDOUT,check=True,timeout=300)
-        r=subprocess.run([str(exe)],text=True,capture_output=True,timeout=120);(out/(exe.stem+'.log')).write_text(r.stdout+r.stderr);print(name,opt,r.stdout+r.stderr,flush=True);r.check_returncode();executables[name,opt]=exe
+        executables[name,opt]=fp.build_fixture(cmd,log=out/(exe.stem+'-build.log'),timeout=300)
         if name=='current':
             constants=out/('replay-constants-'+opt+'.exe')
-            subprocess.run([str(fp.zig()),'c++','-target','x86-windows-gnu','-'+opt,'-UNDEBUG','-std=c++17',*fp.test_include_flags(),str(fp.TESTS/'test_replay_capture_constants.cpp'),'-o',str(constants)],env=fp.zig_env(),check=True)
-            subprocess.run([str(constants)],check=True)
+            constant_exes[opt]=fp.build_fixture([fp.zig(),'c++','-target','x86-windows-gnu','-'+opt,'-UNDEBUG','-std=c++17',
+                                                *fp.test_include_flags(),fp.TESTS/'test_replay_capture_constants.cpp','-o',constants])
+fp.build_only_done()
+for (name,opt),exe in executables.items():
+    r=subprocess.run([str(exe)],text=True,capture_output=True,timeout=120)
+    (out/(exe.stem+'.log')).write_text(r.stdout+r.stderr)
+    print(name,opt,r.stdout+r.stderr,flush=True)
+    r.check_returncode()
+    if name=='current':
+        subprocess.run([str(constant_exes[opt])],check=True)
 summary={}
 if args.baseline_ref:
     for pair in range(args.pairs+1):

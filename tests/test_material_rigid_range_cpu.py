@@ -1,4 +1,4 @@
-# northlight-test: requires=windows-exe,zig timing
+# northlight-test: requires=windows-exe,zig timing prebuild
 """Current rigid range admission versus its frozen full-snapshot path."""
 import json,re,subprocess,sys
 from pathlib import Path
@@ -12,7 +12,8 @@ for name in ('control','current'):
  exe=out/(name+'.exe');executables[name]=exe
  headers=history.flags if name=='control' else ['-I'+str(out),*fp.test_include_flags()]
  command=[str(fp.zig()),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec','-Wno-return-type',*headers,str(fp.TESTS/'material_rigid_range_cpu.cpp'),'-luser32','-luuid','-o',str(exe)]
- subprocess.run(command,env=fp.zig_env(),check=True)
+ fp.build_fixture(command)
+fp.build_only_done()
 records=[];reference=None
 for turn,name in enumerate(('control','current','current','control')):
  r=subprocess.run([str(executables[name])],capture_output=True,text=True,timeout=120)
