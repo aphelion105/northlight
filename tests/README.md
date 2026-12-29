@@ -116,6 +116,34 @@ incompatible with `--record`. Each run saves per-test durations to
 with everything it started, and an unexpected runner error fails only that test. `validate_*.py` and `verify_*.py` run only when
 named; `verify_packages.py` checks the zips `renderer/build_packages.py` wrote.
 
+## Reusing test results
+
+For routine checks use `python3 scripts/run_tests.py --agent --discard-passed`.
+Tests listed in [result-cache.json](result-cache.json) can reuse their last
+successful result from `out/test-result-cache/`. The first run populates the cache.
+Use `--no-result-cache` to execute every selected test again. Fixture object
+caching is independent.
+
+A hit is reported as `CACHED` with no command or log. A selection containing
+only passes and cache hits exits successfully, with overall status `CACHED`.
+It cannot serve as fresh evidence for `--verify-report`. Strict runs, explicit
+output directories, records and runs retaining fixtures always execute the tests.
+The runner probes prerequisites before lookup. Failures and timeouts invalidate
+old successes. Stale runs cannot publish entries.
+
+Each entry declares the repository inputs in addition to the test driver and
+runner. A trailing slash selects a whole directory tree and wildcards match
+one path component. Include transitive inputs when adding or changing a test.
+Leave tests with unknown dependencies, GPU work, timing or shared builds out
+of the manifest. An unavailable input or unsupported rule forces execution.
+
+The key includes the Python environment and platform. Zig entries also hash
+the compiler. The art test hashes client data including both
+ordered MPQ views, StormLib, fog tiles, emitter data and creature cache. Checking
+this key reads the archive bytes even when file sizes and timestamps match.
+The runner checks external inputs again after execution and requires complete
+archive lists for all three builds before saving an art result.
+
 ## Fixture build cache
 
 Each build checks the content of its inputs, even when a generator preserves the

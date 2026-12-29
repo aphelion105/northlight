@@ -1,0 +1,47 @@
+{
+  "test_art_layer.py": {
+    "inputs": ["*.py", "renderer/*.py", "renderer/*.json", "scripts/*.py", "scripts/shaders/*.py"],
+    "external": "art"
+  },
+  "test_actor_fade_capture.py": {
+    "inputs": ["src/world/world_renderer.h", "src/shadows/shadow_fate.h"]
+  },
+  "test_local_fog_profile.py": {
+    "inputs": []
+  },
+  "test_local_light_transform_freshness.py": {
+    "inputs": ["scripts/build_renderer.py", "scripts/shaders/compile_local_light_shaders.py"]
+  },
+  "test_fog_ambient.py": {
+    "inputs": ["tests/test_fog_ambient.cpp", "src/sky/fog_ambient.h"],
+    "external": "zig"
+  },
+  "test_menu_backdrop.py": {
+    "inputs": ["tests/test_menu_backdrop.cpp", "src/world/menu_backdrop.h"],
+    "external": "zig"
+  },
+  "test_stock_weather_art.py": {
+    "inputs": ["tests/test_stock_weather_art.cpp", "src/sky/stock_weather_art.h"],
+    "external": "zig"
+  },
+  "test_weather_lens_clock.py": {
+    "inputs": ["tests/test_weather_lens_clock.cpp", "src/sky/weather_lens_clock.h"],
+    "external": "zig"
+  },
+  "test_material_epoch_guard.py": {
+    "inputs": ["tests/material_epoch_guard.cpp", "tests/displacement_state_reuse.cpp", "tests/native_m2_section_fixture.h", "tests/native_world_batch_fixture.h", "src/", "tests/support/", "shaders/"],
+    "external": "zig"
+  },
+  "test_material_private_depth.py": {
+    "inputs": ["tests/test_material_private_depth.cpp", "tests/test_material_batch_bindings.cpp", "tests/displacement_state_reuse.cpp", "tests/native_m2_section_fixture.h", "tests/native_world_batch_fixture.h", "src/", "tests/support/", "shaders/"],
+    "external": "zig"
+  },
+  "test_tideglass_texture_blp.py": {
+    "inputs": ["tests/test_tideglass_texture_blp.cpp", "tideglass/src/"],
+    "external": "zig"
+  },
+  "test_tideglass_wmo_openings.py": {
+    "inputs": ["tests/test_tideglass_wmo_openings.cpp", "tideglass/src/"],
+    "external": "zig"
+  }
+}

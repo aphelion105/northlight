@@ -615,6 +615,143 @@ class ProjectHarness(unittest.TestCase):
         self.assertTrue((self.output / 'logs/test_sample.log').exists())
         self.assertEqual(self.report()['counts']['PASS'], 1)
 
+    def test_art_layer_result_key_tracks_archive_bytes_and_optional_inputs(self):
+        repo = Path(__file__).resolve().parents[1]
+        script = self.tests / 'test_art_layer.py'
+        script.write_text('# northlight-test: requires=client,stormlib slow\n')
+        (self.tests / 'result-cache.json').write_bytes((repo / 'tests/result-cache.json').read_bytes())
+        names = ['scripts/run_tests.py', 'scripts/runner_result_cache.py', 'renderer/outdoor-light-profiles.json',
+                 'docs/notes.md', 'renderer/test.py', 'scripts/shaders/test.py', *(path.name for path in repo.glob('*.py'))]
+        for name in names:
+            path = self.root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text('{}')
+        inputs = runner.input_snapshot([*names, 'tests/result-cache.json', 'tests/test_art_layer.py'])
+        client = self.root / 'client'
+        for name in ('Wow.exe', 'Data/enUS/locale-enUS.MPQ', 'world-cache/fog/Kalimdor/0_0.frf'):
+            path = client / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b'fixture')
+        archive = client / 'Data/common.MPQ'
+        archive.write_bytes(b'abcd')
+        storm = self.root / 'StormLib.dll'
+        storm.write_bytes(b'fixture')
+        self.stack.enter_context(mock.patch.object(fp, 'client_root', return_value=client))
+        self.stack.enter_context(mock.patch.object(fp, 'stormlib', return_value=storm))
+
+        def digest():
+            key = runner.result_cache.key(script, inputs, ['client', 'stormlib'])
+            self.assertIsNotNone(key)
+            return key
+
+        original = digest()
+        self.assertIsNone(runner.result_cache.key(script, inputs, ['client', 'stormlib', 'windows-gpu']))
+        (self.root / 'docs/notes.md').write_text('Unrelated change')
+        inputs['docs/notes.md'] = runner.hash_input('docs/notes.md')
+        self.assertEqual(digest(), original)
+        stamp = archive.stat()
+        archive.write_bytes(b'dcba')
+        os.utime(archive, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+        changed = digest()
+        self.assertNotEqual(changed, original)
+        (client / 'Data/patch-x.MPQ').write_bytes(b'patch')
+        patched = digest()
+        self.assertNotEqual(patched, changed)
+        optional = client / 'world-cache/lights/world-emitters-v1.json'
+        optional.parent.mkdir(parents=True)
+        optional.write_text('{"models": []}')
+        self.assertNotEqual(digest(), patched)
+        inputs['renderer/outdoor-light-profiles.json'] = None
+        self.assertIsNone(runner.result_cache.key(script, inputs, ['client', 'stormlib']))
+
+        archives = runner.result_cache.client_archives
+        for directory, view in (('stock', 'stock'), ('own', 'all'), ('own-again', 'all')):
+            output = self.output / directory
+            output.mkdir(parents=True)
+            chain = archives.chain(client, view, 'enUS', without='z')
+            record = dict(archives.fingerprint(chain, client), unreadable=[])
+            manifest = output / 'art-layer-manifest.json'
+            manifest.write_text(json.dumps({'client_archives': record}))
+        self.assertTrue(runner.result_cache.complete(script, self.output))
+        record['unreadable'] = ['Data/patch-x.MPQ']
+        manifest.write_text(json.dumps({'client_archives': record}))
+        self.assertFalse(runner.result_cache.complete(script, self.output))
+
+    def mock_result_key(self):
+        self.stack.enter_context(mock.patch.dict(os.environ, NORTHLIGHT_FIXTURE_CACHE=str(self.root / 'cache')))
+        return self.stack.enter_context(mock.patch.object(runner.result_cache, 'key', return_value='a' * 64))
+
+    def invoke_automatic(self, *arguments, expected=0):
+        with mock.patch.object(runner, 'prune_test_runs') as prune, contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(runner.main(['--agent', '--no-nice', *arguments]), expected)
+        self.output = prune.call_args.args[0]
+        return self.report()
+
+    def test_cached_result_has_no_command_and_cannot_verify_as_a_fresh_pass(self):
+        key = self.mock_result_key()
+        first = self.invoke_automatic('--discard-passed')
+        self.assertEqual(first['tests'][self.test.name]['status'], 'PASS')
+        hit = self.invoke_automatic('--discard-passed')
+        self.run.assert_called_once()
+        self.assertEqual(hit['counts']['CACHED'], 1)
+        row = hit['tests'][self.test.name]
+        self.assertEqual(row['status'], 'CACHED')
+        self.assertIsNone(row['command'])
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(runner.verify_report(self.output / 'results.json'), 1)
+        key.return_value = 'b' * 64
+        changed = self.invoke_automatic('--discard-passed')
+        self.assertEqual(changed['tests'][self.test.name]['status'], 'PASS')
+        self.assertEqual(self.run.call_count, 2)
+
+    def test_failed_or_stale_runs_do_not_populate_result_cache(self):
+        self.mock_result_key()
+        self.run.return_value.returncode = 1
+        self.assertEqual(self.invoke_automatic('--discard-passed', expected=1)['status'], 'FAIL')
+        self.run.return_value.returncode = 0
+        with mock.patch.object(runner, 'git_state', side_effect=[{'commit': 'abc'}, {'commit': 'def'}]):
+            self.assertEqual(self.invoke_automatic('--discard-passed', expected=1)['status'], 'STALE')
+        self.assertEqual(self.invoke_automatic('--discard-passed')['status'], 'PASS')
+        self.assertEqual(self.run.call_count, 3)
+
+    def test_forced_failure_invalidates_earlier_success(self):
+        self.mock_result_key()
+        self.invoke_automatic('--discard-passed')
+        self.run.return_value.returncode = 1
+        self.invoke_automatic('--discard-passed', '--no-result-cache', expected=1)
+        self.run.return_value.returncode = 0
+        self.assertEqual(self.invoke_automatic('--discard-passed')['status'], 'PASS')
+        self.assertEqual(self.run.call_count, 3)
+
+    def test_result_cache_needs_opt_in_and_current_prerequisites(self):
+        key = self.mock_result_key()
+        self.test.write_text('# northlight-test: requires=zig\n')
+        self.invoke_automatic('--discard-passed')
+        self.probe.reset_mock()
+        self.probe.return_value = 'missing compiler'
+        skipped = self.invoke_automatic('--discard-passed')
+        self.probe.assert_called_once_with('zig')
+        self.assertEqual(skipped['tests'][self.test.name]['status'], 'SKIP')
+        self.run.assert_called_once()
+        self.probe.return_value = None
+        key.return_value = None
+        for _ in range(2):
+            self.assertEqual(self.invoke_automatic('--discard-passed')['tests'][self.test.name]['status'], 'PASS')
+        self.assertEqual(self.run.call_count, 3)
+
+    def test_result_cache_bypassed_for_fresh_runs_and_retained_evidence(self):
+        self.mock_result_key()
+        self.invoke_automatic('--discard-passed')
+        for arguments in ((), ('--discard-passed', '--strict'), ('--discard-passed', '--no-result-cache')):
+            with self.subTest(arguments=arguments):
+                self.assertEqual(self.invoke_automatic(*arguments)['tests'][self.test.name]['status'], 'PASS')
+        self.output = self.root / 'out/explicit'
+        self.assertEqual(self.invoke('--discard-passed'), 0)
+        self.assertEqual(self.report()['tests'][self.test.name]['status'], 'PASS')
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(runner.main(['--agent', '--record', 'sample']), 0)
+        self.assertEqual(self.run.call_count, 6)
+
     def test_saved_pass_is_rejected_after_later_source_changes(self):
         self.assertEqual(self.invoke('--strict'),0)
         with contextlib.redirect_stdout(io.StringIO()):

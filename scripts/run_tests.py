@@ -42,6 +42,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import northlight_paths as fp  # noqa: E402
+import runner_result_cache as result_cache  # noqa: E402
 import check_layout  # noqa: E402  (scripts/ is this script's directory)
 
 TAG_LINE = re.compile(r'^#\s*northlight-test:(.*)$', re.M)
@@ -350,6 +351,7 @@ def run_tests(argv, cleanup):
     ap.add_argument('--strict', action='store_true', help='require PASS for every selected test; no skips or known failures')
     ap.add_argument('--output', type=Path, help='new run directory (must not already exist)')
     ap.add_argument('--discard-passed', action='store_true', help='remove passing test fixtures after the run, keeping logs and reports')
+    ap.add_argument('--no-result-cache', action='store_true', help='run even unchanged tests with --discard-passed')
     ap.add_argument('--verify-report', type=Path, help='accept an existing PASS report only if it still matches this tree')
     ap.add_argument('--require', default=os.environ.get('NORTHLIGHT_REQUIRE', ''),
                     help='comma-separated requirements that must be available (FAIL instead of SKIP)')
@@ -500,6 +502,8 @@ def run_tests(argv, cleanup):
 
     builds = {}   # test name -> compile seconds and fixture cache hits/misses, from fixture-builds.jsonl
     builds_lock = threading.Lock()
+    reuse = args.discard_passed and not (args.output or args.record or args.strict or args.no_result_cache)
+    pending = {}  # Publish successful results only after the final checkout check.
 
     def note_builds(name, folder):
         try:
@@ -564,6 +568,13 @@ def run_tests(argv, cleanup):
         with builds_lock:
             running[label] = start
         log = out_root / 'logs' / (t.stem + ('.build' if build_only else '') + '.log')
+        digest = None
+        if reuse and not build_only and t in info and flags <= {'slow'}:
+            digest = result_cache.key(t, before, info[t][0])
+            if digest and result_cache.hit(t.name, digest):
+                with builds_lock:
+                    running.pop(label, None)
+                return t.name, ('CACHED', time.perf_counter() - start, digest)
         log.parent.mkdir(parents=True, exist_ok=True)
         with log.open('xb') as output:
             try:
@@ -572,6 +583,10 @@ def run_tests(argv, cleanup):
                     r = execute(prefix + [sys.executable, '-u', str(t)], cwd=fp.TESTS, env=env,
                                        stdout=output, stderr=subprocess.STDOUT, timeout=args.timeout)
                 status = 'PASS' if r.returncode == 0 else 'FAIL'
+                if (digest and status == 'PASS' and result_cache.complete(t, folder)
+                        and result_cache.key(t, before, info[t][0]) == digest):
+                    with builds_lock:
+                        pending[t.name] = digest
             except subprocess.TimeoutExpired:
                 status = 'TIMEOUT'
                 output.write(b'\nTest timed out.\n')
@@ -702,13 +717,17 @@ def run_tests(argv, cleanup):
     serial_finished = time.perf_counter()
     stop_heartbeat.set()
 
-    save_durations({**history, **build_seconds, **{t.name: round(results[t.name][1], 2) for t, _ in plan}})
+    samples = {t.name: round(results[t.name][1], 2) for t, _ in plan if results[t.name][0] != 'CACHED'}
+    save_durations({**history, **build_seconds, **samples})
     out_root.mkdir(parents=True, exist_ok=True)
     with open(out_root / 'results.tsv', 'w', encoding='utf-8') as f:
         for name in sorted(results):
             status, seconds, note = results[name]
             f.write(f'{name}\t{status}\t{seconds:.0f}\t{note}\n')
     counts = {s: sum(1 for v in results.values() if v[0] == s) for s in ('PASS', 'FAIL', 'TIMEOUT', 'SKIP', 'XFAIL', 'XPASS')}
+    cached = sum(v[0] == 'CACHED' for v in results.values())
+    if cached:
+        counts['CACHED'] = cached
     after = input_snapshot()
     git_after = git_state()
     # A missing tracked file hashes to None. Removing it from the index
@@ -716,9 +735,17 @@ def run_tests(argv, cleanup):
     changed = sorted(name for name in before.keys() | after.keys()
                      if name not in before or name not in after or before[name] != after[name])
     stale = bool(changed or git_before['commit'] != git_after['commit'])
-    incomplete = any(v[0] != 'PASS' for v in results.values())
+    for name, (status, _, _) in results.items():
+        if status in ('FAIL', 'TIMEOUT'):
+            result_cache.invalidate(name)  # A fresh failure supersedes any previous success.
+    if not stale:
+        for name, digest in pending.items():
+            result_cache.remember(name, digest)
+    incomplete = any(v[0] not in ('PASS', 'CACHED') for v in results.values())
     failed = bool(counts['FAIL'] or counts['TIMEOUT'])
-    overall = 'STALE' if stale else 'FAIL' if failed else 'INCOMPLETE' if incomplete else 'PASS'
+    overall = 'CACHED' if cached else 'PASS'
+    if stale or failed or incomplete:
+        overall = 'STALE' if stale else 'FAIL' if failed else 'INCOMPLETE'
     exit_code = int(stale or failed or (args.strict and incomplete))
     seconds = round(time.perf_counter() - started, 2)   # wall time of the whole run
     report = dict(schema_version=1, suite=args.suite, patterns=patterns, strict=args.strict, seconds=seconds,
@@ -764,7 +791,7 @@ def run_tests(argv, cleanup):
 
     for name in sorted(results):
         status, _, note = results[name]
-        if status != 'PASS':
+        if status not in ('PASS', 'CACHED'):
             log_suffix = ''
             if args.agent and status in ('FAIL', 'TIMEOUT'):
                 log_path = test_log(name)
