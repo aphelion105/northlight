@@ -3459,11 +3459,16 @@ void createNameMaskVariant(Device* dev,const VkGraphicsPipelineCreateInfo& c,VkP
 }
 
 // Exact-depth terrain visibility variant (R8_UNORM cleared to 1.0, marks 0.0 where terrain matches depth).
+// VK_NULL_HANDLE in terrainMaskVariants marks an intentionally inert terrain pipeline (does not write opaque terrain depth).
 void createTerrainMaskVariant(Device* dev,const VkGraphicsPipelineCreateInfo& c,VkPipeline original,nlvk::DrawClass cls){
     if(!replayEnabled||cls!=nlvk::DrawClass::Terrain)return;
     const auto* ds=c.pDepthStencilState;const auto* cbs=c.pColorBlendState;
-    if(!ds||!ds->depthTestEnable||!ds->depthWriteEnable||ds->stencilTestEnable||
-       !cbs||!cbs->attachmentCount||!cbs->pAttachments||!c.pMultisampleState||
+    if(!ds||!ds->depthTestEnable||!ds->depthWriteEnable||ds->stencilTestEnable){
+        std::unique_lock<std::shared_mutex> w(classLock);
+        dev->terrainMaskVariants[original]=VK_NULL_HANDLE;
+        return;
+    }
+    if(!cbs||!cbs->attachmentCount||!cbs->pAttachments||!c.pMultisampleState||
        c.pMultisampleState->rasterizationSamples!=VK_SAMPLE_COUNT_1_BIT||(c.flags&VK_PIPELINE_CREATE_LIBRARY_BIT_KHR))return;
     if(c.pDynamicState)
         for(uint32_t i=0;i<c.pDynamicState->dynamicStateCount;++i)if(!replayableDynamic(c.pDynamicState->pDynamicStates[i]))return;
@@ -3715,13 +3720,15 @@ ReplayStats replayMasks(Device* dev,VkCommandBuffer cb,const std::vector<VkComma
             if(op.kind==ReplayOp::SceneDraw||op.kind==ReplayOp::Receiver)continue;
             if(terrain){
                 if(op.kind!=ReplayOp::Terrain)continue;
+                bool known=false;
                 VkPipeline variantPipeline=VK_NULL_HANDLE;
                 {
                     std::shared_lock<std::shared_mutex> r(classLock);
                     const auto i=dev->terrainMaskVariants.find(current);
-                    if(i!=dev->terrainMaskVariants.end())variantPipeline=i->second;
+                    if(i!=dev->terrainMaskVariants.end()){known=true;variantPipeline=i->second;}
                 }
-                if(!variantPipeline){++s.missing;continue;}
+                if(!known){++s.missing;continue;}
+                if(!variantPipeline)continue;
                 if(variantPipeline!=bound){dev->CmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,variantPipeline);bound=variantPipeline;}
                 op.run(dev,cb);
                 ++s.terrain;
@@ -3831,8 +3838,9 @@ bool wantsActorMask(const nlvk::AoSettings& s){
     return s.masks&&(s.debug==nlvk::ActorMaskView||
         (!s.debug&&s.quality==0&&NorthlightAOActorPolicy::enabled(true,true,s.method,s.strength,s.radius)));
 }
+constexpr bool ShoreSwashRuntimeGate=false;   // stays off until both halves are wired (Task 2.3)
 bool wantsShoreSwashCapture(const nlvk::AoSettings& s){
-    return s.masks&&s.live&&!s.debug&&s.tideglassSurface&&s.water&&s.water->config.enable&&
+    return ShoreSwashRuntimeGate&&s.masks&&s.live&&!s.debug&&s.tideglassSurface&&s.water&&s.water->config.enable&&
            s.water->config.surface&&ConfigFile::WaterStyle(s.water->config).waveStrength>0.f;
 }
 const NorthlightOverlay::ShaderWarmupProgress* advanceVulkanWarmup(Device* dev,VkFormat format);
@@ -4856,16 +4864,16 @@ const HostTarget* restoreOpaqueDepth(Device* dev,VkCommandBuffer cb,HostFrame& f
         rp=opaqueDepthRestorePass(dev,world.depthFormat);
         pipe=opaqueDepthRestorePipeline(dev,world.depthFormat,rp);
         if(!rp||!pipe)return nullptr;
-        constexpr char OpaqueDepthName[]="Tideglass opaque depth";
+        static constexpr const char* OpaqueDepthName="Tideglass opaque depth";
         for(auto& t:frame.targets)if(!std::strcmp(t.first,OpaqueDepthName)){
-            if(t.second.view&&t.second.w==w&&t.second.h==h&&t.second.format==world.depthFormat)depth=&t.second;
-            break;
+            if(t.second.view&&t.second.w==w&&t.second.h==h&&t.second.format==world.depthFormat){depth=&t.second;break;}
+            return nullptr;
         }
         if(!depth){
             frame.targets.emplace_back(OpaqueDepthName,HostTarget{});
             HostTarget& t=frame.targets.back().second;
             if(!hostImage(dev,w,h,world.depthFormat,t,VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,1,depthFormatAspect(world.depthFormat))){
-                hostFreeImage(dev,t);return nullptr;
+                hostFreeImage(dev,t);frame.targets.pop_back();return nullptr;
             }
             depth=&t;
         }
@@ -5324,7 +5332,6 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     if((puddles||(liquidSurface&&s.tideglassSurface))&&s.water&&state.camera)
         prepareTideglassSplashes(dev,cb,*f,state,s.water->config.rainRings,ground);
     // Single per-frame shoreline eligibility state shared by wet-side composite (1.4) and dry-beach swash (2.1).
-    constexpr bool ShoreSwashRuntimeGate=false;   // stays off until both halves are wired (Task 2.3)
     struct ShoreSwashFrame {
         bool eligible=false;
         bool enabled=false;
