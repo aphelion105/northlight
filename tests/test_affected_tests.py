@@ -18,7 +18,13 @@ def covering(name):
 
 spell = covering('spell_layer.h')
 lock = covering('upload_lock.h')   # included by replay_copy_reader.h and draw_snapshot.h
+experiments = ['test_common_shadow_cascade_gpu.py', 'test_common_shadow_pipeline_gpu.py',
+               'test_compute_bvh_prototype.py', 'test_weather_sparse_roof_gpu.py']
+regular = ['test_pipeline_all_off_gpu.py', 'test_draw_orchestration_gpu.py']
 checks = {
+    'affected experiments stay opt-in': list(affected_tests.automatic_tests(regular + experiments, False)) == regular,
+    'affected experiments can be included': list(affected_tests.automatic_tests(experiments, True)) == experiments,
+    'a source list imported by a shared builder selects both consumers': set(regular) <= covering('imgui_impl_dx9.cpp'),
     'a header names its own test': 'test_spell_layer.py' in spell,
     'an unrelated test is not selected': 'test_northrend_frame_parity.py' not in spell and 'test_spell_layer.py' not in lock,
     # test_tracked_buffers.cpp includes replay_copy_reader.h, which includes upload_lock.h; the test names neither

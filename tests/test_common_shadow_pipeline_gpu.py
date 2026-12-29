@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# northlight-test: requires=windows-gpu,zig,client timing prebuild slow
+# northlight-test: requires=windows-gpu,zig,client timing prebuild slow experiment
 """Actual WorldRenderer: world + detailed actors versus a shared fine cascade.
 
 The candidate lives in a generated test overlay. It is not shipped in the DLL.

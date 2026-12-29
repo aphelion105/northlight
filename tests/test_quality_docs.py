@@ -40,6 +40,7 @@ for l in lines[start:]:
     if not re.match(r'^  \w', l): break  # the table ends at the first line that is not indented by two spaces
     m = re.match(r'^  (\w+) +(-?\d+) ?/ ?(-?\d+) ?/ ?(-?\d+)(?: |$)', l)  # MinSkinnedTriangles and ShadowDirectionSteps write "a/b/c"
     if not m: fail(README_NAME, l[:40], 'line inside the settings table is not a "  Name a / b / c" row'); continue
+    if not l[m.end():].strip(): fail(README_NAME, m.group(1), 'missing setting description')
     rows[m.group(1)] = tuple(int(m.group(i)) for i in (2, 3, 4))
 
 # ini blocks: the comment lines before ";Name=value", up to the previous blank line.
@@ -66,7 +67,10 @@ for name, (member, low, high, preset) in keys.items():
         # an "Allowed lo..hi" line in the key's comment block matches the Keys range
         a = re.findall(r'Allowed (-?\d+)\.\.(-?\d+)', block)
         if a and (int(a[-1][0]), int(a[-1][1])) != (low, high): fail(INI_NAME, name, f'Allowed {a[-1][0]}..{a[-1][1]} but Keys range is {low}..{high}')
-        if not a and (low, high) != (0, 1): fail(INI_NAME, name, f'no "Allowed {low}..{high}" line in its comment block (only 0..1 keys may omit it)')
+        if not a and ((low, high) != (0, 1) or name == 'ActorShadows'):
+            fail(INI_NAME, name, f'no documented range {low}..{high}')
+        if name == 'ActorShadowRadius' and not re.search(r'\b(?:FPS|frame rate|frame time)\b', block, re.I):
+            fail(INI_NAME, name, 'missing frame cost guidance')
         # a "q / b / p" presets line is required in the comment block and matches the Keys presets
         p = re.findall(r'(-?\d+) ?/ ?(-?\d+) ?/ ?(-?\d+)', block)
         if not p: fail(INI_NAME, name, 'no "a / b / c" presets line in its comment block')
@@ -80,7 +84,17 @@ for name in ini_keys:
     if name not in keys: fail(INI_NAME, name, 'documented but not a key in quality_settings.h')
 for name in rows:
     if name not in keys: fail(README_NAME, name, 'table row but not a key in quality_settings.h')
-assert 'FogTemporal' not in keys and 'FogTemporal' not in ini and 'FogTemporal' not in readme  # always on since the game tests; the key is gone
+
+# Fog accumulation, AO folding and history filtering are automatic, with no player switches.
+for name in ('FogTemporal', 'AOFold', 'FoldAO', 'AmbientFold', 'BloomFold',
+             'BilinearHistory', 'TemporalHistory', 'HistoryFilter'):
+    for file, text in (('quality_settings.h', code), (INI_NAME, ini), (README_NAME, readme)):
+        if name in text: fail(file, name, 'automatic effect must not expose a setting')
+
+# A commented example must not mask a second, active override of the shadow preset.
+for name in ('ActorShadows', 'BlobShadowStrength'):
+    if re.search(rf'^\s*{name}\s*=', ini, re.M | re.I):
+        fail(INI_NAME, name, 'the shipped template must inherit the preset')
 
 # the origin array holds one slot per key (the header also static_asserts it)
 m = re.search(r"char origin\[(-?\d+)\]=\{([^}]*)\}", code)

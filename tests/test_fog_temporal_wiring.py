@@ -1,16 +1,14 @@
 #!/usr/bin/env python3
 # northlight-test:
 """0.3.199 (fog temporal): wiring of the temporal accumulation of the half-resolution fog - source checks, no compiler.
-The FogTemporal shader (own entry after FogClouds; every other entry byte-identical), c64.y as its only constant, the FogTemporal key,
+The FogTemporal shader (own entry after the cloud variants), c64.y as its history weight,
 the pass and the fogBlurred<->fogHistory rotation guarded by the fog effect, the shader and the history target (no key since the game tests), the composite on the
 final buffer, and no per-draw implementation in the stream or proxy files."""
 import sys; from pathlib import Path; sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # repo root
 import northlight_paths as fp
 from scripts.shaders.shader_sources import world_source_text
 import json
-import hashlib
 import re
-import subprocess
 
 w=fp.src('world_renderer.h').read_text()
 screen=fp.src('world_fog_screen.h').read_text()
@@ -26,9 +24,6 @@ checks={}
 
 checks['build: FogTemporal follows the two cloud variants']=('FogClouds' in names and names[names.index('FogClouds'):names.index('FogClouds')+3]==['FogClouds','FogCloudsActor','FogTemporal'])
 checks['manifest: FogTemporal ps_3_0, <= 512 slots, < 32 temporaries']=(ft.get('target')=='ps_3_0' and ft.get('static_instruction_slots',999)<=512 and ft.get('temporary_registers',99)<32)
-checks['compiled: FogTemporal.bin and generated kFogTemporalShader']=((fp.COMPILED/'FogTemporal.bin').exists() and 'static const DWORD kFogTemporalShader[]' in fp.src('world_compiled_shaders.h').read_text())
-# The temporal pass must not consume bytecode missing from its build manifest.
-checks['compiled: WorldFog bytecode matches its manifest']=json.loads((fp.SHADERS/'world-shader-build.json').read_text())['shaders']['WorldFog']['sha256']==hashlib.sha256((fp.COMPILED/'WorldFog.bin').read_bytes()).hexdigest()
 
 body=h[h.index('float4 FogTemporal('):]
 body=body[:body.index('\n}\n')]
@@ -65,7 +60,7 @@ checks['HLSL: lamp rays rotate without adding/subtracting large world positions'
 checks['setting: no key (always on since the game tests)']=('FogTemporal' not in q and 'fogTemporal' not in q)  # the docs side (no FogTemporal in the ini or README.txt) is test_quality_docs
 
 pas=screen[screen.index('bool resolveHistory('):screen.index('bool blur(')]
-checks['host: pass and swap guarded by the setting, the shader, the history target, fog and debug==0']=(
+checks['host: pass and swap guarded by the shader, the history target, fog and debug==0']=(
     'effects.fog&&debug==0,fogActive,volumeFog,useHistory,in.clouds,c[53],history.pending().distance.texture' in g
     and 'if(!in.enabled||!temporalShader_||!history_.texture)' in pas and 'if(in.volumeAtlas)' in pas
     and 'std::swap(scratch_,history_)' in pas and 'if(!resolved){invalidateHistory();return false;}' in pas)

@@ -1,4 +1,4 @@
-# northlight-test: requires=zig,windows-gpu,client timing
+# northlight-test: requires=zig,windows-gpu,client timing experiment
 """GPU Morton/LBVH bounds, topology, traces and sun/sky probes; hard negative control."""
 import hashlib
 import importlib.util

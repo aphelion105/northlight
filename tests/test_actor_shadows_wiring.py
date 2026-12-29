@@ -62,8 +62,10 @@ checks['capture decision uses actorShadowWork']=('const bool shadows=shadowCaptu
 # render(): the three predicates, defined once, and their ActorShadows=1 reductions.
 render=world_render_path(w)
 entry=w[w.index('    bool render(IDirect3DSurface9* targetSurface'):]
+geometry_block=guarded_block(entry,'if(geometryReady){')
 checks['directional failure returns before capture and point shadows unless the alpha target can be retried']=(
-    entry.index('if(geometryReady){\n        streamBudget.pause();')<
+    geometry_block.split('{',1)[1].lstrip().startswith('streamBudget.pause();') and
+    entry.index(geometry_block)<
     entry.index('if(jobs)replayJobs_.kick(atmosphereDone,atmosphereJob);')<
     entry.index('if(!renderDirectional(')<
     entry.index('if(!shadowReplayAlpha.deferIfUnavailable())return false;')<
@@ -82,7 +84,6 @@ checks['ActorShadows=1 reduces both to freshReplays; 0: consumers off, schedules
     for f in (False,True))
 checks['unavailable geometry never consumes shadow replays']=all(value(defs['replayShadows'],f,a,False) is False for f in (False,True) for a in (False,True))
 checks['an unfinished upload never consumes shadow replays']=not value(defs['replayShadows'],True,True,staging=True)
-geometry_block=guarded_block(entry,'if(geometryReady){\n        streamBudget.pause();')
 checks['stand gates replay upload and submission on captured geometry admission']=(
     'const bool geometryReady=geometryPrepared&&admitGeometry;' in entry
     and geometry_block.index('(directionalReplayBounds&&!timedReplay())')<geometry_block.index('if(!renderDirectional('))
@@ -112,11 +113,10 @@ checks['consumers gated on replayShadows, schedules on replaysComplete']=(schedu
 checks['crossfade uses current-frame capture only and retains baseline scratch outside fades']=('dynamicShadow=(historyReady||transition.state.fading())?transition.dynamic:directionalMaps.scratch().texture' in body and '||!replaysComplete||shadowTransition.failed()||memoryPressure' in body)
 checks['no bare freshReplays consumer left in render()']=body.count('freshReplays')==3 # its definition and the two predicates
 # The cascade replay block: skipped whole with ActorShadows=0; terrain before it and the union after it stay.
-start=render.index('            if(actorShadows){ /* 0.3.158');end=render.index('            } /* actorShadows */')
-block=render[start:end]
-checks['cascade replay block gated, terrain before, union after']=(render.count('if(actorShadows){')==1 and render.count('} /* actorShadows */')==1
-    and code(block).count('{')==code(block).count('}')+1
-    and all(x in block for x in ('replayBoundsJoin(); /* 0.3.143: first pointBounds reader */','gpuPass.bindReplayShader(shadowPrograms.replay());','auto replayLoop=[&](auto& split)->bool{',
+block=guarded_block(render,'if(actorShadows){')
+start=render.index(block);end=start+len(block)
+checks['cascade replay block gated, terrain before, union after']=(
+    all(x in code(block) for x in ('replayBoundsJoin();','gpuPass.bindReplayShader(shadowPrograms.replay());','auto replayLoop=[&](auto& split)->bool{',
         'keepReplaySplit(slot,split,','replayProbe(rows,matrices[cascade],realLoopMs);'))
     and render.index('gpuPass.liveTerrain(')<start and end<render.index('if(!unionShadow(directionalMaps.current(slot).surface,dynamicShadow,directionalMaps.nearEnvironment(source).texture,0,0,0,1024))return false;')
     and render.count('submitReplay(')==1 and start<render.index('submitReplay(')<end
@@ -212,23 +212,19 @@ checks['blob filter: one helper, every draw through drawHook']=(r.count(helper)=
     and r.count('if(!claimed&&drawGates.blob){stage="blob shadow filter";if(blobFilterActive())blobFilter(count,claimed);}')==1 and r.count('drawHook(t,count,')==4
     and r.count('!world->blobShadowsEnabled()||(!applied&&effectKeys.settings.shadows&&world->terrainShadowActive()&&world->actorShadowsEnabled())')==1 and r.count('blobClaim(count)')==1
     and 'bool actorShadowsEnabled()const{return quality.actorShadows!=0;}' in w)
-# Documentation: the shipped ini keeps the key commented (the file must still parse as Quality).
-ini=fp.src('windows-package/northlight-quality.ini').read_text();readme=fp.src('windows-package/README.txt').read_text(encoding='utf-8')
-checks['ini and README document ActorShadows']=(';ActorShadows=1\n' in ini and '\nActorShadows=' not in ini and 'Allowed 0..1. 1 / 1 / 1' in ini[ini.index('; Actor shadows'):ini.index(';ActorShadows=1')]
-    and 'ActorShadows          1 / 1 / 1      shadows of characters and moving objects (0 = static shadows only' in readme)
 # 0.3.193: there is no compile-time switch; the strength is held by the filter, the Device asks it (blobFilterActive, the latch), and it is read from the quality settings once at device creation.
 bf=fp.src('shadow_blob_filter.h').read_text()
-bq=fp.src('quality_settings.h').read_text()
+checks['BlobShadowStrength range and presets']=re.search(
+    r'\{\s*"BlobShadowStrength"\s*,\s*&Settings::blobShadowStrength\s*,\s*0\s*,\s*100\s*,\s*\{\s*50\s*,\s*50\s*,\s*50\s*\}\s*\}',q) is not None
 checks['0.3.193 BlobShadowStrength: read once at device creation, gates blobFilterActive and the latched gate; no compile-time switch']=('HidesNativeBlobs' not in bf and 'HidesNativeBlobs' not in r
-    and 'unsigned blobShadowStrength=50;' in bq and 'shadowBlobs=std::make_unique<NorthlightShadowBlobFilter>(ext,world->blobShadowStrength());' in r and 'blobStrength' not in r
+    and 'unsigned blobShadowStrength=50;' in q and 'shadowBlobs=std::make_unique<NorthlightShadowBlobFilter>(ext,world->blobShadowStrength());' in r and 'blobStrength' not in r
     and 'in.blobs=shadowBlobs!=nullptr&&shadowBlobs->active();' in r and 'bool blobFilterActive()const{return shadowBlobs&&shadowBlobs->active()&&' in r
     and 'unsigned blobShadowStrength()const{return quality.blobShadows?quality.blobShadowStrength:0;}' in w and 'blobShadowStrength=0)' not in bf and 'strength(blobShadowStrength)' in bf)
 checks['0.3.193 filter: Skip at 0, Faint only under a modulate blend, faint texture A8R8G8B8 MANAGED, released in the destructor']=(
     'enum class Claim {None,Skip,Faint};' in bf and 'if(strength>=100||' in bf and 'op==D3DBLENDOP_ADD&&((src==D3DBLEND_DESTCOLOR&&dst==D3DBLEND_ZERO)||(src==D3DBLEND_ZERO&&dst==D3DBLEND_SRCCOLOR))' in bf
-    and 'D3DFMT_A8R8G8B8,D3DPOOL_MANAGED' in bf and '~NorthlightShadowBlobFilter(){release(faint);}' in bf and 'faintMipChain(strength)' in bf and 'return {Claim::Skip};}   // 0.3.193: cannot lighten it' in bf and 'faintFailures++<3' in bf and 'frame-faintFailedFrame<600' in bf and 'guard.p=nullptr;return {Claim::Faint,bound};' in bf and 'blob shadow draws follow BlobShadowStrength' in bf)
+    and 'D3DFMT_A8R8G8B8,D3DPOOL_MANAGED' in bf and '~NorthlightShadowBlobFilter(){release(faint);}' in bf and 'faintMipChain(strength)' in bf
+    and 'return {Claim::Skip};' in guarded_block(bf,'if(!accepted){') and 'faintFailures++<3' in bf and 'frame-faintFailedFrame<600' in bf
+    and 'guard.p=nullptr;return {Claim::Faint,bound};' in bf and 'BlobShadowStrength=%u' in bf)
 for name,ok in checks.items():print(('PASS ' if ok else 'FAIL ')+name)
 assert all(checks.values())
 print('PASS ActorShadows wiring: predicates reduce to freshReplays at 1; at 0 GI-only capture, no replay consumer, no deferral, forced keys; 0.3.193 BlobShadowStrength wiring')
-ini2=ini[ini.index(';BlobShadowStrength=50')-1500:ini.index(';BlobShadowStrength=50')+30]
-assert ';BlobShadowStrength=50\n' in ini and '\nBlobShadowStrength=' not in ini and 'Allowed 0..100. 50 / 50 / 50' in ini2 and 'BlobShadowStrength   ' in readme
-print('PASS BlobShadowStrength documented in the ini and the README')

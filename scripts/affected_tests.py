@@ -89,6 +89,10 @@ class Graph:
                 text = p.read_text(encoding='utf-8', errors='replace')
                 if fp.TESTS in p.parents or p.suffix == '.json':
                     out = tokens(text)
+                    if p.suffix == '.py':
+                        # A shared builder can import another fixture's source list.
+                        out.update(module + '.py' for module in re.findall(
+                            r'(?m)^from (\w+) import ', text) if module + '.py' in self.index)
                 elif p.suffix != '.py':
                     out = {Path(i).name for i in INCLUDE.findall(text)}
             self.cache[name] = out
@@ -171,11 +175,22 @@ class Graph:
         return hits
 
 
+def automatic_tests(names, include_experiments):
+    from run_tests import tags
+    for name in names:
+        _, flags = tags(fp.tracked(name))
+        if 'manual' in flags or ('experiment' in flags and not include_experiments):
+            print(f'skipping opt-in test: {name}', file=sys.stderr)
+        else:
+            yield name
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('paths', nargs='*', help='changed files (default: from git)')
     ap.add_argument('--why', action='store_true', help='show the reason chain after each test')
     ap.add_argument('--run', action='store_true', help='run the tests with scripts/run_tests.py')
+    ap.add_argument('--include-experiments', action='store_true', help='also run affected experimental tests')
     args = ap.parse_args()
 
     paths = [relative(a) for a in args.paths] or changed_paths()
@@ -193,10 +208,7 @@ def main():
     for n in names:
         print(f'{n}  ({selected[n]})' if args.why else n)
     if args.run:
-        runnable = [n for n in names if not re.search(r'^#\s*northlight-test:.*\bmanual\b', fp.tracked(n).read_text(
-            encoding='utf-8', errors='replace'), re.M)]
-        if len(runnable) < len(names):
-            print(f'skipping manual tests: {", ".join(sorted(set(names) - set(runnable)))}', file=sys.stderr)
+        runnable = list(automatic_tests(names, args.include_experiments))
         if not runnable:
             print('no affected tests to run', file=sys.stderr)
             return 0

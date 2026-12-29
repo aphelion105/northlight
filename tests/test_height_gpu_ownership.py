@@ -1,23 +1,17 @@
-# northlight-test: requires=windows-exe,zig
+# northlight-test: requires=windows-exe,zig shared-build=height_ownership_build.py
 """GPU-owned height fields: exact pixels, bounded CPU fallback and upload failure ownership."""
-import argparse,hashlib,json,re,statistics,subprocess,sys
+import argparse,json,re,statistics,subprocess,sys
 from pathlib import Path
 sys.path[:0]=[str(Path(__file__).resolve().parents[1]),str(Path(__file__).resolve().parent)]
 import northlight_paths as fp
+from height_ownership_build import prepare_cpu, sha
 p=argparse.ArgumentParser(__doc__);p.add_argument('--backend',type=Path,action='append',default=[]);p.add_argument('--benchmark',action='store_true');args=p.parse_args()
 if args.backend or args.benchmark:
     from windows_gpu_guard import processes
     allow_game = False if args.benchmark else None
     processes(allow_game=allow_game)
 out=fp.output_dir()/'height-gpu-ownership';out.mkdir(parents=True,exist_ok=True)
-prefix=(fp.TESTS/'displacement_state_reuse.cpp').read_text().split('struct DisplacementStateTestAccess {')[0];(out/'height_ownership_fixture.h').write_text(prefix)
-watched=[*fp.SRC.rglob('*.h'),*fp.SRC.rglob('*.inl'),Path(__file__),fp.TESTS/'height_gpu_ownership.cpp',fp.TESTS/'displacement_subdivision.cpp',fp.TESTS/'displacement_state_reuse.cpp']
-sha=lambda path:hashlib.sha256(Path(path).read_bytes()).hexdigest();inputs={str(path):sha(path) for path in watched};runs=[]
-for mode in ['O2','O0']:
-    exe=out/('height-'+mode+'.exe');command=[str(fp.zig()),'c++','-target',fp.zig_target(),'-'+mode,'-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec','-I',str(out),*fp.test_include_flags(),str(fp.TESTS/'height_gpu_ownership.cpp'),'-luser32','-luuid','-o',str(exe)]
-    fp.build_fixture(command,log=out/(mode+'-build.log'),timeout=300)
-    result=subprocess.run([str(exe)],text=True,capture_output=True,timeout=120);(out/(mode+'.log')).write_text(result.stdout+result.stderr);print(result.stdout+result.stderr,flush=True);result.check_returncode();assert 'HEIGHT_OWNERSHIP_PASS' in result.stdout;runs.append({'mode':mode,'output':result.stdout})
-    if mode=='O2':optimized=exe
+inputs,runs,optimized=prepare_cpu(out)
 rows=[];summary={};compiler_provenance=None
 if args.benchmark:
     processes(allow_game=False)
