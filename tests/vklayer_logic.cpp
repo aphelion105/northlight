@@ -1769,7 +1769,11 @@ static void lightsGiSettings(){
     // Evidence Lights adds nothing to the accepted Lights: fields at D3D9 Quality values.
     nlvk::applySharedQuality(s,q,w,lightsOnly);
     CHECK(s.lights.on&&s.lights.limit==64&&s.lights.equipment&&s.lights.pointShadows&&s.lights.shadowLimit==64&&s.lights.shadowDistance==48);
-    CHECK(s.lights.facesPerFrame==6&&s.lights.refreshMs==0&&s.lights.refreshCpuMs==3&&s.lights.attachedInner==40&&!s.lights.attachedShadows);
+    CHECK(s.lights.facesPerFrame==6&&s.lights.refreshMs==0&&s.lights.refreshCpuMs==3&&s.lights.attachedInner==40&&s.lights.attachedShadows);
+    auto fixturesOnly=q;
+    fixturesOnly.attachedLightShadows=0;
+    nlvk::applySharedQuality(s,fixturesOnly,w,lightsOnly);
+    CHECK(s.lights.pointShadows&&!s.lights.attachedShadows);
     CHECK(s.gi.on&&s.gi.rays==64);
     CHECK(s.catalogueFog==(q.worldFog!=0)&&s.equipmentFog==(q.worldFog!=0));   // Fog is accepted: lamp fog follows WorldFog
     const Evidence lightsFog{lightsOnly.families|(1u<<unsigned(Family::Fog))};

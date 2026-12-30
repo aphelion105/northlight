@@ -58,7 +58,7 @@ Expected expectedKeys() {
         NorthlightSettings::Field x; x.file = WaterFile; x.section = "Water"; x.key = extra; e.today.emplace(extra, layerToday(x));
     }
     // Keys the D3D9 water core reads from water.ini but the D3D9 panel leaves out.
-    for (const char* extra : {"ScreenReflections", "ReflectionProducer", "RainRingStrength", "RegionalSlimeStrength"})
+    for (const char* extra : {"ScreenReflections", "ReflectionProducer"})
     {
         if (!e.inScope.emplace(extra, "water.ini [Water]").second) FAIL("the D3D9 schema lists `%s`", extra);
         NorthlightSettings::Field x; x.file = WaterFile; x.section = "Water"; x.key = extra; e.today.emplace(extra, layerToday(x));
@@ -93,7 +93,7 @@ void checkLayerWater(const Expected& expected) {
     for (const auto& [k, v] : wanted) if (!layer.count(k) || layer.at(k) != v) FAIL("the layer schema lacks `%s` (%s)", k.c_str(), v.c_str());
     for (const auto& [k, v] : layer) if (!wanted.count(k)) FAIL("the layer schema has unexpected `%s` (%s)", k.c_str(), v.c_str());
     std::printf("layer water settings: %zu\n", layer.size());
-    if (layer.size() != 34) FAIL("expected 34 water settings");
+    if (layer.size() != 36) FAIL("expected 36 water settings");
 }
 
 std::string trim(std::string s) {

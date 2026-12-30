@@ -68,7 +68,8 @@ int main(){
     }
     {
         World world;NorthlightSettings::Config config;config.quality=world.quality;
-        for(unsigned enabled:{1u,0u}){
+        assert(world.quality.contactShadows==1);
+        for(unsigned enabled:{0u,1u}){
             config.quality.contactShadows=enabled;
             world.history.valid=true;world.applyLiveSettings(config);
             assert(world.quality.contactShadows==enabled&&!world.history.valid);
