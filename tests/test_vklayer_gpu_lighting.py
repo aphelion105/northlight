@@ -80,7 +80,7 @@ lens_roof = lens_layer('roof', roof=True)
  (snow_frame, snow_log), (snow_dry, snow_dry_log), (frost, frost_log),
  (cold, cold_log), (warm, warm_log), (screened, screened_log), (sheltered, sheltered_log),
  (_, roof_rain_log), (_, exposed_rain_log),
- (sand_frame, sand_log), (sand_attachment, _), (sand_dry, sand_dry_log)) = run_parallel([
+ (sand_frame, sand_log), (sand_attachment, attachment_log), (sand_dry, sand_dry_log)) = run_parallel([
     (3, dict(shaders_dir=sh_ps_snow, **weather_options)),
     (3, dict(shaders_dir=sh_ps_rain, **weather_options)),
     (3, dict(shaders_dir=sh_ps_rain, rain_lens=0, **weather_options)),
@@ -119,6 +119,7 @@ assert all(pixel[3] == control[3] for frame in (cold, warm, screened)
 assert 'WEATHERLENS exposure=sheltered' in roof_rain_log and 'RAINLENS active' not in roof_rain_log
 assert 'WEATHERLENS exposure=outdoors' in exposed_rain_log and 'RAINLENS active' in exposed_rain_log
 assert weather_pixels(sand_frame) > W*H//100 and 'SANDLENS active' in sand_log and 'sand veil' in sand_log and 'sand grains' in sand_log
+assert 'WORLD_INJECT boundary=ui' in attachment_log and 'SANDLENS active' in attachment_log, attachment_log[-1800:]
 assert weather_pixels(sand_attachment) > W*H//100, 'sand must work without sampling the world attachment'
 assert weather_pixels(sand_dry) == 0 and 'SANDLENS active' not in sand_dry_log
 

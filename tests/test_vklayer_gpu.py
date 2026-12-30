@@ -20,6 +20,15 @@ assert 'LAYER VK_LAYER_NORTHLIGHT loaded into' in log and 'vklayer-gpu.exe' in l
 assert 'first injection' not in log, 'mode 0 injected a pass'
 assert all(p == WHITE for row in pixels for p in row), 'mode 0 changed the frame'
 
+# The same scene with only a readback must never trigger effects.
+_, skipped = run(3, test_env={'NORTHLIGHT_TEST_READBACK_ONLY': '1'})
+assert 'first injection' not in skipped and 'WORLD_SKIP reason=unverified-transfer' in skipped, skipped[-1200:]
+pixels, mixed = run(3, quads=True, ao_strength=0, haze=0, test_env={'NORTHLIGHT_TEST_MIXED_UI': '1'})
+assert mixed.count('WORLD_INJECT boundary=ui') == 1, mixed[-1200:]
+# A half-transparent green draw over white, then a second draw using the restored bindings.
+for x in (0, 1):
+    assert all(abs(a-b) <= 1 for a, b in zip(pixels[0][x], (128, 255, 128, 191))), pixels[0][:2]
+
 # Interrupt before the first client draw without a learned world or a water draw.
 for case in ('discard-alpha', 'discard-load', 'discard-clear', 'discard-store', 'discard-mismatch', 'discard-initial',
              'discard-draw', 'discard-dynamic', 'discard-mask',
@@ -499,12 +508,13 @@ package.build_stub(client)
 for name in package.LAYER_FILES:
     (client / 'northlight' / name).write_bytes((layer_dir / name).read_bytes())
 (client / exe.name).write_bytes(exe.read_bytes())
+shutil.copytree(shaders, client / 'VulkanShaders')
 env = {k: v for k, v in os.environ.items()
        if k in ('VK_LOADER_DRIVERS_SELECT', 'VK_LOADER_DRIVERS_DISABLE') or
        (not k.startswith(('NORTHLIGHT_', 'VK_')) and k != 'GX_VULKAN_SHADERS')}
 env['VK_LOADER_LAYERS_DISABLE'] = '~implicit~'
 image = client / 'frame.bgra'
-result = subprocess.run([str(client / exe.name), str(image)], env=env, capture_output=True, text=True, timeout=60)
+result = subprocess.run([str(client / exe.name), str(image)], cwd=client, env=env, capture_output=True, text=True, timeout=60)
 print(f'stub: {result.stdout.strip()} {result.stderr.strip()}')
 assert result.returncode == 0, f'stub run exited {result.returncode}'
 log = (client / 'northlight' / 'northlight.vulkan.log').read_text(encoding='utf-8', errors='replace')

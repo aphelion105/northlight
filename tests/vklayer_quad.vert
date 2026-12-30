@@ -38,7 +38,9 @@ void main()
     }
     gl_Position = vec4(position * distance, depth, distance);
 #else
-#ifdef NORTHLIGHT_TEST_MAGMA
+#ifdef BOUNDARY_DEPTH
+    gl_Position = vec4(position, BOUNDARY_DEPTH, 1.0);
+#elif defined(NORTHLIGHT_TEST_MAGMA)
     gl_Position = vec4(position, quad.depth + .0001, 1.0);
 #else
     gl_Position = vec4(position, quad.depth, 1.0);

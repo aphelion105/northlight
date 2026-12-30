@@ -122,7 +122,7 @@ See [pipeline binding lifetime](https://docs.vulkan.org/refpages/latest/refpages
   - *Done when* Tests merge earlier passes and the current journal in order through the last world draw including sky, exclude the triggering UI draw and handle a separate overlay-only pass. Existing injection timing remains unchanged until task 3.3.
   - *Commit* `Separate Vulkan world draw collection from pass completion`
 
-- [ ] **3.3 Switch all effect triggers together** — §3 opening tests, items 2–4 and gate
+- [x] **3.3 Switch all effect triggers together** — §3 opening tests, items 2–4 and gate
   - *Done when* Confirm the revised first-frame, repeat, two-run and layout tests fail first. Give positive GPU fixtures supported boundaries and retain pixel checks. Verify one injection, a LOAD restart with restored state and one forwarded UI draw while the logical pass stays open. Check subsequent commands and client pass completion.
   - *Done when* Use only verified pre-transition glow evidence. Readback alone, depth copies, writes into world colour and intermediate copies never trigger effects. Unsupported or uncertain frames clear pending work before possible UI, log a reason and stay suppressed through every later trigger. Completed frames cannot inject again. Keep prediction and reinjection isolated for comparison.
   - *Done when* The §3 gate passes for duplicate candidates, every late trigger after rejection, world-only frames, reset, free and reuse, water followed by UI and both glow transitions. Verify zero injections on a skipped frame and exactly one on the next supported frame.

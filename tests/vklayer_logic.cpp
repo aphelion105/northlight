@@ -359,7 +359,7 @@ static void frameWorldPasses(){
         CHECK(merge.copies==slots.size()&&merge.passes==1+slots.size());
         if(required==3){
             CHECK((slots==std::vector<unsigned>{1,2,3}));
-            CHECK(f.transfer(cb)==A::Flush);
+            CHECK(f.transfer(cb)==A::None);
         }else{
             CHECK(merge.copies==(required==4?3u:1u));
             CHECK(f.transfer(cb)==A::None);
@@ -368,7 +368,7 @@ static void frameWorldPasses(){
         }
         CHECK(f.finish(cb)==A::None);
         CHECK(f.end(cb,true,true,false,0,0)==A::Defer);
-        CHECK(f.finish(cb)==A::Flush);
+        CHECK(f.finish(cb)==A::None);
     }
     {   // The same inline model, sky, UI sequence follows either an overlay or a scene tail.
         nlvk::FrameWorldPasses f;
@@ -529,13 +529,13 @@ static void frameWorldPasses(){
         nlvk::FrameWorldPasses f;
         unsigned runs;
         auto tail=layoutA(f,runs);
-        CHECK(tail.first==A::Flush);CHECK(tail.second==A::None);CHECK(runs==1);   // first frame: the tail is not known yet
+        CHECK(tail.first==A::None);CHECK(tail.second==A::Defer);CHECK(runs==0);
         tail=layoutA(f,runs);
-        CHECK(tail.first==A::None);CHECK(tail.second==A::Defer);CHECK(runs==1);   // then held: the flush is at the barrier
-        layoutA(f,runs);CHECK(runs==1);
+        CHECK(tail.first==A::None);CHECK(tail.second==A::Defer);CHECK(runs==0);
+        layoutA(f,runs);CHECK(runs==0);
     }
     {   // Layout B: 750 inline (not world) > 2d0 secondaries > the world tail inline with models and sky > barrier > UI.
-        // The first frame flushes before the tail and runs the effects again at its end; then the tail is held.
+        // Neither the old first-frame double run nor a late transfer is safe.
         nlvk::FrameWorldPasses f;
         for(int frame=0;frame<3;++frame){
             unsigned runs=0;
@@ -547,46 +547,44 @@ static void frameWorldPasses(){
             count(f.transfer(cb));
             count(f.begin(cb,true,true));count(f.end(cb,true,false,true,0,0));
             count(f.finish(cb));
-            if(!frame){CHECK(b==A::Flush);CHECK(e==A::Reinject);CHECK(runs==2);}
-            else{CHECK(b==A::None);CHECK(e==A::Defer);CHECK(runs==1);}
+            CHECK(b==A::None);CHECK(e==A::Defer);CHECK(runs==0);
         }
     }
-    {   // Without the client's glow (no scene copy): the inline pass after the world passes is the UI, which draws no
-        // scene. It is flushed before, every frame.
+    {   // An empty overlay pass is not a confirmed UI draw.
         nlvk::FrameWorldPasses f;
         for(int frame=0;frame<3;++frame){
             f.begin(cb,true,false);f.end(cb,true,true,false,0,2);
-            CHECK(f.begin(cb,true,true)==A::Flush);
+            CHECK(f.begin(cb,true,true)==A::None);
             CHECK(f.end(cb,true,false,true,0,0)==A::None);
             CHECK(f.begin(cb,false,true)==A::None);
             CHECK(f.finish(cb)==A::None);
         }
     }
-    {   // A held inline pass that turns out to draw no scene (the layout changed): the effects go in after it, this frame
-        // only; the next frame flushes before it again.
+    {   // Changing the previous layout cannot authorize a flush.
         nlvk::FrameWorldPasses f;
         f.begin(cb,true,false);f.end(cb,true,true,false,0,0);
         f.begin(cb,true,true);f.end(cb,true,false,true,50,0);f.finish(cb);       // learns the inline tail
         f.begin(cb,true,false);f.end(cb,true,true,false,0,0);
         CHECK(f.begin(cb,true,true)==A::None);
-        CHECK(f.end(cb,true,false,true,0,0)==A::Flush);
+        CHECK(f.end(cb,true,false,true,0,0)==A::None);
         CHECK(f.finish(cb)==A::None);
         f.begin(cb,true,false);f.end(cb,true,true,false,0,0);
-        CHECK(f.begin(cb,true,true)==A::Flush);
+        CHECK(f.begin(cb,true,true)==A::None);
     }
-    {   // The world tail (models, sky) followed directly by the UI pass, without the client's scene copy between them. Each
-        // inline pass keeps its own prediction: the tail is held and the UI is flushed before, every frame after the first.
+    {   // A verified UI draw after the inline tail, on cold start and repeats.
         nlvk::FrameWorldPasses f;
         for(int frame=0;frame<6;++frame){
             unsigned runs=0;
             const auto count=[&](A a){if(a==A::Flush||a==A::Reinject)++runs;return a;};
             count(f.begin(cb,true,false));count(f.end(cb,true,true,false,3,0));
             const A tailBegin=count(f.begin(cb,true,true)),tailEnd=count(f.end(cb,true,false,true,40,2));
-            const A uiBegin=count(f.begin(cb,true,true)),uiEnd=count(f.end(cb,true,false,true,0,0));
+            const A uiBegin=count(f.begin(cb,true,true));
+            CHECK(count(f.ui(cb))==A::Flush);
+            CHECK(count(f.ui(cb))==A::None);
+            const A uiEnd=count(f.end(cb,true,false,true,0,0));
             count(f.finish(cb));
-            if(!frame)continue;
             CHECK(tailBegin==A::None);CHECK(tailEnd==A::Defer);
-            CHECK(uiBegin==A::Flush);CHECK(uiEnd==A::None);
+            CHECK(uiBegin==A::None);CHECK(uiEnd==A::None);
             CHECK(runs==1);
         }
     }
@@ -594,23 +592,23 @@ static void frameWorldPasses(){
         // 2d0 inline on the world framebuffer (glow composite + UI) > the swapchain pass.
         nlvk::FrameWorldPasses f;
         CHECK(f.begin(cb,true,true)==A::None);CHECK(f.end(cb,true,true,true,80,2)==A::Defer);
-        CHECK(f.transfer(cb)==A::Flush);
+        CHECK(f.transfer(cb)==A::None);
         CHECK(f.transfer(cb)==A::None);                             // the blit after it: nothing pending
         CHECK(f.begin(cb,false,true)==A::None);CHECK(f.end(cb,false,false,true,0,0)==A::None);
         CHECK(f.begin(cb,true,true)==A::None);
-        CHECK(f.end(cb,true,true,true,0,0)==A::None);               // a learned pair, but inline after the flush: not world
+        CHECK(f.end(cb,true,true,true,0,0)==A::None);               // the transfer already suppressed the recording
         CHECK(f.begin(cb,false,true)==A::None);CHECK(f.end(cb,false,false,true,0,0)==A::None);
         CHECK(f.finish(cb)==A::None);
     }
-    {   // Without that barrier, the next pass on another framebuffer flushes.
+    {   // An unrelated pass cannot trigger effects.
         nlvk::FrameWorldPasses f;
         f.begin(cb,true,true);f.end(cb,true,true,true,80,2);
-        CHECK(f.begin(cb,false,true)==A::Flush);
+        CHECK(f.begin(cb,false,true)==A::None);
     }
-    {   // A frame without an overlay flushes at the end of its primary, once.
+    {   // A world-only frame ends without injecting.
         nlvk::FrameWorldPasses f;
         f.begin(cb,true,false);f.end(cb,true,true,false,0,0);
-        CHECK(f.finish(cb)==A::Flush);CHECK(f.finish(cb)==A::None);
+        CHECK(f.finish(cb)==A::None);CHECK(f.finish(cb)==A::None);
     }
     {   // Primaries are independent, and a primary recorded again starts clean.
         nlvk::FrameWorldPasses f;
@@ -618,10 +616,58 @@ static void frameWorldPasses(){
         CHECK(f.begin(2,false,true)==A::None);                      // another primary's pass does not flush the first
         CHECK(f.transfer(2)==A::None);
         f.forget(1);CHECK(f.finish(1)==A::None);                    // reset or begun again: its pending passes are gone
-        f.begin(cb,true,false);f.end(cb,true,true,false,0,0);CHECK(f.begin(cb,true,true)==A::Flush);
+        f.begin(cb,true,false);f.end(cb,true,true,false,0,0);CHECK(f.begin(cb,true,true)==A::None);
         f.forget(cb);
         CHECK(f.begin(cb,true,true)==A::None);
         CHECK(f.end(cb,true,true,true,80,2)==A::Defer);             // the next frame's clearing pass is world again
+    }
+    {   // Unverified transfers (depth read, colour write, intermediate or glow copy)
+        // and unsafe restarts suppress every late trigger until a fresh recording.
+        nlvk::FrameWorldPasses f;
+        for(bool glow:{false,true,false,true,false}){
+            CHECK(f.end(cb,true,true,false,3,0)==A::Defer);
+            if(glow)CHECK(f.transfer(cb)==A::None);
+            CHECK(f.ui(cb)==(glow?A::None:A::Flush));
+            CHECK(f.ui(cb)==A::None);
+            CHECK(f.begin(cb,false,true)==A::None);
+            CHECK(f.end(cb,true,true,true,4,1)==A::None);
+            CHECK(f.transfer(cb)==A::None);
+            CHECK(f.finish(cb)==A::None);
+        }
+        for(bool reset:{true,false}){
+            f.end(cb,true,true,false,0,0);
+            f.reject(cb);
+            CHECK(f.ui(cb)==A::None);
+            CHECK(f.transfer(cb)==A::None);
+            CHECK(f.begin(cb,false,true)==A::None);
+            CHECK(f.end(cb,true,true,true,2,1)==A::None);
+            if(reset)f.forget(cb);
+            else CHECK(f.finish(cb)==A::None);
+            CHECK(f.end(cb,true,true,true,1,0)==A::Defer);
+            CHECK(f.ui(cb)==A::Flush);
+            f.forget(cb);
+        }
+    }
+    {
+        nlvk::FrameWorldPasses f;
+        CHECK(f.claim(10,cb));
+        CHECK(f.claim(10,cb));
+        CHECK(!f.claim(10,cb+1)); // World commands split across primaries.
+        CHECK(f.ui(cb)==A::None&&f.ui(cb+1)==A::None);
+        f.finish(cb);f.finish(cb+1);
+        CHECK(f.claim(11,cb+1));
+        CHECK(f.ui(cb+1)==A::Flush);
+        f.finish(cb+1);
+        CHECK(!f.claim(11,cb));
+        f.finish(cb);
+        f.forget(cb+1);
+        CHECK(f.claim(12,cb,42));
+        f.destroyed(42);
+        CHECK(f.claim(12,cb+1));
+        f.forget(cb+1);
+        CHECK(f.claim(12,cb));
+        f.forget(cb);
+        CHECK(f.claim(12,cb+1)); // An abandoned recording owns nothing.
     }
     // The scene classes: what makes an inline pass on the world framebuffer part of the world rather than an overlay.
     CHECK(nlvk::sceneDrawClass(nlvk::DrawClass::Model));CHECK(nlvk::sceneDrawClass(nlvk::DrawClass::Wmo));
@@ -630,7 +676,7 @@ static void frameWorldPasses(){
     CHECK(!nlvk::sceneDrawClass(nlvk::DrawClass::PostFx));CHECK(!nlvk::sceneDrawClass(nlvk::DrawClass::UI));
     CHECK(!nlvk::sceneDrawClass(nlvk::DrawClass::FixedFunction));CHECK(!nlvk::sceneDrawClass(nlvk::DrawClass::Unknown));
     // The client moves the world colour 5->2 and back before every Begin on the world framebuffer, also between two
-    // world passes: that must not flush. Moving it to a transfer layout (its scene copy) does.
+    // world passes. Only leaving the attachment layouts invalidates pending work.
     CHECK(!nlvk::leavesWorldLayout(2,5));CHECK(!nlvk::leavesWorldLayout(5,5));CHECK(!nlvk::leavesWorldLayout(3,3));
     CHECK(nlvk::leavesWorldLayout(6,5));CHECK(nlvk::leavesWorldLayout(7,5));CHECK(nlvk::leavesWorldLayout(1,5));
 }

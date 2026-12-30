@@ -164,6 +164,7 @@ restore_scene = dict(scene, reuse_world='submitted', world_inline=True, ao_debug
 restore_knob = 'NORTHLIGHT_TEST_DYNAMIC_DEPTH_DEPTHLESS'
 unbound_control, _ = run(3, test_env=dynamic | {restore_knob: 'unbound-reissue'}, **restore_scene)
 unbound, unbound_log = run(3, test_env=dynamic | {restore_knob: 'unbound'}, **restore_scene)
+assert unbound_log.count('WORLD_INJECT boundary=ui') == 2, unbound_log[-3500:]
 assert 'CONTACTAO first injection' in unbound_log, unbound_log[-3500:]
 assert unbound == unbound_control, 'world effects lost depth state set before the first pipeline bind'
 check_menu_weather_restore(dynamic)
@@ -172,6 +173,7 @@ check_weather_textures(out / 'weather-dynamic', exe, fixture_dir, dynamic_depth=
 restored_control, _ = run(3, test_env=dynamic | {restore_knob: 'reissue'}, **restore_scene)
 before_restore = len(validation_logs)
 restored, restore_log = run(3, test_env=dynamic | {restore_knob: 'reuse'}, **restore_scene)
+assert restore_log.count('WORLD_INJECT boundary=ui') == 2, restore_log[-3500:]
 assert 'CONTACTAO first injection' in restore_log and 'DYNDEPTH clone P=' in restore_log, restore_log[-3500:]
 if os.environ.get(vk_validation.KNOB):
     new_logs = validation_logs[before_restore:]

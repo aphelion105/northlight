@@ -17,6 +17,7 @@ import subprocess
 import build_vulkan_layer as layer
 import northlight_paths as fp
 import vk_validation
+from vklayer_fixture_files import stage_boundary_shaders
 
 W, H = 320, 180
 LEFT, RIGHT = (120 * W + 80) * 4, (120 * W + 240) * 4
@@ -50,6 +51,7 @@ def check_weather_textures(out, exe, runtime, *, validation_logs, dynamic_depth=
             copyfile(shaders / spv_name, sdir / spv_name)
         (sdir / 'manifest.txt').write_text('record 10000000000000000000000000000000 vertex vs_3_0 wmo.vert.spv\n'
                                            f'name {shaderName}:0\n', encoding='ascii')
+        stage_boundary_shaders(exe, sdir)
         shader_dirs[shaderName] = sdir
     rig = shaders / 'backdrop-geometry'
     rig.mkdir(exist_ok=True)

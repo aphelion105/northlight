@@ -33,10 +33,12 @@ struct RecordingState {
 
 namespace nlvk {
 struct FrameWorldPasses {
-    enum class Action {Flush,Discard};
-    Action finish(uintptr_t){return Action::Discard;}
+    struct Merge {static constexpr unsigned MaxInlineCopies=3;};
+    void reject(uintptr_t){}
+    void finish(uintptr_t){}
     void forget(uintptr_t){}
 };
+struct WorldBoundary {bool atUI(size_t)const{return false;}};
 struct FrameState {
     uint64_t serial=0;
     float position[3]{},view[16]{},inverseView[16]{},direct[3]{};
@@ -145,7 +147,7 @@ struct ComputeDriver {
     }
 };
 struct ReplayList {
-    bool oneTime=true,active=true,broken=false;
+    bool oneTime=true,active=true,broken=false,primaryBroken=false,boundaryStateLost=false;
     VkRenderPass inheritedPass{};
     VkFramebuffer inheritedFramebuffer{};
     std::vector<int> ops{1,2},primaryState{3};
@@ -296,7 +298,7 @@ void auroraMaskCommands(Device*,VkCommandPool,uint32_t,const VkCommandBuffer*,bo
 void auroraRadianceForgetCommands(Device*,VkCommandPool,uint32_t,const VkCommandBuffer*){}
 namespace stockhdr {void forget(Device*,VkCommandPool,uint32_t,const VkCommandBuffer*){}}
 void hostResetMagmaBake(Device*,VkCommandBuffer){}
-void flushWorld(Device*,VkCommandBuffer,bool){}
+#define NL_RECORD(...) ((void)0)
 void hostFreeFrame(Device* dev,HostFrame& f){hostReleaseHistoryBank(dev,f);}
 #include "temporal_lifecycle.inc"
 
@@ -477,7 +479,9 @@ bool lifecycleCases(){
     currentDevice=&d;
     auto& t=d.host.temporal;
     w.draw(a,1);
+    d.pendingWorld.insert(a);
     assert(EndCommandBuffer(a)==VK_SUCCESS&&t.owner.load()==a);
+    assert(!d.pendingWorld.count(a)); // No UI draw arrived before the recording ended.
     w.submit(a);
     w.draw(b,2);
     d.host.timer.owner[0]=a;

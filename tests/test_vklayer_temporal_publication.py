@@ -42,13 +42,13 @@ subject = '\n'.join([
 (out / 'temporal_lifecycle.inc').write_text('\n'.join([
     section('effect_host.inl', 'void hostDiscardRecordingsLocked(', 'void hostResetMagmaBake('),
     section('sky_flash.inl', 'void hostForgetRecordings(', '// Called once before any device teardown'),
-    section('vk_layer_northlight.cpp', 'constexpr unsigned MaxInlineCopies=', 'void flushWorld('),
+    section('vk_layer_northlight.cpp', 'constexpr unsigned MaxInlineCopies=', 'bool claimWorld('),
     section('vk_layer_northlight.cpp', 'VkCommandBuffer copyInlineJournal(', 'std::atomic<unsigned long long> worldFlushesSkipped'),
-    section('vk_layer_northlight.cpp', 'void forgetWorld(', '// Called after the app'),
+    section('vk_layer_northlight.cpp', 'void forgetWorld(', 'bool collectWorld('),
     section('vk_layer_northlight.cpp', 'VKAPI_ATTR VkResult VKAPI_CALL AllocateCommandBuffers(VkDevice device,',
             'VKAPI_ATTR VkResult VKAPI_CALL BeginCommandBuffer('),
     'VkResult reRecord(Device* dev,VkCommandBuffer cb,const VkCommandBufferBeginInfo* info){',
-    section('vk_layer_northlight.cpp', '    const VkResult result=dev->BeginCommandBuffer(cb,info);', '// Flush rule (b)'),
+    section('vk_layer_northlight.cpp', '    const VkResult result=dev->BeginCommandBuffer(cb,info);', 'VKAPI_ATTR VkResult VKAPI_CALL EndCommandBuffer('),
     section('vk_layer_northlight.cpp', 'VKAPI_ATTR VkResult VKAPI_CALL EndCommandBuffer(VkCommandBuffer cb){',
             'std::string passBegin('),
 ]), encoding='utf-8')

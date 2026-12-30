@@ -77,7 +77,8 @@ def check_water_split(run, *, dynamic_depth=False):
         options = dict(water_scene=scene, haze_scene='tideglass-surface', ao_strength=0, haze=0, depth_max=1,
                        reuse_world='submitted', test_env=depth | {'NORTHLIGHT_TEST_WORLD_PREPASS_QUERY': 'water'})
         stock, _ = run(3, tideglass_surface=0, **options)
-        frame, _ = run(3, tideglass_surface=1, **options)
+        frame, log = run(3, tideglass_surface=1, **options)
+        assert log.count("WORLD_INJECT boundary=ui") == 2, log[-1200:]  # Prime and measured frame.
         for label, x, y in (('first', 48, 157), ('second', 242, 165)):
             if frame[y][x] == stock[y][x]:
                 failures.append(f'{scene}: no Tideglass on the {label} of two waters')

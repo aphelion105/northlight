@@ -4271,6 +4271,10 @@ VKAPI_ATTR void VKAPI_CALL DestroyFramebuffer(VkDevice device,VkFramebuffer fb,c
     Device* dev=deviceOf(device);
     if(fb){
         hostForgetHistoryPass(dev,fb,VK_NULL_HANDLE);
+        {
+            std::lock_guard<std::mutex> guard(passLock);
+            dev->frameWorld.destroyed(std::uintptr_t(fb));
+        }
         std::lock_guard<std::mutex> g(objectLock);
         const auto frame=dev->framebuffers.find(fb);
         if(frame!=dev->framebuffers.end()){
@@ -5996,7 +6000,23 @@ bool journalWorldPass(Device* dev,VkRenderPass rp,VkFramebuffer fb){
 constexpr unsigned MaxInlineCopies=nlvk::FrameWorldPasses::Merge::MaxInlineCopies;
 VkCommandBuffer inlineCopyKey(VkCommandBuffer primary,unsigned slot){return reinterpret_cast<VkCommandBuffer>(std::uintptr_t(primary)|slot);}
 bool isInlineCopyKey(VkCommandBuffer list){return (std::uintptr_t(list)&MaxInlineCopies)!=0;}
-void flushWorld(Device* dev,VkCommandBuffer cb,bool restore);
+// passLock held. A failed boundary is terminal for this recording.
+void suppressWorld(Device* dev,VkCommandBuffer cb,const char* reason){
+    dev->frameWorld.reject(std::uintptr_t(cb));
+    dev->pendingWorld.erase(cb);
+    NL_RECORD(cb,"WORLD_SKIP reason=%s",reason);
+    static std::atomic<unsigned> skips{0};
+    if(skips.fetch_add(1)<16)logf("WORLD_SKIP reason=%s",reason);
+}
+bool claimWorld(Device* dev,VkCommandBuffer cb,VkFramebuffer fb){
+    if(dev->frameWorld.claim(worldFrame(),std::uintptr_t(cb),std::uintptr_t(fb)))return true;
+    suppressWorld(dev,cb,"multiple-world-primaries");
+    for(auto it=dev->pendingWorld.begin();it!=dev->pendingWorld.end();){
+        if(dev->frameWorld.closed(std::uintptr_t(it->first)))it=dev->pendingWorld.erase(it);
+        else ++it;
+    }
+    return false;
+}
 bool inlineEarlySpellFog(Device* dev,VkCommandBuffer cb,const OpenPass& pass);
 // Rebinds the primary's journaled state when it goes out of scope (after the layer recorded its own commands in it).
 struct RestoreState {
@@ -6088,15 +6108,12 @@ bool restartStateReady(Device* dev,VkCommandBuffer cb,const ReplayList& list,boo
 bool fullWorldTarget(Device* dev,const OpenPass& pass);
 void passBegun(Device* dev,VkCommandBuffer cb,const VkRenderPassBeginInfo* b,bool legacyBegin,VkSubpassContents contents){
     if(markerEnabled){
-        // Flush rule (a): a pass that cannot be world ends the primary's held world passes; their effects go in first.
-        bool worldFb;
-        {std::lock_guard<std::mutex> g(objectLock);worldFb=nlvk::worldFramebuffer(worldFramebuffers(dev),std::uintptr_t(b->framebuffer));}
-        nlvk::FrameWorldPasses::Action action;
-        {
-            std::lock_guard<std::mutex> g(passLock);
-            action=dev->frameWorld.begin(std::uintptr_t(cb),worldFb,contents!=VK_SUBPASS_CONTENTS_SECONDARY_COMMAND_BUFFERS);
-        }
-        if(action==nlvk::FrameWorldPasses::Action::Flush)flushWorld(dev,cb,true);
+        std::lock_guard<std::mutex> g(passLock);
+        const auto held=dev->pendingWorld.find(cb);
+        const bool same=held!=dev->pendingWorld.end()&&held->second.merged.fb==b->framebuffer;
+        dev->frameWorld.begin(std::uintptr_t(cb),same,contents!=VK_SUBPASS_CONTENTS_SECONDARY_COMMAND_BUFFERS);
+        NL_RECORD(cb,"WORLD_COMPARE begin old=%d",int(dev->frameWorld.comparison));
+        if(held!=dev->pendingWorld.end()&&!same)suppressWorld(dev,cb,"different-framebuffer");
     }
     menuBackdropPass(cb,b->framebuffer);
     if(!markerEnabled)return;
@@ -6106,9 +6123,11 @@ void passBegun(Device* dev,VkCommandBuffer cb,const VkRenderPassBeginInfo* b,boo
         const auto record=dev->replayLists.find(cb);
         blocked=!dev->waterCommandPools.count(cb)||record==dev->replayLists.end()||record->second->waterPrimaryGuard;
     }
-    if(auto* list=replayListOf(cb))
+    if(auto* list=replayListOf(cb)){
+        list->boundary={};
         list->stencilFreePass=legacyBegin&&contents==VK_SUBPASS_CONTENTS_INLINE&&!b->pNext&&list->primaryJournal?
             b->renderPass:VK_NULL_HANDLE;
+    }
     const bool legacy=legacyBegin&&contents==VK_SUBPASS_CONTENTS_SECONDARY_COMMAND_BUFFERS&&!b->pNext;
     const bool frameStamp=legacy&&((!blocked&&(spellFogEarlyWanted()||equipmentFogWanted.load(std::memory_order_relaxed)))||dev->appearance.supported);
     const uint64_t stamp=frameStamp?spellFogOpenFrame(true):0;
@@ -6128,7 +6147,9 @@ void passBegun(Device* dev,VkCommandBuffer cb,const VkRenderPassBeginInfo* b,boo
         std::lock_guard<std::mutex> g(replayLock);
         if(const auto l=dev->replayLists.find(cb);l!=dev->replayLists.end())l->second->surfaceDraws=0;
     }
-    if(replayEnabled&&journalWorldPass(dev,b->renderPass,b->framebuffer)){
+    const bool candidate=replayEnabled&&contents==VK_SUBPASS_CONTENTS_INLINE&&
+                         fullWorldTarget(dev,OpenPass{b->renderPass,b->framebuffer,b->renderArea});
+    if(replayEnabled&&(candidate||journalWorldPass(dev,b->renderPass,b->framebuffer))){
         const uint64_t inlineStamp=contents==VK_SUBPASS_CONTENTS_INLINE&&!b->pNext&&equipmentFogWanted.load(std::memory_order_relaxed)?spellFogOpenFrame(true):0;
         // Journal this primary's inline draws for the mask replay; passEnded switches it off again. The journal starts
         // with the state the primary set before the pass, so draws relying on it replay, and the state can be restored.
@@ -6143,12 +6164,7 @@ void passBegun(Device* dev,VkCommandBuffer cb,const VkRenderPassBeginInfo* b,boo
         l->earlySpellStamp=inlineStamp;
         l->active=true;
     }
-    bool observeBoundary=capturing.load(std::memory_order_relaxed);
-#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
-    if(const char* probe=std::getenv("NORTHLIGHT_TEST_RESTART");probe&&!std::strcmp(probe,"state"))observeBoundary=true;
-#endif
-    if(replayEnabled&&observeBoundary&&contents==VK_SUBPASS_CONTENTS_INLINE&&
-       fullWorldTarget(dev,OpenPass{b->renderPass,b->framebuffer,b->renderArea})){
+    if(candidate){
         if(auto* l=replayListOf(cb);l&&l->primaryJournal){
             l->boundaryExtent=b->renderArea.extent;
             l->boundary.begin(l->boundaryWorld==b->framebuffer,!l->primaryBroken&&!l->boundaryStateLost,
@@ -6226,7 +6242,7 @@ bool canSplitWorld(Device* dev,const OpenPass& pass){
 #include "spell_fog_early.inl"
 
 // The layer's effects over world passes, recorded into primary cb outside any render pass: the merged passes of a frame
-// (flushWorld), or one inline world tail (passEnded, Reinject).
+// interrupted immediately before the first verified UI command.
 void injectWorld(Device* dev,VkCommandBuffer cb,const OpenPass& pass){
     const nlvk::PacingScope recordTime(framePacing,nlvk::FramePacing::WorldPassRecord);
     const EffectCpuScope effectCpu(dev,layerEffectsOn.load(std::memory_order_relaxed));
@@ -6336,37 +6352,8 @@ VkCommandBuffer copyInlineJournal(Device* dev,VkCommandBuffer cb,unsigned slot,V
 }
 
 std::atomic<unsigned long long> worldFlushesSkipped{0};
-// Runs the effects of primary cb's held world passes, merged, before the command that ends them (flush): outside any render
-// pass. restore: the primary records on afterwards, so its state is rebound as its journal knows it at this point; when the
-// journal is broken the frame gets no effects rather than leaving the client's next commands on the layer's state.
-void flushWorld(Device* dev,VkCommandBuffer cb,bool restore){
-    RestoreState restoreState{dev,cb,{}};
-    if(replayEnabled&&restore){
-        // Prove the state can be copied before taking ownership of the merge.
-        const char* lost;
-        {
-            std::lock_guard<std::mutex> g(replayLock);
-            lost=primaryStateOps(dev,cb,restoreState.ops);
-        }
-        if(lost){
-            // The caller has already advanced past this merge. Never replay it across the transfer.
-            {
-                std::lock_guard<std::mutex> g(passLock);
-                dev->frameWorld.reject(std::uintptr_t(cb));
-                dev->pendingWorld.erase(cb);
-            }
-            if(worldFlushesSkipped.fetch_add(1)<8)logf("EFFECTS skipped for a frame: the primary's state at the flush is unknown (%s)",lost);
-            return;
-        }
-    }
-    Device::PendingWorld pending;
-    {
-        std::lock_guard<std::mutex> g(passLock);
-        const auto i=dev->pendingWorld.find(cb);
-        if(i==dev->pendingWorld.end()){restoreState.ops.clear();return;}
-        pending=std::move(i->second);
-        dev->pendingWorld.erase(i);
-    }
+// State and all journal copies were checked before ending the physical pass.
+void flushWorld(Device* dev,VkCommandBuffer cb,Device::PendingWorld& pending){
     OpenPass& pass=pending.merged;
     if(replayEnabled){
         std::lock_guard<std::mutex> g(replayLock);
@@ -6381,7 +6368,7 @@ void flushWorld(Device* dev,VkCommandBuffer cb,bool restore){
     injectWorld(dev,cb,pass);
 }
 
-// Flush rule (c): a barrier or copy on a held world image. newLayout<0: a copy, blit or resolve, which always flushes.
+// A copy, blit, resolve or transfer transition cannot distinguish glow from an intermediate copy.
 bool leavesHeldWorld(const Device::PendingWorld& p,VkImage image,int newLayout){
     if(!image)return false;
     if(image==p.colorImage)return newLayout<0||nlvk::leavesWorldLayout(uint32_t(newLayout),uint32_t(p.colorLayout));
@@ -6391,15 +6378,16 @@ bool leavesHeldWorld(const Device::PendingWorld& p,VkImage image,int newLayout){
 // each(use) calls use(image,newLayout) for every image the command touches.
 template<class Each> void flushOnWorldImage(Device* dev,VkCommandBuffer cb,Each each){
     if(!markerEnabled)return;
-    bool flush=false;
-    {
-        std::lock_guard<std::mutex> g(passLock);
-        const auto p=dev->pendingWorld.find(cb);
-        if(p==dev->pendingWorld.end())return;
-        each([&](VkImage image,int newLayout){flush=flush||leavesHeldWorld(p->second,image,newLayout);});
-        flush=flush&&dev->frameWorld.transfer(std::uintptr_t(cb))==nlvk::FrameWorldPasses::Action::Flush;
+    std::lock_guard<std::mutex> g(passLock);
+    const auto p=dev->pendingWorld.find(cb);
+    if(p==dev->pendingWorld.end())return;
+    bool touched=false;
+    each([&](VkImage image,int newLayout){touched|=leavesHeldWorld(p->second,image,newLayout);});
+    if(touched){
+        dev->frameWorld.transfer(std::uintptr_t(cb));
+        NL_RECORD(cb,"WORLD_COMPARE transfer old=%d",int(dev->frameWorld.comparison));
+        suppressWorld(dev,cb,"unverified-transfer");
     }
-    if(flush)flushWorld(dev,cb,true);
 }
 // Primary cb is begun again, reset or freed: what it held is gone.
 void forgetWorld(Device* dev,VkCommandBuffer cb){
@@ -6440,10 +6428,12 @@ bool collectWorld(Device* dev,VkCommandBuffer cb,OpenPass pass,const nlvk::World
     HostWorld images;
     const bool imagesKnown=!overlay&&hostWorld(dev,pass,images);
     std::lock_guard<std::mutex> g(passLock);
+    if(dev->frameWorld.closed(std::uintptr_t(cb)))return false;
     if(overlay&&dev->pendingWorld.find(cb)==dev->pendingWorld.end())return false;
+    if(!overlay&&!imagesKnown){suppressWorld(dev,cb,"unknown-target");return false;}
     auto& held=dev->pendingWorld[cb];
     if(!dev->frameWorld.collect(std::uintptr_t(cb),held.journals,held.merged,pass,!pass.executes,boundary)){
-        dev->pendingWorld.erase(cb);
+        suppressWorld(dev,cb,"incomplete-merge");
         if(worldFlushesSkipped.fetch_add(1)<8)logf("EFFECTS skipped for a frame: %s",
             slot?"inline world journal copy failed":"inline world journal capacity exceeded");
         return false;
@@ -6554,48 +6544,35 @@ void passEnded(Device* dev,VkCommandBuffer cb){
             world=worldFb&&(nlvk::prepassInjects(pass.executes,models,actors)||nlvk::scenePassInjects(pass.executes,fullTarget,sceneDraws,inWorld));
             notWorld=!worldFb||(pass.executes&&!world);
         }else{
-            // A pass learned from its inline draws was not journaled, so its effects start with the next frame.
+            // Preserve the historical classification for comparison and menu detection.
             if(learned&&proof==nlvk::WorldProof::Surfaces)notWorld=true;
             else world=learned||!(i->second.frame==frameNow&&!pass.executes);
             i->second.frame=frameNow;
         }
     }
-    if(notWorld){
-        menuBackdropGluePass(dev,cb,pass);
-        return;
-    }
-    using Action=nlvk::FrameWorldPasses::Action;
-    Action action;
+    const auto* list=replayListOf(cb);
+    const bool confirmed=pass.inlinePass&&list&&list->boundary.world&&list->boundaryWorld==pass.fb;
+    const auto key=std::uintptr_t(cb);
+    bool collect=false;
     {
         std::lock_guard<std::mutex> g(passLock);
-        action=dev->frameWorld.end(std::uintptr_t(cb),worldFb,world,!pass.executes,sceneDraws,skyDraws);
+        const bool pending=dev->pendingWorld.count(cb)!=0;
+        const bool current=pass.executes?((world&&!notWorld)||pending):confirmed&&list->boundary.worldDraws;
+        const auto action=dev->frameWorld.end(key,current||pending,current,!pass.executes,sceneDraws,skyDraws);
+        NL_RECORD(cb,"WORLD_COMPARE end old=%d current=%d",int(dev->frameWorld.comparison),int(action));
+        if(dev->frameWorld.closed(key)||((current||pending)&&!claimWorld(dev,cb,pass.fb)))return;
+        if(!pass.executes&&(pending||confirmed)&&(!confirmed||list->boundary.uncertain||list->boundary.proposed)){
+            suppressWorld(dev,cb,"unverified-inline-pass");
+            return;
+        }
+        collect=action==nlvk::FrameWorldPasses::Action::Defer;
     }
-    if(action==Action::None)return;
-    if(action==Action::Flush){
-        // A held inline pass drew no scene (the frame layout changed): the effects go in after it, this frame only.
-        flushWorld(dev,cb,true);
+    if(!collect){
+        if(notWorld)menuBackdropGluePass(dev,cb,pass);
         return;
     }
     recordTerrainWeatherWorld(dev,cb,pass);
     terrainAutoWorld(dev,cb,pass);
-    if(action==Action::Reinject){
-        // The world tail drawn inline after this frame's effects went in (it drew the sky): its own effects now, then the
-        // primary's state as its journal leaves it. Without a complete journal nothing is injected.
-        RestoreState restoreState{dev,cb,{}};
-        {
-            std::lock_guard<std::mutex> g(replayLock);
-            const auto i=dev->replayLists.find(cb);
-            if(i==dev->replayLists.end()||!i->second->active||i->second->broken)return;
-            for(const auto& op:i->second->ops)
-                if(op.kind==ReplayOp::State||op.kind==ReplayOp::Pipeline)restoreState.ops.push_back(op);
-        }
-        pass.secondaries.clear();
-        const VkCommandBuffer copy=copyInlineJournal(dev,cb,1,pass.rp,pass.fb);
-        if(!copy)return;
-        pass.secondaries.push_back(copy);
-        injectWorld(dev,cb,pass);
-        return;
-    }
     collectWorld(dev,cb,std::move(pass));
 }
 
@@ -6773,14 +6750,13 @@ VKAPI_ATTR VkResult VKAPI_CALL BeginCommandBuffer(VkCommandBuffer cb,const VkCom
     return result;
 }
 
-// Flush rule (b): an ended primary cannot be recorded into, so its held world passes get their effects here.
 VKAPI_ATTR VkResult VKAPI_CALL EndCommandBuffer(VkCommandBuffer cb){
     Device* dev=deviceOf(cb);
     if(markerEnabled){
-        nlvk::FrameWorldPasses::Action action;
-        {std::lock_guard<std::mutex> g(passLock);action=dev->frameWorld.finish(std::uintptr_t(cb));}
-        if(action==nlvk::FrameWorldPasses::Action::Flush)flushWorld(dev,cb,false);
-        else{std::lock_guard<std::mutex> g(passLock);dev->pendingWorld.erase(cb);}
+        std::lock_guard<std::mutex> g(passLock);
+        if(dev->pendingWorld.count(cb))suppressWorld(dev,cb,"no-ui");
+        dev->frameWorld.finish(std::uintptr_t(cb));
+        NL_RECORD(cb,"WORLD_COMPARE finish old=%d",int(dev->frameWorld.comparison));
     }
     // An unsuccessful end leaves the command buffer invalid. Unlike a
     // failed submit there is no executable recording that can be retried.
@@ -7030,6 +7006,63 @@ void recordDraw(VkCommandBuffer cb,std::string line,uint32_t firstInstance){
 
 // Every draw hook: count the draw for its class, drop it when the class is hidden (the capture still shows
 // it, marked HIDDEN), and add class=<name> to the capture line.
+// Keep the logical pass open. Only device dispatch sees the physical interruption.
+// The caller continues through the original draw hook exactly once.
+void beforeWorldUI(Device* dev,VkCommandBuffer cb,const ReplayList& list,bool indexed){
+    const auto& boundary=list.boundary;
+    const auto key=std::uintptr_t(cb);
+    OpenPass pass;
+    {
+        std::lock_guard<std::mutex> guard(passLock);
+        if(dev->frameWorld.closed(key))return;
+        const auto open=dev->openPasses.find(cb);
+        if(open==dev->openPasses.end()||!boundary.atUI(list.ops.size())){
+            suppressWorld(dev,cb,boundary.eventName());
+            return;
+        }
+        pass=open->second;
+        if(!claimWorld(dev,cb,pass.fb))return;
+    }
+    restart::Check check;
+    const auto resume=inlineRestart(dev,cb,pass,indexed,EffectStencil::Unused,&check);
+    NL_RECORD(cb,"WORLD_BOUNDARY restart=%s reason=%s missing=0x%x stencilHistory=%d stencilUnused=%s",
+              resume.renderPass?"supported":"unsafe",check.reason,check.missing,list.stencilFreePass==pass.rp,check.stencilUnused);
+    std::vector<ReplayOp> state;
+    const char* lost=resume.renderPass?nullptr:check.reason;
+    if(!lost){
+        std::lock_guard<std::mutex> guard(replayLock);
+        lost=primaryStateOps(dev,cb,state);
+    }
+    if(lost||!collectWorld(dev,cb,pass,&boundary)){
+        std::lock_guard<std::mutex> guard(passLock);
+        if(!dev->frameWorld.closed(key))suppressWorld(dev,cb,lost?lost:"no-world-coverage");
+        return;
+    }
+    Device::PendingWorld pending;
+    {
+        std::lock_guard<std::mutex> guard(passLock);
+        auto held=dev->pendingWorld.find(cb);
+        if(held==dev->pendingWorld.end()||held->second.merged.fb!=pass.fb){
+            suppressWorld(dev,cb,"target-mismatch");
+            return;
+        }
+        if(dev->frameWorld.ui(key)!=nlvk::FrameWorldPasses::Action::Flush)return;
+        pending=std::move(held->second);
+        dev->pendingWorld.erase(held);
+    }
+    if(boundary.worldDraws){
+        recordTerrainWeatherWorld(dev,cb,pass);
+        terrainAutoWorld(dev,cb,pass);
+    }
+    endInlinePass(dev,cb);
+    flushWorld(dev,cb,pending);
+    resumeInlinePass(dev,cb,resume);
+    RestoreState restore{dev,cb,std::move(state)};
+    NL_RECORD(cb,"WORLD_INJECT boundary=ui passes=%u",pending.journals.passes);
+    static std::atomic<unsigned> injected{0};
+    if(injected.fetch_add(1)<8)logf("WORLD_INJECT boundary=ui passes=%u",pending.journals.passes);
+}
+
 void prepareDrawDepth(Device* dev,VkCommandBuffer cb,bool nonempty,bool indexed=false,
                       nlvk::WorldBoundary::Command command=nlvk::WorldBoundary::Command::Other){
     const auto binding=dynamicDepthBinding(dev,cb);
@@ -7047,21 +7080,9 @@ void prepareDrawDepth(Device* dev,VkCommandBuffer cb,bool nonempty,bool indexed=
         l->boundaryPipeline.beforeDraw(l->boundary,boundClass,binding.values,l->boundaryViewport,
                                        l->boundaryExtent,l->ops.size(),command);
         const auto& b=l->boundary;
-        if(b.event==nlvk::WorldBoundary::Event::ClassUI||b.event==nlvk::WorldBoundary::Event::ShaderPair||
-           b.event==nlvk::WorldBoundary::Event::ScreenDraw){
-            OpenPass pass;
-            {
-                std::lock_guard<std::mutex> guard(passLock);
-                const auto open=dev->openPasses.find(cb);
-                if(open!=dev->openPasses.end())pass=open->second;
-            }
-            if(capturing.load(std::memory_order_relaxed)){
-                restart::Check check;
-                const auto resume=inlineRestart(dev,cb,pass,indexed,EffectStencil::Unused,&check);
-                NL_RECORD(cb,"WORLD_BOUNDARY restart=%s reason=%s missing=0x%x stencilHistory=%d stencilUnused=%s",
-                          resume.renderPass?"supported":"unsafe",check.reason,check.missing,l->stencilFreePass==pass.rp,check.stencilUnused);
-            }
-        }
+        if(b.world&&(b.event==nlvk::WorldBoundary::Event::ClassUI||b.event==nlvk::WorldBoundary::Event::ShaderPair||
+                     b.event==nlvk::WorldBoundary::Event::ScreenDraw||b.uncertain))
+            beforeWorldUI(dev,cb,*l,indexed);
         if(NorthlightDiagnostics::enabled()){
             const auto& d=b.observed;
             const auto& v=l->boundaryPipeline.dynamicViewport?l->boundaryViewport:l->boundaryPipeline.viewport;
@@ -7322,6 +7343,7 @@ NL_IMAGE_OVERWRITE2(CmdResolveImage2KHR,VkResolveImageInfo2)
 #define NL_IMAGE_UPLOAD2(fn) \
 VKAPI_ATTR void VKAPI_CALL fn(VkCommandBuffer cb,const VkCopyBufferToImageInfo2* info){ \
     auto* dev=deviceOf(cb); \
+    flushOnWorldCopy(cb,info->dstImage); \
     blobUpload(dev,cb,info->srcBuffer,info->dstImage,info->regionCount,info->pRegions); \
     dev->fn(cb,info); \
 }
@@ -7331,6 +7353,7 @@ NL_IMAGE_UPLOAD2(CmdCopyBufferToImage2KHR)
 VKAPI_ATTR void VKAPI_CALL CmdCopyBufferToImage(VkCommandBuffer cb,VkBuffer s,VkImage d,VkImageLayout l,uint32_t n,const VkBufferImageCopy* r){
     NL_RECORD(cb,"UPLOAD_IMAGE %llx regions=%u",hid(d),n);
     auto* dev=deviceOf(cb);
+    flushOnWorldCopy(cb,d);
     auroraUpload(dev,cb,s,d,n,r);
     blobUpload(dev,cb,s,d,n,r);
     weatherUpload(dev,s,d,n,r);
@@ -8046,25 +8069,33 @@ VKAPI_ATTR void VKAPI_CALL DestroySurfaceKHR(VkInstance instance,VkSurfaceKHR su
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
 // Model an unrecorded binding between a held world pass and a transfer, followed by
 // a secondary world pass that makes the previous primary bindings irrelevant.
-NL_EXPORT int nlvk_failed_flush_selftest(VkCommandBuffer cb,VkImage color){
+NL_EXPORT int nlvk_failed_flush_selftest(VkCommandBuffer cb,VkImage color,VkImage depth){
     auto* dev=deviceOf(cb);
     auto* list=replayListOf(cb);
     if(!list||list->active||list->boundaryStateLost)return -1;
     using Action=nlvk::FrameWorldPasses::Action;
     const auto key=std::uintptr_t(cb);
-    {
+    const auto intermediate=reinterpret_cast<VkImage>(std::uintptr_t(1));
+    for(unsigned step=0;step<3;++step){
+        {
+            std::lock_guard<std::mutex> guard(passLock);
+            if(dev->frameWorld.end(key,true,true,false,0,0)!=Action::Defer)return -1;
+            auto& held=dev->pendingWorld[cb];
+            held.colorImage=color;held.depthImage=depth;
+            dev->frameWorld.mergePass(key,held.journals,false,false);
+        }
+        list->boundaryStateLost=step==0;
+        if(step==0)flushOnWorldCopy(cb,color,intermediate);
+        if(step==1)flushOnWorldCopy(cb,depth,intermediate);
+        if(step==2)flushOnWorldCopy(cb,intermediate,color);
+        list->boundaryStateLost=false;
         std::lock_guard<std::mutex> guard(passLock);
-        if(dev->frameWorld.end(key,true,true,false,0,0)!=Action::Defer)return -1;
-        auto& held=dev->pendingWorld[cb];
-        held.colorImage=color;
-        dev->frameWorld.mergePass(key,held.journals,false,false);
+        if(dev->pendingWorld.count(cb)||dev->frameWorld.end(key,true,true,false,0,0)!=Action::None||
+           dev->frameWorld.ui(key)!=Action::None||dev->frameWorld.transfer(key)!=Action::None||
+           dev->frameWorld.finish(key)!=Action::None)return 0;
+        dev->frameWorld.forget(key);
     }
-    list->boundaryStateLost=true;
-    flushOnWorldImage(dev,cb,[&](auto use){use(color,-1);});
-    list->boundaryStateLost=false;
-    std::lock_guard<std::mutex> guard(passLock);
-    return !dev->pendingWorld.count(cb)&&dev->frameWorld.end(key,true,true,false,0,0)==Action::None&&
-           dev->frameWorld.transfer(key)==Action::None&&dev->frameWorld.finish(key)==Action::None;
+    return 1;
 }
 
 // Probe a rejected shape without ever submitting an incompatible pass. Only the
@@ -8171,7 +8202,7 @@ NL_EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkNegotiateLoaderLayerInterfaceVersion(
     std::call_once(initOnce,[ver=v->loaderLayerInterfaceVersion]{
         if(const char* at=getenv("NORTHLIGHT_VKLAYER_CAPTURE_AT"))captureAt=strtoull(at,nullptr,10);
         if(const char* m=getenv("NORTHLIGHT_VKLAYER_MARKER")){markerMode=atoi(m);markerEnabled=markerMode>0;}
-        replayEnabled=markerMode==3;
+        replayEnabled=markerEnabled; // Marker and depth previews need the same UI and restore proof.
         if(const char* aurora=getenv("NORTHLIGHT_VKLAYER_AURORA_CAPTURE"))auroraCaptureEnabled=replayEnabled&&atoi(aurora)!=0;
         if(const char* water=getenv("NORTHLIGHT_VKLAYER_WATER_SNAPSHOT"))waterSnapshotForced=atoi(water)!=0;
         clientThread=NorthlightTideglassX64::currentThreadBlock();

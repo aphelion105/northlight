@@ -223,7 +223,7 @@ VkRenderPassBeginInfo inlineRestart(Device* dev,VkCommandBuffer cb,const OpenPas
     }
     HostWorld world;
     if(!hostWorld(dev,pass,world,diagnostic))return {};
-    if(!world.sampledColor)return reject("color-not-sampled");
+    // LOAD only needs an attachment. prepareWaterScene and sampling effects check view usage separately.
     if(world.colorFormat!=VK_FORMAT_B8G8R8A8_UNORM&&world.colorFormat!=VK_FORMAT_R8G8B8A8_UNORM)return reject("color-format");
     if(pass.area.offset.x||pass.area.offset.y||pass.area.extent.width!=world.key.w||pass.area.extent.height!=world.key.h)
         return reject("render-area");

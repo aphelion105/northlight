@@ -481,7 +481,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     const char* curvePose=std::getenv("NORTHLIGHT_TEST_HAZE_SCENE");
     const bool earlyCurve=(curveMode&&std::atoi(curveMode)>=3)||(useSpellFog&&!std::strcmp(useSpellFog,"1"));
     const bool noCurveResume=skipSpellResume||(curvePose&&!std::strcmp(curvePose,"spell-fog-no-resume"));
-    if((waterScene||earlyCurve||restart)&&!colorOnly&&!missingResume&&!noCurveResume&&!scenario("missing")){
+    if((waterScene||earlyCurve||restart||std::getenv("NORTHLIGHT_TEST_MIXED_UI"))&&!colorOnly&&!missingResume&&!noCurveResume&&!scenario("missing")){
         VkAttachmentDescription loaded[2]={att[0],att[1]};
         for(auto& attachment:loaded){
             attachment.loadOp=VK_ATTACHMENT_LOAD_OP_LOAD;
@@ -615,10 +615,16 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
         if(!art||emitterArt[0].upload(device,queue,pool,material,art,1,ribbon?32:128,ribbon?16:128))return 1;
         if(ribbon&&(!mask||emitterArt[1].upload(device,queue,pool,material,mask,2,32,16)))return 1;
     }
-    if(shaderDir&&!hdrReference){
+    VkPipeline uiPipe{},terrainProof{};
+    VkPipelineLayout boundaryLayout{};
+    const bool mixedUI=std::getenv("NORTHLIGHT_TEST_MIXED_UI")!=nullptr;
+    const bool boundary=!restart&&!colorOnly&&!hdrReference&&!std::getenv("NORTHLIGHT_TEST_READBACK_ONLY");
+    const char* fixtureShaders=shaderDir?shaderDir:std::getenv("GX_VULKAN_SHADERS");
+    if(!fixtureShaders)fixtureShaders="VulkanShaders";
+    if((shaderDir||boundary)&&!hdrReference){
         VkShaderModule cameraFs=VK_NULL_HANDLE;
         auto module=[&](const char* name,VkShaderModule& m){
-            const std::string path=std::string(shaderDir)+"\\"+name;
+            const std::string path=std::string(fixtureShaders)+"\\"+name;
             FILE* f=std::fopen(path.c_str(),"rb");if(!f)return false;
             std::vector<uint32_t> code;uint32_t word;
             while(std::fread(&word,4,1,f)==1)code.push_back(word);
@@ -636,7 +642,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
         const char* terrainVertex=std::getenv("NORTHLIGHT_TEST_TERRAIN_VERTEX");
         const char* vertex=skyEmitter?(std::getenv("NORTHLIGHT_TEST_SKY_UNLISTED")?"hdr-unlisted.vert.spv":"hdr-sky.vert.spv"):terrainShader?(terrainVertex?terrainVertex:"terrain.vert.spv"):materialShader?"wmo.vert.spv":"quad.vert.spv";
         if(!module(vertex,vs)||!module(effect,effectFs)||
-           (!materialShader&&!module(surface?"liquid_surface.frag.spv":"liquid.frag.spv",liquidFs)))FAIL("fixture shaders in %s",shaderDir);
+           (!materialShader&&!module(surface?"liquid_surface.frag.spv":"liquid.frag.spv",liquidFs)))FAIL("fixture shaders in %s",fixtureShaders);
         VkPushConstantRange range{VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof(Quad)};
         VkPipelineLayoutCreateInfo pli{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};pli.pushConstantRangeCount=1;pli.pPushConstantRanges=&range;
         if(materialShader||stateRestart){
@@ -704,6 +710,30 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
             auto pipeline=base;pipeline.pDynamicState=&dynamic;pipeline.pDepthStencilState=&depth;
             return vkCreateGraphicsPipelines(device,VK_NULL_HANDLE,1,&pipeline,nullptr,out);
         };
+        if(boundary){
+            VkShaderModule fragment{};
+            if(!module("quad.frag.spv",fragment))FAIL("boundary fragment");
+            VkPushConstantRange push{VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof(Quad)};
+            VkPipelineLayoutCreateInfo layout{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+            layout.pushConstantRangeCount=1;layout.pPushConstantRanges=&push;
+            VKCHECK(vkCreatePipelineLayout(device,&layout,nullptr,&boundaryLayout));
+            VkPipelineVertexInputStateCreateInfo empty{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
+            VkPipelineDepthStencilStateCreateInfo off{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
+            auto graphics=gp;graphics.pVertexInputState=&empty;graphics.pDepthStencilState=&off;graphics.layout=boundaryLayout;
+            for(auto* target:{&uiPipe,&terrainProof}){
+                VkShaderModule vertexModule{};
+                if(!module(target==&uiPipe?"boundary-ui.vert.spv":"boundary-world.vert.spv",vertexModule))FAIL("boundary vertex");
+                auto shaderStages=std::array{stages[0],stages[1]};
+                shaderStages[0].module=vertexModule;shaderStages[1].module=fragment;graphics.pStages=shaderStages.data();
+                if(depthlessRestore&&target==&uiPipe){
+                    VKCHECK(createWorldPipeline(graphics,target));
+                }else{
+                    VKCHECK(vkCreateGraphicsPipelines(device,VK_NULL_HANDLE,1,&graphics,nullptr,target));
+                }
+                vkDestroyShaderModule(device,vertexModule,nullptr);
+            }
+            vkDestroyShaderModule(device,fragment,nullptr);
+        }
         auto createQuadPipeline=[&](VkPipeline* out,bool dynamicStencilMasks=false,bool dynamicStencilTest=false){
             return createWorldPipeline(gp,out,dynamicStencilMasks,dynamicStencilTest);};
         if(fogTorch)blend.dstColorBlendFactor=VK_BLEND_FACTOR_ONE;
@@ -1756,6 +1786,46 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     if(std::getenv("NORTHLIGHT_TEST_REGIONAL_APPEARANCE_HOUR"))clears[0].color={{.45f,.55f,.65f,.375f}};
     VkRenderPassBeginInfo rbi{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
     rbi.renderPass=pass;rbi.framebuffer=framebuffer;rbi.renderArea={{0,0},{W,H}};rbi.clearValueCount=rpi.attachmentCount;rbi.pClearValues=clears;
+    // Use a real, classified UI draw. Clip it out of existing pixel comparisons.
+    auto boundaryDraw=[&](VkCommandBuffer cmd,VkPipeline pipeline){
+        const bool ui=pipeline==uiPipe;
+        const VkViewport viewport{0,0,float(W),float(H),0,ui?1.f:.94f};
+        VkRect2D rect{{0,0},{ui&&mixedUI?1u:0u,1}};
+        const Quad quad{{-1,-1,1,1},{0,1,0,.5f},0};
+        vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline);
+        if(ui&&depthlessRestore)setFixtureDepth(cmd,VK_FALSE,VK_COMPARE_OP_ALWAYS,VK_FALSE);
+        vkCmdSetViewport(cmd,0,1,&viewport);
+        vkCmdSetScissor(cmd,0,1,&rect);
+        vkCmdPushConstants(cmd,boundaryLayout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof quad,&quad);
+        vkCmdDraw(cmd,4,1,0,0);
+        if(ui&&mixedUI){
+            rect.offset.x=1;
+            vkCmdSetScissor(cmd,0,1,&rect);
+            vkCmdDraw(cmd,4,1,0,0);
+        }
+    };
+    auto overlayBoundary=[&](VkCommandBuffer cmd,VkRenderPassBeginInfo info,VkRenderPass& load,bool general=false)->int{
+        VkAttachmentDescription loaded[]={att[0],att[1]};
+        for(auto& a:loaded){
+            if(general)a.finalLayout=VK_IMAGE_LAYOUT_GENERAL;
+            a.initialLayout=a.finalLayout;a.loadOp=VK_ATTACHMENT_LOAD_OP_LOAD;
+        }
+        // The overlay must support a restart even when the preceding world
+        // pass deliberately discards its receiver marks.
+        loaded[1].stencilLoadOp=VK_ATTACHMENT_LOAD_OP_LOAD;
+        loaded[1].stencilStoreOp=VK_ATTACHMENT_STORE_OP_STORE;
+        auto create=rpi;create.pAttachments=loaded;
+        VKCHECK(vkCreateRenderPass(device,&create,nullptr,&load));
+        info.renderPass=load;info.clearValueCount=0;info.pClearValues=nullptr;
+        VkMemoryBarrier order{VK_STRUCTURE_TYPE_MEMORY_BARRIER,nullptr,VK_ACCESS_MEMORY_WRITE_BIT,
+                              VK_ACCESS_MEMORY_READ_BIT|VK_ACCESS_MEMORY_WRITE_BIT};
+        vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,0,1,&order,0,nullptr,0,nullptr);
+        vkCmdBeginRenderPass(cmd,&info,VK_SUBPASS_CONTENTS_INLINE);
+        boundaryDraw(cmd,uiPipe);
+        vkCmdEndRenderPass(cmd);
+        return 0;
+    };
+    VkRenderPass primeOverlay{},finalOverlay{};
     // Prime the host using the exact same image views and a compatible framebuffer.
     // The measured pass below clears the full scene and must use its own layouts and area.
     VkRenderPass earlierPass=VK_NULL_HANDLE,loadPass=VK_NULL_HANDLE;
@@ -1803,7 +1873,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
         }
         if(inlineEarlier){
             if(!effectPipe||colorOnly)FAIL("submitted-inline needs the quad shaders and a depth attachment");
-            const VkViewport viewport{0,0,float(W),float(H),0.f,1.f};const VkRect2D scissor{{0,0},{W,H}};
+            const VkViewport viewport{0,0,float(W),float(H),0.f,.94f};const VkRect2D scissor{{0,0},{W,H}};
             const Quad wall{{-.5f,-.5f,.5f,.5f},{.5f,.5f,.5f,1.f},.5f};
             vkCmdBeginRenderPass(primeCb,&earlier,VK_SUBPASS_CONTENTS_INLINE);
             vkCmdSetViewport(primeCb,0,1,&viewport);
@@ -1817,6 +1887,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
             vkCmdExecuteCommands(primeCb,cai.commandBufferCount,priming);
         }
         vkCmdEndRenderPass(primeCb);
+        if(boundary&&std::strcmp(reuse,"area")&&overlayBoundary(primeCb,earlier,primeOverlay,earlierPass!=VK_NULL_HANDLE))return 1;
         if(separate){
             VKCHECK(vkEndCommandBuffer(primeCb));
             if(abandon){
@@ -1868,6 +1939,14 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
         if(actorScene)vkCmdBindDescriptorSets(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,model.layout,3,1,&model.set,0,nullptr);
         if(!unbound){
             vkCmdBeginRenderPass(cb,&rbi,VK_SUBPASS_CONTENTS_INLINE);
+            if(!std::getenv("NORTHLIGHT_TEST_REUSE_WORLD")||std::strcmp(std::getenv("NORTHLIGHT_TEST_REUSE_WORLD"),"submitted-inline")){
+                boundaryDraw(cb,terrainProof);
+                vkCmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,effectPipe);
+                vkCmdSetViewport(cb,0,1,&viewport);
+                vkCmdSetScissor(cb,0,1,&scissor);
+                setFixtureDepth(cb,VK_FALSE);
+                vkCmdPushConstants(cb,quadLayout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof mark,&mark);
+            }
             if(depthlessRestore)vkCmdDraw(cb,4,1,0,0);
             if(actorScene){
                 const Quad actor{{.415f,0.f,.465f,.55f},{1,1,1,.375f},Box};
@@ -1887,21 +1966,30 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
             // A depthless bind preserves the depth state for the later overlay draw.
             setFixtureDepth(cb,VK_FALSE,VK_COMPARE_OP_NEVER);
             if(!unbound)vkCmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,depthlessPipeline);
-            VkImageMemoryBarrier flush{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
-            flush.srcAccessMask=flush.dstAccessMask=VK_ACCESS_MEMORY_READ_BIT|VK_ACCESS_MEMORY_WRITE_BIT;
-            flush.oldLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;flush.newLayout=VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
-            flush.srcQueueFamilyIndex=flush.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
-            flush.image=color;flush.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
-            vkCmdPipelineBarrier(cb,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,0,0,nullptr,0,nullptr,1,&flush);
-            std::swap(flush.oldLayout,flush.newLayout);
-            vkCmdPipelineBarrier(cb,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,0,0,nullptr,0,nullptr,1,&flush);
+            // Disable testing for the boundary, then re-enable it without reissuing
+            // the comparison. The next draw must still use NEVER after the split.
+            vkCmdSetDepthTestEnableEXT(cb,VK_FALSE);
+            vkCmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,uiPipe);
+            // The depthless pipeline has no tracked world viewport.
+            vkCmdSetViewport(cb,0,1,&viewport);
+            vkCmdSetScissor(cb,0,1,&scissor);
+            const Quad invisible{{-1,-1,1,1},{0,0,0,0},0};
+            vkCmdPushConstants(cb,boundaryLayout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof invisible,&invisible);
+        }
+        VkRenderPassBeginInfo overlay=rbi;overlay.renderPass=inlineOverlayPass;overlay.clearValueCount=0;overlay.pClearValues=nullptr;
+        if(!depthlessRestore){
+            vkCmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,uiPipe);
+            vkCmdPushConstants(cb,boundaryLayout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof mark,&mark);
+        }
+        vkCmdBeginRenderPass(cb,&overlay,VK_SUBPASS_CONTENTS_INLINE);
+        if(depthlessRestore){
+            vkCmdDraw(cb,4,1,0,0);
+            vkCmdSetDepthTestEnableEXT(cb,VK_TRUE);
             vkCmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,effectPipe);
             const Quad rejected{{.5f,.5f,.9f,.9f},{0.f,1.f,0.f,1.f},.5f};
             vkCmdPushConstants(cb,quadLayout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof rejected,&rejected);
             if(std::strstr(depthlessRestore,"reissue"))setFixtureDepth(cb,VK_FALSE,VK_COMPARE_OP_NEVER);
         }
-        VkRenderPassBeginInfo overlay=rbi;overlay.renderPass=inlineOverlayPass;overlay.clearValueCount=0;overlay.pClearValues=nullptr;
-        vkCmdBeginRenderPass(cb,&overlay,VK_SUBPASS_CONTENTS_INLINE);
         vkCmdDraw(cb,4,1,0,0);
         vkCmdEndRenderPass(cb);
     }else if(spellFogInline){
@@ -1921,15 +2009,15 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
         vkCmdSetViewport(cb,0,1,&viewport);
         vkCmdSetScissor(cb,0,1,&scissor);
         fogConsumer.draw(cb);
-        vkCmdEndRenderPass(cb);   // held: the layer injects its passes at the readback barrier below
+        vkCmdEndRenderPass(cb);
     }else if(restart){
         using Probe=int(*)(VkCommandBuffer,VkRenderPass,bool);
         const auto probe=reinterpret_cast<Probe>(GetProcAddress(GetModuleHandleA("northlight.vulkan.dll"),"nlvk_restart_selftest"));
         if(!probe)FAIL("missing restart probe");
         if(scenario("color")){
-            using FailedFlush=int(*)(VkCommandBuffer,VkImage);
+            using FailedFlush=int(*)(VkCommandBuffer,VkImage,VkImage);
             const auto check=reinterpret_cast<FailedFlush>(GetProcAddress(GetModuleHandleA("northlight.vulkan.dll"),"nlvk_failed_flush_selftest"));
-            if(!check||check(cb,color)!=1)FAIL("failed restore retained world draws across transfer");
+            if(!check||check(cb,color,depth)!=1)FAIL("failed restore retained world draws across transfer");
         }
         clears[0].color={{.25f,.5f,.75f,1.f}};
         clears[1].depthStencil={.375f,0xa5};
@@ -2086,11 +2174,17 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
             vkCmdDraw(cb,4,1,0,0);
         }else if(!stateRestart&&probe(cb,VK_NULL_HANDLE,false)!=0)FAIL("unsafe restart: %s",restart);
         vkCmdEndRenderPass(cb);
+    }else if(mixedUI){
+        vkCmdBeginRenderPass(cb,&rbi,VK_SUBPASS_CONTENTS_INLINE);
+        boundaryDraw(cb,terrainProof);
+        boundaryDraw(cb,uiPipe);
+        vkCmdEndRenderPass(cb);
     }else if(direct){
         const std::vector<VkCommandBuffer> lists(secondaries,secondaries+secondaryCount);
         std::fill_n(secondaries,secondaryCount,cb);
         vkCmdResetQueryPool(cb,directQueryPool,0,1);
         vkCmdBeginRenderPass(cb,&rbi,VK_SUBPASS_CONTENTS_INLINE);
+        boundaryDraw(cb,terrainProof);
         // The client asks what is visible after its water. "query-first" asks before it, "query-open" all the way through.
         const char* order=std::getenv("NORTHLIGHT_TEST_WORLD_DIRECT");
         const bool queryFirst=!std::strcmp(order,"query-first"),queryOpen=!std::strcmp(order,"query-open");
@@ -2099,7 +2193,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
         if(recordWorld(secondaries))return 1;
         if(!queryFirst&&!queryOpen)vkCmdBeginQuery(cb,directQueryPool,0,0);
         if(!queryFirst)vkCmdEndQuery(cb,directQueryPool,0);
-        vkCmdEndRenderPass(cb);   // held: the layer injects its passes at the readback barrier below
+        vkCmdEndRenderPass(cb);
         std::copy(lists.begin(),lists.end(),secondaries);
     }else{
     VkRenderPassBeginInfo worldBegin=rbi;
@@ -2109,6 +2203,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
         const Quad wall{{-1.f,-1.f,-.9f,-.9f},{.5f,.5f,.5f,1.f},.9f};
         vkCmdResetQueryPool(cb,directQueryPool,0,1);
         vkCmdBeginRenderPass(cb,&rbi,VK_SUBPASS_CONTENTS_INLINE);
+        boundaryDraw(cb,terrainProof);
         vkCmdSetViewport(cb,0,1,&viewport);
         vkCmdSetScissor(cb,0,1,&scissor);
         vkCmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,effectPipe);
@@ -2137,8 +2232,9 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     const char* worldSecondaries=std::getenv("NORTHLIGHT_TEST_WORLD_SECONDARIES");
     const unsigned executed=worldSecondaries?(std::atoi(worldSecondaries)>0&&unsigned(std::atoi(worldSecondaries))<secondaryCount?unsigned(std::atoi(worldSecondaries)):1u):stale?5:secondaryCount;
     vkCmdExecuteCommands(cb,executed,secondaries);
-    vkCmdEndRenderPass(cb);   // held: the layer injects its passes at the readback barrier below
+    vkCmdEndRenderPass(cb);
     }
+    if(boundary&&!mixedUI&&!std::getenv("NORTHLIGHT_TEST_WORLD_INLINE")&&overlayBoundary(cb,rbi,finalOverlay))return 1;
     if(hdrReference)hdr.record(cb);
 
     VkImageMemoryBarrier toCopy{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
@@ -2214,6 +2310,8 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
         }
     }
     if(earlierFramebuffer)vkDestroyFramebuffer(device,earlierFramebuffer,nullptr);
+    vkDestroyRenderPass(device,primeOverlay,nullptr);
+    vkDestroyRenderPass(device,finalOverlay,nullptr);
     if(earlierPass)vkDestroyRenderPass(device,earlierPass,nullptr);
     if(loadPass)vkDestroyRenderPass(device,loadPass,nullptr);
     }
@@ -2247,6 +2345,9 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     vkDestroyBuffer(device,skyStageBuffer,nullptr);
     vkFreeMemory(device,skyStageMemory,nullptr);
     vkDestroyQueryPool(device,skyQueryPool,nullptr);vkDestroyQueryPool(device,directQueryPool,nullptr);
+    vkDestroyPipeline(device,uiPipe,nullptr);
+    vkDestroyPipeline(device,terrainProof,nullptr);
+    vkDestroyPipelineLayout(device,boundaryLayout,nullptr);
     vkDestroyPipelineLayout(device,quadLayout,nullptr);
     if(blobDecal)decal.destroy(device);
     if(materialShader||stateRestart)material.destroy(device);
