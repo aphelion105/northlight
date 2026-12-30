@@ -752,7 +752,8 @@ static void testFogDirections(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Conta
     check(compare("fixed-direction draws",specialized,0),"Fixed-direction blur differs from the reference");
 }
 
-static void test(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &contact,UINT samples,UINT w,UINT h) {
+static std::vector<BYTE> contactImage(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &contact,
+                                      UINT samples,UINT w,UINT h,float bounce) {
     D3D11_TEXTURE2D_DESC desc{};
     desc.Width=w; desc.Height=h; desc.ArraySize=desc.MipLevels=1; desc.SampleDesc.Count=samples;
     desc.Format=DXGI_FORMAT_R8G8B8A8_UNORM; desc.BindFlags=D3D11_BIND_RENDER_TARGET;
@@ -781,7 +782,7 @@ static void test(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &contact,U
     ctx->Draw(3,0);
     ctx->OMSetRenderTargets(1,rtv.GetAddressOf(),dsv.Get());
     float rows[256][4]{};
-    NorthlightEffectRegisters::contactRows({w,h,1,1,.1f,100,0,.94f},1,0,2,rows);
+    NorthlightEffectRegisters::contactRows({w,h,1,1,.1f,100,0,.94f},1,bounce,2,rows);
     check(contact.render(dev,ctx,rtv.Get(),dsv.Get(),rows),"Contact render");
     ComPtr<ID3D11DepthStencilView> restored;
     ComPtr<ID3D11RenderTargetView> restoredColor;
@@ -797,11 +798,15 @@ static void test(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &contact,U
     desc.Usage=D3D11_USAGE_STAGING; desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
     check(SUCCEEDED(dev->CreateTexture2D(&desc,nullptr,&readback)),"Readback allocation");
     ctx->CopyResource(readback.Get(),resolved.Get());
+    std::vector<BYTE> image(w*h);
     D3D11_MAPPED_SUBRESOURCE mapped{};
     check(SUCCEEDED(ctx->Map(readback.Get(),0,D3D11_MAP_READ,0,&mapped)),"Readback map");
     unsigned shaded=0, flat=0,alphaErrors=0,minimum=255;
+    bool neutral=true;
     for (UINT y=0;y<h;++y) for (UINT x=0;x<w;++x) {
         const auto *p=static_cast<const BYTE *>(mapped.pData)+mapped.RowPitch*y+4*x;
+        image[y*w+x]=p[0];
+        neutral&=p[0]==p[1] && p[1]==p[2];
         minimum=std::min(minimum,unsigned(p[0]));
         if (p[0]<251 && x>25 && x<82 && y>8 && y<68) ++shaded;
         if (x<10 && p[0]!=255) ++flat;
@@ -827,7 +832,42 @@ static void test(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &contact,U
             ctx->Unmap(staging.Get(),0);
         }
     }
-    check(shaded>10 && flat==0 && alphaErrors==0,"Contact image parity");
+    check(shaded>10 && flat==0 && alphaErrors==0 && neutral && minimum>0,"Contact image parity");
+    return image;
+}
+
+static void test(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &contact,UINT samples,UINT w,UINT h) {
+    contactImage(dev,ctx,contact,samples,w,h,0);
+}
+
+static void testVBAO(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx) {
+    Contact contact;
+    check(contact.init(dev),"VBAO contact initialization");
+    // At 4x, also exercise the alpha-only AO replacement over the bounce pass.
+    for (UINT samples:{1u,4u}) {
+        auto render=[&](unsigned method,unsigned quality) {
+            contact.method=method;
+            contact.ao=Pass{};
+            check(contact.selectAO(dev,contact.ao,quality),"Contact method selection");
+            return contactImage(dev,ctx,contact,samples,128,80,samples==1?0.f:.12f);
+        };
+        auto distinct=[](const auto &a,const auto &b) {
+            unsigned changed=0;
+            for (size_t i=0;i<a.size();++i) if (std::abs(int(a[i])-int(b[i]))>1) ++changed;
+            return changed>10;
+        };
+        const auto ssao=render(0,0);
+        std::array<std::vector<BYTE>,3> images;
+        for (unsigned q=0;q<images.size();++q) {
+            const auto gtao=render(3,q),assao=render(4,q);
+            images[q]=render(5,q);
+            check(distinct(images[q],ssao) && distinct(images[q],gtao) && distinct(images[q],assao),
+                  "VBAO fell back to another contact method");
+            for (unsigned other=0;other<q;++other)
+                check(distinct(images[q],images[other]),"VBAO quality tiers produced the same image");
+            printf("VBAO quality %u MSAA x%u: distinct contact shading, flat field and scene alpha preserved\n",q,samples);
+        }
+    }
 }
 static void testWaterGround(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx) {
     auto cells=std::make_shared<LiquidTiles::Region>();
@@ -2547,6 +2587,10 @@ int wmain(int argc,wchar_t **argv) try {
     ComPtr<ID3D11DeviceContext1> ctx;
     check(SUCCEEDED(device.As(&dev)),"Device 11.1 interface");
     dev->GetImmediateContext1(&ctx);
+    if (argc==2 && std::wstring_view(argv[1])==L"--vbao") {
+        testVBAO(dev.Get(),ctx.Get());
+        return 0;
+    }
     if (argc==2 && std::wstring_view(argv[1])==L"--probe-updates") {
         probeUpdates::test(dev.Get(),ctx.Get(),true);
         return 0;
@@ -2725,6 +2769,7 @@ int wmain(int argc,wchar_t **argv) try {
     run(testFogDirections,contact,2560,1440,GetEnvironmentVariableW(L"NORTHLIGHT_D3D11_FOG_BENCH",nullptr,0)>0);
     run(test,contact,1,128,80);
     run(test,contact,4,125,81);
+    run(testVBAO);
     run(testClouds,contact);
     run(testWaterGround);
     run(testNativeBlobShadow,contact);

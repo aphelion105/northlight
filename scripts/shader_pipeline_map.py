@@ -7,7 +7,7 @@ import re
 import struct
 
 import northlight_paths as fp
-from scripts.shaders.shader_sources import source_hashes, world_source_bytes
+from scripts.shaders.shader_sources import source_hashes, vbao_source_hash, world_source_bytes
 
 
 REGISTRY = fp.SCRIPTS / 'shader_pipeline_map.json'
@@ -43,6 +43,8 @@ def source_bundle(name):
 
 @cache
 def manifest_source_hash(name):
+    if name == 'ao_vbao.hlsl':
+        return vbao_source_hash(fp.SHADERS)
     # The actor compiler pins the base and the actor entry file together.
     if name == 'ao_actor.hlsl':
         effects, actor = (fp.SHADERS / source for source in ('effects.hlsl', name))

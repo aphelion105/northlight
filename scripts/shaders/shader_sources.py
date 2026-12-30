@@ -10,6 +10,25 @@ INCLUDE = re.compile(rb'^[ \t]*#[ \t]*include[ \t]+"([^"\r\n]+)"', re.M)
 WORLD_PART = re.compile(rb'^#include "(world_effects_[a-z_]+\.hlsl)"\r?\n', re.M)
 
 
+# Every renderer compiles the same VBAO kernel. Vulkan adapters supply
+# effects.hlsl with their own register and sampler bindings.
+VBAO_ONLY_ENTRIES = tuple('VBAOOnly' + tier for tier in ('', 'Medium', 'Low'))
+VBAO_ENTRIES = VBAO_ONLY_ENTRIES + tuple(name.replace('Only', 'ContactBloom') for name in VBAO_ONLY_ENTRIES)
+
+
+def vbao_source_text(shader_root, effects):
+    source = (shader_root / 'ao_vbao.hlsl').read_text(encoding='utf-8')
+    include = '#include "effects.hlsl"'
+    if source.count(include) != 1:
+        raise ValueError('ao_vbao.hlsl requires exactly one shared effects.hlsl include')
+    return source.replace(include, effects)
+
+
+def vbao_source_hash(shader_root):
+    return hashlib.sha256((shader_root / 'effects.hlsl').read_bytes() + b'\n' +
+                          (shader_root / 'ao_vbao.hlsl').read_bytes()).hexdigest()
+
+
 def source_files(entry):
     entry = Path(entry).resolve()
     directory = entry.parent

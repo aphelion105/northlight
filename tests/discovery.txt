@@ -755,6 +755,7 @@ test_vklayer_temporal_publication.py
 test_vklayer_water_settings.py
 test_vklayer_world_composite.py
 test_vs_class_cache.py
+test_vulkan_native_vbao_gpu.py
 test_vulkan_native_water_gpu.py
 test_vulkan_shader_package.py
 test_water_distance_gpu.py

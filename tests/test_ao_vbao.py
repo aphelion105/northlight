@@ -1,13 +1,12 @@
 #!/usr/bin/env python3
 # northlight-test: requires=glslang
-"""Validate x64 Visibility Bitmask AO (VBAO / SSAOVB) shader compilation, wiring, and math."""
+"""Validate shared Visibility Bitmask AO (VBAO / SSAOVB) shader compilation, wiring, and math."""
 
 from __future__ import annotations
 
 import hashlib
 import json
 import math
-import re
 import subprocess
 import sys
 import tempfile
@@ -18,6 +17,7 @@ sys.path.insert(0, str(ROOT / 'scripts'))
 sys.path.insert(0, str(ROOT / 'tests'))
 
 import build_vulkan_layer as bvl
+from native_vbao_checks import check_native_vbao
 
 
 def check_d3d9_baselines_unchanged() -> None:
@@ -37,7 +37,25 @@ def check_wiring() -> None:
     assert 'SSAO,HDAO,HBAOPlus,GTAO,ASSAO,VBAO' in schema
 
     d3d9 = (ROOT / 'src' / 'proxy' / 'device_effect_resources.inl').read_text(encoding='utf-8')
-    assert 'const unsigned d3d9AoMethod=aoMethod<5?aoMethod:3;' in d3d9
+    assert 'aoMethod<6?aoMethod:3' in d3d9
+    shaders = ROOT / 'shaders'
+    manifest = json.loads((shaders / 'shader-build.json').read_text(encoding='utf-8'))
+    shared = (shaders / 'ao_vbao.hlsl').read_bytes()
+    source_hash = hashlib.sha256((shaders / 'effects.hlsl').read_bytes() + b'\n' + shared).hexdigest()
+    assert manifest['vbao_source_sha256'] == source_hash
+    for mode in ('Only', 'ContactBloom'):
+        digests = set()
+        for tier in ('', 'Medium', 'Low'):
+            name = 'VBAO' + mode + tier
+            assert 'kVbao' + mode + tier + 'Shader' in d3d9
+            entry = manifest['shaders'][name]
+            assert entry['source_sha256'] == source_hash
+            assert entry['static_instruction_slots'] <= 512 and entry['temporary_registers'] <= 32
+            bytecode = (shaders / 'compiled' / f'{name}.bin').read_bytes()
+            assert bytecode[:4] == bytes.fromhex('0003ffff'), name  # ps_3_0
+            assert hashlib.sha256(bytecode).hexdigest() == entry['sha256']
+            digests.add(entry['sha256'])
+        assert len(digests) == 3, mode
 
     warmup = (ROOT / 'src' / 'vklayer' / 'pipeline_warmup_passes.inl').read_text(encoding='utf-8')
     assert 'for(unsigned method=0;method<6;++method)' in warmup
@@ -55,6 +73,7 @@ def check_spirv_compilation() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         tmp_dir = Path(tmp)
         bvl.compile_ao_variants(tool, tmp_dir)
+        check_native_vbao(tool, tmp_dir)
         for tier in ('', 'Medium', 'Low'):
             for prefix in ('matched_VBAOOnly', 'matched_AOBounce_VBAOOnly'):
                 header = tmp_dir / f'{prefix}{tier}.h'
@@ -76,6 +95,16 @@ def _update_sectors(u0: float, u1: float, bitmask: int) -> int:
     count = end_bit - start_bit
     span = 0xFFFFFFFF if count >= 32 else ((1 << count) - 1)
     return bitmask | ((span << start_bit) & 0xFFFFFFFF)
+
+
+def check_sector_union() -> None:
+    # ps_3_0 stores the 32 bits as eight 4-lane vectors. Exercise each interval
+    # independently and over a non-empty mask, including repeated/overlapping spans.
+    for a in range(33):
+        for b in range(33):
+            lanes = sum(1 << i for i in range(32) if abs(2 * i + 1 - (a + b)) < abs(a - b))
+            for previous in (0, 0xA55A00FF, lanes):
+                assert previous | lanes == _update_sectors(a / 32, b / 32, previous), (a, b)
 
 
 def _cosine_sector_u(c: float, t: float, horizon_side: float) -> float:
@@ -117,6 +146,7 @@ def main() -> None:
     check_d3d9_baselines_unchanged()
     check_wiring()
     check_cosine_bitmask_math()
+    check_sector_union()
     check_spirv_compilation()
     print('PASS: test_ao_vbao')
 

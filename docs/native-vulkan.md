@@ -21,6 +21,10 @@ With Northlight world shadows enabled, set `ContactShadows=1` under
 visible surfaces. The default is off. Rebuild the client with the matching
 shader package and patch to use the feature.
 
+For visibility bitmask ambient occlusion, set `AOMethod=5` under `[Quality]`
+or choose **VBAO** in the panel. The December 30 kit includes all three
+quality levels. Rebuild the client with the matching patch and shaders.
+
 ### Update an existing native installation
 
 Close the client and use the build kit that matches your newly linked executable.

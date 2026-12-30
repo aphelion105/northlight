@@ -61,6 +61,7 @@ def main():
             subprocess.run([str(executables['ao_grid_gpu']), str(fp.COMPILED / 'ASSAOOnly.bin'),
                             str(fp.COMPILED / 'ASSAOOnlyPaired.bin'), str(backend)],
                            cwd=output, stdout=log, check=True, timeout=120)
+    vbao_images = {}
     for quality in ('', 'Medium', 'Low'):
         with (output / ('ASSAO-' + (quality or 'High') + '-grid.log')).open('w') as log:
             subprocess.run([str(executables['ao_grid_gpu']),
@@ -70,7 +71,18 @@ def main():
         methods = output / ((quality or 'High') + '-methods.json')
         subprocess.run([str(executables['ao_methods_gpu']), str(fp.COMPILED), str(backend), str(methods), quality], cwd=output, check=True, timeout=120)
         result = json.loads(methods.read_text())
-        assert result['case_count'] == 183 and result['failures'] == 0, result
+        assert result['case_count'] == 219 and result['failures'] == 0, result
+        # The PGM contains one groove per method, side by side in AOMethod order.
+        # Compare actual pixels so duplicate quality bindings cannot pass on names alone.
+        header, size, maximum, pixels = Path(str(methods) + '.pgm').read_bytes().split(b'\n', 3)
+        width, height = map(int, size.split())
+        assert header == b'P5' and maximum == b'255' and width % 6 == 0 and len(pixels) == width * height
+        vbao = b''.join(pixels[i - width // 6:i] for i in range(width, len(pixels) + 1, width))
+        tier = quality or 'High'
+        for other, reference in vbao_images.items():
+            assert sum(abs(a - b) > 1 for a, b in zip(vbao, reference)) > 10, ('VBAO tiers match', tier, other)
+        vbao_images[tier] = vbao
+        print(f'VBAO {tier}: minimum groove visibility {min(vbao)}/255')
         grazing = output / ((quality or 'High') + '-grazing.json')
         subprocess.run([str(executables['gtao_grazing_gpu']), str(fp.COMPILED / ('GTAOContactBloom' + quality + '.bin')), str(backend), str(grazing)], cwd=output, check=True, timeout=60)
         result = json.loads(grazing.read_text())
@@ -81,7 +93,7 @@ def main():
         result = json.loads(grazing.read_text())
         assert result['case_count'] == 48 and result['failures'] == 0, result
         assert all(case['min'] < .99 and case['dark'] > 0 for case in result['cases'] if case['shape'] == 3), 'ASSAO lost real concave contact'
-    print('PASS High/Medium/Low: 183 AO cases each, exact HDR alpha/fallback RGB; GTAO and ASSAO: 48 grazing assertions per quality; ASSAO FP16/32/MSAA/odd-grid/partition parity; exact compiled loop counts and approved High bytecode')
+    print('PASS High/Medium/Low: 219 AO cases each, distinct VBAO tiers, exact HDR alpha/fallback RGB; GTAO and ASSAO: 48 grazing assertions per quality; ASSAO FP16/32/MSAA/odd-grid/partition parity; exact compiled loop counts and approved High bytecode')
 
 
 if __name__ == '__main__':

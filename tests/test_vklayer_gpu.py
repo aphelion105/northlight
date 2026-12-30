@@ -190,19 +190,33 @@ assert all(pixel == WHITE for row in color_only_pixels for pixel in row), 'AO mo
 # Build mask variants on two devices and render again after destroying the first.
 assert recreate_mask[150][40] == (0, 0, 255, 255) and recreate_mask[150][280] == (255, 0, 0, 255)
 
-# The matched AO path: a recessed strip is a concave receiver for all methods, including HDAO (verified world: no bounce).
-_ao_pairs = [(method, quality) for method in range(5) for quality in range(3)]
-for (method, quality), (edited, log) in zip(
-        _ao_pairs,
-        run_parallel([(3, dict(ao_method=m, ao_quality=q, ao_strength=200, ao_groove=True, haze=0)) for m, q in _ao_pairs])):
-    assert f'CONTACTAO path=matched method={method} quality={quality}' in log, (method, quality, log[-1200:])
+# A recessed strip is a concave receiver for every matched AO kernel. Exercise
+# both VBAO shader tables, including the fused bounce path without world data.
+_ao_cases = [(m, q, False) for m in range(6) for q in range(3)]
+_ao_cases.append((0, 0, True))
+_ao_cases.extend((5, q, True) for q in range(3))
+_grooves = {}
+for (method, quality, bounce), (edited, log) in zip(
+        _ao_cases,
+        run_parallel([(3, dict(ao_method=m, ao_quality=q, ao_strength=200, ao_groove=True, haze=0,
+                               world_ready=0 if b else None)) for m, q, b in _ao_cases])):
+    expected = f'CONTACTAO path=matched method={method} quality={quality} bounce={0.12 if bounce else 0:.2f}'
+    assert expected in log, (expected, log[-1200:])
     assert 'path=matched (see EFFECTHOST' not in log, (method, quality)
-    assert min(luma(p) for row in edited[81:112] for p in row[154:166]) < 245, (method, quality)
+    groove = bytes(luma(p) for row in edited[81:112] for p in row[154:166])
+    assert min(groove) < 245, (method, quality, bounce)
     assert all(p == WHITE for row in edited[:SKY_ROWS - 2] for p in row), (method, quality)
     assert all(p[3] == 255 for row in edited for p in row), (method, quality)
     assert all(p[0] == p[1] == p[2] for row in edited for p in row), f'D3D9 AO tinted the colour {(method, quality)}'
+    if method == 5:
+        for key, reference in _grooves.items():
+            if key[2] == bounce:
+                assert sum(abs(a - b) > 1 for a, b in zip(groove, reference)) > 10, (
+                    'VBAO duplicated an existing method or quality', quality, bounce, key)
+        print(f'VBAO quality={quality} bounce={bounce}: distinct groove, minimum luma {min(groove)}')
+    _grooves[method, quality, bounce] = groove
 
-_actor_neg = ((0, 0), (1, 0), (4, 0), (3, 1))
+_actor_neg = ((0, 0), (1, 0), (4, 0), (5, 0), (3, 1))
 ((bounce_edited, bounce_log), (_, no_bounce_log),
  (_, actor_m3_log), (_, actor_m2_log), (_, actor_bounce_log),
  *actor_neg_results,

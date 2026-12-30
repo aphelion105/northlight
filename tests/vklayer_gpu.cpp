@@ -345,6 +345,7 @@ struct ModelData {
 #include "vklayer_blob_gpu.inl"
 #include "vklayer_hdr_gpu.inl"
 #include "native_water_visibility.inl"
+#include "native_vbao_gpu.inl"
 #include "vklayer_spell_fog_consumer.inl"
 
 bool indirectActorFixture(){
@@ -415,6 +416,8 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
         }
         return vkCreateImageView(device,&vi,nullptr,&view)==VK_SUCCESS;
     };
+    if(const char* fragment=std::getenv("NORTHLIGHT_TEST_NATIVE_VBAO"))
+        return nativeVbao(device,queue,family,image,shaderDir,fragment,output);
     if(const char* cases=std::getenv("NORTHLIGHT_TEST_NATIVE_WATER_VISIBILITY"))
         return nativeWaterVisibility(device,queue,family,image,shaderDir,cases,output);
     VkDeviceMemory colorMemory,depthMemory;

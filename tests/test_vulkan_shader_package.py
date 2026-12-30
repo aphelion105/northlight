@@ -99,6 +99,15 @@ assert "std::copy(sun.begin(), sun.end(), rows[107]);" in engine_patch
 assert "primaryMoon ? moonNdotL : sunNdotL" in shadow_shader
 
 effects = (integration / "build_vulkan_effects.py").read_text(encoding="utf-8")
+# Linked AO uses the method's one-based setting for the zero-based table.
+# A missing row silently falls back to SSAO even when the setting is valid.
+ambient = engine_patch.split("constexpr Module ambientMethods[][3] = {", 1)[1].split("};", 1)[0]
+variants = re.findall(r"NORTHLIGHT_MODULE\((\w+)\)", ambient)
+assert variants[12:15] == ["VBAOOnly", "VBAOOnlyMedium", "VBAOOnlyLow"], variants
+assert "quality.aoMethod <= std::size(ambientMethods)" in engine_patch
+assert "quality.aoMethod - 1" in engine_patch and "ambientMethods[method][tier]" in engine_patch
+assert 'shaders/ao_vbao.hlsl' in engine_patch
+
 # Resolve contact shadows against fresh full-size opaque depth. The liquid
 # pass and the half-resolution visibility field must never bake them in.
 assert "frameStaticSun.nearMap.map && NorthlightQuality::contactShadowWork(quality)" in engine_patch

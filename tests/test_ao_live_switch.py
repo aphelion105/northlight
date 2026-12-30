@@ -46,6 +46,8 @@ const DWORD kHdaoOnlyMediumShader[]={19},kHbaoPlusOnlyMediumShader[]={20},kGtaoO
 const DWORD kAssaoContactBloomShader[]={25},kAssaoContactBloomMediumShader[]={26},kAssaoContactBloomLowShader[]={27};
 const DWORD kAssaoOnlyShader[]={28},kAssaoOnlyMediumShader[]={29},kAssaoOnlyLowShader[]={30};
 const DWORD kAoBlurNoWaterShader[]={31},kAssaoOnlyPairedShader[]={32};
+const DWORD kVbaoContactBloomShader[]={33},kVbaoContactBloomMediumShader[]={34},kVbaoContactBloomLowShader[]={35};
+const DWORD kVbaoOnlyShader[]={36},kVbaoOnlyMediumShader[]={37},kVbaoOnlyLowShader[]={38};
 bool backendX86Dxvk32=false;
 struct D3DCAPS9 {unsigned MaxPixelShader30InstructionSlots;};
 unsigned alive=0;std::size_t textureBytes=0;
@@ -192,21 +194,20 @@ int main(){
         Renderer r;r.ext=&device;r.settingsService=&service;r.world=&world;
         assert(r.resources(800,600,10));assert(device.textures==4&&device.shaders==6);
         const auto scene=r.scene.get();const auto depth=r.depthTex;const auto ao=r.ao;const auto raw=r.aoRaw;
-        const DWORD* expected[]={kAoContactBloomShader,kHdaoContactBloomShader,kHbaoPlusContactBloomShader,kGtaoContactBloomShader,kAssaoContactBloomShader};
+        const DWORD* qualityShaders[3][6]={
+            {kAoContactBloomShader,kHdaoContactBloomShader,kHbaoPlusContactBloomShader,kGtaoContactBloomShader,kAssaoContactBloomShader,kVbaoContactBloomShader},
+            {kAoContactBloomShader,kHdaoContactBloomMediumShader,kHbaoPlusContactBloomMediumShader,kGtaoContactBloomMediumShader,kAssaoContactBloomMediumShader,kVbaoContactBloomMediumShader},
+            {kAoContactBloomShader,kHdaoContactBloomLowShader,kHbaoPlusContactBloomLowShader,kGtaoContactBloomLowShader,kAssaoContactBloomLowShader,kVbaoContactBloomLowShader}};
         for(unsigned pass=0;pass<200;++pass){
-            world.method=pass%5;world.enabled=bool(pass&4);r.nextFrame();assert(r.aoMethod==pass%5&&r.contactAO==bool(pass&4));
+            world.method=pass%6;world.enabled=bool(pass&4);r.nextFrame();assert(r.aoMethod==world.method&&r.contactAO==bool(pass&4));
             assert(r.aoStrength==1.f&&r.aoRadius==2.f);
-            assert(r.resources(800,600,10));assert(r.aoPS&&r.aoContactBloomPS&&r.aoContactBloomPS->code==expected[pass%5]);
+            assert(r.resources(800,600,10));assert(r.aoPS&&r.aoContactBloomPS&&r.aoContactBloomPS->code==qualityShaders[0][world.method]);
             assert(r.scene.get()==scene&&r.depthTex==depth&&r.ao==ao&&r.aoRaw==raw&&device.textures==4);
             auto count=device.shaders;r.nextFrame();assert(r.resources(800,600,10)&&device.shaders==count);
         }
         world.method=2;world.enabled=false;r.nextFrame();assert(r.aoMethod==2&&!r.contactAO);assert(r.resources(800,600,10));
         assert(r.aoContactBloomPS->code==kHbaoPlusContactBloomShader&&device.textures==4);
-        const DWORD* qualityShaders[3][5]={
-            {kAoContactBloomShader,kHdaoContactBloomShader,kHbaoPlusContactBloomShader,kGtaoContactBloomShader,kAssaoContactBloomShader},
-            {kAoContactBloomShader,kHdaoContactBloomMediumShader,kHbaoPlusContactBloomMediumShader,kGtaoContactBloomMediumShader,kAssaoContactBloomMediumShader},
-            {kAoContactBloomShader,kHdaoContactBloomLowShader,kHbaoPlusContactBloomLowShader,kGtaoContactBloomLowShader,kAssaoContactBloomLowShader}};
-        for(unsigned method=0;method<5;++method)for(unsigned quality=0;quality<3;++quality){
+        for(unsigned method=0;method<6;++method)for(unsigned quality=0;quality<3;++quality){
             r.selectAO(method,quality);assert(r.resources(800,600,10));
             assert(r.aoContactBloomPS->code==qualityShaders[quality][method]);
             const auto shader=r.aoContactBloomPS;const auto count=device.shaders;
@@ -219,12 +220,12 @@ int main(){
         r.selectAO(2,0);assert(r.resources(800,600,10));
         world.method=3;world.enabled=true;r.nextFrame();device.failShader=true;assert(!r.resources(800,600,10)&&r.failed);
         device.failShader=false;r.failed=false;assert(r.resources(800,600,10)&&r.aoContactBloomPS->code==kGtaoContactBloomShader&&device.textures==4);
-        const DWORD* hdrShaders[3][5]={
-            {kAoOnlyShader,kHdaoOnlyShader,kHbaoPlusOnlyShader,kGtaoOnlyShader,kAssaoOnlyShader},
-            {kAoOnlyShader,kHdaoOnlyMediumShader,kHbaoPlusOnlyMediumShader,kGtaoOnlyMediumShader,kAssaoOnlyMediumShader},
-            {kAoOnlyShader,kHdaoOnlyLowShader,kHbaoPlusOnlyLowShader,kGtaoOnlyLowShader,kAssaoOnlyLowShader}};
+        const DWORD* hdrShaders[3][6]={
+            {kAoOnlyShader,kHdaoOnlyShader,kHbaoPlusOnlyShader,kGtaoOnlyShader,kAssaoOnlyShader,kVbaoOnlyShader},
+            {kAoOnlyShader,kHdaoOnlyMediumShader,kHbaoPlusOnlyMediumShader,kGtaoOnlyMediumShader,kAssaoOnlyMediumShader,kVbaoOnlyMediumShader},
+            {kAoOnlyShader,kHdaoOnlyLowShader,kHbaoPlusOnlyLowShader,kGtaoOnlyLowShader,kAssaoOnlyLowShader,kVbaoOnlyLowShader}};
         assert(r.aoOnlyPS&&r.aoOnlyPS->code==kGtaoOnlyShader);r.hdr.active=true;
-        for(unsigned method=0;method<5;++method)for(unsigned quality=0;quality<3;++quality){
+        for(unsigned method=0;method<6;++method)for(unsigned quality=0;quality<3;++quality){
             r.selectAO(method,quality);assert(r.resources(800,600,10));
             assert(r.aoOnlyPS&&r.aoOnlyPS->code==hdrShaders[quality][method]);
             const auto shader=r.aoOnlyPS;const auto count=device.shaders;

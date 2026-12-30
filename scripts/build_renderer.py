@@ -222,6 +222,7 @@ def main(argv=None):
     check_generated()
     manifest = json.loads((SHADERS/'shader-build.json').read_text(encoding='utf-8'))
     from shaders.compile_shaders import WATER_DISTANCE_ENTRIES
+    from shaders.shader_sources import VBAO_ENTRIES, vbao_source_hash
     water_hash = hashlib.sha256((SHADERS/'water_distance.hlsl').read_bytes()).hexdigest()
     if any(manifest['shaders'].get(entry, {}).get('source_sha256') != water_hash for entry in WATER_DISTANCE_ENTRIES):
         raise SystemExit('Water distance source differs from its offline shader build.')
@@ -232,8 +233,12 @@ def main(argv=None):
     # Every ps_3_0 entry compiled from effects.hlsl alone must carry the current source hash.
     if manifest.get('source_sha256') != source_hash or any(
             info.get('source_sha256') != source_hash for entry, info in manifest['shaders'].items()
-            if 'target' not in info and entry not in actor_entries and entry not in WATER_DISTANCE_ENTRIES):
+            if 'target' not in info and entry not in actor_entries and entry not in WATER_DISTANCE_ENTRIES and entry not in VBAO_ENTRIES):
         raise SystemExit('Shader source differs from the offline build; run scripts/shaders/compile_shaders.py.')
+    vbao_hash = vbao_source_hash(SHADERS)
+    if manifest.get('vbao_source_sha256') != vbao_hash or any(
+            manifest['shaders'].get(entry, {}).get('source_sha256') != vbao_hash for entry in VBAO_ENTRIES):
+        raise SystemExit('VBAO source differs from the offline build; rebuild all six VBAO entries.')
     actor_hash = hashlib.sha256(effects + b'\n' + (SHADERS/'ao_actor.hlsl').read_bytes()).hexdigest()
     if actor_hash != manifest.get('actor_source_sha256'):
         raise SystemExit('Actor AO source differs from the offline build; rebuild all actor shader entries.')
