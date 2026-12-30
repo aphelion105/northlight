@@ -4,7 +4,9 @@
 #include "dynamic_depth_key.h"
 #include "wall_upload_barriers.h"
 #include "ray_query_device.h"
-#include "probe_tracer.h"
+#if defined(_M_X64)||defined(__x86_64__)
+#include "probe_tracer.h"   // needs the x64 solver
+#endif
 #include "gi_solve_pool.h"
 #include "effect_row_reuse.h"
 #include "shared_quality.h"
@@ -3028,7 +3030,7 @@ static void probeGiMeasurement(){
     CHECK(nlvk::measureIds(next.id,continueArrival(unfinished,next,true,true))=="request=5 arrival=4");
     CHECK(nlvk::measureIds(next.id,next)=="request=5 arrival=5");
 
-#ifdef NORTHLIGHT_PROBE_MEASURE
+#if defined(NORTHLIGHT_PROBE_MEASURE)&&defined(NORTHLIGHT_WINDOWS_GI_WORKERS)
     using namespace NorthlightGI;
     BVH bvh;std::string error;
     CHECK(bvh.buildActor(nlvk::actorBoxScene({{4,0,-1}}),error,true,nullptr));
@@ -4023,6 +4025,7 @@ static void rayQueryFunctions(){
     }
 }
 
+#if defined(_M_X64)||defined(__x86_64__)
 // A device that hands out real host memory and counts what is alive.
 struct IndexDevice {
     static inline int buffers=0,memories=0,levels=0,allocations=0,failAllocation=-1;
@@ -4359,17 +4362,6 @@ using BatchMailbox=nlvk::ProbeBatchMailbox<BatchIndex>;
 using BatchSchedule=nlvk::ProbeBatchSchedule<BatchIndex>;
 using BatchInput=std::shared_ptr<const nlvk::ProbeBatch<BatchIndex>>;
 
-// What the shader would answer, or a miss for every ray.
-static BatchMailbox::Results batchAnswers(const NorthlightGI::BVH& bvh,const nlvk::ProbeBatch<BatchIndex>& batch,bool wrong=false){
-    BatchMailbox::Results out;
-    for(const auto& ray:batch.input){
-        const NorthlightGI::Vec3 o{ray.origin[0],ray.origin[1],ray.origin[2]},d{ray.direction[0],ray.direction[1],ray.direction[2]};
-        const auto hit=wrong?NorthlightGI::RayHit{}:bvh.trace(o+batch.index->scene.centre,d,.0005f,ray.reach);
-        out.push_back({hit.hit?hit.triangle:nlvk::ProbeHitMiss,hit.distance});
-    }
-    return out;
-}
-
 static void probeBatchMailbox(){
     BatchMailbox box;
     BatchMailbox::Results results;
@@ -4396,6 +4388,18 @@ static void probeBatchMailbox(){
     CHECK(!box.idle());
     box.withdraw();
     CHECK(box.idle()&&!box.collect(results)&&batch.use_count()==1);
+}
+
+#if defined(NORTHLIGHT_WINDOWS_GI_WORKERS)
+// What the shader would answer, or a miss for every ray.
+static BatchMailbox::Results batchAnswers(const NorthlightGI::BVH& bvh,const nlvk::ProbeBatch<BatchIndex>& batch,bool wrong=false){
+    BatchMailbox::Results out;
+    for(const auto& ray:batch.input){
+        const NorthlightGI::Vec3 o{ray.origin[0],ray.origin[1],ray.origin[2]},d{ray.direction[0],ray.direction[1],ray.direction[2]};
+        const auto hit=wrong?NorthlightGI::RayHit{}:bvh.trace(o+batch.index->scene.centre,d,.0005f,ray.reach);
+        out.push_back({hit.hit?hit.triangle:nlvk::ProbeHitMiss,hit.distance});
+    }
+    return out;
 }
 
 static void probeBatchSchedule(){
@@ -4545,6 +4549,8 @@ static void probeBatchSchedule(){
     wide.advance(8,index);
     CHECK(box.idle());
 }
+#endif
+#endif
 
 int main(int argc,char** argv){
     rayQueryDecision();
@@ -4552,10 +4558,14 @@ int main(int argc,char** argv){
     rayQueryRequest();
     rayQueryCreation();
     rayQueryFunctions();
+#if defined(_M_X64)||defined(__x86_64__)
     probeIndex();
     probeTracer();
     probeBatchMailbox();
+#endif
+#if defined(NORTHLIGHT_WINDOWS_GI_WORKERS)
     probeBatchSchedule();
+#endif
     wallBarrierScopes();
     mappedBlocks();
     gpuTimerSlots();

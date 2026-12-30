@@ -24,6 +24,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <future>
 #include <iterator>
 #include <sstream>
@@ -2116,9 +2117,24 @@ int main(int argc,char** argv){
         std::snprintf(buf,sizeof buf,"%llu",(unsigned long long)clockOffsetMs);
         _putenv_s("NORTHLIGHT_TEST_CLOCK_OFFSET_MS",buf);
     };
+    const auto readLog=[&](std::streamoff from){
+        const char* path=std::getenv("NORTHLIGHT_TEST_LOG_PATH");
+        std::ifstream file(path?path:"",std::ios::binary);
+        file.seekg(from);
+        return std::string(std::istreambuf_iterator<char>(file),{});
+    };
+    std::streamoff logStart=0;   // where the current device's lines begin
+    const ULONGLONG waitUntil=GetTickCount64()+40000;   // for all devices together, below the harness's own limit
     const auto extraFrames=[&]{
         const char* frames=std::getenv("NORTHLIGHT_TEST_EXTRA_FRAMES");
         if(!frames)return 0;
+        // Render until the layer's log has this text.
+        if(const char* text=std::getenv("NORTHLIGHT_TEST_WAIT_LOG"))
+            while(readLog(logStart).find(text)==std::string::npos){
+                if(GetTickCount64()>=waitUntil)FAIL("the layer never logged what NORTHLIGHT_TEST_WAIT_LOG waits for");
+                advanceClock(50);
+                if(render(device,family,argv[1],shaders,colorOnly))return 1;
+            }
         // Time-based trackers (equipment lights fade in over several frames) need a running session.
         const unsigned sleepMs=std::getenv("NORTHLIGHT_TEST_EXTRA_FRAME_SLEEP_MS")?unsigned(std::atoi(std::getenv("NORTHLIGHT_TEST_EXTRA_FRAME_SLEEP_MS"))):0u;
         for(int frame=0;frame<std::atoi(frames);++frame){
@@ -2178,6 +2194,7 @@ int main(int argc,char** argv){
         }
     }
     if(std::getenv("NORTHLIGHT_TEST_RECREATE_DEVICE")){
+        logStart=std::streamoff(readLog(0).size());
         VkDevice second;
         VKCHECK(vkCreateDevice(physical,&dci,nullptr,&second));
         const std::string secondFrame=std::string(argv[1])+".second";
