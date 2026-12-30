@@ -935,7 +935,6 @@
             if(!pointSlot().ready)pointSelection.defer(pointIndex);
         }
         pointIndex=0;
-        if(coldTimed&&pointSkinCache.stats.planned)logf("POINT_PAGES rendererFrame=%u plans=%zu packets=%u batched=%u pages=%u uploads=%u errors=%u",rendererFrame,pointSkinPages.size(),pointSkinCache.stats.planned,pointSkinCache.stats.batched,pointSkinCache.stats.pages,pointSkinCache.stats.uploads,pointSkinCache.stats.errors);
         pointDraws=totalDraws;pointCulled=totalCulled;pointLogSchedule(pointUpdates==updatesBefore&&pointReuses!=reusesBefore);
         pointWork.selected=selected;
         if(profileSampled())logf("SHADOW_REFRESH rendererFrame=%u targetMs=%u directionalCpuMs=%.3f heldCubes=%u selected=%u heldMovingCubes=%u adaptiveHeldCubes=%u adaptiveMotion=%u adaptiveMotionHeld=%u adaptiveMotionPeakAgeMs=%u",rendererFrame,
@@ -943,6 +942,9 @@
         if(profileSampled())logf("POINT_INDEX_PAIRS rendererFrame=%u draws=%u cacheHits=%u created=%u uploadedBytes=%zu residentBytes=%zu",
             rendererFrame,pointIndexedPairDraws,shadowReplayIndices.hits-hitsBefore,shadowReplayIndices.builds-buildsBefore,
             shadowReplayIndices.uploaded()-uploadsBefore,shadowReplayIndices.bytes());
+        if(pointSkinCache.stats.planned&&profileSampled())logf("POINT_PAGES rendererFrame=%u plans=%zu packets=%u batched=%u pages=%u uploads=%u errors=%u",
+            rendererFrame,pointSkinPages.size(),pointSkinCache.stats.planned,pointSkinCache.stats.batched,
+            pointSkinCache.stats.pages,pointSkinCache.stats.uploads,pointSkinCache.stats.errors);
         if(profileSampled())logf("POINT_INDEX_BATCHES rendererFrame=%u enabled=%u draws=%u packets=%u",
             rendererFrame,unsigned(pointIndexBatchesEnabled()),pointIndexedBatchDraws,pointIndexedBatchPackets);
 #ifdef NORTHLIGHT_REPLAY_STAND
