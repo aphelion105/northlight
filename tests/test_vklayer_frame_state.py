@@ -18,7 +18,7 @@ from x64_client_inputs import client_inputs
 clients = client_inputs(sys.argv[1:])
 
 exe = fp.output_dir() / 'vklayer-frame-state.exe'
-subprocess.run([str(fp.zig()), 'c++', '-target', 'x86_64-windows-gnu', '-std=c++17', '-O1', '-municode', '-Wall', '-Wextra', '-Werror',
+subprocess.run([str(fp.zig()), 'c++', '-target', 'x86_64-windows-gnu', '-std=c++23', '-O1', '-municode', '-Wall', '-Wextra', '-Werror',
                 '-I', str(fp.SRC / 'vklayer'), str(fp.TESTS / 'vklayer_frame_state.cpp'), '-o', str(exe)],
                env=fp.zig_env(), check=True)
 result = subprocess.run([str(exe), *clients], capture_output=True, text=True, timeout=60 + 10 * len(clients))

@@ -12,8 +12,8 @@ void skyEnsureAssetsLocked(Device* dev) {
     st.assetsLoaded = true;
     const auto gameRoot = std::filesystem::path(layerDir).parent_path();
     const auto celDir = gameRoot / "world-cache" / "celestial";
-    NorthlightCelestialDisc::loadMatch((celDir / "sun.fcm").u8string(), st.sunMatch);
-    NorthlightCelestialDisc::loadMatch((celDir / "moon.fcm").u8string(), st.moonMatch);
+    NorthlightCelestialDisc::loadMatch(NorthlightFiles::pathUtf8(celDir / "sun.fcm"), st.sunMatch);
+    NorthlightCelestialDisc::loadMatch(NorthlightFiles::pathUtf8(celDir / "moon.fcm"), st.moonMatch);
     if (!st.emissionCatalog.read(gameRoot / "northlight-emission.bin") &&
         !st.emissionMissingLogged.exchange(true, std::memory_order_relaxed)) {
         logf("SKYFLASH emission catalog missing");

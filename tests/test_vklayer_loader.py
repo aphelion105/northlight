@@ -27,7 +27,7 @@ if folder.exists():
     shutil.rmtree(folder)
 stub = package.build_stub(folder)
 exe = folder / 'version-stub-check.exe'
-subprocess.run([str(fp.zig()), 'c++', '-target', 'x86_64-windows-gnu', '-std=c++17', '-O1', '-Wall', '-Werror',
+subprocess.run([str(fp.zig()), 'c++', '-target', 'x86_64-windows-gnu', '-std=c++23', '-O1', '-Wall', '-Werror',
                 str(fp.TESTS / 'version_stub_check.cpp'), '-o', str(exe), '-lversion'], env=fp.zig_env(), check=True)
 
 

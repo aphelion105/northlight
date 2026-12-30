@@ -23,7 +23,7 @@ for revision, kind in ((11, 1), (12, 4)):
     path.write_bytes(struct.pack('<8sQI', f'NLLIQ{revision}'.encode('ascii'), 20 + len(packed), 1) + packed
                      + struct.pack('<3BQ2I', 8, 32, 32, 20, len(packed), len(raw)) + b'kalimdor')
     archives.append(str(path))
-flags = [str(fp.zig()), 'c++', '-std=c++17', '-O1', '-Wall', '-Wextra', '-Werror',
+flags = [str(fp.zig()), 'c++', '-std=c++23', '-O1', '-Wall', '-Wextra', '-Werror',
          '-I', fp.SRC / 'vklayer', '-I', fp.SRC / 'world', '-I', fp.SRC / 'gi', '-I', fp.SRC / 'core',
          '-I', fp.REPO / 'tideglass' / 'src', *fp.test_include_flags(), *include_flags()]
 # Scope the C++ language override to miniz so it cannot affect the link.

@@ -1715,7 +1715,7 @@ def object_commands(out, *, vulkan_headers=None, glslang_tool=None, cxx_flags=()
         (generated / 'pipeline_cache_signature.h').write_text(
             'inline constexpr char PipelineCacheSignature[] = "' + signature.hexdigest() + '";\n', encoding='ascii')
     common_flags = [
-        str(northlight_paths.zig()), 'c++', '-target', 'x86_64-windows-gnu', '-std=c++17',
+        str(northlight_paths.zig()), 'c++', '-target', 'x86_64-windows-gnu', '-std=c++23',
         '-Wall', '-Wno-unused-function', '-Wno-dll-attribute-on-redeclaration', '-I', str(include),
         '-I', str(generated),
         '-I', str(northlight_paths.GENERATED), '-I', str(northlight_paths.SRC / 'lights'),
