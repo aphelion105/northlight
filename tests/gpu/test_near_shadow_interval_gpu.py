@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# northlight-test: requires=windows-gpu,zig,client shared-build=d3d9_gpu_common_build.py
+# northlight-test: requires=windows-gpu,zig,client,d3d9 shared-build=d3d9_gpu_common_build.py
 """Moving near casters remain current with retained environment shadows."""
 import argparse,json,os,subprocess,sys
 from pathlib import Path

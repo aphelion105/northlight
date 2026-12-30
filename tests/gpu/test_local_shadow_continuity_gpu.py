@@ -1,4 +1,4 @@
-# northlight-test: requires=windows-gpu,zig,client
+# northlight-test: requires=windows-gpu,zig,client,d3d9
 """Subtexel contact/soft shadow motion, cube seams and the previous-filter control."""
 import json
 import os

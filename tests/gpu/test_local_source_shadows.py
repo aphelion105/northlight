@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# northlight-test: requires=windows-gpu,zig,client
+# northlight-test: requires=windows-gpu,zig,client,d3d9
 """Check bounded source selection and actual direct/shadow bytecode on a hidden device."""
 from pathlib import Path
 import os,subprocess,sys

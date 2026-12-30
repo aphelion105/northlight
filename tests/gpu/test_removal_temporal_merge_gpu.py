@@ -1,4 +1,4 @@
-# northlight-test: requires=windows-gpu,zig,client
+# northlight-test: requires=windows-gpu,zig,client,d3d9
 """Two-pass/fused lighting image sequences and ABBA GPU timings; no game FPS claim."""
 import argparse,hashlib,json,os,struct,subprocess,sys
 from pathlib import Path

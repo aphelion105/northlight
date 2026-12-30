@@ -1,4 +1,4 @@
-# northlight-test: requires=zig,windows-gpu,client
+# northlight-test: requires=zig,windows-gpu,client,d3d9
 """Receiver-plane continuity, crease bias and independent blockers on D3D9."""
 import json
 import os

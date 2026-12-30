@@ -1,4 +1,4 @@
-# northlight-test: requires=windows-gpu,zig,client shared-build=d3d9_gpu_common_build.py
+# northlight-test: requires=windows-gpu,zig,client,d3d9 shared-build=d3d9_gpu_common_build.py
 """Actual pass selection, AO image parity and godray/medium separation; no game FPS claim."""
 from concurrent.futures import ThreadPoolExecutor
 import hashlib

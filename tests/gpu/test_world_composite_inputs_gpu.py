@@ -1,4 +1,4 @@
-# northlight-test: requires=windows-gpu,zig,client
+# northlight-test: requires=windows-gpu,zig,client,d3d9
 """Frozen shipped/current WorldComposite on the same HDR graph; optional ABBA timings."""
 import argparse
 import hashlib

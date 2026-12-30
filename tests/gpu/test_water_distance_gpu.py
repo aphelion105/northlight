@@ -1,4 +1,4 @@
-# northlight-test: requires=windows-gpu,zig,client
+# northlight-test: requires=windows-gpu,zig,client,d3d9
 """Exercise the production water capture on classic D3D9 and packaged DXVK."""
 import argparse
 import os

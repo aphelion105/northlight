@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# northlight-test: requires=windows-gpu,zig shared-build=d3d9_gpu_common_build.py
+# northlight-test: requires=windows-gpu,zig,d3d9 shared-build=d3d9_gpu_common_build.py
 """Real Device target changes while the rain mask holds render target 1: the game's
 SetRenderTarget and SetDepthStencilSurface unbind the mask first, and a render target 1
 the game binds itself survives the next draw's unbind. Runs the system D3D9 and, when a

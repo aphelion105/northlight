@@ -1,4 +1,4 @@
-# northlight-test: requires=windows-gpu,zig,client
+# northlight-test: requires=windows-gpu,zig,client,d3d9
 """Imported sky must preserve clouds, HDR emission and opaque geometry."""
 from pathlib import Path
 import os

@@ -1,4 +1,4 @@
-# northlight-test: requires=zig,windows-gpu,client timing prebuild
+# northlight-test: requires=zig,windows-gpu,client,d3d9 timing prebuild
 """FP16 visibility parity on D3D9/DXVK, plus optional isolated shader timings."""
 from pathlib import Path
 import argparse

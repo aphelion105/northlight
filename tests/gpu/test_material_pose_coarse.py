@@ -1,4 +1,4 @@
-# northlight-test: requires=windows-exe,zig,client,stormlib timing prebuild
+# northlight-test: requires=windows-exe,zig,client,stormlib,32bit timing prebuild
 """Conservative M2 broad phase against exact skin bounds and original budgets."""
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path

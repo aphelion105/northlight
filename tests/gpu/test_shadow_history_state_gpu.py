@@ -1,4 +1,4 @@
-# northlight-test: requires=windows-gpu,zig,client
+# northlight-test: requires=windows-gpu,zig,client,d3d9
 """Actual history helper must preserve the following alpha-tested caster image."""
 import os
 from pathlib import Path

@@ -1,4 +1,4 @@
-# northlight-test: requires=windows-gpu,zig,client
+# northlight-test: requires=windows-gpu,zig,client,d3d9
 """Moving foliage cannot leave foreground fog history in clear sky."""
 import os
 from pathlib import Path

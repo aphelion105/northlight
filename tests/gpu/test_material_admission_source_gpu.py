@@ -1,4 +1,4 @@
-# northlight-test: requires=windows-gpu,zig,client,stormlib timing prebuild
+# northlight-test: requires=windows-gpu,zig,client,stormlib,d3d9 timing prebuild
 """Same-draw source reuse: exact material/normal images and unchanged submissions."""
 from pathlib import Path
 import subprocess

@@ -1,4 +1,4 @@
-# northlight-test: requires=windows-gpu,zig,client
+# northlight-test: requires=windows-gpu,zig,client,d3d9
 """Exact current/frozen lighting history after eliding zero-weight texture reads."""
 import os
 import subprocess

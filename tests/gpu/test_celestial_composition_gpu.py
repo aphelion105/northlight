@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# northlight-test: requires=windows-gpu,zig,client
+# northlight-test: requires=windows-gpu,zig,client,d3d9
 """Replay production celestial shaders against archived project bytecode; no game data."""
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path

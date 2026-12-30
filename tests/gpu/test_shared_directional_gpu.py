@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# northlight-test: requires=windows-gpu,zig
+# northlight-test: requires=windows-gpu,zig,d3d9
 # A desktop RTX 3080 reported WATCHDOG 4400 during the original continuous benchmark.
 # Keep the full workload and drain the queue between short timed chunks when --benchmark is set.
 """Shared shadow resolve versus the existing actor/world passes, including GPU timing."""

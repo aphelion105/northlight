@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# northlight-test: requires=windows-gpu,zig,d3dcompiler
+# northlight-test: requires=windows-gpu,zig,d3dcompiler,d3d9
 """Native alpha layers retain coverage through early drains and world composition."""
 
 import os

@@ -1,4 +1,4 @@
-# northlight-test: requires=windows-gpu,zig,client
+# northlight-test: requires=windows-gpu,zig,client,d3d9
 """Lamp scattering: GPU batch invariance, finite bound, zero and analytical center."""
 from pathlib import Path
 import argparse

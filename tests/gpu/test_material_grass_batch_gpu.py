@@ -1,4 +1,4 @@
-# northlight-test: requires=windows-gpu,zig,client,stormlib timing prebuild
+# northlight-test: requires=windows-gpu,zig,client,stormlib,d3d9 timing prebuild
 """Stock grass cutouts: immediate versus guarded packets, exact GPU products."""
 from concurrent.futures import ThreadPoolExecutor
 import json,os,re,shutil,struct,subprocess,sys

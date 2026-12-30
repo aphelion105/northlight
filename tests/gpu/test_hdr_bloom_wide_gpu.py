@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# northlight-test: requires=windows-gpu,zig,client
+# northlight-test: requires=windows-gpu,zig,client,d3d9
 """Check HDR bloom energy, diagonal edges, fallback and render state on the GPU."""
 from concurrent.futures import ThreadPoolExecutor
 import argparse
