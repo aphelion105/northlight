@@ -189,7 +189,10 @@ int main(){
     assert(parse("[Quality]\nAOMethod=GTAO\nAOStrength=150\nAORadius=300\n").aoMethod==3);
     assert(parse("[Quality]\nAOMethod=assao\nAOQuality=Medium\n").aoMethod==4);
     assert(parse("[Quality]\nAOMethod=4\nAOQuality=Low\n").aoMethod==4);
-    assert(parse("[Quality]\nAOMethod=5\n").aoMethod==d.aoMethod);
+    assert(parse("[Quality]\nAOMethod=5\n").aoMethod==5);
+    assert(parse("[Quality]\nAOMethod=VBAO\n").aoMethod==5);
+    assert(parse("[Quality]\nAOMethod=ssaovb\n").aoMethod==5);
+    assert(parse("[Quality]\nAOMethod=6\n").aoMethod==d.aoMethod);
     assert(parse("[Quality]\nAOMethod=VXAO\n").aoMethod==d.aoMethod);
     {const auto combined=parse("[Quality]\nEquipmentLights=0\nAOMethod=GTAO\nAOStrength=150\nAORadius=300\n");
      assert(combined.equipmentLights==0&&combined.aoMethod==3&&combined.aoStrength==150&&combined.aoRadius==300);

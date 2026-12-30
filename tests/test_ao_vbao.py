@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# northlight-test: requires=glslang
 """Validate x64 Visibility Bitmask AO (VBAO / SSAOVB) shader compilation, wiring, and math."""
 
 from __future__ import annotations
