@@ -291,7 +291,7 @@ and native light scene. Admission is computed at shader creation, not per draw.
 |---|---|
 | Frame demand/resource ownership | `architecture` suite; isolated AO/fog/GI/shadow/material combinations |
 | Draw/capture orchestration | Four-adapter oracle, draw gates, capture handoff and terrain bounds |
-| Shader/pass/state behavior | `gpu` suite plus the affected shader-specific oracle and freshness gate |
+| Shader/pass/state behavior | `gpu_d3d9` or `gpt_d3d11` or `gpu_vulkan` suite plus the affected shader-specific oracle and freshness gate |
 | Installer/public Python paths | `packaging` suite and verification of the actual produced archives |
 | Harness, layout or selection | `source` suite, including intentional failure controls |
 
