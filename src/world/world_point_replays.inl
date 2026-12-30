@@ -49,6 +49,34 @@
             reinterpret_cast<uintptr_t>(p.stream[0]),p.offset[0],p.stride[0],
             p.boundsWork.paletteFirst,p.boundsWork.paletteSpan};
     }
+    // Plan once per capture, before any face walks the ordered packets. Pages
+    // own immutable geometry only. Every draw reads this frame's bone matrices.
+    void planPointSkinPages(){
+        pointSkinPages.clear();
+        if(memoryPressure||!pointHasHeldLights||pointReplayOrder.size()<256)return;
+        // Bound extra CPU storage to the number of GPU cache slots. Allocation
+        // failure leaves all packets on their regular replay path.
+        const auto limit=std::min(pointReplayOrder.size()/2,size_t(512));
+        try{pointSkinPages.reserve(limit);}catch(const std::bad_alloc&){return;}
+        for(size_t start=0;start+1<pointReplayOrder.size()&&pointSkinPages.size()<limit;){
+            const auto index=pointReplayOrder[start];
+            const auto& first=*replays[index];
+            if(!weightedPageCompatible(first,first)||!weightedPageLayout(first.decl)){++start;continue;}
+            PointSkinPage page{};
+            auto& plan=page.plan;
+            while(plan.count<plan.MaxParts&&start+plan.count<pointReplayOrder.size()){
+                const auto next=pointReplayOrder[start+plan.count];
+                const auto& p=*replays[next];
+                if(!weightedPageCompatible(first,p)||!pointSkinCache.appendSkin(plan,p.shared,pointPrimitiveLimit,p.constantUsage.pageBones))break;
+                page.packets[plan.count-1]=next;
+            }
+            if(plan.count>1){
+                pointSkinPages.push_back(page);
+                pointReplayPalette[index].skinPage=unsigned(pointSkinPages.size());
+            }
+            start+=std::max(1u,plan.count);
+        }
+    }
     // Depth-only opaque casters commute. Keep cutouts and unknown bounds as
     // barriers; group compatible geometry once for all lights and cube faces.
     void pointOrderReplays(){
@@ -159,6 +187,7 @@
         {
             pointCold.orderEligible+=orderRange(0,count);
         }
+        planPointSkinPages();
         pointCold.orderPackets+=unsigned(count);
         pointReplayCasters.invalidate();
         pointReplayOrderReady=true;if(timed)pointCold.order+=QpcClock::now()-started;
@@ -410,6 +439,24 @@
                 hr=pointPaletteDraw(candidates,at,rows,instanced);
                 if(FAILED(hr))return failed(hr,"cube palette replay");
                 if(instanced){replayPass.afterPalette();return D3D_OK;}
+                // A face can cull any subset. Never submit across a missing
+                // packet, an alpha boundary or a lamp-shell split.
+                if(pointReplayOrderReady&&pointReplayPalette[index].skinPage){
+                    const auto& page=pointSkinPages[pointReplayPalette[index].skinPage-1];
+                    const auto& plan=page.plan;
+                    if(candidates.size()-at>=plan.count&&std::equal(page.packets,page.packets+plan.count,candidates.begin()+at)){
+                        hr=pointSkinCache.submit(d,p->shader,plan,rows,
+                            [&](unsigned n){return replays[page.packets[n]]->constants;},
+                            [&](unsigned bytes){return admitsGrowth("point shadow pages",bytes);},false,p->decl);
+                        if(hr!=S_FALSE){
+                            replayPass.afterPalette();
+                            if(FAILED(hr))return failed(hr,"cube skin page");
+                            at+=plan.count;++pointDraws;++pointWork.replay;pointWork.triangles+=plan.triangles;
+                            pointBatchesMerged+=plan.count-1;pointWork.replayMerged+=plan.count-1;
+                            return D3D_OK;
+                        }
+                    }
+                }
                 if(pointIndexBatchesEnabled())pair=pointReplayIndexBatch(candidates,at,replayPass.skipping());
                 if(!pair.buffer)pair=pointReplayPair(candidates,at,replayPass.skipping());
             }

@@ -191,9 +191,7 @@
 #include "point_opaque_face_cache.h"
 #include "point_mixed_face_cache.h"
 #include "shadow_palette_pass.h"
-#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
 #include "m2_shadow_page.h"
-#endif
 #include "gpu_scene.h"
 #include "world_replay_buffers.h"
 #include "live_terrain_indices.h"
@@ -2352,6 +2350,10 @@ public:
             inventory.buffer(ib,ShadowMaps,D3DINDEXBUFFER_DESC{});
         });
 #endif
+        pointSkinCache.buffers([&](auto* vb,auto* ib){
+            inventory.buffer(vb,ShadowMaps,D3DVERTEXBUFFER_DESC{});
+            inventory.buffer(ib,ShadowMaps,D3DINDEXBUFFER_DESC{});
+        });
         shadowReplayIndices.buffers([&](auto* buffer){inventory.buffer(buffer,ShadowMaps,D3DINDEXBUFFER_DESC{});});
         flashShadows.visitTextures([&](auto* texture){inventory.texture(texture,ShadowMaps);});
         for(auto* texture:{screenLighting.raw().texture,fogScreen.raw().texture,fogScreen.scratch().texture,composite.scratchTexture(),screenLighting.baseline().texture,worldNormals.texture(),fogScreen.history().texture,screenLighting.prelit().texture})inventory.texture(texture,PostTargets);

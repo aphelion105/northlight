@@ -8,6 +8,13 @@
 #if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
     NorthlightM2Pages::Cache m2Pages;
 #endif
+    struct PointSkinPage {
+        NorthlightM2Pages::Plan plan;
+        size_t packets[NorthlightM2Pages::Plan::MaxParts];
+    };
+    NorthlightM2Pages::Cache pointSkinCache;
+    std::vector<PointSkinPage> pointSkinPages;
+    bool pointHasHeldLights=false;
     NorthlightWorldPointLighting pointLighting;
     NorthlightPointShadow::SelectionTracker pointSelection;std::string pointSelectionMap;
     unsigned pointIndex=0;bool pointReady=false;
@@ -73,6 +80,7 @@
 #endif
     struct PointPalettePacket {
         size_t pose;unsigned span;PointPaletteGeometry geometry;
+        unsigned skinPage=0; // 1-based, only at the first packet of an intact run.
 #ifdef NORTHLIGHT_REPLAY_STAND
         PointIndexAdmission indexAdmission=PointIndexAdmission::Unknown;
 #endif
@@ -120,6 +128,7 @@
 #if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
         mixedBytes+=m2Pages.clear();
 #endif
+        mixedBytes+=pointSkinCache.clear();
         return mixedBytes+pointTargets.keeps().trim()+shadowReplayIndices.clear();
     }
     void keepPointSlot(PointSlot& p,unsigned capacity){
@@ -140,6 +149,7 @@
 #if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
         m2Pages.clear();
 #endif
+        pointSkinCache.clear();std::vector<PointSkinPage>().swap(pointSkinPages);
         pointTargets.releaseShared();
         shadowPalette.reset(preserveShaders);
         if(!preserveShaders)pointTargets.releaseCasterShaders();
@@ -835,6 +845,7 @@
                             NorthlightShadowRefreshBudget::Clock::duration directionalTime={},NorthlightGpuProfile* trace=nullptr){
         ++nativeCubeRevision;
         pointReady=false;pointWork={};pointCold={};pointBaseCopies={};pointAdaptiveMotionHeld=pointAdaptiveMotionPeakAge=0;
+        pointSkinCache.next();
         pointIndexedPairDraws=pointIndexedBatchDraws=pointIndexedBatchPackets=0;
         const auto hitsBefore=shadowReplayIndices.hits,buildsBefore=shadowReplayIndices.builds;
         const auto uploadsBefore=shadowReplayIndices.uploaded();
@@ -851,7 +862,11 @@
 #endif
         const auto picks=pointSelection.update(lights.sources.data(),lights.count,context.camera,NorthlightQuality::localShadowLimit(quality),visualTime(),&localScissorView,float(quality.pointShadowDistance),projected);
         unsigned selected=0,totalDraws=0,totalCulled=0;const unsigned updatesBefore=pointUpdates,reusesBefore=pointReuses;
-        unsigned wanted=0;for(const auto& pick:picks)wanted+=pick.index>=0;
+        unsigned wanted=0;pointHasHeldLights=false;
+        for(const auto& pick:picks)if(pick.index>=0){
+            ++wanted;
+            pointHasHeldLights|=(lights.sources[pick.index].flags&NorthlightLocalLights::Attached)!=0;
+        }
         const unsigned limit=std::min(NorthlightQuality::localShadowLimit(quality),NorthlightPointShadow::MaxLights);
         // Every keep uses a spare configured slot, never an extra light budget;
         // eight static-only keeps cap idle targets at 12 MiB, zero under pressure.
@@ -927,6 +942,9 @@
         if(profileSampled())logf("POINT_INDEX_PAIRS rendererFrame=%u draws=%u cacheHits=%u created=%u uploadedBytes=%zu residentBytes=%zu",
             rendererFrame,pointIndexedPairDraws,shadowReplayIndices.hits-hitsBefore,shadowReplayIndices.builds-buildsBefore,
             shadowReplayIndices.uploaded()-uploadsBefore,shadowReplayIndices.bytes());
+        if(pointSkinCache.stats.planned&&profileSampled())logf("POINT_PAGES rendererFrame=%u plans=%zu packets=%u batched=%u pages=%u uploads=%u errors=%u",
+            rendererFrame,pointSkinPages.size(),pointSkinCache.stats.planned,pointSkinCache.stats.batched,
+            pointSkinCache.stats.pages,pointSkinCache.stats.uploads,pointSkinCache.stats.errors);
         if(profileSampled())logf("POINT_INDEX_BATCHES rendererFrame=%u enabled=%u draws=%u packets=%u",
             rendererFrame,unsigned(pointIndexBatchesEnabled()),pointIndexedBatchDraws,pointIndexedBatchPackets);
 #ifdef NORTHLIGHT_REPLAY_STAND
