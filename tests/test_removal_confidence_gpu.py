@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# northlight-test: requires=windows-gpu,zig,client timing
+# northlight-test: requires=windows-gpu,zig,client
 """RemovalSmooth exact confidence/edge controls and warm GPU timestamp comparison."""
 import argparse, hashlib, json, os, struct, subprocess, sys
 from pathlib import Path
@@ -11,6 +11,7 @@ from historical_headers import reference_file
 p=argparse.ArgumentParser(description=__doc__);p.add_argument('--output',type=Path);p.add_argument('--baseline',type=Path);p.add_argument('--candidate',type=Path)
 p.add_argument('--backend',type=Path,action='append',help='Explicit backend list; defaults to native D3D9 and installed DXVK 2/3.')
 p.add_argument('--capture-prefix',action='append',default=[],help='Additional frozen diagnostic inputs; raw pass equivalence, not full-scene replay.')
+p.add_argument('--benchmark',action='store_true',help='Run 512-draw warm GPU timing blocks instead of images-only correctness')
 a=p.parse_args()
 if a.output is None:
     a.output = fp.output_dir() / 'run'
@@ -23,7 +24,7 @@ assert a.candidate.read_bytes() != a.baseline.read_bytes(), 'Supply distinct sha
 inputs={str(p):sha(p) for p in [Path(__file__),fp.TESTS/'removal_distance_gpu.cpp',fp.TESTS/'validate_removal_distance_gpu.py',a.baseline,a.candidate,fp.COMPILED/'WorldNormals.bin']}
 initial=processes();contended=any(p['name'].lower() in ('wow.exe','wow64.exe') for p in initial)
 exe=out/'removal.exe';cmd=[fp.zig(),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-std=c++17',fp.TESTS/'removal_distance_gpu.cpp','-luser32','-o',exe]
-with (out/'compile.log').open('w') as log:subprocess.run(list(map(str,cmd)),env=fp.zig_env(),stdout=log,stderr=subprocess.STDOUT,check=True)
+fp.build_fixture(cmd,env=fp.zig_env(),log=out/'compile.log',timeout=180)
 cases=[]
 for name,confidence in [('flat',0.),('trusted',1.),('threshold',.5),('above',.5009765625),('mixed',None),('edges',None),('sky',0.),('no-source',0.),('fog',None),('dense-fog',None),('odd',None),('uniform-untrusted',0.),('uniform-trusted',1.)]:
     width,height=(257,193) if name=='odd' else (640,360);prefix=fixture(out,name,width,height)
@@ -42,17 +43,25 @@ for i,prefix in enumerate(a.capture_prefix):
         path=Path(prefix+suffix)
         if path.is_file():inputs[str(path)]=sha(path)
     cases.append(('captured-'+str(i),prefix))
+cases_file=out/'cases.txt'
+cases_file.write_text('\n'.join(f'{name}\t{prefix}' for name,prefix in cases)+'\n',encoding='utf-8')
 backends=a.backend or [fp.system_d3d9(),fp.client_root()/'renderer-backends/dxvk2/dxvk2_d3d9.dll',fp.client_root()/'renderer-backends/dxvk/dxvk_d3d9.dll']
 runs=[]
 for i,dll in enumerate(backends):
     dll=dll.resolve();assert dll.is_file(),dll
-    run=out/str(i);run.mkdir();env={**fp.zig_env(),'DXVK_LOG_PATH':str(run),'DISABLE_VULKAN_OBS_CAPTURE':'1','NORTHLIGHT_REMOVAL_DIRECT_NORMALS':'1','NORTHLIGHT_REMOVAL_EXACT':'1','NORTHLIGHT_REMOVAL_BENCH_DRAWS':'512'}
+    run=out/str(i);run.mkdir();env={**fp.zig_env(),'DXVK_LOG_PATH':str(run),'DISABLE_VULKAN_OBS_CAPTURE':'1','NORTHLIGHT_REMOVAL_DIRECT_NORMALS':'1','NORTHLIGHT_REMOVAL_EXACT':'1'}
+    if a.benchmark:
+        env['NORTHLIGHT_REMOVAL_BENCH_DRAWS']='512'
+    else:
+        env['NORTHLIGHT_REMOVAL_IMAGES_ONLY']='1'
     config=run/'dxvk.conf';config.write_text('dxvk.enableStateCache = False\nd3d9.presentInterval = 0\n');env['DXVK_CONFIG_FILE']=str(config)
-    for name,prefix in cases:
-        command=[exe,prefix,a.baseline.resolve(),a.candidate.resolve(),fp.COMPILED/'WorldNormals.bin',fp.COMPILED/'WorldNormals.bin',name,dll]
-        r=subprocess.run(list(map(str,command)),cwd=run,env=env,capture_output=True,text=True,timeout=90);(run/(name+'.log')).write_text(r.stdout+r.stderr,encoding='utf-8')
-        if r.returncode:print(r.stdout+r.stderr,flush=True)
-        r.check_returncode();rows=[json.loads(s) for s in r.stdout.splitlines() if s.startswith('{')];value=next(s for s in rows if 'old_ms' in s);assert value['changed']==0 and value['nonfinite']==0
+    command=[exe,cases_file,a.baseline.resolve(),a.candidate.resolve(),fp.COMPILED/'WorldNormals.bin',fp.COMPILED/'WorldNormals.bin','--batch',dll]
+    r=subprocess.run(list(map(str,command)),cwd=run,env=env,capture_output=True,text=True,timeout=180);(run/'batch.log').write_text(r.stdout+r.stderr,encoding='utf-8')
+    if r.returncode:print(r.stdout+r.stderr,flush=True)
+    r.check_returncode();rows=[json.loads(s) for s in r.stdout.splitlines() if s.startswith('{')]
+    values=[s for s in rows if 'old_ms' in s];assert len(values)==len(cases),(len(values),len(cases))
+    for (name,_),value in zip(cases,values):
+        assert value['capture']==name and value['changed']==0 and value['nonfinite']==0
         print(i,name,'exact',value['changed'],'baselineMs',value['old_ms'],'candidateMs',value['native_ms'],flush=True)
         runs.append({'backend':str(dll),'backend_sha256':sha(dll),'case':name,**value})
 assert all(sha(Path(p))==h for p,h in inputs.items())

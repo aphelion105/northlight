@@ -58,18 +58,22 @@ int main(int argc,char** argv){
         std::vector<double> timings[2];
         const bool clearCandidate=entry=="ContactBloom"&&c[1][3]==0&&c[2][0]==0;
         const bool detailedTiming=std::getenv("NORTHLIGHT_SHADER_LONG_TIMING")!=nullptr;
-        const unsigned batches=detailedTiming?72:12,repeats=detailedTiming?256:8,warm=detailedTiming?8:4;
+        const bool imagesOnly=!detailedTiming&&std::getenv("NORTHLIGHT_SHADER_IMAGES_ONLY")!=nullptr;
+        const unsigned batches=detailedTiming?72:(imagesOnly?2:12),repeats=detailedTiming?256:(imagesOnly?1:8),warm=detailedTiming?8:(imagesOnly?0:4);
         for(unsigned block=0;block<batches;++block){unsigned variant=(block/2)&1?1-block%2:block%2;ok(d->SetPixelShader(shaders[variant]));ok(d->Clear(0,nullptr,D3DCLEAR_TARGET,0x406080a0,1,0));
             const bool neutralClear=variant&&clearCandidate;
-            ok(disjoint->Issue(D3DISSUE_BEGIN));ok(start->Issue(D3DISSUE_END));ok(d->BeginScene());for(unsigned repeat=0;repeat<repeats;++repeat){
+            if(!imagesOnly){ok(disjoint->Issue(D3DISSUE_BEGIN));ok(start->Issue(D3DISSUE_END));}
+            ok(d->BeginScene());for(unsigned repeat=0;repeat<repeats;++repeat){
                 if(neutralClear)ok(d->Clear(0,nullptr,D3DCLEAR_TARGET,0xff000000,1,0));
                 else ok(d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,quad,sizeof(OptimizationVertex)));
-            }ok(d->EndScene());ok(end->Issue(D3DISSUE_END));ok(frequency->Issue(D3DISSUE_END));ok(disjoint->Issue(D3DISSUE_END));wait(event);
-            UINT64 a=0,b=0,f=0;BOOL bad=FALSE;ok(start->GetData(&a,sizeof a,0));ok(end->GetData(&b,sizeof b,0));ok(frequency->GetData(&f,sizeof f,0));ok(disjoint->GetData(&bad,sizeof bad,0));assert(!bad&&b>=a&&f);
-            if(block>=warm){double ms=double(b-a)*1000/double(f)/repeats;timings[variant].push_back(ms);if(detailedTiming)std::printf("TIMING case=%s block=%u variant=%u ms=%.9f\n",folder.c_str(),block,variant,ms);}
+            }ok(d->EndScene());
+            if(!imagesOnly){ok(end->Issue(D3DISSUE_END));ok(frequency->Issue(D3DISSUE_END));ok(disjoint->Issue(D3DISSUE_END));}
+            wait(event);
+            if(!imagesOnly){UINT64 a=0,b=0,f=0;BOOL bad=FALSE;ok(start->GetData(&a,sizeof a,0));ok(end->GetData(&b,sizeof b,0));ok(frequency->GetData(&f,sizeof f,0));ok(disjoint->GetData(&bad,sizeof bad,0));assert(!bad&&b>=a&&f);
+            if(block>=warm){double ms=double(b-a)*1000/double(f)/repeats;timings[variant].push_back(ms);if(detailedTiming)std::printf("TIMING case=%s block=%u variant=%u ms=%.9f\n",folder.c_str(),block,variant,ms);}}
             if(block<2){if(samples)ok(d->StretchRect(target,nullptr,resolved,nullptr,D3DTEXF_NONE));output[variant].resize(size_t(W)*H*stride*targets);
                 for(unsigned rt=0;rt<targets;++rt){ok(d->GetRenderTargetData(rt?extra[rt-1]:resolved,staging));D3DLOCKED_RECT lock{};ok(staging->LockRect(&lock,nullptr,D3DLOCK_READONLY));for(unsigned y=0;y<H;++y)std::memcpy(output[variant].data()+(size_t(rt)*W*H+size_t(y)*W)*stride,static_cast<char*>(lock.pBits)+y*lock.Pitch,W*stride);ok(staging->UnlockRect());}}}
-        for(unsigned v=0;v<2;++v){std::sort(timings[v].begin(),timings[v].end());const size_t mid=timings[v].size()/2;median[v]=(timings[v][mid-1]+timings[v][mid])*.5;}
+        if(!imagesOnly)for(unsigned v=0;v<2;++v){std::sort(timings[v].begin(),timings[v].end());const size_t mid=timings[v].size()/2;median[v]=(timings[v][mid-1]+timings[v][mid])*.5;}
         const auto component=[&](unsigned variant,size_t i){float value;if(fp16){uint16_t h;std::memcpy(&h,output[variant].data()+i*2,2);value=half(h);}else std::memcpy(&value,output[variant].data()+i*4,4);return value;};
         size_t changed=0,big=0,nonfinite=0;double maxAbs=0,sum=0;for(size_t i=0;i<size_t(W)*H*4*targets;++i){float a=component(0,i),b=component(1,i);double error=std::fabs(double(a)-b);changed+=a!=b;nonfinite+=!std::isfinite(a)||!std::isfinite(b);maxAbs=std::max(maxAbs,error);sum+=error*error;big+=error>1e-5+std::fabs(a)*1e-5;}
         std::printf("{\"entry\":\"%s\",\"case\":\"%s\",\"candidate_operation\":\"%s\",\"samples\":%u,\"pixels\":%u,\"targets\":%u,\"output_bits\":%u,\"changed\":%llu,\"over_tolerance\":%llu,\"nonfinite\":%llu,\"max_abs\":%.9g,\"rmse\":%.9g,\"before_ms\":%.7f,\"after_ms\":%.7f}\n",entry.c_str(),folder.c_str(),clearCandidate?"neutral-clear":"shader-draw",samples,W*H,targets,fp16?16:32,static_cast<unsigned long long>(changed),static_cast<unsigned long long>(big),static_cast<unsigned long long>(nonfinite),maxAbs,std::sqrt(sum/(size_t(W)*H*4*targets)),median[0],median[1]);std::fflush(stdout);failures+=big||nonfinite;++jobs;
