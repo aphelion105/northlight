@@ -13,7 +13,8 @@ The repository holds no game files: every tool that needs game data reads it fro
 3.3.5a client. Licensed under the [MIT License](LICENSE).
 
 Compare effects across D3D9, D3D11 and both Vulkan editions in [Effect Parity](docs/effect-parity.md).
-See the [changelog](docs/changelog.md) for what's new in each release.
+See [what changed from 0.3.218.17 to 0.4.1](docs/changelog.md#what-changed-since-0321817)
+or check the [changelog](docs/changelog.md) for earlier releases and [unreleased changes](docs/changelog.md#unreleased).
 The [0.4.1 release notes](docs/release%20notes/release-0.4.1.md) cover downloads,
 upgrades and compatibility.
 

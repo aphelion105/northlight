@@ -1,6 +1,6 @@
 # Northlight changelog
 
-[Downloads](https://github.com/aphelion105/northlight/releases) · [Unreleased](#unreleased) · [0.4.1](#041--tideglass-020-2026-11-29) · [0.3.218 series](#maintenance-releases)
+[Downloads](https://github.com/aphelion105/northlight/releases) · [Unreleased](#unreleased) · [0.4.1](#041--tideglass-020-2026-11-29) · [What changed since 0.3.218.17](#what-changed-since-0321817) · [0.3.218 series](#maintenance-releases)
 
 `[A]` Added · `[F]` Fixed · `[C]` Changed · `[R]` Removed · `[P]` Performance · `[!]` Action needed
 
@@ -17,25 +17,46 @@ Keep published anchors intact. The 0.4.1 commit history is a one-time snapshot. 
 
 ## Unreleased
 
-- [A] **Moving shorelines.** Waves roll up gently sloping beaches, retreat into shallow water and leave a band of wet sand that gradually dries. This works with Tideglass on D3D9 (x86 and x64), D3D11 and both Vulkan renderers. Set `ShoreWaves=0` under `[Water]` in `water.ini` to turn off the beach effect. Thanks to [chompDev](https://github.com/aphelion105/northlight/pull/169) for the original Vulkan implementation.
-- [A] **Visibility bitmask ambient occlusion.** Choose `VBAO` (`AOMethod=5`) on D3D11 or the stock Vulkan layer. The menu displays the method name even when your settings file uses a number. Existing presets keep their previous methods.
+[Changes on main since 0.4.1](https://github.com/aphelion105/northlight/compare/v0.4.1...main) · [Current downloads](https://github.com/aphelion105/northlight/releases/tag/v0.4.1)
+
+### Major changes since 0.4.1
+
+- `[A]` **Moving shorelines.** Waves run up gently sloping beaches, retreat into shallow water and leave a band of wet sand that gradually dries. Set `ShoreWaves=0` under `[Water]` in `water.ini` to turn off the effect. Thanks to [chompDev](https://github.com/aphelion105/northlight/pull/169) for the Vulkan layer implementation. [All five renderers](https://github.com/aphelion105/northlight/pull/183) now support it.
+- `[A]` **[Visibility bitmask ambient occlusion](https://github.com/aphelion105/northlight/pull/182).** Select **VBAO** in the menu or set `AOMethod=5`. Presets keep their existing methods. If you share settings across renderers, D3D9 uses GTAO and Native Vulkan uses SSAO for this choice. `D3D11` `Vulkan layer`
+
+### Minor changes since 0.4.1
+
+- `[F]` **Settings.** The menu shows the correct ambient occlusion method when you save a numeric override or switch presets.
 
 <a name="041--tideglass-020-2026-11-29"></a>
 <a name="original-041-release"></a>
 
 ## 0.4.1 + Tideglass 0.2.0
 
-**What changed since [0.3.218.17](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.17)** · Released November 29, 2026 · Updated December 30, 2026
+Released November 29, 2026 · Updated December 30, 2026
+
+### What changed since 0.3.218.17
+
+The table compares [our last 0.3 release](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.17) with the [December 30 build of 0.4.1](https://github.com/aphelion105/northlight/releases/tag/v0.4.1). Coming from [lepola's 0.3.218 beta](release%20notes/northlight-0.4.1-vs-lepola-0.3.218.md)? That edition already included Tideglass 0.2.0.
 
 ### Highlights
 
-Clouds now cast moving shadows in sunlight and moonlight. Light bounces into rooms, and distant ridges can put a valley in shadow. You can edit the sky, fog and colours of each region in game or load a shared appearance preset.
+| Area | In 0.3.218.17 | In 0.4.1 |
+| --- | --- | --- |
+| [Downloads](release%20notes/release-0.4.1.md#choose-your-download) | Windows D3D9 for x86 and x64 | Both D3D9 editions, [D3D11 and Vulkan for x64](#windows-x64-editions), a Native Vulkan build kit and Linux and macOS packages |
+| [Water](#water-and-reflections) | Tideglass 0.1.0 with underwater views, slime, magma and ship wakes | Tideglass 0.2.0 reflects moving ships, adds ripples around swimmers and casts moving light onto canal walls and bridges. Rain collects in reflective puddles. |
+| [Light and shadow](#lighting-and-shadows) | Local shadows, indirect light and baked room lighting | Light reaches more indoor surfaces. Distant ridges block the sun and moon. Optional contact shadows darken gaps under boots and wheels. |
+| [Weather](#sky-clouds-and-weather) | Regional fog, precipitation and lens effects | Clouds cast moving shadows, rain runs down the lens and heat shimmers over fires and lava. |
+| [Appearance](#regional-appearance) | In-game presets and sky controls | Edit fog, colours and the sky by region, load a shared look or preview a colour profile during setup. |
+| [Display](#display-and-compatibility) | D3D9 with optional scRGB HDR. DXVK 3.1.1 was the default. | D3D9 adds HDR10. HDR has controls for bright emitters and colour banding. DXVK 3.2 is the default and 2.7.1 remains available. |
+| [Performance](#performance-and-travel) | The original Windows client uses the standard rendering path. | Try **Accelerated** in crowded areas on x86. Windows editions share lighting work across CPU cores. [Cost by family](#installation-and-diagnostics) shows which effects take the most time. |
 
-Tideglass 0.2.0 brings longer reflections, moving ships and ripples around swimmers. Sunlight reflects off the water onto canal walls and the undersides of bridges. Rain runs down the lens and collects in reflective puddles. Heat shimmers above fires and lava.
+### Upgrading to 0.4.1
 
-On Windows, the original 32-bit client gets an optional **Accelerated** mode for busy cities. The 64-bit client gains Direct3D 11 and Vulkan support. The [display settings](#display-and-compatibility) include new HDR controls for lamps, flames and smooth gradients.
+`[!]` **Updating from an earlier 0.4.1 build?** Close WoW, [download your edition again](release%20notes/release-0.4.1.md#choose-your-download) and rerun the installer. Keep your settings and world cache. Older liquid data omits Stormwind's canals. If the walls stay dark on x64 D3D9, D3D11 or stock Vulkan, [refresh the liquid data](effect-parity.md#water-and-reflections).
 
-**Updating from an earlier 0.4.1 build?** Close WoW, [download your edition again](release%20notes/release-0.4.1.md#choose-your-download) and rerun the installer. Keep your settings and world cache. Older liquid data omits Stormwind's canals. If the walls stay dark on x64 D3D9, D3D11 or stock Vulkan, [refresh the liquid data](effect-parity.md#water-and-reflections).
+- `[!]` **Early Vulkan layer builds.** Reapply your effect settings from `ao.ini` and `debug.ini` in the shared settings panel after updating.
+- `[!]` **Early Native Vulkan kits.** If you installed **Northlight Scene Warm-up** manually, disable it under **AddOns**. Shader preparation no longer requires a camera sweep.
 
 > `[!]` **Upgrading from 0.3.218.17**
 >
@@ -45,7 +66,7 @@ On Windows, the original 32-bit client gets an optional **Accelerated** mode for
 >
 > If your prebuilt cache lacks ship and zeppelin models, update the archive or rebuild locally to see their reflections.
 
-[Water](#water-and-reflections) · [Settings](#settings-and-first-launch) · [Regional appearance](#regional-appearance) · [Sky and weather](#sky-clouds-and-weather) · [Lighting](#lighting-and-shadows) · [Windows x64](#windows-x64-editions) · [Performance](#performance-and-travel) · [Other fixes](#minor-changes)
+[Water](#water-and-reflections) · [Settings](#settings-and-first-launch) · [Regional appearance](#regional-appearance) · [Sky and weather](#sky-clouds-and-weather) · [Lighting](#lighting-and-shadows) · [Windows x64](#windows-x64-editions) · [Performance](#performance-and-travel) · [Display](#display-and-compatibility) · [Installation](#installation-and-diagnostics) · [Other fixes](#minor-changes)
 
 ### Major changes
 
@@ -111,6 +132,7 @@ On Windows, the original 32-bit client gets an optional **Accelerated** mode for
 - `[C]` Sun and moon shafts show finer branch shadows with fewer dark blocks. Fog fills the gaps in foliage, and the **Forever** horizon blends into distant terrain without hiding the stars.
 - `[C]` Raindrops now refract the scene, merge and shrink as they leave drying trails. Snow melts into running water. Branching frost, granular ice and windblown sand leave distinct patterns on the lens.
 - `[F]` Rain and snow follow the client's current weather even when a frame misses the falling particles. Clear skies stop stale precipitation. `D3D9 x64` `D3D11` `Vulkan layer`
+- `[F]` Rain streaks remain visible against the sky and foggy scenery. `D3D9 x86 and x64`
 - `[F]` Rain stays visible over water and fog while textures load. Turning away from the sun no longer clears storm shadows. `D3D9` `Vulkan layer`
 
 <a name="dalaran-lighting-water-and-shadow-updates-2026-12-24"></a>
@@ -141,6 +163,7 @@ On Windows, the original 32-bit client gets an optional **Accelerated** mode for
 - `[F]` Torches and lanterns follow walking NPCs without leaving light behind. Zooming out no longer hides the torchbearer’s own shadow. `Vulkan layer`
 - `[A]` Enable **Held light shadows** to let torches and other equipment lights cast shadows. Adjust **Held light caster gap** to keep the wielder's hand from blocking the light. `D3D9`
 - `[F]` Weapon and spell lights stay with their source when effects overlap. Native D3D9 restores missing particle lights.
+- `[F]` Setting shadow softness to zero now works for both sunlight and moonlight on characters. `D3D11`
 - `[F]` World shadows stay steady when you turn the camera.
 
 <a name="weather-and-vulkan-compatibility-2026-12-21"></a>
@@ -168,8 +191,10 @@ On Windows, the original 32-bit client gets an optional **Accelerated** mode for
 - `[F]` Fixed flickering lamp shadows away from buildings. Small lamps now reuse unchanged shadows. `Vulkan layer`
 - `[P]` The layer skips distant objects before loading their geometry for lamp shadows and spends less CPU time reading scene data. `Vulkan layer`
 - `[P]` Northlight spreads indirect lighting work across available CPU cores on D3D9, D3D11 and both Vulkan editions. Existing [thread settings](development.md#cpu-workers-on-windows) take priority. `Windows`
+- `[F]` Switching scenes discards pending character and particle captures, even when you quickly return to the same scene. `D3D11`
 - `[P]` Small changes to indirect lighting can update nearby samples together without replacing the entire lighting texture. `D3D11`
-- `[F]` Travelling to a new map clears the previous map's indirect lighting. A failed lighting update can retry while you stand still. `Vulkan layer`
+- `[F]` Travelling to a new map clears the previous map's indirect lighting. `Vulkan layer`
+- `[F]` If an indirect lighting update fails, Northlight retries even when you stand still. `D3D11` `Vulkan layer`
 - `[P]` D3D9 and D3D11 prepare large groups of models and shadows in parallel. The Vulkan layer divides the work of finding which triangles cast shadows under each lamp. `Windows x86 and x64`
 - `[P]` When updating lamp shadows, Northlight reads character positions together and skips characters beyond the reach of every lamp. `Vulkan layer`
 - `[P]` **Accelerated** mode reduces work on characters and particles in crowds. In the original Windows client (WoW build 12340), open **Overview → Game engine → Client engine optimizations**, choose **Accelerated**, save and restart WoW. **Standard** remains the default. `x86`
@@ -229,7 +254,7 @@ On Windows, the original 32-bit client gets an optional **Accelerated** mode for
 
 <a name="earlier-041-updates"></a>
 
-[0.4.1 release notes](release%20notes/release-0.4.1.md) · [Compatibility and known issues](release%20notes/release-0.4.1.md#compatibility-and-known-issues) · [Performance measurements](release%20notes/release-0.4.1.md#performance-measurements) · [Full comparison with 0.3.218.17](https://github.com/aphelion105/northlight/compare/v0.3.218.17...v0.4.1)
+[0.4.1 release notes](release%20notes/release-0.4.1.md) · [Compatibility and known issues](release%20notes/release-0.4.1.md#compatibility-and-known-issues) · [Performance measurements](release%20notes/release-0.4.1.md#performance-measurements) · [Commit history by day](release%20notes/northlight-0.4.1-commit-history.md) · [Full comparison with 0.3.218.17](https://github.com/aphelion105/northlight/compare/v0.3.218.17...v0.4.1)
 
 ## Maintenance releases
 
@@ -237,8 +262,8 @@ On Windows, the original 32-bit client gets an optional **Accelerated** mode for
 
 #### Major changes
 
-- `[A]` **0.3.218.17** added Tideglass liquids, wakes behind moving ships and a Windows installer for the combined x64 edition. `D3D9 x64`
-- `[A]` **0.3.218.16** brought the D3D9 renderer to 64-bit Windows as a portable package.
+- `[A]` **0.3.218.17** added underwater views, slime, magma, ship wakes and a Windows installer for the combined x64 edition. `D3D9 x64`
+- `[A]` **0.3.218.16** brought D3D9 to 64-bit Windows as a portable package. Both Windows downloads offered Tideglass 0.1.0, with surface water only on x64.
 
 #### Minor changes
 
@@ -249,11 +274,14 @@ On Windows, the original 32-bit client gets an optional **Accelerated** mode for
 
 #### Major changes
 
+- `[A]` **Water.** The x86 renderer gained support for Tideglass 0.1.0 with HDR, multisampling and rain. The combined Windows downloads followed in 0.3.218.16. `D3D9 x86`
 - `[A]` **Lighting.** Adjust light on tree canopies and backlighting through the crowns independently. Moonlight now reveals ripples in the sand in Tanaris.
 - `[F]` **Interiors.** Restored shadows from indoor lamps.
 
 #### Minor changes
 
+- `[C]` **Materials.** Snow, ice, wet stone and leaves catch the light differently.
+- `[A]` **Diagnostics.** Press **Ctrl+Shift+F12** to inspect world normals and ambient occlusion separately.
 - `[P]` **Crowds.** Reused model surfaces and reduced the number of nearby objects checked for lamp shadows. `D3D9`
 
 ### 0.3.218.14 · November 18, 2026
@@ -264,6 +292,7 @@ On Windows, the original 32-bit client gets an optional **Accelerated** mode for
 
 #### Minor changes
 
+- `[F]` **Materials.** Corrected surface relief when you look along a wall or floor at a shallow angle.
 - `[P]` **Characters.** Reused poses across rendering passes and skipped distant model parts earlier.
 
 ### 0.3.218.11–0.3.218.13 · November 17, 2026
@@ -271,7 +300,7 @@ On Windows, the original 32-bit client gets an optional **Accelerated** mode for
 #### Minor changes
 
 - `[P]` **0.3.218.13** reduced the work needed to draw terrain and shadows in large scenes.
-- `[F]` **0.3.218.12** stopped fog from bleeding into the sky around trees. This release included the changes prepared for **0.3.218.11**.
+- `[F]` **0.3.218.12** stopped fog from bleeding into the sky around trees. The changes prepared for **0.3.218.11** shipped in **0.3.218.12**. There was no separate 0.3.218.11 download.
 - `[P]` **0.3.218.12** reduced delays when drawing fog and preparing local shadows with little free memory.
 
 ### 0.3.218.7–0.3.218.10 · November 16, 2026
