@@ -57,6 +57,30 @@ public:
 
     template<class Replay> HRESULT bindMaterial(const Replay& packet){return bindings_.material(packet);}
 
+    // A skinned page uses one ordinary stream. Keep the device state cache
+    // coherent across page, scalar and cutout draws. Only the pose was rebased.
+    HRESULT drawSkinPage(IDirect3DVertexDeclaration9* decl,IDirect3DVertexShader9* shader,
+                         IDirect3DVertexBuffer9* vb,IDirect3DIndexBuffer9* ib,UINT stride,
+                         const float* registers,UINT count,const Range& run){
+        struct Page {
+            IDirect3DVertexDeclaration9* decl;
+            IDirect3DVertexShader9* shader;
+            IDirect3DIndexBuffer9* index;
+            IDirect3DVertexBuffer9* stream[4];
+            UINT offset[4],stride[4];
+            IDirect3DBaseTexture9* texture=nullptr;
+            DWORD addressU=D3DTADDRESS_CLAMP,addressV=D3DTADDRESS_CLAMP;
+            float cutoff=-1;
+            unsigned alphaMode=0;
+        } page{decl,shader,ib,{vb},{},{stride}};
+        pose_.reset();
+        HRESULT hr=bindings_.geometry(page);
+        if(SUCCEEDED(hr))hr=bindings_.material(page);
+        if(SUCCEEDED(hr))hr=device_->SetVertexShaderConstantF(0,registers,count);
+        if(SUCCEEDED(hr))hr=device_->DrawIndexedPrimitive(D3DPT_TRIANGLELIST,0,run.min,run.vertices,run.start,run.count);
+        return hr;
+    }
+
     template<class Replay>
     bool preparePose(const Replay& packet,const float* rows,const float* matrix,NorthlightShaderConstants::Range floats){
         return pose_.prepare(packet,rows,matrix,floats);

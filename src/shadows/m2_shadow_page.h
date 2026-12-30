@@ -9,7 +9,7 @@
 #include <vector>
 
 // Ordered opaque casters. Position and the rebased bone number are immutable.
-// The transform palette is rebuilt from the current packets on every submit.
+// The transform palette belongs to a capture, never to the immutable mesh.
 // LocalPaletteShadowVS reads c4..c251, with three rows per bone.
 namespace NorthlightM2Pages {
 using Mesh=NorthlightDrawSnapshot::Mesh;
@@ -30,7 +30,7 @@ inline bool active(Mode mode,unsigned frame){
 }
 struct Counts {
     unsigned packets=0,draws=0,planned=0,verified=0,batched=0,pages=0,hits=0,uploads=0,errors=0;
-    unsigned weighted=0,skinReads=0,skinScans=0;
+    unsigned weighted=0,skinReads=0,skinScans=0,prepared=0,partial=0;
 };
 struct Vertex {
     float position[3];
@@ -217,7 +217,7 @@ class Cache {
     std::array<SkinInfo,1024> layouts;
     std::uint64_t sequence=0;
     std::vector<std::uint16_t> indices;
-    std::uint64_t tick=0;
+    std::uint64_t tick=1;
     size_t bytes=0,uploaded=0;
     bool full=false;
 
@@ -308,6 +308,7 @@ public:
     bool appendSkin(Plan&,std::shared_ptr<const Mesh>&&,unsigned,unsigned=75)=delete;
     void next(){if(stats.planned)++tick;stats={};uploaded=0;full=false;}
     size_t clear(){
+        ++tick;
         const size_t released=bytes;bytes=0;full=false;
         for(auto& r:records)r.reset();
         for(auto& l:layouts){l.mesh.reset();l.identity.reset();l.used=0;}
@@ -317,6 +318,28 @@ public:
     }
     template<class Visit> void buffers(Visit visit)const{
         for(const auto& r:records)if(r)visit(r->vb.p,r->ib.p);
+    }
+    // One instance per ordered run, discarded when the capture is rebuilt.
+    // find() pins both buffers against eviction for the current tick. clear()
+    // advances the tick even if the device is trimmed between two cube draws.
+    struct PreparedSkin {
+        std::uint64_t tick=0;
+        IDirect3DVertexBuffer9* vb=nullptr;
+        IDirect3DIndexBuffer9* ib=nullptr;
+        float registers[256*4];
+    };
+    template<class Get,class Admit>
+    bool prepareSkin(IDirect3DDevice9* d,const Plan& plan,PreparedSkin& skin,Get get,Admit admit){
+        if(skin.tick==tick)return skin.vb!=nullptr;
+        skin.tick=tick;skin.vb=nullptr;skin.ib=nullptr;
+        Entry* page=nullptr;
+        try{page=find(d,plan,admit);}catch(const std::bad_alloc&){return false;}
+        if(!page)return false;
+        skin.vb=page->vb.p;skin.ib=page->ib.p;
+        std::memcpy(skin.registers,get(0),31*4*sizeof(float));
+        plan.palette(skin.registers+31*4,get);
+        ++stats.prepared;
+        return true;
     }
     template<class Get,class Admit>
     HRESULT submit(IDirect3DDevice9* d,IDirect3DVertexShader9* shader,const Plan& plan,const float* rows,
