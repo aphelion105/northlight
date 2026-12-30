@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# northlight-test: requires=windows-gpu,zig,client
+# northlight-test: requires=windows-gpu,zig,client,d3d9
 """Independent scalar PCF/PCSS, current-pose, crop, and production volume endpoints."""
 from pathlib import Path
 import argparse,json,os,subprocess,sys

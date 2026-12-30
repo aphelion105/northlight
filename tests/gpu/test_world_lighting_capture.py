@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# northlight-test: requires=windows-gpu,zig,client
+# northlight-test: requires=windows-gpu,zig,client,d3d9
 """Actual diagnostic depth/state/export roundtrip; no game or timing benchmark."""
 from pathlib import Path
 import hashlib

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# northlight-test: requires=windows-gpu,zig
+# northlight-test: requires=windows-gpu,zig,d3d9,32bit
 """Check all RGBA bytes after overlapping, alpha-blended x86 D3D9 stream draws."""
 import os
 from pathlib import Path

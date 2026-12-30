@@ -1,4 +1,4 @@
-# northlight-test: requires=windows-gpu,zig,client
+# northlight-test: requires=windows-gpu,zig,client,d3d9
 """Render a dry and wet land-only frame through the built cooperative D3D9 core."""
 import os
 from pathlib import Path

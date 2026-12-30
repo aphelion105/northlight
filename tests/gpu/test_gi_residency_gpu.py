@@ -1,4 +1,4 @@
-# northlight-test: requires=zig,windows-gpu,client
+# northlight-test: requires=zig,windows-gpu,client,d3d9
 """GI coverage across solid probe corners and uncertain receiver normals."""
 import argparse
 import hashlib

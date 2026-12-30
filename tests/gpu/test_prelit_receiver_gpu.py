@@ -1,4 +1,4 @@
-# northlight-test: requires=windows-gpu,zig,client,stormlib shared-build=d3d9_gpu_common_build.py
+# northlight-test: requires=windows-gpu,zig,client,stormlib,d3d9 shared-build=d3d9_gpu_common_build.py
 """Edited interior shaders retain their mask and colour under directional removal."""
 from concurrent.futures import ThreadPoolExecutor
 import json

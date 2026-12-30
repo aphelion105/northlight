@@ -1,4 +1,4 @@
-# northlight-test: requires=windows-gpu,zig,client timing prebuild
+# northlight-test: requires=windows-gpu,zig,client,d3d9 timing prebuild
 """Sparse imported fog: CPU interval oracle, complete GPU images and optional ABBA."""
 import argparse
 import hashlib

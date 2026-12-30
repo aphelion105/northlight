@@ -1,4 +1,4 @@
-# northlight-test: requires=windows-gpu,zig,client
+# northlight-test: requires=windows-gpu,zig,client,d3d9
 """Planet/ring geometry submission against independently scaled GPU reference."""
 from pathlib import Path
 import os

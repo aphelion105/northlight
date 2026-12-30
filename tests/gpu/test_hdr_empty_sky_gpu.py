@@ -1,4 +1,4 @@
-# northlight-test: requires=windows-gpu,zig,client
+# northlight-test: requires=windows-gpu,zig,client,d3d9
 """Production empty-sky admission/replay, exact GPU outputs and no-work checks."""
 
 import json,os,subprocess,sys

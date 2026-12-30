@@ -1,4 +1,4 @@
-# northlight-test: requires=windows-gpu,zig,client,stormlib
+# northlight-test: requires=windows-gpu,zig,client,stormlib,d3d9
 """Real WMO POM/displacement with the receiver stencil tags used in captures."""
 from concurrent.futures import ThreadPoolExecutor
 import hashlib

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# northlight-test: requires=windows-gpu,zig,client
+# northlight-test: requires=windows-gpu,zig,client,d3d9
 """Fog references, independent dry distance and fullscreen MSAA coverage on native D3D9/DXVK."""
 from concurrent.futures import ThreadPoolExecutor
 import hashlib

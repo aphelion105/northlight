@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# northlight-test: requires=windows-gpu,zig,client
+# northlight-test: requires=windows-gpu,zig,client,d3d9
 """Real mutable VB/IB capture, shared consumers, bounds and independent raster output."""
 import argparse
 import hashlib

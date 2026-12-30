@@ -1,4 +1,4 @@
-# northlight-test: requires=windows-gpu,zig,client,stormlib
+# northlight-test: requires=windows-gpu,zig,client,stormlib,d3d9,32bit
 """Exercise M2 geometry-mode capture and its opaque MRT route on Win32 D3D9."""
 import hashlib
 import json

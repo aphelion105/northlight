@@ -1,4 +1,4 @@
-# northlight-test: requires=windows-gpu,zig
+# northlight-test: requires=windows-gpu,zig,d3d9
 """GPU regression for GI outside resident probes; optional alternating benchmark."""
 import argparse
 import os

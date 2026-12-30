@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# northlight-test: requires=windows-gpu,zig shared-build=d3d9_gpu_common_build.py
+# northlight-test: requires=windows-gpu,zig,d3d9 shared-build=d3d9_gpu_common_build.py
 """Reset a real Device before Present with world depth and admission targets held.
 
 The fixture sets up the references left by terrain admission. Reset must succeed

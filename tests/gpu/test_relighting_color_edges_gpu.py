@@ -1,4 +1,4 @@
-# northlight-test: requires=windows-gpu,zig
+# northlight-test: requires=windows-gpu,zig,d3d9
 """Production composition preserves neutral-light hue and material silhouettes."""
 from pathlib import Path
 import argparse

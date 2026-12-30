@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# northlight-test: requires=windows-gpu,zig
+# northlight-test: requires=windows-gpu,zig,d3d9
 """One-shot weather depth/stencil/context capture using the real GPU export helper."""
 import argparse
 import json

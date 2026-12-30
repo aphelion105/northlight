@@ -1,4 +1,4 @@
-# northlight-test: requires=windows-gpu,zig,client
+# northlight-test: requires=windows-gpu,zig,client,d3d9
 """Production hdr_sun_glare_gpu.cpp: daylight headroom, moon, clouds and occlusion."""
 import sys
 from pathlib import Path

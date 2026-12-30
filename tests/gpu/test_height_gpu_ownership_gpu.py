@@ -1,4 +1,4 @@
-# northlight-test: requires=windows-gpu,zig,client shared-build=height_ownership_build.py
+# northlight-test: requires=windows-gpu,zig,client,d3d9 shared-build=height_ownership_build.py
 """Real D3D9 height upload, pixel and Reset contract."""
 import os,subprocess,sys
 from pathlib import Path

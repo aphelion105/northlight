@@ -1,4 +1,4 @@
-# northlight-test: requires=windows-gpu,zig,client timing prebuild shared-build=d3d9_gpu_common_build.py
+# northlight-test: requires=windows-gpu,zig,client,d3d9 timing prebuild shared-build=d3d9_gpu_common_build.py
 """Production point-cube palette instancing against individual shader replay."""
 import argparse
 import hashlib

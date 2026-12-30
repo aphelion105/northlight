@@ -1,4 +1,4 @@
-# northlight-test: requires=windows-gpu,zig
+# northlight-test: requires=windows-gpu,zig,d3d9
 """Exercise the shipped SM3 contact and ripple programs with invalid samples."""
 from pathlib import Path
 import re

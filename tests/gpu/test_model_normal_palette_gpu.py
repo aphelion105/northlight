@@ -1,4 +1,4 @@
-# northlight-test: requires=windows-gpu,zig,client
+# northlight-test: requires=windows-gpu,zig,client,d3d9
 """Check the proved palette shader, ordered replay, allocation failure and Reset."""
 import argparse
 import os

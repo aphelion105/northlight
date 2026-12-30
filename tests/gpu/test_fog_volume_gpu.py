@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# northlight-test: requires=windows-gpu,zig,client
+# northlight-test: requires=windows-gpu,zig,client,d3d9
 """Production volume atlas on native D3D9 and DXVK, without a game process."""
 import hashlib
 import argparse

@@ -204,6 +204,13 @@ def probe(name):
         return None if r.returncode == 0 else 'Lua 5.1 test runtime missing (lupa.lua51)'
     if name == 'windows-exe':
         return None if os.name == 'nt' else 'The host cannot execute Windows test programs'
+    if name == '32bit':
+        return None if os.name == 'nt' else '32-bit Windows tests require Windows'
+    if name == 'd3d9':
+        if os.name != 'nt':
+            return 'D3D9 tests require Windows'
+        dll = fp.system_d3d9()
+        return None if dll.is_file() else f'System D3D9 DLL not found: {dll}'
     if name == 'duskwood':
         from duskwood_capture import resolve
         return found(resolve)

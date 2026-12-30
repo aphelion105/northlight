@@ -1,4 +1,4 @@
-# northlight-test: requires=windows-gpu,zig,client
+# northlight-test: requires=windows-gpu,zig,client,d3d9
 """Compare every GI output with and without skipping zero-support visibility.
 
 Synthetic resident/missing/occluded/fading probes, not a gameplay FPS test.

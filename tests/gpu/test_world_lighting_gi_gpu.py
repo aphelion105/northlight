@@ -1,4 +1,4 @@
-# northlight-test: requires=windows-gpu,zig,client timing prebuild
+# northlight-test: requires=windows-gpu,zig,client,d3d9 timing prebuild
 """Compare merged unshadowed lighting/GI with separate production shaders."""
 from pathlib import Path
 import argparse

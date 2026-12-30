@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# northlight-test: requires=windows-gpu,zig
+# northlight-test: requires=windows-gpu,zig,d3d9
 """Rain/snow/frost image oracle using the production external resource bundle."""
 import runpy
 import sys

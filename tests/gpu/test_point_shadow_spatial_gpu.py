@@ -1,4 +1,4 @@
-# northlight-test: requires=windows-gpu,zig,client timing prebuild
+# northlight-test: requires=windows-gpu,zig,client,d3d9 timing prebuild
 """Exact point-cell shadow submission with unchanged coarse directional batches."""
 import argparse
 import hashlib

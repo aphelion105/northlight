@@ -1,4 +1,4 @@
-# northlight-test: requires=windows-gpu,zig,client
+# northlight-test: requires=windows-gpu,zig,client,d3d9
 """Exercise indoor reflection and late model depth with the shipped water programs."""
 import hashlib
 import os

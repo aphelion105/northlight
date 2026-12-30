@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# northlight-test: requires=windows-gpu,zig,client shared-build=d3d9_gpu_common_build.py slow
+# northlight-test: requires=windows-gpu,zig,client,d3d9 shared-build=d3d9_gpu_common_build.py slow
 """Production fog/material screen passes without a geometry publication, without the game."""
 from pathlib import Path
 import hashlib,importlib.util,json,os,shutil,struct,subprocess,sys

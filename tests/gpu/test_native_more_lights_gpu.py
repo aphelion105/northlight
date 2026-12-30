@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# northlight-test: requires=client,stormlib,zig,windows-gpu
+# northlight-test: requires=client,stormlib,zig,windows-gpu,d3d9
 """Real-client shader expansion, image parity and scoped draw-state restoration."""
 from pathlib import Path
 import json
