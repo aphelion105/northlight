@@ -30,7 +30,9 @@ private:
     unsigned frame_=0,newBuffers_=0;
     bool admissionChecked_=false,admitted_=false;
     static constexpr size_t ByteLimit=4*1024*1024,FrameLimit=256*1024;
-    static constexpr unsigned EntryLimit=256,BuildLimit=8;
+    // Sparse skin subsets share the cache with ordinary replay batches. Keep
+    // the same resident and upload byte limits for both kinds together.
+    static constexpr unsigned EntryLimit=512,BuildLimit=8;
 
     void erase(std::map<Key,Entry>::iterator it){
         bytes_-=it->second.bytes;

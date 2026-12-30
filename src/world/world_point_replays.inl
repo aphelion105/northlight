@@ -241,23 +241,35 @@
         unsigned end=begin+1;
         while(end<plan.count&&at+(end-begin)<candidates.size()&&
               candidates[at+(end-begin)]==page.packets[end])++end;
-        const unsigned count=end-begin;
-        if(count<2)return S_FALSE;
+        unsigned count=end-begin;
+        const bool gap=end+1<plan.count&&at+count<candidates.size()&&!memoryPressure&&
+            pointReplayPalette[candidates[at+count]].skinPage==packet.skinPage;
+        if(count<2&&!gap)return S_FALSE;
         auto& stats=pointSkinCache.stats;
         stats.planned+=count;stats.weighted+=count;
         auto& skin=page.skin;
         if(!pointSkinCache.prepareSkin(d,plan,skin,
             [&](unsigned n){return replays[page.packets[n]]->constants;},
             [&](unsigned bytes){return admitsGrowth("point shadow pages",bytes);}))return S_FALSE;
+        // Check residency before spending any of the shared index upload budget.
+        auto subset=gap?pointSkinSubset(page,candidates,at):ShadowIndexPair{};
+        if(!subset.buffer&&count<2)return S_FALSE;
         // Only c2..c5 vary between projections of the same captured pose.
         std::memcpy(skin.registers+8,rows,16*sizeof(float));
         const auto& first=*replays[candidates[at]];
-        const unsigned triangles=page.triangles[end]-page.triangles[begin];
+        const PointReplayRun run{3*page.triangles[begin],page.triangles[end]-page.triangles[begin],0,plan.vertices};
         HRESULT hr=pass.drawSkinPage(first.decl,first.shader,skin.vb,skin.ib,plan.stride(),
-            skin.registers,31+plan.bones*3,{3*page.triangles[begin],triangles,0,plan.vertices});
+            skin.registers,31+plan.bones*3,run,&subset);
         if(FAILED(hr)){++stats.errors;return hr;}
+        // A failed index override binds the original range instead. Consume
+        // only what was drawn so the next run stays eligible for submission.
+        if(subset.buffer){
+            stats.planned+=subset.packets-count;stats.weighted+=subset.packets-count;
+            count=subset.packets;
+        }
         ++stats.pages;stats.batched+=count;stats.partial+=count!=plan.count;
-        at+=count;++pointDraws;++pointWork.replay;pointWork.triangles+=triangles;
+        at+=count;++pointDraws;++pointWork.replay;
+        pointWork.triangles+=subset.buffer?subset.run.count:run.count;
         pointBatchesMerged+=count-1;pointWork.replayMerged+=count-1;
         return D3D_OK;
     }
@@ -277,6 +289,26 @@
             next.start<=end&&(next.start-first.start)%3==0;
     }
 #include "world_shadow_index_pairs.inl"
+    // The page VB still contains the omitted parts. Keep their vertex offsets
+    // but copy only surviving triangles into the bounded replay index cache.
+    ShadowIndexPair pointSkinSubset(const PointSkinPage& page,const std::vector<size_t>& candidates,size_t at){
+        ShadowIndexPlan batch;
+        const auto& plan=page.plan;
+        unsigned base=0;
+        for(unsigned i=0;i<plan.count&&at<candidates.size();++i){
+            const auto* source=plan.parts[i].source;
+            if(candidates[at]==page.packets[i]){
+                // Leave longer runs intact instead of splitting them at the cap.
+                if(batch.count==batch.parts.size())return {};
+                batch.parts[batch.count++]={source,base};
+                batch.run.count+=(*source)->primitiveCount;
+                ++at;
+            }
+            base+=(*source)->vertexCount;
+        }
+        batch.run.vertices=plan.vertices;
+        return loadShadowIndexBatch(batch);
+    }
 #ifdef NORTHLIGHT_REPLAY_STAND
     static bool pointIndexAdmissionReuse(){
         static const bool enabled=[] {

@@ -61,7 +61,7 @@ public:
     // coherent across page, scalar and cutout draws. Only the pose was rebased.
     HRESULT drawSkinPage(IDirect3DVertexDeclaration9* decl,IDirect3DVertexShader9* shader,
                          IDirect3DVertexBuffer9* vb,IDirect3DIndexBuffer9* ib,UINT stride,
-                         const float* registers,UINT count,const Range& run){
+                         const float* registers,UINT count,const Range& run,IndexOverride* subset=nullptr){
         struct Page {
             IDirect3DVertexDeclaration9* decl;
             IDirect3DVertexShader9* shader;
@@ -74,10 +74,11 @@ public:
             unsigned alphaMode=0;
         } page{decl,shader,ib,{vb},{},{stride}};
         pose_.reset();
-        HRESULT hr=bindings_.geometry(page);
+        HRESULT hr=bindGeometry(page,subset);
+        const auto& range=subset&&subset->buffer?subset->run:run;
         if(SUCCEEDED(hr))hr=bindings_.material(page);
         if(SUCCEEDED(hr))hr=device_->SetVertexShaderConstantF(0,registers,count);
-        if(SUCCEEDED(hr))hr=device_->DrawIndexedPrimitive(D3DPT_TRIANGLELIST,0,run.min,run.vertices,run.start,run.count);
+        if(SUCCEEDED(hr))hr=device_->DrawIndexedPrimitive(D3DPT_TRIANGLELIST,0,range.min,range.vertices,range.start,range.count);
         return hr;
     }
 

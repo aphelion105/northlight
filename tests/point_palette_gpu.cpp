@@ -488,7 +488,9 @@ struct PointTerrainCoverageTest {
                 // Force a missing prefix, a gap and a missing suffix. Duplicate
                 // actors can hide overdraw in depth, so also check triangle counts.
                 assert(w.pointSkinPages.front().plan.count==4);
-                for(unsigned removed:{0u,1u,3u}){
+                unsigned contiguousDraws=0;
+                w.shadowReplayIndices.clear();w.shadowReplayIndices.begin(1);
+                for(unsigned removed:{0u,1u,2u,3u}){
                     auto& partial=w.replays[w.pointSkinPages.front().packets[removed]]->pointBounds;
                     const auto saved=partial;
                     partial.low[0]=3;partial.high[0]=6;
@@ -498,12 +500,42 @@ struct PointTerrainCoverageTest {
                     const auto triangles=w.pointWork.triangles;
                     assert(culled==movedCube&&drawCube(true)==culled);
                     assert(w.pointSkinCache.stats.partial&&w.pointWork.triangles==triangles);
+                    // A missing interior packet must cost no more draws than
+                    // a missing prefix, even when its neighbours change pose.
+                    if(!removed)contiguousDraws=w.pointWork.replay;
+                    assert(w.pointWork.replay==contiguousDraws);
                     partial=saved;
                 }
+                assert(w.shadowReplayIndices.builds&&w.shadowReplayIndices.hits);
+                // Leave only the two ends of this page on the -Z face. Move
+                // the last actor away from all its duplicates so a wrong
+                // vertex base or a stale pose cannot hide behind another draw.
+                const auto& page=w.pointSkinPages.front();
+                for(unsigned removed:{1u,2u}){
+                    auto& box=w.replays[page.packets[removed]]->pointBounds;
+                    box.low[0]=3;box.high[0]=6;
+                    box.low[1]=2;box.high[1]=4;
+                    box.low[2]=2;box.high[2]=5;
+                }
+                auto& last=*w.replays[page.packets[3]];
+                for(unsigned b=0;b<75;++b){
+                    auto* rows=last.writableConstants()+4*(31+3*b);
+                    rows[3]=rows[7]=0;rows[11]=2;
+                }
+                const auto unique=drawCube(false);
+                const auto submitted=w.pointWork.triangles;
+                assert(unique!=movedCube);
+                w.shadowReplayIndices.clear();w.shadowReplayIndices.begin(2);
+                assert(!w.shadowReplayIndices.get(d,immutable,0,immutable,0,[](size_t){return false;}));
+                assert(drawCube(true)==unique&&w.pointWork.triangles==submitted);
+                assert(!w.shadowReplayIndices.builds&&w.pointWork.replay>contiguousDraws);
+                w.shadowReplayIndices.begin(3);
+                assert(drawCube(true)==unique&&w.pointWork.triangles==submitted);
+                assert(w.shadowReplayIndices.builds&&w.pointWork.replay==contiguousDraws);
                 w.pointHasHeldLights=savedHeld;
                 savedReplays.swap(w.replays);w.pointSkinPages.clear();w.pointSkinCache.clear();
                 w.pointSlot().schedule.invalidate();w.pointReplayOrderReady=false;w.pointReplayCasters.invalidate();
-                std::puts("POINT_SKIN_CUBE_GPU_PASS faces=6 currentPoses=1 exactDepth=1 partial=1 exactTriangles=1");
+                std::puts("POINT_SKIN_CUBE_GPU_PASS faces=6 currentPoses=1 exactDepth=1 partial=1 exactTriangles=1 gaps=1");
             }
             --middle.base;middle.offset[0]+=sizeof(Vertex);
             for(unsigned i=0;i<saved.size();++i)std::copy_n(saved[i].data(),1024,w.replays[i]->writableConstants());
