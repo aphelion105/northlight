@@ -94,13 +94,14 @@ inline void applySharedQuality(AoSettings& s,const NorthlightQuality::Settings& 
     s.aurora=on(Family::Sky)?q.auroraStrength:0;
     // Gated: Shadows
     const bool shadows=on(Family::Shadows);
-    const bool provider=shadows&&q.shadowProvider;   // ShadowProvider=0 leaves the client's own shadows alone
-    s.staticShadows=provider&&q.worldShadows?q.shadowStrength:0;
+    s.staticShadows=shadows&&NorthlightQuality::directionalShadowWork(q)?q.shadowStrength:0;
     s.staticShadowSoftness=shadows?q.shadowSoftness:50;
     s.contactShadows=shadows&&NorthlightQuality::contactShadowWork(q);
     s.staticShadowContactRadius=shadows?q.shadowContactRadius:100;
     s.staticShadowFar=true;
-    s.actorShadows=provider&&q.worldShadows&&q.actorShadows;
+    // Retain the user's actor policy for blob replacement. A frame's
+    // actual directional coverage is decided at submission.
+    s.actorShadows=shadows&&q.shadowProvider&&q.worldShadows&&q.actorShadows;
     s.shadow=AoSettings::ShadowSettings{};
     if(shadows){
         auto& d=s.shadow;
@@ -132,7 +133,7 @@ inline void applySharedQuality(AoSettings& s,const NorthlightQuality::Settings& 
         d.equipment=q.equipmentLights!=0;
         d.attachedShadows=q.attachedLightShadows!=0;
         d.attachedInner=q.attachedShadowInner;
-        d.pointShadows=q.worldShadows&&q.pointShadows&&q.pointShadowLimit;
+        d.pointShadows=NorthlightQuality::localShadowWork(q);
         d.shadowLimit=NorthlightQuality::localShadowLimit(q);
         d.shadowDistance=q.pointShadowDistance;
         d.refreshMs=q.pointShadowRefreshMs;
@@ -141,6 +142,8 @@ inline void applySharedQuality(AoSettings& s,const NorthlightQuality::Settings& 
         d.refreshCpuMs=q.shadowRefreshCpuMs;
         if(d.pointShadows)d.casterWorkers=budget.replayWorkers;
     }
+    s.lampActorShadows=shadows&&s.lights.pointShadows&&q.actorShadows;
+    s.grassShadows=s.replayShadowCasters()&&NorthlightQuality::grassShadowWork(q,shadows);
     // Lamp fog also needs the Fog family (a lamp-fog look must not ship before Fog is accepted).
     s.catalogueFog=lights&&worldFog&&on(Family::Fog);
     s.equipmentFog=lights&&worldFog&&q.equipmentLights&&on(Family::Fog);
@@ -166,6 +169,8 @@ inline void applySharedQuality(AoSettings& s,const NorthlightQuality::Settings& 
     }
     // Gated: Materials
     s.wmoCavity=on(Family::Materials)&&q.autoCavity;
+    s.materials=on(Family::Materials)&&(q.autoBump||NorthlightQuality::treeLighting(q))?
+        std::make_shared<const NorthlightQuality::Settings>(q):nullptr;
     // Gated: Tideglass
     const bool tg=on(Family::Tideglass)&&w.enable;
     s.tideglassSurface=tg&&w.surface;

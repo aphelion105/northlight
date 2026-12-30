@@ -149,7 +149,7 @@ bool overlayTargetBuild(Device*,OverlayTarget&,const std::vector<VkImage>&){retu
 bool hdrWsiProxy(Device*,VkSwapchainKHR){return true;}
 VkResult GetSwapchainImagesKHR(VkDevice,VkSwapchainKHR,uint32_t*,VkImage*){return VK_ERROR_INITIALIZATION_FAILED;}
 bool hdrWsiGraphicsQueue(Device*,VkQueue){return true;}
-VkResult hdrWsiRecord(Device* dev,HdrWsiImage&,float,uint64_t generation,nlvk::PresentTiming&){
+VkResult hdrWsiRecord(Device* dev,HdrWsiImage&,float,uint64_t generation,nlvk::PresentTiming&,const HdrCalibrationBatch*){
     fakeNs+=dev->recordMs*Ms;
     ++dev->records;
     auto& hdr=dev->hdrWorld;

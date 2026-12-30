@@ -85,8 +85,8 @@ std::shared_ptr<const DeviceArena> cataloguePointCasters(Device* dev,nlvk::Catal
                 const auto low=here.eye-extent,high=here.eye+extent;
                 const auto files=casterTileFiles(root,here,low,high,true);
                 NorthlightGI::WorldScene scene;
-                // LocalShadowArenaVS needs only the cropped triangles. Keep
-                // the same complete-tile, face and allocation limits.
+                // Keep the crop and per-face limits. Only cutouts have shared
+                // source texels, only referenced materials need GPU coverage.
                 if(files.empty())built.rejection="missing required tiles";
                 else if(NorthlightGI::loadInstancedScenes(files,NorthlightFiles::pathUtf8(root/"models"),
                         low,high,scene,built.rejection,15,[byteLimit,&map](uint64_t bytes){return !map.expired()&&bytes<=2*byteLimit;},
@@ -154,7 +154,25 @@ std::shared_ptr<const DeviceArena> cataloguePointCasters(Device* dev,nlvk::Catal
                         }
                     }
                     if(map.expired())return built;
-                    built.arena=packRasterCasters(here,scene,nullptr,extent.x,byteLimit,built.rejection,&lists);
+                    // Preserve the position-only path and its byte budget for opaque scenes.
+                    // A cutoff material only contributes a mask when a submitted face uses it.
+                    NorthlightCasterCoverage::Atlas coverage(byteLimit);
+                    if(std::any_of(scene.materials.begin(),scene.materials.end(),[](const auto& m){return m.alphaCutoff>0;})){
+                        std::vector<uint8_t> referenced(scene.materials.size());
+                        for(const auto& list:lists)for(auto index:list){
+                            const auto material=scene.triangles[index].material;
+                            if(material>=referenced.size()){built.rejection="invalid caster material";return built;}
+                            referenced[material]=1;
+                        }
+                        coverage.planes.reserve(referenced.size());
+                        for(uint32_t m=0;m<referenced.size();++m){
+                            if(map.expired())return built;
+                            if(!referenced[m])coverage.planes.emplace_back();
+                            else if(!coverage.append(m,scene.materials[m],built.rejection))return built;
+                        }
+                    }
+                    const auto* atlas=coverage.words.empty()?nullptr:&coverage;
+                    built.arena=packRasterCasters(here,scene,atlas,extent.x,byteLimit,built.rejection,&lists);
                     if(map.expired())return nlvk::CataloguePointCasters::Build{};
                     const auto placedModel=[&](const NorthlightGI::WorldPlacementCoverage& placement){
                         if(placement.category==1||placement.category==3)built.arena.placedModels.push_back(placement);

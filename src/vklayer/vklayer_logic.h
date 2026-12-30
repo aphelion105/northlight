@@ -21,6 +21,7 @@
 #include "../world/receiver_light_bank.h"
 
 namespace NorthlightCelestialProfiles {struct Table;}
+namespace NorthlightQuality {struct Settings;}
 
 namespace nlvk {
 
@@ -389,7 +390,8 @@ struct AoSettings {float nearZ=.2f,farZ=2500.f,fov=92.2f,depthMax=.94f,radius=2.
     bool contactShadows=false;
     unsigned staticShadows=0,staticShadowSoftness=50,staticShadowContactRadius=100;
     bool staticShadowFar=true;
-    bool actorShadows=false;
+    bool actorShadows=false,lampActorShadows=false,grassShadows=false;
+    bool replayShadowCasters()const{return (actorShadows&&staticShadows)||lampActorShadows;}
     // Directional shadow keys beyond the three above; every field is disabled (zero) until applySharedQuality sets it
     // behind the Shadows gate.
     struct ShadowSettings {
@@ -408,6 +410,7 @@ struct AoSettings {float nearZ=.2f,farZ=2500.f,fov=92.2f,depthMax=.94f,radius=2.
     bool wantsWaterScene() const {return wantsLiquidSurface()||tideglassUnderwater;}
     bool wantsStaticMirror() const {return tideglassStaticMirror||tideglassSlimeMirror||tideglassUnderwaterScenery;}
     bool wmoCavity=false;
+    std::shared_ptr<const NorthlightQuality::Settings> materials;
     bool catalogueLamps=false;
     bool catalogueFog=false;
     bool equipmentFog=false;

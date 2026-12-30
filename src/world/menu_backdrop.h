@@ -5,10 +5,8 @@
 namespace NorthlightMenuBackdrop {
 struct Light { float direction[3],direct[3],ambient[3]; };
 
-// native: the 31 effect constant rows. Rows 10..12 hold direct, ambient and direction.
-inline bool lighting(const float (&native)[31][4],Light &out) {
-    const auto &direct=native[10],&ambient=native[11],&direction=native[12];
-    if (!(std::abs(direct[3]-ambient[0])<.001f && std::abs(ambient[3]-direction[0])<.001f)) return false;
+// The engine supplies view-space lighting. Convert to the same Z-up basis as the mesh.
+inline bool lighting(const float *direct,const float *ambient,const float *direction,Light &out) {
     const float length=std::hypot(direction[0],direction[1],direction[2]);
     if (!(length>.98f && length<1.02f)) return false;
     for (unsigned i=0;i<3;++i)
@@ -20,6 +18,13 @@ inline bool lighting(const float (&native)[31][4],Light &out) {
         out.ambient[i]=ambient[i];
     }
     return true;
+}
+
+// Stock Model2 effect rows overlap at the ends. Require that packing before using a capture.
+inline bool lighting(const float (&native)[31][4],Light &out) {
+    const auto &direct=native[10],&ambient=native[11],&direction=native[12];
+    if (!(std::abs(direct[3]-ambient[0])<.001f && std::abs(ambient[3]-direction[0])<.001f)) return false;
+    return lighting(direct,ambient,direction,out);
 }
 
 // Stock Model2 supplies view-space vertices. Use a right-handed local basis with Z up.

@@ -1,7 +1,7 @@
 // Menu backdrop recognition (plan slice 4, step 8): is this glue frame (character select, login) a menu backdrop, and which
 // scene, camera and lighting does it have? Mirrors D3D11's proof (d3d11_addon.cpp, the frame.backdropModel and
-// frame.backdropProof blocks). Included before passBegun. Only with the ScreenWeather family on, Weather and Effects
-// (menuBackdropWanted, set with the settings); nothing is tracked without them.
+// frame.backdropProof blocks). Included before passBegun. Lighting and precipitation
+// share the proof but have independent settings.
 //
 // Draw time (direct draws, glue frames only): a draw at the full viewport of its framebuffer
 //  - of the Model class and with a camera projection in its row block is the backdrop's model draw: it gives the camera
@@ -85,8 +85,7 @@ void menuBackdropDraw(Device* dev,VkCommandBuffer cb,nlvk::DrawClass cls,uint32_
         // The backdrop fills the target: viewport 0,0,W,H and depth 0..1. The client's viewports carry the D3D9 half-pixel offset
         // (0.4921875 on both axes, as captured), so the origin may be off by up to half a pixel; a flipped viewport starts at the
         // bottom edge.
-        const bool full=color&&depth&&std::fabs(v.x)<=.5f&&v.minDepth==0.f&&v.maxDepth==1.f&&v.width==float(width)&&
-                        std::fabs(v.height)==float(height)&&std::fabs(v.y-(v.height<0.f?float(height):0.f))<=.5f;
+        const bool full=color&&depth&&v.maxDepth==1.f&&nlvk::sceneViewport(v,width,height);
         if(!full)return;
         if(cls==nlvk::DrawClass::Model)rows=menuDrawRows(dev,b.sets[3],firstInstance);
         auto& t=dev->weatherLens.textures;
@@ -131,8 +130,6 @@ void menuBackdropReset(Device* dev){
     l.drops={};l.sand={};l.motion={};
 }
 
-void drawMenuWeatherPass(Device* dev,VkCommandBuffer cb,const OpenPass& pass);
-
 // Once per world pass (or inline glue pass via menuBackdropGluePass), with what readWorld reported: judges the glue frame.
 void menuBackdropFrame(Device* dev,nlvk::WorldRead read){
     auto& m=dev->weatherLens.menu;
@@ -151,6 +148,7 @@ void menuBackdropFrame(Device* dev,nlvk::WorldRead read){
         std::lock_guard<std::mutex> g(m.lock);
         const bool wasProven=m.proven.load(std::memory_order_relaxed);
         const MenuBackdropFrame f=m.frame;
+        m.color=f.color;m.depth=f.depth;
         m.frame=MenuBackdropFrame{};
         if(!glue||!wanted){   // a world frame, or the family is off: no backdrop
             reset=m.proven.exchange(false)||!m.scene.empty();
@@ -218,11 +216,18 @@ void menuBackdropFrame(Device* dev,nlvk::WorldRead read){
             }
         }
         // A dry backdrop, a missing proof or a world frame can skip weather entirely.
-        if(reset||wasProven!=m.proven.load(std::memory_order_relaxed))changed=++m.generation;
+        if(reset||wasProven!=m.proven.load(std::memory_order_relaxed)){
+            changed=++m.generation;
+            m.lightingLogged=0;
+        }
     }
     if(changed){
-        std::lock_guard<std::mutex> lk(m.geometry.lock);
-        m.geometry.beginScene(changed);
+        {
+            std::lock_guard<std::mutex> lk(m.geometry.lock);
+            m.geometry.beginScene(changed);
+        }
+        std::lock_guard<std::mutex> guard(hostLock);
+        m.casterMesh.reset();m.casters.reset();
     }
     if(reset)menuBackdropReset(dev);
 }
@@ -236,7 +241,7 @@ void menuBackdropPresent(Device* dev,unsigned long long frame){
 }
 
 // Per-glue-frame hook from passEnded when an inline pass is not a learned world pass: judges the backdrop and runs
-// menu weather right after the backdrop render pass ends, before the UI/HUD overlay pass.
+// menu lighting and weather immediately before the interface pass.
 void menuBackdropGluePass(Device* dev,VkCommandBuffer cb,const OpenPass& pass){
     if(!menuBackdropWanted.load(std::memory_order_relaxed)||markerMode!=3||pass.executes)return;
     auto& m=dev->weatherLens.menu;
@@ -285,10 +290,12 @@ void menuBackdropGluePass(Device* dev,VkCommandBuffer cb,const OpenPass& pass){
             std::lock_guard<std::mutex> lk(m.lock);
             if(!(m.weatherSkipLogged&8)){
                 m.weatherSkipLogged|=8;
-                logf("MENUWEATHER skipping precipitation: the primary's state is unknown (%s)",lost);
+                logf("MENUBACKDROP skipping effects: the primary's state is unknown (%s)",lost);
             }
             return;
         }
     }
-    drawMenuWeatherPass(dev,cb,pass);
+    nlvk::AoSettings s;
+    {std::lock_guard<std::mutex> g(aoLock);s=aoSettings;}
+    drawMenuBackdropPass(dev,cb,pass,s);
 }

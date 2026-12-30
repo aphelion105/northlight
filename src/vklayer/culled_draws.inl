@@ -23,13 +23,10 @@ bool cullOutputSlot(const ReplayIndirect& call,const SetBinding& args,const SetB
     key=uint64_t(count/4)<<32|uint32_t(command/stride);
     return limit!=0;
 }
-// Find calls sharing the same cull descriptors. Returns items read. Under objectLock.
-uint32_t readCulledDraws(Device* dev,std::vector<CulledDraws>& calls,size_t first){
-    constexpr VkDeviceSize ItemStride=64;
-    constexpr uint32_t MaxItems=8192;   // this frame's items come first, older frames' after them
-    const auto& wanted=*calls[first].call;
-    calls[first].searched=true;
-    const SetBinding *items=nullptr,*args=nullptr,*counts=nullptr;
+// Under objectLock. A GPU-generated count is never a host-side draw list.
+// Identify the input records by all three bindings and the output window.
+bool cullBindings(Device* dev,const ReplayIndirect& wanted,const SetBinding*& items,
+                  const SetBinding*& args,const SetBinding*& counts){
     const auto matches=[&](VkDescriptorSet handle){
         const auto set=dev->sets.find(handle);
         if(set==dev->sets.end())return false;
@@ -45,10 +42,21 @@ uint32_t readCulledDraws(Device* dev,std::vector<CulledDraws>& calls,size_t firs
     auto& known=dev->pointCubes.cullSets;
     if(std::none_of(known.begin(),known.end(),matches)){
         const auto found=std::find_if(dev->sets.begin(),dev->sets.end(),[&](const auto& set){return matches(set.first);});
-        if(found==dev->sets.end())return 0;
+        if(found==dev->sets.end())return false;
         if(known.size()==8)known.erase(known.begin());
         known.push_back(found->first);
     }
+    return true;
+}
+
+// Find calls sharing the same cull descriptors. Returns items read. Under objectLock.
+uint32_t readCulledDraws(Device* dev,std::vector<CulledDraws>& calls,size_t first){
+    constexpr VkDeviceSize ItemStride=64;
+    constexpr uint32_t MaxItems=8192;   // this frame's items come first, older frames' after them
+    const auto& wanted=*calls[first].call;
+    calls[first].searched=true;
+    const SetBinding *items=nullptr,*args=nullptr,*counts=nullptr;
+    if(!cullBindings(dev,wanted,items,args,counts))return 0;
     std::unordered_map<uint64_t,size_t> slots;
     for(size_t i=first;i<calls.size();++i){
         auto& item=calls[i];

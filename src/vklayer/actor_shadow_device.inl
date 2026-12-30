@@ -2,7 +2,7 @@ bool actorShadowResources(Device* dev){
     auto& state=dev->actorSun;
     if(state.constants&&state.pool&&(!state.shadows||state.pass)&&(!state.mirror||state.mirrorPass))return true;
     if(!state.constants){
-        const VkDescriptorSetLayoutBinding binding{0,VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,1,VK_SHADER_STAGE_VERTEX_BIT,nullptr};
+        const VkDescriptorSetLayoutBinding binding{0,VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,1,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,nullptr};
         VkDescriptorSetLayoutCreateInfo info{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
         info.bindingCount=1;info.pBindings=&binding;
         if(dev->CreateDescriptorSetLayout(dev->handle,&info,nullptr,&state.constants)!=VK_SUCCESS)return false;
@@ -58,7 +58,7 @@ void actorShadowLayout(Device* dev,VkPipelineLayout original,const VkPipelineLay
         dev->actorSun.layouts.emplace(original,layout);
 }
 
-void actorShadowVertex(Device* dev,VkShaderModule original,const nlvk::actor_spirv::Module& code){
+void actorShadowVertex(Device* dev,VkShaderModule original,const nlvk::actor_spirv::Module& code,bool grass=false){
     if(!dev->actorSun.enabled)return;
     const auto make=[&](auto& store,const std::vector<uint32_t>& words){
         if(words.empty())return false;
@@ -68,9 +68,9 @@ void actorShadowVertex(Device* dev,VkShaderModule original,const nlvk::actor_spi
         if(dev->CreateShaderModule(dev->handle,&info,nullptr,&shader)!=VK_SUCCESS)return false;
         return registerDerivedModule(dev,store,original,shader);
     };
-    if(make(dev->actorSun.vertex,nlvk::actor_shadow_spirv::vertex(code))&&(dev->actorSun.shadows||dev->actorSun.mirror)){
+    if(make(dev->actorSun.vertex,nlvk::actor_shadow_spirv::vertex(code,nullptr,grass))&&(dev->actorSun.shadows||dev->actorSun.mirror)){
         bool guardsProjection=false;
-        const auto guarded=nlvk::actor_shadow_spirv::vertex(code,&guardsProjection);
+        const auto guarded=nlvk::actor_shadow_spirv::vertex(code,&guardsProjection,grass);
         if(guardsProjection)make(dev->actorSun.guardedVertex,guarded);
     }
 }
@@ -85,11 +85,40 @@ bool opaqueActorPipeline(const VkGraphicsPipelineCreateInfo& info){
     return NorthlightActorDraw::surface(ds->depthWriteEnable!=0,rt.blendEnable!=0,rt.colorWriteMask)==NorthlightActorDraw::Surface::Opaque;
 }
 
-void actorShadowPipeline(Device* dev,VkPipeline original,const VkGraphicsPipelineCreateInfo& info){
+void registerGrassShadow(Device* dev,VkShaderModule original,const nlvk::actor_spirv::Module& code){
+    constexpr unsigned needed=(1u<<1)|(1u<<2)|(1u<<11); // fade, texcoord0, draw index
+    const bool vertex=code.entry(0);
+    const auto mask=nlvk::stock_material::varyings(code,vertex?nlvk::actor_spirv::Output:nlvk::actor_spirv::Input);
+    if((mask&needed)!=needed)return;
+    if(vertex){actorShadowVertex(dev,original,code,true);return;}
+    if(!code.drawRecords().variable)return;
+    const auto routes=nlvk::stock_texture_spirv::analyze(code);
+    if(routes.translated!=1||(routes.uvRoutes&15)!=2)return;
+    VkShaderModuleCreateInfo info{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+    info.codeSize=sizeof stock_detail_shadow_frag_spv;info.pCode=stock_detail_shadow_frag_spv;
+    VkShaderModule shader=VK_NULL_HANDLE;
+    if(dev->CreateShaderModule(dev->handle,&info,nullptr,&shader)==VK_SUCCESS&&shader)
+        registerDerivedModule(dev,dev->actorFragments,original,shader);
+}
+
+bool grassFadePipeline(const VkGraphicsPipelineCreateInfo& info){
+    const auto* cb=info.pColorBlendState;
+    if(!info.pDepthStencilState||!info.pDepthStencilState->depthTestEnable||
+       !cb||cb->attachmentCount!=1||!cb->pAttachments)return false;
+    const auto& rt=cb->pAttachments[0];
+    return rt.blendEnable&&(rt.colorWriteMask&7)&&NorthlightDetailShadow::straightAlpha(true,
+        rt.srcColorBlendFactor==VK_BLEND_FACTOR_SRC_ALPHA,rt.dstColorBlendFactor==VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
+        rt.colorBlendOp==VK_BLEND_OP_ADD);
+}
+
+void actorShadowPipeline(Device* dev,VkPipeline original,const VkGraphicsPipelineCreateInfo& info,bool grass=false){
+    const VkBool32 fade=grass&&grassFadePipeline(info);
+    const VkSpecializationMapEntry entry{0,0,sizeof fade};
+    const VkSpecializationInfo coverage{1,&entry,sizeof fade,&fade};
     if(!dev->actorSun.enabled||info.pNext||info.stageCount!=2||!info.renderPass||info.subpass||
        (info.flags&VK_PIPELINE_CREATE_LIBRARY_BIT_KHR)||!info.pRasterizationState||!info.pViewportState||
        !info.pMultisampleState||info.pMultisampleState->rasterizationSamples!=VK_SAMPLE_COUNT_1_BIT||
-       !opaqueActorPipeline(info)||info.pDepthStencilState->stencilTestEnable||info.pDepthStencilState->depthBoundsTestEnable||
+       (!fade&&!opaqueActorPipeline(info))||info.pDepthStencilState->stencilTestEnable||info.pDepthStencilState->depthBoundsTestEnable||
        !info.pDynamicState||info.pDynamicState->dynamicStateCount<2||info.pViewportState->viewportCount!=1||
        info.pViewportState->scissorCount!=1)return;
     const auto compare=info.pDepthStencilState->depthCompareOp;
@@ -109,6 +138,9 @@ void actorShadowPipeline(Device* dev,VkPipeline original,const VkGraphicsPipelin
     VkShaderModule guardedVertex=VK_NULL_HANDLE;
     for(auto& stage:stages){
         if(stage.pNext||std::strcmp(stage.pName,"main"))return;
+        const auto originalClass=dev->moduleClasses.find(stage.module);
+        if(originalClass==dev->moduleClasses.end()||(originalClass->second.value==nlvk::DrawClass::Detail)!=grass)return;
+        if(grass&&stage.stage==VK_SHADER_STAGE_FRAGMENT_BIT)stage.pSpecializationInfo=&coverage;
         const auto& modules=stage.stage==VK_SHADER_STAGE_VERTEX_BIT?state.vertex:dev->actorFragments;
         const auto module=modules.find(stage.module);
         if(module==modules.end())return;
@@ -121,12 +153,17 @@ void actorShadowPipeline(Device* dev,VkPipeline original,const VkGraphicsPipelin
     }
     auto depth=*info.pDepthStencilState;
     depth.depthCompareOp=VK_COMPARE_OP_LESS;
+    depth.depthWriteEnable=VK_TRUE;
     auto raster=*info.pRasterizationState;
     raster.depthBiasEnable=VK_TRUE;
     raster.depthBiasConstantFactor=0.f;
     raster.depthBiasClamp=0.f;
     raster.depthBiasSlopeFactor=NorthlightActorShadowMap::slopeBias(false);
     std::vector<VkDynamicState> shadowDynamic(dynamic,end);
+    if(grass){
+        raster.cullMode=VK_CULL_MODE_NONE;
+        std::erase(shadowDynamic,VK_DYNAMIC_STATE_CULL_MODE);
+    }
     if(std::find(shadowDynamic.begin(),shadowDynamic.end(),VK_DYNAMIC_STATE_DEPTH_BIAS)==shadowDynamic.end())
         shadowDynamic.push_back(VK_DYNAMIC_STATE_DEPTH_BIAS);
     auto shadowDynamicInfo=*info.pDynamicState;
@@ -175,7 +212,7 @@ void actorShadowPipeline(Device* dev,VkPipeline original,const VkGraphicsPipelin
         }
         state.variants.emplace(original,nlvk::actor_shadow::Variant{depthPipeline,layout->second,indirect,rigid,unculled,unculledIndirect});
     }
-    if(!state.mirrorPass)return;
+    if(grass||!state.mirrorPass)return;
     raster=*info.pRasterizationState;
     variant.pDynamicState=info.pDynamicState;
     auto attachment=info.pColorBlendState->pAttachments[0];

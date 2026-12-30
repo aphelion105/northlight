@@ -183,7 +183,8 @@ static bool checkReShadeIndex(const char* root){
     if(panel.values[0].count("aomethod")||panel.values[0].count("aoquality")||panel.values[0].count("contactshadows")||
        panel.values[2]["shorewaves"]!="1"||panel.values[2]["slimeshorewaves"]!="1"||panel.values[2]["puddles"]!="1"||
        panel.values[2]["wavestrength"]!="1.5"||panel.values[2]["reflectionresolution"]!="75"||
-       panel.values[2].count("shortreflectiondistance")||panel.values[2].count("antialiasing"))return false;
+       panel.values[2].count("shortreflectiondistance")||panel.values[2]["antialiasing"]!="1"||
+       panel.values[2]["reflectionscenerydetails"]!="0")return false;
     ImGui::ActivateItemByID(welcome->GetID("OK"));frame(350);frame(780);
     panel.reload=false;
     if(!panel.loaded||!panel.status.empty()||panel.controls.empty()){
@@ -270,11 +271,18 @@ static bool checkReShadeIndex(const char* root){
         return std::strncmp(c.key,"HeatShimmer",11)==0&&c.page==I::Page::Water&&!c.advanced&&c.initial==1;
     })!=7)return false;
     for(const char* key:{"AOMethod","AOQuality","AORadius","GIRoomLightRetention","GIPreserveRigidRoomLight","ShoreWaves",
-                         "SlimeShoreWaves","RegionalSlimeStrength","Caustics","Puddles","ReflectionResolution","ReflectionDistance"}){
+                         "SlimeShoreWaves","RegionalSlimeStrength","Caustics","Puddles","ReflectionResolution","ReflectionDistance",
+                         "AutoBumpModels","AutoBumpGrass","AutoHeightPolarity","AutoNormalFilter","ShadowProvider","ShadowDirectionSteps",
+                         "AutoModelDisplacementStrength","AutoParallaxShadows","RainLensStrength","SandLens","HorizonHaze",
+                         "AuroraStrength","SpellLayer","NameMask","AttachedShadowInner","HDRColorSpace","ReflectionSceneryDetails"}){
         const auto control=std::find_if(panel.controls.begin(),panel.controls.end(),[&](const auto& c){return !std::strcmp(c.key,key);});
         if(control==panel.controls.end()||!control->group)return false;
         if(!std::strcmp(key,"AOMethod")&&(control->format(control->initial)!="HBAOPlus"||control->format(5)!="VBAO"))return false;
         if(!std::strcmp(key,"AOQuality")&&control->format(control->initial)!="Medium")return false;
+        if(!std::strcmp(key,"AutoBumpModels")&&(control->choiceLabel(2)!="Normal maps + POM"||control->format(2)!="2"))return false;
+        if(!std::strcmp(key,"AutoHeightPolarity")&&control->choiceLabel(2)!="Raise dark areas")return false;
+        if(!std::strcmp(key,"ShadowProvider")&&control->choiceLabel(0)!="Game")return false;
+        if(!std::strcmp(key,"HDRColorSpace")&&control->choiceLabel(1)!="HDR10 (Rec. 2020, PQ)")return false;
     }
     const auto contacts=std::find_if(panel.controls.begin(),panel.controls.end(),[](const auto& c){
         return std::strcmp(c.key,"ContactShadows")==0;
@@ -330,6 +338,25 @@ static bool checkReShadeIndex(const char* root){
     if(!panel.groups().canFold)return false;
     ImGui::ActivateItemByID(ImHashStr("##value",0,ImHashStr("GI",0,ImHashStr("controls",0,page->GetID("gi")))));frame(780);
     if(!panel.edits.count({0,"GI"}))return false;
+    const auto savedDraft=panel.store.read();
+    const auto pending=panel.edits;
+    panel.reload=false;
+    ImGui::ActivateItemByID(window->GetID("Preview"));frame(780);
+    panel.endFrame();
+    if(!panel.reload||!panel.visiblePreview()||panel.visiblePreview()->quality.gi==panel.quality.gi||
+       !panel.visiblePreview()->quality.celestialStyle||panel.store.read()!=savedDraft)return false;
+    panel.reload=false;
+    panel.compareSaved(true);
+    if(!panel.reload||panel.visiblePreview()||panel.edits!=pending)return false;
+    panel.reload=false;
+    panel.compareSaved(true);
+    if(panel.reload)return false;
+    panel.compareSaved(false);
+    if(!panel.reload||!panel.visiblePreview())return false;
+    panel.reload=false;
+    panel.endFrame(); // Closing a ReShade tab must restore the file without losing edits.
+    if(!panel.reload||panel.visiblePreview()||panel.edits!=pending||panel.store.read()!=savedDraft)return false;
+    frame(780);
     ImGui::ActivateItemByID(window->GetID("Save and apply"));frame(780);
     if(!panel.reload||!panel.edits.empty()||panel.values[0].count("gi")!=1||panel.quality.celestialStyle!=1)return false;
     if(panel.values[2]["enable"]!="0"||panel.values[2]["reflectionscenery"]!="0"||
@@ -342,6 +369,16 @@ static bool checkReShadeIndex(const char* root){
     panel.save();
     if(panel.quality.aoMethod!=5||panel.quality.aoQuality!=0||panel.quality.contactAO||
        panel.values[2]["shorewaves"]!="0"||panel.values[2]["slimeshorewaves"]!="0.75")return false;
+    panel.edits[{1,"HDRColorSpace"}]="1";
+    panel.edits[{2,"Ripples"}]="1";
+    if(panel.canPreview())return false;
+    panel.edits[{1,"HDRUIWhite"}]="275";
+    panel.previewEdits();
+    namespace HDR=NorthlightHdrSettingsContract;
+    if(!panel.visiblePreview()||panel.visiblePreview()->hdr[HDR::UIWhite]!=275||
+       panel.visiblePreview()->hdr[HDR::ColorSpace]!=0)return false;
+    panel.read();
+    if(panel.staged||!panel.edits.empty())return false;
     const auto& style=ImGui::GetStyle();
     return !asserts&&style.FrameRounding==original.FrameRounding&&style.Colors[ImGuiCol_Button].x==original.Colors[ImGuiCol_Button].x;
 }

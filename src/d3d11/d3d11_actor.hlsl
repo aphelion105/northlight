@@ -121,8 +121,21 @@ bool actorFace(float4 world[3],float4 lamp,uint face,out float4 clipPosition[3])
     return !(any(max(max(left.wwww+float4(left.xy,-left.xy),mid.wwww+float4(mid.xy,-mid.xy)),
                     right.wwww+float4(right.xy,-right.xy))<0) || max(left.z,max(mid.z,right.z))<0);
 }
+// The original material owns the pixel shader. Clip small moving casters in
+// the spare seventh clip distance without changing either native clip vector.
+float3 casterClip(float2 nativeClip,float3 offset,float inner) {
+    return float3(nativeClip,inner>0?length(offset)-inner:1);
+}
 cbuffer CubeLamps:register(b1) { CubeLight lamps[8]; }
-struct CubeVertex { ModelVertex model; uint slice:SV_RenderTargetArrayIndex; };
+struct CubeVertex {
+    float4 position:SV_Position;
+    float4 colors[2]:COLOR0;
+    float4 texcoords[8]:TEXCOORD0;
+    float4 fog:FOG0;
+    float4 clip0:SV_ClipDistance0;
+    float3 clip1:SV_ClipDistance1;
+    uint slice:SV_RenderTargetArrayIndex;
+};
 [instance(8)] [maxvertexcount(18)]
 void ActorPointProject(triangle ModelVertex vertices[3],uint index:SV_GSInstanceID,inout TriangleStream<CubeVertex> output) {
     float4 lamp=lamps[index].lamp,world[3];
@@ -135,18 +148,27 @@ void ActorPointProject(triangle ModelVertex vertices[3],uint index:SV_GSInstance
         if (!actorFace(world,lamp,face,clipPosition)) continue;
         [unroll] for (uint i=0;i<3;++i) {
             CubeVertex v;
-            v.model=vertices[i]; v.model.position=clipPosition[i]; v.slice=index*6+face;
+            v.position=clipPosition[i]; v.slice=index*6+face;
+            v.colors=vertices[i].colors; v.texcoords=vertices[i].texcoords;
+            v.fog=vertices[i].fog; v.clip0=vertices[i].clip0;
+            v.clip1=casterClip(vertices[i].clip1,world[i].xyz-lamp.xyz,lamps[index].upper.w);
             output.Append(v);
         }
         output.RestartStrip();
     }
 }
 
-// Four lights per GS instance. At most 4 * 6 * 3 * 12 = 864 output
+// Four lights per GS instance. At most 4 * 6 * 3 * 13 = 936 output
 // components and 8 * 72 = 576 vertices across instances. Keep the same
 // D16 cube slices as the full material path, including partial final groups.
 cbuffer AlphaLamps:register(b1) { CubeLight cluster[32]; }
-struct AlphaCube { AlphaVertex model; uint slice:SV_RenderTargetArrayIndex; };
+struct AlphaCube {
+    float4 position:SV_Position;
+    float alpha:COLOR0;
+    float4 clip0:SV_ClipDistance0;
+    float3 clip1:SV_ClipDistance1;
+    uint slice:SV_RenderTargetArrayIndex;
+};
 [instance(8)] [maxvertexcount(72)]
 void ActorAlphaPoint(triangle ModelVertex vertices[3],uint group:SV_GSInstanceID,inout TriangleStream<AlphaCube> output) {
     float4 world[3];
@@ -162,7 +184,9 @@ void ActorAlphaPoint(triangle ModelVertex vertices[3],uint group:SV_GSInstanceID
             if (!actorFace(world,lamp,face,clipPosition)) continue;
             [unroll] for (uint i=0;i<3;++i) {
                 AlphaCube v;
-                v.model=alphaVertex(vertices[i],clipPosition[i]); v.slice=index*6+face;
+            v.position=clipPosition[i]; v.slice=index*6+face;
+            v.alpha=vertices[i].colors[0].w; v.clip0=vertices[i].clip0;
+            v.clip1=casterClip(vertices[i].clip1,world[i].xyz-lamp.xyz,cluster[index].upper.w);
                 output.Append(v);
             }
             output.RestartStrip();
@@ -193,16 +217,15 @@ cbuffer NativeAlphaTest:register(b1) { float4 nativeAlpha; }
 void ActorAlphaDepth(AlphaVertex v) {
     [branch] if (nativeAlpha.x>.5) clip(v.alpha-nativeAlpha.y);
 }
+#include "../../shaders/detail_shadow_alpha.hlsli"
 void GrassShadowCutout(ModelVertex blade) {
     if (nativeAlpha.x<=.5) discard;
-    clip(ProbeDiffuse.Sample(ProbeFilter,blade.texcoords[0].xy).a*blade.colors[1].x-nativeAlpha.y);
+    float2 uv=blade.texcoords[0].xy;
+    clip(detailShadowCoverage(uv,ProbeDiffuse.Sample(ProbeFilter,uv).a,blade.colors[1].x,true,nativeAlpha.y));
 }
 void GrassShadow(ModelVertex blade) {
     float2 uv=blade.texcoords[0].xy;
-    float alpha=ProbeDiffuse.Sample(ProbeFilter,uv).a*blade.colors[1].x;
-    float2 cell=floor(uv*64),bit0=frac(cell*.5)*2,bit1=frac(floor(cell*.5)*.5)*2;
-    float rank=frac((bit0.x*2+bit0.y*3)*.25)*16+frac((bit1.x*2+bit1.y*3)*.25)*4;
-    clip(alpha-(nativeAlpha.x>.5?nativeAlpha.y:(rank+.5)/16));
+    clip(detailShadowCoverage(uv,ProbeDiffuse.Sample(ProbeFilter,uv).a,blade.colors[1].x,nativeAlpha.x>.5,nativeAlpha.y));
 }
 struct ProbeVertex { ModelVertex material; float3 world:ACTORWORLD; uint rgb:ACTORCOLOR; };
 [maxvertexcount(4)]

@@ -48,13 +48,12 @@ HostTexture hostMenuZeroMask(Device* dev,VkCommandBuffer cb){
     return hostImmutableTexture(dev,cb,state,nlvk::Family::ScreenWeather,"menu zero mask upload");
 }
 
-bool drawMenuWeatherFrame(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::AoSettings& s,bool depthBarrierOwned){
+bool drawMenuWeatherFrame(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::AoSettings& s,
+                          const std::shared_ptr<const MenuGeometryCapture::Mesh>& mesh,uint64_t sceneGeneration){
     const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::ScreenWeather);
     using NorthlightWeather::Kind;
     if(!screenWeatherFamilyOn()||!s.weather||s.debug||!s.live)return false;
     auto& m=dev->weatherLens.menu;
-    const unsigned long long frameNow=worldFrame();
-    if(m.drawnFrame.exchange(frameNow,std::memory_order_relaxed)==frameNow)return false;
     std::string scene;
     uint64_t generation=0;
     NorthlightWeather::State climate;
@@ -63,7 +62,7 @@ bool drawMenuWeatherFrame(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk
     bool forcedExposed=false;
     {
         std::lock_guard<std::mutex> lk(m.lock);
-        if(!m.proven.load(std::memory_order_relaxed))return false;
+        if(m.generation!=sceneGeneration||!m.proven.load(std::memory_order_relaxed))return false;
         scene=m.scene;generation=m.generation;climate=m.climate;light=m.light;
         std::memcpy(camRows,m.rows,sizeof camRows);
     }
@@ -79,11 +78,6 @@ bool drawMenuWeatherFrame(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk
     bool exposed=forcedExposed;
     if(!exposed){
         const ULONGLONG now=GetTickCount64();
-        std::shared_ptr<const MenuGeometryCapture::Mesh> mesh;
-        {
-            std::lock_guard<std::mutex> lk(m.geometry.lock);
-            mesh=m.geometry.update(scene,generation,now);
-        }
         if(!mesh){
             std::lock_guard<std::mutex> lk(m.lock);
             if(!(m.weatherSkipLogged&2)){
@@ -128,7 +122,6 @@ bool drawMenuWeatherFrame(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk
 
     const auto shader=snow?(s.menuWeatherPerformance?nlvk::menuSnowPerformance():nlvk::menuSnowQuality())
                           :(s.menuWeatherPerformance?nlvk::menuRainPerformance():nlvk::menuRainQuality());
-    if(depthBarrierOwned)hostDepthBarrier(dev,cb,f.world,true);
     HostPass p;
     p.name=snow?"menu snow precipitation":"menu rain precipitation";
     p.code=shader.code;p.bytes=shader.bytes;
@@ -138,7 +131,6 @@ bool drawMenuWeatherFrame(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk
     p.textures[nlvk::menuWeather::WeatherRoof]=roofArt;
     p.blend=hostBlendPremultiplied();
     const bool drawn=hostDraw(dev,cb,f,p,nlvk::Family::ScreenWeather);
-    if(depthBarrierOwned)hostDepthBarrier(dev,cb,f.world,false);
     if(drawn){
         record(cb,snow?"NORTHLIGHT_MENU_SNOW_PASS":"NORTHLIGHT_MENU_RAIN_PASS");
         std::lock_guard<std::mutex> lk(m.lock);
@@ -156,22 +148,4 @@ bool drawMenuWeatherFrame(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk
             record(cb,snow?"NORTHLIGHT_MENU_SNOW_LENS_PASS":"NORTHLIGHT_MENU_RAIN_LENS_PASS");
     }
     return drawn;
-}
-
-void drawMenuWeatherPass(Device* dev,VkCommandBuffer cb,const OpenPass& pass){
-    const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::ScreenWeather);
-    nlvk::AoSettings s;
-    {std::lock_guard<std::mutex> g(aoLock);s=aoSettings;}
-    if(!screenWeatherFamilyOn()||!s.weather||s.debug||!s.live)return;
-    HostFrame* f=hostOpen(dev,cb,pass);
-    if(!f){
-        auto& m=dev->weatherLens.menu;
-        std::lock_guard<std::mutex> lk(m.lock);
-        if(!(m.weatherSkipLogged&1)){
-            m.weatherSkipLogged|=1;
-            logf("MENUWEATHER skipping precipitation: hostWorld failed on backdrop pass rp=%llx fb=%llx",hid(pass.rp),hid(pass.fb));
-        }
-        return;
-    }
-    drawMenuWeatherFrame(dev,cb,*f,s,true);
 }

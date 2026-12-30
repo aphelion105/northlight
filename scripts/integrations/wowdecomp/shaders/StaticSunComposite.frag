@@ -26,6 +26,17 @@ layout(set = 0, binding = 14) uniform sampler2D normals;
 layout(set = 0, binding = 15) uniform sampler2D resolvedShadows;
 #endif
 layout(std140, set = 0, binding = 16) uniform Regs { vec4 c[256]; } regs;
+#ifdef PROJECTED_CLOUDS
+layout(set = 0, binding = 13) uniform sampler2D projectedCloudAtlas;
+float projectedCloudUnit(float x) { return clamp(x, 0.0, 1.0); }
+#include "world_effects_geometry.hlsl"
+float projectedTransmission(vec3 relative, bool moon) {
+    vec3 position = relative + regs.c[128].xyz;
+    vec3 direction = moon ? regs.c[130].xyz : regs.c[129].xyz;
+    if (regs.c[127].x <= 0.0 || position.z >= regs.c[127].y || direction.z <= 0.0) return 1.0;
+    return moonCloudTransmission(position, direction, projectedCloudAtlas);
+}
+#endif
 layout(location = 0) out vec4 colour;
 
 #include "DirectionalCascade.glsl"
@@ -508,6 +519,9 @@ void main() {
     bool night = !authored && any(greaterThan(regs.c[19].rgb, vec3(0.0)));
     bool mapsEnabled = regs.c[14].x > 0.5 && (authored || regs.c[14].z > 0.5);
     bool lunarRelight = !authored && regs.c[106].w > 0.5;
+#ifdef PROJECTED_CLOUDS
+    lunarRelight = lunarRelight || (!authored && regs.c[127].x > 0.0);
+#endif
     SunVisibility shadow = SunVisibility(0.0, 0.0);
     vec3 incidentSun = vec3(0.0);
     vec3 visibleDirect = vec3(0.0), authoredDirect = vec3(0.0);
@@ -567,6 +581,12 @@ void main() {
                     second = cached ? SunVisibility(filtered.b, filtered.a) : resolveAlternate(relative, facing, authored);
                     if (contacts)
                         applyContact(second, relative, facing, z, primaryMoon ? regs.c[107].xyz : regs.c[106].xyz, true);
+                }
+#endif
+#ifdef PROJECTED_CLOUDS
+                if (regs.c[127].x > 0.0) {
+                    if (primaryNdotL > 0.0) primary *= projectedTransmission(relative, primaryMoon);
+                    if (any(greaterThan(alternate, vec3(0.0)))) alternate *= projectedTransmission(relative, !primaryMoon);
                 }
 #endif
                 vec3 fill = incidentSun * regs.c[105].w;

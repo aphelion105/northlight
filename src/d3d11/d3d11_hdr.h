@@ -12,6 +12,7 @@
 #include "HdrBloomWideResolve.h"
 #include "HdrWorldForUI.h"
 #include "HdrDisplay.h"
+#include "Hdr10Output.h"
 #include "HdrCopy.h"
 #include "d3d11_hud.h"
 #include "d3d11_hdr_emission.h"
@@ -71,7 +72,29 @@ struct Hdr {
     float peak=0;
     Pass meter,reduce,adapt,decode,horizontal,vertical,world,display;
     Pass wideHorizontal,wideVertical,wideResolve;
-    Pass nativeCopy;
+    Pass nativeCopy,encodePq;
+    // The game blends extended, encoded RGB all the way through the UI.
+    // Quantize only once at presentation, never in the client's render passes.
+    Texture canvas;
+    bool hdr10() const { return canvas.rtv!=nullptr; }
+    bool prepareHdr10(ID3D11Device *d,UINT w,UINT h) {
+        constexpr auto fp=DXGI_FORMAT_R16G16B16A16_FLOAT;
+        Texture next;
+        if (!encodePq.create(d,bytes_Hdr10Output) || !next.create(d,w,h,fp,fp,{1,0},true) || !prepare(d,w,h)) return false;
+        canvas=std::move(next);
+        return true;
+    }
+    ID3D11Resource *scene(ID3D11Resource *back) const {
+        return hdr10()?canvas.texture.Get():back;
+    }
+    bool redirect(ID3D11DeviceContext *ctx,ID3D11Resource *back,ID3D11RenderTargetView *bound,ID3D11DepthStencilView *depth) const {
+        if (!hdr10() || !bound || !back) return false;
+        ComPtr<ID3D11Resource> target; bound->GetResource(&target);
+        if (target.Get()!=back) return false;
+        ctx->OMSetRenderTargetsAndUnorderedAccessViews(1,canvas.rtv.GetAddressOf(),depth,1,
+            D3D11_KEEP_UNORDERED_ACCESS_VIEWS,nullptr,nullptr);
+        return true;
+    }
     Texture converted;
     DXGI_FORMAT convertedFormat=DXGI_FORMAT_UNKNOWN;
     Texture wide[3];
@@ -157,11 +180,15 @@ struct Hdr {
         ComPtr<ID3D11Resource> res; ComPtr<ID3D11Texture2D> tex;
         target->GetResource(&res); if (FAILED(res.As(&tex))) return false;
         D3D11_TEXTURE2D_DESC desc{}; tex->GetDesc(&desc);
-        if (desc.Format!=DXGI_FORMAT_R16G16B16A16_FLOAT || !prepare(dev,desc.Width,desc.Height)) return false;
-        FamilyPass timing(renderer.costs.get(),CostFamily::Hdr,beforeUI?"HDR world snapshot":"scRGB presentation");
+        const bool pq=!beforeUI && hdr10();
+        if (desc.Format!=(pq?DXGI_FORMAT_R10G10B10A2_UNORM:DXGI_FORMAT_R16G16B16A16_FLOAT) ||
+            !prepare(dev,desc.Width,desc.Height)) return false;
+        FamilyPass timing(renderer.costs.get(),CostFamily::Hdr,beforeUI?"HDR world snapshot":pq?"HDR10 presentation":"scRGB presentation");
         ComPtr<ID3DDeviceContextState> previous; ctx->SwapDeviceContextState(renderer.state.Get(),&previous); ctx->ClearState();
-        if (desc.SampleDesc.Count>1) ctx->ResolveSubresource(snapshot.texture.Get(),0,tex.Get(),0,desc.Format);
-        else ctx->CopyResource(snapshot.texture.Get(),tex.Get());
+        if (!pq) {
+            if (desc.SampleDesc.Count>1) ctx->ResolveSubresource(snapshot.texture.Get(),0,tex.Get(),0,desc.Format);
+            else ctx->CopyResource(snapshot.texture.Get(),tex.Get());
+        }
         ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST); ctx->VSSetShader(renderer.vs.Get(),nullptr,0);
         ctx->PSSetConstantBuffers(0,1,renderer.constants.GetAddressOf());
         ID3D11SamplerState *samplers[]={renderer.linear.Get(),renderer.linear.Get(),renderer.linear.Get()};
@@ -247,7 +274,11 @@ struct Hdr {
             // Some menus reach Present without a world or backdrop pass.
             if (!meteredThisFrame) updated=0;
             meteredThisFrame=false;
-            uploadUi(); display.draw(ctx,target,width,height,snapshot.srv.Get(),nullptr,nullptr);
+            uploadUi();
+            if (pq) {
+                display.draw(ctx,linear.rtv.Get(),width,height,canvas.srv.Get(),nullptr,nullptr);
+                encodePq.draw(ctx,target,width,height,linear.srv.Get(),nullptr,nullptr);
+            } else display.draw(ctx,target,width,height,snapshot.srv.Get(),nullptr,nullptr);
         }
         ctx->ClearState(); ctx->SwapDeviceContextState(previous.Get(),nullptr); return true;
     }

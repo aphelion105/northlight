@@ -1,5 +1,5 @@
 #pragma once
-#include "../gi/world_gi.h"
+#include "../water/water_mirror_geometry.h"
 #include "../shadows/shadow_cascades.h"
 #include "static_sun_rejection.h"
 #include "vklayer_logic.h"
@@ -47,17 +47,7 @@ struct Request {
     bool covers(const Request& next)const{return sameSettings(next)&&at.covers(next.at);}
 };
 
-// Which placed models a reflection shows, as on D3D9: indoor props only close by and on request, and far away
-// nothing smaller than about a third of a degree. World bounds, `eye` is the centre of the build.
-inline constexpr float DetailRange=224.f,SmallestFar=.005f;
-inline bool reflects(uint32_t category,const NorthlightGI::Vec3& low,const NorthlightGI::Vec3& high,const NorthlightGI::Vec3& eye,bool details){
-    const float x=std::max({low.x-eye.x,eye.x-high.x,0.f}),y=std::max({low.y-eye.y,eye.y-high.y,0.f});
-    const float away=std::sqrt(x*x+y*y);
-    if(category==3)return details&&away<=DetailRange;
-    if(category==0||away<=DetailRange)return true;
-    const auto size=high-low;
-    return dot(size,size)>=away*away*SmallestFar*SmallestFar;
-}
+using NorthlightWaterMirror::reflects;
 
 // Six consecutive triangle lists share one vertex table. An empty span
 // still clears its cube face when the slot is assigned to a new light.

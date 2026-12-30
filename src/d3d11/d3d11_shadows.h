@@ -4,11 +4,12 @@
 #include "shadow_transition.h"
 #include "shadow_transition_math.h"
 #include "ProjectCaster.h"
-#include "point_light_shadow.h"
+#include "point_shadow_schedule.h"
 #include "point_shadow_masks.h"
 #include "d3d11_geometry_jobs.h"
 #include "PointProject.h"
 #include "PointCutout.h"
+#include "PointSolid.h"
 #include "StaticCasterPS.h"
 #include "StaticCasterOpaquePS.h"
 #include <filesystem>
@@ -144,13 +145,14 @@ class StaticShadows {
         uint64_t revision=0,transmissionRevision=0;
         NorthlightPointShadow::FaceDigests content{},transmission{};
         bool known=false;
+        float inner=0;
         NorthlightLocalLights::Light light{};
         ComPtr<ID3D11DepthStencilView> faces[6];
     };
     std::vector<PointSlot> slots;
     ComPtr<ID3D11ShaderResourceView> cubeView;
     ComPtr<ID3D11VertexShader> pointVS;
-    ComPtr<ID3D11PixelShader> pointAlpha;
+    ComPtr<ID3D11PixelShader> pointAlpha,pointSolid;
     ComPtr<ID3D11SamplerState> compare;
 
     bool ensureCubes(ID3D11Device *d,unsigned count) {
@@ -218,7 +220,7 @@ class StaticShadows {
         return true;
     }
 
-    unsigned drawMeshes(ID3D11DeviceContext *ctx,const StaticShadow::Snapshot &snapshot,const Meshes &uploads,float (&values)[7][4],
+    unsigned drawMeshes(ID3D11DeviceContext *ctx,const StaticShadow::Snapshot &snapshot,const Meshes &uploads,float (&values)[8][4],
                     ID3D11PixelShader *alphaShader,ID3D11PixelShader *solidShader,
                     const std::vector<uint8_t> *masks=nullptr,unsigned face=0,uint64_t source=0) {
         UINT stride=sizeof(StaticShadow::Vertex),offset=0;
@@ -275,7 +277,7 @@ public:
 
     explicit StaticShadows(std::string root,std::shared_ptr<GeometryJobs> jobs={}):streamer(root),
         geometryJobs(std::move(jobs)),transmissionRoot(std::move(root)+"/lights/point-transmission") {}
-    bool init(ID3D11Device *d) {
+    bool init(ID3D11Device *d,bool directional=true) {
         D3D11_INPUT_ELEMENT_DESC attributes[]={
             {"POSITION",0,DXGI_FORMAT_R32G32B32_FLOAT,0,0,D3D11_INPUT_PER_VERTEX_DATA,0},
             {"TEXCOORD",0,DXGI_FORMAT_R32G32_FLOAT,0,12,D3D11_INPUT_PER_VERTEX_DATA,0}};
@@ -285,10 +287,11 @@ public:
             FAILED(d->CreateInputLayout(attributes,2,bytes_ProjectCaster,sizeof bytes_ProjectCaster,&layout)) ||
             FAILED(d->CreatePixelShader(bytes_StaticCasterPS,sizeof bytes_StaticCasterPS,nullptr,&cutout)) ||
             FAILED(d->CreatePixelShader(bytes_StaticCasterOpaquePS,sizeof bytes_StaticCasterOpaquePS,nullptr,&opaque)) ||
-            FAILED(d->CreateRasterizerState(&rs,&raster)) || !buffer(d,D3D11_BIND_CONSTANT_BUFFER,7*16,nullptr,transform) ||
+            FAILED(d->CreateRasterizerState(&rs,&raster)) || !buffer(d,D3D11_BIND_CONSTANT_BUFFER,8*16,nullptr,transform) ||
             !buffer(d,D3D11_BIND_CONSTANT_BUFFER,16,nullptr,material)) return false;
-        return createCascade(d,directions[0].maps[0]) && createCascade(d,directions[0].maps[1]);
+        return !directional || (createCascade(d,directions[0].maps[0]) && createCascade(d,directions[0].maps[1]));
     }
+    unsigned attachedShadowInner=0;
     bool initPoints(ID3D11Device *d) {
         D3D11_SAMPLER_DESC samp{};
         samp.Filter=D3D11_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT;
@@ -296,7 +299,8 @@ public:
         samp.ComparisonFunc=D3D11_COMPARISON_LESS_EQUAL;
         return SUCCEEDED(d->CreateSamplerState(&samp,&compare)) &&
             SUCCEEDED(d->CreateVertexShader(bytes_PointProject,sizeof bytes_PointProject,nullptr,&pointVS)) &&
-            SUCCEEDED(d->CreatePixelShader(bytes_PointCutout,sizeof bytes_PointCutout,nullptr,&pointAlpha));
+            SUCCEEDED(d->CreatePixelShader(bytes_PointCutout,sizeof bytes_PointCutout,nullptr,&pointAlpha)) &&
+            SUCCEEDED(d->CreatePixelShader(bytes_PointSolid,sizeof bytes_PointSolid,nullptr,&pointSolid));
     }
     ID3D11ShaderResourceView *points() const { return cubeView.Get(); }
     ID3D11SamplerState *pointSampler() const { return compare.Get(); }
@@ -311,7 +315,9 @@ public:
         const uint64_t filterRevision=filters && !filters->placements.empty()?filters->geometryRevision:0;
         const auto bindings=NorthlightPointShadow::bindCubes(picks.count,unsigned(slots.size()),[&](unsigned pick,unsigned index){
             const auto &slot=slots[index];
-            return slot.valid && NorthlightPointShadow::sameCube(slot.light,lights[picks.index[pick]]);
+            const auto &light=lights[picks.index[pick]];
+            return slot.valid && NorthlightPointShadow::sameCube(slot.light,light) &&
+                   slot.inner==NorthlightPointShadow::attachedInner(light,attachedShadowInner);
         });
         unsigned ready=0,updates=0;
         for (unsigned i=0;i<picks.count;++i) {
@@ -320,7 +326,11 @@ public:
             auto &slot=slots[bindings.slot[i]];
             if (!bindings.hit[i] || slot.revision!=snapshot.geometryRevision || slot.transmissionRevision!=filterRevision) {
                 if (updates>=2) continue;
-                float values[7][4]{};
+                float values[8][4]{};
+                const float inner=NorthlightPointShadow::attachedInner(light,attachedShadowInner);
+                std::copy_n(light.position,3,values[7]);
+                values[7][3]=inner*inner;
+                auto *solid=inner>0?pointSolid.Get():nullptr;
                 float matrices[6][16];
                 if (!NorthlightPointShadow::centeredCube(light.position,.1f,light.attenuationEnd,CubeSize,
                         NorthlightPointShadow::CenteredProjection::Forward,matrices)) continue;
@@ -346,11 +356,11 @@ public:
                     std::memcpy(values,matrices[face],sizeof matrices[face]);
                     ctx->OMSetRenderTargets(0,nullptr,slot.faces[face].Get());
                     ctx->ClearDepthStencilView(slot.faces[face].Get(),D3D11_CLEAR_DEPTH,1,0);
-                    drawMeshes(ctx,snapshot,meshes,values,pointAlpha.Get(),nullptr,&pointMasks,face,light.sourceId);
-                    if (filterRevision) transmissionDraws+=drawMeshes(ctx,*filters,transmissionMeshes,values,pointAlpha.Get(),nullptr,&transmissionMasks,face,light.sourceId);
+                    drawMeshes(ctx,snapshot,meshes,values,pointAlpha.Get(),solid,&pointMasks,face,light.sourceId);
+                    if (filterRevision) transmissionDraws+=drawMeshes(ctx,*filters,transmissionMeshes,values,pointAlpha.Get(),solid,&transmissionMasks,face,light.sourceId);
                 }
                 slot.known=known;slot.content=content;slot.transmission=transmission;
-                slot.valid=true;slot.light=light;slot.revision=snapshot.geometryRevision;slot.transmissionRevision=filterRevision;
+                slot.valid=true;slot.inner=inner;slot.light=light;slot.revision=snapshot.geometryRevision;slot.transmissionRevision=filterRevision;
                 if (kept!=63) ++updates;
             }
             if (slot.valid) { binding[index]=bindings.slot[i]+1; ++ready; }
@@ -409,7 +419,7 @@ public:
             }
         }
         const auto frame=NorthlightWorldMath::shadowFrame(center,direction,radius);
-        float values[7][4]{};
+        float values[8][4]{};
         NorthlightWorldMath::shadowMatrixFrom(frame,radius,values[0]);
         std::memcpy(matrix,values,64);
         if (cascade.revision==snapshot.geometryRevision && !std::memcmp(cascade.matrix,values,64)) return true;
@@ -471,7 +481,9 @@ public:
         return view;
     }
 
-    bool render(ID3D11Device *d,ID3D11DeviceContext *ctx,const StaticShadow::Request &request,float (*rows)[4]) {
+    // Publish the caster snapshot independently of either consumer. A camera
+    // inside an unlit building may need only the local light cubes.
+    bool prepare(ID3D11Device *d,const StaticShadow::Request &request) {
         streamer.request(request);
         auto snapshot=streamer.snapshot();
         if (!snapshot || snapshot->map!=request.map || snapshot->placements.empty()) return false;
@@ -481,11 +493,15 @@ public:
             for (auto &source:directions) for (auto &c:source.maps) c.revision=0;
         }
         if (!syncMeshes(d,*snapshot,meshes,false)) return false;
+        lastScene=std::move(snapshot);
+        return true;
+    }
+    bool renderDirectional(ID3D11Device *d,ID3D11DeviceContext *ctx,const StaticShadow::Request &request,float (*rows)[4]) {
+        if (!request.active[0] || !lastScene || lastScene->map!=request.map || !view(0) || !view(1)) return false;
         for (unsigned i=0;i<2;++i) {
             const float radius=i?request.farRadius:NorthlightShadowCascades::NearRadius;
-            if (!renderCascade(d,ctx,*snapshot,directions[0],i,request.center,request.directions[0],radius,rows+7+4*i)) return false;
+            if (!renderCascade(d,ctx,*lastScene,directions[0],i,request.center,request.directions[0],radius,rows+7+4*i)) return false;
         }
-        lastScene=std::move(snapshot);
         return true;
     }
 };

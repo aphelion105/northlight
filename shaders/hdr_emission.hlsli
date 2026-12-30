@@ -13,6 +13,15 @@ float3 hdrEmitterExcess(float3 linearRgb){
 float3 hdrEmitterRadiance(float3 linearRgb){
     return linearRgb+hdrEmitterExcess(linearRgb);
 }
+// TalkToMe materials use the native encoded colour and preserve opacity.
+// Only the halo is additive. The grey body retains its highlight shoulder.
+float3 questMarkerColour(float3 encoded,float tone){
+    if(tone==2.0){
+        float3 gray=clamp(encoded,0.0,1.0);
+        return .70*gray/(gray+.018);
+    }
+    return tone==3.0?4.0*encoded:encoded;
+}
 // Both Vulkan hosts keep encoded art between effects. Accumulate light
 // in the linear domain, applying foreground transmission exactly once.
 float3 hdrCompositeEmission(float3 encodedScene,float3 radiance,float transmission){

@@ -1,5 +1,5 @@
 // Stock Vulkan keeps its own UNORM final pass, UI and overlays. Present on
-// the same graphics queue family renders that image into linear scRGB.
+// the graphics queue composites the interface before the final scRGB or HDR10 transfer.
 float hdrWsiMonitor(VkSurfaceKHR surface){
     HWND window=nullptr;
     {
@@ -26,7 +26,7 @@ float hdrWsiMonitor(VkSurfaceKHR surface){
     return active?(peak>0.f?peak:1.f):0.f;
 }
 
-float hdrWsiCandidate(Device* dev,const VkSwapchainCreateInfoKHR& info){
+float hdrWsiCandidate(Device* dev,const VkSwapchainCreateInfoKHR& info,VkSurfaceFormatKHR& chosen){
     const auto& wsi=dev->hdrWsi;
     constexpr VkImageUsageFlags allowed=VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_TRANSFER_SRC_BIT|
         VK_IMAGE_USAGE_TRANSFER_DST_BIT|VK_IMAGE_USAGE_SAMPLED_BIT;
@@ -53,8 +53,13 @@ float hdrWsiCandidate(Device* dev,const VkSwapchainCreateInfoKHR& info){
     uint32_t count=0;
     if(dev->getSurfaceFormats(dev->physical,info.surface,&count,nullptr)!=VK_SUCCESS||!count||count>256)return 0.f;
     std::vector<VkSurfaceFormatKHR> formats(count);
-    if(dev->getSurfaceFormats(dev->physical,info.surface,&count,formats.data())!=VK_SUCCESS||
-       !std::any_of(formats.begin(),formats.begin()+count,isScrgb))return 0.f;
+    if(dev->getSurfaceFormats(dev->physical,info.surface,&count,formats.data())!=VK_SUCCESS)return 0.f;
+    chosen=NorthlightVulkanHdr::select(formats.data(),count,layerHdrColorSpacePq(),[&](VkFormat value){
+        VkFormatProperties props{};
+        wsi.formatProperties(dev->physical,value,&props);
+        return (props.optimalTilingFeatures&VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT)!=0;
+    });
+    if(chosen.format==VK_FORMAT_UNDEFINED)return 0.f;
     return hdrWsiMonitor(info.surface);
 }
 
@@ -73,7 +78,7 @@ void hdrWsiFree(Device* dev,HdrWsiSwap& swap){
     }
 }
 
-bool hdrWsiBuild(Device* dev,const VkSwapchainCreateInfoKHR& info,VkSwapchainKHR chain,HdrWsiSwap& swap){
+bool hdrWsiBuild(Device* dev,const VkSwapchainCreateInfoKHR& info,VkSwapchainKHR chain,VkFormat format,HdrWsiSwap& swap){
     const VkDevice h=dev->handle;
     uint32_t count=0;
     if(dev->GetSwapchainImagesKHR(h,chain,&count,nullptr)!=VK_SUCCESS||!count||count>64)return false;
@@ -87,7 +92,7 @@ bool hdrWsiBuild(Device* dev,const VkSwapchainCreateInfoKHR& info,VkSwapchainKHR
     VkSemaphoreCreateInfo semaphore{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
     VkImageViewCreateInfo view{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
     view.viewType=VK_IMAGE_VIEW_TYPE_2D;
-    view.format=VK_FORMAT_R16G16B16A16_SFLOAT;
+    view.format=format;
     view.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
     swap.images.resize(count);
     for(uint32_t i=0;i<count;++i){
@@ -115,7 +120,8 @@ bool hdrWsiBuild(Device* dev,const VkSwapchainCreateInfoKHR& info,VkSwapchainKHR
 
 VkResult hdrWsiCreate(Device* dev,const VkSwapchainCreateInfoKHR& info,const VkAllocationCallbacks* alloc,VkSwapchainKHR* out,VkSurfaceFormatKHR& surface){
     auto& wsi=dev->hdrWsi;
-    float peak=hdrWsiCandidate(dev,info);
+    VkSurfaceFormatKHR target{};
+    float peak=hdrWsiCandidate(dev,info,target);
     if(peak>0.f){
         std::lock_guard<std::mutex> guard(hostLock);
         if(!hostInit(dev))peak=0.f;
@@ -133,22 +139,22 @@ VkResult hdrWsiCreate(Device* dev,const VkSwapchainCreateInfoKHR& info,const VkA
     }
     if(peak<=0.f)return dev->CreateSwapchainKHR(dev->handle,&info,alloc,out);
     auto real=info;
-    real.imageFormat=VK_FORMAT_R16G16B16A16_SFLOAT;
-    real.imageColorSpace=VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT;
+    real.imageFormat=target.format;
+    real.imageColorSpace=target.colorSpace;
     real.imageUsage=VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
     VkSwapchainKHR chain=VK_NULL_HANDLE;
     const VkResult made=dev->CreateSwapchainKHR(dev->handle,&real,alloc,&chain);
     if(made==VK_SUCCESS){
         auto swap=std::make_unique<HdrWsiSwap>();
         swap->peak=peak;
-        if(hdrWsiBuild(dev,info,chain,*swap)){
+        if(hdrWsiBuild(dev,info,chain,target.format,*swap)){
             {
                 std::lock_guard<std::mutex> guard(objectLock);
                 for(const auto& image:swap->images)wsi.proxies.insert(image.proxy.image);
                 wsi.hasProxies=true;
             }
-            logf("HDR WSI scRGB active %ux%u images=%zu proxy=%d displayPeak=%.1f",info.imageExtent.width,
-                 info.imageExtent.height,swap->images.size(),int(info.imageFormat),peak);
+            logf("HDR WSI %s active %ux%u images=%zu proxy=%d displayPeak=%.1f",NorthlightVulkanHdr::hdr10(target)?"HDR10":"scRGB",
+                 info.imageExtent.width,info.imageExtent.height,swap->images.size(),int(info.imageFormat),peak);
             {
                 std::lock_guard<std::mutex> guard(dev->presentationLock);
                 swap->generation=++wsi.generation;
@@ -257,7 +263,8 @@ void hdrWsiStartTimer(Device* dev,HdrWsiImage& slot,bool active){
     timer.issuedAt=GetTickCount64();
 }
 
-VkResult hdrWsiRecord(Device* dev,HdrWsiImage& slot,float peak,uint64_t generation,nlvk::PresentTiming& timing){
+VkResult hdrWsiRecord(Device* dev,HdrWsiImage& slot,float peak,uint64_t generation,nlvk::PresentTiming& timing,
+                      const HdrCalibrationBatch* calibration){
     const VkDevice h=dev->handle;
     const VkCommandBuffer cb=slot.command;
     const bool active=NorthlightPerformance::store().active();
@@ -297,7 +304,7 @@ VkResult hdrWsiRecord(Device* dev,HdrWsiImage& slot,float peak,uint64_t generati
     {
         EffectCpuScope cpu(dev,active);
         const nlvk::CpuFamilyScope family(nlvk::Family::Hdr,"HDR presentation preparation");
-        if(!recordHdrOutput(dev,cb,slot.frame,slot.proxy,peak,generation))return VK_ERROR_INITIALIZATION_FAILED;
+        if(!recordHdrOutput(dev,cb,slot.frame,slot.proxy,peak,generation,calibration))return VK_ERROR_INITIALIZATION_FAILED;
     }
     proxy.oldLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     proxy.newLayout=VK_IMAGE_LAYOUT_GENERAL;
@@ -366,7 +373,8 @@ VkResult presentBatch(const VkPresentInfoKHR& info,Send send,Shown shown){
     return result;
 }
 
-VkResult hdrWsiPresent(Device* dev,VkQueue queue,const VkPresentInfoKHR* info,nlvk::PresentTiming& timing){
+VkResult hdrWsiPresent(Device* dev,VkQueue queue,const VkPresentInfoKHR* info,nlvk::PresentTiming& timing,
+                       const HdrCalibrationBatch* calibration){
     auto& wsi=dev->hdrWsi;
     const auto send=[&](const VkPresentInfoKHR* batch){
         timing.next(nlvk::PresentTiming::Driver);
@@ -429,7 +437,8 @@ VkResult hdrWsiPresent(Device* dev,VkQueue queue,const VkPresentInfoKHR* info,nl
             result=hdrWsiWait(dev,queue);
             if(result==VK_SUCCESS){
                 timing.next(nlvk::PresentTiming::Record);
-                result=hdrWsiRecord(dev,slot,swap->peak,swap->generation,timing);
+                result=hdrWsiRecord(dev,slot,swap->peak,swap->generation,timing,
+                                    calibration&&calibration->chain==info->pSwapchains[i]?calibration:nullptr);
             }
             timing.next(nlvk::PresentTiming::Other);
             if(result==VK_SUCCESS)result=dev->ResetFences(dev->handle,1,&slot.fence);

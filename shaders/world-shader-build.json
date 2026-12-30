@@ -9,7 +9,7 @@
     "world_effects_shadow_casters.hlsl": "d81b0a6f6257455b0db82a59800799247e808ad87d5783896f7bfdca5818fdd7",
     "world_effects_composite.hlsl": "b3188f655f0ea99d0de05d5c0820258c5d860026505c1dfb37a52bcfe49c6cb4",
     "hdr_additive_mask.hlsli": "ce00e987b8c6d1d965fda154da4edf9cddb25f9951dd247b73e26e8a6ea077e4",
-    "hdr_emission.hlsli": "d80b0df3f2a771a96abf944352430d653ca5f59cc8c8560e727548c29221811e",
+    "hdr_emission.hlsli": "b4b1a856192d628589f176614cd8cedb9fdc3a191906d8f9913806071a7e4c76",
     "world_effects_haze.hlsl": "af41980be48c82153781b257c8a76ed6922a0837583c1dbdb4b1e4d518a0ba52",
     "world_effects_transfer.hlsl": "568023960ee8cde643798f14f07c133817d442dd2b16d86ce2de00b91931c3db",
     "world_effects_fog_filter.hlsl": "7787c9d3cc1cd5e7650eae0bd04a3a77e3dc5c0cc9c41e4280508d97570b26c6",

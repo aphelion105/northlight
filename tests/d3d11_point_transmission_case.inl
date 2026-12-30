@@ -11,11 +11,12 @@ static void testArchivedGrizzlyLamp(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx
     check(picks.count>0,"Select Grizzly archived lamps");
     const auto &nearest=picked.sources[picks.index[0]];
     StaticShadows shadows(root.u8string());
-    check(shadows.init(dev) && shadows.initPoints(dev),"Grizzly archived map resources");
+    check(shadows.init(dev,false) && shadows.initPoints(dev),"Grizzly archived map resources");
     StaticShadow::Request request;request.map="Northrend";request.center={eye[0],eye[1],eye[2]};
-    float rows[256][4]{};int bindings[128]{};unsigned submitted=0;
+    request.active[0]=false;
+    int bindings[128]{};unsigned submitted=0;
     for (unsigned attempt=0;attempt<1000 && !submitted;++attempt) {
-        if (shadows.render(dev,ctx,request,rows))
+        if (shadows.prepare(dev,request))
             shadows.renderPoints(dev,ctx,picked.sources.data(),picks,bindings,request,submitted);
         if (!submitted) Sleep(10);
     }
@@ -63,7 +64,7 @@ static void testPointTransmission(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx) 
     NorthlightPointShadow::Picks picks{};picks.count=1;
     float rows[256][4]{};int bindings[128]{};unsigned submissions=0;
     for (unsigned attempt=0;attempt<500 && !submissions;++attempt) {
-        if (shadows.render(dev,ctx,request,rows))
+        if (shadows.prepare(dev,request) && shadows.renderDirectional(dev,ctx,request,rows))
             shadows.renderPoints(dev,ctx,&lamp,picks,bindings,request,submissions);
         if (!submissions) Sleep(5);
     }
@@ -89,6 +90,18 @@ static void testPointTransmission(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx) 
     const auto directional=read(shadows.view(0),0);
     printf("Point-only transmission: %u submissions, %u of 4096 lamp samples blocked, %u directional samples blocked\n",submissions,point,directional);
     check(point==2048 && directional==0,"Cutout splits lamp face while the directional map excludes transmission");
+    {
+        StaticShadows local(temp.u8string());
+        check(local.init(dev,false) && local.initPoints(dev) && !local.view(0) && !local.view(1),"Only local maps allocated");
+        auto lampsOnly=request; lampsOnly.active[0]=false;
+        unsigned draws=0;
+        for (unsigned attempt=0;attempt<500 && !draws;++attempt) {
+            if (local.prepare(dev,lampsOnly)) local.renderPoints(dev,ctx,&lamp,picks,bindings,lampsOnly,draws);
+            if (!draws) Sleep(5);
+        }
+        ctx->ClearState();
+        check(draws && local.points() && read(local.points(),5)==point,"Lamp transmission without directional shadows");
+    }
     unsigned repeated=99;check(shadows.renderPoints(dev,ctx,&lamp,picks,bindings,request,repeated)==1 && !repeated,"Reuse completed transmission cube");
     ctx->ClearState();
     NorthlightLocalLights::Light pair[]={lamp,lamp};
@@ -118,7 +131,7 @@ static void testPointTransmission(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx) 
     auto *previousNear=shadows.view(0),*previousFar=shadows.view(1);
     const auto choose=[&](float x,uint32_t now) {
         request.directions[0]=shadows.selectDirection(0,"Fixture",{},{x,0,1},now);
-        check(shadows.render(dev,ctx,request,rows),"Refresh directional step fixture");
+        check(shadows.prepare(dev,request) && shadows.renderDirectional(dev,ctx,request,rows),"Refresh directional step fixture");
     };
     choose(.001f,1100);
     check(shadows.history(0,0,oldMatrix,oldDirection)==previousNear && oldDirection[3]==1 &&

@@ -93,7 +93,7 @@ std::vector<uint32_t> vertex(const actor_spirv::Module& m){return std::vector<ui
 std::vector<uint32_t> fragment(const actor_spirv::Module&){return {1};}
 }
 namespace nlvk::actor_shadow_spirv {
-std::vector<uint32_t> vertex(const actor_spirv::Module&,bool* guarded=nullptr){
+std::vector<uint32_t> vertex(const actor_spirv::Module&,bool* guarded=nullptr,bool /*grass*/=false){
     if(guarded)*guarded=true;
     return {1};
 }
@@ -104,12 +104,14 @@ struct Result {Status status;std::vector<uint32_t> code;};
 Result rewrite(const actor_spirv::Module&){return {Status::Rewritten,{1}};}
 }
 bool shadowsFamilyOn(){return true;}
+void registerGrassShadow(Device*,VkShaderModule,const nlvk::actor_spirv::Module&){}
 void blobModule(Device*,const VkShaderModuleCreateInfo*,VkShaderModule){}
 void blobModuleGone(Device*,VkShaderModule){}
 #include "depth_copy_helpers.inc"
 #include "depth_shadow_modules.inc"
 void derive(Device* dev,const VkShaderModuleCreateInfo* info,VkShaderModule shader){
     const auto device=dev->handle;
+    constexpr bool grassCandidate=false;
     constexpr bool cameraCandidate=true,terrainCandidate=false,actorCandidate=true,hdrMaterial=true;
     constexpr uint64_t h=0;
     using HdrFamily=nlvk::hdr_vertex_spirv::Family;

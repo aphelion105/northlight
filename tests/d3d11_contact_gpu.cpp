@@ -928,16 +928,22 @@ static void testMirror(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &ren
         scene.triangles.push_back({start,start+1,start+2,m}); scene.triangles.push_back({start,start+2,start+3,m});
     };
     panel(-8,8,3,{255,0,0,255,255,0,0,0}); panel(0,5,5,{0,255,0,255});
+    NorthlightGI::SourcePieceRange detail{};
+    detail.placement.category=3; detail.triangleCount=2; scene.sourcePieces.push_back(detail);
     auto mesh=std::make_shared<BVH>(); std::string error;
     check(mesh->build(std::move(scene),error),"Reflection test geometry");
-    auto upload=[&](const auto &tree,ComPtr<ID3D11ShaderResourceView> (&buffers)[5]) {
+    NorthlightWaterMirror::Selection filter{};
+    auto without=WaterMirrorScene::pack(mesh,&filter);
+    filter.details=true;
+    auto with=WaterMirrorScene::pack(mesh,&filter);
+    check(without.nodes && with.nodes && without.words[6]==2 && with.words[6]==4,
+          "Reflection detail excludes only indoor props and leaves the shared tree intact");
+    auto upload=[&](const auto &tree,ComPtr<ID3D11ShaderResourceView> &view) {
         const auto data=WaterMirrorScene::pack(tree);
-        check(WaterMirrorScene::upload(dev,data.nodes,buffers[0]) && WaterMirrorScene::upload(dev,data.triangles,buffers[1]) &&
-              WaterMirrorScene::upload(dev,data.vertices,buffers[2]) && WaterMirrorScene::upload(dev,data.materials,buffers[3]) &&
-              WaterMirrorScene::upload(dev,data.texels,buffers[4]),"Reflection geometry upload");
-        return float(data.nodes.size());
+        check(WaterMirrorScene::upload(dev,data,view),"Reflection geometry upload");
+        return float(data.nodes);
     };
-    ComPtr<ID3D11ShaderResourceView> buffers[5];
+    ComPtr<ID3D11ShaderResourceView> buffers;
     const float staticCount=upload(mesh,buffers);
     WaterProgram shader; check(shader.init(dev,bytes_WaterMirror),"Reflection shader");
     Texture water,opaque,output;
@@ -955,9 +961,7 @@ static void testMirror(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &ren
     c[100][0]=staticCount; c[100][1]=50;
     ctx->ClearState(); ctx->UpdateSubresource(renderer.constants.Get(),0,nullptr,c,0,0);
     ID3D11ShaderResourceView *inputs[18]={water.srv.Get(),opaque.srv.Get()};
-    ID3D11ShaderResourceView *sceneViews[5];
-    for (unsigned i=0;i<5;++i) sceneViews[i]=buffers[i].Get();
-    ctx->PSSetShaderResources(20,5,sceneViews);
+    ctx->PSSetShaderResources(20,1,buffers.GetAddressOf());
     ID3D11SamplerState *samplers[16]; std::fill_n(samplers,16,renderer.point.Get()); ctx->PSSetSamplers(0,16,samplers);
     ctx->PSSetConstantBuffers(0,1,renderer.constants.GetAddressOf()); shader.bind(ctx,inputs);
     ctx->VSSetShader(renderer.vs.Get(),nullptr,0); ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
@@ -978,7 +982,7 @@ static void testMirror(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &ren
     // The eye is two yards above the mirror. The panels add three and five yards.
     c[15][0]=4; c[15][1]=6;
     ctx->UpdateSubresource(renderer.constants.Get(),0,nullptr,c,0,0);
-    ctx->PSSetShaderResources(20,5,sceneViews);
+    ctx->PSSetShaderResources(20,1,buffers.GetAddressOf());
     ctx->PSSetConstantBuffers(0,1,renderer.constants.GetAddressOf()); shader.bind(ctx,inputs);
     ctx->PSSetSamplers(0,16,samplers); ctx->VSSetShader(renderer.vs.Get(),nullptr,0);
     ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST); ctx->RSSetViewports(1,&vp);
@@ -991,15 +995,30 @@ static void testMirror(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &ren
     printf("Fogged water mirror: near alpha %u, far alpha %u\n",nearAlpha,farAlpha);
     check(nearAlpha>=125 && nearAlpha<=136 && !farAlpha && premultiplied,"Mirror visibility over both fog segments");
     c[15][0]=100; c[15][1]=101;
-    for (bool left:{true,false}) {
-        scene={};
-        panel(left?-8.f:0.f,left?0.f:8.f,2.75f,{0,0,255,255});
-        auto posed=std::make_shared<BVH>();
-        check(posed->build(std::move(scene),error),"Posed reflection test scene");
-        ComPtr<ID3D11ShaderResourceView> posedBuffers[5];c[100][2]=upload(posed,posedBuffers);
-        ID3D11ShaderResourceView *posedViews[5];
-        for (unsigned i=0;i<5;++i) posedViews[i]=posedBuffers[i].Get();
-        ctx->PSSetShaderResources(20,5,sceneViews); ctx->PSSetShaderResources(25,5,posedViews);
+    scene={};
+    panel(-4,4,0,{0,0,255,255});
+    auto ship=std::make_shared<BVH>();
+    check(ship->build(std::move(scene),error),"Transport model space geometry");
+    ComPtr<ID3D11ShaderResourceView> shipView;
+    upload(ship,shipView);
+    for (unsigned mode:{0u,1u,2u}) for (bool left:{true,false}) {
+        ctx->PSSetShaderResources(20,1,buffers.GetAddressOf());
+        ComPtr<ID3D11ShaderResourceView> posedView;
+        c[100][2]=c[102][0]=0;
+        if (!mode) {
+            scene={};
+            panel(left?-8.f:0.f,left?0.f:8.f,2.75f,{0,0,255,255});
+            auto posed=std::make_shared<BVH>();
+            check(posed->build(std::move(scene),error),"Posed reflection test scene");
+            c[100][2]=upload(posed,posedView);
+            ctx->PSSetShaderResources(21,1,posedView.GetAddressOf());
+        } else {
+            // The same uploaded model moves between pixels, then behind both panels.
+            const ReflectionObject pose{1,7087,{1,0,0,0, 0,1,0,0, 0,0,1,0, left?-4.f:4.f,0,mode==1?2.75f:5.5f,1}};
+            check(NorthlightWaterShips::instanceRows(pose,0,c+103),"Water transport pose");
+            c[102][0]=1;
+            ctx->PSSetShaderResources(22,1,shipView.GetAddressOf());
+        }
         ctx->UpdateSubresource(renderer.constants.Get(),0,nullptr,c,0,0);
         ctx->PSSetConstantBuffers(0,1,renderer.constants.GetAddressOf()); shader.bind(ctx,inputs);
         ctx->PSSetSamplers(0,16,samplers); ctx->VSSetShader(renderer.vs.Get(),nullptr,0);
@@ -1007,13 +1026,13 @@ static void testMirror(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &ren
         ctx->ClearRenderTargetView(output.rtv.Get(),clear); ctx->OMSetRenderTargets(1,output.rtv.GetAddressOf(),nullptr);
         ctx->Draw(3,0); ctx->ClearState(); ctx->CopyResource(staging.Get(),output.texture.Get());
         check(SUCCEEDED(ctx->Map(staging.Get(),0,D3D11_MAP_READ,0,&read)),"Posed reflection readback");
-        const unsigned blue=pixel(left?8:22,16)[2],exposed=pixel(left?22:8,16)[left?1:0];
+        const unsigned observed=pixel(left?8:22,16)[mode==2?(left?0:1):2],exposed=pixel(left?22:8,16)[left?1:0];
         const bool dry=pixel(8,0)[3]==0;
         ctx->Unmap(staging.Get(),0);
-        printf("Offscreen posed reflection: %s blue %u, exposed static channel %u\n",left?"left":"right",blue,exposed);
-        check(blue==255 && exposed==255 && dry,"Water must follow an offscreen posed surface ahead of the static scene");
+        printf("Offscreen mirror mode %u: %s foreground %u, exposed static channel %u\n",mode,left?"left":"right",observed,exposed);
+        check(observed==255 && exposed==255 && dry,"Closest of static geometry, posed geometry and a moving ship");
     }
-    c[100][2]=0;
+    c[100][2]=c[102][0]=0;
     Texture native;
     const auto format=DXGI_FORMAT_R8G8B8A8_UNORM;
     check(native.create(dev,n,n,format,format,{1,0},false),"Native reflection source");
@@ -1639,6 +1658,28 @@ static void testWaterAtmosphereOwner(ID3D11Device1 *dev,ID3D11DeviceContext1 *ct
     ctx->UpdateSubresource(water.targets.coverage.texture.Get(),0,nullptr,depths.data(),n*4,0);
     std::fill(depths.begin(),depths.end(),.9999f);
     ctx->UpdateSubresource(renderer.targets.depth.texture.Get(),0,nullptr,depths.data(),n*4,0);
+    {
+        std::vector<uint32_t> ramp(n*n);
+        for (UINT y=0;y<n;++y) for (UINT x=0;x<n;++x) ramp[y*n+x]=y>=x?0xffffffff:0xff000000;
+        ctx->UpdateSubresource(water.targets.after.texture.Get(),0,nullptr,ramp.data(),4*n,0);
+        const float clear[]={.2f,.2f,.2f,.6f};
+        ctx->ClearRenderTargetView(f.scene.rtv.Get(),clear);
+        float c[256][4]{};
+        c[1][0]=c[1][1]=1.f/n;
+        ctx->ClearState();ctx->UpdateSubresource(renderer.constants.Get(),0,nullptr,c,0,0);
+        ctx->PSSetConstantBuffers(0,1,renderer.constants.GetAddressOf());
+        ID3D11SamplerState *samplers[]={renderer.point.Get(),renderer.point.Get(),renderer.linear.Get()};
+        ctx->PSSetSamplers(0,3,samplers);
+        ID3D11ShaderResourceView *src[]={water.targets.coverage.srv.Get(),renderer.targets.depth.srv.Get(),water.targets.after.srv.Get()};
+        water.smooth.bind(ctx,src);
+        ctx->OMSetRenderTargets(1,f.scene.rtv.GetAddressOf(),nullptr);ctx->OMSetBlendState(water.rgb.Get(),nullptr,~0u);
+        ctx->VSSetShader(renderer.vs.Get(),nullptr,0);ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        D3D11_VIEWPORT vp{0,0,float(n),float(n),0,1};ctx->RSSetViewports(1,&vp);ctx->Draw(3,0);ctx->ClearState();
+        const int edge=f.pixel(8,8)[0],flat=f.pixel(4,12)[0],dry=f.pixel(24,24)[0];
+        printf("Water FXAA edge %d flat %d dry %d\n",edge,flat,dry);
+        check(edge>128 && edge<255 && flat==255 && dry==51,
+              "Water FXAA smooths a wet diagonal and preserves dry pixels and flat water");
+    }
     const float integrated[]={.1f,.1f,.1f,1};
     auto &volume=renderer.froxels;
     ctx->ClearRenderTargetView(volume.atlas[volume.result].rtv.Get(),integrated);
@@ -1837,8 +1878,8 @@ static void testStaticCutouts(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Conta
     D3D11_SUBRESOURCE_DATA data{vertices,0,0};
     ComPtr<ID3D11Buffer> vertex,vsConstants,psConstants;
     check(SUCCEEDED(dev->CreateBuffer(&bd,&data,&vertex)),"Static cutout triangle");
-    bd.ByteWidth=7*16; bd.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
-    float transforms[7][4]{};
+    bd.ByteWidth=8*16; bd.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
+    float transforms[8][4]{};
     for (unsigned i=0;i<4;++i) transforms[i][i]=1;
     for (unsigned i=0;i<3;++i) transforms[4+i][i]=1;
     data.pSysMem=transforms;
@@ -1858,11 +1899,16 @@ static void testStaticCutouts(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Conta
           SUCCEEDED(dev->CreateDepthStencilView(depth.Get(),nullptr,&dsv)),"Static cutout depth");
     td.BindFlags=0; td.Usage=D3D11_USAGE_STAGING; td.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
     check(SUCCEEDED(dev->CreateTexture2D(&td,nullptr,&staging)),"Static depth readback");
-    for (unsigned mode=0;mode<3;++mode) {
-        const auto *vsBytes=mode?bytes_ProjectCaster:bytes_PointProject;
-        const size_t vsSize=mode?sizeof bytes_ProjectCaster:sizeof bytes_PointProject;
-        const auto *psBytes=mode==0?bytes_PointCutout:mode==1?bytes_StaticCasterPS:bytes_StaticCasterOpaquePS;
-        const size_t psSize=mode==0?sizeof bytes_PointCutout:mode==1?sizeof bytes_StaticCasterPS:sizeof bytes_StaticCasterOpaquePS;
+    for (unsigned mode=0;mode<5;++mode) {
+        const bool point=mode==0||mode>=3;
+        const auto *vsBytes=point?bytes_PointProject:bytes_ProjectCaster;
+        const size_t vsSize=point?sizeof bytes_PointProject:sizeof bytes_ProjectCaster;
+        const auto *psBytes=mode==4?bytes_PointSolid:point?bytes_PointCutout:mode==1?bytes_StaticCasterPS:bytes_StaticCasterOpaquePS;
+        const size_t psSize=mode==4?sizeof bytes_PointSolid:point?sizeof bytes_PointCutout:mode==1?sizeof bytes_StaticCasterPS:sizeof bytes_StaticCasterOpaquePS;
+        if (mode==3) {
+            transforms[7][0]=.625f; transforms[7][1]=-.125f; transforms[7][2]=.5f; transforms[7][3]=.16f;
+            ctx->UpdateSubresource(vsConstants.Get(),0,nullptr,transforms,0,0);
+        }
         ComPtr<ID3D11VertexShader> vs; ComPtr<ID3D11PixelShader> ps; ComPtr<ID3D11InputLayout> layout;
         D3D11_INPUT_ELEMENT_DESC fields[]={{"POSITION",0,DXGI_FORMAT_R32G32B32_FLOAT,0,0,D3D11_INPUT_PER_VERTEX_DATA,0},
             {"TEXCOORD",0,DXGI_FORMAT_R32G32_FLOAT,0,12,D3D11_INPUT_PER_VERTEX_DATA,0}};
@@ -1882,7 +1928,7 @@ static void testStaticCutouts(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Conta
         D3D11_MAPPED_SUBRESOURCE map{}; check(SUCCEEDED(ctx->Map(staging.Get(),0,D3D11_MAP_READ,0,&map)),"Static cutout readback");
         auto row=reinterpret_cast<const float *>(static_cast<const uint8_t *>(map.pData)+4*map.RowPitch);
         const float left=row[2],right=row[6]; ctx->Unmap(staging.Get(),0);
-        check(left==(mode==2?.5f:1.f) && right==.5f,"Static point/directional alpha cutout and opaque depth linkage");
+        check(left==(mode==2||mode==4?.5f:1.f) && right==(mode>=3?1.f:.5f),"Point gap, alpha cutout and opaque depth linkage");
     }
     std::printf("Static caster linkage: point and directional alpha cutouts, opaque depth passed\n");
 }
@@ -1899,6 +1945,14 @@ static void testNativeLights(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx) {
     native.begin("Test");
     native.observe(rows,1,world,{});
     check(native.tracker.count==1,"Native light bank decode");
+    const auto now=GetTickCount();
+    native.tracker.publish(now);
+    native.tracker.publish(now+50);
+    check(native.tracker.outputCount==1 && !NorthlightPointShadow::eligible(native.tracker.output[0]),"Unshadowed held light");
+    native.tracker.attachedShadows=true;
+    native.tracker.publish(now+60);
+    check(native.tracker.outputCount==1 && NorthlightPointShadow::eligible(native.tracker.output[0]) &&
+          NorthlightPointShadow::attachedInner(native.tracker.output[0],40)==.01f*40,"Attached light shadow eligibility and gap");
     const auto light=NorthlightEquipmentLights::light(native.tracker.entries[0].source,1,.5f);
     float constants[256][4]{};
     std::copy_n(rows.c[0],31*4,constants[0]); constants[128][2]=37;
@@ -2495,6 +2549,44 @@ static void testHdr(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &render
     float paper=measure(1,true),ui=measure(1,false),high=measure(2,true);
     printf("scRGB readback: world white %.2f nits, UI white %.2f nits, highlight %.2f nits\n",paper,ui,high);
     check(std::abs(paper-200)<1 && std::abs(ui-120)<1 && high>paper && high<=800,"HDR reference white and headroom");
+    {
+        Hdr pq;
+        pq.settings=hdr.settings; pq.settings[ColorSpace]=1;
+        Texture output;
+        constexpr auto unorm=DXGI_FORMAT_R10G10B10A2_UNORM;
+        check(pq.init(dev) && pq.prepareHdr10(dev,8,8) && output.create(dev,8,8,unorm,unorm,{1,0},true),"HDR10 targets");
+        auto info=desc; info.Format=unorm;
+        ComPtr<ID3D11Texture2D> packed;
+        check(SUCCEEDED(dev->CreateTexture2D(&info,nullptr,&packed)),"HDR10 staging");
+        ctx->OMSetRenderTargets(1,output.rtv.GetAddressOf(),dsv.Get());
+        check(!pq.redirect(ctx,output.texture.Get(),scene.rtv.Get(),dsv.Get()) &&
+              pq.redirect(ctx,output.texture.Get(),output.rtv.Get(),dsv.Get()),"Redirect only the client back buffer");
+        ComPtr<ID3D11RenderTargetView> bound;
+        ComPtr<ID3D11DepthStencilView> z;
+        ctx->OMGetRenderTargets(1,&bound,&z);
+        check(bound==pq.canvas.rtv && z==dsv,"Keep the native depth target on the extended-range canvas");
+        ctx->ClearState();
+        const auto read=[&](float input,bool world,bool red=false) {
+            const float rgba[]={input,red?0.f:input,red?0.f:input,.375f};
+            ctx->ClearRenderTargetView(pq.canvas.rtv.Get(),rgba);
+            if (world) check(pq.process(dev,ctx,renderer,pq.canvas.rtv.Get(),true),"HDR10 world pass");
+            check(pq.process(dev,ctx,renderer,output.rtv.Get(),false),"HDR10 transfer");
+            ctx->CopyResource(packed.Get(),output.texture.Get());
+            D3D11_MAPPED_SUBRESOURCE mapped{};
+            check(SUCCEEDED(ctx->Map(packed.Get(),0,D3D11_MAP_READ,0,&mapped)),"Read packed HDR10");
+            const auto v=*static_cast<const uint32_t *>(mapped.pData);
+            ctx->Unmap(packed.Get(),0);
+            std::array<int,3> rgb={int(v&1023),int((v>>10)&1023),int((v>>20)&1023)};
+            check((v>>30)==3 && (red || (rgb[0]==rgb[1] && rgb[1]==rgb[2])),"PQ neutral axis and opaque alpha");
+            return rgb;
+        };
+        // ST 2084 at 120 and 200 nits, and the Rec. 2020 components of linear Rec. 709 red.
+        const auto hud=read(1,false),world=read(1,true),glint=read(2,true),red=read(1,false,true);
+        check(read(0,false)[0]==0 && std::abs(hud[0]-539)<=2 && std::abs(world[0]-592)<=2 &&
+              glint[0]>world[0] && glint[0]<=746 && std::abs(red[0]-491)<=2 &&
+              std::abs(red[1]-292)<=2 && std::abs(red[2]-192)<=2,"HDR10 white levels, headroom and Rec. 2020 primaries");
+        printf("HDR10 reference codes UI %d world %d highlight %d red %d/%d/%d\n",hud[0],world[0],glint[0],red[0],red[1],red[2]);
+    }
     {
         namespace Perf=NorthlightPerformance;
         Perf::Frame timing;

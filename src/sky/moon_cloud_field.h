@@ -79,4 +79,21 @@ struct Field {
         return std::exp2(-density*density*(3-2*density)*(2+6*layer[0])/std::max(direction[2],.18f));
     }
 };
+
+// Probe solves retain one projection until its footprint moves by a probe-scale distance.
+inline bool projectionModeChanged(const Field& a,const Field& b){
+    if(a.active()!=b.active())return true;
+    if(!a.active())return false;
+    return std::abs(a.layer[0]-b.layer[0])>=.005f||a.layer[1]!=b.layer[1];
+}
+inline bool projectionMoved(const Field& a,const Field& b){
+    if(!a.active()||!b.active())return false;
+    const float dx=std::remainder(a.layer[2]-b.layer[2],1.f),dy=std::remainder(a.layer[3]-b.layer[3],1.f);
+    if(std::hypot(dx,dy)*TileYards>=3.f)return true;
+    const auto close3=[](const float* p,const float* q,float tol){
+        const float d0=p[0]-q[0],d1=p[1]-q[1],d2=p[2]-q[2];
+        return d0*d0+d1*d1+d2*d2<=tol*tol;
+    };
+    return !close3(a.moon,b.moon,.002f)||!close3(a.sun,b.sun,.002f);
+}
 }

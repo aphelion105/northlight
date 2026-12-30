@@ -6,13 +6,14 @@
 #include "ActorAlphaFine.h"
 #include "ActorAlphaPoint.h"
 #include "ActorAlphaDepth.h"
+#include "detail_shadow_policy.h"
 #include "GrassShadow.h"
 #include "GrassShadowCutout.h"
 #include "ActorMin4.h"
 #include "MergeCasters.h"
 #include "actor_shadow_map.h"
 #include "actor_shadow_bias.h"
-#include "point_light_shadow.h"
+#include "point_shadow_schedule.h"
 #include "static_shadow_scene.h"
 #include "shadow_pivot.h"
 #include "actor_draw_policy.h"
@@ -78,7 +79,8 @@ inline bool worldSurfaceDraw(ID3D11DeviceContext *ctx,ID3D11RenderTargetView *co
         if (!singleTarget) return false;
         const auto rt=actorBlend(ctx);
         const bool grassFade=grassBlended && rt.BlendEnable && (rt.RenderTargetWriteMask&7) &&
-            rt.SrcBlend==D3D11_BLEND_SRC_ALPHA && rt.DestBlend==D3D11_BLEND_INV_SRC_ALPHA && rt.BlendOp==D3D11_BLEND_OP_ADD;
+            NorthlightDetailShadow::straightAlpha(true,rt.SrcBlend==D3D11_BLEND_SRC_ALPHA,
+                rt.DestBlend==D3D11_BLEND_INV_SRC_ALPHA,rt.BlendOp==D3D11_BLEND_OP_ADD);
         if (grassBlended) *grassBlended=grassFade;
         if (additive) {
             if (!rt.BlendEnable || !(rt.RenderTargetWriteMask&7) || rt.BlendOp!=D3D11_BLEND_OP_ADD ||
@@ -132,6 +134,7 @@ struct ActorDrawState {
 
 struct ActorCasters {
     float radius=40;
+    unsigned attachedShadowInner=0;
     ComPtr<ID3D11GeometryShader> project,fineProject,pointProject,alphaProject,alphaFine,alphaPoint;
     ComPtr<ID3D11PixelShader> alphaDepth;
     ComPtr<ID3D11PixelShader> merge,min4,grassBlend,grassCutout;
@@ -159,7 +162,8 @@ struct ActorCasters {
     struct CubeLight {
         static constexpr unsigned MaxCorners=16;
         float lamp[4]{},lower[4]{},upper[4]{},corners[MaxCorners][4]{};
-        void set(const NorthlightLocalLights::Light &light,const StaticShadow::Snapshot *scene) {
+        void set(const NorthlightLocalLights::Light &light,const StaticShadow::Snapshot *scene,unsigned gap=0) {
+            upper[3]=NorthlightPointShadow::attachedInner(light,gap);
             lower[3]=0;
             std::copy_n(light.position,3,lamp);
             lamp[3]=light.attenuationEnd;
@@ -217,14 +221,14 @@ struct ActorCasters {
         return SUCCEEDED(d->CreateTexture2D(&desc,nullptr,&texture)) && SUCCEEDED(d->CreateDepthStencilView(texture.Get(),&dv,&map.depth)) &&
             SUCCEEDED(d->CreateShaderResourceView(texture.Get(),&sv,&map.view));
     }
-    bool init(ID3D11Device *d,bool detail=true,bool points=true) {
+    bool init(ID3D11Device *d,bool detail=true,bool points=true,bool directional=true) {
         D3D11_BUFFER_DESC cb{}; cb.ByteWidth=14*16; cb.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
         D3D11_RASTERIZER_DESC rs{}; rs.CullMode=D3D11_CULL_NONE; rs.FillMode=D3D11_FILL_SOLID; rs.DepthClipEnable=TRUE;
         if (FAILED(d->CreateRasterizerState(&rs,&raster))) return false;
         rs.SlopeScaledDepthBias=NorthlightActorShadowMap::slopeBias(false);
-        if (FAILED(d->CreateRasterizerState(&rs,&nearRaster))) return false;
+        if (directional && FAILED(d->CreateRasterizerState(&rs,&nearRaster))) return false;
         rs.SlopeScaledDepthBias=NorthlightActorShadowMap::slopeBias(true);
-        if (detail && SUCCEEDED(d->CreateRasterizerState(&rs,&fineRaster)) && initMap(d,fineMap) && mid.create(d,256,256,DXGI_FORMAT_R32_FLOAT,DXGI_FORMAT_R32_FLOAT,{1,0},true) &&
+        if (directional && detail && SUCCEEDED(d->CreateRasterizerState(&rs,&fineRaster)) && initMap(d,fineMap) && mid.create(d,256,256,DXGI_FORMAT_R32_FLOAT,DXGI_FORMAT_R32_FLOAT,{1,0},true) &&
             tiles.create(d,64,64,DXGI_FORMAT_R32_FLOAT,DXGI_FORMAT_R32_FLOAT,{1,0},true) &&
             SUCCEEDED(d->CreatePixelShader(bytes_ActorMin4,sizeof bytes_ActorMin4,nullptr,&min4)))
             d->CreateGeometryShader(bytes_ActorFineProject,sizeof bytes_ActorFineProject,nullptr,&fineProject);
@@ -235,7 +239,9 @@ struct ActorCasters {
             d->CreateGeometryShader(bytes_ActorAlphaPoint,sizeof bytes_ActorAlphaPoint,nullptr,&alphaPoint);
         d->CreatePixelShader(bytes_GrassShadow,sizeof bytes_GrassShadow,nullptr,&grassBlend);
         d->CreatePixelShader(bytes_GrassShadowCutout,sizeof bytes_GrassShadowCutout,nullptr,&grassCutout);
-        return initMap(d,nearMap) && SUCCEEDED(d->CreateBuffer(&cb,nullptr,&camera)) &&
+        if (FAILED(d->CreateBuffer(&cb,nullptr,&camera))) return false;
+        if (!directional) return pointProject!=nullptr;
+        return initMap(d,nearMap) &&
             SUCCEEDED(d->CreateGeometryShader(bytes_ActorProject,sizeof bytes_ActorProject,nullptr,&project)) &&
             SUCCEEDED(d->CreatePixelShader(bytes_MergeCasters,sizeof bytes_MergeCasters,nullptr,&merge)) &&
             combined.create(d,1024,1024,DXGI_FORMAT_R32_FLOAT,DXGI_FORMAT_R32_FLOAT,{1,0},true);
@@ -281,8 +287,11 @@ struct ActorCasters {
         float transform[14][4]{};
         std::memcpy(transform,rows[3],64);
         const Vec3 center=cascadeCenter?Vec3(cascadeCenter[0],cascadeCenter[1],cascadeCenter[2]):eye;
-        NorthlightWorldMath::shadowMatrix(center,sun,NorthlightShadowCascades::NearRadius,transform[4]);
-        std::memcpy(nearProjection,transform[4],sizeof nearProjection);
+        if (nearMap.depth) {
+            NorthlightWorldMath::shadowMatrix(center,sun,NorthlightShadowCascades::NearRadius,transform[4]);
+            std::memcpy(nearProjection,transform[4],sizeof nearProjection);
+            ctx->ClearDepthStencilView(nearMap.depth.Get(),D3D11_CLEAR_DEPTH,1,0);
+        }
         const UINT w=UINT(rows[33][2]),h=UINT(rows[33][3]);
         if (fineProject && w && h && (w!=visibilityWidth || h!=visibilityHeight)) {
             ComPtr<ID3D11Device> dev; ctx->GetDevice(&dev);
@@ -308,7 +317,6 @@ struct ActorCasters {
         } else if (fineOutput) fineOutput[4][0]=0;
         std::copy_n(rows[1],3,transform[12]); transform[12][3]=radius;
         ctx->UpdateSubresource(camera.Get(),0,nullptr,transform,0,0);
-        ctx->ClearDepthStencilView(nearMap.depth.Get(),D3D11_CLEAR_DEPTH,1,0);
         bool hadFog[2];
         for (unsigned i=0;i<2;++i) {hadFog[i]=fogCasters[i].active;fogCasters[i].active=false;}
         if (fog && fineProject) for (unsigned i=0;i<fog->count;++i) {
@@ -352,7 +360,7 @@ struct ActorCasters {
             CubeLight lamps[AlphaGroupSize]{};
             const auto count=std::min(AlphaGroupSize,cubeCount-base);
             for (unsigned j=0;j<count;++j) {
-                lamps[j].set(capturedLights[base+j],scene);
+                lamps[j].set(capturedLights[base+j],scene,attachedShadowInner);
             }
             if (!alphaGroups.empty())
                 ctx->UpdateSubresource(alphaGroups[base/AlphaGroupSize].constants.Get(),0,nullptr,lamps,0,0);
@@ -459,17 +467,21 @@ struct ActorCasters {
         if (first) begin(ctx,rows,map,direction,lights,picks,cascadeCenter,fog,primary?rows+68:nullptr,scene);
         const bool compact=batch.selectCoverage(*this);
         auto *fine=compact?alphaFine.Get():fineProject.Get();
-        ctx->OMSetRenderTargets(0,nullptr,nearMap.depth.Get());
-        ctx->GSSetShader(compact?alphaProject.Get():project.Get(),nullptr,0); ctx->GSSetConstantBuffers(0,1,camera.GetAddressOf());
+        ctx->GSSetConstantBuffers(0,1,camera.GetAddressOf());
         D3D11_VIEWPORT viewport{0,0,1024,1024,0,1};
-        ctx->RSSetState(batch.state.grass?raster.Get():nearRaster.Get()); ctx->RSSetViewports(1,&viewport);
-        draw.submit(ctx);
+        if (nearMap.depth) {
+            ctx->OMSetRenderTargets(0,nullptr,nearMap.depth.Get());
+            ctx->GSSetShader(compact?alphaProject.Get():project.Get(),nullptr,0);
+            ctx->RSSetState(batch.state.grass?raster.Get():nearRaster.Get()); ctx->RSSetViewports(1,&viewport);
+            draw.submit(ctx);
+        }
         if (fineActive) {
             if (!batch.state.grass) ctx->RSSetState(fineRaster.Get());
             ctx->OMSetRenderTargets(0,nullptr,fineMap.depth.Get()); ctx->GSSetShader(fine,nullptr,0);
             draw.submit(ctx);
         }
-        if (!batch.state.grass && (cubeCount || fogCasters[0].active || fogCasters[1].active)) ctx->RSSetState(raster.Get());
+        if ((!batch.state.grass || !nearMap.depth) && (cubeCount || fogCasters[0].active || fogCasters[1].active))
+            ctx->RSSetState(raster.Get());
         if (fogCasters[0].active || fogCasters[1].active) {
             ctx->GSSetShader(fine,nullptr,0);
             for (auto &caster:fogCasters) if (caster.active) {

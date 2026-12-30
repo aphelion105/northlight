@@ -41,21 +41,24 @@ console.
 Enable Windows HDR on the monitor that contains the game window. Set
 `ExperimentalHDR=1` under `[Renderer]` in `northlight-renderer.ini` and use
 the native Vulkan presentation path described above. Restart after changing
-the output mode. HDR does not require the evidence switch. Look for
-`HDR WSI scRGB active`, a successful `WSI first present` with `scrgb=1`
-and `HDR stock world` with `storage=fp16` in the layer log. An advertised
-format alone does not establish that Windows HDR is active.
+the output mode. HDR does not require the evidence switch. Under the same
+section set `HDRColorSpace=0` for scRGB or `1` for HDR10. Check the layer
+log for `HDR WSI scRGB active` or `HDR WSI HDR10 active`, a successful
+`WSI first present` with `scrgb=1` or `hdr10=1`, and `HDR stock world`
+with `storage=fp16`. An advertised format alone cannot confirm HDR output.
 
 The layer keeps the app's single-layer UNORM image format and gives it one
-proxy per swapchain image. The real surface must advertise FP16 extended
-linear sRGB. Unsupported surfaces retain the original output. Multiple
+proxy per swapchain image. HDR10 needs a packed 10-bit ST 2084 surface.
+The layer tries FP16 extended linear sRGB when HDR10 is unavailable.
+Unsupported surfaces retain the original output. Multiple
 graphics queues require one graphics family and timeline semaphore support.
 For a batch, the current swapchain's presentation result controls exposure.
 A retired swapchain cannot invalidate a successful current presentation.
 If a conversion aborts the batch, discard the participating current capture.
 Only the aggregate result goes back as the return value.
-The layer presents scRGB only. HDR10 output and in-game calibration patterns
-are unavailable here.
+Calibration patches use absolute luminance after composition of the interface.
+The final shader applies the display transfer once, including Rec. 2020
+conversion and PQ encoding for HDR10.
 
 For a recognised world pass the layer renders visible native surfaces again
 with the stock depth test set to equal. It keeps both the reference colour
@@ -109,7 +112,8 @@ proxy, through the same settings service, and no longer from `northlight.debug.i
   Fog and atmosphere (World Fog, regional fog, fog clouds,
   god rays, lamp and equipment fog, spell fog), Directional shadows (only while the
   game’s shadow quality is 0), Local lights, GI, Screen weather and Tideglass. The
-  remaining gated effects include WMO cavity and terrain weather.
+  remaining gated effects include full material relief, foliage, surface highlights,
+  terrain weather and quest-marker protection.
   A gated effect stays off whatever the files say until its family is accepted
   in the [parity tracker](x64-vulkan-parity.md). To test one before then, set
   `NORTHLIGHT_VKLAYER_EVIDENCE=1` for every family, or a comma-separated list
@@ -135,7 +139,7 @@ proxy, through the same settings service, and no longer from `northlight.debug.i
   Ctrl+Shift+F12 cycles the layer debug view. Ctrl+Shift+F9 still requests a
   capture. The panel is drawn just before present, on 8-bit UNORM and sRGB
   swapchains (`B8G8R8A8` or `R8G8B8A8` with `VK_COLOR_SPACE_SRGB_NONLINEAR_KHR`);
-  the HDR path draws the panel on its 8-bit proxy before scRGB conversion.
+  the HDR path draws the panel on its 8-bit proxy before the final display conversion.
 - **`GpuBudgetMs`.** The layer bounds its own passes with the D3D9 budget
   controller. Tideglass reflections trace at 75% resolution or less at level 2,
   and 50% or less at level 3. Level 3 also marches the atmosphere volume in 40
@@ -281,6 +285,14 @@ Working:
   stock Vulkan instance and each swapchain's first successful Present. The
   `scrgb` field requires both an FP16 image format and extended linear sRGB
   colour space. The log reports the physical swapchain after HDR negotiation.
+- **Materials preview.** Set `NORTHLIGHT_VKLAYER_EVIDENCE=Materials` before
+  launching the game. Terrain, WMO, DetailDoodad and M2 use the same relief
+  and canopy shaders as the source-linked client. The layer verifies the
+  sampled texture, draw record, UVs and render target before replacing a draw.
+  Enable `AutoBump` and choose normals, parallax or displacement per family.
+  Restart after changing geometry modes. Missing tessellation support leaves
+  the original geometry in place. The same preview protects recognised
+  quest markers with `NameMask=1`. A matching glow texture alone is insufficient.
 - **Wall displacement.** Ctrl+Shift+F10 leaves startup-created wall pipelines active.
   Set `Effects = 1`, `AutoBump = 1` and `AutoBumpWalls = 3`
   and restart the game. The layer subdivides compatible opaque WMO surfaces
@@ -455,8 +467,10 @@ Working:
   An inline draw can fold fog only after publishing the current curve to
   valid storage. A failed publication leaves the native draw in place.
   The early curve admits only a published terrain field and never starts its build, so `SPELLFOG early curve skipped: current terrain field unavailable` logs once per device, on the first frames after a map load, teleport or move beyond twice the refresh distance, until the worker finishes (about 60 ms in a Kalimdor load). Each skip reason logs once.
-- **Fog gaps.** Backdrop fog (character and menu) has no layer path. The layer differs from D3D9 in the ways the
-  Notes column of the [parity tracker](x64-vulkan-parity.md) states.
+- **Backdrop lighting.** A verified character selection scene can use fog, sky,
+  directional shadows, probe GI, AO and bloom with precipitation off. The
+  captured bind pose uses the first bone for placement. It can miss animated
+  geometry and does not provide per-lamp shadow correction.
 - **NightBrightness.** The selected native or Forever solar orbit ramps in the
   shared ambient lift (`renderAmbient`) at dusk. Half-resolution world normals come
   from the captured depth. `NightBrightness` sets the strength; the pass treats sky,
@@ -630,6 +644,11 @@ Working:
   its terrain field. `LocalLightLimit` bounds both the surface and volume (equipment fog keeps a cap of 64)
   paths. The half-resolution pass clips light at opaque depth. The composite
   preserves protected water, transparent effects and the destination alpha.
+- **Particle lights.** With `LocalLights` and `EquipmentLights` on, the
+  layer recognises world emitters in `northlight-emission.bin`. It replays
+  supported draws with native coverage and polls the resulting 160 × 90
+  image asynchronously. Sky flashes use a separate path. A light outside
+  the sampled frame has no new observation.
 - **Stock M2 point lights in fog.** Set `EquipmentLights = 1` (with `LocalLights` and `WorldFog`) to
   scatter one point light from the current opaque world draw in the same
   atmosphere as the catalogue lamps. The stock layer reads every point light of
@@ -656,7 +675,9 @@ Working:
   teardown waits for all outstanding tasks.
   With `ActorShadows`, compatible M2 draws also cast from lamps, in up to 48 cube
   faces per frame. Models placed in the static crop are left out, so a lantern
-  cannot block its own lamp. Static casters have no alpha test.
+  cannot block its own lamp. Static cutouts share the directional coverage
+  atlas. Eligible grass uses the native texture and distance fade, with
+  priority given to models on already scheduled lamp faces.
   Opaque M2 batches are GPU-culled by default: at record time their count is zero
   and their commands are unwritten. `readCulledDraws` reads the client's
   `GpuCullItem` list instead; an item with `indexCount` 0 is free, its other

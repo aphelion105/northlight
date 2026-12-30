@@ -1,99 +1,110 @@
 #pragma once
-#include "../gi/world_gi.h"
-#include <future>
-#include <unordered_map>
+#include "../water/water_mirror_ships.h"
+#include "tideglass_x64_objects.h"
 
 namespace nl11 {
 struct WaterMirrorScene {
     using BVH=NorthlightGI::BVH;
-    struct Material {
-        NorthlightGI::Vec3 albedo;
-        float cutoff;
-        unsigned offset,width,height,address;
-        NorthlightGI::Vec3 room;
-    };
-    struct Data {
-        std::vector<BVH::RayNode> nodes;
-        std::vector<NorthlightGI::WorldTriangle> triangles;
-        std::vector<NorthlightGI::WorldVertex> vertices;
-        std::vector<Material> materials;
-        std::vector<uint32_t> texels{0xffffffff};
-    };
+    using Data=NorthlightWaterMirror::Packed;
     std::shared_ptr<const BVH> submitted;
     std::future<Data> pending;
-    ComPtr<ID3D11ShaderResourceView> buffers[5];
+    ComPtr<ID3D11ShaderResourceView> view;
     unsigned nodes=0;
+    bool submittedDetails=false;
     ULONGLONG retryAt=0;
 
     void reset() {
-        submitted.reset(); nodes=0; retryAt=0;
-        for (auto &view:buffers) view.Reset();
+        submitted.reset(); nodes=0; retryAt=0; view.Reset();
     }
 
-    static Data pack(std::shared_ptr<const BVH> tree) {
+    static Data pack(std::shared_ptr<const BVH> tree,const NorthlightWaterMirror::Selection *select=nullptr) {
         SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_BELOW_NORMAL);
-        Data data;
-        const auto &scene=tree->scene();
-        std::vector<uint32_t> order;
-        tree->exportRayTree(data.nodes,order);
-        data.triangles.reserve(order.size());
-        for (auto i:order) data.triangles.push_back(scene.triangles[i]);
-        data.vertices.assign(scene.vertices.begin(),scene.vertices.end());
-        std::unordered_map<const uint8_t*,unsigned> offsets;
-        for (size_t i=0;i<scene.materials.size();++i) {
-            const auto &m=tree->material(i);
-            Material mat{m.albedo,m.alphaCutoff,0,1,1,m.addressU|(m.addressV<<4),m.roomDiffuse};
-            const auto bytes=m.texels();
-            if (m.width && m.height && bytes.size()==uint64_t(m.width)*m.height*4) {
-                mat.width=m.width; mat.height=m.height;
-                auto result=offsets.emplace(bytes.data(),unsigned(data.texels.size()));
-                mat.offset=result.first->second;
-                if (result.second) {
-                    data.texels.resize(data.texels.size()+bytes.size()/4);
-                    std::memcpy(data.texels.data()+mat.offset,bytes.data(),bytes.size());
-                }
-            }
-            data.materials.push_back(mat);
-        }
-        return data;
+        return NorthlightWaterMirror::pack(*tree,true,4ull<<D3D11_REQ_BUFFER_RESOURCE_TEXEL_COUNT_2_TO_EXP,select);
     }
 
-    template<class T> static bool upload(ID3D11Device *d,const std::vector<T> &values,ComPtr<ID3D11ShaderResourceView> &result) {
-        if (values.empty() || values.size()>UINT_MAX/sizeof(T)) return false;
+    static bool upload(ID3D11Device *d,const Data &data,ComPtr<ID3D11ShaderResourceView> &result) {
+        if (data.words.empty() || data.words.size()>UINT_MAX/4) return false;
         D3D11_BUFFER_DESC b{};
-        b.ByteWidth=UINT(values.size()*sizeof(T)); b.StructureByteStride=sizeof(T);
-        b.MiscFlags=D3D11_RESOURCE_MISC_BUFFER_STRUCTURED; b.Usage=D3D11_USAGE_IMMUTABLE; b.BindFlags=D3D11_BIND_SHADER_RESOURCE;
-        D3D11_SUBRESOURCE_DATA init{values.data(),0,0};
+        b.ByteWidth=UINT(data.words.size()*4);
+        b.MiscFlags=D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS;
+        b.Usage=D3D11_USAGE_IMMUTABLE; b.BindFlags=D3D11_BIND_SHADER_RESOURCE;
+        D3D11_SUBRESOURCE_DATA init{data.words.data(),0,0};
+        D3D11_SHADER_RESOURCE_VIEW_DESC raw{};
+        raw.Format=DXGI_FORMAT_R32_TYPELESS; raw.ViewDimension=D3D11_SRV_DIMENSION_BUFFEREX;
+        raw.BufferEx.NumElements=UINT(data.words.size()); raw.BufferEx.Flags=D3D11_BUFFEREX_SRV_FLAG_RAW;
         ComPtr<ID3D11Buffer> buffer;
-        return SUCCEEDED(d->CreateBuffer(&b,&init,&buffer)) && SUCCEEDED(d->CreateShaderResourceView(buffer.Get(),nullptr,&result));
+        return SUCCEEDED(d->CreateBuffer(&b,&init,&buffer)) && SUCCEEDED(d->CreateShaderResourceView(buffer.Get(),&raw,&result));
     }
-    bool acquire(ID3D11Device *d,const std::shared_ptr<const BVH> &scene) {
+    bool acquire(ID3D11Device *d,const std::shared_ptr<const BVH> &scene,const float *eye=nullptr,bool details=false) {
+        const bool current=scene==submitted && details==submittedDetails;
         if (pending.valid() && pending.wait_for(std::chrono::seconds(0))==std::future_status::ready) {
             try {
                 auto data=pending.get();
-                if (scene==submitted && scene) {
-                    ComPtr<ID3D11ShaderResourceView> next[5];
-                    if (upload(d,data.nodes,next[0]) && upload(d,data.triangles,next[1]) && upload(d,data.vertices,next[2]) &&
-                        upload(d,data.materials,next[3]) && upload(d,data.texels,next[4])) {
-                        std::move(std::begin(next),std::end(next),buffers);
-                        nodes=UINT(data.nodes.size());
-                    }
+                if (current && scene) {
+                    if (upload(d,data,view)) nodes=data.nodes;
                 }
             } catch (const std::exception &) {}
             if (!nodes) retryAt=GetTickCount64()+5000;
         }
-        if (scene!=submitted || (!nodes && GetTickCount64()>=retryAt)) {
+        if (!current || (!nodes && GetTickCount64()>=retryAt)) {
             nodes=0;
             if (!pending.valid()) {
-                for (auto &view:buffers) view.Reset();
-                submitted=scene;
+                view.Reset();
+                submitted=scene; submittedDetails=details;
                 if (scene) {
-                    try { pending=std::async(std::launch::async,pack,scene); }
+                    try {
+                        NorthlightWaterMirror::Selection selection{};
+                        if (eye) selection={{eye[0],eye[1],eye[2]},details};
+                        pending=std::async(std::launch::async,[scene,selection,filter=eye!=nullptr]{
+                            return pack(scene,filter?&selection:nullptr);
+                        });
+                    }
                     catch (const std::system_error &) { retryAt=GetTickCount64()+5000; }
                 }
             }
         }
         return nodes && scene==submitted;
+    }
+};
+
+// The addon attaches on the client thread. Later render calls can run on a worker.
+inline uintptr_t waterClientThread=0;
+struct WaterShips {
+    using Data=NorthlightWaterMirror::Packed;
+    struct GpuModels { ComPtr<ID3D11ShaderResourceView> view; };
+    NorthlightWaterShips::ModelCache<Data,GpuModels> models;
+    std::filesystem::path cache;
+    NorthlightTideglassX64::Transports routes;
+    NorthlightTideglassX64::KnownTransports known;
+    ReflectionObject objects[kMaxReflectionObjects]{};
+    unsigned count=0;
+
+    void reset() {
+        routes.reset(); known={}; count=0; models.release();
+    }
+
+    void observe(uintptr_t base,const NorthlightTideglassX64::WaterLayout &layout,
+                 NorthlightTideglassX64::Inputs &input,const float *eye) {
+        if (layout.objects && waterClientThread)
+            readKnown(base,layout,waterClientThread,known,[&](float (&xy)[2]){std::copy_n(eye,2,xy);return true;},input);
+        count=routes.select(input,GetTickCount(),eye,objects);
+        NorthlightWaterShips::nearestFirst(objects,count,eye);
+    }
+
+    ID3D11ShaderResourceView *bind(ID3D11Device *device,const float *eye,float (*rows)[4]) {
+        using namespace NorthlightWaterShips;
+        const auto start=[&](const DisplaySlots &slots,std::shared_ptr<std::atomic<bool>> cancel){
+            return std::async(std::launch::async,[root=cache,slots,cancel]{
+                SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_BELOW_NORMAL);
+                return build<Data>(root,slots,ModelBudget,2*ModelBudget,*cancel,[](uint32_t,const char *){});
+            });
+        };
+        models.update(objects,count,eye,GetTickCount64(),start,[&](const Data &data){
+            auto gpu=std::make_shared<GpuModels>();
+            if (!WaterMirrorScene::upload(device,data,gpu->view)) gpu.reset();
+            return gpu;
+        });
+        return models.pose(objects,count,rows)?models.active->view.Get():nullptr;
     }
 };
 }

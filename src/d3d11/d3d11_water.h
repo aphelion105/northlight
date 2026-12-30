@@ -28,6 +28,7 @@
 #include "d3d11_liquid_surface.h"
 #include "WaterMirror.h"
 #include "WaterMirrorShore.h"
+#include "WaterSmooth.h"
 #include "RegionalSlime.h"
 #include "d3d11_water_styles.h"
 #include "../sky/celestial_context.h"
@@ -96,7 +97,7 @@ struct LiquidTargets {
 
 struct Water {
     WaterProgram detail,surface,fine,underwater,mirror,skyMemory,skyExtend,slimeFine;
-    WaterProgram mirrorShore;
+    WaterProgram mirrorShore,smooth;
     Pass fogSurface;
     WaterRefraction refraction;
     WaterWaves waves;
@@ -115,6 +116,7 @@ struct Water {
     Texture skyHistory[2];
     int skyRead=-1;
     WaterMirrorScene scenery,actors;
+    WaterShips ships;
     ComPtr<ID3D11Query> mirrorQuery;
     UINT64 mirrorHits=0;
     bool mirrorPending=false,mirroredFrame=false;
@@ -189,11 +191,13 @@ struct Water {
         refraction.init(device);
         underside.init(device);
         mirrorShore.init(device,bytes_WaterMirrorShore);
+        if (!smooth.init(device,bytes_WaterSmooth)) return false;
         fogSurface.create(device,bytes_WaterFogSurface);
         fine.init(device,bytes_TideglassFine);slimeFine.init(device,bytes_TideglassSlimeFine);
         slimeProgram.init(device,bytes_TideglassSlime);
         lavaProgram.init(device,bytes_TideglassLava);
         const auto root=std::filesystem::path(config).parent_path();
+        ships.cache=root/"world-cache";
         liquids.open(root/"northlight-liquids-d3d11.bin");
         styles.open(root/"northlight-liquid-styles-d3d11.bin");
         regionalSlime.init(device,bytes_RegionalSlime);
@@ -227,15 +231,16 @@ struct Water {
     void observe(const char *world,const float *eye) {
         causticMaps[0].Reset();causticMaps[1].Reset();causticActor.Reset();
         using namespace NorthlightTideglassX64;
-        if (map!=world) { wakes.reset(); contacts.reset();splashes.packets.clear(); scenery.reset(); actors.reset(); skyRead=-1; air.capturedAt=0; lastWaterDraw=0; map=world; }
+        if (map!=world) { wakes.reset(); contacts.reset();splashes.packets.clear(); scenery.reset(); actors.reset(); ships.reset(); skyRead=-1; air.capturedAt=0; lastWaterDraw=0; map=world; }
         const auto now=GetTickCount64();
         splashes.expire(now*.001);
         if (lastWaterDraw && now-lastWaterDraw>5000) {
-            scenery.reset();actors.reset();contacts.reset();splashes.rings={};skyRead=-1;lastWaterDraw=0;
+            scenery.reset();actors.reset();ships.reset();contacts.reset();splashes.rings={};skyRead=-1;lastWaterDraw=0;
         }
         // An old region may finish packing after the camera leaves the water.
         if (!scenery.submitted && scenery.pending.valid() && scenery.pending.wait_for(std::chrono::seconds(0))==std::future_status::ready)
             scenery.pending={};
+        ships.count=0;
         transport.boatCount=0; cameraDepth=0; cameraKind=WaterHostLiquidUnknown;regionalStyle=false;
         if (!settings.Get().enable) return;
         float archiveDepth=0;
@@ -258,6 +263,9 @@ struct Water {
                 std::copy_n(eye,3,transport.cameraPosition);
                 wakes.sample(input,GetTickCount(),transport);
             }
+            const auto &cfg=settings.Get();
+            if (wantsMirror() || (cfg.underwater && cfg.underwaterScenery && cfg.screenReflections))
+                ships.observe(base,layout,input,eye);
         }
         if (regionalStyle && cameraKind==WaterHostLiquidWater && cameraDepth>0 && archiveKind==WaterHostLiquidWater) {
             const auto bath=liquids.window.sample(eye[0],eye[1],eye[2],true);
@@ -399,7 +407,7 @@ struct Water {
         const bool underMirror=under && cfg.underwaterScenery && cfg.screenReflections &&
             (slime?underside.slimeMirror.shader!=nullptr:(sharedFoam && underside.waterMirror.shader)) &&
             underside.prepare(dev,targets.w,targets.h,cfg.reflectionResolution);
-        const bool cached=(reflect || underMirror) && scenery.acquire(dev,geometry);
+        const bool cached=(reflect || underMirror) && scenery.acquire(dev,geometry,world[6],cfg.reflectionSceneryDetails);
         const bool animated=(reflect || underMirror) && actors.acquire(dev,moving);
         const bool regular=!magma && !slime;
         const bool shadeBase=!regular || cfg.surface;
@@ -423,8 +431,9 @@ struct Water {
         c[12][3]=c[13][3]=1;colorRow(14,world[26],1);
         const auto [start,end]=NorthlightWater::fogRange(world[25][0],world[25][1],f);
         const bool froxelFog=renderer.froxelFogRendered && renderer.froxels.valid;
-        const bool hostFog=regular && !under && shadeBase &&
-            !cfg.reflectionView && !cfg.reflectionDebug && !cfg.refractionDebug && !cfg.seabedDebug &&
+        const bool paintWater=regular && !under && shadeBase && hasSurface &&
+            !cfg.reflectionView && !cfg.reflectionDebug && !cfg.refractionDebug && !cfg.seabedDebug;
+        const bool hostFog=paintWater &&
             renderer.fogRendered && (froxelFog || !renderer.waterMarch.steps.empty()) &&
             renderer.waterFogScene && fogSurface.shader && targets.prepareFog(dev,renderer.waterMarch.spatial);
         // A world volume retaining the distance segment uses the observed sky.
@@ -494,7 +503,9 @@ struct Water {
             set(81,light.angularRadius,rayStep,0,float(cfg.waterHorizonBlend));
             for (int i=0;i<6;++i) colorRow(82+i,skyPalette[i],1);
         }
+        ID3D11ShaderResourceView *shipModels=nullptr;
         if (reflect || underMirror) {
+            shipModels=ships.bind(dev,world[6],c+102);
             using Reach=water::world::OwnedWorldRegion;
             const auto distance=cfg.reflectionDistance;
             set(100,cached?float(scenery.nodes):0,distance==water::ReflectionDistance::Far?Reach::ExtendedWaterReach:
@@ -594,9 +605,8 @@ struct Water {
             }
         }
         if (reflect || underMirror) {
-            ID3D11ShaderResourceView *sceneViews[10];
-            for (unsigned i=0;i<5;++i) {sceneViews[i]=scenery.buffers[i].Get();sceneViews[5+i]=actors.buffers[i].Get();}
-            ctx->PSSetShaderResources(20,10,sceneViews);
+            ID3D11ShaderResourceView *sceneViews[]={cached?scenery.view.Get():nullptr,animated?actors.view.Get():nullptr,shipModels};
+            ctx->PSSetShaderResources(20,UINT(std::size(sceneViews)),sceneViews);
         }
         if (under) {
             timing.next(CostFamily::Tideglass,"Underwater shading and scenery");
@@ -765,9 +775,35 @@ struct Water {
             fogSurface.draw(ctx,ms?targets.after.rtv.Get():color,targets.w,targets.h,nullptr,waterDepth,nullptr);
             foggedSurface=true;
         }
+        auto *painted=hostFog?&targets.after:&targets.shaded;
+        if (paintWater && cfg.antiAliasing) {
+            timing.next(CostFamily::Tideglass,"Water edge smoothing");
+            // Fog can leave the shaded surface bound as a texture. Reuse the two
+            // single-sample targets, then restore exact sample coverage below.
+            ctx->OMSetRenderTargets(0,nullptr,nullptr);
+            ID3D11ShaderResourceView *empty[38]{};
+            ctx->PSSetShaderResources(0,UINT(std::size(empty)),empty);
+            auto *next=hostFog?&targets.shaded:&targets.after;
+            if (!ms) {
+                copyColor(ctx,color,targets.after);
+                painted=&targets.after;
+            }
+            c[101][2]=float(ms);
+            ctx->UpdateSubresource(renderer.constants.Get(),0,nullptr,c,0,0);
+            ctx->PSSetConstantBuffers(0,1,renderer.constants.GetAddressOf());
+            ctx->PSSetSamplers(0,3,samplers);
+            ctx->RSSetViewports(1,&vp);
+            ID3D11ShaderResourceView *source[]={waterDepth,inputs[1],painted->srv.Get()};
+            smooth.bind(ctx,source);
+            auto *target=ms?next->rtv.Get():color;
+            ctx->OMSetBlendState(rgb.Get(),nullptr,~0u);
+            ctx->OMSetRenderTargets(1,&target,nullptr);
+            ctx->Draw(3,0);
+            painted=next;
+        }
         if (ms) {
             ctx->OMSetRenderTargets(1,&color,nullptr);
-            ID3D11ShaderResourceView *coverage[]={hostFog?targets.after.srv.Get():targets.shaded.srv.Get(),targets.coverage.srv.Get(),renderer.targets.depth.srv.Get()};
+            ID3D11ShaderResourceView *coverage[]={painted->srv.Get(),targets.coverage.srv.Get(),renderer.targets.depth.srv.Get()};
             ctx->PSSetShaderResources(2,3,coverage); ctx->PSSetShader(samples.Get(),nullptr,0); ctx->Draw(3,0);
         }
         if (!under && regular && hasSurface && shadeBase && groundReady && shoreline.captured &&

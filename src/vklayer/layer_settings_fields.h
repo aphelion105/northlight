@@ -26,7 +26,7 @@ inline const std::map<std::string, nlvk::Family>& gated() {
     using F = nlvk::Family;
     static const std::map<std::string, F> keys = {
         {"SkyClouds", F::Sky}, {"SkyCloudCoverage", F::Sky}, {"CelestialEffects", F::Sky}, {"CelestialStyle", F::Sky}, {"AuroraStrength", F::Sky},
-        {"WorldShadows", F::Shadows}, {"ContactShadows", F::Shadows}, {"ShadowStrength", F::Shadows}, {"ShadowSoftness", F::Shadows}, {"ShadowContactRadius", F::Shadows}, {"ActorShadows", F::Shadows},
+        {"WorldShadows", F::Shadows}, {"ContactShadows", F::Shadows}, {"ShadowStrength", F::Shadows}, {"ShadowSoftness", F::Shadows}, {"ShadowContactRadius", F::Shadows}, {"ActorShadows", F::Shadows}, {"GrassShadows", F::Shadows},
         {"ShadowProvider", F::Shadows}, {"SoftShadows", F::Shadows}, {"ShadowDirectionSteps", F::Shadows}, {"StaticCacheSlices", F::Shadows},
         {"FarShadowInterval", F::Shadows}, {"NearShadowInterval", F::Shadows}, {"ShadowPivotCorrection", F::Shadows}, {"ActorShadowDetail", F::Shadows},
         {"ActorShadowRadius", F::Shadows}, {"ActorShadowBudgetMiB", F::Shadows}, {"ActorShadowCpuMs", F::Shadows}, {"MinSkinnedTriangles", F::Shadows},
@@ -47,7 +47,16 @@ inline const std::map<std::string, nlvk::Family>& gated() {
         {"GI", F::Gi}, {"GIStrength", F::Gi}, {"GIRays", F::Gi}, {"GIBounces", F::Gi}, {"GIFastBVH", F::Gi}, {"GIBrightness", F::Gi},
         {"GIChunkRadius", F::Gi}, {"GIDistance", F::Gi}, {"GIDynamicProbes", F::Gi}, {"GIPrelitMix", F::Gi}, {"GIRoomLightRetention", F::Gi}, {"GIPreserveRigidRoomLight", F::Gi},
         {"GIProbeAhead", F::Gi}, {"GIProbeMoveStep", F::Gi}, {"GIThreads", F::Gi},
-        {"AutoCavity", F::Materials},
+        {"AutoBumpStrength", F::Materials}, {"AutoBumpDistance", F::Materials},
+        {"AutoBumpTerrain", F::Materials}, {"AutoBumpGrass", F::Materials},
+        {"AutoBumpModels", F::Materials}, {"AutoParallaxDepth", F::Materials},
+        {"AutoParallaxDistance", F::Materials}, {"AutoParallaxSteps", F::Materials},
+        {"AutoNormalFilter", F::Materials}, {"AutoMaterialOcclusionDistance", F::Materials},
+        {"AutoParallaxShadows", F::Materials}, {"AutoParallaxShadowStrength", F::Materials},
+        {"AutoParallaxShadowSteps", F::Materials}, {"AutoCavity", F::Materials},
+        {"AutoCavityStrength", F::Materials}, {"AutoModelDisplacementStrength", F::Materials},
+        {"AutoModelDisplacementDistance", F::Materials}, {"AutoModelDisplacementDetail", F::Materials},
+        {"TreeCanopy", F::Materials}, {"TreeCrown", F::Materials},
         {"SpellLayer", F::Fog}, {"SpellFog", F::Fog}, {"SpellLayerClasses", F::Fog}, {"SpellTrace", F::Fog},
         {"Underwater", F::Tideglass}, {"UnderwaterVisibility", F::Tideglass}, {"UnderwaterScenery", F::Tideglass}, {"UnderwaterDaylight", F::Tideglass}, {"Lava", F::Tideglass}, {"Slime", F::Tideglass}, {"RegionalSlime", F::Tideglass}, {"RegionalSlimeStrength", F::Tideglass}, {"Reflection", F::Tideglass},
         {"WaveStrength", F::Tideglass}, {"WaveSpeed", F::Tideglass}, {"WaveCrestShape", F::Tideglass}, {"WaveCrestSharpness", F::Tideglass}, {"FineHighlights", F::Tideglass},
@@ -57,7 +66,7 @@ inline const std::map<std::string, nlvk::Family>& gated() {
         {"ScreenReflections", F::Tideglass}, {"ReflectionProducer", F::Tideglass}, {"ReflectionScenery", F::Tideglass}, {"ReflectionSceneryDetails", F::Tideglass},
         {"NearReflection", F::Tideglass}, {"ReflectionResolution", F::Tideglass}, {"ReflectionDistance", F::Tideglass}, {"ShortReflectionDistance", F::Tideglass},
         {"HDRWideBloom", F::AoBloom}, {"HDRBloomStrength", F::AoBloom},
-        {"ExperimentalHDR", F::Hdr}, {"HDRPaperWhite", F::Hdr}, {"HDRUIWhite", F::Hdr},
+        {"ExperimentalHDR", F::Hdr}, {"HDRColorSpace", F::Hdr}, {"HDRPaperWhite", F::Hdr}, {"HDRUIWhite", F::Hdr},
         {"HDRMaxNits", F::Hdr}, {"HDRPeakMode", F::Hdr}, {"HDRContrast", F::Hdr},
         {"HDRExposure", F::Hdr}, {"HDRExposureMode", F::Hdr}, {"HDRLegacyExpansion", F::Hdr},
         {"HDRDeband", F::Hdr}, {"HDRLightBoost", F::Hdr},
@@ -72,7 +81,7 @@ inline const std::set<std::string>& hidden() {
         "NativeMoreLights", "NativeModelLightLimit", "NativeTerrainLightLimit", "NativeLightStay", "NativeFarClipOverride",
         "Backend", "CommandStream", "StreamFramesAhead", "StreamFrameSkip", "ReplayJobs", "FrameDrawGates",
         "DepthFuncAware", "StreamOcclusionLocal", "CaptureBudgetMiB", "MemMap", "DiagReplayProbe",
-        "ShadowFateDiagnostics", "NativeGraphicsApi", "HDRColorSpace"};
+        "ShadowFateDiagnostics", "NativeGraphicsApi"};
     return keys;
 }
 // The name the sets above use. Slime areas have an area id as key, so their section names them all.
@@ -88,11 +97,14 @@ inline bool isFogCelestialKey(const std::string& k) {
 }
 // Every celestial-profiles.ini key (Palette + 160 per-zone Sky keys, the 9 fog tint/brightness keys included)
 // except the 7 Fog and 8 Materials keys.
-inline bool isSkyCelestialKey(const std::string& k) {
-    static const std::set<std::string> nonSky = {
+inline bool isMaterialCelestialKey(const std::string& k) {
+    static const std::set<std::string> materials = {
         "local_surface_specular", "moon_foliage_transmission", "moon_terrain_specular", "sun_foliage_transmission",
         "sun_surface_specular", "sun_terrain_ice", "sun_terrain_snow", "sun_wet_stone_specular"};
-    return !isFogCelestialKey(k) && !nonSky.count(k);
+    return materials.count(k) != 0;
+}
+inline bool isSkyCelestialKey(const std::string& k) {
+    return !isFogCelestialKey(k) && !isMaterialCelestialKey(k);
 }
 } // namespace layer_fields
 
@@ -103,6 +115,7 @@ inline bool availableLayerSetting(NorthlightSettings::Field& f, Evidence evidenc
         return false;
     }
     if (f.file == 2u) {
+        if (layer_fields::isMaterialCelestialKey(f.key)) return familyOn(Family::Materials, evidence);
         if (layer_fields::isFogCelestialKey(f.key)) return familyOn(Family::Fog, evidence);
         return layer_fields::isSkyCelestialKey(f.key) && familyOn(Family::Sky, evidence);
     }
@@ -116,7 +129,10 @@ inline bool availableLayerSetting(NorthlightSettings::Field& f, Evidence evidenc
         f.apply = NorthlightSettings::ApplyMode::Restart;
         return true;
     }
-    if (name == "AutoCavity" || name == "ExperimentalHDR") f.apply = NorthlightSettings::ApplyMode::Restart;
+    // Geometry programs are created once. Numeric parameters use the next frame row.
+    if (name == "AutoCavity" || name == "ExperimentalHDR" || name == "HDRColorSpace" || name == "AutoBumpTerrain" ||
+        name == "AutoBumpGrass" || name == "AutoBumpModels" || name == "AutoModelDisplacementStrength")
+        f.apply = NorthlightSettings::ApplyMode::Restart;
     if (layer_fields::running().count(name)) return true;
     const auto g = layer_fields::gated().find(name);
     if (g == layer_fields::gated().end()) return false;

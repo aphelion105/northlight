@@ -285,10 +285,10 @@ std::string optionLabel(const Field& f,const std::string& value){
         if(f.key=="ReflectionProducer")return Index::reflectionSourceLabel(value);
     }
     if(f.file==D::Quality&&f.key=="AOMethod"&&value=="HBAOPlus")return "HBAO+";
-    if(f.file==D::Quality&&f.key=="ShadowProvider")return value=="0"?"Game":"Northlight";
-    if(f.file==D::Quality&&f.key=="AutoNormalFilter")return value=="0"?"Legacy":"Filtered";
-    if(f.file==D::Renderer&&f.key=="HDRColorSpace")return value=="1"?"HDR10 (Rec.2020 / PQ)":"scRGB (linear Rec.709)";
-    if(D::modeField(f))return value=="0"?"Off":value=="1"?"Normal maps":value=="2"?"Normal maps + POM":"Displacement + normals";
+    if(f.file==D::Quality){
+        if(const auto* label=NorthlightSettings::qualityModeLabel(f.key,std::atoi(value.c_str())))return label;
+    }
+    if(f.file==D::Renderer&&f.key=="HDRColorSpace")return NorthlightSettings::hdrColorSpaceLabel(value=="1");
     if(f.file==D::Renderer&&f.key=="EngineMode")return value=="accelerated"?"Accelerated":value=="standard"?"Standard":"Off";
     if(f.file==D::Renderer&&f.key=="Backend"){
         if(value=="dxvk")return "DXVK 3";
@@ -518,7 +518,7 @@ struct SettingsPanel::State : Index::PanelUI {
             ImGui::TextWrapped("This session is running Vulkan. The selection takes effect after restart when no graphics API is specified on the command line.");
         }else if(vulkan&&f.key=="ExperimentalHDR"){
             ImGui::Spacing();
-            ImGui::TextWrapped("Uses an scRGB swapchain when Windows HDR is enabled for this display and the Vulkan device supports it.");
+            ImGui::TextWrapped("Uses HDR10 or scRGB when Windows HDR is enabled and the display exposes the selected surface format.");
         }else if(vulkan&&f.key=="RainDropSize"){
             ImGui::Spacing();
             ImGui::TextWrapped("Changes the width of native rain streaks in the world. 100%% keeps the original width.");
@@ -1133,7 +1133,7 @@ struct SettingsPanel::State : Index::PanelUI {
         }
         ImGui::Spacing();
         ImGui::PushTextWrapPos(0);
-        if(vulkan)ImGui::TextColored(Color::Muted,"HDR requires Windows HDR and an scRGB surface.");
+        if(vulkan)ImGui::TextColored(Color::Muted,"HDR requires Windows HDR and an HDR10 or scRGB surface.");
         else ImGui::TextColored(Color::Muted,"HDR requires windowed mode and Windows HDR. System D3D9 uses 1x MSAA.");
         ImGui::PopTextWrapPos();
         std::vector<const Field*> rest;for(auto& k:byKey)if(!used[k.first])rest.push_back(k.second);
@@ -2074,11 +2074,7 @@ struct SettingsPanel::State : Index::PanelUI {
         ImGui::SameLine();
         bool liveChanges=false;
         if(snapshot)draft.forEachEdit([&](std::size_t i){liveChanges|=snapshot->fields[i].apply==ApplyMode::FrameBoundary;});
-        ImGui::BeginDisabled(!available||!liveChanges);
-        ImGui::Button("Compare");
-        compareSaved(ImGui::IsItemActive());
-        ImGui::EndDisabled();
-        Index::hint("Hold to see saved settings. Release to restore the live preview.");
+        compareSaved(Index::compareButton(available&&liveChanges));
         const float actions=buttonWidth("Revert")+buttonWidth("Save")+ImGui::GetStyle().ItemSpacing.x;
         alignRight(actions);
         ImGui::BeginDisabled(!available||(draft.empty()&&!previewing));

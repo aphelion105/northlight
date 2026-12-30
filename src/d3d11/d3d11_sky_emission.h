@@ -38,7 +38,7 @@ struct SkyEmission {
             ComPtr<ID3D11ShaderResourceView> view;
             ctx->PSGetShaderResources(slot,1,&view);
             const auto kind=identify(dev,ctx,view.Get()).kind;
-            if ((kind&NorthlightEmission::Glow) && !(kind&NorthlightEmission::SkyLightning)) return true;
+            if (NorthlightEmission::worldGlow(kind)) return true;
         }
         return false;
     }

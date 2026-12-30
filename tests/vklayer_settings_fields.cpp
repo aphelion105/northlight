@@ -15,14 +15,14 @@ static NorthlightSettings::Field field(unsigned file, const char* key) {
 
 int main() {
     const auto hdr = nlvk::parseEvidence("Hdr", nullptr);
-    for (const char* key : {"ExperimentalHDR", "HDRPaperWhite", "HDRUIWhite", "HDRMaxNits", "HDRPeakMode",
+    for (const char* key : {"ExperimentalHDR", "HDRColorSpace", "HDRPaperWhite", "HDRUIWhite", "HDRMaxNits", "HDRPeakMode",
                             "HDRContrast", "HDRExposure", "HDRExposureMode", "HDRLegacyExpansion", "HDRDeband", "HDRLightBoost",
                             "HDRAutoMinEV", "HDRAutoMaxEV", "HDRLightAdaptation", "HDRDarkAdaptation"}) {
         auto setting = field(1, key);
         CHECK(nlvk::availableLayerSetting(setting, {}));
         CHECK(!nlvk::availableLayerSetting(setting, {0, hdr.families}));
         CHECK(nlvk::availableLayerSetting(setting, hdr));
-        if (setting.key == "ExperimentalHDR") CHECK(setting.apply == NorthlightSettings::ApplyMode::Restart);
+        if (setting.key == "ExperimentalHDR" || setting.key == "HDRColorSpace") CHECK(setting.apply == NorthlightSettings::ApplyMode::Restart);
     }
     auto hiddenKey = field(1, "NativeMoreLights");
     CHECK(!nlvk::availableLayerSetting(hiddenKey, nlvk::Evidence::all()));
@@ -96,8 +96,20 @@ int main() {
         CHECK(nlvk::availableLayerSetting(f, fogEvidence));
         CHECK(nlvk::availableLayerSetting(f, nlvk::Evidence::all()));
     }
-    auto snow = field(2, "sun_terrain_snow");   // Materials keys stay unavailable
-    CHECK(!nlvk::availableLayerSetting(snow, nlvk::Evidence::all()));
+    const auto materials = nlvk::parseEvidence("Materials", nullptr);
+    for (const char* key : {"sun_terrain_snow", "moon_foliage_transmission", "local_surface_specular"}) {
+        auto setting = field(2, key);
+        CHECK(!nlvk::availableLayerSetting(setting, skyEvidence));
+        CHECK(nlvk::availableLayerSetting(setting, materials));
+    }
+    for (const char* key : {"TreeCanopy", "TreeCrown", "AutoBumpTerrain", "AutoBumpGrass", "AutoBumpModels",
+                            "AutoParallaxShadowSteps", "AutoCavityStrength", "AutoModelDisplacementDetail"}) {
+        auto setting = field(0, key);
+        CHECK(!nlvk::availableLayerSetting(setting, nlvk::Evidence{}));
+        CHECK(nlvk::availableLayerSetting(setting, materials));
+    }
+    auto blades = field(0, "AutoBumpGrass");
+    CHECK(nlvk::availableLayerSetting(blades, materials) && blades.apply == NorthlightSettings::ApplyMode::Restart);
     for (const char* key : {"SpellLayerClasses", "SpellTrace"}) {
         auto f = field(0, key);
         CHECK(nlvk::availableLayerSetting(f, nlvk::Evidence{}));   // Fog is accepted
@@ -133,10 +145,10 @@ int main() {
     }
     auto coldLamp = field(0, "ColdLampBounds");   // not built: never available
     CHECK(!nlvk::availableLayerSetting(coldLamp, nlvk::Evidence::all()));
-    auto grass = field(0, "GrassShadows");   // D3D9 reads no GrassShadows
-    CHECK(!nlvk::availableLayerSetting(grass, nlvk::Evidence{}));
-    CHECK(!nlvk::availableLayerSetting(grass, shadows));
-    CHECK(!nlvk::availableLayerSetting(grass, nlvk::Evidence::all()));
+    auto grass = field(0, "GrassShadows");
+    CHECK(nlvk::availableLayerSetting(grass, nlvk::Evidence{}));
+    CHECK(nlvk::availableLayerSetting(grass, shadows));
+    CHECK(nlvk::availableLayerSetting(grass, nlvk::Evidence::all()));
     // Slime areas are keyed by number, so they go by their section.
     auto area = field(NorthlightSettings::WaterFile, "1497");
     area.section = "RegionalSlime";

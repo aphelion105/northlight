@@ -1,10 +1,24 @@
 #pragma once
+#include <algorithm>
+#include <cstring>
 #include "menu_scene.h"
 #include "forever_atmosphere.h"
 #include "celestial_context.h"
 #include "menu_weather.h"
 
 namespace NorthlightMenu {
+// The authored fog is local to the backdrop. A distant world clip plane must not extend its march.
+inline float fogDistance(float farZ){return std::clamp(farZ,1.f,128.f);}
+inline void fogRows(const NorthlightForever::Frame& profile,float farZ,float ground,float (*rows)[4]){
+    NorthlightForever::constants(profile,rows,fogDistance(farZ),1.f);
+    rows[0][3]=ground;
+}
+inline void paletteRows(float px,float py,const float* inverseView,const NorthlightForever::Frame& profile,
+                        float (&rows)[10][4]){
+    rows[0][0]=px;rows[0][1]=py;
+    std::memcpy(rows[1],inverseView,3*4*sizeof(float));
+    for(unsigned i=0;i<6;++i)std::copy_n(profile.sky.color[i],3,rows[4+i]);
+}
 struct Environment {
     NorthlightForever::Frame atmosphere;
     NorthlightCelestial::Context celestial;

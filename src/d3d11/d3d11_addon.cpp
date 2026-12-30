@@ -1,6 +1,7 @@
 #define ImTextureID ImU64
 #include <imgui.h>
 #include <reshade.hpp>
+#include "../core/material_highlight_parameters.h"
 #include "d3d11_contact.h"
 #include "d3d11_constant_ring.h"
 #include "atmosphere_parameters.h"
@@ -379,10 +380,11 @@ bool createChain(api::device_api api,api::swapchain_desc &desc,void *handle) {
     if (!advancedOutput(static_cast<HWND>(handle),peak)) {
         log::message(log::level::info,"Northlight D3D11 HDR requested, output is SDR"); return false;
     }
-    desc.back_buffer.texture.format=api::format::r16g16b16a16_float;
+    const bool pq=GetPrivateProfileIntW(L"Renderer",L"HDRColorSpace",0,(root/L"northlight-renderer.ini").c_str())!=0;
+    desc.back_buffer.texture.format=pq?api::format::r10g10b10a2_unorm:api::format::r16g16b16a16_float;
     desc.back_buffer_count=std::max(desc.back_buffer_count,2u);
     desc.present_mode=DXGI_SWAP_EFFECT_FLIP_DISCARD;
-    desc.color_space=api::color_space::scrgb;
+    desc.color_space=pq?api::color_space::hdr10_pq:api::color_space::scrgb;
     return true;
 }
 void loadSwapchain(api::swapchain *chain,const SettingsOverlay *panel) {
@@ -436,23 +438,35 @@ void loadSwapchain(api::swapchain *chain,const SettingsOverlay *panel) {
         }
         s->overlay->monitor.attach(info);
     }
-    if (desc.texture.format==api::format::r16g16b16a16_float) {
-        auto hdr=std::make_unique<Hdr>(); hdr->load(root); advancedOutput(static_cast<HWND>(chain->get_hwnd()),hdr->peak);
-        if (hdr->init(d)) {
+    const auto *preview=panel?panel->visiblePreview():nullptr;
+    const bool pq=desc.texture.format==api::format::r10g10b10a2_unorm &&
+        (chain->get_color_space()==api::color_space::hdr10_pq ||
+         (GetPrivateProfileIntW(L"Renderer",L"ExperimentalHDR",0,(root/L"northlight-renderer.ini").c_str()) &&
+          GetPrivateProfileIntW(L"Renderer",L"HDRColorSpace",0,(root/L"northlight-renderer.ini").c_str())));
+    if (pq || desc.texture.format==api::format::r16g16b16a16_float) {
+        auto hdr=std::make_unique<Hdr>();
+        if (preview) hdr->settings=preview->hdr;
+        else hdr->load(root);
+        advancedOutput(static_cast<HWND>(chain->get_hwnd()),hdr->peak);
+        ComPtr<IDXGISwapChain3> dxgi; UINT support=0;
+        auto *native=reinterpret_cast<IDXGISwapChain *>(chain->get_native());
+        const auto space=pq?DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020:DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709;
+        const bool available=SUCCEEDED(native->QueryInterface(IID_PPV_ARGS(&dxgi))) &&
+            SUCCEEDED(dxgi->CheckColorSpaceSupport(space,&support)) && (support&DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT);
+        if (available && hdr->init(d) && (!pq || hdr->prepareHdr10(d,s->width,s->height)) && SUCCEEDED(dxgi->SetColorSpace1(space))) {
             s->hdr=std::move(hdr);
             s->textureIdentity.catalog.read(root/"northlight-emission.bin");
-            ComPtr<IDXGISwapChain3> dxgi; UINT support=0;
-            auto *native=reinterpret_cast<IDXGISwapChain *>(chain->get_native());
-            const auto space=DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709;
-            if (SUCCEEDED(native->QueryInterface(IID_PPV_ARGS(&dxgi))) && SUCCEEDED(dxgi->CheckColorSpaceSupport(space,&support)) &&
-                (support&DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT) && SUCCEEDED(dxgi->SetColorSpace1(space)))
-                log::message(log::level::info,"Northlight D3D11 FP16 scRGB presentation active");
-            else log::message(log::level::error,"Northlight D3D11 FP16 output could not confirm the requested DXGI color space");
-        } else log::message(log::level::error,"Northlight D3D11 HDR shader initialization failed");
+            log::message(log::level::info,pq?"Northlight D3D11 HDR10 PQ presentation active":"Northlight D3D11 FP16 scRGB presentation active");
+        } else {
+            if (pq && dxgi) dxgi->SetColorSpace1(DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709);
+            log::message(log::level::error,"Northlight D3D11 HDR presentation unavailable on this swap chain");
+        }
     }
     const auto ini=root/L"northlight-quality.ini";
     NorthlightQuality::Settings appearanceQuality;
-    if (panel && panel->previewQuality) {
+    if (preview) {
+        appearanceQuality=preview->quality;
+    } else if (panel && panel->previewQuality) {
         appearanceQuality=*panel->previewQuality;
     } else {
         std::istringstream qualityFile;
@@ -464,6 +478,7 @@ void loadSwapchain(api::swapchain *chain,const SettingsOverlay *panel) {
     s->nightBrightness=appearanceQuality.nightBrightness;
     s->pointLightFogScatter=appearanceQuality.pointLightFogScatter;
     s->equipmentLights=appearanceQuality.equipmentLights!=0;
+    s->nativeLights.tracker.attachedShadows=appearanceQuality.pointShadows && appearanceQuality.attachedLightShadows;
     auto setting=[&](const wchar_t *key,int fallback){
         const std::wstring_view wide(key);
         for (const auto &field:NorthlightQuality::Keys)
@@ -585,27 +600,31 @@ void loadSwapchain(api::swapchain *chain,const SettingsOverlay *panel) {
     if (s->enabled && (s->probeLighting || s->weather || (s->water &&
         (s->water->wantsMirror() || s->water->settings.Get().puddles>0))))
         s->probes=std::make_unique<Probes>(root/"world-cache",quality,budget);
-    s->shadowStrength=NorthlightDirectionalShadow::gain(appearanceQuality.shadowStrength);
+    const bool directional=NorthlightQuality::directionalShadowWork(appearanceQuality);
+    const bool localShadows=NorthlightQuality::localShadowWork(appearanceQuality);
+    s->shadowStrength=directional?NorthlightDirectionalShadow::gain(appearanceQuality.shadowStrength):0;
     NorthlightDirectionalShadow::Tuning(appearanceQuality.shadowStrength,appearanceQuality.shadowSoftness,
                                        appearanceQuality.shadowContactRadius).write(s->shadowTuning);
     s->shadowTuning[3]=appearanceQuality.softShadows?2.f:1.f;
-    s->grassShadows=appearanceQuality.grassShadows!=0;
+    s->grassShadows=NorthlightQuality::grassShadowWork(appearanceQuality,directional||localShadows);
     s->contactShadows=NorthlightQuality::contactShadowWork(appearanceQuality);
-    if (s->enabled && s->shadowStrength>0 && setting(L"WorldShadows",1)) {
+    if (directional || localShadows) {
         s->shadows=std::make_unique<StaticShadows>(NorthlightFiles::pathUtf8(root/"world-cache"),geometryJobs);
         s->shadows->precision=appearanceQuality.shadowDirectionSteps;
-        if (!s->shadows->init(d)) {
+        s->shadows->attachedShadowInner=appearanceQuality.attachedShadowInner;
+        if (!s->shadows->init(d,directional)) {
             log::message(log::level::error,"Northlight D3D11 static shadow initialization failed");
             s->shadows.reset();
         }
-        if (s->shadows && setting(L"ActorShadows",1)) {
-            s->actors=std::make_unique<ActorCasters>();
-            s->actors->radius=float(std::clamp(setting(L"ActorShadowRadius",40),0,200));
-            if (!s->actors->init(d,setting(L"ActorShadowDetail",1)!=0)) s->actors.reset();
+        if (s->shadows && localShadows && s->shadows->initPoints(d)) {
+            s->pointLimit=NorthlightQuality::localShadowLimit(appearanceQuality);
+            s->pointDistance=float(appearanceQuality.pointShadowDistance);
         }
-        if (s->shadows && setting(L"PointShadows",1) && s->shadows->initPoints(d)) {
-            s->pointLimit=std::clamp(setting(L"PointShadowLimit",64),0,128);
-            s->pointDistance=float(std::clamp(setting(L"PointShadowDistance",48),8,192));
+        if (s->shadows && appearanceQuality.actorShadows && (directional || s->pointLimit)) {
+            s->actors=std::make_unique<ActorCasters>();
+            s->actors->attachedShadowInner=appearanceQuality.attachedShadowInner;
+            s->actors->radius=float(appearanceQuality.actorShadowRadius);
+            if (!s->actors->init(d,appearanceQuality.actorShadowDetail!=0,s->pointLimit!=0,directional)) s->actors.reset();
         }
     }
     s->contactAO=appearanceQuality.contactAO!=0;
@@ -616,8 +635,8 @@ void loadSwapchain(api::swapchain *chain,const SettingsOverlay *panel) {
     s->worldFog=setting(L"WorldFog",1)!=0;
     if (s->enabled) {
         auto menu=std::make_unique<MenuLighting>();
-        const bool shadows=s->shadowStrength>0 && setting(L"WorldShadows",1) && setting(L"ActorShadows",1);
-        const bool points=setting(L"PointShadows",1) && setting(L"LocalLights",1) && setting(L"PointShadowLimit",64)>0;
+        const bool shadows=directional && appearanceQuality.actorShadows;
+        const bool points=localShadows && appearanceQuality.actorShadows;
         if (menu->init(s->device.Get(),shadows,s->worldFog,appearanceQuality.celestialEffects!=0,points,setting(L"Diagnostics",0)!=0))
             s->menuLighting=std::move(menu);
     }
@@ -886,16 +905,57 @@ bool updateTexture(api::device *d,const api::subresource_data &data,api::resourc
     }
     return false;
 }
-bool clearTarget(api::command_list *cmd,api::resource_view view,const float *,uint32_t,const api::rect *) {
+// The client derives its multisampled world colour format from the chain.
+// Only its full-size multisampled colour targets need promotion in HDR10.
+bool promoteHdrSamples(api::device *d,api::resource_desc &desc,api::subresource_data *initial,api::resource_usage) {
+    if (d->get_api()!=api::device_api::d3d11 || initial || desc.type!=api::resource_type::texture_2d ||
+        desc.texture.samples<=1 || desc.texture.format!=api::format::r10g10b10a2_unorm ||
+        (desc.usage&api::resource_usage::render_target)==api::resource_usage::undefined) return false;
+    auto *s=d->get_private_data<Device>();
+    if (!s || !s->hdr || !s->hdr->hdr10() || desc.texture.width!=s->width || desc.texture.height!=s->height) return false;
+    desc.texture.format=api::format::r16g16b16a16_float;
+    return true;
+}
+
+bool promoteHdrView(api::device *d,api::resource resource,api::resource_usage,api::resource_view_desc &view) {
+    if (d->get_api()!=api::device_api::d3d11 || view.format!=api::format::r10g10b10a2_unorm) return false;
+    auto *s=d->get_private_data<Device>();
+    if (!s || !s->hdr || !s->hdr->hdr10()) return false;
+    const auto desc=d->get_resource_desc(resource);
+    if (desc.type!=api::resource_type::texture_2d || desc.texture.samples<=1 ||
+        desc.texture.format!=api::format::r16g16b16a16_float || desc.texture.width!=s->width || desc.texture.height!=s->height) return false;
+    view.format=api::format::r16g16b16a16_float;
+    return true;
+}
+
+void bindHdrTarget(api::command_list *cmd,uint32_t count,const api::resource_view *views,api::resource_view depth) {
+    if (count!=1 || !views || !views[0].handle) return;
+    auto *s=cmd->get_device()->get_private_data<Device>();
+    if (!s || !s->ready || !s->hdr || !s->hdr->hdr10() || !s->chain ||
+        reinterpret_cast<ID3D11DeviceContext *>(cmd->get_native())->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE) return;
+    s->hdr->redirect(s->context.Get(),reinterpret_cast<ID3D11Resource *>(s->chain->get_current_back_buffer().handle),
+        reinterpret_cast<ID3D11RenderTargetView *>(views[0].handle),reinterpret_cast<ID3D11DepthStencilView *>(depth.handle));
+}
+
+bool clearTarget(api::command_list *cmd,api::resource_view view,const float *color,uint32_t count,const api::rect *rects) {
+    bool redirected=false;
     if (auto *s=cmd->get_device()->get_private_data<Device>(); s &&
         reinterpret_cast<ID3D11DeviceContext *>(cmd->get_native())->GetType()==D3D11_DEVICE_CONTEXT_IMMEDIATE) {
+        if (s->ready && s->hdr && s->hdr->hdr10() && s->chain && color &&
+            cmd->get_device()->get_resource_from_view(view)==s->chain->get_current_back_buffer()) {
+            auto *target=s->hdr->canvas.rtv.Get();
+            if (count) s->context->ClearView(target,color,reinterpret_cast<const D3D11_RECT *>(rects),count);
+            else s->context->ClearRenderTargetView(target,color);
+            view.handle=reinterpret_cast<uintptr_t>(target);
+            redirected=true;
+        }
         if (view.handle==reinterpret_cast<uintptr_t>(s->receiverNormals.frameColor)) s->receiverNormals.frame();
         if (s->water && view.handle==reinterpret_cast<uintptr_t>(s->water->shoreline.frameColor)) s->water->shoreline.frame();
     }
     if (auto *s=cmd->get_device()->get_private_data<Device>(); s && s->prelit.active &&
         reinterpret_cast<ID3D11DeviceContext *>(cmd->get_native())->GetType()==D3D11_DEVICE_CONTEXT_IMMEDIATE &&
         view.handle==reinterpret_cast<uintptr_t>(s->frame.color.Get())) s->prelit.invalidate();
-    return false;
+    return redirected;
 }
 bool clearReceiverDepth(api::command_list *cmd,api::resource_view dsv,const float *depth,const uint8_t *,uint32_t,const api::rect *) {
     if (auto *s=cmd->get_device()->get_private_data<Device>(); depth && s &&
@@ -908,8 +968,20 @@ bool clearReceiverDepth(api::command_list *cmd,api::resource_view dsv,const floa
         dsv.handle==reinterpret_cast<uintptr_t>(s->frame.depth.Get())) s->prelit.invalidate();
     return false;
 }
-bool copyResource(api::command_list *cmd,api::resource,api::resource dest) {
-    invalidateMaterial(cmd->get_device(),dest,0);return false;
+bool copyResource(api::command_list *cmd,api::resource source,api::resource dest) {
+    auto *d=cmd->get_device();
+    invalidateMaterial(d,dest,0);
+    auto *s=d->get_private_data<Device>();
+    if (!s || !s->ready || !s->hdr || !s->hdr->hdr10() || !s->chain ||
+        reinterpret_cast<ID3D11DeviceContext *>(cmd->get_native())->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE) return false;
+    const auto back=s->chain->get_current_back_buffer();
+    if (source==back && d->get_resource_desc(dest).type==api::resource_type::texture_2d)
+        return s->hdr->copyLegacy(s->device.Get(),s->context.Get(),s->contact,s->hdr->canvas.texture.Get(),
+            reinterpret_cast<ID3D11Texture2D *>(dest.handle),0,nullptr,0,0);
+    if (dest!=back || d->get_resource_desc(source).type!=api::resource_type::texture_2d ||
+        d->get_resource_desc(source).texture.format!=api::format::r16g16b16a16_float) return false;
+    s->context->CopyResource(s->hdr->canvas.texture.Get(),reinterpret_cast<ID3D11Resource *>(source.handle));
+    return true;
 }
 bool copyTexture(api::command_list *cmd,api::resource source,uint32_t sourceSub,const api::subresource_box *from,api::resource dest,uint32_t sub,
                  const api::subresource_box *to,api::filter_mode) {
@@ -920,7 +992,8 @@ bool copyTexture(api::command_list *cmd,api::resource source,uint32_t sourceSub,
         d->get_resource_desc(dest).type!=api::resource_type::texture_2d || (to && to->front)) return false;
     D3D11_BOX box{};
     if (from) box={from->left,from->top,from->front,from->right,from->bottom,from->back};
-    return s->hdr->copyLegacy(s->device.Get(),s->context.Get(),s->contact,reinterpret_cast<ID3D11Texture2D *>(source.handle),
+    return s->hdr->copyLegacy(s->device.Get(),s->context.Get(),s->contact,
+        s->hdr->hdr10()?s->hdr->canvas.texture.Get():reinterpret_cast<ID3D11Texture2D *>(source.handle),
         reinterpret_cast<ID3D11Texture2D *>(dest.handle),sub,from?&box:nullptr,to?to->left:0,to?to->top:0);
 }
 void viewCreated(api::device *d,api::resource res,api::resource_usage usage,const api::resource_view_desc &view,api::resource_view handle) {
@@ -1250,7 +1323,7 @@ void observeWorld(Device &s) {
             if (s.fogForever && frame.skyDomeDrawn)
                 frame.probeDirectScale=NorthlightCelestial::probeDirectWeight(resolvedOrbit);
         }
-        if (s.shadows && celestial) {
+        if (s.shadows && s.shadowStrength>0 && celestial) {
             const auto &orbit=resolvedOrbit;
             const auto active=[](const float *color) {return color[0]*color[0]+color[1]*color[1]+color[2]*color[2]>1e-10f;};
             s.shadows->dominantBody(orbit.moonWeight>orbit.sunWeight);
@@ -1277,9 +1350,8 @@ void observeWorld(Device &s) {
                 }
                 std::copy_n(orbit.sun.direction,3,c[199]);std::copy_n(orbit.moon.direction,3,c[200]);
                 std::copy_n(orbit.sunColor,3,c[201]);std::copy_n(orbit.moonColor,3,c[202]);
-                c[199][3]=std::max(profile.sunSurfaceSpecular,profile.sunWetStoneSpecular*wetness)*std::clamp((orbit.sunWeight-.6f)*2.5f,0.f,1.f);
-                c[200][3]=profile.moonTerrainSpecular*(1-orbit.sunWeight)*
-                    (profile.sunSurfaceSpecular>0?std::clamp((.6f-orbit.sunWeight)*2.5f,0.f,1.f):1.f);
+                const NorthlightMaterialHighlights::Surface highlights(profile,orbit.sunWeight,wetness);
+                c[199][3]=highlights.sun;c[200][3]=highlights.moon;
                 c[201][3]=s.materials->distance;c[202][3]=c[200][3]>0?128.f:0;
                 c[203][0]=wetness;c[203][1]=profile.sunTerrainIce;c[203][2]=profile.sunTerrainSnow;c[203][3]=profile.localSurfaceSpecular;
             }
@@ -1296,12 +1368,13 @@ void observeWorld(Device &s) {
                 for (int j=0;j<3;++j) frame.treeLight[1][i]+=frame.world[3+i][j]*direction[j];
             }
             frame.treeLight[1][2]*=s.projectionSign;
-            if (s.materials->treeCrown)
-                frame.treeLight[0][0]=gain*(moon?1.f:std::clamp((.8f-direction[2])*2.2f,0.f,1.f))*
-                    std::clamp(frame.treeLight[1][2],0.f,1.f)*.35f;
+            const NorthlightMaterialHighlights::Foliage foliage(s.materials->treeCanopy,s.materials->treeCrown,
+                                                                   moon,gain,direction[2],frame.treeLight[1][2]);
+            frame.treeLight[0][0]=foliage.crown;
             const float transmission=s.weather?NorthlightWeatherEffects::derive(s.weather->tracker.state(),1,s.weather->rainFog).discGain():1.f;
             for (int i=0;i<3;++i) frame.treeLight[2][i]=color[i]*transmission;
-            if (s.materials->treeCanopy) {frame.treeLight[1][3]=gain*.22f; frame.treeLight[2][3]=gain*(moon?.65f:.54f);}
+            frame.treeLight[1][3]=foliage.transmission;
+            frame.treeLight[2][3]=foliage.reflection;
         }
         frame.graded=s.appearance->prepare(s.device.Get(),profile,clock,frame.gradeWeights);
         frame.gradeWeights[3]=s.hdr?2.f:0.f; // Encoded FP16 colour, before display mapping.
@@ -1414,7 +1487,7 @@ void observeWorld(Device &s) {
         frame.fogLighting.source[i].authoredGain*=surfaceLight;
     }
     s.frame.color=std::move(color); s.frame.depth=std::move(depth);
-    if (s.shadows && frame.hasScene && frame.camera) {
+    if (s.shadows && s.shadowStrength>0 && frame.hasScene && frame.camera) {
         if (!frame.shadowTime) frame.shadowTime=GetTickCount();
         const auto *eye=frame.scene.pose;
         const auto choose=[&](unsigned channel,const float *raw,float *dest) {
@@ -1635,27 +1708,32 @@ void apply(Device &s,bool waterFollows=false) {
     unsigned pointCount=0,transmissionDraws=0;
     ActorLighting actorLighting;
     ID3D11ShaderResourceView *nearMap=nullptr;
-    if (s.shadows && frame.hasScene && frame.camera && !s.settings.debug &&
-        (frame.pointPicks.count || frame.dualSurface || light.direct[0]>0 || light.direct[1]>0 || light.direct[2]>0)) {
-        FamilyPass timing(s.contact.costs.get(),CostFamily::Shadows,"Directional shadow maps");
+    const bool useDirectional=s.shadowStrength>0 &&
+        (frame.dualSurface || light.direct[0]>0 || light.direct[1]>0 || light.direct[2]>0);
+    if (s.shadows && frame.hasScene && frame.camera && !s.settings.debug && (frame.pointPicks.count || useDirectional)) {
+        FamilyPass timing(s.contact.costs.get(),CostFamily::Shadows,"World shadow maps");
         StaticShadow::Request request;
         request.map=frame.scene.map;
-        request.recordCoverage=frame.dualSurface || frame.fogLighting.count>0;
         request.center={frame.scene.pose[0],frame.scene.pose[1],frame.scene.pose[2]};
-        request.directions[0]={frame.shadowDirection[0],frame.shadowDirection[1],frame.shadowDirection[2]};
-        for (unsigned i=0;i<frame.fogLighting.count;++i) {
-            const auto &source=frame.fogLighting.source[i];
-            request.directions[i+1]={source.direction[0],source.direction[1],source.direction[2]};
-            request.active[i+1]=source.gain>0 || source.authoredGain>0;
-        }
-        if (frame.dualSurface) for (unsigned body=0;body<2;++body) {
-            const auto &direction=frame.world[206+body];
-            request.directions[body+1]={direction[0],direction[1],direction[2]};
-            request.active[body+1]=true;
+        request.active[0]=useDirectional;
+        if (useDirectional) {
+            request.recordCoverage=frame.dualSurface || frame.fogLighting.count>0;
+            request.directions[0]={frame.shadowDirection[0],frame.shadowDirection[1],frame.shadowDirection[2]};
+            for (unsigned i=0;i<frame.fogLighting.count;++i) {
+                const auto &source=frame.fogLighting.source[i];
+                request.directions[i+1]={source.direction[0],source.direction[1],source.direction[2]};
+                request.active[i+1]=source.gain>0 || source.authoredGain>0;
+            }
+            if (frame.dualSurface) for (unsigned body=0;body<2;++body) {
+                const auto &direction=frame.world[206+body];
+                request.directions[body+1]={direction[0],direction[1],direction[2]};
+                request.active[body+1]=true;
+            }
         }
         ComPtr<ID3DDeviceContextState> previous;
         s.context->SwapDeviceContextState(s.contact.state.Get(),&previous); s.context->ClearState();
-        shadow=s.shadows->render(s.device.Get(),s.context.Get(),request,frame.world);
+        const bool geometryReady=s.shadows->prepare(s.device.Get(),request);
+        shadow=useDirectional && geometryReady && s.shadows->renderDirectional(s.device.Get(),s.context.Get(),request,frame.world);
         if (shadow) {
             nearMap=frame.actorDraws?s.actors->combine(s.context.Get(),s.contact.vs.Get(),s.shadows->view(0)):s.shadows->view(0);
             if (frame.actorDraws) actorLighting.historyMaps[0][2]=s.actors->nearMap.view.Get();
@@ -1706,7 +1784,7 @@ void apply(Device &s,bool waterFollows=false) {
             if (source.farMap && frame.actorDraws)
                 s.actors->bindFog(source,frame.shadowDirection,frame.actorDraws);
         }
-        if (shadow && frame.pointPicks.count) {
+        if (geometryReady && frame.pointPicks.count) {
             FamilyPass pointTiming(s.contact.costs.get(),CostFamily::Lights,"Lamp shadow cubes");
             s.context->ClearState();
             pointCount=s.shadows->renderPoints(s.device.Get(),s.context.Get(),frame.pointLights.data(),frame.pointPicks,frame.lamps.cube,request,transmissionDraws);
@@ -1953,7 +2031,7 @@ void apply(Device &s,bool waterFollows=false) {
             s.capture.save(s.device.Get(),s.context.Get(),s.contact.targets.fog.rtv.Get(),"fog-medium.frame");
         if (NorthlightBenchmark::enabled() && frame.hasScene) {
             NorthlightBenchmark::trace().world(frame.scene.map,frame.scene.pose,
-                {s.enabled,s.probeLighting,s.shadows!=nullptr,s.worldFog},
+                {s.enabled,s.probeLighting,s.shadows && s.shadowStrength>0,s.worldFog},
                 {probes!=nullptr,bool(shadow),bool(shadow) && frame.actorDraws!=0});
         }
         const unsigned movingGI=probes?s.probes->movingProbeCount(frame.scene.map):0;
@@ -2599,7 +2677,7 @@ bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
     if (s->hdr && s->pixel==Shader::UI) {
         auto *back=reinterpret_cast<ID3D11Resource *>(s->chain->get_current_back_buffer().handle);
         if (s->hdr->hud.draw(s->context.Get(),
-                            frame.color?frame.color.Get():frame.backdropColor.Get(),back,call,s->contact.costs.get())) {
+                            frame.color?frame.color.Get():frame.backdropColor.Get(),s->hdr->scene(back),call,s->contact.costs.get())) {
             if (!s->reportedHud && frame.worldRendered) {
                 s->reportedHud=true;
                 log::message(log::level::info,"Northlight D3D11 encoded HDR HUD blend");
@@ -2722,9 +2800,9 @@ bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
         call.submit(s->context.Get()); return true;
     }
     if (frame.hasScene && !frame.lensChecked && !s->settings.debug &&
-        s->nativeBlob.draw(s->device.Get(),s->context.Get(),call,frame.color.Get(),frame.depth.Get(),bool(s->actors))) {
+        s->nativeBlob.draw(s->device.Get(),s->context.Get(),call,frame.color.Get(),frame.depth.Get(),s->actors && s->shadowStrength>0)) {
         if (!s->nativeBlob.reported) {
-            const auto strength=s->nativeBlob.level(bool(s->actors));
+            const auto strength=s->nativeBlob.level(s->actors && s->shadowStrength>0);
             char msg[120];std::snprintf(msg,sizeof msg,"Northlight D3D11 native round ground shadow control mode=%s strength=%u",
                                         strength?"attenuated":"disabled",strength);
             log::message(log::level::info,msg);
@@ -2744,12 +2822,13 @@ bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
             s->actorGeometry->capture(state,call,material?material->layout.uv[0]:0,!material || (material->layout.active&1));
         }
         ActorCasters::Batch batch(state);
-        if (s->actors && frame.hasSky && s->actors->capture(batch,call,frame.scene.map,
+        if (s->actors && frame.hasSky && (s->shadowStrength>0 || frame.pointPicks.count) &&
+            s->actors->capture(batch,call,frame.scene.map,
                 frame.shadowDirection,frame.pointLights.data(),frame.pointPicks,!frame.actorDraws,frame.scene.pose,&frame.fogLighting,
                 !frame.actorDraws && s->shadows?s->shadows->lampScene(frame.scene.map):nullptr)) {
             ++frame.actorDraws;
             if (grassCaster) {
-                frame.grassDirectionalDraws+=1+unsigned(s->actors->fineActive);
+                if (s->shadowStrength>0) frame.grassDirectionalDraws+=1+unsigned(s->actors->fineActive);
                 frame.grassPointDraws+=(s->actors->cubeCount+ActorCasters::GroupSize-1)/ActorCasters::GroupSize;
             }
             if (frame.dualSurface) for (unsigned body=0;body<2;++body) {
@@ -2991,8 +3070,13 @@ void present(api::command_queue *,api::swapchain *chain,const api::rect *,const 
         if (s->overlay && s->overlay->reload) {
             auto panel=std::move(s->overlay);
             panel->reload=false;
+            // Keep the extended-range target alive if the game caches its OM
+            // binding over a settings reload without a ResizeBuffers call.
+            Texture canvas;
+            if (s->hdr) canvas=s->hdr->canvas;
             endSwapchain(chain,false);
             loadSwapchain(chain,panel.get());
+            if (canvas.rtv && s->hdr && s->hdr->hdr10()) s->hdr->canvas=std::move(canvas);
             s->overlay=std::move(panel);
         }
     }
@@ -3007,11 +3091,12 @@ bool resolve(api::command_list *cmd,api::resource source,uint32_t sub,const api:
     // The client keeps its original swap-chain format in its ResolveSubresource call.
     // Its actual MSAA render target inherits the promoted back buffer's FP16 format.
     auto *s=cmd->get_device()->get_private_data<Device>();
-    if (!s || !s->hdr || !s->chain || box || x || y || z || sub || destSub || format==api::format::r16g16b16a16_float ||
+    if (!s || !s->hdr || !s->chain || box || x || y || z || sub || destSub ||
+        (!s->hdr->hdr10() && format==api::format::r16g16b16a16_float) ||
         dest!=s->chain->get_current_back_buffer()) return false;
     const auto desc=cmd->get_device()->get_resource_desc(source);
     if (desc.type!=api::resource_type::texture_2d || desc.texture.samples<=1 || desc.texture.format!=api::format::r16g16b16a16_float) return false;
-    reinterpret_cast<ID3D11DeviceContext *>(cmd->get_native())->ResolveSubresource(reinterpret_cast<ID3D11Resource *>(dest.handle),0,
+    reinterpret_cast<ID3D11DeviceContext *>(cmd->get_native())->ResolveSubresource(s->hdr->scene(reinterpret_cast<ID3D11Resource *>(dest.handle)),0,
         reinterpret_cast<ID3D11Resource *>(source.handle),0,DXGI_FORMAT_R16G16B16A16_FLOAT);
     return true;
 }
@@ -3021,12 +3106,16 @@ extern "C" __declspec(dllexport) const char *NAME="Northlight D3D11";
 extern "C" __declspec(dllexport) const char *DESCRIPTION="Northlight world lighting for WowClient64.";
 BOOL WINAPI DllMain(HINSTANCE dll,DWORD reason,LPVOID) {
     if (reason==DLL_PROCESS_ATTACH) {
+        waterClientThread=NorthlightTideglassX64::currentThreadBlock();
         if (!register_addon(dll)) return FALSE;
         register_overlay("Northlight",settingsOverlay);
         register_event<addon_event::reshade_open_overlay>(overlayVisibility);
         register_event<addon_event::reshade_overlay>(runtimeOverlay);
         register_event<addon_event::init_device>(onDevice);
         register_event<addon_event::create_swapchain>(createChain);
+        register_event<addon_event::create_resource>(promoteHdrSamples);
+        register_event<addon_event::create_resource_view>(promoteHdrView);
+        register_event<addon_event::bind_render_targets_and_depth_stencil>(bindHdrTarget);
         register_event<addon_event::resolve_texture_region>(resolve);
         register_event<addon_event::destroy_device>(endDevice);
         register_event<addon_event::init_swapchain>(onSwapchain);

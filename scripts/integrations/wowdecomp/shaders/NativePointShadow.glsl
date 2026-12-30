@@ -17,7 +17,8 @@ float nlNativePointWeight(int slot, vec3 position) {
     vec3 extent = abs(ray);
     float depthInCube = max(max(extent.x, extent.y), extent.z);
     if (depthInCube >= cube.w) return 1.0;
-    float lit = pointVisibility(nlPointOpaque, nlPointActors, ray, cube.w, int(bank) - 1, fract(bank) > 0.0);
+    float lit = pointVisibility(nlPointOpaque, nlPointActors, ray, cube.w, int(bank) - 1, fract(bank) > 0.0,
+                                nlLights.c[31 + slot / 4][slot % 4]);
     float coverage = 1.0 - smoothstep(cube.w * 0.9, cube.w, depthInCube);
     return mix(1.0, lit, coverage * nlLights.c[29 + slot / 4][slot % 4]);
 }

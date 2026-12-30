@@ -57,7 +57,7 @@ struct CatalogueLamps {
 
         // Dusk takes two game hours, so 64 steps are too small to see and rebuild the list rarely.
         void setNight(float value){
-            const float step=std::round(std::clamp(value,0.f,1.f)*64.f)/64.f;
+            const float step=NorthlightLocalLightSelection::windowGain(value);
             if(step==night)return;
             night=step;NorthlightLocalLights::lightsAt(all,night,lights);
         }

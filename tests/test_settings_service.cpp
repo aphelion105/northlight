@@ -517,6 +517,7 @@ int main(int argc,char** argv){
         complete.wallDisplacement=complete.terrainDisplacement=complete.grassDisplacement=complete.modelDisplacement=true;
         complete.spellFog=complete.canopy=complete.nativeModelLights=complete.nativeTerrainLights=true;
         complete.tideglassFineHighlights=true;
+        complete.hdr10Supported=true;
         Service service(path,false,[&](Field& field){return availableVulkanSetting(field,complete);},WaterSettings::Embedded,true);
         assert(service.tideglassDaylight());
         const auto startup=service.revision();
@@ -559,7 +560,7 @@ int main(int argc,char** argv){
             assert(found!=snap->fields.end()&&found->kind==expected.kind&&found->apply==expected.apply);
             const bool supported=expected.section!="RegionalSlime"&&expected.key!="ReflectionDistance"&&
                 expected.key!="ReflectionSceneryDetails"&&expected.key!="ColdLampBounds"&&expected.key!="ModelNormalSampleGrid"&&expected.key!="QaSceneCapture"&&
-                expected.key!="SkyClouds"&&expected.key!="HDRColorSpace";
+                expected.key!="SkyClouds";
             if(found->available!=supported)std::cerr<<"Unexpected Vulkan setting availability for "<<expected.id()<<"\n";
             assert(found->available==supported);
         }

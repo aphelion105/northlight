@@ -162,6 +162,7 @@ void blobSetGoneLocked(Device* dev,VkDescriptorSet set){
     dev->sets.erase(set);
     dev->blobShadow.placed.erase(set);
     if(dev->skyTextures.starSet==set)dev->skyTextures.starSet=VK_NULL_HANDLE;
+    if(dev->skyTextures.canopySet==set)dev->skyTextures.canopySet=VK_NULL_HANDLE;
 }
 
 void blobImageGoneLocked(Device* dev,VkImage image){
@@ -176,7 +177,7 @@ void blobImageGoneLocked(Device* dev,VkImage image){
 
 // CreateImage hook; the caller holds no lock.
 void blobImageCreated(Device* dev,VkImage image,const VkImageCreateInfo& info){
-    if(!dev->blobShadow.tracking.load(std::memory_order_relaxed)&&!shadowsFamilyOn()&&!screenWeatherFamilyOn()&&!skyFamilyOn()&&!tideglassFamilyOn())return;
+    if(!dev->blobShadow.tracking.load(std::memory_order_relaxed)&&!shadowsFamilyOn()&&!screenWeatherFamilyOn()&&!skyFamilyOn()&&!lightsFamilyOn()&&!stockMaterialsStartup&&!tideglassFamilyOn())return;
     dev->blobShadow.tracking.store(true,std::memory_order_relaxed);
     std::lock_guard<std::mutex> g(objectLock);
     auto& s=dev->blobShadow;
@@ -294,6 +295,7 @@ void blobPlace(Device* dev,blobshadow::State& s,VkDescriptorSet set,uint64_t key
     if(type!=VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER&&type!=VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE)return;
     const auto view=dev->views.find(imageView);
     if(set==dev->skyTextures.starSet)dev->skyTextures.starSet=VK_NULL_HANDLE;
+    if(set==dev->skyTextures.canopySet)dev->skyTextures.canopySet=VK_NULL_HANDLE;
     if(view!=dev->views.end()&&blobTracked(dev,s,view->second.image)){
         try{s.placed[set][key]=blobshadow::identity(s,view->second.image);return;}
         catch(const std::bad_alloc&){} // Forget a previous match even if metadata allocation fails.
@@ -368,6 +370,7 @@ void blobDescriptors(Device* dev,uint32_t count,const VkWriteDescriptorSet* writ
         copyBufferLocked(dev,c);
         if(!tracking)continue;
         if(c.dstSet==dev->skyTextures.starSet)dev->skyTextures.starSet=VK_NULL_HANDLE;
+        if(c.dstSet==dev->skyTextures.canopySet)dev->skyTextures.canopySet=VK_NULL_HANDLE;
         for(uint32_t i=0;i<c.descriptorCount;++i){
             const auto from=blobshadow::key(c.srcBinding,c.srcArrayElement+i),to=blobshadow::key(c.dstBinding,c.dstArrayElement+i);
             blobshadow::ImageRef image;
@@ -445,7 +448,7 @@ void blobTemplateUpdate(Device* dev,VkDescriptorSet set,VkDescriptorUpdateTempla
 
 // CreateShaderModule hook: keeps the code of fragments the fade can rewrite. The caller holds no lock.
 void blobModule(Device* dev,const VkShaderModuleCreateInfo* info,VkShaderModule module){
-    if(shadowsFamilyOn()||screenWeatherFamilyOn()||skyFamilyOn()||tideglassFamilyOn())dev->blobShadow.tracking.store(true,std::memory_order_relaxed);   // weather, sky & liquid tags need the bind and descriptor tracking too
+    if(shadowsFamilyOn()||screenWeatherFamilyOn()||skyFamilyOn()||lightsFamilyOn()||stockMaterialsStartup||tideglassFamilyOn())dev->blobShadow.tracking.store(true,std::memory_order_relaxed);   // weather, sky & liquid tags need the bind and descriptor tracking too
     if(!shadowsFamilyOn())return;
     const nlvk::actor_spirv::Module code(info->pCode,info->codeSize/sizeof(uint32_t));
     if(!code.valid||!code.entry(4))return;   // fade() judges the shape when a modulate pipeline is built

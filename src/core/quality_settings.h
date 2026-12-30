@@ -348,14 +348,22 @@ inline bool treeLighting(const Settings& s){
     return s.celestialEffects&&(s.treeCanopy||s.treeCrown);
 #endif
 }
+// ShadowProvider only selects the directional source. A held light or a
+// street lamp can still cast a shadow in a scene with no directional map.
+inline bool directionalShadowWork(const Settings& s){
+    return s.effects&&s.worldShadows&&s.shadowProvider&&s.shadowStrength;
+}
 // Each backend also checks that a directional map is available for this frame.
 inline bool contactShadowWork(const Settings& s){
-    return s.effects&&s.worldShadows&&s.shadowProvider&&s.shadowStrength&&s.contactShadows;
+    return directionalShadowWork(s)&&s.contactShadows;
 }
 inline bool showOriginalTerrainShadows(const Settings& s,bool directionalRequested,bool ownsDirectional){
     return !s.shadowProvider||!s.disableOriginalTerrainShadows||(directionalRequested&&!ownsDirectional);
 }
 inline unsigned localShadowLimit(const Settings& s){return std::min(s.localLightLimit,s.pointShadowLimit);}
+inline bool localShadowWork(const Settings& s){
+    return s.effects&&s.worldShadows&&s.localLights&&s.pointShadows&&localShadowLimit(s);
+}
 inline bool operator==(const Settings& a,const Settings& b){for(const auto& k:Keys)if(k.get(a)!=k.get(b))return false;return true;}
 inline bool operator!=(const Settings& a,const Settings& b){return !(a==b);}
 // Probe work actually requested: GI=0 also removes actor capture and dynamic probes.

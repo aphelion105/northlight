@@ -10,42 +10,10 @@ struct TideglassShips {
 
 nlvk::ship_reflections::Build buildShipModels(const std::filesystem::path& root,const nlvk::ship_reflections::DisplaySlots& displays,
                                               VkDeviceSize limit,const std::atomic<bool>& cancelled){
-    using namespace NorthlightGI;
     SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_BELOW_NORMAL);
-    nlvk::ship_reflections::Build result;
-    result.displays=displays;
-    auto& words=result.arena.words;
-    for(unsigned i=0;i<displays.size()&&!cancelled.load(std::memory_order_relaxed);++i){
-        if(!displays[i])continue;
-        const auto path=root/"transports"/(std::to_string(displays[i])+".fgs");
-        const auto refuse=[&](const char* reason){
-            result.unavailable[i]=true;
-            logf("TIDEGLASS ship not reflected display=%u reason=%s",displays[i],reason);
-        };
-        std::error_code missing;
-        if(!std::filesystem::is_regular_file(path,missing)){refuse("no model in world-cache/transports, rerun the installer");continue;}
-        WorldScene scene;
-        BVH tree;
-        std::string error;
-        const auto admit=[&](uint64_t bytes){return bytes<=ResidentBudget&&!cancelled.load(std::memory_order_relaxed);};
-        if(!loadScene(NorthlightFiles::pathUtf8(path).c_str(),scene,error,admit)||!tree.build(std::move(scene),error)){
-            if(!cancelled.load(std::memory_order_relaxed))refuse(error.c_str());
-            continue;
-        }
-        // Each model's nodes must start on a multiple of 16 words.
-        const size_t aligned=(words.size()+15)&~size_t(15);
-        const auto model=packStaticMirror({"display "+std::to_string(displays[i]),{}},tree,true,aligned*4<limit?limit-aligned*4:0);
-        if(model.words.empty()){
-            // A model rejected from an empty arena cannot fit on this device.
-            result.unavailable[i]=words.empty();
-            continue;
-        }
-        words.resize(aligned);
-        result.first[i]=uint32_t(aligned);
-        result.arena.nodes+=model.nodes;
-        words.insert(words.end(),model.words.begin(),model.words.end());
-    }
-    return result;
+    return NorthlightWaterShips::build<Arena>(root,displays,limit,ResidentBudget,cancelled,[](uint32_t display,const char* reason){
+        logf("TIDEGLASS ship not reflected display=%u reason=%s",display,reason);
+    });
 }
 
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
@@ -90,9 +58,7 @@ TideglassShips bindTideglassShips(Device* dev,HostFrame& frame,const nlvk::Frame
 #endif
     ReflectionObject objects[kMaxReflectionObjects];
     const unsigned count=ships.routes.select(inputs,GetTickCount(),state.position,objects);
-    std::stable_sort(objects,objects+count,[&](const ReflectionObject& a,const ReflectionObject& b){
-        return ReflectionObjectDistanceSquared(a,state.position)<ReflectionObjectDistanceSquared(b,state.position);
-    });
+    NorthlightWaterShips::nearestFirst(objects,count,state.position);
     TideglassShips result;
     std::lock_guard<std::mutex> hostGuard(hostLock);
     const auto start=[&](const DisplaySlots& displays,std::shared_ptr<std::atomic<bool>> cancelled){
@@ -105,17 +71,13 @@ TideglassShips bindTideglassShips(Device* dev,HostFrame& frame,const nlvk::Frame
         if(next)logf("TIDEGLASS ship models ready nodes=%u bytes=%llu",source.nodes,static_cast<unsigned long long>(next->bytes));
         return next;
     });
-    for(unsigned i=0;i<count&&result.count<Instances;++i){
-        const auto first=ships.models.find(objects[i].display);
-        if(first!=NoModel&&instanceRows(objects[i],first,rows+ShipRowFirst+1+4*result.count))++result.count;
-    }
+    result.count=ships.models.pose(objects,count,rows+ShipRowFirst);
     if(!result.count)return {};
     try {
         auto& pins=frame.staticMirrorPins;
         if(std::find(pins.begin(),pins.end(),ships.models.active)==pins.end())pins.push_back(ships.models.active);
     }catch(const std::bad_alloc&){return {};}
     result.models=ships.models.active;
-    rows[ShipRowFirst][0]=float(result.count);
     if(!ships.logged.exchange(true))logf("TIDEGLASS ship reflections active map=%s ships=%u display=%u",state.map,result.count,objects[0].display);
     return result;
 }

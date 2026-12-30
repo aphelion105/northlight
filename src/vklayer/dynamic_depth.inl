@@ -87,11 +87,12 @@ void trackDynamicDepthPass(Device* dev,VkRenderPass handle,const RenderPassInfo&
 }
 
 std::unique_ptr<DynamicDepthCopy> copyDynamicDepthInfo(Device* dev,const VkGraphicsPipelineCreateInfo& info,
-                                                       uint32_t mask,const char*& why){
+                                                       uint32_t mask,const char*& why,bool lifetimeHeld=false){
     why="unsupported pipeline shape";
     if(info.pNext||(info.flags&VK_PIPELINE_CREATE_LIBRARY_BIT_KHR)||!info.stageCount)return {};
     auto& registry=dev->dynamicDepth;
-    std::shared_lock<std::shared_mutex> lifetime(registry.objects);
+    std::shared_lock<std::shared_mutex> lifetime(registry.objects,std::defer_lock);
+    if(!lifetimeHeld)lifetime.lock(); // Dynamic clone registration already pins these objects.
     const auto layout=registry.layouts.find(info.layout);
     const auto pass=registry.passes.find(info.renderPass);
     if(layout==registry.layouts.end()||pass==registry.passes.end()||info.subpass>=pass->second.subpasses.size()){

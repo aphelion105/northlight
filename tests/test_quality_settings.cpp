@@ -753,6 +753,19 @@ int main(){
       off=parse("[Quality]\nActorShadows=0\nPersistentCasters=1\nPersistentRigidProps=1\nShadowFateDiagnostics=1\nDiagReplayProbe=1\n");
       assert(forcedOff(off)=="ShadowFateDiagnostics DiagReplayProbe");
       off=parse("[Quality]\nActorShadows=1\nShadowFateDiagnostics=1\n");assert(effective(off)==off&&forcedOff(off)=="none");
+      {
+          auto lamp=d;
+          assert(directionalShadowWork(lamp)&&localShadowWork(lamp));
+          lamp.shadowStrength=0;
+          assert(!directionalShadowWork(lamp)&&!contactShadowWork(lamp)&&localShadowWork(lamp));
+          lamp.shadowStrength=100;lamp.shadowProvider=0;
+          assert(!directionalShadowWork(lamp)&&localShadowWork(lamp));
+          for(auto field:{&Settings::effects,&Settings::worldShadows,&Settings::localLights,&Settings::localLightLimit,
+                          &Settings::pointShadows,&Settings::pointShadowLimit}){
+              auto off=lamp;off.*field=0;
+              assert(!localShadowWork(off));
+          }
+      }
       /* actorShadowWork: the replay work request, for capture decisions. */
       Settings zero=d;zero.actorShadows=0;
       assert(actorShadowWork(d,true)&&!actorShadowWork(d,false)&&!actorShadowWork(zero,true)&&!actorShadowWork(zero,false));

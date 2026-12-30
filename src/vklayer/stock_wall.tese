@@ -3,6 +3,7 @@
 #extension GL_EXT_nonuniform_qualifier : require
 #define NORTHLIGHT_GLSL
 #include "wmo_subdivision.hlsli"
+#include "stock_texture_record.h"
 #include "auto_material_height.hlsl"
 
 layout(triangles,fractional_odd_spacing,cw) in;
@@ -61,9 +62,8 @@ void main() {
     float edge=nlWallEdge(min(w.x,min(w.y,w.z)),gl_TessLevelInner[0]);
     if(edge<=0.0 || gl_Position.w<=0.01 || gl_Position.w>=reach || outDraw==0u || outDraw>=uint(draws.length()))return;
     uint base=draws[outDraw].rowBase;
-    uint slot=draws[outDraw].indices.x & 65535u;
-    if(base==0u || uint(rows.length())<=22u || base>=uint(rows.length())-22u ||
-       (slot==0u && (draws[outDraw].flags&5u)==0u))return;
+    uint slot=nlStockTextureIndex(draws[outDraw].indices.x,draws[outDraw].flags,0u);
+    if(slot==0u || base==0u || uint(rows.length())<=22u || base>=uint(rows.length())-22u)return;
     // The translated world VS stores projection c2..c5 at per-draw rows 19..22.
     vec2 scale=vec2(rows[base+19u].x,-rows[base+20u].y);
     if(abs(rows[base+22u].z)<0.0001)return;

@@ -252,6 +252,35 @@ void recordLampMerge(Device* dev,VkCommandBuffer cb,VkDescriptorSet set,unsigned
     dev->CmdEndRenderPass(cb);
 }
 
+// Only use a lamp's already scheduled faces. Preserve model priority when
+// the face budget is tight, then admit nearby grass with the remaining room.
+// A newly admitted lamp has no model commands in this selection.
+std::vector<char> addGrassFaces(const std::vector<PointCubeWork>& cubes,const nlvk::FrameState& state,float radius,
+                                unsigned slots,size_t casters,std::vector<nlvk::lamp_actors::Lamp>& lamps){
+    namespace L=nlvk::lamp_actors;
+    std::vector<char> enabled(slots,0);
+    unsigned remaining=L::FaceBudget;
+    for(const auto& lamp:lamps)remaining-=L::faceCount(lamp.faces);
+    const NorthlightGI::Vec3 eye(state.position[0],state.position[1],state.position[2]);
+    for(const auto& cube:cubes){
+        if(!cube.faces||cube.slot>=slots)continue;
+        const auto& p=cube.light.position;
+        const float reach=radius+cube.light.attenuationEnd;
+        if(radius>0&&L::squaredDistance(eye,{p[0],p[1],p[2]})>reach*reach)continue;
+        auto found=std::find_if(lamps.begin(),lamps.end(),[&](const auto& lamp){return lamp.slot==cube.slot;});
+        const unsigned prior=found==lamps.end()?0:found->faces;
+        const unsigned extra=L::faceCount(cube.faces&~prior);
+        if(extra>remaining&&!prior)continue;
+        if(found==lamps.end()){
+            found=lamps.emplace(lamps.end());
+            found->slot=cube.slot;found->masks.resize(casters);
+        }
+        if(extra<=remaining){found->faces|=cube.faces;remaining-=extra;}
+        enabled[cube.slot]=1;
+    }
+    return enabled;
+}
+
 // Draws the actors into the faces `cubes` refreshed this frame. Returns the number of faces merged.
 unsigned drawLampActors(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPass& world,const nlvk::FrameState& state,
                         const nlvk::AoSettings& settings,const std::vector<PointCubeWork>& cubes,ActorCpuTimer& cpuTimer) try {
@@ -259,7 +288,7 @@ unsigned drawLampActors(Device* dev,VkCommandBuffer cb,HostFrame& frame,const Op
     const nlvk::PacingScope actorTime(framePacing,nlvk::FramePacing::LampActorsCpu);
     nlvk::PacingSteps steps(framePacing,nlvk::FramePacing::LampActorVisit);
     auto& c=dev->pointCubes;
-    if(!settings.actorShadows||!dev->actorSun.enabled||!dev->actorSun.pass||!frame.regs||!state.hazeInputs)return 0;
+    if(!settings.replayShadowCasters()||!dev->actorSun.enabled||!dev->actorSun.pass||!frame.regs||!state.hazeInputs)return 0;
     const ActorCpuTimer::Span actorCost(cpuTimer);
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
     // The tiny actor fixture normally costs less than its 1 ms budget.
@@ -293,6 +322,8 @@ unsigned drawLampActors(Device* dev,VkCommandBuffer cb,HostFrame& frame,const Op
     nlvk::lamp_actors::admit(lamps,c.actorsDrawn);
     framePacing.count(nlvk::FramePacing::ActorFacesReached,reached);
     framePacing.count(nlvk::FramePacing::ActorFacesOverLimit,reached-std::min(reached,countFaces()));
+    const auto grass=selectGrassCasters(dev,world,state,settings.grassShadows);
+    const auto useGrass=grass.empty()?std::vector<char>{}:addGrassFaces(cubes,state,float(settings.shadow.actorRadius),c.slots,casters.draws.size(),lamps);
     nlvk::lamp_actors::forgetDrawn(c.actorsDrawn,c.slots,cubes);
     if(lamps.empty())return 0;
     steps.next(nlvk::FramePacing::LampActorDraw);
@@ -332,7 +363,8 @@ unsigned drawLampActors(Device* dev,VkCommandBuffer cb,HostFrame& frame,const Op
             const auto selection=lampFaceSelection(commands,subDraws,casters,lamp,face);
             const auto draws=replayActorProjection(dev,cb,frame,world,state,dev->actorSun.variants,dev->actorSun.pass,framebuffer,
                                                    PointShadowCubes::Size,PointShadowCubes::Size,matrix,false,nullptr,nlvk::Family::Lights,
-                                                   &viewport,&selection,SplitPass::Detail);
+                                                   &viewport,&selection,SplitPass::Detail,
+                                                   lamp.slot<useGrass.size()&&useGrass[lamp.slot]?&grass:nullptr);
             if(!draws.direct&&!draws.indirect)continue;
             const unsigned index=lamp.slot*PointShadowCubes::Faces+face;
             c.keptFaces.forget(lamp.slot,1u<<face);
@@ -353,7 +385,7 @@ unsigned drawLampActors(Device* dev,VkCommandBuffer cb,HostFrame& frame,const Op
                 }
                 hostRecordDraw(dev,cb,frame,pass,prepared);
             }
-            c.actorsDrawn[lamp.slot]=true;
+            if(!selection.commands.empty())c.actorsDrawn[lamp.slot]=true;
             framePacing.count(nlvk::FramePacing::ActorFacesMerged);
             ++faces;
         }

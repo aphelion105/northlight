@@ -36,6 +36,16 @@
 #include "SpellFogDonor_frag.h"
 #include "SpellFogDonor13_frag.h"
 #include "SpellFoldFixture_frag.h"
+#include "stock_material_frame.h"
+#include "stock_scene_view.h"
+#include "vulkan_hdr_surface.h"
+#include "quest_marker_spirv.h"
+#include "stock_quest_colour_frag.h"
+#include "stock_material_spirv.h"
+#include "stock_texture_record.h"
+#include "MaterialFixture.h"
+#include "SurfaceDonor.h"
+#include "ModelDonor.h"
 #include "blob_shadow.h"
 #include "model_normal_spirv.h"
 #include "weather_textures.h"
@@ -1634,7 +1644,7 @@ static void sharedQuality(){
     CHECK(nearly(settings.snowLensSize,2.25f,1e-6f)&&nearly(settings.sandLensSize,1.75f,1e-6f));
     // (a) running features on, gated off, diagnostics kept (d)
     CHECK(settings.debug==4&&settings.bloom&&settings.hazeEdge&&settings.fogTerrain);
-    CHECK(settings.tideglassSurface&&!settings.wmoCavity&&settings.staticShadows==125&&settings.gi.on);
+    CHECK(settings.tideglassSurface&&!settings.materials&&!settings.wmoCavity&&settings.staticShadows==125&&settings.gi.on);
     CHECK(settings.lights.on&&settings.skyClouds==(quality.skyClouds!=0)&&settings.aurora==quality.auroraStrength&&settings.celestialEffects==(quality.celestialEffects!=0)&&settings.regionalFog==(quality.worldFog!=0));
     CHECK(settings.actorShadows&&settings.tideglassMagma&&settings.equipmentFog==(settings.lights.on&&quality.worldFog&&quality.equipmentLights));
     CHECK(nlvk::gatedExtras(quality,nlvk::Evidence{}).spellFog==bool(quality.spellLayer&&quality.spellFog)&&nlvk::gatedExtras(quality,nlvk::Evidence{}).regionalAppearance);
@@ -1653,7 +1663,7 @@ static void sharedQuality(){
      CHECK(ws.weather&&ws.strength==0.f&&ws.haze==0&&!ws.rainLens);
      auto fxOff=wOnly;fxOff.effects=0;nlvk::applySharedQuality(ws,fxOff,water,nlvk::Evidence{});CHECK(!ws.weather);
      auto wOff=wOnly;wOff.weather=0;nlvk::applySharedQuality(ws,wOff,water,nlvk::Evidence{});CHECK(!ws.weather);}
-    CHECK(settings.staticShadows==125&&settings.gi.on&&settings.tideglassSurface&&settings.wmoCavity);
+    CHECK(settings.staticShadows==125&&settings.gi.on&&settings.tideglassSurface&&settings.wmoCavity&&settings.materials);
     CHECK(settings.lights.on&&settings.skyClouds==(quality.skyClouds!=0)&&settings.aurora==quality.auroraStrength);
     CHECK(settings.lights.limit==quality.localLightLimit);
     CHECK(settings.tideglassUnderwater&&settings.tideglassMagma&&settings.tideglassReflections);
@@ -1947,15 +1957,30 @@ static void shadowSettings(){
     CHECK(s.shadow.actorRadius==40&&s.shadow.actorBudgetMiB==0&&s.shadow.actorCpuMs==3&&s.shadow.minSkinnedTriangles==0);
     CHECK(s.shadow.blobShadows&&s.shadow.blobStrength==50&&s.shadow.disableOriginalTerrain);
     CHECK(s.staticShadows==125&&s.actorShadows&&s.staticShadowSoftness==50&&s.staticShadowContactRadius==100);
-    // ShadowProvider=0: the client's own shadows only
+    // ShadowProvider=0 keeps the client's directional shadows.
     auto p=q;p.shadowProvider=0;
     nlvk::applySharedQuality(s,p,w,shadows);
     CHECK(s.staticShadows==0&&!s.actorShadows&&!s.shadow.provider&&!s.shadow.disableOriginalTerrain);
+    const Evidence both{(1u<<unsigned(Family::Shadows))|(1u<<unsigned(Family::Lights))};
+    auto lampOnly=p;
+    lampOnly.grassShadows=1;
+    nlvk::applySharedQuality(s,lampOnly,w,both);
+    CHECK(s.lights.pointShadows&&s.lampActorShadows&&s.grassShadows&&!s.actorShadows);
+    lampOnly.shadowProvider=1;lampOnly.shadowStrength=0;
+    nlvk::applySharedQuality(s,lampOnly,w,both);
+    CHECK(!s.staticShadows&&!s.contactShadows&&s.actorShadows&&s.replayShadowCasters()&&s.grassShadows);
+    lampOnly.localLights=0;
+    nlvk::applySharedQuality(s,lampOnly,w,both);
+    CHECK(s.actorShadows&&!s.replayShadowCasters()&&!s.grassShadows);
+    lampOnly.localLights=1;
+    lampOnly.worldShadows=0;
+    nlvk::applySharedQuality(s,lampOnly,w,both);
+    CHECK(!s.lights.pointShadows&&!s.replayShadowCasters()&&!s.grassShadows);
     // Effects=0 turns the family off
     auto n=q;n.effects=0;
     nlvk::applySharedQuality(s,n,w,shadows);
     CHECK(s.staticShadows==0&&!s.actorShadows&&!s.shadow.provider&&s.shadow.actorRadius==0);
-    // GrassShadows changes nothing
+    // Grass enables its own casters without changing the model-selection parameters.
     auto a=q,g=q;a.grassShadows=0;g.grassShadows=1;
     nlvk::AoSettings sa,sg;
     nlvk::applySharedQuality(sa,a,w,shadows);nlvk::applySharedQuality(sg,g,w,shadows);
@@ -1963,7 +1988,10 @@ static void shadowSettings(){
         return std::make_tuple(x.staticShadows,x.staticShadowSoftness,x.staticShadowContactRadius,x.actorShadows,d.provider,d.soft,d.directionSteps,d.cacheSlices,
                                d.farInterval,d.nearInterval,d.pivotCorrection,d.actorDetail,d.actorRadius,d.actorBudgetMiB,d.actorCpuMs,d.minSkinnedTriangles,
                                d.blobShadows,d.blobStrength,d.disableOriginalTerrain);};
-    CHECK(key(sa)==key(sg));
+    CHECK(key(sa)==key(sg)&&!sa.grassShadows&&sg.grassShadows);
+    g.actorShadows=0;
+    nlvk::applySharedQuality(sg,g,w,shadows);
+    CHECK(!sg.grassShadows);
     // DisableOriginalTerrainShadows: hidden only with provider && disable, and shown again when the client owns the sun
     nlvk::AoSettings t;
     nlvk::applySharedQuality(t,q,w,shadows);
@@ -2141,6 +2169,12 @@ static void dynamicProbeRoots(){
     CHECK(!b.redundantAfter(a,32.f)&&b.sameSolve(a)&&!b.sameActors(a));
     b=a;b.geometryCentre.x=40.f;CHECK(!b.redundantAfter(a,32.f));
     b=a;b.geometryCentre.x=10.f;CHECK(b.redundantAfter(a,32.f));
+    // Menu BVHs never reuse a world solve or a different mesh at the same camera.
+    b=a;b.backdrop=std::make_shared<NorthlightGI::BVH>();
+    CHECK(!b.sameSolve(a)&&!b.redundantAfter(a,32.f));
+    a=b;CHECK(b.sameSolve(a)&&b.redundantAfter(a,32.f));
+    b.backdrop=std::make_shared<NorthlightGI::BVH>();
+    CHECK(!b.sameSolve(a));
 }
 static void actorSelection(){
     namespace A=nlvk::actor_selection;
@@ -3376,6 +3410,129 @@ static void dynamicDepthKeys(){
     CHECK(bounds&&!(bounds==key)&&bakeDepthKey(fixed,*bounds).depthBoundsTestEnable);
 }
 
+static void hdrSurfaceFormats(){
+    namespace H=NorthlightVulkanHdr;
+    const VkSurfaceFormatKHR surfaces[]{
+        {VK_FORMAT_A2B10G10R10_UNORM_PACK32,VK_COLOR_SPACE_SRGB_NONLINEAR_KHR},
+        {VK_FORMAT_R16G16B16A16_SFLOAT,VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT},
+        {VK_FORMAT_A2B10G10R10_UNORM_PACK32,VK_COLOR_SPACE_HDR10_ST2084_EXT},
+        {VK_FORMAT_A2R10G10B10_UNORM_PACK32,VK_COLOR_SPACE_HDR10_ST2084_EXT}};
+    constexpr auto any=[](VkFormat){return true;};
+    CHECK(!H::hdr10(surfaces[0]));
+    CHECK(H::scRgb(H::select(surfaces,4,false,any)));
+    CHECK(H::scRgb(H::select(surfaces,2,true,any)));
+    CHECK(H::select(surfaces,4,true,any).format==surfaces[2].format);
+    CHECK(H::select(surfaces,4,true,[](auto f){return f!=VK_FORMAT_A2B10G10R10_UNORM_PACK32;}).format==surfaces[3].format);
+    CHECK(H::select(surfaces,1,true,any).format==VK_FORMAT_UNDEFINED);
+    CHECK(H::select(surfaces,4,true,[](auto){return false;}).format==VK_FORMAT_UNDEFINED);
+    CHECK(H::select(surfaces+2,2,false,any).format==VK_FORMAT_UNDEFINED);
+}
+
+static void stockQuestMarkers(){
+    using namespace NorthlightQuestMarker;
+    namespace Q=nlvk::quest_marker;
+    namespace A=nlvk::actor_spirv;
+    struct View {float x,y,width,height,minDepth,maxDepth;};
+    View v{.4921875f,.4921875f,1920,1080,0,.98f};
+    CHECK(nlvk::sceneViewport(v,1920,1080)&&!nlvk::sceneViewport(v,1280,720));
+    v.x=.51f;CHECK(!nlvk::sceneViewport(v));
+    v.x=0;v.height=-1080;v.y=1080;CHECK(nlvk::sceneViewport(v));
+    v.minDepth=.9999f;v.maxDepth=1;CHECK(!nlvk::sceneViewport(v));
+    const unsigned char original[]={5,0,1,0,10,0},rebased[]={4,2,0,2,9,2},changed[]={4,2,1,2,9,2};
+    CHECK(hashIndices(original,3)==hashIndices(rebased,3));
+    CHECK(hashIndices(original,3)!=hashIndices(changed,3));
+    CHECK(!possibleCount(0)&&!possibleCount(~0u));
+    CHECK(authoredTone("Interface/Buttons/TalkToMeGrey.mdx","interface/buttons/grad1c.blp",0,1452,2)==GrayBody);
+    CHECK(authoredTone("Interface\\Buttons\\TalkToMeQuestion_Grey.M2",
+        "Interface\\Buttons\\QuestBang_Journey_BWGlow.blp",3978,390,2)==GrayGlow);
+    CHECK(authoredTone("interface/buttons/talktomegrey.m2","spells/grad1a.blp",0,1152,0)==Native);
+    CHECK(authoredTone("interface/buttons/talktomegrey.m2","interface/buttons/grad1c.blp",0,1452,4)==None);
+    CHECK(authoredTone("world/talktomegrey.m2","interface/buttons/grad1c.blp",0,1452,2)==None);
+    CHECK(authoredTone("interface/buttons/talktomegrey.m2","spells/grad1a.blp",0,1452,2)==None);
+    for(const auto& proof:proofs){
+        CHECK(possibleCount(proof.count)&&proof.indices&&proof.tone>=Native&&proof.tone<=GrayGlow);
+        CHECK(batch(proof,{proof.mesh,12,0,2},proof.first*2,proof.count));
+        CHECK(!batch(proof,{proof.mesh,12,0,2},proof.first*2,proof.count-1));
+    }
+    const auto stock=spellFixture();
+    const A::Module fixture(stock.data(),stock.size());
+    bool translated=true;
+    CHECK(Q::sampler(fixture,translated)&&!translated);
+    const auto* fog=fixture.find(A::Variable,4,[&](const auto* op){return fixture.decorated(op[2],A::Location,10);});
+    CHECK(fog);
+    std::vector<uint32_t> result;
+    for(unsigned tone=Native;tone<=GrayGlow;++tone){
+        const bool ok=Q::fold(stock,stock_quest_colour_frag_spv,tone,result);
+        CHECK(ok);
+        if(!ok||!fog)continue;
+        const A::Module marker(result.data(),result.size());
+        CHECK(marker.entry(4)==fixture.entry(4)&&spellMemoryTyped(result));
+        CHECK(marker.find(A::Kill,1,[](const auto*){return true;}));
+        CHECK(!marker.find(A::Load,4,[&](const auto* op){return op[3]==fog[2];}));
+    }
+    CHECK(!Q::fold(stock,stock_quest_colour_frag_spv,None,result)&&result.empty());
+    CHECK(!Q::fold(stock,stock_quest_colour_frag_spv,4,result)&&result.empty());
+}
+
+static void stockMaterialShaders(){
+    namespace S=nlvk::stock_material;
+    constexpr uint32_t pair=0xabcd0007;
+    CHECK(nlStockTextureIndex(pair,1,0)==7&&nlStockTextureIndex(pair,4,4)==0xabcd);
+    CHECK(!nlStockTextureIndex(pair,2,0)&&!nlStockTextureIndex(pair,0,4)&&!nlStockTextureIndex(pair,5,8));
+    CHECK(!nlStockTextureIndex(0,5,0)&&!nlStockTextureIndex(0xabcd0000,1,0));
+    namespace T=nlvk::stock_texture_spirv;
+    namespace A=nlvk::actor_spirv;
+    CHECK(S::manifest({"Terrain3:18"}).mask==3);
+    CHECK(!S::manifest({"Terrain1:0","Terrain3:2"}));
+    CHECK(!S::manifest({"Terrain2:99999999999999999"}));
+    CHECK(!S::manifest({"Combiners_Add","Combiners_Mod"}));
+    CHECK(S::manifest({"Combiners_Opaque_Mod","Combiners_Mod"}).mask==1);
+    CHECK(S::manifest({"MapObjComposite:0"}).mask==3);
+    const auto direct=T::analyze(A::Module(SpellFoldFixture_frag_spv,std::size(SpellFoldFixture_frag_spv)));
+    CHECK(direct.direct==1&&direct.translated==0);
+    const A::Module fixture(MaterialFixture_spv,std::size(MaterialFixture_spv));
+    const auto reads=T::analyze(fixture);
+    CHECK(reads.direct==0&&reads.translated==1&&reads.samples[1].index);
+    std::vector<uint32_t> result;
+    for(const auto* name:{"MapObjDiffuse","Terrain3:18","DetailDoodad","Combiners_Mod"}){
+        const auto family=S::classify(name);
+        CHECK(family);
+        const bool ok=family.kind==S::Model?
+            S::fold(fixture.code,fixture.words,ModelDonor_spv,family,result):
+            S::fold(fixture.code,fixture.words,SurfaceDonor_spv,family,result);
+        CHECK(ok);
+        if(!ok)continue;
+        const A::Module linked(result.data(),result.size());
+        CHECK(linked.entry(4)==fixture.entry(4)&&linked.code[1]==fixture.code[1]);
+        CHECK(linked.find(A::Kill,1,[](const auto*){return true;}));
+        CHECK(linked.find(A::Variable,4,[&](const auto* v){return linked.decorated(v[2],A::DescriptorSet,4);}));
+        CHECK(spellMemoryTyped(result));
+        unsigned calls=0;
+        for(const auto* op:linked.instructions)if(A::opcode(op)==A::FunctionCall&&A::length(op)==10&&
+           (op[2]==reads.samples[0].instruction[2]||op[2]==reads.samples[1].instruction[2]))++calls;
+        CHECK(calls==2);
+    }
+    CHECK(!S::fold(fixture.code,fixture.words,SurfaceDonor_spv,{},result)&&result.empty());
+    CHECK(!S::fold(SpellFoldFixture_frag_spv,std::size(SpellFoldFixture_frag_spv),SurfaceDonor_spv,{S::Wall,1},result));
+    auto bad=std::vector<uint32_t>(fixture.code,fixture.code+fixture.words);
+    for(const auto* op:fixture.instructions)if(A::opcode(op)==A::Decorate&&A::length(op)==4&&
+        op[2]==A::DescriptorSet&&op[3]==2)bad[op-fixture.code+3]=4;
+    CHECK(!S::fold(bad.data(),bad.size(),SurfaceDonor_spv,{S::Wall,1},result));
+    NorthlightQuality::Settings q;
+    q.effects=1;q.autoBump=1;q.autoBumpTerrain=1;q.autoBumpWalls=2;q.autoBumpGrass=0;q.autoBumpModels=3;
+    const float inv[]={0,1,0,0,0,0,1,0,1,0,0,0,0,0,0,1},eye[]={1,2,3},light[]={0,0,1};
+    S::Frame frame{};
+    frame.materialRows(q,inv,eye,2.f,1.f,100,50,light,.8f);
+    CHECK(frame.materials[0].bump[2]==0&&frame.materials[0].light[1]==1.f);
+    CHECK(frame.materials[1].bump[2]>0&&frame.materials[1].geometry[0]==0);
+    CHECK(!frame.materials[2].viewport[2]&&frame.materials[3].geometry[0]>0);
+    CHECK(frame.axes[2][0]==1.f&&frame.worldEye[3]==50.f);
+    q.effects=0;
+    S::Frame off{};
+    off.materialRows(q,inv,eye,2.f,1.f,100,50,light,.8f);
+    for(const auto& item:off.materials)CHECK(item.viewport[2]==0.f);
+}
+
 static void modelNormalSpirv(){
     using namespace nlvk::actor_spirv;
     namespace M=nlvk::model_normal_spirv;
@@ -3452,6 +3609,22 @@ static void modelNormalSpirv(){
             CHECK(m.find(FunctionCall,4,[](const auto* op){return op[3]==9;})!=nullptr);
         }
     }
+    // A native particle shader retains the original alpha/discard work, exports
+    // reciprocal-W depth and never requests the M2-only normal varying.
+    for(const auto capture:{M::Capture::Emission,M::Capture::EmissionAlpha}){
+        const auto output=M::fragment(Module(fs.data(),fs.size()),capture,48.f,.003f);
+        CHECK(!output.empty());
+        const Module m(output.data(),output.size());
+        CHECK(m.valid&&m.entry(4)&&m.entry(4)!=9);
+        CHECK(m.find(FunctionCall,4,[](const auto* op){return op[3]==9;}));
+        CHECK(m.find(Kill,1,[](const auto*){return true;}));
+        CHECK(!m.find(Variable,4,[&](const auto* op){return op[3]==Input&&m.decorated(op[2],Location,M::NormalLocation);}));
+        const auto* fc=m.find(Variable,4,[&](const auto* op){return op[3]==Input&&m.decorated(op[2],BuiltIn,15);});
+        const auto* ep=m.find(EntryPoint,4,[](const auto* op){return op[1]==4;});
+        CHECK(fc&&ep&&entryPointHasInterface(ep,fc[2]));
+        CHECK(bool(m.find(M::detail::ExtInst,6,[](const auto* op){return op[4]==43;}))==(capture==M::Capture::EmissionAlpha));
+    }
+    CHECK(M::fragment(Module(fs.data(),fs.size()),M::Capture::Emission,0.f,.003f).empty());
     // Missing Location 0 output: must be rejected.
     auto fsNoOut=fs;
     for(size_t i=5;i<fsNoOut.size();){
@@ -3460,6 +3633,7 @@ static void modelNormalSpirv(){
         i+=len;
     }
     CHECK(M::fragment(Module(fsNoOut.data(),fsNoOut.size())).empty());
+    CHECK(M::fragment(Module(fsNoOut.data(),fsNoOut.size()),M::Capture::Emission,48.f,.003f).empty());
 }
 
 static void mixedDynamicDepthBatch(){
@@ -3556,7 +3730,7 @@ struct Ray {
 };
 constexpr unsigned Stack=32;
 
-// The box loop of traceMirror in tideglass_static_mirror.hlsli.
+// The box loop of traceMirror in water_mirror_trace.hlsli.
 static Hit traceBoxes(const Scene& scene,const Ray& ray,float limit){
     Hit result;result.best=limit;
     uint32_t waiting[Stack];
@@ -4588,6 +4762,9 @@ int main(int argc,char** argv){
     CHECK(!upload.reuse(words,3));
     CHECK(!upload.reuse(words,2));
     actorSelection();
+    hdrSurfaceFormats();
+    stockQuestMarkers();
+    stockMaterialShaders();
     modelNormalSpirv();
     probeAheadHandedness();
     dynamicProbeRoots();

@@ -43,5 +43,7 @@ struct VulkanSettingsHost {
     const char* unavailableReason = nullptr;
     void (*diagnostics)(float scale) = nullptr;
     void (*lightEmitters)(float scale) = nullptr;
+    bool hdr10Supported = false;
+    bool hdr10Active = false;
 };
 } // namespace NorthlightNativeClient

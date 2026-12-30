@@ -31,10 +31,11 @@ layout(push_constant) uniform AuroraTransfer {
     uvec4 slots[7];
 } transfer;
 
+#include "stock_texture_record.h"
 uint stockSlot(uint slot)
 {
-    if (vDrawIndex == 0u || (perDrawData[vDrawIndex].flags & 5u) == 0u) return 0u;
-    return perDrawData[vDrawIndex].texIndices[slot] & 65535u;
+    if (vDrawIndex == 0u) return 0u;
+    return nlStockTextureIndex(perDrawData[vDrawIndex].texIndices[slot & 3u], perDrawData[vDrawIndex].flags, slot);
 }
 
 vec4 sampleRibbon(uint slot, vec2 uv, sampler2D fallbackSampler)

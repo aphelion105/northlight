@@ -58,11 +58,8 @@ static void testUnderwaterSurface(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,C
     auto bvh=std::make_shared<NorthlightGI::BVH>();std::string error;
     check(bvh->build(std::move(room),error),"Build submerged reflector");
     const auto mesh=WaterMirrorScene::pack(bvh);
-    ComPtr<ID3D11ShaderResourceView> b[5];ID3D11ShaderResourceView *scene[5]{};
-    check(WaterMirrorScene::upload(dev,mesh.nodes,b[0]) && WaterMirrorScene::upload(dev,mesh.triangles,b[1]) &&
-          WaterMirrorScene::upload(dev,mesh.vertices,b[2]) && WaterMirrorScene::upload(dev,mesh.materials,b[3]) &&
-          WaterMirrorScene::upload(dev,mesh.texels,b[4]),"Upload underwater reflector");
-    for (unsigned i=0;i<5;++i) scene[i]=b[i].Get();
+    ComPtr<ID3D11ShaderResourceView> scene;
+    check(WaterMirrorScene::upload(dev,mesh,scene),"Upload underwater reflector");
     Texture opaque,foam,shaded,level,background;
     for (auto *texture:{&foam,&shaded,&level,&background}) check(texture->create(dev,n,n,fmt,fmt,{1,0},true),"Underwater fixture colour");
     check(opaque.create(dev,n,n,DXGI_FORMAT_R32_FLOAT,DXGI_FORMAT_R32_FLOAT,{1,0},false),"Underwater fixture depth");
@@ -80,11 +77,11 @@ static void testUnderwaterSurface(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,C
     c[15][0]=100;c[15][1]=120;c[15][2]=c[15][3]=1;c[21][3]=100;c[22][3]=10;
     c[23][0]=100;c[23][1]=8;c[23][3]=1;c[25][0]=c[25][1]=1;c[27][0]=c[27][1]=1;c[28][3]=20;
     c[29][2]=1;c[33][3]=1;c[47][1]=.85f;c[47][3]=1;c[65][0]=1;c[65][2]=c[65][3]=n;
-    c[66][0]=1.01f;c[66][1]=-1;c[66][3]=.5f;c[67][0]=1;c[100][0]=float(mesh.nodes.size());c[100][1]=96;
+    c[66][0]=1.01f;c[66][1]=-1;c[66][3]=.5f;c[67][0]=1;c[100][0]=float(mesh.nodes);c[100][1]=96;
     const auto upload=[&]{ctx->UpdateSubresource(renderer.constants.Get(),0,nullptr,c,0,0);ctx->PSSetConstantBuffers(0,1,renderer.constants.GetAddressOf());};
     upload();ctx->VSSetShader(renderer.vs.Get(),nullptr,0);ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     ID3D11SamplerState *samplers[16];std::fill_n(samplers,16,renderer.point.Get());ctx->PSSetSamplers(0,16,samplers);
-    ctx->PSSetShaderResources(20,5,scene);UINT64 samples=0;underside.drawMirror(ctx,src,samples);
+    ctx->PSSetShaderResources(20,1,scene.GetAddressOf());UINT64 samples=0;underside.drawMirror(ctx,src,samples);
     auto reflection=contactField(dev,ctx,underside.colour,4);
     const size_t center=4*(n/2*n+n/2);
     check(reflection[center+1]>.95f && reflection[center]<.01f && reflection[center+3]==1,"Off-camera green geometry in underwater mirror");

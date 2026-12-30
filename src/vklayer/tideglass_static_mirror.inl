@@ -5,16 +5,8 @@ using nlvk::static_mirror::DeviceArena;
 using nlvk::static_mirror::Location;
 using nlvk::static_mirror::Request;
 using nlvk::static_mirror::ResidentBudget;
-
-struct MirrorArenaHeader {uint32_t nodes,faces,vertices,materials,texels,nodeCount,faceCount,version;};
-struct MirrorArenaMaterial {
-    NorthlightGI::Vec3 albedo;
-    float cutoff;
-    uint32_t offset,width,height,address;
-    NorthlightGI::Vec3 room;
-};
-static_assert(sizeof(MirrorArenaHeader)==32&&sizeof(MirrorArenaMaterial)==44&&
-              sizeof(NorthlightGI::WorldVertex)==32&&sizeof(NorthlightGI::WorldTriangle)==16);
+using NorthlightWaterMirror::MirrorArenaHeader;
+using NorthlightWaterMirror::MirrorArenaMaterial;
 
 std::vector<std::string> casterTileFiles(const std::filesystem::path& root,const Location& here,
                                          NorthlightGI::Vec3 low,NorthlightGI::Vec3 high,bool complete=false){
@@ -79,60 +71,10 @@ Arena buildStaticMirror(const std::filesystem::path& root,const Request& wanted,
 }
 
 Arena packStaticMirror(Location here,const NorthlightGI::BVH& tree,bool lit,VkDeviceSize limit){
-    using namespace NorthlightGI;
-    const auto& scene=tree.scene();
-    std::vector<BVH::RayNode> boxes;
-    std::vector<uint32_t> order;
-    tree.exportRayTree(boxes,order);
-    const auto pairs=nlvk::static_mirror::pairTree(boxes);
-    // Nodes start on a multiple of 16 words.
-    constexpr size_t NodesAt=16;
-    const uint64_t fixed=NodesAt*4+pairs.nodes.size()*sizeof(nlvk::static_mirror::PairNode)+order.size()*sizeof(WorldTriangle)+
-                         scene.vertices.size()*sizeof(WorldVertex)+scene.materials.size()*sizeof(MirrorArenaMaterial);
-    if(boxes.empty()||order.empty())return refuseStaticMirror(here,"no casters in range");
-    if(fixed+sizeof(uint32_t)>limit)return refuseStaticMirror(here,"arena byte limit exceeded");
-    // The shader's stack holds 32 waiting children. A search that needs more gives up.
-    if(pairs.depth>32)logf("TIDEGLASS static mirror tree deeper than the search stack depth=%u stack=32 map=%s",pairs.depth,here.map.c_str());
-
-    Arena result{std::move(here),{},uint32_t(pairs.nodes.size())};
-    auto& words=result.words;
-    words.reserve(size_t(fixed/4));
-    words.resize(sizeof(MirrorArenaHeader)/4);
-    auto append=[&](const auto& value){
-        const auto start=words.size();
-        words.resize(start+sizeof value/4);
-        std::memcpy(words.data()+start,&value,sizeof value);
-    };
-    MirrorArenaHeader head{};
-    words.resize(NodesAt);
-    head.nodes=uint32_t(words.size());for(const auto& n:pairs.nodes)append(n);
-    head.faces=uint32_t(words.size());for(auto i:order)append(scene.triangles[i]);
-    head.vertices=uint32_t(words.size());for(const auto& v:scene.vertices)append(v);
-    head.materials=uint32_t(words.size());
-
-    std::vector<uint32_t> texels{0xffffffffu};
-    std::unordered_map<const uint8_t*,uint32_t> textureOffsets;
-    for(size_t i=0;i<scene.materials.size();++i){
-        const auto& material=tree.material(i);
-        MirrorArenaMaterial value{material.albedo,lit?material.alphaCutoff:-1.f,0,1,1,
-                                  material.addressU|(material.addressV<<4),material.roomDiffuse};
-        const auto bytes=material.texels();
-        if(material.width&&material.height&&bytes.size()==uint64_t(material.width)*material.height*4){
-            value.width=material.width;value.height=material.height;
-            const auto prior=textureOffsets.emplace(bytes.data(),uint32_t(texels.size()));
-            value.offset=prior.first->second;
-            if(prior.second){
-                if(fixed+texels.size()*4+bytes.size()>limit)return refuseStaticMirror(result.location,"arena byte limit exceeded");
-                texels.resize(texels.size()+bytes.size()/4);
-                std::memcpy(texels.data()+value.offset,bytes.data(),bytes.size());
-            }
-        }
-        append(value);
-    }
-    head.texels=uint32_t(words.size());words.insert(words.end(),texels.begin(),texels.end());
-    head.nodeCount=result.nodes;head.faceCount=uint32_t(order.size());head.version=2;
-    std::memcpy(words.data(),&head,sizeof head);
-    return result;
+    auto model=NorthlightWaterMirror::pack(tree,lit,limit);
+    if(model.error)return refuseStaticMirror(here,model.error);
+    if(model.depth>32)logf("TIDEGLASS static mirror tree deeper than the search stack depth=%u stack=32 map=%s",model.depth,here.map.c_str());
+    return {std::move(here),std::move(model.words),model.nodes};
 }
 
 // Set zero stays the ordinary effect host ABI. Set one holds the scenery, set two the ship models.

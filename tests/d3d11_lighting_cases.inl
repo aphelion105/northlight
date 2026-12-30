@@ -1159,7 +1159,9 @@ static void testActorLighting(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Conta
         check(SUCCEEDED(D3DCompile(fixture,sizeof fixture,nullptr,nullptr,nullptr,"AlphaPS","ps_5_0",0,0,&code,nullptr)) &&
               SUCCEEDED(dev->CreatePixelShader(code->GetBufferPointer(),code->GetBufferSize(),nullptr,&alpha)) &&
               SUCCEEDED(dev->CreateBuffer(&cb,nullptr,&threshold)),"Reference alpha-only depth program");
-        auto depthImages=[&](bool compact,bool enabled,const StaticShadow::Snapshot *scene=nullptr,UINT count=6) {
+        auto depthImages=[&](bool compact,bool enabled,const StaticShadow::Snapshot *scene=nullptr,UINT count=6,
+                             ActorCasters *local=nullptr) {
+            auto &target=local?*local:casters;
             ctx->ClearState();
             D3D11_VIEWPORT vp{0,0,64,64,0,1}; ctx->RSSetViewports(1,&vp);
             ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
@@ -1177,8 +1179,8 @@ static void testActorLighting(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Conta
             call.observe=[](void *p,ID3D11DeviceContext *,const DrawCall &) { ++*static_cast<unsigned *>(p); };
             {
                 ActorCasters::Batch batch(state);
-                check(casters.capture(batch,call,"fixture",sun,many,selected,true,nullptr,nullptr,scene) && batch.alphaBound==compact &&
-                      casters.cubeCount==lightCount && calls==(compact?4u:7u),"Full and compact shadow draw counts");
+                check(target.capture(batch,call,"fixture",sun,many,selected,true,nullptr,nullptr,scene) && batch.alphaBound==compact &&
+                      target.cubeCount==lightCount && calls==(compact?2u:5u)+(local?0u:2u),"Full and compact shadow draw counts");
             }
             ComPtr<ID3D11PixelShader> restored;ctx->PSGetShader(&restored,nullptr,nullptr);
             check(restored==alpha,"Shadow pass restores the original material");
@@ -1202,10 +1204,12 @@ static void testActorLighting(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Conta
                     ctx->Unmap(readback.Get(),face);
                 }
             };
-            append(casters.cubes.Get(),6*lightCount,2);
+            append(target.cubes.Get(),6*lightCount,2);
             const auto cubeBytes=bytes.size();
             check(std::count(bytes.begin(),bytes.end(),uint8_t(255))<cubeBytes,"Nonempty point shadows");
-            append(casters.nearMap.view.Get(),1,4);append(casters.fineMap.view.Get(),1,4);
+            if (!local) {
+                append(target.nearMap.view.Get(),1,4);append(target.fineMap.view.Get(),1,4);
+            }
             return bytes;
         };
         auto full=depthImages(false,false);
@@ -1217,6 +1221,27 @@ static void testActorLighting(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Conta
         // indexes by SV_VertexID from zero, so a three-vertex reference
         // draws just the first triangle (frame). The second is glass.
         constexpr unsigned owner=17;
+        // Put a held emitter just above one corner of the posed mesh.
+        const auto lampBefore=many[owner];
+        auto &held=many[owner];
+        held.position[0]=held.position[1]=held.position[2]=3;
+        held.flags|=NorthlightLocalLights::Attached;
+        const auto ordinary=depthImages(false,false);
+        casters.attachedShadowInner=200;
+        const auto gap=depthImages(false,false);
+        constexpr size_t faceBytes=6*ActorCasters::CubeSize*ActorCasters::CubeSize*sizeof(uint16_t);
+        check(gap!=ordinary && depthImages(true,false)==gap &&
+              std::equal(gap.begin(),gap.begin()+owner*faceBytes,ordinary.begin()) &&
+              std::equal(gap.begin()+(owner+1)*faceBytes,gap.end(),ordinary.begin()+(owner+1)*faceBytes),
+              "Held light gap affects only its own faces in both actor paths");
+        ActorCasters local;
+        check(local.init(dev,true,true,false) && !local.nearMap.view && !local.fineMap.view,"Point-only actor maps");
+        local.attachedShadowInner=200;
+        const auto localDepth=depthImages(true,false,nullptr,6,&local);
+        check(localDepth.size()==faceBytes*lightCount && std::equal(localDepth.begin(),localDepth.end(),gap.begin()),
+              "Identical actor shadow cubes without directional shadows");
+        casters.attachedShadowInner=0;
+        held=lampBefore;
         many[owner].sourceId=41;
         many[owner+1].sourceId=42; // Neighbouring lamp. Other IDs stay unproven.
         StaticShadow::Snapshot scene;

@@ -5,7 +5,7 @@
 // the occluded part of every shadowed light from the local-lighting buffer. Refresh timing comes from point_shadow_schedule.h (step 12).
 // A refresh draws only the faces that do not hold their scenery already (lamp_kept_faces.h).
 // Actors are merged into the refreshed faces afterwards (lamp_actor_shadow.inl).
-// Not built (DECISIONS): alpha-tested casters.
+// Static alpha-tested casters share the directional pass's packed coverage planes.
 
 constexpr VkDeviceSize PointCubeRecord=512,PointCubePixel=256;   // per face: the face matrix at +0, LocalMaterial/LocalSphere at +PointCubePixel
 
@@ -38,7 +38,8 @@ bool pointCubesCreate(Device* dev,unsigned slots){
     }
     if(!image(c.depth,c.depthMemory,VK_FORMAT_D32_SFLOAT,PointShadowCubes::Size,1,0,VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT)||
        !view(c.depthView,c.depth,VK_IMAGE_VIEW_TYPE_2D,VK_FORMAT_D32_SFLOAT,VK_IMAGE_ASPECT_DEPTH_BIT,0,1))return false;
-    // LocalShadowPS declares LocalAlpha (s0); it is read only by alpha-tested casters, which the layer does not draw (LocalMaterial.w < 0).
+    // Keep LocalAlpha (s0) valid for the shared D3D9 shader. The arena wrapper
+    // handles cutouts before LocalShadowPS, so its legacy sampler stays inactive.
     if(!image(c.alpha,c.alphaMemory,VK_FORMAT_R8_UNORM,1,1,0,VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT)||
        !view(c.alphaView,c.alpha,VK_IMAGE_VIEW_TYPE_2D,VK_FORMAT_R8_UNORM,VK_IMAGE_ASPECT_COLOR_BIT,0,1))return false;
     VkEventCreateInfo ev{VK_STRUCTURE_TYPE_EVENT_CREATE_INFO};
@@ -338,7 +339,7 @@ unsigned drawPointShadows(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
                                     VK_PIPELINE_STAGE_TRANSFER_BIT,0,1,&beforeUpdate,0,nullptr,0,nullptr);
             for(const auto& item:work){
                 const auto& light=item.light;
-                const float material[4]={1.f,1.f,1.f,-1.f};   // opaque: no alpha test
+                const float material[4]={1.f,1.f,1.f,-1.f};   // the arena supplies coverage
                 for(unsigned face=0;face<PointShadowCubes::Faces;++face){
                     if(!(item.redraw&(1u<<face)))continue;
                     float matrix[16];

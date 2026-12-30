@@ -146,10 +146,10 @@ void skyReclassify(Device* dev, VkImage image, std::unique_lock<std::mutex>& obj
 
 // CreateImage hook: records both target mip levels (skyMip <= 128 and emissionMip <= 32).
 void skyImageCreated(Device* dev, VkImage image, const VkImageCreateInfo& info) {
-    if (!skyFamilyOn()) return;
+    if (!skyFamilyOn() && !lightsFamilyOn() && !stockMaterialsStartup) return;
     std::lock_guard<std::mutex> g(objectLock);
     auto& images = dev->skyTextures.images;
-    if (images.erase(image)) dev->skyTextures.starSet = VK_NULL_HANDLE;
+    if (images.erase(image)) dev->skyTextures.starSet = dev->skyTextures.canopySet = VK_NULL_HANDLE;
     unsigned code = 0;
     bool bgra = true;
     if (info.imageType != VK_IMAGE_TYPE_2D || info.arrayLayers != 1 || info.samples != VK_SAMPLE_COUNT_1_BIT ||
@@ -176,17 +176,30 @@ void skyImageCreated(Device* dev, VkImage image, const VkImageCreateInfo& info) 
 
 void skyImageGone(Device* dev, VkImage image) {
     std::lock_guard<std::mutex> g(objectLock);
-    if (dev->skyTextures.images.erase(image)) dev->skyTextures.starSet = VK_NULL_HANDLE;
+    if (dev->skyTextures.images.erase(image)) dev->skyTextures.starSet = dev->skyTextures.canopySet = VK_NULL_HANDLE;
 }
 
 // CmdCopyBufferToImage hook: hashes staged bytes for both skyMip (<= 128) and emissionMip (<= 32).
 void skyUpload(Device* dev, VkBuffer source, VkImage image, uint32_t count, const VkBufferImageCopy* regions) {
-    if (!skyFamilyOn()) return;
+    if (!skyFamilyOn() && !lightsFamilyOn() && !stockMaterialsStartup) return;
     std::unique_lock<std::mutex> objects(objectLock);
     auto& images = dev->skyTextures.images;
     bool updated = false;
     for (uint32_t i = 0; i < count; ++i) {
         const auto& r = regions[i];
+        // An unreadable or partial replacement revokes the previous emitter identity.
+        auto prior=images.find(image);
+        if (prior==images.end()) return;
+        if (prior->second.canopy && (!r.imageSubresource.mipLevel || int(r.imageSubresource.mipLevel)==prior->second.skyLevel)) {
+            prior->second.canopy=false;
+            dev->skyTextures.canopySet=VK_NULL_HANDLE;
+        }
+        if (int(r.imageSubresource.mipLevel)==prior->second.emissionLevel) {
+            prior->second.questArt=false;
+            prior->second.emissionHash=0;
+            prior->second.emissionFormat=0;
+            updated=true;
+        }
         if (r.imageSubresource.baseArrayLayer || r.imageOffset.x || r.imageOffset.y || r.imageOffset.z ||
             r.imageExtent.depth != 1)
             continue;
@@ -203,9 +216,14 @@ void skyUpload(Device* dev, VkBuffer source, VkImage image, uint32_t count, cons
         const size_t need = nlvk::weathertex::levelBytes(code, width, height, r.bufferRowLength);
         const size_t pitch = nlvk::weathertex::rowPitch(code, r.bufferRowLength);
         NorthlightTextureIdentity::Identity id;
+        bool leaf=false;
         std::shared_ptr<const std::vector<uint8_t>> packed;
         const bool read = readUpload(objects, dev, source, r.bufferOffset, need, [&](const unsigned char* bytes) {
             id = NorthlightTextureIdentity::identify(bytes, need, code, width, height, bgra, pitch);
+            if(stockMaterialsStartup&&sky&&id.format){
+                const unsigned rows=code==NorthlightTextureIdentity::A8R8G8B8?height:(height+3)/4;
+                leaf=NorthlightTreeCanopy::matches(id.format,width,height,bytes,rows,pitch?pitch:need/rows);
+            }
             // Keep packed bytes only for small textures that could match .fcm sun/moon references.
             if (sky && id.format && need <= 128u * 128u * 4u && r.bufferRowLength == 0)
                 packed = std::make_shared<const std::vector<uint8_t>>(bytes, bytes + need);
@@ -215,11 +233,19 @@ void skyUpload(Device* dev, VkBuffer source, VkImage image, uint32_t count, cons
         if (found == images.end()) return;
         if (sky) {
             dev->skyTextures.starSet = VK_NULL_HANDLE;
+            if(leaf){found->second.canopy=true;dev->skyTextures.canopySet=VK_NULL_HANDLE;}
             found->second.skyHash = id.hash;
             found->second.skyFormat = id.format;
             found->second.skyBytes = std::move(packed);
         }
         if (emission) {
+            if(stockMaterialsStartup&&id.hash){
+                for(const auto& proof:NorthlightQuestMarker::proofs)if(NorthlightQuestMarker::texture(proof,id)){
+                    found->second.questArt=true;
+                    dev->skyTextures.questArtSeen.store(true,std::memory_order_relaxed);
+                    break;
+                }
+            }
             found->second.emissionHash = id.hash;
             found->second.emissionFormat = id.format;
         }
@@ -230,8 +256,8 @@ void skyUpload(Device* dev, VkBuffer source, VkImage image, uint32_t count, cons
 
 // CreateGraphicsPipelines hook: records blend/writeMask/topology and builds skyLayers replay variants
 // for depth-write-disabled world-pass pipelines.
-void skyPipeline(Device* dev, VkPipeline original, const VkGraphicsPipelineCreateInfo& info) {
-    if (!skyFamilyOn()) return;
+void skyPipeline(Device* dev, VkPipeline original, const VkGraphicsPipelineCreateInfo& info, nlvk::DrawClass cls) {
+    if (!skyFamilyOn() && !lightsFamilyOn() && !stockMaterialsStartup) return;
     SkyPipelineInfo pi;
     if (info.pInputAssemblyState) pi.topology = info.pInputAssemblyState->topology;
     if (info.pDynamicState) {
@@ -253,6 +279,8 @@ void skyPipeline(Device* dev, VkPipeline original, const VkGraphicsPipelineCreat
         pi.colorWriteMask = a.colorWriteMask;
     }
 
+    const bool particle=lightsFamilyOn() && particleLightClass(cls);
+    if (!particle && !skyFamilyOn()) return;
     bool canClone = false;
     if (info.renderPass && info.subpass == 0 && !(info.flags & VK_PIPELINE_CREATE_LIBRARY_BIT_KHR) &&
         info.pMultisampleState && info.pMultisampleState->rasterizationSamples == VK_SAMPLE_COUNT_1_BIT &&
@@ -286,7 +314,8 @@ void skyPipeline(Device* dev, VkPipeline original, const VkGraphicsPipelineCreat
             const VkBlendFactor src = pi.blendEnable ? pi.srcColor : VK_BLEND_FACTOR_ONE;
             const VkBlendFactor dst = pi.blendEnable ? pi.dstColor : VK_BLEND_FACTOR_ZERO;
             const bool opaque = !pi.blendEnable || (src == VK_BLEND_FACTOR_ONE && dst == VK_BLEND_FACTOR_ZERO);
-            auto makeVariant = [&](const VkPipelineColorBlendAttachmentState& att) -> VkPipeline {
+            auto makeVariant = [&](const VkPipelineColorBlendAttachmentState& att,
+                                   const VkPipelineShaderStageCreateInfo* stages=nullptr) -> VkPipeline {
                 VkPipelineColorBlendStateCreateInfo blend{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
                 blend.attachmentCount = 1;
                 blend.pAttachments = &att;
@@ -301,6 +330,7 @@ void skyPipeline(Device* dev, VkPipeline original, const VkGraphicsPipelineCreat
                 v.basePipelineIndex = -1;
                 v.pDepthStencilState = &depth;
                 v.pColorBlendState = &blend;
+                if(stages)v.pStages=stages;
                 v.renderPass = rp;
                 v.subpass = 0;
                 VkPipeline out = VK_NULL_HANDLE;
@@ -318,9 +348,22 @@ void skyPipeline(Device* dev, VkPipeline original, const VkGraphicsPipelineCreat
                                                : (dst != VK_BLEND_FACTOR_ONE ? VK_BLEND_FACTOR_ONE : VK_BLEND_FACTOR_ZERO);
             bgAtt.dstAlphaBlendFactor = opaque ? VK_BLEND_FACTOR_ONE : dst;
             bgAtt.colorWriteMask = 0xf;
-            pi.bgPipeline = makeVariant(bgAtt);
+            if (particle && pi.dynamicViewportScissor && info.stageCount==2 && !opaque &&
+                info.pDepthStencilState && info.pDepthStencilState->depthTestEnable &&
+                !info.pDepthStencilState->stencilTestEnable && (pi.colorWriteMask&7u)==7u) {
+                VkPipelineShaderStageCreateInfo stages[]={info.pStages[0],info.pStages[1]};
+                auto& fragment=stages[stages[0].stage==VK_SHADER_STAGE_FRAGMENT_BIT?0:1];
+                if (auto shader=particleLightShader(dev,fragment,src,pi.emissionSlots,pi.atlasSlots)) {
+                    VkPipelineColorBlendAttachmentState write{};
+                    write.colorWriteMask=0xf;
+                    fragment.module=shader;
+                    pi.particlePipeline=makeVariant(write,stages);
+                    dev->DestroyShaderModule(dev->handle,shader,nullptr);
+                }
+            }
+            if (skyFamilyOn()) pi.bgPipeline = makeVariant(bgAtt);
             // SkyForeground blend (non-additive): multiply both RGB and alpha by dst (1 - src.a or 0).
-            if (dst != VK_BLEND_FACTOR_ONE) {
+            if (skyFamilyOn() && dst != VK_BLEND_FACTOR_ONE) {
                 pi.fgPipeline = makeVariant(skyTransmissionBlend(dst));
             }
             pi.replayable = (pi.bgPipeline != VK_NULL_HANDLE);
@@ -332,17 +375,19 @@ void skyPipeline(Device* dev, VkPipeline original, const VkGraphicsPipelineCreat
 }
 
 void skyPipelineGone(Device* dev, VkPipeline pipeline) {
-    VkPipeline bg = VK_NULL_HANDLE, fg = VK_NULL_HANDLE;
+    VkPipeline bg = VK_NULL_HANDLE, fg = VK_NULL_HANDLE, particle = VK_NULL_HANDLE;
     {
         std::lock_guard<std::mutex> g(objectLock);
         auto it = dev->skyTextures.pipelines.find(pipeline);
         if (it == dev->skyTextures.pipelines.end()) return;
         bg = it->second.bgPipeline;
         fg = it->second.fgPipeline;
+        particle = it->second.particlePipeline;
         dev->skyTextures.pipelines.erase(it);
     }
     if (bg) dev->DestroyPipeline(dev->handle, bg, nullptr);
     if (fg) dev->DestroyPipeline(dev->handle, fg, nullptr);
+    if (particle) dev->DestroyPipeline(dev->handle, particle, nullptr);
 }
 
 void skyTexturesFree(Device* dev) {
@@ -354,6 +399,7 @@ void skyTexturesFree(Device* dev) {
         for (auto& kv : st.pipelines) {
             if (kv.second.bgPipeline) toDestroy.push_back(kv.second.bgPipeline);
             if (kv.second.fgPipeline) toDestroy.push_back(kv.second.fgPipeline);
+            if (kv.second.particlePipeline) toDestroy.push_back(kv.second.particlePipeline);
         }
         st.pipelines.clear();
         st.starSet = VK_NULL_HANDLE;
