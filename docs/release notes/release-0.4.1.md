@@ -35,6 +35,8 @@
 - `[A]` **First launch.** Preview colour correction with either sky style. Save the look together with your quality preset or keep your existing settings.
 - `[C]` **64-bit Windows.** D3D9, D3D11 and stock Vulkan now find the camera and world data at launch without a separate catalogue of client builds.
 
+<a name="highlights"></a>
+
 ### Highlights
 
 - `[C]` **Light and shadow.** Watch a cloud's shadow move across a road or a ridge cut off the last light in a valley. Indoors, light bounces into rooms while shaded corners stay dark. Torches can cast shadows as you move.
@@ -46,6 +48,8 @@
 > `[!]` **Allow time for a cache rebuild.** Keep your settings and existing world cache. A full outdoor build can take **20–40 minutes**, plus time for the dungeons and raids you select. If the build stops, rerun the same installer to resume.
 
 [Water](#water-and-reflections) · [Lighting](#lighting-and-shadows) · [Sky and weather](#sky-clouds-and-fog) · [Regional appearance](#regional-appearance) · [Settings](#settings-and-display) · [Crowds and travel](#crowds-and-travel) · [Performance measurements](#performance-measurements) · [Build your own client](#building-your-own-client)
+
+<a name="choose-your-download"></a>
 
 ## Choose your download
 
@@ -61,6 +65,8 @@ Match the edition to the **game executable and graphics mode**. If you launch `W
 | Apple Silicon · WoWSilicon | [macOS](https://github.com/aphelion105/northlight/releases/download/v0.4.1/Northlight-0.4.1-tideglass-0.2.0-macOS.zip) | WoWSilicon with its DXVK patch |
 
 All seven downloads, including the [Native Vulkan build kit](#building-your-own-client), use the same [0.4.1 source](https://github.com/aphelion105/northlight/tree/v0.4.1). The [package manifest](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) lists the exact revision, file sizes and SHA-256 hashes.
+
+<a name="install-or-upgrade"></a>
 
 ## Install or upgrade
 
@@ -86,11 +92,15 @@ If you installed **Northlight Scene Warm-up** manually with an early Native Vulk
 
 </details>
 
+<a name="what-changed-since-0321817"></a>
+
 ## What changed since 0.3.218.17
 
 [0.3.218.17](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.17) shipped two Windows D3D9 packages with Tideglass 0.1.0. **0.4.1** keeps both, updates Tideglass to **0.2.0** and adds D3D11, a Vulkan layer, a Native Vulkan build kit and Linux and macOS downloads. Choose the [edition for your client](#choose-your-download).
 
 The changes below cover the November 29 release and all updates through December 30. For a side-by-side summary, see the [upgrade comparison](https://github.com/aphelion105/northlight/blob/main/docs/changelog.md#what-changed-since-0321817). For a different starting point, see [lepola's 0.3.218 beta](https://github.com/aphelion105/northlight/blob/main/docs/release%20notes/northlight-0.4.1-vs-lepola-0.3.218.md).
+
+<a name="water-and-reflections"></a>
 
 ### Water and reflections
 
@@ -113,6 +123,8 @@ Character reflections now meet the moving waterline. Ripples spread after a char
 On the **Vulkan layer**, reflections check nearby scenery first. After 30 frames with no liquid visible, Tideglass pauses its water effects. When you turn back, you may see the game's water for a few frames while Tideglass resumes.
 
 <a name="lighting-shadows-and-weather"></a>
+
+<a name="lighting-and-shadows"></a>
 
 ### Lighting and shadows
 
@@ -146,6 +158,8 @@ Shop signs, notice boards and banners placed by the server can cast shadows afte
 
 **As the sun sets**, D3D9 keeps the game's shadows until a directional light and both its shadow maps are ready. The moving aurora no longer interrupts indirect lighting updates. Lamp posts outside the range set for character shadows can still cast local shadows.
 
+<a name="sky-clouds-and-fog"></a>
+
 ### Sky, clouds and fog
 
 **Watch a cloud pass over a road.** The shadow changes both direct light and the light bouncing off the road. Clouds can cover the sun and moon independently. At twilight, each contributes according to how much of its disc is visible. When both set, lamps and ambient light remain.
@@ -170,12 +184,16 @@ Turning or riding forward moves loose drops, snow and windblown sand. Frost and 
 
 On supported x64 D3D9, D3D11 and stock Vulkan clients, rain and snow follow the game's current precipitation type and intensity. The renderer can fall back to visible weather particles. Rain stays visible over water and fog as textures load. On D3D9 and the Vulkan layer, turning away from the sun no longer makes a storm brighten suddenly. On D3D9 x86 and x64, rain streaks stay visible against fog and the sky.
 
+<a name="regional-appearance"></a>
+
 ### Regional appearance
 
 1. In **Overview → Appearance preset**, try **Vibrant** or **Atmospheric**. To load a shared preset, place its INI file in `appearance-presets/` before starting the game.
 2. Turn on **Advanced** and pick a region in **Sky & weather**. Preview **Disc size** and adjust **Glow tint** and **Glow tint mix** for the halos. Use **Regional fog and contrast** to change fog colour, brightness and shadow contrast. **Fog strength** on D3D9 and D3D11 ranges from 0 to 4, with 1 as the default.
 3. In **Colour & effects**, drag points on the tone curve and adjust vibrance or individual colours. You can give **Day**, **Dusk** and **Night** different looks.
 4. Hold **Compare** in the standalone panel to see the saved look. Release it to return to the preview. Choose **Save** to keep your changes.
+
+<a name="settings-and-display"></a>
 
 ### Settings and display
 
@@ -213,6 +231,8 @@ With **Quality**, nearby stones can change shape as well as catch the light. On 
 
 [Explore the settings](https://github.com/aphelion105/northlight/blob/main/renderer/docs/settings-menu.md)
 
+<a name="crowds-and-travel"></a>
+
 ### Crowds and travel
 
 **Multicore rendering on Windows.** On x86 and x64, D3D9 splits large meshes and shadow updates across CPU cores. D3D11 prepares captured character models and lamp shadows in parallel. The Vulkan layer shares the work of checking which triangles can cast shadows around each lamp. Small batches stay on one thread.
@@ -236,6 +256,8 @@ The [ReShade add-on](https://github.com/aphelion105/northlight/blob/main/docs/x6
 **Changing scenes.** Switching scenes discards pending character and particle captures, even when you return to the same scene right away. If an indirect lighting update fails, D3D11 retries after five seconds even when you stand still. A new map can trigger a fresh update immediately.
 
 The installer rebuilds materials, spell fog data, liquid geometry and water colours from your MPQs. Open **Northlight** in ReShade and choose **Save and apply** to reload effects. Windowed scRGB HDR has separate interface brightness. Changing HDR output requires a restart.
+
+<a name="vulkan-on-the-stock-client"></a>
 
 ### Vulkan on the stock client
 
@@ -277,6 +299,8 @@ Use the **Vulkan layer** ZIP for `WowClient64.exe -vulkan`. Its installer refres
 - `[C]` **Windows D3D9.** The bundled DXVK default moves from 3.1.1 to 3.2. DXVK 2.7.1 remains available for older drivers. Fixed lamps inheriting another lamp’s shadow on DXVK 3.2. Native D3D9 restores particle lighting and HDR minimap details.
 - `[F]` **Source-linked D3D9Ex.** Restored characters and nameplates with command replay enabled and fixed a crash on exit.
 
+<a name="compatibility-and-known-issues"></a>
+
 ## Compatibility and known issues
 
 - **Low memory on x86.** Tideglass and lens weather can pause. Large captures can still fail. In a stress test on system D3D9, the client failed to allocate a texture on the second visit to Icecrown. [Route and effect coverage](https://github.com/aphelion105/northlight/blob/main/docs/investigations/native-d3d9-vulkan-gi-20261214.md#what-the-final-windows-zip-drew)
@@ -286,6 +310,8 @@ Use the **Vulkan layer** ZIP for `WowClient64.exe -vulkan`. Its installer refres
 - **Dawn in Felwood.** One x64 D3D9 build missed a shadow recovery check with the default sky. [Test conditions](https://github.com/aphelion105/northlight/blob/main/docs/investigations/replay-pool-20261213.md#x64-validation)
 
 <a name="what-changed-on-december-20"></a>
+
+<a name="performance-measurements"></a>
 
 ## Performance measurements
 
@@ -340,6 +366,8 @@ An earlier x86 DXVK 3.2 test compared two engine modes on the same development b
 [4K test matrix](https://github.com/aphelion105/northlight/pull/87) · [Dalaran measurements](https://github.com/aphelion105/northlight/blob/main/docs/investigations/dalaran-crowd128-20261214.md)
 
 </details>
+
+<a name="building-your-own-client"></a>
 
 ## Building your own client
 
