@@ -443,6 +443,12 @@ def compile_celestial_sky(tool, generated):
     )
 
 
+# Both water masks are R8_UNORM. The kernels and filter also accept the
+# partial coverage of a retreating shore, so they skip only full water.
+AO_WATER_SAMPLE = 'tex2Dlod(WaterMask,float4(uv,0,0)).r'
+AO_FULL_WATER = f'{AO_WATER_SAMPLE} >= 0.995'
+
+
 def compile_ao_variants(tool, generated):
     """Compile the shared HLSL AO kernels against the layer's sampled-world ABI."""
     source = '\n'.join((northlight_paths.SHADERS / name).read_text(encoding='utf-8') for name in
@@ -460,12 +466,9 @@ def compile_ao_variants(tool, generated):
         if source.count(declaration) != 1:
             raise SystemExit(f'effects.hlsl: AO {name} sampler layout changed')
         source = source.replace(declaration, f'[[vk::binding({layer_slot}, 0)]] sampler2D {name};')
-    # Standalone water coverage is a binary mask (or [0, 1] shoreline coverage when the AO shore view runs).
-    # Fully covered water (>= 0.995) is excluded from AO sampling and blur; exposed/partial sand uses opaque depth.
     source, water_count = re.subn(
         r'bool IsWater\(float2 uv,float depth\) \{.*?\n\}',
-        'float WaterCoverage(float2 uv) { return saturate(tex2Dlod(WaterMask,float4(uv,0,0)).r); }\n'
-        'bool IsWater(float2 uv,float depth) { return WaterCoverage(uv) >= 0.995; }',
+        f'bool IsWater(float2 uv,float depth) {{ return {AO_FULL_WATER}; }}',
         source, flags=re.DOTALL)
     if water_count != 1:
         raise SystemExit('effects.hlsl: AO water predicate changed')
@@ -514,17 +517,23 @@ def compile_matched_ao_bloom(tool, generated, shared_source, actor_text, methods
              '#define EffectCoverageInfo float4(1, 0, 0, 0)\n', 'EffectCoverageInfo constant'),
             ('tex2Dlod(EffectCoverage,float4(uv,0,0)).rg', 'tex2Dlod(EffectCoverage,float4(uv,0,0)).aa',
              'blur coverage read'),
-            ('saturate(effect.r)', 'saturate(effect.a)', 'composite coverage weight'),
+            ('saturate(effect.r)', 'saturate(effect.a)', 'composite coverage weight')):
+        source = replace_once(source, old, new, what)
+
+    # Only the shore depth override has fractional coverage. Keep the ordinary
+    # composite free of five extra water samples and the exposure blend.
+    shore = source
+    for old, new, what in (
             ('if (depth < SKY_DEPTH && !IsWater(uv,depth)) {',
-             'float waterCoverage = WaterCoverage(uv);\n    if (depth < SKY_DEPTH && waterCoverage < 0.995) {',
+             f'float waterCoverage = {AO_WATER_SAMPLE};\n    if (depth < SKY_DEPTH && waterCoverage < 0.995) {{',
              'composite water coverage gate'),
             ('[branch] if (ad < SKY_DEPTH) {',
              '[branch] if (ad < SKY_DEPTH && !IsWater(auv, ad)) {',
              'composite upsample water guard'),
             ('ambient = sumWeight > 0.00001 ? ambient / max(sumWeight, 0.00001)\n                                 : float4(0, 0, 0, 1);',
-             'ambient = sumWeight > 0.00001 ? ambient / max(sumWeight, 0.00001)\n                                 : float4(0, 0, 0, 1);\n    float exposed = 1.0 - waterCoverage;\n    ambient.a = lerp(1.0, ambient.a, exposed);\n    ambient.rgb *= exposed;',
+             'ambient = sumWeight > 0.00001 ? ambient / max(sumWeight, 0.00001)\n                                 : float4(0, 0, 0, 1);\n    ambient.a = lerp(ambient.a, 1.0, waterCoverage);\n    ambient.rgb *= 1.0 - waterCoverage;',
              'composite shoreline exposed weight')):
-        source = replace_once(source, old, new, what)
+        shore = replace_once(shore, old, new, what)
 
     outputs = []
 
@@ -537,8 +546,11 @@ def compile_matched_ao_bloom(tool, generated, shared_source, actor_text, methods
         kernels += [method + 'Only' + tier for tier in tiers]
     for kernel in kernels:
         build(kernel, source, kernel)
-    for entry in ('AO', 'AOBlur', 'AOBlurNoWater', 'Composite', 'ContactBloom'):
+    for entry in ('AO', 'AOBlur', 'AOBlurNoWater', 'ContactBloom'):
         build(entry, source, entry)
+    binary = replace_once(source, AO_FULL_WATER, f'{AO_WATER_SAMPLE} > .5', 'binary water predicate')
+    build('Composite', binary, 'Composite')
+    build('ShoreComposite', shore, 'Composite')
     # Stock Vulkan has SDR scene colour. Reuse its bright transfer, then
     # run the exact same reductions, resolve and reconstruction as HDR.
     wide = source + '''
@@ -626,6 +638,7 @@ float4 DebugView(float2 uv : TEXCOORD0) : COLOR0
         'inline MatchedShader matchedAoBlurNoWater() { return {matched_AOBlurNoWater_spv, sizeof matched_AOBlurNoWater_spv}; }',
         'inline MatchedShader matchedDebugView() { return {matched_DebugView_spv, sizeof matched_DebugView_spv}; }',
         'inline MatchedShader matchedComposite() { return {matched_Composite_spv, sizeof matched_Composite_spv}; }',
+        'inline MatchedShader matchedShoreComposite() { return {matched_ShoreComposite_spv, sizeof matched_ShoreComposite_spv}; }',
         'inline MatchedShader matchedContactBloom() { return {matched_ContactBloom_spv, sizeof matched_ContactBloom_spv}; }',
         *(f'inline MatchedShader matched{n}() {{ return {{matched_{n}_spv, sizeof matched_{n}_spv}}; }}' for n in wide_entries),
         'inline MatchedShader matchedActorKernel(unsigned method) {',
