@@ -14,7 +14,7 @@ for name in ('settings', 'core', 'proxy', 'sky', 'world', 'lights', 'gi', 'gener
              'shadows', 'water', 'overlay'):
     includes += ['-I', str(fp.SRC / name)]
 includes += ['-I', str(fp.REPO / 'tideglass' / 'src')]
-fp.build_fixture([str(fp.zig()), 'c++', '-std=c++17', '-O1', '-Wall', '-Wextra', '-Werror', '-DNORTHLIGHT_OVERLAY_VULKAN=1', *includes,
+fp.build_fixture([str(fp.zig()), 'c++', '-std=c++23', '-O1', '-Wall', '-Wextra', '-Werror', '-DNORTHLIGHT_OVERLAY_VULKAN=1', *includes,
                 str(fp.TESTS / 'vklayer_settings_fields.cpp'), '-o', str(exe)])
 result = subprocess.run([str(exe)], capture_output=True, text=True)
 print(result.stdout, end='')

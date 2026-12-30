@@ -205,8 +205,8 @@ inline bool maskDraw(DrawClass c,bool modelEffect,bool skyBand){
 
 // VkBlendFactor and VkBlendOp values, mirrored so this header stays free of Vulkan (the layer checks them).
 namespace blend {
-enum : uint32_t {Zero=0,One=1,SrcColor=2,OneMinusSrcColor=3,DstColor=4,OneMinusDstColor=5,SrcAlpha=6,OneMinusSrcAlpha=7};
-enum : uint32_t {Add=0};
+inline constexpr uint32_t Zero=0,One=1,SrcColor=2,OneMinusSrcColor=3,DstColor=4,OneMinusDstColor=5,SrcAlpha=6,OneMinusSrcAlpha=7;
+inline constexpr uint32_t Add=0;
 }
 // One colour attachment's blend state (VkPipelineColorBlendAttachmentState without the Vulkan types).
 struct Blend {bool enable=false;uint32_t srcColor=blend::One,dstColor=blend::Zero,colorOp=blend::Add,

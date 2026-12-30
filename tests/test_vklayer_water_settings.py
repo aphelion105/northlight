@@ -24,7 +24,7 @@ includes = []
 for name in ('vklayer', 'settings', 'core', 'proxy', 'sky', 'world', 'lights', 'gi', 'generated', 'stream', 'replay',
              'gamedata', 'shadows', 'water', 'overlay'):
     includes += ['-I', str(fp.SRC / name)]
-subprocess.run([str(fp.zig()), 'c++', '-target', 'x86_64-windows-gnu', '-std=c++17', '-O1', '-Wall', '-Wextra', '-Werror',
+subprocess.run([str(fp.zig()), 'c++', '-target', 'x86_64-windows-gnu', '-std=c++23', '-O1', '-Wall', '-Wextra', '-Werror',
                 *includes, '-I', str(out), '-I', str(tideglass), str(fp.TESTS / 'vklayer_water_settings.cpp'),
                 str(tideglass / 'settings' / 'config.cpp'), str(tideglass / 'base' / 'log.cpp'), '-o', str(exe)],
                env=fp.zig_env(), check=True)

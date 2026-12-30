@@ -17,7 +17,7 @@ for name in ('settings', 'core', 'proxy', 'sky', 'world', 'lights', 'gi', 'gener
              'shadows', 'water', 'overlay'):
     includes += ['-I', str(fp.SRC / name)]
 includes += ['-I', str(fp.REPO / 'tideglass' / 'src')]
-subprocess.run([str(fp.zig()), 'c++', '-std=c++17', '-O1', '-Wall', '-Wextra', '-Werror', *includes,
+subprocess.run([str(fp.zig()), 'c++', '-std=c++23', '-O1', '-Wall', '-Wextra', '-Werror', *includes,
                 str(fp.TESTS / 'vklayer_parity_inventory.cpp'), '-o', str(exe)],
                env=fp.zig_env(), check=True)
 tracker = fp.REPO / 'docs' / 'x64-vulkan-parity.md'

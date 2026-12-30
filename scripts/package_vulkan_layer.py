@@ -102,7 +102,7 @@ def build_stub(out):
     """Compiles the loader stub to out/version.dll and checks it forwards every system version.dll export."""
     out.mkdir(parents=True, exist_ok=True)
     dll = out / 'version.dll'
-    subprocess.run([str(northlight_paths.zig()), 'c++', '-target', 'x86_64-windows-gnu', '-std=c++17', '-O2',
+    subprocess.run([str(northlight_paths.zig()), 'c++', '-target', 'x86_64-windows-gnu', '-std=c++23', '-O2',
                     '-shared', '-Wall', '-Werror', str(STUB_SOURCE), '-o', str(dll)],
                    env=northlight_paths.zig_env(), check=True)
     exports = pe_exports(dll)
