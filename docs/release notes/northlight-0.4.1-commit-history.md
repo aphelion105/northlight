@@ -2475,6 +2475,6 @@ Check the full history with `git rev-list --count e19ffee6..v0.4.1`. For the cha
 | [C] | **Merge** · [PR #183](https://github.com/aphelion105/northlight/pull/183) for moving shorelines on all renderers. | [de94f91c](https://github.com/aphelion105/northlight/commit/de94f91c8a369ebe2beda91f6cbb5a26eb8bde34) |
 | [C] | Completed the tagged comparison with 0.3.218.17 in [PR #184](https://github.com/aphelion105/northlight/pull/184). | [07570a1d](https://github.com/aphelion105/northlight/commit/07570a1d2f0acf729bbfd477eb471420adc639cc) |
 | [C] | Added navigation targets to the GitHub release notes in [PR #185](https://github.com/aphelion105/northlight/pull/185). | [22857f96](https://github.com/aphelion105/northlight/commit/22857f96a2aa5828e0b87c2f49f0aa157d6e4a06) |
-| [C] | Included moving shorelines and VBAO in the 0.4.1 release notes, player changelog and renderer matrix. | [`v0.4.1`](https://github.com/aphelion105/northlight/tree/v0.4.1) |
+| [C] | Included moving shorelines and VBAO in the 0.4.1 release notes, player changelog and renderer matrix in [PR #186](https://github.com/aphelion105/northlight/pull/186). | [`v0.4.1`](https://github.com/aphelion105/northlight/tree/v0.4.1) |
 
 [Back to dates](#northlight-041-commit-history) · [Player changelog](../changelog.md)

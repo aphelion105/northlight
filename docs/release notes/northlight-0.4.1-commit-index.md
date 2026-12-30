@@ -6,7 +6,7 @@
 
 The seven refreshed December 30 packages use [`v0.4.1`](https://github.com/aphelion105/northlight/tree/v0.4.1). Check [packages.json](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) for the exact build commit and archive hashes. Since [0.3.218.17](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.17), the previous release of this fork, the history adds **1,099 commits** including **172 merges**. See the [complete comparison](https://github.com/aphelion105/northlight/compare/v0.3.218.17...v0.4.1) or run `git log --reverse --oneline v0.3.218.17..v0.4.1`.
 
-The [December 25 revision list](https://github.com/aphelion105/northlight/blob/2dd62d1dbf71d2d74fa49189300b58af6dd912ad/docs/release%20notes/northlight-0.4.1-commit-index.md) stopped at [`22a33717`](https://github.com/aphelion105/northlight/tree/22a33717d19c7a4f9e6aa6bff15960dab8c0dd3b). The updated [daily history](northlight-0.4.1-commit-history.md#2026-12-25) includes the [236 subsequent commits](https://github.com/aphelion105/northlight/compare/22a33717d19c7a4f9e6aa6bff15960dab8c0dd3b...v0.4.1bf71d2d74fa49189300b58af6dd912ad) in the release.
+The [December 25 revision list](https://github.com/aphelion105/northlight/blob/2dd62d1dbf71d2d74fa49189300b58af6dd912ad/docs/release%20notes/northlight-0.4.1-commit-index.md) stopped at [`22a33717`](https://github.com/aphelion105/northlight/tree/22a33717d19c7a4f9e6aa6bff15960dab8c0dd3b). The updated [daily history](northlight-0.4.1-commit-history.md#2026-12-25) includes the [236 subsequent commits](https://github.com/aphelion105/northlight/compare/22a33717d19c7a4f9e6aa6bff15960dab8c0dd3b...v0.4.1) in the release.
 
 ## Comparing the two repositories
 
