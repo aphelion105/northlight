@@ -6036,8 +6036,8 @@ struct RestoreState {
 // replayLock held.
 const char* primaryStateOps(Device* dev,VkCommandBuffer cb,std::vector<ReplayOp>& ops){
     const auto l=dev->replayLists.find(cb);
-    // Both inline and inherited recordings carry a pass handle for replay
-    // compatibility. An active primary's latest binds are still in its ops.
+    // Right after an inline pass on the world framebuffer its journal is still active: the state is in its ops.
+    // Quest marker tracking also records the render pass on inline primaries.
     const bool inPass=l!=dev->replayLists.end()&&l->second->active&&l->second->primaryJournal;
     const char* lost=l==dev->replayLists.end()?"no journal":!l->second->primaryJournal?"primary recorded as render pass continue":
                     inPass&&l->second->broken?"pass journal broken":!inPass&&l->second->primaryBroken?"primary journal broken":nullptr;

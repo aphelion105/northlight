@@ -56,7 +56,8 @@ def check_weather_textures(out, exe, runtime, *, validation_logs, dynamic_depth=
     rig = shaders / 'backdrop-geometry'
     rig.mkdir(exist_ok=True)
     copyfile(shaders / 'blob.frag.spv', rig / 'blob.frag.spv')
-    copyfile(shader_dirs['Diffuse_T1'] / 'manifest.txt', rig / 'manifest.txt')
+    for name in ('manifest.txt', 'quad.frag.spv', 'boundary-ui.vert.spv', 'boundary-world.vert.spv'):
+        copyfile(shader_dirs['Diffuse_T1'] / name, rig / name)
     subprocess.run([str(tool), '-V', '--target-env', 'vulkan1.2', '--spirv-val', '-o', str(rig / 'wmo.vert.spv'),
                     str(fp.TESTS / 'vklayer_menu_pose.vert')], check=True, capture_output=True)
     settings_root = out / 'weather-texture-settings-root'

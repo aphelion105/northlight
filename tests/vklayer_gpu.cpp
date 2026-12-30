@@ -80,13 +80,13 @@ VkCullModeFlags actorCull(){
     const char* side=std::getenv("NORTHLIGHT_TEST_ACTOR_CULL");
     return !side?VK_CULL_MODE_NONE:std::strcmp(side,"front")?VK_CULL_MODE_BACK_BIT:VK_CULL_MODE_FRONT_BIT;
 }
-void setFixtureDepth(VkCommandBuffer cb,VkBool32 write,VkCompareOp compare=VK_COMPARE_OP_LESS,VkBool32 test=VK_TRUE){
+void setFixtureDepth(VkCommandBuffer cb,VkBool32 write,VkCompareOp compare=VK_COMPARE_OP_LESS,VkBool32 test=VK_TRUE,bool dynamicTopology=true){
     if(!dynamicDepthFixture())return;
     const float constants[4]={};
     vkCmdSetDepthBias(cb,0,0,0);
     vkCmdSetBlendConstants(cb,constants);
     vkCmdSetCullModeEXT(cb,VK_CULL_MODE_NONE);
-    if(!menuGeometryFixture())vkCmdSetPrimitiveTopologyEXT(cb,VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP);
+    if(dynamicTopology)vkCmdSetPrimitiveTopologyEXT(cb,VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP);
     vkCmdSetDepthTestEnableEXT(cb,test);
     vkCmdSetDepthWriteEnableEXT(cb,write);
     vkCmdSetDepthCompareOpEXT(cb,compare);
@@ -696,7 +696,8 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
                 VK_DYNAMIC_STATE_DEPTH_BIAS,VK_DYNAMIC_STATE_BLEND_CONSTANTS,VK_DYNAMIC_STATE_CULL_MODE_EXT,
                 VK_DYNAMIC_STATE_DEPTH_TEST_ENABLE_EXT,VK_DYNAMIC_STATE_DEPTH_WRITE_ENABLE_EXT,
                 VK_DYNAMIC_STATE_DEPTH_COMPARE_OP_EXT};
-            if(!menuGeometry)states.push_back(VK_DYNAMIC_STATE_PRIMITIVE_TOPOLOGY_EXT);
+            // Menu geometry capture requires a fixed triangle list even with dynamic depth.
+            if(!menuGeometry||out!=&effectPipe)states.push_back(VK_DYNAMIC_STATE_PRIMITIVE_TOPOLOGY_EXT);
             if(dynamicStencilMasks)states.insert(states.end(),{VK_DYNAMIC_STATE_STENCIL_COMPARE_MASK,VK_DYNAMIC_STATE_STENCIL_WRITE_MASK});
             if(dynamicStencilTest)states.push_back(VK_DYNAMIC_STATE_STENCIL_TEST_ENABLE_EXT);
             auto dynamic=dsi;
@@ -1217,7 +1218,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
         if(!direct)VKCHECK(vkBeginCommandBuffer(secondaries[i],&sbi));
         if(materialShader&&i==1){
             vkCmdBindPipeline(secondaries[i],VK_PIPELINE_BIND_POINT_GRAPHICS,effectPipe);
-            setFixtureDepth(secondaries[i],!blobDecal&&!std::getenv("NORTHLIGHT_TEST_WMO_BLEND"));
+            setFixtureDepth(secondaries[i],!blobDecal&&!std::getenv("NORTHLIGHT_TEST_WMO_BLEND"),VK_COMPARE_OP_LESS,VK_TRUE,!menuGeometry);
             vkCmdBindDescriptorSets(secondaries[i],VK_PIPELINE_BIND_POINT_GRAPHICS,quadLayout,0,4,material.sets,0,nullptr);
             if(terrainShader||menuGeometry||materialFrame){
                 vkCmdBindVertexBuffers(secondaries[i],0,1,&material.buffer,&StockMaterialData::VertexOffset);
