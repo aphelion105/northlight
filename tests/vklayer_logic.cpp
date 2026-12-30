@@ -526,6 +526,56 @@ static void frameWorldPasses(){
         dynamic.beforeDraw(probe,C::FixedFunction,off,shifted,{2560,1440},ops.size(),Command::IndexedCount);
         CHECK(probe.atUI(ops.size()));
     }
+    {
+        // SPIR-V OpDecorate DescriptorSet extraction: UI shaders bind sets 0, 2, 3 and omit unused set 1.
+        const uint32_t spv[]={
+            0x07230203u,0x00010000u,0u,10u,0u,
+            (4u<<16)|71u, 1u, 34u, 0u, // OpDecorate %1 DescriptorSet 0
+            (4u<<16)|71u, 2u, 34u, 2u, // OpDecorate %2 DescriptorSet 2
+            (4u<<16)|71u, 3u, 34u, 3u, // OpDecorate %3 DescriptorSet 3
+            (4u<<16)|71u, 4u, 33u, 1u, // OpDecorate %4 Binding 1 (not DescriptorSet)
+        };
+        CHECK(nlvk::spirvDescriptorSets(spv,std::size(spv))==0b1101u);
+        const uint32_t emptySpv[]={0x07230203u,0x00010000u,0u,1u,0u};
+        CHECK(nlvk::spirvDescriptorSets(emptySpv,std::size(emptySpv))==0u);
+        const uint32_t badSpv[]={0u,0u,0u,0u,0u};
+        CHECK(nlvk::spirvDescriptorSets(badSpv,std::size(badSpv))==~0u);
+    }
+    {
+        // Verified glow downsample blit flushes once and closes the frame against later triggers.
+        nlvk::FrameWorldPasses f;
+        CHECK(f.end(cb,true,true,true,3,0)==A::Defer);
+        CHECK(f.glow(cb)==A::Flush);
+        CHECK(f.closed(cb));
+        CHECK(f.glow(cb)==A::None&&f.ui(cb)==A::None&&f.transfer(cb)==A::None);
+        nlvk::FrameWorldPasses rejected;
+        CHECK(rejected.end(cb,true,true,true,3,0)==A::Defer);
+        rejected.reject(cb);
+        CHECK(rejected.glow(cb)==A::None);
+        CHECK(nlvk::isGlowDownsampleBlit(2560,1440,640,360,true,0,0,2560,1440,0,0,640,360));
+        CHECK(nlvk::isGlowDownsampleBlit(2560,1440,2560,1440,true,0,0,2560,1440,0,0,2560,1440));
+        CHECK(!nlvk::isGlowDownsampleBlit(2560,1440,3840,2160,true,0,0,2560,1440,0,0,3840,2160));
+        CHECK(!nlvk::isGlowDownsampleBlit(2560,1440,640,360,false,0,0,2560,1440,0,0,640,360));
+        CHECK(!nlvk::isGlowDownsampleBlit(2560,1440,640,360,true,0,0,1280,720,0,0,640,360));
+    }
+    {
+        // Login/menu UI boundary detection (prevents fog/haze painting over login UI when ffxGlow=0).
+        using C=nlvk::DrawClass;
+        nlvk::WorldBoundary::Draw d{};
+        d.cls=C::FixedFunction;d.vertex=0xe120ca3e3ec4864aull;d.pixel=0xdc13e2c02ff42debull;
+        d.minDepth=0;d.maxDepth=1;d.fullViewport=true;d.resolved=true;
+        CHECK(nlvk::WorldBoundary::isMenuUiDraw(d));
+        d.vertex=0xf79e2d00f771063bull;d.pixel=0xfa615b14d14ee601ull;
+        CHECK(nlvk::WorldBoundary::isMenuUiDraw(d));
+        auto uiClass=d;uiClass.cls=C::UI;uiClass.vertex=1;uiClass.pixel=2;
+        CHECK(nlvk::WorldBoundary::isMenuUiDraw(uiClass));
+        auto model=d;model.cls=C::Model;model.depthTest=true;
+        CHECK(!nlvk::WorldBoundary::isMenuUiDraw(model));
+        auto partial=d;partial.fullViewport=false;
+        CHECK(!nlvk::WorldBoundary::isMenuUiDraw(partial));
+        auto worldDepth=d;worldDepth.maxDepth=.94f;
+        CHECK(!nlvk::WorldBoundary::isMenuUiDraw(worldDepth));
+    }
     // Captures 2-4 (layout A): 750 inline (terrain) > 2d0 secondaries > 2d0 secondaries (models, sky) > 2d0 inline world
     // tail (models, particles) > barrier to transfer + blit > glow passes on other framebuffers > 2d0 inline (glow
     // composite + UI) > the swapchain pass. Returns the effects runs (Flush, Reinject) of one frame.

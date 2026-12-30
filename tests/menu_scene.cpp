@@ -64,6 +64,9 @@ int main(int argc,char** argv){
     assert(backdropWeather("ui_mainmenu_northrend.m2").kind==NorthlightWeather::Kind::Snow);
     assert(backdropWeather("UI_ChArAcTeRcReAtE_GnOmE.m2").intensity==snow.weather.intensity);
     assert(backdropWeather("UI_CharacterCreate_Human.m2").kind==NorthlightWeather::Kind::None);
+    assert(!wantsSkyPalette("Menu:ui_mainmenu_northrend"));
+    assert(!wantsSkyPalette("UI_MainMenu_LichKing.m2"));
+    assert(wantsSkyPalette("Menu:ui_human")&&wantsSkyPalette("UI_Scourge")&&wantsSkyPalette("UI_Dwarf"));
     assert(night.weather.kind==NorthlightWeather::Kind::None&&night.atmosphere.ambient[1]==ambient[1]);
     assert(NorthlightWorldDrawDomain::menuModelDraw(1,4,0,1,true));
     assert(!NorthlightWorldDrawDomain::menuModelDraw(1,4,0,.94f,true));assert(!NorthlightWorldDrawDomain::menuModelDraw(1,4,0,1,false));

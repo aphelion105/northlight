@@ -19,6 +19,7 @@ struct ModuleClass {
     unsigned varyings=0;     // Typed vertex outputs for stock patch stages.
     unsigned diffuseMask=3;  // M2 environment coordinates never supply height.
     bool actorMultiDraw=false;
+    uint32_t usedSets=~0u;   // Bitmask of DescriptorSet decorations referenced by this SPIR-V module.
 };
 struct PassShape {
     std::vector<VkAttachmentDescription> attachments;

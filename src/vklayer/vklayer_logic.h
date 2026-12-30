@@ -610,6 +610,13 @@ struct WorldBoundary {
         Command command=Command::Other;
         bool sky() const {return fullViewport&&(minDepth==1||minDepth==.9990234375f)&&maxDepth==1;}
     };
+    static bool isMenuUiDraw(const Draw& d){
+        if(!d.fullViewport||!d.resolved||d.depthTest||d.depthWrite||d.stencilTest||d.minDepth!=0||d.maxDepth!=1)
+            return false;
+        if(d.cls==DrawClass::UI)return true;
+        return (d.vertex==0xe120ca3e3ec4864aull&&d.pixel==0xdc13e2c02ff42debull)||
+               (d.vertex==0xf79e2d00f771063bull&&d.pixel==0xfa615b14d14ee601ull);
+    }
     bool collecting=false,world=false,uncertain=false,proposed=false;
     unsigned draws=0,worldDraws=0;
     size_t end=0,requiredEnd=0;
@@ -692,6 +699,32 @@ inline bool prepassInjects(unsigned executes,unsigned models,unsigned actors){re
 // inWorld: it drew terrain, WMOs or water, or follows a world pass of its frame. Models alone can be a menu scene.
 inline bool scenePassInjects(unsigned executes,bool fullTarget,unsigned sceneDraws,bool inWorld){return executes&&fullTarget&&sceneDraws&&inWorld;}
 
+// Bitmask of DescriptorSet indices statically referenced via OpDecorate in a SPIR-V module.
+// Returns ~0u if the SPIR-V header is malformed so callers fall back conservatively.
+inline uint32_t spirvDescriptorSets(const uint32_t* words,size_t wordCount){
+    if(!words||wordCount<5||words[0]!=0x07230203u)return ~0u;
+    uint32_t mask=0;
+    for(size_t i=5;i<wordCount;){
+        const uint32_t op=words[i]&0xffffu,len=words[i]>>16;
+        if(!len||i+len>wordCount)return ~0u;
+        if(op==71u&&len>=4&&words[i+2]==34u){
+            const uint32_t set=words[i+3];
+            if(set<32)mask|=1u<<set;
+        }
+        i+=len;
+    }
+    return mask;
+}
+// WoW's Full-Screen Glow blits the full world colour target into a smaller sampled colour attachment
+// (e.g. 2560x1440 -> 640x360) before running FFXBox4/FFXGauss4/FFXGlow and UI.
+inline bool isGlowDownsampleBlit(uint32_t worldW,uint32_t worldH,uint32_t dstW,uint32_t dstH,bool dstColorSampled,
+                                 int32_t src0x,int32_t src0y,int32_t src1x,int32_t src1y,
+                                 int32_t dst0x,int32_t dst0y,int32_t dst1x,int32_t dst1y){
+    if(!dstColorSampled||!worldW||!worldH||!dstW||!dstH)return false;
+    if(dstW>worldW||dstH>worldH)return false;
+    return src0x==0&&src0y==0&&src1x==int32_t(worldW)&&src1y==int32_t(worldH)&&
+           dst0x==0&&dst0y==0&&dst1x==int32_t(dstW)&&dst1y==int32_t(dstH);
+}
 // Only the current recording may authorize an interruption. Keep the old
 // ordinal predictor isolated so diagnostics can compare timing without acting on it.
 class FrameWorldPasses {
@@ -754,6 +787,11 @@ public:
         return Action::Defer;
     }
     Action ui(std::uintptr_t primary){
+        if(closed(primary))return Action::None;
+        decisions_[primary]=Decision::Complete;
+        return Action::Flush;
+    }
+    Action glow(std::uintptr_t primary){
         if(closed(primary))return Action::None;
         decisions_[primary]=Decision::Complete;
         return Action::Flush;

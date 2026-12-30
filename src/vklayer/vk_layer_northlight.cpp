@@ -475,10 +475,11 @@ struct StockHdrState {
 struct RestartPipeline {
     VkPipelineLayout layout{};
     uint32_t dynamic=0,depth=0,buffers=0;
-    uint32_t requiredDynamic=0;
+    uint32_t requiredDynamic=0,usedSets=~0u;
 };
 struct RestartLayout {
-    uint32_t sets=0;
+    uint32_t sets=0,setCount=0;
+    VkDescriptorSetLayout setLayouts[ReplayRun::MaxSets]{};
     VkShaderStageFlags push[ReplayRun::MaxPushBytes/4]{};
 };
 namespace restart {
@@ -520,9 +521,9 @@ uint32_t dynamicBit(VkDynamicState state){
     case VK_DYNAMIC_STATE_CULL_MODE:return Cull;
     case VK_DYNAMIC_STATE_FRONT_FACE:return Front;
     case VK_DYNAMIC_STATE_PRIMITIVE_TOPOLOGY:return Topology;
-    case VK_DYNAMIC_STATE_STENCIL_COMPARE_MASK:return CompareMask*VK_STENCIL_FACE_FRONT_AND_BACK;
-    case VK_DYNAMIC_STATE_STENCIL_WRITE_MASK:return WriteMask*VK_STENCIL_FACE_FRONT_AND_BACK;
-    case VK_DYNAMIC_STATE_STENCIL_REFERENCE:return Reference*VK_STENCIL_FACE_FRONT_AND_BACK;
+    case VK_DYNAMIC_STATE_STENCIL_COMPARE_MASK:return uint32_t(CompareMask)*uint32_t(VK_STENCIL_FACE_FRONT_AND_BACK);
+    case VK_DYNAMIC_STATE_STENCIL_WRITE_MASK:return uint32_t(WriteMask)*uint32_t(VK_STENCIL_FACE_FRONT_AND_BACK);
+    case VK_DYNAMIC_STATE_STENCIL_REFERENCE:return uint32_t(Reference)*uint32_t(VK_STENCIL_FACE_FRONT_AND_BACK);
     default:return 0;
     }
 }
@@ -675,7 +676,8 @@ struct Device {
     std::unordered_map<VkRenderPass,PassShape> passShapes;
     std::unordered_map<VkRenderPass,VkRenderPass> markerPasses;
     std::unordered_map<VkImageView,ViewInfo> views;
-    std::unordered_map<VkImage,VkImageUsageFlags> targetUsage;
+    struct TargetImage {VkImageUsageFlags usage=0;uint32_t width=0,height=0;};
+    std::unordered_map<VkImage,TargetImage> targetUsage;
     std::unordered_map<VkFramebuffer,FramebufferInfo> framebuffers;
     // Render pass + framebuffer pairs learned as the world pass (passEnded), with the last frame each got the world effects.
     struct WorldPass {unsigned long long frame=~0ull;nlvk::WorldProof proof=nlvk::WorldProof::None;};
@@ -683,7 +685,8 @@ struct Device {
     // The world passes each primary holds until its frame's last one, merged, and the images their effects assume in
     // their pass's final layout (passLock); see passEnded and flushWorld.
     struct PendingWorld {OpenPass merged;nlvk::FrameWorldPasses::Merge journals;VkImage colorImage=VK_NULL_HANDLE,depthImage=VK_NULL_HANDLE;
-                         VkImageLayout colorLayout=VK_IMAGE_LAYOUT_UNDEFINED,depthLayout=VK_IMAGE_LAYOUT_UNDEFINED;};
+                         VkImageLayout colorLayout=VK_IMAGE_LAYOUT_UNDEFINED,depthLayout=VK_IMAGE_LAYOUT_UNDEFINED;
+                         bool colorInTransferSrc=false;};
     std::unordered_map<VkCommandBuffer,PendingWorld> pendingWorld;
     nlvk::FrameWorldPasses frameWorld;   // passLock
     std::unordered_map<VkCommandBuffer,Recording> recordings;
@@ -1552,6 +1555,7 @@ void registerShaderModule(Device* dev,const VkShaderModuleCreateInfo* info,VkSha
         const auto c=spirvClasses.find(h);
         ModuleClass cls=saved?*saved:c!=spirvClasses.end()?c->second:ModuleClass{};
         cls.hash=h;
+        if(info->codeSize%4==0)cls.usedSets=nlvk::spirvDescriptorSets(info->pCode,info->codeSize/4);
         if(!saved&&stockGeometryKinds&&cls.listed&&!cls.material&&info->codeSize%4==0){
             const nlvk::actor_spirv::Module vertex(info->pCode,info->codeSize/4);
             cls.varyings=nlvk::stock_material::varyings(vertex,nlvk::actor_spirv::Output);
@@ -1735,7 +1739,17 @@ void registerGraphicsPipelines(Device* dev,uint32_t count,const VkGraphicsPipeli
                     if(!bit)supported=false;
                     requirements.buffers|=bit;
                 }
-                if(supported)dev->restartPipelines.emplace(out[i],requirements);
+                if(supported){
+                    uint32_t usedSets=0;
+                    bool allKnown=c.stageCount>0;
+                    for(uint32_t s=0;s<c.stageCount;++s){
+                        const auto m=dev->moduleClasses.find(c.pStages[s].module);
+                        if(m==dev->moduleClasses.end()||m->second.usedSets==~0u){allKnown=false;break;}
+                        usedSets|=m->second.usedSets;
+                    }
+                    requirements.usedSets=allKnown?usedSets:~0u;
+                    dev->restartPipelines.emplace(out[i],requirements);
+                }
             }
         }
         ModuleClass vertex,pixel;
@@ -1881,7 +1895,8 @@ VKAPI_ATTR VkResult VKAPI_CALL CreatePipelineLayout(VkDevice device,const VkPipe
     auto* dev=deviceOf(device);
     const VkResult r=dev->CreatePipelineLayout(device,info,alloc,out);
     if(r==VK_SUCCESS&&info->setLayoutCount<=ReplayRun::MaxSets&&!info->flags){
-        RestartLayout layout{(1u<<info->setLayoutCount)-1};
+        RestartLayout layout{(1u<<info->setLayoutCount)-1,info->setLayoutCount};
+        for(uint32_t i=0;i<info->setLayoutCount;++i)layout.setLayouts[i]=info->pSetLayouts[i];
         bool supported=true;
         for(uint32_t i=0;i<info->pushConstantRangeCount;++i){
             const auto& range=info->pPushConstantRanges[i];
@@ -2073,7 +2088,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateImage(VkDevice device,const VkImageCreateIn
     if(r==VK_SUCCESS)liquidImageCreated(dev,*out,*info);
     if(r==VK_SUCCESS)lightprobe::image(*info);
     if(r==VK_SUCCESS&&(info->usage&(VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT))){
-        {std::lock_guard<std::mutex> g(objectLock);dev->targetUsage[*out]=info->usage;}
+        {std::lock_guard<std::mutex> g(objectLock);dev->targetUsage[*out]={info->usage,info->extent.width,info->extent.height};}
         if(NorthlightDiagnostics::enabled())logf("IMAGE %llx target %ux%u fmt=%d samples=%d mips=%u usage=%x",hid(*out),info->extent.width,info->extent.height,
              int(info->format),int(info->samples),info->mipLevels,info->usage);
     }
@@ -2090,7 +2105,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateImageView(VkDevice device,const VkImageView
                 viewAllowsSampling=(reinterpret_cast<const VkImageViewUsageCreateInfo*>(p)->usage&VK_IMAGE_USAGE_SAMPLED_BIT)!=0;
         std::lock_guard<std::mutex> g(objectLock);
         const auto target=dev->targetUsage.find(info->image);
-        const auto usage=target==dev->targetUsage.end()?0:target->second;
+        const auto usage=target==dev->targetUsage.end()?0:target->second.usage;
         dev->views[*out]={info->image,info->format,info->subresourceRange.aspectMask,
                          viewAllowsSampling&&(usage&VK_IMAGE_USAGE_SAMPLED_BIT)!=0,(usage&VK_IMAGE_USAGE_TRANSFER_SRC_BIT)!=0,
                          info->viewType==VK_IMAGE_VIEW_TYPE_2D&&!info->subresourceRange.baseMipLevel&&
@@ -5813,7 +5828,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     shotStage(1);
     if(deferResolve&&sunVisible&&!composited&&!localView&&drawStaticSunResolve(dev,cb,*f,state,s,*water,*effect,sunShadows,sunWork))sunApplied();
     const bool shadows=sunResolved||(composited&&lighting.shadowed);
-    sunShadows.stageReplacement(shadowRequest,shadows);
+    sunShadows.stageReplacement(shadowRequest,shadows,&dev->host.temporal.shadows);
     if(NorthlightBenchmark::enabled()){
         const bool anyActors=sunShadows.sources[0].nearActors||sunShadows.sources[0].farActors||sunShadows.sources[0].detailMap||
                              sunShadows.sources[1].nearActors||sunShadows.sources[1].farActors||sunShadows.sources[1].detailMap;
@@ -6068,6 +6083,16 @@ bool restartStateReady(Device* dev,VkCommandBuffer cb,const ReplayList& list,boo
     const ReplayOp* last=nullptr;
     uint32_t available=0;
     RestartLayout supplied{};
+    const auto compatiblePrefix=[&](VkPipelineLayout other)->uint32_t{
+        if(other==need.layout)return layout->second.setCount;
+        const auto o=dev->restartLayouts.find(other);
+        if(o==dev->restartLayouts.end())return 0;
+        if(std::memcmp(o->second.push,layout->second.push,sizeof o->second.push)!=0)return 0;
+        uint32_t n=0;
+        const uint32_t limit=std::min(o->second.setCount,layout->second.setCount);
+        while(n<limit&&o->second.setLayouts[n]==layout->second.setLayouts[n])++n;
+        return n;
+    };
     for(const auto& op:ops){
         if(op.kind==ReplayOp::Pipeline){
             last=&op;
@@ -6079,10 +6104,14 @@ bool restartStateReady(Device* dev,VkCommandBuffer cb,const ReplayList& list,boo
             if(op.run.tag==ReplayRun::Tag::Sets){
                 const auto& sets=op.run.sets;
                 if(sets.point!=VK_PIPELINE_BIND_POINT_GRAPHICS)continue;
-                if(sets.layout!=need.layout){supplied.sets=0;continue;}
+                const uint32_t compat=compatiblePrefix(sets.layout);
+                if(compat<layout->second.setCount)supplied.sets&=compat?((1u<<compat)-1u):0u;
+                if(sets.first>=compat)continue;
                 for(uint32_t i=0;i<sets.setCount;++i){
+                    const uint32_t idx=sets.first+i;
+                    if(idx>=compat)break;
                     if(!sets.sets[i])return check.reject("null-descriptor");
-                    supplied.sets|=1u<<(sets.first+i);
+                    supplied.sets|=1u<<idx;
                 }
             }else if(op.run.tag==ReplayRun::Tag::Push){
                 const auto& push=op.run.push;
@@ -6096,7 +6125,7 @@ bool restartStateReady(Device* dev,VkCommandBuffer cb,const ReplayList& list,boo
     if(!last||last->pipeline!=binding.game||last->livePipeline!=binding.live)return check.reject("pipeline-binding");
     if(const auto missing=(need.requiredDynamic|need.buffers|(indexed?restart::Index:0))&~available)
         return check.reject(missing==restart::Blend?"blend-constants":"dynamic-or-buffer",missing);
-    if(const auto missing=layout->second.sets&~supplied.sets)return check.reject("descriptor-sets",missing);
+    if(const auto missing=(layout->second.sets&need.usedSets)&~supplied.sets)return check.reject("descriptor-sets",missing);
     for(size_t i=0;i<std::size(supplied.push);++i)
         if(const auto missing=layout->second.push[i]&~supplied.push[i])return check.reject("push-constants",missing);
     return true;
@@ -6113,7 +6142,8 @@ void passBegun(Device* dev,VkCommandBuffer cb,const VkRenderPassBeginInfo* b,boo
         const bool same=held!=dev->pendingWorld.end()&&held->second.merged.fb==b->framebuffer;
         dev->frameWorld.begin(std::uintptr_t(cb),same,contents!=VK_SUBPASS_CONTENTS_SECONDARY_COMMAND_BUFFERS);
         NL_RECORD(cb,"WORLD_COMPARE begin old=%d",int(dev->frameWorld.comparison));
-        if(held!=dev->pendingWorld.end()&&!same)suppressWorld(dev,cb,"different-framebuffer");
+        if(held!=dev->pendingWorld.end()&&(!same||held->second.colorInTransferSrc))
+            suppressWorld(dev,cb,!same?"different-framebuffer":"unverified-transfer");
     }
     menuBackdropPass(cb,b->framebuffer);
     if(!markerEnabled)return;
@@ -6388,6 +6418,99 @@ template<class Each> void flushOnWorldImage(Device* dev,VkCommandBuffer cb,Each 
         NL_RECORD(cb,"WORLD_COMPARE transfer old=%d",int(dev->frameWorld.comparison));
         suppressWorld(dev,cb,"unverified-transfer");
     }
+}
+// Defer a lone color -> TRANSFER_SRC_OPTIMAL barrier until the following blit confirms glow.
+template<class Barrier>
+void flushOnWorldBarrier(Device* dev,VkCommandBuffer cb,uint32_t count,const Barrier* barriers){
+    if(!markerEnabled||!count||!barriers)return;
+    std::lock_guard<std::mutex> g(passLock);
+    const auto p=dev->pendingWorld.find(cb);
+    if(p==dev->pendingWorld.end())return;
+    bool touched=false,deferGlow=false;
+    for(uint32_t k=0;k<count;++k){
+        const VkImage image=barriers[k].image;
+        const int next=int(barriers[k].newLayout);
+        if(!leavesHeldWorld(p->second,image,next))continue;
+        if(image==p->second.colorImage&&next==VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL&&!p->second.colorInTransferSrc&&!touched){
+            deferGlow=true;
+            touched=true;
+        }else{
+            deferGlow=false;
+            touched=true;
+            break;
+        }
+    }
+    if(deferGlow){p->second.colorInTransferSrc=true;return;}
+    if(touched){
+        dev->frameWorld.transfer(std::uintptr_t(cb));
+        NL_RECORD(cb,"WORLD_COMPARE transfer old=%d",int(dev->frameWorld.comparison));
+        suppressWorld(dev,cb,"unverified-transfer");
+    }
+}
+void flushOnWorldBlit(Device* dev,VkCommandBuffer cb,VkImage src,VkImageLayout srcLayout,VkImage dst,
+                      uint32_t regionCount,VkOffset2D src0,VkOffset2D src1,VkOffset2D dst0,VkOffset2D dst1){
+    if(!markerEnabled)return;
+    Device::PendingWorld pending;
+    bool flush=false;
+    {
+        std::lock_guard<std::mutex> g(passLock);
+        const auto p=dev->pendingWorld.find(cb);
+        if(p==dev->pendingWorld.end())return;
+        const bool touchesColor=(src==p->second.colorImage||dst==p->second.colorImage);
+        const bool touchesDepth=(src==p->second.depthImage||dst==p->second.depthImage);
+        if(!touchesColor&&!touchesDepth)return;
+        bool glow=false;
+        if(src==p->second.colorImage&&dst!=p->second.colorImage&&dst!=p->second.depthImage&&
+           (p->second.colorInTransferSrc||srcLayout==VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL)&&regionCount==1){
+            Device::TargetImage target{};
+            {
+                std::lock_guard<std::mutex> og(objectLock);
+                const auto it=dev->targetUsage.find(dst);
+                if(it!=dev->targetUsage.end())target=it->second;
+            }
+            constexpr VkImageUsageFlags glowUsage=VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_SAMPLED_BIT;
+            const auto& area=p->second.merged.area.extent;
+            glow=nlvk::isGlowDownsampleBlit(area.width,area.height,target.width,target.height,(target.usage&glowUsage)==glowUsage,
+                                            src0.x,src0.y,src1.x,src1.y,dst0.x,dst0.y,dst1.x,dst1.y);
+        }
+        const auto key=std::uintptr_t(cb);
+        if(!glow||!claimWorld(dev,cb,p->second.merged.fb)||
+           dev->frameWorld.glow(key)!=nlvk::FrameWorldPasses::Action::Flush){
+            dev->frameWorld.transfer(key);
+            NL_RECORD(cb,"WORLD_COMPARE transfer old=%d",int(dev->frameWorld.comparison));
+            suppressWorld(dev,cb,"unverified-transfer");
+            return;
+        }
+        pending=std::move(p->second);
+        dev->pendingWorld.erase(p);
+        flush=true;
+    }
+    if(!flush)return;
+    const auto transitionColor=[&](VkImageLayout from,VkImageLayout to,
+                                   VkPipelineStageFlags srcStage,VkPipelineStageFlags dstStage,
+                                   VkAccessFlags srcAccess,VkAccessFlags dstAccess){
+        VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+        b.srcAccessMask=srcAccess;b.dstAccessMask=dstAccess;
+        b.oldLayout=from;b.newLayout=to;
+        b.srcQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;b.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
+        b.image=pending.colorImage;
+        b.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
+        dev->CmdPipelineBarrier(cb,srcStage,dstStage,0,0,nullptr,0,nullptr,1,&b);
+    };
+    const bool restoreTransfer=pending.colorInTransferSrc&&pending.colorLayout!=VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+    if(restoreTransfer)
+        transitionColor(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,pending.colorLayout,
+                        VK_PIPELINE_STAGE_TRANSFER_BIT,
+                        VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT|VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                        0,VK_ACCESS_COLOR_ATTACHMENT_READ_BIT|VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT|VK_ACCESS_SHADER_READ_BIT);
+    flushWorld(dev,cb,pending);
+    if(restoreTransfer)
+        transitionColor(pending.colorLayout,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                        VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT|VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                        VK_PIPELINE_STAGE_TRANSFER_BIT,
+                        VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,VK_ACCESS_TRANSFER_READ_BIT);
+    static std::atomic<unsigned> glowInjectLogged{0};
+    if(glowInjectLogged.fetch_add(1)<8)logf("WORLD_INJECT boundary=glow passes=%u",pending.journals.passes);
 }
 // Primary cb is begun again, reset or freed: what it held is gone.
 void forgetWorld(Device* dev,VkCommandBuffer cb){
@@ -7073,6 +7196,55 @@ void beforeWorldUI(Device* dev,VkCommandBuffer cb,const ReplayList& list,bool in
     if(injected.fetch_add(1)<8)logf("WORLD_INJECT boundary=ui passes=%u",pending.journals.passes);
 }
 
+// When glow is off on a glue/menu screen, the client draws the 3D backdrop and the login/character UI
+// in one inline pass. Split before the first menu UI draw so fog, AO, bloom and weather stay behind UI.
+void beforeMenuUI(Device* dev,VkCommandBuffer cb,bool indexed){
+    if(!menuBackdropWanted.load(std::memory_order_relaxed)||markerMode!=3)return;
+    auto& m=dev->weatherLens.menu;
+    const unsigned long long frameNow=worldFrame();
+    if(!m.glue.load(std::memory_order_relaxed)||m.glueVerdictFrame.load(std::memory_order_relaxed)==frameNow)return;
+    OpenPass pass;
+    {
+        std::lock_guard<std::mutex> guard(passLock);
+        const auto open=dev->openPasses.find(cb);
+        if(open==dev->openPasses.end()||open->second.executes)return;
+        pass=open->second;
+    }
+    VkImage color=VK_NULL_HANDLE,depth=VK_NULL_HANDLE;
+    {
+        std::lock_guard<std::mutex> g(objectLock);
+        const auto fb=dev->framebuffers.find(pass.fb);
+        if(fb==dev->framebuffers.end())return;
+        for(const VkImageView view:fb->second.views){
+            const auto info=dev->views.find(view);
+            if(info==dev->views.end())continue;
+            if(!color&&(info->second.aspect&VK_IMAGE_ASPECT_COLOR_BIT))color=info->second.image;
+            else if(!depth&&(info->second.aspect&VK_IMAGE_ASPECT_DEPTH_BIT))depth=info->second.image;
+        }
+    }
+    if(!color||!depth)return;
+    {
+        std::lock_guard<std::mutex> g(m.lock);
+        if(!m.frame.camera||m.frame.color!=color||m.frame.depth!=depth)return;
+    }
+    restart::Check check;
+    const auto resume=inlineRestart(dev,cb,pass,indexed,EffectStencil::Unused,&check);
+    std::vector<ReplayOp> state;
+    const char* lost=resume.renderPass?nullptr:check.reason;
+    if(!lost){
+        std::lock_guard<std::mutex> guard(replayLock);
+        lost=primaryStateOps(dev,cb,state);
+    }
+    if(lost){
+        m.glueVerdictFrame.store(frameNow,std::memory_order_relaxed);
+        return;
+    }
+    endInlinePass(dev,cb);
+    menuBackdropGluePass(dev,cb,pass);
+    resumeInlinePass(dev,cb,resume);
+    RestoreState restore{dev,cb,std::move(state)};
+}
+
 void prepareDrawDepth(Device* dev,VkCommandBuffer cb,bool nonempty,bool indexed=false,
                       nlvk::WorldBoundary::Command command=nlvk::WorldBoundary::Command::Other){
     const auto binding=dynamicDepthBinding(dev,cb);
@@ -7093,6 +7265,8 @@ void prepareDrawDepth(Device* dev,VkCommandBuffer cb,bool nonempty,bool indexed=
         if(b.world&&(b.event==nlvk::WorldBoundary::Event::ClassUI||b.event==nlvk::WorldBoundary::Event::ShaderPair||
                      b.event==nlvk::WorldBoundary::Event::ScreenDraw||b.uncertain))
             beforeWorldUI(dev,cb,*l,indexed);
+        else if(!b.world&&nlvk::WorldBoundary::isMenuUiDraw(b.observed))
+            beforeMenuUI(dev,cb,indexed);
         if(NorthlightDiagnostics::enabled()){
             const auto& d=b.observed;
             const auto& v=l->boundaryPipeline.dynamicViewport?l->boundaryViewport:l->boundaryPipeline.viewport;
@@ -7329,7 +7503,11 @@ VKAPI_ATTR void VKAPI_CALL CmdCopyImage(VkCommandBuffer cb,VkImage s,VkImageLayo
     auto* dev=deviceOf(cb);blobOverwrite(dev,cb,d,n,r);
     dev->CmdCopyImage(cb,s,sl,d,dl,n,r);}
 VKAPI_ATTR void VKAPI_CALL CmdBlitImage(VkCommandBuffer cb,VkImage s,VkImageLayout sl,VkImage d,VkImageLayout dl,uint32_t n,const VkImageBlit* r,VkFilter f){
-    flushOnWorldCopy(cb,s,d);
+    const VkOffset2D s0=n&&r?VkOffset2D{r[0].srcOffsets[0].x,r[0].srcOffsets[0].y}:VkOffset2D{};
+    const VkOffset2D s1=n&&r?VkOffset2D{r[0].srcOffsets[1].x,r[0].srcOffsets[1].y}:VkOffset2D{};
+    const VkOffset2D d0=n&&r?VkOffset2D{r[0].dstOffsets[0].x,r[0].dstOffsets[0].y}:VkOffset2D{};
+    const VkOffset2D d1=n&&r?VkOffset2D{r[0].dstOffsets[1].x,r[0].dstOffsets[1].y}:VkOffset2D{};
+    flushOnWorldBlit(deviceOf(cb),cb,s,sl,d,n,s0,s1,d0,d1);
     NL_RECORD(cb,"BLIT %llx -> %llx regions=%u",hid(s),hid(d),n);
     auto* dev=deviceOf(cb);blobOverwrite(dev,cb,d,n,r);
     dev->CmdBlitImage(cb,s,sl,d,dl,n,r,f);}
@@ -7346,12 +7524,25 @@ VKAPI_ATTR void VKAPI_CALL fn(VkCommandBuffer cb,const Info* info){ \
     blobOverwrite(dev,cb,info->dstImage,info->regionCount,info->pRegions); \
     dev->fn(cb,info); \
 }
+#define NL_BLIT_OVERWRITE2(fn) \
+VKAPI_ATTR void VKAPI_CALL fn(VkCommandBuffer cb,const VkBlitImageInfo2* info){ \
+    const auto* r=info->regionCount?info->pRegions:nullptr; \
+    const VkOffset2D s0=r?VkOffset2D{r[0].srcOffsets[0].x,r[0].srcOffsets[0].y}:VkOffset2D{}; \
+    const VkOffset2D s1=r?VkOffset2D{r[0].srcOffsets[1].x,r[0].srcOffsets[1].y}:VkOffset2D{}; \
+    const VkOffset2D d0=r?VkOffset2D{r[0].dstOffsets[0].x,r[0].dstOffsets[0].y}:VkOffset2D{}; \
+    const VkOffset2D d1=r?VkOffset2D{r[0].dstOffsets[1].x,r[0].dstOffsets[1].y}:VkOffset2D{}; \
+    flushOnWorldBlit(deviceOf(cb),cb,info->srcImage,info->srcImageLayout,info->dstImage,info->regionCount,s0,s1,d0,d1); \
+    auto* dev=deviceOf(cb); \
+    blobOverwrite(dev,cb,info->dstImage,info->regionCount,info->pRegions); \
+    dev->fn(cb,info); \
+}
 NL_IMAGE_OVERWRITE2(CmdCopyImage2,VkCopyImageInfo2)
 NL_IMAGE_OVERWRITE2(CmdCopyImage2KHR,VkCopyImageInfo2)
-NL_IMAGE_OVERWRITE2(CmdBlitImage2,VkBlitImageInfo2)
-NL_IMAGE_OVERWRITE2(CmdBlitImage2KHR,VkBlitImageInfo2)
+NL_BLIT_OVERWRITE2(CmdBlitImage2)
+NL_BLIT_OVERWRITE2(CmdBlitImage2KHR)
 NL_IMAGE_OVERWRITE2(CmdResolveImage2,VkResolveImageInfo2)
 NL_IMAGE_OVERWRITE2(CmdResolveImage2KHR,VkResolveImageInfo2)
+#undef NL_BLIT_OVERWRITE2
 #undef NL_IMAGE_OVERWRITE2
 
 #define NL_IMAGE_UPLOAD2(fn) \
@@ -7400,7 +7591,7 @@ VKAPI_ATTR void VKAPI_CALL CmdClearDepthStencilImage(VkCommandBuffer cb,VkImage 
     NL_RECORD(cb,"CLEAR_DEPTH %llx",hid(i));deviceOf(cb)->CmdClearDepthStencilImage(cb,i,l,c,n,r);}
 VKAPI_ATTR void VKAPI_CALL CmdPipelineBarrier(VkCommandBuffer cb,VkPipelineStageFlags s,VkPipelineStageFlags d,VkDependencyFlags f,uint32_t mn,const VkMemoryBarrier* m,
                                               uint32_t bn,const VkBufferMemoryBarrier* b,uint32_t in,const VkImageMemoryBarrier* i){
-    flushOnWorldImage(deviceOf(cb),cb,[&](auto use){for(uint32_t k=0;k<in;++k)use(i[k].image,int(i[k].newLayout));});
+    flushOnWorldBarrier(deviceOf(cb),cb,in,i);
     blockWaterScene(cb,false,true,true);
     if(capturing.load(std::memory_order_relaxed)){
         std::string s2=fmt("BARRIER %x->%x images=%u",s,d,in);
@@ -7522,8 +7713,7 @@ VKAPI_ATTR void VKAPI_CALL CmdEndTransformFeedbackEXT(VkCommandBuffer cb,uint32_
 }
 #define NL_BARRIER2(name) \
     VKAPI_ATTR void VKAPI_CALL name(VkCommandBuffer cb,const VkDependencyInfo* info){ \
-        flushOnWorldImage(deviceOf(cb),cb,[&](auto use){ \
-            for(uint32_t k=0;info&&k<info->imageMemoryBarrierCount;++k)use(info->pImageMemoryBarriers[k].image,int(info->pImageMemoryBarriers[k].newLayout));}); \
+        if(info)flushOnWorldBarrier(deviceOf(cb),cb,info->imageMemoryBarrierCount,info->pImageMemoryBarriers); \
         blockWaterScene(cb,false,true,true); \
         auto* dev=deviceOf(cb); \
         hdrWsiDependencies(dev,1,info,[&](const VkDependencyInfo* translated){ \

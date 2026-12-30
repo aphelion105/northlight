@@ -41,8 +41,8 @@ struct StaticSunFrame {
     const HostTarget* visibility=nullptr;
     bool normalsDrawn=false;
     bool anyReady()const{return sources[0].mapsReady||sources[1].mapsReady;}
-    void stageReplacement(nlvk::ShadowHandoff::Pending request,bool applied)const{
-        if(!recording||!applied||!visibility||(!required[0]&&!required[1]))return;
+    void stageReplacement(nlvk::ShadowHandoff::Pending request,bool applied,nlvk::ShadowHandoff* immediate=nullptr)const{
+        if((!recording&&!immediate)||!applied||!visibility||(!required[0]&&!required[1]))return;
         // A missing moon during a crossfade still permits the sun pass. It
         // cannot justify hiding the stock shadows for the whole receiver.
         for(unsigned i=0;i<2;++i)if(required[i]){
@@ -56,7 +56,8 @@ struct StaticSunFrame {
         // A models-only far map can carry actor shadows while the terrain
         // arena is still loading. Keep the user's terrain policy until then.
         if(farRequired&&!farTerrain)request.keepTerrainPolicy();
-        recording->sunHandoff=request;
+        if(recording)recording->sunHandoff=request;
+        else immediate->publish(request);
     }
 };
 
