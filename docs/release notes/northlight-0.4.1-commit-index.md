@@ -1,5 +1,7 @@
 # Northlight 0.4.1 commit index
 
+**December 30, 2026 update.** See the [release notes](release-0.4.1.md#december-30-update) for player changes and [the revision range since December 28](https://github.com/aphelion105/northlight/compare/67e5cf22acacd78f6130e27e1b3736ed82551e5e...v0.4.1) for the code behind the refreshed downloads.
+
 [Fork history by day](northlight-0.4.1-commit-history.md) · [Feature and package comparison](northlight-0.4.1-vs-lepola-0.3.218.md) · [Latest package manifest](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json)
 
 **December 25, 2026 snapshot.** The counts below refer to [`22a33717`](https://github.com/aphelion105/northlight/commit/22a33717d19c7a4f9e6aa6bff15960dab8c0dd3b). See the [0.4.1 release notes](release-0.4.1.md) for later updates under the same tag.

@@ -419,7 +419,7 @@ inline const std::map<std::string,std::vector<const char*>> Help={
     {"glow",{"Custom tint for the atmospheric glow. Glow tint mix controls how much of this color replaces the light's hue."}},
     {"glow_mix",{"Blends glow color from the light's tint at 0 to the chosen Glow tint at 1, preserving brightness. Use Glow strength to change its intensity."}},
     {"Preset",{"Applies a curated quality level across Northlight effects and supported water reflections. Sky style, display and engine settings are kept."}},
-    {"SkyCloudCoverage",{"Amount of sky covered by procedural clouds, from clear skies at 0% to overcast at 100%. Requires Show procedural sky clouds."}},
+    {"SkyCloudCoverage",{"Controls how much ground is shaded by moving clouds in sunlight and moonlight. Set to 0% to remove this extra shading. Requires Enhanced sun, moon & sky."}},
     {"AutoBumpModelMinPixels",{"Skips generated material detail on models smaller than this screen size in pixels. Higher values reduce shading work on distant props."}},
     {"Palette",{"Selects the whole-world appearance and colour grading profile. Regional overrides still apply on top of the selected preset."}},
     {"shadow_contrast",{"Adjusts shadow depth and contrast in this region. Higher values darken shaded areas without changing lit highlights."}},

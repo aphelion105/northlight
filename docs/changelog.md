@@ -14,28 +14,22 @@ Link separate release notes only for details that need more space.
 Keep published anchors intact. The 0.4.1 commit history is a one-time snapshot. -->
 
 <a name="unreleased"></a>
-
-## Unreleased
-
-- `[C]` HDR auto exposure gives small bright lights and black borders less influence. Bright lamps keep their extra range when legacy highlight expansion is on. After a pause of two seconds or more, exposure starts from the new scene.
-- `[F]` Translucent interface artwork now uses the game's original blend curve in HDR. The stock Vulkan layer estimates coverage for coloured overlays.
-- `[A]` The [stock Vulkan layer](x64-vulkan-layer.md#experimental-hdr-presentation) can present in scRGB on Windows HDR displays with the experimental HDR gate enabled.
-- `[A]` Open **Performance → Cost by family** on D3D9, D3D11 or either Vulkan renderer. Expand a family to see CPU and GPU timings and peaks for individual passes. Effects drawn together share one row. D3D11 also shows the frame graph, FPS lows, hardware readings and a compact HUD.
-
 <a name="041--tideglass-020-2026-11-29"></a>
 <a name="original-041-release"></a>
 
 ## 0.4.1 + Tideglass 0.2.0
 
-**What changed since [0.3.218.17](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.17)** · Released November 29, 2026 · Updated December 28, 2026
+**What changed since [0.3.218.17](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.17)** · Released November 29, 2026 · Updated December 30, 2026
 
 ### Highlights
 
 Clouds now cast moving shadows in sunlight and moonlight. Light bounces into rooms, and distant ridges can put a valley in shadow. You can edit the sky, fog and colours of each region in game or load a shared appearance preset.
 
-Tideglass 0.2.0 brings longer reflections, moving ships and ripples around swimmers. Rain runs down the lens and collects in reflective puddles. On Windows, the original 32-bit client gets an optional **Accelerated** mode for busy cities. The 64-bit client gains Direct3D 11 and Vulkan support.
+Tideglass 0.2.0 brings longer reflections, moving ships and ripples around swimmers. Sunlight reflects off the water onto canal walls and the undersides of bridges. Rain runs down the lens and collects in reflective puddles. Heat shimmers above fires and lava.
 
-**Updating from an earlier 0.4.1 build?** [Download your edition again](release%20notes/release-0.4.1.md#choose-your-download) and rerun the installer. Keep your settings and cache. The [December 28 update](release%20notes/release-0.4.1.md#december-28-update) fixes indoor lighting, uneven light from lamps and flicker during weather changes. It also adds optional contact shadows on D3D9, D3D11 and both Vulkan editions. The ZIP filenames are unchanged.
+On Windows, the original 32-bit client gets an optional **Accelerated** mode for busy cities. The 64-bit client gains Direct3D 11 and Vulkan support. The [display settings](#display-and-compatibility) include new HDR controls for lamps, flames and smooth gradients.
+
+**Updating from an earlier 0.4.1 build?** Close WoW, [download your edition again](release%20notes/release-0.4.1.md#choose-your-download) and rerun the installer. Keep your settings and world cache. Older liquid data omits Stormwind's canals. If the walls stay dark on x64 D3D9, D3D11 or stock Vulkan, [refresh the liquid data](effect-parity.md#water-and-reflections).
 
 > `[!]` **Upgrading from 0.3.218.17**
 >
@@ -55,6 +49,8 @@ Tideglass 0.2.0 brings longer reflections, moving ships and ripples around swimm
 #### Water and reflections
 
 - `[C]` Both Windows D3D9 editions move from Tideglass 0.1.0 to 0.2.0. Water, slime and magma have new shading, with separate controls for underwater scenery, daylight and regional slime.
+- `[A]` Sunlight ripples across the bottom and reflects onto nearby walls, docks and bridges. Passing clouds dim the light. Adjust **Caustics strength** from 0 (off) to 4. The default is 1. Light on nearby structures needs world shadows and water level data.
+- `[F]` The water surface, the bottom and swimmers now receive separate shadows. Lava and slime no longer cast reflected sunlight.
 - `[C]` Choosing a graphics preset also adjusts water reflections on supported renderers. **Quality** uses full resolution, **Balanced** uses 75%, and **Performance** keeps the sky reflection and drops scenery.
 - `[A]` Choose the **Ultra** water preset for full-resolution reflections with extra scenery detail and fine highlights. **Far** extends reflection distance beyond **Standard** on supported renderers.
 - `[C]` Look for the Valgarde ferry in the water. Reflections now follow moving ships, including those moved by the server, and show characters up to the moving waterline.
@@ -66,7 +62,8 @@ Tideglass 0.2.0 brings longer reflections, moving ships and ripples around swimm
 - `[F]` A missing texture on a decorative prop no longer makes the whole shoreline disappear from reflections. Changing world settings refreshes the reflected scenery.
 - `[F]` Fixed rectangular patches of stock water hiding Tideglass waves and reflections. `D3D9`
 - `[F]` Water stays visible at shallow viewing angles, terrain above water stops flickering and wading no longer produces two sets of rings. `Vulkan layer`
-- `[P]` Reflections check nearby scenery first. Tideglass pauses after 30 frames with no liquid in view. When you look back, the game's water may appear for a few frames. `Vulkan layer`
+- `[P]` Tideglass checks nearby scenery first and skips reflection searches hidden by fog or nearer objects. After 30 frames with no liquid in view, it pauses. When you look back, the game's water may appear for a few frames. `Vulkan layer`
+- `[F]` Fixed cases where a failed water capture could affect the next draw, including on devices with fewer render targets. `D3D9`
 - `[F]` Ghost sailors stay translucent over water. Spell shields, fishing rings and loot sparkles remain visible against the surface.
 
 <a name="first-launch-and-settings-2026-12-21"></a>
@@ -77,10 +74,14 @@ Tideglass 0.2.0 brings longer reflections, moving ships and ripples around swimm
 - `[A]` Preview a quality preset and pair either **Default** or **Forever** skies with **Default**, **Vibrant** or **Atmospheric** colour correction during setup. Choose **Skip** to keep existing custom settings.
 - `[A]` A progress indicator shows when Northlight is preparing shaders and when they are ready. `D3D9` `D3D11`
 - `[C]` **Index** groups settings by task and remembers where you were on each page. Press **Ctrl+K** to search by name or INI key. Pin a control to **Overview**, including its selected region.
+- `[A]` Hover over a setting or button to see what it does.
+- `[F]` Saving your settings prevents an earlier preview from replacing them.
 - `[A]` Hold **Compare** in the standalone panel to see your saved look. **Changes** lets you undo a single edit without losing the rest of the draft.
 - `[A]` Adjust **Draw distance** during play, from 250 to 10,000 yards in 250-yard steps. New installs use **Game default**. The old extended-distance checkbox carries over as 10,000 yards. `D3D9`
 - `[C]` Presets now adjust indirect lighting, surface detail and supported reflections together. Switching presets keeps your sky style, display and engine settings.
 - `[C]` **Quality** now selects ASSAO and **Balanced** selects HBAO+. **Performance** keeps SSAO and disables rain, snow and sand on the lens by default.
+- `[A]` Under **Surfaces & water → Heat shimmer**, choose which heat sources distort the air. Campfires, forges and braziers need local lights. Burning scenery and Tideglass lava can shimmer with local lights off.
+- `[C]` Under **Walls and floors**, displacement can change the shape of nearby stonework on supported surfaces. On stock Vulkan, it requires tessellation support and a restart. [Material settings](effect-parity.md#surfaces-and-foliage)
 
 #### Regional appearance
 
@@ -95,8 +96,10 @@ Tideglass 0.2.0 brings longer reflections, moving ships and ripples around swimm
 - `[C]` Fog glows more brightly around torches, lanterns and lamp posts. Overlapping lights share a brightness limit.
 - `[A]` Under **Sky & weather → Global fog and haze**, adjust **Point light scatter (%)** from 0% to 200%. The default is 100%. At 0%, surfaces stay lit and the glow disappears.
 - `[C]` Clouds can dim the sun and moon independently. Their shadows move across the ground and change the light bouncing off it. Under heavy cover, diffuse skylight remains.
-- `[C]` Compatible skybox clouds still shade the world with **Show procedural sky clouds** off, the new default. Enable it under **Sky & weather** for an extra layer. `D3D9`
+- `[R]` Removed the extra layer of procedural sky clouds. Older `SkyClouds=1` settings have no effect. Cloud shadows and low fog banks still work independently. `D3D9` `D3D11` `Vulkan layer`
 - `[A]` Lightning in supported skyboxes briefly illuminates nearby surfaces and casts local shadows.
+- `[F]` Lightning follows the brightest flash when several parts of the sky light up together. `D3D11`
+- `[F]` The game keeps drawing its own sun and moon while replacement artwork loads. `Vulkan layer`
 - `[C]` On supported outdoor maps, **Default** follows the game's orbit. **Forever** follows its own sun and moon paths and changes their apparent size through the day, even when only the world clock is available. `D3D9 x64`
 - `[F]` Fixed a second sun in the Tirisfal HD skybox, white flashes as the sun entered view and missing fog when looking straight up. `D3D9`
 - `[C]` Sun and moon shafts show finer branch shadows with fewer dark blocks. Fog fills the gaps in foliage, and the **Forever** horizon blends into distant terrain without hiding the stars.
@@ -116,17 +119,20 @@ Tideglass 0.2.0 brings longer reflections, moving ships and ripples around swimm
 - `[A]` **Retained room light (%)** sets the minimum amount of original light left in a fully shaded room or underwater. It defaults to 20%.
 - `[C]` Distant ridges block direct sunlight and moonlight. At dusk, each light fades with the visible part of its disc. Lamps and ambient light remain after both set.
 - `[F]` Northlight keeps the game's shadows until a sun or moon is contributing light and both near and distant shadows are ready. `D3D9`
+- `[F]` With automatic shadow replacement, the game's terrain shadows stay visible until Northlight can draw its own. If the extended shadow map is too large, the layer retries at the normal distance. `Vulkan layer`
 - `[F]` The moving aurora no longer interrupts updates to indirect lighting. `D3D9`
 - `[F]` Moving characters outdoors receive indirect light and shadows again. Detailed shadows retain hands and weapons. Grass in front of a model keeps its own lighting.
+- `[F]` Close-ups show smoother lighting on characters. Detailed shadows follow camera zoom and have fewer gaps at elbows and knees. `Vulkan layer`
 - `[C]` Light shines through tree crowns with either sky style on x64 D3D9 and D3D11 when **Enhanced sun, moon & sky** is on. On x86, choose **Forever**.
 - `[A]` Shop signs, notice boards and banners placed by the server keep casting shadows after they leave the screen. `D3D9`
 - `[C]` Lamp brightness and the light that bounces off nearby surfaces now match more closely across D3D9, D3D11 and the Vulkan layer. Nearby lamps can still contribute indirect light when you reach the local light limit. [#155](https://github.com/aphelion105/northlight/pull/155)
 - `[F]` Lantern glass no longer casts a shadow from its own flame. Fixed patches of light falling on the wrong surfaces. `D3D11`
+- `[F]` Groups of identical lamps keep their glow and cast shadows independently. Distant scenery fades into fog more smoothly.
 - `[F]` Fog around a flickering lamp now follows the flame without exaggerating each pulse. `Vulkan layer`
 - `[F]` Repositioned light sources inside lanterns, braziers and signposts across the world. The Wintergarde inn lantern shines from its flame, and Dalaran's fountain light stays inside the basin. [World light catalogue](investigations/world-light-catalog.md)
 - `[F]` Street lamps built into Stormwind's Trade District now light the pavement. Lamps and signposts can cast local shadows beyond the character shadow range.
 - `[A]` Glowing windows light nearby surfaces. The light fades in at dusk and out at dawn, even when the camera stays still. Street lamps keep priority. `D3D9 x86 and x64` `D3D11` `Vulkan layer`
-- `[F]` Torches and lanterns light the ground as NPCs walk. Zooming out no longer hides the torchbearer’s own shadow. `Vulkan layer`
+- `[F]` Torches and lanterns follow walking NPCs without leaving light behind. Zooming out no longer hides the torchbearer’s own shadow. `Vulkan layer`
 - `[A]` Enable **Held light shadows** to let torches and other equipment lights cast shadows. Adjust **Held light caster gap** to keep the wielder's hand from blocking the light. `D3D9`
 - `[F]` Weapon and spell lights stay with their source when effects overlap. Native D3D9 restores missing particle lights.
 - `[F]` World shadows stay steady when you turn the camera.
@@ -142,6 +148,7 @@ Tideglass 0.2.0 brings longer reflections, moving ships and ripples around swimm
 - `[A]` Choose **Host view** for visible scenery, **World** to include objects beyond the screen, or **Sky** for sky reflections alone. `Vulkan layer`
 - `[A]` The [Direct3D 11 edition](x64-d3d11.md) adds terrain and character shadows, indirect light, regional fog, material relief, Tideglass and windowed scRGB HDR. Open **Northlight** in ReShade with full add-on support.
 - `[A]` Supported character selection backgrounds show precipitation and snow on the lens on stock Vulkan. D3D11 also adds lighting, shadows, fog and bloom to supported backgrounds.
+- `[F]` Switching characters no longer lets a roof in the previous backdrop block rain or snow in the new scene. `Vulkan layer`
 - `[A]` The [Native Vulkan build kit](native-vulkan.md) integrates lighting, weather, HDR and Tideglass into a client you build yourself. Its settings also let you choose D3D9 or D3D9Ex at startup.
 - `[C]` Northlight finds the camera and world data at launch without a separate catalogue of client builds. An unrecognised sky no longer disables camera tracking. `D3D9 x64` `D3D11` `Vulkan layer`
 
@@ -155,6 +162,8 @@ Tideglass 0.2.0 brings longer reflections, moving ships and ripples around swimm
 - `[F]` Fixed flickering lamp shadows away from buildings. Small lamps now reuse unchanged shadows. `Vulkan layer`
 - `[P]` The layer skips distant objects before loading their geometry for lamp shadows and spends less CPU time reading scene data. `Vulkan layer`
 - `[P]` Northlight spreads indirect lighting work across available CPU cores on D3D9, D3D11 and both Vulkan editions. Existing [thread settings](development.md#cpu-workers-on-windows) take priority. `Windows`
+- `[P]` Small changes to indirect lighting can update nearby samples together without replacing the entire lighting texture. `D3D11`
+- `[F]` Travelling to a new map clears the previous map's indirect lighting. A failed lighting update can retry while you stand still. `Vulkan layer`
 - `[P]` D3D9 and D3D11 prepare large groups of models and shadows in parallel. The Vulkan layer divides the work of finding which triangles cast shadows under each lamp. `Windows x86 and x64`
 - `[P]` When updating lamp shadows, Northlight reads character positions together and skips characters beyond the reach of every lamp. `Vulkan layer`
 - `[P]` **Accelerated** mode reduces work on characters and particles in crowds. In the original Windows client (WoW build 12340), open **Overview → Game engine → Client engine optimizations**, choose **Accelerated**, save and restart WoW. **Standard** remains the default. `x86`
@@ -180,6 +189,7 @@ Tideglass 0.2.0 brings longer reflections, moving ships and ripples around swimm
 - `[F]` Fixed false snowfall when unrelated textures resembled snowflakes. `D3D9`
 - `[F]` Fixed a blue patch above the Gates of Ironforge and bright triangles on the snowy ramp. Corrected overly bright objects in the Nexus, the Botanica and Utgarde Pinnacle.
 - `[C]` Wide bloom has smoother diagonal edges. The HDR moon keeps its surface detail as it fades behind clouds.
+- `[F]` Bright skies and auroras keep more colour in HDR. Fixed a second layer of glow over fog and water.
 - `[F]` Fixed dark flashes on Dalaran floors, black rectangles near torches and a duplicate moon with **Forever**. World effects no longer cover the interface. `Vulkan layer`
 
 <a name="windows-hdr-native-direct3d-9-and-vulkan-skies-2026-12-17"></a>
@@ -187,6 +197,10 @@ Tideglass 0.2.0 brings longer reflections, moving ships and ripples around swimm
 #### Display and compatibility
 
 - `[A]` Choose **HDR10** alongside **scRGB** under **Display & engine → HDR output**. Switching back to SDR keeps the scene and settings visible. `D3D9`
+- `[A]` The [stock Vulkan layer](x64-vulkan-layer.md#experimental-hdr-presentation) offers experimental scRGB output on supported Windows HDR displays. Use `gxDxgiPresent=0`, enable Windows HDR, set `ExperimentalHDR=1` under `[Renderer]` in `northlight-renderer.ini` and restart the game.
+- `[A]` In HDR, **Emitter lighting (EV)** adjusts how strongly flames, lamps and nearby effects light surfaces. It ranges from 0 to +2 EV and defaults to +1 EV. **Reduce color banding** smooths gradients in the world and is on by default.
+- `[C]` Small bright lights and black borders have less influence on HDR auto exposure. Bright lamps keep their extra range with legacy highlight expansion on. After a pause of two seconds or more, exposure starts from the new scene.
+- `[F]` Translucent interface artwork now uses the game's original blend curve in HDR. The stock Vulkan layer estimates coverage for coloured overlays.
 - `[F]` Names keep their contrast and grey quest markers retain their shading in HDR. In SDR, extra light on already bright models preserves more colour detail. `D3D9`
 - `[F]` Restored minimap terrain and markers in HDR. Drivers with INTZ but no RESZ can now supply scene depth at 1×. `Native D3D9`
 - `[C]` The bundled DXVK default moved from 3.1.1 to 3.2. DXVK 2.7.1 remains available for older drivers.
@@ -200,8 +214,11 @@ Tideglass 0.2.0 brings longer reflections, moving ships and ripples around swimm
 - `[C]` Review the selected game folder and options before installing. The Windows D3D9 installer only checks that folder for a running client and lets you leave Tideglass out.
 - `[C]` The Windows installer detects your D3D9 backend and keeps your saved selection, regional presets and dungeon choices. With Tideglass enabled on x64 D3D9, it also builds shoreline data from your game files.
 - `[A]` The cache now includes ship and zeppelin models. The installer adds them to an otherwise current cache without rebuilding the continents.
-- `[A]` Open **Performance → Cost by family** to compare current and peak CPU and GPU times for each group of effects. Select **Reset** to clear the peaks. `Vulkan layer`
-- `[F]` GPU times no longer drop to zero at high frame rates. `Vulkan layer`
+- `[F]` The installer checks for missing terrain, model and lighting files before reusing a world cache. Rerun it after an interrupted update to recover the affected maps.
+- `[A]` Open **Performance → Cost by family** on D3D9, D3D11 or either Vulkan renderer. Expand a family to see current and peak CPU and GPU times for each pass. Effects drawn together share one row. Select **Reset** to clear the peaks.
+- `[A]` D3D11 also shows the frame graph, FPS lows, hardware readings and a compact HUD.
+- `[F]` GPU times no longer drop to zero at high frame rates. Adaptive quality now waits for a complete GPU reading before changing quality. `Vulkan layer`
+- `[A]` The gameplay benchmark accepts `--spawn` for a position and facing direction and `--spawn-map` for a map, including Outland.
 - `[F]` The overlay catches short presses of **Ctrl+Alt+Shift+F12** and logs why a diagnostic capture was declined. `D3D9`
 
 <a name="earlier-041-updates"></a>

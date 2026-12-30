@@ -1,6 +1,8 @@
 # HDR pipeline
 
-Windows HDR requires windowed or borderless presentation and HDR enabled for the current display in Windows. The x86 proxy uses DXVK 2 or 3 with `CommandStream=1`. The x64 proxy presents directly with DXVK or system Direct3D 9. Northlight follows the display and switches SDR/scRGB output live. A missing capability or failed HDR allocation selects SDR and exposes the reason in Renderer & HDR.
+This guide covers the Windows D3D9 proxies. For D3D11 and Vulkan, see [HDR by renderer](../../docs/effect-parity.md#colour-display-and-menus).
+
+Use windowed or borderless presentation and enable HDR for the current display in Windows. The x86 proxy uses DXVK 2 or 3 with `CommandStream=1`. The x64 proxy presents directly with DXVK or system Direct3D 9. Northlight follows the display and switches SDR/scRGB output live. If the device lacks a required feature or an HDR allocation fails, Northlight selects SDR. Open **Display & engine** and check **Active color space** for the reason.
 
 For the native x64 path, set `Backend=native` and `ExperimentalHDR=1` in
 `northlight-renderer.ini`, clear any `BackendPath` override, and restart the
@@ -22,21 +24,25 @@ After HDR has been active on system D3D9, SDR frames can continue through the DX
 
 On the first launch of this pipeline, one atomic migration resets all earlier HDR tuning, requests HDR output, and selects Auto exposure and Auto peak. It preserves every non-HDR renderer setting. The migration marker is `HDRPipelineVersion=2`; later launches preserve the new values.
 
-Renderer & HDR contains:
+## Adjust HDR output
 
-- **Output color**. Turn off **Enable HDR** for SDR sRGB / Rec.709 output. With HDR enabled, **HDR color space** selects either linear Rec.709 in FP16 scRGB or Rec.2020 with PQ in a 10-bit HDR10 swapchain. Northlight converts the composed world and UI before HDR10 presentation and uses scRGB if the backend cannot present HDR10. The active color space appears below the controls.
-- **White point**: ordinary scene white, default 203 nits.
-- **UI brightness**: independent interface white, default 160 nits.
-- **Peak mode**: Auto uses current Windows calibration/display metadata; invalid metadata falls back to 1000 nits. Manual uses the saved peak. Effective scene/UI whites cannot exceed the selected peak.
-- **Exposure mode**: Auto meters world luminance before bloom and UI. Central midtones carry more weight than isolated lamps, nearly black borders and bright corners. Exposure is compensation in Auto and the complete EV adjustment in Manual.
-- **Bloom strength**: 0 removes the halo while preserving HDR source energy; default 1.
-- **Legacy highlight expansion**: optional 0–2 EV, default 0. It selectively expands bright legacy SDR details, with limited gain and bright-area suppression. A uniform white field is unchanged. It cannot reconstruct clipped details or reliably distinguish every bright surface from an emitter.
+Press **Ctrl+Shift+F11** and open **Display & engine → HDR output**. Turn off **Enable HDR** for SDR sRGB / Rec.709 output. With HDR on, set **White point (nits)** for ordinary scene white (default 203) and **UI brightness (nits)** for interface white (default 160).
+
+Turn on **Advanced** for the remaining controls.
+
+- **HDR color space** selects linear Rec.709 in FP16 scRGB or Rec.2020 with PQ in a 10-bit HDR10 swapchain. Northlight converts the composed world and UI before HDR10 presentation and uses scRGB if the backend cannot present HDR10. Check **Active color space** below the controls.
+- **Peak mode** defaults to **Auto**, which uses Windows calibration or display metadata and falls back to 1000 nits if the data is invalid. Choose **Manual** to use **Manual peak (nits)**. The selected peak limits both scene white and interface white.
+- **Exposure mode** defaults to **Auto**, which meters world luminance before bloom and UI. Central midtones carry more weight than isolated lamps, nearly black borders and bright corners. **Exposure / compensation (EV)** offsets the automatic result. In **Manual**, the slider sets the entire adjustment.
+- **Bloom strength** defaults to 1. Set it to 0 to remove the halo while preserving the light itself.
+- **Emitter lighting (EV)** defaults to +1 EV, doubling the light from recognised sources such as torches and lamps. Set it to 0 for their original contribution.
+- **Legacy highlight expansion (EV)** defaults to 0. Increase it by up to 2 EV to lift bright legacy SDR details. A uniform white field stays unchanged. This control cannot reconstruct clipped details or reliably distinguish a bright surface from a light source.
+- **Reduce color banding** smooths gradients in sky and fog before the interface is drawn. It is on by default.
 
 White point, UI white, Manual peak and peak mode belong to the current display's stable Windows identity (`HDR.<id>` INI section). Artistic settings remain global in `[Renderer]`. Unsaved display calibration drafts stay separate; saving the current display does not commit a hidden display's draft.
 
-Auto exposure defaults to −2…+1 EV, with T90 of 0.5 seconds when reducing exposure and 2 seconds when raising it. Fine tuning exposes these values. Loading or a confirmed camera/map cut starts a fresh evaluation; normal motion adapts smoothly. Display changes and resource recreation preserve adaptation. The authored ambient and NightBrightness contribute to the reference level, so night and interiors are not forced to daylight brightness.
+Auto exposure defaults to −2…+1 EV. With **Advanced** on, adjust **Auto exposure minimum (EV)** and **Auto exposure maximum (EV)** to change that range. **Bright adaptation T90 (s)** defaults to 0.5 seconds when reducing exposure and **Dark adaptation T90 (s)** to 2 seconds when raising it. Loading or a confirmed camera/map cut starts a fresh evaluation. Normal motion adapts smoothly. Display changes and resource recreation preserve adaptation. The authored ambient and `NightBrightness` contribute to the reference level, so night and interiors keep their darker appearance.
 
-The calibration mode generates direct scRGB signals for 80/203 nits, a test peak, a peak gradient, colored highlights and a small/wide field comparison. Its test signal bypasses scene exposure, contrast, bloom and the scene peak limit. The displayed nits describe the application's signal, not a physical measurement of the panel.
+With HDR active, select **Show HDR calibration** where available. It generates direct scRGB signals for 80/203 nits, a test peak, a peak gradient, coloured highlights and a small/wide field comparison. The signal bypasses scene exposure, contrast, bloom and the scene peak limit. The displayed nits describe the application's signal. Measuring the panel itself requires a meter.
 
 ## Rendering contract
 
