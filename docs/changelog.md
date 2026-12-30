@@ -179,6 +179,7 @@ The table compares [our last 0.3 release](https://github.com/aphelion105/northli
 - `[F]` Switching characters no longer lets a roof in the previous backdrop block rain or snow in the new scene. `Vulkan layer`
 - `[A]` The [Native Vulkan build kit](native-vulkan.md) integrates lighting, weather, HDR and Tideglass into a client you build yourself. Its settings also let you choose D3D9 or D3D9Ex at startup.
 - `[C]` Northlight finds the camera and world data at launch without a separate catalogue of client builds. An unrecognised sky no longer disables camera tracking. `D3D9 x64` `D3D11` `Vulkan layer`
+- `[F]` Northlight recognises the world camera again on recent 0.9.2 and 0.9.3 clients. `D3D9 x64`
 
 <a name="crowds-and-capture-stability-2026-12-21"></a>
 <a name="client-optimizations-and-vulkan-fog-2026-12-20"></a>

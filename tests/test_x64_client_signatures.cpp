@@ -454,6 +454,11 @@ static void testTranslatedView(){
         scalar(0,second);matrix(0x59,0,0x8500+16*second);
         f.put(p,"\x0f\x58\xe0");p+=3; // addps xmm4,xmm0
         matrix(0x28,0,0x6300); // independent constant and stack store
+        // Newer x64 clients interleave SSE2 constant loads with the reduction.
+        const auto constant=p;
+        f.put(p,"\x66\x0f\x6f\x05????");f.rel(p,4,8,0x6310);p+=8;
+        f.put(p,"\x66\x44\x0f\x6f\x3d????");f.rel(p,5,9,0x6320);p+=9;
+        f.put(p,"\x44\x0f\x11\x7c\x24\x50");p+=6; // spill xmm15
         f.put(p,"\x0f\x11\x44\x24\x40");p+=5;
         scalar(3,third);matrix(0x59,3,0x8500+16*third);
         const auto add=p;
@@ -461,6 +466,10 @@ static void testTranslatedView(){
         f.put(p,"\x0f\x58\xdc");p+=3;
         matrix(0x11,3,0x8530);
         assert(valid(p)&&!valid(p-1));
+        f.bytes[constant+3]=0x25;assert(!valid(p)); // overwrote the sum in xmm4
+        f.bytes[constant+3]=0x05;
+        f.bytes[constant]=0x00;assert(!valid(p)); // unsupported instruction
+        f.bytes[constant]=0x66;
         f.rel(product,3,7,0x8500+16*second);assert(!valid(p)); // wrong row for the axis
         f.rel(product,3,7,0x8500+16*first);
         f.rel(add,3,7,0x8630);assert(!valid(p)); // different matrix
