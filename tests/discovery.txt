@@ -29,6 +29,7 @@ test_ao_quality.py
 test_ao_rotation_stripes.py
 test_ao_submit_profile.py
 test_ao_texel_snap.py
+test_ao_vbao.py
 test_art_inputs_guard.py
 test_art_layer.py
 test_art_layer_dedup.py

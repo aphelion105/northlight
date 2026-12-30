@@ -18,6 +18,7 @@ AORadius=200
 | HBAOPlus / HBAO+ / 2 | D3D9 adaptation of the NVIDIA HBAO+ coarse kernel: 8 directions, 4 radial steps, normal bias, squared-distance falloff. |
 | GTAO / 3 | Cosine-weighted horizon integration, 4 slices and 4 paired steps. |
 | ASSAO / 4 | Intel ASSAO fixed-quality kernel adapted to D3D9: weighted progressive paired samples, distance falloff, halo reduction and detail AO. |
+| VBAO / SSAOVB / 5 | Cosine-weighted 32-bit Visibility Bitmask AO (Therrien et al., CDRIN) for x64 Vulkan (SPIR-V) and D3D11 (`ps_5_0`), 4x6 / 3x5 / 2x4 slices x paired steps with finite distance-scaled thickness. Falls back to GTAO on D3D9 `ps_3_0`. |
 
 Names are case insensitive. Invalid values retain the previous value and produce a
 QUALITY warning. `AOStrength` is 0..200 percent; 100 preserves the existing
@@ -28,11 +29,11 @@ strength scale. `AORadius` is 10..1000 hundredths of a yard; 200 means 2 yards.
 the existing sample counts. Lower levels are explicit choices that reduce depth
 taps; SSAO ignores the quality setting.
 
-| Quality | GTAO slices x paired steps | HBAO+ directions x steps | HDAO pairs | ASSAO pairs |
-| --- | --- | --- | --- | --- |
-| High (default) | 4 x 4 | 8 x 4 | 16 | 12 |
-| Medium | 3 x 4 | 6 x 3 | 8 | 5 |
-| Low | 2 x 4 | 4 x 4 | 8 | 3 |
+| Quality | GTAO slices x paired steps | HBAO+ directions x steps | HDAO pairs | ASSAO pairs | VBAO slices x paired steps |
+| --- | --- | --- | --- | --- | --- |
+| High (default) | 4 x 4 | 8 x 4 | 16 | 12 | 4 x 6 |
+| Medium | 3 x 4 | 6 x 3 | 8 | 5 | 3 x 5 |
+| Low | 2 x 4 | 4 x 4 | 8 | 3 | 2 x 4 |
 
 HDAO Medium and Low currently compile to the same kernel. ASSAO Low omits the
 detail/edge/halo calculations; Medium and High retain them. ASSAO has its own

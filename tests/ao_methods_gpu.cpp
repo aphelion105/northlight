@@ -11,15 +11,15 @@ static Image constant(float r,float g,float b,float a){
 }
 static void settingsCheck(){
     using namespace NorthlightQuality;
-    for(unsigned method=0;method<5;++method){
-        const char* names[]={"SSAO","hdao","HBAO+","GTAO","assao"};
+    for(unsigned method=0;method<6;++method){
+        const char* names[]={"SSAO","hdao","HBAO+","GTAO","assao","vbao"};
         for(const auto& text:{std::string(names[method]),std::to_string(method)}){
             std::istringstream in("[Quality]\nAOMethod="+text+"\nAOStrength=125\nAORadius=350\n");
             std::vector<std::string> problems;auto s=load(&in,nullptr,problems);
             assert(problems.empty()&&s.aoMethod==method&&s.aoStrength==125&&s.aoRadius==350);
         }
     }
-    for(const char* value:{"VXAO","5","-1","GTAOabc"}){
+    for(const char* value:{"VXAO","6","-1","GTAOabc"}){
         std::istringstream in(std::string("[Quality]\nAOMethod=")+value+"\nAOStrength=201\nAORadius=0\n");
         std::vector<std::string> problems;assert(load(&in,nullptr,problems)==Settings{}&&problems.size()==3);
     }
