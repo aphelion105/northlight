@@ -17,6 +17,7 @@
 #include <unordered_map>
 #include <vector>
 #include "region_retry.h"
+#include "probe_gi_state.h"
 #include "temporal_history.h"
 
 struct RecordingState {
@@ -68,7 +69,8 @@ std::atomic<unsigned> presents{},gpuBudgetLevel{};
 void logf(const char*,...){}
 std::mutex hostLock;
 uint64_t clockMs=100;
-uint64_t GetTickCount64(){return clockMs;}
+#define GetTickCount64 fixtureTickCount
+uint64_t fixtureTickCount(){return clockMs;}
 uint32_t effect_copy_frag_spv[1]{};
 struct HostKey {
     uint32_t w=64,h=48;
@@ -159,6 +161,7 @@ struct DynamicDepthRegistry {
     std::map<VkCommandBuffer,Command> commands;
 };
 struct Device : ComputeDriver {
+    struct {nlvk::ProbeGi::Atlas3 atlas;} probeGi;
     struct : HostState {std::vector<std::pair<HostKey,HostFrame>> frames;} host;
     std::map<VkCommandBuffer,VkCommandPool> waterCommandPools;
     std::unordered_map<VkCommandBuffer,std::unique_ptr<ReplayList>> replayLists;
@@ -440,17 +443,24 @@ void mirrorPinResets(){
         assert(frames[0].second.staticMirrorPins.size()==x&&frames[2].second.staticMirrorPins.size()==x);
         assert(frames[1].second.staticMirrorPins.size()==y);
     };
+    auto& atlas=d.probeGi.atlas;
+    atlas.writer=a;
+    atlas.retired.emplace().writer=b;
     d.resetResult=VK_ERROR_OUT_OF_HOST_MEMORY;
     assert(ResetCommandBuffer(a,0)==d.resetResult);
     assert(ResetCommandPool(d.handle,22,0)==d.resetResult);
+    assert(atlas.writer==a&&atlas.retired->writer==b);
     pins(1,1);
     d.resetResult=VK_SUCCESS;
     assert(ResetCommandPool(d.handle,33,0)==VK_SUCCESS);
+    assert(atlas.writer==a&&atlas.retired->writer==b);
     pins(1,1);
     assert(ResetCommandBuffer(b,0)==VK_SUCCESS);
+    assert(atlas.writer==a&&!atlas.retired->writer);
     pins(1,0);
     frames[1].second.staticMirrorPins.push_back(2);
     assert(ResetCommandPool(d.handle,11,0)==VK_SUCCESS);
+    assert(!atlas.writer&&!atlas.retired->writer);
     pins(0,1);
     currentDevice=nullptr;
 }

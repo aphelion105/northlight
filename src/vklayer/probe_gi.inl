@@ -325,23 +325,33 @@ std::shared_ptr<const nlvk::ProbeGi::Snapshot> probeGiLatest(Device* dev,const n
 bool probeGiImage(Device* dev,nlvk::ProbeGi::Image& image,uint32_t width,uint32_t height,VkFormat format,uint32_t texelBytes){
     const auto vk=dev->handle;
     HostTarget target;
-    if(!hostImage(dev,width,height,format,target,VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT)){hostFreeImage(dev,target);return false;}
-    image.image=target.image;image.memory=target.memory;image.view=target.view;
-    image.width=width;image.height=height;image.format=format;image.bytes=VkDeviceSize(width)*height*texelBytes;
+    if(!hostImage(dev,width,height,format,target,VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT))return false;
+    // Failed calls can overwrite their outputs. Publish only a mapped pair, even for optional detail.
+    VkBuffer staging;
     VkBufferCreateInfo buffer{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-    buffer.usage=VK_BUFFER_USAGE_TRANSFER_SRC_BIT;buffer.size=image.bytes;
-    if(dev->CreateBuffer(vk,&buffer,nullptr,&image.staging)!=VK_SUCCESS)return false;
+    buffer.usage=VK_BUFFER_USAGE_TRANSFER_SRC_BIT;buffer.size=VkDeviceSize(width)*height*texelBytes;
+    if(dev->CreateBuffer(vk,&buffer,nullptr,&staging)!=VK_SUCCESS){
+        hostFreeImage(dev,target);return false;
+    }
     VkMemoryRequirements requirements{};
-    dev->GetBufferMemoryRequirements(vk,image.staging,&requirements);
+    dev->GetBufferMemoryRequirements(vk,staging,&requirements);
+    VkDeviceMemory stagingMemory;
     VkMemoryAllocateInfo memory{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
     memory.allocationSize=requirements.size;
     memory.memoryTypeIndex=deviceMemoryType(dev,requirements.memoryTypeBits,VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+    if(memory.memoryTypeIndex==~0u||dev->AllocateMemory(vk,&memory,nullptr,&stagingMemory)!=VK_SUCCESS){
+        dev->DestroyBuffer(vk,staging,nullptr);hostFreeImage(dev,target);return false;
+    }
     void* mapped=nullptr;
-    if(memory.memoryTypeIndex==~0u||dev->AllocateMemory(vk,&memory,nullptr,&image.stagingMemory)!=VK_SUCCESS||
-       dev->BindBufferMemory(vk,image.staging,image.stagingMemory,0)!=VK_SUCCESS||
-       dev->MapMemory(vk,image.stagingMemory,0,image.bytes,0,&mapped)!=VK_SUCCESS)return false;
-    image.mapped=static_cast<uint8_t*>(mapped);
-    std::memset(image.mapped,0,size_t(image.bytes));
+    if(dev->BindBufferMemory(vk,staging,stagingMemory,0)!=VK_SUCCESS||
+       dev->MapMemory(vk,stagingMemory,0,buffer.size,0,&mapped)!=VK_SUCCESS){
+        dev->DestroyBuffer(vk,staging,nullptr);dev->FreeMemory(vk,stagingMemory,nullptr);
+        hostFreeImage(dev,target);return false;
+    }
+    std::memset(mapped,0,size_t(buffer.size));
+    image.image=target.image;image.memory=target.memory;image.view=target.view;
+    image.width=width;image.height=height;image.format=format;image.bytes=buffer.size;
+    image.staging=staging;image.stagingMemory=stagingMemory;image.mapped=static_cast<uint8_t*>(mapped);
     return true;
 }
 

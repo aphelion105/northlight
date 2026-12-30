@@ -113,6 +113,8 @@ void hostForgetRecordings(Device* dev, VkCommandPool pool, uint32_t count, const
     }
     if (!count) return;
     std::lock_guard<std::mutex> g(hostLock);
+    // Source loss alone cannot cancel a recorded atlas transfer.
+    dev->probeGi.atlas.forgetRecordings(count,list);
     hostDiscardRecordingsLocked(dev,count,list);
 }
 

@@ -22,7 +22,7 @@ void probeGiFreeImages(Device* dev,nlvk::ProbeGi::AtlasImages& a){
     for(auto& image:a.channel)free(image);
     free(a.previous);free(a.local);free(a.detail);
     if(a.uploaded)dev->DestroyEvent(vk,a.uploaded,nullptr);
-    a.uploaded=VK_NULL_HANDLE;
+    a.uploaded=VK_NULL_HANDLE;a.writer=VK_NULL_HANDLE;
 }
 
 void probeGiFree(Device* dev){
@@ -47,14 +47,27 @@ void probeGiPack(nlvk::ProbeGi& gi,nlvk::ProbeGi::Packed& job){
     const auto packStart=nlvk::FramePacing::nowNs();
     const std::string& map=snapshot.map;
     const Atlas& fine=snapshot.atlas;
-    const auto& delta=snapshot.delta;
-    const bool patch=job.sameMap&&delta.matches(job.baseSerial);
+    // A detail-only retry joins the already published coarse and fine banks.
+    const bool sameSerial=job.sameMap&&job.serial==job.baseSerial;
+    const ProbeAtlasDelta unchanged;
+    const auto& delta=sameSerial?unchanged:snapshot.delta;
+    const bool patch=sameSerial||(job.sameMap&&delta.matches(job.baseSerial));
     if(fine.size()!=probeLayout().atlasSize()||(snapshot.coarse&&snapshot.coarse->size()!=fine.size()))return;
     job.changeDetail=a.detailAvailable&&snapshot.detail&&(!patch||!a.detailReady||a.uploadedDetail.lock()!=snapshot.detail);
     if(patch&&delta.empty()&&!delta.visibility&&!job.changeDetail){
         a.uploadedCoarse=snapshot.coarse;
         job.outcome=GI::Packed::Outcome::Unchanged;
         return;
+    }
+    // A discarded pack may be the last writer of both mirrors even on a
+    // quick return to the same map. Only a published base can seed a fade.
+    // Keep vector capacity, and allocate the new slots on the worker.
+    if(!job.sameMap){
+        // Publish by swap. The recorder cannot allocate once copies refer to staging.
+        job.newMap=map;
+        a.activation.reset(0);a.coarseActivation.reset(0);
+        a.blend.reset(0);a.coarseBlend.reset(0);
+        a.localMirror.reset();a.uploadedCoarse.reset();
     }
     const bool checkLocal=!patch||delta.visibility;
     const Atlas empty(snapshot.coarse||!checkLocal?0:fine.size());
@@ -152,22 +165,35 @@ bool probeGiUpload(Device* dev,VkCommandBuffer cb,const std::shared_ptr<const nl
     auto& published=a.publication;
     // The layout is fixed before worker creation. Never free a live atlas on a read path.
     if(a.n&&a.n!=n)return false;
-    bool resetMirrors=!a.n;
+    const auto invalidate=[&]{
+        published={};a.detailReady=false;a.uploadedDetail.reset();
+    };
     if(published.pending){
-        if(dev->GetEventStatus(dev->handle,a.uploaded)==VK_EVENT_SET){
-            dev->DestroyEvent(dev->handle,a.uploaded,nullptr);
-            a.uploaded=VK_NULL_HANDLE;published.pending=false;
+        // A reset writer cannot execute again. Its signal still proves a
+        // completed transfer. An unsignalled recording leaves no patch base.
+        const auto retire=[&](GI::AtlasImages& images){
+            const auto state=dev->GetEventStatus(dev->handle,images.uploaded);
+            if(state==VK_EVENT_SET||(state==VK_EVENT_RESET&&!images.writer)){
+                dev->DestroyEvent(dev->handle,images.uploaded,nullptr);
+                images.uploaded=VK_NULL_HANDLE;images.writer=VK_NULL_HANDLE;
+            }
+            return state;
+        };
+        const auto state=retire(a);
+        if(!a.uploaded){
+            if(state==VK_EVENT_SET)published.pending=false;
+            else invalidate();
         }else{
             if(unsigned(presents.load(std::memory_order_relaxed))-unsigned(published.pendingSince)<=300)return false;
             // A late submission could still read staging and overwrite the old images.
             // A retired signal releases storage only. Always repack from scratch.
             if(a.retired){
-                if(a.retired->n!=n||dev->GetEventStatus(dev->handle,a.retired->uploaded)!=VK_EVENT_SET)return false;
-                dev->DestroyEvent(dev->handle,a.retired->uploaded,nullptr);
-                a.retired->uploaded=VK_NULL_HANDLE;
+                if(a.retired->n!=n)return false;
+                retire(*a.retired);
+                if(a.retired->uploaded)return false;
             }else a.retired.emplace();
             std::swap(*a.retired,static_cast<GI::AtlasImages&>(a));
-            resetMirrors=true;published={};a.detailReady=false;a.uploadedDetail.reset();a.uploadedCoarse.reset();
+            invalidate();
         }
     }
     if(!a.n){
@@ -178,14 +204,9 @@ bool probeGiUpload(Device* dev,VkCommandBuffer cb,const std::shared_ptr<const nl
         ok=ok&&probeGiImage(dev,a.previous,previous.width,previous.height,VK_FORMAT_R32G32B32A32_SFLOAT,16)&&
               probeGiImage(dev,a.local,local.width,local.height,VK_FORMAT_R16G16B16A16_SFLOAT,8);
         if(!ok){probeGiFreeImages(dev,a);logf("LOCALPROBEGI atlas allocation failed n=%u",n);return false;}
-        a.detailAvailable=probeGiImage(dev,a.detail,DetailProbeVolume::Width,DetailProbeVolume::Height,
-                                        VK_FORMAT_R16G16B16A16_SFLOAT,sizeof(DetailProbeVolume::Texel));
         a.n=n;
         logf("LOCALPROBEGI atlas n=%u cascades=%u channels=%ux%u previous=%ux%u local=%ux%u",n,GI::Layers,
              a.channel[0].width,a.channel[0].height,a.previous.width,a.previous.height,a.local.width,a.local.height);
-    }
-    if(resetMirrors){
-        a.blend.reset();a.coarseBlend.reset();a.activation.reset();a.coarseActivation.reset();a.localMirror.reset();
     }
     const bool sameMap=published.matches(latest->map);
     GI::Packed job;
@@ -198,7 +219,18 @@ bool probeGiUpload(Device* dev,VkCommandBuffer cb,const std::shared_ptr<const nl
         if(!finished)return sameMap;
         pack.inFlight=false;
     }else{
-        if(sameMap&&latestSerial==published.serial)return true;
+        // Allocate the optional image only once a solver has supplied it.
+        // Keep the base atlas available and rate-limit retries under pressure.
+        if(latest->detail&&!a.detailAvailable){
+            const auto frame=unsigned(presents.load(std::memory_order_relaxed));
+            if(!a.detailFailure||frame-*a.detailFailure>=30){
+                a.detailAvailable=probeGiImage(dev,a.detail,DetailProbeVolume::Width,DetailProbeVolume::Height,
+                                               VK_FORMAT_R16G16B16A16_SFLOAT,sizeof(DetailProbeVolume::Texel));
+                if(!a.detailAvailable)a.detailFailure=frame;
+            }
+        }
+        const bool needDetail=latest->detail&&a.detailAvailable&&!a.detailReady;
+        if(sameMap&&latestSerial==published.serial&&!needDetail)return true;
 #ifndef NORTHLIGHT_VKLAYER_GPU_FIXTURE
         // Launch before allocating the completion event or handing over a job.
         if(!pack.thread.joinable()){
@@ -234,7 +266,7 @@ bool probeGiUpload(Device* dev,VkCommandBuffer cb,const std::shared_ptr<const nl
     const auto discard=[&]{dev->DestroyEvent(dev->handle,a.uploaded,nullptr);a.uploaded=VK_NULL_HANDLE;};
     if(job.outcome==GI::Packed::Outcome::Skipped||job.snapshot->map!=latest->map){
         // The worker may have changed the CPU mirrors without recording the corresponding copies.
-        discard();published={};return false;
+        discard();invalidate();return false;
     }
     if(!job.snapshot->detail){a.detailReady=false;a.uploadedDetail.reset();}
     if(job.outcome==GI::Packed::Outcome::Unchanged){
@@ -264,7 +296,10 @@ bool probeGiUpload(Device* dev,VkCommandBuffer cb,const std::shared_ptr<const nl
     }
     dev->CmdPipelineBarrier(cb,transfer,fragment,0,0,nullptr,0,nullptr,job.count,barriers);
     dev->CmdSetEvent(cb,a.uploaded,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
-    published={map,job.serial,snapshot.origin,true,presents.load(std::memory_order_relaxed)};
+    a.writer=cb;
+    if(!job.sameMap)published.map.swap(job.newMap);
+    published.serial=job.serial;published.origin=snapshot.origin;
+    published.pending=true;published.pendingSince=presents.load(std::memory_order_relaxed);
     if(job.changeDetail){
         a.detailReady=true;a.detailWindow=snapshot.detail->window(now);a.uploadedDetail=snapshot.detail;
     }

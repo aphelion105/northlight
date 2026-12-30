@@ -1050,7 +1050,14 @@ render thread only records the copies. An upload is visible in the command
 buffer that recorded it. Later recordings need its completion event before
 sampling or patching it. After 300 presents without confirmation, the layer
 can switch to a spare atlas and repack the full grid. If both sets are still
-in flight, GI stays neutral until a set becomes available.
+in flight, GI stays neutral until a set becomes available. Resetting or
+freeing the owning command buffer releases an unsubmitted copy. A previous
+completion signal survives the reset. A discarded pack never seeds the
+next blend, even on an immediate return to the same map.
+
+The optional detail volume gets an image when its first data arrives. If
+allocation fails, the base atlas remains usable. After 30 presents the
+layer can retry the same detail volume without a new solve or a full upload.
 
 `debug` views: 0 AO on the scene, 1 the AO term after the masks, 2 depth (red:
 log view distance, green: sky, blue: raw depth above 0.94), 3 normals, 4

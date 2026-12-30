@@ -14,6 +14,7 @@
 #include "../gi/world_probe_cache.h"
 #include "../gi/probe_detail_volume.h"
 #include "../lights/catalogue_bounce.h"
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -64,8 +65,10 @@ struct ProbeGi {
     struct AtlasImages {
         Image channel[Channels],previous,local,detail;
         VkEvent uploaded=VK_NULL_HANDLE;
+        VkCommandBuffer writer=VK_NULL_HANDLE;
         uint32_t n=0;
         bool detailAvailable=false;
+        std::optional<unsigned> detailFailure;
     };
     struct Atlas3 : AtlasImages {
         // Only the render thread publishes a serial. A recorded copy is usable in
@@ -81,6 +84,16 @@ struct ProbeGi {
         // A timeout cannot prove abandonment. Keep at most one spare set and
         // reuse its storage only after its own copy completes.
         std::optional<AtlasImages> retired;
+        // Only a reset, re-record, free or failed end proves the recording
+        // cannot execute later. A timeout or failed submit does not.
+        void forgetRecordings(uint32_t count,const VkCommandBuffer* list){
+            const auto forget=[&](AtlasImages& images){
+                if(images.writer&&std::find(list,list+count,images.writer)!=list+count)
+                    images.writer=VK_NULL_HANDLE;
+            };
+            forget(*this);
+            if(retired)forget(*retired);
+        }
         bool detailReady=false;
         std::weak_ptr<const NorthlightGI::DetailProbeVolume> uploadedDetail;
         std::array<float,8> detailWindow{};
@@ -95,6 +108,7 @@ struct ProbeGi {
     struct Packed {
         enum class Outcome{Skipped,Unchanged,Copy};
         std::shared_ptr<const Snapshot> snapshot;
+        std::string newMap;
         uint64_t serial=0,baseSerial=0;
         bool sameMap=false;
         float now=0;

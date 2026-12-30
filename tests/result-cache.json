@@ -360,7 +360,7 @@
     ]
   },
   {
-    "requires": ["client", "vulkan-headers", "zig"],
+    "requires": ["client", "glslang", "vulkan-headers", "zig"],
     "external": ["client:VulkanShaders/manifest.txt"],
     "inputs": ["src/", "shaders/", "scripts/", "tideglass/", "tests/", "renderer/", "*.py"],
     "tests": ["test_vklayer_manifest.py"]
@@ -577,7 +577,7 @@
     ]
   },
   {
-    "requires": ["vulkan-headers", "zig"],
+    "requires": ["glslang", "vulkan-headers", "zig"],
     "inputs": ["src/", "shaders/", "scripts/", "tideglass/", "tests/", "renderer/", "*.py"],
     "tests": ["test_vklayer_logic.py"]
   },

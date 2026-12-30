@@ -9,6 +9,15 @@
 #include <set>
 #include <system_error>
 
+// Catch heap work on the recording thread after the driver's first copy.
+static thread_local bool failAlloc=false;
+void* operator new(std::size_t n){
+    if(failAlloc)throw std::bad_alloc();
+    if(void* p=std::malloc(n?n:1))return p;
+    throw std::bad_alloc();
+}
+void operator delete(void* p) noexcept{std::free(p);}
+
 namespace nlvk {enum class Family{Gi};}
 namespace {
 using GI=nlvk::ProbeGi;
@@ -20,7 +29,7 @@ struct Device {
     std::set<VkBuffer> liveBuffers;
     std::set<VkEvent> liveEvents;
     VkEvent next=0,signaled=0;
-    bool failEvent=false;
+    bool failEvent=false,denyAfterCopy=false;
     unsigned failImage=0;
     unsigned copies=0;
     float red=0,green=0;
@@ -43,6 +52,7 @@ struct Device {
                             uint32_t,const VkImageMemoryBarrier*){}
     void CmdCopyBufferToImage(VkCommandBuffer,VkBuffer src,VkImage,VkImageLayout,uint32_t,const VkBufferImageCopy*){
         ++copies;
+        if(denyAfterCopy)failAlloc=true;
         const auto& a=probeGi.atlas;
         if(src==a.channel[0].staging)std::memcpy(&red,a.channel[0].mapped,sizeof red);
         if(src==a.channel[1].staging)std::memcpy(&green,a.channel[1].mapped,sizeof green);
@@ -82,7 +92,11 @@ int main(){
     assert(NorthlightGI::configureProbeLayout({2,2,4}));
     Device dev;
     auto& pack=dev.probeGi.pack;
-    const auto upload=[&](const auto& s,uint64_t serial){return probeGiUpload(&dev,{},s,serial,1.f);};
+    const auto first=reinterpret_cast<VkCommandBuffer>(uintptr_t(1));
+    const auto second=reinterpret_cast<VkCommandBuffer>(uintptr_t(2));
+    auto owner=first;
+    float now=1.f;
+    const auto upload=[&](const auto& s,uint64_t serial){return probeGiUpload(&dev,owner,s,serial,now);};
     const auto finish=[&]{
         std::unique_lock<std::mutex> lock(pack.mutex);
         assert(pack.inFlight);
@@ -93,11 +107,36 @@ int main(){
     catch(const std::system_error&){assert(false&&"pack launch failure escaped recording");}
     assert(!pack.inFlight&&!pack.queued&&!pack.job.snapshot&&dev.liveEvents.empty());
     failLaunch=false;
-    assert(!upload(a,1));
+
+    // Drop a complete pack on a map switch. Neither cascade of the returning
+    // map may start its fade at the time, or from the colour, of that pack.
+    const auto stale=snapshot("A",false);
+    stale->coarse=std::make_shared<GI::Atlas>(stale->atlas);
+    a->coarse=std::make_shared<GI::Atlas>(a->atlas);
+    assert(!upload(stale,1));
     finish();
-    assert(upload(a,1)&&dev.red==1&&dev.green==0); // Ordered read in the writer's recording.
+    assert(!upload(b,2)&&!dev.copies);
+    now=2.f;
+    assert(!upload(a,3));
+    finish();
+    assert(upload(a,3)&&dev.red==1&&dev.green==0); // Ordered read in the writer's recording.
+    auto& atlas=dev.probeGi.atlas;
+    for(unsigned level=0;level<GI::Layers;++level){
+        const auto texel=[&](const GI::Image& image,unsigned component){
+            float value=0;
+            const size_t base=size_t(level)*image.width*(image.height/GI::Layers)*16;
+            std::memcpy(&value,image.mapped+base+component*sizeof(float),sizeof value);
+            return value;
+        };
+        const auto& mirror=level?atlas.coarseBlend:atlas.blend;
+        const auto red=texel(atlas.previous,0),born=texel(atlas.channel[4],3);
+        if(red!=1||born!=now||mirror.start(0)!=NorthlightProbeBlend::None)
+            std::fprintf(stderr,"Discarded pack leaked to layer %u: previous R %g, activation %g, blend start %g\n",level,red,born,mirror.start(0));
+        assert(red==1&&born==now&&mirror.start(0)==NorthlightProbeBlend::None);
+    }
     dev.signaled=dev.next;
-    assert(upload(a,1));
+    assert(upload(a,3));
+    owner=second;
     assert(!upload(b,2)); // The first B pack is queued. A must never be exposed as B.
     finish();
     assert(upload(b,2)&&dev.red==0&&dev.green==1);
@@ -159,6 +198,59 @@ int main(){
     assert(!upload(retry,7));
     dev.signaled=dev.next;
     assert(upload(retry,7));
+    owner=first;
+    const auto longMap=snapshot("A map name too long for the small string buffer",false);
+    assert(!upload(longMap,8));
+    finish();
+    dev.denyAfterCopy=true;
+    bool accepted=false;
+    try{accepted=upload(longMap,8);}catch(const std::bad_alloc&){}
+    failAlloc=false;dev.denyAfterCopy=false;
+    assert(accepted&&atlas.publication.pending&&atlas.publication.matches(longMap->map));
+    // The retired recording was reset. It is safe to reuse its storage after
+    // a timeout, without ever treating its contents as a delta base.
+    assert(atlas.writer==first&&atlas.retired->writer==second);
+    atlas.forgetRecordings(1,&second);
+    assert(!upload(a,9)&&!pack.inFlight);
+    presents+=301;
+    owner=second;
+    assert(!upload(a,9)&&pack.inFlight);
+    finish();
+    assert(upload(a,9)&&dev.red==1&&dev.green==0&&dev.buffers.size()==allocated);
+    atlas.forgetRecordings(1,&first);
+    assert(!upload(b,10)&&!pack.inFlight);
+    atlas.forgetRecordings(1,&second);
+    assert(!upload(b,10)&&pack.inFlight); // Active reset needs no timeout.
+    finish();
+    assert(upload(b,10)&&dev.red==0&&dev.green==1);
+    dev.signaled=dev.next;
+    atlas.forgetRecordings(1,&second);
+    assert(upload(b,10)&&!pack.inFlight); // Completion survived a later reset.
+    // Do not reserve detail storage without data. A transient failure
+    // must allow the unchanged window to arrive later, independently.
+    assert(!atlas.detailAvailable&&!atlas.detail.staging);
+    using namespace NorthlightGI;
+    const auto detailed=snapshot("B",false);
+    auto volume=std::make_shared<DetailProbeVolume>(ProbeGridKey{4,5,6},1,ProbeGridKey{});
+    volume->pixels.front()[1]=87;
+    detailed->detail=volume;
+    detailed->delta.baseSerial=10;
+    dev.failImage=1;
+    const auto beforeDetail=dev.copies;
+    assert(upload(detailed,11)&&pack.inFlight);
+    finish();
+    assert(upload(detailed,11)&&!atlas.detailReady&&!atlas.detailAvailable&&!dev.failImage);
+    assert(upload(detailed,11)&&!pack.inFlight&&dev.copies==beforeDetail);
+    presents+=30;
+    dev.failEvent=true;
+    assert(upload(detailed,11)&&atlas.detailAvailable&&!pack.inFlight);
+    dev.failEvent=false;
+    assert(upload(detailed,11)&&pack.inFlight);
+    finish();
+    assert(upload(detailed,11)&&atlas.detailReady&&dev.copies==beforeDetail+1);
+    assert(atlas.detailWindow==volume->window(now)&&!std::memcmp(atlas.detail.mapped,volume->pixels.data(),DetailProbeVolume::Bytes));
+    dev.signaled=dev.next;
+    assert(upload(detailed,11)&&!pack.inFlight);
     probeGiFree(&dev);
     assert(dev.liveBuffers.empty()&&dev.liveEvents.empty());
     std::puts("PASS asynchronous Vulkan probe atlas publication");
