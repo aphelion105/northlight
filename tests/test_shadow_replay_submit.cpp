@@ -13,6 +13,7 @@ struct Device final: ForwardIDirect3DDevice9 {
     IDirect3DIndexBuffer9* packedIndex=reinterpret_cast<IDirect3DIndexBuffer9*>(2);
     Command fault=Alpha;
     UINT drawStart=0,drawCount=0;
+    bool pageDraw=false;
     float projectionValue=0;
     Device():ForwardIDirect3DDevice9(nullptr){}
     HRESULT call(Command command){
@@ -45,7 +46,7 @@ struct Device final: ForwardIDirect3DDevice9 {
         return call(Cutoff);
     }
     HRESULT STDMETHODCALLTYPE DrawIndexedPrimitive(D3DPRIMITIVETYPE type,INT base,UINT min,UINT vertices,UINT start,UINT count) override{
-        assert(type==D3DPT_TRIANGLELIST&&base==11&&min==3&&vertices==20);
+        assert(type==D3DPT_TRIANGLELIST&&base==(pageDraw?0:11)&&min==(pageDraw?0u:3u)&&vertices==20);
         drawStart=start;drawCount=count;
         return call(Indexed);
     }
@@ -143,6 +144,26 @@ int main(){
     expect(device,{{Layout,Stream,Stream,Stream,Stream,PackedIndices},geometry,material,{Indexed}});
     assert(!packed.buffer&&device.drawStart==400&&device.drawCount==8);
     device.fault=Alpha;
+
+    // The rebased page changes stream zero, the IB and the pose. A second
+    // range on the same buffers needs just the projection bank and the draw.
+    device.pageDraw=true;
+    auto* vb=reinterpret_cast<IDirect3DVertexBuffer9*>(3);
+    auto range=[&](UINT start){
+        return pass.drawSkinPage(packet.decl,packet.shader,vb,device.packedIndex,48,
+            packet.constants,8,{start,7,0,20});
+    };
+    device.commands.clear();
+    assert(SUCCEEDED(range(0)));
+    expect(device,{{Stream,PackedIndices,Floats,Indexed}});
+    device.commands.clear();
+    assert(SUCCEEDED(range(12))&&device.drawStart==12&&device.drawCount==7);
+    expect(device,{{Floats,Indexed}});
+    device.pageDraw=false;
+    device.commands.clear();
+    assert(submit(pass,full,alpha,&run));
+    expect(device,{{Stream,Indices,Floats,Bools,Ints,Indexed}});
+    assert(device.projectionValue==5);
 
     device.commands.clear();
     S::Pass diagnostics(&device);

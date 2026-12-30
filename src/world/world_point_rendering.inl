@@ -11,6 +11,9 @@
     struct PointSkinPage {
         NorthlightM2Pages::Plan plan;
         size_t packets[NorthlightM2Pages::Plan::MaxParts];
+        unsigned triangles[NorthlightM2Pages::Plan::MaxParts+1];
+        NorthlightM2Pages::Cache::PreparedSkin skin;
+        PointSkinPage(){} // Only the active prefix of each array is populated.
     };
     NorthlightM2Pages::Cache pointSkinCache;
     std::vector<PointSkinPage> pointSkinPages;
@@ -80,7 +83,7 @@
 #endif
     struct PointPalettePacket {
         size_t pose;unsigned span;PointPaletteGeometry geometry;
-        unsigned skinPage=0; // 1-based, only at the first packet of an intact run.
+        unsigned short skinPage=0,skinPart=0; // 1-based page, zero-based packet.
 #ifdef NORTHLIGHT_REPLAY_STAND
         PointIndexAdmission indexAdmission=PointIndexAdmission::Unknown;
 #endif
@@ -942,9 +945,10 @@
         if(profileSampled())logf("POINT_INDEX_PAIRS rendererFrame=%u draws=%u cacheHits=%u created=%u uploadedBytes=%zu residentBytes=%zu",
             rendererFrame,pointIndexedPairDraws,shadowReplayIndices.hits-hitsBefore,shadowReplayIndices.builds-buildsBefore,
             shadowReplayIndices.uploaded()-uploadsBefore,shadowReplayIndices.bytes());
-        if(pointSkinCache.stats.planned&&profileSampled())logf("POINT_PAGES rendererFrame=%u plans=%zu packets=%u batched=%u pages=%u uploads=%u errors=%u",
+        if(pointSkinCache.stats.planned&&profileSampled())logf("POINT_PAGES rendererFrame=%u plans=%zu packets=%u batched=%u pages=%u uploads=%u errors=%u prepared=%u partial=%u",
             rendererFrame,pointSkinPages.size(),pointSkinCache.stats.planned,pointSkinCache.stats.batched,
-            pointSkinCache.stats.pages,pointSkinCache.stats.uploads,pointSkinCache.stats.errors);
+            pointSkinCache.stats.pages,pointSkinCache.stats.uploads,pointSkinCache.stats.errors,
+            pointSkinCache.stats.prepared,pointSkinCache.stats.partial);
         if(profileSampled())logf("POINT_INDEX_BATCHES rendererFrame=%u enabled=%u draws=%u packets=%u",
             rendererFrame,unsigned(pointIndexBatchesEnabled()),pointIndexedBatchDraws,pointIndexedBatchPackets);
 #ifdef NORTHLIGHT_REPLAY_STAND

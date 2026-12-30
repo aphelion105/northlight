@@ -50,7 +50,7 @@
             p.boundsWork.paletteFirst,p.boundsWork.paletteSpan};
     }
     // Plan once per capture, before any face walks the ordered packets. Pages
-    // own immutable geometry only. Every draw reads this frame's bone matrices.
+    // share immutable geometry, but each run has its own current pose.
     void planPointSkinPages(){
         pointSkinPages.clear();
         if(memoryPressure||!pointHasHeldLights||pointReplayOrder.size()<256)return;
@@ -62,19 +62,23 @@
             const auto index=pointReplayOrder[start];
             const auto& first=*replays[index];
             if(!weightedPageCompatible(first,first)||!weightedPageLayout(first.decl)){++start;continue;}
-            PointSkinPage page{};
+            auto& page=pointSkinPages.emplace_back();
             auto& plan=page.plan;
+            page.triangles[0]=0;
             while(plan.count<plan.MaxParts&&start+plan.count<pointReplayOrder.size()){
                 const auto next=pointReplayOrder[start+plan.count];
                 const auto& p=*replays[next];
                 if(!weightedPageCompatible(first,p)||!pointSkinCache.appendSkin(plan,p.shared,pointPrimitiveLimit,p.constantUsage.pageBones))break;
                 page.packets[plan.count-1]=next;
-            }
-            if(plan.count>1){
-                pointSkinPages.push_back(page);
-                pointReplayPalette[index].skinPage=unsigned(pointSkinPages.size());
+                page.triangles[plan.count]=plan.triangles;
             }
             start+=std::max(1u,plan.count);
+            if(plan.count<2){pointSkinPages.pop_back();continue;}
+            for(unsigned i=0;i<plan.count;++i){
+                auto& packet=pointReplayPalette[page.packets[i]];
+                packet.skinPage=static_cast<unsigned short>(pointSkinPages.size());
+                packet.skinPart=static_cast<unsigned short>(i);
+            }
         }
     }
     // Depth-only opaque casters commute. Keep cutouts and unknown bounds as
@@ -223,6 +227,39 @@
                 pointWork.duplicateInstances+=packets-count;pointWork.triangles+=uint64_t(p.count)*count;
                 pointBatchesMerged+=packets-1;pointWork.replayMerged+=packets-1;
             });
+    }
+    HRESULT pointSkinDraw(const std::vector<size_t>& candidates,size_t& at,const float* rows,
+                          NorthlightShadowReplay::Pass& pass){
+        if(!pointReplayOrderReady||at+1>=candidates.size())return S_FALSE;
+        const auto& packet=pointReplayPalette[candidates[at]];
+        if(!packet.skinPage)return S_FALSE;
+        auto& page=pointSkinPages[packet.skinPage-1];
+        const auto& plan=page.plan;
+        // A face can start in the middle of a page or omit any subset.
+        // Only consecutive surviving packets have a continuous index range.
+        const unsigned begin=packet.skinPart;
+        unsigned end=begin+1;
+        while(end<plan.count&&at+(end-begin)<candidates.size()&&
+              candidates[at+(end-begin)]==page.packets[end])++end;
+        const unsigned count=end-begin;
+        if(count<2)return S_FALSE;
+        auto& stats=pointSkinCache.stats;
+        stats.planned+=count;stats.weighted+=count;
+        auto& skin=page.skin;
+        if(!pointSkinCache.prepareSkin(d,plan,skin,
+            [&](unsigned n){return replays[page.packets[n]]->constants;},
+            [&](unsigned bytes){return admitsGrowth("point shadow pages",bytes);}))return S_FALSE;
+        // Only c2..c5 vary between projections of the same captured pose.
+        std::memcpy(skin.registers+8,rows,16*sizeof(float));
+        const auto& first=*replays[candidates[at]];
+        const unsigned triangles=page.triangles[end]-page.triangles[begin];
+        HRESULT hr=pass.drawSkinPage(first.decl,first.shader,skin.vb,skin.ib,plan.stride(),
+            skin.registers,31+plan.bones*3,{3*page.triangles[begin],triangles,0,plan.vertices});
+        if(FAILED(hr)){++stats.errors;return hr;}
+        ++stats.pages;stats.batched+=count;stats.partial+=count!=plan.count;
+        at+=count;++pointDraws;++pointWork.replay;pointWork.triangles+=triangles;
+        pointBatchesMerged+=count-1;pointWork.replayMerged+=count-1;
+        return D3D_OK;
     }
     static bool pointReplayBatchState(const Replay& first,const Replay& next,bool opaque){
         return next.type==first.type&&next.indexed==first.indexed&&
@@ -439,24 +476,8 @@
                 hr=pointPaletteDraw(candidates,at,rows,instanced);
                 if(FAILED(hr))return failed(hr,"cube palette replay");
                 if(instanced){replayPass.afterPalette();return D3D_OK;}
-                // A face can cull any subset. Never submit across a missing
-                // packet, an alpha boundary or a lamp-shell split.
-                if(pointReplayOrderReady&&pointReplayPalette[index].skinPage){
-                    const auto& page=pointSkinPages[pointReplayPalette[index].skinPage-1];
-                    const auto& plan=page.plan;
-                    if(candidates.size()-at>=plan.count&&std::equal(page.packets,page.packets+plan.count,candidates.begin()+at)){
-                        hr=pointSkinCache.submit(d,p->shader,plan,rows,
-                            [&](unsigned n){return replays[page.packets[n]]->constants;},
-                            [&](unsigned bytes){return admitsGrowth("point shadow pages",bytes);},false,p->decl);
-                        if(hr!=S_FALSE){
-                            replayPass.afterPalette();
-                            if(FAILED(hr))return failed(hr,"cube skin page");
-                            at+=plan.count;++pointDraws;++pointWork.replay;pointWork.triangles+=plan.triangles;
-                            pointBatchesMerged+=plan.count-1;pointWork.replayMerged+=plan.count-1;
-                            return D3D_OK;
-                        }
-                    }
-                }
+                hr=pointSkinDraw(candidates,at,rows,replayPass);
+                if(hr!=S_FALSE)return FAILED(hr)?failed(hr,"cube skin page"):D3D_OK;
                 if(pointIndexBatchesEnabled())pair=pointReplayIndexBatch(candidates,at,replayPass.skipping());
                 if(!pair.buffer)pair=pointReplayPair(candidates,at,replayPass.skipping());
             }

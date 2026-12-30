@@ -114,8 +114,8 @@ struct Order : Fixture {
     void planPointSkinPages(){
         ++plans;
         for(auto& packet:pointReplayPalette){
-            assert(!packet.skinPage);
-            packet.skinPage=1;
+            assert(!packet.skinPage&&!packet.skinPart);
+            packet.skinPage=1;packet.skinPart=3;
         }
     }
     @ORDER@

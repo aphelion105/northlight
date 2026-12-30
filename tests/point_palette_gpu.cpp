@@ -480,21 +480,30 @@ struct PointTerrainCoverageTest {
                 const auto before=drawCube(false);const auto draws=w.pointWork.replay;
                 assert(std::count_if(before.begin(),before.end(),[](float v){return v<.999f;})>1000);
                 assert(drawCube(true)==before&&w.pointSkinCache.stats.pages&&w.pointWork.replay<draws);
+                assert(w.pointSkinCache.stats.prepared==w.pointSkinPages.size());
+                assert(w.pointSkinCache.stats.prepared<w.pointSkinCache.stats.pages);
                 for(auto& packet:w.replays)for(unsigned b=0;b<17;++b)packet->writableConstants()[4*(31+3*b)+7]+=.375f;
                 const auto movedCube=drawCube(false);assert(movedCube!=before);
                 assert(drawCube(true)==movedCube&&w.pointSkinCache.stats.hits);
-                // Actor 9 is on the +X side. Drop it from the other
-                // faces and force those lists to use the ordinary replay path.
-                auto& partial=w.replays[9]->pointBounds;
-                partial.low[0]=3;partial.high[0]=6;
-                partial.low[1]=2;partial.high[1]=4;
-                partial.low[2]=2;partial.high[2]=5;
-                const auto culled=drawCube(false);
-                assert(culled==movedCube&&drawCube(true)==culled);
+                // Force a missing prefix, a gap and a missing suffix. Duplicate
+                // actors can hide overdraw in depth, so also check triangle counts.
+                assert(w.pointSkinPages.front().plan.count==4);
+                for(unsigned removed:{0u,1u,3u}){
+                    auto& partial=w.replays[w.pointSkinPages.front().packets[removed]]->pointBounds;
+                    const auto saved=partial;
+                    partial.low[0]=3;partial.high[0]=6;
+                    partial.low[1]=2;partial.high[1]=4;
+                    partial.low[2]=2;partial.high[2]=5;
+                    const auto culled=drawCube(false);
+                    const auto triangles=w.pointWork.triangles;
+                    assert(culled==movedCube&&drawCube(true)==culled);
+                    assert(w.pointSkinCache.stats.partial&&w.pointWork.triangles==triangles);
+                    partial=saved;
+                }
                 w.pointHasHeldLights=savedHeld;
                 savedReplays.swap(w.replays);w.pointSkinPages.clear();w.pointSkinCache.clear();
                 w.pointSlot().schedule.invalidate();w.pointReplayOrderReady=false;w.pointReplayCasters.invalidate();
-                std::puts("POINT_SKIN_CUBE_GPU_PASS faces=6 currentPoses=1 exactDepth=1");
+                std::puts("POINT_SKIN_CUBE_GPU_PASS faces=6 currentPoses=1 exactDepth=1 partial=1 exactTriangles=1");
             }
             --middle.base;middle.offset[0]+=sizeof(Vertex);
             for(unsigned i=0;i<saved.size();++i)std::copy_n(saved[i].data(),1024,w.replays[i]->writableConstants());
