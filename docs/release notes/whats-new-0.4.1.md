@@ -1,14 +1,14 @@
-**Tideglass included.** Changes since 0.3.218.17.
+**Tideglass included.** Updated December 30, 2026. [0.3.218.17 → 0.4.1](https://github.com/aphelion105/northlight/compare/v0.3.218.17...v0.4.1)
 
-- `[A]` Added D3D11, Vulkan for stock and custom clients, and Linux and macOS packages.
-- `[A]` Added shore waves, wet sand, rain puddles and moving ship reflections.
-- `[A]` Added VBAO and contact shadows on all five renderers. Each has its own switch.
+- `[A]` **Seven downloads**, up from two, including D3D11, the Vulkan layer, a Native Vulkan build kit, Linux and macOS.
+- `[A]` **Tideglass** adds shore waves, wet sand, puddles, moving ship reflections and underwater lighting.
+- `[A]` Added VBAO and contact shadows on all five renderers. Each has a separate switch.
+- `[A]` Edit colours and fog by region. Added moving cloud shadows, heat shimmer and D3D9 HDR10.
 - `[C]` **Quality** uses VBAO High and contact shadows. **Balanced** uses HBAO+ Medium. **Performance** uses SSAO Low.
-- `[C]` Performance disables shore waves, puddles, caustics and heat shimmer. You can adjust each separately.
+- `[P]` Lighting uses multiple CPU cores on Windows. The x86 client adds **Accelerated** mode.
 - `[F]` Fixed x64 D3D9 camera detection, stale D3D11 AO settings and missing fog on wet sand.
-- `[P]` Indirect lighting now uses multiple CPU cores. Reflections skip hidden scenery.
 - `[R]` Removed the extra cloud layer. Cloud shadows remain available.
 
-`[!]` **Upgrading?** Close WoW and rerun the installer for your edition. Keep your settings and world cache.
+`[!]` **Upgrading?** Close WoW and rerun the installer. Keep your settings and world cache.
 
-[Downloads and installation](https://github.com/aphelion105/northlight/blob/v0.4.1/docs/release%20notes/release-0.4.1.md#choose-your-download) · [Full changelog](https://github.com/aphelion105/northlight/blob/v0.4.1/docs/changelog.md#what-changed-since-0321817)
+[Downloads and installation](https://github.com/aphelion105/northlight/blob/main/docs/release%20notes/release-0.4.1.md#choose-your-download) · [Full changelog](https://github.com/aphelion105/northlight/blob/main/docs/changelog.md#what-changed-since-0321817)

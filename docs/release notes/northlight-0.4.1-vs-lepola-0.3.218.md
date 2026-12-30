@@ -1,12 +1,15 @@
 # Northlight 0.4.1 compared with lepola's 0.3.218 beta
 
-**Upgrading from this fork's 0.3.218.17?** See [what changed in 0.4.1](../changelog.md#what-changed-since-0321817) and the [December 30 release notes](release-0.4.1.md). This page compares a different release, the **lepola beta**, with the December 25 build of this fork.
+**Looking for the previous release of this repository?** See [0.3.218.17 compared with 0.4.1](../changelog.md#what-changed-since-0321817) or [compare the two tags](https://github.com/aphelion105/northlight/compare/v0.3.218.17...v0.4.1).
 
-**December 30 update.** [The release index](northlight-0.4.1-commit-index.md) covers the 237 later commits in 0.4.1, including moving shorelines and optional VBAO on all five renderers. Cloud shadows and low fog have separate controls. The old procedural cloud switch described below no longer applies to D3D9, D3D11 or the stock Vulkan layer. See [current renderer support](../effect-parity.md).
+**Archived comparison.** For the final packages, see the [release guide](release-0.4.1.md), [release index](northlight-0.4.1-commit-index.md) and [current renderer support](../effect-parity.md). The final build includes moving shorelines and VBAO on all five renderers. The old procedural cloud switch below no longer applies to D3D9, D3D11 or the stock Vulkan layer.
 
 **December 25, 2026 snapshot.** This comparison covers all seven 0.4.1 archives built from [`22a33717`](https://github.com/aphelion105/northlight/commit/22a33717d19c7a4f9e6aa6bff15960dab8c0dd3b). The baseline is [lepola's Northlight 0.3.218 + Tideglass 0.2.0 beta](https://github.com/lepola/northlight/releases/tag/v0.3.218-tideglass-0.2.0), published on November 27, 2026. See the [0.4.1 release notes](release-0.4.1.md) for later updates under the same tag.
 
 The December 25 packages add [rain puddles, shoreline ripples and underwater lighting](../changelog.md#rain-puddles-and-underwater-lighting-2026-12-25). The December 24 packages include [Dalaran shadows, moving water and x86 memory changes](../changelog.md#dalaran-shadows-and-moving-water-2026-12-24). The earlier December 24 update covers [Dalaran lighting, water and lamp shadows](../changelog.md#dalaran-lighting-water-and-shadow-updates-2026-12-24). The December 22 packages include [ghost, shadow and x64 fixes](../changelog.md#ghosts-and-lighting-2026-12-22). Earlier updates cover [weather and Vulkan compatibility](../changelog.md#weather-and-vulkan-compatibility-2026-12-21), [first launch and settings](../changelog.md#first-launch-and-settings-2026-12-21), [crowds and capture stability](../changelog.md#crowds-and-capture-stability-2026-12-21) and [client optimizations and Vulkan fog](../changelog.md#client-optimizations-and-vulkan-fog-2026-12-20).
+
+<details>
+<summary>Development highlights from the archived December 25 build</summary>
 
 ## December 20 highlights
 
@@ -67,6 +70,8 @@ The December 25 packages add [rain puddles, shoreline ripples and underwater lig
 | Softer highlights | **Wide soft bloom** smooths bright edges on diagonal surfaces. Stock Vulkan also offers wide bloom in SDR. |
 
 [Settings and first launch](../changelog.md#package-refresh-2026-12-13) · [Download guide](release-0.4.1.md#choose-your-download)
+
+</details>
 
 ## What is in the downloads
 
