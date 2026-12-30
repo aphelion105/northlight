@@ -273,7 +273,7 @@
             if(action!=NorthlightQuality::CascadeAction::Render){
                 if(action==NorthlightQuality::CascadeAction::Defer){captureDemand=true;++captureDeferrals;}else ++(cascade?farReuses:nearReuses);
                 memcpy(matrices[cascade],reuse.matrix,64);
-                if(!splitNear){if(cascade&&profile)profile->farStep(source,"Reuse",true);if(profile)profile->mark(source==0?(cascade==0?"SunNear":"SunFar"):(cascade==0?"MoonNear":"MoonFar"));bucket(NorthlightEffectsBuckets::Bucket(NorthlightEffectsBuckets::SunNear+source*2+cascade));continue;}}
+                if(!environmentReuse){if(cascade&&profile)profile->farStep(source,"Reuse",true);if(profile)profile->mark(source==0?(cascade==0?"SunNear":"SunFar"):(cascade==0?"MoonNear":"MoonFar"));bucket(NorthlightEffectsBuckets::Bucket(NorthlightEffectsBuckets::SunNear+source*2+cascade));continue;}}
             if(!environmentReuse)reuse.begin(interval);
             if(cascade==0)actorValid[source]=nearActorSkip[source]=false;
             if(cascade==0)nearRendered=!environmentReuse&&captureMode==CaptureFresh&&interval>1&&actorShadows;
@@ -422,12 +422,12 @@
               for(size_t index=0;index<replays.size();++index){const auto& p=replays[index];
                 // Only full geometric proof plus cached-volume containment can
                 // replace a live rigid draw. Dynamic/alpha/unknown draws survive.
-                if((!environmentReuse||cacheCurrent)&&key.valid&&(p->staticProofMask&(1u<<slot))&&staticCasters.stats().readyModels&&
+                if(cacheCurrent&&(p->staticProofMask&(1u<<slot))&&staticCasters.stats().readyModels&&
                    (cull?(cull[index]&1)!=0:StaticShadow::containsBounds(cachedMatrix,p->staticProofLow,p->staticProofHigh))){
-                    // Diagnostic only (no behaviour change): the proved model must be in
-                    // this slot's committed cache content. Must stay 0 (same-frame commit).
-                    if(key.staticContent.valid&&!key.staticContent.contains(p->staticProofModel,p->staticProofRevision))++staticDedupUncommitted;
-                    ++staticDedupSkipped;continue;
+                    // The same proof must hold on refresh and reuse. A pending
+                    // building revision still needs its live draw.
+                    if(key.staticContent.contains(p->staticProofModel,p->staticProofRevision)){++staticDedupSkipped;continue;}
+                    ++staticDedupUncommitted;
                 }
                 // The actor map takes a caster whose bounds lie fully inside the inset, and keeps a skinned one while they lie within Stay (hysteresis,
                 // actor_side_hold.h). Its identity there: the palette root, or the centre of its valid bounds (a rigid attachment has no root).
@@ -540,7 +540,7 @@
             dynamicMs=phaseNow()-dynamicStart;
             /* Only a frame that ran its capture commits: a skipped frame drew no replays, and a frame
                without any model draw (undecided) must not be reused for N frames either. */
-            if(!environmentReuse){if(splitNear||captureMode==CaptureFresh||!actorShadows)reuse.commit(interval,shadowPasses,matrices[cascade]);else captureDemand=true;}
+            if(!environmentReuse){if(captureMode==CaptureFresh||!actorShadows)reuse.commit(interval,shadowPasses,matrices[cascade]);else captureDemand=true;}
             const double phaseMs=phaseNow();const DWORD phaseTick=GetTickCount();
             bool slowFar=false;
 #if defined(_WIN32) && !defined(_WIN64)

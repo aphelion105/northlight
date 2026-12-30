@@ -45,8 +45,8 @@ invalid=loop.index('if(cascade==0)actorValid[source]=nearActorSkip[source]=false
 draw=loop.index('if(cascade==0&&actorFrameOn[source]){')
 submit=loop.index('if(!drawDirectionalActors(gpuPass,source,context.inverseView,actorFrameMatrix[source],nearSkip,sideDiag,')
 union=loop.index('if(!unionShadow(directionalMaps.current(slot).surface,dynamicShadow,directionalMaps.nearEnvironment(source).texture,0,0,0,1024))return false;')
-checks['actor map is current: only unsplit reuse continues; actor draw precedes final union and environment commit']=(
-    reuse<begin<invalid<draw<submit<union and loop.index('continue;',reuse)<begin and 'if(!splitNear){' in loop[reuse:begin] and 'if(!environmentReuse)reuse.begin(interval);' in loop
+checks['complete reuse preserves the actor map; fresh draws precede final union and environment commit']=(
+    reuse<begin<invalid<draw<submit<union and loop.index('continue;',reuse)<begin and 'if(!environmentReuse){' in loop[reuse:begin] and 'if(!environmentReuse)reuse.begin(interval);' in loop
     and actor.index('runDirectionalReplays(')<actor.index('memcpy(actorMatrices[source],am,64);actorValid[source]=true;')
     and submit<loop.index('reuse.commit(interval,shadowPasses,matrices[cascade])'))
 checks['transition dynamic target retains baseline scratch and current poses without extra actor replay']=('dynamicShadow=(historyReady||transition.state.fading())?transition.dynamic:directionalMaps.scratch().texture' in loop and 'dynamicSurface=(historyReady||transition.state.fading())?transition.dynamicSurface:directionalMaps.scratch().surface' in loop and 'beginNearReplay(dynamicSurface,historyReady||transition.state.fading())' in loop)

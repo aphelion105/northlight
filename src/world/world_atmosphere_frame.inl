@@ -45,7 +45,8 @@
 #if defined(_WIN32) && defined(__i386__)
         a.projected=false;
 #endif
-        if(quality.localLights&&quality.localLightLimit){
+        if(sceneLightsOn()){
+        const bool equipment=equipmentLightsOn();
         // 0.3.197: tracked selection. A camera jump (teleport), a long gap (F10 off, loading) or F12 debug snap the
         // factors without fades; a different map (and a rebuilt device, releasePointGPU) forgets the tracker.
         if(!active||active->map!=localLightMap)localLightTracker.reset();
@@ -56,7 +57,7 @@
         const bool selectContinuous=active&&localLightQpc&&selectDt<=NorthlightLocalLightSelection::MaxGapSeconds&&active->map==localLightMap&&!different(vec(context.camera),localLightCamera,40)&&debug==0;
         lightAttachments.bind(active?active->lightAttachments:nullptr);
         if(active)lightAttachments.prune(active->localLights,context.camera);
-        if(active&&equipmentLightsOn())lightAttachments.observeScene(nativeSceneFrame,active->localLights,visualTime());
+        if(active)lightAttachments.observeScene(nativeSceneFrame,active->localLights,visualTime());
         else lightAttachments.releaseScene();
         const auto* currentLights=active?&lightAttachments.apply(active->localLights,attachedLocalLights):nullptr;
         if(NorthlightLocalLightTrace::auditInputs()){
@@ -65,25 +66,38 @@
             a.lightAuditDelta=selectDt;a.lightAuditContinuous=selectContinuous;
         }
         lightAttachments.forgetInactive(localLightTracker);
-        if(equipmentLightsOn()){
+        if(!equipment){
+            // Drop old spell samples on preview changes without resetting lamps.
+            for(unsigned i=0;i<particleLights.immediateCount;++i)localLightTracker.forget(particleLights.immediate[i]);
+            if(particleLights.hasLights()||particleLights.hasFlash())particleLights.reset();
+            equipmentLights.nextFrame();
+        }
+        if(equipment||nativeSceneFrame.valid||equipmentLights.count){
+            using NorthlightEquipmentLights::SceneSources;
             if(active&&equipmentMap!=active->map){equipmentLights.reset();equipmentMap=active->map;}
             const auto* fixedIndex=active&&currentLights==&active->localLights?active->localLightIndex.get():nullptr;
-            equipmentLights.attachedShadows=quality.pointShadows&&quality.attachedLightShadows&&!menuDomain;
-            if(currentLights)equipmentLights.observeScene(nativeSceneFrame,visualTime(),*currentLights,context.camera,lightAttachments.claimedNative.data(),lightAttachments.claimedNativeCount,fixedIndex);
-            particleLights.projectSky(context.inverseView,context.camera);
+            equipmentLights.attachedShadows=equipment&&quality.pointShadows&&quality.attachedLightShadows&&!menuDomain;
+            if(currentLights)equipmentLights.observeScene(nativeSceneFrame,visualTime(),*currentLights,context.camera,
+                lightAttachments.claimedNative.data(),lightAttachments.claimedNativeCount,fixedIndex,
+                equipment?SceneSources::All:SceneSources::WorldFixtures);
+            if(equipment)particleLights.projectSky(context.inverseView,context.camera);
             equipmentLights.publish(visualTime(),currentLights,fixedIndex);
             if(equipmentLights.suppressedCount){
                 auto ids=equipmentLights.suppressed;std::sort(ids.begin(),ids.begin()+equipmentLights.suppressedCount);
                 localLightTracker.forgetSorted(ids.data(),equipmentLights.suppressedCount);
             }
             NorthlightEquipmentLights::replaceFadingDuplicates(localLightTracker,equipmentLights.output.data(),equipmentLights.outputCount);
-            if(active)particleLights.publish(equipmentLights.output.data(),equipmentLights.outputCount,*currentLights,context.camera,localLightTracker,selectContinuous?float(selectDt):0.f);
-            else particleLights.reset();
+            if(equipment){
+                if(active)particleLights.publish(equipmentLights.output.data(),equipmentLights.outputCount,*currentLights,context.camera,localLightTracker,selectContinuous?float(selectDt):0.f);
+                else particleLights.reset();
+            }
         }
         // Same camera, projection, near plane and glow start as c0..c6/c58: the selection prefers lights in view (debug views keep the old order), and
         // each batch's rect of the direct (8) and fog (4) passes.
         localScissorView=NorthlightLocalLightScissor::view(context.inverseView,projection,nearZ,LampFogNear,w,h);
-        a.lights=active?localLightTracker.update(*currentLights,context.camera,quality.localLightLimit,float(selectDt),selectContinuous,debug==0?&localScissorView:nullptr,equipmentLightsOn()?particleLights.output.data():nullptr,equipmentLightsOn()?particleLights.outputCount:0,equipmentLightsOn()?particleLights.immediate.data():nullptr,equipmentLightsOn()?particleLights.immediateCount:0,visualTime(),windowSources()) /* one shared dynamic cap; particles carry current-frame alpha */:NorthlightLocalLightSelection::Selection{};
+        a.lights=active?localLightTracker.update(*currentLights,context.camera,quality.localLightLimit,float(selectDt),selectContinuous,debug==0?&localScissorView:nullptr,
+            equipment?particleLights.output.data():equipmentLights.output.data(),equipment?particleLights.outputCount:equipmentLights.outputCount,
+            particleLights.immediate.data(),particleLights.immediateCount,visualTime(),windowSources()):NorthlightLocalLightSelection::Selection{};
         {
 #if defined(_WIN32) && defined(__i386__)
          a.projected=localScissorView.valid&&NorthlightLocalLightScissor::Enabled;

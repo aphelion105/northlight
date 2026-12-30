@@ -97,7 +97,7 @@ consumers=['if(replayShadows)selectShadowReplays();','const bool directionalRepl
            'if(geometryReady&&replayShadows&&profileSampled())']
 schedules=['if(cascade==1&&directionalShadows&&sourceActive[source]&&key.valid&&replaysComplete&&',
            '||!replaysComplete||shadowTransition.failed()||memoryPressure', 'refresh.replaysComplete=replaysComplete;','if(cascade==0)nearRendered=!environmentReuse&&captureMode==CaptureFresh&&interval>1&&actorShadows;',
-           'if(!environmentReuse){if(splitNear||captureMode==CaptureFresh||!actorShadows)reuse.commit(interval,shadowPasses,matrices[cascade]);else captureDemand=true;}',
+           'if(!environmentReuse){if(captureMode==CaptureFresh||!actorShadows)reuse.commit(interval,shadowPasses,matrices[cascade]);else captureDemand=true;}',
            'renderPointShadows(atmosphere.lights,replaysComplete,actorShadows,rendererFrame,directionalResult.directionalShadowTime,profile);else pointReady=false;',
            'renderFlashShadows(atmosphere.lights,replaysComplete,actorShadows);else flashShadows.invalidate();']
 def schedules_guarded(text):

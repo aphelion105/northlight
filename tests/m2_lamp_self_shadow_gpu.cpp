@@ -262,6 +262,31 @@ struct PointTerrainCoverageTest{
   replay.shared=original;
   }
  }
+ static void nativeLampPresets(WorldRenderer& w,const NorthlightNativeLights::Snapshot& scene,const NorthlightLocalLights::Light& lamp){
+  // The exported light is a reference. Dalaran's server-spawned lamp has
+  // no placement to fall back to when the equipment switch changes.
+  const auto saved=w.quality;
+  w.active->localLights.clear();
+  w.nativeSceneFrame=scene;
+  w.equipmentMap=w.active->map;
+  w.equipmentLights.updated=w.visualTime()-100;
+  std::vector<float> reference;
+  using NorthlightQuality::Preset;
+  for(auto tier:{Preset::Balanced,Preset::Quality,Preset::Performance,Preset::Balanced}){
+    w.quality=NorthlightQuality::preset(tier);
+    assert(w.equipmentLightsOn()==(tier==Preset::Quality));
+    w.atmosphereWork(w.atmosphere,.1f,128,128,0);
+    const auto& lights=w.atmosphere.lights;
+    assert(lights.count==1&&lights.sources[0].sourceId==lamp.sourceId&&w.equipmentLights.fixture(lamp.sourceId));
+    const auto picks=w.pointSelection.update(lights.sources.data(),lights.count,w.context.camera,
+        NorthlightQuality::localShadowLimit(w.quality),w.visualTime(),&w.localScissorView,float(w.quality.pointShadowDistance));
+    assert(picks[0].index==0&&picks[0].gain==1.f);
+    const auto faces=cube(w,lights.sources[0],true);
+    if(reference.empty())reference=faces;
+    else assert(faces==reference);
+  }
+  w.quality=saved;w.localScissorView={};
+ }
  static void character(IDirect3DDevice9* d,const std::string& root,const std::string& output,bool soft=false,bool benchmark=false,bool blockedFloor=false,bool partialFloor=false,unsigned daylight=0){
   std::vector<NorthlightLocalLights::Light> sources;assert(NorthlightLocalLights::readFile(root+"/sources.fgl",sources)&&sources.size()==1);const auto l=sources[0];WorldRenderer w(d);load(w,root,false,{l.position[0],l.position[1],l.position[2]});w.quality.softShadows=soft;
   // A corrected emitter position must not move the receiver or its controls.
@@ -278,7 +303,7 @@ struct PointTerrainCoverageTest{
     for(unsigned frame=0;frame<30;++frame){const unsigned now=1000+frame*20;w.equipmentLights.observeScene(scene,now,{},w.context.camera);w.equipmentLights.publish(now);}assert(w.equipmentLights.outputCount==1&&w.equipmentLights.fixture(l.sourceId));
     const auto bytes=readBytes(root+"/native-lamp.bin");unsigned count=0;assert(bytes.size()>=8&&!std::memcmp(bytes.data(),"NLL1",4));std::memcpy(&count,bytes.data()+4,4);assert(count>4&&count<=4096&&bytes.size()==8+count*36);
     LampFixtureMetadata::Triangles shell(count);std::memcpy(shell.data(),bytes.data()+8,count*36);w.batches.clear();replayProof(w,shell,false,false,false,&l);
-    if(!benchmark)nativeShellReuse(w,l);
+    if(!benchmark){nativeShellReuse(w,l);nativeLampPresets(w,scene,l);}
   }
   const unsigned nativeReplays=unsigned(w.replays.size());const auto lampOnly=cube(w,l,nativeReplays!=0);
   Fgr cubeImage;cubeImage.w=256;cubeImage.h=256*6;cubeImage.format=D3DFMT_R32F;cubeImage.stride=4;cubeImage.bytes.resize(lampOnly.size()*4);std::memcpy(cubeImage.bytes.data(),lampOnly.data(),cubeImage.bytes.size());save(cubeImage,output+"/"+std::filesystem::path(root).filename().string()+"-lamp-cube.fgr");

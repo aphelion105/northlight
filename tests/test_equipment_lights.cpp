@@ -313,6 +313,38 @@ int main(){
     NorthlightQuality::apply({{"EquipmentLights","0",1}},settings,"test",'f',problems,true);assert(!settings.equipmentLights);
     NorthlightQuality::apply({{"EquipmentLights","1",1}},settings,"test",'f',problems,true);assert(settings.equipmentLights==1&&problems.empty());
     assert(!NorthlightEquipmentLightProof::analyze(nullptr,0));
+    {
+        namespace NL=NorthlightNativeLights;
+        NL::Snapshot scene;scene.valid=1;scene.scene=1;scene.count=2;
+        auto& lamp=scene.lights[0];lamp.id=0xfea0000000000001ull;
+        lamp.flags=NL::RootAnchor|NL::WorldFixture;lamp.reserved=1;
+        lamp.color[0]=1;lamp.attenuation[1]=.7f;
+        auto& held=scene.lights[1];held=lamp;++held.id;held.position[0]=5;held.flags=0;held.reserved=0;
+        Tracker bridge;bridge.attachedShadows=true;
+        const float eye[3]={};
+        Native anonymous{};anonymous.color[0]=1;anonymous.attenuation[1]=.7f;anonymous.position[0]=10;
+        bridge.observe(anonymous,1000,none);
+        auto update=[&](unsigned now,SceneSources sources){
+            bridge.observeScene(scene,now,none,eye,nullptr,0,nullptr,sources);
+            bridge.publish(now);
+        };
+        update(1000,SceneSources::All);update(1100,SceneSources::All);
+        assert(bridge.outputCount==3);
+        const auto id=bridge.output[1].sourceId;assert(bridge.fixture(id));
+        // Do not wait for a new snapshot to drop equipped and bank-only lights.
+        scene.count=0;update(1116,SceneSources::WorldFixtures);
+        assert(bridge.outputCount==1&&bridge.output[0].sourceId==id&&bridge.suppressedCount==2);
+        scene.count=2;update(1132,SceneSources::WorldFixtures);
+        assert(bridge.outputCount==1&&bridge.fixture(id)&&bridge.output[0].sourceId==id);
+        lamp.flags=NL::RootAnchor;lamp.reserved=0;
+        update(1148,SceneSources::WorldFixtures);
+        assert(!bridge.outputCount&&!bridge.fixture(id));
+        // A cold start in a capped preset needs no previous equipment frame.
+        bridge.reset();bridge.attachedShadows=false;
+        lamp.flags=NL::RootAnchor|NL::WorldFixture;lamp.reserved=1;
+        update(1200,SceneSources::WorldFixtures);update(1300,SceneSources::WorldFixtures);
+        assert(bridge.count==1&&bridge.outputCount==1&&bridge.fixture(bridge.output[0].sourceId));
+    }
     {Tracker proof;proof.count=1;auto& entry=proof.entries[0];entry.id=42;entry.nativeId=0xfea0000000000001ull;entry.fixtureTag=2;entry.flags=NorthlightLocalLights::CastShadow;
         assert(proof.fixture(0xfec000000000002aull)==&entry);
         assert(!proof.fixture(42)&&!proof.fixture(0xfea000000000002aull)&&!proof.fixture(0xfec000000000002bull));

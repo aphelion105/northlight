@@ -27,6 +27,8 @@ with tempfile.TemporaryDirectory(prefix='northlight-equipment-') as tmp:
 
 renderer = source_text(fp.src('renderer.cpp'))
 world = source_text(fp.src('world_renderer.h'))
+assert 'NorthlightNativeLights::requested.store(enabled&&world&&world->sceneLightsOn(),' in renderer
+assert 'if(sceneLightsOn()&&active)NorthlightNativeLights::frame(' in world
 assert 'const bool terrainLights=extraTerrain||contains(kTerrainVS,h);' in renderer
 assert 'const bool receiver=m2ShaderFamily(h)==3||world->recognizesWmo(*out)||terrainLights;' in renderer
 assert 'world->registerNativePointShader(*out,receiver?words.data():nullptr,receiver?words.size():0,m2ShaderFamily(h)==3,extraTerrain);' in renderer

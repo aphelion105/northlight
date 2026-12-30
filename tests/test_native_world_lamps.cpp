@@ -4,6 +4,7 @@
 #include "point_light_shadow.h"
 #include "native_fixture_shadow.h"
 #include <cstdlib>
+#include <filesystem>
 #include <new>
 
 static std::size_t allocations=0;
@@ -84,14 +85,17 @@ int main(int argc,char** argv){
     nativeShellOwnership();
     if(argc==3&&!std::strcmp(argv[1],"--invalid-catalog")){assert(!NorthlightNativeFixtures::load(argv[2]));return 0;}
     translatedProof();
-    assert(argc==6);const Bytes blob=readBytes(argv[1]);const bool dalaran=std::strstr(argv[1],"dalaran")!=nullptr,noPlacement=!std::strcmp(argv[3],"-");
+    assert(argc==6);const Bytes blob=readBytes(argv[1]);
+    // The checkout or output directory may itself be named after a lamp.
+    const auto modelName=std::filesystem::path(argv[1]).filename().string();
+    const bool dalaran=modelName.find("dalaran")!=std::string::npos,noPlacement=!std::strcmp(argv[3],"-");
     const auto catalog=NorthlightNativeFixtures::load(argv[2]);assert(catalog);
     std::vector<NorthlightLocalLights::Light> fixed,effective;
     if(std::strcmp(argv[3],"-"))assert(NorthlightLocalLights::readFile(argv[3],fixed));
     auto records=std::make_shared<NorthlightLightAttachments::Records>();
     if(std::strcmp(argv[4],"-"))assert(NorthlightLightAttachments::readFile(argv[4],*records));
     auto fixture=std::make_unique<Fixture>(blob);auto& f=*fixture;f.reader.fixtures(catalog);f.add(0,dalaran?3:0);
-    if(std::strstr(argv[1],"noomni")){
+    if(modelName.find("noomni")!=std::string::npos){
         // Exact live failure: the loader relocates a shared constant timestamp
         // table repeatedly, but never needs it to evaluate a single value.
         const auto& asset=f.memory.object(f.data);const auto light=get<unsigned>(asset,268);
@@ -160,7 +164,7 @@ int main(int argc,char** argv){
         {Fixture negative(blob);negative.reader.fixtures(catalog);negative.add(NorthlightEquipmentLights::MaxDistance+20,dalaran?3:0);negative.update();assert(!negative.output.count);}
         {Bytes changed=blob;const auto at=get<unsigned>(changed,268);put<std::uint16_t>(changed,at+76,2);Fixture negative(changed);negative.reader.fixtures(catalog);negative.add(0,dalaran?3:0);negative.update();assert(!negative.output.count);}
 #ifdef _WIN32
-        if(std::strstr(argv[1],"lamppost")){
+        if(modelName.find("lamppost")!=std::string::npos){
             Fixture baseline(blob),qualified(blob);qualified.reader.fixtures(catalog);
             for(unsigned i=0;i<128;++i){baseline.add(float(i%16)*2,3);qualified.add(float(i%16)*2,3);}
             baseline.memory.system=qualified.memory.system=true;for(unsigned i=0;i<4;++i){baseline.update();qualified.update();}

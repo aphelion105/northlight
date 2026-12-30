@@ -109,8 +109,8 @@ int main(){
         for(unsigned now=356;now<=548;now+=16)slots=tracker.update(&distant,1,camera,16,now,&view,8);
         for(const auto& slot:slots)assert(slot.index<0);
     }
-    {   // Turning the camera away keeps an off-screen lamp's slot, cube and gain for a while: turning back needs no
-        // cold redraw or fade-in, so its shadow does not vanish. A long absence or a slot shortage still frees it.
+    {   // Turning back needs full gain on the first successful draw, even
+        // if the renderer discarded dynamic faces while the lamp was hidden.
         SelectionTracker tracker;Light front=lamp(7,10),behind=lamp(7,-10);
         std::array<SelectionTracker::Slot,MaxLights> slots{};
         for(uint32_t now=100;now<=400;now+=16)slots=tracker.update(&front,1,camera,4,now,&view);
@@ -118,6 +118,7 @@ int main(){
         for(uint32_t now=416;now<=1400;now+=16){
             slots=tracker.update(&behind,1,camera,4,now,&view);
             assert(slots[0].index==0&&slots[0].gain==1&&tracker.entries[0].id==7);
+            tracker.defer(0);
         }
         slots=tracker.update(&front,1,camera,4,1416,&view);
         assert(slots[0].index==0&&slots[0].gain==1);
