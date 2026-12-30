@@ -134,7 +134,7 @@ def contact_frame(label, **options):
     settings.update(options)
     frame, log = run(3, **settings)
     route = 'WORLDLIGHTING entry=' if settings.get('catalogue_lamps') else 'STATICSUN active'
-    assert any(route in line and f"contacts={settings.get('contact_shadows', 0)}" in line
+    assert any(route in line and f"contacts={settings.get('contact_shadows', 1)}" in line
                for line in log.splitlines()), log[-1500:]
     assert frame[130][160] != frame[130][140], 'missing upright'
     crop = bytes(c for row in frame[100:170] for pixel in row[110:210] for c in pixel[2::-1])
@@ -149,11 +149,14 @@ def contact_frame(label, **options):
 
 
 for route, lamps in [('fallback', 0), ('primary', 1)]:
-    base, contact_base = contact_frame(route, catalogue_lamps=lamps)
+    # The shipped Quality preset must match an explicit opt-in on both routes.
+    _, default_frame = contact_frame(route+'-default', catalogue_lamps=lamps)
+    base, contact_base = contact_frame(route, catalogue_lamps=lamps, contact_shadows=0)
     repeat, disabled = contact_frame(route+'-repeat', catalogue_lamps=lamps, contact_shadows=0)
     assert contact_base == disabled
     noise = max(abs(a-b) for a, b in zip(base, repeat))
     enabled, shaded = contact_frame(route+'-enabled', catalogue_lamps=lamps, contact_shadows=1)
+    assert default_frame == shaded
     assert base[0] - enabled[0] > noise, (route, base, enabled, noise)
     assert max(abs(a-b) for a, b in zip(base[1:], enabled[1:])) <= noise, (route, base, enabled)
 
