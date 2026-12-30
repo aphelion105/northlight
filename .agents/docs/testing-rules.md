@@ -3,7 +3,7 @@
 Routine: `python scripts/run_tests.py --agent --discard-passed <pattern|--suite NAME>`
 
 ### Selection & Suites
-- Target changes first: `python scripts/affected_tests.py --run` (or `--why`), a pattern (`test_<pat>*`), or `--suite NAME`. Run the full suite once at the end.
+- Target changes first: `python scripts/affected_tests.py --run`, a pattern (`test_<pat>*`), or `--suite NAME`. Run the full suite once at the end if needed.
 - `validate_*.py` and `verify_*.py` run only when named explicitly.
 - Suites (see `tests/suites.json` for descriptions):
   - No-GPU: `source`, `architecture`, `cpu-bounds`, `cpu-materials`, `hdr-smoke`, `packaging`, `x64-clients`
