@@ -41,7 +41,9 @@ inline Decision decide(const Input& in,const NorthlightQuality::ShadowMapReuse& 
     d.pull=in.farCascade&&(aligned||NorthlightQuality::pullFar(in.nearInterval,d.interval,in.shadowPasses,reuse,in.nearRenderedFresh));
     const bool actorLost=!in.farCascade&&!d.splitNear&&in.actorSkipLost;
     d.action=NorthlightQuality::cascadeAction(reuse,d.interval,in.shadowPasses,!in.reasonPending&&in.keyValid&&!d.pull&&!actorLost&&!in.fading,in.diagnostic,in.replaysComplete);
-    d.environmentReuse=d.splitNear&&d.action!=NorthlightQuality::CascadeAction::Render;
+    // A cut can skip the model capture. Keep the entire last union and its
+    // paired actor map until there are poses to draw over the environment.
+    d.environmentReuse=d.splitNear&&in.replaysComplete&&d.action!=NorthlightQuality::CascadeAction::Render;
     return d;
 }
 // A static dirty set may be spread over StaticCacheSlices bands only on the single-frame-safe path.

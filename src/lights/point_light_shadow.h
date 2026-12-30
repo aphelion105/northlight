@@ -325,7 +325,8 @@ struct SelectionTracker {
             return std::max({l.diffuse[0],l.diffuse[1],l.diffuse[2]})>=.005f&&visible(l,&lastView);
         return false;
     }
-    void defer(unsigned slot){entries[slot].gain=0;}
+    // Missing a draw while hidden cannot expose an unshadowed receiver.
+    void defer(unsigned slot){if(!entries[slot].hidden)entries[slot].gain=0;}
     std::array<Slot,MaxLights> update(const NorthlightLocalLights::Light* lights,size_t count,const float* camera,
                                     unsigned limit,uint32_t now,const NorthlightLocalLightScissor::View* view=nullptr,float maxCameraDistance=48,
                                     const NorthlightLocalLightScissor::Rect* projected=nullptr){

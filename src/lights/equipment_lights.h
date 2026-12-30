@@ -12,6 +12,7 @@
 #endif
 
 namespace NorthlightEquipmentLights {
+enum class SceneSources { WorldFixtures, All };
 inline constexpr unsigned Capacity=NorthlightLocalLightSelection::Capacity,MemoBanks=64,MaxReadsPerFrame=64,BackgroundReads=32;
 inline constexpr float LifeSeconds=.25f,FadeSeconds=.10f,MaxRadius=NorthlightLocalLights::NativeMaxRadius,MaxDistance=NorthlightLocalLightSelection::VisibilityEnd+MaxRadius;
 inline constexpr unsigned FreshMilliseconds=100;
@@ -394,17 +395,20 @@ struct Tracker {
         if(indexed)bins.insert(at,n.position);
         return &entries[at];
     }
-    void observeScene(const NorthlightNativeLights::Snapshot& scene,std::uint32_t now,const std::vector<NorthlightLocalLights::Light>& fixed,const float* camera,const uint64_t* claimed=nullptr,unsigned claimedCount=0,const StaticLightIndex* fixedIndex=nullptr){
+    void observeScene(const NorthlightNativeLights::Snapshot& scene,std::uint32_t now,const std::vector<NorthlightLocalLights::Light>& fixed,const float* camera,const uint64_t* claimed=nullptr,unsigned claimedCount=0,const StaticLightIndex* fixedIndex=nullptr,SceneSources sources=SceneSources::All){
         bins.ready=false;
+        const bool fixturesOnly=sources==SceneSources::WorldFixtures;
         const auto owned=[&](uint64_t id){return claimed&&std::binary_search(claimed,claimed+claimedCount,id);};
-        for(unsigned i=0;i<count;++i)if(entries[i].nativeId&&owned(entries[i].nativeId)){
+        // A live preset change must retire held and anonymous lights even if
+        // this snapshot is missing. Keep the fixture's ID, fade and cube slot.
+        for(unsigned i=0;i<count;++i)if((fixturesOnly&&!entries[i].fixtureTag)||(entries[i].nativeId&&owned(entries[i].nativeId))){
             entries[i].seen=now-unsigned(LifeSeconds*1000);entries[i].gain=0;
         }
         if(!scene.valid||!NorthlightNativeLights::wellFormed(scene))return;
         // Draw banks have no identity and may contain the previous animated
         // hue. Adopt only an unambiguous scene source with the same position
         // and denominator; colour must not leave a second 250 ms light behind.
-        for(unsigned i=0;i<count;++i)if(!entries[i].nativeId){
+        if(!fixturesOnly)for(unsigned i=0;i<count;++i)if(!entries[i].nativeId){
             const auto& source=entries[i].source;const NorthlightNativeLights::Point* match=nullptr;bool ambiguous=false;
             for(unsigned j=0;j<scene.count;++j){const auto& point=scene.lights[j];
                 if(!positionAndAttenuation(source,point.position,point.attenuation))continue;
@@ -420,11 +424,13 @@ struct Tracker {
             const auto p=std::find_if(scene.lights.begin(),end,[&](const auto& light){return light.id==entries[i].nativeId;});
             // The bounded reader reports observations, not deletions. A fresh
             // draw can sustain this identity through an omitted scene sample.
-            if(owned(entries[i].nativeId)||(p!=end&&std::max({p->color[0],p->color[1],p->color[2]})<.01f)){
+            if(owned(entries[i].nativeId)||(p!=end&&((fixturesOnly&&!(p->flags&NorthlightNativeLights::WorldFixture))||
+                std::max({p->color[0],p->color[1],p->color[2]})<.01f))){
                 entries[i].seen=now-unsigned(LifeSeconds*1000);entries[i].gain=0;
             }
         }
         for(unsigned i=0;i<scene.count;++i){const auto& p=scene.lights[i];
+            if(fixturesOnly&&!(p.flags&NorthlightNativeLights::WorldFixture))continue;
             if(owned(p.id))continue;
             if(std::max({p.color[0],p.color[1],p.color[2]})<.01f||p.attenuation[0]+p.attenuation[1]+p.attenuation[2]<.001f||distance2(p.position,camera)>MaxDistance*MaxDistance)continue;
             Native n;std::copy_n(p.position,3,n.position);std::copy_n(p.color,3,n.color);std::copy_n(p.attenuation,3,n.attenuation);

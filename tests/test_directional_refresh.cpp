@@ -37,6 +37,11 @@ int main(){
     {Input in;in.actorShadows=true;in.nearInterval=2;in.keyValid=true;in.shadowPasses=11;
         const auto r=fresh(10);
         auto d=decide(in,r,[]{return true;});assert(d.splitNear&&d.action==CascadeAction::Reuse&&d.environmentReuse);
+        in.replaysComplete=false;
+        d=decide(in,r,[]{return true;});assert(d.action==CascadeAction::Reuse&&!d.environmentReuse);
+        in.reasonPending=true;
+        d=decide(in,r,[]{return true;});assert(d.action==CascadeAction::Defer&&!d.environmentReuse);
+        in.reasonPending=false;in.replaysComplete=true;
         in.actorSkipLost=true;d=decide(in,r,[]{return true;});assert(d.environmentReuse);
         in.nearInterval=1;d=decide(in,r,[]{return true;});assert(!d.splitNear&&d.action==CascadeAction::Render&&!d.environmentReuse);}
     // Slice banding: only a partial, non-diagnostic, unverified redraw with more than one slice.

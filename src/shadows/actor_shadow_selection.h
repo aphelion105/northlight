@@ -804,6 +804,9 @@ inline Result choose(std::vector<Draw>& draws,Scratch& scratch,std::size_t budge
         if(la!=lb)return la;
         if(la&&a.distanceSquared!=b.distanceSquared)return a.distanceSquared<b.distanceSquared;
         if(a.known&&a.rank!=b.rank)return a.rank<b.rank;
+        // A draw-order tie can swap the last shadow every frame, especially
+        // for unlocated groups without history. Keep radius-off replay order.
+        if(radiusOn&&tuning.stableIdentity&&a.key!=b.key)return a.key<b.key;
         return a.first<b.first;});
     const std::size_t reserve=allKept?0:std::min(budget,history.reserved(tuning.reserveAge));
     // With the rate limit, unknown and inner-cut actors are charged before the

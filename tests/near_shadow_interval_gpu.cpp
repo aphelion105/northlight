@@ -282,11 +282,42 @@ struct WorldScreenEffectsTest {
   for(unsigned s=0;s<16;++s)d->SetTexture(s,nullptr);drop(read);drop(resolved);drop(target);drop(mask);drop(scene);drop(depth);
   std::printf("INTERIOR_SHADOW_PASS openSun=1 roofBehindCamera=1 aperture=1 actorShadow=1 bakedPreserved=1 unavailableFallback=1 staleDaylightRejected=1 hdr=%u msaa=%u\n",unsigned(hdr),msaa);
  }
+ static void cameraCuts(IDirect3DDevice9* d,IDirect3DTexture9* depth,IDirect3DSurface9* target){
+  for(unsigned detail:{0u,1u}){
+   WorldRenderer w(d);setup(w,2,detail);
+   auto draw=[&]{
+    must(d->BeginScene());
+    const bool ok=w.render(target,depth,64,64,D3DFMT_A8R8G8B8,1,1000,0,1,0,nullptr,nullptr);
+    must(d->EndScene());assert(ok);
+   };
+   for(unsigned step=0;step<4;++step){
+    w.context.camera[0]=w.context.inverseView[12]=w.context.view[12]=0;
+    pose(w,step%2?1.f:0.f);draw();
+    assert(w.nearShadow[0].valid);
+    const auto nearMap=image(d,w.directionalMaps.current(0).surface);
+    const auto actor=detail?image(d,w.actorMaps.depth(0).surface):std::vector<float>{};
+    assert(detail?w.actorValid[0]&&w.actorCasterCount[0]:w.cascadeHasReplays[0]);
+    // Alternate cuts and fresh poses. Exercise both an in-interval reuse
+    // and a deferred refresh after the camera leaves the cached volume.
+    w.replays.clear();w.captureMode=WorldRenderer::CaptureUndecided;
+    w.previousCaptureView=true;w.previousCaptureForward[2]=-1;
+    w.lastCaptureSkipped=false;w.lastRenderDebug=0;
+    if(step%2){w.context.camera[0]=w.context.inverseView[12]=50.f;w.context.view[12]=-50.f;}
+    assert(w.modelCaptureSkipped());
+    draw();
+    assert(image(d,w.directionalMaps.current(0).surface)==nearMap);
+    if(detail)assert(w.actorValid[0]&&image(d,w.actorMaps.depth(0).surface)==actor);
+    else assert(w.cascadeHasReplays[0]);
+   }
+  }
+  std::puts("NEAR_CAMERA_CUT_PASS completeUnion=1 actorDetail=both");
+ }
  static void run(IDirect3DDevice9* d){
   IDirect3DTexture9* depth=nullptr;IDirect3DSurface9* target=nullptr;must(d->CreateTexture(64,64,1,0,D3DFMT_R32F,D3DPOOL_MANAGED,&depth,nullptr));D3DLOCKED_RECT lock{};must(depth->LockRect(0,&lock,nullptr,0));for(unsigned y=0;y<64;++y)for(unsigned x=0;x<64;++x)reinterpret_cast<float*>(static_cast<char*>(lock.pBits)+y*lock.Pitch)[x]=.5f;must(depth->UnlockRect(0));
   must(d->CreateRenderTarget(64,64,D3DFMT_A8R8G8B8,D3DMULTISAMPLE_NONE,0,FALSE,&target,nullptr));unsigned cases=0,reuses=0,changes=0;
   boundsDemand(d,depth,target);
   flightCoverage(d,depth,target);
+  cameraCuts(d,depth,target);
   for(unsigned msaa:{0u,2u})for(bool hdr:{false,true})interiorDaylight(d,msaa,hdr);
   for(unsigned detail:{0u,1u})for(unsigned interval:{2u,4u,16u}){
    auto reference=std::make_unique<WorldRenderer>(d),retained=std::make_unique<WorldRenderer>(d);setup(*reference,1,detail);setup(*retained,interval,detail);std::vector<float> previous;

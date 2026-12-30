@@ -412,6 +412,21 @@ void unknown(){
 // the bytes INSIDE the radius exceed it.
 void quota(){
     Tuning t;t.stationary=false;History h;Scratch sc;const float pivot[3]={0,0,0},eye[3]={-6,0,4};
+    // Unknown-distance groups have no position history. Reversing submission
+    // order must not switch which shadow fits in a capped preset.
+    for(unsigned limit:{8u,16u}){
+        History history;const Radius radius{limit==8?20.f:35.f,eye,true,true};
+        const std::size_t mib=1024u*1024u,bytes=(limit/2+1)*mib;
+        std::vector<Draw> draws(2);
+        for(unsigned frame=0;frame<8;++frame){
+            for(unsigned i=0;i<2;++i){
+                auto& d=draws[i];d.group=i;d.index=i;d.bytes=bytes;d.known=false;d.key=100+(i^(frame&1));
+            }
+            const auto stats=choose(draws,sc,limit*mib,history,false,pivot,t,&radius);
+            assert(stats.unknown==2&&stats.keptBytes==bytes);
+            for(const auto& d:draws)assert(d.keep==(d.key==100));
+        }
+    }
     auto frame=[&](float farX,float yards,std::size_t budget,bool decide){std::vector<Draw> d;
         auto add=[&](unsigned group,std::uint64_t key,float x,std::size_t bytes){Draw w;w.index=d.size();w.group=group;w.bytes=bytes;w.known=true;w.bone=NAN;w.key=key;w.at[0]=x;w.at[1]=5;w.distanceSquared=x*x+25;w.hasRoot=true;std::memcpy(w.root,w.at,sizeof w.root);d.push_back(w);};
         add(0,10,0,40);add(1,20,5,40);add(2,30,farX,40); /* off the ray */

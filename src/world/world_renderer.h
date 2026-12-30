@@ -2882,7 +2882,10 @@ public:
     unsigned aoQuality()const{return quality.aoQuality;}
     float aoStrength()const{return NorthlightEffectRegisters::contactStrength(quality.aoStrength);}
     float aoRadius()const{return NorthlightEffectRegisters::contactRadius(quality.aoRadius);}
-    bool equipmentLightsOn()const{return pipelineActive&&quality.localLights&&(menuDomain||quality.equipmentLights!=0)&&quality.localLightLimit!=0;}
+    // Server-spawned world lamps have no static placement. Their scene
+    // observations belong to local lighting even with equipment disabled.
+    bool sceneLightsOn()const{return pipelineActive&&quality.localLights&&quality.localLightLimit;}
+    bool equipmentLightsOn()const{return sceneLightsOn()&&(menuDomain||quality.equipmentLights);}
     NorthlightParticleLights::Frame& particleFrame(){return particleLights;}
     bool particleProbeBudgetSpent()const{return particleLights.probeBudgetSpent()&&active&&particleMap==active->map;}
     bool particleContext(float* inverseView,float* camera,float* projectionOut){
@@ -5193,7 +5196,7 @@ public:
         DirectionalPassResult directionalResult;
         shadowReplayIndices.begin(frames);
         nativeSceneFrame.clear();
-        if(menuDomain)nativeSceneFrame=menuLights;else if(equipmentLightsOn()&&active)NorthlightNativeLights::frame(active->map.c_str(),context.camera,nativeSceneFrame);
+        if(menuDomain)nativeSceneFrame=menuLights;else if(sceneLightsOn()&&active)NorthlightNativeLights::frame(active->map.c_str(),context.camera,nativeSceneFrame);
         bool jobs=false;
         auto atmosphereJob=[&]{atmosphereWork(atmosphere,nearZ,w,h,debug);};
         JobJoin atmosphereJoin{replayJobs_,atmosphereDone};

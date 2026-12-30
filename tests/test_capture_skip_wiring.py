@@ -38,7 +38,7 @@ for needle,what in [('if(replayShadows)selectShadowReplays();','selection histor
                     ('if(directionalShadows&&replayShadows){auto proofs','static dedup proofs require the selected directional provider'),
                     ('if(directionalReplayBounds)pointCalculateReplayBounds();','directional bounds cache resume cursors'),
                     ('renderPointShadows(atmosphere.lights,replaysComplete,actorShadows,rendererFrame,directionalResult.directionalShadowTime,profile)','point cube schedule'),
-                    ('if(!environmentReuse){if(splitNear||captureMode==CaptureFresh||!actorShadows)reuse.commit(interval,shadowPasses,matrices[cascade]);else captureDemand=true;}','cascade commit')]:
+                    ('if(!environmentReuse){if(captureMode==CaptureFresh||!actorShadows)reuse.commit(interval,shadowPasses,matrices[cascade]);else captureDemand=true;}','cascade commit')]:
     once(render,needle,what)
 assert render.count('selectShadowReplays(')==1 and w.count('selectShadowReplays()')==1,'selection runs only from render'
 assert ex.count('finishShadowFate();')==1 and 'finishShadowFate' not in w,'fate frame closes only inside the (gated) selection'
