@@ -694,6 +694,18 @@ each static probe ray hits. The CPU does the rest of the solve, and every ray th
 card can't answer in time or with certainty. It stays opt-in: unset the variable,
 or set it to `0`, to force the CPU.
 
+The layer reads the variable when the game creates its Vulkan device, so set it before
+launch, in the game folder:
+
+```powershell
+$env:NORTHLIGHT_VKLAYER_GI_RAY_QUERY='1'
+.\WowClient64.exe -vulkan
+```
+
+With GI on, `northlight.vulkan.log` shows `GIRAYQUERY available` when the card supports it
+and `GIRAYLIT` once its answers light a frame. No `GIRAYQUERY` line, or `off: not requested`,
+means the game didn't get the variable.
+
 A batch holds 392 (`ProbeBatchMinimum`) to 512 probes. With fewer left to trace in
 a pass, they go to the CPU and no index is built. Solve time saved per batch in
 `test_vklayer_probe_first_hit_gpu.py` (RTX 3080, 48 rays, 3 bounces, seven recorded

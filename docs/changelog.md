@@ -15,6 +15,10 @@ Keep published anchors intact. The 0.4.1 commit history is a one-time snapshot. 
 
 <a name="unreleased"></a>
 
+## Unreleased
+
+- `[A]` **Optional ray tracing for bounced light.** Graphics cards with ray query support can take over part of the bounced light calculation, so lighting for a new area finishes sooner. The picture is meant to look the same. It is off by default. Set the environment variable `NORTHLIGHT_VKLAYER_GI_RAY_QUERY=1` before you start the game. See [ray-query probe GI](x64-vulkan-layer.md#ray-query-probe-gi). `Vulkan layer`
+
 <a name="041--tideglass-020-2026-11-29"></a>
 <a name="original-041-release"></a>
 
