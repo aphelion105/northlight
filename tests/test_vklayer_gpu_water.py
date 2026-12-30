@@ -17,6 +17,7 @@ from vklayer_water_split_gpu import check_water_split  # noqa: E402
 from vklayer_tideglass_gpu import (check_tideglass_actor_reflections, check_tideglass_budget, check_tideglass_caustic_bounce, check_tideglass_caustic_clouds, check_tideglass_caustics, check_tideglass_ground, check_tideglass_hidden_water, check_tideglass_liquids, check_tideglass_magma, check_tideglass_reflected_fog_clouds, check_tideglass_reflection_sampling, check_tideglass_reflection_scenery,
                                    check_tideglass_reflection_sources, check_tideglass_ripples, check_tideglass_ship_reflections, check_tideglass_slime,
                                     check_tideglass_immersion, check_tideglass_puddles, check_tideglass_surface_controls, check_tideglass_surface_light, check_tideglass_underwater, check_tideglass_wetness, write_liquids)  # noqa: E402
+from vklayer_tideglass_shore_gpu import check_tideglass_shoreline  # noqa: E402
 
 def water_snapshot_frame(scene, enabled, view=None):
     return run(3, directory=fixture_dir, water_scene=scene, water_view=view,
@@ -416,6 +417,7 @@ with ThreadPoolExecutor(max_workers=5) as checks:
     for check in pending:
         check.result()
 
+check_tideglass_shoreline(run_parallel, write_world_geometry, fixture_dir, out / 'tideglass-shoreline')
 check_tideglass_budget(run_parallel, write_world_geometry, fixture_dir, out / 'tideglass-budget')
 check_tideglass_hidden_water(run_parallel, fixture_dir, out / 'tideglass-hidden')
 

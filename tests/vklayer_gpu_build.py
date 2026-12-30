@@ -74,6 +74,12 @@ _setup_commands = [
     ([_glslang, '-V', '--target-env', 'vulkan1.0', '-DNORTHLIGHT_TEST_INDIRECT_ACTOR=1',
       '-DNORTHLIGHT_TEST_SHADOW_ACTOR=1', '-o', str(shaders / 'actor-shadow.vert.spv'),
       str(fp.TESTS / 'vklayer_quad.vert')], None, True),
+    ([_glslang, '-V', '-g', '--target-env', 'vulkan1.2', '-o', str(shaders / 'shore_terrain.vert.spv'),
+      str(fp.TESTS / 'vklayer_shore_world.vert')], None, True),
+    ([_glslang, '-V', '--target-env', 'vulkan1.1', '-o', str(shaders / 'shore_world.vert.spv'),
+      str(fp.TESTS / 'vklayer_shore_world.vert')], None, True),
+    ([_glslang, '-V', '--target-env', 'vulkan1.0', '-o', str(shaders / 'shore_actor.vert.spv'),
+      str(fp.TESTS / 'vklayer_shore_world.vert')], None, True),
 ]
 with ThreadPoolExecutor(max_workers=min(len(compiles) + len(_setup_commands), os.cpu_count() or 4)) as pool:
     builds = [pool.submit(fp.build_fixture, cmd) for cmd in compiles.values()]
@@ -114,4 +120,8 @@ with ThreadPoolExecutor(max_workers=min(len(compiles) + len(_setup_commands), os
                                       'record 5566778899aabbccddeeff0011223344 pixel ps_3_0 SpellFogStockFallback.spv\n'
                                       'name Combiners_Mod:0\n'
                                       'record 66778899aabbccddeeff001122334455 pixel ps_3_0 SpellFogInstalledStock.spv\n'
-                                      'name Combiners_Mod:0\n', encoding='ascii')
+                                      'name Combiners_Mod:0\n'
+                                      'record 778899aabbccddeeff00112233445566 vertex vs_3_0 shore_terrain.vert.spv\n'
+                                      'name Terrain:0\n'
+                                      'record 8899aabbccddeeff0011223344556677 vertex vs_3_0 shore_actor.vert.spv\n'
+                                      'name Diffuse_T1:3\n', encoding='ascii')

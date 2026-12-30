@@ -215,13 +215,13 @@ const MaterialRelief nl = MaterialRelief(
     (generated / 'StockMaterialRelief.glsl').write_text(adapted, encoding='utf-8')
 
 
-def compile_hlsl_fragment(tool, generated, shader, source, entry, output_type, swizzle=''):
+def compile_hlsl_fragment(tool, generated, shader, source, entry, output_type, swizzle='', defines=()):
     wrapper = (source + f'\n{output_type} main([[vk::location(0)]] float2 uv : TEXCOORD0) : SV_Target0 {{ '
                f'return {entry}(uv){swizzle}; }}\n')
     _submit_shader(
         _run_glslang,
         [str(tool), '--stdin', '-D', '-V', '-S', 'frag', '-e', 'main', '--hlsl-dx9-compatible',
-         '--target-env', 'vulkan1.2', '-Os', '--spirv-val', '--vn', shader + '_spv',
+         '--target-env', 'vulkan1.2', '-Os', '--spirv-val', *(d if d.startswith('-D') else f'-D{d}' for d in defines), '--vn', shader + '_spv',
          '-o', str(generated / (shader + '.h'))],
         entry,
         input=wrapper,
@@ -460,11 +460,12 @@ def compile_ao_variants(tool, generated):
         if source.count(declaration) != 1:
             raise SystemExit(f'effects.hlsl: AO {name} sampler layout changed')
         source = source.replace(declaration, f'[[vk::binding({layer_slot}, 0)]] sampler2D {name};')
-    # Standalone water coverage is a binary mask. Its depth test already ran
-    # when the layer replayed the native liquid draws.
+    # Standalone water coverage is a binary mask (or [0, 1] shoreline coverage when the AO shore view runs).
+    # Fully covered water (>= 0.995) is excluded from AO sampling and blur; exposed/partial sand uses opaque depth.
     source, water_count = re.subn(
         r'bool IsWater\(float2 uv,float depth\) \{.*?\n\}',
-        'bool IsWater(float2 uv,float depth) { return tex2Dlod(WaterMask,float4(uv,0,0)).r > .5; }',
+        'float WaterCoverage(float2 uv) { return saturate(tex2Dlod(WaterMask,float4(uv,0,0)).r); }\n'
+        'bool IsWater(float2 uv,float depth) { return WaterCoverage(uv) >= 0.995; }',
         source, flags=re.DOTALL)
     if water_count != 1:
         raise SystemExit('effects.hlsl: AO water predicate changed')
@@ -513,7 +514,16 @@ def compile_matched_ao_bloom(tool, generated, shared_source, actor_text, methods
              '#define EffectCoverageInfo float4(1, 0, 0, 0)\n', 'EffectCoverageInfo constant'),
             ('tex2Dlod(EffectCoverage,float4(uv,0,0)).rg', 'tex2Dlod(EffectCoverage,float4(uv,0,0)).aa',
              'blur coverage read'),
-            ('saturate(effect.r)', 'saturate(effect.a)', 'composite coverage weight')):
+            ('saturate(effect.r)', 'saturate(effect.a)', 'composite coverage weight'),
+            ('if (depth < SKY_DEPTH && !IsWater(uv,depth)) {',
+             'float waterCoverage = WaterCoverage(uv);\n    if (depth < SKY_DEPTH && waterCoverage < 0.995) {',
+             'composite water coverage gate'),
+            ('[branch] if (ad < SKY_DEPTH) {',
+             '[branch] if (ad < SKY_DEPTH && !IsWater(auv, ad)) {',
+             'composite upsample water guard'),
+            ('ambient = sumWeight > 0.00001 ? ambient / max(sumWeight, 0.00001)\n                                 : float4(0, 0, 0, 1);',
+             'ambient = sumWeight > 0.00001 ? ambient / max(sumWeight, 0.00001)\n                                 : float4(0, 0, 0, 1);\n    float exposed = 1.0 - waterCoverage;\n    ambient.a = lerp(1.0, ambient.a, exposed);\n    ambient.rgb *= exposed;',
+             'composite shoreline exposed weight')):
         source = replace_once(source, old, new, what)
 
     outputs = []
@@ -1167,11 +1177,11 @@ float3 viewPositionDistance(float2 uv,float z) {
     compile_hlsl_fragment(tool, generated, 'sky_cloud_light', volume, 'LayerSkyCloudLight', 'float4')
 
 
-def compile_tideglass_fragment(tool, generated, source, shader, stage="frag"):
+def compile_tideglass_fragment(tool, generated, source, shader, stage="frag", defines=()):
     _submit_shader(
         _run_glslang,
         [str(tool), '-D', '-V', '-S', stage, '-e', 'main', '--hlsl-dx9-compatible',
-         '--target-env', 'vulkan1.2', '-Os', '--spirv-val', '--vn', shader + '_spv',
+         '--target-env', 'vulkan1.2', '-Os', '--spirv-val', *(d if d.startswith('-D') else f'-D{d}' for d in defines), '--vn', shader + '_spv',
          '-o', str(generated / (shader + '.h')), str(source)],
         shader,
     )
@@ -1192,6 +1202,8 @@ def compile_tideglass(tool, generated):
     inputs += tuple(f'lava_bake_{material}_ps.hlsl' for material in magma_bakes)
     water = generated / 'tideglass'
     materialize((source / name for name in inputs), water)
+    (water / 'tideglass_shore_swash.hlsli').write_bytes(
+        (northlight_paths.SRC / 'vklayer' / 'tideglass_shore_swash.hlsli').read_bytes())
     for name in inputs:
         path = water / name
         data = path.read_text(encoding='utf-8').replace('cbuffer NorthlightRegisters : register(b0)',
@@ -1203,6 +1215,14 @@ def compile_tideglass(tool, generated):
             if data.count(point) != 1:
                 raise SystemExit('Tideglass: ship wake path input changed')
             data = data.replace(point, 'return nlRegisters[112 + b * kBoatTrailPoints + n];')
+            shore_foam_end = '        flow = FoamAxis(float2(-waves.toShore.y, waves.toShore.x)) * density;\n    }\n}\n#endif\n'
+            if data.count(shore_foam_end) != 1:
+                raise SystemExit('Tideglass: ShoreFoam anchor changed')
+            data = data.replace(shore_foam_end, shore_foam_end + '''
+#if defined(NORTHLIGHT_VKLAYER_SHORE_EDGE) && !defined(DEFERRED_SLIME)
+#include "tideglass_shore_swash.hlsli"
+#endif
+''')
         if name == 'underwater_surface.hlsli':
             native_level = 'float4 level = tex2Dlod(sWaterLevel, float4(0.5, 0.5, 0, 0));'
             if data.count(native_level) != 1:
@@ -1225,18 +1245,81 @@ float3 WithCaustics(float2 pixel,'''),
                 data = data.replace(text, replacement)
         if name == 'puddle_ps.hlsl':
             raw_depth = '    float rawDepth = SampleRawDepth(sDepth, pixel);'
-            if data.count(raw_depth) != 1:
-                raise SystemExit('Tideglass: puddle pixel input changed')
-            data = '''[[vk::binding(13, 0)]] sampler2D standaloneActorCoverage;
+            include_common = '#include "water_common.hlsli"'
+            puddle_world = '    float distance = length(view);'
+            puddle_refl = '            float3 scene = tex2Dlod(sSceneBefore, float4((at + .5) * cTexelGrid.xy, 0, 0)).rgb;'
+            puddle_bent = ('    float3 under = tex2Dlod(sSceneBefore, float4((clamp(bent, cViewportPx.xy, cViewportPx.xy + cViewportPx.zw - 1.0) +\n'
+                           '                                                   0.5) * cTexelGrid.xy, 0, 0)).rgb * (1.0 - kUnderPuddleDarkening);')
+            for anchor, what in ((raw_depth, 'pixel input'), (include_common, 'common include'),
+                                 (puddle_world, 'world position'), (puddle_refl, 'reflection sample'),
+                                 (puddle_bent, 'refraction sample')):
+                if data.count(anchor) != 1:
+                    raise SystemExit(f'Tideglass: puddle {what} changed')
+            data = '''[[vk::binding(12, 0)]] sampler2D standaloneTerrainCoverage;
+[[vk::binding(13, 0)]] sampler2D standaloneActorCoverage;
 [[vk::binding(14, 0)]] sampler2D standaloneLiquidCoverage;
 [[vk::binding(15, 0)]] sampler2D standaloneEffectCoverage;
-''' + data.replace(raw_depth, '''    const float4 covered = float4((pixel + .5) * cTexelGrid.xy, 0, 0);
+''' + data.replace(include_common, include_common + '''
+#ifdef NORTHLIGHT_VKLAYER_SHORE_EDGE
+bool ShoreContributesAtWorld(float4 covered, float3 world, float distance, float uncovered)
+{
+    if (nlRegisters[57].z <= 0.5 || uncovered <= 0.0 || distance >= kShoreSwashFadeEnd)
+        return false;
+    if (tex2Dlod(standaloneTerrainCoverage, covered).r >= 0.5)
+        return false;
+    ShoreSwashState swash;
+    if (!ReadShoreSwash(world.xy, world.z, swash))
+        return false;
+    float heightAbove = world.z - swash.waterHeight;
+    if (heightAbove < -0.02 || heightAbove > kShoreSwashMaxWetHeight)
+        return false;
+    float3 terrainNormal;
+    float weight = ShoreSurfaceWeight(world, swash.distanceFade, terrainNormal);
+    if (weight <= 0.0)
+        return false;
+    return swash.wetMemory * weight > 1.0e-4 ||
+           swash.coverage * weight > 1.0e-4 ||
+           swash.swashFoamLip * weight > 1.0e-4;
+}
+
+bool ShoreContributesAtPixel(float2 px)
+{
+    if (nlRegisters[57].z <= 0.5)
+        return false;
+    float4 covered = float4((px + 0.5) * cTexelGrid.xy, 0.0, 0.0);
+    float4 effect = tex2Dlod(standaloneEffectCoverage, covered);
+    float uncovered = 1.0 - saturate(max(max(effect.r, effect.g), max(effect.b, effect.a)));
+    if (tex2Dlod(standaloneActorCoverage, covered).r < 0.5 ||
+        tex2Dlod(standaloneLiquidCoverage, covered).r > 0.0 ||
+        uncovered <= 0.0)
+        return false;
+    float raw = SampleRawDepth(sDepth, px);
+    if (IsTrueSky(raw) || BeyondFarClip(raw))
+        return false;
+    float3 view = ViewPosition(px, ViewZ(raw));
+    return ShoreContributesAtWorld(covered, WorldPosition(view), length(view), uncovered);
+}
+#endif
+''').replace(raw_depth, '''    const float4 covered = float4((pixel + .5) * cTexelGrid.xy, 0, 0);
     const float4 effect = tex2Dlod(standaloneEffectCoverage, covered);
     // Rain streaks are in this mask too, so a see-through effect only fades the puddle behind it.
     const float uncovered = 1 - saturate(max(max(effect.r, effect.g), max(effect.b, effect.a)));
     if (tex2Dlod(standaloneActorCoverage, covered).r < .5 || tex2Dlod(standaloneLiquidCoverage, covered).r > 0 ||
         uncovered <= 0) discard;
-''' + raw_depth)
+''' + raw_depth).replace(puddle_world, puddle_world + '''
+#ifdef NORTHLIGHT_VKLAYER_SHORE_EDGE
+    if (ShoreContributesAtWorld(covered, world, distance, uncovered))
+        discard;
+#endif''').replace(puddle_refl, '''\
+#ifdef NORTHLIGHT_VKLAYER_SHORE_EDGE
+            if (ShoreContributesAtPixel(at)) return sky;
+#endif
+''' + puddle_refl).replace(puddle_bent, '''    float2 bentPx = clamp(bent, cViewportPx.xy, cViewportPx.xy + cViewportPx.zw - 1.0);
+#ifdef NORTHLIGHT_VKLAYER_SHORE_EDGE
+    if (ShoreContributesAtPixel(floor(bentPx)))
+        bentPx = pixel;
+#endif
+    float3 under = tex2Dlod(sSceneBefore, float4((bentPx + 0.5) * cTexelGrid.xy, 0, 0)).rgb * (1.0 - kUnderPuddleDarkening);''')
             for ground in ('color', 'lerp(color, wet, saturate(puddle))'):
                 painted = f'return float4({ground}, 1);'
                 if data.count(painted) != 1:
@@ -1248,7 +1331,8 @@ float3 WithCaustics(float2 pixel,'''),
     compile_tideglass_fragment(tool, generated, water / 'ripple_ps.hlsl', 'tideglass_ripple_step')
     compile_tideglass_fragment(tool, generated, water / 'contact_ps.hlsl', 'tideglass_contact_marks')
     compile_tideglass_fragment(tool, generated, water / 'contact_spread_ps.hlsl', 'tideglass_contact_spread')
-    compile_tideglass_fragment(tool, generated, water / 'puddle_ps.hlsl', 'tideglass_puddle')
+    compile_tideglass_fragment(tool, generated, water / 'puddle_ps.hlsl', 'tideglass_puddle',
+                               defines=('-DNORTHLIGHT_VKLAYER_SHORE_EDGE=1',))
     compile_tideglass_fragment(tool, generated, water / 'sky_memory_ps.hlsl', 'tideglass_sky_memory')
     compile_tideglass_fragment(tool, generated, water / 'sky_memory_extend_ps.hlsl', 'tideglass_sky_extend')
     for stage in ('vert', 'frag'):
@@ -1381,10 +1465,63 @@ float4 main(float4 raster : SV_Position) : SV_Target0
     seen = 'SeenThrough(refracted*sceneExposure, world, toCamera, bentThickness, distance, stock, light)'
     surface = before + entry + after
     for text, replacement in (
-            ('static float4 diffuseWater = 0;\n', 'static float4 diffuseWater = 0;\nstatic float4 causticWater = 0;\n'),
+            ('static float4 diffuseWater = 0;\n', '''\
+#if defined(NORTHLIGHT_VKLAYER_SHORE_EDGE) && !defined(DEFERRED_SLIME)
+struct WetShoreResult
+{
+    float weight;
+    float shown;
+    float foamLip;
+    float3 wetBase;
+};
+
+WetShoreResult EvaluateWetShore(float2 pixel, float2 uv, float thickness, float stockShown, float3 unbentScene)
+{
+    WetShoreResult r;
+    r.weight = 0.0;
+    r.shown = stockShown;
+    r.foamLip = 0.0;
+    r.wetBase = unbentScene;
+    if (nlRegisters[57].z <= 0.5)
+        return r;
+    float raw = SampleRawDepth(sOpaqueDepth, pixel);
+    if (BeyondFarClip(raw) || raw >= kSkyDepth)
+        return r;
+    // Free Vulkan composite bindings: slot 14 = opaque actor mask, slot 15 = opaque terrain mask (0.0 on hit, 1.0 clear).
+    if (tex2Dlod(sUnderwaterScene, float4(uv, 0.0, 0.0)).r < 0.5)
+        return r;
+    if (tex2Dlod(sUnderwaterThickness, float4(uv, 0.0, 0.0)).r >= 0.5)
+        return r;
+    float3 met = WorldPosition(ViewPosition(pixel, ViewZ(raw)));
+    float2 mapUv = RippleUv(met.xy);
+    float4 map = InsideRippleArea(mapUv) ? tex2Dlod(sSeabed, float4(mapUv, 0.0, 0.0)) : 0.0;
+    if (map.g <= 0.5 || met.z - map.r > kOnGround)
+        return r;
+    ShoreSwashState swash;
+    if (!ReadShoreSwash(met.xy, met.z, swash))
+        return r;
+    float3 terrainNormal;
+    float weight = ShoreSurfaceWeight(met, swash.distanceFade, terrainNormal);
+    if (weight <= 0.0)
+        return r;
+    r.weight = weight;
+    r.shown = lerp(stockShown, swash.coverage, weight);
+    r.foamLip = swash.swashFoamLip * weight;
+    r.wetBase = ShoreWetSandColor(unbentScene, met, terrainNormal, swash.wetMemory, raw);
+    return r;
+}
+#endif
+
+static float4 diffuseWater = 0;
+static float4 causticWater = 0;
+'''),
             ('    float3 refracted = Refracted(pixel, world, normal, thickness, surfaceDepth, bentThickness);\n',
              '''    float3 refracted = Refracted(pixel, world, normal, thickness, surfaceDepth, bentThickness);
     float3 gathered = 0;
+#if defined(NORTHLIGHT_VKLAYER_SHORE_EDGE) && !defined(DEFERRED_SLIME)
+    float3 shoreUnbent = tex2Dlod(sSceneBefore, float4(uv, 0.0, 0.0)).rgb;
+    WetShoreResult shoreEdge = EvaluateWetShore(pixel, uv, thickness, LiquidShown(pixel, thickness), shoreUnbent);
+#endif
 '''),
             ('        refracted = WithCaustics(refracted, world, toCamera, bentThickness, thickness, pixel);\n', '''    {
         gathered = (WithCaustics(refracted, world, toCamera, bentThickness, thickness, pixel) - refracted);
@@ -1398,21 +1535,44 @@ float4 main(float4 raster : SV_Position) : SV_Target0
             (f'    float3 underwater = {seen};\n', f'''    float3 underwater = {seen};
     float3 gatheredSeen = {seen.replace('refracted*', '(refracted + gathered)*')} - underwater;
 '''),
+            ('    // Resolve the shore fade before the filtered loops to stay within the SM3 register limit.\n    float shown = LiquidShown(pixel, thickness);\n', '''\
+#if defined(NORTHLIGHT_VKLAYER_SHORE_EDGE) && !defined(DEFERRED_SLIME)
+    float shown = shoreEdge.shown;
+#else
+    float shown = LiquidShown(pixel, thickness);
+#endif
+'''),
             ('    diffuseWater = float4(lerp(refracted, underwater * through, shown), 1);\n',
-             '''    diffuseWater = float4(lerp(refracted, underwater * through, shown), 1);
+             '''\
+#if defined(NORTHLIGHT_VKLAYER_SHORE_EDGE) && !defined(DEFERRED_SLIME)
+    float3 shoreBase = lerp(refracted, shoreEdge.wetBase, shoreEdge.weight);
+    float3 shoreLipLit = lerp(FoamLight(directVisibility) * foamColour, cFogColor.rgb, GameFog(surfaceDepth));
+    diffuseWater = float4(lerp(shoreBase, underwater * through, shown) * (1.0 - shoreEdge.foamLip), 1);
+    float beyond = openWater>.5 && cSkyLayout.x<1.5 && cGameFog.x<.5 ? DistanceFade(distance) : 0;
+    causticWater = float4(lerp(gathered * (1.0 - shoreEdge.weight), gatheredSeen * (through * (1 - beyond)), shown) * (1.0 - shoreEdge.foamLip), distance + bentThickness);
+#else
+    diffuseWater = float4(lerp(refracted, underwater * through, shown), 1);
     float beyond = openWater>.5 && cSkyLayout.x<1.5 && cGameFog.x<.5 ? DistanceFade(distance) : 0;
     causticWater = float4(lerp(gathered, gatheredSeen * (through * (1 - beyond)), shown), distance + bentThickness);
+#endif
+'''),
+            ('    float4 shaded = float4(lerp(refracted, color, shown), 1.0);\n', '''\
+#if defined(NORTHLIGHT_VKLAYER_SHORE_EDGE) && !defined(DEFERRED_SLIME)
+    float4 shaded = float4(lerp(lerp(shoreBase, color, shown), shoreLipLit, shoreEdge.foamLip), 1.0);
+#else
+    float4 shaded = float4(lerp(refracted, color, shown), 1.0);
+#endif
 '''),
             ('float4 diffuse : SV_Target1; };', 'float4 diffuse : SV_Target1; float4 caustics : SV_Target2; };'),
             ('    result.diffuse = diffuseWater;\n', '    result.diffuse = diffuseWater;\n    result.caustics = causticWater;\n')):
         if surface.count(text) != 1:
-            raise SystemExit('Tideglass: surface caustics changed')
+            raise SystemExit(f'Tideglass: surface caustics changed ({text!r}, count={surface.count(text)})')
         surface = surface.replace(text, replacement)
     for shader, variant in (('tideglass_surface_composite', ''),
                             ('tideglass_surface_composite_fine', '#define FINE_HIGHLIGHTS 1\n')):
         wrapper = water / (shader + '.hlsl')
         wrapper.write_text(variant + surface, encoding='utf-8')
-        compile_tideglass_fragment(tool, generated, wrapper, shader)
+        compile_tideglass_fragment(tool, generated, wrapper, shader, defines=('-DNORTHLIGHT_VKLAYER_SHORE_EDGE=1',))
     for shader, variant in (('tideglass_slime_composite', ''),
                             ('tideglass_slime_composite_fine', '#define FINE_HIGHLIGHTS 1\n')):
         wrapper = water / (shader + '.hlsl')
@@ -1472,6 +1632,8 @@ float4 main(float4 raster : SV_Position) : SV_Target0
                  northlight_paths.SRC / 'vklayer' / 'tideglass_cloud_reach.hlsli',
                  northlight_paths.SRC / 'vklayer' / 'tideglass_caustics.hlsl',
                  northlight_paths.SRC / 'vklayer' / 'tideglass_caustic_bounce.hlsl',
+                 northlight_paths.SRC / 'vklayer' / 'tideglass_shore_swash.hlsl',
+                 northlight_paths.SRC / 'vklayer' / 'tideglass_shore_ao_coverage.hlsl',
                  northlight_paths.SRC / 'vklayer' / 'tideglass_reflection_resolve.hlsl',
                  northlight_paths.SRC / 'vklayer' / 'tideglass_static_mirror.hlsli',
                  northlight_paths.SRC / 'vklayer' / 'tideglass_underwater_mirror.hlsl',
@@ -1484,6 +1646,10 @@ float4 main(float4 raster : SV_Position) : SV_Target0
     compile_tideglass_fragment(tool, generated, water / 'tideglass_cloud_rays.hlsl', 'tideglass_cloud_rays')
     compile_tideglass_fragment(tool, generated, water / 'tideglass_caustics.hlsl', 'tideglass_caustics')
     compile_tideglass_fragment(tool, generated, water / 'tideglass_caustic_bounce.hlsl', 'tideglass_caustic_bounce')
+    compile_tideglass_fragment(tool, generated, water / 'tideglass_shore_swash.hlsl', 'tideglass_shore_swash',
+                               defines=('-DNORTHLIGHT_VKLAYER_SHORE_EDGE=1',))
+    compile_tideglass_fragment(tool, generated, water / 'tideglass_shore_ao_coverage.hlsl', 'tideglass_shore_ao_coverage',
+                               defines=('-DNORTHLIGHT_VKLAYER_SHORE_EDGE=1',))
     caustic_visibility = water / 'tideglass_caustic_visibility.hlsl'
     caustic_visibility.write_text('#define CAUSTIC_VISIBILITY 1\n#include "tideglass_caustics.hlsl"\n', encoding='utf-8')
     compile_tideglass_fragment(tool, generated, caustic_visibility, 'tideglass_caustic_visibility')

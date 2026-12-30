@@ -1518,7 +1518,9 @@ void hostDeviceGone(Device* dev){
         dev->DestroyPipeline(device,entry.second.reference,nullptr);
         if(entry.second.lifted)dev->DestroyPipeline(device,entry.second.lifted,nullptr);
     }
+    for(const auto& entry:dev->terrainMaskVariants)dev->DestroyPipeline(device,entry.second,nullptr);
     for(const auto& entry:dev->modelNormalVariants)dev->DestroyPipeline(device,entry.second,nullptr);
+    for(const auto& entry:dev->depthRestorePipelines)if(entry.second)dev->DestroyPipeline(device,entry.second,nullptr);
     for(const auto& entry:host.passes)dev->DestroyRenderPass(device,entry.pass,nullptr);
     for(const auto& entry:host.stencilPasses)dev->DestroyRenderPass(device,entry.pass,nullptr);
     for(const auto& entry:host.multiPasses)if(entry.pass)dev->DestroyRenderPass(device,entry.pass,nullptr);
@@ -1526,6 +1528,7 @@ void hostDeviceGone(Device* dev){
     for(const auto& entry:dev->actorMaskPasses)dev->DestroyRenderPass(device,entry.second,nullptr);
     for(const auto& entry:dev->stockLiquidPasses)dev->DestroyRenderPass(device,entry.second,nullptr);
     for(const auto& entry:dev->modelNormalPasses)dev->DestroyRenderPass(device,entry.second,nullptr);
+    for(const auto& entry:dev->depthRestorePasses)if(entry.second)dev->DestroyRenderPass(device,entry.second,nullptr);
     for(const auto& entry:dev->framebuffers)if(entry.second.marker)dev->DestroyFramebuffer(device,entry.second.marker,nullptr);
     for(const auto& entry:dev->markerPasses)dev->DestroyRenderPass(device,entry.second,nullptr);
     for(const auto& entry:host.modules)dev->DestroyShaderModule(device,entry.second,nullptr);

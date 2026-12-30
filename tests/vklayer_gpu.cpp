@@ -359,6 +359,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     const bool frostWarmup=std::getenv("NORTHLIGHT_TEST_FROST_WARMUP")!=nullptr;
     const char* waterScene=std::getenv("NORTHLIGHT_TEST_WATER_SCENE");
     const bool magmaScene=waterScene&&std::strncmp(waterScene,"magma-receiver",14)==0;
+    const bool shoreBeach=waterScene&&std::strncmp(waterScene,"shore-beach",11)==0;
     const bool texturedMagma=magmaScene&&std::strstr(waterScene,"-textured");
     const bool surface=magmaScene||(waterScene&&std::strncmp(waterScene,"surface",7)==0);
     const bool distantWater=waterScene&&!std::strcmp(waterScene,"surface-distant");
@@ -529,7 +530,10 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
 
     // The quads use the client's depth-tested alpha blending. Water scenes also exercise depth writers.
     struct Quad {float rect[4],color[4],depth;};
-    VkPipelineLayout quadLayout=VK_NULL_HANDLE;VkPipeline effectPipe=VK_NULL_HANDLE,liquidPipe=VK_NULL_HANDLE;
+    struct WorldQuad {float origin[4],color[4],axisU[4],axisV[4],camPos[4];};
+    VkPipelineLayout quadLayout=VK_NULL_HANDLE,shoreLayout=VK_NULL_HANDLE,shoreActorLayout=VK_NULL_HANDLE;
+    VkPipeline effectPipe=VK_NULL_HANDLE,liquidPipe=VK_NULL_HANDLE;
+    VkPipeline shoreTerrainPipe=VK_NULL_HANDLE,shoreWorldPipe=VK_NULL_HANDLE,shoreWaterPipe=VK_NULL_HANDLE,shoreActorPipe=VK_NULL_HANDLE;
     VkPipeline staticDepthProbe=VK_NULL_HANDLE,depthlessPipeline=VK_NULL_HANDLE;
     const char* depthlessRestore=std::getenv("NORTHLIGHT_TEST_DYNAMIC_DEPTH_DEPTHLESS");
     VkPipeline overlayPipe=VK_NULL_HANDLE,opaquePipe=VK_NULL_HANDLE,magmaPipe=VK_NULL_HANDLE,namePipe=VK_NULL_HANDLE;
@@ -941,6 +945,42 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
             vkDestroyShaderModule(device,modelVs,nullptr);
             if(actorFs)vkDestroyShaderModule(device,actorFs,nullptr);
         }
+        if(shoreBeach){
+            VkShaderModule shoreTerrainVs{},shoreWorldVs{},shoreActorVs{},shoreQuadFs{};
+            if(!module("shore_terrain.vert.spv",shoreTerrainVs)||!module("shore_world.vert.spv",shoreWorldVs)||
+               !module("shore_actor.vert.spv",shoreActorVs)||!module("quad.frag.spv",shoreQuadFs))
+                FAIL("shore beach fixture shaders in %s",shaderDir);
+            VkPushConstantRange wqRange{VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof(WorldQuad)};
+            VkPipelineLayoutCreateInfo spli{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+            spli.pushConstantRangeCount=1;spli.pPushConstantRanges=&wqRange;
+            VKCHECK(vkCreatePipelineLayout(device,&spli,nullptr,&shoreLayout));
+            const VkDescriptorSetLayout actorLayouts[]={model.emptyLayout,model.emptyLayout,model.emptyLayout,model.dataLayout};
+            spli.setLayoutCount=4;spli.pSetLayouts=actorLayouts;
+            VKCHECK(vkCreatePipelineLayout(device,&spli,nullptr,&shoreActorLayout));
+            auto sgp=gp;auto sds=ds;auto sblend=blend;auto scbs=cbs;
+            sds.depthTestEnable=VK_TRUE;sds.depthWriteEnable=VK_TRUE;sds.depthCompareOp=VK_COMPARE_OP_LESS;
+            sblend.blendEnable=VK_FALSE;scbs.pAttachments=&sblend;
+            sgp.pDepthStencilState=&sds;sgp.pColorBlendState=&scbs;sgp.layout=shoreLayout;
+            VkPipelineShaderStageCreateInfo sstages[2]={
+                {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,nullptr,0,VK_SHADER_STAGE_VERTEX_BIT,shoreTerrainVs,"main",nullptr},
+                {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,nullptr,0,VK_SHADER_STAGE_FRAGMENT_BIT,shoreQuadFs,"main",nullptr}};
+            sgp.pStages=sstages;
+            VKCHECK(createWorldPipeline(sgp,&shoreTerrainPipe));
+            sstages[0].module=shoreWorldVs;
+            VKCHECK(createWorldPipeline(sgp,&shoreWorldPipe));
+            sblend.blendEnable=VK_TRUE;
+            sstages[1].module=liquidFs;
+            VKCHECK(createWorldPipeline(sgp,&shoreWaterPipe));
+            sblend.blendEnable=VK_FALSE;
+            sds.depthCompareOp=VK_COMPARE_OP_LESS_OR_EQUAL;
+            sgp.layout=shoreActorLayout;
+            sstages[0].module=shoreActorVs;sstages[1].module=shoreQuadFs;
+            VKCHECK(createWorldPipeline(sgp,&shoreActorPipe));
+            vkDestroyShaderModule(device,shoreTerrainVs,nullptr);
+            vkDestroyShaderModule(device,shoreWorldVs,nullptr);
+            vkDestroyShaderModule(device,shoreActorVs,nullptr);
+            vkDestroyShaderModule(device,shoreQuadFs,nullptr);
+        }
         vkDestroyShaderModule(device,vs,nullptr);
         vkDestroyShaderModule(device,effectFs,nullptr);
         vkDestroyShaderModule(device,liquidFs,nullptr);
@@ -1125,7 +1165,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
             const VkClearRect upper{{{0,0},{W,H/2}},0,1};
             vkCmdClearAttachments(secondaries[i],1,&paint,1,&upper);
         }
-        if(!colorOnly&&i==0&&!reflectionScene&&!groundPlane){
+        if(!colorOnly&&i==0&&!reflectionScene&&!groundPlane&&!shoreBeach){
             VkClearAttachment clear{VK_IMAGE_ASPECT_DEPTH_BIT,0,{}};
             clear.clearValue.depthStencil={Box,0};
             VkClearRect box{{{W*3/8,H*3/8},{W/4,H/3}},0,1};
@@ -1232,10 +1272,78 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
                 vkCmdDraw(secondaries[i],4,1,0,0);
             }
         }
+        if(shoreBeach&&(i==0||i==2)){
+            const VkViewport viewport{0,0,float(W),float(H),0,1};const VkRect2D scissor{{0,0},{W,H}};
+            vkCmdSetViewport(secondaries[i],0,1,&viewport);
+            vkCmdSetScissor(secondaries[i],0,1,&scissor);
+            float cam[4]{0.f,0.f,0.f,0.f};
+            if(const char* at=std::getenv("NORTHLIGHT_TEST_CAMERA_POSITION"))std::sscanf(at,"%f,%f,%f",cam,cam+1,cam+2);
+            const float slopeX=std::getenv("NORTHLIGHT_TEST_SHORE_TERRAIN_SLOPE_X")?float(std::atof(std::getenv("NORTHLIGHT_TEST_SHORE_TERRAIN_SLOPE_X"))):0.f;
+            const float waterSlopeX=std::getenv("NORTHLIGHT_TEST_SHORE_WATER_SLOPE_X")?float(std::atof(std::getenv("NORTHLIGHT_TEST_SHORE_WATER_SLOPE_X"))):slopeX;
+            const bool flatShelf=std::getenv("NORTHLIGHT_TEST_SHORE_FLAT")!=nullptr;
+            const bool noTerrain=std::getenv("NORTHLIGHT_TEST_SHORE_NO_TERRAIN")!=nullptr;
+            const auto drawWorld=[&](VkPipeline pipe,VkPipelineLayout layout,const WorldQuad& wq,bool indexed,uint32_t firstInst){
+                vkCmdBindPipeline(secondaries[i],VK_PIPELINE_BIND_POINT_GRAPHICS,pipe);
+                setFixtureDepth(secondaries[i],VK_TRUE,firstInst?VK_COMPARE_OP_LESS_OR_EQUAL:VK_COMPARE_OP_LESS);
+                if(firstInst)vkCmdBindDescriptorSets(secondaries[i],VK_PIPELINE_BIND_POINT_GRAPHICS,layout,3,1,&model.set,0,nullptr);
+                if(indexed)vkCmdBindIndexBuffer(secondaries[i],model.buffer,ModelData::IndexOffset,VK_INDEX_TYPE_UINT16);
+                vkCmdPushConstants(secondaries[i],layout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof wq,&wq);
+                if(indexed)vkCmdDrawIndexed(secondaries[i],4,1,0,0,firstInst);
+                else vkCmdDraw(secondaries[i],4,1,0,0);
+            };
+            if(i==0){
+                const VkClearRect sky{{{0,0},{W,H}},0,1};
+                VkClearAttachment clears[2]{{VK_IMAGE_ASPECT_DEPTH_BIT,0,{}},{VK_IMAGE_ASPECT_COLOR_BIT,0,{}}};
+                clears[0].clearValue.depthStencil={Sky,0};
+                clears[1].clearValue.color={{.3f,.4f,.7f,.375f}};
+                vkCmdClearAttachments(secondaries[i],2,clears,1,&sky);
+                // One index draws zero triangles, but firstInstance=1 supplies the live projection in set 3.
+                vkCmdBindPipeline(secondaries[i],VK_PIPELINE_BIND_POINT_GRAPHICS,shoreActorPipe);
+                setFixtureDepth(secondaries[i],VK_TRUE,VK_COMPARE_OP_LESS_OR_EQUAL);
+                vkCmdBindDescriptorSets(secondaries[i],VK_PIPELINE_BIND_POINT_GRAPHICS,shoreActorLayout,3,1,&model.set,0,nullptr);
+                vkCmdBindIndexBuffer(secondaries[i],model.buffer,ModelData::IndexOffset,VK_INDEX_TYPE_UINT16);
+                vkCmdDrawIndexed(secondaries[i],1,1,0,0,1);
+                const VkPipeline tPipe=noTerrain?shoreWorldPipe:shoreTerrainPipe;
+                const float x0=cam[0]+4.f,dx=20.f;
+                const float zAtX0=-1.5f+slopeX*(x0-10.f);
+                if(flatShelf){
+                    const WorldQuad dry{{x0,-10.f,-1.45f,0.f},{.62f,.56f,.42f,1.f},{dx,0.f,0.f,0.f},{0.f,10.f,0.f,0.f},{cam[0],cam[1],cam[2],0.f}};
+                    const WorldQuad wet{{x0,0.f,-1.5f,0.f},{.62f,.56f,.42f,1.f},{dx,0.f,0.f,0.f},{0.f,10.f,-.8f,0.f},{cam[0],cam[1],cam[2],0.f}};
+                    drawWorld(tPipe,shoreLayout,dry,false,0);
+                    drawWorld(tPipe,shoreLayout,wet,false,0);
+                }else{
+                    const WorldQuad beach{{x0,-10.f,zAtX0+.8f,0.f},{.62f,.56f,.42f,1.f},{dx,0.f,slopeX*dx,0.f},{0.f,20.f,-1.6f,0.f},{cam[0],cam[1],cam[2],0.f}};
+                    drawWorld(tPipe,shoreLayout,beach,false,0);
+                }
+                if(std::getenv("NORTHLIGHT_TEST_SHORE_DOCK")){
+                    const float dx0=cam[0]+5.5f,ddx=2.f;
+                    const float dz0=-1.5f+slopeX*(dx0-10.f)+.16f+.10f;
+                    const WorldQuad dock{{dx0,-2.f,dz0,0.f},{.45f,.32f,.20f,1.f},{ddx,0.f,slopeX*ddx,0.f},{0.f,4.f,-.32f,0.f},{cam[0],cam[1],cam[2],0.f}};
+                    drawWorld(shoreWorldPipe,shoreLayout,dock,false,0);
+                }
+                if(std::getenv("NORTHLIGHT_TEST_SHORE_AO_POST")){
+                    const float px=cam[0]+8.0f;
+                    const WorldQuad post{{px,-1.5f,-2.0f,0.f},{.35f,.35f,.35f,1.f},{0.f,4.f,0.f,0.f},{0.f,0.f,1.5f,0.f},{cam[0],cam[1],cam[2],0.f}};
+                    drawWorld(shoreWorldPipe,shoreLayout,post,false,0);
+                }
+                if(std::getenv("NORTHLIGHT_TEST_SHORE_ACTOR")){
+                    const float ax0=cam[0]+5.5f,adx=2.f;
+                    const float az0=-1.5f+slopeX*(ax0-10.f)+.12f+.10f;
+                    const WorldQuad feet{{ax0,-1.5f,az0,0.f},{.35f,.50f,.70f,1.f},{adx,0.f,slopeX*adx,0.f},{0.f,3.3f,-.264f,0.f},{cam[0],cam[1],cam[2],0.f}};
+                    drawWorld(shoreActorPipe,shoreActorLayout,feet,true,1);
+                }
+            }
+            if(i==2){
+                const float x0=cam[0]+4.f,dx=20.f;
+                const float wz0=-1.5f+waterSlopeX*(x0-10.f);
+                const WorldQuad waterQ{{x0,-2.f,wz0,0.f},{.12f,.38f,.48f,.625f},{dx,0.f,waterSlopeX*dx,0.f},{0.f,12.f,0.f,0.f},{cam[0],cam[1],cam[2],0.f}};
+                drawWorld(shoreWaterPipe,shoreLayout,waterQ,true,0);
+            }
+        }
         const bool contactStrip=waterScene&&!std::strcmp(waterScene,"surface-contact");
-        const bool prefix=waterScene&&!contactStrip&&i==(mixedWater?2u:1u);
-        const bool water=waterScene&&i==2;
-        const bool afterWater=waterScene&&!contactStrip&&i==3&&!reflectionScene;
+        const bool prefix=waterScene&&!shoreBeach&&!contactStrip&&i==(mixedWater?2u:1u);
+        const bool water=waterScene&&!shoreBeach&&i==2;
+        const bool afterWater=waterScene&&!shoreBeach&&!contactStrip&&i==3&&!reflectionScene;
         if(ceiling&&i==3&&std::getenv("NORTHLIGHT_TEST_WATER_OVERLAY")){
             // A see-through draw between a diving camera and the ground, like an air bubble.
             const Quad bubble{{-.3f,.1f,-.1f,.25f},{.9f,.5f,.1f,.45f},.25f};
@@ -1404,7 +1512,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
                 if(skyQueryPool)vkCmdEndQuery(secondaries[i],skyQueryPool,0);
             }
         }
-        if(i==5&&!mixedReceiver){
+        if(i==5&&!mixedReceiver&&!shoreBeach){
             Quad q=indirectActor?Quad{{-.325f,0.f,-.275f,.55f},{1,1,1,.375f},Box}
                 :actorScene?Quad{{.415f,0.f,.465f,.55f},{1,1,1,.375f},Box}
                                    :std::getenv("NORTHLIGHT_TEST_RECEIVER_MARKS")   // lower and darker, on the lamps' receivers
@@ -1808,6 +1916,12 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     vkDestroyPipeline(device,staticDepthProbe,nullptr);
     vkDestroyPipeline(device,depthlessPipeline,nullptr);
     vkDestroyPipeline(device,liquidPipe,nullptr);
+    vkDestroyPipeline(device,shoreTerrainPipe,nullptr);
+    vkDestroyPipeline(device,shoreWorldPipe,nullptr);
+    vkDestroyPipeline(device,shoreWaterPipe,nullptr);
+    vkDestroyPipeline(device,shoreActorPipe,nullptr);
+    vkDestroyPipelineLayout(device,shoreLayout,nullptr);
+    vkDestroyPipelineLayout(device,shoreActorLayout,nullptr);
     vkDestroyPipeline(device,overlayPipe,nullptr);
     vkDestroyPipeline(device,magmaPipe,nullptr);
     vkDestroyPipeline(device,opaquePipe,nullptr);

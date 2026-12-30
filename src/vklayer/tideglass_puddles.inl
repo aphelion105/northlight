@@ -6,10 +6,10 @@ NorthlightTideglass::GroundWetness tideglassWetness(Device* dev){
 }
 
 // Rain puddles on the open terrain. Only the last pass touches the scene, so the ground stays stock when anything is missing.
-// actor: null when a mask could not be replayed whole.
+// actor: null when a mask could not be replayed whole. shoreTerrain: non-null only when shore swash recorded this frame.
 bool drawTideglassPuddles(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk::FrameState& state,const nlvk::AoSettings& settings,
                           const TideglassGroundMap& ground,const HostTarget* actor,const HostTarget& liquids,const HostTarget& effect,
-                          const nlvk::SkyFrame& sky,float storm){
+                          const nlvk::SkyFrame& sky,float storm,const HostTarget* shoreTerrain=nullptr){
     const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Tideglass);
     const auto reject=[](unsigned reason,const char* why){
         static std::atomic<unsigned> observed{0};
@@ -31,10 +31,13 @@ bool drawTideglassPuddles(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
 
     const auto& config=settings.water->config;
     const auto wetness=tideglassWetness(dev);
+    const bool shoreActive=shoreTerrain&&ground.shore.view&&ground.liquid;
+    const auto style=shoreActive?tideglassWeatheredWater(state,config,storm).style:ConfigFile::WaterStyle(config);
     float c[96][4]{};
-    tideglassSurfaceRows(c,state,sky,config,ConfigFile::WaterStyle(config),viewport,w,h,wetness.rain(),storm,ground,false);
+    tideglassSurfaceRows(c,state,sky,config,style,viewport,w,h,wetness.rain(),storm,ground,shoreActive);
     c[42][0]=wetness.value();c[42][1]=wetness.rain();c[42][2]=config.puddles;c[42][3]=config.rainRingStrength;
     std::copy_n(c[26],3,c[43]);c[43][3]=GroundMap::kCellSize;
+    c[57][2]=shoreActive?1.f:0.f;
     // Without the Forever sky there are no sky colours to mirror, and the shader takes the fog colour.
     const bool palette=config.waterAtmosphere&&sky.valid&&sky.foreverSkyActive;
     if(palette){
@@ -48,6 +51,7 @@ bool drawTideglassPuddles(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
     std::fill(std::begin(pass.textures),std::end(pass.textures),HostTexture{neutral->view});
     pass.textures[0]={frame.depth,false,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
     pass.textures[2]={scene->view,true};pass.textures[7]=ground.bed;
+    if(shoreActive){pass.textures[8]=ground.shore;pass.textures[12]={shoreTerrain->view};}
     if(ground.rings.view){pass.textures[9]=ground.rings;std::copy_n(ground.ringArea,4,c[44]);}
     pass.textures[13]={actor->view};pass.textures[14]={liquids.view};pass.textures[15]={effect.view};
     pass.blend.colorWriteMask=VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT;

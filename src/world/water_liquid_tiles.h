@@ -119,8 +119,9 @@ public:
     struct Height {bool floorKnown=false;unsigned kind=0;float floor=0,surface=0;bool wmo=false;unsigned style=0;};
     struct Window {
         std::shared_ptr<const Region> cells;
-        Height sample(float wx,float wy,float wz,bool underwater=false) const {
+        Height sample(float wx,float wy,float wz,bool underwater=false,bool *conflict=nullptr) const {
             Height result{};
+            if (conflict) *conflict=false;
             if (!cells || !std::isfinite(wx) || !std::isfinite(wy) || !std::isfinite(wz) ||
                 std::abs(wx)>18000 || std::abs(wy)>18000) return result;
             const int gx=grid(wy),gy=grid(wx);
@@ -128,6 +129,9 @@ public:
             const auto found=cells->find((gy/16)*64+gx/16);
             if (found==cells->end()) return result;
             const Chunk &area=found->second[(gy%16)*16+gx%16];
+            bool seen=false,firstWmo=false;
+            unsigned firstKind=0;
+            float firstSurface=0;
             for (const Cell &c:area.terrain) {
                 float u=float((c.origin[1]-wy)/unit),v=float((c.origin[0]-wx)/unit);
                 if (!(u>=0 && u<8 && v>=0 && v<8)) continue;
@@ -152,8 +156,13 @@ public:
                     height=(1-fv)*(s[0]*(1-fu)+s[1]*fu)+fv*(s[c.w+1]*(1-fu)+s[c.w+2]*fu);
                 }
                 if (underwater && (wz<=ground-.05f || height-wz<=.01f)) continue;
+                const unsigned kind=c.kind>=Ocean?1:c.kind;
+                if (conflict) {
+                    if (seen && (kind!=firstKind || firstWmo || std::abs(height-firstSurface)>1e-3f)) *conflict=true;
+                    if (!seen) {seen=true;firstKind=kind;firstWmo=false;firstSurface=height;}
+                }
                 if (!result.kind || std::abs(height-wz)<std::abs(result.surface-wz)) {
-                    result.kind=c.kind>=Ocean?1:c.kind;
+                    result.kind=kind;
                     result.style=c.kind>=Ocean?c.kind-Ocean+1:0;
                     result.surface=height;
                 }
@@ -161,6 +170,10 @@ public:
             for (const WmoCell &c:area.indoors) {
                 float height;
                 if (!c.surface(wx,wy,height) || (underwater && (wz<c.bottom-.05f || height-wz<=.01f))) continue;
+                if (conflict) {
+                    if (seen && (c.kind!=firstKind || !firstWmo || std::abs(height-firstSurface)>1e-3f)) *conflict=true;
+                    if (!seen) {seen=true;firstKind=c.kind;firstWmo=true;firstSurface=height;}
+                }
                 if (!result.kind || std::abs(height-wz)<=std::abs(result.surface-wz)) {
                     result={false,c.kind,0,height,true};
                 }

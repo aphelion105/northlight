@@ -116,7 +116,7 @@ void drawContactBloomAlone(Device* dev,VkCommandBuffer cb,HostFrame& frame,const
 // Without the pre-AO copy (not a full SDR frame) there is no AO.
 bool drawContactAo(VkCommandBuffer cb,Device* dev,HostFrame& f,const nlvk::FrameState& state,nlvk::AoSettings s,
                    const HostTarget& water,const HostTarget& effect,const HostTarget* actorMask,unsigned actorDraws,
-                   float indirect,const HostTarget* pre,const HostTarget* composite=nullptr){
+                   float indirect,const HostTarget* pre,const HostTarget* composite=nullptr,const HostTarget* depthOverride=nullptr){
     const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::AoBloom);
     if(s.debug==nlvk::ActorMaskView){
         if(!actorMask)return false;
@@ -143,7 +143,8 @@ bool drawContactAo(VkCommandBuffer cb,Device* dev,HostFrame& f,const nlvk::Frame
     NorthlightEffectRegisters::contactOutput(rows,hostFloatScene(f));
     HostPass p;
     p.rows=rows;p.rowCount=nlvk::AoRows;
-    p.textures[0]={f.depth,false,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
+    p.textures[0]={depthOverride?depthOverride->view:f.depth,false,
+                   depthOverride?VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
     p.textures[3]={water.view};p.textures[4]={effect.view};p.textures[6]={pre->view,true};
     auto ambient=[&](const HostTarget* t){p.textures[1]={t->view,false};p.textures[2]={t->view,true};};
 

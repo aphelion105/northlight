@@ -202,10 +202,16 @@ struct FogCloudInputs;
 bool drawTideglassReflectedClouds(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk::FrameState& state,const nlvk::AoSettings& settings,
                                   const FogCloudInputs& clouds,const HostPass& water,const float (&waterRows)[96][4]);
 
+struct TideglassShoreInputs {
+    bool enabled=false;
+    const HostTarget* opaqueActor=nullptr;
+    const HostTarget* opaqueTerrain=nullptr;
+};
+
 bool drawTideglassSurface(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPass& journal,const nlvk::FrameState& state,
                          const nlvk::AoSettings& settings,const HostTarget& strictWater,const HostTarget& effect,const HostTarget* foreground,
                          const VkViewport& liquidViewport,float trackedRain,float storm,const nlvk::SkyFrame& sky,const TideglassGroundMap& ground,unsigned lampLimit,const HostTarget*& fogSurface,WorldLightingFrame* lighting,
-                         const FogCloudInputs* clouds,const HostTarget** caustics){
+                         const FogCloudInputs* clouds,const HostTarget** caustics,const TideglassShoreInputs* shoreInputs=nullptr){
     const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Tideglass);
     const auto& world=hostColour(frame);
     if(!tideglassSurfaceReady(frame,cb,state,settings,liquidViewport))return false;
@@ -307,6 +313,13 @@ bool drawTideglassSurface(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
                                 ownership?&*ownership:nullptr,c,pass.textures[12],pass.textures[13]))c[55][2]=0;
         else if(clouds&&!tideglassReflectionView(config))drawTideglassReflectedClouds(dev,cb,frame,state,settings,*clouds,pass,c);
     }
+    const bool shoreEdge=shoreInputs&&shoreInputs->enabled&&shoreInputs->opaqueActor&&shoreInputs->opaqueTerrain&&
+                         shore&&!inspecting&&!config.seabedDebug;
+    if(shoreEdge){
+        pass.textures[14]={shoreInputs->opaqueActor->view};
+        pass.textures[15]={shoreInputs->opaqueTerrain->view};
+    }
+    c[57][2]=shoreEdge?1.f:0.f;
     const bool fine=config.fineHighlights&&config.specular>0;
     pass.name="Tideglass surface";pass.target=nullptr;
     pass.colorOutputs=3;

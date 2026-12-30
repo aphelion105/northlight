@@ -158,19 +158,19 @@ Per `.agents/docs/testing-rules.md` and `AGENTS.md`:
 
 - *Depends on* nothing
 
-- [ ] **1.1 Record D3D hash baselines and build the fine Vulkan shore distance/height field** — Execution Order step 1; Constraints & Repository Rules; Required dry-side distance limit
+- [x] **1.1 Record D3D hash baselines and build the fine Vulkan shore distance/height field** — Execution Order step 1; Constraints & Repository Rules; Required dry-side distance limit
   - *Done when* D3D9/D3D11 source vs compiled hash baselines are recorded, `water_liquid_tiles.h` flags conflicting layers without changing the default lookup, `tideglass_ground.inl` uploads bounded 3 yd distance and source height to `sShore.ba`, and `scripts/build_vulkan_layer.py`, ground unit tests (lava/slime, overlapping water both orders + tie, zero-trust dry cells vs beyond-cap flat shelf, sloping river invalid stretches), and D3D baseline checks pass.
   - *Commit* `Build bounded fine Vulkan shore distance and height field`
 
-- [ ] **1.2 Add the guarded shared wave-edge helper in `water_common.hlsli`** — Execution Order step 1; Architecture Overview
+- [x] **1.2 Add the guarded shared wave-edge helper in `water_common.hlsli`** — Execution Order step 1; Architecture Overview
   - *Done when* `ShoreSwashState` is added after `ShoreFoam` under `#ifdef NORTHLIGHT_VKLAYER_SHORE_EDGE` (shared `sShore.ba` sampling with invalid-sample rejection, `ReadShoreWaves` phase warp, symmetric `wash` across phase wrap, micro-wobble, `coverage`, `swashFoamLip`, `wetMemory`), `scripts/build_vulkan_layer.py` (`--spirv-val`) passes, and D3D9/D3D11 builds/hashes match baseline.
   - *Commit* `Add guarded shared shoreline swash helper to water_common`
 
-- [ ] **1.3 Capture terrain and actor visibility masks and wire per-frame shoreline eligibility** — Execution Order step 1; Part 1 (item 1); Part 2 (Files & Pass Placement)
+- [x] **1.3 Capture terrain and actor visibility masks and wire per-frame shoreline eligibility** — Execution Order step 1; Part 1 (item 1); Part 2 (Files & Pass Placement)
   - *Done when* terrain capture and `actorReplayWanted` are requested before world draws, terrain replay against opaque depth and actor coverage acquisition (including submerged feet) run before `drawTideglassSurface`, `actorMask` / `emptyAllowed` include `shoreSwash`, the single per-frame eligibility check is wired with the runtime gate off, and `scripts/build_vulkan_layer.py` plus existing Vulkan water tests pass with unchanged output.
   - *Commit* `Capture terrain and actor masks for Vulkan shoreline eligibility`
 
-- [ ] **1.4 Implement wet-side edge retreat, wet-sand base, caustic fade, and foam lip** — Execution Order step 2; Part 1
+- [x] **1.4 Implement wet-side edge retreat, wet-sand base, caustic fade, and foam lip** — Execution Order step 2; Part 1
   - *Done when* `water_ps.hlsl` applies actor coverage, dynamic `LiquidShown` from opaque terrain depth `met`, wet-sand base, and moving foam lip under `NORTHLIGHT_VKLAYER_SHORE_EDGE`, `SURFACE_DETAIL_PASS` alignment is verified, `scripts/build_vulkan_layer.py` enables `-DNORTHLIGHT_VKLAYER_SHORE_EDGE=1` and fades gathered caustic light once in both `refracted += gathered` and `causticWater` paths (keeping match-count checks) with the runtime gate still off, and Vulkan SPIR-V (`--spirv-val`), existing Vulkan water tests, and D3D hash/build checks pass.
   - *Commit* `Add guarded wet-side shoreline retreat and foam lip in Vulkan water`
 
@@ -179,18 +179,18 @@ Per `.agents/docs/testing-rules.md` and `AGENTS.md`:
 - *Depends on* Group 1
 - *Try it* Run `python scripts/run_tests.py --agent --discard-passed test_vklayer_gpu_water.py`, or launch the x64 Vulkan client on a sandy beach (Westfall, Stranglethorn, Tanaris, or Darkshore) to watch waves advance onto dry sand and leave a dark, glossy wet-sand band as they drain.
 
-- [ ] **2.1 Add the dry-beach swash shader and Vulkan host pass** — Execution Order step 3; Part 2 (Files, Pass Placement, Shader Logic)
+- [x] **2.1 Add the dry-beach swash shader and Vulkan host pass** — Execution Order step 3; Part 2 (Files, Pass Placement, Shader Logic)
   - *Done when* `src/vklayer/tideglass_shore_swash.hlsl` and `src/vklayer/tideglass_shore_swash.inl` are added and compiled in `scripts/build_vulkan_layer.py` with `-DNORTHLIGHT_VKLAYER_SHORE_EDGE=1`, `drawTideglassShoreSwash` is wired in `vk_layer_northlight.cpp` after `drawTideglassCausticBounce` and before `drawTideglassPuddles` gated on `drawTideglassSurface` success with `NORTHLIGHT_TIDEGLASS_SHORE_SWASH_PASS` recorded, and `scripts/check_layout.py` and `scripts/build_vulkan_layer.py` (`--spirv-val`) pass.
   - *Commit* `Add Vulkan dry-beach swash shader and host pass`
 
-- [ ] **2.2 Add contact AO shoreline coverage and Vulkan puddle exclusion** — Execution Order step 3; Part 2 (Pass Placement)
+- [x] **2.2 Add contact AO shoreline coverage and Vulkan puddle exclusion** — Execution Order step 3; Part 2 (Pass Placement)
   - *Done when* contact AO uses a separate shoreline coverage view (opaque terrain depth for exposed sand, covered water excluded from sampling/blur, applied shadow weighted once, original water mask preserved), the Vulkan puddle variant discards shoreline-covered pixels when swash recorded successfully without pulling foam into adjacent puddles, and `scripts/build_vulkan_layer.py` (`--spirv-val`) plus existing Vulkan puddle/AO tests pass.
   - *Commit* `Integrate Vulkan shoreline coverage with contact AO and rain puddles`
 
-- [ ] **2.3 Enable the shoreline runtime gate and add fixed-time GPU tests** — Execution Order steps 1 & 3; Testing & Verification Plan (item 2)
+- [x] **2.3 Enable the shoreline runtime gate and add fixed-time GPU tests** — Execution Order steps 1 & 3; Testing & Verification Plan (item 2)
   - *Done when* the shared per-frame shoreline gate enables both halves together and `python scripts/run_tests.py --agent --discard-passed test_vklayer_gpu_water.py` passes all fixed-time shoreline cases (crest/trough/drain/join continuity, 0.1 yd low dock, both caustic paths with shadows on/off, empty beach with rain off, protected actors/shallow feet, non-water liquids, flat inland terrain, invalid masks/ground, underwater view, failed surface setup, missing replay, AO contact shadow across the static line, rain+puddles toggle, and sloping river).
   - *Commit* `Enable Vulkan realistic shoreline and add GPU regression tests`
 
-- [ ] **2.4 Run full test suite, D3D verification, and live-client visual checks/tuning** — Execution Order step 4; Testing & Verification Plan (items 1–3)
+- [x] **2.4 Run full test suite, D3D verification, and live-client visual checks/tuning** — Execution Order step 4; Testing & Verification Plan (items 1–3)
   - *Done when* `python scripts/run_tests.py --agent --discard-passed`, D3D9/D3D11 builds and hash checks, and live-client visual checks (gentle beaches, steep cliffs, wading actors/docks/rocks, indoor pools/canals, rain+puddles, distant fog, zero new Vulkan validation errors) pass with any needed constant tuning (`maxRunup`, `retreat`, `kWetSandDarken`, `slope` cutoff) applied.
   - *Commit* `Tune Vulkan shoreline constants and verify live client beaches`
