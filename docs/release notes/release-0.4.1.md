@@ -1,47 +1,51 @@
 # Northlight 0.4.1 + Tideglass 0.2.0
 
-**Changes since [0.3.218.17](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.17)** · Released November 29, 2026 · Updated December 30, 2026
+**[What changed since 0.3.218.17](#what-changed-since-0321817)** · Released November 29, 2026 · Updated December 30, 2026
 
 **[Download for the original Windows client](https://github.com/aphelion105/northlight/releases/download/v0.4.1/Northlight-0.4.1-tideglass-0.2.0-Windows.zip)** · [All editions](#choose-your-download) · [Installation](#install-or-upgrade) · [Known issues](#compatibility-and-known-issues)
 
+[Highlights](#highlights) · [Tagged changelog](https://github.com/aphelion105/northlight/blob/main/docs/changelog.md#what-changed-since-0321817) · [Commit history](https://github.com/aphelion105/northlight/blob/main/docs/release%20notes/northlight-0.4.1-commit-history.md)
+
+`[A]` Added · `[F]` Fixed · `[C]` Changed · `[R]` Removed · `[P]` Performance · `[!]` Action needed
+
 ### December 30 update
 
-**Already on 0.4.1?** Close WoW, download a fresh ZIP for your edition and rerun its installer. The filenames are unchanged. Keep your settings and world cache. If you build your own client, download the updated [Native Vulkan kit](#building-your-own-client).
+`[!]` **Already on 0.4.1?** Close WoW, download a fresh ZIP for your edition and rerun its installer. The filenames are unchanged. Keep your settings and world cache. If you build your own client, download the updated [Native Vulkan kit](#building-your-own-client).
 
-- **Water and fire.** Watch sunlight move across the bottom of a canal, the walls beside it and the underside of a bridge. Shadows and cloud cover dim the light. Under **Surfaces & water**, choose which fires, forges and lava pools produce **Heat shimmer**.
-- **Characters and lamps.** Close-up lighting and shadows follow moving characters more closely. Rows of identical lamps keep their individual glow and shadows. On the Vulkan layer, a moving torch no longer leaves a patch of light behind its owner.
-- **HDR.** Small bright lights and black borders have less effect on exposure. Bright skies and auroras keep more of their colour through fog and water. Translucent interface artwork blends more like the original game. The stock [Vulkan layer](#vulkan-on-the-stock-client) adds experimental scRGB output.
-- **Travel and loading.** The Vulkan layer drops stale indirect lighting on a map change and keeps the game's terrain shadows until replacement coverage is ready. D3D11 can update neighbouring light probes together. Tideglass skips searches for reflections hidden by fog or nearer scenery.
-- **Settings and performance.** Hover over controls for an explanation. Saving takes priority over queued previews. Expand **Performance → Cost by family** to compare CPU and GPU costs per pass. Missing GPU samples no longer count as cheap frames on the Vulkan layer.
-- **Installer.** The installer checks the files behind a saved world cache and repairs incomplete updates while reusing verified data. On x64, see [local liquid data](#vulkan-on-the-stock-client) if Stormwind's canal walls stay dark.
+- `[A]` **Water and fire.** Watch sunlight move across the bottom of a canal, the walls beside it and the underside of a bridge. Shadows and cloud cover dim the light. Under **Surfaces & water**, choose which fires, forges and lava pools produce **Heat shimmer**.
+- `[F]` **Characters and lamps.** Close-up lighting and shadows follow moving characters more closely. Rows of identical lamps keep their individual glow and shadows. On the Vulkan layer, a moving torch no longer leaves a patch of light behind its owner.
+- `[C]` **HDR.** Small bright lights and black borders have less effect on exposure. Bright skies and auroras keep more of their colour through fog and water. Translucent interface artwork blends more like the original game. The stock [Vulkan layer](#vulkan-on-the-stock-client) adds experimental scRGB output.
+- `[P]` **Travel and loading.** The Vulkan layer drops stale indirect lighting on a map change and keeps the game's terrain shadows until replacement coverage is ready. D3D11 can update neighbouring light probes together. Tideglass skips searches for reflections hidden by fog or nearer scenery.
+- `[C]` **Settings and performance.** Hover over controls for an explanation. Saving takes priority over queued previews. Expand **Performance → Cost by family** to compare CPU and GPU costs per pass. Missing GPU samples no longer count as cheap frames on the Vulkan layer.
+- `[F]` **Installer.** The installer checks the files behind a saved world cache and repairs incomplete updates while reusing verified data. On x64, see [local liquid data](#vulkan-on-the-stock-client) if Stormwind's canal walls stay dark.
 
 ### December 28 update
 
-- **Indoor lighting.** In an inn, the light on your character, nearby NPCs and furniture now matches the walls and floor. Lantern glass keeps its glow. This works on D3D9, D3D11 and Vulkan.
-- **[Lamp lighting](https://github.com/aphelion105/northlight/pull/155).** Street lamps and indoor lanterns now cast more consistent light across D3D9, D3D11 and the Vulkan layer. On D3D11, lantern glass no longer casts a shadow from its own flame, and light falls on the correct surfaces.
-- **Weather and fog.** Changing weather no longer makes fog and outdoor lighting flicker. Use [Point light scatter](#sky-clouds-and-fog) to adjust the glow around lights in fog.
-- **[Contact Shadows](#lighting-and-shadows).** D3D9 on x86 and x64, D3D11 and both Vulkan editions can now draw short shadows beneath boots, wheels and posts. Turn this on in **World shadows**.
-- **Stock Vulkan.** Lamp shadows flicker less, and Tideglass pauses when water is out of sight. The **Performance** panel shows GPU times more reliably at high frame rates.
+- `[F]` **Indoor lighting.** In an inn, the light on your character, nearby NPCs and furniture now matches the walls and floor. Lantern glass keeps its glow. This works on D3D9, D3D11 and Vulkan.
+- `[C]` **[Lamp lighting](https://github.com/aphelion105/northlight/pull/155).** Street lamps and indoor lanterns now cast more consistent light across D3D9, D3D11 and the Vulkan layer. On D3D11, lantern glass no longer casts a shadow from its own flame, and light falls on the correct surfaces.
+- `[F]` **Weather and fog.** Changing weather no longer makes fog and outdoor lighting flicker. Use [Point light scatter](#sky-clouds-and-fog) to adjust the glow around lights in fog.
+- `[A]` **[Contact Shadows](#lighting-and-shadows).** D3D9 on x86 and x64, D3D11 and both Vulkan editions can now draw short shadows beneath boots, wheels and posts. Turn this on in **World shadows**.
+- `[P]` **Stock Vulkan.** Lamp shadows flicker less, and Tideglass pauses when water is out of sight. The **Performance** panel shows GPU times more reliably at high frame rates.
 
 ### December 27 update
 
-- **Multicore rendering on Windows.** D3D9 on x86 and x64, D3D11 and both Vulkan editions now share the same CPU settings for indirect lighting. Large scenes can use more cores automatically. [How to control CPU use](#crowds-and-travel)
-- **Stock Vulkan.** Tideglass now runs by default. You can remove `NORTHLIGHT_VKLAYER_EVIDENCE=Tideglass` from your launch settings. Water stays visible as you turn, and fog banks appear in reflections.
-- **Night lighting.** Windows now cast light onto nearby walls and streets on D3D9 and D3D11 as well as stock Vulkan. On Vulkan, NPC torches and lanterns cast shadows again. You can adjust their brightness and reach in **Light emitters**.
-- **First launch.** Preview colour correction with either sky style. Save the look together with your quality preset or keep your existing settings.
-- **64-bit Windows.** D3D9, D3D11 and stock Vulkan now find the camera and world data at launch without a separate catalogue of client builds.
+- `[P]` **Multicore rendering on Windows.** D3D9 on x86 and x64, D3D11 and both Vulkan editions now share the same CPU settings for indirect lighting. Large scenes can use more cores automatically. [How to control CPU use](#crowds-and-travel)
+- `[C]` **Stock Vulkan.** Tideglass now runs by default. You can remove `NORTHLIGHT_VKLAYER_EVIDENCE=Tideglass` from your launch settings. Water stays visible as you turn, and fog banks appear in reflections.
+- `[A]` **Night lighting.** Lit windows now cast light onto nearby walls and streets on D3D9 and D3D11 as well as stock Vulkan. On Vulkan, NPC torches and lanterns cast shadows again. You can adjust their brightness and reach in **Light emitters**.
+- `[A]` **First launch.** Preview colour correction with either sky style. Save the look together with your quality preset or keep your existing settings.
+- `[C]` **64-bit Windows.** D3D9, D3D11 and stock Vulkan now find the camera and world data at launch without a separate catalogue of client builds.
 
 ### Highlights
 
-- **Light and shadow.** Watch a cloud's shadow move across a road or a ridge cut off the last light in a valley. Indoors, light bounces into rooms while shaded corners stay dark. Torches can cast shadows as you move.
-- **Regional appearance.** Start with **Vibrant** or **Atmospheric** and edit the sky, fog and colours of a single region. Hold **Compare** to check it against your saved settings.
-- **Water and weather.** Tideglass moves from 0.1.0 to 0.2.0. Ships appear in the water alongside their wakes, and swimmers leave spreading ripples. Raindrops merge into trails on the lens and puddles reflect the world around you.
-- **Original Windows client.** Try **Accelerated** mode in crowded cities. After a teleport, lighting and shadows return around your character first.
-- **64-bit Windows.** Alongside Direct3D 9, you can now run Northlight on the stock client through a Vulkan layer or a Direct3D 11 ReShade add-on.
+- `[C]` **Light and shadow.** Watch a cloud's shadow move across a road or a ridge cut off the last light in a valley. Indoors, light bounces into rooms while shaded corners stay dark. Torches can cast shadows as you move.
+- `[A]` **Regional appearance.** Start with **Vibrant** or **Atmospheric** and edit the sky, fog and colours of a single region. Hold **Compare** to check it against your saved settings.
+- `[C]` **Water and weather.** Tideglass moves from 0.1.0 to 0.2.0. Ships appear in the water alongside their wakes, and swimmers leave spreading ripples. Raindrops merge into trails on the lens and puddles reflect the world around you.
+- `[P]` **Original Windows client.** Try **Accelerated** mode in crowded cities. After a teleport, lighting and shadows return around your character first.
+- `[A]` **64-bit Windows.** Alongside Direct3D 9, you can now run Northlight on the stock client through a Vulkan layer or a Direct3D 11 ReShade add-on.
 
-> **Allow time for a cache rebuild.** Keep your settings and existing world cache. A full outdoor build can take **20–40 minutes**, plus time for the dungeons and raids you select. If the build stops, rerun the same installer to resume.
+> `[!]` **Allow time for a cache rebuild.** Keep your settings and existing world cache. A full outdoor build can take **20–40 minutes**, plus time for the dungeons and raids you select. If the build stops, rerun the same installer to resume.
 
-[Water](#water-and-reflections) · [Lighting](#lighting-shadows-and-weather) · [Sky and weather](#sky-clouds-and-fog) · [Regional appearance](#regional-appearance) · [Settings](#settings-and-display) · [Performance measurements](#performance-measurements) · [Build your own client](#building-your-own-client)
+[Water](#water-and-reflections) · [Lighting](#lighting-and-shadows) · [Sky and weather](#sky-clouds-and-fog) · [Regional appearance](#regional-appearance) · [Settings](#settings-and-display) · [Crowds and travel](#crowds-and-travel) · [Performance measurements](#performance-measurements) · [Build your own client](#building-your-own-client)
 
 ## Choose your download
 
@@ -83,6 +87,10 @@ If you installed **Northlight Scene Warm-up** manually with an early Native Vulk
 </details>
 
 ## What changed since 0.3.218.17
+
+[0.3.218.17](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.17) shipped two Windows D3D9 packages with Tideglass 0.1.0. **0.4.1** keeps both, updates Tideglass to **0.2.0** and adds D3D11, a Vulkan layer, a Native Vulkan build kit and Linux and macOS downloads. Choose the [edition for your client](#choose-your-download).
+
+The changes below cover the November 29 release and all updates through December 30. For a side-by-side summary, see the [upgrade comparison](https://github.com/aphelion105/northlight/blob/main/docs/changelog.md#what-changed-since-0321817). For a different starting point, see [lepola's 0.3.218 beta](https://github.com/aphelion105/northlight/blob/main/docs/release%20notes/northlight-0.4.1-vs-lepola-0.3.218.md).
 
 ### Water and reflections
 
@@ -142,7 +150,9 @@ Shop signs, notice boards and banners placed by the server can cast shadows afte
 
 **Watch a cloud pass over a road.** The shadow changes both direct light and the light bouncing off the road. Clouds can cover the sun and moon independently. At twilight, each contributes according to how much of its disc is visible. When both set, lamps and ambient light remain.
 
-On D3D9, D3D11 and the stock Vulkan layer, compatible skybox clouds still shade the landscape. These renderers ignore the old `SkyClouds=1` setting. Cloud shadows and low fog banks have separate controls. Native Vulkan uses the client's `skyClouds` setting for volumetric clouds. Lightning in supported skies briefly lights nearby surfaces and casts shadows.
+Lightning in supported skies briefly lights nearby surfaces and casts shadows. Cloud shadows and low fog banks have separate controls.
+
+- `[R]` **Procedural clouds.** D3D9, D3D11 and the stock Vulkan layer no longer draw the extra cloud layer or use `SkyClouds=1`. Compatible skybox clouds still shade the landscape. Native Vulkan uses the client's `skyClouds` setting for volumetric clouds.
 
 On supported x64 D3D9 maps, **Default** follows the game's sun and moon. **Forever** uses its own paths and changing disc sizes, even when the client supplies only the world clock. The Tirisfal HD sky no longer shows a second sun. The HDR moon keeps its surface detail behind thin clouds.
 
@@ -158,7 +168,7 @@ Rain now bends the view through each drop. Beads join, run down the lens and shr
 
 Turning or riding forward moves loose drops, snow and windblown sand. Frost and settled dust stay in place. Enable **Advanced**, then turn off **React to camera movement** under **Sky & weather → Weather and wind** for wind and natural settling alone.
 
-On supported x64 D3D9, D3D11 and stock Vulkan clients, rain and snow follow the game's current precipitation type and intensity. The renderer can fall back to visible weather particles. Rain stays visible over water and fog as textures load. On D3D9 and the Vulkan layer, turning away from the sun no longer makes a storm brighten suddenly.
+On supported x64 D3D9, D3D11 and stock Vulkan clients, rain and snow follow the game's current precipitation type and intensity. The renderer can fall back to visible weather particles. Rain stays visible over water and fog as textures load. On D3D9 and the Vulkan layer, turning away from the sun no longer makes a storm brighten suddenly. On D3D9 x86 and x64, rain streaks stay visible against fog and the sky.
 
 ### Regional appearance
 
@@ -221,7 +231,9 @@ Northlight skips more work on objects hidden from the camera while retaining the
 
 The [ReShade add-on](https://github.com/aphelion105/northlight/blob/main/docs/x64-d3d11.md) brings contact shadows, indirect light, local lights, regional fog and colour grading to the D3D11 client. Terrain, grass and animated characters can cast shadows. Materials use the textures in your game archives for surface detail. Tideglass can reflect buildings and characters outside the current view.
 
-**At character selection**, supported backdrops now receive indirect light, shadows, fog, bloom and snow on the lens. In the world, grey quest markers keep their shading and transparency in fog.
+**At character selection**, supported backdrops now receive indirect light, shadows, fog, bloom and snow on the lens. In the world, grey quest markers keep their shading and transparency in fog. Setting shadow softness to zero now works on characters in sunlight and moonlight.
+
+**Changing scenes.** Switching scenes discards pending character and particle captures, even when you return to the same scene right away. If an indirect lighting update fails, D3D11 retries after five seconds even when you stand still. A new map can trigger a fresh update immediately.
 
 The installer rebuilds materials, spell fog data, liquid geometry and water colours from your MPQs. Open **Northlight** in ReShade and choose **Save and apply** to reload effects. Windowed scRGB HDR has separate interface brightness. Changing HDR output requires a restart.
 
@@ -255,15 +267,15 @@ Use the **Vulkan layer** ZIP for `WowClient64.exe -vulkan`. Its installer refres
 
 ## Other fixes
 
-- **Water and transparency.** Ghost sailors on the Wetlands wreck stay translucent. Spell shields, fishing rings and loot sparkles remain visible over water. Fixed rectangular patches of stock water hiding Tideglass waves and fog on D3D9.
-- **Weather detection.** D3D9 no longer mistakes unrelated single-level textures for snow. Turning unrelated effects off no longer disables sky and weather detection.
-- **Names and highlights.** D3D9 restores contrast to character names and shading to grey quest markers in HDR. In SDR, bright surfaces with baked lighting retain their colour when they receive additional light.
-- **Light and fog.** Equipment and spell lights stay with their source when effects overlap. Clear weather reveals distant peaks again. Fixed a blue patch above the Gates of Ironforge and dark triangles on the snowy ramp.
-- **Client updates.** On x64 D3D9, D3D11 and stock Vulkan, Northlight detects the camera and map at runtime. Unrecognised sky lighting no longer disables the camera. If two camera layouts conflict, effects that depend on the camera stay off.
-- **Vulkan stability.** Fixed a crash when several lamps needed the same shadow geometry in Dalaran. Fog no longer flashes black or green. Fog and shadows stay visible when turning in Stormwind. Cobwebs keep their transparency. Effects work again on clients that enable extended dynamic state.
-- **Vulkan layer.** Fixed dark flashes on Dalaran floors, black rectangles near wall torches and a second moon with the Forever sky. World effects no longer cover the interface. Supported x64 builds include `v0.9.1-fd0cb299`.
-- **Windows D3D9.** The bundled DXVK default moves from 3.1.1 to 3.2. DXVK 2.7.1 remains available for older drivers. Fixed lamps inheriting another lamp’s shadow on DXVK 3.2. Native D3D9 restores particle lighting and HDR minimap details.
-- **Source-linked D3D9Ex.** Restored characters and nameplates with command replay enabled and fixed a crash on exit.
+- `[F]` **Water and transparency.** Ghost sailors on the Wetlands wreck stay translucent. Spell shields, fishing rings and loot sparkles remain visible over water. Fixed rectangular patches of stock water hiding Tideglass waves and fog on D3D9.
+- `[F]` **Weather detection.** D3D9 no longer mistakes unrelated single-level textures for snow. Turning unrelated effects off no longer disables sky and weather detection.
+- `[F]` **Names and highlights.** D3D9 restores contrast to character names and shading to grey quest markers in HDR. In SDR, bright surfaces with baked lighting retain their colour when they receive additional light.
+- `[F]` **Light and fog.** Equipment and spell lights stay with their source when effects overlap. Clear weather reveals distant peaks again. Fixed a blue patch above the Gates of Ironforge and dark triangles on the snowy ramp.
+- `[C]` **Client updates.** On x64 D3D9, D3D11 and stock Vulkan, Northlight detects the camera and map at runtime. Unrecognised sky lighting no longer disables the camera. If two camera layouts conflict, effects that depend on the camera stay off.
+- `[F]` **Vulkan stability.** Fixed a crash when several lamps needed the same shadow geometry in Dalaran. Fog no longer flashes black or green. Fog and shadows stay visible when turning in Stormwind. Cobwebs keep their transparency. Effects work again on clients that enable extended dynamic state.
+- `[F]` **Vulkan layer.** Fixed dark flashes on Dalaran floors, black rectangles near wall torches and a second moon with the Forever sky. World effects no longer cover the interface. Supported x64 builds include `v0.9.1-fd0cb299`.
+- `[C]` **Windows D3D9.** The bundled DXVK default moves from 3.1.1 to 3.2. DXVK 2.7.1 remains available for older drivers. Fixed lamps inheriting another lamp’s shadow on DXVK 3.2. Native D3D9 restores particle lighting and HDR minimap details.
+- `[F]` **Source-linked D3D9Ex.** Restored characters and nameplates with command replay enabled and fixed a crash on exit.
 
 ## Compatibility and known issues
 
@@ -348,7 +360,9 @@ Use the [Native Vulkan build kit](https://github.com/aphelion105/northlight/rele
 
 **Optional D3D9 settings.** In `northlight-quality.ini`, `ColdLampBounds=1` lets the renderer consider more shadow casters when a crowd of lamps first comes into view, within the same time budget. `ModelNormalSampleGrid=1` skips unused pixels in supported model-normal passes on native D3D9 and bundled DXVK. Both experimental settings are off by default.
 
-**Tools and diagnostics.** The [gameplay benchmark](https://github.com/aphelion105/northlight/blob/main/docs/investigations/gameplay-benchmarks.md) includes a rotating Valgarde scene, checks the active renderer and settings and can compare runs with effects off. [D3D9 profiling](https://github.com/aphelion105/northlight/blob/main/docs/dx9-profiling.md) separates fog, lighting, shadow updates and queue waits. The Windows renderer and source-linked library build as C++23 with Zig 0.15.2. The build checks shader entry points and stages the renderer before replacing the DLL.
+**Tools and diagnostics.** The [gameplay benchmark](https://github.com/aphelion105/northlight/blob/main/docs/investigations/gameplay-benchmarks.md) includes a rotating Valgarde scene and a Goldshire inn location. Set a custom position and facing with `--spawn` and choose the map with `--spawn-map`. The benchmark checks the renderer and settings and can compare runs with effects off. [D3D9 profiling](https://github.com/aphelion105/northlight/blob/main/docs/dx9-profiling.md) separates fog, lighting, shadow updates and queue waits. The Windows renderer and source-linked library build as C++23 with Zig 0.15.2. The build checks shader entry points and stages the renderer before replacing the DLL.
+
+**Testing the source.** The [test runner](https://github.com/aphelion105/northlight/blob/v0.4.1/tests/README.md) builds fixtures in parallel. With `--discard-passed`, eligible local checks can reuse verified results. Use `--no-result-cache` to run them again or `--include-experiments` to include unshipped prototypes.
 
 **Captures and logs.** On D3D9 the overlay remembers short presses of **Ctrl+Alt+Shift+F12** for diagnostic captures. The log explains rejected requests, including insufficient address space. **Ctrl+Shift+F12** cycles debug views. The Vulkan layer now names each view and limits detailed logging to sessions with diagnostics enabled.
 
@@ -364,7 +378,7 @@ Use the [Native Vulkan build kit](https://github.com/aphelion105/northlight/rele
 
 ## Release references
 
-[Player changelog](https://github.com/aphelion105/northlight/blob/main/docs/changelog.md#041--tideglass-020-2026-11-29) · [Compare 0.3.218.17 with 0.4.1](https://github.com/aphelion105/northlight/compare/v0.3.218.17...v0.4.1) · [Fork history by day](https://github.com/aphelion105/northlight/blob/main/docs/release%20notes/northlight-0.4.1-commit-history.md)
+[Player changelog](https://github.com/aphelion105/northlight/blob/main/docs/changelog.md#what-changed-since-0321817) · [Compare 0.3.218.17 with 0.4.1](https://github.com/aphelion105/northlight/compare/v0.3.218.17...v0.4.1) · [All 1,929 fork commits by day](https://github.com/aphelion105/northlight/blob/main/docs/release%20notes/northlight-0.4.1-commit-history.md)
 
 For the separate lepola 0.3.218 beta, see the [edition comparison](https://github.com/aphelion105/northlight/blob/main/docs/release%20notes/northlight-0.4.1-vs-lepola-0.3.218.md) and [release index](https://github.com/aphelion105/northlight/blob/main/docs/release%20notes/northlight-0.4.1-commit-index.md). The [original release notes](https://github.com/aphelion105/northlight/blob/22a33717d19c7a4f9e6aa6bff15960dab8c0dd3b/docs/changelog.md) cover 0.3.166 through the December 25 build.
 

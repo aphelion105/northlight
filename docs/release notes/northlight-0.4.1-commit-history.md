@@ -1,12 +1,18 @@
 # Northlight 0.4.1 commit history
 
-For changes after this snapshot, see the [December 30 update](release-0.4.1.md#december-30-update) and [compare the December 25 build with the current 0.4.1 tag](https://github.com/aphelion105/northlight/compare/22a33717d19c7a4f9e6aa6bff15960dab8c0dd3b...v0.4.1).
+[Player changelog](../changelog.md#what-changed-since-0321817) · [0.4.1 release notes](release-0.4.1.md) · [Release revisions and upstream comparison](northlight-0.4.1-commit-index.md) · [Unreleased changes](../changelog.md#unreleased)
 
-[Player changelog](../changelog.md) · [0.4.1 release notes](release-0.4.1.md) · [Release revisions and upstream comparison](northlight-0.4.1-commit-index.md)
+The December 30 build of [0.4.1](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) contains **1,929 commits** since the fork's last shared revision with lepola. The daily tables list each commit once in UTC, including **1,669 individual changes** and **260 merges**. A merge can bring in changes already described on its source branch.
 
-All **1,715 commits** in the aphelion105 fork after the last shared revision with lepola, through the December 25 build of 0.4.1. The history includes **1,500 individual changes** and **215 merges**. Each commit appears once, oldest first. A merge can bring in changes already described on its source branch.
+| Starting point | Commits through [`2dd62d1d`](https://github.com/aphelion105/northlight/commit/2dd62d1dbf71d2d74fa49189300b58af6dd912ad) | Changes | Merges |
+| --- | ---: | ---: | ---: |
+| [Last shared revision](https://github.com/aphelion105/northlight/commit/e19ffee601acbad2b991917109bcb6d8b2f7d5ca) | 1,929 | 1,669 | 260 |
+| [Previous release, 0.3.218.17](https://github.com/aphelion105/northlight/compare/v0.3.218.17...v0.4.1) | 1,077 | 909 | 168 |
+| [December 25 snapshot](https://github.com/aphelion105/northlight/blob/2dd62d1dbf71d2d74fa49189300b58af6dd912ad/docs/release%20notes/northlight-0.4.1-commit-history.md) | 214 | 169 | 45 |
 
-To check this snapshot against a local clone, run `git rev-list --count e19ffee6..22a33717`. For the original subjects and full IDs, run `git log --reverse --format="%H %s" e19ffee6..22a33717`.
+These ranges overlap. The December 25 snapshot ended at [`22a33717`](https://github.com/aphelion105/northlight/commit/22a33717d19c7a4f9e6aa6bff15960dab8c0dd3b) with 1,715 commits. Five more commits landed on [December 25](#2026-12-25) and 209 followed from [December 26](#2026-12-26) through [December 30](#2026-12-30).
+
+Check the full history with `git rev-list --count e19ffee6..2dd62d1d`. For the changes since the previous release, run `git log --reverse --format="%H %s" v0.3.218.17..2dd62d1d`.
 
 **[A]** Added · **[F]** Fixed · **[R]** Removed · **[C]** Changed
 
@@ -14,8 +20,8 @@ To check this snapshot against a local clone, run `git rev-list --count e19ffee6
 | --- | --- | ---: | ---: |
 | [October](#october-2026) | [19](#2026-10-19) · [20](#2026-10-20) · [21](#2026-10-21) · [22](#2026-10-22) · [23](#2026-10-23) · [24](#2026-10-24) · [25](#2026-10-25) · [26](#2026-10-26) · [27](#2026-10-27) · [28](#2026-10-28) · [29](#2026-10-29) · [30](#2026-10-30) · [31](#2026-10-31) | 531 | 71 |
 | [November](#november-2026) | [01](#2026-11-01) · [02](#2026-11-02) · [03](#2026-11-03) · [04](#2026-11-04) · [05](#2026-11-05) · [06](#2026-11-06) · [08](#2026-11-08) · [09](#2026-11-09) · [10](#2026-11-10) · [11](#2026-11-11) · [12](#2026-11-12) · [13](#2026-11-13) · [14](#2026-11-14) · [15](#2026-11-15) · [16](#2026-11-16) · [17](#2026-11-17) · [18](#2026-11-18) · [19](#2026-11-19) · [20](#2026-11-20) · [21](#2026-11-21) · [23](#2026-11-23) · [24](#2026-11-24) · [25](#2026-11-25) · [26](#2026-11-26) · [27](#2026-11-27) · [28](#2026-11-28) · [29](#2026-11-29) · [30](#2026-11-30) | 590 | 55 |
-| [December](#december-2026) | [01](#2026-12-01) · [02](#2026-12-02) · [03](#2026-12-03) · [04](#2026-12-04) · [05](#2026-12-05) · [06](#2026-12-06) · [07](#2026-12-07) · [08](#2026-12-08) · [09](#2026-12-09) · [10](#2026-12-10) · [11](#2026-12-11) · [12](#2026-12-12) · [13](#2026-12-13) · [14](#2026-12-14) · [15](#2026-12-15) · [16](#2026-12-16) · [17](#2026-12-17) · [18](#2026-12-18) · [19](#2026-12-19) · [20](#2026-12-20) · [21](#2026-12-21) · [22](#2026-12-22) · [23](#2026-12-23) · [24](#2026-12-24) · [25](#2026-12-25) | 594 | 89 |
-| **Total** | **66 days** | **1,715** | **215** |
+| [December](#december-2026) | [01](#2026-12-01) · [02](#2026-12-02) · [03](#2026-12-03) · [04](#2026-12-04) · [05](#2026-12-05) · [06](#2026-12-06) · [07](#2026-12-07) · [08](#2026-12-08) · [09](#2026-12-09) · [10](#2026-12-10) · [11](#2026-12-11) · [12](#2026-12-12) · [13](#2026-12-13) · [14](#2026-12-14) · [15](#2026-12-15) · [16](#2026-12-16) · [17](#2026-12-17) · [18](#2026-12-18) · [19](#2026-12-19) · [20](#2026-12-20) · [21](#2026-12-21) · [22](#2026-12-22) · [23](#2026-12-23) · [24](#2026-12-24) · [25](#2026-12-25) · [26](#2026-12-26) · [27](#2026-12-27) · [28](#2026-12-28) · [29](#2026-12-29) · [30](#2026-12-30) | 808 | 134 |
+| **Total** | **71 days** | **1,929** | **260** |
 
 ## October 2026
 
@@ -2182,7 +2188,7 @@ To check this snapshot against a local clone, run `git rev-list --count e19ffee6
 
 ### 2026-12-25
 
-13 commits, including 3 merges · [Back to dates](#northlight-041-commit-history)
+18 commits, including 5 merges · [Back to dates](#northlight-041-commit-history)
 
 | Type | Change | Commit |
 | --- | --- | --- |
@@ -2199,5 +2205,254 @@ To check this snapshot against a local clone, run `git rev-list --count e19ffee6
 | [A] | Added isolated Tideglass comparisons with settings and run records for each backend. | [b9c76d91](https://github.com/aphelion105/northlight/commit/b9c76d91fccd3366eb41980400a7bb7cdd896159) |
 | [C] | Updated the 0.4.1 release notes for puddles, moving water and underwater lighting. | [0d2077d3](https://github.com/aphelion105/northlight/commit/0d2077d32778a9ae05e32abcc4252275de20c155) |
 | [F] | Fixed writing Tideglass comparison settings on Python 3.9 by saving water.ini as UTF-8 bytes. | [22a33717](https://github.com/aphelion105/northlight/commit/22a33717d19c7a4f9e6aa6bff15960dab8c0dd3b) |
+| [F] | Restored missing Tideglass water and corrected its lighting in the Vulkan layer. | [a29c40c6](https://github.com/aphelion105/northlight/commit/a29c40c6d6ac384967c75ff84d289981375a746e) |
+| [C] | Reduced the time needed to run the GPU suite. | [fd214916](https://github.com/aphelion105/northlight/commit/fd214916f6a27fa825e798064b9af58357b2895f) |
+| [C] | **Merge** · [PR #136](https://github.com/aphelion105/northlight/pull/136) for faster GPU tests. | [1c76a347](https://github.com/aphelion105/northlight/commit/1c76a3471f91396b360addf4385559d299b608fe) |
+| [C] | Reduced the time needed for source tests. | [93931928](https://github.com/aphelion105/northlight/commit/93931928f0331f16fff328b482cc582c04ba0950) |
+| [C] | **Merge** · [PR #137](https://github.com/aphelion105/northlight/pull/137) for faster source tests. | [1e629cf7](https://github.com/aphelion105/northlight/commit/1e629cf767ecc003222625dc2b2d2a079de66f06) |
+
+### 2026-12-26
+
+76 commits, including 8 merges · [Back to dates](#northlight-041-commit-history)
+
+| Type | Change | Commit |
+| --- | --- | --- |
+| [F] | Made the performance monitor test work on Windows. | [06696ee7](https://github.com/aphelion105/northlight/commit/06696ee7ed51e76008c2d25cdff9fec4d5677272) |
+| [C] | **Merge** · [PR #138](https://github.com/aphelion105/northlight/pull/138) for Windows performance monitor coverage. | [ba84dbc4](https://github.com/aphelion105/northlight/commit/ba84dbc42a76edc366507ee4e1f7c9b275be1bf4) |
+| [A] | Added a benchmark starting position inside the Goldshire inn. | [c98dc797](https://github.com/aphelion105/northlight/commit/c98dc79720776bebfce500ebb7145ab2a2c78ffd) |
+| [C] | **Merge** · [PR #139](https://github.com/aphelion105/northlight/pull/139) for the inn benchmark. | [233796c5](https://github.com/aphelion105/northlight/commit/233796c58bb53126e34f64e59f967257013c965e) |
+| [A] | Added optional cleanup of merged PR branches and worktrees on Windows and Linux. | [7e3adbdc](https://github.com/aphelion105/northlight/commit/7e3adbdca5eda2b141052eb70bdf43effda8e776) |
+| [C] | Reduced D3D9 effect preparation and skipped GTAO work below one texel on x86. | [35315da0](https://github.com/aphelion105/northlight/commit/35315da036815fc45c120b87917701ecb186b8d3) |
+| [C] | Updated the fog and composite shader reference after validating soft shadows. | [74834bda](https://github.com/aphelion105/northlight/commit/74834bda48d36b84246856feb2918dc52397952a) |
+| [C] | Documented Tideglass comparisons with DXVK and the resulting fixes. | [4bbd1280](https://github.com/aphelion105/northlight/commit/4bbd12806d60f5911a62b17b2c21877bc7762c50) |
+| [C] | Tightened point shadow bounds for rigid bones and zero weights on x86. | [67c40f6d](https://github.com/aphelion105/northlight/commit/67c40f6d29acbc5520581493b4ab81eab88caf35) |
+| [C] | Paired ASSAO High work and used single-channel Tideglass depth on x86 DXVK 3.2. | [be59993f](https://github.com/aphelion105/northlight/commit/be59993fc1460a23b950ddb07841ec82691bb71b) |
+| [C] | Updated the Vulkan slime documentation. | [77a988da](https://github.com/aphelion105/northlight/commit/77a988da129486a0854d93116be5617fd5782391) |
+| [C] | Enabled the reviewed Tideglass effects in the Vulkan layer. | [a5bcd4a1](https://github.com/aphelion105/northlight/commit/a5bcd4a1094fce5f2ac03cedfab56a9715460f48) |
+| [C] | Updated the point light performance plan. | [f8f40b62](https://github.com/aphelion105/northlight/commit/f8f40b6273da6fab5569f43c44b4e179eb568352) |
+| [C] | Clarified the CodeGraph instructions. | [e975e388](https://github.com/aphelion105/northlight/commit/e975e38842dd54124d1a4319ac0b3c9ba0435116) |
+| [C] | Combined unchanged x86 model geometry and reused HDR submissions. | [9407a133](https://github.com/aphelion105/northlight/commit/9407a1337a180207ede6d0251137ac550e898876) |
+| [A] | Reported CPU time for world recording and point shadows in Vulkan pacing logs. | [f42e92df](https://github.com/aphelion105/northlight/commit/f42e92dff1a428bc43cfc03922107d72866021ce) |
+| [C] | Recorded Tideglass package verification. | [5a946ac2](https://github.com/aphelion105/northlight/commit/5a946ac22768c923e585aaf890c33f10fe13dfbb) |
+| [C] | Skipped the last cutout depth replay on x86 when nothing reads it. | [d9e0ef9e](https://github.com/aphelion105/northlight/commit/d9e0ef9ecfc71638f00f40be5e3075f820658bd1) |
+| [C] | Skipped fog scattering for empty actor lists on x86 DXVK 3.2. | [2b5c2bc0](https://github.com/aphelion105/northlight/commit/2b5c2bc058861376a9787cb42073f384c0c05364) |
+| [C] | Updated the Vulkan feature comparison. | [88a94494](https://github.com/aphelion105/northlight/commit/88a94494cd7df00bf0803d39250333b9801cc25c) |
+| [C] | Reused HDR lighting samples when choosing materials for dry surfaces on x86 DXVK. | [6e4cd0ed](https://github.com/aphelion105/northlight/commit/6e4cd0edcc7d501d6ed5eac5340e15c5c92a76a6) |
+| [A] | Recorded completed and skipped point shadow work per timing window. | [e48a1257](https://github.com/aphelion105/northlight/commit/e48a125732847642266c0402372d1a5c0b560680) |
+| [A] | Added GPU timings for individual point shadow stages in the Vulkan layer. | [3f2a4ac1](https://github.com/aphelion105/northlight/commit/3f2a4ac1f1127dfa764386a451c1c7462f16f05a) |
+| [C] | Reduced pose work and skipped replay setup when normal maps were exhausted on x86. | [b77bf46f](https://github.com/aphelion105/northlight/commit/b77bf46f9168852fb883d89119adb0c3478bee95) |
+| [C] | Reused edge samples and vectorized displacement subdivision on x86. | [946ca904](https://github.com/aphelion105/northlight/commit/946ca904cb6fddb735c8d8af46af469f80eb98f7) |
+| [C] | Reused lighting distances for dry surfaces with HDR ridge lighting on x86. | [77739913](https://github.com/aphelion105/northlight/commit/77739913fa0efe96b1b5f29ba389df9ad134e62e) |
+| [C] | Detected the running x64 client's state on D3D9, D3D11 and the Vulkan layer. | [f4fc849e](https://github.com/aphelion105/northlight/commit/f4fc849e36314c0916d9f6e8cfd99f5424f5075e) |
+| [C] | Avoided repeated setup and fixture builds in GPU tests. | [0a8328ab](https://github.com/aphelion105/northlight/commit/0a8328abc36fd2e102b0f57d00950c3635ccfc81) |
+| [C] | **Merge** · [PR #141](https://github.com/aphelion105/northlight/pull/141) for x64 client detection and GPU tests. | [1cba6599](https://github.com/aphelion105/northlight/commit/1cba659981cfb8f3b10a218adeee31b7884d209e) |
+| [C] | Allowed longer x86 DXVK timing windows for Ratchet and crowded scenes. | [33920385](https://github.com/aphelion105/northlight/commit/33920385e8dab865b979f2aed7f7def78f77e00c) |
+| [A] | Logged each stage of character shadow work for lamps in the Vulkan layer. | [474f2b17](https://github.com/aphelion105/northlight/commit/474f2b171361c441063ac605f5ef7ebc441e08e5) |
+| [C] | **Merge** · Integrated the latest main branch changes. | [73d0d598](https://github.com/aphelion105/northlight/commit/73d0d598cf4ca1ad22e312776e1575082ffe2b42) |
+| [C] | Read positions for characters near lamps in a single batch on Vulkan. | [08407550](https://github.com/aphelion105/northlight/commit/08407550a4722001eeadbee39291fd65a0a7d681) |
+| [C] | Reused HDR model receivers between x86 diagnostic samples. | [b40bcf5c](https://github.com/aphelion105/northlight/commit/b40bcf5ccf99b50764ecf34101ce1f90b4780b3b) |
+| [C] | Recorded CPU savings for lamp shadows in Duskwood. | [0c55f149](https://github.com/aphelion105/northlight/commit/0c55f1490f036e3cd8338a3c1dd440a170ec5a85) |
+| [C] | Skipped characters outside every lamp's range in the Vulkan layer. | [b0c12278](https://github.com/aphelion105/northlight/commit/b0c122780e3ffde9c8c0c4353d2939c9880ecc23) |
+| [C] | Graded the completed x86 DXVK HDR frame in place. | [d850c025](https://github.com/aphelion105/northlight/commit/d850c02598abcf2fb363dd7f50087a3ea338923b) |
+| [F] | Preserved normals for alpha-tested models in x86 DXVK 3.2 HDR scenes. | [cc4db108](https://github.com/aphelion105/northlight/commit/cc4db108a418e9d50e3a27131b8fbc896107c0ca) |
+| [C] | **Merge** · Integrated main before validating x86 D3D9 performance. | [c0167260](https://github.com/aphelion105/northlight/commit/c01672603ec137ad1a5e583ee85ca106da884e0a) |
+| [C] | Updated shader, stream wake and point shadow tests. | [71d8ccd1](https://github.com/aphelion105/northlight/commit/71d8ccd167dd109ec7b47330a528238d55c26fdd) |
+| [F] | Stabilized the x64 address pressure test across D3D9 driver mappings. | [2cffd0da](https://github.com/aphelion105/northlight/commit/2cffd0da3facfab39728346b8c08fec89faae74e) |
+| [C] | Checked C++ memory use, replay and static shadow behavior. | [dfa116fa](https://github.com/aphelion105/northlight/commit/dfa116fa89ab1a6f3af0d65eac3c7e9cb8239720) |
+| [C] | Isolated comparison runs, stock models and hardware startup in tests. | [e57d4f0b](https://github.com/aphelion105/northlight/commit/e57d4f0b4a89a0f07e386b32af32cf18a58b9185) |
+| [C] | Recorded x86 gameplay measurements and shared light shader costs. | [b0deb9ad](https://github.com/aphelion105/northlight/commit/b0deb9ad9b21893cf847b13cc98399cb128548d4) |
+| [C] | **Merge** · [PR #143](https://github.com/aphelion105/northlight/pull/143) for x86 D3D9 rendering costs. | [79208c09](https://github.com/aphelion105/northlight/commit/79208c09e6b956ca7f2f2dd798f421427145f18f) |
+| [C] | **Merge** · Kept the integrated shader reference from the x86 changes. | [eb78a747](https://github.com/aphelion105/northlight/commit/eb78a7474ce30938eb75e7808bce16f4fb5db885) |
+| [F] | Created each replay test workspace in its assigned output directory. | [7eca7b5e](https://github.com/aphelion105/northlight/commit/7eca7b5e64c44a7970ef6161ca2449d12491d05e) |
+| [C] | Gave lamp and character shadow composition a dedicated pipeline. | [aaa72ba7](https://github.com/aphelion105/northlight/commit/aaa72ba78b7c49346baf2c1d90a5076b36f650ea) |
+| [C] | Shared x86 D3D9 probe, mesh and shadow preparation across CPU cores. | [d56cd096](https://github.com/aphelion105/northlight/commit/d56cd096234812cb8caf5891645c9c243403108f) |
+| [F] | Respected the replay output directory and CPU correctness setting. | [b69331f7](https://github.com/aphelion105/northlight/commit/b69331f7ece71e0bbc3206141959aa07607bbc07) |
+| [C] | Allowed isolated GPU checks to share the game guard while keeping timing runs exclusive. | [89696c35](https://github.com/aphelion105/northlight/commit/89696c3555fb85e00a09f564f37bae6f81a5f37b) |
+| [C] | Named x86 renderer threads and documented automatic CPU budgets. | [0a51a43b](https://github.com/aphelion105/northlight/commit/0a51a43b713931531b8f5ea82d7d23386d25a14b) |
+| [C] | Checked SSE2 loads and GNU operand sizes in the DLL verifier. | [00696f0e](https://github.com/aphelion105/northlight/commit/00696f0e958b9d382ef7f186a7bbfcdf6d7ecf0b) |
+| [F] | Matched floating point modes across x86 replay, geometry and shadow jobs. | [be9622be](https://github.com/aphelion105/northlight/commit/be9622bed072e3ef627212f2b5805c20062502a3) |
+| [C] | Shared directional shadow updates across x86 workers. | [3c6ca16e](https://github.com/aphelion105/northlight/commit/3c6ca16e097e78cf09420e1ab7ceeb1c74ed30ef) |
+| [C] | Overlapped late character selection with depth and material work on x86. | [f9f027ec](https://github.com/aphelion105/northlight/commit/f9f027ec13305a1c406857c73f72bc26b241fc18) |
+| [F] | Synchronized watchdog tests with the stalled worker. | [7b27d67c](https://github.com/aphelion105/northlight/commit/7b27d67c7550caa8c26de56510b35cf616d6a237) |
+| [C] | Updated draw and material adapters and stabilized parallel GPU builds. | [76b8995a](https://github.com/aphelion105/northlight/commit/76b8995aafb1065a0420353716c4ca7c8f992f0e) |
+| [C] | Avoided a second copy of the selected characters on x86. | [e6a1c5cb](https://github.com/aphelion105/northlight/commit/e6a1c5cb701421e382cebf96c2519712f31d73c6) |
+| [C] | Used more x86 workers for large lighting geometry builds. | [0fb30384](https://github.com/aphelion105/northlight/commit/0fb30384fe3ec42a127f3a611118e0a0110261be) |
+| [C] | Shared displacement for animated models and verified worker handoff. | [03b15f79](https://github.com/aphelion105/northlight/commit/03b15f791fc3675fc25ff80f032199966738e56e) |
+| [C] | Reused validated world draw state for HDR on x86 D3D9. | [9ab5e07a](https://github.com/aphelion105/northlight/commit/9ab5e07ab3d6d173bd33103d7e778e2076edc946) |
+| [C] | Shared pose and material decoding across x86 lighting threads. | [7d84cea2](https://github.com/aphelion105/northlight/commit/7d84cea236b340421e1eab0b7b6d4e198eb5476f) |
+| [C] | Traced distant indirect lighting probes in small cancellable groups on x86. | [a0d4e02f](https://github.com/aphelion105/northlight/commit/a0d4e02fa1c03d6084de2de8f816e5c42c2ac772) |
+| [C] | Reused verified HDR state for opaque animated models on x86 DXVK. | [6f6ca8aa](https://github.com/aphelion105/northlight/commit/6f6ca8aa7c026db749f5588633eda3af3e363aa4) |
+| [C] | **Merge** · [PR #142](https://github.com/aphelion105/northlight/pull/142) for renderer regression checks. | [e54e8202](https://github.com/aphelion105/northlight/commit/e54e82025808d152646c3c1b17ef53f332f7ac8e) |
+| [C] | Reused prepared indirect lighting groups and preserved floating point modes. | [5af08440](https://github.com/aphelion105/northlight/commit/5af084403b60457acbb2d9da218cae916c888b98) |
+| [C] | Built medium-sized character trees on the x86 lighting pool. | [a330ed22](https://github.com/aphelion105/northlight/commit/a330ed226ac88e47de3a69905327d4672c68ee04) |
+| [C] | Checked pose handoff with the current material shader lookup. | [d0aee1ff](https://github.com/aphelion105/northlight/commit/d0aee1ffcb807055e313b096a749c312c6c08773) |
+| [F] | Kept water visible at shallow angles and suppressed duplicate wading effects. | [53d05c37](https://github.com/aphelion105/northlight/commit/53d05c37fe0ad21fce9695924ee8d357eb3da65a) |
+| [C] | Overlapped character shadow projection with x86 replay culling. | [40bda185](https://github.com/aphelion105/northlight/commit/40bda185f12a0ea32f0a1742e01cd4a0e61833ab) |
+| [F] | Stopped terrain flickering above water. | [9119dba8](https://github.com/aphelion105/northlight/commit/9119dba8ab9f67aff5ab4d08f2b0fbdaeb524707) |
+| [F] | Prevented invalid readings from turning fog black or green. | [1074630f](https://github.com/aphelion105/northlight/commit/1074630f926dbb22492a12cd8d751f7fdc55e9a9) |
+| [C] | Checked cube projection masks and underwater glint suppression. | [a247942e](https://github.com/aphelion105/northlight/commit/a247942e3c41b26c83d6de36cfda7306fd9d511f) |
+| [C] | Ordered independent point shadow replay ranges across x86 workers. | [73a28944](https://github.com/aphelion105/northlight/commit/73a28944a9f1418133d9aecf1dd38e1a88455b34) |
+| [C] | Filtered cold model bounds before checking residency on x86. | [eb46a9a0](https://github.com/aphelion105/northlight/commit/eb46a9a0f820ca31f783445fa2f87f05dce8a846) |
+
+### 2026-12-27
+
+52 commits, including 16 merges · [Back to dates](#northlight-041-commit-history)
+
+| Type | Change | Commit |
+| --- | --- | --- |
+| [C] | Reused held model state and skipped empty HDR overlay captures. | [a141014c](https://github.com/aphelion105/northlight/commit/a141014cde9819c34ddf02745d65ea946b0439a5) |
+| [F] | Kept the displacement texture alive during synchronized model replay. | [8bb921cd](https://github.com/aphelion105/northlight/commit/8bb921cdf17364c242616b682ca06f5c0a1285b7) |
+| [A] | Added an isolated 512-creature Westfall benchmark on x86 DXVK. | [6f2b633d](https://github.com/aphelion105/northlight/commit/6f2b633d6cc866d650bea77d8259ca15aab3b2ae) |
+| [F] | Handled worker queue wraparound with unsigned distances. | [56ca6835](https://github.com/aphelion105/northlight/commit/56ca6835230b3ca95f46068beb98db753922f8c1) |
+| [C] | Preferred less busy CPU sets for x86 DXVK replay on asymmetric caches. | [6aa7c770](https://github.com/aphelion105/northlight/commit/6aa7c77088c86b46b3d44ae299731de77593c16c) |
+| [C] | Automated 64 renderer checks and isolated fixture builds. | [4bcb941b](https://github.com/aphelion105/northlight/commit/4bcb941be9b92ce94b06c4b99608c51570218acd) |
+| [C] | **Merge** · Preserved physical boundaries in the shadow plan tests. | [9e8416a3](https://github.com/aphelion105/northlight/commit/9e8416a351d4a264cfd3a203987aecd3a6f85564) |
+| [C] | Documented x86 multicore results and crowd performance limits. | [5963d1f1](https://github.com/aphelion105/northlight/commit/5963d1f1d752758c150bcac9c57d1a92499a77cd) |
+| [C] | **Merge** · [PR #144](https://github.com/aphelion105/northlight/pull/144) for automated renderer checks. | [5bc38b3a](https://github.com/aphelion105/northlight/commit/5bc38b3af024a039595a13816f9041d49d15071a) |
+| [C] | **Merge** · Integrated the automated tests and checked both private and untrusted height bindings. | [876cb03c](https://github.com/aphelion105/northlight/commit/876cb03c27f837c335bec6214f3ba56c2ac28da4) |
+| [A] | Documented effect availability on all five renderer paths. | [91b59c53](https://github.com/aphelion105/northlight/commit/91b59c5347d9f995a7024be807453b4dc43e8957) |
+| [C] | **Merge** · [PR #146](https://github.com/aphelion105/northlight/pull/146) for the renderer feature matrix. | [df614130](https://github.com/aphelion105/northlight/commit/df6141309c01bb7eb263449bc638c590e697377f) |
+| [C] | **Merge** · Integrated the main branch documentation before validation. | [7460098f](https://github.com/aphelion105/northlight/commit/7460098fb0b38c4ea29aedf5615949c24091558d) |
+| [C] | Checked the order of projection release, worker completion and rigid model cleanup. | [2bb39920](https://github.com/aphelion105/northlight/commit/2bb399200be656e14e01ae285283ffdfe96b3f3d) |
+| [A] | Added light from windows at night on D3D9 and D3D11. | [b9dafed1](https://github.com/aphelion105/northlight/commit/b9dafed115cf28057d5a1b1ff201056ddfccfa61) |
+| [C] | Reorganized the player changelog and added a chronological fork history. | [98bff252](https://github.com/aphelion105/northlight/commit/98bff2522ea573d647617b5f2b22166ac372b275) |
+| [C] | **Merge** · [PR #147](https://github.com/aphelion105/northlight/pull/147) for window lighting at night. | [842d1cbf](https://github.com/aphelion105/northlight/commit/842d1cbfdb4f43d3c2eab1a52acabd1cb144c7a5) |
+| [C] | **Merge** · [PR #148](https://github.com/aphelion105/northlight/pull/148) for the changelog and release history. | [c6223157](https://github.com/aphelion105/northlight/commit/c6223157e91cfad6f8f6f193df5a48599fbcb4d6) |
+| [F] | Restored reflections of fog banks in Tideglass on Vulkan. | [bacce79a](https://github.com/aphelion105/northlight/commit/bacce79a00d1f02cbaef9918cdb7abfa9f51f634) |
+| [A] | Added a colour correction preview and save option for both sky styles during setup. | [cbef7716](https://github.com/aphelion105/northlight/commit/cbef771691f8e18231e0b6e551659f6b7f718bd3) |
+| [C] | **Merge** · [PR #149](https://github.com/aphelion105/northlight/pull/149) for colour profiles during first launch. | [7c6724a7](https://github.com/aphelion105/northlight/commit/7c6724a755f4af24d54c8247391aac511301a1ef) |
+| [F] | Kept the frozen grass control independent of the model overlay API. | [62aed01b](https://github.com/aphelion105/northlight/commit/62aed01bf25a93a56017917dfa77a4581c3e9f75) |
+| [C] | Limited test output and cleaned up disposable fixtures. | [7469b9b9](https://github.com/aphelion105/northlight/commit/7469b9b963c813bd9f7678779127a7d9221258a9) |
+| [C] | **Merge** · [PR #150](https://github.com/aphelion105/northlight/pull/150) for test output cleanup. | [0b5ad000](https://github.com/aphelion105/northlight/commit/0b5ad0001f48f8d876dd13c19e118f6091b717e3) |
+| [F] | Restored ground lighting from torches and lanterns carried by NPCs on Vulkan. | [073c8891](https://github.com/aphelion105/northlight/commit/073c8891da08d7ca9a5d7f9d642237c73f0d3238) |
+| [C] | Explained the loss of light and shadows from carried torches. | [cc99c2cc](https://github.com/aphelion105/northlight/commit/cc99c2ccbeddb8941fb3107b181212304e3ac784) |
+| [C] | **Merge** · [PR #145](https://github.com/aphelion105/northlight/pull/145) for multicore rendering on x86 D3D9. | [a9e210a3](https://github.com/aphelion105/northlight/commit/a9e210a328fb41a29bd359ca8396f3303466ae7f) |
+| [C] | Shared CPU work across D3D9, D3D11 and Vulkan and updated the release notes. | [649b1f16](https://github.com/aphelion105/northlight/commit/649b1f1628acf015ca0dd5e3e83fca380d854a1d) |
+| [A] | Made NPC torches editable under Light emitters and restored their shadows. | [3b06ed32](https://github.com/aphelion105/northlight/commit/3b06ed32e4abfa6d1627cf1c94963b5cbf17824a) |
+| [C] | Explained why NPCs lost the shadows cast by their own torches. | [312afc7c](https://github.com/aphelion105/northlight/commit/312afc7c45ccdaf3f9a06ed63227e442013e254e) |
+| [C] | **Merge** · Integrated the shared workers and documented Vulkan torch controls. | [6506015b](https://github.com/aphelion105/northlight/commit/6506015b75dd3e964cf8244240604e124c36d296) |
+| [A] | Added CPU cost by effect family to the Vulkan performance page. | [bc81e15c](https://github.com/aphelion105/northlight/commit/bc81e15c94fa52864cf1fffe897e0ec77a3b81a9) |
+| [C] | **Merge** · Integrated Vulkan performance counters and refreshed the release notes. | [fcbd780b](https://github.com/aphelion105/northlight/commit/fcbd780bf2c3ce4dc3c6039c8ab0f8e83c37ea0f) |
+| [F] | Restored glass and glowing objects on Vulkan. | [d2ca7bfb](https://github.com/aphelion105/northlight/commit/d2ca7bfb08e962d3d2b8c4b6c50766655b58e75b) |
+| [F] | Stabilized fog and outdoor model lighting during weather transitions. | [a4e139e2](https://github.com/aphelion105/northlight/commit/a4e139e27885ab3ae7effca066d5e620e65e7703) |
+| [C] | **Merge** · [PR #151](https://github.com/aphelion105/northlight/pull/151) for weather transitions. | [84c81f00](https://github.com/aphelion105/northlight/commit/84c81f005e12937046cbf58d3123bef1cee266bc) |
+| [A] | Added a scattering slider and brightened fog around point lights. | [bd14d747](https://github.com/aphelion105/northlight/commit/bd14d747d3ce5b43e7d1653b03760c53dbdc1938) |
+| [A] | Added Reset to the CPU and GPU cost display. | [943023e2](https://github.com/aphelion105/northlight/commit/943023e216afcd973504b3e9716c2f6854dae4a0) |
+| [C] | **Merge** · [PR #152](https://github.com/aphelion105/northlight/pull/152) for resetting performance counters. | [99398858](https://github.com/aphelion105/northlight/commit/993988587a17eb2ff06390c09df80bddb652cdf6) |
+| [F] | Restored the game's character shadows when Northlight effects are off. | [9fe22ab0](https://github.com/aphelion105/northlight/commit/9fe22ab07245be8f23aa8620161b631cf0eb4ca0) |
+| [F] | Repaired the Vulkan feature inventory test. | [1979e9ff](https://github.com/aphelion105/northlight/commit/1979e9fff33cf36183d3d02f7c76641d4858373f) |
+| [C] | **Merge** · [PR #153](https://github.com/aphelion105/northlight/pull/153) for the Vulkan feature inventory. | [01faa07c](https://github.com/aphelion105/northlight/commit/01faa07c2cbb28922f2fafa06b25167bd7eb677c) |
+| [F] | Matched indoor lighting on furniture and characters across D3D9, D3D11 and Vulkan. | [8a8dee26](https://github.com/aphelion105/northlight/commit/8a8dee26a7976f8c5dc5955536ab4b71977a62ce) |
+| [C] | **Merge** · [PR #154](https://github.com/aphelion105/northlight/pull/154) for shared room lighting. | [0baec47e](https://github.com/aphelion105/northlight/commit/0baec47e5f18e4be4d5fc7f548975187f2ce7996) |
+| [F] | Restored missing GPU timings and addressed low frame rates on Vulkan. | [3eb89d40](https://github.com/aphelion105/northlight/commit/3eb89d40826240b680938403a50376bafe12138a) |
+| [C] | Paused Tideglass rendering when water leaves the view. | [45dfb5e9](https://github.com/aphelion105/northlight/commit/45dfb5e941ddde7eff793a4f847e46f0c3ab816f) |
+| [F] | Restored files required by the build. | [5e021e00](https://github.com/aphelion105/northlight/commit/5e021e006d367437799413e56dd79489e2301528) |
+| [C] | Searched the nearest scenery first for Tideglass reflections. | [cc71c16d](https://github.com/aphelion105/northlight/commit/cc71c16d34b9cad5060c97546b58307a3d1425c2) |
+| [F] | Restored shadow reuse for small lamps on Vulkan. | [84c9d8e0](https://github.com/aphelion105/northlight/commit/84c9d8e01e8cf29835c59756e0efb7a2ea79042e) |
+| [C] | Rejected distant lamp casters by their bounds before reading positions on Vulkan. | [458a3b7b](https://github.com/aphelion105/northlight/commit/458a3b7be9dc76fd080efbb03591a3f114fcfc8c) |
+| [F] | Reduced lamp shadow flicker and unnecessary redraws on Vulkan. | [06b707f7](https://github.com/aphelion105/northlight/commit/06b707f7bb0811723f4c18fa05b65f6978be0118) |
+| [A] | Added optional contact shadows to the Vulkan layer. | [8fee837d](https://github.com/aphelion105/northlight/commit/8fee837d9ce79f83f78eed509f81be98eb162a45) |
+
+### 2026-12-28
+
+69 commits, including 18 merges · [Back to dates](#northlight-041-commit-history)
+
+| Type | Change | Commit |
+| --- | --- | --- |
+| [C] | Updated the release notes for indoor light, weather, contact shadows and Tideglass. | [7fc24785](https://github.com/aphelion105/northlight/commit/7fc2478534279543d2b5daad9338b99f7638fe4c) |
+| [A] | Shared screen-space contact shadows across D3D9, D3D11 and Vulkan. | [82901248](https://github.com/aphelion105/northlight/commit/82901248333371aac335b78f676c9a8df35e787c) |
+| [C] | Matched lamp lighting across D3D9, D3D11 and Vulkan in [PR #155](https://github.com/aphelion105/northlight/pull/155). | [34c4c3a3](https://github.com/aphelion105/northlight/commit/34c4c3a34dfd892e77549411e4b9a86133d4019f) |
+| [C] | Documented shared lamp lighting and D3D11 fixes. | [67e5cf22](https://github.com/aphelion105/northlight/commit/67e5cf22acacd78f6130e27e1b3736ed82551e5e) |
+| [A] | Added heat shimmer to Vulkan. | [c406d0ae](https://github.com/aphelion105/northlight/commit/c406d0ae7911dafa401cb0c2284d4bcbff827d5e) |
+| [F] | Restored lava glow along distant shores on Vulkan. | [225b892a](https://github.com/aphelion105/northlight/commit/225b892ac880661f676e883696ac22d18fe0071d) |
+| [F] | Smoothed close-up character lighting and self-shadowing on Vulkan. | [9ff946c0](https://github.com/aphelion105/northlight/commit/9ff946c0bdf34715977b1038d0dcc7d30d9b51a8) |
+| [C] | Investigated daytime character shadow detail on D3D11. | [3038214d](https://github.com/aphelion105/northlight/commit/3038214d27aa8a5fd50266c37bf4c6b6aa15cb69) |
+| [F] | Corrected blocky daytime shadows on players using ActorShadowDetail on Vulkan. | [3ef1b143](https://github.com/aphelion105/northlight/commit/3ef1b1438978fb71e142b1a914cdb7d7f8aec044) |
+| [F] | Closed shadow gaps between character joints on Vulkan. | [f1aec26e](https://github.com/aphelion105/northlight/commit/f1aec26e449f485b6b37fc7e4335ecb431d55eb8) |
+| [C] | **Merge** · [PR #156](https://github.com/aphelion105/northlight/pull/156) for detailed character shadows. | [f3d1c7c9](https://github.com/aphelion105/northlight/commit/f3d1c7c9ac7c3ff9818954e2e74f942febf2d6ff) |
+| [F] | Removed torch light left behind by stale Vulkan draws. | [12ee6fbb](https://github.com/aphelion105/northlight/commit/12ee6fbb8a274697d67307aa9e5cb6f8ca3a0b2d) |
+| [C] | **Merge** · [PR #157](https://github.com/aphelion105/northlight/pull/157) for light from patrolling torchbearers. | [babe5faa](https://github.com/aphelion105/northlight/commit/babe5faac0c6f85b52abf9ba8a45b8c33a8227fb) |
+| [A] | Shared heat shimmer across D3D9, D3D11 and Vulkan. | [18565b97](https://github.com/aphelion105/northlight/commit/18565b97a4b3997de2b3aba7a88116326c42d3cc) |
+| [C] | Shared character shadow bias and used posed normals for close-up lighting. | [6042158f](https://github.com/aphelion105/northlight/commit/6042158fd13991a54c98f6782b0bfebcd73a2308) |
+| [F] | Rejected obsolete torch positions from empty draws and reused constant buffers. | [cedeab25](https://github.com/aphelion105/northlight/commit/cedeab25907b5f8068a064f99d87c17e0a49545a) |
+| [A] | Projected moving light from water onto docks and canal walls on Vulkan. | [da0244d6](https://github.com/aphelion105/northlight/commit/da0244d6084fcc384ba99bad82f7e1c135c0313c) |
+| [C] | **Merge** · Integrated the Vulkan water lighting settings with the heat controls. | [f9e5ba4c](https://github.com/aphelion105/northlight/commit/f9e5ba4c2e0bf160d02bfa28cbc50fd1ad6eacbd) |
+| [F] | Stabilized glow, lamp shadows and distant scenery for batched objects in [PR #158](https://github.com/aphelion105/northlight/pull/158). | [5d0feb6a](https://github.com/aphelion105/northlight/commit/5d0feb6aa0e8e6cf64d8277f7efdf17bbd34aedb) |
+| [F] | Kept shimmer from lava and burning scenery when local lights are off. | [bd22ba64](https://github.com/aphelion105/northlight/commit/bd22ba6487be05452b29be5ff98da596d235b5be) |
+| [C] | Shared wall displacement across five renderers and reconciled sky and lens weather. | [4cc6e2ad](https://github.com/aphelion105/northlight/commit/4cc6e2ad4f2adc6e9655b12b77784014521509c7) |
+| [C] | Recorded the 0.4.1 trailer plan and capture references. | [9281e9ce](https://github.com/aphelion105/northlight/commit/9281e9ce7240c40680c1da3a640a15da8606bf3d) |
+| [A] | Shared refracted sunlight and reflected light on nearby walls and docks across all five renderers. | [c7855ee3](https://github.com/aphelion105/northlight/commit/c7855ee383713b11c8ee39cdb6462197f91872f7) |
+| [C] | **Merge** · Integrated [PR #158](https://github.com/aphelion105/northlight/pull/158) and updated the Native Vulkan effects patch. | [17bfa449](https://github.com/aphelion105/northlight/commit/17bfa4494535f8fbc0599825537997f8ca747c3a) |
+| [C] | Limited offscreen water capture to caustics and tested settings and pier lighting. | [90ee3d2f](https://github.com/aphelion105/northlight/commit/90ee3d2fc061212237746e90f587ab723b694e4f) |
+| [F] | Preserved Vulkan render pass dependencies during wall texture uploads. | [b63e4238](https://github.com/aphelion105/northlight/commit/b63e42381f22849112994053e346f2ca62e32d89) |
+| [C] | Matched the D3D11 pier test to the shipped caustic blend and clear value. | [ed5e8145](https://github.com/aphelion105/northlight/commit/ed5e814533047889b3223c3867865b7fd1214472) |
+| [A] | Reflected sunlight onto canal bridges and dimmed it under clouds. | [d414846e](https://github.com/aphelion105/northlight/commit/d414846e208ff03b0bf5e0d288ca090bfcdb684e) |
+| [C] | **Merge** · Shared bridge lighting and used measured water levels. | [635e6fc4](https://github.com/aphelion105/northlight/commit/635e6fc4c9db8e41d0db00226963bb845a2eda96) |
+| [C] | **Merge** · [PR #159](https://github.com/aphelion105/northlight/pull/159) for shared heat shimmer and character lighting. | [a4f14611](https://github.com/aphelion105/northlight/commit/a4f14611926194bdf51fe60e6063895c5429d2bd) |
+| [C] | **Merge** · Reconciled heat controls, hidden cloud textures and frame requirements. | [73d586f0](https://github.com/aphelion105/northlight/commit/73d586f08143be72571a4d4d237a80f41f962dfd) |
+| [C] | Shared projected cloud light and current underwater shadows across Tideglass renderers. | [b22fb3e1](https://github.com/aphelion105/northlight/commit/b22fb3e12f582d20cd48bd0ebd983aaa9f6055d1) |
+| [C] | Split underwater foam work on limited Shader Model 3 devices and tested near and far surfaces. | [ee264a52](https://github.com/aphelion105/northlight/commit/ee264a52b57d64f12f33bc2a87dcfb650cad7a36) |
+| [F] | Excluded lava and slime from reflected sunlight and tested transitions back to water. | [a6d819dc](https://github.com/aphelion105/northlight/commit/a6d819dcc78def362b2b5eae4efa34eeffeb9315) |
+| [F] | Separated visibility at the bottom from surface light and sampled detailed character shadows. | [da5a6291](https://github.com/aphelion105/northlight/commit/da5a6291f896ee7a71c757226c20fea34b85b2e3) |
+| [C] | Covered batched lamp cleanup and unknown palettes in D3D9 tests for [PR #161](https://github.com/aphelion105/northlight/pull/161). | [8d6c7ae5](https://github.com/aphelion105/northlight/commit/8d6c7ae5192b9ea7889a8a6271411646f13b8aea) |
+| [C] | Calculated surface, bottom and swimmer visibility separately using current character poses. | [b2122e3d](https://github.com/aphelion105/northlight/commit/b2122e3dea8a6fc5e8b0ac09b04078b39377eeca) |
+| [C] | **Merge** · Matched Shader Model 3 receiver inputs on D3D9 and Native Vulkan. | [66246487](https://github.com/aphelion105/northlight/commit/662464874828b277144a6a99addddc070028ee7c) |
+| [C] | **Merge** · Integrated the D3D9 scenery tests from [PR #161](https://github.com/aphelion105/northlight/pull/161). | [9bd5259a](https://github.com/aphelion105/northlight/commit/9bd5259a9ca511de16d878c0d771e9eb4b0be3e9) |
+| [C] | Checked surface and bottom shadows in 25 offscreen Native Vulkan cases. | [303db4e6](https://github.com/aphelion105/northlight/commit/303db4e6721904de09b637157a382b0c5b1a6b91) |
+| [F] | Used current shadows on the waterbed and detailed character shadows on D3D9 and D3D11. | [86960009](https://github.com/aphelion105/northlight/commit/869600096aac6aaef65a15be63fb3ab3b538bd05) |
+| [C] | **Merge** · Connected waterbed and character shadows to both D3D9 hosts and D3D11. | [0c5dbc82](https://github.com/aphelion105/northlight/commit/0c5dbc82207d2ad3db3d71c508b22a00a3ff9b97) |
+| [F] | Computed SDR contact bloom once from the completed Tideglass surface. | [bd1e3920](https://github.com/aphelion105/northlight/commit/bd1e3920896ace5d385a45a030e7aaa284b61142) |
+| [C] | **Merge** · Integrated the single SDR contact bloom pass for the water surface. | [61d16153](https://github.com/aphelion105/northlight/commit/61d161538d8cfc812b113c7300720e464fa0b9da) |
+| [C] | Disabled independent heat sources in the D3D9 test with all effects off. | [6ee4d612](https://github.com/aphelion105/northlight/commit/6ee4d6120091518fe6f88b89bf50d0b5927cea5b) |
+| [C] | Added a ray tracing investigation. | [14aacd79](https://github.com/aphelion105/northlight/commit/14aacd7945789f9f8b27f8e938a0f54c563424d4) |
+| [C] | **Merge** · [PR #160](https://github.com/aphelion105/northlight/pull/160) for wall displacement, weather fixes and water caustics across renderers. | [82c01020](https://github.com/aphelion105/northlight/commit/82c01020fc547877b1c49467bf0d3fa13c062c77) |
+| [C] | Documented the Vulkan ray tracing plan. | [92da8c0f](https://github.com/aphelion105/northlight/commit/92da8c0f2b9bdf86792563a4d7ec3ec837da3db1) |
+| [C] | **Merge** · Integrated the current main branch. | [6ee0911d](https://github.com/aphelion105/northlight/commit/6ee0911dfa05af5520e312b7b6677bb6bcf69bda) |
+| [C] | Shared atmosphere profiles and preserved aurora emission across renderers. | [517e0baa](https://github.com/aphelion105/northlight/commit/517e0baa4537a06e732819cbf4d75a396fefa53a) |
+| [C] | Updated the reflection search, shoreline and Vulkan ray query plans. | [f61ca03f](https://github.com/aphelion105/northlight/commit/f61ca03fd0c88b530ceac3c409360dbc6b79f905) |
+| [C] | Stopped reflection rays at fog or closer scenery and limited the hit pass to debug views. | [48bc7a9f](https://github.com/aphelion105/northlight/commit/48bc7a9f58346e820051aa1df87dc747658b4b20) |
+| [C] | **Merge** · [PR #162](https://github.com/aphelion105/northlight/pull/162) for reflection costs in fog. | [a6f85b80](https://github.com/aphelion105/northlight/commit/a6f85b806a8744d5810ade7627c9865157f3bf95) |
+| [F] | Prevented duplicate glow over authored fog and restored HDR GPU checks. | [5e83ffc6](https://github.com/aphelion105/northlight/commit/5e83ffc67833662aae2b29076566fd8171f7c272) |
+| [C] | **Merge** · Integrated main into the atmosphere changes. | [cc300413](https://github.com/aphelion105/northlight/commit/cc3004133187c2bb2ae28e71710c84694d43a237) |
+| [C] | Checked shared Vulkan fog settings and preserved other post effects. | [ade42521](https://github.com/aphelion105/northlight/commit/ade42521c347761ac651503bf5ad1462fdc60cc5) |
+| [C] | Recorded the baseline and cost breakdown for Tideglass scenery searches. | [1313275f](https://github.com/aphelion105/northlight/commit/1313275fcd14b928c2ec16d23d6108f84f29839a) |
+| [F] | Kept HDR bloom in the linear composite and checked both fog sources. | [e6b85c87](https://github.com/aphelion105/northlight/commit/e6b85c8724061550fe50c36d7100fbe6f9c3b48c) |
+| [C] | Paired bounding boxes in the static reflection tree and checked the result against the original. | [9ce2a49d](https://github.com/aphelion105/northlight/commit/9ce2a49d44d402bae0900ebdf5439b0f452776c6) |
+| [F] | Preserved the high-precision sky through contact shading and surface-only water draws. | [c175a43c](https://github.com/aphelion105/northlight/commit/c175a43c0e0a485294432bcf87d3d2f2a54301c2) |
+| [C] | **Merge** · [PR #163](https://github.com/aphelion105/northlight/pull/163) for atmospheric lighting, bloom and HDR sky emission. | [aae2c986](https://github.com/aphelion105/northlight/commit/aae2c98612ad867bcd30a4cf37100a3d4cac156b) |
+| [C] | Searched paired bounding boxes for reflected scenery. | [a662126e](https://github.com/aphelion105/northlight/commit/a662126ec379ff8a2bde1751c69b234d62cb1800) |
+| [C] | Matched volumetric shadows and HDR aurora brightness across renderers in [PR #164](https://github.com/aphelion105/northlight/pull/164). | [854e2a29](https://github.com/aphelion105/northlight/commit/854e2a29f56de4d30eac206714e8360d80a6b808) |
+| [A] | Allowed custom start positions and map overrides in the gameplay benchmark. | [5b2bab62](https://github.com/aphelion105/northlight/commit/5b2bab62686b308c84aaf3a82de0deacfb38875e) |
+| [F] | Repaired the custom spawn tests on Linux. | [c936ad6a](https://github.com/aphelion105/northlight/commit/c936ad6a88f199c382fbd39f112d140cdd3eabc0) |
+| [C] | **Merge** · [PR #165](https://github.com/aphelion105/northlight/pull/165) for custom benchmark coordinates. | [1f6416a6](https://github.com/aphelion105/northlight/commit/1f6416a673fb878f9398c1c842fd8514a03dac30) |
+| [C] | Documented why the separate reflection triangle data layout was dropped. | [abee3c5b](https://github.com/aphelion105/northlight/commit/abee3c5b2d72e8b015a11684a0dc601650837eba) |
+| [C] | **Merge** · [PR #166](https://github.com/aphelion105/northlight/pull/166) for the Tideglass reflection search. | [1dcf8054](https://github.com/aphelion105/northlight/commit/1dcf80541e6026120f174ccb13dfd1ea6028b030) |
+| [C] | Updated HDR, Vulkan presentation and per-pass timing in [PR #167](https://github.com/aphelion105/northlight/pull/167). | [dcdc00b0](https://github.com/aphelion105/northlight/commit/dcdc00b070b6e317fcc7cab9a2d9eda8fde1f0e5) |
+
+### 2026-12-29
+
+10 commits, including 1 merge · [Back to dates](#northlight-041-commit-history)
+
+| Type | Change | Commit |
+| --- | --- | --- |
+| [C] | Shared HDR metering and performance diagnostics across renderers in [PR #168](https://github.com/aphelion105/northlight/pull/168). | [7cd874a1](https://github.com/aphelion105/northlight/commit/7cd874a1e548bf84109c11340dc496144849fd22) |
+| [F] | Corrected Tideglass resource lifetimes and reduced rendering and streaming work in [PR #173](https://github.com/aphelion105/northlight/pull/173). | [1b00bcda](https://github.com/aphelion105/northlight/commit/1b00bcda0849eb5d55331c176c82df756a1beccd) |
+| [C] | Recorded 31 performance and correctness review items in [PR #175](https://github.com/aphelion105/northlight/pull/175). | [af645881](https://github.com/aphelion105/northlight/commit/af645881f358503f28ff80c1a23a2217d6f3ecab) |
+| [C] | Built fixtures in parallel and reused verified local test results in [PR #174](https://github.com/aphelion105/northlight/pull/174). | [7e9320ad](https://github.com/aphelion105/northlight/commit/7e9320ad374f56331291f56e7c92cfe372ac50bd) |
+| [C] | Extended local result reuse to 458 audited test scripts in [PR #176](https://github.com/aphelion105/northlight/pull/176). | [5dd6577d](https://github.com/aphelion105/northlight/commit/5dd6577d9e1c17597738288990d3f5710ce15f92) |
+| [C] | Shared GPU test work and made prototype suites optional in [PR #177](https://github.com/aphelion105/northlight/pull/177). | [24d49ac6](https://github.com/aphelion105/northlight/commit/24d49ac66dc4699f22d6abc72cd3a4ba6d5ef975) |
+| [F] | Preserved HDR lighting, emission and alpha across renderers in [PR #178](https://github.com/aphelion105/northlight/pull/178). | [3a2f8d6a](https://github.com/aphelion105/northlight/commit/3a2f8d6ab924528167b1dc6f9df1a447d99f90d9) |
+| [C] | Added the Tideglass performance review plan. | [ec54419f](https://github.com/aphelion105/northlight/commit/ec54419fbbe5049369d11673890a61a47f30b5d9) |
+| [A] | Added hover descriptions to the settings controls. | [822338e2](https://github.com/aphelion105/northlight/commit/822338e2e72c3e3ccf857a6ebd426dcb4b743633) |
+| [C] | **Merge** · [PR #179](https://github.com/aphelion105/northlight/pull/179) for in-game control descriptions. | [092780aa](https://github.com/aphelion105/northlight/commit/092780aad3e5e7fd08f95e21d7360dc12e93a140) |
+
+### 2026-12-30
+
+2 commits · [Back to dates](#northlight-041-commit-history)
+
+| Type | Change | Commit |
+| --- | --- | --- |
+| [F] | Kept frame data with its scene, grouped probe updates and recovered from failed rendering work in [PR #180](https://github.com/aphelion105/northlight/pull/180). | [4b55bedb](https://github.com/aphelion105/northlight/commit/4b55bedb0fb025fb3608f95af1d261c562e70103) |
+| [C] | Updated the player changelog, renderer support and 0.4.1 release notes in [PR #181](https://github.com/aphelion105/northlight/pull/181). | [2dd62d1d](https://github.com/aphelion105/northlight/commit/2dd62d1dbf71d2d74fa49189300b58af6dd912ad) |
 
 [Back to dates](#northlight-041-commit-history) · [Player changelog](../changelog.md)

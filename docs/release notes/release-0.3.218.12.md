@@ -27,10 +27,10 @@ repeated work from geometry capture and local shadows.
 
 The release also includes the capture/cache and temporal-fog fixes documented
 in [0.3.218.11](release-0.3.218.11.md). Measurements and their scope are recorded
-in [fog and capture](fog-capture-pipeline-20261117.md),
-[pipeline preparation](pipeline-redundancy-20261117.md),
-[effect toggles](effects-toggle-optimization-20261117.md), and
-[local shadows/capture](local-shadow-capture-speedup-20261117.md).
+in [fog and capture](../investigations/fog-capture-pipeline-20261117.md),
+[pipeline preparation](../investigations/pipeline-redundancy-20261117.md),
+[effect toggles](../investigations/effects-toggle-optimization-20261117.md), and
+[local shadows/capture](../investigations/local-shadow-capture-speedup-20261117.md).
 No representative live-route FPS multiplier is claimed.
 
 ## Download and update

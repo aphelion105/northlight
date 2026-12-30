@@ -1,5 +1,7 @@
 # Northlight 0.3.218.11
 
+**Prepared changes.** These fixes shipped in [0.3.218.12](release-0.3.218.12.md). There was no separate 0.3.218.11 download.
+
 Capture/cache optimizations and a temporal-fog fix for moving foliage.
 
 ## Changes since 0.3.218.10
@@ -18,23 +20,19 @@ Capture/cache optimizations and a temporal-fog fix for moving foliage.
   fog trails around animated trees and foliage.
 
 Component measurements and their limits are documented in
-[capture stages](cpu-capture-stages-20261117.md),
-[GPU height ownership](cpu-gpu-ownership-20261117.md),
-[pipeline buffers](pipeline-buffers-20261117.md),
-[material refusals](cache-refusals-20261117.md) and
-[fog history](shadows-and-tree-history-20261117.md).
-They do not establish a gameplay FPS multiplier. The release manifest records
-the exact commit, renderer/resource identities, package checksums and validation.
+[capture stages](../investigations/cpu-capture-stages-20261117.md),
+[GPU height ownership](../investigations/cpu-gpu-ownership-20261117.md),
+[pipeline buffers](../investigations/pipeline-buffers-20261117.md),
+[material refusals](../investigations/cache-refusals-20261117.md) and
+[fog history](../plans/shadows-and-tree-history-20261117.md).
+These measurements cover individual components. Gameplay FPS depends on the scene.
 
 ## Download and update
 
-The release includes Windows, macOS and Linux installer archives. macOS/Linux
-archive contents are verified on Windows; gameplay on those platforms has not
-been validated here. Existing personal settings are preserved by the installer.
+[Download 0.3.218.12](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.12) for the first published packages containing these changes, or install the [current release](https://github.com/aphelion105/northlight/releases/latest).
 
-Close the client before updating. Run `Install.cmd` on Windows,
+Close the client before updating. For 0.3.218.12, run `Install.cmd` on Windows,
 `Install Northlight.command` on macOS, or `install.sh` on Linux.
-For a manual renderer update, replace both `d3d9.dll` and
-`northlight-assets.bin`; they are a matched pair. Use `SHA256SUMS.txt`
-to verify the downloaded files. Compact captures still require the complete
-session folder, including `.capture-blobs`.
+For a manual renderer update, replace `d3d9.dll` and `northlight-assets.bin` together.
+Use `SHA256SUMS.txt` to verify the downloaded files. Compact captures still require
+the complete session folder, including `.capture-blobs`.
