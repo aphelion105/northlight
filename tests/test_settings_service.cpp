@@ -419,8 +419,8 @@ int main(int argc,char** argv){
       edited[0].set("Quality","AOMethod",&value);
       auto config=configOf(edited,"");assert(config.quality.aoMethod==method&&liveQualityUpdate(active.quality,config.quality).aoMethod==method);
       bool found=false;for(const auto& f:schema(edited,edited,config,""))if(f.key=="AOMethod"){
-       found=true;assert(f.variesByPreset&&f.overrideValue==methods[method]&&f.presetNames[0]=="ASSAO"&&f.presetNames[1]=="HBAOPlus"&&f.presetNames[2]=="SSAO");
-       assert(f.saved==methods[method]&&f.active==methods[method]&&f.factory=="ASSAO"&&f.apply==ApplyMode::FrameBoundary);}assert(found);
+       found=true;assert(f.variesByPreset&&f.overrideValue==methods[method]&&f.presetNames[0]=="VBAO"&&f.presetNames[1]=="HBAOPlus"&&f.presetNames[2]=="SSAO");
+       assert(f.saved==methods[method]&&f.active==methods[method]&&f.factory=="VBAO"&&f.apply==ApplyMode::FrameBoundary);}assert(found);
      }}
     unsigned live=0;for(const auto& k:NorthlightQuality::Keys)live+=liveQuality(k.name);assert(live>40&&live<std::size(NorthlightQuality::Keys));
     for(const auto& f:fields)if(f.file==2&&f.section=="default"&&f.key=="sun_fog_gain")assert(f.inherited=="1"&&std::stof(f.factory)==4.3f);
@@ -559,7 +559,7 @@ int main(int argc,char** argv){
             assert(found!=snap->fields.end()&&found->kind==expected.kind&&found->apply==expected.apply);
             const bool supported=expected.section!="RegionalSlime"&&expected.key!="ReflectionDistance"&&
                 expected.key!="ReflectionSceneryDetails"&&expected.key!="ColdLampBounds"&&expected.key!="ModelNormalSampleGrid"&&expected.key!="QaSceneCapture"&&
-                expected.key!="SkyClouds"&&expected.key!="SkyCloudCoverage"&&expected.key!="HDRColorSpace";
+                expected.key!="SkyClouds"&&expected.key!="HDRColorSpace";
             if(found->available!=supported)std::cerr<<"Unexpected Vulkan setting availability for "<<expected.id()<<"\n";
             assert(found->available==supported);
         }
@@ -732,8 +732,10 @@ int main(int argc,char** argv){
         const auto fields=water(docs,true);
         for(const bool embedded:{false,true}){
             const auto plain=water(docs,false,embedded);
-            assert(water(docs,true,embedded).size()==plain.size()+std::size(extras));
-            for(const auto& extra:extras)assert(!find(plain,extra.key));
+            assert(water(docs,true,embedded).size()==plain.size()+2);
+            assert(!find(plain,"ScreenReflections")&&!find(plain,"ReflectionProducer"));
+            for(auto key:{"RainRingStrength","RegionalSlimeStrength","ShoreWaves","SlimeShoreWaves"})
+                assert(find(plain,key)&&find(plain,key)->available);
         }
         auto blank=docs;
         blank[WaterFile]=Document("[Water]\n");
@@ -839,6 +841,10 @@ int main(int argc,char** argv){
             draft.bind(&fields);
             draft.waterTier(tier.name,[&](const Field& f,const char* value){draft.set(f,value);});
             assert(!draft.edited(field(fields,"ShortReflectionDistance")));
+            for(auto key:{"ShoreWaves","SlimeShoreWaves","Caustics","Ripples","RainRingStrength","UnderwaterDaylight","AntiAliasing"}){
+                const auto& option=field(fields,key);
+                assert(option.available&&draft.effective(option)==tier.surfaceEffects);
+            }
             std::string changes;
             for(const auto& change:draft.changes())changes+=change.first+"\t"+change.second+"\n";
             const auto saved=applyChanges(docs,fields,changes);

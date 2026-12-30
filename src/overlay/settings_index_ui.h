@@ -363,7 +363,7 @@ struct IntroductionUI {
     static constexpr Choice presets[]={
         {"Performance","SSAO and simpler shadows\nwith original materials."},
         {"Balanced","HBAO+ and parallax\nfor surface depth."},
-        {"Quality","ASSAO and displacement\non supported surfaces."}
+        {"Quality","VBAO, contact shadows\nand displacement."}
     };
     static constexpr Choice styles[]={
         {"Default","Original sky colours and lighting\nwith the game's sun and moon paths."},

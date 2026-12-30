@@ -1045,7 +1045,7 @@ struct SettingsPanel::State : Index::PanelUI {
                 }
                 ImGui::EndDisabled();
                 jumpTo(*preset);
-                Index::hint("Presets update effects and water reflections. Sky style, display and engine settings are kept.");
+                Index::hint("Presets update effects and water settings. Sky style, display and engine settings are kept.");
             }
             if(const auto* palette=draft.field(D::Celestial,"Appearance","Palette");palette&&palette->available)row(*palette,"Appearance preset");
             ImGui::EndTable();
@@ -1276,11 +1276,11 @@ struct SettingsPanel::State : Index::PanelUI {
             const char* current="Custom";
             for(unsigned i=firstTier;i<std::size(tiers);++i){
                 const auto& tier=tiers[i];
-                if(draft.effective(*scenery)==tier.scenery && draft.effective(*resolution)==tier.resolution &&
-                   draft.effective(*distance)==tier.distance &&
-                   (!supported(details)||draft.effective(*details)==tier.details) &&
-                   (!supported(highlights)||draft.effective(*highlights)==tier.highlights) &&
-                   (!supported(blur)||std::strtod(draft.effective(*blur).c_str(),nullptr)==std::strtod(tier.blur,nullptr)))current=tier.name;
+                bool matches=true;
+                draft.waterTier(tier.name,[&](const Field& f,const char* value){
+                    if(!D::same(f,draft.effective(f),value))matches=false;
+                });
+                if(matches)current=tier.name;
             }
             presetRow("Water preset");
             ImGui::BeginDisabled(locked());
@@ -1297,7 +1297,7 @@ struct SettingsPanel::State : Index::PanelUI {
             }
             jumpTo("water-preset");
             ImGui::EndDisabled();
-            Index::hint("Apply a Tideglass water quality tier across reflection, blur and highlight settings.");
+            Index::hint("Set reflections, shore waves, caustics, puddles and other water effects.");
         }
     }
     void waterPage(){
@@ -2169,7 +2169,7 @@ struct SettingsPanel::State : Index::PanelUI {
         ImGui::SetNextWindowPos(centre,ImGuiCond_Appearing,ImVec2(0.5f,0.5f));
         if(ImGui::BeginPopupModal("Choose preset?",nullptr,ImGuiWindowFlags_AlwaysAutoResize|ImGuiWindowFlags_NoSavedSettings)){
             ImGui::PushTextWrapPos(ImGui::GetFontSize()*26);
-            ImGui::TextWrapped("Use %s for effects and supported water reflections? This clears custom effect settings.",presetChoice.c_str());
+            ImGui::TextWrapped("Use %s for effects and supported water settings? This clears custom effect settings.",presetChoice.c_str());
             ImGui::PopTextWrapPos();
             ImGui::Checkbox("Reset sun, moon and local highlights in all regions",&presetCelestial);
             Index::hint("Also restore regional sun, moon and local surface highlight overrides to defaults.");

@@ -40,6 +40,9 @@ int main() {
     nlvk::AoSettings applied{};
     auto apply = [&] { nlvk::applySharedQuality(applied, quality, {}, nlvk::Evidence::all()); };
     apply();
+    CHECK(applied.contactShadows);
+    quality.contactShadows = 0;
+    apply();
     CHECK(!applied.contactShadows);
     quality.contactShadows = 1;
     quality.actorShadowDetail = 0;
@@ -153,7 +156,7 @@ int main() {
     CHECK(nlvk::availableLayerSetting(area, tideglass));
     CHECK(!nlvk::availableLayerSetting(area, closed));
     for (const char* key : {"WaveStrength", "WaveSpeed", "WaveCrestShape", "WaveCrestSharpness", "FineHighlights",
-                            "FoamStrength", "OpenWaterCrestFoam", "Clarity", "SurfaceBlur", "AntiAliasing", "Caustics",
+                            "FoamStrength", "OpenWaterCrestFoam", "Clarity", "SurfaceBlur", "AntiAliasing", "Caustics", "ShoreWaves", "SlimeShoreWaves",
                             "Slime", "RegionalSlimeStrength", "RainRingStrength", "Ripples", "RippleStrength", "Lava",
                             "Underwater", "UnderwaterVisibility", "UnderwaterScenery", "UnderwaterDaylight",
                             "Reflection", "NearReflection", "ReflectionResolution", "ReflectionDistance", "ShortReflectionDistance",

@@ -66,7 +66,7 @@ On **D3D9, D3D11 and Vulkan**, props and characters that share a room’s baked 
 | Hide the game's terrain shadow layer | Yes | Yes | Yes | Yes | Yes |
 | Hide or lighten round shadows under characters | Yes | Yes | Yes | Yes | Yes |
 
-- **Contact Shadows** are off in all presets. With Northlight world shadows active, enable them under **Light & shadows → World shadows**. Only visible surfaces contribute.
+- **Contact Shadows** are on in Quality and off in Balanced and Performance. With Northlight world shadows active, enable them under **Light & shadows → World shadows**. Only visible surfaces contribute.
 - **Stock Vulkan** requires the game's **Shadow Quality** at **0** for Northlight directional shadows. Local shadows update animated casters on up to 48 cube faces per frame. Cut-out scenery can cast solid rectangles.
 - **Held light shadows** are off by default. Where supported, turn on **Advanced** and open **Light & shadows → Local light shadows**. Enable **Held light shadows** and increase **Held light caster gap (cyd)** if the hand blocks the torch. Each unit is a hundredth of a yard.
 - **Grass shadows** require character shadows. On D3D9 the extra grass capture also needs the command stream.
@@ -215,13 +215,17 @@ Keep `Effects=1` and the individual effects enabled. To return to the regular pa
 
 ### What changes with a preset?
 
-**VBAO** is an optional [ambient occlusion method](../renderer/docs/ao-methods.md) on all five renderers. Choose it in the settings panel or set `AOMethod=5`. High, Medium and Low use the same [32-sector visibility calculation](../shaders/ao_vbao.hlsl) across renderers. The preset defaults below are unchanged.
+**VBAO** is the Quality preset's [ambient occlusion method](../renderer/docs/ao-methods.md) on all five renderers. Choose it in the settings panel or set `AOMethod=5`. High, Medium and Low use the same [32-sector visibility calculation](../shaders/ao_vbao.hlsl) across renderers.
 
 These are [shared quality defaults](../src/core/quality_settings.h) where the renderer implements the setting. Overrides and regional profiles can change the result. A preset cannot turn on a gated Vulkan family.
 
 | Setting | Quality | Balanced | Performance |
 | --- | --- | --- | --- |
-| Ambient occlusion method | ASSAO | HBAO+ | SSAO |
+| Ambient occlusion method and quality | VBAO High | HBAO+ Medium | SSAO Low |
+| Contact shadows, held light shadows and fine water highlights where available | On | Off | Off |
+| Shore waves, slime shore waves, caustics, puddles, heat shimmer | On | On | Off |
+| Cloud shadow coverage | 32% | 32% | 0% |
+| Local light scatter in fog | 100% | 75% | 0% |
 | Indirect light distance | 76 yd | 52 yd | 36 yd |
 | Maximum local lights | 64 | 40 | 24 |
 | Maximum shadowed local lights | 64 | 40 | 16 |

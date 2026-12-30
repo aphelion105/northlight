@@ -27,9 +27,20 @@ struct SettingsOverlay : Index::PanelUI {
         const Index::Group* group=nullptr;
         bool advanced=false;
         bool isSkyStyle()const{return file==0&&std::strcmp(key,"CelestialStyle")==0;}
+        const char* aoOptions()const{
+            if(file!=0)return nullptr;
+            if(std::strcmp(key,"AOMethod")==0)return NorthlightSettings::AoMethodOptions;
+            if(std::strcmp(key,"AOQuality")==0)return NorthlightSettings::AoQualityOptions;
+            return nullptr;
+        }
+        std::string choiceLabel(float v)const{
+            const auto name=format(v);
+            return name=="HBAOPlus"?"HBAO+":name;
+        }
         bool onOverview()const{return page==Page::Overview||Index::inList(Index::QuickKeys,key);}
         std::string format(float v)const{
             if(isSkyStyle())return NorthlightQuality::celestialStyleName(v!=0);
+            if(auto options=aoOptions())return NorthlightSettings::canonicalOption(std::to_string(int(v)),options);
             return integer?std::to_string(int(v)):std::to_string(v);
         }
     };
@@ -132,15 +143,26 @@ struct SettingsOverlay : Index::PanelUI {
         savedPalette=palette.empty()?"Default":NorthlightSettings::canonicalOption(palette,"Default,Vibrant,Atmospheric");
         saved=std::move(next); edits.clear(); describe(); loaded=true;
     }
+    bool hasControl(unsigned file,const char* key)const{
+        return std::any_of(controls.begin(),controls.end(),[&](const Control& c){
+            return c.file==file&&std::strcmp(c.key,key)==0;
+        });
+    }
+    static void setWater(NorthlightSettings::Document& doc,const std::string& key,const std::string& value){
+        doc.set("Water",key,&value);
+        if(key=="ReflectionDistance")doc.set("Water","ShortReflectionDistance",nullptr);
+        if(key=="ReflectionScenery"&&value=="1"&&NorthlightSettings::explicitValue(doc,"Water","ScreenReflections")=="0")
+            doc.set("Water","ScreenReflections",nullptr);
+    }
     void save() {
         auto after=saved;
         for (unsigned i=0;i<3;++i) {
             NorthlightSettings::Document doc(saved[files[i]].raw);
             bool changed=false;
             for (const auto &[field,value]:edits) if (field.first==i) {
-                doc.set(sections[i],field.second,&value); changed=true;
-                if(i==2&&field.second=="ReflectionScenery"&&value=="1"&&values[2]["screenreflections"]=="0")
-                    doc.set(sections[i],"ScreenReflections",nullptr);
+                if(i==2)setWater(doc,field.second,value);
+                else doc.set(sections[i],field.second,&value);
+                changed=true;
             }
             if (changed) after[files[i]]={true,doc.bytes()};
         }
@@ -159,7 +181,12 @@ struct SettingsOverlay : Index::PanelUI {
         const auto supported=Index::words(
             "HeatShimmerCampfires HeatShimmerForges HeatShimmerBonfires HeatShimmerBurningScenery "
             "HeatShimmerVolcanic HeatShimmerBraziers HeatShimmerLava "
-            "Effects GI GIStrength ContactAO AOStrength LocalLights PointShadows WorldShadows ContactShadows ShadowStrength "
+            "Effects GI GIStrength GIBrightness GIPrelitMix GIRoomLightRetention GIPreserveRigidRoomLight "
+            "GIRays GIBounces GIChunkRadius GIDistance GIDynamicProbes GIThreads GIFastBVH "
+            "ContactAO AOMethod AOQuality AOStrength AORadius LocalLights LocalLightLimit EquipmentLights "
+            "PointShadows PointShadowDistance PointShadowLimit WorldShadows ContactShadows ShadowStrength "
+            "SoftShadows ShadowSoftness ShadowContactRadius ActorShadowDetail ActorShadowRadius GrassShadows "
+            "RainRivulets SnowFrost RainFog FogCloudDensity TreeCanopy TreeCrown "
             "ActorShadows DisableOriginalTerrainShadows BlobShadows BlobShadowStrength AutoBump AutoBumpStrength "
             "AutoCavity AutoCavityStrength AutoMaterialOcclusionDistance SpellFog Weather RainLens SnowLens "
             "CelestialEffects CelestialStyle SkyCloudCoverage WorldFog PointLightFogScatter FogClouds Godrays");
@@ -170,15 +197,19 @@ struct SettingsOverlay : Index::PanelUI {
                 break;
             }
         }
-        auto water=[&](const char* key,float maximum=1,float fallback=1){
-            controls.push_back({Page::Water,2,key,Index::Labels.at(key),fallback,0,maximum,maximum==1});
+        using namespace NorthlightSettings;
+        auto water=[&](const WaterControl& w){
+            const std::string_view key=w.key;
+            const auto fallback=key=="ReflectionScenery"&&values[2]["reflectionproducer"]=="3"?1.f:w.fallback;
+            controls.push_back({Page::Water,2,w.key,Index::Labels.at(w.key),fallback,w.low,w.high,w.step>=1});
         };
-        // The embedded renderer reads [Water] Enable directly on reload.
-        water("Enable");water("Ripples");water("FineHighlights",1,0);
-        water("WaveStrength",4);water("FoamStrength",4);water("RainRingStrength",10);
-        water("ReflectionScenery",1,values[2]["reflectionproducer"]=="3"?1.f:0.f);
-        water("Underwater");water("UnderwaterScenery",1,0);water("UnderwaterDaylight");
-        water("Slime");water("Lava");
+        // ReShade reads Enable in water.ini. Only expose controls used by this renderer.
+        water({"Enable",1,0,1,1});
+        for(const auto& w:WaterControls){
+            const std::string_view key=w.key;
+            if(key!="AntiAliasing"&&key!="ReflectionSceneryDetails")water(w);
+        }
+        for(const auto& w:PuddleControls)water(w);
         namespace HDR=NorthlightHdrSettingsContract;
         for(unsigned i=0;i<HDR::Count;++i){
             if(i==HDR::ColorSpace)continue; // This host always uses scRGB for HDR.
@@ -207,6 +238,8 @@ struct SettingsOverlay : Index::PanelUI {
                 float v;
                 if(HDR::parse(values[c.file][NorthlightSettings::lower(c.key)],v))c.initial=std::clamp(v,c.low,c.high);
                 if(std::strcmp(c.key,"ReflectionScenery")==0&&values[2]["screenreflections"]=="0")c.initial=0;
+                if(std::strcmp(c.key,"ReflectionDistance")==0&&values[2]["reflectiondistance"].empty()&&
+                   values[2]["shortreflectiondistance"]=="1")c.initial=1;
             }
         }
         for(const auto& item:Index::Pages){
@@ -234,7 +267,12 @@ struct SettingsOverlay : Index::PanelUI {
         float v=c.initial;
         if(edit!=edits.end()){
             if(c.isSkyStyle())v=edit->second=="Forever"?1.f:0.f;
-            else NorthlightHdrSettingsContract::parse(edit->second,v);
+            else if(c.aoOptions()){
+                unsigned index=0;
+                if(std::strcmp(c.key,"AOMethod")==0)NorthlightQuality::aoNumber(edit->second,index);
+                else NorthlightQuality::aoQualityNumber(edit->second,index);
+                v=float(index);
+            }else NorthlightHdrSettingsContract::parse(edit->second,v);
         }
         ImGui::PushID(c.key);
         ImGui::TableNextRow();ImGui::TableSetColumnIndex(0);
@@ -250,6 +288,16 @@ struct SettingsOverlay : Index::PanelUI {
             bool forever=v!=0;
             changed=Index::skyStyle(forever);
             v=forever?1.f:0.f;
+        }else if(c.aoOptions()||(c.file==2&&std::strcmp(c.key,"ReflectionResolution")==0)){
+            changed=false;
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            if(ImGui::BeginCombo("##value",c.choiceLabel(v).c_str())){
+                const int step=c.file==2?25:1;
+                for(int n=int(c.low);n<=int(c.high);n+=step){
+                    if(ImGui::Selectable(c.choiceLabel(float(n)).c_str(),n==int(v))){v=float(n);changed=true;}
+                }
+                ImGui::EndCombo();
+            }
         }else if(c.integer&&c.low==0&&c.high==1){
             ImGui::SetCursorPosX(ImGui::GetCursorPosX()+std::max(0.f,ImGui::GetContentRegionAvail().x-1.48f*ImGui::GetFrameHeight()));
             bool on=v!=0;changed=Index::toggle("##value",on);v=on?1.f:0.f;
@@ -381,7 +429,12 @@ struct SettingsOverlay : Index::PanelUI {
                 const std::string value=choice;
                 qualityFile.set("Quality",key,&value);
             };
-            set("Preset",selected.preset);
+            if(selected.preset){
+                // Match the shared introduction, including upgrades with explicit AO overrides.
+                for(const auto& k:NorthlightQuality::Keys)
+                    if(NorthlightSettings::variesByPreset(k)&&hasControl(0,k.name))qualityFile.set("Quality",k.name,nullptr);
+                set("Preset",selected.preset);
+            }
             set("CelestialStyle",selected.sky);
             NorthlightSettings::Document appearance;
             std::optional<NorthlightCelestialProfiles::Table> profiles;
@@ -407,9 +460,18 @@ struct SettingsOverlay : Index::PanelUI {
             auto after=saved;
             if(selected.preset||selected.sky)after[0]={true,qualityFile.bytes()};
             if(selected.palette)after[2]={true,appearance.bytes()};
+            if(selected.preset){
+                NorthlightSettings::Document waterFile(saved[files[2]].raw);
+                for(const auto& tier:NorthlightSettings::WaterTiers)if(std::strcmp(tier.name,selected.preset)==0){
+                    tier.visit([&](const char* key,const char* value){
+                        if(hasControl(2,key))setWater(waterFile,key,value);
+                    });
+                }
+                after[files[2]]={true,waterFile.bytes()};
+            }
             store.commit(saved,after);
-            // The preview already uses the selected settings. A pending
-            // reload, if any, can now consume the saved file directly.
+            // Water, like the shared panel's OnSave fields, changes only on commit.
+            if(selected.preset)reload=true;
             previewQuality.reset();
             previewAppearance.reset();
             read();

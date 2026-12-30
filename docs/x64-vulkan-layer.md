@@ -320,7 +320,7 @@ Working:
   `shadow_contrast`, rain/underwater shadow softening, and 2D `NorthlightMoonClouds`
   cloud shadows from the accepted Sky family). The layer draws only while the client's own shadow quality is 0 on a verified,
   readable build. Otherwise the layer logs `STATICSUN native owned=0`. Set `WorldShadows = 0` to disable both.
-- **Contact Shadows** (off by default on all backends). Set `ContactShadows = 1` in
+- **Contact Shadows** (on in Quality, off in Balanced and Performance). Set `ContactShadows = 1` in
   `northlight-quality.ini` or use World shadows in the overlay. With Northlight
   world shadows active, the shared trace spans up to 0.35 yards or 12 pixels
   toward each contributing light. The fallback uses only the dominant light.

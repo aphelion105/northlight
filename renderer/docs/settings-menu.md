@@ -51,6 +51,12 @@ For low fog, keep **Advanced** on and open **Sky & weather → Global fog and ha
 
 ## Water
 
+**Quality** uses VBAO High and enables contact shadows. **Balanced** uses HBAO+ Medium and **Performance** uses SSAO Low. Under **Light & shadows**, use **Ambient occlusion** and **Contact Shadows** independently. Enable **Advanced** to select the AO method, quality and radius.
+
+Changing presets through the menu applies supported water effects on save. Quality and Balanced enable shore waves, slime shore waves, caustics, ripples, rain rings, puddles, underwater daylight and edge smoothing where available. Performance turns these off. Quality also enables fine highlights. The separate Ultra water tier adds extra scenery detail and longer reflections.
+
+Set **Shore waves** to zero to stop waves washing up the beach. **Slime shore waves**, **Caustics strength** and **Puddle strength** each have their own zero setting. These controls leave open-water wave strength and regional colours intact.
+
 Select **Surfaces & water** or use **Water preset...** on **Overview** where available. On stock Vulkan, enable **Screen reflections** and **Reflect scenery** under **Reflections**. With **Advanced** on, set **Reflection source** to **World** for scenery outside the camera view, **Host view** for the visible scene or **Sky** for the sky alone.
 
 Under **Water surface**, **Contact ripples** switches swimmer and object ripples on or off without changing the saved strength. In the standalone panel, turn on **Advanced** to adjust **Ripple strength**. Underwater scenery, daylight, slime and magma each have their own switch where supported.

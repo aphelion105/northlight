@@ -171,7 +171,11 @@ int main(){
     assert(d.aoQuality==0);
     for(auto p:{Preset::Quality,Preset::Balanced,Preset::Performance}){
         const auto q=preset(p);const unsigned tier=unsigned(p),mode=tier==0?3:tier==1?2:0;
-        assert(q.aoQuality==tier&&q.aoMethod==4-2*tier);
+        assert(q.aoQuality==tier&&q.aoMethod==(tier==0?5u:tier==1?2u:0u));
+        assert(q.attachedLightShadows==(tier==0)&&q.skyCloudCoverage==(tier==2?0u:32u));
+        assert(q.pointLightFogScatter==(tier==0?100u:tier==1?75u:0u));
+        for(auto on:{q.heatShimmerCampfires,q.heatShimmerForges,q.heatShimmerBonfires,q.heatShimmerBurningScenery,
+                     q.heatShimmerVolcanic,q.heatShimmerBraziers,q.heatShimmerLava})assert(on==unsigned(tier<2));
         assert(q.autoBump==unsigned(mode!=0)&&q.autoBumpTerrain==mode&&q.autoBumpWalls==mode&&q.autoBumpGrass==mode&&q.autoBumpModels==mode);
         assert(q.gi&&q.worldShadows&&q.weather&&q.localLights&&q.contactAO&&q.spellLayer&&q.nameMask);
         assert(q.pointShadowDistance==48-12*tier&&q.pointShadowLimit==64-24*tier);
@@ -796,7 +800,8 @@ int main(){
      std::vector<std::string> issues;assert(parse("[Quality]\nShadowProvider=2\n",nullptr,issues)==d&&issues.size()==1);}
     for(auto mode:{Preset::Performance,Preset::Balanced,Preset::Quality}){
         auto q=preset(mode);
-        assert(!q.contactShadows&&!contactShadowWork(q));
+        assert(q.contactShadows==(mode==Preset::Quality)&&contactShadowWork(q)==(mode==Preset::Quality));
+        q.contactShadows=0;assert(!contactShadowWork(q));
         q.contactShadows=1;
         q.worldShadows=q.shadowProvider=q.effects=1;
         q.shadowStrength=100;
@@ -810,7 +815,8 @@ int main(){
         }
     }
     assert(contactShadowWork(parse("[Quality]\nContactShadows=1\n")));
-    assert(!parse("[Quality]\nContactShadows=2\n").contactShadows);
+    assert(parse("[Quality]\nContactShadows=2\n").contactShadows==d.contactShadows);
+    assert(!contactShadowWork(parse("[Quality]\nContactShadows=0\n")));
     {const auto tuned=parse("[Quality]\nShadowStrength=180\nShadowSoftness=0\nShadowContactRadius=50\n");
      assert(tuned.shadowStrength==180&&tuned.shadowSoftness==0&&tuned.shadowContactRadius==50);
      assert(d.shadowStrength==125&&d.shadowSoftness==50&&d.shadowContactRadius==100);}

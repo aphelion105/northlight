@@ -30,7 +30,7 @@ def check_d3d9_baselines_unchanged() -> None:
 
 def check_wiring() -> None:
     qs = (ROOT / 'src' / 'core' / 'quality_settings.h').read_text(encoding='utf-8')
-    assert '{"AOMethod",&Settings::aoMethod,0,5,{4,2,0}}' in qs
+    assert '{"AOMethod",&Settings::aoMethod,0,5,{5,2,0}}' in qs
     assert '"VBAO"' in qs and 'value=="vbao"||value=="ssaovb"' in qs
 
     schema = (ROOT / 'src' / 'settings' / 'settings_schema.h').read_text(encoding='utf-8')
