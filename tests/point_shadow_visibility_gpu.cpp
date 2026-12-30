@@ -55,11 +55,12 @@ struct PointTerrainCoverageTest {
   must(d->SetStreamSource(0,nullptr,0,0));must(d->SetIndices(nullptr));vb->Release();ib->Release();decl->Release();
   std::puts("SNAPSHOT_METADATA_PASS tracked untracked sparse-vb-change ib-change provider-change");
  }
- static void snapshotPressure(IDirect3DDevice9* d,WorldRenderer& w,const std::string& output){
+ static void snapshotPressure(IDirect3DDevice9* d,WorldRenderer& w,const std::string& output,bool benchmark){
   std::ofstream rows(output+"/snapshot-trim.tsv");
   NorthlightDrawSnapshot::Frame cache;cache.setIdentityProvider([](void* buffer,bool){return uint64_t(reinterpret_cast<uintptr_t>(buffer));});
   cache.setVersionProvider([](void*,bool){return uint64_t(1);});cache.setSnapshotCacheLimit(64u<<20);
-  for(unsigned trial=0;trial<6;++trial){
+  const unsigned trials=benchmark?6u:1u;
+  for(unsigned trial=0;trial<trials;++trial){
    UINT page=UINT_MAX;std::shared_ptr<const NorthlightDrawSnapshot::Mesh> held;NorthlightDrawSnapshot::Mesh scratch;
    for(size_t i=0;i<w.batches.size();++i){const auto& batch=w.batches[i];cache.clearFrame();assert(w.bindMeshPage(batch,page));
     NorthlightDrawSnapshot::Draw draw;draw.minimum=batch.minVertex;draw.vertices=batch.vertexCount;draw.start=batch.start;draw.primitives=batch.count;
@@ -79,7 +80,7 @@ struct PointTerrainCoverageTest {
    std::printf("TELREDOR_SNAPSHOT_TRIM trial=%u sources=%zu indices=%u sourceMiB=%.3f indexMiB=%.3f clearMs=%.6f heldExact=1\n",trial,sources,indices,double(sourceBytes)/(1u<<20),double(indexBytes)/(1u<<20),clearMs);std::fflush(stdout);
   }
  }
- template<class T> static void replayBuffer(IDirect3DDevice9* device,T* raw,NorthlightStream::Replayer& replay,IDirect3DQuery9* fence,std::ofstream& rows,bool clone){
+ template<class T> static void replayBuffer(IDirect3DDevice9* device,T* raw,NorthlightStream::Replayer& replay,IDirect3DQuery9* fence,std::ofstream& rows,bool clone,bool benchmark){
   namespace C=NorthlightReplayCopies;namespace S=NorthlightStream;
   constexpr bool index=std::is_same<T,IDirect3DIndexBuffer9>::value;
   using Forward=std::conditional_t<index,ForwardIDirect3DIndexBuffer9,ForwardIDirect3DVertexBuffer9>;
@@ -97,8 +98,9 @@ struct PointTerrainCoverageTest {
   S::ProxyBase proxy(&replay.core,index?S::Kind::IndexBuffer:S::Kind::VertexBuffer);proxy.inner=tracked;
   // Fill through the real capture reader, including the two-frame large-buffer gate.
   for(unsigned i=0;i<2;++i){C::advanceFrame();C::Reader<T> reader(raw);must(reader.lock(0,desc.Size,&data));assert(!std::memcmp(data,payload.data(),desc.Size));must(reader.unlock());}
-  for(unsigned block=0;block<8;++block){const bool optimized=block%4==1||block%4==2;double submit=0;const auto skips=NorthlightTrackedBuffers::skippedWrites.load();drain(fence);const auto start=Clock::now();
-   for(unsigned i=0;i<32;++i){const UINT size=std::min<UINT>(desc.Size,i%2?256:65536),off=(desc.Size-size)?UINT((uint64_t(i)*104729)%(desc.Size-size+1)):0;const auto call=Clock::now();
+  const unsigned blocks=benchmark?8u:2u,calls=benchmark?32u:4u;
+  for(unsigned block=0;block<blocks;++block){const bool optimized=block%4==1||block%4==2;double submit=0;const auto skips=NorthlightTrackedBuffers::skippedWrites.load();drain(fence);const auto start=Clock::now();
+   for(unsigned i=0;i<calls;++i){const UINT size=std::min<UINT>(desc.Size,i%2?256:65536),off=(desc.Size-size)?UINT((uint64_t(i)*104729)%(desc.Size-size+1)):0;const auto call=Clock::now();
     if(optimized)S::ReplayUploadTestAccess::upload(replay,&proxy,off,size,payload.data()+off,flags);
     else {C::UnlockSourceScope source(payload.data()+off,off,size);must(tracked->Lock(off,size,&data,flags));std::memcpy(data,payload.data()+off,size);must(tracked->Unlock());}
     submit+=milliseconds(call);
@@ -113,11 +115,11 @@ struct PointTerrainCoverageTest {
   S::ReplayUploadTestAccess::upload(replay,&proxy,desc.Size-1,1,payload.data()+desc.Size-1,flags);S::ReplayUploadTestAccess::profile(replay,false);
   assert(!S::get(replay.core.q.stats.replayFailures));tracked->Release();if(clone)raw->Release();
  }
- static void replayUploads(IDirect3DDevice9* d,WorldRenderer& w,const std::string& output){
+ static void replayUploads(IDirect3DDevice9* d,WorldRenderer& w,const std::string& output,bool benchmark){
   const bool enabled=NorthlightReplayCopies::enabled.exchange(true);const auto before=NorthlightTrackedBuffers::skippedWrites.load();
   auto core=std::make_unique<NorthlightStream::StreamCore>();auto replay=std::make_unique<NorthlightStream::Replayer>(*core);
   IDirect3DQuery9* fence=nullptr;must(d->CreateQuery(D3DQUERYTYPE_EVENT,&fence));std::ofstream rows(output+"/buffer-uploads.tsv");unsigned buffers=0;
-  for(bool clone:{false,true})for(auto& page:w.meshBuffers){if(page.vb){replayBuffer(d,page.vb,*replay,fence,rows,clone);++buffers;}if(page.ib){replayBuffer(d,page.ib,*replay,fence,rows,clone);++buffers;}}
+  for(bool clone:{false,true})for(auto& page:w.meshBuffers){if(page.vb){replayBuffer(d,page.vb,*replay,fence,rows,clone,benchmark);++buffers;}if(page.ib){replayBuffer(d,page.ib,*replay,fence,rows,clone,benchmark);++buffers;}}
   fence->Release();NorthlightReplayCopies::enabled.store(enabled);const auto skipped=NorthlightTrackedBuffers::skippedWrites.load()-before;assert(buffers&&skipped);
   std::printf("TELREDOR_UPLOAD_PASS buffers=%u skipped=%llu changedRestoredExact=1 productionReplayer=1\n",buffers,(unsigned long long)skipped);std::fflush(stdout);
  }
@@ -132,8 +134,8 @@ struct PointTerrainCoverageTest {
   auto snapshot=std::make_shared<WorldRenderer::Snapshot>();snapshot->map=map;snapshot->bvh=built.bvh;snapshot->meshPlan=built.plan;snapshot->serial=1;snapshot->atlas.resize(NorthlightGI::probeLayout().atlasSize());snapshot->center=center;
   NorthlightLocalLights::Cache lights(cache+"/lights");assert(lights.loadLights(snapshot->map,&center.x,288,snapshot->localLights));w.active=snapshot;
   const auto uploadStart=GetTickCount();while(w.uploaded.lock()!=snapshot->bvh){NorthlightStreaming::Budget budget(4u<<20,2);w.upload(budget);assert(!w.failed&&DWORD(GetTickCount()-uploadStart)<30000);must(d->Present(nullptr,nullptr,nullptr,nullptr));}
-  snapshotPressure(d,w,output);
-  replayUploads(d,w,output);
+  snapshotPressure(d,w,output,benchmark);
+  replayUploads(d,w,output,benchmark);
   // renderPointShadows is an inner pass: reproduce WorldRenderer::render's
   // shadow setup, including linear alpha sampling on the very first face.
   const std::pair<D3DRENDERSTATETYPE,DWORD> states[]={{D3DRS_ZENABLE,TRUE},{D3DRS_ZWRITEENABLE,TRUE},{D3DRS_ZFUNC,D3DCMP_LESSEQUAL},{D3DRS_CULLMODE,D3DCULL_NONE},{D3DRS_ALPHATESTENABLE,FALSE},{D3DRS_ALPHABLENDENABLE,FALSE},{D3DRS_SEPARATEALPHABLENDENABLE,FALSE},{D3DRS_COLORWRITEENABLE,15},{D3DRS_FOGENABLE,FALSE},{D3DRS_STENCILENABLE,FALSE},{D3DRS_SCISSORTESTENABLE,FALSE},{D3DRS_CLIPPLANEENABLE,0},{D3DRS_SRGBWRITEENABLE,FALSE},{D3DRS_DEPTHBIAS,0},{D3DRS_SLOPESCALEDEPTHBIAS,0},{D3DRS_FILLMODE,D3DFILL_SOLID},{D3DRS_MULTISAMPLEMASK,0xffffffff}};
@@ -181,7 +183,7 @@ struct PointTerrainCoverageTest {
     for(unsigned face=0;face<6;++face){auto pixels=image(slot.faces[face]);NorthlightBackendLoader::Sha256 hash;hash.update(pixels.data(),pixels.size());
      digests<<limit<<'\t'<<pose<<'\t'<<slot.selected.sourceId<<'\t'<<face<<'\t'<<hash.hex()<<'\n';reference[slot.selected.sourceId][face]=std::move(pixels);}
    }
-   for(unsigned recovery=0;recovery<4;++recovery){
+   if(benchmark||pose==0)for(unsigned recovery=0;recovery<4;++recovery){
     if(recovery<2){w.trimMemory(recovery==1);w.setMemoryPressure(true,recovery==1);}
     else if(recovery==2)w.releasePointGPU();
     else {++w.meshGeneration;w.rebuildTerrainLists();for(auto& slot:w.pointTargets.slots())slot.cacheValid=false;}

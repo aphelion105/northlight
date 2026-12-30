@@ -1,4 +1,4 @@
-# northlight-test: requires=windows-gpu,zig,client timing prebuild
+# northlight-test: requires=windows-gpu,zig,client
 """Compare every GI output with and without skipping zero-support visibility.
 
 Synthetic resident/missing/occluded/fading probes, not a gameplay FPS test.
@@ -24,6 +24,14 @@ from windows_gpu_guard import processes
 
 def fixtures(out, benchmark, fp32=False):
     jobs = []
+    blob_cache = {}
+    def write_cached(path, key, tw, th, pixel):
+        data = blob_cache.get(key)
+        if data is None:
+            image(path, tw, th, pixel)
+            blob_cache[key] = path.read_bytes()
+        else:
+            path.write_bytes(data)
     modes = ['open', 'closed', 'mixed', 'fresh', 'history', 'missing', 'water', 'sky', 'uncertain', 'legacy']
     for entry in (('WorldGI',) if benchmark else ('WorldGI', 'WorldLightingUnshadowedGI')):
         for mode in (modes[:3] if benchmark else modes):
@@ -74,7 +82,23 @@ def fixtures(out, benchmark, fp32=False):
                 return (0, 0, 0, 1)
             textures[13] = (columns*9, n**3//columns*9, visibility)
             for slot, (tw, th, pixel) in textures.items():
-                image(folder/f'{slot}.fgr', tw, th, pixel)
+                if slot in (0, 2, 3, 9, 12, 15):
+                    key = ('zero1x1',)
+                elif slot in (4, 5, 6, 8, 11):
+                    key = ('const', slot)
+                elif slot == 1:
+                    key = (1, mode == 'sky')
+                elif slot == 14:
+                    key = (14, mode == 'uncertain')
+                elif slot == 10:
+                    key = (10, mode if mode in ('missing', 'fresh', 'history') else 'default')
+                elif slot == 7:
+                    key = (7, mode if mode in ('closed', 'history') else 'default')
+                elif slot == 13:
+                    key = (13, mode if mode in ('closed', 'mixed') else 'default')
+                else:
+                    key = (slot, mode)
+                write_cached(folder/f'{slot}.fgr', key, tw, th, pixel)
             targets = 2 if entry == 'WorldGI' else 3
             header = [w, h, (0x100 if fp32 else 0x300) | targets, 0, 0xFFFFFFFF, 15, 0, 0]
             (folder/'params.bin').write_bytes(struct.pack('<8I', *header) + struct.pack('<512f', *(v for row in c for v in row)) + bytes(32))
@@ -95,8 +119,11 @@ def main():
     p.add_argument('--fp32', action='store_true', help='Additional precision oracle; timings use production FP16 targets.')
     a = p.parse_args()
     assert not (a.fp32 and a.benchmark)
-    processes()
     out = a.output.resolve(); out.mkdir(parents=True, exist_ok=True)
+    exe = out/'gi-oracle.exe'
+    fp.build_fixture([str(fp.zig()), 'c++', '-target', fp.zig_target(), '-O2', '-UNDEBUG', '-std=c++17', *fp.test_include_flags(), str(ROOT/'tests/shader_optimizations_gpu.cpp'), '-luser32', '-o', str(exe)])
+    fp.build_only_done()
+    processes()
     reference = out/'reference'; reference.mkdir(exist_ok=True)
     entries = ('WorldGI', 'WorldLightingUnshadowedGI')
     shader_inputs = ()
@@ -118,15 +145,13 @@ def main():
     sha = lambda path: hashlib.sha256(path.read_bytes()).hexdigest()
     inputs = {str(path): sha(path) for path in [Path(__file__), ROOT/'tests/shader_optimizations_gpu.cpp', ROOT/'tests/composite_distance_gpu.cpp', *backends, *shader_inputs, *[candidate/f'{e}.bin' for e in entries], *[reference/f'{e}.bin' for e in entries]]}
     cases, count = fixtures(out, a.benchmark, a.fp32)
-    exe = out/'gi-oracle.exe'
-    fp.build_fixture([str(fp.zig()), 'c++', '-target', fp.zig_target(), '-O2', '-UNDEBUG', '-std=c++17', *fp.test_include_flags(), str(ROOT/'tests/shader_optimizations_gpu.cpp'), '-luser32', '-o', str(exe)])
-    fp.build_only_done()
     report = dict(pass_=False, scope=__doc__, reference=a.reference or 'all probe visibility reads', inputs=inputs, control=a.control, benchmark=a.benchmark, output_bits=32 if a.fp32 else 16, runs=[])
     try:
         for i, backend in enumerate(backends):
             processes()
             env = {**os.environ, 'DISABLE_VULKAN_OBS_CAPTURE': '1', 'DXVK_LOG_PATH': str(out)}
             if a.benchmark: env['NORTHLIGHT_SHADER_LONG_TIMING'] = '1'
+            else: env['NORTHLIGHT_SHADER_IMAGES_ONLY'] = '1'
             result = subprocess.run([str(exe), str(cases), str(reference), str(candidate), str(backend.resolve())], cwd=out, env=env, text=True, capture_output=True, timeout=900)
             (out/f'backend-{i}.log').write_text(result.stdout+result.stderr)
             rows = [json.loads(line) for line in result.stdout.splitlines() if line.startswith('{')]
