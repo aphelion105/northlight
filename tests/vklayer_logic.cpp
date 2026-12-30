@@ -4450,7 +4450,8 @@ static void probeBatchSchedule(){
         };
     };
     const Run prompt=run(box,index,&pool,3,delayed(0,false,false));
-    CHECK(prompt.counts.supplied==order.size()-16&&prompt.counts.probes==prompt.counts.supplied&&!prompt.counts.discarded&&same(cpu,prompt));
+    const size_t ahead=order.size()-16,tail=ahead%nlvk::ProbeBatchProbes;
+    CHECK(prompt.counts.supplied==ahead-(tail<nlvk::ProbeBatchMinimum?tail:0)&&prompt.counts.probes==prompt.counts.supplied&&!prompt.counts.discarded&&same(cpu,prompt));
     const Run serial=run(box,index,nullptr,4,delayed(0,false,false));
     CHECK(serial.counts.supplied==prompt.counts.supplied&&same(cpu,serial));
     const Run slow=run(box,index,&pool,5,delayed(20,false,false));
@@ -4511,6 +4512,29 @@ static void probeBatchSchedule(){
         CHECK(batches.hits.probes.size()==8&&!box.idle());
         batches.advance(end,index);
         CHECK(batches.hits.probes.size()==8&&batches.hits.probes[0].seed==following->probes[0].seed);
+    }
+    CHECK(box.idle());
+    // Too few probes left for the GPU to be faster: no index is needed and nothing is offered.
+    {
+        ProbeCache few;
+        const unsigned first=unsigned(order.size())-nlvk::ProbeBatchMinimum;
+        for(unsigned at=0;at<first;++at)few.put(keyAt(at),Probe{});
+        ProbeRelightCache none;
+        none.configure(light,Rays);
+        {
+            BatchSchedule enough(box,{13,1,bvh,few,none,origin,order,Rays,reach});
+            CHECK(enough.wants(8));
+            enough.advance(8,index);
+            const auto batch=box.take();
+            CHECK(batch&&batch->probes.size()==nlvk::ProbeBatchMinimum);
+            box.finish({});
+        }
+        CHECK(box.idle());
+        few.put(keyAt(first),Probe{});
+        BatchSchedule small(box,{14,1,bvh,few,none,origin,order,Rays,reach});
+        CHECK(!small.wants(8));
+        small.advance(8,index);
+        CHECK(!small.counts.batches&&!box.take());
     }
     CHECK(box.idle());
     // Ray counts the solver can't take hits for.

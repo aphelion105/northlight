@@ -9,6 +9,7 @@
 
 namespace nlvk {
 inline constexpr uint32_t ProbeBatchProbes=512,ProbeBatchRays=ProbeBatchProbes*64;   // the most one batch may hold
+inline constexpr uint32_t ProbeBatchMinimum=392;   // the smallest batch that was always faster, see docs/x64-vulkan-layer.md
 
 // Never changes once it is in the mailbox.
 template<class Index> struct ProbeBatch {
@@ -98,6 +99,18 @@ public:
     ProbeBatchSchedule(const ProbeBatchSchedule&)=delete;
     ProbeBatchSchedule& operator=(const ProbeBatchSchedule&)=delete;
 
+    // Whether enough probes are left after the group at the cursor to be worth an index.
+    bool wants(unsigned cursor){
+        if(exhausted_||pass_.rays<6||pass_.rays>64)return false;
+        unsigned left=0;
+        for(unsigned at=std::max(cursor+8,offeredEnd_);at<pass_.order.size()&&left<ProbeBatchMinimum;++at){
+            Candidate probe;
+            left+=untraced(at,probe);
+        }
+        exhausted_=left<ProbeBatchMinimum;   // a pass never gets more of them
+        return !exhausted_;
+    }
+
     // Before each group of eight. Changes `hits`, so no probe may be solving. Without an index nothing is offered.
     void advance(unsigned cursor,const std::shared_ptr<Index>& index){
         hits.probes.clear();
@@ -106,7 +119,7 @@ public:
         if(waiting_&&!held_)collect();
         try{
             // Never the group about to be solved, so the nearest one always stays on the CPU.
-            if(index&&!waiting_&&mailbox_.idle())offer(std::max(cursor+8,offeredEnd_),index);
+            if(index&&!waiting_&&mailbox_.idle()&&wants(cursor))offer(std::max(cursor+8,offeredEnd_),index);
             if(held_)supply(cursor);
         }catch(const std::bad_alloc&){hits.probes.clear();}
     }
@@ -115,6 +128,16 @@ public:
     Counts counts;
 
 private:
+    struct Candidate {NorthlightGI::Vec3 position;uint32_t seed;};
+    // Neither cached nor relightable, so it has to be traced.
+    bool untraced(unsigned at,Candidate& probe)const{
+        using namespace NorthlightGI;
+        probe.position=probeWindowPosition(pass_.origin,pass_.order[at]);
+        ProbeGridKey key;
+        if(!probeGridKey(probe.position,key)||pass_.cache.contains(key))return false;
+        probe.seed=probeSeed(key);
+        return !pass_.relight.reusable(key,probe.position,pass_.rays,probe.seed,pass_.reach);
+    }
     void collect(){
         auto batch=mailbox_.collect(results_);
         if(!batch)return;
@@ -126,22 +149,17 @@ private:
         held_=std::move(batch);heldEnd_=offeredEnd_;next_=0;
     }
     void offer(unsigned from,const std::shared_ptr<Index>& index){
-        using namespace NorthlightGI;
         const auto& order=pass_.order;
-        if(from>=order.size()||pass_.rays<6||pass_.rays>64)return;
-        auto batch=std::make_shared<ProbeBatch<Index>>();
+                auto batch=std::make_shared<ProbeBatch<Index>>();
         unsigned at=from;
         for(;at<order.size();++at){
             if(at%8==0&&batch->probes.size()+8>ProbeBatchProbes)break;   // whole groups only
-            const Vec3 p=probeWindowPosition(pass_.origin,order[at]);
-            ProbeGridKey key;
-            if(!probeGridKey(p,key)||pass_.cache.contains(key))continue;
-            const uint32_t seed=probeSeed(key);
-            if(pass_.relight.reusable(key,p,pass_.rays,seed,pass_.reach))continue;
+            Candidate probe;
+            if(!untraced(at,probe))continue;
             const size_t used=batch->input.size();
             batch->input.resize(used+pass_.rays);
-            if(!packProbeHitRays(index->scene,p,seed,pass_.rays,pass_.reach,batch->input.data()+used)){batch->input.resize(used);continue;}
-            batch->probes.push_back({p,seed,at});
+            if(!packProbeHitRays(index->scene,probe.position,probe.seed,pass_.rays,pass_.reach,batch->input.data()+used)){batch->input.resize(used);continue;}
+            batch->probes.push_back({probe.position,probe.seed,at});
         }
         offeredEnd_=at;
         if(batch->probes.empty())return;
@@ -168,6 +186,6 @@ private:
     std::shared_ptr<const ProbeBatch<Index>> held_;   // its answers are in results_
     std::vector<ProbeHitResult> results_;
     unsigned heldEnd_=0,offeredEnd_=0,next_=0;
-    bool waiting_=false;
+    bool waiting_=false,exhausted_=false;
 };
 }

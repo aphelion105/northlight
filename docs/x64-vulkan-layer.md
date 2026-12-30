@@ -162,7 +162,7 @@ proxy, through the same settings service, and no longer from `northlight.debug.i
   `EQUIPMENT_FOG_TRACE`, `SPELL_FOG_TRACE`, `TIDEGLASS_REFLECTION_VIEW`,
   `TIDEGLASS_MAGMA_BRACKET`, `WATER_SNAPSHOT`, `NO_BLOOM`, `EFFECT_TIMING_PERIOD`, `GI_MEASURE` (`1` = log static GI first-hit cost and how
   long requested probes take to reach a frame), `GI_RAY_QUERY` (`1` = create the device with ray query support for probe GI when
-  the graphics card has it; one `GIRAYQUERY` log line per device says whether it's
+  the graphics card has it, anything else = CPU only, see [ray-query probe GI](#ray-query-probe-gi); one `GIRAYQUERY` log line per device says whether it's
   available or why not, and one `GIRAYINDEX` line per loaded area gives the memory its triangle index takes or why the area
   stays on the CPU. Each static pass that offered probes to the graphics card logs one `GIRAYBATCH` line with how many it
   offered and how many answers it used. `GIRAYLIT` marks the first frame lit by a probe that used such an answer, and
@@ -686,6 +686,53 @@ The [Vulkan parity tracker](x64-vulkan-parity.md) records remaining effects
 and gameplay coverage. Players set effects in `northlight-quality.ini`, `northlight-renderer.ini` and
 `water.ini`, or in game with Ctrl+Shift+F11. `northlight\northlight.debug.ini` holds
 diagnostics only (see "Settings").
+
+## Ray-query probe GI
+
+With `NORTHLIGHT_VKLAYER_GI_RAY_QUERY=1` the graphics card finds the first surface
+each static probe ray hits. The CPU does the rest of the solve, and every ray the
+card can't answer in time or with certainty. It stays opt-in: unset the variable,
+or set it to `0`, to force the CPU.
+
+A batch holds 392 (`ProbeBatchMinimum`) to 512 probes. With fewer left to trace in
+a pass, they go to the CPU and no index is built. Solve time saved per batch in
+`test_vklayer_probe_first_hit_gpu.py` (RTX 3080, 48 rays, 3 bounces, seven recorded
+places, index already built, negative = slower):
+
+| Probes | 1 solver thread | 4 solver threads |
+| --- | --- | --- |
+| 8 | -62 to 26% | -242 to -27% |
+| 32 | 1 to 24% | -55 to 9% |
+| 128 | 14 to 29% | -7 to 20% |
+| 392 (two places) | 19 to 27% | 16 to 20% |
+| 512 (five places) | 14 to 22% | 9 to 15% |
+
+`scripts/compare_gi_ray_query.py` plays an automated route in alternating ray-query and
+CPU runs. It rejects runs that don't match, and counts a gap only from 2% up and when the
+two modes' ranges don't overlap. Medians of three runs per mode (RTX 3080, 1920x1080):
+
+| | Ray query | CPU |
+| --- | --- | --- |
+| First lighting, median | 72 ms | 70 ms (ranges overlap) |
+| Complete lighting, median | 106 ms | 146 ms |
+| Complete lighting, 90th percentile | 389 ms | 524 ms |
+| Solve per probe | 0.132 ms | 0.164 ms |
+| Frame time, 99th percentile | 10.2 ms | 10.3 ms (ranges overlap) |
+
+Why it isn't automatic:
+
+- No AMD card has been measured.
+- The route teleports between stops and never walks, so it prepares only about 11 indexes.
+  A two-minute played session prepared 69, each taking the solver thread 16 to 94 ms.
+
+The CPU takes over, with the reason in the log, when:
+
+- `GIRAYQUERY off`: Vulkan 1.2, an extension, a feature, a limit or a compute queue
+  is missing, or the driver refused the extended device.
+- `GIRAYINDEX ... on the CPU`: the area can't be searched on the card, has too many
+  triangles, or needs more than 256 MiB or an eighth of video memory.
+- `GIRAYTRACE off`: setup, a fence or readback failed, the device was lost, or three
+  submits in a row failed. This lasts until the device is recreated.
 
 ## Crowds and texture uploads
 

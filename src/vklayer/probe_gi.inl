@@ -263,7 +263,10 @@ bool solve(nlvk::ProbeGi& gi,Worker& w,const nlvk::ProbeGi::Request& r,std::atom
             }
             if(superseded()){cancelled=true;return false;}
             if(const auto now=GetTickCount64();now-lastPublish>=250){publish(false,w.coarse.atlas(r.map));lastPublish=now;}
-            if(cursor){updateIndex(w);batches.advance(cursor,w.index.find(w.geometryRevision));}   // the nearest group goes first, so lighting is not held up
+            if(cursor){   // the nearest group goes first, so lighting is not held up
+                if(w.dev->probeTracer.off()||(w.index.revision!=w.geometryRevision&&batches.wants(cursor)))updateIndex(w);
+                batches.advance(cursor,w.index.find(w.geometryRevision));
+            }
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
             // Room for a few frames per batch, however fast this CPU is.
             static const unsigned groupMs=[]{const char* v=getenv("NORTHLIGHT_TEST_PROBE_GROUP_MS");return v?unsigned(std::atoi(v)):0u;}();

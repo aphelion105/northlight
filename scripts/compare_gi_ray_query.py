@@ -1,0 +1,230 @@
+#!/usr/bin/env python3
+"""Compare probe GI with Vulkan ray queries and on the CPU over the automated stress route."""
+import argparse
+from dataclasses import dataclass
+import json
+import os
+from pathlib import Path
+import re
+from statistics import median
+import subprocess
+import sys
+
+SCRIPTS = Path(__file__).resolve().parent
+RESULT = Path('x64-vklayer/stress-route')
+MINIMUM_PER_MODE = 3
+ROUTE_TOLERANCE = .05
+SMALLEST_DIFFERENCE = .02
+INPUTS = ('resolution', 'msaa', 'locale', 'desktop', 'client_sha256', 'runtime_sha256', 'settings', 'graphics_sha256',
+          'stress_roster_sha256', 'runtime')
+STOP_FIELDS = ('checkpoint', 'map', 'weather', 'intensity', 'world_minute', 'actors', 'roster_sha256')
+MODES = {'on': 'ray query', 'off': 'CPU'}
+
+
+@dataclass
+class Run:
+    name: str
+    mode: str
+    result: dict
+    log: str
+    server: str
+
+
+def order(pairs):
+    """Swap the first mode in each pair, so drift such as a warming GPU does not favour one mode."""
+    return [mode for pair in range(pairs) for mode in (('on', 'off') if pair % 2 == 0 else ('off', 'on'))]
+
+
+def arrivals(run, stage):
+    return sorted(float(ms) for ms in re.findall(rf'LOCALPROBEGI arrival request=\d+ {stage} lighting after ([\d.]+) ms', run.log))
+
+
+def passes(run):
+    """Traced probes, pass milliseconds and solve milliseconds of every static pass that traced something."""
+    pattern = (r'LOCALPROBEGI measure .* traced=(\d+) .* pass=([\d.]+)ms timed probes=(\d+) solve=([\d.]+)ms .*'
+               r'control probes=(\d+) solve=([\d.]+)ms')
+    return [(int(traced), float(ms), int(timed) * float(timed_ms) + int(control) * float(control_ms))
+            for traced, ms, timed, timed_ms, control, control_ms in re.findall(pattern, run.log) if int(traced)]
+
+
+def per_probe(run, column):
+    rows = passes(run)
+    return sum(row[column] for row in rows) / sum(row[0] for row in rows)
+
+
+def percentile(values, share):
+    return values[int(share * (len(values) - 1))]
+
+
+METRICS = {
+    'first lighting median ms': lambda run: median(arrivals(run, 'first')),
+    'first lighting p90 ms': lambda run: percentile(arrivals(run, 'first'), .9),
+    'complete lighting median ms': lambda run: median(arrivals(run, 'complete')),
+    'complete lighting p90 ms': lambda run: percentile(arrivals(run, 'complete'), .9),
+    'solve ms per probe': lambda run: per_probe(run, 2),
+    'pass ms per probe': lambda run: per_probe(run, 1),
+    'frame p50 ms': lambda run: run.result['stress_route']['gameplay']['p50_ms'],
+    'frame p95 ms': lambda run: run.result['stress_route']['gameplay']['p95_ms'],
+    'frame p99 ms': lambda run: run.result['stress_route']['gameplay']['p99_ms'],
+}
+
+
+def route_seconds(run):
+    ticks = {phase: int(tick) for phase, tick in re.findall(r'^STRESS visit=\d+ phase=(\w+) tick_ns=(\d+)', run.server, re.M)
+             if phase == 'depart'}
+    start = re.search(r'^STRESS visit=0 phase=ready tick_ns=(\d+)', run.server, re.M)
+    return (ticks['depart'] - int(start[1])) / 1e9 if start and ticks else None
+
+
+def ray_query_problems(run):
+    supplied = sum(map(int, re.findall(r'GIRAYBATCH .* supplied=(\d+)', run.log)))
+    if run.mode == 'off':
+        if 'GIRAYQUERY off: not requested' not in run.log or supplied:
+            yield 'the CPU run did not have ray query off'
+        return
+    ended = re.search(r'GIRAYTRACE ended builds=\d+ submitted=(\d+) answered=(\d+)', run.log)
+    if 'GIRAYQUERY available' not in run.log:
+        yield 'ray query was not available'
+    elif not supplied:
+        yield 'no GPU result reached a probe'
+    elif not ended or ended[1] != ended[2]:
+        yield 'GPU batches were left unanswered'
+
+
+def run_problems(run):
+    """What makes one run unusable on its own."""
+    if run.result.get('status') != 'PASS':
+        yield f"the route failed: {run.result.get('error', 'no result')}"
+        return
+    route = run.result['stress_route']
+    if not route['complete'] or route['failures']:
+        yield 'the route did not finish'
+    for stop in route['checkpoints']:
+        if not stop['gameplay_effects']['GI']['active_samples']:
+            yield f"{stop['checkpoint']} never showed GI"
+    if route_seconds(run) is None:
+        yield 'the route has no start or end time'
+    yield from ray_query_problems(run)
+    for stage in ('first', 'complete'):
+        if not arrivals(run, stage):
+            yield f'no {stage} lighting was measured'
+    if not passes(run):
+        yield 'no probe pass was measured'
+
+
+def identity(run):
+    """Everything that has to be equal in two comparable runs. Draw counts depend on the frame rate."""
+    inputs = {key: run.result.get(key) for key in INPUTS}
+    inputs['runtime'] = {key: value for key, value in (inputs['runtime'] or {}).items() if not key.endswith('_draws')}
+    inputs['checkpoints'] = [[stop.get(field) for field in STOP_FIELDS] for stop in run.result['stress_route']['checkpoints']]
+    return inputs
+
+
+def problems(runs):
+    """Every reason these runs cannot be compared, or an empty list."""
+    found = []
+    counts = [sum(run.mode == mode for run in runs) for mode in MODES]
+    if min(counts) < MINIMUM_PER_MODE:
+        found.append(f'each mode needs at least {MINIMUM_PER_MODE} runs, found {counts[0]} ray query and {counts[1]} CPU')
+    if counts[0] != counts[1]:
+        found.append(f'both modes need the same number of runs, found {counts[0]} ray query and {counts[1]} CPU')
+    if any(first.mode == second.mode for first, second in zip(runs[::2], runs[1::2])):
+        found.append('the runs do not alternate between ray query and CPU')
+    broken = [f'{run.name}: {problem}' for run in runs for problem in run_problems(run)]
+    if broken or not runs:
+        return found + broken
+    expected = identity(runs[0])
+    for run in runs[1:]:
+        found += [f'{run.name}: {key} differs from {runs[0].name}' for key, value in identity(run).items() if value != expected[key]]
+    usual = median(map(route_seconds, runs))
+    for run in runs:
+        if abs(route_seconds(run) - usual) > ROUTE_TOLERANCE * usual:
+            found.append(f'{run.name}: the route took {route_seconds(run):.1f} seconds, the other runs about {usual:.1f}')
+    return found
+
+
+def verdict(ray, cpu):
+    """Call a difference real only when the two ranges do not overlap and the medians are at least 2% apart."""
+    if abs(median(ray) - median(cpu)) < SMALLEST_DIFFERENCE * median(cpu):
+        return 'no clear difference'
+    if max(ray) < min(cpu):
+        return 'faster'
+    return 'slower' if min(ray) > max(cpu) else 'no clear difference'
+
+
+def supports_automatic(rows):
+    return (rows['complete lighting median ms']['verdict'] == 'faster' and
+            not any(row['verdict'] == 'slower' for name, row in rows.items() if 'lighting' in name or 'frame' in name))
+
+
+def load(folder):
+    runs = []
+    for path in sorted(folder.glob('[0-9]*-o*'), key=lambda path: int(path.name.split('-')[0])):
+        source = path / RESULT
+        text = {name: (source / name).read_text(encoding='utf-8', errors='replace') if (source / name).is_file() else ''
+                for name in ('result.json', 'northlight.vulkan.log', 'server.log')}
+        runs.append(Run(path.name, path.name.split('-')[1], json.loads(text['result.json'] or '{}'),
+                        text['northlight.vulkan.log'], text['server.log']))
+    return runs
+
+
+def compare(folder):
+    runs = load(folder)
+    report = {'runs': [run.name for run in runs], 'problems': problems(runs)}
+    if report['problems']:
+        print('FAIL: the runs do not match, so they are not compared')
+        for problem in report['problems']:
+            print(f'  {problem}')
+    else:
+        rows = report['metrics'] = {}
+        print(f'PASS: {len(runs)} matched runs')
+        print(f'{"":30}{"ray query":>26}{"CPU":>26}  ray query is')
+        for name, measure in METRICS.items():
+            ray, cpu = ([measure(run) for run in runs if run.mode == mode] for mode in ('on', 'off'))
+            rows[name] = {'ray_query': ray, 'cpu': cpu, 'verdict': verdict(ray, cpu)}
+            cells = ''.join(f'{f"{median(values):.3f} ({min(values):.3f}-{max(values):.3f})":>26}' for values in (ray, cpu))
+            print(f'{name:30}{cells}  {rows[name]["verdict"]}')
+        report['supports_automatic'] = supports_automatic(rows)
+        print('These runs support automatic ray queries on this GPU and route' if report['supports_automatic'] else
+              'These runs do not support automatic ray queries: keep them opt-in')
+    (folder / 'comparison.json').write_text(json.dumps(report, indent=2) + '\n', encoding='utf-8')
+    return int(bool(report['problems']))
+
+
+def measure(args):
+    args.output.mkdir(parents=True)
+    modes = order(args.pairs)
+    for index, mode in enumerate(modes, 1):
+        print(f'Run {index} of {len(modes)}: {MODES[mode]}', flush=True)
+        command = [sys.executable, str(SCRIPTS / 'benchmark_gameplay.py'), '--case', 'x64-vklayer', '--scene', 'stress-route',
+                   '--effects', '1', '--gi-ray-query', mode, '--no-capture-frame', '--client', str(args.client),
+                   '--runtime', str(args.runtime), '--resolution', args.resolution, '--output', str(args.output / f'{index}-{mode}')]
+        if args.private_adapter_probe:
+            command += ['--private-adapter-probe', str(args.private_adapter_probe)]
+        if subprocess.run(command).returncode:
+            raise SystemExit(f'Run {index} failed, so the remaining runs were skipped')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('output', type=Path, help='New folder for the runs, on the same drive as the client')
+    parser.add_argument('--compare-only', action='store_true', help='Compare the runs already saved in the folder')
+    parser.add_argument('--pairs', type=int, default=MINIMUM_PER_MODE, help='Ray-query and CPU pairs, about 6 minutes each (default: 3)')
+    parser.add_argument('--client', type=Path, default=os.environ.get('NORTHLIGHT_CLIENT'), help='Client folder (default: NORTHLIGHT_CLIENT)')
+    parser.add_argument('--runtime', type=Path, help='Unpacked Vulkan layer package')
+    parser.add_argument('--private-adapter-probe', type=Path, help='x64 DXVK d3d9.dll for clients that find no display on the hidden desktop')
+    parser.add_argument('--resolution', default='1920x1080')
+    args = parser.parse_args()
+    if not args.compare_only:
+        if args.pairs < MINIMUM_PER_MODE:
+            parser.error(f'--pairs must be at least {MINIMUM_PER_MODE} to show the variation between runs')
+        if not args.client or not args.runtime:
+            parser.error('Measuring needs --client and --runtime')
+        if args.output.exists():
+            parser.error('The output folder already exists. Use --compare-only to compare its runs')
+        measure(args)
+    return compare(args.output)
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
