@@ -2,7 +2,7 @@
 
 # Northlight Plus 0.4.1 (Tideglass included)
 
-**[What changed since 0.3.218.17](#what-changed-since-0321817)** · Released November 29, 2026 · Updated December 30, 2026
+[Quick summary](whats-new-0.4.1.md) · **[What changed since 0.3.218.17](#what-changed-since-0321817)** · Released November 29, 2026 · Updated December 30, 2026
 
 **[Download for the original Windows client](https://github.com/aphelion105/northlight/releases/download/v0.4.1/Northlight-0.4.1-tideglass-0.2.0-Windows.zip)** · [All editions](#choose-your-download) · [Installation](#install-or-upgrade) · [Known issues](#compatibility-and-known-issues)
 
