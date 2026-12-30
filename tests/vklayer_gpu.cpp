@@ -577,7 +577,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     VkPipelineLayout quadLayout=VK_NULL_HANDLE,shoreLayout=VK_NULL_HANDLE,shoreActorLayout=VK_NULL_HANDLE;
     VkPipeline effectPipe=VK_NULL_HANDLE,liquidPipe=VK_NULL_HANDLE;
     VkPipeline shoreTerrainPipe=VK_NULL_HANDLE,shoreWorldPipe=VK_NULL_HANDLE,shoreWaterPipe=VK_NULL_HANDLE,shoreActorPipe=VK_NULL_HANDLE;
-    VkPipeline staticDepthProbe=VK_NULL_HANDLE,depthlessPipeline=VK_NULL_HANDLE;
+    VkPipeline staticDepthProbe=VK_NULL_HANDLE,depthlessPipeline=VK_NULL_HANDLE,skyProbe=VK_NULL_HANDLE;
     const char* depthlessRestore=std::getenv("NORTHLIGHT_TEST_DYNAMIC_DEPTH_DEPTHLESS");
     VkPipeline overlayPipe=VK_NULL_HANDLE,opaquePipe=VK_NULL_HANDLE,magmaPipe=VK_NULL_HANDLE,namePipe=VK_NULL_HANDLE;
     VkPipeline skyBgPipe=VK_NULL_HANDLE,skyFgPipe=VK_NULL_HANDLE,skyBillPipe=VK_NULL_HANDLE;
@@ -760,6 +760,12 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
             VKCHECK(vkCreateGraphicsPipelines(device,VK_NULL_HANDLE,1,&writer,nullptr,&staticDepthProbe));
         }
         if(stateRestart){
+            // Reuse a quad shader outside sceneDrawClass. Only its viewport identifies sky.
+            VkShaderModule sky{};
+            if(!module("ripples.vert.spv",sky))FAIL("missing sky probe vertex shader");
+            stages[0].module=sky;
+            VKCHECK(createQuadPipeline(&skyProbe));
+            vkDestroyShaderModule(device,sky,nullptr);
             VkShaderModule ui{};
             if(!module("restart.vert.spv",ui))FAIL("missing UI vertex shader");
             stages[0].module=ui;
@@ -1944,6 +1950,13 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
             setFixtureDepth(cb,VK_FALSE);
             vkCmdPushConstants(cb,quadLayout,stages,0,sizeof quad,&quad);
             vkCmdDraw(cb,4,1,0,0);
+            // Indirect sky bypasses direct sky-layer capture. The first four
+            // words of the terrain command are also a valid {4,1,0,0} draw.
+            vkCmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,skyProbe);
+            viewport.minDepth=viewport.maxDepth=1;
+            vkCmdSetViewport(cb,0,1,&viewport);
+            vkCmdDrawIndirect(cb,material.buffer,StockMaterialData::IndirectOffset,1,sizeof(VkDrawIndirectCommand));
+            viewport.minDepth=0;
             vkCmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,overlayPipe);
             viewport.maxDepth=1;
             rect={{8,8},{16,16}};
@@ -2202,6 +2215,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     if(hazePose||actorScene||waterScene)model.destroy(device);
     vkDestroyPipeline(device,effectPipe,nullptr);
     vkDestroyPipeline(device,staticDepthProbe,nullptr);
+    vkDestroyPipeline(device,skyProbe,nullptr);
     vkDestroyPipeline(device,depthlessPipeline,nullptr);
     vkDestroyPipeline(device,liquidPipe,nullptr);
     vkDestroyPipeline(device,shoreTerrainPipe,nullptr);

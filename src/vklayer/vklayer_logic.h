@@ -608,6 +608,7 @@ struct WorldBoundary {
         float minDepth,maxDepth;
         bool fullViewport,resolved,depthTest,depthWrite,stencilTest;
         Command command=Command::Other;
+        bool sky() const {return fullViewport&&(minDepth==1||minDepth==.9990234375f)&&maxDepth==1;}
     };
     bool collecting=false,world=false,uncertain=false,proposed=false;
     unsigned draws=0,worldDraws=0;
@@ -627,7 +628,7 @@ struct WorldBoundary {
         if(!collecting)return;
         observed=d;
         if(cursor<requiredEnd){uncertain=true;event=Event::JournalGap;}
-        const bool sky=(d.minDepth==1||d.minDepth==.9990234375f)&&d.maxDepth==1&&d.fullViewport;
+        const bool sky=d.sky();
         const bool scene=sceneDrawClass(d.cls);
         if(proposed){
             if(scene||sky){uncertain=true;event=sky?Event::LaterSky:Event::LaterScene;}

@@ -3124,9 +3124,10 @@ template<class F> void replayDraw(VkCommandBuffer cb,nlvk::DrawClass c,F&& f,uin
     const bool emitter=mask&&direct&&instances==1&&primitives&&sky&&!skyBand&&!sky->activeQueries&&boundCb==cb&&
         particleLightClass(c)&&particleLightsWanted.load(std::memory_order_relaxed)&&
         sky->particleLightDraws<NorthlightParticleLights::DrawLimit&&particleLightDraw(deviceOf(cb),cb,boundEffectPipeline,firstInstance);
-    // A learned inline pass normally omits terrain when no effect asks for
-    // it. Keep the same first-draw coverage as the provisional journal.
-    const bool boundaryDraw=sky&&sky->boundary.collecting&&!sky->boundary.proposed&&nlvk::sceneDrawClass(c);
+    // Indirect sky bypasses skyDrawAction and can have a non-scene shader.
+    // Keep the same scene and sky coverage the boundary detector requires.
+    const bool boundaryDraw=sky&&sky->boundary.collecting&&!sky->boundary.proposed&&
+                            (nlvk::sceneDrawClass(c)||sky->boundary.observed.sky());
     if(!mask&&!native&&!boundaryDraw&&!waterSnapshotEnabled&&!capturing.load(std::memory_order_relaxed))return;
     if(ReplayList* l=replayOf(cb)){
         const auto previous=l->liquidOrder;
@@ -8031,8 +8032,10 @@ NL_EXPORT int nlvk_restart_selftest(VkCommandBuffer cb,VkRenderPass candidate,bo
         auto boundary=list->boundary;
         list->boundaryPipeline.beforeDraw(boundary,boundClass,dynamicDepthBinding(dev,cb).values,
                                           list->boundaryViewport,list->boundaryExtent,list->ops.size());
-        if(!boundary.usable()||boundary.event!=nlvk::WorldBoundary::Event::ClassUI||boundary.worldDraws!=1||
+        if(!boundary.atUI(list->ops.size())||boundary.event!=nlvk::WorldBoundary::Event::ClassUI||boundary.worldDraws!=2||
            !boundary.requiredEnd||boundary.requiredEnd>boundary.end||
+           std::count_if(list->ops.begin(),list->ops.begin()+boundary.requiredEnd,
+                         [](const ReplayOp& op){return op.kind==ReplayOp::SceneDraw;})!=2||
            list->ops[boundary.requiredEnd-1].kind!=ReplayOp::SceneDraw){
             logf("Restart fixture: event=%s world=%d uncertain=%d draws=%u first=%zu end=%zu",
                  boundary.eventName(),int(boundary.world),int(boundary.uncertain),boundary.worldDraws,boundary.requiredEnd,boundary.end);
