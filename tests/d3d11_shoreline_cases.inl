@@ -48,7 +48,7 @@ static void testShoreline(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &
     samplers[2]=samplers[7]=samplers[8]=renderer.linear.Get();
     const float sand[]={192.f/255,128.f/255,48.f/255,.6f},water[]={20.f/255,80.f/255,190.f/255,.6f};
     const D3D11_VIEWPORT vp{0,0,1,1,0,1},strip{0,0,float(samples),1,0,1};
-    enum class Case { Visible, Invalid, BadCorner, NoTerrain, Occluded, Partial, Missing, BlockedLiquid };
+    enum class Case { Visible, Invalid, BadCorner, NoTerrain, Occluded, Partial, Missing, BlockedLiquid, Fog };
     auto draw=[&](float height,float seconds,Case mode=Case::Visible,ID3D11ShaderResourceView *worldDepth=nullptr) {
         ctx->ClearState();
         const bool wet=height<0;
@@ -59,6 +59,24 @@ static void testShoreline(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &
         ctx->ClearRenderTargetView(opaque.rtv.Get(),visible);
         ctx->ClearRenderTargetView(liquid.rtv.Get(),level);
         ctx->ClearRenderTargetView(scene.rtv.Get(),sand);
+        if (mode==Case::Fog) {
+            // The game fogs land before drawing water. Refraction still needs the unfogged sand.
+            Targets host;
+            LiquidTargets batch;
+            batch.format=rgb;batch.samples={samples,0};batch.before=scene;
+            auto &original=samples>1?host.originalSamples:host.preFogWater;
+            check(original.create(dev,1,1,rgb,rgb,{samples,0},true) &&
+                  (samples==1 || host.processed.create(dev,1,1,rgb,rgb,{1,0},true)),"Shoreline host fog targets");
+            const float fog[]={.25f,.75f,.75f,.6f};
+            ctx->ClearRenderTargetView(original.rtv.Get(),sand);
+            ctx->ClearRenderTargetView(scene.rtv.Get(),fog);
+            auto *refraction=batch.refractionSource(ctx,host,true);
+            ComPtr<ID3D11Resource> source;
+            check(refraction!=nullptr,"Host fog refraction source");
+            refraction->GetResource(&source);
+            ctx->CopySubresourceRegion(output.scene.texture.Get(),0,0,0,0,source.Get(),0,nullptr);
+            check(output.pixel(0,0)==std::array<int,3>{192,128,48},"Refraction retained the unfogged scene");
+        }
         ctx->ClearRenderTargetView(color.rtv.Get(),wet?water:sand);
         ctx->ClearRenderTargetView(bed.rtv.Get(),ground);
         float cells[4][4][4]{};
@@ -114,6 +132,44 @@ static void testShoreline(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &
     check(sheet[0]+25<bare[0] && sheet[2]>early[2]+8,"Dry shoreline receives the shallow crest tint");
     check(early[0]+4<late[0] && late[0]<bare[0],"Exposed sand drains over time");
     check(draw(wet,crest)==covered && ebb[0]>100 && ebb[2]<80,"The trough exposes shallow sand under water");
+    c[88][0]=c[88][1]=1; // Zero visibility.
+    const auto fogged=draw(wet,trough,Case::Fog);
+    c[88][0]=0;
+    std::printf("Shoreline %ux: fogged ebb %d/%d/%d\n",samples,fogged[0],fogged[1],fogged[2]);
+    check(fogged[0]<65 && fogged[1]>130 && std::abs(fogged[1]-fogged[2])<=1,
+          "The retreating wave reveals the fogged sand");
+
+    // One river cell in a blended light region. Move from water to a 50% blend to full slime.
+    Texture regions,nearest;
+    check(regions.create(dev,1,1,field,field,{1,0},true) && nearest.create(dev,1,1,scalar,scalar,{1,0},true),
+          "Regional shore inputs");
+    const float river[]={5,5,0,0},plane[]={.75f,0,0,0};
+    ctx->ClearRenderTargetView(regions.rtv.Get(),river);
+    ctx->ClearRenderTargetView(nearest.rtv.Get(),plane);
+    inputs[0]=nearest.srv.Get();inputs[28]=regions.srv.Get();
+    c[146][0]=.5f;c[146][1]=1;
+    c[97][0]=c[97][1]=c[97][2]=.1f;
+    check(draw(wet,trough)==ebb && draw(dry,crest)==sheet,"Ordinary regional water keeps its waves");
+    c[97][1]=.35f;
+    const auto mixedWet=draw(wet,trough),mixedDry=draw(dry,crest);
+    c[96][3]=1;c[98][3]=10;c[130][0]=c[130][2]=.05f;c[130][1]=.5f;c[130][3]=1;
+    const auto slimeWet=draw(wet,trough),slimeDry=draw(dry,crest);
+    std::printf("Shoreline %ux: water, mixed and slime ebb red %d/%d/%d, crest red %d/%d/%d\n",
+                samples,ebb[0],mixedWet[0],slimeWet[0],sheet[0],mixedDry[0],slimeDry[0]);
+    check(slimeWet==covered && slimeDry==bare,"Full regional slime suppresses retreat and runup");
+    for (unsigned i=0;i<3;++i)
+        check(std::abs(2*mixedWet[i]-covered[i]-ebb[i])<=2 && std::abs(2*mixedDry[i]-bare[i]-sheet[i])<=2,
+              "Mixed regional slime attenuates shoreline colour and opacity together");
+    Texture bank;
+    check(bank.create(dev,2,1,field,field,{1,0},false),"River beside an unmapped bank");
+    const float boundary[]={5,5,5,5,5,5,0,0};
+    ctx->UpdateSubresource(bank.texture.Get(),0,nullptr,boundary,sizeof boundary,0);
+    inputs[28]=bank.srv.Get();
+    check(draw(dry,crest)==bare && draw(wet,trough)==ebb,"Only dry runup borrows the adjacent river style");
+    c[146][1]=0;
+    check(draw(dry,crest)==sheet,"Inactive regional lighting ignores a previously bound river");
+    c[96][3]=0;
+    inputs[0]=inputs[28]=nullptr;
     check(draw(1.f,crest)==bare && draw(-1.f,trough)==covered,"High land and deep water stay unchanged");
     check(draw(dry,crest,Case::BadCorner)==bare,"Invalid field corners block dry runup");
     check(draw(dry,crest,Case::BlockedLiquid)==bare,"Occluded liquid is not dry sand");
@@ -240,5 +296,12 @@ static void testShoreline(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &
         const auto damp=rain(true,false);
         check(damp!=bare && damp!=covered && rain(true,true)==bare,"Only active dry swash excludes rain puddles");
         check(rain(false,true)==damp && rain(true,true,4.f)==damp,"Missing or off-grid fine terrain preserves inland puddles");
+        inputs[28]=bank.srv.Get();
+        c[146][1]=1;
+        const auto mixedRain=rain(true,true);
+        for (unsigned i=0;i<3;++i)
+            check(std::abs(2*mixedRain[i]-damp[i]-bare[i])<=2,"Mixed slime preserves its share of rain");
+        c[96][3]=1;
+        check(rain(true,true)==damp,"Slime suppresses swash without removing rain from its bank");
     }
 }

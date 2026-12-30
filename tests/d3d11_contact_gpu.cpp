@@ -1610,8 +1610,10 @@ static void testWaterAtmosphereOwner(ID3D11Device1 *dev,ID3D11DeviceContext1 *ct
     Config cfg;cfg.enable=cfg.surface=true;cfg.screenReflections=cfg.fineHighlights=cfg.ripples=false;
     cfg.testSeconds=10;
     auto render=[&](int mode,bool host) {
-        ctx->ClearRenderTargetView(f.scene.rtv.Get(),scene);
-        ctx->CopyResource(water.targets.before.texture.Get(),source.texture.Get());
+        const float fogged[]={.25f,.75f,.75f,.6f};
+        ctx->ClearRenderTargetView(f.scene.rtv.Get(),host?fogged:scene);
+        ctx->CopyResource(water.targets.before.texture.Get(),f.scene.texture.Get());
+        if (host) ctx->ClearRenderTargetView(f.scene.rtv.Get(),scene);
         renderer.fogRendered=renderer.froxelFogRendered=renderer.waterFogScene=volume.valid=host;
         cfg.waterAtmosphere=mode;water.settings.Override(cfg);
         check(water.compose(dev,ctx,renderer,f.scene.rtv.Get(),f.world,sky,false,true,{},palette),
@@ -1620,6 +1622,10 @@ static void testWaterAtmosphereOwner(ID3D11Device1 *dev,ID3D11DeviceContext1 *ct
         check(dry==std::array<int,3>{51,64,76} || dry==std::array<int,3>{51,64,77},"Water atmosphere left dry foreground intact");
         check(water.foggedSurface==host && water.filteredSurface==(!host && mode!=0),
               "Only the owner of the water distance segment draws its atmosphere");
+        if (host) {
+            ctx->CopyResource(f.scene.texture.Get(),water.targets.before.texture.Get());
+            check(f.pixel(n/4,n/2)==std::array<int,3>{64,191,191},"Water composition preserved the fogged shoreline snapshot");
+        }
         return wet;
     };
     const auto material=render(1,false),host=render(1,true),reference=render(0,true);

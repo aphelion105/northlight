@@ -49,6 +49,14 @@ struct LiquidTargets {
         ctx->CopyResource(haloSamples.texture.Get(),source.Get());
         return true;
     }
+    // Refraction needs the raw opaque scene. Keep the fogged pre-liquid colour
+    // in before for exposed sand. The MSAA world composite has finished using processed.
+    ID3D11ShaderResourceView *refractionSource(ID3D11DeviceContext *ctx,const Targets &world,bool hostFog) const {
+        if (!hostFog) return before.srv.Get();
+        if (samples.Count==1) return world.preFogWater.srv.Get();
+        ctx->ResolveSubresource(world.processed.texture.Get(),0,world.originalSamples.texture.Get(),0,format);
+        return world.processed.srv.Get();
+    }
     bool prepareFog(ID3D11Device *d,bool spatial) {
         const auto half=DXGI_FORMAT_R16G16B16A16_FLOAT;
         const auto hw=std::max(1u,w/2),hh=std::max(1u,h/2);
@@ -509,10 +517,7 @@ struct Water {
             ctx->RSSetViewports(1,&vp);
         }
         auto *waterDepth=targets.coverage.srv.Get(); const bool ms=targets.samples.Count>1;
-        if (hostFog) {
-            if (ms) ctx->ResolveSubresource(targets.before.texture.Get(),0,renderer.targets.originalSamples.texture.Get(),0,targets.format);
-            else ctx->CopyResource(targets.before.texture.Get(),renderer.targets.preFogWater.texture.Get());
-        }
+        auto *refractionScene=targets.refractionSource(ctx,renderer.targets,hostFog);
         if (ms && hasSurface) {
             ctx->OMSetRenderTargets(1,targets.nearest.rtv.GetAddressOf(),nullptr); ctx->PSSetShader(renderer.msDepth.Get(),nullptr,0);
             ctx->PSSetShaderResources(0,1,&waterDepth); ctx->Draw(3,0);
@@ -531,7 +536,7 @@ struct Water {
         samplers[7]=samplers[8]=renderer.linear.Get();
         ctx->PSSetSamplers(0,16,samplers);
         ID3D11ShaderResourceView *inputs[29]={waterDepth,ms?renderer.targets.resolved.srv.Get():renderer.targets.depth.srv.Get(),
-                                             targets.before.srv.Get(),targets.after.srv.Get()};
+                                             refractionScene,targets.after.srv.Get()};
         inputs[16]=transport.boatCount?path.srv.Get():nullptr;
         if (groundReady) {inputs[7]=ground.bed.srv.Get();inputs[8]=ground.shore.srv.Get();}
         if (farReady) {inputs[25]=farGround.bed.srv.Get();ctx->PSSetSamplers(4,1,renderer.linear.GetAddressOf());}
@@ -575,7 +580,7 @@ struct Water {
                 ctx->UpdateSubresource(renderer.constants.Get(),0,nullptr,c,0,0);
                 inputs[2]=targets.after.srv.Get(); // Observe the visible sky while refraction keeps its pre-fog scene.
                 skyMemory.bind(ctx,inputs); ctx->Draw(3,0);
-                inputs[2]=targets.before.srv.Get();
+                inputs[2]=refractionScene;
                 std::copy_n(mirrorGrid,4,c[46]);
                 skyRead=next; c[45][3]=0; inputs[5]=target.srv.Get();
                 auto &extended=skyHistory[1-next];

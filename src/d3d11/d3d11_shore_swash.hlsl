@@ -1,6 +1,8 @@
 // The depth-only terrain replay and the world use identical sample locations
 // and depth formats. Even a shallow boot or a low dock must fail this test.
 #include "water/water_common.hlsli"
+#include "water/slime_fade.hlsli"
+#include "d3d11_regional_share.hlsli"
 #define NORTHLIGHT_SHORE_OVERLAY 1
 #include "../water/tideglass_shore_swash.hlsli"
 
@@ -26,7 +28,17 @@ float4 ShadeShore(float2 pixel, float terrain, float liquid, float raw)
     [branch] if (wet && abs(WorldPosition(ViewPosition(pixel, ViewZ(liquid))).z - swash.waterHeight) > 0.4) discard;
     float3 normal;
     float weight = ShoreSurfaceWeight(world, swash.distanceFade, normal);
-    float3 scene = tex2Dlod(sSceneBefore, float4((floor(pixel + 0.5) + 0.5) * cTexelGrid.xy, 0, 0)).rgb;
+    float2 center = floor(pixel + 0.5);
+    // The regional pass shades once at the resolved pixel centre. Keep the
+    // terrain/foreground tests above at sample frequency for MSAA edges.
+    [branch] if (nlRegisters[146].y > 0.0 && weight > 0.0)
+    {
+        float viewZ = wet ? ViewZ(SampleRawDepth(sDepth, center)) : view.z;
+        float3 water = wet ? WorldPosition(ViewPosition(center, viewZ)) : float3(world.xy, swash.waterHeight);
+        float reach = wet ? 0.0 : swash.distance + GroundCellSize();
+        weight *= 1.0 - RegionalSlimeShare(water, viewZ, reach);
+    }
+    float3 scene = tex2Dlod(sSceneBefore, float4((center + 0.5) * cTexelGrid.xy, 0, 0)).rgb;
     float4 color = ShoreSwashOverlay(scene, swash, world, normal, raw, wet, weight, nlRegisters[23].w);
     clip(color.a - .0001);
     return color;
