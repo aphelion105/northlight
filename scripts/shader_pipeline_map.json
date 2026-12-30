@@ -227,7 +227,7 @@
     "contact-ao": {
       "owner": "NorthlightContactAO::render",
       "source": "effects.hlsl",
-      "code": {"src/proxy/contact_ao_pass.h": ["if (!contactAO)", "SetRenderTarget(0,aoRawSurface)", "SetPixelShader(linearHdr||bounce==0.f?contactShader:aoPS)"], "src/proxy/device_effect_resources.inl": ["aoContactShaders[aoQuality][aoMethod]"], "src/proxy/device_frame_effects.inl": ["NorthlightContactAO::render<CpuScope>"]},
+      "code": {"src/proxy/contact_ao_pass.h": ["if (!contactAO)", "SetRenderTarget(0,aoRawSurface)", "SetPixelShader(linearHdr||bounce==0.f?contactShader:aoPS)"], "src/proxy/device_effect_resources.inl": ["aoContactShaders[aoQuality][d3d9AoMethod]"], "src/proxy/device_frame_effects.inl": ["NorthlightContactAO::render<CpuScope>"]},
       "entries": {
         "AO": "Legacy SDR bounce, with an alpha replacement draw for an enabled alternate method",
         "AOOnly": "SSAO alpha-only variant", "HDAOOnly": "HDAO alpha-only", "HDAOOnlyMedium": "HDAO alpha-only Medium", "HDAOOnlyLow": "HDAO alpha-only Low",

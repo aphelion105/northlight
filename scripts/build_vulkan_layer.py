@@ -537,6 +537,11 @@ def compile_matched_ao_bloom(tool, generated, shared_source, actor_text, methods
         kernels += [method + 'Only' + tier for tier in tiers]
     for kernel in kernels:
         build(kernel, source, kernel)
+    vbao_text = (northlight_paths.SHADERS / 'ao_vbao.hlsl').read_text(encoding='utf-8')
+    vbao_source = replace_once(vbao_text, '#include "effects.hlsl"', source, 'VBAO include')
+    vbao_kernels = ['VBAOOnly' + tier for tier in tiers]
+    for kernel in vbao_kernels:
+        build(kernel, vbao_source, kernel)
     for entry in ('AO', 'AOBlur', 'AOBlurNoWater', 'Composite', 'ContactBloom'):
         build(entry, source, entry)
     # Stock Vulkan has SDR scene colour. Reuse its bright transfer, then
@@ -585,6 +590,11 @@ float4 DebugView(float2 uv : TEXCOORD0) : COLOR0
         for k in kernels[1:])
     for k in kernels[1:]:
         build('AOBounce_' + k, source + fused, 'FusedBounce_' + k)
+    vbao_fused = ''.join(
+        f'float4 FusedBounce_{k}(float2 uv : TEXCOORD0) : COLOR0 {{ return float4(AOImpl(uv, true).rgb, {k}(uv).a); }}\n'
+        for k in vbao_kernels)
+    for k in vbao_kernels:
+        build('AOBounce_' + k, vbao_source + vbao_fused, 'FusedBounce_' + k)
 
     mask = 'sampler2D AOActorMask : register(s4);'
     actor = replace_once(actor_text, mask, '[[vk::binding(5, 0)]] sampler2D AOActorMask;', 'actor mask sampler')
@@ -601,25 +611,26 @@ float4 DebugView(float2 uv : TEXCOORD0) : COLOR0
     def table(names):
         return ', '.join(f'{{{n}_spv, sizeof {n}_spv}}' for n in names)
 
-    method_tables = [[f'matched_{m}Only{t}' for t in tiers] for m in methods]
-    bounce_tables = [[f'matched_AOBounce_{m}Only{t}' for t in tiers] for m in methods]
+    all_methods = (*methods, 'VBAO')
+    method_tables = [[f'matched_{m}Only{t}' for t in tiers] for m in all_methods]
+    bounce_tables = [[f'matched_AOBounce_{m}Only{t}' for t in tiers] for m in all_methods]
     (generated / 'ao_bloom_matched.h').write_text('\n'.join([
         '#pragma once', '#include <cstddef>', '#include <cstdint>',
         *(f'#include "{n}.h"' for n in outputs),
         'namespace nlvk {',
         'struct MatchedShader { const uint32_t* code; std::size_t bytes; };',
-        '// Method 0 (SSAO) has one kernel for every quality; methods 1-4 are HDAO, HBAO+, GTAO, ASSAO.',
+        '// Method 0 (SSAO) has one kernel for every quality; methods 1-5 are HDAO, HBAO+, GTAO, ASSAO, VBAO.',
         'inline MatchedShader matchedAoKernel(unsigned method, unsigned quality) {',
-        '    static constexpr MatchedShader shaders[4][3] = {',
+        '    static constexpr MatchedShader shaders[5][3] = {',
         *('        {' + table(row) + '},' for row in method_tables), '    };',
         '    if (method == 0) return {matched_AOOnly_spv, sizeof matched_AOOnly_spv};',
-        '    if (method > 4 || quality > 2) return {};',
+        '    if (method > 5 || quality > 2) return {};',
         '    return shaders[method - 1][quality];', '}',
-        '// Bounce rgb plus the same method kernel\'s alpha in one draw (method 1-4; method 0 uses matchedAo).',
+        '// Bounce rgb plus the same method kernel\'s alpha in one draw (method 1-5; method 0 uses matchedAo).',
         'inline MatchedShader matchedAoBounceKernel(unsigned method, unsigned quality) {',
-        '    static constexpr MatchedShader shaders[4][3] = {',
+        '    static constexpr MatchedShader shaders[5][3] = {',
         *('        {' + table(row) + '},' for row in bounce_tables), '    };',
-        '    if (method == 0 || method > 4 || quality > 2) return {};',
+        '    if (method == 0 || method > 5 || quality > 2) return {};',
         '    return shaders[method - 1][quality];', '}',
         'inline MatchedShader matchedAo() { return {matched_AO_spv, sizeof matched_AO_spv}; }',
         'inline MatchedShader matchedAoBlur() { return {matched_AOBlur_spv, sizeof matched_AOBlur_spv}; }',
