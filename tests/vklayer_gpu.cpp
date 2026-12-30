@@ -2116,7 +2116,9 @@ int main(int argc,char** argv){
         std::snprintf(buf,sizeof buf,"%llu",(unsigned long long)clockOffsetMs);
         _putenv_s("NORTHLIGHT_TEST_CLOCK_OFFSET_MS",buf);
     };
-    if(const char* frames=std::getenv("NORTHLIGHT_TEST_EXTRA_FRAMES")){
+    const auto extraFrames=[&]{
+        const char* frames=std::getenv("NORTHLIGHT_TEST_EXTRA_FRAMES");
+        if(!frames)return 0;
         // Time-based trackers (equipment lights fade in over several frames) need a running session.
         const unsigned sleepMs=std::getenv("NORTHLIGHT_TEST_EXTRA_FRAME_SLEEP_MS")?unsigned(std::atoi(std::getenv("NORTHLIGHT_TEST_EXTRA_FRAME_SLEEP_MS"))):0u;
         for(int frame=0;frame<std::atoi(frames);++frame){
@@ -2124,7 +2126,9 @@ int main(int argc,char** argv){
             if(sleepMs)Sleep(sleepMs);
             if(render(device,family,argv[1],shaders,colorOnly))return 1;
         }
-    }
+        return 0;
+    };
+    if(extraFrames())return 1;
     if(const char* path=std::getenv("NORTHLIGHT_TEST_MEDIUM_PATH")){
         // One frame with the camera in each of these, separated by ';'.
         const std::string media=path;
@@ -2182,6 +2186,7 @@ int main(int argc,char** argv){
         device=second;
         const std::string afterDestroy=std::string(argv[1])+".after-destroy";
         if(render(device,family,afterDestroy.c_str(),shaders,colorOnly))return 1;
+        if(extraFrames())return 1;   // the picture is now the second device's
     }
     vkDestroyDevice(device,nullptr);
     vkDestroyInstance(instance,nullptr);

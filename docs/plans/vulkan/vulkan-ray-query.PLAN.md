@@ -244,7 +244,7 @@ and override in `docs/x64-vulkan-layer.md`.
 ## Acceptance criteria
 
 - [x] AC-1 — Steps 1–3 quantify the opportunity and verify equivalent first hits and lighting before changing game device creation.
-- [ ] AC-2 — Steps 2, 4–5 preserve CPU GI on unsupported GPUs, small batches, cache hits, unavailable results and recoverable RT failures.
+- [x] AC-2 — Steps 2, 4–5 preserve CPU GI on unsupported GPUs, small batches, cache hits, unavailable results and recoverable RT failures.
 - [x] AC-3 — Steps 2–5 leave other renderers, moving corrections, publication order and visual settings unchanged.
 - [x] AC-4 — Steps 4–6 demonstrate successful startup, safe resource retirement and clean Vulkan validation through recreation and cancellation.
 - [x] AC-5 — Steps 5–6 prove index reuse and actual consumption of GPU results without render-thread waits.
@@ -323,7 +323,7 @@ beside this plan when settled.
 
 - *Depends on* Group 5
 
-- [ ] **6.1 Tune automatic batch threshold from live runs and document limits** — step 6
+- [x] **6.1 Tune automatic batch threshold from live runs and document limits** — step 6
   - *Done when* Matched NVIDIA/AMD/unsupported runs and Vulkan validation runs are recorded, automatic selection (or continued opt-in) and CPU override are wired, and `docs/x64-vulkan-layer.md` documents the measured range, fallback reasons, and override (AC-6 remains manual until live runs are completed).
   - *Satisfies* AC-4, AC-5, AC-6
   - *Commit* `Enable measured Vulkan ray-query batch range and document limits`

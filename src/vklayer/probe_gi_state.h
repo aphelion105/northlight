@@ -135,18 +135,19 @@ struct ProbeGi {
         Packed job,result;
     } pack;
 
-    // Actor roots read from the replay (render thread only). An empty map means no valid sample.
-    std::string rootsMap;
-    std::chrono::steady_clock::time_point rootsAt;
-    std::vector<V> roots;
-    void clearRoots(){rootsMap.clear();roots.clear();rootsAt={};}
-
     // The solver owns Vulkan objects, so it has to end before the device does.
     void stopSolver(){
         {std::lock_guard<std::mutex> lock(mutex);stopping=true;stopFlag.store(true);}
         wake.notify_all();
         if(thread.joinable())thread.join();
     }
+
+    // Actor roots read from the replay (render thread only). An empty map means no valid sample.
+    std::string rootsMap;
+    std::chrono::steady_clock::time_point rootsAt;
+    std::vector<V> roots;
+    void clearRoots(){rootsMap.clear();roots.clear();rootsAt={};}
+
     ~ProbeGi(){
         stopSolver();
         {std::lock_guard<std::mutex> lock(pack.mutex);pack.stopping=true;}

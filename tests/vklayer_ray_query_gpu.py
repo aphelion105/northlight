@@ -11,6 +11,8 @@ CASES = {
     'gpu': {'NORTHLIGHT_VKLAYER_GI_RAY_QUERY': '1'},
     'submit2': {'NORTHLIGHT_VKLAYER_GI_RAY_QUERY': '1', 'NORTHLIGHT_TEST_SUBMIT2': '1'},
     'empty-index': {'NORTHLIGHT_VKLAYER_GI_RAY_QUERY': '1', 'NORTHLIGHT_TEST_RAY_QUERY': 'empty-index'},
+    # The second device starts while the first still exists, then draws just as many frames on its own.
+    'recreated': {'NORTHLIGHT_VKLAYER_GI_RAY_QUERY': '1', 'NORTHLIGHT_TEST_RECREATE_DEVICE': '1'},
     # Each camera is a new window, so a pass is cancelled while its batch is out. Every other one also needs new geometry.
     # Only x <= 0 lies in the tile that has geometry.
     'moving': {'NORTHLIGHT_VKLAYER_GI_RAY_QUERY': '1', 'NORTHLIGHT_VKLAYER_GI_MEASURE': '1',
@@ -56,7 +58,7 @@ def check_ray_query_gi(run_parallel):
         print('no ray query support: probe GI frames were not traced on the graphics card')
         return
     # A device without ray queries may also lack the synchronization2 extension that submit2 needs.
-    runs |= run('submit2', 'empty-index', 'moving')
+    runs |= run('submit2', 'empty-index', 'moving', 'recreated')
     logs = {name: log for name, (_, log) in runs.items()}
     for name in ('gpu', 'submit2', 'empty-index', 'moving'):
         log = logs[name]
@@ -80,9 +82,15 @@ def check_ray_query_gi(run_parallel):
         batch = re.search(rf'GIRAYBATCH pass={lit[1]} offered=\d+ probes=\d+ supplied=([1-9]\d*) ', log)
         assert batch, (name, lit[0], log[-2000:])
         print(f'{name}: {lit[0]}; {batch[0]}')
+    log = logs['recreated']
+    ended = [tuple(map(int, counts)) for counts in re.findall(r'GIRAYTRACE ended builds=(\d+) submitted=(\d+) answered=(\d+)', log)]
+    assert 'GIRAYTRACE off' not in log and log.count('GIRAYQUERY available') == 2, log[-2000:]
+    assert len(ended) == 2 and all(builds and submitted > 1 and answered for builds, submitted, answered in ended), (ended, log[-2000:])
+    assert len(re.findall(r'GIRAYLIT pass=\d+ probe=\S+ gpuHits=[1-9]', log)) == 2, ('a device never drew from a GPU hit', log[-2000:])
+    print(f'recreated: {ended}')
     assert 'cancelled' in logs['moving'], logs['moving'][-2000:]
     cpu = runs['cpu'][0]
-    worst = {name: difference(runs[name][0], cpu) for name in ('gpu', 'submit2', 'empty-index')}
+    worst = {name: difference(runs[name][0], cpu) for name in ('gpu', 'submit2', 'empty-index', 'recreated')}
     print(f'difference from the CPU picture: {worst}')
-    assert worst['gpu'] <= 1 and worst['submit2'] <= 1, worst
+    assert max(worst['gpu'], worst['submit2'], worst['recreated']) <= 1, worst
     assert worst['empty-index'] > 3, 'wrong answers from the GPU did not change the picture, so it never used them'
