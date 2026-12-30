@@ -87,6 +87,8 @@ In 200 alternating passes, the simulated device created 12 light, distance and r
 
 The deterministic [presentation test](../../../tests/vklayer_hdr_publication.cpp) attributes 62 ms of simulated time to 11 ms of panel work, 3 ms of queue ordering, 7 ms of fence waits, 17 ms of HDR recording, 5 ms of submission and 19 ms of downstream presentation. Failed conversion charges no downstream time. These injected values check the [log fields](../../x64-vulkan-layer.md#frame-pacing-lines).
 
+The [D3D9 binding fixture](../../../tests/test_pipeline_bindings_cpu.py) missed its [queue wake threshold](../../../tests/command_stream_scenarios.h#L1666) once while other fixtures were compiling. The same executable passed three isolated runs and a clean rebuild passed. Compilation can still overlap other builds. The runner now measures binding costs and wake latency in its serial phase. The middle sample of 100 wakes must remain under 700 µs and the maximum under 500 ms. The fixture logs both values.
+
 The stock Vulkan atmosphere test exposed four consecutive frames without froxel reuse when it recreated all targets. The corrected test reuses history and rejects a 41-yard camera jump. The CPU fixture recreates the source targets eight times with six light, distance and fog image allocations. Device tests also exposed a missing HDR descriptor range and unused fragment output warnings. The water, depth, lighting, atmosphere and core fixtures were exercised with Khronos synchronization validation enabled.
 
 ### Probe publication and availability

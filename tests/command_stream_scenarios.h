@@ -1681,7 +1681,10 @@ static void idlePollWakes(){
         const auto t0=nowNs();rig.dev->EndScene();const auto seq=q.recordedSeq();q.publish();   // EndScene publishes by itself
         while(q.replayedSeq()<seq)std::this_thread::yield();lat.push_back(nowNs()-t0);
     }
-    std::sort(lat.begin(),lat.end());CHECK(lat[50]<700000ull&&lat[99]<500000000ull);   // median under the 1 ms poll period: woken, not polled
+    std::sort(lat.begin(),lat.end());
+    std::fprintf(stderr,"Replay wake latency ns: median=%llu max=%llu samples=%zu\n",
+                 static_cast<unsigned long long>(lat[50]),static_cast<unsigned long long>(lat[99]),lat.size());
+    CHECK(lat[50]<700000ull&&lat[99]<500000000ull);   // median under the 1 ms poll period: woken, not polled
     gKnobs.holdQueries.store(false);DWORD d=0;int spins=0;while(qy->GetData(&d,4,0)==S_FALSE&&++spins<1000000)std::this_thread::yield();CHECK(spins<1000000);
     qy->Release();rig.finish();checkClean();
 }
