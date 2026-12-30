@@ -2,7 +2,7 @@
 
 ## Cross-renderer integration, December 30, 2026
 
-[The original Vulkan layer change](https://github.com/aphelion105/northlight/pull/169) supplied the wet edge, the dry sheet and the fixed-time GPU scenes. This integration retains its commits and extends the effect to all five renderer configurations. It follows the published [0.4.1 release](https://github.com/aphelion105/northlight/releases/tag/v0.4.1).
+[The original Vulkan layer change](https://github.com/aphelion105/northlight/pull/169) supplied the wet edge, the dry sheet and the fixed-time GPU scenes. [PR #183](https://github.com/aphelion105/northlight/pull/183) extends the effect to all five renderer configurations in the December 30 refresh of [0.4.1](https://github.com/aphelion105/northlight/releases/tag/v0.4.1).
 
 | Renderer | Implementation | Regression coverage |
 | --- | --- | --- |

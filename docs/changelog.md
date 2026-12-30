@@ -1,6 +1,6 @@
 # Northlight changelog
 
-[Downloads](https://github.com/aphelion105/northlight/releases) · [Unreleased](#unreleased) · [0.4.1](#041--tideglass-020-2026-11-29) · [What changed since 0.3.218.17](#what-changed-since-0321817) · [0.3.218 series](#maintenance-releases)
+[Downloads](https://github.com/aphelion105/northlight/releases) · [0.4.1](#041--tideglass-020-2026-11-29) · [What changed since 0.3.218.17](#what-changed-since-0321817) · [0.3.218 series](#maintenance-releases)
 
 `[A]` Added · `[F]` Fixed · `[C]` Changed · `[R]` Removed · `[P]` Performance · `[!]` Action needed
 
@@ -14,19 +14,6 @@ Link separate release notes only for details that need more space.
 Keep published anchors intact. The 0.4.1 commit history is a one-time snapshot. -->
 
 <a name="unreleased"></a>
-
-## Unreleased
-
-[Changes on main since 0.4.1](https://github.com/aphelion105/northlight/compare/v0.4.1...main) · [Current downloads](https://github.com/aphelion105/northlight/releases/tag/v0.4.1)
-
-### Major changes since 0.4.1
-
-- `[A]` **Moving shorelines.** Waves run up gently sloping beaches, retreat into shallow water and leave a band of wet sand that gradually dries. Set `ShoreWaves=0` under `[Water]` in `water.ini` to turn off the effect. Thanks to [chompDev](https://github.com/aphelion105/northlight/pull/169) for the Vulkan layer implementation. [All five renderers](https://github.com/aphelion105/northlight/pull/183) now support it.
-- `[A]` **[Visibility bitmask ambient occlusion](https://github.com/aphelion105/northlight/pull/182).** Select **VBAO** in the menu or set `AOMethod=5`. Presets keep their existing methods. If you share settings across renderers, D3D9 uses GTAO and Native Vulkan uses SSAO for this choice. `D3D11` `Vulkan layer`
-
-### Minor changes since 0.4.1
-
-- `[F]` **Settings.** The menu shows the correct ambient occlusion method when you save a numeric override or switch presets.
 
 <a name="041--tideglass-020-2026-11-29"></a>
 <a name="original-041-release"></a>
@@ -44,8 +31,8 @@ The table compares [our last 0.3 release](https://github.com/aphelion105/northli
 | Area | In 0.3.218.17 | In 0.4.1 |
 | --- | --- | --- |
 | [Downloads](release%20notes/release-0.4.1.md#choose-your-download) | Windows D3D9 for x86 and x64 | Both D3D9 editions, [D3D11 and Vulkan for x64](#windows-x64-editions), a Native Vulkan build kit and Linux and macOS packages |
-| [Water](#water-and-reflections) | Tideglass 0.1.0 with underwater views, slime, magma and ship wakes | Tideglass 0.2.0 reflects moving ships, adds ripples around swimmers and casts moving light onto canal walls and bridges. Rain collects in reflective puddles. |
-| [Light and shadow](#lighting-and-shadows) | Local shadows, indirect light and baked room lighting | Light reaches more indoor surfaces. Distant ridges block the sun and moon. Optional contact shadows darken gaps under boots and wheels. |
+| [Water](#water-and-reflections) | Tideglass 0.1.0 with underwater views, slime, magma and ship wakes | Tideglass 0.2.0 brings waves that run up beaches, wet sand, reflections of moving ships, ripples around swimmers and moving light on canal walls and bridges. Rain collects in reflective puddles. |
+| [Light and shadow](#lighting-and-shadows) | Local shadows, indirect light and baked room lighting | Light reaches more indoor surfaces. Distant ridges block the sun and moon. Try contact shadows under boots and wheels or optional VBAO on D3D11 and the Vulkan layer. |
 | [Weather](#sky-clouds-and-weather) | Regional fog, precipitation and lens effects | Clouds cast moving shadows, rain runs down the lens and heat shimmers over fires and lava. |
 | [Appearance](#regional-appearance) | In-game presets and sky controls | Edit fog, colours and the sky by region, load a shared look or preview a colour profile during setup. |
 | [Display](#display-and-compatibility) | D3D9 with optional scRGB HDR. DXVK 3.1.1 was the default. | D3D9 adds HDR10. HDR has controls for bright emitters and colour banding. DXVK 3.2 is the default and 2.7.1 remains available. |
@@ -53,7 +40,7 @@ The table compares [our last 0.3 release](https://github.com/aphelion105/northli
 
 ### Upgrading to 0.4.1
 
-`[!]` **Updating from an earlier 0.4.1 build?** Close WoW, [download your edition again](release%20notes/release-0.4.1.md#choose-your-download) and rerun the installer. Keep your settings and world cache. Older liquid data omits Stormwind's canals. If the walls stay dark on x64 D3D9, D3D11 or stock Vulkan, [refresh the liquid data](effect-parity.md#water-and-reflections).
+`[!]` **Updating from an earlier 0.4.1 build?** This refresh adds moving shorelines and the VBAO option. Close WoW, [download your edition again](release%20notes/release-0.4.1.md#choose-your-download) and rerun the installer. Keep your settings and world cache. Older liquid data omits Stormwind's canals. If the walls stay dark on x64 D3D9, D3D11 or stock Vulkan, [refresh the liquid data](effect-parity.md#water-and-reflections).
 
 - `[!]` **Early Vulkan layer builds.** Reapply your effect settings from `ao.ini` and `debug.ini` in the shared settings panel after updating.
 - `[!]` **Early Native Vulkan kits.** If you installed **Northlight Scene Warm-up** manually, disable it under **AddOns**. Shader preparation no longer requires a camera sweep.
@@ -73,8 +60,12 @@ The table compares [our last 0.3 release](https://github.com/aphelion105/northli
 <a name="rain-puddles-and-underwater-lighting-2026-12-25"></a>
 <a name="dalaran-shadows-and-moving-water-2026-12-24"></a>
 
+<a name="major-changes-since-041"></a>
+
 #### Water and reflections
 
+- `[A]` **Moving shorelines.** Waves run up gently sloping beaches, retreat into shallow water and leave a band of wet sand that gradually dries. Set `ShoreWaves=0` under `[Water]` in `water.ini` to turn off the effect. Thanks to [chompDev](https://github.com/aphelion105/northlight/pull/169) for the Vulkan layer implementation. [All five renderers](https://github.com/aphelion105/northlight/pull/183) now support it.
+- `[F]` Exposed sand keeps the scene fog as waves retreat. Foam fades at the boundary with regional slime and disappears over fully converted slime. `D3D11`
 - `[C]` Both Windows D3D9 editions move from Tideglass 0.1.0 to 0.2.0. Water, slime and magma have new shading, with separate controls for underwater scenery, daylight and regional slime.
 - `[A]` Sunlight ripples across the bottom and reflects onto nearby walls, docks and bridges. Passing clouds dim the light. Adjust **Caustics strength** from 0 (off) to 4. The default is 1. Light on nearby structures needs world shadows and water level data.
 - `[F]` The water surface, the bottom and swimmers now receive separate shadows. Lava and slime no longer cast reflected sunlight.
@@ -96,6 +87,8 @@ The table compares [our last 0.3 release](https://github.com/aphelion105/northli
 <a name="first-launch-and-settings-2026-12-21"></a>
 <a name="package-refresh-2026-12-13"></a>
 
+<a name="minor-changes-since-041"></a>
+
 #### Settings and first launch
 
 - `[A]` Preview a quality preset and pair either **Default** or **Forever** skies with **Default**, **Vibrant** or **Atmospheric** colour correction during setup. Choose **Skip** to keep existing custom settings.
@@ -107,6 +100,8 @@ The table compares [our last 0.3 release](https://github.com/aphelion105/northli
 - `[A]` Adjust **Draw distance** during play, from 250 to 10,000 yards in 250-yard steps. New installs use **Game default**. The old extended-distance checkbox carries over as 10,000 yards. `D3D9`
 - `[C]` Presets now adjust indirect lighting, surface detail and supported reflections together. Switching presets keeps your sky style, display and engine settings.
 - `[C]` **Quality** now selects ASSAO and **Balanced** selects HBAO+. **Performance** keeps SSAO and disables rain, snow and sand on the lens by default.
+- `[A]` **[Visibility bitmask ambient occlusion](https://github.com/aphelion105/northlight/pull/182).** Select **VBAO** in the menu or set `AOMethod=5`. Presets keep their existing methods. If you share settings across renderers, D3D9 uses GTAO and Native Vulkan uses SSAO for this choice. `D3D11` `Vulkan layer`
+- `[F]` **Settings.** The menu shows the correct ambient occlusion method when you save a numeric override or switch presets.
 - `[A]` Under **Surfaces & water → Heat shimmer**, choose which heat sources distort the air. Campfires, forges and braziers need local lights. Burning scenery and Tideglass lava can shimmer with local lights off.
 - `[C]` Under **Walls and floors**, displacement can change the shape of nearby stonework on supported surfaces. On stock Vulkan, it requires tessellation support and a restart. [Material settings](effect-parity.md#surfaces-and-foliage)
 
@@ -200,7 +195,7 @@ The table compares [our last 0.3 release](https://github.com/aphelion105/northli
 - `[P]` **Accelerated** mode reduces work on characters and particles in crowds. In the original Windows client (WoW build 12340), open **Overview → Game engine → Client engine optimizations**, choose **Accelerated**, save and restart WoW. **Standard** remains the default. `x86`
 - `[P]` After loading screens and teleports, lighting and shadows return around your character first. Large buildings load in smaller pieces, and reflections can use a smaller scene when memory runs low. `x86`
 - `[P]` Northlight reuses unchanged lamp shadows in busy rooms. On x64 DXVK, turning towards a crowd spreads new lamp shadows over several frames.
-- `[P]` All five ambient occlusion methods and the filters for soft shadows do less work at the same quality settings. Character contact shadows are sharper.
+- `[P]` The five existing ambient occlusion methods and the filters for soft shadows do less work at the same quality settings. Character contact shadows are sharper.
 - `[P]` Compatible terrain and models can record surface detail during the original draw. Distant models skip normal-map work beyond the material range while keeping their colour and depth. `D3D9`
 - `[P]` Northlight skips more work on objects hidden from the camera while keeping the shadows they cast into view.
 - `[P]` On supported Windows CPUs with unequal L3 caches, the original client can favour the larger cache for game and rendering work. `D3D9 x86`
