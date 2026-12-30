@@ -14,7 +14,7 @@ inline const std::map<std::string,const char*> Labels={
     {"Enable","Use Tideglass"},{"Ripples","Contact ripples"},
     {"WaveCrestSharpness","Crest sharpness"},{"RippleStrength","Ripple strength"},
     {"FoamStrength","Foam strength"},{"OpenWaterCrestFoam","Foam on open-water crests"},
-    {"Caustics","Caustics strength"},
+    {"Caustics","Caustics strength"},{"ShoreWaves","Shore waves"},{"SlimeShoreWaves","Slime shore waves"},
     {"Puddles","Puddle strength"},{"PuddleFillSeconds","Fill time (seconds)"},{"PuddleDrySeconds","Dry time (seconds)"},
     {"ReflectionScenery","Reflect scenery"},{"ReflectionResolution","Reflection resolution"},{"ShortReflectionDistance","Reflection distance"},{"ReflectionDistance","Reflection distance"},{"ReflectionSceneryDetails","Reflect nearby details"},{"Clarity","Water clarity"},{"SurfaceBlur","Depth blur"},{"FineHighlights","Fine water and slime highlights"},{"Reflection","Reflection strength"},{"NearReflection","Near reflection strength"},{"AntiAliasing","Tideglass edge smoothing"},
     {"Underwater","Underwater effects"},{"UnderwaterVisibility","Visibility (yards)"},{"UnderwaterScenery","Underwater scenery"},{"UnderwaterDaylight","Underwater daylight"},
@@ -121,12 +121,12 @@ inline const std::vector<Group> CelestialGroups={
             "moon_disc_size moon_disc_gain moon_disc moon_light moon_light_mix moon_fog_gain moon_fog_height_scale moon_fog_density moon_horizon_haze moon_glow_strength moon_glow moon_glow_mix moon_terrain_specular moon_foliage_transmission"}
 };
 inline const std::vector<Group> WaterGroups={
-    {"surface","Water surface",nullptr,"Enable Ripples WaveStrength FoamStrength Puddles",
+    {"surface","Water surface",nullptr,"Enable Ripples WaveStrength ShoreWaves FoamStrength Puddles",
             "FineHighlights AntiAliasing RainRingStrength WaveSpeed RippleStrength WaveCrestShape WaveCrestSharpness OpenWaterCrestFoam PuddleFillSeconds PuddleDrySeconds Caustics"},
     {"reflections","Reflections",nullptr,"ScreenReflections ReflectionScenery ReflectionResolution",
             "ReflectionProducer ReflectionSceneryDetails ReflectionDistance ShortReflectionDistance Reflection NearReflection"},
     {"liquids","Underwater and other liquids",nullptr,"Underwater Clarity",
-            "UnderwaterScenery UnderwaterDaylight Slime RegionalSlimeStrength Lava UnderwaterVisibility SurfaceBlur"}
+            "UnderwaterScenery UnderwaterDaylight Slime SlimeShoreWaves RegionalSlimeStrength Lava UnderwaterVisibility SurfaceBlur"}
 };
 // A water.ini may hold a source the panel does not offer. Show it without making it a choice.
 inline std::string reflectionSourceLabel(const std::string& value){
@@ -445,6 +445,8 @@ inline const std::map<std::string,std::vector<const char*>> Help={
     {"local_surface_specular",{"Strength of specular highlights cast by torches, lanterns and other local lights on surfaces."}},
     {"foliage_transmission",{"Amount of sunlight or moonlight transmitted through translucent tree leaves in this region."}},
     {"Enable",{"Enables Tideglass water, slime and lava rendering. Switching this on or off requires a game restart."}},
+    {"ShoreWaves",{"Strength of waves washing up the shore. Set to 0 to turn them off without changing open water."}},
+    {"SlimeShoreWaves",{"Strength of the glowing waves along outdoor slime banks. Set to 0 to disable them."}},
     {"WaveStrength",{"Amplitude of Tideglass surface waves. 0 produces calm water; higher values create steeper swells."}},
     {"WaveSpeed",{"Animation speed of Tideglass surface waves. 1 is normal speed."}},
     {"WaveCrestShape",{"Controls the profile of wave crests, shifting between broad rolling swells and sharper ridges."}},

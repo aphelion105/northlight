@@ -38,14 +38,7 @@ inline std::vector<std::string> modeOptions(const Field& f){std::vector<std::str
 // Quality keys other than Preset and the named enums carry their per-preset values in options ("quality,balanced,performance").
 inline bool presetValued(const Field& f){return f.file==Quality&&f.key!="Preset"&&f.kind!="enum";}
 
-struct WaterTier {
-    const char* name; const char* scenery; const char* resolution; const char* distance;
-    const char* details; const char* highlights; const char* blur;
-};
-inline constexpr WaterTier WaterTiers[]={
-    {"Ultra","1","100","2","1","1","1"},{"Quality","1","100","0","0","0","1"},
-    {"Balanced","1","75","0","0","0","1"},{"Performance","0","50","1","0","0","0"},
-};
+using NorthlightSettings::WaterTiers;
 class Draft {
     const std::vector<Field>* fields=nullptr;
     std::map<std::string,std::size_t> byId;
@@ -114,13 +107,10 @@ public:
             const auto* resolution=water("ReflectionResolution");
             const auto* distance=waterReflectionDistance();
             if(!scenery||!scenery->available||!resolution||!resolution->available||!distance||!distance->available)return;
-            apply(*scenery,tier.scenery);apply(*resolution,tier.resolution);apply(*distance,tier.distance);
-            auto option=[&](const char* key,const char* value){
-                if(const auto* f=water(key);f&&f->available)apply(*f,value);
-            };
-            option("ReflectionSceneryDetails",tier.details);
-            option("FineHighlights",tier.highlights);
-            option("SurfaceBlur",tier.blur);
+            tier.visit([&](const char* key,const char* value){
+                const auto* f=std::string_view(key)=="ReflectionDistance"?distance:water(key);
+                if(f&&f->available)apply(*f,value);
+            });
             return;
         }
     }

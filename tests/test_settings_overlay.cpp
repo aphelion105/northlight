@@ -33,10 +33,19 @@ static void catalogCoverage(){
         const auto fields=schema(docs,docs,active,"","native,dxvk,dxvk2,legacy","",true,host.linked,{},true,nullptr,host.extendedWater);
         D::Draft draft;draft.bind(&fields);
         const auto* contacts=draft.field(D::Quality,"Quality","ContactShadows");
-        CHECK(contacts&&contacts->available&&!contacts->hidden&&contacts->factory=="0");
+        CHECK(contacts&&contacts->available&&!contacts->hidden&&contacts->factory=="1");
         CHECK(contacts->apply==ApplyMode::FrameBoundary);
-        const auto edited=applyChanges(docs,fields,"Q\tQuality\tContactShadows\t1\n");
-        CHECK(liveQualityUpdate(active.quality,configOf(edited,"").quality).contactShadows==1);
+        const auto edited=applyChanges(docs,fields,"Q\tQuality\tContactShadows\t0\n");
+        CHECK(liveQualityUpdate(active.quality,configOf(edited,"").quality).contactShadows==0);
+        for(auto key:{"ShoreWaves","SlimeShoreWaves"}){
+            const auto* waves=draft.field(WaterFile,"Water",key);
+            CHECK(waves&&waves->kind=="slider"&&waves->low=="0"&&waves->high==(std::string(key)=="ShoreWaves"?"5":"2"));
+            CHECK(waves->inherited=="1"&&waves->available&&waves->apply==ApplyMode::OnSave);
+            for(const auto* value:{"0","1.25"}){
+                const auto changed=applyChanges(docs,fields,waves->id()+"\t"+value+"\n");
+                CHECK(explicitValue(changed[WaterFile],"Water",key)==value);
+            }
+        }
         for(const auto& f:fields){
             const auto key=f.section=="RegionalSlime"?std::string("RegionalSlime"):f.key;
             if(!seen.insert(key).second)continue;

@@ -1,4 +1,6 @@
-# Northlight 0.4.1 + Tideglass 0.2.0
+<a name="northlight-041--tideglass-020"></a>
+
+# Northlight Plus 0.4.1 (Tideglass included)
 
 **[What changed since 0.3.218.17](#what-changed-since-0321817)** · Released November 29, 2026 · Updated December 30, 2026
 
@@ -13,7 +15,7 @@
 `[!]` **Already on 0.4.1?** Close WoW, download a fresh ZIP for your edition and rerun its installer. The filenames are unchanged. Keep your settings and world cache. If you build your own client, download the updated [Native Vulkan kit](#building-your-own-client).
 
 - `[A]` **[Moving shorelines](#water-and-reflections).** Waves run up a beach, retreat and leave a band of wet sand that gradually dries. Tideglass now does this on both D3D9 editions, D3D11 and both Vulkan renderers.
-- `[A]` **[Visibility bitmask ambient occlusion](#settings-and-display).** Try **VBAO** on any renderer to let light through gaps under railings and fences. Your preset defaults stay the same.
+- `[A]` **[Visibility bitmask ambient occlusion](#settings-and-display).** Try **VBAO** on any renderer to let light through gaps under railings and fences. Quality now uses VBAO High. Balanced uses HBAO+ Medium and Performance uses SSAO.
 - `[A]` **Water and fire.** Watch sunlight move across the bottom of a canal, the walls beside it and the underside of a bridge. Shadows and cloud cover dim the light. Under **Surfaces & water**, choose which fires, forges and lava pools produce **Heat shimmer**.
 - `[F]` **Characters and lamps.** Close-up lighting and shadows follow moving characters more closely. Rows of identical lamps keep their individual glow and shadows. On the Vulkan layer, a moving torch no longer leaves a patch of light behind its owner.
 - `[C]` **HDR.** Small bright lights and black borders have less effect on exposure. Bright skies and auroras keep more of their colour through fog and water. Translucent interface artwork blends more like the original game. The stock [Vulkan layer](#vulkan-on-the-stock-client) adds experimental scRGB output.
@@ -26,7 +28,7 @@
 - `[F]` **Indoor lighting.** In an inn, the light on your character, nearby NPCs and furniture now matches the walls and floor. Lantern glass keeps its glow. This works on D3D9, D3D11 and Vulkan.
 - `[C]` **[Lamp lighting](https://github.com/aphelion105/northlight/pull/155).** Street lamps and indoor lanterns now cast more consistent light across D3D9, D3D11 and the Vulkan layer. On D3D11, lantern glass no longer casts a shadow from its own flame, and light falls on the correct surfaces.
 - `[F]` **Weather and fog.** Changing weather no longer makes fog and outdoor lighting flicker. Use [Point light scatter](#sky-clouds-and-fog) to adjust the glow around lights in fog.
-- `[A]` **[Contact Shadows](#lighting-and-shadows).** D3D9 on x86 and x64, D3D11 and both Vulkan editions can now draw short shadows beneath boots, wheels and posts. Turn this on in **World shadows**.
+- `[A]` **[Contact Shadows](#lighting-and-shadows).** D3D9 on x86 and x64, D3D11 and both Vulkan editions can now draw short shadows beneath boots, wheels and posts. Quality enables this effect. Toggle it under **World shadows**.
 - `[P]` **Stock Vulkan.** Lamp shadows flicker less, and Tideglass pauses when water is out of sight. The **Performance** panel shows GPU times more reliably at high frame rates.
 
 ### December 27 update
@@ -43,7 +45,7 @@
 
 - `[C]` **Light and shadow.** Watch a cloud's shadow move across a road or a ridge cut off the last light in a valley. Indoors, light bounces into rooms while shaded corners stay dark. Torches can cast shadows as you move.
 - `[A]` **Regional appearance.** Start with **Vibrant** or **Atmospheric** and edit the sky, fog and colours of a single region. Hold **Compare** to check it against your saved settings.
-- `[C]` **Water and weather.** Tideglass moves from 0.1.0 to 0.2.0. Ships appear in the water alongside their wakes, and swimmers leave spreading ripples. Raindrops merge into trails on the lens and puddles reflect the world around you.
+- `[C]` **Water and weather.** Ships appear in the water alongside their wakes, and swimmers leave spreading ripples. Raindrops merge into trails on the lens and puddles reflect the world around you.
 - `[P]` **Original Windows client.** Try **Accelerated** mode in crowded cities. After a teleport, lighting and shadows return around your character first.
 - `[A]` **64-bit Windows.** Alongside Direct3D 9, you can now run Northlight on the stock client through a Vulkan layer or a Direct3D 11 ReShade add-on.
 
@@ -98,7 +100,7 @@ If you installed **Northlight Scene Warm-up** manually with an early Native Vulk
 
 ## What changed since 0.3.218.17
 
-[0.3.218.17](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.17) shipped two Windows D3D9 packages with Tideglass 0.1.0. **0.4.1** keeps both, updates Tideglass to **0.2.0** and adds D3D11, a Vulkan layer, a Native Vulkan build kit and Linux and macOS downloads. Choose the [edition for your client](#choose-your-download).
+[0.3.218.17](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.17) shipped two Windows D3D9 packages with Tideglass 0.1.0. **0.4.1** keeps both, expands Tideglass and adds D3D11, a Vulkan layer, a Native Vulkan build kit and Linux and macOS downloads. Choose the [edition for your client](#choose-your-download).
 
 The changes below cover the November 29 release and all updates through December 30. For a side-by-side summary, see the [upgrade comparison](https://github.com/aphelion105/northlight/blob/main/docs/changelog.md#what-changed-since-0321817). For a different starting point, see [lepola's 0.3.218 beta](https://github.com/aphelion105/northlight/blob/main/docs/release%20notes/northlight-0.4.1-vs-lepola-0.3.218.md).
 
@@ -108,7 +110,7 @@ The changes below cover the November 29 release and all updates through December
 
 **On a gently sloping beach**, watch the water climb the bank and retreat over the shallows. Wet sand darkens and then dries. Steep banks, deep water and indoor pools keep their usual surface. On D3D11, exposed sand keeps the scene fog and foam fades as water turns to regional slime.
 
-Keep `Surface`, `WaveStrength` and `ShoreWaves` above zero under `[Water]` in `water.ini`. Set `ShoreWaves=0` to turn off the beach effect. Update the D3D9 proxy and Tideglass core together. Without matching terrain and liquid data, Tideglass keeps the usual water surface. See [local liquid data](#vulkan-on-the-stock-client) for the x64 client.
+Keep `Surface`, `WaveStrength` and `ShoreWaves` above zero under `[Water]` in `water.ini`. Under **Surfaces & water**, set **Shore waves** to zero to turn off the beach effect (`ShoreWaves=0`). **Advanced** has a separate **Slime shore waves** control (`SlimeShoreWaves=0`). Update the D3D9 proxy and Tideglass core together. Without matching terrain and liquid data, Tideglass keeps the usual water surface. See [local liquid data](#vulkan-on-the-stock-client) for the x64 client.
 
 **Under a canal bridge**, look up at the moving light reflected from the water below. **Caustics strength** ranges from 0 to 4 and defaults to 1. Set it to 0 to turn the effect off. Sunlight on walls and bridges needs shadow maps and a known water level. Lava and slime no longer reflect sunlight onto nearby scenery.
 
@@ -136,7 +138,7 @@ On the **Vulkan layer**, reflections check nearby scenery first. After 30 frames
 
 **Contact Shadows** fill small gaps between an object and the ground. Try standing beside a fence post in sunlight or moonlight and compare the shadow at its base. Only surfaces visible on screen can cast these extra shadows.
 
-The option is off in every preset. With Northlight world shadows active, open **Light & shadows → World shadows** and enable **Contact Shadows**, or set `ContactShadows=1` under `[Quality]` in `northlight-quality.ini`. This works on both D3D9 clients, D3D11, the Vulkan layer and Native Vulkan. It leaves local lamp lighting unchanged.
+Quality enables this effect. Balanced and Performance leave it off. With Northlight world shadows active, open **Light & shadows → World shadows** and toggle **Contact Shadows**, or set `ContactShadows=0` to turn it off under `[Quality]` in `northlight-quality.ini`. This works on both D3D9 clients, D3D11, the Vulkan layer and Native Vulkan. It leaves local lamp lighting unchanged.
 
 **Near a fire**, open **Surfaces & water → Heat shimmer** to choose which sources distort the air. Model fires need local lights and a nonzero light limit. Fixed sources and visible Tideglass lava can work with local lights off.
 
@@ -211,15 +213,19 @@ On renderers without a sky selector, **Continue** saves the quality preset direc
 
 On D3D9 and D3D11, a progress indicator shows shader preparation. Northlight can reuse prepared shaders on later visits. Shader preparation no longer requires a camera sweep.
 
-**VBAO** is the sixth ambient occlusion method on both D3D9 editions, D3D11, the Vulkan layer and Native Vulkan. Select **VBAO** in the settings panel or set `AOMethod=5`. All five renderers support High, Medium and Low. The menu recognises numeric overrides. Choosing a preset still selects its original method.
+**VBAO** is the sixth ambient occlusion method on both D3D9 editions, D3D11, the Vulkan layer and Native Vulkan. Select **VBAO** in the settings panel or set `AOMethod=5`. All five renderers support High, Medium and Low. The menu recognises numeric overrides. To disable AO, clear **Ambient occlusion** or set `ContactAO=0`. This leaves contact shadows available.
 
 The graphics presets now choose different ambient occlusion (AO) methods, lighting ranges and water reflections. The numbers below are preset defaults. You can override individual settings.
 
 | Preset | AO | Indirect light range | Local lights / shadowed lights | Material detail | Water reflections |
 | --- | --- | ---: | ---: | --- | --- |
-| **Quality** | ASSAO | 76 yards | 64 / 64 | Displacement and normals | Full resolution, scenery |
-| **Balanced** | HBAO+ | 52 yards | 40 / 40 | Parallax occlusion mapping | 75% resolution, scenery |
-| **Performance** | SSAO | 36 yards | 24 / 16 | Off | Half resolution, sky only |
+| **Quality** | VBAO High | 76 yards | 64 / 64 | Displacement and normals | Full resolution, scenery |
+| **Balanced** | HBAO+ Medium | 52 yards | 40 / 40 | Parallax occlusion mapping | 75% resolution, scenery |
+| **Performance** | SSAO Low | 36 yards | 24 / 16 | Off | Half resolution, sky only |
+
+**Quality** and **Balanced** enable shore waves, caustics, puddles, heat shimmer and cloud shadows. **Performance** turns these off. Quality also enables fine water highlights and shadows from held lights where supported. SSAO uses the same sampling pattern at all quality levels.
+
+**Switching presets in the menu** also sets supported water effects when you save. Editing only `Preset` in the INI keeps explicit overrides and water settings. On D3D11, use the ReShade setup screen to change presets or **Advanced** to choose **AO method** and **AO quality** separately.
 
 With **Quality**, nearby stones can change shape as well as catch the light. On surfaces without displacement support, the renderer can use parallax mapping to give joints depth when viewed at an angle. **Performance** also disables spell fog and weather on the lens. Water presets apply where supported. You can adjust them separately under **Surfaces & water**.
 

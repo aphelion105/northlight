@@ -175,10 +175,62 @@ struct Field {
     std::array<std::string,3> presetNames{}; // Named enum defaults, independent of the list of choices.
     std::string id()const{return std::string(1,FileIds[file])+"\t"+section+"\t"+key;}
 };
+struct WaterControl { const char* key; float fallback,low,high,step; };
+inline constexpr WaterControl WaterControls[]={
+    {"WaveStrength",1,0,4,.05f},{"WaveSpeed",1,0,10,.05f},
+    {"WaveCrestShape",0,0,1,.05f},{"WaveCrestSharpness",0,0,1,.05f},{"FineHighlights",0,0,1,1},
+    {"Ripples",1,0,1,1},{"RippleStrength",1.6f,0,5,.05f},{"FoamStrength",1,0,4,.05f},{"OpenWaterCrestFoam",1,0,1,.05f},
+    {"ReflectionResolution",100,50,100,25},{"ReflectionDistance",0,0,2,1},{"ReflectionScenery",0,0,1,1},
+    {"ReflectionSceneryDetails",0,0,1,1},{"Clarity",1,.05f,10,.05f},{"SurfaceBlur",1,0,4,.05f},
+    {"Reflection",.7f,0,4,.05f},{"NearReflection",.55f,0,1,.05f},
+    {"Underwater",1,0,1,1},{"UnderwaterVisibility",35,2,500,1},{"UnderwaterScenery",0,0,1,1},{"UnderwaterDaylight",1,0,1,1},
+    {"Slime",1,0,1,1},{"Lava",1,0,1,1},{"AntiAliasing",1,0,1,1},
+    {"Caustics",1,0,4,.05f},{"ShoreWaves",1,0,5,.05f},{"SlimeShoreWaves",1,0,2,.05f},
+    {"RainRingStrength",1,0,10,.05f},
+    {"RegionalSlimeStrength",1,0,1,.01f},
+};
+inline constexpr WaterControl PuddleControls[]={
+    {"Puddles",1,0,2,.05f},
+    {"PuddleFillSeconds",90,1,3600,1},
+    {"PuddleDrySeconds",240,1,3600,1},
+};
+inline constexpr WaterControl ExtendedWaterControls[]={
+    {"ScreenReflections",1,0,1,1},
+    {"ReflectionProducer",0,0,3,1},
+};
+
+// Both the shared panel and the ReShade host apply these values. The host
+// filters unavailable controls and handles legacy reflection distance keys.
+struct WaterTier {
+    const char* name; const char* scenery; const char* resolution; const char* distance;
+    const char* details; const char* highlights; const char* blur; const char* surfaceEffects;
+
+    template<class Apply> void visit(Apply apply)const{
+        apply("ReflectionScenery",scenery);
+        apply("ReflectionResolution",resolution);
+        apply("ReflectionDistance",distance);
+        apply("ReflectionSceneryDetails",details);
+        apply("FineHighlights",highlights);
+        apply("SurfaceBlur",blur);
+        for(const auto* key:{"ShoreWaves","SlimeShoreWaves","Caustics","Puddles","Ripples",
+                            "RainRingStrength","UnderwaterDaylight","AntiAliasing"})apply(key,surfaceEffects);
+    }
+};
+inline constexpr WaterTier WaterTiers[]={
+    {"Ultra","1","100","2","1","1","1","1"},
+    {"Quality","1","100","0","0","1","1","1"},
+    {"Balanced","1","75","0","0","0","1","1"},
+    {"Performance","0","50","1","0","0","0","0"},
+};
+
+inline bool variesByPreset(const NorthlightQuality::Key& k){
+    return k.preset[0]!=k.preset[1]||k.preset[1]!=k.preset[2];
+}
+inline constexpr char AoQualityOptions[]="High,Medium,Low";
 inline constexpr char AoMethodOptions[]="SSAO,HDAO,HBAOPlus,GTAO,ASSAO,VBAO";
 // Case-insensitive match against a comma list of options; unknown values (and "~") stay as written so validation still reports them.
 inline std::string canonicalOption(const std::string& value,const std::string& options){
-    if(options==AoMethodOptions||options=="High,Medium,Low"){
+    if(options==AoMethodOptions||options==AoQualityOptions){
         unsigned index=0;
         const bool valid=options==AoMethodOptions?NorthlightQuality::aoNumber(value,index):NorthlightQuality::aoQualityNumber(value,index);
         if(valid){
@@ -221,14 +273,14 @@ inline std::vector<Field> schema(const Documents& docs,const Documents& initial,
     unsigned index=0;
     for(const auto& k:NorthlightQuality::Keys){Field f;f.section="Quality";f.key=k.name;f.kind=k.low==0&&k.high==1?"check":"slider";f.low=std::to_string(k.low);f.high=std::to_string(k.high);
         f.saved=std::to_string(k.get(saved.quality));f.active=std::to_string(k.get(active.quality));f.factory=std::to_string(k.get(defaults.quality));f.apply=liveQuality(k.name)?ApplyMode::FrameBoundary:ApplyMode::Restart;
-        f.variesByPreset=k.preset[0]!=k.preset[1]||k.preset[1]!=k.preset[2];
+        f.variesByPreset=variesByPreset(k);
         f.options=std::to_string(k.get(legacyQuality))+","+std::to_string(k.preset[1])+","+std::to_string(k.preset[2]);f.inherited=std::to_string(saved.quality.preset==NorthlightQuality::Preset::Quality?k.get(legacyQuality):k.preset[unsigned(saved.quality.preset)]);
         if(f.key=="AOMethod"){
             f.kind="enum";f.options=AoMethodOptions;
             f.factory=canonicalOption(f.factory,f.options); // add() normalizes saved, active and overrides.
         }
         if(f.key=="CelestialStyle"){f.kind="enum";f.saved=NorthlightQuality::celestialStyleName(saved.quality.celestialStyle);f.active=NorthlightQuality::celestialStyleName(active.quality.celestialStyle);f.factory=f.inherited="Default";f.options="Default,Forever";}
-        if(f.key=="AOQuality"){f.kind="enum";f.saved=NorthlightQuality::aoQualityName(saved.quality.aoQuality);f.active=NorthlightQuality::aoQualityName(active.quality.aoQuality);f.factory=NorthlightQuality::aoQualityName(defaults.quality.aoQuality);f.options="High,Medium,Low";}
+        if(f.key=="AOQuality"){f.kind="enum";f.saved=NorthlightQuality::aoQualityName(saved.quality.aoQuality);f.active=NorthlightQuality::aoQualityName(active.quality.aoQuality);f.factory=NorthlightQuality::aoQualityName(defaults.quality.aoQuality);f.options=AoQualityOptions;}
         if(f.key=="AOMethod"||f.key=="AOQuality"){
             for(unsigned i=0;i<3;++i)f.presetNames[i]=canonicalOption(std::to_string(k.preset[i]),f.options);
             f.inherited=f.presetNames[unsigned(saved.quality.preset)];
@@ -322,7 +374,9 @@ inline std::vector<Field> schema(const Documents& docs,const Documents& initial,
             // Size the dominant zone table once, allowing for the region and
             // liquid controls that follow. Avoid doubling a near-full snapshot.
             const auto extra=savedValues[WaterFile].find("regionalslime");
-            const size_t liquid=waterInstalled?sections.size()+32+(extra==savedValues[WaterFile].end()?0:extra->second.size()):0;
+            const size_t waterRows=1+std::size(WaterControls)+size_t(embeddedRenderer)+
+                (waterPuddles?std::size(PuddleControls):0)+(extendedWaterControls?std::size(ExtendedWaterControls):0);
+            const size_t liquid=waterInstalled?sections.size()+waterRows+(extra==savedValues[WaterFile].end()?0:extra->second.size()):0;
             out.reserve(out.size()+sections.size()*keys.size()+std::size(Regions)+1+
                         savedValues[3].size()+factoryValues[3].size()+liquid);
         }
@@ -349,18 +403,6 @@ inline std::vector<Field> schema(const Documents& docs,const Documents& initial,
     if(waterInstalled){
         // "S" values are picked up by Tideglass's existing water.ini watcher after Save.
         // Inherited values are core defaults; factory overrides come from the packaged INIs.
-        struct WaterControl { const char* key; float fallback,low,high,step; };
-        static constexpr WaterControl controls[]={
-            {"WaveStrength",1,0,4,.05f},{"WaveSpeed",1,0,10,.05f},
-            {"WaveCrestShape",0,0,1,.05f},{"WaveCrestSharpness",0,0,1,.05f},{"FineHighlights",0,0,1,1},
-            {"Ripples",1,0,1,1},{"RippleStrength",1.6f,0,5,.05f},{"FoamStrength",1,0,4,.05f},{"OpenWaterCrestFoam",1,0,1,.05f},
-            {"ReflectionResolution",100,50,100,25},{"ReflectionDistance",0,0,2,1},{"ReflectionScenery",0,0,1,1},
-            {"ReflectionSceneryDetails",0,0,1,1},{"Clarity",1,.05f,10,.05f},{"SurfaceBlur",1,0,4,.05f},
-            {"Reflection",.7f,0,4,.05f},{"NearReflection",.55f,0,1,.05f},
-            {"Underwater",1,0,1,1},{"UnderwaterVisibility",35,2,500,1},{"UnderwaterScenery",0,0,1,1},{"UnderwaterDaylight",1,0,1,1},
-            {"Slime",1,0,1,1},{"Lava",1,0,1,1},{"AntiAliasing",1,0,1,1},
-            {"Caustics",1,0,4,.05f},
-        };
         auto addWater=[&](unsigned file,const WaterControl& control){
             Field f;f.file=file;f.section=file==WaterFile?"Water":"WaterIntegration";f.key=control.key;
             f.low=number(control.low);f.high=number(control.high);f.step=number(control.step);
@@ -405,19 +447,10 @@ inline std::vector<Field> schema(const Documents& docs,const Documents& initial,
             }
         };
         addWater(WaterHostFile,{"Enable",0,0,1,1});
-        for(const auto& control:controls)addWater(WaterFile,control);
+        for(const auto& control:WaterControls)addWater(WaterFile,control);
         if(embeddedRenderer)addWater(WaterFile,{"ShortReflectionDistance",0,0,1,1});
-        if(waterPuddles){
-            addWater(WaterFile,{"Puddles",1,0,2,.05f});
-            addWater(WaterFile,{"PuddleFillSeconds",90,1,3600,1});
-            addWater(WaterFile,{"PuddleDrySeconds",240,1,3600,1});
-        }
-        if(extendedWaterControls){
-            addWater(WaterFile,{"ScreenReflections",1,0,1,1});
-            addWater(WaterFile,{"ReflectionProducer",0,0,3,1});
-            addWater(WaterFile,{"RainRingStrength",1,0,10,.05f});
-            addWater(WaterFile,{"RegionalSlimeStrength",1,0,1,.01f});
-        }
+        if(waterPuddles)for(const auto& control:PuddleControls)addWater(WaterFile,control);
+        if(extendedWaterControls)for(const auto& control:ExtendedWaterControls)addWater(WaterFile,control);
         std::map<std::string,std::string> slimeParents;
         for(const auto& field:out){
             if(field.file==2&&field.key=="shadow_contrast"&&

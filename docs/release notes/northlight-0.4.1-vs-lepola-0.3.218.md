@@ -140,5 +140,5 @@ The two release trees share a common ancestor, [`e19ffee6`](https://github.com/a
 Photo Mode and the benchmark server are internal development tools.
 
 - [Complete commit index in both directions](northlight-0.4.1-commit-index.md)
-- [Changes since the fork’s 0.3.218.17 release](../changelog.md#041--tideglass-020-2026-11-29)
+- [Changes since the fork’s 0.3.218.17 release](../changelog.md#what-changed-since-0321817)
 - [Latest 0.4.1 archive checksums and source revisions](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json)

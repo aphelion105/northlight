@@ -33,9 +33,9 @@ QUALITY warning. `AOStrength` is 0..200 percent; 100 preserves the existing
 strength scale. `AORadius` is 10..1000 hundredths of a yard; 200 means 2 yards.
 `ContactAO=0` disables any selected method and its filter; bloom remains enabled.
 
-`AOQuality` accepts High/0, Medium/1 and Low/2. Every preset keeps High, preserving
-the existing sample counts. Lower levels are explicit choices that reduce depth
-taps; SSAO ignores the quality setting.
+`AOQuality` accepts High/0, Medium/1 and Low/2. Quality selects VBAO High,
+Balanced selects HBAO+ Medium and Performance selects SSAO Low.
+SSAO uses the same sampling pattern at every quality level.
 
 | Quality | GTAO slices x paired steps | HBAO+ directions x steps | HDAO pairs | ASSAO pairs | VBAO slices x paired steps |
 | --- | --- | --- | --- | --- | --- |

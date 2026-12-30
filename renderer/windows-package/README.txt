@@ -155,11 +155,13 @@ the EXE on disk is never rewritten and no MPQ is needed.
 QUALITY SETTINGS (northlight-quality.ini)
 northlight-quality.ini in the game folder chooses the quality: Preset=Quality (the
 default, full quality), Balanced or Performance. Restart WoW after file edits.
-Quality uses ASSAO, displacement where supported and 76-yard GI. Balanced
+Quality uses VBAO, contact shadows, displacement where supported and 76-yard GI. Balanced
 uses HBAO+, parallax occlusion mapping (POM) and 52-yard GI. Performance
 uses SSAO and 36-yard GI with material relief and weather lens effects off.
 On surfaces without displacement support, Quality can fall back to POM.
-Choosing a preset in the menu also changes supported water reflections.
+Choosing a preset in the menu also sets supported water effects. Quality
+and Balanced enable shore waves, puddles and caustics. Performance disables
+them. Set Shore waves to zero in Surfaces & water to disable just the swash.
 It keeps your sky style, display and engine settings. Changing just the
 Preset line in this file keeps explicit overrides and water settings.
 The installer adds the file if it does not exist yet. For Quality, an update
@@ -171,7 +173,7 @@ northlight-renderer.log shows the values in use (QUALITY).
 Individual settings (Quality / Balanced / Performance):
   CelestialEffects         1 / 1 / 1    Independent sun, moon, glare and sky replacement; off preserves native sky.
   SkyClouds               0 / 0 / 0     Legacy key, always off. Cloud shadows stay active.
-  SkyCloudCoverage      32 / 32 / 32    Sky cloud cover (0..100). Clouds attenuate direct sunlight and moonlight.
+  SkyCloudCoverage      32 / 32 / 0    Sky cloud cover (0..100). Clouds attenuate direct sunlight and moonlight.
   Godrays                  1 / 1 / 0    Directional scattering in WorldFog; off keeps the fog medium and ambient light.
   CelestialStyle            0 / 0 / 0    Sun & moon placement: 0/Default or 1/Forever; live in Sun & moon.
   TreeCanopy                1 / 1 / 0    Angle-dependent tree leaf lighting with either sky style on x64 and the Forever style on x86. Live in Sun & moon.
@@ -195,7 +197,7 @@ Individual settings (Quality / Balanced / Performance):
   ShadowRefreshCpuMs    3 / 3 / 2      shared CPU time target in ms for directional and lamp shadow updates. A stationary lamp can retain its complete cube for one extra update. 0 disables the target.
   PointShadowFacesPerFrame 6 / 6 / 6   lamp shadow directions updated per frame (1..6; 6 = all at once; lower = smaller spikes, a brief seam at the edge)
   PointShadowAdaptiveRefresh 0 / 0 / 0  alternate whole-cube updates for small stationary lamps; shadows from moving casters can briefly lag (0..1)
-  AttachedLightShadows  0 / 0 / 0      lights held by characters (torches, weapon glows) cast shadows like lamps; needs EquipmentLights (0..1)
+  AttachedLightShadows  1 / 0 / 0      lights held by characters (torches, weapon glows) cast shadows like lamps; needs EquipmentLights (0..1)
   AttachedShadowInner   40 / 40 / 40   held-light casters closer than this many hundredths of a yard are skipped (the holder's hand) (0..200)
   ShadowDirectionSteps  2048/2048/2048 sun direction quantization (fewer jumps)
   StaticCacheSlices     1 / 1 / 1      a partial redraw of the cached shadow is spread over N frames (1..4; 1 = in one frame; a new shadow can appear N-1 frames late)
@@ -247,7 +249,7 @@ Individual settings (Quality / Balanced / Performance):
   WeatherWindStrength    100 / 100 / 100 Weather wind strength, in percent (100 = standard). (0..300)
   WeatherCameraMotion    1 / 1 / 0       Weather particles react to camera motion (0 = off, 1 = on). (0..1)
   FogClouds             1 / 1 / 0      low fog banks that drift with the wind, thicker and faster in rain, few and faint in clear weather and then only in forest and grass zones (0 = none; its own half-resolution pass; Ctrl+Shift+F7 and F10 turn them off with the rest)
-  PointLightFogScatter  100 / 100 / 100  Glow around local lights in fog (0..200%). At 0, surfaces stay lit.
+  PointLightFogScatter  100 / 75 / 0  Glow around local lights in fog (0..200%). At 0, surfaces stay lit.
   FogCloudDensity       100 / 75 / 50 how much of the ground the fog clouds cover, in percent (0..200; 0 = none, 200 = twice as much)
   GpuBudgetMs           4 / 3 / 2      graphics card time per frame for Northlight's own effects, in ms (0..20; 0 = off, always the full picture); while the measured time stays over it, fewer fog cloud steps in two stages, then fewer fog steps (never fewer lamps); the full picture comes back when the time is well under it, or the graphics card is not what limits the frame rate, for a few seconds
   ActorShadowCpuMs      3 / 3 / 2      processor time per frame for Northlight's effects on the renderer thread, in ms (0..20; 0 = off, always ActorShadowRadius); while the measured time stays over it and Northlight's render thread is what limits the frame rate (the game waits for it or it skips frames to catch up, and the graphics card is not the limit), the character shadow radius shrinks in three steps (30, 20, 12 yards, at most ActorShadowRadius); the set radius comes back when the time is well under it, or the renderer thread is not the limit, for a few seconds
@@ -263,14 +265,14 @@ Individual settings (Quality / Balanced / Performance):
   EquipmentLights        1 / 0 / 0      experimental: native M2 point lights and proven additive particles light nearby surfaces and fog; live particles require CommandStream=1 and contribute only while drawn; bounded to 8 sources, shares LocalLightLimit, deduplicates native/static lights (0..1, read at start; needs visual testing)
   ContactAO             1 / 1 / 1      1 = the darkening in creases and corners (contact shading) is computed, 0 = off: it and its smoothing pass are skipped, which saves about 0.5 ms of graphics card time per frame; the bloom glow stays (0..1; read once at start)
   NightBrightness       50 / 50 / 50   gives back the night ambient light the lighting layer takes away (0..100; 0 = Northlight's full night darkness, 100 = the original game's night ambient); added like light, so shadows and lamps keep their contrast; fades in with sunset and out with sunrise; daytime, sky, water and places without a sky of their own (dungeons, raids) are unchanged
-  ContactShadows       0 / 0 / 0      Trace short sun and moon shadows from visible objects on D3D9, D3D11 and Vulkan. Requires Northlight world shadows.
-  HeatShimmerCampfires         1 / 1 / 1      Distort the air above campfires.
-  HeatShimmerForges            1 / 1 / 1      Distort the air above forges.
-  HeatShimmerBonfires          1 / 1 / 1      Distort the air above bonfires.
-  HeatShimmerBurningScenery    1 / 1 / 1      Distort the air above burning scenery and fixed heat sources.
-  HeatShimmerVolcanic          1 / 1 / 1      Distort the air above volcanic effects.
-  HeatShimmerBraziers          1 / 1 / 1      Distort the air above braziers.
-  HeatShimmerLava              1 / 1 / 1      Distort the air above visible Tideglass lava.
+  ContactShadows       1 / 0 / 0      Trace short sun and moon shadows from visible objects on D3D9, D3D11 and Vulkan. Requires Northlight world shadows.
+  HeatShimmerCampfires         1 / 1 / 0      Distort the air above campfires.
+  HeatShimmerForges            1 / 1 / 0      Distort the air above forges.
+  HeatShimmerBonfires          1 / 1 / 0      Distort the air above bonfires.
+  HeatShimmerBurningScenery    1 / 1 / 0      Distort the air above burning scenery and fixed heat sources.
+  HeatShimmerVolcanic          1 / 1 / 0      Distort the air above volcanic effects.
+  HeatShimmerBraziers          1 / 1 / 0      Distort the air above braziers.
+  HeatShimmerLava              1 / 1 / 0      Distort the air above visible Tideglass lava.
   ActorShadowDetail     1 / 1 / 0      characters and other moving casters near you get their own shadow map, four times finer (0 = moving casters use the near shadow map; ActorShadows=0 turns it off too; 0..1)
   SoftShadows           1 / 1 / 0      contact-hardening PCSS for sun, moon and shadowed local lights: tight at contact, wider away from the caster; covers captured characters, world objects and grass when GrassShadows=1. Off keeps ordinary shadows and skips the extra filtering passes (0..1, live)
   ShadowProvider        1 / 1 / 1      directional shadow renderer: native (0) or Northlight (1), live
@@ -283,7 +285,7 @@ Individual settings (Quality / Balanced / Performance):
   SpellFog              1 / 1 / 0      the held-back effects get Northlight's fog (haze, rain, ground fog, fog clouds along the view direction) by folding it into the effect's own fog constants when it is recorded, with no extra pass (approximate: the camera's heading stands for the whole effect (rays to effect height above the ground), 128 units at most, no horizon haze, the in-scatter colour is the sky ambient, a quarter-second smoothing; only effects whose vertex shader is proven to use the game's fog ramp; ribbons and beams are not fogged by it); 0 = the recorded game values (0..1; needs SpellLayer=1; read once at start)
   NameMask              1 / 1 / 1      1 = floating unit names and other world text keep the colour the game drew them in (not darkened, lit or hazed by the scene effects; a solid object in front still covers them; with a font mod that replaces the UI shaders, from when the effects start); 0 = as before 0.3.212 (0..1; read once at start)
   NameMaskDebug         0 / 0 / 0      1 = the pixels NameMask protects are painted 50 percent magenta over the finished frame (a diagnostic view); 0 = off (0..1)
-  AOMethod 4 / 2 / 0   See the quality INI for the allowed range.
+  AOMethod 5 / 2 / 0   See the quality INI for the allowed range.
   AOQuality 0 / 1 / 2   High=0, Medium=1, Low=2. High preserves the current image; Medium/Low reduce HDAO/HBAO+/GTAO samples and can add noise or shimmer. SSAO is unchanged. Apply in Lighting & AO.
   AOStrength 100 / 100 / 100   See the quality INI for the allowed range.
   AORadius 200 / 200 / 200   See the quality INI for the allowed range.

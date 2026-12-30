@@ -1,6 +1,6 @@
 # Northlight changelog
 
-[Downloads](https://github.com/aphelion105/northlight/releases) · [0.4.1](#041--tideglass-020-2026-11-29) · [What changed since 0.3.218.17](#what-changed-since-0321817) · [0.3.218 series](#maintenance-releases)
+[Downloads](https://github.com/aphelion105/northlight/releases) · [0.4.1](#northlight-plus-041-tideglass-included) · [What changed since 0.3.218.17](#what-changed-since-0321817) · [0.3.218 series](#maintenance-releases)
 
 `[A]` Added · `[F]` Fixed · `[C]` Changed · `[R]` Removed · `[P]` Performance · `[!]` Action needed
 
@@ -18,7 +18,9 @@ Keep published anchors intact. The 0.4.1 commit history is a one-time snapshot. 
 <a name="041--tideglass-020-2026-11-29"></a>
 <a name="original-041-release"></a>
 
-## 0.4.1 + Tideglass 0.2.0
+<a name="041--tideglass-020"></a>
+
+## Northlight Plus 0.4.1 (Tideglass included)
 
 Released November 29, 2026 · Updated December 30, 2026
 
@@ -31,8 +33,8 @@ The table compares [our last 0.3 release](https://github.com/aphelion105/northli
 | Area | In 0.3.218.17 | In 0.4.1 |
 | --- | --- | --- |
 | [Downloads](release%20notes/release-0.4.1.md#choose-your-download) | Windows D3D9 for x86 and x64 | Both D3D9 editions, [D3D11 and Vulkan for x64](#windows-x64-editions), a Native Vulkan build kit and Linux and macOS packages |
-| [Water](#water-and-reflections) | Tideglass 0.1.0 with underwater views, slime, magma and ship wakes | Tideglass 0.2.0 brings waves that run up beaches, wet sand, reflections of moving ships, ripples around swimmers and moving light on canal walls and bridges. Rain collects in reflective puddles. |
-| [Light and shadow](#lighting-and-shadows) | Local shadows, indirect light and baked room lighting | Light reaches more indoor surfaces. Distant ridges block the sun and moon. Try contact shadows under boots and wheels or optional VBAO on any renderer. |
+| [Water](#water-and-reflections) | Tideglass 0.1.0 with underwater views, slime, magma and ship wakes | Tideglass brings waves that run up beaches, wet sand, reflections of moving ships, ripples around swimmers and moving light on canal walls and bridges. Rain collects in reflective puddles. |
+| [Light and shadow](#lighting-and-shadows) | Local shadows, indirect light and baked room lighting | Light reaches more indoor surfaces. Distant ridges block the sun and moon. Try contact shadows under boots and wheels and VBAO on any renderer. |
 | [Weather](#sky-clouds-and-weather) | Regional fog, precipitation and lens effects | Clouds cast moving shadows, rain runs down the lens and heat shimmers over fires and lava. |
 | [Appearance](#regional-appearance) | In-game presets and sky controls | Edit fog, colours and the sky by region, load a shared look or preview a colour profile during setup. |
 | [Display](#display-and-compatibility) | D3D9 with optional scRGB HDR. DXVK 3.1.1 was the default. | D3D9 adds HDR10. HDR has controls for bright emitters and colour banding. DXVK 3.2 is the default and 2.7.1 remains available. |
@@ -64,7 +66,7 @@ The table compares [our last 0.3 release](https://github.com/aphelion105/northli
 
 #### Water and reflections
 
-- `[A]` **Moving shorelines.** Waves run up gently sloping beaches, retreat into shallow water and leave a band of wet sand that gradually dries. Set `ShoreWaves=0` under `[Water]` in `water.ini` to turn off the effect. Thanks to [chompDev](https://github.com/aphelion105/northlight/pull/169) for the Vulkan layer implementation. [All five renderers](https://github.com/aphelion105/northlight/pull/183) now support it.
+- `[A]` **Moving shorelines.** Waves run up gently sloping beaches, retreat into shallow water and leave a band of wet sand that gradually dries. Set **Shore waves** to zero under **Surfaces & water** or use `ShoreWaves=0` in `water.ini`. The **Slime shore waves** slider works separately. Thanks to [chompDev](https://github.com/aphelion105/northlight/pull/169) for the Vulkan layer implementation. [All five renderers](https://github.com/aphelion105/northlight/pull/183) now support it.
 - `[F]` Exposed sand keeps the scene fog as waves retreat. Foam fades at the boundary with regional slime and disappears over fully converted slime. `D3D11`
 - `[C]` Both Windows D3D9 editions move from Tideglass 0.1.0 to 0.2.0. Water, slime and magma have new shading, with separate controls for underwater scenery, daylight and regional slime.
 - `[A]` Sunlight ripples across the bottom and reflects onto nearby walls, docks and bridges. Passing clouds dim the light. Adjust **Caustics strength** from 0 (off) to 4. The default is 1. Light on nearby structures needs world shadows and water level data.
@@ -99,8 +101,10 @@ The table compares [our last 0.3 release](https://github.com/aphelion105/northli
 - `[A]` Hold **Compare** in the standalone panel to see your saved look. **Changes** lets you undo a single edit without losing the rest of the draft.
 - `[A]` Adjust **Draw distance** during play, from 250 to 10,000 yards in 250-yard steps. New installs use **Game default**. The old extended-distance checkbox carries over as 10,000 yards. `D3D9`
 - `[C]` Presets now adjust indirect lighting, surface detail and supported reflections together. Switching presets keeps your sky style, display and engine settings.
-- `[C]` **Quality** now selects ASSAO and **Balanced** selects HBAO+. **Performance** keeps SSAO and disables rain, snow and sand on the lens by default.
-- `[A]` **[Visibility bitmask ambient occlusion](https://github.com/aphelion105/northlight/pull/182).** Gaps under fences and railings can let light through. Select **VBAO** in the menu or set `AOMethod=5` on either D3D9 edition, D3D11, the Vulkan layer or Native Vulkan. Presets keep their existing methods.
+- `[C]` **Quality** selects VBAO High and enables contact shadows. **Balanced** selects HBAO+ Medium. **Performance** selects SSAO Low and turns off heat shimmer, cloud shadows, local light scatter in fog and weather on the lens.
+- `[C]` Choosing Quality or Balanced in the menu enables shore waves, caustics and rain puddles. Performance turns them off. Quality also enables fine water highlights and shadows from held lights where supported.
+- `[F]` The D3D11 setup screen now applies the selected AO and water settings even when an older profile set its own values. You can also adjust the AO method, quality and radius in **Advanced**.
+- `[A]` **[Visibility bitmask ambient occlusion](https://github.com/aphelion105/northlight/pull/182).** Gaps under fences and railings can let light through. Select **VBAO** in the menu or set `AOMethod=5` on either D3D9 edition, D3D11, the Vulkan layer or Native Vulkan. Clear **Ambient occlusion** to turn it off independently of contact shadows.
 - `[F]` **Settings.** The menu shows the correct ambient occlusion method when you save a numeric override or switch presets.
 - `[A]` Under **Surfaces & water → Heat shimmer**, choose which heat sources distort the air. Campfires, forges and braziers need local lights. Burning scenery and Tideglass lava can shimmer with local lights off.
 - `[C]` Under **Walls and floors**, displacement can change the shape of nearby stonework on supported surfaces. On stock Vulkan, it requires tessellation support and a restart. [Material settings](effect-parity.md#surfaces-and-foliage)
@@ -135,7 +139,7 @@ The table compares [our last 0.3 release](https://github.com/aphelion105/northli
 
 #### Lighting and shadows
 
-- `[A]` Turn on **Contact Shadows** to darken small gaps beneath boots, wheels and posts in sunlight or moonlight. This option requires Northlight world shadows and is off by default. `D3D9 x86 and x64` `D3D11` `Vulkan layer` `Native Vulkan`
+- `[A]` **Contact Shadows** darken small gaps beneath boots, wheels and posts in sunlight or moonlight. This option requires Northlight world shadows. Quality enables it. Balanced and Performance leave it off. `D3D9 x86 and x64` `D3D11` `Vulkan layer` `Native Vulkan`
 - `[C]` Indirect light reaches more walls, floors and props with baked lighting. Rooms darken away from openings. **GI influence** now controls indoor darkening, and **Baked lighting blend** sets how much of the correction reaches baked surfaces.
 - `[F]` Furniture, players and NPCs that share a room’s baked lighting now darken with the walls. Lantern glass and other glowing details stay bright. `D3D9 x86 and x64` `D3D11` `Vulkan`
 - `[A]` **Preserve baked room light on static props** preserves the original light on props lit separately from the room.

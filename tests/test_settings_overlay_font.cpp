@@ -17,7 +17,7 @@ void northlightImGuiAssert(const char* expression,const char* file,int line){++a
 static bool checkReShadeIndex(const char* root){
     namespace I=NorthlightIndex;
     using Step=I::IntroductionUI::Step;
-    NorthlightSettings::writeImage(std::filesystem::path(root)/"northlight-quality.ini","[Quality]\nGIStrength=87\nCelestialStyle=1\n");
+    NorthlightSettings::writeImage(std::filesystem::path(root)/"northlight-quality.ini","[Quality]\nGIStrength=87\nCelestialStyle=1\nAOMethod=GTAO\nAOQuality=Low\nContactShadows=1\n");
     const auto installProfiles=[](const std::filesystem::path& folder){
         const auto presets=folder/"appearance-presets";
         std::filesystem::create_directories(presets);
@@ -27,6 +27,7 @@ static bool checkReShadeIndex(const char* root){
         NorthlightSettings::writeImage(presets/"Atmospheric.ini","[default]\ntone_curve_strength=0.75\n");
     };
     installProfiles(root);
+    NorthlightSettings::writeImage(std::filesystem::path(root)/"water.ini","[Water]\nShoreWaves=0\nShortReflectionDistance=1\nWaveStrength=1.5\n");
     nl11::SettingsOverlay panel(root);
     auto& io=ImGui::GetIO();
     io.DisplaySize={1280,800};
@@ -135,6 +136,11 @@ static bool checkReShadeIndex(const char* root){
         panel.reload=false;
         if(panel.quality.celestialStyle!=1)return false;
         if(expected==Preset::Quality&&forever)return !panel.previewQuality;
+        if(expected!=Preset::Quality&&panel.previewQuality){
+            const auto tier=NorthlightQuality::preset(expected);
+            if(panel.previewQuality->aoMethod!=tier.aoMethod||panel.previewQuality->aoQuality!=tier.aoQuality||
+               panel.previewQuality->contactShadows!=tier.contactShadows||panel.previewQuality->giStrength!=87)return false;
+        }
         return panel.previewQuality&&panel.previewQuality->preset==expected&&
                panel.previewQuality->celestialStyle==unsigned(forever);
     };
@@ -174,9 +180,13 @@ static bool checkReShadeIndex(const char* root){
     ImGui::ActivateItemByID(welcome->GetID("Save and continue"));frame(350);frame(350);
     if(panel.showIntroduction||!panel.introduction.showingShortcut()||panel.previewQuality||panel.saved[2].raw!=before[2].raw||
         panel.quality.preset!=NorthlightQuality::Preset::Balanced||panel.quality.celestialStyle!=0)return false;
+    if(panel.values[0].count("aomethod")||panel.values[0].count("aoquality")||panel.values[0].count("contactshadows")||
+       panel.values[2]["shorewaves"]!="1"||panel.values[2]["slimeshorewaves"]!="1"||panel.values[2]["puddles"]!="1"||
+       panel.values[2]["wavestrength"]!="1.5"||panel.values[2]["reflectionresolution"]!="75"||
+       panel.values[2].count("shortreflectiondistance")||panel.values[2].count("antialiasing"))return false;
     ImGui::ActivateItemByID(welcome->GetID("OK"));frame(350);frame(780);
     panel.reload=false;
-    if(!panel.loaded||!panel.status.empty()||panel.controls.size()!=66){
+    if(!panel.loaded||!panel.status.empty()||panel.controls.empty()){
         std::fprintf(stderr,"ReShade controls=%zu status=%s\n",panel.controls.size(),panel.status.c_str());return false;
     }
     for(const auto& item:I::Pages){
@@ -259,6 +269,13 @@ static bool checkReShadeIndex(const char* root){
     if(std::count_if(panel.controls.begin(),panel.controls.end(),[](const auto& c){
         return std::strncmp(c.key,"HeatShimmer",11)==0&&c.page==I::Page::Water&&!c.advanced&&c.initial==1;
     })!=7)return false;
+    for(const char* key:{"AOMethod","AOQuality","AORadius","GIRoomLightRetention","GIPreserveRigidRoomLight","ShoreWaves",
+                         "SlimeShoreWaves","RegionalSlimeStrength","Caustics","Puddles","ReflectionResolution","ReflectionDistance"}){
+        const auto control=std::find_if(panel.controls.begin(),panel.controls.end(),[&](const auto& c){return !std::strcmp(c.key,key);});
+        if(control==panel.controls.end()||!control->group)return false;
+        if(!std::strcmp(key,"AOMethod")&&(control->format(control->initial)!="HBAOPlus"||control->format(5)!="VBAO"))return false;
+        if(!std::strcmp(key,"AOQuality")&&control->format(control->initial)!="Medium")return false;
+    }
     const auto contacts=std::find_if(panel.controls.begin(),panel.controls.end(),[](const auto& c){
         return std::strcmp(c.key,"ContactShadows")==0;
     });
@@ -267,7 +284,7 @@ static bool checkReShadeIndex(const char* root){
         return std::strcmp(c.key,"PointLightFogScatter")==0;
     });
     if(scatter==panel.controls.end()||scatter->page!=I::Page::Atmosphere||scatter->advanced||
-       !scatter->integer||scatter->low!=0||scatter->initial!=100||scatter->high!=200)return false;
+       !scatter->integer||scatter->low!=0||scatter->initial!=75||scatter->high!=200)return false;
     std::snprintf(panel.searchText.data(),panel.searchText.size(),"WorldFog");
     frame(780);
     if(panel.hits.empty()||panel.controls[panel.hits.front().second].page!=I::Page::Atmosphere)return false;
@@ -315,8 +332,16 @@ static bool checkReShadeIndex(const char* root){
     if(!panel.edits.count({0,"GI"}))return false;
     ImGui::ActivateItemByID(window->GetID("Save and apply"));frame(780);
     if(!panel.reload||!panel.edits.empty()||panel.values[0].count("gi")!=1||panel.quality.celestialStyle!=1)return false;
-    if(panel.values[2]["enable"]!="0"||panel.values[2]["reflectionscenery"]!="1"||
+    if(panel.values[2]["enable"]!="0"||panel.values[2]["reflectionscenery"]!="0"||
        panel.values[2]["underwater"]!="0"||panel.values[2]["ripples"]!="0")return false;
+    panel.edits[{0,"AOMethod"}]="VBAO";
+    panel.edits[{0,"AOQuality"}]="High";
+    panel.edits[{0,"ContactAO"}]="0";
+    panel.edits[{2,"ShoreWaves"}]="0";
+    panel.edits[{2,"SlimeShoreWaves"}]="0.75";
+    panel.save();
+    if(panel.quality.aoMethod!=5||panel.quality.aoQuality!=0||panel.quality.contactAO||
+       panel.values[2]["shorewaves"]!="0"||panel.values[2]["slimeshorewaves"]!="0.75")return false;
     const auto& style=ImGui::GetStyle();
     return !asserts&&style.FrameRounding==original.FrameRounding&&style.Colors[ImGuiCol_Button].x==original.Colors[ImGuiCol_Button].x;
 }

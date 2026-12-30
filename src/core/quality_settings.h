@@ -25,7 +25,7 @@ struct Settings {
     // AttachedLightShadows: 1 = held/attached native M2 lights (an NPC's torch, weapon glows) may take a point
     // shadow cube like world fixtures; 0 = fixtures only, as before. AttachedShadowInner: casters closer than this many
     // hundredths of a yard to such a light are skipped, so the holder's hand and the torch shaft do not shadow the scene.
-    unsigned attachedLightShadows=0,attachedShadowInner=40;
+    unsigned attachedLightShadows=1,attachedShadowInner=40;
     unsigned shadowRefreshCpuMs=3;
     // Where each value in Keys order came from: 'd' code default (Quality), 'p' Balanced/Performance
     // preset, 'l' legacy shadow-experiment.ini, 'f' northlight-quality.ini key. Not part of ==.
@@ -125,7 +125,7 @@ struct Settings {
     // 0.3.201 (task 18) ContactAO: 1 = the screen-space contact AO (AO pass and its AOBlur denoise) runs; 0 = neither runs (bloom stays, no contact shading in creases and corners).
     // Creation-time key (the renderer reads it once with the device).
     unsigned contactAO=1;
-    unsigned aoMethod=4,aoQuality=0,aoStrength=100,aoRadius=200; // Live AO method/quality, percent, hundredths of a yard.
+    unsigned aoMethod=5,aoQuality=0,aoStrength=100,aoRadius=200; // Live AO method/quality, percent, hundredths of a yard.
     unsigned autoBump=1,autoBumpStrength=75,autoBumpDistance=48,autoBumpTerrain=3,autoBumpWalls=3,autoBumpGrass=3;
     unsigned autoParallaxDepth=100,autoParallaxDistance=20,autoParallaxSteps=16;
     unsigned autoParallaxShadows=1,autoParallaxShadowStrength=70,autoParallaxShadowSteps=8,autoCavity=1,autoCavityStrength=35;
@@ -135,7 +135,7 @@ struct Settings {
     // 0.3.209 (task 29) ActorShadowDetail: 1 = a dedicated 4x finer shadow map around the player holds the moving casters (characters, mounts) and a
     // contact-hardening soft filter pass reads it (sharp at the feet, softer further from the caster); 0 = the 0.3.207 shadows (near cascade, 5x5 tent). ActorShadows=0 disables it too.
     unsigned actorShadowDetail=1;
-    unsigned contactShadows=0;
+    unsigned contactShadows=1;
     unsigned shadowStrength=125,shadowSoftness=50,shadowContactRadius=100;
     unsigned softShadows=1; // PCSS filtering only; does not change caster capture or shadow-map updates.
     // task 34 SpellLayer: 1 = translucent M2 draws without a depth write (particles, ribbons, spell batches, projected ground effects) are deferred and
@@ -244,7 +244,7 @@ inline const Key Keys[]={
     {"GrassShadows",&Settings::grassShadows,0,1,{1,0,0}},
     {"EquipmentLights",&Settings::equipmentLights,0,1,{1,0,0}},
     {"CelestialStyle",&Settings::celestialStyle,0,1,{0,0,0}},
-    {"AOMethod",&Settings::aoMethod,0,5,{4,2,0}},
+    {"AOMethod",&Settings::aoMethod,0,5,{5,2,0}},
     {"AOStrength",&Settings::aoStrength,0,200,{100,100,100}},
     {"AORadius",&Settings::aoRadius,10,1000,{200,200,200}},
     {"PointShadowLimit",&Settings::pointShadowLimit,1,128,{64,40,16}},
@@ -296,7 +296,7 @@ inline const Key Keys[]={
     {"WeatherCameraMotion",&Settings::weatherCameraMotion,0,1,{1,1,0}},
     {"PointShadowDistance",&Settings::pointShadowDistance,8,192,{48,36,24}},
     {"PointShadowAdaptiveRefresh",&Settings::pointShadowAdaptiveRefresh,0,1,{0,0,0}},
-    {"AttachedLightShadows",&Settings::attachedLightShadows,0,1,{0,0,0}},
+    {"AttachedLightShadows",&Settings::attachedLightShadows,0,1,{1,0,0}},
     {"AttachedShadowInner",&Settings::attachedShadowInner,0,200,{40,40,40}},
     {"SoftShadows",&Settings::softShadows,0,1,{1,1,0}},
     {"ShadowStrength",&Settings::shadowStrength,0,200,{125,125,125}},
@@ -316,7 +316,7 @@ inline const Key Keys[]={
     {"GIPreserveRigidRoomLight",&Settings::giPreserveRigidRoomLight,0,1,{1,1,1}},
     {"CelestialEffects",&Settings::celestialEffects,0,1,{1,1,1}},
     {"SkyClouds",&Settings::skyClouds,0,1,{0,0,0}},
-    {"SkyCloudCoverage",&Settings::skyCloudCoverage,0,100,{32,32,32}},
+    {"SkyCloudCoverage",&Settings::skyCloudCoverage,0,100,{32,32,0}},
     {"Godrays",&Settings::godrays,0,1,{1,1,0}},
     {"TreeCanopy",&Settings::treeCanopy,0,1,{1,1,0}},
     {"TreeCrown",&Settings::treeCrown,0,1,{1,0,0}},
@@ -324,15 +324,15 @@ inline const Key Keys[]={
     {"ColdLampBounds",&Settings::coldLampBounds,0,1,{0,0,0}},
     {"ModelNormalSampleGrid",&Settings::modelNormalSampleGrid,0,1,{0,0,0}},
     {"QaSceneCapture",&Settings::qaSceneCapture,0,1,{0,0,0}},
-    {"PointLightFogScatter",&Settings::pointLightFogScatter,0,200,{100,100,100}},
-    {"ContactShadows",&Settings::contactShadows,0,1,{0,0,0}},
-    {"HeatShimmerCampfires",&Settings::heatShimmerCampfires,0,1,{1,1,1}},
-    {"HeatShimmerForges",&Settings::heatShimmerForges,0,1,{1,1,1}},
-    {"HeatShimmerBonfires",&Settings::heatShimmerBonfires,0,1,{1,1,1}},
-    {"HeatShimmerBurningScenery",&Settings::heatShimmerBurningScenery,0,1,{1,1,1}},
-    {"HeatShimmerVolcanic",&Settings::heatShimmerVolcanic,0,1,{1,1,1}},
-    {"HeatShimmerBraziers",&Settings::heatShimmerBraziers,0,1,{1,1,1}},
-    {"HeatShimmerLava",&Settings::heatShimmerLava,0,1,{1,1,1}},
+    {"PointLightFogScatter",&Settings::pointLightFogScatter,0,200,{100,75,0}},
+    {"ContactShadows",&Settings::contactShadows,0,1,{1,0,0}},
+    {"HeatShimmerCampfires",&Settings::heatShimmerCampfires,0,1,{1,1,0}},
+    {"HeatShimmerForges",&Settings::heatShimmerForges,0,1,{1,1,0}},
+    {"HeatShimmerBonfires",&Settings::heatShimmerBonfires,0,1,{1,1,0}},
+    {"HeatShimmerBurningScenery",&Settings::heatShimmerBurningScenery,0,1,{1,1,0}},
+    {"HeatShimmerVolcanic",&Settings::heatShimmerVolcanic,0,1,{1,1,0}},
+    {"HeatShimmerBraziers",&Settings::heatShimmerBraziers,0,1,{1,1,0}},
+    {"HeatShimmerLava",&Settings::heatShimmerLava,0,1,{1,1,0}},
 };
 // Sky replacement is a consumer in its own right. Godrays need the fog medium.
 // Presentation/HDR and the settings overlay remain available like F10.
