@@ -1273,7 +1273,9 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
             }
         }
         if(shoreBeach&&(i==0||i==2)){
-            const VkViewport viewport{0,0,float(W),float(H),0,1};const VkRect2D scissor{{0,0},{W,H}};
+            const VkViewport viewport=std::getenv("NORTHLIGHT_TEST_SHORE_VIEWPORT")?
+                VkViewport{.375f,.25f,float(W),float(H),.125f,.875f}:VkViewport{0,0,float(W),float(H),0,1};
+            const VkRect2D scissor{{0,0},{W,H}};
             vkCmdSetViewport(secondaries[i],0,1,&viewport);
             vkCmdSetScissor(secondaries[i],0,1,&scissor);
             float cam[4]{0.f,0.f,0.f,0.f};
@@ -1297,12 +1299,15 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
                 clears[0].clearValue.depthStencil={Sky,0};
                 clears[1].clearValue.color={{.3f,.4f,.7f,.375f}};
                 vkCmdClearAttachments(secondaries[i],2,clears,1,&sky);
-                // One index draws zero triangles, but firstInstance=1 supplies the live projection in set 3.
+                // A zero-index draw supplies the set 3 projection through noteDraw, with no actor replay op.
+                // Keep a one-index opaque witness where the test also needs model fog inputs.
+                const WorldQuad witness{};
+                vkCmdPushConstants(secondaries[i],shoreActorLayout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof witness,&witness);
                 vkCmdBindPipeline(secondaries[i],VK_PIPELINE_BIND_POINT_GRAPHICS,shoreActorPipe);
                 setFixtureDepth(secondaries[i],VK_TRUE,VK_COMPARE_OP_LESS_OR_EQUAL);
                 vkCmdBindDescriptorSets(secondaries[i],VK_PIPELINE_BIND_POINT_GRAPHICS,shoreActorLayout,3,1,&model.set,0,nullptr);
                 vkCmdBindIndexBuffer(secondaries[i],model.buffer,ModelData::IndexOffset,VK_INDEX_TYPE_UINT16);
-                vkCmdDrawIndexed(secondaries[i],1,1,0,0,1);
+                vkCmdDrawIndexed(secondaries[i],std::getenv("NORTHLIGHT_TEST_SHORE_EMPTY_ACTORS")?0u:1u,1,0,0,1);
                 const VkPipeline tPipe=noTerrain?shoreWorldPipe:shoreTerrainPipe;
                 const float x0=cam[0]+4.f,dx=20.f;
                 const float zAtX0=-1.5f+slopeX*(x0-10.f);

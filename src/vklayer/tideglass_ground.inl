@@ -65,12 +65,12 @@ void updateTideglassGround(Device* dev,const nlvk::FrameState& state,HostState::
         if(archive->window.cells)ground.window=archive->window;
     }
     ground.wanted=Ground::Field::keyAt(ground.map,state.position,ground.window,ground.terrain.scene);
-    ground.field.update(ground.wanted,{coarse,true,!coarse,!coarse},[]{SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_BELOW_NORMAL);},
+    ground.field.update(ground.wanted,{coarse,true,!coarse,false,!coarse},[]{SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_BELOW_NORMAL);},
         [&](Ground::Field::Data& data){
             if(!data.liquid&&(coarse||!data.ground))return false;
             try {
                 auto next=std::make_shared<Ground::Heights>();
-                if(!coarse)NorthlightTideglass::fillShoreSwashField(data,next->shore);
+                if(!coarse)next->shore=std::move(data.swash);
                 next->bed=std::move(data.bed);
                 std::copy_n(data.origin,2,next->origin);
                 next->liquid=data.liquid;next->slime=data.slime;
@@ -109,7 +109,7 @@ TideglassGroundMap tideglassGroundMap(Device* dev,VkCommandBuffer cb,HostFrame& 
                 Sleep(1);
             }
 #endif
-            ground.ready=ground.heights&&ground.field.reaches(ground.wanted);
+            ground.ready=ground.heights&&(coarse?ground.field.reaches(ground.wanted):ground.field.coversShore(ground.wanted));
         }
         if(!ground.ready)return {};
         heights=ground.heights;

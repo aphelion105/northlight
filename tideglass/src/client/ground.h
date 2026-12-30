@@ -17,9 +17,9 @@ public:
     static constexpr float kArea = kCells * kCellSize;
 
     GroundMap();
-    explicit GroundMap(const struct WaterHostGround& field, const uint8_t* nonWater = nullptr);
+    explicit GroundMap(const struct WaterHostGround& field, const uint8_t* nonWater = nullptr, const float* swash = nullptr);
     // A coarser map of the same size, reaching further. retryMissing: ground not yet loaded when asked about is asked about again.
-    GroundMap(float cellSize, bool retryMissing);
+    GroundMap(float cellSize, bool retryMissing, bool nativeShore = false);
     ~GroundMap();
     float CellSize() const { return m_cell; }
     float Area() const { return kCells * m_cell; }
@@ -58,6 +58,9 @@ public:
     // ground. Rebuilt a few times a second while the heights change, and once they stop.
     const float* ShoreDistances() const { FinishPreparation(); return m_shore; }
     static constexpr float kShoreReach = 12.0f;
+    // Negative distances exclude unknown, conflicting or unreachable shoreline.
+    struct SwashCell { float distance, height; };
+    const SwashCell* Swash() const { FinishPreparation(); return m_swash.empty() ? nullptr : m_swash.data(); }
     // Per cell: how far (yards) dry ground is from the nearest hot liquid (see Update), smoothed and capped at kShoreReach; below
     // 0 in it. What lies beside a lava's shore, in the world, wherever the camera looks from. Where the shore falls between two cells is
     // worked out from their heights, so the distance has no steps of a cell's size.
@@ -102,6 +105,9 @@ private:
     void ShiftDerived(int dx,int dy);
     bool NextCell(int& x, int& y);
     void BuildShoreDistances();
+    void BuildSwash();
+    bool m_nativeShore = false;
+    std::vector<SwashCell> m_swash;
     void PackTexture();
     std::vector<float> m_packed;
     unsigned m_packedRevision=0;

@@ -1,4 +1,7 @@
 """Fixed-time GPU regression tests for the Vulkan Tideglass realistic shoreline."""
+import struct
+import zlib
+
 from vklayer_fixture_files import stage_layer
 from vklayer_tideglass_gpu import MAGMA, SLIME, WATER, write_liquids
 
@@ -45,34 +48,65 @@ def _beach_mesh(z_fn, x0=-20.0, x1=50.0, y0=-20.0, y1=20.0, nx=28, ny=32):
     return verts, tris
 
 
+def _write_beach(path, floor_z, kind, river):
+    """Two terrain chunks on the +Y bank. The world cache supplies the dry side at -Y."""
+    unit = 25 / 6
+    raw = bytearray()
+    for row in (15, 14):
+        top = (16 - row) * 8 * unit
+        left = 8 * unit
+        # The ADT floor alternates nine corners and eight centres in each strip.
+        floor, level = [], []
+        for v in range(9):
+            x = top - v * unit
+            floor.extend(floor_z(x, left - u * unit) for u in range(9))
+            if v < 8:
+                floor.extend(floor_z(x - .5 * unit, left - (u + .5) * unit) for u in range(8))
+            level.extend([-1.5 - (.02 * (x - 10) if river else 0)] * 9)
+        # Match the production NLLIQ12 terrain records. A type-255 WMO pool cannot seed a beach.
+        def layer(material, coverage):
+            raw.extend(struct.pack('<8BQI3f145f81f', 15, row, material, 0, 0, 8, 8, 81,
+                                   coverage, 0, top, left, 0, *floor, *level))
+        layer(kind, (1 << 64) - 1)
+        if river:
+            # At x >= 16 2/3 yds another liquid overlaps the same cells.
+            layer(SLIME, (1 << (32 if row == 15 else 64)) - 1)
+    packed = zlib.compress(raw)
+    header = struct.pack('<8sQI', b'NLLIQ12', 20 + len(packed), 1)
+    directory = struct.pack('<BBBQII', 8, 31, 31, 20, len(packed), len(raw)) + b'kalimdor'
+    path.write_bytes(header + packed + directory)
+
+
 def check_tideglass_shoreline(run_parallel, write_world_geometry, fixture_dir, root):
     """Verify wet/dry shoreline swash, masks, caustics, AO, puddles, and sloping-river guards."""
     clients = {}
 
-    def make_client(name, z_fn, liquids):
+    def make_client(name, z_fn, kind=WATER):
         home = root / name
         stage_layer(fixture_dir, home / 'layer')
         if z_fn is not None:
             verts, tris = _beach_mesh(z_fn)
             write_world_geometry(verts, tris, category=0, cache_root=home / 'world-cache')
-        if liquids is not None:
-            write_liquids(home / 'northlight-liquids-d3d11.bin', liquids)
+        archive = home / 'northlight-liquids-d3d11.bin'
+        if name == 'wmo':
+            write_liquids(archive, ((WATER, -1.5, -1.5, (-20, 50), (0, 20)),))
+        elif z_fn is not None:
+            _write_beach(archive, z_fn, kind, name == 'river')
         else:
-            (home / 'northlight-liquids-d3d11.bin').unlink(missing_ok=True)
+            archive.unlink(missing_ok=True)
         clients[name] = home / 'layer'
 
-    make_client('beach', lambda x, y: -1.5 - 0.08 * y, ((WATER, -1.5, -1.5, (-20, 50), (0, 20)),))
-    make_client('flat', lambda x, y: -1.45 if y < 0 else -1.5 - 0.08 * y,
-                ((WATER, -1.5, -1.5, (-20, 50), (0, 20)),))
-    make_client('lava', lambda x, y: -1.5 - 0.08 * y, ((MAGMA, -1.5, -1.5, (-20, 50), (0, 20)),))
-    make_client('slime', lambda x, y: -1.5 - 0.08 * y, ((SLIME, -1.5, -1.5, (-20, 50), (0, 20)),))
-    make_client('bare', None, None)
-    # Sloping river: gentle valid stretch for x in [-20, 14] and conflicting overlapping water at x in [14, 50].
-    make_client('river', lambda x, y: -1.5 - 0.08 * y - 0.02 * (x - 10.0), (
-        (WATER, -1.5 - 0.02 * (-20.0 - 10.0), -1.5 - 0.02 * (14.0 - 10.0), (-20, 14), (0, 20)),
-        (WATER, -1.5, -1.5, (14, 50), (0, 20)),
-        (SLIME, -1.5, -1.5, (14, 50), (0, 20)),
-    ))
+    def beach(x, y):
+        return -1.5 - 0.08 * y
+
+    make_client('beach', beach)
+    make_client('flat', lambda x, y: -1.45 if y < 0 else beach(x, y))
+    make_client('lava', beach, MAGMA)
+    make_client('slime', beach, SLIME)
+    make_client('wmo', beach)
+    make_client('bare', None)
+    make_client('river', lambda x, y: beach(x, y) - 0.02 * (x - 10.0))
+    river_slope = {'NORTHLIGHT_TEST_SHORE_TERRAIN_SLOPE_X': '-0.02', 'NORTHLIGHT_TEST_SHORE_WATER_SLOPE_X': '-0.02'}
 
     # Fixed animation times across one 4 s wave cycle at (x=10, y=0): crest, zero-crossing, early trough, late drain.
     t_crest = 1.0
@@ -106,6 +140,7 @@ def check_tideglass_shoreline(run_parallel, write_world_geometry, fixture_dir, r
         # 1. Crest / trough / drain / join continuity + empty beach with rain off
         crest_off=case(seconds=t_crest, enabled=False),
         crest_on=case(seconds=t_crest, enabled=True),
+        shore_waves_off=case(seconds=t_crest, ShoreWaves=0, WaveStrength=1.0),
         trough_early_off=case(seconds=t_trough_early, enabled=False),
         trough_early_on=case(seconds=t_trough_early, enabled=True),
         trough_late_on=case(seconds=t_trough_late, enabled=True),
@@ -132,6 +167,8 @@ def check_tideglass_shoreline(run_parallel, write_world_geometry, fixture_dir, r
         lava_on=case(client='lava', seconds=t_crest, enabled=True),
         slime_off=case(client='slime', seconds=t_crest, enabled=False),
         slime_on=case(client='slime', seconds=t_crest, enabled=True),
+        wmo_off=case(client='wmo', enabled=False),
+        wmo_on=case(client='wmo'),
         # 6. Flat inland shelf (near dry cells within 3 yd cap vs same-elevation far cells beyond cap)
         flat_off=case(client='flat', seconds=t_crest, enabled=False, env={'NORTHLIGHT_TEST_SHORE_FLAT': '1'}),
         flat_on=case(client='flat', seconds=t_crest, enabled=True, env={'NORTHLIGHT_TEST_SHORE_FLAT': '1'}),
@@ -146,6 +183,19 @@ def check_tideglass_shoreline(run_parallel, write_world_geometry, fixture_dir, r
         failed_surface_on=case(seconds=t_crest, enabled=True, scene='shore-beach-no-resume'),
         missing_replay_off=case(seconds=t_crest, enabled=False, env={'NORTHLIGHT_TEST_SHORE_MISSING_REPLAY': '1'}),
         missing_replay_on=case(seconds=t_crest, enabled=True, env={'NORTHLIGHT_TEST_SHORE_MISSING_REPLAY': '1'}),
+        no_terrain_off=case(enabled=False, env={'NORTHLIGHT_TEST_SHORE_NO_TERRAIN': '1'}),
+        no_terrain_on=case(env={'NORTHLIGHT_TEST_SHORE_NO_TERRAIN': '1',
+                                'NORTHLIGHT_TEST_REFUSE_TARGET': 'opaque terrain mask'}),
+        empty_beach_off=case(enabled=False, env={'NORTHLIGHT_TEST_SHORE_EMPTY_ACTORS': '1'}),
+        empty_beach_on=case(env={'NORTHLIGHT_TEST_SHORE_EMPTY_ACTORS': '1',
+                                 'NORTHLIGHT_TEST_REFUSE_TARGET': 'opaque actor mask'}),
+        viewport_off=case(enabled=False, env={'NORTHLIGHT_TEST_SHORE_VIEWPORT': '1'}),
+        viewport_on=case(env={'NORTHLIGHT_TEST_SHORE_VIEWPORT': '1'}),
+        retry_control=case(frames=1),
+        dry_failed=case(env={'NORTHLIGHT_TEST_REFUSE_PIPELINE_ONCE': 'Tideglass shore swash'}),
+        dry_retry=case(frames=1, env={'NORTHLIGHT_TEST_REFUSE_PIPELINE_ONCE': 'Tideglass shore swash'}),
+        restore_failed=case(env={'NORTHLIGHT_TEST_SHORE_RESTORE_RETRY': '1'}),
+        restore_retry=case(frames=1, env={'NORTHLIGHT_TEST_SHORE_RESTORE_RETRY': '1'}),
         # 8. AO contact shadow across the static line at trough
         ao_off=case(seconds=t_trough_late, enabled=True, ao=0, env={'NORTHLIGHT_TEST_SHORE_AO_POST': '1'}),
         ao_on=case(seconds=t_trough_late, enabled=True, ao=1.5, env={'NORTHLIGHT_TEST_SHORE_AO_POST': '1'}),
@@ -155,14 +205,10 @@ def check_tideglass_shoreline(run_parallel, write_world_geometry, fixture_dir, r
         puddles_on=case(seconds=t_crest, enabled=True, puddles=1, frames=6, TestRain=1, PuddleFillSeconds=4, PuddleDrySeconds=8,
                         env={'NORTHLIGHT_TEST_GROUND_WETNESS_MS': '1000'}),
         # 10. Sloping river: valid stretch vs invalid conflicting stretch
-        river_valid_off=case(client='river', seconds=t_crest, enabled=False,
-                             env={'NORTHLIGHT_TEST_SHORE_TERRAIN_SLOPE_X': '-0.02', 'NORTHLIGHT_TEST_SHORE_WATER_SLOPE_X': '-0.02'}),
-        river_valid_on=case(client='river', seconds=t_crest, enabled=True,
-                            env={'NORTHLIGHT_TEST_SHORE_TERRAIN_SLOPE_X': '-0.02', 'NORTHLIGHT_TEST_SHORE_WATER_SLOPE_X': '-0.02'}),
-        river_invalid_off=case(client='river', seconds=t_crest, enabled=False,
-                               env={'NORTHLIGHT_TEST_CAMERA_POSITION': '12,0,0'}),
-        river_invalid_on=case(client='river', seconds=t_crest, enabled=True,
-                              env={'NORTHLIGHT_TEST_CAMERA_POSITION': '12,0,0'}),
+        river_valid_off=case(client='river', enabled=False, env=river_slope),
+        river_valid_on=case(client='river', env=river_slope),
+        river_invalid_off=case(client='river', enabled=False, env=river_slope | {'NORTHLIGHT_TEST_CAMERA_POSITION': '12,0,0'}),
+        river_invalid_on=case(client='river', env=river_slope | {'NORTHLIGHT_TEST_CAMERA_POSITION': '12,0,0'}),
     )
 
     seen = dict(zip(cases, run_parallel(list(cases.values()))))
@@ -178,6 +224,8 @@ def check_tideglass_shoreline(run_parallel, write_world_geometry, fixture_dir, r
     # 1. Crest / trough / drain / join continuity + empty beach with rain off
     assert SWASH_LOG in log['crest_on'], log['crest_on'][-2400:]
     assert SWASH_LOG not in log['crest_off'], 'disabled control must not run shore swash'
+    assert SWASH_LOG not in log['shore_waves_off'] and 'TIDEGLASS surface active' in log['shore_waves_off']
+    assert img['shore_waves_off'] == img['crest_off'], 'ShoreWaves=0 must keep ordinary water on both sides'
     assert _diff(img['crest_on'][px_dry_near[1]][px_dry_near[0]],
                  img['crest_off'][px_dry_near[1]][px_dry_near[0]]) > 8, \
         f'crest did not reach dry sand at {px_dry_near}'
@@ -230,7 +278,8 @@ def check_tideglass_shoreline(run_parallel, write_world_geometry, fixture_dir, r
     for kind in ('lava', 'slime'):
         assert img[f'{kind}_on'][px_dry_near[1]][px_dry_near[0]] == img[f'{kind}_off'][px_dry_near[1]][px_dry_near[0]], \
             f'{kind}: dry sand changed beside non-water liquid'
-    print('Tideglass shoreline: non-water liquids (lava, slime) leave dry sand unchanged')
+    assert img['wmo_on'] == img['wmo_off'], 'indoor WMO pool seeded a shoreline'
+    print('Tideglass shoreline: lava, slime and indoor pools leave dry sand unchanged')
 
     # 6. Flat inland terrain beyond 3 yd cap
     flat_near = _project(10.0, -1.0, -1.45)
@@ -242,10 +291,23 @@ def check_tideglass_shoreline(run_parallel, write_world_geometry, fixture_dir, r
     print('Tideglass shoreline: flat inland shelf beyond 3 yd cap stays unchanged while near cells respond')
 
     # 7. Invalid masks/ground, underwater view, failed surface setup, missing replay
-    for name in ('bare', 'no_masks', 'underwater', 'failed_surface', 'missing_replay'):
+    for name in ('bare', 'no_masks', 'underwater', 'failed_surface', 'missing_replay', 'no_terrain'):
         assert SWASH_LOG not in log[f'{name}_on'], f'{name}: shore swash ran despite missing/invalid prerequisite'
         assert img[f'{name}_on'] == img[f'{name}_off'], f'{name}: output differed from disabled control'
-    print('Tideglass shoreline: invalid ground/masks, underwater, failed surface, and missing replay skip cleanly')
+    assert 'opaque terrain mask refused' not in log['no_terrain_on'], 'allocated masks without terrain'
+    assert 'opaque actor mask refused' not in log['empty_beach_on'], 'duplicated a known-empty actor mask'
+    for name in ('empty_beach', 'viewport'):
+        assert SWASH_LOG in log[f'{name}_on'], f'{name}: valid beach skipped'
+        x, y = px_dry_near
+        assert _diff(img[f'{name}_on'][y][x], img[f'{name}_off'][y][x]) > 8, f'{name}: missing dry crest'
+    for name in ('dry_failed', 'restore_failed'):
+        assert SWASH_LOG not in log[name] and 'TIDEGLASS surface active' in log[name], name
+        assert img[name] == img['crest_off'], f'{name}: partial shoreline despite failed setup'
+    assert SWASH_LOG in log['retry_control']
+    for name, message in (('dry', 'Tideglass shore swash: pipeline failed'), ('restore', 'opaque depth pipeline refused')):
+        assert message in log[f'{name}_failed'] and message in log[f'{name}_retry'], f'{name}: missing failure injection'
+        assert SWASH_LOG in log[f'{name}_retry'] and img[f'{name}_retry'] == img['retry_control'], f'{name}: retry failed'
+    print('Tideglass shoreline: empty beach and shifted viewport work, failed setup preserves water and retries')
 
     # 8. AO contact shadow across the static line at trough
     ao_dry = _project(7.6, -0.25, -1.5 + 0.02)
@@ -271,8 +333,9 @@ def check_tideglass_shoreline(run_parallel, write_world_geometry, fixture_dir, r
     r_dry = _project(10.0, -0.5, -1.5 + 0.04)
     assert _diff(img['river_valid_on'][r_dry[1]][r_dry[0]], img['river_valid_off'][r_dry[1]][r_dry[0]]) > 6, \
         'valid sloping river stretch did not produce shoreline swash'
-    r_inv_dry = _project(22.0, -0.5, -1.5 + 0.04, cam=(12.0, 0.0, 0.0))
-    r_inv_wet = _project(22.0, 0.4, -1.5 - 0.032, cam=(12.0, 0.0, 0.0))
+    level = -1.5 - 0.02 * (22 - 10)
+    r_inv_dry = _project(22.0, -0.5, level + 0.04, cam=(12.0, 0.0, 0.0))
+    r_inv_wet = _project(22.0, 0.4, level - 0.032, cam=(12.0, 0.0, 0.0))
     assert img['river_invalid_on'][r_inv_dry[1]][r_inv_dry[0]] == img['river_invalid_off'][r_inv_dry[1]][r_inv_dry[0]]
     assert img['river_invalid_on'][r_inv_wet[1]][r_inv_wet[0]] == img['river_invalid_off'][r_inv_wet[1]][r_inv_wet[0]]
     print('Tideglass shoreline: sloping river valid stretch animates cleanly and invalid stretch matches disabled control')

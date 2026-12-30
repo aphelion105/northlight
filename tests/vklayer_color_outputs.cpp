@@ -15,6 +15,8 @@
 struct Device {
     VkDevice handle=VK_NULL_HANDLE;
     HostState host;
+    std::unordered_map<int,VkRenderPass> depthRestorePasses;
+    std::unordered_map<int,VkPipeline> depthRestorePipelines;
     bool independentBlend=true;
     struct Pass {
         std::vector<uint32_t> slots;
@@ -26,7 +28,7 @@ struct Device {
     uint64_t serial=100;
     std::unordered_set<uint64_t> live;
     unsigned views=0,buffers=0,images=0;
-    enum Failure {None,Buffer,Image,Memory,View,Stencil,BindBuffer,BindImage} failure=None;
+    enum Failure {None,Buffer,Image,Memory,View,Stencil,BindBuffer,BindImage,RenderPass,Pipeline} failure=None;
     VkResult create(uint64_t* out,Failure step){
         if(failure==step){
             *out=UINT64_MAX; // The output handle is undefined on failure and must never reach destruction.
@@ -60,7 +62,11 @@ struct Device {
     VkResult CreateRenderPass(VkDevice,const VkRenderPassCreateInfo* info,const VkAllocationCallbacks*,VkRenderPass* out){
         assert(info->subpassCount==1);
         const auto& sub=info->pSubpasses[0];
-        assert(sub.colorAttachmentCount>=1&&sub.colorAttachmentCount<=3&&sub.pColorAttachments);
+        if(failure==RenderPass){*out=UINT64_MAX;return VK_ERROR_OUT_OF_HOST_MEMORY;}
+        if(!sub.colorAttachmentCount){
+            assert(sub.pDepthStencilAttachment&&sub.pDepthStencilAttachment->attachment==0&&info->attachmentCount==1);
+            assert(info->pAttachments[0].finalLayout==VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL);
+        }else assert(sub.colorAttachmentCount<=3&&sub.pColorAttachments);
         auto& pass=passes.emplace_back();
         pass.images.assign(info->pAttachments,info->pAttachments+info->attachmentCount);
         for(const auto& image:pass.images)assert(image.format!=VK_FORMAT_UNDEFINED);
@@ -81,7 +87,10 @@ struct Device {
     VkResult createNorthlightPipeline(const VkGraphicsPipelineCreateInfo& info,VkPipeline* out){
         const auto& blend=*info.pColorBlendState;
         const auto& slots=passes.at(info.renderPass-1).slots;
-        assert(blend.attachmentCount==slots.size()&&blend.pAttachments[0].colorWriteMask==7);
+        if(failure==Pipeline){*out=UINT64_MAX;return VK_ERROR_OUT_OF_DEVICE_MEMORY;}
+        assert(blend.attachmentCount==slots.size());
+        if(slots.empty())assert(info.pDepthStencilState->depthWriteEnable&&info.pDepthStencilState->depthCompareOp==VK_COMPARE_OP_ALWAYS);
+        else assert(blend.pAttachments[0].colorWriteMask==7);
         for(unsigned i=1;i<blend.attachmentCount;++i){
             if(!independentBlend)
                 assert(!std::memcmp(blend.pAttachments,blend.pAttachments+i,sizeof(*blend.pAttachments)));
@@ -100,7 +109,40 @@ unsigned long long hid(uint64_t handle){return handle;}
 uint32_t deviceMemoryType(Device*,uint32_t){return 0;}
 bool hostInit(Device*){return true;}
 VkDescriptorSet hostSet(Device*,HostFrame&,const HostTexture (&)[HostTextures],bool){return 1;}
+constexpr uint32_t depth_restore_frag_spv[]={1};
 #include "color_outputs_host.inc"
+
+void shorelineRecovery(){
+    Device dev;
+    constexpr auto format=VK_FORMAT_D32_SFLOAT;
+    dev.failure=Device::RenderPass;
+    assert(!opaqueDepthRestorePass(&dev,format));
+    assert(!opaqueDepthRestorePipeline(&dev,format,VK_NULL_HANDLE));
+    dev.failure=Device::Pipeline;
+    const auto pass=opaqueDepthRestorePass(&dev,format);
+    assert(pass&&pass!=UINT64_MAX&&!opaqueDepthRestorePipeline(&dev,format,pass));
+    dev.failure=Device::None;
+    const auto pipeline=opaqueDepthRestorePipeline(&dev,format,pass);
+    assert(pipeline&&pipeline!=UINT64_MAX&&opaqueDepthRestorePass(&dev,format)==pass);
+    assert(opaqueDepthRestorePipeline(&dev,format,pass)==pipeline&&dev.passes.size()==1&&dev.pipelines==1);
+
+    // Preflight may fail in either stage of the dry-side draw. Retry the same key.
+    HostFrame frame;
+    frame.world.key.w=64;frame.world.key.h=32;frame.world.key.color=1;
+    frame.world.colorFormat=VK_FORMAT_B8G8R8A8_UNORM;
+    frame.world.colorLayout=VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    constexpr uint32_t shader=2;
+    HostPass dry;
+    dry.code=&shader;dry.bytes=sizeof shader;dry.blend.colorWriteMask=7;
+    HostDrawState prepared;
+    dev.failure=Device::RenderPass;
+    assert(!hostPrepareDraw(&dev,frame,dry,prepared));
+    dev.failure=Device::Pipeline;
+    assert(!hostPrepareDraw(&dev,frame,dry,prepared)&&prepared.pass&&prepared.framebuffer);
+    dev.failure=Device::None;
+    assert(hostPrepareDraw(&dev,frame,dry,prepared)&&prepared.pipeline!=UINT64_MAX);
+    assert(dev.passes.size()==2&&dev.pipelines==2&&dev.framebuffers==1);
+}
 
 bool resourceRecovery(){
     Device dev;
@@ -182,6 +224,7 @@ void failedOutputs(){
 }
 
 int main(){
+    shorelineRecovery();
     Device dev;
     HostFrame frame;
     auto& w=frame.world;

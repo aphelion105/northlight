@@ -96,12 +96,13 @@ WaterEnvironmentLight tideglassSkyLight(const nlvk::FrameState& state,const nlvk
 
 // The rows every surface shader reads, for one liquid's style. knownHeight: flatten the surface to the mapped liquid height.
 void tideglassSurfaceRows(float (&c)[96][4],const nlvk::FrameState& state,const nlvk::SkyFrame& sky,const Config& config,const LiquidStyle& style,
-                          const VkViewport& liquidViewport,unsigned w,unsigned h,float rain,float storm,const TideglassGroundMap& ground,bool knownHeight){
+                          const VkViewport& liquidViewport,unsigned w,unsigned h,float rain,float storm,const TideglassGroundMap& ground,bool knownHeight,
+                          uint64_t ticks=GetTickCount64()){
     const auto& p=state.projection;
     auto set=[&](unsigned slot,float x,float y,float z,float a){c[slot][0]=x;c[slot][1]=y;c[slot][2]=z;c[slot][3]=a;};
     auto color=[&](unsigned slot,const float* rgb,float a){set(slot,rgb[0],rgb[1],rgb[2],a);};
     tideglassViewRows(c,state,liquidViewport,w,h);
-    const float time=nlvk::liquidSeconds(config.testSeconds,GetTickCount64());
+    const float time=nlvk::liquidSeconds(config.testSeconds,ticks);
     set(9,time,style.waveStrength,style.foamStrength,style.clarity);
     set(10,style.reflection,config.specular,style.stockTint,0);
     const auto light=tideglassSkyLight(state,sky);
@@ -202,10 +203,13 @@ struct FogCloudInputs;
 bool drawTideglassReflectedClouds(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk::FrameState& state,const nlvk::AoSettings& settings,
                                   const FogCloudInputs& clouds,const HostPass& water,const float (&waterRows)[96][4]);
 
+// One projection and clock sample for the wet edge, AO coverage, dry sheet and puddle exclusion.
 struct TideglassShoreInputs {
-    bool enabled=false;
+    VkViewport viewport{};
+    uint64_t ticks=0;
     const HostTarget* opaqueActor=nullptr;
     const HostTarget* opaqueTerrain=nullptr;
+    const HostTarget* visibleTerrain=nullptr;
 };
 
 bool drawTideglassSurface(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPass& journal,const nlvk::FrameState& state,
@@ -261,7 +265,7 @@ bool drawTideglassSurface(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
 
     const float rain=config.testRain>=0.f?config.testRain:trackedRain;
     float c[96][4]{};
-    tideglassSurfaceRows(c,state,sky,config,style,liquidViewport,w,h,rain,storm,ground,true);
+    tideglassSurfaceRows(c,state,sky,config,style,liquidViewport,w,h,rain,storm,ground,true,shoreInputs?shoreInputs->ticks:GetTickCount64());
     c[31][3]=overcast;
     TideglassRippleSurface ripple;
     if(settings.tideglassRipples&&config.ripples)
@@ -313,7 +317,7 @@ bool drawTideglassSurface(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
                                 ownership?&*ownership:nullptr,c,pass.textures[12],pass.textures[13]))c[55][2]=0;
         else if(clouds&&!tideglassReflectionView(config))drawTideglassReflectedClouds(dev,cb,frame,state,settings,*clouds,pass,c);
     }
-    const bool shoreEdge=shoreInputs&&shoreInputs->enabled&&shoreInputs->opaqueActor&&shoreInputs->opaqueTerrain&&
+    const bool shoreEdge=shoreInputs&&shoreInputs->opaqueActor&&shoreInputs->opaqueTerrain&&
                          shore&&!inspecting&&!config.seabedDebug;
     if(shoreEdge){
         pass.textures[14]={shoreInputs->opaqueActor->view};

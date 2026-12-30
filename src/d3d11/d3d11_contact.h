@@ -70,11 +70,12 @@ struct Texture {
     ComPtr<ID3D11RenderTargetView> rtv;
 
     bool create(ID3D11Device *d, UINT w, UINT h, DXGI_FORMAT storage, DXGI_FORMAT view,
-                DXGI_SAMPLE_DESC samples, bool renderable) {
+                DXGI_SAMPLE_DESC samples, bool renderable, bool depthTarget=false) {
         D3D11_TEXTURE2D_DESC desc{};
         desc.Width=w; desc.Height=h; desc.MipLevels=desc.ArraySize=1;
         desc.Format=storage; desc.SampleDesc=samples;
-        desc.BindFlags=D3D11_BIND_SHADER_RESOURCE | (renderable ? D3D11_BIND_RENDER_TARGET : 0);
+        desc.BindFlags=D3D11_BIND_SHADER_RESOURCE | (renderable ? D3D11_BIND_RENDER_TARGET : 0) |
+                       (depthTarget ? D3D11_BIND_DEPTH_STENCIL : 0);
         D3D11_SHADER_RESOURCE_VIEW_DESC sv{};
         sv.Format=view;
         if (samples.Count>1) sv.ViewDimension=D3D11_SRV_DIMENSION_TEXTURE2DMS;
@@ -300,6 +301,17 @@ struct FogHistory {
 };
 
 struct Targets {
+    static bool depthFormats(DXGI_FORMAT format,DXGI_FORMAT &storage,DXGI_FORMAT &view) {
+        switch(format) {
+        case DXGI_FORMAT_R24G8_TYPELESS: case DXGI_FORMAT_D24_UNORM_S8_UINT:
+            storage=DXGI_FORMAT_R24G8_TYPELESS; view=DXGI_FORMAT_R24_UNORM_X8_TYPELESS; return true;
+        case DXGI_FORMAT_R32_TYPELESS: case DXGI_FORMAT_D32_FLOAT:
+            storage=DXGI_FORMAT_R32_TYPELESS; view=DXGI_FORMAT_R32_FLOAT; return true;
+        case DXGI_FORMAT_R16_TYPELESS: case DXGI_FORMAT_D16_UNORM:
+            storage=DXGI_FORMAT_R16_TYPELESS; view=DXGI_FORMAT_R16_UNORM; return true;
+        default: return false;
+        }
+    }
     Texture scene, depth, resolved, raw, blurred, normals, fog,originalSamples,processed,questOriginal,preFogWater;
     FogHistory fogHistory;
     UINT w=0,h=0;
@@ -323,15 +335,7 @@ struct Targets {
             return true;
         }
         DXGI_FORMAT storage,view;
-        switch(z.Format) {
-        case DXGI_FORMAT_R24G8_TYPELESS: case DXGI_FORMAT_D24_UNORM_S8_UINT:
-            storage=DXGI_FORMAT_R24G8_TYPELESS; view=DXGI_FORMAT_R24_UNORM_X8_TYPELESS; break;
-        case DXGI_FORMAT_R32_TYPELESS: case DXGI_FORMAT_D32_FLOAT:
-            storage=DXGI_FORMAT_R32_TYPELESS; view=DXGI_FORMAT_R32_FLOAT; break;
-        case DXGI_FORMAT_R16_TYPELESS: case DXGI_FORMAT_D16_UNORM:
-            storage=DXGI_FORMAT_R16_TYPELESS; view=DXGI_FORMAT_R16_UNORM; break;
-        default: return false;
-        }
+        if (!depthFormats(z.Format,storage,view)) return false;
         Targets next;
         const UINT halfW=std::max(1u,z.Width/2),halfH=std::max(1u,z.Height/2);
         constexpr auto ambient=DXGI_FORMAT_R16G16B16A16_FLOAT;

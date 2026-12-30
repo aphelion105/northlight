@@ -1,3 +1,9 @@
+## Cross-renderer update, December 30, 2026
+
+The shared model moved to [src/water](../../src/water/tideglass_shore_swash.hlsli). Each renderer now owns its resource bindings and coverage tests. D3D9 uses an additional SM3 pass so the ordinary water shader stays within the sampler limit. D3D11 keeps per-sample occlusion through depth replay. The linked renderer uses its terrain stencil. Only the Vulkan layer replaces its contact-shadow coverage. See the [integration matrix](vulkan-realistic-shoreline.md#cross-renderer-integration-december-30-2026).
+
+## Original Vulkan decisions
+
 - **Task 1.2** — Put `ShoreSwashState` in a new `src/vklayer/tideglass_shore_swash.hlsli` and inject `#include "tideglass_shore_swash.hlsli"` into the materialized `generated/tideglass/water_common.hlsli` in `scripts/build_vulkan_layer.py::compile_tideglass` under `#if defined(NORTHLIGHT_VKLAYER_SHORE_EDGE) && !defined(DEFERRED_SLIME)` instead of editing `tideglass/shaders/water_common.hlsli` directly, because `tideglass/source.json` pins raw-byte SHA-256 hashes checked by `scripts/tideglass_source.py::verify()` and D3D9/D3D11 builds/tests.
 - **Task 1.4** — Apply the `NORTHLIGHT_VKLAYER_SHORE_EDGE` wet-side `water_ps.hlsl` changes in `scripts/build_vulkan_layer.py::compile_tideglass` on the materialized composite shader (with shared slope/wet-sand helpers in `src/vklayer/tideglass_shore_swash.hlsli`) instead of editing `tideglass/shaders/water_ps.hlsl` directly, preserving `tideglass/source.json` raw-byte hashes.
 

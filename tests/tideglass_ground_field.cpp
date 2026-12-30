@@ -76,6 +76,7 @@ template<class Tiles> void check(const char *name){
     assert(cellAt(close.shore,close.origin,-16,-4,2,0)>4&&cellAt(close.shore,close.origin,-16,-24,2,0)<.2f);
     assert(cellAt(close.shore,close.origin,-16,-24,2,1)>4);
     const auto distant=Field::build(key,{true,false,false});
+    assert(distant.swash.empty() && close.swash.empty() && host.swash.empty());
     assert(distant.liquid&&distant.shore.empty()&&cellAt(distant.bed,distant.origin,-16,-24,4,3,4*GroundMap::kCellSize)>4);
 
     // Dry land has heights of its own, but no water level.
@@ -98,6 +99,11 @@ template<class Tiles> void check(const char *name){
         return published!=before;
     };
     assert(!field.covers(key)&&settle(key)&&field.covers(key));
+    assert(field.coversShore(key));
+    auto otherFloor=key;otherFloor.z+=1;
+    auto otherTerrain=key;otherTerrain.scene=landWithPlatform();
+    assert(field.covers(otherFloor)&&!field.coversShore(otherFloor));
+    assert(field.covers(otherTerrain)&&!field.coversShore(otherTerrain));
     auto moved=key;moved.x+=3;assert(field.covers(moved));
     moved.x+=1;assert(!field.covers(moved));
     auto elsewhere=key;elsewhere.map="land";assert(!field.covers(elsewhere));
@@ -134,7 +140,7 @@ template<class Tiles> void check(const char *name){
     (*pools)[32*64+32][0].terrain.push_back(bank);
     assert(Field::build(Field::keyAt("shore",camera,typename Tiles::Window{pools},{}),{false,true,true}).slime);
 
-    // --- Fine Vulkan shore swash distance/height field & conflict checks ---
+    // The fine shore field is independent of the renderer.
     {
         auto makeFlatCell=[](uint8_t kind,uint8_t u,uint8_t v,uint8_t w,uint8_t h,float floorZ,float surfaceZ){
             typename Tiles::Cell c{};
@@ -211,10 +217,11 @@ template<class Tiles> void check(const char *name){
                 if(row<8&&col<8)beach.floor[row*17+9+col]=col<3?4.f:5.1f;
             }
             (*r)[32*64+32][0].terrain.push_back(beach);
-            const auto data=Field::build(Field::keyAt("beach",camera,typename Tiles::Window{r},{}),{false,true,true,true});
-            std::vector<float> rgba;
-            NorthlightTideglass::fillShoreSwashField(data,rgba);
+            const auto data=Field::build(Field::keyAt("beach",camera,typename Tiles::Window{r},{}),{false,true,true,true,true});
+            const auto &rgba=data.swash;
             assert(rgba.size()==4*size_t(GroundMap::kCells)*GroundMap::kCells);
+            const auto lean=Field::build(Field::keyAt("beach",camera,typename Tiles::Window{r},{}),{false,true,true,false,true});
+            assert(lean.swash==rgba && lean.rawLiquid.empty() && lean.shore.empty());
             // Existing sShore.rg preserved identically.
             for(size_t i=0;i<size_t(GroundMap::kCells)*GroundMap::kCells;++i){
                 assert(rgba[4*i+0]==data.shore[2*i+0]);
@@ -240,9 +247,8 @@ template<class Tiles> void check(const char *name){
                 if(row<8)walled.floor[row*17+9+3]=6.f;
             }
             (*rb)[32*64+32][0].terrain.push_back(walled);
-            const auto bData=Field::build(Field::keyAt("barrier",camera,typename Tiles::Window{rb},{}),{false,true,true,true});
-            std::vector<float> bRgba;
-            NorthlightTideglass::fillShoreSwashField(bData,bRgba);
+            const auto bData=Field::build(Field::keyAt("barrier",camera,typename Tiles::Window{rb},{}),{false,true,true,true,true});
+            const auto &bRgba=bData.swash;
             assert(cellAt(bRgba,bData.origin,-16.f,-14.0f,4,2)<0.f);
             assert(cellAt(bRgba,bData.origin,-16.f,-17.5f,4,2)<0.f);
         }
@@ -261,9 +267,8 @@ template<class Tiles> void check(const char *name){
             }
             (*r)[32*64+32][0].terrain.push_back(waterCell);
             (*r)[32*64+32][0].terrain.push_back(hazardCell);
-            const auto data=Field::build(Field::keyAt("hazard",camera,typename Tiles::Window{r},{}),{false,true,true,true});
-            std::vector<float> rgba;
-            NorthlightTideglass::fillShoreSwashField(data,rgba);
+            const auto data=Field::build(Field::keyAt("hazard",camera,typename Tiles::Window{r},{}),{false,true,true,true,true});
+            const auto &rgba=data.swash;
             // Hazard cell and dry beach beside hazard are invalid.
             assert(cellAt(rgba,data.origin,-25.f,-6.f,4,2)<0.f);
             assert(cellAt(rgba,data.origin,-25.f,-13.5f,4,2)<0.f);
@@ -290,9 +295,8 @@ template<class Tiles> void check(const char *name){
             }
             (*r)[32*64+32][0].terrain.push_back(swapOrder?overlap:base);
             (*r)[32*64+32][0].terrain.push_back(swapOrder?base:overlap);
-            const auto data=Field::build(Field::keyAt("overlap",camera,typename Tiles::Window{r},{}),{false,true,true,true});
-            std::vector<float> rgba;
-            NorthlightTideglass::fillShoreSwashField(data,rgba);
+            const auto data=Field::build(Field::keyAt("overlap",camera,typename Tiles::Window{r},{}),{false,true,true,true,true});
+            const auto &rgba=data.swash;
             // Overlap strip itself is invalid, and dry beach across it receives no swash.
             assert(cellAt(rgba,data.origin,-16.f,-10.f,4,2)<0.f);
             assert(cellAt(rgba,data.origin,-16.f,-13.5f,4,2)<0.f);
@@ -322,9 +326,8 @@ template<class Tiles> void check(const char *name){
                 }
             }
             (*r)[32*64+32][0].terrain.push_back(river);
-            const auto data=Field::build(Field::keyAt("river",camera,typename Tiles::Window{r},{}),{false,true,true,true});
-            std::vector<float> rgba;
-            NorthlightTideglass::fillShoreSwashField(data,rgba);
+            const auto data=Field::build(Field::keyAt("river",camera,typename Tiles::Window{r},{}),{false,true,true,true,true});
+            const auto &rgba=data.swash;
             // Gentle stretch (wx=-6): both wet side and dry bank are valid with matching sourceHeight.
             assert(cellAt(rgba,data.origin,-6.f,-6.f,4,2)==0.f);
             const float gentleDryDist=cellAt(rgba,data.origin,-6.f,-13.5f,4,2);
@@ -337,7 +340,33 @@ template<class Tiles> void check(const char *name){
             assert(cellAt(rgba,data.origin,-25.f,-13.5f,4,2)<0.f);
         }
 
-        // 6. Inland dry land with no liquid: all shore swash cells invalid.
+        // A diagonal step cannot pass through a pair of tall rocks or unknown cells.
+        {
+            constexpr size_t side=GroundMap::kCells,src=side+1,dst=src+side+1;
+            typename Field::Data corner;
+            corner.liquid=true;
+            corner.bed.resize(4*side*side);
+            corner.rawLiquid.assign(side*side,GroundMap::kUnknown);
+            corner.rawLiquid[src]=5.f;
+            corner.bed[4*src]=4.f;
+            corner.bed[4*src+1]=1.f;
+            corner.bed[4*dst]=5.05f;
+            corner.bed[4*dst+1]=1.f;
+            std::vector<float> rgba;
+            NorthlightTideglass::fillShoreSwashField(corner,rgba);
+            assert(rgba[4*src+2]==0 && rgba[4*dst+2]<0);
+            for (const size_t j:{src+1,src+side}) {
+                corner.bed[4*j]=5.6f;
+                corner.bed[4*j+1]=1.f;
+            }
+            NorthlightTideglass::fillShoreSwashField(corner,rgba);
+            assert(rgba[4*dst+2]<0);
+            corner.bed[4*(src+1)]=5.05f;
+            NorthlightTideglass::fillShoreSwashField(corner,rgba);
+            assert(rgba[4*dst+2]>0 && rgba[4*dst+3]==5.f);
+        }
+
+        // All swash cells stay invalid inland.
         {
             std::vector<float> dryRgba;
             NorthlightTideglass::fillShoreSwashField(land,dryRgba);

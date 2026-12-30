@@ -1203,7 +1203,7 @@ def compile_tideglass(tool, generated):
     water = generated / 'tideglass'
     materialize((source / name for name in inputs), water)
     (water / 'tideglass_shore_swash.hlsli').write_bytes(
-        (northlight_paths.SRC / 'vklayer' / 'tideglass_shore_swash.hlsli').read_bytes())
+        (northlight_paths.SRC / 'water' / 'tideglass_shore_swash.hlsli').read_bytes())
     for name in inputs:
         path = water / name
         data = path.read_text(encoding='utf-8').replace('cbuffer NorthlightRegisters : register(b0)',

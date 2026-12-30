@@ -37,6 +37,7 @@ static void check(bool valid,const char *message) { if (!valid) throw std::runti
 #include "d3d11_quest_marker_case.inl"
 #include "d3d11_water_contact_cases.inl"
 #include "d3d11_water_waves_case.inl"
+#include "d3d11_shoreline_cases.inl"
 #include "d3d11_underwater_surface_case.inl"
 #include "d3d11_displacement_case.inl"
 #include "d3d11_sky_cases.inl"
@@ -846,8 +847,9 @@ static void testWaterGround(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx) {
     const auto until=GetTickCount64()+5000;
     while (!ground.update(dev,ctx,"shore",camera,window,{},c) && GetTickCount64()<until) Sleep(1);
     check(c[31][2]==1,"Shore and seabed texture publication");
-    auto read=[&](Texture &texture,float y,unsigned channel,unsigned stride,bool coarse=false) {
+    auto read=[&](Texture &texture,float y,unsigned channel,bool coarse=false) {
         D3D11_TEXTURE2D_DESC desc{};texture.texture->GetDesc(&desc);
+        check(desc.Format==DXGI_FORMAT_R32G32B32A32_FLOAT,"Seabed and shoreline both use RGBA float texels");
         desc.BindFlags=0;desc.Usage=D3D11_USAGE_STAGING;desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
         ComPtr<ID3D11Texture2D> staging;check(SUCCEEDED(dev->CreateTexture2D(&desc,nullptr,&staging)),"Shore staging");
         ctx->CopyResource(staging.Get(),texture.texture.Get());
@@ -855,18 +857,19 @@ static void testWaterGround(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx) {
         const auto *origin=c[coarse?90:26];
         const float spacing=GroundMap::kCellSize*(coarse?4:1);
         const UINT x=UINT((-16-origin[0])/spacing),row=UINT((y-origin[1])/spacing);
-        const float value=reinterpret_cast<const float*>(static_cast<const BYTE*>(mapped.pData)+row*mapped.RowPitch)[x*stride+channel];
+        const float value=reinterpret_cast<const float*>(static_cast<const BYTE*>(mapped.pData)+row*mapped.RowPitch)[4*x+channel];
         ctx->Unmap(staging.Get(),0);return value;
     };
-    const float floor=read(ground.bed,-4,0,4),level=read(ground.bed,-4,2,4);
-    const float wetDistance=read(ground.shore,-4,0,2),dryDistance=read(ground.shore,-24,0,2),hotShore=read(ground.shore,-24,1,2);
+    const float floor=read(ground.bed,-4,0),level=read(ground.bed,-4,2);
+    const float wetDistance=read(ground.shore,-4,0),dryDistance=read(ground.shore,-24,0),hotShore=read(ground.shore,-24,1);
+    check(read(ground.shore,-4,2)<0,"A non-water bank cannot seed swash");
     printf("Terrain shoreline: wet floor %.2f, liquid %.2f, wet and dry shore distances %.2f / %.2f, dry hot-shore distance %.2f\n",
         floor,level,wetDistance,dryDistance,hotShore);
     check(floor>1 && floor<3 && level==5 && wetDistance>4 && dryDistance<.2f && hotShore>4,"GPU seabed, wet shore and lava bank distances");
     WaterGround distantGround;
     const auto farUntil=GetTickCount64()+5000;
     while (!distantGround.update(dev,ctx,"shore",camera,window,{},c,true) && GetTickCount64()<farUntil) Sleep(1);
-    check(c[90][2]>0 && read(distantGround.bed,-24,1,4,true)>.99f && read(distantGround.bed,-24,3,4,true)>4,"Coarse lava-bank field");
+    check(c[90][2]>0 && read(distantGround.bed,-24,1,true)>.99f && read(distantGround.bed,-24,3,true)>4,"Coarse lava-bank field");
 }
 static void testMirror(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &renderer) {
     using namespace NorthlightGI;
@@ -2546,6 +2549,14 @@ int wmain(int argc,wchar_t **argv) try {
         flashReadback::test(dev.Get(),ctx.Get(),true);
         return 0;
     }
+    if (argc==2 && std::wstring_view(argv[1])==L"--shoreline") {
+        Contact renderer;
+        check(renderer.init(dev.Get()),"Shoreline initialization");
+        testWaterGround(dev.Get(),ctx.Get());
+        testShoreline(dev.Get(),ctx.Get(),renderer,1);
+        testShoreline(dev.Get(),ctx.Get(),renderer,4);
+        return 0;
+    }
     if (argc==2 && std::wstring_view(argv[1])==L"--flash-demand") {
         Contact renderer;
         check(renderer.init(dev.Get()),"Sky lighting initialization");
@@ -2714,6 +2725,8 @@ int wmain(int argc,wchar_t **argv) try {
     run(testMirror,contact);
     run(testWaterSky,contact);
     run(testTerrainPuddles,contact);
+    run(testShoreline,contact,1);
+    run(testShoreline,contact,4);
     run(testWaterRefraction,contact);
     run(testWaterFog,contact);
     run(testWaterAtmosphereOwner,contact);

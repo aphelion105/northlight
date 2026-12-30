@@ -1,5 +1,4 @@
-// Shared Vulkan Tideglass shoreline swash and wet-sand model.
-// Included after ShoreFoam in the materialized Vulkan water_common.hlsli under NORTHLIGHT_VKLAYER_SHORE_EDGE.
+// Tideglass shoreline model. Include after the water constants and ShoreFoam helpers.
 
 static const float kShoreSwashMaxDistance = 3.0;
 static const float kShoreSwashEdgeSoftness = 0.035;
@@ -238,3 +237,88 @@ float3 ShoreWetSandColor(float3 scene, float3 terrainWorld, float3 terrainNormal
     float fogKeep = 1.0 - GameFog(rawDepth);
     return lerp(darkened, skySpec, fresnel * band * fogKeep) + cSunColor.rgb * (glint * band * fogKeep);
 }
+
+#ifdef NORTHLIGHT_SHORE_OVERLAY
+static const float kSwashFoamDirect = 0.7;
+static const float kSwashFoamAmbient = 0.9;
+static const float kSwashFoamBrightness = 1.05;
+static const float kSwashNightWaterLight = 0.33;
+static const float kSwashHorizonFogHeight = 40.0;
+static const float kSwashStirScale = 2.5;
+static const float kSwashStir = 0.025;
+static const float kSwashSheetF0 = 0.03;
+static const float kSwashSheetMirror = 0.85;
+static const float kSwashSheetGlint = 512.0;
+static const float kSwashSheetGlintStrength = 0.6;
+
+float3 ShoreFoamLight()
+{
+    float direct = cToLight.w * SunVisibility();
+    return saturate(cAmbientColor.rgb * Unfolded(kSwashFoamAmbient) +
+                    cDirectColor.rgb * (Unfolded(kSwashFoamDirect) * direct)) * Unfolded(kSwashFoamBrightness);
+}
+
+float3 ShoreMissedReflection(float3 reflected)
+{
+    float3 sky = SkyColor(reflected);
+    float fogEnd = cFogRange.y;
+    float band = fogEnd > max(cFogRange.x, 0.0) ? kSwashHorizonFogHeight / fogEnd : 0.0;
+    float fogged = band > 0.0 ? 1.0 - smoothstep(0.25 * band, band, reflected.z) : 0.0;
+    return lerp(sky, cFogColor.rgb, fogged);
+}
+
+float3 ShoreSheetColor(float3 wetSand, float3 world, float3 terrainNormal, float sheetDepth, float fog, float daylight)
+{
+    const float3 toCamera = normalize(cViewToWorld3.xyz - world);
+    const float2 stir = NoiseSlope(world.xy * kSwashStirScale + Seconds() * float2(0.3, 0.2)) * kSwashStir;
+    const float3 waterNormal = normalize(lerp(terrainNormal, float3(0.0, 0.0, 1.0), 0.7) + float3(-stir, 0.0));
+    const float facing = saturate(dot(waterNormal, toCamera));
+    const float fresnel = lerp(kSwashSheetF0, kSwashSheetMirror, pow(1.0 - facing, 5.0)) *
+                          saturate(ReflectionStrength());
+    const float3 reflected = reflect(-toCamera, waterNormal);
+    const float3 skyRefl = ShoreMissedReflection(reflected);
+    const float glint = pow(saturate(dot(reflected, cToLight.xyz)), kSwashSheetGlint) *
+                        SunVisibility() * cToLight.w * SpecularStrength() * kSwashSheetGlintStrength;
+
+    const float3 light = saturate(cAmbientColor.rgb + cDirectColor.rgb * (cToLight.w * SunVisibility()));
+    const float3 shallowTint = cShallowColor.rgb * light * lerp(kSwashNightWaterLight, 1.0, saturate(daylight));
+    const float tintWeight = saturate(cLookingDown.y * (1.0 - exp(-sheetDepth / 0.15)) + sheetDepth * 1.2);
+    const float3 sheetUnder = lerp(wetSand, shallowTint, tintWeight * 0.45);
+    const float3 sheetColor = lerp(lerp(sheetUnder, skyRefl, fresnel) + cSunColor.rgb * glint, cFogColor.rgb, fog);
+    return sheetColor;
+}
+
+// Premultiplied RGB over the existing surface. Preserve destination alpha and depth.
+// Only ordinary liquid can retreat. Land receives a thin sheet up to the moving crest.
+float4 ShoreSwashOverlay(float3 scene, ShoreSwashState swash, float3 world, float3 terrainNormal,
+                         float rawDepth, bool wet, float weight, float daylight)
+{
+    float heightAbove = world.z - swash.waterHeight;
+    if (!swash.valid || weight <= 0.0 || (!wet && (heightAbove < -0.02 || heightAbove > kShoreSwashMaxWetHeight)))
+        return 0.0;
+    float band = swash.wetMemory;
+    float sheet = swash.coverage;
+    float lip = swash.swashFoamLip;
+    float exposed = wet ? 1.0 - sheet : band;
+    if (exposed <= 1.0e-4 && (wet || sheet <= 1.0e-4) && lip <= 1.0e-4)
+        return 0.0;
+
+    float fog = GameFog(rawDepth);
+    float3 sand = ShoreWetSandColor(scene, world, terrainNormal, band, rawDepth);
+    // Sand already includes the dry background. Remove its transmitted share before blending.
+    float3 rgb = wet ? sand * exposed : sand - scene * (1.0 - exposed);
+    float4 result = float4(rgb, exposed);
+    if (!wet && sheet > 1.0e-4)
+    {
+        float depth = max(swash.swashHeight - heightAbove, 0.0);
+        result = lerp(result, float4(ShoreSheetColor(sand, world, terrainNormal, depth, fog, daylight), 1.0), sheet);
+    }
+    if (lip > 1.0e-4)
+    {
+        float3 tint = cFoamColor.rgb * lerp(1.0, kFoamTintColour, kFoamTint);
+        float3 foam = lerp(ShoreFoamLight() * tint, cFogColor.rgb, fog);
+        result = lerp(result, float4(foam, 1.0), lip);
+    }
+    return result * saturate(weight);
+}
+#endif

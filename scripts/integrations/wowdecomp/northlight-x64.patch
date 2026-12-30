@@ -343,7 +343,7 @@ index 4eab209..1dc1985 100644
      int32_t IPlaceD3d(VkViewport& viewport, VkRect2D& scissor);
      void IModelViewProj(float out[16]);
 diff --git a/Engine/Source/Gx/CGxDeviceVulkan/CGxDeviceVulkanDraw.cpp b/Engine/Source/Gx/CGxDeviceVulkan/CGxDeviceVulkanDraw.cpp
-index bfcad75..da1a3cf 100644
+index bfcad75..d6da6eb 100644
 --- a/Engine/Source/Gx/CGxDeviceVulkan/CGxDeviceVulkanDraw.cpp
 +++ b/Engine/Source/Gx/CGxDeviceVulkan/CGxDeviceVulkanDraw.cpp
 @@ -3,10 +3,17 @@
@@ -445,7 +445,7 @@ index bfcad75..da1a3cf 100644
  
      if (!this->IPlaceD3d(d.viewport, d.scissor)) {
          return;
-@@ -257,14 +308,339 @@ void CGxDeviceVulkan::Draw(CGxBatch* batch, int32_t count) {
+@@ -257,14 +308,344 @@ void CGxDeviceVulkan::Draw(CGxBatch* batch, int32_t count) {
      d.viewport.x += kD3d9CentreShift;
      d.viewport.y += kD3d9CentreShift;
  
@@ -562,6 +562,11 @@ index bfcad75..da1a3cf 100644
 +            int ref = draw.receiverStencil;
 +            if (markAOActor) ref = AOActorReceiverReference(unsigned(ref));
 +            const bool actorMarked = ref != draw.receiverStencil;
++            // Use the existing terrain class even with relief disabled. A material
++            // normal already has class 0xA0. Preserve that and any lighting wrapper.
++            if (draw.depthWrite && draw.depthTest && (draw.colourMask & 7u) &&
++                (draw.blend == GxBlend_Opaque || draw.blend == GxBlend_AlphaKey) &&
++                MarkShoreTerrain() && ref == 0) ref = 0x80;
 +            const int unwrapped = ref;
 +            if (draw.depthTest && (draw.depthFunc == 0 || draw.depthFunc == 3) &&
 +                draw.depthWrite && (draw.colourMask & 0x7u) &&
@@ -787,7 +792,7 @@ index bfcad75..da1a3cf 100644
      static bool loggedLiquid = false;
      if (!loggedLiquid && d.fragmentRecord && std::strstr(gxvk::vk::manifest::FirstName(*d.fragmentRecord), "Liquid")) {
          loggedLiquid = true;
-@@ -276,7 +652,12 @@ void CGxDeviceVulkan::Draw(CGxBatch* batch, int32_t count) {
+@@ -276,7 +657,12 @@ void CGxDeviceVulkan::Draw(CGxBatch* batch, int32_t count) {
          return;
      }
  
@@ -2184,7 +2189,7 @@ index ddefe61..327382e 100644
 +}
 +#endif
 diff --git a/Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Effects.cpp b/Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Effects.cpp
-index 6a98b13..eb92c71 100644
+index 6a98b13..c966c76 100644
 --- a/Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Effects.cpp
 +++ b/Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Effects.cpp
 @@ -15,6 +15,7 @@
@@ -2956,7 +2961,7 @@ index 6a98b13..eb92c71 100644
              if (t->rawView != VK_NULL_HANDLE) s.dapi->DestroyImageView(s.device, t->rawView, nullptr);
              if (t->raw != VK_NULL_HANDLE) s.dapi->DestroyImage(s.device, t->raw, nullptr);
              memory::Free(t->rawBlock);
-@@ -1208,6 +1552,962 @@ namespace
+@@ -1208,6 +1552,977 @@ namespace
          uint32_t            key     = 0;
      };
      DrawOverride g_drawOverride[pipelines::kTextureStages];
@@ -2977,6 +2982,7 @@ index 6a98b13..eb92c71 100644
 +    GxEffects::NativeLightBank g_nativeLights[4];
 +#ifdef WOWDECOMP_NORTHLIGHT
 +    bool g_surfaceWeatherCapture = false;
++    bool g_shoreCapture = false, g_terrainDraw = false, g_shoreMarked = false;
 +#endif
 +    bool g_receiverStencilValid = false;
 +#ifdef WOWDECOMP_NORTHLIGHT
@@ -3249,6 +3255,7 @@ index 6a98b13..eb92c71 100644
 +{
 +#ifdef WOWDECOMP_NORTHLIGHT
 +    g_surfaceWeatherCapture = false;
++    g_shoreCapture = g_shoreMarked = false;
 +    g_captureAOActors = false;
 +    GxEffects::SetNativeReceiverSources(nullptr, 0);
 +    g_receiverModelSkinned = false;
@@ -3292,7 +3299,19 @@ index 6a98b13..eb92c71 100644
 +}
 +
 +#ifdef WOWDECOMP_NORTHLIGHT
-+void GxEffects::SetSurfaceWeatherCapture(bool enabled) { g_surfaceWeatherCapture = enabled; }
++void GxEffects::SetSurfaceWeatherCapture(bool enabled, bool shore)
++{
++    g_surfaceWeatherCapture = enabled;
++    g_shoreCapture = shore;
++    g_shoreMarked = false;
++}
++bool gxvk::vk::effects::MarkShoreTerrain()
++{
++    if (!g_shoreCapture || !g_terrainDraw) return false;
++    g_shoreMarked = true;
++    return true;
++}
++bool GxEffects::ShoreTerrainMarked() { return g_receiverStencilValid && g_shoreMarked; }
 +bool GxEffects::SupportsMaterialNormalCapture()
 +{
 +    const auto* device = context::Get();
@@ -3332,8 +3351,9 @@ index 6a98b13..eb92c71 100644
 +    g_wallReliefDraw = enabled;
 +    gxvk::vk::effects::SetDrawEffect(gxvk::vk::effects::DrawWallRelief, enabled && g_wallRelief.bump[1] > 0.0f);
 +}
-+void GxEffects::SetTerrainReliefDraw(uint32_t layerMask, bool singlePass)
++void GxEffects::SetTerrainReliefDraw(uint32_t layerMask, bool singlePass, bool terrain)
 +{
++    g_terrainDraw = terrain;
 +    g_terrainReliefLayers = g_terrainRelief.bump[1] > 0.0f ? layerMask : 0;
 +    g_singlePassTerrainRelief = singlePass;
 +    gxvk::vk::effects::SetDrawEffect(gxvk::vk::effects::DrawTerrainRelief, g_terrainReliefLayers != 0);
@@ -3919,7 +3939,7 @@ index 6a98b13..eb92c71 100644
  }
  
  void GxEffects::SetDrawTexture(uint32_t stage, Texture* texture, bool linear, bool wrap, bool mips)
-@@ -1235,3 +2535,140 @@ GxEffects::Device* GxEffects::Get()
+@@ -1235,3 +2550,140 @@ GxEffects::Device* GxEffects::Get()
  {
      return context::Live() && !s.failed && !frame::Failed() ? &g_device : nullptr;
  }
@@ -4061,7 +4081,7 @@ index 6a98b13..eb92c71 100644
 +}
 +#endif
 diff --git a/Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Effects.hpp b/Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Effects.hpp
-index a076256..d73e1ff 100644
+index a076256..b5daa90 100644
 --- a/Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Effects.hpp
 +++ b/Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Effects.hpp
 @@ -3,6 +3,13 @@
@@ -4078,7 +4098,7 @@ index a076256..d73e1ff 100644
  
  namespace gxvk::vk::effects
  {
-@@ -21,4 +28,67 @@ namespace gxvk::vk::effects
+@@ -21,4 +28,68 @@ namespace gxvk::vk::effects
  
      /// True, and the override, when stage `stage` of the engine's draws has one; stamps the image as used by this frame.
      bool DrawTextureFor(uint32_t stage, DrawTexture& out);
@@ -4132,6 +4152,7 @@ index a076256..d73e1ff 100644
 +                                  DrawTexture& opaque, CGxTex*& actors);
 +    bool FinishDiagnostics() noexcept;
 +    int ReliefReceiverReference(manifest::ReliefKind kind, int current, bool normal);
++    bool MarkShoreTerrain();
 +    const GxEffects::MaterialRelief* MaterialReliefFor(manifest::ReliefKind kind, uint32_t& layerMask);
 +    bool ModelReliefSizeAllows(float projectionHeight);
 +    bool MaterialDisplacementAllows(manifest::ReliefKind kind, float range);
@@ -7378,7 +7399,7 @@ index 5cb93da..2f4b53b 100644
      return GxApi_Vulkan;
  #else
 diff --git a/Engine/Source/Gx/GxEffects.h b/Engine/Source/Gx/GxEffects.h
-index 99cfc3f..8f86abc 100644
+index 99cfc3f..3d5fda5 100644
 --- a/Engine/Source/Gx/GxEffects.h
 +++ b/Engine/Source/Gx/GxEffects.h
 @@ -3,8 +3,13 @@
@@ -7510,7 +7531,7 @@ index 99cfc3f..8f86abc 100644
  
      // Blocks until the frame so far has run, then reads a rectangle of a BGRA8 or float target, as its texels
      // lie. For tests and rare probes only.
-@@ -167,6 +209,166 @@ class Device {
+@@ -167,6 +209,167 @@ class Device {
  // the stage; the texture must not be a target of the draw. mips: filter between its mip levels (trilinear).
  void SetDrawTexture(uint32_t stage, Texture* texture, bool linear = false, bool wrap = false, bool mips = false);
  
@@ -7526,7 +7547,8 @@ index 99cfc3f..8f86abc 100644
 +#ifdef WOWDECOMP_NORTHLIGHT
 +bool AOActorStencilHasCoverage();
 +void CopyAOActorReceivers(float (*rows)[4]);
-+void SetSurfaceWeatherCapture(bool enabled);
++void SetSurfaceWeatherCapture(bool enabled, bool shore);
++bool ShoreTerrainMarked();
 +bool SupportsMaterialNormalCapture();
 +bool SupportsSkinnedNormalCapture();
 +bool EndMaterialNormalCapture();
@@ -7574,7 +7596,7 @@ index 99cfc3f..8f86abc 100644
 +void SetMaterialRelief(const MaterialRelief& walls, const MaterialRelief& terrain, const MaterialRelief& grass,
 +                       const MaterialRelief& model);
 +void SetWallReliefDraw(bool enabled);
-+void SetTerrainReliefDraw(uint32_t layerMask, bool singlePass = false);
++void SetTerrainReliefDraw(uint32_t layerMask, bool singlePass = false, bool terrain = false);
 +void SetGrassReliefDraw(bool enabled);
 +struct CanopyLighting {
 +    float light[4] = {};
@@ -7677,7 +7699,7 @@ index 99cfc3f..8f86abc 100644
  // While on, the engine's draws write depth whatever their own state says (Lumenveil turns it on through the liquid
  // pass, which the client draws without depth writes, so the water surface is in the depth the passes read).
  void ForceDepthWrite(bool on);
-@@ -174,6 +376,7 @@ bool DepthWriteForced();
+@@ -174,6 +377,7 @@ bool DepthWriteForced();
  
  // The active backend's device, or null when it has none (or it is not up yet).
  Device* Get();
@@ -10870,10 +10892,10 @@ index c2e877f..9182776 100644
      g_theGxDevicePtr->XformSetProjection(projection);
      g_theGxDevicePtr->XformSetView(view);
 diff --git a/WoW/Source/WorldClient/CMakeLists.txt b/WoW/Source/WorldClient/CMakeLists.txt
-index e92fb9f..b8e9bb4 100644
+index e92fb9f..090669c 100644
 --- a/WoW/Source/WorldClient/CMakeLists.txt
 +++ b/WoW/Source/WorldClient/CMakeLists.txt
-@@ -13,3 +13,185 @@ target_link_libraries(WorldClient
+@@ -13,3 +13,194 @@ target_link_libraries(WorldClient
      PRIVATE
          Extension
  )
@@ -11031,6 +11053,15 @@ index e92fb9f..b8e9bb4 100644
 +            "${NORTHLIGHT_SOURCE_DIR}/scripts/integrations/wowdecomp/shaders/TideglassSeabed.vert"
 +            "${NORTHLIGHT_SOURCE_DIR}/scripts/integrations/wowdecomp/shaders/TideglassSeabed.frag"
 +            "${NORTHLIGHT_SOURCE_DIR}/scripts/integrations/wowdecomp/shaders/TideglassSeabedPrepare.frag"
++            "${NORTHLIGHT_SOURCE_DIR}/scripts/integrations/wowdecomp/shaders/NativeShoreSwash.hlsl"
++            "${NORTHLIGHT_SOURCE_DIR}/src/water/tideglass_shore_swash.hlsli"
++            "${NORTHLIGHT_SOURCE_DIR}/scripts/shaders/d3d11_shader_sources.py"
++            "${NORTHLIGHT_TIDEGLASS_SHADER_DIR}/shaders/water_common.hlsli"
++            "${NORTHLIGHT_TIDEGLASS_SHADER_DIR}/shaders/water_palette.hlsli"
++            "${NORTHLIGHT_TIDEGLASS_SHADER_DIR}/shaders/common.hlsli"
++            "${NORTHLIGHT_TIDEGLASS_SHADER_DIR}/shaders/water_registers.hlsli"
++            "${NORTHLIGHT_TIDEGLASS_SHADER_DIR}/shaders/reflection_common.hlsli"
++            "${NORTHLIGHT_TIDEGLASS_SHADER_DIR}/shaders/rain_rings.hlsli"
 +            "${NORTHLIGHT_TIDEGLASS_SHADER_DIR}/generated/ps_slime_deferred.h"
 +            "${NORTHLIGHT_TIDEGLASS_SHADER_DIR}/generated/ps_noise_lattice.h"
 +            "${NORTHLIGHT_TIDEGLASS_SHADER_DIR}/generated/ps_lava_bake_cells.h"
@@ -11873,7 +11904,7 @@ index 9567ebe..637db5a 100644
      bool QueryLighting(uint32_t groupNum, const C3Segment& seg, CImVector* color, uint8_t* flag);
      static TSList<CMapObj, TSGetExplicitLink<CMapObj> > s_asyncLoadQueue;
 diff --git a/WoW/Source/WorldClient/MapRenderChunk.cpp b/WoW/Source/WorldClient/MapRenderChunk.cpp
-index c0ac606..0319347 100644
+index c0ac606..fc8e245 100644
 --- a/WoW/Source/WorldClient/MapRenderChunk.cpp
 +++ b/WoW/Source/WorldClient/MapRenderChunk.cpp
 @@ -25,6 +25,12 @@
@@ -12014,7 +12045,7 @@ index c0ac606..0319347 100644
 +
 +void DrawTerrainMaterial(CGxBatch& batch, uint32_t layers, bool singlePass = false) {
 +#ifdef WOWDECOMP_NORTHLIGHT
-+    GxEffects::SetTerrainReliefDraw(layers, singlePass);
++    GxEffects::SetTerrainReliefDraw(layers, singlePass, true);
 +#else
 +    (void)layers;
 +#endif
@@ -16617,10 +16648,10 @@ index 0000000..dc6c618
 +}
 diff --git a/WoW/Source/WorldClient/Northlight/VulkanEffects.cpp b/WoW/Source/WorldClient/Northlight/VulkanEffects.cpp
 new file mode 100644
-index 0000000..474216c
+index 0000000..9602804
 --- /dev/null
 +++ b/WoW/Source/WorldClient/Northlight/VulkanEffects.cpp
-@@ -0,0 +1,6599 @@
+@@ -0,0 +1,6696 @@
 +#ifdef WOWDECOMP_NORTHLIGHT
 +#include "color_transfer.h"
 +#include "benchmark_present_windows.h"
@@ -16818,6 +16849,7 @@ index 0000000..474216c
 +    NORTHLIGHT_MODULE(TideglassObserveAir), NORTHLIGHT_MODULE(TideglassSkyMemory), NORTHLIGHT_MODULE(TideglassSkyMemoryExtend),
 +    NORTHLIGHT_MODULE(TideglassWaterMoments), NORTHLIGHT_MODULE(TideglassWaterMomentsFine),
 +    NORTHLIGHT_MODULE(TideglassSurfaceMomentsCompute),
++    NORTHLIGHT_MODULE(TideglassShoreSwash),
 +#endif
 +#ifdef NORTHLIGHT_TIDEGLASS_SKY_GRADIENT
 +    NORTHLIGHT_MODULE(TideglassSkyGradient),
@@ -16854,6 +16886,7 @@ index 0000000..474216c
 +                 ApplyWaterFine, ApplySlimeFine, ShowSlimeReflection, ApplyWaterLamps, ApplySlimeUnderwaterScenery, ObserveAir,
 +                 RememberWaterSky, ExtendWaterSky,
 +                 ApplyWaterMoments, ApplyWaterMomentsFine, BuildSurfaceMoments,
++                 ApplyShoreSwash,
 +#endif
 +#ifdef NORTHLIGHT_TIDEGLASS_SKY_GRADIENT
 +                 BakeWaterSky, SampleRegionalWaterFog, SampleAtmosphereWaterFog,
@@ -16966,6 +16999,7 @@ index 0000000..474216c
 +    NorthlightTideglassX64::ReflectionLevels levels[2];
 +    unsigned banks = 0;
 +    bool pendingSlime = false, shadedMagma = false;
++    GxEffects::Texture* shoreDepth = nullptr; // Borrows opaqueDepth or this frame's world depth.
 +};
 +constexpr unsigned slimeSceneDepthSlot = 10; // A free sampler in both deferred slime programs.
 +
@@ -17068,6 +17102,8 @@ index 0000000..474216c
 +    GxEffects::Texture* rippleZero = nullptr;
 +    NorthlightVulkan::Seabed seabed;
 +    unsigned seabedFrame = 0;
++    bool shoreReceivers = false, shoreDryDrawn = false;
++    float shoreTime = -1.0f;
 +    GxEffects::Texture* lensParticles = nullptr;
 +    GxEffects::Texture* frostArt = nullptr;
 +    GxEffects::Texture* snowArt = nullptr;
@@ -19289,6 +19325,11 @@ index 0000000..474216c
 +    return banks & enabled;
 +}
 +
++bool ShoreSwashEnabled() {
++    // ConfigFile::WaterStyle forwards the ordinary water strength unchanged.
++    return waterQuality.shoreWaves > 0.0f && waterQuality.waveStrength > 0.0001f;
++}
++
 +bool LiquidPatterns(GxEffects::Device& device) {
 +    if (state.liquidPatternsReady) return true;
 +    constexpr uint32_t period = 289;
@@ -19818,6 +19859,46 @@ index 0000000..474216c
 +    return device->Draw(pass);
 +}
 +
++#ifdef NORTHLIGHT_TIDEGLASS_020
++void DrawShoreSwash(GxEffects::Device& device, GxEffects::Texture* terrainDepth,
++                    const GxEffects::Pass& pass, const float (&constants)[96][4], bool restorePuddles = false) {
++    if (!terrainDepth || !state.seabed.swashReady || !ShoreSwashEnabled()) return;
++    auto shore = pass;
++    shore.program = Program(device, ApplyShoreSwash);
++    if (!shore.program) return;
++    // The ripple and seabed grids may be centred on different cells. Keep the
++    // water uniforms intact for fog, diagnostics and the following slime pass.
++    float rows[96][4];
++    std::memcpy(rows, constants, sizeof(rows));
++    rows[WATER_SLOT_cRippleArea][0] = state.seabed.origin[0];
++    rows[WATER_SLOT_cRippleArea][1] = state.seabed.origin[1];
++    rows[WATER_SLOT_cRippleArea][2] = 1.0f / NorthlightVulkan::seabedArea;
++    rows[WATER_SLOT_cRippleGrid][0] = 1.0f / (4 * NorthlightVulkan::seabedCells);
++    rows[WATER_SLOT_cRippleGrid][1] = NorthlightVulkan::seabedCellSize / 4;
++    std::memset(rows + 80, 0, sizeof(rows[0]) * NorthlightVulkanNativeReceivers::RegisterRows);
++    GxEffects::CopyNativeReceivers(rows + 80);
++    // Puddles and both liquid flushes must agree even at a wave phase wrap.
++    auto& waves = rows[WATER_SLOT_cWaterTimeWavesFoamClarity];
++    if (state.shoreTime < 0.0f) state.shoreTime = waves[0];
++    waves[0] = state.shoreTime;
++    waves[1] = waterQuality.waveStrength;
++    waves[2] = waterQuality.foamStrength;
++    rows[89][0] = !restorePuddles && state.shoreDryDrawn ? 1.0f : 0.0f;
++    rows[89][1] = restorePuddles ? 1.0f : 0.0f;
++    shore.constants = rows;
++    shore.textures[WATER_SLOT_sSeabed] = {state.seabed.heights, nullptr, true};
++    shore.textures[WATER_SLOT_sShore].texture = state.seabed.shore;
++    shore.textures[10].texture = terrainDepth;
++    shore.textures[10].stencil = true;
++    shore.textures[11].texture = terrainDepth;
++    shore.textures[WATER_SLOT_sNoiseLattice].texture = state.liquidNoise;
++    shore.textures[WATER_SLOT_sFoamPoints].texture = state.liquidFoam;
++    shore.writeMask = 0x7;
++    shore.blend = GxEffects::Blend::Premultiplied;
++    if (device.Draw(shore) && !restorePuddles) state.shoreDryDrawn = true;
++}
++#endif
++
 +bool DrawPuddles(bool submerged, bool depthReady) {
 +    if (!EffectsEnabled() || !waterHostEnabled || !waterQuality.enable) return false;
 +    static int32_t map = -1;
@@ -19843,7 +19924,15 @@ index 0000000..474216c
 +
 +    GxEffects::Pass pass;
 +    pass.program = Program(*device, ApplyPuddles);
-+    if (!pass.program || !CopyWorld(*device, depthReady)) return false;
++    bool swash = false;
++#ifdef NORTHLIGHT_TIDEGLASS_020
++    swash = ShoreSwashEnabled() && state.seabed.swashReady && GxEffects::ShoreTerrainMarked() &&
++            !waterQuality.refractionDebug && LiquidPatterns(*device);
++#ifdef NORTHLIGHT_TIDEGLASS_020_CONFIG
++    swash = swash && !waterQuality.reflectionView && !waterQuality.reflectionDebug && !waterQuality.seabedDebug;
++#endif
++#endif
++    if (!pass.program || !CopyWorld(*device, depthReady, swash)) return false;
 +    TideglassLight(constants);
 +    TideglassSkyPalette(constants);
 +    constexpr unsigned puddleRow = 42, groundRow = 43; // Tideglass puddle shader registers.
@@ -19865,7 +19954,15 @@ index 0000000..474216c
 +    pass.writeMask = 0x7;
 +    BindRainRings(*device, pass, constants);
 +    GxEffects::CaptureDiagnostic(Diagnostic::Weather, "tideglass-puddles-before", state.scene);
-+    if (device->Draw(pass)) GxEffects::CaptureDiagnosticScene(Diagnostic::Weather, "tideglass-puddles-after");
++    if (device->Draw(pass)) {
++#ifdef NORTHLIGHT_TIDEGLASS_020
++        // Preserve the original translated puddle shader inland. Restore its
++        // pre-rain colour only on marked sand reached by this frame's wave.
++        if (swash && state.receiverStencil)
++            DrawShoreSwash(*device, state.depth, pass, constants, true);
++#endif
++        GxEffects::CaptureDiagnosticScene(Diagnostic::Weather, "tideglass-puddles-after");
++    }
 +    return true;
 +}
 +
@@ -21409,7 +21506,12 @@ index 0000000..474216c
 +    const bool nativeLights = inspection == WorldView::SceneView && local && quality.equipmentLights;
 +    const bool authored = probe || sunlight || frameNightWeight > 0.0f || material || skinnedNormals || reliefNormals || nativeLights;
 +    const bool captureAOActors = inspection == WorldView::SceneView && AOActorEnabled();
-+    if (!authored && !captureAOActors) return false;
++    bool shore = false;
++#ifdef NORTHLIGHT_TIDEGLASS_020
++    shore = state.seabed.swashReady && state.seabedFrame + 1 == celestialFrame && DayNight::GetInfo()->m_showSky &&
++            ShoreSwashEnabled() && EnabledLiquidSurfaces(0x3u);
++#endif
++    if (!authored && !captureAOActors && !shore) return false;
 +    const auto& light = DayNight::GetInfo()->m_light1;
 +    constexpr float channel = 1.0f / 255.0f;
 +    const float ambient[] = {light.m_ambient.r * channel, light.m_ambient.g * channel, light.m_ambient.b * channel};
@@ -21432,7 +21534,7 @@ index 0000000..474216c
 +                          inverse.c0, inverse.c1, inverse.c2, 0.0f};
 +    const float sun[] = {-light.m_dir.x, -light.m_dir.y, -light.m_dir.z};
 +    NorthlightNativeClient::beginVulkanReceiverLight(authored ? CMap::mapName : nullptr, ambient, direct, axes, sun);
-+    GxEffects::SetSurfaceWeatherCapture(material);
++    GxEffects::SetSurfaceWeatherCapture(material, shore);
 +    return true;
 +}
 +
@@ -21628,6 +21730,19 @@ index 0000000..474216c
 +    const bool localGlow = outdoorFog && localRequested && lightingDevice &&
 +        DrawLocalFog(*lightingDevice, map, direct, importedDraw.drawn, depthReady);
 +    state.hdrDepthReady = depthReady || localGlow;
++#ifdef NORTHLIGHT_TIDEGLASS_020
++    // Transparent liquids are drawn after EndReceiverStencil. Retain the world
++    // snapshot now and check its depth against their own pre-liquid capture.
++    if (!submerged && ShoreSwashEnabled() && GxEffects::ShoreTerrainMarked()) {
++        state.shoreReceivers = state.receiverStencil;
++        if (!state.shoreReceivers) {
++            if (auto* device = Prepare()) {
++                if (!state.depth) state.depth = device->CreateTexture(state.width, state.height, GxEffects::Format::Depth, false);
++                state.shoreReceivers = state.depth && device->CopyDepthAndReceiverStencil(state.depth);
++            }
++        }
++    }
++#endif
 +    Status(localFogStatus, "local fog", localGlow ? "lamp glow active" : "inactive");
 +    GxEffects::CaptureDiagnosticScene(Diagnostic::Fog, "fog-after-composite");
 +    if (state.spellFogReady)
@@ -22051,6 +22166,8 @@ index 0000000..474216c
 +    glareHazeBand = 0.0f;
 +    state.underwaterBank = -1;
 +    state.liquid.banks = state.previousSlime.banks = 0;
++    state.shoreReceivers = state.shoreDryDrawn = false;
++    state.shoreTime = -1.0f;
 +    state.liquid.shadedMagma = state.previousSlime.shadedMagma = false;
 +    tideglassLiquidSeen = false;
 +    state.liquid.pendingSlime = state.previousSlime.pendingSlime = false;
@@ -22108,8 +22225,17 @@ index 0000000..474216c
 +        state.liquid.background = device->CreateTexture(state.width, state.height, state.sceneFormat, false);
 +    if (!state.liquid.opaqueDepth)
 +        state.liquid.opaqueDepth = device->CreateTexture(state.width, state.height, GxEffects::Format::Depth, false);
-+    return state.liquid.mask && state.liquid.background && state.liquid.opaqueDepth &&
-+           device->CopyDepth(state.liquid.opaqueDepth) && device->CopyColor(state.liquid.background);
++    if (!state.liquid.mask || !state.liquid.background || !state.liquid.opaqueDepth) return false;
++    state.liquid.shoreDepth = nullptr;
++    const bool swash = (surfaces & 0x3u) && ShoreSwashEnabled();
++    if (swash && opaque && GxEffects::ShoreTerrainMarked() &&
++        device->CopyDepthAndReceiverStencil(state.liquid.opaqueDepth)) {
++        state.liquid.shoreDepth = state.liquid.opaqueDepth;
++    } else {
++        if (!device->CopyDepth(state.liquid.opaqueDepth)) return false;
++        if (swash && !opaque && state.shoreReceivers) state.liquid.shoreDepth = state.depth;
++    }
++    return device->CopyColor(state.liquid.background);
 +}
 +
 +bool NorthlightVulkan::BeginLiquidMask() {
@@ -22409,6 +22535,8 @@ index 0000000..474216c
 +#ifdef NORTHLIGHT_TIDEGLASS_020
 +                state.airSky.shadedSurface = true;
 +                if (!inspecting && config.fineHighlights && config.specular > 0.0f) DrawWaterLamps(*device, water, constants);
++                if (!inspecting && !cameraPlane && day.m_showSky && ShoreSwashEnabled())
++                    DrawShoreSwash(*device, capture.shoreDepth, pass, constants);
 +                if (constants[WATER_SLOT_cSkyLayout][0] < 1.5f && water.textures[WATER_SLOT_sRememberedSky].texture)
 +                    GxEffects::CaptureDiagnostic(Diagnostic::Weather, "tideglass-sky-memory",
 +                                                 water.textures[WATER_SLOT_sRememberedSky].texture);
@@ -28795,12 +28923,13 @@ index 0000000..0318cea
 +}
 diff --git a/WoW/Source/WorldClient/Northlight/VulkanSeabed.cpp b/WoW/Source/WorldClient/Northlight/VulkanSeabed.cpp
 new file mode 100644
-index 0000000..acef17b
+index 0000000..78f70cf
 --- /dev/null
 +++ b/WoW/Source/WorldClient/Northlight/VulkanSeabed.cpp
-@@ -0,0 +1,251 @@
+@@ -0,0 +1,267 @@
 +#ifdef WOWDECOMP_NORTHLIGHT
 +#include "WoW/Source/WorldClient/Northlight/VulkanSeabed.h"
++#include "tideglass_shore_limits.h"
 +
 +#include <algorithm>
 +#include <array>
@@ -28875,12 +29004,13 @@ index 0000000..acef17b
 +    constexpr uint32_t terrain = 0x100;
 +    constexpr uint32_t liquid = 0x30000;
 +    static std::vector<C3Vector> facets(maxTriangles * 3);
++    static std::vector<uint64_t> owners(maxTriangles);
 +    static std::vector<std::array<float, 4>> texels(maxTriangles * 3);
 +    unsigned vertices = 0;
 +    const auto gather = [&](uint32_t flags) {
 +        uint32_t status = 0;
 +        const unsigned triangles = World::GatherCollisionTriangles(box, facets.data(), maxTriangles - vertices / 3,
-+                                                                   nullptr, flags, &status);
++                                                                   flags == liquid ? owners.data() : nullptr, flags, &status);
 +        state.incomplete |= status != 0;
 +        for (unsigned i = 0; i < triangles * 3; i += 3) {
 +            const auto& a = facets[i + 0];
@@ -28888,8 +29018,11 @@ index 0000000..acef17b
 +            const auto& c = facets[i + 2];
 +            const float facing = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
 +            if (!(facing > 1e-6f)) continue;
++            // Non-zero facet owners are WMO liquids. Retain them in the measured
++            // heights and caustics, but exclude them from shoreline propagation.
++            const float kind = flags == terrain ? 0.0f : flags != liquid ? 2.0f : owners[i / 3] ? 3.0f : 1.0f;
 +            for (const auto* p : {&a, &b, &c})
-+                texels[vertices++] = {p->x, p->y, p->z, flags == terrain ? 0.0f : (flags == liquid ? 1.0f : 2.0f)};
++                texels[vertices++] = {p->x, p->y, p->z, kind};
 +        }
 +    };
 +    gather(terrain);
@@ -28928,11 +29061,17 @@ index 0000000..acef17b
 +}
 +
 +bool BuildStep(GxEffects::Device& device, const GxEffects::Program& program) {
-+    enum { WetSeeds, Spread, Pack, DrySeeds, Distance, Smooth };
++    using namespace NorthlightTideglass;
++    enum { WetSeeds, Spread, Pack, DrySeeds, Distance, Smooth, SwashSpread, SwashResolve };
 +    const unsigned step = state.stage - tileCount;
 +    constexpr unsigned heightSpreadEnd = 9; // initial seeds, then 128 ... 1
 +    constexpr unsigned drySeedsStep = heightSpreadEnd + 1;
 +    constexpr unsigned drySpreadEnd = 17; // dry seeds, then 16 ... 1 and a one-cell refinement
++    // One 8-neighbour expansion per cell, plus a pass to reject mismatched heights.
++    constexpr unsigned swashSteps = 5;
++    static_assert(swashSteps * NorthlightVulkan::seabedCellSize == kShoreSwashMaxDistance);
++    const bool swash = state.wet && state.staging.waterReady && !state.incomplete;
++    const unsigned last = drySpreadEnd + 2 + (swash ? swashSteps + 1 : 0);
 +    int mode;
 +    unsigned stride = 0;
 +    GxEffects::Texture* from = nullptr;
@@ -28956,21 +29095,27 @@ index 0000000..acef17b
 +        from = state.seeds[state.seedIndex];
 +        to = state.staging.shore;
 +    } else {
-+        mode = Smooth;
-+        from = step == drySpreadEnd + 1 ? state.staging.shore : state.shoreScratch;
-+        to = step == drySpreadEnd + 1 ? state.shoreScratch : state.staging.shore;
++        stride = step - drySpreadEnd;
++        mode = stride <= 2 ? Smooth : step == last ? SwashResolve : SwashSpread;
++        from = stride % 2 ? state.staging.shore : state.shoreScratch;
++        to = stride % 2 ? state.shoreScratch : state.staging.shore;
 +    }
-+    const float rows[1][4] = {{static_cast<float>(mode), static_cast<float>(stride), state.wet ? 1.0f : 0.0f, 0.0f}};
++    const float rows[2][4] = {
++        {static_cast<float>(mode), static_cast<float>(stride), state.wet ? 1.0f : 0.0f, state.pending.z * tileSpan + 400.0f},
++        {swash ? kShoreSwashMaxDistance : 0.0f, kShoreSwashBarrierHeight, kShoreSwashMaxSourceSlope, kShoreSwashMaxSourceMismatch}
++    };
 +    GxEffects::Pass pass;
 +    pass.target = to;
 +    pass.program = &program;
 +    pass.constants = rows;
-+    pass.constantRows = 1;
++    pass.constantRows = std::size(rows);
 +    pass.textures[0].texture = from;
 +    pass.textures[1].texture = state.raw;
++    if (mode == Distance && swash) pass.textures[3].texture = state.staging.waterOnly;
 +    if (mode == DrySeeds) pass.textures[2].texture = state.staging.heights;
 +    if (!device.Draw(pass)) return false;
-+    if (step == drySpreadEnd + 2) {
++    if (step == last) {
++        state.staging.swashReady = swash;
 +        state.staging.wet = state.wet;
 +        std::swap(state.staging, state.current);
 +        state.resident = state.pending;
@@ -29003,21 +29148,20 @@ index 0000000..acef17b
 +            (!(desired == state.pending) || !state.retry || now - state.finished >= 2000) &&
 +            device.CanBlend(GxEffects::Format::RGBA32F)) {
 +            using Format = GxEffects::Format;
-+            for (auto** texture : {&state.raw, &state.seeds[0], &state.seeds[1], &state.staging.heights})
++            for (auto** texture : {&state.raw, &state.seeds[0], &state.seeds[1], &state.staging.heights,
++                                   &state.staging.shore, &state.shoreScratch})
 +                if (!*texture) *texture = device.CreateTexture(cells, cells, Format::RGBA32F, true);
-+            for (auto** texture : {&state.staging.shore, &state.shoreScratch})
-+                if (!*texture) *texture = device.CreateTexture(cells, cells, Format::RG32F, true);
 +            state.pending = desired;
 +            state.stage = state.seedIndex = 0;
 +            state.incomplete = state.wet = false;
 +            state.staging.origin[0] = desired.x * tileSpan - 0.5f * seabedArea;
 +            state.staging.origin[1] = desired.y * tileSpan - 0.5f * seabedArea;
-+            const float rows[1][4] = {{-1.0f, 0.0f, 0.0f, 0.0f}};
++            const float rows[2][4] = {{-1.0f, 0.0f, 0.0f, 0.0f}};
 +            GxEffects::Pass clear;
 +            clear.target = state.raw;
 +            clear.program = prepare;
 +            clear.constants = rows;
-+            clear.constantRows = 1;
++            clear.constantRows = std::size(rows);
 +            state.building = state.raw && state.seeds[0] && state.seeds[1] && state.staging.heights &&
 +                state.staging.shore && state.shoreScratch && device.Draw(clear);
 +            if (!state.staging.waterOnly) state.staging.waterOnly = device.CreateTexture(cells, cells, Format::RGBA32F, true);
@@ -29052,10 +29196,10 @@ index 0000000..acef17b
 +#endif
 diff --git a/WoW/Source/WorldClient/Northlight/VulkanSeabed.h b/WoW/Source/WorldClient/Northlight/VulkanSeabed.h
 new file mode 100644
-index 0000000..b59449a
+index 0000000..5db772d
 --- /dev/null
 +++ b/WoW/Source/WorldClient/Northlight/VulkanSeabed.h
-@@ -0,0 +1,23 @@
+@@ -0,0 +1,24 @@
 +#pragma once
 +
 +namespace GxEffects { class Device; struct Program; struct Texture; }
@@ -29073,6 +29217,7 @@ index 0000000..b59449a
 +    GxEffects::Texture* shore = nullptr;
 +    float origin[2] = {};
 +    bool wet = false;
++    bool swashReady = false;
 +};
 +
 +Seabed AcquireSeabed(GxEffects::Device& device, const GxEffects::Program* vertex,

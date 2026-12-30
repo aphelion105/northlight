@@ -58,6 +58,24 @@ def effect_glsl(binary, emitter, pixel_constant_rows, *, vertex_inputs=None):
     return source
 
 
+def shore_swash_source(tideglass, scratch):
+    """Use the shared wave model with the native GxEffects descriptor layout."""
+    from d3d11_shader_sources import materialize
+
+    inputs = ("water_common.hlsli", "water_palette.hlsli", "common.hlsli", "water_registers.hlsli",
+              "reflection_common.hlsli", "rain_rings.hlsli")
+    materialize((tideglass / "shaders" / name for name in inputs), scratch)
+    for name in inputs:
+        path = scratch / name
+        data = path.read_text(encoding="utf-8").replace("cbuffer NorthlightRegisters : register(b0)",
+                                                       "[[vk::binding(16, 0)]] cbuffer NorthlightRegisters")
+        data = re.sub(r"sampler2D (\w+)\s*:\s*register\(s(\d+)\);", r"[[vk::binding(\2, 0)]] sampler2D \1;", data)
+        path.write_text(data, encoding="utf-8")
+    model = Path(__file__).resolve().parents[3] / "src" / "water" / "tideglass_shore_swash.hlsli"
+    (scratch / model.name).write_bytes(model.read_bytes())
+    return (Path(__file__).resolve().parent / "shaders" / "NativeShoreSwash.hlsl").read_text(encoding="utf-8")
+
+
 def build(args):
     sys.path.insert(0, str(args.wowdecomp / "Tools" / "VulkanShaders"))
     from bls import dx9ir
@@ -842,14 +860,17 @@ void main()""", 1).replace("void main()\n{", """void main()
         lines.extend(("#define NORTHLIGHT_TIDEGLASS_SKY_GRADIENT 1", ""))
     with tempfile.TemporaryDirectory(dir=args.output.parent) as scratch:
         scratch = Path(scratch)
+        if tideglass_020:
+            sources["TideglassShoreSwash"] = shore_swash_source(tideglass, scratch)
         for name, source in sources.items():
             stage = ".comp" if name.endswith("Compute") else ".vert" if name.endswith("Vertex") else ".frag"
             glsl = scratch / (name + stage)
             spirv = scratch / (name + ".spv")
             glsl.write_text(source, encoding="utf-8")
+            hlsl = ["-D", "--hlsl-dx9-compatible", "-e", "main"] if name == "TideglassShoreSwash" else []
             subprocess.run([
                 str(args.glslang), "-V", "-Os", "--target-env", "vulkan1.0", "--spirv-val",
-                "-I" + str(shader_root), str(glsl), "-o", str(spirv),
+                *hlsl, "-I" + str(shader_root), str(glsl), "-o", str(spirv),
             ], check=True)
             code = spirv.read_bytes()
             if len(code) % 4 or code[:4] != b"\x03\x02\x23\x07":

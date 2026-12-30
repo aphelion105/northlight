@@ -141,8 +141,10 @@ bool changed(unsigned mode){
     return clear&&fresh;
 }
 bool linkedProbeCases();
+#include "linked_shore_cases.inl"
 int main(){
     waitCases();
+    linkedShore::test();
     bool passed=linkedProbeCases();
     for(unsigned i=0;i<5;++i)passed&=changed(i);
     return passed?0:1;

@@ -136,6 +136,7 @@
         bool underwaterShadows=false,bedShadows=false;
         std::function<void(const WaterHostCausticResources*)> finishSurface;
         WaterHostCausticResources bounce{};
+        WaterHostShoreMasks shoreMasks{};
         const WaterHostCausticResources* sdrShadows=nullptr;
         std::function<void(const WaterHostCausticResources*)> finishHdrWater;
         IDirect3DTexture9 *liquidMask=nullptr,*liquidForeground=nullptr;
@@ -178,6 +179,8 @@
                 liquidMask=cooperativeWater.Liquid()?tideglassCoverage(waterMask):nullptr;
                 const bool keepRain=!rainColorTex&&cooperativeWater.HasSurface()&&snapshotTideglassRain(saved.targets[0],rainMaskTex);
                 if(liquidMask){
+                    shoreMasks={aoActorOn?aoActorMask->textureForDepth(worldDepth):nullptr,
+                                coverage,rainMaskTex,uint32_t(effectCoverage.hasEmission())};
                     if(tideglassOverlayDrawn){
                         liquidForeground=tideglassBaselineTarget==saved.targets[0]?tideglassBaseline:coverage;
                         // Reuse the existing scene target and rain copy. A lit
@@ -202,11 +205,11 @@
                         world->directionalShadowWork()&&cooperativeWater.HasCausticDetail()&&
                         !cooperativeWater.WantsUnderwaterShadows();
                     cooperativeWater.Composite(depthTex,liquidMask,worldDepth,nearZ,farZ,worldMinDepth,worldMaxDepth,
-                                               false,nullptr,nullptr,false,waterNameStencil,surfaceFog,diffuse?&waterDiffuse:nullptr,bedShadows);
+                                               false,nullptr,nullptr,false,waterNameStencil,surfaceFog,diffuse?&waterDiffuse:nullptr,bedShadows,&shoreMasks);
                     if(bedShadows&&!northlightWaterSettings.CompositeAfterEffects()){
                         finishSurface=[&,waterNameStencil,keepRain,diffuse](const WaterHostCausticResources* shadows){
                             cooperativeWater.WorldDone(worldDepth,saved.targets[0],depthTex,&saved.viewport,
-                                                       waterNameStencil,shadows,true,diffuse?&waterDiffuse:nullptr);
+                                                       waterNameStencil,shadows,true,diffuse?&waterDiffuse:nullptr,&shoreMasks);
                             WaterHostSurfaceStatus result{};
                             liquidShaded=cooperativeWater.SurfaceStatus(result)&&result.outcome==WaterHostSurfaceShaded;
                             if(!liquidShaded)return;
@@ -274,7 +277,7 @@
                             }
                         }
 #endif
-                        hdrWaterFinalized=cooperativeWater.WorldDone(worldDepth,saved.targets[0],depthTex,&saved.viewport,waterNameStencil,shadows);
+                        hdrWaterFinalized=cooperativeWater.WorldDone(worldDepth,saved.targets[0],depthTex,&saved.viewport,waterNameStencil,shadows,false,nullptr,&shoreMasks);
                         // A shaded water surface only occludes its own pixels via hdrDecodeDepth.
                         // Suppress the whole sky only for a full underwater draw or an unknown outcome.
                         if(hdrWaterFinalized&&hdrSkyValid){
@@ -574,7 +577,7 @@
             const DWORD waterNameStencil=maskOn?NorthlightNameStencil::kBit:0;
             const bool deferredLayers=liquidMask&&!liquidShaded&&(rainMaskTex||liquidForeground);
             const bool keepRain=deferredLayers&&!rainColorTex&&snapshotTideglassRain(outputTarget,rainMaskTex);
-            const bool tideglassDrawn=cooperativeWater.WorldDone(worldDepth,outputTarget,depthTex,&saved.viewport,waterNameStencil,sdrShadows);
+            const bool tideglassDrawn=cooperativeWater.WorldDone(worldDepth,outputTarget,depthTex,&saved.viewport,waterNameStencil,sdrShadows,false,nullptr,&shoreMasks);
             waterFinalDraw=tideglassDrawn;
             WaterHostSurfaceStatus status{};
             if(deferredLayers&&cooperativeWater.SurfaceStatus(status)&&status.outcome==WaterHostSurfaceShaded){
