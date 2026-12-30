@@ -1,33 +1,67 @@
-// Visibility Bitmask Ambient Occlusion (VBAO / SSAOVB) for x64 Vulkan (SPIR-V) and D3D11 (ps_5_0).
+// Visibility Bitmask Ambient Occlusion (VBAO / SSAOVB), shared by all renderers.
 // Based on Therrien et al., "Screen Space Indirect Lighting with Visibility Bitmask" (CDRIN).
-// Kept separate from effects.hlsl so D3D9 ps_3_0 shader sources and bytecode hashes stay unchanged.
 #include "effects.hlsl"
 
-#define VBAO_SECTOR_COUNT 32u
+#define VBAO_SECTOR_COUNT 32
 
-uint VBAOUpdateSectors(float u0, float u1, uint bitmask)
+#ifdef NORTHLIGHT_VBAO_SM3
+// ps_3_0 has neither integer bitwise operations nor popcount. Represent each
+// bit by a 0/1 lane. Test doubled sector centres against rounded edges:
+// lo <= i < hi iff |2*i + 1 - (lo + hi)| < hi - lo. All values are exact.
+struct VBAOMask
 {
-    float uMin = saturate(min(u0, u1));
-    float uMax = saturate(max(u0, u1));
-    uint startBit = min((uint)(uMin * (float)VBAO_SECTOR_COUNT + 0.5), VBAO_SECTOR_COUNT);
-    uint endBit = min((uint)(uMax * (float)VBAO_SECTOR_COUNT + 0.5), VBAO_SECTOR_COUNT);
-    if (endBit <= startBit) return bitmask;
+    float4 lanes[VBAO_SECTOR_COUNT / 4];
+};
+
+void VBAOUnion(inout VBAOMask mask, float2 edges)
+{
+    float centre2 = edges.x + edges.y;
+    float width = abs(edges.x - edges.y);
+    [unroll] for (int i = 0; i < VBAO_SECTOR_COUNT / 4; ++i)
+    {
+        float4 centres2 = float4(1, 3, 5, 7) + 8.0 * i;
+        mask.lanes[i] = abs(centres2 - centre2) < width ? 1.0 : mask.lanes[i];
+    }
+}
+
+float VBAOCount(VBAOMask mask)
+{
+    float4 counts = 0.0;
+    [unroll] for (int i = 0; i < VBAO_SECTOR_COUNT / 4; ++i) counts += mask.lanes[i];
+    return dot(counts, 1.0);
+}
+#else
+#define VBAOMask uint
+
+void VBAOUnion(inout VBAOMask mask, float2 edges)
+{
+    uint startBit = (uint)min(edges.x, edges.y);
+    uint endBit = (uint)max(edges.x, edges.y);
+    if (endBit <= startBit) return;
     uint count = endBit - startBit;
-    uint span = count >= VBAO_SECTOR_COUNT ? 0xFFFFFFFFu : ((1u << count) - 1u);
-    return bitmask | (span << startBit);
+    uint span = 0xFFFFFFFFu >> (VBAO_SECTOR_COUNT - count);
+    mask |= span << startBit;
+}
+
+float VBAOCount(VBAOMask mask) { return (float)countbits(mask); }
+#endif
+
+void VBAOUpdateSectors(inout VBAOMask mask, float u0, float u1)
+{
+    float2 edges = floor(saturate(float2(u0, u1)) * VBAO_SECTOR_COUNT + 0.5);
+    VBAOUnion(mask, edges);
 }
 
 // Map a 3D view-space sample vector into the slice plane's cosine-weighted CDF coordinate:
 //   u = (1 + sin(theta)) / 2 in [0, 1], where theta is the angle from the projected normal.
 // Each of the 32 sectors then represents an equal 1/32 share of cosine-weighted irradiance,
 // so countbits(bitmask) / 32.0 evaluates the cosine-weighted hemisphere integral directly.
-float VBAOCosineSectorU(float3 delta, float3 pnHat, float3 pnTangent, float horizonSide)
+float2 VBAOCosineSectorU(float3 front, float3 back, float3 pnHat, float3 pnTangent, float horizonSide)
 {
-    float c = dot(delta, pnHat);
-    if (c <= 0.0) return horizonSide > 0.0 ? 1.0 : 0.0;
-    float t = dot(delta, pnTangent);
-    float sinTheta = t * rsqrt(max(c * c + t * t, 1e-12));
-    return saturate(0.5 * (1.0 + sinTheta));
+    float2 c = float2(dot(front, pnHat), dot(back, pnHat));
+    float2 t = float2(dot(front, pnTangent), dot(back, pnTangent));
+    float2 sinTheta = t * rsqrt(max(c * c + t * t, 1e-12));
+    return c <= 0.0 ? saturate(horizonSide) : saturate(0.5 * (1.0 + sinTheta));
 }
 
 float VBAOQuality(float2 uv, int quality)
@@ -80,50 +114,45 @@ float VBAOQuality(float2 uv, int quality)
         // Orthonormal tangent in the slice plane, perpendicular to pnHat.
         float3 pnTangent = cosine * tangent - sine * view;
 
-        uint bitmask = 0u;
+        VBAOMask bitmask = (VBAOMask)0;
 
-        [loop] for (int step = 0; step < steps; ++step)
+        // Visit + and - consecutively. A single loop avoids copying the mask
+        // across nested loop boundaries on ps_3_0.
+        [loop] for (int tap = 0; tap < 2 * steps; ++tap)
         {
-            float sr = ((float)step + 0.5 + 0.5 * stepJitter) * invSteps;
+            float stepIndex = floor(0.5 * (float)tap);
+            float horizonSide = 1.0 - 4.0 * frac(0.5 * (float)tap);
+            float sr = (stepIndex + 0.5 + 0.5 * stepJitter) * invSteps;
             float2 offset = direction * uvRadius * (sr * sr);
             [branch] if (any(abs(offset) > 0.51 * ImageAndClip.xy))
             {
-                float4 a = AOSample(uv + offset);
-                float4 b = AOSample(uv - offset);
-
-                [unroll] for (int side = 0; side < 2; ++side)
+                float4 q = AOSample(uv + horizonSide * offset);
+                [branch] if (q.w > 0.0)
                 {
-                    float4 q = side == 0 ? a : b;
-                    float horizonSide = side == 0 ? 1.0 : -1.0;
-                    [branch] if (q.w > 0.0)
+                    float3 delta = q.xyz - p;
+                    float dist2 = dot(delta, delta);
+                    float invDist = rsqrt(max(dist2, 1e-12));
+                    float dist = 1.0 / invDist;
+                    if (dist > 0.00001 && dot(normal, delta) > 0.08 * dist)
                     {
-                        float3 delta = q.xyz - p;
-                        float dist2 = dot(delta, delta);
-                        float invDist = rsqrt(max(dist2, 1e-12));
-                        float dist = 1.0 / invDist;
-                        if (dist > 0.00001 && dot(normal, delta) > 0.08 * dist)
+                        float weight = saturate((radius - dist) / (radius * 0.5));
+                        if (weight > 0.0)
                         {
-                            float weight = saturate((radius - dist) / (radius * 0.5));
-                            if (weight > 0.0)
-                            {
-                                // Distance-scaled virtual thickness: thin enough to let light pass behind
-                                // fences, foliage, railings, and limbs, yet thick enough to keep wall AO solid.
-                                float thickness = clamp(0.18 * radius + 0.04 * dist, 0.12, 0.65 * radius);
-                                float3 qRay = q.xyz * rsqrt(max(dot(q.xyz, q.xyz), 1e-12));
-                                float3 deltaBack = delta + qRay * thickness;
+                            // Distance-scaled virtual thickness: thin enough to let light pass behind
+                            // fences, foliage, railings, and limbs, yet thick enough to keep wall AO solid.
+                            float thickness = clamp(0.18 * radius + 0.04 * dist, 0.12, 0.65 * radius);
+                            float3 qRay = q.xyz * rsqrt(max(dot(q.xyz, q.xyz), 1e-12));
+                            float3 deltaBack = delta + qRay * thickness;
 
-                                float uFront = VBAOCosineSectorU(delta, pnHat, pnTangent, horizonSide);
-                                float uBack = VBAOCosineSectorU(deltaBack, pnHat, pnTangent, horizonSide);
-                                float uFrontWeighted = lerp(uBack, uFront, weight);
-                                bitmask = VBAOUpdateSectors(uFrontWeighted, uBack, bitmask);
-                            }
+                            float2 u = VBAOCosineSectorU(delta, deltaBack, pnHat, pnTangent, horizonSide);
+                            VBAOUpdateSectors(bitmask, lerp(u.y, u.x, weight), u.y);
                         }
                     }
                 }
             }
         }
 
-        float occluded = (float)countbits(bitmask) * (1.0 / (float)VBAO_SECTOR_COUNT);
+        float occluded = VBAOCount(bitmask) * (1.0 / (float)VBAO_SECTOR_COUNT);
         obscurance += projectedLength * occluded;
         openWeight += projectedLength;
     }
@@ -134,3 +163,6 @@ float VBAOQuality(float2 uv, int quality)
 float4 VBAOOnly(float2 uv : TEXCOORD0) : COLOR0 { return float4(0, 0, 0, VBAOQuality(uv, 0)); }
 float4 VBAOOnlyMedium(float2 uv : TEXCOORD0) : COLOR0 { return float4(0, 0, 0, VBAOQuality(uv, 1)); }
 float4 VBAOOnlyLow(float2 uv : TEXCOORD0) : COLOR0 { return float4(0, 0, 0, VBAOQuality(uv, 2)); }
+float4 VBAOContactBloom(float2 uv : TEXCOORD0) : COLOR0 { return float4(ContactBloomRgb(uv), VBAOQuality(uv, 0)); }
+float4 VBAOContactBloomMedium(float2 uv : TEXCOORD0) : COLOR0 { return float4(ContactBloomRgb(uv), VBAOQuality(uv, 1)); }
+float4 VBAOContactBloomLow(float2 uv : TEXCOORD0) : COLOR0 { return float4(ContactBloomRgb(uv), VBAOQuality(uv, 2)); }

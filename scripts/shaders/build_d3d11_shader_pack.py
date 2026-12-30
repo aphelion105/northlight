@@ -15,6 +15,7 @@ import tempfile
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import northlight_paths as fp
 from d3d11_shader_sources import materialize
+from shader_sources import VBAO_ENTRIES
 
 SOURCES = {
     'aurora': 'aurora_emission', 'auto-bump': 'auto_bump_capture', 'celestial-disc': 'celestial_disc_effects',
@@ -46,6 +47,8 @@ def programs():
             elif not group:
                 if 'Actor' in entry:
                     source = 'ao_actor'
+                elif entry in VBAO_ENTRIES:
+                    source = 'ao_vbao'
                 elif entry.startswith(('Rain', 'Tideglass')):
                     source = 'rain_mask'
                 elif entry.startswith('Water'):

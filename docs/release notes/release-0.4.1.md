@@ -13,7 +13,7 @@
 `[!]` **Already on 0.4.1?** Close WoW, download a fresh ZIP for your edition and rerun its installer. The filenames are unchanged. Keep your settings and world cache. If you build your own client, download the updated [Native Vulkan kit](#building-your-own-client).
 
 - `[A]` **[Moving shorelines](#water-and-reflections).** Waves run up a beach, retreat and leave a band of wet sand that gradually dries. Tideglass now does this on both D3D9 editions, D3D11 and both Vulkan renderers.
-- `[A]` **[Visibility bitmask ambient occlusion](#settings-and-display).** Try **VBAO** on D3D11 or the stock Vulkan layer. It is optional and keeps your preset defaults intact.
+- `[A]` **[Visibility bitmask ambient occlusion](#settings-and-display).** Try **VBAO** on any renderer to let light through gaps under railings and fences. Your preset defaults stay the same.
 - `[A]` **Water and fire.** Watch sunlight move across the bottom of a canal, the walls beside it and the underside of a bridge. Shadows and cloud cover dim the light. Under **Surfaces & water**, choose which fires, forges and lava pools produce **Heat shimmer**.
 - `[F]` **Characters and lamps.** Close-up lighting and shadows follow moving characters more closely. Rows of identical lamps keep their individual glow and shadows. On the Vulkan layer, a moving torch no longer leaves a patch of light behind its owner.
 - `[C]` **HDR.** Small bright lights and black borders have less effect on exposure. Bright skies and auroras keep more of their colour through fog and water. Translucent interface artwork blends more like the original game. The stock [Vulkan layer](#vulkan-on-the-stock-client) adds experimental scRGB output.
@@ -211,7 +211,7 @@ On renderers without a sky selector, **Continue** saves the quality preset direc
 
 On D3D9 and D3D11, a progress indicator shows shader preparation. Northlight can reuse prepared shaders on later visits. Shader preparation no longer requires a camera sweep.
 
-**VBAO** adds a sixth ambient occlusion method on D3D11 and the stock Vulkan layer. Select **VBAO** in the settings panel or use `AOMethod=5`. The menu recognises numeric overrides. With shared settings, D3D9 falls back to GTAO and Native Vulkan to SSAO. Choosing a preset still selects its original method.
+**VBAO** is the sixth ambient occlusion method on both D3D9 editions, D3D11, the Vulkan layer and Native Vulkan. Select **VBAO** in the settings panel or set `AOMethod=5`. All five renderers support High, Medium and Low. The menu recognises numeric overrides. Choosing a preset still selects its original method.
 
 The graphics presets now choose different ambient occlusion (AO) methods, lighting ranges and water reflections. The numbers below are preset defaults. You can override individual settings.
 

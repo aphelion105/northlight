@@ -215,7 +215,7 @@ Keep `Effects=1` and the individual effects enabled. To return to the regular pa
 
 ### What changes with a preset?
 
-**VBAO** is an optional [ambient occlusion method](../renderer/docs/ao-methods.md) on D3D11 and the stock Vulkan layer. Choose it in the settings panel or set `AOMethod=5`. If you share that setting, D3D9 uses GTAO and Native Vulkan uses SSAO. The preset defaults below are unchanged.
+**VBAO** is an optional [ambient occlusion method](../renderer/docs/ao-methods.md) on all five renderers. Choose it in the settings panel or set `AOMethod=5`. High, Medium and Low use the same [32-sector visibility calculation](../shaders/ao_vbao.hlsl) across renderers. The preset defaults below are unchanged.
 
 These are [shared quality defaults](../src/core/quality_settings.h) where the renderer implements the setting. Overrides and regional profiles can change the result. A preset cannot turn on a gated Vulkan family.
 

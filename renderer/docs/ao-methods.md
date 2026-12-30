@@ -18,7 +18,15 @@ AORadius=200
 | HBAOPlus / HBAO+ / 2 | D3D9 adaptation of the NVIDIA HBAO+ coarse kernel: 8 directions, 4 radial steps, normal bias, squared-distance falloff. |
 | GTAO / 3 | Cosine-weighted horizon integration, 4 slices and 4 paired steps. |
 | ASSAO / 4 | Intel ASSAO fixed-quality kernel adapted to D3D9: weighted progressive paired samples, distance falloff, halo reduction and detail AO. |
-| VBAO / SSAOVB / 5 | Cosine-weighted 32-bit Visibility Bitmask AO (Therrien et al., CDRIN) for the stock x64 Vulkan layer (SPIR-V) and D3D11 (`ps_5_0`), 4x6 / 3x5 / 2x4 slices x paired steps with finite distance-scaled thickness. Falls back to GTAO on D3D9 `ps_3_0` and SSAO on the source-linked Vulkan renderer. |
+| VBAO / SSAOVB / 5 | Visibility Bitmask AO (Therrien et al., CDRIN). Each slice has 32 cosine-weighted sectors. Finite thickness lets light pass behind thin objects. |
+
+Both D3D9 builds, D3D11 and both Vulkan paths compile [the same VBAO
+shader](../../shaders/ao_vbao.hlsl). Each sample covers a range of sectors.
+Overlapping ranges count only once. D3D11 and Vulkan use one 32-bit integer.
+Shader Model 3.0 lacks bitwise operations, so D3D9 stores the same 32 flags in
+eight four-component vectors. The sampling pattern, rounding, thickness and
+visibility calculation are shared. Both D3D9 passes fit the 512-instruction
+limit (457 slots for AO alone, 482 with bloom).
 
 Names are case insensitive. Invalid values retain the previous value and produce a
 QUALITY warning. `AOStrength` is 0..200 percent; 100 preserves the existing
@@ -105,13 +113,13 @@ twice can produce a tiny delta under fused arithmetic, whose normalization cause
 false darkening on distant terrain. A D24 grazing regression reproduced this on
 DXVK 3 before the fix and passes on both packaged backends afterward.
 
-`tests/test_ao_quality.py` runs all five methods at all three qualities: 183 cases
-per quality, exact SDR/HDR AO equality and preservation of fallback RGB. GTAO and
+`tests/test_ao_quality.py` runs all six methods at all three qualities. The 219 cases
+per quality check SDR/HDR AO equality and preservation of fallback RGB. GTAO and
 ASSAO each have 48 grazing-plane/convex/concave cases per quality. ASSAO additionally
 has 1,152 comparisons per quality covering odd/even dimensions, FP16/FP32,
 0/2/4/8x MSAA, two depth partitions including nonzero MinZ, and radii 0.1/2/10yd.
 The test checks compiled loop budgets and the approved High payload hashes.
-Settings and shader/resource lifetime tests cover all five methods and live switches.
+Settings and shader/resource lifetime tests cover all six methods and live switches.
 
 ## Visual regression lab
 

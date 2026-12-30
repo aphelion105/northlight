@@ -9,7 +9,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import northlight_paths as fp
-from scripts.shaders.shader_sources import source_hashes
+from scripts.shaders.shader_sources import VBAO_ENTRIES, source_hashes, vbao_source_hash, vbao_source_text
 
 linked = (fp.SCRIPTS / "integrations/wowdecomp/northlight-x64.patch").read_text(encoding="utf-8")
 paths = ("WoW/Source/WorldClient/Northlight/VulkanEffects.cpp",
@@ -215,6 +215,21 @@ consumers("world_effects_transfer.hlsl", "d3d11_glare.hlsl", "d3d11_planets.hlsl
 # GLSL shaders either include the shared transfer directly or are appended
 # to a translated program by build_vulkan_effects.py.
 native_dir = fp.SCRIPTS / "integrations/wowdecomp"
+
+# Profile-specific code may adapt bindings and sector storage, never the AO trace.
+vbao = vbao_source_text(fp.SHADERS, "")
+assert vbao.count("float VBAOQuality(") == 1
+assert "NORTHLIGHT_VBAO_SM3" not in vbao.split("float VBAOQuality(", 1)[1]
+for adapter in (native_dir / "build_vulkan_effects.py", fp.SCRIPTS / "build_vulkan_layer.py"):
+    assert "vbao_source_text(" in adapter.read_text(encoding="utf-8"), adapter
+assert "shaders/ao_vbao.hlsl" in (fp.SRC / "d3d11/CMakeLists.txt").read_text(encoding="utf-8")
+manifest = json.loads((fp.SHADERS / "shader-build.json").read_text(encoding="utf-8"))
+digest = vbao_source_hash(fp.SHADERS)
+assert len(VBAO_ENTRIES) == 6
+for entry in VBAO_ENTRIES:
+    assert f"float4 {entry}(" in vbao
+    assert manifest["shaders"][entry]["source_sha256"] == digest, entry
+
 # All renderer paths must call the same reference functions. The two
 # Vulkan paths both compile the GLSL units from the native integration.
 reference = "world_effects_reference.hlsl"

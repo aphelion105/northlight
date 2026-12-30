@@ -32,7 +32,7 @@ The table compares [our last 0.3 release](https://github.com/aphelion105/northli
 | --- | --- | --- |
 | [Downloads](release%20notes/release-0.4.1.md#choose-your-download) | Windows D3D9 for x86 and x64 | Both D3D9 editions, [D3D11 and Vulkan for x64](#windows-x64-editions), a Native Vulkan build kit and Linux and macOS packages |
 | [Water](#water-and-reflections) | Tideglass 0.1.0 with underwater views, slime, magma and ship wakes | Tideglass 0.2.0 brings waves that run up beaches, wet sand, reflections of moving ships, ripples around swimmers and moving light on canal walls and bridges. Rain collects in reflective puddles. |
-| [Light and shadow](#lighting-and-shadows) | Local shadows, indirect light and baked room lighting | Light reaches more indoor surfaces. Distant ridges block the sun and moon. Try contact shadows under boots and wheels or optional VBAO on D3D11 and the Vulkan layer. |
+| [Light and shadow](#lighting-and-shadows) | Local shadows, indirect light and baked room lighting | Light reaches more indoor surfaces. Distant ridges block the sun and moon. Try contact shadows under boots and wheels or optional VBAO on any renderer. |
 | [Weather](#sky-clouds-and-weather) | Regional fog, precipitation and lens effects | Clouds cast moving shadows, rain runs down the lens and heat shimmers over fires and lava. |
 | [Appearance](#regional-appearance) | In-game presets and sky controls | Edit fog, colours and the sky by region, load a shared look or preview a colour profile during setup. |
 | [Display](#display-and-compatibility) | D3D9 with optional scRGB HDR. DXVK 3.1.1 was the default. | D3D9 adds HDR10. HDR has controls for bright emitters and colour banding. DXVK 3.2 is the default and 2.7.1 remains available. |
@@ -100,7 +100,7 @@ The table compares [our last 0.3 release](https://github.com/aphelion105/northli
 - `[A]` Adjust **Draw distance** during play, from 250 to 10,000 yards in 250-yard steps. New installs use **Game default**. The old extended-distance checkbox carries over as 10,000 yards. `D3D9`
 - `[C]` Presets now adjust indirect lighting, surface detail and supported reflections together. Switching presets keeps your sky style, display and engine settings.
 - `[C]` **Quality** now selects ASSAO and **Balanced** selects HBAO+. **Performance** keeps SSAO and disables rain, snow and sand on the lens by default.
-- `[A]` **[Visibility bitmask ambient occlusion](https://github.com/aphelion105/northlight/pull/182).** Select **VBAO** in the menu or set `AOMethod=5`. Presets keep their existing methods. If you share settings across renderers, D3D9 uses GTAO and Native Vulkan uses SSAO for this choice. `D3D11` `Vulkan layer`
+- `[A]` **[Visibility bitmask ambient occlusion](https://github.com/aphelion105/northlight/pull/182).** Gaps under fences and railings can let light through. Select **VBAO** in the menu or set `AOMethod=5` on either D3D9 edition, D3D11, the Vulkan layer or Native Vulkan. Presets keep their existing methods.
 - `[F]` **Settings.** The menu shows the correct ambient occlusion method when you save a numeric override or switch presets.
 - `[A]` Under **Surfaces & water → Heat shimmer**, choose which heat sources distort the air. Campfires, forges and braziers need local lights. Burning scenery and Tideglass lava can shimmer with local lights off.
 - `[C]` Under **Walls and floors**, displacement can change the shape of nearby stonework on supported surfaces. On stock Vulkan, it requires tessellation support and a restart. [Material settings](effect-parity.md#surfaces-and-foliage)

@@ -51,7 +51,7 @@
   "modes": {
     "AO-only": {
       "admission": "Contact AO is requested with world lighting, fog and local lighting inactive.",
-      "passes": {"scene-inputs": [], "contact-ao": ["HBAOPlusOnly", "GTAOOnly", "ASSAOOnly"], "contact-ao-blur": ["AOBlur", "AOBlurNoWater"], "world-composite": ["WorldAOCompositeHdr"]},
+      "passes": {"scene-inputs": [], "contact-ao": ["HBAOPlusOnly", "GTAOOnly", "ASSAOOnly", "VBAOOnly"], "contact-ao-blur": ["AOBlur", "AOBlurNoWater"], "world-composite": ["WorldAOCompositeHdr"]},
       "outputs": {"screen-ao": "contact-ao-blur", "composite-color": "world-composite"},
       "fallback": "The AO method and optional actor path are configured independently. Folded HDR requires base compositor admission; otherwise retain the standard composite."
     },
@@ -234,15 +234,21 @@
         "HBAOPlusOnly": "HBAO+ alpha-only", "HBAOPlusOnlyMedium": "HBAO+ alpha-only Medium", "HBAOPlusOnlyLow": "HBAO+ alpha-only Low",
         "GTAOOnly": "GTAO alpha-only", "GTAOOnlyMedium": "GTAO alpha-only Medium", "GTAOOnlyLow": "GTAO alpha-only Low",
         "ASSAOOnly": "ASSAO alpha-only", "ASSAOOnlyMedium": "ASSAO alpha-only Medium", "ASSAOOnlyLow": "ASSAO alpha-only Low",
+        "VBAOOnly": "VBAO alpha-only", "VBAOOnlyMedium": "VBAO alpha-only Medium", "VBAOOnlyLow": "VBAO alpha-only Low",
         "AOContactBloom": "SSAO with folded SDR contact bloom", "HDAOContactBloom": "HDAO with contact bloom", "HDAOContactBloomMedium": "HDAO with contact bloom Medium", "HDAOContactBloomLow": "HDAO with contact bloom Low",
         "HBAOPlusContactBloom": "HBAO+ with contact bloom", "HBAOPlusContactBloomMedium": "HBAO+ with contact bloom Medium", "HBAOPlusContactBloomLow": "HBAO+ with contact bloom Low",
         "GTAOContactBloom": "GTAO with contact bloom", "GTAOContactBloomMedium": "GTAO with contact bloom Medium", "GTAOContactBloomLow": "GTAO with contact bloom Low",
         "ASSAOContactBloom": "ASSAO with contact bloom", "ASSAOContactBloomMedium": "ASSAO with contact bloom Medium", "ASSAOContactBloomLow": "ASSAO with contact bloom Low",
+        "VBAOContactBloom": "VBAO with contact bloom", "VBAOContactBloomMedium": "VBAO with contact bloom Medium", "VBAOContactBloomLow": "VBAO with contact bloom Low",
         "HBAOActorOnly": "HBAO+ alpha-only with the actor guide", "GTAOActorOnly": "GTAO alpha-only with the actor guide",
         "HBAOActorContactBloom": "HBAO+ and bloom with the actor guide", "GTAOActorContactBloom": "GTAO and bloom with the actor guide",
         "ContactBloom": "AO disabled with a ready SDR bloom input"
       },
-      "entry_sources": {"HBAOActorOnly": "ao_actor.hlsl", "GTAOActorOnly": "ao_actor.hlsl", "HBAOActorContactBloom": "ao_actor.hlsl", "GTAOActorContactBloom": "ao_actor.hlsl"},
+      "entry_sources": {
+        "HBAOActorOnly": "ao_actor.hlsl", "GTAOActorOnly": "ao_actor.hlsl", "HBAOActorContactBloom": "ao_actor.hlsl", "GTAOActorContactBloom": "ao_actor.hlsl",
+        "VBAOOnly": "ao_vbao.hlsl", "VBAOOnlyMedium": "ao_vbao.hlsl", "VBAOOnlyLow": "ao_vbao.hlsl",
+        "VBAOContactBloom": "ao_vbao.hlsl", "VBAOContactBloomMedium": "ao_vbao.hlsl", "VBAOContactBloomLow": "ao_vbao.hlsl"
+      },
       "bindings": {"Ambient": "actor-ao-guide", "AOActorMask": "actor-ao-mask"},
       "writes": {"screen-ao-raw": "RT0 with contact AO enabled", "screen-ao": "RT0 with ContactBloom or a standalone neutral clear"},
       "fallback": "Folded HDR with ContactAO disabled uses the world's neutral texture. A failed world composite clears the legacy AO target before using it.",

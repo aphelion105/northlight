@@ -37,19 +37,18 @@
             :NorthlightBackend::isPackagedDxvk(selectedBackend)&&!df24Refused&&worldDepthDescKnown&&worldDepthDesc.MultiSampleType==D3DMULTISAMPLE_NONE?df24:intz;
         if(!colorOnly){
             // Method switches replace shaders while keeping the existing scene/depth targets.
-            // VBAO (5) requires integer bitmask ops unavailable in D3D9 ps_3_0; fall back to GTAO (3).
-            const unsigned d3d9AoMethod=aoMethod<5?aoMethod:3;
-            const DWORD* aoContactShaders[3][5]={
-                {kAoContactBloomShader,kHdaoContactBloomShader,kHbaoPlusContactBloomShader,kGtaoContactBloomShader,kAssaoContactBloomShader},
-                {kAoContactBloomShader,kHdaoContactBloomMediumShader,kHbaoPlusContactBloomMediumShader,kGtaoContactBloomMediumShader,kAssaoContactBloomMediumShader},
-                {kAoContactBloomShader,kHdaoContactBloomLowShader,kHbaoPlusContactBloomLowShader,kGtaoContactBloomLowShader,kAssaoContactBloomLowShader}};
+            const unsigned d3d9AoMethod=aoMethod<6?aoMethod:3;
+            const DWORD* aoContactShaders[3][6]={
+                {kAoContactBloomShader,kHdaoContactBloomShader,kHbaoPlusContactBloomShader,kGtaoContactBloomShader,kAssaoContactBloomShader,kVbaoContactBloomShader},
+                {kAoContactBloomShader,kHdaoContactBloomMediumShader,kHbaoPlusContactBloomMediumShader,kGtaoContactBloomMediumShader,kAssaoContactBloomMediumShader,kVbaoContactBloomMediumShader},
+                {kAoContactBloomShader,kHdaoContactBloomLowShader,kHbaoPlusContactBloomLowShader,kGtaoContactBloomLowShader,kAssaoContactBloomLowShader,kVbaoContactBloomLowShader}};
             if (!aoPS && error(ext->CreatePixelShader(kAoShader, &aoPS), "AO shader")) return false;
             if (!aoContactBloomPS && error(ext->CreatePixelShader(aoContactShaders[aoQuality][d3d9AoMethod], &aoContactBloomPS), "AO contact bloom shader")) return false;
             if((hdr.active||d3d9AoMethod)&&!aoOnlyPS){
-                const DWORD* shaders[3][5]={
-                    {kAoOnlyShader,kHdaoOnlyShader,kHbaoPlusOnlyShader,kGtaoOnlyShader,kAssaoOnlyShader},
-                    {kAoOnlyShader,kHdaoOnlyMediumShader,kHbaoPlusOnlyMediumShader,kGtaoOnlyMediumShader,kAssaoOnlyMediumShader},
-                    {kAoOnlyShader,kHdaoOnlyLowShader,kHbaoPlusOnlyLowShader,kGtaoOnlyLowShader,kAssaoOnlyLowShader}};
+                const DWORD* shaders[3][6]={
+                    {kAoOnlyShader,kHdaoOnlyShader,kHbaoPlusOnlyShader,kGtaoOnlyShader,kAssaoOnlyShader,kVbaoOnlyShader},
+                    {kAoOnlyShader,kHdaoOnlyMediumShader,kHbaoPlusOnlyMediumShader,kGtaoOnlyMediumShader,kAssaoOnlyMediumShader,kVbaoOnlyMediumShader},
+                    {kAoOnlyShader,kHdaoOnlyLowShader,kHbaoPlusOnlyLowShader,kGtaoOnlyLowShader,kAssaoOnlyLowShader,kVbaoOnlyLowShader}};
 #ifndef _WIN64
                 if(backendX86Dxvk32&&d3d9AoMethod==4&&aoQuality==0){
                     D3DCAPS9 caps{};

@@ -11,6 +11,9 @@ import sys
 import tempfile
 from types import SimpleNamespace
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "shaders"))
+from shader_sources import source_hashes, VBAO_ONLY_ENTRIES, vbao_source_text
+
 
 EFFECTS = (
     "AO", "AOOnly",
@@ -56,6 +59,22 @@ def effect_glsl(binary, emitter, pixel_constant_rows, *, vertex_inputs=None):
     if re.search(r"regs\.(x|v|p|misc)\b", source):
         raise ValueError(f"{binary.name}: unhandled translated register")
     return source
+
+
+def vbao_sources(shader_root):
+    """Bind the shared VBAO shader to the linked client's register bank and depth slot."""
+    effects = (shader_root / "effects.hlsl").read_text(encoding="utf-8")
+    # GxEffects binds the register bank at 16 and samplers at their slot numbers.
+    # Opaque lighting precedes liquids, so there is no water mask to sample.
+    effects = re.sub(r"sampler2D (\w+)\s*:\s*register\(s(\d+)\);", r"[[vk::binding(\2, 0)]] sampler2D \1;", effects)
+    effects = re.sub(r"float4 (\w+)\s*:\s*register\(c(\d+)\);",
+                     lambda m: "#define WaterInfo float4(0,0,0,0)" if m[1] == "WaterInfo"
+                     else f"#define {m[1]} nativeRegs[{m[2]}]", effects)
+    bank = "[[vk::binding(16, 0)]] cbuffer Registers { float4 nativeRegs[256]; };\n"
+    source = vbao_source_text(shader_root, bank + effects)
+    entry = "\nfloat4 main([[vk::location(0)]] float2 uv : TEXCOORD0) : SV_Target0"
+    return {name: source + entry + f" {{ return {name}(uv); }}\n"
+            for name in VBAO_ONLY_ENTRIES}
 
 
 def shore_swash_source(tideglass, scratch):
@@ -396,8 +415,6 @@ void main()
 
     celestial_manifest = json.loads((shader_root / "celestial-disc-shader-build.json").read_text(encoding="utf-8"))
     celestial_source = shader_root / "celestial_disc_effects.hlsl"
-    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "shaders"))
-    from shader_sources import source_hashes
     if (source_hashes(celestial_source) != celestial_manifest.get("sources") or
             celestial_manifest["sources"][celestial_source.name] != celestial_manifest["source_sha256"]):
         raise ValueError(f"{celestial_source}: rebuild the D3D9 celestial shaders before translating them")
@@ -860,6 +877,8 @@ void main()""", 1).replace("void main()\n{", """void main()
         lines.extend(("#define NORTHLIGHT_TIDEGLASS_SKY_GRADIENT 1", ""))
     with tempfile.TemporaryDirectory(dir=args.output.parent) as scratch:
         scratch = Path(scratch)
+        vbao = vbao_sources(shader_root)
+        sources.update(vbao)
         if tideglass_020:
             sources["TideglassShoreSwash"] = shore_swash_source(tideglass, scratch)
         for name, source in sources.items():
@@ -867,7 +886,8 @@ void main()""", 1).replace("void main()\n{", """void main()
             glsl = scratch / (name + stage)
             spirv = scratch / (name + ".spv")
             glsl.write_text(source, encoding="utf-8")
-            hlsl = ["-D", "--hlsl-dx9-compatible", "-e", "main"] if name == "TideglassShoreSwash" else []
+            is_hlsl = name in vbao or name == "TideglassShoreSwash"
+            hlsl = ["-D", "--hlsl-dx9-compatible", "-e", "main"] if is_hlsl else []
             subprocess.run([
                 str(args.glslang), "-V", "-Os", "--target-env", "vulkan1.0", "--spirv-val",
                 *hlsl, "-I" + str(shader_root), str(glsl), "-o", str(spirv),

@@ -11,6 +11,7 @@ import sys
 sys.path[:0] = [str(Path(__file__).resolve().parents[2]), str(Path(__file__).resolve().parent)]  # repo root, scripts/shaders/
 import northlight_paths as fp  # noqa: E402
 from shader_compiler import Compiler, DLL_SHA256, COMPATIBLE_DLL_SHA256, bytecode, rows, validate_assembly
+from shader_sources import VBAO_ENTRIES, vbao_source_hash
 
 WATER_DISTANCE_ENTRIES = ("WaterCorrectDistance", "WaterMergeDistanceMS", "WaterMergeDistance")
 
@@ -29,10 +30,14 @@ def main():
     names.update(entry for entry, _, _ in assao_entries)
     names.update(entry for entry, _, _ in only_entries)
     names.update(WATER_DISTANCE_ENTRIES)
+    names.update(VBAO_ENTRIES)
     if selected and not set(selected) <= names: raise SystemExit("Unknown shader entry")
     previous = json.loads((fp.SHADERS / "shader-build.json").read_text()) if selected else None
     actor_source = hashlib.sha256((fp.SHADERS / "effects.hlsl").read_bytes() + b"\n" + (fp.SHADERS / "ao_actor.hlsl").read_bytes()).hexdigest()
     water_source = hashlib.sha256((fp.SHADERS / "water_distance.hlsl").read_bytes()).hexdigest()
+    vbao_source = vbao_source_hash(fp.SHADERS)
+    if previous and previous.get("vbao_source_sha256") != vbao_source and not set(VBAO_ENTRIES) <= set(selected):
+        raise SystemExit("VBAO dependencies changed: include all six VBAO entries in --entries, or rebuild all shaders")
     if previous and previous.get("water_distance_sha256") != water_source and not set(WATER_DISTANCE_ENTRIES) <= set(selected):
         raise SystemExit("Rebuild all three water distance entries after changing water_distance.hlsl")
     if previous and previous.get('actor_source_sha256') != actor_source and not actor_names <= set(selected):
@@ -47,6 +52,7 @@ def main():
                 "rain_source_sha256": hashlib.sha256((fp.SHADERS / "rain_mask.hlsl").read_bytes()).hexdigest(),
                 "actor_source_sha256": actor_source,
                 "water_distance_sha256": water_source,
+                "vbao_source_sha256": vbao_source,
                 "target": "ps_3_0", **compiler.provenance, "game_launched": False, "shaders": {}}
     # 0.3.202 (rain mask MRT): the two rain mask pixel shaders are ps_2_0 (they pair with the game's fixed-function vertex pipeline and write
     # oC1); their manifest entries carry their own "target" and they compile from rain_mask.hlsl. The ps_3_0 entries are unchanged.
@@ -63,6 +69,7 @@ def main():
                                   ("TideglassRetainRain", "kTideglassRetainRainShader", "ps_2_0"),
                                   ("TideglassForeground", "kTideglassForegroundShader", "ps_3_0"),
                                   ("TideglassLitForeground", "kTideglassLitForegroundShader", "ps_3_0"), *only_entries, *assao_entries,
+                                  *((name, "kVbao" + name[4:] + "Shader", "ps_3_0") for name in VBAO_ENTRIES),
                                   *((name, "k" + name + "Shader", "ps_2_0") for name in WATER_DISTANCE_ENTRIES)):
         output = fp.COMPILED / f"{entry}.bin"
         legacy = target == "ps_3_0" and entry not in ("RainForeground", "TideglassForeground", "TideglassLitForeground")
@@ -70,6 +77,8 @@ def main():
         source = "ao_actor.hlsl" if entry in actor_names else "effects.hlsl" if legacy else "rain_mask.hlsl"
         if entry in WATER_DISTANCE_ENTRIES:
             source, source_key = "water_distance.hlsl", "water_distance_sha256"
+        elif entry in VBAO_ENTRIES:
+            source, source_key = "ao_vbao.hlsl", "vbao_source_sha256"
         compile_entry = not selected or entry in selected or entry not in previous["shaders"]
         if compile_entry:
             source_path = fp.SHADERS / source
@@ -77,6 +86,10 @@ def main():
                 # Keep the paired High kernel out of all legacy shader permutations.
                 source_path = compiler.dir / "assao_paired.hlsl"
                 source_path.write_bytes(b"#define NORTHLIGHT_ASSAO_PAIRED 1\n" + (fp.SHADERS / source).read_bytes())
+            elif entry in VBAO_ENTRIES:
+                # Only this profile needs the arithmetic implementation of the sector mask.
+                source_path = compiler.dir / "vbao_sm3.hlsl"
+                source_path.write_bytes(b"#define NORTHLIGHT_VBAO_SM3 1\n" + (fp.SHADERS / source).read_bytes())
             data, words = compiler.compile(source_path, entry, target, output)
         else:
             data, words = bytecode(output, target)

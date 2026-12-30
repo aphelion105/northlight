@@ -546,9 +546,8 @@ def compile_matched_ao_bloom(tool, generated, shared_source, actor_text, methods
         kernels += [method + 'Only' + tier for tier in tiers]
     for kernel in kernels:
         build(kernel, source, kernel)
-    vbao_text = (northlight_paths.SHADERS / 'ao_vbao.hlsl').read_text(encoding='utf-8')
-    vbao_source = replace_once(vbao_text, '#include "effects.hlsl"', source, 'VBAO include')
-    vbao_kernels = ['VBAOOnly' + tier for tier in tiers]
+    vbao_source = shader_sources.vbao_source_text(northlight_paths.SHADERS, source)
+    vbao_kernels = shader_sources.VBAO_ONLY_ENTRIES
     for kernel in vbao_kernels:
         build(kernel, vbao_source, kernel)
     for entry in ('AO', 'AOBlur', 'AOBlurNoWater', 'ContactBloom'):
