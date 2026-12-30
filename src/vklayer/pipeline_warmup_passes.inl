@@ -14,7 +14,7 @@ const NorthlightOverlay::ShaderWarmupProgress* advanceVulkanWarmup(Device* dev,V
             auto& j=jobs.emplace_back();
             j.format=target;j.pass.name=name;j.pass.code=shader.code;j.pass.bytes=shader.bytes;j.pass.blend.colorWriteMask=mask;
         };
-        for(unsigned method=0;method<5;++method){
+        for(unsigned method=0;method<6;++method){
             for(unsigned quality=0;quality<3;++quality){
                 add("ambient occlusion",nlvk::matchedAoKernel(method,quality),fp16);
                 add("AO color bounce",nlvk::matchedAoBounceKernel(method,quality),fp16);

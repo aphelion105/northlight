@@ -37,26 +37,28 @@
             :NorthlightBackend::isPackagedDxvk(selectedBackend)&&!df24Refused&&worldDepthDescKnown&&worldDepthDesc.MultiSampleType==D3DMULTISAMPLE_NONE?df24:intz;
         if(!colorOnly){
             // Method switches replace shaders while keeping the existing scene/depth targets.
+            // VBAO (5) requires integer bitmask ops unavailable in D3D9 ps_3_0; fall back to GTAO (3).
+            const unsigned d3d9AoMethod=aoMethod<5?aoMethod:3;
             const DWORD* aoContactShaders[3][5]={
                 {kAoContactBloomShader,kHdaoContactBloomShader,kHbaoPlusContactBloomShader,kGtaoContactBloomShader,kAssaoContactBloomShader},
                 {kAoContactBloomShader,kHdaoContactBloomMediumShader,kHbaoPlusContactBloomMediumShader,kGtaoContactBloomMediumShader,kAssaoContactBloomMediumShader},
                 {kAoContactBloomShader,kHdaoContactBloomLowShader,kHbaoPlusContactBloomLowShader,kGtaoContactBloomLowShader,kAssaoContactBloomLowShader}};
             if (!aoPS && error(ext->CreatePixelShader(kAoShader, &aoPS), "AO shader")) return false;
-            if (!aoContactBloomPS && error(ext->CreatePixelShader(aoContactShaders[aoQuality][aoMethod], &aoContactBloomPS), "AO contact bloom shader")) return false;
-            if((hdr.active||aoMethod)&&!aoOnlyPS){
+            if (!aoContactBloomPS && error(ext->CreatePixelShader(aoContactShaders[aoQuality][d3d9AoMethod], &aoContactBloomPS), "AO contact bloom shader")) return false;
+            if((hdr.active||d3d9AoMethod)&&!aoOnlyPS){
                 const DWORD* shaders[3][5]={
                     {kAoOnlyShader,kHdaoOnlyShader,kHbaoPlusOnlyShader,kGtaoOnlyShader,kAssaoOnlyShader},
                     {kAoOnlyShader,kHdaoOnlyMediumShader,kHbaoPlusOnlyMediumShader,kGtaoOnlyMediumShader,kAssaoOnlyMediumShader},
                     {kAoOnlyShader,kHdaoOnlyLowShader,kHbaoPlusOnlyLowShader,kGtaoOnlyLowShader,kAssaoOnlyLowShader}};
 #ifndef _WIN64
-                if(backendX86Dxvk32&&aoMethod==4&&aoQuality==0){
+                if(backendX86Dxvk32&&d3d9AoMethod==4&&aoQuality==0){
                     D3DCAPS9 caps{};
                     // The paired High shader fits the SM3 minimum of 512 slots.
                     if(SUCCEEDED(ext->GetDeviceCaps(&caps))&&caps.MaxPixelShader30InstructionSlots>=512&&
                         FAILED(ext->CreatePixelShader(kAssaoOnlyPairedShader,&aoOnlyPS)))drop(aoOnlyPS);
                 }
 #endif
-                if(!aoOnlyPS&&error(ext->CreatePixelShader(shaders[aoQuality][aoMethod],&aoOnlyPS),"AO alpha shader"))return false;
+                if(!aoOnlyPS&&error(ext->CreatePixelShader(shaders[aoQuality][d3d9AoMethod],&aoOnlyPS),"AO alpha shader"))return false;
             }
             if (!aoBlurPS && error(ext->CreatePixelShader(kAoBlurShader, &aoBlurPS), "AO blur shader")) return false;
             if(!aoBlurNoWaterPS&&!aoBlurNoWaterRefused&&FAILED(ext->CreatePixelShader(kAoBlurNoWaterShader,&aoBlurNoWaterPS))){drop(aoBlurNoWaterPS);aoBlurNoWaterRefused=true;}

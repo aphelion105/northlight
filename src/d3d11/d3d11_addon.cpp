@@ -661,7 +661,7 @@ void loadSwapchain(api::swapchain *chain,const SettingsOverlay *panel) {
     }
     s->haze={unsigned(std::clamp(setting(L"HorizonHaze",50),0,100)),unsigned(std::clamp(setting(L"HorizonHazeStart",75),50,95)),
              unsigned(std::clamp(setting(L"HorizonHazeBand",6),2,15)),unsigned(setting(L"HorizonHazeTerrain",1)!=0)};
-    s->ready=s->context && s->contact.init(s->device.Get(),std::clamp(setting(L"AOMethod",0),0,4),
+    s->ready=s->context && s->contact.init(s->device.Get(),std::clamp(setting(L"AOMethod",0),0,5),
                                             std::clamp(setting(L"AOQuality",0),0,2));
     if (s->ready && s->enabled) s->prelitEnabled=s->prelit.init(s->device.Get());
     if (s->ready && s->enabled && appearanceQuality.nameMask) {
