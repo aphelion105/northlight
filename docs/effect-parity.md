@@ -1,8 +1,8 @@
 # Effect Parity
 
-**Northlight 0.4.1 · Tideglass 0.2.0 · December 28, 2026**
+**Northlight 0.4.1 · Tideglass 0.2.0 · December 30, 2026**
 
-The tables cover the [December 28 packages](release%20notes/release-0.4.1.md#choose-your-download). The [manifest](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) identifies the exact build.
+The tables cover the [0.4.1 editions](release%20notes/release-0.4.1.md#choose-your-download). Check the [package manifest](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) for the exact build.
 
 [Lighting](#lighting-and-shadows) · [Sky and weather](#sky-fog-and-weather) · [Surfaces](#surfaces-and-foliage) · [Water](#water-and-reflections) · [Display](#colour-display-and-menus) · [Settings](#controls-and-presets)
 
@@ -13,7 +13,7 @@ The tables cover the [December 28 packages](release%20notes/release-0.4.1.md#cho
 | **D3D9 x86** | Original `Wow.exe` on Windows | The original renderer, including optional Accelerated mode on build 12340. Memory pressure can temporarily pause water and lens effects. |
 | **D3D9 x64** | `WowClient64.exe -d3d` | Broad effect coverage, live draw distance and a choice of HDR10 or scRGB on Windows. |
 | **D3D11** | `WowClient64.exe -d3d11` | Use ReShade with full add-on support. Includes material displacement, Tideglass and windowed scRGB. |
-| **VK layer** | Stock `WowClient64.exe -vulkan` | Lighting, weather and colour grading work in SDR. Tideglass runs by default. Some material effects need [a launch option](#stock-vulkan-preview). |
+| **VK layer** | Stock `WowClient64.exe -vulkan` | Tideglass runs by default. Supports SDR and [experimental scRGB on Windows](#colour-display-and-menus). Some material effects need [a launch option](#stock-vulkan-preview). |
 | **Native VK** | Source-linked `WowClientNorthlight64.exe -vulkan` | Build the client yourself. Includes material relief and scRGB support. Embedded water needs matching shader inputs. |
 
 **Using DXVK?** Read the D3D9 column for your game executable, even when DXVK sends the finished work to Vulkan. System D3D9, DXVK 3.2 and DXVK 2.7.1 share Northlight's D3D9 effects. The source-linked client's D3D9 and D3D9Ex modes also use the x64 D3D9 renderer. The last three columns all require a 64-bit client.
@@ -68,7 +68,7 @@ On **D3D9, D3D11 and Vulkan**, props and characters that share a room’s baked 
 
 - **Contact Shadows** are off in all presets. With Northlight world shadows active, enable them under **Light & shadows → World shadows**. Only visible surfaces contribute.
 - **Stock Vulkan** requires the game's **Shadow Quality** at **0** for Northlight directional shadows. Local shadows update animated casters on up to 48 cube faces per frame. Cut-out scenery can cast solid rectangles.
-- **Held light shadows** are off by default. Enable them under **Light & shadows** and adjust **Held light caster gap** if the hand blocks the torch. A light attached to a character can illuminate a wall even when it casts no shadow.
+- **Held light shadows** are off by default. Where supported, turn on **Advanced** and open **Light & shadows → Local light shadows**. Enable **Held light shadows** and increase **Held light caster gap (cyd)** if the hand blocks the torch. Each unit is a hundredth of a yard.
 - **Grass shadows** require character shadows. On D3D9 the extra grass capture also needs the command stream.
 
 ## Sky, fog and weather
@@ -90,7 +90,11 @@ On **D3D9, D3D11 and Vulkan**, props and characters that share a room’s baked 
 | Snow, frost and blowing sand on the lens | Yes | Yes | Yes | Yes | Yes |
 | Wind and camera movement affect lens weather | Yes | Yes | Yes | Yes | Yes |
 
-**Clouds and fog banks have separate switches.** Northlight ignores legacy `SkyClouds=1` on D3D9, D3D11 and the Vulkan layer. Compatible skybox clouds can still shade the landscape. `FogClouds` controls the low banks. Native VK uses the client's own `skyClouds` console variable for volumetric clouds. Their shadows on the ground remain unconfirmed.
+**Cloud shadows.** On D3D9, D3D11 and stock Vulkan, enable **Enhanced sun, moon & sky** under **Sky & weather → Sky & foliage**. Turn on **Advanced** and adjust **Sky cloud cover (%)** (`SkyCloudCoverage`) for moving shadows in sunlight and moonlight. At 0% this extra shading disappears. The game's own clouds remain visible and can still shade the landscape. The legacy `SkyClouds=1` setting no longer adds a visible cloud layer.
+
+**Visible clouds on Native VK.** The source-linked client has its own `skyClouds` console variable. Set it to `1` for volumetric clouds or `0` for the original clouds. Ground shadows from the volumetric clouds remain unconfirmed.
+
+**Low fog banks.** With **Advanced** on, open **Sky & weather → Global fog and haze**. Enable **Atmospheric fog** and use **Drifting fog banks** (`FogClouds`) to control the low banks independently of cloud cover.
 
 **Heat shimmer** has seven switches under **Surfaces & water**. Model fires require local lights and a nonzero light limit. Fixed scenery works with local lights off. The lava switch affects visible Tideglass magma, including fel lava. Edit [northlight-heat-shimmer.json](../client-config/northlight-heat-shimmer.json) beside the executable to change model names, fixed positions or ranges in yards. Restart the client after editing. Missing or invalid JSON disables model and fixed sources while lava keeps its default range.
 
@@ -144,8 +148,8 @@ These rows assume **Tideglass 0.2.0** is installed and enabled. A D3D9 install w
 
 - **Stormwind canal walls stay dark.** Rebuild `northlight-liquids-d3d11.bin` with `scripts/build_d3d11_liquids.py` for D3D9 x64, D3D11 and the VK layer. Older files omit outdoor building water. D3D9 x86 and Native VK query the client for water levels.
 
-- **Only the sky reflects.** Check **Reflect scenery** and the graphics preset. On the VK layer, choose **World** for cached scenery outside the camera view. **Host view** uses the current scene. **Sky** skips scenery. Ships need models in `world-cache/transports`.
-- **Fog banks are missing from reflections.** On the VK layer, enable `ScreenReflections` to see drifting fog banks reflected in water. Slime skips these reflections.
+- **Only the sky reflects.** Check **Reflect scenery** under **Surfaces & water → Reflections**. On the VK layer, enable **Screen reflections** too. Turn on **Advanced** and set **Reflection source** to **World** for cached scenery outside the camera view. **Host view** uses the current scene. **Sky** skips scenery. Ships need models in `world-cache/transports`.
+- **Fog banks are missing from reflections.** On the VK layer, enable **Screen reflections** and choose **Host view** or **World** with scenery enabled to see drifting fog banks reflected in water. Slime skips these reflections.
 - **A ship leaves a wake but has no reflection.** Wakes use a track of positions. Reflecting the hull requires its model and pose. D3D11 has the wake path. A separate transport mirror could not be confirmed.
 - **Some ripples are missing.** D3D11 uses visible depth crossings. D3D9 x64 and the layer compare moving actors with nearby liquid tiles. The x86 water core samples the client directly. Turn on **Contact ripples** to restore the saved strength. Distant rain rings can still be simulated.
 - **A puddle loses a reflection when you turn.** Puddles trace the visible scene and fade towards the sky at the edge. A river can still reflect a building behind you.
@@ -172,13 +176,18 @@ Keep `Effects=1` and the individual effects enabled. To return to the regular pa
 | Special handling for grey quest markers | Yes | Yes | Yes | ? | ? |
 | Weather on supported character selection backgrounds | Yes | Yes | Yes | Limited | Limited |
 | Lighting and shadows on character selection backgrounds | Yes | Yes | Yes | — | ? |
-| scRGB HDR output on Windows | Yes | Yes | Limited | — | Yes |
+| scRGB HDR output on Windows | Yes | Yes | Limited | Limited | Yes |
 | HDR10 output on Windows | Yes | Yes | — | — | — |
-| HDR exposure adaptation and separate interface brightness | Yes | Yes | Yes | — | Yes |
+| HDR exposure adaptation and separate interface brightness | Yes | Yes | Yes | Limited | Yes |
 
 **Character selection** depends on a recognised backdrop. Stock Vulkan adds precipitation and snow on the lens there. Native VK has a dedicated snow path. D3D11 can also light a supported backdrop, including indirect light, shadows, fog and bloom. In-world support alone does not establish menu support.
 
-**HDR** requires a compatible display, driver and Windows HDR configuration. D3D11 supports windowed scRGB. Native VK requires an scRGB swapchain. On stock Vulkan, `HDRBloomStrength` and `HDRWideBloom` affect SDR glow. Neither enables HDR output.
+**HDR on Windows.** Enable HDR in Windows for the display showing the game. Open **Display & engine** in Northlight. In the standalone panel, expand **HDR output**. **White point (nits)** adjusts the world and **UI brightness (nits)** adjusts the interface. Check the output mode after changing settings. Bloom can also appear in SDR.
+
+- **D3D9** supports windowed or borderless output. With **Enable HDR** on, turn on **Advanced** to choose scRGB or HDR10 under **HDR color space**. See the [D3D9 HDR guide](../renderer/docs/experimental-hdr.md) for backend requirements and fallbacks.
+- **D3D11** supports windowed scRGB. In ReShade's **Northlight** tab, select **Enable HDR (restart required)**, choose **Save and apply**, then restart the game.
+- **Stock Vulkan** supports [experimental scRGB](x64-vulkan-layer.md#experimental-hdr-presentation) on the native Vulkan presentation path. The installer sets `gxDxgiPresent` to `0`. Save **Enable HDR** or set `ExperimentalHDR=1` under `[Renderer]` in `northlight-renderer.ini` and restart. No experimental launch option is needed. Check the layer log for `HDR WSI scRGB active` and `scrgb=1` on the first successful present. If the surface lacks the required format, the game keeps its original output. The layer estimates how much of the scene the game UI covers, so translucent coloured panels can differ from the selected UI brightness.
+- **Native VK** needs an scRGB swapchain. Save **Enable HDR** and [restart without the SDR override](native-vulkan.md#4-launch-vulkan).
 
 ## Controls and presets
 
@@ -189,10 +198,12 @@ Keep `Effects=1` and the individual effects enabled. To return to the regular pa
 | Change draw distance in game | Yes | Yes | — | — | Yes |
 | Edit individual light emitters in the panel | — | — | — | Yes | — |
 | Expand the client's light slots per model or terrain chunk | — | — | — | — | Limited |
+| CPU and GPU timings by effect family | Yes | Yes | Yes | Yes | Yes |
 | [Automatic CPU scaling for indirect lighting](development.md#cpu-workers-on-windows) | Yes | Yes | Yes | Yes | Yes |
 | Accelerated client engine mode | Limited | — | — | — | — |
 
 - **Index** opens on **Overview**. Search by label or INI key with **Ctrl+K**. **Advanced** reveals more controls. Use **Revert** to discard edits or **Save** to keep them. An **R** means restart. See the [settings guide](../renderer/docs/settings-menu.md).
+- **Performance.** Turn on **Advanced**, open **Performance → Cost by family** and expand a family to inspect its passes. Effects drawn together share one measurement. GPU results can arrive several frames late. A partial result omits some passes and `n/a` means no measurement.
 - **First launch.** In **Sky & lighting**, try **Default** or **Forever** with a **Colour correction** profile. **Vibrant** and **Atmospheric** appear when their preset files are installed and valid. **Save and continue** saves the quality preset, sky and profile together.
 - **D3D11** previews setup choices in ReShade. Leaving the **Northlight** tab cancels the preview. For later edits, use **Northlight → Save and apply**. Restart after changing HDR output.
 - **D3D9** offers **Game default** or 250 to 10,000 yards in steps of 250. **Accelerated** is optional on the original Windows build 12340. Select it under **Overview → Game engine**, save and restart.
@@ -232,4 +243,4 @@ Start with the [release notes](release%20notes/release-0.4.1.md) for the install
 | Stock Vulkan | [Feature switches](../src/vklayer/vklayer_logic.h), [settings mapping](../src/vklayer/shared_quality.h), [comparison tracker](x64-vulkan-parity.md), [individual keys](vulkan.parity.keys.md) |
 | Native Vulkan | [Build guide](native-vulkan.md), [client integration patch](../scripts/integrations/wowdecomp/northlight-x64.patch), [rendering and water paths](architecture-tideglsss.md) |
 
-When updating this guide, check the release tag, required assets and normal launch settings separately. Keep **Next** until the feature ships. Use the Vulkan comparison tracker for visual differences and capture results.
+When updating this guide, check the release revision, required assets and normal launch settings separately. Use **Preview** for features that require an experimental launch option on stock Vulkan. Use the Vulkan comparison tracker for visual differences and capture results.

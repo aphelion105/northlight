@@ -19,7 +19,7 @@ upgrades and compatibility.
 
 Download this fork's releases: https://github.com/aphelion105/northlight/releases
 
-The Windows installer includes the matching `d3d9.dll` and `northlight-assets.bin`.
+The Windows D3D9 installer includes the matching `d3d9.dll` and `northlight-assets.bin`.
 Releases with imported Forever atmosphere also include `forever-atmosphere.bin`;
 keep all three files together when installing a DLL update manually.
 
@@ -60,11 +60,15 @@ This overview covers D3D9. Available effects and defaults depend on the renderer
   on the first install, the installer asks which of six groups (Classic, TBC and Wrath dungeons and raids; about 0.3-1.3 GB and 1-2
   build minutes each) to build. Updates keep the saved choice; `--instances` changes it.
   Current caches are reused, and light-only updates keep instance geometry. Changing the choice never rebuilds the continents.
-- **Effect switches.** F11 offers **All Northlight effects**, **World shadows**, **Atmospheric fog** and **Local light illumination**. The master switch pauses scene capture, geometry/GI workers and effect passes through the same bypass as F10, while retaining settings, caches, HDR presentation and the menu. Turning off all seven main scene groups also enters that bypass automatically. F7/F8/F9 and F10 remain independent temporary switches.
-- **Lamps.** Up to 48 nearby lamps (Quality; `LocalLightLimit`, 0..128; 0 disables local lighting), lanterns, braziers and fires light the ground and walls around
-  them and glow in the fog. Lamps in view take the slots first, and nearby lamps on screen are batched together. In direct sun lamps dim. Local shadows are enabled by default:
-  64 compact sources by default, adjustable from 16 to 128 with `PointShadowLimit` in the Shadows menu.
-  Torches, candles, lamps and compact fires cast shadows; diffuse glows, runes and sparkles do not.
+- **Effect switches.** Press Ctrl+Shift+F11 for **All Northlight effects**, **World shadows**, **Atmospheric fog** and **Local light illumination**.
+  The master switch pauses scene capture, background geometry and indirect lighting work, and effect passes.
+  Settings, caches, HDR presentation and the menu remain available. Turning off all seven main scene groups
+  also pauses the effects. The temporary Ctrl+Shift shortcuts below work independently.
+- **Lamps.** Lanterns, braziers and fires light nearby surfaces and glow in fog. Lamps in view get priority and dim in direct sun.
+  Quality allows 64 local lights, Balanced 40 and Performance 24. The corresponding shadow limits are 64, 40 and 16.
+  Torches, candles, lamps and compact fires can cast shadows. Diffuse glows, runes and sparkles cast none.
+  Turn on **Advanced** and open **Light & shadows** to adjust **Total local lights (0 = off)** (`LocalLightLimit`, 0–128)
+  and **Maximum shadowed lights** (`PointShadowLimit`, 1–128). Shadowed lights count toward the total.
   Shadows work day and night, fading where their source is weak compared with sunlight at the
   receiver. Each pass removes only the blocked contribution added by Northlight's matching direct
   light; it does not subtract an estimate of baked light. Overlapping lamp glows are capped once.
@@ -83,11 +87,11 @@ This overview covers D3D9. Available effects and defaults depend on the renderer
   weather and only in forest and grass zones then (its own half-resolution pass; `FogClouds`, `FogCloudDensity`). Ctrl+Shift+F7 (fog) and F10 turn
   them off with the rest; the Performance preset has them off. The fog is also smoothed over frames so lamp glows
   and shafts do not shimmer while moving.
-- **Water.** The game's water is drawn unchanged; a liquid mask keeps the relighting and AO off the
-  surface, and fog is measured to the water surface.
-- **Settings.** `northlight-quality.ini` has three presets (Quality, the default, Balanced and
-  Performance) and about 30 keys for shadows, GI, lamps and haze; `celestial-profiles.ini` sets the
-  sun and moon look per zone.
+- **Water.** [Tideglass](docs/effect-parity.md#water-and-reflections) adds waves, reflections, foam and ripples.
+  Adjust these effects under **Surfaces & water**. Without Tideglass, the game draws its original water.
+- **Settings.** `northlight-quality.ini` holds the quality preset and individual overrides for shadows, indirect lighting,
+  lamps, haze and other effects. Choose Quality (the default), Balanced or Performance. `celestial-profiles.ini` sets
+  the appearance of the sun and moon per zone.
 - **Indirect lighting.** In Light & shadows, GI influence defaults to 120 (full
   ambient replacement); 60 restores the old half blend. GI brightness accepts
   negative and positive percentages (-100..200). Northrend aurora adds a subtle
@@ -111,9 +115,14 @@ This overview covers D3D9. Available effects and defaults depend on the renderer
   **Display & engine** for output, HDR and frame scheduling. The global **Advanced** switch reveals additional
   controls plus **Performance** and **Diagnostics** on supported clients. Search follows the same visibility rules.
   Hidden edits remain in the draft and require confirmation before saving. Use Ctrl+K to search by label or INI key.
+  Hover over a control for help. In **Performance**, expand a row under **Cost by family** to see CPU and GPU timings
+  for individual passes. See the [settings guide](renderer/docs/settings-menu.md) for details.
   On the supported x86 proxy, select **Off**, **Standard** or **Accelerated** under **Overview → Game engine**,
   save and restart the game. The other backends omit unsupported controls.
-- **HDR output.** In **Display & engine**, set **White point (nits)** for the world and
+- **HDR output.** On Windows, enable HDR for the game's display. In **Display & engine → HDR output**,
+  select **Enable HDR**. D3D9 offers scRGB and HDR10 under **Advanced → HDR color space**.
+  See [HDR by renderer](docs/effect-parity.md#colour-display-and-menus) for requirements and restart instructions.
+  Set **White point (nits)** for the world and
   **UI brightness (nits)** for menus and text. Under **Advanced**, leave **Reduce color banding**
   on for smoother sky and fog gradients. **Emitter lighting (EV)** defaults to +1 EV, doubling
   the light from torches and other identified emitters before tone mapping. Set it to 0 EV

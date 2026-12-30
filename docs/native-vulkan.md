@@ -166,19 +166,23 @@ $env:NORTHLIGHT_VULKAN_SCRGB = '0'
 ```
 
 If your package is named `VulkanShaders` and sits beside the executable,
-the client can find it with `GX_VULKAN_SHADERS` unset. For HDR, enable HDR
-in Windows for the game's display, clear the SDR override with
-`Remove-Item Env:NORTHLIGHT_VULKAN_SCRGB -ErrorAction SilentlyContinue`,
-and relaunch. The GPU and driver must expose an scRGB swapchain format.
+the client can find it with `GX_VULKAN_SHADERS` unset.
+
+For HDR, turn on Windows HDR for the game's display. Press **Ctrl+Shift+F11**
+and check **Enable HDR** under **Display & engine → HDR output**. Save any
+changes and close the game. In the same PowerShell window, clear the example's
+SDR override with `Remove-Item Env:NORTHLIGHT_VULKAN_SCRGB -ErrorAction SilentlyContinue`
+and launch the client again. The GPU and driver must expose an scRGB swapchain format.
 
 ## Verify the run
 
 1. Check `Logs\vulkan.log` in the runtime directory. Look for the chosen
    adapter, Vulkan device creation, and `swapchain created` from the
    current run. Use `Logs\gx.log` for additional graphics startup detail.
-2. Enter the world. Open **Northlight** and check the reported adapter
-   under **Performance** and the output mode under **Renderer & HDR**.
-3. Preview an effect or change **Renderer & HDR → Draw distance (yards)**.
+2. Enter the world. Open **Northlight** and check **Active color space**
+   under **Display & engine**. Turn on **Advanced** and open **Performance**
+   to check the reported adapter.
+3. Preview an effect or change **Display & engine → Renderer & distance → Draw distance (yards)**.
    Use **Revert** to discard a preview or **Save** to keep it. Controls
    that require a missing shader variant or device feature are disabled.
 

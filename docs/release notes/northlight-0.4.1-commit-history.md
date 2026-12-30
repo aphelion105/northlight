@@ -1,5 +1,7 @@
 # Northlight 0.4.1 commit history
 
+For changes after this snapshot, see the [December 30 update](release-0.4.1.md#december-30-update) and [compare the December 25 build with the current 0.4.1 tag](https://github.com/aphelion105/northlight/compare/22a33717d19c7a4f9e6aa6bff15960dab8c0dd3b...v0.4.1).
+
 [Player changelog](../changelog.md) · [0.4.1 release notes](release-0.4.1.md) · [Release revisions and upstream comparison](northlight-0.4.1-commit-index.md)
 
 All **1,715 commits** in the aphelion105 fork after the last shared revision with lepola, through the December 25 build of 0.4.1. The history includes **1,500 individual changes** and **215 merges**. Each commit appears once, oldest first. A merge can bring in changes already described on its source branch.
