@@ -1,6 +1,66 @@
 # Vulkan world and UI capture evidence
 
-**Decision for [task 1.2](../plans/vulkan/vulkan-world-ui-boundary.md)** — Reject the detector for rendering. It missed all eight live glow-off frames with visible UI. Keep diagnostics and repeat the gate after revising the detector. No tested rule identifies glow in time.
+**[Task 1.2](../plans/vulkan/vulkan-world-ui-boundary.md) recheck on 30 December** — The revised detector located a candidate in all ten visible-UI frames with glow off. **Keep rendering unchanged.** No candidate passed the restart check. The original detector missed all eight visible-UI frames on 29 December. No tested rule identifies glow in time.
+
+## Live recheck on 30 December 2026
+
+The installed executable still requested the GUID and age below. All three
+adjacent PDBs were checked again and none matched. The same debug messenger
+names were present, with no command label or marker names. The comparison
+uses operator labels, nearby images and command order. Local evidence is in
+`out/boundary-redo/monitored.log` and `scene-2.bmp` through `scene-8.bmp`.
+The images were requested separately and can be a few frames later.
+
+The detector accepts the measured 63/128 pixel offset on both axes with
+exact target dimensions. Given world evidence, a full 0–1 depth range and
+resolved, disabled depth tests, depth writes and stencil tests, it distinguishes
+the counted indexed batch from the direct draws with the same shaders that
+survive hiding the HUD. It also recognises the earlier indexed screen draw
+seen in combat. An unrecognised full-screen overlay makes the list unsafe.
+The sky check includes the observed 1023/1024–1 range.
+
+The numbers in the last two columns are log lines in present order.
+
+| Operator label | Presents | Proposed cut | Independent checks |
+| --- | --- | --- | --- |
+| Login | 60–61 | None, no world evidence | Screen projection 617/876, no minimap |
+| Water, portraits, glow off | 10828–10829 | Counted batch 18001/19092 | Screen projection 18015/19106, minimap 18045/19136 |
+| Same water, glow on | 13829–13830 | No cut before copy. Reject late proposals 24859/25501 | Source transition 24830/25472, copy 24832/25474, ambiguous composite 24854/25496, minimap 24903/25545 |
+| Camera turn, glow off | 20261–20262 | Counted batch 33680/34298 | Screen projection 33694/34312, minimap 33704/34322 |
+| UI hidden | 22058–22059 | None, ambiguous direct draws 37301/37863 | No screen projection or minimap |
+| Dummy, combat text and nameplate | 29282–29283 | Direct indexed draw 52450/53086 | Screen projection 52447/53083 immediately before the draw, minimap 52528/53164 |
+| Indoors after resize to 1024 × 768 | 34853–34854 | Counted batch 63179/63648 | Screen projection 63193/63662, minimap 63203/63672 |
+| Indoor Escape menu | 37395–37396 | Counted batch 67562/68083 | Screen projection 67576/68097, minimap 67586/68107 |
+
+All ten glow-off proposals were at the first full-depth draw in the
+corresponding world pass. No later world or sky draw was found. The terrain
+lists printed at 18301 and 18319 were executed at 17337, before 18001.
+The traces cannot establish which command first produced a visible UI pixel.
+The glow copy still lacks a distinguishing signal before its source transition.
+Suppress that path even if a later UI batch matches.
+
+Thirteen in-world presents used three primary command buffers. Present 29282
+used four, with an extra buffer upload at 52232. The relevant draws stayed
+together in one primary, the third in that case and the second otherwise.
+Both login presents used two primaries.
+
+### Remaining blockers for task 3.3
+
+- Eight of ten glow-off candidates had an unsafe journal. All eight had
+  sky-band draws before the cut. For example, the draw at 17801 precedes
+  the first unsafe report at 17804. Check coverage of sky draws in the
+  active journal before changing effect timing. The two clean lists
+  (34854 and 37396) had no such sky draw.
+- **All ten** failed the independent restart check, including the clean
+  lists at 63647 and 68082. The shared water path reported no compatible
+  LOAD pass at 2587, before the first outdoor capture. LOAD preserves the
+  existing image when drawing resumes. The trace does not identify which
+  restart condition failed. Recheck live pass compatibility and state
+  restoration without relaxing the preservation checks.
+- The operator reported stock water and flickering shadows. At both glow
+  settings the trace recorded caustic bounce without a Tideglass surface
+  pass. The shadow passes alone cannot explain or exclude visible flicker.
+  This run changed diagnostic decisions only and did not test a rendering fix.
 
 ## Client identity
 

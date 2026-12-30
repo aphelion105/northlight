@@ -104,15 +104,17 @@ struct BoundaryPipeline {
     }
     template<class Probe,class Class>
     void beforeDraw(Probe& probe,Class cls,const DynamicDepthValues& values,const VkViewport& current,
-                    VkExtent2D extent,size_t cursor) const {
+                    VkExtent2D extent,size_t cursor,typename Probe::Command command=Probe::Command::Other) const {
         const auto& v=dynamicViewport?current:viewport;
         const auto state=resolve(values);
         const uint32_t required=DepthTest|StencilTest|DepthWrite;
         const bool known=(state.valid&required)==required&&v.width>0&&v.height!=0;
-        const bool full=v.x==0&&v.width==extent.width&&std::abs(v.height)==extent.height&&
-                        v.y==(v.height<0?-v.height:0);
+        // The client offsets both axes by 63/128 pixel. Keep exact target dimensions.
+        const float top=v.height<0?v.y+v.height:v.y;
+        const bool full=v.width==extent.width&&std::abs(v.height)==extent.height&&
+                        ((v.x==0&&top==0)||(v.x==.4921875f&&top==.4921875f));
         probe.beforeDraw({cls,vertex,pixel,v.minDepth,v.maxDepth,full,known,
-                          state.depthTest!=0,state.depthWrite!=0,state.stencilTest!=0},cursor);
+                          state.depthTest!=0,state.depthWrite!=0,state.stencilTest!=0,command},cursor);
     }
 };
 

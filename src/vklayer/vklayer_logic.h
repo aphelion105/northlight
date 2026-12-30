@@ -584,12 +584,15 @@ inline bool worldSurfaceClass(DrawClass c){return c==DrawClass::Terrain||c==Draw
 
 // Diagnostic cursor into the existing primary journal. Never allow this proposal to drive a flush.
 struct WorldBoundary {
-    enum class Event {None,ClassUI,ShaderPair,LaterScene,LaterSky,MissedUI,RejectedPair,Unresolved,JournalGap};
+    enum class Command {Other,Indexed,IndexedCount};
+    enum class Event {None,ClassUI,ShaderPair,ScreenDraw,LaterScene,LaterSky,MissedUI,RejectedPair,Unresolved,JournalGap,Ambiguous};
     Event event=Event::None;
     const char* eventName() const {
         switch(event){
         case Event::ClassUI:return "proposal-ui-class";
         case Event::ShaderPair:return "proposal-shader-pair";
+        case Event::ScreenDraw:return "proposal-screen-draw";
+        case Event::Ambiguous:return "ambiguous-screen-draw";
         case Event::LaterScene:return "later-scene";
         case Event::LaterSky:return "later-sky";
         case Event::MissedUI:return "missed-ui-class";
@@ -604,6 +607,7 @@ struct WorldBoundary {
         uint64_t vertex,pixel;
         float minDepth,maxDepth;
         bool fullViewport,resolved,depthTest,depthWrite,stencilTest;
+        Command command=Command::Other;
     };
     bool collecting=false,world=false,uncertain=false,proposed=false;
     unsigned draws=0,worldDraws=0;
@@ -623,7 +627,7 @@ struct WorldBoundary {
         if(!collecting)return;
         observed=d;
         if(cursor<requiredEnd){uncertain=true;event=Event::JournalGap;}
-        const bool sky=d.minDepth==1&&d.maxDepth==1;
+        const bool sky=(d.minDepth==1||d.minDepth==.9990234375f)&&d.maxDepth==1&&d.fullViewport;
         const bool scene=sceneDrawClass(d.cls);
         if(proposed){
             if(scene||sky){uncertain=true;event=sky?Event::LaterSky:Event::LaterScene;}
@@ -634,16 +638,23 @@ struct WorldBoundary {
             world=true;
         // The observed shader pair is a clue, never sufficient evidence by itself.
         const bool pair=d.vertex==0xf79e2d00f771063bull&&d.pixel==0xfa615b14d14ee601ull;
-        if(world&&!scene&&d.fullViewport&&d.minDepth==0&&d.maxDepth==1&&
-           (d.cls==DrawClass::UI||pair)&&d.resolved&&!d.depthTest&&!d.depthWrite&&!d.stencilTest){
+        // The hidden HUD still uses the pair for direct draws. In combat the
+        // indexed screen draw can precede the first counted batch.
+        const bool batch=pair&&d.command==Command::IndexedCount;
+        const bool screen=d.vertex==0xe120ca3e3ec4864aull&&d.pixel==0xdc13e2c02ff42debull&&
+                          d.command==Command::Indexed;
+        const bool overlay=world&&!scene&&d.fullViewport&&d.minDepth==0&&d.maxDepth==1&&
+                           d.resolved&&!d.depthTest&&!d.depthWrite&&!d.stencilTest;
+        if(overlay&&(d.cls==DrawClass::UI||batch||screen)){
             proposed=true;
-            event=d.cls==DrawClass::UI?Event::ClassUI:Event::ShaderPair;
+            event=d.cls==DrawClass::UI?Event::ClassUI:screen?Event::ScreenDraw:Event::ShaderPair;
             candidate=d;
             end=cursor;
             worldDraws=draws;
             return;
         }
         if(d.cls==DrawClass::UI){uncertain=true;event=Event::MissedUI;}
+        else if(overlay){uncertain=true;event=Event::Ambiguous;}
         else if(pair&&event==Event::None)event=Event::RejectedPair;
         if(scene||sky)requiredEnd=cursor+1;
         ++draws;

@@ -6972,16 +6972,18 @@ void recordDraw(VkCommandBuffer cb,std::string line,uint32_t firstInstance){
 
 // Every draw hook: count the draw for its class, drop it when the class is hidden (the capture still shows
 // it, marked HIDDEN), and add class=<name> to the capture line.
-void prepareDrawDepth(Device* dev,VkCommandBuffer cb,bool nonempty,bool indexed=false){
+void prepareDrawDepth(Device* dev,VkCommandBuffer cb,bool nonempty,bool indexed=false,
+                      nlvk::WorldBoundary::Command command=nlvk::WorldBoundary::Command::Other){
     const auto binding=dynamicDepthBinding(dev,cb);
     if(boundCb!=cb||boundPipeline!=binding.game)bindClass(dev,cb,binding.game);
     if(!replayEnabled)return;
     const auto effect=effectDepthPipeline(dev,cb,binding);
     if(auto* l=replayListOf(cb);nonempty&&l&&l->boundary.collecting){
         l->boundaryPipeline.beforeDraw(l->boundary,boundClass,binding.values,l->boundaryViewport,
-                                       l->boundaryExtent,l->ops.size());
+                                       l->boundaryExtent,l->ops.size(),command);
         const auto& b=l->boundary;
-        if(b.event==nlvk::WorldBoundary::Event::ClassUI||b.event==nlvk::WorldBoundary::Event::ShaderPair){
+        if(b.event==nlvk::WorldBoundary::Event::ClassUI||b.event==nlvk::WorldBoundary::Event::ShaderPair||
+           b.event==nlvk::WorldBoundary::Event::ScreenDraw){
             OpenPass pass;
             {
                 std::lock_guard<std::mutex> guard(passLock);
@@ -7055,7 +7057,7 @@ VKAPI_ATTR void VKAPI_CALL CmdDraw(VkCommandBuffer cb,uint32_t v,uint32_t inst,u
 VKAPI_ATTR void VKAPI_CALL CmdDrawIndexed(VkCommandBuffer cb,uint32_t n,uint32_t inst,uint32_t fi,int32_t vo,uint32_t finst){
     Device* dev=deviceOf(cb);
     noteDraw(dev,finst);
-    prepareDrawDepth(deviceOf(cb),cb,n&&inst,true);
+    prepareDrawDepth(deviceOf(cb),cb,n&&inst,true,nlvk::WorldBoundary::Command::Indexed);
     NL_DRAW_GATE(cb);
     if(keep&&cls==nlvk::DrawClass::Liquid)captureDirectWater(dev,cb,true);
     if(keep&&cls==nlvk::DrawClass::PostFx&&skipWorldGlow(dev,n,inst))return;
@@ -7125,7 +7127,8 @@ VKAPI_ATTR void VKAPI_CALL CmdDrawIndexedIndirect(VkCommandBuffer cb,VkBuffer b,
 }
 VKAPI_ATTR void VKAPI_CALL CmdDrawIndexedIndirectCount(VkCommandBuffer cb,VkBuffer b,VkDeviceSize o,VkBuffer cbuf,VkDeviceSize co,uint32_t max,uint32_t s){
     auto* dev=deviceOf(cb);
-    prepareDrawDepth(dev,cb,max,true);BlobScope blobScope(dev,cb,blobIndirect(dev,cb,max));if(blobScope.blob.skip)return;
+    prepareDrawDepth(dev,cb,max,true,nlvk::WorldBoundary::Command::IndexedCount);
+    BlobScope blobScope(dev,cb,blobIndirect(dev,cb,max));if(blobScope.blob.skip)return;
     NL_DRAW_GATE(cb);
     if(capturing.load(std::memory_order_relaxed))
         record(cb,fmt("DRAW_INDEXED_INDIRECT_COUNT buffer=%llx+%llu count=%llx+%llu max=%u stride=%u",hid(b),(unsigned long long)o,hid(cbuf),(unsigned long long)co,max,s)+NL_CLASS_TEXT);
@@ -7139,7 +7142,8 @@ VKAPI_ATTR void VKAPI_CALL CmdDrawIndexedIndirectCount(VkCommandBuffer cb,VkBuff
 }
 VKAPI_ATTR void VKAPI_CALL CmdDrawIndexedIndirectCountKHR(VkCommandBuffer cb,VkBuffer b,VkDeviceSize o,VkBuffer cbuf,VkDeviceSize co,uint32_t max,uint32_t s){
     auto* dev=deviceOf(cb);
-    prepareDrawDepth(dev,cb,max,true);BlobScope blobScope(dev,cb,blobIndirect(dev,cb,max));if(blobScope.blob.skip)return;
+    prepareDrawDepth(dev,cb,max,true,nlvk::WorldBoundary::Command::IndexedCount);
+    BlobScope blobScope(dev,cb,blobIndirect(dev,cb,max));if(blobScope.blob.skip)return;
     NL_DRAW_GATE(cb);
     if(capturing.load(std::memory_order_relaxed))
         record(cb,fmt("DRAW_INDEXED_INDIRECT_COUNT buffer=%llx+%llu count=%llx+%llu max=%u stride=%u",hid(b),(unsigned long long)o,hid(cbuf),(unsigned long long)co,max,s)+NL_CLASS_TEXT);

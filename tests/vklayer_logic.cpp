@@ -457,12 +457,13 @@ static void frameWorldPasses(){
         info.pDynamicState=&states;
         nlvk::BoundaryPipeline dynamic{0xf79e2d00f771063bull,0xfa615b14d14ee601ull};
         dynamic.capture(info,0);
+        using Command=nlvk::WorldBoundary::Command;
         for(unsigned flags=0;flags<8;++flags){
             nlvk::DynamicDepthValues values;
             values.valid=bits;values.depthTest=flags&1;values.depthWrite=(flags>>1)&1;values.stencilTest=flags>>2;
             probe.begin(true,true,ops,state,false);
             CHECK(!probe.proposed);
-            dynamic.beforeDraw(probe,C::Unknown,values,full,{1280,720},ops.size());
+            dynamic.beforeDraw(probe,C::Unknown,values,full,{1280,720},ops.size(),Command::IndexedCount);
             CHECK(probe.proposed==(flags==0));
             CHECK(probe.event==(flags?nlvk::WorldBoundary::Event::RejectedPair:nlvk::WorldBoundary::Event::ShaderPair));
             probe.begin(true,true,ops,state,false);
@@ -474,8 +475,37 @@ static void frameWorldPasses(){
         CHECK(probe.uncertain&&!probe.proposed);
         nlvk::DynamicDepthValues off;off.valid=bits;
         probe.begin(true,true,ops,state,false);
-        dynamic.beforeDraw(probe,C::Unknown,off,full,{1920,1080},ops.size());
+        dynamic.beforeDraw(probe,C::Unknown,off,full,{1920,1080},ops.size(),Command::IndexedCount);
         CHECK(!probe.proposed);
+        // Combat capture 4740. A screen draw precedes the usual indirect UI batch.
+        const VkViewport shifted{.4921875f,.4921875f,2560,1440,0,1};
+        auto world=shifted;world.maxDepth=.94f;
+        auto building=dynamic;building.vertex=1;building.pixel=2;
+        auto combat=dynamic;combat.vertex=0xe120ca3e3ec4864aull;combat.pixel=0xdc13e2c02ff42debull;
+        auto on=off;on.depthTest=on.depthWrite=VK_TRUE;
+        probe.begin(false,true,ops,state,false);
+        building.beforeDraw(probe,C::Wmo,on,world,{2560,1440},ops.size());
+        CHECK(probe.world);
+        ops.push_back(2);
+        combat.beforeDraw(probe,C::FixedFunction,off,shifted,{2560,1440},ops.size(),Command::Indexed);
+        CHECK(probe.atUI(ops.size()));
+        ops.push_back(3);
+        dynamic.beforeDraw(probe,C::FixedFunction,off,shifted,{2560,1440},ops.size(),Command::IndexedCount);
+        CHECK(probe.end==2&&probe.usable());
+        auto sky=shifted;sky.minDepth=.9990234375f;
+        building.beforeDraw(probe,C::FixedFunction,on,sky,{2560,1440},ops.size());
+        CHECK(probe.uncertain&&probe.event==nlvk::WorldBoundary::Event::LaterSky);
+        probe.begin(true,true,ops,state,false);
+        dynamic.beforeDraw(probe,C::FixedFunction,off,shifted,{2560,1440},ops.size(),Command::Indexed);
+        CHECK(!probe.proposed&&probe.uncertain);
+        dynamic.beforeDraw(probe,C::FixedFunction,off,shifted,{2560,1440},ops.size(),Command::IndexedCount);
+        CHECK(!probe.atUI(ops.size()));
+        probe.begin(true,true,ops,state,false);
+        auto partial=shifted;partial.x=1;
+        dynamic.beforeDraw(probe,C::FixedFunction,off,partial,{2560,1440},ops.size(),Command::IndexedCount);
+        CHECK(!probe.proposed);
+        dynamic.beforeDraw(probe,C::FixedFunction,off,shifted,{2560,1440},ops.size(),Command::IndexedCount);
+        CHECK(probe.atUI(ops.size()));
     }
     // Captures 2-4 (layout A): 750 inline (terrain) > 2d0 secondaries > 2d0 secondaries (models, sky) > 2d0 inline world
     // tail (models, particles) > barrier to transfer + blit > glow passes on other framebuffers > 2d0 inline (glow
