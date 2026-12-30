@@ -26,7 +26,7 @@ Released November 29, 2026 · Updated December 30, 2026
 
 ### What changed since 0.3.218.17
 
-The table compares [our last 0.3 release](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.17) with the [December 30 build of 0.4.1](https://github.com/aphelion105/northlight/releases/tag/v0.4.1). Coming from [lepola's 0.3.218 beta](release%20notes/northlight-0.4.1-vs-lepola-0.3.218.md)? That edition already included Tideglass 0.2.0.
+This comparison covers [all 1,104 commits](https://github.com/aphelion105/northlight/compare/v0.3.218.17...v0.4.1) between [0.3.218.17](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.17), the previous stable release in this repository, and [0.4.1](https://github.com/aphelion105/northlight/releases/tag/v0.4.1). See the [release index](release%20notes/northlight-0.4.1-commit-index.md) for the full history.
 
 ### Highlights
 
@@ -39,6 +39,8 @@ The table compares [our last 0.3 release](https://github.com/aphelion105/northli
 | [Appearance](#regional-appearance) | In-game presets and sky controls | Edit fog, colours and the sky by region, load a shared look or preview a colour profile during setup. |
 | [Display](#display-and-compatibility) | D3D9 with optional scRGB HDR. DXVK 3.1.1 was the default. | D3D9 adds HDR10. HDR has controls for bright emitters and colour banding. DXVK 3.2 is the default and 2.7.1 remains available. |
 | [Performance](#performance-and-travel) | The original Windows client uses the standard rendering path. | Try **Accelerated** in crowded areas on x86. Windows editions share lighting work across CPU cores. [Cost by family](#installation-and-diagnostics) shows which effects take the most time. |
+| [Settings](#settings-and-first-launch) | In-game quality presets | Quality uses VBAO High and contact shadows, Balanced uses HBAO+ Medium and Performance uses SSAO Low. Preview, compare or undo individual changes before saving. |
+| [Installation](#installation-and-diagnostics) | Local world cache and saved settings | The installer checks cached files, repairs incomplete builds and adds missing transport models. It keeps existing settings and dungeon choices. |
 
 ### Upgrading to 0.4.1
 
