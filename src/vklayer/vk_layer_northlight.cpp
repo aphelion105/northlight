@@ -6426,12 +6426,22 @@ bool collectWorld(Device* dev,VkCommandBuffer cb,OpenPass pass,const nlvk::World
         if(const VkCommandBuffer copy=copyInlineJournal(dev,cb,slot,pass.rp,pass.fb,boundary))pass.secondaries.push_back(copy);
     }
     HostWorld images;
-    const bool imagesKnown=!overlay&&hostWorld(dev,pass,images);
+    const bool imagesKnown=hostWorld(dev,pass,images);
     std::lock_guard<std::mutex> g(passLock);
     if(dev->frameWorld.closed(std::uintptr_t(cb)))return false;
     if(overlay&&dev->pendingWorld.find(cb)==dev->pendingWorld.end())return false;
-    if(!overlay&&!imagesKnown){suppressWorld(dev,cb,"unknown-target");return false;}
+    if(!imagesKnown){suppressWorld(dev,cb,"unknown-target");return false;}
     auto& held=dev->pendingWorld[cb];
+    if(overlay){
+        const auto& a=held.merged.area;
+        const bool sameArea=a.offset.x==pass.area.offset.x&&a.offset.y==pass.area.offset.y&&
+                            a.extent.width==pass.area.extent.width&&a.extent.height==pass.area.extent.height;
+        if(held.merged.fb!=pass.fb||held.colorImage!=images.colorImage||held.depthImage!=images.key.depthImage||
+           held.colorLayout!=images.colorLayout||held.depthLayout!=images.depthLayout||!sameArea){
+            suppressWorld(dev,cb,"overlay-layout-mismatch");
+            return false;
+        }
+    }
     if(!dev->frameWorld.collect(std::uintptr_t(cb),held.journals,held.merged,pass,!pass.executes,boundary)){
         suppressWorld(dev,cb,"incomplete-merge");
         if(worldFlushesSkipped.fetch_add(1)<8)logf("EFFECTS skipped for a frame: %s",
@@ -7107,6 +7117,10 @@ void prepareDrawDepth(Device* dev,VkCommandBuffer cb,bool nonempty,bool indexed=
     boundModelEffect=boundClass==nlvk::DrawClass::Model&&!boundFogSource&&
         mask!=dev->maskVariants.end()&&mask->second.kind==MaskKind::Effect;
 }
+void skipBoundaryDraw(VkCommandBuffer cb,bool nonempty=true){
+    if(!nonempty)return;
+    if(auto* l=replayListOf(cb))l->boundary.skipDraw(l->ops.size());
+}
 // Keep the game blur targets and all other post effects (including
 // FFXGlowWave). Only the proven full-screen combine can double the bloom.
 bool skipWorldGlow(Device* dev,uint32_t count,uint32_t instances){
@@ -7122,7 +7136,7 @@ VKAPI_ATTR void VKAPI_CALL CmdDraw(VkCommandBuffer cb,uint32_t v,uint32_t inst,u
     Device* dev=deviceOf(cb);
     prepareDrawDepth(deviceOf(cb),cb,v&&inst);
     NL_DRAW_GATE(cb);
-    if(keep&&cls==nlvk::DrawClass::PostFx&&skipWorldGlow(dev,v,inst))return;
+    if(keep&&cls==nlvk::DrawClass::PostFx&&skipWorldGlow(dev,v,inst)){skipBoundaryDraw(cb,v&&inst);return;}
     if(keep&&cls==nlvk::DrawClass::Weather&&inst==1&&dev->host.splashFormat&&tideglassFamilyOn())
         captureTideglassSplashes(dev,cb,v,fv,fi);
     if(keep&&cls==nlvk::DrawClass::Liquid)captureDirectWater(dev,cb);
@@ -7143,7 +7157,7 @@ VKAPI_ATTR void VKAPI_CALL CmdDraw(VkCommandBuffer cb,uint32_t v,uint32_t inst,u
             replayReceiverDraw(cb,cls,fi,inst,ReplayIndirect{},draw);
             skyRecordLayerDraw(cb,boundEffectPipeline,skyAct,draw);
         }
-    }
+    }else skipBoundaryDraw(cb,v&&inst);
 }
 VKAPI_ATTR void VKAPI_CALL CmdDrawIndexed(VkCommandBuffer cb,uint32_t n,uint32_t inst,uint32_t fi,int32_t vo,uint32_t finst){
     Device* dev=deviceOf(cb);
@@ -7151,7 +7165,7 @@ VKAPI_ATTR void VKAPI_CALL CmdDrawIndexed(VkCommandBuffer cb,uint32_t n,uint32_t
     prepareDrawDepth(deviceOf(cb),cb,n&&inst,true,nlvk::WorldBoundary::Command::Indexed);
     NL_DRAW_GATE(cb);
     if(keep&&cls==nlvk::DrawClass::Liquid)captureDirectWater(dev,cb,true);
-    if(keep&&cls==nlvk::DrawClass::PostFx&&skipWorldGlow(dev,n,inst))return;
+    if(keep&&cls==nlvk::DrawClass::PostFx&&skipWorldGlow(dev,n,inst)){skipBoundaryDraw(cb,n&&inst);return;}
     lightprobe::draw(dev,cb,true,n,fi,vo,finst);
     if(boundFogSource&&boundCb==cb){
         noteFogDraw(dev,finst);
@@ -7178,7 +7192,7 @@ VKAPI_ATTR void VKAPI_CALL CmdDrawIndexed(VkCommandBuffer cb,uint32_t n,uint32_t
             replayReceiverDraw(cb,cls,finst,inst,ReplayIndirect{},draw);
             skyRecordLayerDraw(cb,boundEffectPipeline,skyAct,draw);
         }
-    }
+    }else skipBoundaryDraw(cb,n&&inst);
 }
 // The first batches are enough: a placed building in any of them gives the camera away.
 void noteBuildingBatch(VkCommandBuffer cb,nlvk::DrawClass cls,const ReplayIndirect& call){
@@ -7187,7 +7201,7 @@ void noteBuildingBatch(VkCommandBuffer cb,nlvk::DrawClass cls,const ReplayIndire
 }
 VKAPI_ATTR void VKAPI_CALL CmdDrawIndirect(VkCommandBuffer cb,VkBuffer b,VkDeviceSize o,uint32_t n,uint32_t s){
     auto* dev=deviceOf(cb);
-    prepareDrawDepth(dev,cb,n);BlobScope blobScope(dev,cb,blobIndirect(dev,cb,n));if(blobScope.blob.skip)return;
+    prepareDrawDepth(dev,cb,n);BlobScope blobScope(dev,cb,blobIndirect(dev,cb,n));if(blobScope.blob.skip){skipBoundaryDraw(cb,n);return;}
     NL_DRAW_GATE(cb);
     if(capturing.load(std::memory_order_relaxed))record(cb,fmt("DRAW_INDIRECT count=%u",n)+NL_CLASS_TEXT);
     if(keep){
@@ -7197,11 +7211,11 @@ VKAPI_ATTR void VKAPI_CALL CmdDrawIndirect(VkCommandBuffer cb,VkBuffer b,VkDevic
         if(n)replayActorDraw(cb,0,0,0,ReplayIndirect{b,VK_NULL_HANDLE,o,0,n,s,false},draw);
         if(n)replayTerrainDraw(cb,cls,draw);
         if(n)replayReceiverDraw(cb,cls,0,0,ReplayIndirect{b,VK_NULL_HANDLE,o,0,n,s,false},draw);
-    }
+    }else skipBoundaryDraw(cb,n);
 }
 VKAPI_ATTR void VKAPI_CALL CmdDrawIndexedIndirect(VkCommandBuffer cb,VkBuffer b,VkDeviceSize o,uint32_t n,uint32_t s){
     auto* dev=deviceOf(cb);
-    prepareDrawDepth(dev,cb,n,true);BlobScope blobScope(dev,cb,blobIndirect(dev,cb,n));if(blobScope.blob.skip)return;
+    prepareDrawDepth(dev,cb,n,true);BlobScope blobScope(dev,cb,blobIndirect(dev,cb,n));if(blobScope.blob.skip){skipBoundaryDraw(cb,n);return;}
     NL_DRAW_GATE(cb);
     if(capturing.load(std::memory_order_relaxed))record(cb,fmt("DRAW_INDEXED_INDIRECT count=%u",n)+NL_CLASS_TEXT);
     if(keep){
@@ -7214,12 +7228,12 @@ VKAPI_ATTR void VKAPI_CALL CmdDrawIndexedIndirect(VkCommandBuffer cb,VkBuffer b,
         if(n)replayActorDraw(cb,0,0,0,ReplayIndirect{b,VK_NULL_HANDLE,o,0,n,s,true},draw);
         if(n)replayTerrainDraw(cb,cls,draw);
         if(n)replayReceiverDraw(cb,cls,0,0,ReplayIndirect{b,VK_NULL_HANDLE,o,0,n,s,true},draw);
-    }
+    }else skipBoundaryDraw(cb,n);
 }
 VKAPI_ATTR void VKAPI_CALL CmdDrawIndexedIndirectCount(VkCommandBuffer cb,VkBuffer b,VkDeviceSize o,VkBuffer cbuf,VkDeviceSize co,uint32_t max,uint32_t s){
     auto* dev=deviceOf(cb);
     prepareDrawDepth(dev,cb,max,true,nlvk::WorldBoundary::Command::IndexedCount);
-    BlobScope blobScope(dev,cb,blobIndirect(dev,cb,max));if(blobScope.blob.skip)return;
+    BlobScope blobScope(dev,cb,blobIndirect(dev,cb,max));if(blobScope.blob.skip){skipBoundaryDraw(cb,max);return;}
     NL_DRAW_GATE(cb);
     if(capturing.load(std::memory_order_relaxed))
         record(cb,fmt("DRAW_INDEXED_INDIRECT_COUNT buffer=%llx+%llu count=%llx+%llu max=%u stride=%u",hid(b),(unsigned long long)o,hid(cbuf),(unsigned long long)co,max,s)+NL_CLASS_TEXT);
@@ -7229,12 +7243,12 @@ VKAPI_ATTR void VKAPI_CALL CmdDrawIndexedIndirectCount(VkCommandBuffer cb,VkBuff
         noteBuildingBatch(cb,cls,{b,cbuf,o,co,max,s,true});
         drawStockEffects(dev,cb,cls,[&]{auroraIndirectCount(dev,cb,cls,{b,cbuf,o,co,max,s},draw);},"indirect",0,cls==nlvk::DrawClass::Terrain&&max);
         if(max)replayTerrainDraw(cb,cls,draw);
-    }
+    }else skipBoundaryDraw(cb,max);
 }
 VKAPI_ATTR void VKAPI_CALL CmdDrawIndexedIndirectCountKHR(VkCommandBuffer cb,VkBuffer b,VkDeviceSize o,VkBuffer cbuf,VkDeviceSize co,uint32_t max,uint32_t s){
     auto* dev=deviceOf(cb);
     prepareDrawDepth(dev,cb,max,true,nlvk::WorldBoundary::Command::IndexedCount);
-    BlobScope blobScope(dev,cb,blobIndirect(dev,cb,max));if(blobScope.blob.skip)return;
+    BlobScope blobScope(dev,cb,blobIndirect(dev,cb,max));if(blobScope.blob.skip){skipBoundaryDraw(cb,max);return;}
     NL_DRAW_GATE(cb);
     if(capturing.load(std::memory_order_relaxed))
         record(cb,fmt("DRAW_INDEXED_INDIRECT_COUNT buffer=%llx+%llu count=%llx+%llu max=%u stride=%u",hid(b),(unsigned long long)o,hid(cbuf),(unsigned long long)co,max,s)+NL_CLASS_TEXT);
@@ -7244,11 +7258,11 @@ VKAPI_ATTR void VKAPI_CALL CmdDrawIndexedIndirectCountKHR(VkCommandBuffer cb,VkB
         noteBuildingBatch(cb,cls,{b,cbuf,o,co,max,s,true});
         drawStockEffects(dev,cb,cls,[&]{auroraIndirectCount(dev,cb,cls,{b,cbuf,o,co,max,s,VK_NULL_HANDLE,true},draw);},"indirect",0,cls==nlvk::DrawClass::Terrain&&max);
         if(max)replayTerrainDraw(cb,cls,draw);
-    }
+    }else skipBoundaryDraw(cb,max);
 }
 VKAPI_ATTR void VKAPI_CALL CmdDrawIndirectCount(VkCommandBuffer cb,VkBuffer b,VkDeviceSize o,VkBuffer cbuf,VkDeviceSize co,uint32_t max,uint32_t s){
     auto* dev=deviceOf(cb);
-    prepareDrawDepth(dev,cb,max);BlobScope blobScope(dev,cb,blobIndirect(dev,cb,max));if(blobScope.blob.skip)return;
+    prepareDrawDepth(dev,cb,max);BlobScope blobScope(dev,cb,blobIndirect(dev,cb,max));if(blobScope.blob.skip){skipBoundaryDraw(cb,max);return;}
     NL_DRAW_GATE(cb);
     if(capturing.load(std::memory_order_relaxed))record(cb,fmt("DRAW_INDIRECT_COUNT max=%u",max)+NL_CLASS_TEXT);
     if(keep){
@@ -7258,11 +7272,11 @@ VKAPI_ATTR void VKAPI_CALL CmdDrawIndirectCount(VkCommandBuffer cb,VkBuffer b,Vk
         if(max)replayActorDraw(cb,0,0,0,ReplayIndirect{b,cbuf,o,co,max,s,false},draw);
         if(max)replayTerrainDraw(cb,cls,draw);
         if(max)replayReceiverDraw(cb,cls,0,0,ReplayIndirect{b,cbuf,o,co,max,s,false},draw);
-    }
+    }else skipBoundaryDraw(cb,max);
 }
 VKAPI_ATTR void VKAPI_CALL CmdDrawIndirectCountKHR(VkCommandBuffer cb,VkBuffer b,VkDeviceSize o,VkBuffer cbuf,VkDeviceSize co,uint32_t max,uint32_t s){
     auto* dev=deviceOf(cb);
-    prepareDrawDepth(dev,cb,max);BlobScope blobScope(dev,cb,blobIndirect(dev,cb,max));if(blobScope.blob.skip)return;
+    prepareDrawDepth(dev,cb,max);BlobScope blobScope(dev,cb,blobIndirect(dev,cb,max));if(blobScope.blob.skip){skipBoundaryDraw(cb,max);return;}
     NL_DRAW_GATE(cb);
     if(capturing.load(std::memory_order_relaxed))record(cb,fmt("DRAW_INDIRECT_COUNT max=%u",max)+NL_CLASS_TEXT);
     if(keep){
@@ -7272,7 +7286,7 @@ VKAPI_ATTR void VKAPI_CALL CmdDrawIndirectCountKHR(VkCommandBuffer cb,VkBuffer b
         if(max)replayActorDraw(cb,0,0,0,ReplayIndirect{b,cbuf,o,co,max,s,false},draw);
         if(max)replayTerrainDraw(cb,cls,draw);
         if(max)replayReceiverDraw(cb,cls,0,0,ReplayIndirect{b,cbuf,o,co,max,s,false},draw);
-    }
+    }else skipBoundaryDraw(cb,max);
 }
 VKAPI_ATTR void VKAPI_CALL CmdDrawMultiIndexedEXT(VkCommandBuffer cb,uint32_t n,const VkMultiDrawIndexedInfoEXT* d,uint32_t inst,uint32_t fi,uint32_t stride,const int32_t* vo){
     prepareDrawDepth(deviceOf(cb),cb,n&&inst,true);
@@ -7288,7 +7302,7 @@ VKAPI_ATTR void VKAPI_CALL CmdDrawMultiIndexedEXT(VkCommandBuffer cb,uint32_t n,
             sizeof(VkMultiDrawIndexedInfoEXT),hasOffset?&offset:nullptr);};
         replayDraw(cb,cls,draw);
         if(n&&inst)replayTerrainDraw(cb,cls,draw);
-    }
+    }else skipBoundaryDraw(cb,n&&inst);
 }
 VKAPI_ATTR void VKAPI_CALL CmdDrawMultiEXT(VkCommandBuffer cb,uint32_t n,const VkMultiDrawInfoEXT* d,uint32_t inst,uint32_t fi,uint32_t stride){
     prepareDrawDepth(deviceOf(cb),cb,n&&inst);
@@ -7301,7 +7315,7 @@ VKAPI_ATTR void VKAPI_CALL CmdDrawMultiEXT(VkCommandBuffer cb,uint32_t n,const V
         const auto draw=[=](Device* dv,VkCommandBuffer c){dv->CmdDrawMultiEXT(c,uint32_t(list.size()),list.data(),inst,fi,sizeof(VkMultiDrawInfoEXT));};
         replayDraw(cb,cls,draw);
         if(n&&inst)replayTerrainDraw(cb,cls,draw);
-    }
+    }else skipBoundaryDraw(cb,n&&inst);
 }
 #undef NL_DRAW_GATE
 #undef NL_CLASS_TEXT

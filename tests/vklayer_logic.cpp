@@ -426,6 +426,25 @@ static void frameWorldPasses(){
         probe.beforeDraw(ui,ops.size());
         probe.finish(ops,true,false);
         CHECK(probe.uncertain&&!probe.usable()&&!probe.end);
+        // Intentionally skipped draws (e.g. hidden blob decals) must not trigger JournalGap.
+        probe.begin(true,true,ops,state,false);
+        probe.beforeDraw(scene,ops.size());
+        probe.skipDraw(ops.size());
+        probe.beforeDraw(ui,ops.size());
+        CHECK(probe.atUI(ops.size())&&!probe.uncertain&&probe.worldDraws==0);
+        probe.begin(true,true,ops,state,false);
+        probe.beforeDraw(scene,ops.size());
+        ops.push_back(2);
+        probe.beforeDraw(scene,ops.size());
+        probe.skipDraw(ops.size());
+        probe.beforeDraw(ui,ops.size());
+        CHECK(probe.atUI(ops.size())&&!probe.uncertain&&probe.worldDraws==1);
+        // An earlier unrecorded draw still stays a JournalGap even if the next draw is skipped.
+        probe.begin(true,true,ops,state,false);
+        probe.beforeDraw(scene,ops.size());
+        probe.beforeDraw(scene,ops.size());
+        probe.skipDraw(ops.size());
+        CHECK(probe.uncertain&&probe.event==nlvk::WorldBoundary::Event::JournalGap);
         probe.begin(true,false,ops,state,false);
         probe.beforeDraw(ui,ops.size());
         probe.finish(ops,true,false);

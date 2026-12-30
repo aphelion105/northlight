@@ -11,9 +11,10 @@ evidence with the interface set to English. Check the language of changed
 interfaces and artifacts before handoff.
 
 ## Code Exploration & Reading Strategy
-- **Graph first & trust output:** Use `codegraph_explore` (or `rtk codegraph explore "<query>"`) before grep/read; treat returned snippets as read unless `⚠` stale.
-- **Subagent threshold:** Only spawn a read-only subagent if >6 files or >1,500 lines remain after CodeGraph; otherwise filter with `ctx_search` / `ctx_execute`.
-- **No monolith slicing:** Never issue >3 `read_file` slices on `vk_layer_northlight.cpp`, `benchmark_gameplay.py`, or `vklayer_gpu.cpp`; extract via `codegraph_explore` / `ctx_search` / `ctx_execute`. Read exact target lines before `edit_file`.
+- **Graph first:** Always call `codegraph_explore` first (or `rtk codegraph explore "QUERY"` / `codegraph explore "QUERY"` via `Bash` if MCP tools are unavailable) for any structural question, symbol lookup, call flow, or blast-radius check.
+- **Delegate bulk reading:** If CodeGraph leaves **>3 files or >500 lines** to inspect, spawn a read-only sub-agent (`Explore`) instructed to return *only* concise findings, `file:line` references, and short excerpts.
+- **Targeted line reads:** For smaller inspections, locate exact symbols/lines first, then use `Read` with explicit `offset` and `limit` (**max 260 lines** per call, staying under `context-mode`'s 16KB cap). For analyzing or filtering large files (>15KB), use `ctx_execute` instead of chunked `Read` loops.
+- **Trust graph output:** Treat returned CodeGraph snippets as already read; do not re-verify with `grep` or `Read` unless a staleness warning (`⚠`) appears.
 
 ## Windows builds
 

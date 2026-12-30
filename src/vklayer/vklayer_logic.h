@@ -660,6 +660,11 @@ struct WorldBoundary {
         if(scene||sky)requiredEnd=cursor+1;
         ++draws;
     }
+    void skipDraw(size_t cursor){
+        if(!collecting||proposed)return;
+        if(requiredEnd==cursor+1)requiredEnd=cursor;
+        if(draws)--draws;
+    }
     bool usable() const {return world&&!uncertain;}
     // Only snapshot the live list before the proposed UI command enters it.
     bool atUI(size_t cursor) const {return collecting&&usable()&&proposed&&cursor==end;}
