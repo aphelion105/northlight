@@ -186,14 +186,19 @@ struct StockHdrFixture {
         if (split || !std::strcmp(reference, "legacy")) mode = LegacyLayer;
         for (unsigned i = 0; i < TargetCount; ++i)
             if (createTarget(i, image)) return 1;
-        if (createBindings(5, 4)) return 1;
+        // Stock resolve declares sky emission, sky layers and scene depth
+        // even in profiles that do not sample those inputs at runtime.
+        constexpr unsigned sampled = 8;
+        if (createBindings(sampled, 4)) return 1;
 
         if (!std::strcmp(reference, "stock-resolve")) mode = StockResolve;
         if (!std::strcmp(reference, "stock-world")) mode = StockWorld;
         if (!std::strcmp(reference, "stock-menu")) mode = StockMenu;
-        VkImageView views[][5] = {{stock, stock, stock, stock, stock},
-            {targets[Linear].view, stock, stock, stock, stock}, {stock, stock, stock, stock, stock},
-            {targets[Graded].view, stock, targets[Interface].view, stock, stock}};
+        VkImageView views[4][sampled];
+        for (auto& row : views) std::fill_n(row, sampled, stock);
+        views[1][0] = targets[Linear].view;
+        views[3][0] = targets[Graded].view;
+        views[3][2] = targets[Interface].view;
         if (mode == StockResolve) {
             views[2][1] = targets[Linear].view;
             views[3][3] = targets[Additive].view;
@@ -231,6 +236,8 @@ struct StockHdrFixture {
                 }
             }
             if (buffer(uniforms[i], sizeof rows, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, rows)) return 1;
+            // Match stockhdr::Passes::resolve when the optional sky is absent.
+            std::fill(views[i] + 5, views[i] + sampled, views[i][0]);
             bindInputs(i, views[i]);
         }
         const VkPipelineColorBlendAttachmentState replace{VK_FALSE, VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_ZERO,

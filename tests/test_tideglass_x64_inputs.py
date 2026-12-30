@@ -10,10 +10,15 @@ import northlight_paths as fp
 
 ripples = (fp.SRC / 'vklayer' / 'tideglass_ripples.inl').read_text(encoding='utf-8')
 layer = (fp.SRC / 'vklayer' / 'vk_layer_northlight.cpp').read_text(encoding='utf-8')
-# Explicit resets discard a recording even if the application never begins it again.
+# Keep the standalone architecture check independent of Vulkan headers.
+# vklayer_temporal_publication.cpp exercises the reset results and pool isolation.
 for reset in ('ResetCommandBuffer', 'ResetCommandPool'):
     body = layer.split('VKAPI_CALL ' + reset + '(', 1)[1].split('\n}', 1)[0]
-    success = body.split('if(result==VK_SUCCESS){', 1)[1]
+    _, guard, success = body.partition('if(result==VK_SUCCESS)')
+    assert guard, f'{reset} must preserve pins when the driver rejects the reset'
+    if reset == 'ResetCommandBuffer':
+        assert 'discardCommandRecording(dev,cb)' in success, 'the reset must discard the previous recording'
+        success = layer.split('void discardCommandRecording(', 1)[1].split('\n}', 1)[0]
     assert 'hostResetStaticMirrorPins(dev,cb)' in success, f'{reset} leaves old reflection models pinned'
     if reset == 'ResetCommandPool':
         assert 'staticMirror.used' in success and 'ownerPool==pool' in success, 'pool cleanup must also run without magma'

@@ -75,6 +75,7 @@ struct PointShadowCubes {
     NorthlightPointShadow::SelectionTracker tracker;
     std::string trackerMap;
     std::shared_ptr<PointCasterGeometry> geometry;
+    PointCasterJobs<CataloguePointCasters::Build> jobs;
     // Every slot's uploads by lamp (under hostLock), so a lamp rebound to any slot skips its rebuild.
     PointCasterLibrary<CataloguePointCasters::Key,static_mirror::DeviceArena> library{64ull*1024*1024};
     // Loads for lamps in shadow distance that have no slot yet, so their casters are ready when they turn into view.

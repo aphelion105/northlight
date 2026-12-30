@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# northlight-test: requires=zig
+# northlight-test: requires=zig timing prebuild
 """Real StreamDevice redundant bindings: correctness, lifetime, and repeatable CPU timing."""
 import ast,json,os,subprocess,sys,types
 from pathlib import Path
@@ -25,7 +25,10 @@ for label,root in roots:
     includes=[str(root/f) if f!='-I' else f for f in includes]
     exe=out/(label+'.exe')
     command=[str(fp.zig()),'c++',*(['-target','x86-windows-gnu'] if os.name=='nt' else []),'-std=c++17','-O2','-UNDEBUG','-DNL_STUB','-pthread','-I',str(out),*includes,str(fp.TESTS/'pipeline_bindings_cpu.cpp'),'-o',str(exe)]
-    subprocess.run(command,check=True,env=fp.zig_env())
+    fp.build_fixture(command)
+# idlePollWakes also checks the replay queue's wake latency. Run it and the
+# binding measurements without competing with other fixture compilations.
+fp.build_only_done()
 for repeat in range(3):
     for label,_ in (roots if repeat%2==0 else roots[::-1]):
         result=subprocess.run([str(out/(label+'.exe'))],capture_output=True,text=True,check=True,timeout=180)

@@ -1,6 +1,9 @@
 #pragma once
 
+#ifdef _WIN32
 #include "world_context_x64_image.h"
+#endif
+#include "stock_renderer_frame_x64.h"
 #include "weather_x64.h"
 
 namespace NorthlightX64World {
@@ -11,6 +14,7 @@ struct StockPrecipitationSource {
     uintptr_t intensityField = 0, emittersField = 0;
 };
 
+#ifdef _WIN32
 // All RVAs come from the same inspected image. Never substitute assumed field
 // positions if the weather update and the type reader disagree.
 inline StockPrecipitationSource stockPrecipitationSource(const VerifiedImage& image) {
@@ -31,6 +35,7 @@ inline StockPrecipitationSource stockPrecipitationSource(const VerifiedImage& im
     return {image.rendererFrame,base+world.mapLoaded,base+world.worldFrame,base+world.worldFrameVtable,
             world.weather,image.updateTick,world.weatherIntensity,world.weatherEmitters};
 }
+#endif
 
 struct StockPrecipitationSample {
     uint64_t frameSerial = 0;

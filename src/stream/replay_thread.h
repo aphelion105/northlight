@@ -98,11 +98,13 @@ inline ProxyBase* StreamCore::makeImplicit(IUnknown* u){
 struct Translator {
     StreamCore& c;
     bool succeeded=false;
+    HRESULT queryIssue=D3DERR_INVALIDCALL;
     IDirect3DDevice9* device(){return c.target;}
     template<class T> T* inner(T* p){return c.inner(p);}
     template<class T> T* toProxy(T* p){return c.toProxy(p);}
     void result(Cmd id,HRESULT hr){
         succeeded=SUCCEEDED(hr);
+        if(id==Cmd::Query_Issue)queryIssue=hr;
         if(!succeeded&&cmdSetsState(id))c.replayFailureOnFail(hr);
     }
     void skipped(Cmd){add(c.q.stats.deadCreates);}
@@ -408,10 +410,35 @@ private:
         for(unsigned bit:touched_)touchedFlag_[bit]=false;
         touched_.clear();
     }
+    void issueQuery(StreamQuery* q,DWORD flags,HRESULT status){
+        if(q->dead.load())return;
+        const auto epoch=core.queryEpoch.load(std::memory_order_relaxed);
+        if(!(flags&D3::kIssueEnd)){
+            if(flags&D3::kIssueBegin){
+                q->beginSeen=true;q->issueStatus=status;q->issueSeenEpoch=epoch;
+            }
+            return;
+        }
+        // A successful END cannot recover a missing BEGIN for a paired query.
+        const bool paired=q->type==D3::kQOcclusion||q->type==D3::kQDisjoint||
+                          (q->type>=D3::kQPipelineTimings&&q->type<=D3::kQCacheUtilization);
+        if(paired&&q->beginSeen&&q->issueSeenEpoch==epoch&&FAILED(q->issueStatus)&&!FAILED(status))
+            status=q->issueStatus;
+        q->beginSeen=false;q->issueStatus=status;
+        q->eventSpinHistory.next(q->issueSeenEpoch==epoch,q->eventWaitExpired);
+        // The producer counted this END even on failure. Native GetData may
+        // still describe the preceding issue, so never poll this generation.
+        ++q->issueSeen;q->issueSeenEpoch=epoch;q->eventWaitExpired=false;
+        if(FAILED(status)){
+            if(q->type==D3::kQEvent)q->completeEvent(status,nullptr);
+            else q->failedGen.store(q->issueSeen,std::memory_order_release);
+        }else if(!q->inPending){q->inPending=true;pending_.push_back(q);}
+    }
     void pollQueries(){
         for(std::size_t i=0;i<pending_.size();){
             StreamQuery* q=pending_[i];bool done=false;
             if(q->dead.load()||!q->inner||q->dataSize>sizeof q->result)done=true;   // oversized results are never cached: the game reads the real query
+            else if(q->beginSeen||FAILED(q->issueStatus))done=true; // Superseded while pending.
             else if(q->type!=8&&q->issueSeen&&q->issueSeenEpoch==core.queryEpoch.load(std::memory_order_relaxed)&&
                     q->readyGen.load(std::memory_order_acquire)==q->issueSeen)done=true;
             else{
@@ -1145,12 +1172,7 @@ private:
                 }
             }
             if(h->id==(std::uint16_t)Cmd::Query_Issue){const auto* a=reinterpret_cast<const Args_Query_Issue*>(h+1);
-                auto* q=static_cast<StreamQuery*>(a->self);
-                if((a->dwIssueFlags&D3::kIssueEnd)&&!q->dead.load()){
-                    const auto epoch=core.queryEpoch.load(std::memory_order_relaxed);
-                    q->eventSpinHistory.next(q->issueSeenEpoch==epoch,q->eventWaitExpired);
-                    ++q->issueSeen;q->issueSeenEpoch=epoch;q->eventWaitExpired=false;
-                    if(!q->inPending){q->inPending=true;pending_.push_back(q);}}}
+                issueQuery(static_cast<StreamQuery*>(a->self),a->dwIssueFlags,tr.queryIssue);}
             else if(h->id==(std::uint16_t)Cmd::Device_DrawPrimitive||h->id==(std::uint16_t)Cmd::Device_DrawIndexedPrimitive){
                 noteSceneDraw();
             }
@@ -1168,7 +1190,8 @@ private:
         case Cmd::PollEventQuery:{
             const auto& request=*reinterpret_cast<const StreamQuery::PollRequest*>(h+1);
             auto* query=request.query;
-            if(query->issueSeen==request.generation&&query->eventDoneGen.load(std::memory_order_acquire)!=request.generation){
+            if(!query->beginSeen&&!FAILED(query->issueStatus)&&query->issueSeen==request.generation&&
+               query->eventDoneGen.load(std::memory_order_acquire)!=request.generation){
                 unsigned char buf[64]={};HRESULT hr=D3DERR_INVALIDCALL;
                 if(!query->dead.load()&&query->inner){
                     unsigned calls=0;

@@ -1,12 +1,64 @@
 #pragma once
 #include "d3d11_contact.h"
+#include "d3d11_predication.h"
 #include "d3d11_sky_emission.h"
 #include "particle_lights.h"
 #include "ParticleLightCapture.h"
 #include <chrono>
+#include <string>
 #include <unordered_map>
 
 namespace nl11 {
+// An invalidated particle capture can still have outstanding GPU writes.
+// Retire its staging slot only after the event completes or fails.
+template<class Packet> struct ParticleReadbacks {
+    struct Slot { Packet packet; uint64_t frame=0; bool pending=false; };
+    Slot slots[2];
+    std::string map;
+    uint64_t frame=1,lastPacket=0;
+
+    bool selectMap(const char *current) {
+        if (map==current) return false;
+        map=current; lastPacket=0;
+        for (auto &s:slots) s.frame=0;
+        return true;
+    }
+    static bool busy(HRESULT status) {
+        return status==S_FALSE || status==DXGI_ERROR_WAS_STILL_DRAWING;
+    }
+    template<class Query,class Copy>
+    void finish(bool captured,const Query &query,const Copy &copy) {
+        if (captured) {
+            Slot *target=nullptr;
+            for (auto &s:slots) {
+                if (!s.pending) { target=&s; break; }
+                // Last frame's event may have completed after publication.
+                if (s.frame+1<frame && !busy(query(s.packet))) {
+                    s.pending=false;
+                    target=&s;
+                }
+            }
+            if (target) {
+                copy(target->packet);
+                target->frame=frame; target->pending=true;
+            }
+        }
+        ++frame;
+    }
+    template<class Query,class Read>
+    bool sample(const Query &query,const Read &read) {
+        for (unsigned age=1;age<=2;++age) for (auto &s:slots) {
+            if (!s.pending || s.frame<=lastPacket || s.frame+age!=frame) continue;
+            auto status=query(s.packet);
+            if (status==S_OK) status=read(s.packet);
+            if (busy(status)) continue;
+            s.pending=false;
+            if (status==S_OK) {lastPacket=s.frame;return true;}
+        }
+        return false;
+    }
+};
+
 class MovingParticleLights {
     static constexpr UINT Width=128;
     static constexpr UINT Capacity=NorthlightParticleLights::DrawLimit*NorthlightParticleLights::TrianglesPerDraw*4;
@@ -18,24 +70,23 @@ class MovingParticleLights {
         ComPtr<ID3D11Texture2D> color;
         ComPtr<ID3D11Query> ready;
         std::vector<Batch> batches;
-        std::string map;
-        uint64_t frame=0;
-        bool pending=false;
     };
     ComPtr<ID3D11GeometryShader> geometry;
     ComPtr<ID3D11RasterizerState> raster;
     ComPtr<ID3D11BlendState> unblended;
     ComPtr<ID3D11Buffer> stream,constants;
     Texture atlas;
-    Packet packets[2];
+    ParticleReadbacks<Packet> readbacks;
     std::unordered_map<const void *,bool> positionProof;
     std::vector<Batch> batches;
-    std::string captureMap,publishedMap;
     UINT used=0;
-    uint64_t frame=1,publishedFrame=0;
+    uint64_t sampledFrame=0,publishedFrame=0;
     using Clock=std::chrono::steady_clock;
     Clock::time_point lastPublication{};
-    uint64_t sampledFrame=0,lastPacket=0;
+
+    static HRESULT completion(ID3D11DeviceContext1 *ctx,const Packet &packet) {
+        return ctx->GetData(packet.ready.Get(),nullptr,0,D3D11_ASYNC_GETDATA_DONOTFLUSH);
+    }
 
     static bool intrinsic(const std::vector<char> &code) {
         ComPtr<ID3D11ShaderReflection> reflection;
@@ -53,11 +104,13 @@ class MovingParticleLights {
         }
         return true;
     }
-    bool read(ID3D11DeviceContext1 *ctx,const Packet &packet,const float *eye) {
+    HRESULT read(ID3D11DeviceContext1 *ctx,const Packet &packet,const float *eye) {
         D3D11_MAPPED_SUBRESOURCE positions{},colors{};
-        if (FAILED(ctx->Map(packet.world.Get(),0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&positions))) return false;
-        if (FAILED(ctx->Map(packet.color.Get(),0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&colors))) {
-            ctx->Unmap(packet.world.Get(),0); return false;
+        auto status=ctx->Map(packet.world.Get(),0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&positions);
+        if (status!=S_OK) return status;
+        status=ctx->Map(packet.color.Get(),0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&colors);
+        if (status!=S_OK) {
+            ctx->Unmap(packet.world.Get(),0); return status;
         }
         const auto *points=static_cast<const Point *>(positions.pData);
         for (const auto &batch:packet.batches) for (UINT i=batch.first;i<batch.first+batch.count;i+=4) {
@@ -84,10 +137,15 @@ class MovingParticleLights {
             }
         }
         ctx->Unmap(packet.color.Get(),0); ctx->Unmap(packet.world.Get(),0);
-        return true;
+        return S_OK;
     }
 public:
     NorthlightParticleLights::Frame lights;
+    void observeMap(const char *map) {
+        if (!readbacks.selectMap(map)) return;
+        used=0; batches.clear();
+        lights.reset(); publishedFrame=sampledFrame=0;
+    }
     bool reported=false;
 
     bool init(ID3D11Device *dev) {
@@ -105,8 +163,11 @@ public:
         t.Usage=D3D11_USAGE_STAGING; t.BindFlags=0; t.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
         b={}; b.ByteWidth=Capacity*sizeof(Point); b.Usage=D3D11_USAGE_STAGING; b.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
         const D3D11_QUERY_DESC query{D3D11_QUERY_EVENT,0};
-        for (auto &p:packets) if (FAILED(dev->CreateBuffer(&b,nullptr,&p.world)) ||
-            FAILED(dev->CreateTexture2D(&t,nullptr,&p.color)) || FAILED(dev->CreateQuery(&query,&p.ready))) return false;
+        for (auto &slot:readbacks.slots) {
+            auto &p=slot.packet;
+            if (FAILED(dev->CreateBuffer(&b,nullptr,&p.world)) ||
+                FAILED(dev->CreateTexture2D(&t,nullptr,&p.color)) || FAILED(dev->CreateQuery(&query,&p.ready))) return false;
+        }
         D3D11_RASTERIZER_DESC rs{}; rs.FillMode=D3D11_FILL_SOLID; rs.CullMode=D3D11_CULL_NONE; rs.DepthClipEnable=TRUE;
         D3D11_BLEND_DESC bs{}; bs.RenderTarget[0].RenderTargetWriteMask=D3D11_COLOR_WRITE_ENABLE_ALL;
         return SUCCEEDED(dev->CreateRasterizerState(&rs,&raster)) && SUCCEEDED(dev->CreateBlendState(&bs,&unblended));
@@ -115,6 +176,7 @@ public:
                  const DrawCall &draw,const float (&rows)[256][4],float sign,const char *map,
                  const std::vector<char> &code,SkyEmission &identity,unsigned sampled) {
         using namespace NorthlightParticleLights;
+        observeMap(map);
         if (!geometry || !world || !worldDepth || !identity.catalog.size() || draw.instances!=1 || !sign ||
             !(rows[1][0]>0 && rows[1][1]>0) ||
             draw.count<3 || draw.count>12288 || batches.size()==DrawLimit) return false;
@@ -149,17 +211,15 @@ public:
         ComPtr<ID3D11GeometryShader> gs; ctx->GSGetShader(&gs,nullptr,nullptr);
         ComPtr<ID3D11HullShader> hs; ctx->HSGetShader(&hs,nullptr,nullptr);
         ComPtr<ID3D11DomainShader> domain; ctx->DSGetShader(&domain,nullptr,nullptr);
-        ComPtr<ID3D11Predicate> predicate; BOOL predicateValue; ctx->GetPredication(&predicate,&predicateValue);
-        if (gs || hs || domain || predicate) return false;
+        if (gs || hs || domain || hasPredication(ctx)) return false;
         ID3D11Buffer *so[D3D11_SO_BUFFER_SLOT_COUNT]{};
         ctx->SOGetTargets(D3D11_SO_BUFFER_SLOT_COUNT,so);
         bool occupied=false; for (auto *b:so) if (b) { occupied=true; b->Release(); }
         if (occupied) return false;
-        if (used && captureMap!=map) { used=0; batches.clear(); }
         if (!used) {
             static const Point empty[Capacity]{};
             const float black[4]{}; ctx->ClearRenderTargetView(atlas.rtv.Get(),black);
-            ctx->UpdateSubresource(stream.Get(),0,nullptr,empty,0,0); captureMap=map;
+            ctx->UpdateSubresource(stream.Get(),0,nullptr,empty,0,0);
         }
         const UINT step=(triangles+TrianglesPerDraw-1)/TrianglesPerDraw;
         const UINT count=((triangles+step-1)/step)*4;
@@ -187,44 +247,33 @@ public:
         return true;
     }
     void finish(ID3D11DeviceContext1 *ctx) {
-        if (used) {
-            // Leave last frame's query intact if it completed after publication.
-            Packet* slot=nullptr;
-            for (auto &p:packets) {
-                if (!p.pending) { slot=&p; break; }
-                if (p.frame+1<frame && ctx->GetData(p.ready.Get(),nullptr,0,D3D11_ASYNC_GETDATA_DONOTFLUSH)==S_OK) slot=&p;
-            }
-            if (slot) {
-                D3D11_BOX bytes{0,0,0,UINT(used*sizeof(Point)),1,1};
-                ctx->CopySubresourceRegion(slot->world.Get(),0,0,0,0,stream.Get(),0,&bytes);
-                ctx->CopyResource(slot->color.Get(),atlas.texture.Get()); ctx->End(slot->ready.Get());
-                slot->frame=frame; slot->map=captureMap; slot->batches=batches; slot->pending=true;
-            }
-            used=0; batches.clear();
-        }
-        ++frame;
+        readbacks.finish(used!=0,[ctx](const Packet &p){return completion(ctx,p);},[&](Packet &p) {
+            UnpredicatedCopy scope{ctx};
+            D3D11_BOX bytes{0,0,0,UINT(used*sizeof(Point)),1,1};
+            ctx->CopySubresourceRegion(p.world.Get(),0,0,0,0,stream.Get(),0,&bytes);
+            ctx->CopyResource(p.color.Get(),atlas.texture.Get()); ctx->End(p.ready.Get());
+            p.batches.swap(batches);
+        });
+        used=0; batches.clear();
     }
     // Polling a query must not advance the light clock. Prefer the latest
     // completed packet and never replay an older packet after a newer one.
     bool sample(ID3D11DeviceContext1 *ctx,const char *map,const float *eye) {
-        if (publishedMap!=map) {
-            lights.reset(); publishedMap=map; publishedFrame=sampledFrame=lastPacket=0;
-        }
+        observeMap(map);
+        const auto frame=readbacks.frame;
         if (sampledFrame==frame) return true;
         if (publishedFrame==frame) return false;
         lights.nextFrame();
-        for (unsigned age=1;age<=2;++age) for (auto &p:packets) {
-            if (!p.pending || p.frame+age!=frame || p.frame<=lastPacket || p.map!=map) continue;
-            if (ctx->GetData(p.ready.Get(),nullptr,0,D3D11_ASYNC_GETDATA_DONOTFLUSH)==S_OK && read(ctx,p,eye)) {
-                p.pending=false; lastPacket=p.frame; sampledFrame=frame; return true;
-            }
-        }
-        return false;
+        if (!readbacks.sample([ctx](const Packet &p){return completion(ctx,p);},
+                              [&](const Packet &p){return read(ctx,p,eye);})) return false;
+        sampledFrame=frame;
+        return true;
     }
     void publish(ID3D11DeviceContext1 *ctx,const char *map,const float *eye,const std::vector<NorthlightLocalLights::Light> &fixed,
                  const NorthlightLocalLights::Light *native,unsigned nativeCount,NorthlightLocalLightSelection::Tracker &selection,
                  Clock::time_point now=Clock::now()) {
         sample(ctx,map,eye);
+        const auto frame=readbacks.frame;
         if (publishedFrame==frame) return;
         const float elapsed=publishedFrame && publishedFrame+1==frame ? std::chrono::duration<float>(now-lastPublication).count() : 0.f;
         lastPublication=now; publishedFrame=frame;

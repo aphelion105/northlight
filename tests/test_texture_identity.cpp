@@ -3,8 +3,70 @@
 #include <cstdio>
 #include <vector>
 #include "texture_sample_filter.inl"
+#include "d3d11_sky_identity_cases.h"
+namespace nl11 {
+using sky_identity::ComPtr;
+using sky_identity::ID3D11Resource;
+using sky_identity::ID3D11ShaderResourceView;
+}
+#include "d3d11_canopy.h"
 using namespace NorthlightTextureIdentity;
 using Bytes=std::vector<std::uint8_t>;
+
+namespace nl11 {
+static void checkCanopyViews() {
+    ID3D11Resource resource;
+    ID3D11ShaderResourceView full(resource,0),middle(resource,1),tail(resource,2);
+    full.desc.Format=middle.desc.Format=tail.desc.Format=DXGI_FORMAT_BC3_UNORM;
+    middle.desc.Texture2D.MipLevels=1;
+    const auto upload=[&](unsigned mip,bool match=true,unsigned w=64,unsigned h=64,DXGI_FORMAT format=DXGI_FORMAT_BC3_TYPELESS) {
+        const unsigned rowBytes=(w>>mip)*4,pitch=rowBytes+16,rows=(h>>mip)/4;
+        Bytes data(pitch*rows,0xcc);
+        for (unsigned row=0;row<rows;++row) std::fill_n(data.data()+row*pitch,rowBytes,0x5a);
+        if (!match) data.front()^=1; // Different pixels outside the fingerprint samples.
+        noteCanopy(&resource,format,w,h,mip,data.data(),pitch);
+    };
+    upload(0,true,64,64,DXGI_FORMAT_BC1_UNORM);
+    assert(!canopyTexture(&full) && !canopyTexture(nullptr));
+    upload(0);
+    assert(canopyTexture(&full));
+    assert(!canopyTexture(&middle));
+    upload(1); upload(2);
+    assert(canopyTexture(&middle) && canopyTexture(&tail));
+    forgetCanopy(&resource,1); // Partial write, no new upload proof.
+    assert(canopyTexture(&full) && !canopyTexture(&middle) && canopyTexture(&tail));
+    upload(1,false);
+    assert(!canopyTexture(&middle));
+    upload(1);
+    assert(canopyTexture(&middle));
+    forgetCanopy(&resource,0); // Also used for a whole-resource copy.
+    assert(!canopyTexture(&full) && !canopyTexture(&middle) && !canopyTexture(&tail));
+    upload(0,false); upload(2);
+    assert(!canopyTexture(&full) && canopyTexture(&tail));
+    tail.desc.Texture2D.MipLevels=0;
+    assert(!canopyTexture(&tail));
+    tail.desc.Texture2D={32,1};
+    assert(!canopyTexture(&tail));
+    tail.desc.ViewDimension=D3D11_SRV_DIMENSION_TEXTURE2DARRAY;
+    tail.desc.Texture2DArray={2,1,0,1};
+    assert(!canopyTexture(&tail));
+
+    upload(0);
+    resource.rejectCacheWrite=true;
+    forgetCanopy(&resource,2);
+    assert(!canopyTexture(&full));
+    resource.rejectCacheWrite=false;
+
+    // The catalog starts at 1024. The matching mip must still lie inside the view.
+    forgetCanopy(&resource,0);
+    upload(1,true,2048,32);
+    full.desc.Texture2D.MipLevels=1;
+    assert(!canopyTexture(&full) && canopyTexture(&middle));
+    full.desc.Texture2D.MipLevels=~0u;
+    assert(canopyTexture(&full));
+}
+}
+
 // Independent reference: plain FNV-1a64 over a byte sequence.
 static std::uint64_t fnv(const Bytes &v) {
     std::uint64_t h=14695981039346656037ull;
@@ -12,6 +74,9 @@ static std::uint64_t fnv(const Bytes &v) {
     return h;
 }
 int main() {
+    sky_identity::checkViews();
+    sky_identity::checkPredicatedReads();
+    nl11::checkCanopyViews();
     // pickMip: first mip with max(w,h)<=32 from `first`, else the last; reject >128 or empty chain.
     assert(pickMip(128,64,8,0)==2);
     assert(pickMip(64,64,1,0)==0);

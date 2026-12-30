@@ -1,13 +1,129 @@
 #include "aurora_source.h"
+#include "aurora_angular_integrate.h"
 #include "aurora_source_projector.h"
 #include "aurora_emission.h"
-#include <limits>
+#include <cstring>
 #include "aurora_emission_patch.h"
 #include <cassert>
 #include <limits>
 #include <cstdio>
-int main(){
+#include <vector>
+
+namespace Angular=NorthlightAuroraAngular;
+struct FlashComparison {
+    Angular::Accumulator combined;
+    NorthlightParticleLights::Sample reference{};
+    Angular::FlashPeak peak;
+    void add(unsigned face,const std::uint16_t* pixels,unsigned n,unsigned pitch){
+        combined.addFace(face,pixels,n,pitch,&reference);
+        peak.addFace(face,pixels,n,pitch);
+        static_assert(sizeof(reference)==8*sizeof(float));
+        assert(!std::memcmp(&peak.sample,&reference,sizeof reference));
+    }
+};
+
+static void flashPeakAcrossFaces(){
+    // First texel of each 2x2 RGBA16F face. Both peaks exceed the flash output limit.
+    const std::uint16_t red[16]={0x4e00,0x4000,0,0};   // (24, 2, 0)
+    const std::uint16_t green[16]={0,0x4c80,0x3c00,0}; // (0, 18, 1)
+    for(bool redFirst:{true,false}){
+        FlashComparison check;
+        check.add(0,redFirst?red:green,2,16);
+        check.add(4,redFirst?green:red,2,16);
+        const auto& flash=check.peak.sample;
+        const auto d=NorthlightAuroraAngular::direction(redFirst?0:4,-.5f,.5f);
+        assert(flash.brightest==16&&flash.rgb[0]==16&&flash.rgb[1]==2&&flash.rgb[2]==0);
+        for(unsigned c=0;c<3;++c)assert(std::fabs(flash.position[c]-d[c])<1e-6f);
+        NorthlightAuroraSource::Snapshot source;
+        assert(check.combined.finalize(1,1,source));
+        assert(NorthlightAuroraSource::evaluate(source,d[0],d[1],d[2])[0]==24);
+    }
+}
+
+static void flashOnly(){
+    // All upper texels tie. Bright lower, horizon, alpha and padding values must be ignored.
+    for(unsigned face=0;face<6;++face){
+        FlashComparison check;
+        std::uint16_t rows[3][16];
+        for(unsigned y=0;y<3;++y){
+            std::fill_n(rows[y],16,0x7bff);
+            for(unsigned x=0;x<3;++x){
+                const int z[]={1-int(x),int(x)-1,int(y)-1,1-int(y),1,-1};
+                if(z[face]<=0)continue;
+                auto* pixel=rows[y]+4*x;
+                pixel[0]=0x7e01;pixel[1]=0x7c00;pixel[2]=0x4200; // NaN, infinity, 3
+            }
+        }
+        check.add(face,rows[0],3,sizeof rows[0]);
+        assert(check.peak.sample.brightest==(face==5?0.f:3.f));
+    }
+    FlashComparison ties;
+    const std::uint16_t dim[]={1,0xfc00,0x8000,0x7bff}; // subnormal, negative infinity, negative zero
+    ties.add(4,dim,1,8);
+    assert(ties.peak.sample.brightest==Angular::halfToFloat(1));
+    const std::uint16_t first[]={0x4e00,0x4000,0,0},equal[]={0,0x4e00,0x4000,0};
+    ties.add(4,first,1,8);ties.add(4,equal,1,8);
+    assert(ties.peak.sample.rgb[0]==16.f&&ties.peak.sample.rgb[1]==2.f);
+    const std::uint16_t invalid[]={0x7bff,0,0,0};
+    ties.add(6,invalid,1,8);ties.add(4,nullptr,1,8);ties.add(4,invalid,0,8);ties.add(4,invalid,1,7);
+
+    // Compare after each face, including odd grids whose centre rounds near the horizon.
+    std::uint32_t seed=0x5ca112eb;
+    for(unsigned n:{1u,2u,3u,7u,32u,41u,64u,65u})for(unsigned start=0;start<6;++start){
+        FlashComparison check;
+        const unsigned stride=n*4+start;
+        std::vector<std::uint16_t> pixels(stride*n);
+        for(unsigned f=0;f<6;++f){
+            for(auto& h:pixels){seed=1664525u*seed+1013904223u;h=std::uint16_t(seed>>16);}
+            check.add((start+f)%6,pixels.data(),n,stride*2);
+        }
+    }
+}
+
+static void compareRadiance(){
     using namespace NorthlightAuroraSource;
+    constexpr unsigned size=32;
+    std::uint32_t seed=0x5391a143u;
+    for(unsigned padding:{0u,3u,32u})for(unsigned scene=0;scene<6;++scene){
+        const unsigned stride=size*4+padding;
+        std::vector<std::uint16_t> cube(6*stride*size,0x5100); // Poison row padding.
+        const std::uint16_t* faces[6];
+        Angular::Accumulator direct,grid;
+        for(unsigned f=0;f<6;++f){
+            auto* start=cube.data()+f*stride*size;
+            faces[f]=start;
+            for(unsigned y=0;y<size;++y)for(unsigned x=0;x<size;++x){
+                auto* pixel=start+y*stride+x*4;
+                for(unsigned c=0;c<3;++c){
+                    seed=1664525u*seed+1013904223u;
+                    const std::uint16_t invalid[]={0x7c00,0x7e01,0xffff};
+                    pixel[c]=scene==0?0:scene==1?0x3c00:scene==2?invalid[c]:
+                        scene==3?(x==0&&y==31&&f==4?0x4600:0):
+                        scene==4?(f==5?0x4c00:0):std::uint16_t(seed>>16);
+                }
+            }
+            direct.addFaceDirect(f,start,size,stride*2);
+            grid.addFace(f,start,size,stride*2);
+            assert(!std::memcmp(direct.weights,grid.weights,sizeof direct.weights));
+            assert(!std::memcmp(direct.sum,grid.sum,sizeof direct.sum));
+        }
+        Snapshot ref{},actual{};
+        const bool active=direct.finalize(3,17,ref);
+        assert(active==(scene==1||scene==3||scene==5));
+        assert(Angular::integrateFaces(faces,size,stride*2,3,17,actual)==active);
+        assert(actual.complete==ref.complete&&actual.selection==ref.selection&&actual.revision==ref.revision);
+        assert(!std::memcmp(&actual.radiance,&ref.radiance,sizeof ref.radiance));
+        assert(!Angular::integrateFaces(faces,size,size*8-1,3,17,actual)&&!actual.complete);
+        faces[5]=nullptr;
+        assert(!Angular::integrateFaces(faces,size,stride*2,3,17,actual)&&!actual.complete);
+    }
+}
+
+int main(){
+    compareRadiance();
+    using namespace NorthlightAuroraSource;
+    flashPeakAcrossFaces();
+    flashOnly();
     assert(sector(0,0,0)==-1&&sector(0,1,-1)==-1);
     assert(sector(std::numeric_limits<float>::infinity(),0,1)==-1);
     // Every equal-solid-angle cell center must map to itself, independently

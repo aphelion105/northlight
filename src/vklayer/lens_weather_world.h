@@ -2,6 +2,7 @@
 #include "../sky/regional_fog.h"
 #include "../sky/weather_lens_heat.h"
 #include "../sky/weather_shelter.h"
+#include "region_retry.h"
 
 namespace nlvk {
 enum class LensExposure { Unavailable, Checking, Sheltered, Outdoors };
@@ -41,6 +42,7 @@ class LensWeatherWorld {
     Location fireCrop;
     Location crop;
     bool cropReady=false;
+    RegionRetry fireRetry,cropRetry;
     std::mutex lock;
     std::condition_variable wake;
     Location requested;
@@ -76,22 +78,36 @@ class LensWeatherWorld {
     Sample query(const Location& here){
         const float eye[]={here.eye.x,here.eye.y,here.eye.z};
         // Dry frames and sheltered forges need only the light catalogue.
-        if(!fires||here.range>fireCrop.range||!fireCrop.sameTile(here)||fireCrop.distance2(here)>16.f*16.f){
-            auto list=std::make_shared<LensFires>();
-            lights.loadLights(here.map,eye,here.range+16.f,*list);
-            list->erase(std::remove_if(list->begin(),list->end(),[](const auto& light){
-                return !(light.flags&NorthlightLocalLights::FirePulse)||!NorthlightLocalLights::valid(light);
-            }),list->end());
-            fires=std::move(list);
+        if(here.range>fireCrop.range||!fireCrop.sameTile(here)||fireCrop.distance2(here)>16.f*16.f||here.tick<fireCrop.tick){
+            fires.reset();fireRetry={};
+        }
+        // A request may predate a slow load. Time each retry from the worker's failure.
+        if(!fires&&!fireRetry.waiting(GetTickCount64())){
             fireCrop=here;
+            try{
+                auto list=std::make_shared<LensFires>();
+                if(lights.loadLights(here.map,eye,here.range+16.f,*list)){
+                    list->erase(std::remove_if(list->begin(),list->end(),[](const auto& light){
+                        return !(light.flags&NorthlightLocalLights::FirePulse)||!NorthlightLocalLights::valid(light);
+                    }),list->end());
+                    fires=std::move(list); // A valid empty catalogue is still a complete result.
+                }
+            }catch(const std::exception&){fires.reset();}
+            if(fires)fireRetry={};else fireRetry.fail(GetTickCount64());
         }
         if(!here.exposure)return {here,{LensExposure::Checking,0,fires}};
-        if(!crop.sameTile(here)||crop.distance2(here)>16.f*16.f){
+        if(!crop.sameTile(here)||crop.distance2(here)>16.f*16.f||here.tick<crop.tick){
+            cropReady=false;cropRetry={};
+        }
+        if(!cropReady&&!cropRetry.waiting(GetTickCount64())){
             crop=here;
-            cropReady=buildRegion(here);
+            try{cropReady=buildRegion(here);}
+            catch(const std::exception&){geometry=NorthlightGI::BVH{};}
+            if(cropReady)cropRetry={};else cropRetry.fail(GetTickCount64());
         }
         if(!cropReady)return {here,{LensExposure::Unavailable,0,fires}};
         if(!NorthlightWeatherShelter::openSky(geometry,here.eye))return {here,{LensExposure::Sheltered,0,fires}};
+        if(!fires)return {here,{LensExposure::Outdoors,0,{}}};
         const float heat=NorthlightWeatherLensHeat::sample(*fires,eye,nullptr,[this](const float* start,const float* end){
             const V origin(start[0],start[1],start[2]),delta(end[0]-start[0],end[1]-start[1],end[2]-start[2]);
             const float distance=std::sqrt(dot(delta,delta));
@@ -134,9 +150,16 @@ public:
 
     LensEnvironment update(const std::string& map,const float* eye,uint64_t now,bool exposure=true,float range=24.f){
         if(!NorthlightLocalLights::safeMap(map)||!std::all_of(eye,eye+3,[](float x){return std::isfinite(x)&&std::abs(x)<100000.f;}))return {};
-        const Location here{map,{eye[0],eye[1],eye[2]},now,tile(eye[1]),tile(eye[0]),exposure,range};
+        Location here{map,{eye[0],eye[1],eye[2]},now,tile(eye[1]),tile(eye[0]),exposure,range};
         std::lock_guard<std::mutex> guard(lock);
-        if(range>requested.range||(exposure&&!requested.exposure)||!here.sameTile(requested)||here.distance2(requested)>.25f||now-requested.tick>=250){
+        const bool refresh=!here.sameTile(requested)||here.distance2(requested)>.25f||now-requested.tick>=250;
+        if(refresh||range>requested.range||(exposure&&!requested.exposure)){
+            // Heat and lens passes may upgrade different parts of the same
+            // request. Keep both until the usual spatial or time refresh.
+            if(!refresh){
+                here.range=std::max(range,requested.range);
+                here.exposure=exposure||requested.exposure;
+            }
             requested=here;
             queued=searching=true;
             wake.notify_one();
@@ -144,10 +167,11 @@ public:
         const auto age=now-resident.location.tick;
         const auto distance=here.distance2(resident.location);
         if(here.sameTile(resident.location)&&age<1000){
-            if(distance<=4.f)return resident.value;
-            if(age<100&&distance<=40.f*40.f)return {resident.value.exposure};
+            if(distance<=4.f&&range<=resident.location.range)return resident.value;
+            if(resident.location.exposure&&(distance<=4.f||(age<100&&distance<=40.f*40.f)))
+                return {resident.value.exposure,0,{}};
         }
-        return {searching?LensExposure::Checking:LensExposure::Unavailable};
+        return {searching?LensExposure::Checking:LensExposure::Unavailable,0,{}};
     }
 };
 } // namespace nlvk

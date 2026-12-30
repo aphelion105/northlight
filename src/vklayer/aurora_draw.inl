@@ -10,7 +10,7 @@ uint32_t deviceMemoryType(Device* dev,uint32_t bits,VkMemoryPropertyFlags flags)
 template<class F> void replayDraw(VkCommandBuffer cb,nlvk::DrawClass cls,F&& draw,uint64_t primitives=1,bool direct=false,bool felMagma=false,uint32_t firstInstance=0,uint32_t instances=0,bool inspectSky=true);
 template<class Submit> void replayStarDraw(VkCommandBuffer,ReplayList&,const Submit&,bool,nlvk::aurora::Draw* foreground=nullptr);
 namespace { VkRenderPass skyLayersRenderPass(Device* dev); }
-VkImage skyFallbackImage(VkCommandBuffer cb,uint32_t binding);
+VkImage skyFallbackImage(Device* dev,VkCommandBuffer cb,uint32_t binding);
 
 VkPipelineColorBlendAttachmentState skyTransmissionBlend(VkBlendFactor dst){
     VkPipelineColorBlendAttachmentState out{};
@@ -498,7 +498,7 @@ nlvk::aurora::Draw auroraDraw(Device* dev,VkCommandBuffer cb,nlvk::aurora::Indir
         if(count<slotLimit&&!replay->activeQueries&&layerHdrPeak(dev)>0&&replay->set3){
             unsigned available=materials;
             for(unsigned binding=0;binding<2;++binding){
-                const auto image=dev->aurora.images.find(skyFallbackImage(cb,binding));
+                const auto image=dev->aurora.images.find(skyFallbackImage(dev,cb,binding));
                 if(image==dev->aurora.images.end())continue;
                 const auto tag=image->second.material;
                 if(!tag||tag>11)continue;

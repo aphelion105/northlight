@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # northlight-test: requires=zig,windows-exe
-"""Shared texture identity: mip pick, FNV-1a64 hash, BGRA/RGBA order, BC blocks."""
+"""Exercise D3D11 texture identity across views, predicated reads and resource writes."""
 from pathlib import Path
 import subprocess
 import sys
@@ -8,7 +8,30 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 import northlight_paths as fp
 fp.use_source_modules()
 from build_d3d11_menu_weather import sample_filter, sample_key
+from build_sky_material_catalog import fnv
 out=fp.output_dir();out.mkdir(parents=True,exist_ok=True)
+# Compile the real lookup with CPU stand-ins for D3D11, without the shader package.
+sky=fp.src('d3d11_sky_emission.h').read_text(encoding='utf-8')
+identity=sky[sky.index('    struct Identity '):sky.index('    NorthlightEmission::Catalog catalog;')]
+lookup=sky[sky.index('    Identity identify('):sky.index('    static unsigned auroraBatch(')]
+(out/'sky_identity_fixture.inl').write_text(identity+lookup,encoding='utf-8',newline='\n')
+# Keep the actual asynchronous liquid and synchronous planet readback paths.
+liquid=fp.src('d3d11_liquid_surface.h').read_text(encoding='utf-8')
+liquid=liquid[liquid.index('struct LiquidTextures {'):liquid.index('struct LavaPatterns {')]
+planets=fp.src('d3d11_planets.h').read_text(encoding='utf-8')
+bodies=planets[planets.index('struct Planets {'):planets.index('    ComPtr<ID3D11PixelShader> shader;')]
+lookup=planets[planets.index('    int identify('):planets.index('    int draw(')]
+(out/'surface_identity_fixture.inl').write_text(liquid+bodies+lookup+'};\n',encoding='utf-8',newline='\n')
+# Synthetic 16x16 RGBA mip payloads for the production liquid matcher.
+(out/'liquid_texture_identity.h').write_bytes(fp.src('liquid_texture_identity.h').read_bytes())
+(out/'liquid_texture_ids.inl').write_text(''.join(
+    f'case {fnv(bytes([value])*16*16*4)}ull:return LiquidSurface::{kind};\n'
+    for value,kind in ((4,'Water'),(42,'Slime'))),encoding='ascii',newline='\n')
+# Synthetic BC3 blocks. Both fingerprint samples contain eight bytes of 0x5a.
+catalog=['inline constexpr CanopyMip canopyMips[]={']
+for w,h in ((64,64),(32,32),(16,16),(1024,16)):
+    catalog.append(f'    {{{fnv(b"Z"*16)}ull,{fnv(b"Z"*(w*h))}ull,0x35545844u,{w},{h}}},')
+(out/'tree_canopy_catalog.h').write_text('\n'.join(catalog+['};','']),encoding='ascii',newline='\n')
 keys=[]
 for fmt in (0x31545844,0x33545844,0x35545844,21):
     rows=128 if fmt==21 else 32

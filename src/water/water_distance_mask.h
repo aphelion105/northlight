@@ -83,8 +83,19 @@ public:
     IDirect3DSurface9* distanceTarget()const{return distanceMS?distanceMS:resolved;}
     IDirect3DSurface9* coverageTarget()const{return coverageMS;}
     IDirect3DTexture9* result()const{return distance;}
+    static HRESULT detachTargets(IDirect3DDevice9* d,unsigned count){
+        HRESULT hr=d->SetDepthStencilSurface(nullptr);
+        for(unsigned i=1;i<count&&SUCCEEDED(hr);++i)hr=d->SetRenderTarget(i,nullptr);
+        return hr;
+    }
+    static HRESULT detachTextures(IDirect3DDevice9* d){
+        HRESULT hr=S_OK;
+        for(unsigned i=0;i<16&&SUCCEEDED(hr);++i)hr=d->SetTexture(i,nullptr);
+        return hr;
+    }
     template<class Audit=NoBindingAudit>
-    HRESULT resolve(UINT w,UINT h,IDirect3DSurface9* mixedTarget,NorthlightStateBlockPool& pool,const Audit& audit={}){
+    HRESULT resolve(UINT w,UINT h,IDirect3DSurface9* mixedTarget,NorthlightStateBlockPool& pool,
+                    unsigned targetCount,bool& retry,const Audit& audit={}){
         if(!distance)return D3DERR_INVALIDCALL;
         if(!distanceMS&&!mixedTarget)return S_OK;
         const auto area=writtenPixels(w,h);
@@ -104,9 +115,11 @@ public:
                 hr=device->StretchRect(coverageMS,nullptr,coverageResolved,nullptr,D3DTEXF_NONE);
             if(FAILED(hr))return hr;
         }
-        SavedState save(device,&pool);if(!save.ok)return D3DERR_INVALIDCALL;
-        for(unsigned i=0;i<16;++i)device->SetTexture(i,nullptr);
-        hr=NorthlightHdr::quadState(device,mixedTarget?mixedTarget:resolved,w,h,2);
+        SavedState save(device,&pool,targetCount);if(!save.ok)return D3DERR_INVALIDCALL;
+        hr=detachTextures(device);
+        if(SUCCEEDED(hr))hr=detachTargets(device,targetCount);
+        if(FAILED(hr)){retry=true;return hr;}
+        hr=NorthlightHdr::quadStateAfterDetach(device,mixedTarget?mixedTarget:resolved,w,h,2);
         if(!full&&SUCCEEDED(hr)){
             hr=device->SetScissorRect(&written);
             if(SUCCEEDED(hr))hr=device->SetRenderState(D3DRS_SCISSORTESTENABLE,TRUE);

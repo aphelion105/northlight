@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../sky/aurora_source.h"
+#include "sky_readback_fence.h"
 #include <array>
 #include <memory>
 #include <string>
@@ -152,7 +153,7 @@ struct Mask {
     std::array<VkBufferImageCopy,10> mips{};
     bool tried=false;
 };
-struct AngularCapture {
+struct AngularCapture : SkyReadbackFence {
     static constexpr uint32_t Size=32;
     VkRenderPass renderPass{};
     VkDescriptorSetLayout setLayout{};
@@ -168,11 +169,11 @@ struct AngularCapture {
     VkBuffer staging{};
     VkDeviceMemory stagingMemory{};
     void* stagingMapped=nullptr;
-    VkFence done{};
-    VkCommandBuffer recordedCb{};
     VkCommandPool recordedPool{};
-    bool pending=false,maskBound=false,logged=false;
-    uint64_t nextCaptureMs=0,sampledMs=0,selection=1,revision=0,capturedSelection=0;
+    bool maskBound=false,logged=false;
+    uint64_t nextCaptureMs=0,capturedMs=0,sampledMs=0,selection=1,revision=0,capturedSelection=0;
+    unsigned strength=0;
+    bool forever=false;
     std::string map,capturedMap;
 };
 struct State {

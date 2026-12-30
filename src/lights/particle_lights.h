@@ -15,7 +15,7 @@ static_assert(Tracks+NativeCapacity<=256,"candidate indices fit in one byte");
 // takes one of the DrawLimit sampling slots: distant particle systems drawn first
 // (city torches, fountains) used to fill the slots and leave the player's weapon dark.
 inline constexpr unsigned ProbeLimit=128;inline constexpr float MaxDistance=48.f;
-inline constexpr unsigned FlashProbeLimit=64;
+inline constexpr unsigned FlashProbeLimit=64,FlashDrawLimit=4;
 inline constexpr float SkyMinEnergy=.000012f;
 inline constexpr float EmissionTriangleWeights[4][3]={
     {1.f/3,1.f/3,1.f/3},{.6f,.2f,.2f},{.2f,.6f,.2f},{.2f,.2f,.6f}};
@@ -143,7 +143,7 @@ public:
     bool probeBudgetSpent()const{return probes>=ProbeLimit;}
     bool takeProbe(){if(probeBudgetSpent()){++dropped;return false;}++probes;return true;}
     bool drawBudgetSpent(bool particle)const{return draws>=DrawLimit||(!particle&&backgroundDraws>=DrawLimit/2);}
-    bool takeDraw(bool particle=true,bool flash=false){if(flash){if(flashDraws>=4){++dropped;return false;}++flashDraws;return true;}if(drawBudgetSpent(particle)){++dropped;return false;}++draws;if(!particle)++backgroundDraws;return true;}
+    bool takeDraw(bool particle=true,bool flash=false){if(flash){if(flashDraws>=FlashDrawLimit){++dropped;return false;}++flashDraws;return true;}if(drawBudgetSpent(particle)){++dropped;return false;}++draws;if(!particle)++backgroundDraws;return true;}
     void observe(const Sample& sample,const float* camera){
         for(unsigned k=0;k<3;++k)if(!std::isfinite(sample.position[k])||std::fabs(sample.position[k])>=100000||
             !std::isfinite(sample.rgb[k])||sample.rgb[k]<0||sample.rgb[k]>16||!std::isfinite(camera[k]))return;

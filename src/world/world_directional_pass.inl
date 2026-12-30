@@ -523,6 +523,7 @@
             if(splitNear){
                 if(!unionShadow(directionalMaps.current(slot).surface,dynamicShadow,directionalMaps.nearEnvironment(source).texture,0,0,0,1024))return false;
             }else if(!unionShadow(directionalMaps.current(slot).surface,dynamicShadow,directionalMaps.cache(slot).texture,float(long(ShadowCacheMargin)+offX),float(long(ShadowCacheMargin)-offY),dz,ShadowCacheSize))return false;
+            cascadeHasReplays[slot]=replayDraws!=0;
             if(cascade==1)++fogShadowRevision;
             if(slot==3)moonFloorShadowCurrent=key.valid&&!sliceBand&&!slices.active;
             if(!environmentReuse){

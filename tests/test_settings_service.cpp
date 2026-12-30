@@ -6,6 +6,7 @@
 #include <cassert>
 #include <iostream>
 #include <chrono>
+#include <future>
 #include <limits>
 #include <set>
 #ifdef _WIN32
@@ -14,6 +15,53 @@ static int access(const wchar_t* path,int mode){return _waccess(path,mode);}
 #endif
 using namespace NorthlightSettings;
 template<class F> void fails(F f){bool failed=false;try{f();}catch(...){failed=true;}assert(failed);}
+static void previewBeforeSave(const std::filesystem::path& root){
+    using Preset=NorthlightQuality::Preset;
+    enum class Case {Save,Conflict,Rejected,Newer,Display,Introduction};
+    for(auto test:{Case::Save,Case::Conflict,Case::Rejected,Case::Newer,Case::Display,Case::Introduction}){
+        const auto folder=root/("preview-order-"+std::to_string(int(test)));
+        std::filesystem::create_directories(folder);
+        // Hold the first preview in schema construction, outside the service mutex.
+        // Both the superseded draft and the save then enter the queue in a known order.
+        std::promise<void> entered,resume;
+        auto release=resume.get_future();
+        bool first=true;
+        Service service(folder,std::nullopt,[&](Field&){
+            if(first){first=false;entered.set_value();release.wait();}
+            return true;
+        });
+        const auto base=service.revision();
+        const char* id="Q\tQuality\tPreset";
+        assert(service.preview({{id,"Balanced"}}));
+        assert(entered.get_future().wait_for(std::chrono::seconds(5))==std::future_status::ready);
+        assert(service.preview({{id,"Quality"}}));
+        if(test==Case::Rejected)assert(!service.commit(base,std::vector<Change>(1025)));
+        else assert(service.commit(test==Case::Conflict?"stale":base,{{id,"Performance"}},test==Case::Introduction));
+        if(test==Case::Newer)assert(service.preview({{id,"Balanced"}}));
+        if(test==Case::Display)service.selectHdrProfile("second");
+        resume.set_value();
+        for(unsigned n=0;n<2500&&service.status().state==Status::State::Busy;++n)
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        const auto status=service.status();
+        const auto update=service.after(base);
+        const auto saved=readImage(folder/FileNames[0]);
+        assert(status.state!=Status::State::Busy&&update&&service.revision()==base);
+        if(test==Case::Conflict||test==Case::Rejected){
+            assert(!saved.exists&&update->preview);
+            assert((status.state==Status::State::Error)==(test==Case::Conflict));
+            assert(update->runtime->quality.preset==(test==Case::Rejected?Preset::Quality:Preset::Balanced));
+            continue;
+        }
+        assert(explicitValue(Document(saved.raw),"Quality","Preset")=="Performance");
+        assert(update->preview==(test==Case::Newer));
+        assert(update->runtime->quality.preset==(test==Case::Newer?Preset::Balanced:Preset::Performance));
+        if(test==Case::Display)assert(update->revision==service.snapshot()->revision+"+display:second");
+        else if(test!=Case::Newer)assert(status.state==Status::State::Saved&&update->revision==service.snapshot()->revision);
+        service.acknowledge(*update);
+        assert(service.revision()==(update->preview?base:update->revision));
+        assert(service.needsIntroduction()==(test!=Case::Introduction));
+    }
+}
 static void lightLimits(){
     for(const char* preset:{"Quality","Balanced","Performance"}){
         const auto limit=std::string(preset)=="Quality"?64u:std::string(preset)=="Balanced"?40u:24u;
@@ -141,6 +189,7 @@ int main(int argc,char** argv){
          fails([&]{applyChanges(initial,fields,f->id()+"\t9\n");});fails([&]{applyChanges(initial,fields,f->id()+"\t2\n");});
      }}
     assert(argc==2||argc==3);auto root=std::filesystem::path(argv[1]);std::filesystem::create_directories(root);
+    previewBeforeSave(root);
     {
         // A stock installation already has quality, backend and startup HDR
         // values. No generated value or transient preview should enable Skip.

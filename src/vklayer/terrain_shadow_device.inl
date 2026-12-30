@@ -1,6 +1,5 @@
 // DisableOriginalTerrainShadows: a no-shadow twin of every terrain pipeline, bound in place of the original while
-// terrainShadowHidden (decided once per frame in drawWorldEffects). Nothing exists with the Shadows family off.
-std::atomic<bool> terrainShadowHidden{false};
+// the device's last submitted receiver covers the directional sources or the user explicitly hides the baked term.
 
 void terrainShadowModule(Device* dev,const VkShaderModuleCreateInfo* info,VkShaderModule original,uint64_t hash){
     if(!shadowsFamilyOn())return;
@@ -11,10 +10,8 @@ void terrainShadowModule(Device* dev,const VkShaderModuleCreateInfo* info,VkShad
         VkShaderModuleCreateInfo derived{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
         derived.codeSize=result.code.size()*sizeof(uint32_t);derived.pCode=result.code.data();
         VkShaderModule shader=VK_NULL_HANDLE;
-        if(dev->CreateShaderModule(dev->handle,&derived,nullptr,&shader)==VK_SUCCESS){
-            std::lock_guard<std::mutex> g(objectLock);
-            dev->terrainShadowFragments.emplace(original,shader);
-        }
+        if(dev->CreateShaderModule(dev->handle,&derived,nullptr,&shader)==VK_SUCCESS)
+            registerDerivedModule(dev,dev->terrainShadowFragments,original,shader);
         return;
     }
     bool first;
@@ -78,7 +75,7 @@ void terrainShadowPipeline(Device* dev,VkPipeline original,const VkGraphicsPipel
 
 // The pipeline to bind in place of `pipeline` this frame.
 VkPipeline terrainShadowBound(Device* dev,VkPipeline pipeline){
-    if(!terrainShadowHidden.load(std::memory_order_relaxed))return pipeline;
+    if(!dev->host.temporal.shadows.hideTerrain())return pipeline;
     std::shared_lock<std::shared_mutex> r(classLock);
     const auto found=dev->terrainShadowVariants.find(pipeline);
     return found==dev->terrainShadowVariants.end()?pipeline:found->second;

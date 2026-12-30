@@ -50,6 +50,10 @@ The layer keeps the app's single-layer UNORM image format and gives it one
 proxy per swapchain image. The real surface must advertise FP16 extended
 linear sRGB. Unsupported surfaces retain the original output. Multiple
 graphics queues require one graphics family and timeline semaphore support.
+For a batch, the current swapchain's presentation result controls exposure.
+A retired swapchain cannot invalidate a successful current presentation.
+If a conversion aborts the batch, discard the participating current capture.
+Only the aggregate result goes back as the return value.
 The layer presents scRGB only. HDR10 output and in-game calibration patterns
 are unavailable here.
 
@@ -135,9 +139,11 @@ proxy, through the same settings service, and no longer from `northlight.debug.i
 - **`GpuBudgetMs`.** The layer bounds its own passes with the D3D9 budget
   controller. Tideglass reflections trace at 75% resolution or less at level 2,
   and 50% or less at level 3. Level 3 also marches the atmosphere volume in 40
-  steps instead of 48. Level changes are logged as `GPUBUDGET`. The layer cannot
-  tell a CPU-bound frame from a GPU-bound one and has no lamp-reflection cut, so
-  the tracker lists this key as Approximated.
+  steps instead of 48. Level changes are logged as `GPUBUDGET`. The controller
+  holds its level while samples are incomplete. Partial measurements remain
+  visible on the Performance page and are excluded from budget averages.
+  The layer cannot tell a CPU-bound frame from a GPU-bound one and has no
+  lamp-reflection cut, so the tracker lists this key as Approximated.
 - **`Diagnostics`.** At 0 (default) the log keeps startup, settings, error and
   first-use lines. Per-object traces (`PIPELINE`, `IMAGE`, …), repeated and
   periodic lines, and `PACING` need 1 (**Diagnostic logging** in the panel).
@@ -192,8 +198,10 @@ Working:
   world colour, the layer's kernels, blur (AOBlur) and Composite are compiled from
   `shaders/effects.hlsl` and `ao_actor.hlsl` (generated header
   `ao_bloom_matched.h`, code in `src/vklayer/ao_bloom_matched.inl`). It takes a
-  full-resolution `pre-ao scene` copy before the AO passes, and Composite
-  replaces the colour from that copy. Colour bounce is 0.12 only when there is
+  full-resolution `pre-ao scene` copy for the kernels. The final pass replaces
+  RGB using a new copy if sunlight or the world composite changed the scene.
+  A failed second copy leaves the current lighting intact and skips ordinary AO.
+  Colour bounce is 0.12 only when there is
   no verified world, else 0. Without the pre-AO copy (non-SDR or unsampleable
   colour) no AO runs. Debug views 1 and 2 come from Composite (`Options.z`),
   3-7 from the `DebugView` entry, appended to the adapted `effects.hlsl`
@@ -201,8 +209,10 @@ Working:
   edited). The log lines are
   `CONTACTAO path=matched method=%u quality=%u bounce=%.2f` and
   `AOACTOR active path=matched ...`.
-- **Matched bloom.** The default contact filter samples the pre-AO scene at
-  half resolution. With `HDRWideBloom=1`, the layer uses the same reduction,
+- **Matched bloom.** The default contact filter works at half resolution.
+  Direct sun uses the pre-AO copy. Relighting requires the later world
+  composite copy and skips bloom if that input is unavailable.
+  With `HDRWideBloom=1`, the layer uses the same reduction,
   Gaussian resolve and per-pixel cubic reconstruction as the HDR backends.
   It extracts highlights using the SDR threshold from `effects.hlsl`. Both
   paths preserve world alpha and composite after fog, sky and celestial,
@@ -224,7 +234,8 @@ Working:
   per-draw viewport test; the `c3` probe was not run.
 - **Live camera projection.** The layer reads the client's projection every frame
   from the per-draw constant rows (see "Camera projection" below). Reads succeed
-  on more than 99.7 % of frames; on a miss it keeps the last value read.
+  on more than 99.7 % of frames in the original capture. A held projection
+  requires the same map, render offset and extent.
 - **Draw classes.** Every draw is classified from its pipeline's shader names:
   terrain, WMO, model, particle, liquid, fixed-function, and others (see
   "Draw classes" below). Each class can be hidden live to check the result
@@ -245,6 +256,10 @@ Working:
   copy, a `Regs { vec4 c[256]; }` uniform block in the translated effects'
   layout, and GPU timestamps per pass (see "Effect host" below). Contact AO
   through the host gives the same frame, byte for byte, as before it.
+  A marked world composite prepares the ordinary, unlit and room draws
+  before any colour write. If preparation fails, the separate sun resolve
+  still receives the original scene. All room levels share one prepared
+  draw state and supply their own stencil reference and lighting constants.
 - **Horizon Haze.** The layer uses the source-linked client's GLSL and the
   shared horizon constants driven by `SkyFrame` (resolved sun/moon orbit, per-zone
   `sun_horizon_haze`/`moon_horizon_haze`, sun lift hue, and appearance offset). It
@@ -286,10 +301,17 @@ Working:
   hard-filter wrapper at `SoftShadows=0`, the transition entries, and `ActorShadow`/`ActorTiles`). It
   writes a half-resolution visibility target that the `StaticSunCompositeExternal` variant applies.
   The apply runs after the pre-AO copy (`pre-ao copy`, then `static sun copy`), and AO composites from a
-  second post-shadow copy. The stock terrain shadow is removed by a SPIR-V rewrite at
-  pipeline creation (it fails closed and logs `TERRAINSHADOW`). The blob decal filter
-  (`BlobShadows`, `BlobShadowStrength`) recognises the decal by decoding BC1/2/3 blocks on the host
-  and fades it with a fragment variant. Regional reach comes from `terrain_radius` in
+  second post-shadow copy. A SPIR-V variant can suppress the stock terrain
+  shadow (`TERRAINSHADOW`). Automatic replacement affects later draws only
+  after a successful submission of a resolved replacement for all active
+  sources. A new world supersedes older pending decisions. Direct user
+  choices apply immediately. Terrain and decal policy belongs to each device.
+  The blob decal filter (`BlobShadows`, `BlobShadowStrength`) decodes BC1/2/3
+  blocks from mapped transfer data at submission. It follows writes in
+  execution order, including secondary command buffers. Rewriting the staging
+  bytes before submission changes the result. A discarded recording cannot
+  classify an image, and an unverified overwrite leaves the native decal.
+  Regional reach comes from `terrain_radius` in
   `shadow-range-profiles.ini`. Terrain has its own raster arena, capped at 192 MiB
   and subject to the device storage-buffer limit. The terrain and far-model
   regions grow in flight. If a larger region exceeds the geometry or arena
@@ -344,6 +366,12 @@ Working:
   projections and unverified layouts skip the caster map. One-bone rigid models (bone
   indices, no blend weights) cast like skinned ones and are exempt from
   `MinSkinnedTriangles`.
+  Sun, moon and lamp selection histories stay separate. The CPU budget
+  measures their actor work once per world, excluding intervening passes.
+  If the detail target is unavailable, the near pass includes its casters.
+  The static cascade centre, projection and fade follow the accepted
+  submission and its frame resources. Two overlapping recordings can require
+  separate near and far depth maps for each active source.
   Unlike D3D9 they are not skipped when a static placement already covers them (the static tiles carry no
   placement index), so such a model is drawn into the map twice at the same depth.
   Depth-only actor shadow passes bind the unculled pipeline variant (`VK_CULL_MODE_NONE`) so open character
@@ -372,18 +400,41 @@ Working:
   - **Shafts.** `Godrays` shadows sun and moon light in imported fog, regional fog and fog clouds with the static
     shadow maps. Shafts snap at a `ShadowDirectionSteps` step. Cloud shadows on fog light use one camera estimate
     from the Sky slice's cloud transmission, not a per-point sample.
-  - **Froxel atlas.** Imported regions fill a froxel atlas (the view volume cut into small 3D cells, kept in one
-    RGBA16F storage image) with compute passes, prefix-sum it and resolve it with history. History is reprojected,
-    rejected where depth disagrees, and dropped on a map, size or GPU-budget change and at budget level 3 or above.
-    No storage-image support, a failed compute pipeline or a failed resolve falls back to the raymarch for that
-    frame and logs `FOGFROXELS` once.
-  - **Fog temporal.** Fog that does not use the atlas (regional fog and the raymarch fallback) accumulates through
-    D3D9's `FogTemporal`, compiled for the layer from D3D9's own source. It needs the previous frame's half-resolution
-    distance and skips the pass without it (`FOGTEMPORAL`). Fog clouds have no temporal pass.
+  - **Froxel atlas.** The imported atmosphere uses a grid of 16 by 16 pixel columns with
+    64 depth slices. The compute passes use up to three RGBA16F images per live extent.
+    The grid rounds up, so a one-pixel resize can change its shape even at the same
+    half resolution. If the prefix pass fails, the layer tries a single current build.
+    If compute or the resolve cannot produce a volume, the layer raymarches it.
+    Image allocation failures and transient compute creation errors retry with a delay.
+    Noise uploads can retry using the original voxels and their matching quantiles.
+  - **Fog temporal.** Regional fog and the raymarch fallback use D3D9's `FogTemporal`.
+    The first pass seeds the history with zero weight on prior fog. Reuse requires
+    consecutive frames with compatible half-resolution distance. Lighting supplies
+    this distance when possible. A fog-only pass can supply it without lighting.
+    Fog clouds have no temporal pass.
+  - **History ownership.** A one-time primary can propose new light, distance, fog and
+    froxel slots. Successful queue submission publishes the slots with their camera.
+    A failed submit allows a retry. Reset, re-recording and failed command buffer
+    completion discard the proposal. Destroying a source view, image, framebuffer
+    or render pass also discards a pending proposal and its provisional readbacks.
+    Each recording tracks its own sources, even when a handle is reused. If a
+    fence signals before the driver call returns, the submitting primary retains
+    ownership through publication. Cached framebuffers and descriptor sets
+    keep the images alive. After their last release the device can retain one
+    idle set for the most recent successfully submitted history. This allows
+    the client to recreate its views and command pools between frames.
+    A successful change of history extent retires the old idle set. Device
+    teardown releases all sets.
+    A single graphics queue uses the recorded pass dependencies. With multiple
+    graphics queues in one family, reuse requires a completed private timeline
+    point. Changing queues also acquires that point for memory visibility.
+    A busy slot, a reusable primary or unsupported ordering uses current results.
 - **Rain on the lens.** The current rain intensity feeds the shared droplet
   simulation. Beads coalesce and moving drops leave winding rivulets. Both
   refract and internally reflect the scene after AO and haze. `RainLens` enables the effect and `RainRivulets` enables the trails.
   `RainLensStrength` and `RainLensSize` take the D3D9 defaults.
+  Roof and fire lookups retry independently. A valid empty catalogue is cached.
+  A heat lookup checks that the worker covered its whole search radius.
 - **Regional Fog.** Regional fog follows `WorldFog`. It uses the cached density field
   where the imported atmosphere is inactive, draws its own shadowed shafts and follows D3D9's horizon haze
   order (no conventional haze under a valid imported profile).
@@ -395,6 +446,8 @@ Working:
   curve's transmission (and scales the in-scatter to match) because the distance-only curve lacks the world fog's
   height, rolling and cloud terms; the exponent is in `compile_spell_fog`. Alpha effects are protected from the
   lighting composite by the effect mask (see below). `SpellTrace` logs fold decisions (`SPELLTRACE`).
+  An inline draw can fold fog only after publishing the current curve to
+  valid storage. A failed publication leaves the native draw in place.
   The early curve admits only a published terrain field and never starts its build, so `SPELLFOG early curve skipped: current terrain field unavailable` logs once per device, on the first frames after a map load, teleport or move beyond twice the refresh distance, until the worker finishes (about 60 ms in a Kalimdor load). Each skip reason logs once.
 - **Fog gaps.** Backdrop fog (character and menu) has no layer path. The layer differs from D3D9 in the ways the
   Notes column of the [parity tracker](x64-vulkan-parity.md) states.
@@ -416,6 +469,17 @@ Working:
   haze. Sky-band lightning draws (from `northlight-emission.bin` or Zul'Drak's DXT1
   hashes) are captured into an 80x45 target and feed `LocalFlash` when
   `EquipmentLights` is on.
+  The layer uses the projection and camera orientation recorded with the
+  flash. A result can contribute once within two consecutive world passes.
+  Changing maps or skipping flash detection invalidates older captures.
+  Each disc loads and builds its mip levels on a background worker. Pending or
+  missing artwork leaves the native billboard visible. Only a successful disc
+  draw in the previous world pass enables suppression for that body. A failed
+  image upload retries from the finished levels. Missing or invalid artwork
+  stays unavailable for the life of that device.
+  Grading follows the latest requested region. If the worker cannot start
+  or bake a table, the layer retries after 250 ms and doubles the delay up
+  to four seconds. A new grading key bypasses the delay.
 - **Tideglass underwater.** With `Underwater` (water) or `Slime` (slime) on in `water.ini`, the layer applies the shared
   absorption and underside optics. The layer uses the
   verified camera immersion depth to place the water plane and keeps world
@@ -524,6 +588,16 @@ Working:
 - **Aurora.** `AuroraStrength` drives the shared ribbons (100 is native strength)
   and 6-face cubemap angular radiance capture into Probe GI (when `geometryShader`
   is supported).
+  The layer drops angular samples 1,500 ms after capture and invalidates
+  them when the map, strength, activation or Forever setting changes.
+  After the fence signals, the layer copies 48 KiB under the host mutex.
+  Integration uses the private copy and a fixed 32x32 sector and weight table
+  outside the mutex. Publication checks selection, revision, capture time
+  and age again so a delayed result cannot replace a newer capture.
+  Flash, visibility and aurora readbacks share fence handling. If a copy
+  reaches a queue but its fence submission fails, the slot stays busy. A
+  later submission on the same queue fences the discarded sample. Teardown
+  waits for the device if a copy still has no fence.
   The layer identifies the authored stock sky draws. The local mask path
   blends the ribbons after the world pass, against the final depth and
   with destination alpha preserved.
@@ -570,6 +644,10 @@ Working:
   half-resolution local-lighting buffer.
   Every lamp in view with loaded static casters draws its cube the same frame:
   a skipped cube leaves the lamp unshadowed.
+  Map changes cancel active and lookahead loads. Two device-owned slots hold
+  cancelled tasks, with up to 32 MiB of additional packed geometry. Further
+  cancelled loads keep their original slots until they finish. Only device
+  teardown waits for all outstanding tasks.
   With `ActorShadows`, compatible M2 draws also cast from lamps, in up to 48 cube
   faces per frame. Models placed in the static crop are left out, so a lantern
   cannot block its own lamp. Static casters have no alpha test.
@@ -580,10 +658,17 @@ Working:
 - **Local probe GI.** Set `GI = 1` to enable D3D9's probe GI: the layer solves the
   same probe window, cascades and atlas (sized by `GIDistance`) and draws `WorldGI`. The solve always includes the cache's authored lights, whatever `LocalLights` is, as D3D9 does, plus sun and moon irradiance with native sky visibility, 2D cloud shadows and 6-face Aurora angular radiance from Sky.
   With `GIDynamicProbes` the final publish adds a moving-actor correction from up to 128 actor roots (1x1x2 yd boxes).
-  It builds from the
-  same map's static world cache and leaves the fog and liquid paths separate.
-- **Freeing.** The host's targets, framebuffers and descriptor sets are freed
-  when the client destroys the views or images they were built over.
+  The 200 ms actor cache belongs to one device and map. Disabling GI or
+  dynamic probes clears it. A failed walk can retry on the next request.
+  A geometry or ray-count change invalidates both solve grids. The worker
+  pins the previous publication under the request mutex, copies its fine
+  layer outside the lock and uses that layer only for display continuity.
+  A pending request from another map prevents publication of the old solve.
+- **Freeing.** Destroying a source view retires its dependent framebuffers
+  and unsubmitted work. Accepted history survives source destruction.
+  Descriptors tracked for client images and buffers retire on successful
+  free, pool reset or pool destruction. Reusing an image handle does not
+  revive the previous image's classification.
 - **Player install.** The layer is `VK_LAYER_NORTHLIGHT` and runs contact
   AO by default. A `version.dll` loader stub enables it when the client is
   started in any way, with no launcher (see "Player package" below). It
@@ -618,6 +703,13 @@ format, dimensions and an unambiguous scene. Menu diagnostics and mist
 recognition retain full identification. D3D11 shares the row layout and
 hash code. Rebuild the sample filter with the menu catalog generator.
 
+Menu weather checks shelter against a mesh from the current backdrop.
+Leaving the scene or losing identification invalidates the mesh. The layer
+compares captured vertices every 250 ms and keeps a single build in flight.
+A changed pose needs a new shelter result. If a confirmed actor exceeds
+the capture limit or its geometry cannot be read, precipitation stays off
+until the layer obtains a complete capture.
+
 ## Tests
 
 ```powershell
@@ -649,8 +741,9 @@ before you relaunch the client.
     223 at 200%, on an RTX 3080. It leaves flat surfaces and the sky white,
     stays grey, and does nothing at strength 0.
   - Through the `version.dll` stub: the exe is copied beside the stub and a
-    `northlight` folder with the layer, and run with no `VK_` or
-    `NORTHLIGHT_` settings. The layer loads, defaults to mode 3 and gives
+    `northlight` folder with the layer. The stub receives no layer or Northlight
+    settings. It retains driver selection filters so both runs use the same GPU.
+    The test checks the adapter and driver IDs. The layer defaults to mode 3 and gives
     the same ring as the run above. The test exe imports `VERSION.dll`, as
     the client does.
   - With `vklayer_quad.vert`/`.frag` and `vklayer_liquid.frag` compiled
@@ -867,12 +960,21 @@ files beside the DLL, in `out/vklayer/`:
 2.5 times the running average (first 1000 per run), with the presents and
 milliseconds since the previous spike, which exposes a periodic stall. It splits
 the interval into the layer's submit hooks (with the driver's share), the present
-hook (work before the driver call, then the driver call, which blocks on vsync),
+hook (preparation, then the inclusive panel, HDR and presentation call),
 `acquire` (the app's `vkAcquireNextImage*` time), `app fence waits` (the app's
 `vkWaitForFences` time; the layer's own waits are excluded) and `elsewhere`, the
 rest of the interval, i.e. client time and the layer's recording outside those
 calls. The `gi` figures are the probe GI's render-thread time and its wait for the
 solver's lock, and `layer gpu` is the last layer GPU pass time.
+
+The `present stages` suffix splits the existing `call` total into CPU times in
+milliseconds. `panel` covers panel preparation and drawing. `order` covers access
+to the panel frame, the HDR turn and cross-queue dependencies. `fences` covers
+panel and HDR image reuse waits and font uploads. `HDR record` covers conversion
+recording, `submit` includes panel, font and conversion submissions and failed
+conversion cleanup. `driver` measures only the downstream `vkQueuePresentKHR`.
+`other` includes remaining bookkeeping. The stages are exclusive and publish
+together when the call returns. Their sum is already included in `call`.
 
 `world record` is the CPU time spent recording the layer's effects over the world
 (`injectWorld`). It includes `gi` and `point shadows` (`drawPointShadows`), which
@@ -886,7 +988,9 @@ includes `lamp actors` (`drawLampActors`), so never add them up. `unexplained` i
 
 `PACING summary` follows every 600 presents with interval percentiles, the mean
 per-frame cost of each part and the number of flagged frames (`overlap frames`,
-`spanning frames`). Means do not add up to `p50`.
+`spanning frames`). Interval percentiles include flagged frames. The summary
+averages `elsewhere` and `unexplained` over `residual frames` with neither flag.
+Both fields report `n/a` if no eligible frames remain. Means do not add up to `p50`.
 
 `PACING point shadows` follows each summary with totals (not per-frame means) for
 the same 600 presents. They count work recorded into command buffers, whether or
@@ -942,7 +1046,18 @@ for the GPU. `LOCALPROBEGI solve` lines give each probe GI solve's duration.
 `LOCALPROBEGI upload patch|full repack` lines give the atlas pack time (logged
 for full repacks and patches of 1 ms or more) with the reason for a full repack:
 no atlas yet, map changed, or serial gap. Packing runs on a worker thread, so the
-render thread only records the copies.
+render thread only records the copies. An upload is visible in the command
+buffer that recorded it. Later recordings need its completion event before
+sampling or patching it. After 300 presents without confirmation, the layer
+can switch to a spare atlas and repack the full grid. If both sets are still
+in flight, GI stays neutral until a set becomes available. Resetting or
+freeing the owning command buffer releases an unsubmitted copy. A previous
+completion signal survives the reset. A discarded pack never seeds the
+next blend, even on an immediate return to the same map.
+
+The optional detail volume gets an image when its first data arrives. If
+allocation fails, the base atlas remains usable. After 30 presents the
+layer can retry the same detail volume without a new solve or a full upload.
 
 `debug` views: 0 AO on the scene, 1 the AO term after the masks, 2 depth (red:
 log view distance, green: sky, blue: raw depth above 0.94), 3 normals, 4
@@ -1131,6 +1246,10 @@ stencil: its safety depends on values unknown at pipeline creation.
 The first use of a depth key can compile a pipeline on the command-recording
 thread and cause a frame hitch. Northlight's persistent Vulkan pipeline cache
 lets the driver reuse compilation work in later sessions.
+
+A failed copy releases its temporary modules and pipeline and wakes any
+threads waiting for that depth key. Retiring a pipeline during creation
+prevents the late result from entering the cache.
 
 Copies require a live compatible pipeline layout and render pass, plus retained
 shader code and classification. Retained code supports recreation after the
@@ -1426,9 +1545,12 @@ How the layer reads it (`updateLiveProjection`):
    world draw: `nlvk::drawRowsHoldCamera` rejects identity rows (UI and portrait
    models) and rows that are no rotation (other register layouts). Those make
    the scan go on to older candidates.
-3. The result is at most 16 reads of 100 bytes per frame. On a miss, the last
-   projection read is kept. Misses run at about 10 in 3,600 frames just after
-   entering the world, then none.
+3. The result is at most 16 reads of 100 bytes per frame. A miss can keep the
+   last projection across empty sky. On a map, render offset or extent change
+   the layer drops earlier ring candidates. A current opaque draw can provide
+   its rows immediately. Fresh matched optics take precedence over a held fog
+   sample with different projection coefficients. A change to zoom alone is
+   observable only once new rows arrive.
 
 Do not scan for it. The ring sits in device-local, host-visible memory, where
 CPU reads are very slow. A full scan of the 59 mapped allocations (up to 16 MiB
@@ -1613,6 +1735,10 @@ family that gets no class.
   live (per object type or per instance) and persist to
   `northlight-light-overrides.json` in the game folder. Without `<map>.fgm`,
   lights can still be tuned by hex ID until the lights cache is rebuilt.
+  While light selection is active, a worker checks both files on region
+  changes and every five seconds while stationary. It compares file size
+  and modification time. A missing catalogue retries after one second,
+  doubling the delay up to eight seconds. Changing maps clears that delay.
   Lights in the draw banks (NPC torches and lanterns, but also any other uncached
   model light) have no name or lasting ID: `src/lights/carried_light_types.h` types
   them by colour and falloff, and only the type can be edited.
@@ -1658,6 +1784,9 @@ family that gets no class.
     (`VUID-VkPipelineColorBlendStateCreateInfo-pAttachments-00605`): skip an MRT
     slot via `VK_ATTACHMENT_UNUSED` in the subpass (keeping identical
     `pAttachments`), not a differing `colorWriteMask = 0`.
+    `HostPass::colorOutputs` covers the shader locations, including optional
+    trailing outputs. Omitted views take no framebuffer or clear-value slot.
+    A stencil-only receiver pass also keeps its unused location explicit.
   - `HostPass` uses `vkCmdUpdateBuffer` (illegal inside a render pass,
     `VUID-vkCmdUpdateBuffer-renderpass`, and limited to 4-byte-aligned ranges up
     to 65,536 bytes), and `updateFrameState` runs in `passEnded` after

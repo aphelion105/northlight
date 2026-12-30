@@ -38,6 +38,9 @@ def overlay(sources):
             '        commonExperiment.stamp(1);\n        if(lightingCapture){const unsigned productSource=')
     replace('        bool actorPass[2]={},anyActorPass=false;',
             '        commonExperiment.stamp(2);\n        bool actorPass[2]={},anyActorPass=false;')
+    # The experiment seeds this map with world casters before the replay pass.
+    replace('||!actorCasterCount[source]||!actorMaps.ready(source)',
+            '||(!commonExperiment.enabled&&!actorCasterCount[source])||!actorMaps.ready(source)')
     replace('        if(anyActorPass){\n            if(!actorMaps.buildTiles(',
             '        if(commonExperiment.enabled&&anyActorPass){if(!commonPrepare(actorPass))return false;}\n        else if(anyActorPass){\n            if(!actorMaps.buildTiles(')
     replace('        float actorRows[16];NorthlightWorldMath::replayProjection(inverseView,am,actorRows);',
@@ -97,7 +100,7 @@ def main():
     p.add_argument('--backend',type=Path,action='append')
     a=p.parse_args();running=processes()
     out=a.output.resolve();out.mkdir(parents=True,exist_ok=False)
-    inputs=[fp.src('world_renderer.h'),fp.TESTS/'near_shadow_interval_gpu.cpp',
+    inputs=[fp.src('world_renderer.h'),fp.TESTS/'near_shadow_interval_gpu.cpp',fp.TESTS/'actor_shadow_pose.inl',
             fp.TESTS/'fixtures/common_shadow_cascade.hlsl',fp.TESTS/'fixtures/common_shadow_renderer.inl',
             fp.TESTS/'fixtures/common_shadow_benchmark.inl',fp.TESTS/'common_shadow_pipeline_gpu.cpp',Path(__file__)]
     inputs+=[f for f in (fp.REPO/'src').rglob('*') if f.suffix in ('.h','.inl','.cpp')]
@@ -119,6 +122,7 @@ def main():
         (out/name).write_text(text)
     for name in ('common_shadow_renderer.inl','common_shadow_benchmark.inl'):
         shutil.copyfile(fp.TESTS/'fixtures'/name,out/name)
+    shutil.copyfile(fp.TESTS/'actor_shadow_pose.inl',out/'actor_shadow_pose.inl')
     fixture=(fp.TESTS/'near_shadow_interval_gpu.cpp').read_text().replace('#include "../src/proxy/renderer.cpp"','#include "renderer.cpp"')
     assert fixture.count('struct WorldScreenEffectsTest {')==1
     fixture=fixture.replace('struct WorldScreenEffectsTest {','struct WorldScreenEffectsTest {\n#include "common_shadow_benchmark.inl"')

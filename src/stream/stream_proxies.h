@@ -53,6 +53,7 @@ constexpr unsigned kTypeSurface=1,kTypeVolume=2,kTypeTexture=3,kTypeVolumeTextur
 constexpr unsigned kFmtVertexData=100,kFmtIndex16=101,kFmtIndex32=102;
 constexpr DWORD kSpdIUnknown=1,kGetDataFlush=1,kIssueEnd=1,kIssueBegin=2;
 constexpr unsigned kQVcache=4,kQEvent=8,kQOcclusion=9,kQTimestamp=10,kQDisjoint=11,kQFreq=12;
+constexpr unsigned kQPipelineTimings=13,kQCacheUtilization=18;
 struct FormatInfo {unsigned bytes,bw,bh;bool ok;};
 inline FormatInfo formatInfo(unsigned f){
     switch(f){

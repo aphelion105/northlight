@@ -29,6 +29,7 @@ struct Policy {
     std::uint32_t demandQuietMs=5000;
 };
 struct Decision {
+    bool fresh=false;     // This walk may update the renderer's memory budgets.
     bool trim=false,entered=false,recovered=false;
     bool afterTrim=false; // first sample walked after the last completed trim
     bool demand=false;    // this entry/trim was caused by the builder's demand, not the guard's own thresholds
@@ -69,10 +70,14 @@ public:
         Decision d;++samples_;
         if(available<minAvailable_)minAvailable_=available;
         if(largest<minLargest_)minLargest_=largest;
-        if(afterPending_&&after(sampleStarted,trimDone_)){
+        if(afterPending_){
+            // A walk that overlapped the trim is historical data only. It
+            // cannot resume surfaces or start the healthy-sample hold.
+            if(!after(sampleStarted,trimDone_))return d;
             afterPending_=false;d.afterTrim=true;
             fragmentationUnchanged_=largest<=trimLargest_;trimLargest_=largest;trimAvailable_=available;
         }
+        d.fresh=true;
         // A map change can hold cache limits down for the entire session.
         // Water and lens passes reuse their targets. Keep the smaller caches
         // while allowing those passes back as soon as the game has headroom.

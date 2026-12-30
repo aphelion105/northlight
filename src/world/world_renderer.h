@@ -618,6 +618,7 @@ private:
     // Actor maps and near replays share the current pose; the near environment alone may be retained.
     float actorMatrices[2][16]={};bool actorValid[2]={};unsigned actorCasterCount[2]={};float actorFogBounds[2][4]={{-1,-1,1,1},{-1,-1,1,1}};
     bool nearActorSkip[2]={}; /* final near map omits the current fine actor map's casters */
+    bool cascadeHasReplays[4]={}; // Successful replay draws in each retained near or far union.
     NorthlightActorSide::Tracker actorSide[2]; /* diagnostics: which map each skinned caster went to, per source */
     NorthlightActorSideHold::Hold actorHold[2]; /* the casters held in the actor map (hysteresis), per source; about 48 KB each */
     unsigned replayNearSize=0; /* diagnostics: the bounds job's near list of the last frame */
@@ -646,6 +647,7 @@ private:
         }
         if(!retainPointStatic)clearPointKeeps();
         for(int s=0;s<2;++s){farShadow[s].invalidate();nearShadow[s].invalidate();actorValid[s]=false;nearActorSkip[s]=false;actorCenterValid[s]=false;}
+        std::fill_n(cascadeHasReplays,4,false);
     }
     uint64_t liveChunkHash()const{uint64_t h=1469598103934665603ull;for(const auto& c:liveTerrainChunks){h^=uint64_t(uint32_t(c.first))*0x9E3779B97F4A7C15ull+uint64_t(uint32_t(c.second));h*=1099511628211ull;}return h;}
     NorthlightWorldForeverFogShaders foreverFog;
@@ -1065,6 +1067,8 @@ private:
     // after retiredPrograms). After a watchdog the abandoned worker keeps its caches and (0.3.183) only the
     // abandoned frame's replays (quarantined, never recycled), its arena and the programs pinned at the
     // abandon, all until it settles.
+    // An empty spare while dispatch is enabled, swapped for the worker's
+    // live caches on timeout and released once the worker settles.
     std::unique_ptr<NorthlightActorPrepare::Caches> prepareAbandonedCaches;
     // 0.3.179 (T2): this frame's declaration copies (null: allocation failed, per-record copies), and the
     // arena an abandoned worker's frame may still read (0.3.183: moved there at the abandon, at most one).
@@ -1139,7 +1143,7 @@ private:
         auto p=std::move(freeReplays.back());freeReplays.pop_back();pooledSnapshotBytes-=p->retainedBytes();return p;
     }
     void recycleReplay(Replay* raw){
-        if(prepareHeld(*raw)){try{prepareQuarantine.emplace_back(raw);}catch(...){} return;} /* 0.3.177: an abandoned worker may read it; on failure it leaks (0.3.183: its frame's only) */
+        if(prepareHeld(*raw)){prepareQuarantine.emplace_back(raw);return;} // Reserved for the whole frame before dispatch.
         std::unique_ptr<Replay> p(raw);
         const size_t limit=replayPoolLimit(),records=freeReplays.size()+1;
         // Count metadata once and charge retained capacity separately.
@@ -1221,8 +1225,8 @@ private:
     // endFrame's recycle (0.3.183: an abandoned worker reads the copies pinned in prepareQuarantinedPrograms).
     std::vector<std::shared_ptr<const NorthlightActorDeformation::Program>> retiredPrograms;
     void retireProgram(std::shared_ptr<const NorthlightActorDeformation::Program>&& program){
-        if(!program)return;
-        try{retiredPrograms.push_back(std::move(program));}catch(...){new std::shared_ptr<const NorthlightActorDeformation::Program>(std::move(program));} /* no memory: leak it, never free it early */
+        // registerShader reserves both references before either map can own one.
+        if(program)retiredPrograms.push_back(std::move(program));
     }
     // 0.3.177 (r83): the prepare worker. Declared after everything its records point at (replays, caches,
     // declaration arenas, quarantine, since 0.3.179 actorPrograms, captureShaders and retiredPrograms, and
@@ -1878,6 +1882,7 @@ public:
         actorMaps.settingsChanged();
         fogScreen.invalidateHistory();history.invalidate();actorShadowHistory.clear();actorShadowOriginValid=false;
         shadowFrameReady=pointReady=false;captureDemand=true;
+        std::fill_n(cascadeHasReplays,4,false);
         for(unsigned source=0;source<2;++source){
             nearShadow[source].invalidate();farShadow[source].invalidate();
             actorValid[source]=nearActorSkip[source]=actorCenterValid[source]=false;actorHold[source].invalidate();
@@ -2018,6 +2023,19 @@ public:
     bool directionalMapReady(unsigned slot)const{
         const char action=cascadeActions[slot];
         return directionalMaps.current(slot).texture&&(action=='R'||action=='U'||(action=='D'&&shadowTransition[slot].workingValid));
+    }
+    // A valid detail map can be clear while the cascades still carry actors.
+    bool actorShadowsUsed(bool shadowedLighting,int firstSource,const bool (&sourceActive)[2])const{
+        if(!shadowedLighting||!shadowsComposited||!quality.actorShadows)return false;
+        for(int source=0;source<2;++source){
+            if(!sourceActive[source]||(sourceWeights[source]<=0&&source!=firstSource))continue;
+            if(quality.actorShadowDetail&&actorValid[source]&&actorCasterCount[source]&&actorMaps.ready(source))return true;
+            for(unsigned cascade=0;cascade<2;++cascade){
+                const unsigned slot=source*2+cascade;
+                if(cascadeHasReplays[slot]&&directionalMapReady(slot))return true;
+            }
+        }
+        return false;
     }
     bool nativeShadowReplacementReady()const{
         if(menuDomain||!directionalShadowWork()||!ready()||!fogGeometryReady||!shadowFrameReady||!composited)return false;
@@ -3910,6 +3928,12 @@ public:
         std::vector<uint32_t> compact;
         const auto* submitted=shadowPrograms.createCapture(d,output,compact,replacement.p);
         if(submitted){
+            // Decline this optional capture while replacement is still owned
+            // locally if we could not retain its program through endFrame.
+            if(!prepareProgramRoom(retiredPrograms,2))return;
+            if(prepareFrame==PrepareFrame::Worker&&!prepareProgramRoom(prepareQuarantinedPrograms,2)){
+                prepareStats.mode="inline";prepareQuiesce();
+            }
             CaptureShader metadata;metadata.replacement=replacement.p;metadata.projectionKind=kind;metadata.color0W=info.color0W;metadata.detailDoodad=detail;
             metadata.wmo=wmoShaders.count(shader)!=0;
             metadata.usage=NorthlightShaderConstants::analyze(words.data(),words.size(),kind);
@@ -5670,7 +5694,7 @@ public:
                 context.lightDirection[2],horizonHazeState.end,haze.haze[3]/NorthlightHorizonHaze::Log2e,wx.rain,
                 unsigned(lightingNeeded&&requirements.probes&&c[20][3]>.5f&&active&&active->map==frameMap),
                 (unsigned long long)uploadedSerial,unsigned(shadowsComposited),
-                unsigned(shadowsComposited&&(actorValid[0]||actorValid[1])),unsigned(pointReady&&currentLocalLighting),
+                unsigned(actorShadowsUsed(visibility.shadowedLighting,firstSource,sourceActive)),unsigned(pointReady&&currentLocalLighting),
                 unsigned(fogResult.active),unsigned(regionalFog.field()!=nullptr&&fogResult.active),unsigned(cf.active&&fogResult.active),
                 unsigned(fullMaterial||combinedMaterial),unsigned(waterMask!=nullptr),unsigned(foldAO!=nullptr),
                 unsigned(geometryReady),unsigned(wantsDirectionalShadows&&nativeShadowOwned),unsigned(sourceActive[0]||sourceActive[1]),

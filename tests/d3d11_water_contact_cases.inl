@@ -68,7 +68,15 @@ static void testWaterInteractions(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,C
     D3D11_SUBRESOURCE_DATA seed{vertices,0,0};ComPtr<ID3D11Buffer> packet;
     check(SUCCEEDED(dev->CreateBuffer(&vb,&seed,&packet)),"Native splash packet vertices");
     UINT stride=sizeof(V),offset=0;ctx->IASetVertexBuffers(0,1,packet.GetAddressOf(),&stride,&offset);
+    withFalsePredicate(dev,ctx,[&]{
+        check(!drops.capture(dev,ctx,0,6,.1f,12) && drops.packets.empty(),"A skipped splash cannot publish an empty packet");
+    });
     check(drops.capture(dev,ctx,0,6,.1f,12),"Native packet draw copy");
+    withFalsePredicate(dev,ctx,[&]{
+        const float later=.1f+.01f*NorthlightTideglass::RainClockRate;
+        check(!drops.capture(dev,ctx,0,6,later,12.01) && drops.packets.front().seen==12,
+              "A skipped splash cannot renew a packet");
+    });
     std::memset(vertices,0,sizeof vertices);ctx->UpdateSubresource(packet.Get(),0,nullptr,vertices,0,0);
     check(drops.draw(dev,ctx,renderer,c,12.5,1,nullptr,inputs[4]),"Native splash ring map");
     auto rings=contactField(dev,ctx,drops.rings,2);

@@ -45,6 +45,11 @@ struct DynamicDepthRecord {
     bool failureLogged=false;
     bool undefinedLogged=false;
     std::unordered_map<nlvk::DepthKey,std::shared_ptr<DynamicDepthPending>,nlvk::DepthKeyHash> keys;
+    void retire(){
+        retired=true;
+        // Readers can abandon the copy now. Destruction still waits for the creator.
+        for(const auto& entry:keys)if(!entry.second->complete)entry.second->ready.notify_all();
+    }
 };
 
 template<class T>
@@ -233,32 +238,49 @@ VkPipeline createDynamicDepthCopy(Device* dev,const DynamicDepthCopy& copy,const
     info.flags&=~VK_PIPELINE_CREATE_DERIVATIVE_BIT;
     info.basePipelineHandle=VK_NULL_HANDLE;
     info.basePipelineIndex=-1;
-    VkPipeline clone=VK_NULL_HANDLE;
-    size_t available=0;
-    for(;available<stages.size();++available){
+    // Registration can allocate after a handle is created. Own only the stages
+    // already replaced, since the remaining handles belong to the application.
+    struct Resources {
+        Device* dev;
+        std::vector<VkPipelineShaderStageCreateInfo>& stages;
+        size_t modules=0;
+        VkPipeline pipeline=VK_NULL_HANDLE;
+        bool registering=false;
+        ~Resources(){
+            if(pipeline){
+                if(registering)destroyGraphicsPipeline(dev,pipeline,nullptr);
+                else dev->DestroyPipeline(dev->handle,pipeline,nullptr);
+            }
+            for(size_t i=0;i<modules;++i)destroyShaderModule(dev,stages[i].module,nullptr);
+        }
+    } resources{dev,stages};
+    for(size_t available=0;available<stages.size();++available){
         const auto& stage=copy.stageData[available];
         VkShaderModuleCreateInfo module{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
         module.pCode=stage.code->data();
         module.codeSize=stage.code->size()*sizeof(uint32_t);
         auto& handle=stages[available].module;
-        if(dev->CreateShaderModule(dev->handle,&module,nullptr,&handle)!=VK_SUCCESS||!handle)break;
+        if(dev->CreateShaderModule(dev->handle,&module,nullptr,&handle)!=VK_SUCCESS||!handle){
+            why="shader module creation failed";
+            return VK_NULL_HANDLE;
+        }
+        ++resources.modules;
         registerShaderModule(dev,&module,handle,&stage.classification);
         if(stage.filteredActor){
             std::lock_guard<std::mutex> objects(objectLock);
             actorMaskAvailable&=dev->actorFragments.count(handle)!=0;
         }
     }
-    if(available==stages.size()){
-        const auto result=createStockSurfaceReplacement(dev,dev->northlightPipelineCache,info,nullptr,&clone)?
-            VK_SUCCESS:dev->createNorthlightPipeline(info,&clone);
-        if(result==VK_SUCCESS&&clone)registerGraphicsPipelines(dev,1,&info,&clone,true,actorMaskAvailable);
-        else{
-            if(clone)dev->DestroyPipeline(dev->handle,clone,nullptr);
-            clone=VK_NULL_HANDLE;
-            why="pipeline creation failed";
-        }
-    }else why="shader module creation failed";
-    for(size_t i=0;i<available;++i)destroyShaderModule(dev,stages[i].module,nullptr);
+    const auto result=createStockSurfaceReplacement(dev,dev->northlightPipelineCache,info,nullptr,&resources.pipeline)?
+        VK_SUCCESS:dev->createNorthlightPipeline(info,&resources.pipeline);
+    if(result!=VK_SUCCESS||!resources.pipeline){
+        why="pipeline creation failed";
+        return VK_NULL_HANDLE;
+    }
+    resources.registering=true;
+    const auto clone=resources.pipeline;
+    registerGraphicsPipelines(dev,1,&info,&clone,true,actorMaskAvailable);
+    resources.pipeline=VK_NULL_HANDLE;
     return clone;
 }
 
@@ -266,7 +288,7 @@ VkPipeline createDynamicDepthCopy(Device* dev,const DynamicDepthCopy& copy,const
     auto& registry=dev->dynamicDepth;
     std::unique_lock<std::mutex> lock(registry.lock);
     const auto found=registry.pipelines.find(original);
-    if(found==registry.pipelines.end()||!found->second->copy)return VK_NULL_HANDLE;
+    if(found==registry.pipelines.end()||found->second->retired||!found->second->copy)return VK_NULL_HANDLE;
     const auto record=found->second;
     const auto existing=record->keys.find(key);
     if(existing!=record->keys.end()){
@@ -274,14 +296,23 @@ VkPipeline createDynamicDepthCopy(Device* dev,const DynamicDepthCopy& copy,const
         pending->ready.wait(lock,[&]{return pending->complete||record->retired;});
         return record->retired?VK_NULL_HANDLE:pending->pipeline;
     }
-    const auto pending=std::make_shared<DynamicDepthPending>();
-    record->keys.emplace(key,pending);
+    std::shared_ptr<DynamicDepthPending> pending;
+    try{
+        pending=std::make_shared<DynamicDepthPending>();
+        record->keys.emplace(key,pending);
+    }catch(const std::exception&){return VK_NULL_HANDLE;}
     lock.unlock();
 
     const auto started=std::chrono::steady_clock::now();
     const char* why=nullptr;
     bool actorMaskAvailable=true;
-    const auto clone=createDynamicDepthCopy(dev,*record->copy,key,why,actorMaskAvailable);
+    VkPipeline clone=VK_NULL_HANDLE;
+    try{
+        clone=createDynamicDepthCopy(dev,*record->copy,key,why,actorMaskAvailable);
+    }catch(...){
+        // All requests for this key must observe the same terminal failure.
+        why="exception creating pipeline copy";
+    }
     const auto ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-started).count();
 
     lock.lock();
@@ -290,8 +321,10 @@ VkPipeline createDynamicDepthCopy(Device* dev,const DynamicDepthCopy& copy,const
         destroyGraphicsPipeline(dev,clone,nullptr);
         lock.lock();
     }
+    if(!record->retired)pending->pipeline=clone;
+    pending->complete=true;
+    pending->ready.notify_all();
     if(!record->retired){
-        pending->pipeline=clone;
         if(clone){
             if(++registry.clones<=64)
                 logf("DYNDEPTH clone P=%llx key=%u/%u/op%d/bounds%u/stencil%u/%d,%d,%d,%d/%d,%d,%d,%d clone=%llx ms=%.3f",
@@ -311,8 +344,6 @@ VkPipeline createDynamicDepthCopy(Device* dev,const DynamicDepthCopy& copy,const
             logf("DYNDEPTH stats pipelines=%zu clones=%u failed=%u worstMs=%.3f",
                  registry.pipelines.size(),registry.clones,registry.failed,registry.worstMs);
     }
-    pending->complete=true;
-    pending->ready.notify_all();
     return pending->pipeline;
 }
 
@@ -332,7 +363,7 @@ void retireDynamicDepthPipeline(Device* dev,VkPipeline pipeline){
     std::unique_lock<std::mutex> lock(registry.lock);
     auto node=registry.pipelines.extract(pipeline);
     if(node.empty())return;
-    node.mapped()->retired=true;
+    node.mapped()->retire();
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
     // Destroy the application's handles normally and leave the layer's copies for the device drain.
     if(std::getenv("NORTHLIGHT_TEST_DYNAMIC_DEPTH_DRAIN")){
@@ -356,7 +387,7 @@ void drainDynamicDepth(Device* dev){
     {
         std::lock_guard<std::mutex> lock(registry.lock);
         retired.swap(registry.pipelines);
-        for(auto& entry:retired)entry.second->retired=true;
+        for(auto& entry:retired)entry.second->retire();
     }
     for(const auto& entry:retired)destroyDynamicDepthRecord(dev,entry.second);
     if(registry.clones||registry.failed)

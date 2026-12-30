@@ -8,31 +8,62 @@ HostTexture loadCelestialArt(Device* dev, VkCommandBuffer cb, unsigned body, uns
     auto& texture = dev->host.celestialArt[body];
     {
         std::lock_guard<std::mutex> guard(hostLock);
-        if (!texture.tried) {
-            texture.tried = true;
-            const auto path = (std::filesystem::path(layerDir).parent_path() / "world-cache" / "celestial" /
-                               (body ? "moon.fct" : "sun.fct"))
-                                  .string();
-            NorthlightCelestialDisc::Texture source;
-            if (NorthlightCelestialDisc::loadTexture(path, source)) {
-                dev->host.celestialArtWidth[body] = source.width;
-                if (body == 1) NorthlightCelestialDisc::softenMoonRim(source);
-                std::vector<NorthlightCelestialDisc::Texture> mips;
-                mips.push_back(std::move(source));
-                while (mips.back().width > 1 || mips.back().height > 1)
-                    mips.push_back(NorthlightCelestialDisc::halve(mips.back()));
-                std::vector<const uint8_t*> levels;
-                levels.reserve(mips.size());
-                for (const auto& m : mips) levels.push_back(m.rgba.data());
-                if (hostCreateImmutable(dev, texture, levels.data(), uint32_t(levels.size()),
+        if (!texture.usable) {
+            auto& retry = dev->host.celestialRetry[body];
+            auto& job = dev->host.celestialLevels[body];
+            // Missing or invalid artwork stays cached. Only transient preparation failures retry.
+            if ((texture.tried && !retry.delay) || retry.waiting(GetTickCount64())) return {};
+            bool prepared = false;
+            try {
+                if (!job.valid()) {
+                    // The device owns the future. The worker only needs an immutable path and body.
+                    job = std::async(std::launch::async, [directory = layerDir, body] {
+                        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+                        const auto path = std::filesystem::path(directory).parent_path() / "world-cache" /
+                                          "celestial" / (body ? "moon.fct" : "sun.fct");
+                        std::vector<NorthlightCelestialDisc::Texture> levels;
+                        NorthlightCelestialDisc::Texture source;
+                        if (!NorthlightCelestialDisc::loadTexture(NorthlightFiles::pathUtf8(path), source)) return levels;
+                        if (body == 1) NorthlightCelestialDisc::softenMoonRim(source);
+                        levels.push_back(std::move(source));
+                        while (levels.back().width > 1 || levels.back().height > 1)
+                            levels.push_back(NorthlightCelestialDisc::halve(levels.back()));
+                        return levels;
+                    }).share();
+                }
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+                job.wait();
+#endif
+                if (job.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return {};
+                const auto& mips = job.get();
+                const uint8_t* levels[10]{}; // loadTexture accepts at most 512x512, through the 1x1 level.
+                if (mips.empty() || mips.size() > std::size(levels)) {
+                    job = {};
+                    texture.tried = true;
+                    retry = {};
+                    logf("CELESTIAL artwork unavailable body=%s", body ? "moon" : "sun");
+                    return {};
+                }
+                prepared = true;
+                for (size_t i = 0; i < mips.size(); ++i) levels[i] = mips[i].rgba.data();
+                if (hostCreateImmutable(dev, texture, levels, uint32_t(mips.size()),
                                         mips[0].width, mips[0].height, 1,
                                         VK_FORMAT_R8G8B8A8_UNORM, 4, false)) {
+                    dev->host.celestialArtWidth[body] = mips[0].width;
+                    retry = {};
                     logf("CELESTIAL artwork loaded body=%s size=%ux%u mips=%zu",
                          body ? "moon" : "sun", mips[0].width, mips[0].height, mips.size());
+                    job = {};
                 }
+            } catch (const std::exception&) {
+                if (prepared) hostFreeImmutable(dev, texture); // Keep the CPU levels for upload retry.
+                else job = {};
             }
-            if (!texture.usable)
-                logf("CELESTIAL artwork unavailable body=%s", body ? "moon" : "sun");
+            if (!texture.usable) {
+                if (!retry.delay) logf("CELESTIAL artwork preparation failed body=%s", body ? "moon" : "sun");
+                retry.fail(GetTickCount64());
+                return {};
+            }
         }
         outWidth = dev->host.celestialArtWidth[body];
     }
@@ -40,8 +71,8 @@ HostTexture loadCelestialArt(Device* dev, VkCommandBuffer cb, unsigned body, uns
 }
 
 struct CelestialBodiesResult {
-    bool anyDrawn = false;
     uint32_t drawnBodiesMask = 0;
+    uint32_t attemptedDiscs = 0, drawnDiscs = 0;
     float sunRows[58][4]{};
     bool sunVeilValid = false;
     VkImageView solarCoverage = VK_NULL_HANDLE;
@@ -156,6 +187,7 @@ CelestialBodiesResult drawCelestialBodies(
             continue;
         }
 
+        res.attemptedDiscs |= 1u << body;
         unsigned artWidth = 0;
         const auto artwork = loadCelestialArt(dev, cb, body, artWidth);
         if (!artwork.view || !artWidth) {
@@ -235,7 +267,7 @@ CelestialBodiesResult drawCelestialBodies(
             const bool drawn = drawCelestialPass(dev, cb, frame, pass, rows);
             note(body, drawn ? (skyLayers ? "drawn over sky layers" : "drawn in HDR") : "celestial composition failed");
             if (drawn) {
-                res.anyDrawn = true;
+                res.drawnDiscs |= 1u << body;
                 res.drawnBodiesMask |= (1u << body);
                 if (body == 0) {
                     std::memcpy(res.sunRows, rows, sizeof rows);
@@ -270,6 +302,7 @@ CelestialBodiesResult drawCelestialBodies(
             discPass.blend = {VK_TRUE, VK_BLEND_FACTOR_SRC_ALPHA, dstBlend, VK_BLEND_OP_ADD,
                               VK_BLEND_FACTOR_ZERO, VK_BLEND_FACTOR_ONE, VK_BLEND_OP_ADD, 0x7};
             const bool discOk = hostDraw(dev, cb, frame, discPass,nlvk::Family::Sky);
+            if (discOk) res.drawnDiscs |= 1u << body;
 
             HostPass glarePass = discPass;
             glarePass.rows = rows;
@@ -279,7 +312,6 @@ CelestialBodiesResult drawCelestialBodies(
             const bool glareOk = hostDraw(dev, cb, frame, glarePass,nlvk::Family::Sky);
             note(body, discOk || glareOk ? "drawn as disc" : "disc and glare draws failed");
             if (glareOk || discOk) {
-                res.anyDrawn = true;
                 res.drawnBodiesMask |= (1u << body);
                 if (body == 0) {
                     std::memcpy(res.sunRows, rows, sizeof rows);

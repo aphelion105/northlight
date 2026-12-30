@@ -61,7 +61,7 @@ void menuBackdropDraw(Device* dev,VkCommandBuffer cb,nlvk::DrawClass cls,uint32_
     if(!menuBackdropWanted.load(std::memory_order_relaxed))return;
     auto& m=dev->weatherLens.menu;
     if(!m.glue.load(std::memory_order_relaxed)||menuTrack.cb!=cb||!menuTrack.fb||!menuTrack.hasViewport)return;
-    const auto& b=blobshadow::bind();
+    const auto& b=blobshadow::bind(dev,cb);
     // The bound is per present, so it holds when no frame verdict comes (updateFrameState also resets it).
     if(const auto frame=worldFrame();m.drawFrame.exchange(frame,std::memory_order_relaxed)!=frame)m.draws.store(0,std::memory_order_relaxed);
     if(b.cb!=cb||m.draws.fetch_add(1,std::memory_order_relaxed)>=96)return;
@@ -90,7 +90,7 @@ void menuBackdropDraw(Device* dev,VkCommandBuffer cb,nlvk::DrawClass cls,uint32_
         if(!full)return;
         if(cls==nlvk::DrawClass::Model)rows=menuDrawRows(dev,b.sets[3],firstInstance);
         auto& t=dev->weatherLens.textures;
-        auto& placed=blobshadow::state().placed;
+        auto& placed=dev->blobShadow.placed;
         const auto sampled=[&](VkImage image){
             const auto found=t.images.find(image);
             if(found==t.images.end())return false;
@@ -146,8 +146,10 @@ void menuBackdropFrame(Device* dev,nlvk::WorldRead read){
     m.glue.store(glue,std::memory_order_relaxed);
     m.draws.store(0,std::memory_order_relaxed);
     bool reset=false;
+    uint64_t changed=0;
     {
         std::lock_guard<std::mutex> g(m.lock);
+        const bool wasProven=m.proven.load(std::memory_order_relaxed);
         const MenuBackdropFrame f=m.frame;
         m.frame=MenuBackdropFrame{};
         if(!glue||!wanted){   // a world frame, or the family is off: no backdrop
@@ -215,6 +217,12 @@ void menuBackdropFrame(Device* dev,nlvk::WorldRead read){
             }
             }
         }
+        // A dry backdrop, a missing proof or a world frame can skip weather entirely.
+        if(reset||wasProven!=m.proven.load(std::memory_order_relaxed))changed=++m.generation;
+    }
+    if(changed){
+        std::lock_guard<std::mutex> lk(m.geometry.lock);
+        m.geometry.beginScene(changed);
     }
     if(reset)menuBackdropReset(dev);
 }

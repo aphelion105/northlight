@@ -23,13 +23,37 @@ public:
         bool prioritized=false;
     };
 private:
-    struct Request {
+    struct StaticInput {
         std::string map;
         V eye,direction,direct,ambient;
+        bool differsFrom(const char* scene,const StaticInput& other) const {
+            auto changed=[](V a,V b,float limit){return dot(a-b,a-b)>limit*limit;};
+            return map!=scene || changed(eye,other.eye,8) || changed(direction,other.direction,.025f) ||
+                changed(direct,other.direct,.04f) || changed(ambient,other.ambient,.04f);
+        }
+    };
+    struct Request : StaticInput {
         std::vector<NorthlightGI::PointLight> points;
         std::shared_ptr<const NorthlightGI::BVH> captured;
         std::shared_ptr<const NorthlightGI::BVH> moving;
         std::shared_ptr<const NorthlightAuroraSource::Snapshot> aurora;
+    };
+    // Match the static rebuild thresholds. Poses and angular relights can
+    // change every frame and must not defeat backoff or pin a failed bank.
+    static constexpr ULONGLONG RetryMs=5000;
+    struct Retry {
+        StaticInput input;
+        std::weak_ptr<const NorthlightGI::BVH> captured;
+        bool angular=false;
+        ULONGLONG until=0;
+        void defer(Request&& r,ULONGLONG now) {
+            captured=r.captured; angular=bool(r.aurora);
+            input=std::move(r); until=now+RetryMs;
+        }
+        bool blocks(const char* scene,const Request& r,ULONGLONG now) const {
+            return now<until && !input.differsFrom(scene,r) && angular==bool(r.aurora) &&
+                !captured.owner_before(r.captured) && !r.captured.owner_before(captured);
+        }
     };
     struct Bank {
         Request request;
@@ -57,7 +81,6 @@ private:
     NorthlightGI::LocalSceneCache cache;
     ProbeLights lights;
     std::shared_ptr<const NorthlightGI::BVH> geometry,residentGeometry;
-    std::string residentMap;
     std::string geometryMap;
     V geometryCenter;
     uint64_t geometrySerial=0;
@@ -72,14 +95,27 @@ private:
     unsigned residentMoving=0;
     std::atomic<bool> stop{false};
     std::future<Bank> pending;
-    ULONGLONG retryAt=0,startedAt=GetTickCount64();
+    bool obsolete=false;
+    Retry retry;
+    std::weak_ptr<const NorthlightGI::DetailProbeVolume> failedDetail;
+    ULONGLONG detailRetryAt=0,startedAt=GetTickCount64();
     ProbeTextures atlas;
+
+    void publishDetail(ID3D11Device *d,const std::shared_ptr<const NorthlightGI::DetailProbeVolume>& detail,
+                       float seconds,ULONGLONG now) {
+        if (detail && now<detailRetryAt && detail==failedDetail.lock()) return;
+        if (atlas.uploadDetail(d,detail,seconds)) {
+            failedDetail.reset(); detailRetryAt=0;
+        } else {
+            failedDetail=detail; detailRetryAt=now+RetryMs;
+        }
+    }
 
     bool load(const Request &r) {
         using namespace NorthlightGI;
         if (r.captured) {
-            geometry=r.captured; geometryMap=r.map; geometryCenter=r.eye;
             currentGeometryBuild={};
+            geometryMap=r.map; geometry=r.captured; geometryCenter=r.eye;
             lights.captured(r.points);
             return true;
         }
@@ -106,6 +142,9 @@ private:
         NorthlightJobs::GeometrySahScope lanes(budget.geometryBuildLanes);
         if (!cache.build(tiles,NorthlightFiles::pathUtf8(root/"models"),r.map,lo,hi,next,error,
                         [this](uint64_t){return !stop.load();},fast,provider,revision)) return false;
+        // A throw while replacing the worker's lights or BVH must not leave
+        // the prior world's cache hit eligible for a partially replaced scene.
+        currentGeometryBuild={};
         if (settings.giStrength) lights.world(r.map,r.eye);
         geometry=std::make_shared<BVH>(std::move(next)); geometryMap=r.map; geometryCenter=r.eye;
         const auto &stats=cache.stats();
@@ -202,7 +241,7 @@ public:
     bool hasAurora() const {return bool(resident.aurora);}
     unsigned movingProbeCount(const char *map) const { return resident.map==map?residentMoving:0; }
     std::shared_ptr<const NorthlightGI::BVH> sceneFor(const char *map) const {
-        return residentMap==map?residentGeometry:nullptr;
+        return resident.map==map?residentGeometry:nullptr;
     }
     const GeometryPublication *geometryPublication(const char *map) const {
         return publishedGeometryBuild.id && resident.map==map?&publishedGeometryBuild:nullptr;
@@ -217,39 +256,60 @@ public:
         std::shared_ptr<const NorthlightGI::BVH> captured={},const std::vector<NorthlightGI::PointLight> &points={}) {
         using namespace NorthlightGI;
         auto vec=[](const float *v){return V(v[0],v[1],v[2]);};
-        Request r{map,vec(eye),vec(sky.lightDirection),vec(sky.direct),vec(sky.ambient)};
+        // Borrow the scene name through admission. A resident hit, pending
+        // solve or throttled retry needs no new string or point-light vector.
+        Request r{{{},vec(eye),vec(sky.lightDirection),vec(sky.direct),vec(sky.ambient)}};
         r.captured=std::move(captured);
-        r.points=points;
         r.moving=std::move(moving);
         r.aurora=std::move(aurora);
         ULONGLONG now=GetTickCount64();
         const float seconds=secondsAt(now);
+        // A return to A after visiting B cannot revive A's unfinished solve.
+        if (pending.valid() && submitted.map!=map) obsolete=true;
         if (pending.valid() && pending.wait_for(std::chrono::seconds(0))==std::future_status::ready) {
             bool failed=false;
-            try { auto bank=pending.get(); if (bank.request.map==map) {
-                residentGeometry=bank.geometry; residentMap=map;
-                failed=!bank.geometry || (settings.giStrength && (!bank.size || !atlas.upload(d,map,bank.size,std::move(bank.layers),seconds,bank.delta)));
-                if (!failed) {
-                    atlas.uploadDetail(d,bank.detail,seconds);
-                    resident=std::move(bank.request); residentMoving=bank.movingProbes;
-                    publishedGeometryBuild=bank.geometryBuild; publishedGeometryBuild.atlasSize=bank.size;
+            try {
+                auto bank=pending.get();
+                if (bank.request.map!=map) obsolete=true;
+                if (!obsolete) {
+                    failed=!bank.geometry || (settings.giStrength && (!bank.size ||
+                        !atlas.upload(d,bank.request.map,bank.size,std::move(bank.layers),seconds,bank.delta)));
+                    if (!failed) {
+                        // The request owns the staged map string. Publish it and the
+                        // geometry together only after the regular bank is usable.
+                        if (resident.map!=bank.request.map) detailRetryAt=0;
+                        resident=std::move(bank.request); residentGeometry=std::move(bank.geometry);
+                        residentMoving=bank.movingProbes;
+                        publishedGeometryBuild=bank.geometryBuild; publishedGeometryBuild.atlasSize=bank.size;
+                        publishDetail(d,bank.detail,seconds,now);
+                    }
                 }
-            } }
-            catch (const std::exception &) { failed=true; }
-            if (failed) { submitted={}; staticRequest={}; retryAt=now+5000; }
+            } catch (const std::exception &) { failed=true; }
+            if (failed || obsolete) {
+                if (!obsolete) retry.defer(std::move(submitted),now);
+                submitted={}; staticRequest={};
+            }
         }
-        auto changed=[](V a,V b,float limit){return dot(a-b,a-b)>limit*limit;};
-        const bool rebuild=r.map!=staticRequest.map || r.captured!=staticRequest.captured ||
-            changed(r.eye,staticRequest.eye,8) || changed(r.direction,staticRequest.direction,.025f) ||
-            changed(r.direct,staticRequest.direct,.04f) || changed(r.ambient,staticRequest.ambient,.04f) ||
+        const bool rebuild=staticRequest.differsFrom(map,r) || r.captured!=staticRequest.captured ||
             bool(r.aurora)!=bool(staticRequest.aurora);
         const auto angularRevision=[](const auto &source){return source?source->revision:0;};
-        if (!pending.valid() && now>=retryAt && (rebuild || r.moving!=submitted.moving || angularRevision(r.aurora)!=angularRevision(submitted.aurora))) {
-            try { pending=std::async(std::launch::async,&Probes::solve,this,r,rebuild); submitted=r;
-                if (rebuild) { staticRequest=r; staticRequest.moving.reset(); } }
-            catch (const std::system_error &) { retryAt=now+5000; }
+        if (!pending.valid() && !retry.blocks(map,r,now) &&
+            (rebuild || r.moving!=submitted.moving || angularRevision(r.aurora)!=angularRevision(submitted.aurora))) {
+            try {
+                r.map=map;
+                Request base;
+                if (rebuild) { base=r; base.moving.reset(); }
+                r.points=points;
+                pending=std::async(std::launch::async,&Probes::solve,this,r,rebuild);
+                submitted=std::move(r); obsolete=false; retry={};
+                if (rebuild) staticRequest=std::move(base);
+            } catch (const std::exception &) {
+                if (!r.map.empty()) retry.defer(std::move(r),now);
+            }
         }
-        if (resident.map!=r.map || !atlas.atlasSize) return nullptr;
+        if (resident.map!=map || !atlas.atlasSize) return nullptr;
+        // Retry only the optional detail texture while the static bank owns it.
+        if (detailRetryAt && now>=detailRetryAt) publishDetail(d,failedDetail.lock(),seconds,now);
         rows[19][3]=8; rows[20][0]=float(atlas.atlasSize); rows[20][1]=NorthlightQuality::giIntensity(settings); rows[20][3]=1;
         rows[24][3]=seconds;
         rows[83][3]=float(NorthlightGI::ProbeCascadeCount-1);

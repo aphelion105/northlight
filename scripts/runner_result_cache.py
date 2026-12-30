@@ -242,9 +242,11 @@ class Inputs:
             return digest_json(archive_inputs(self.content, art=name == 'art'))
         if name == 'vulkan-headers':
             import build_vulkan_layer
-            root = build_vulkan_layer.headers(None)
+            return self.tree(build_vulkan_layer.headers(None))
+        if name == 'glslang':
+            import build_vulkan_layer
             compiler = build_vulkan_layer.glslang(None)
-            return self.tree(root), str(compiler), self.content(compiler)
+            return str(compiler), self.content(compiler)
         raise ValueError(f'Unknown external input: {name}')
 
     def key(self, script, requires):

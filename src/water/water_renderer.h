@@ -25,6 +25,7 @@ class NorthlightWaterRenderer {
     IDirect3DDevice9* d;
     const NorthlightWaterShaderIdentity* identities;std::size_t identityCount;
     NorthlightStateBlockPool stateBlocks;
+    unsigned targetCount=4;
     std::unordered_map<IDirect3DVertexShader9*,IDirect3DVertexShader9*> vertex;
     std::unordered_map<IDirect3DPixelShader9*,IDirect3DPixelShader9*> pixel;
     struct MrtPixel {IDirect3DPixelShader9* shader;unsigned major;IDirect3DPixelShader9* coverage;};
@@ -178,18 +179,19 @@ public:
     enum UserPointer : unsigned {NoUserPointer,UserVertices,UserVerticesAndIndices};
     struct MaskRestore {
         IDirect3DDevice9* d;IDirect3DVertexShader9* vs;IDirect3DPixelShader9* ps;IDirect3DSurface9* depth;
+        const unsigned targetCount;
         IDirect3DSurface9* targets[4]={};RECT scissor={};D3DVIEWPORT9 viewport={};bool active=false;
         static constexpr D3DRENDERSTATETYPE States[9]={D3DRS_ZENABLE,D3DRS_ZWRITEENABLE,D3DRS_ZFUNC,D3DRS_ALPHABLENDENABLE,D3DRS_SEPARATEALPHABLENDENABLE,D3DRS_COLORWRITEENABLE,D3DRS_SRGBWRITEENABLE,D3DRS_FOGENABLE,D3DRS_STENCILENABLE};
         DWORD states[9]={};
         IDirect3DBaseTexture9* mask=nullptr;unsigned short maskStages=0;
         unsigned up=NoUserPointer;IDirect3DVertexBuffer9* stream=nullptr;UINT offset=0,stride=0;IDirect3DIndexBuffer9* indices=nullptr;
-        MaskRestore(IDirect3DDevice9* device,IDirect3DVertexShader9* v,IDirect3DPixelShader9* p,IDirect3DSurface9* z):d(device),vs(v),ps(p),depth(z){}
+        MaskRestore(IDirect3DDevice9* device,IDirect3DVertexShader9* v,IDirect3DPixelShader9* p,IDirect3DSurface9* z,unsigned count):d(device),vs(v),ps(p),depth(z),targetCount(count){}
         MaskRestore(const MaskRestore&)=delete;MaskRestore& operator=(const MaskRestore&)=delete;
         bool read(const D3DVIEWPORT9& current,unsigned userPointer){
             viewport=current;up=userPointer;
             if(FAILED(d->GetRenderTarget(0,&targets[0]))||!targets[0])return false;
             // Unbound targets answer D3DERR_NOTFOUND; any other failure would restore a wrong binding.
-            for(unsigned i=1;i<4;++i){const HRESULT hr=d->GetRenderTarget(i,&targets[i]);if(FAILED(hr)&&hr!=D3DERR_NOTFOUND)return false;}
+            for(unsigned i=1;i<targetCount;++i){const HRESULT hr=d->GetRenderTarget(i,&targets[i]);if(FAILED(hr)&&hr!=D3DERR_NOTFOUND)return false;}
             if(FAILED(d->GetScissorRect(&scissor)))return false;
             for(unsigned i=0;i<9;++i)if(FAILED(d->GetRenderState(States[i],&states[i])))return false;
             if(up!=NoUserPointer&&FAILED(d->GetStreamSource(0,&stream,&offset,&stride)))return false;
@@ -199,9 +201,9 @@ public:
         ~MaskRestore(){
             if(active){
                 d->SetDepthStencilSurface(nullptr);
-                for(unsigned i=1;i<4;++i)d->SetRenderTarget(i,nullptr);
+                for(unsigned i=1;i<targetCount;++i)d->SetRenderTarget(i,nullptr);
                 d->SetRenderTarget(0,targets[0]);
-                for(unsigned i=1;i<4;++i)d->SetRenderTarget(i,targets[i]);
+                for(unsigned i=1;i<targetCount;++i)d->SetRenderTarget(i,targets[i]);
                 d->SetDepthStencilSurface(depth);
                 for(unsigned i=0;i<16;++i)if(maskStages&(1u<<i))d->SetTexture(i,mask);
                 for(unsigned i=0;i<9;++i)d->SetRenderState(States[i],states[i]);
@@ -228,21 +230,30 @@ public:
         if(vp.X||vp.Y||vp.Width!=mainWidth||vp.Height!=mainHeight)return;
         if((captured||mrtCaptured)&&(vp.MinZ!=maskMinZ||vp.MaxZ!=maskMaxZ))return;
         if(stateEpoch!=scanEpoch){scanEpoch=stateEpoch;maskMayBeBound=true;}
-        MaskRestore save(d,vs,ps,mainDepth);if(!save.read(vp,userPointer)){++readFailures;return;}
+        MaskRestore save(d,vs,ps,mainDepth,targetCount);if(!save.read(vp,userPointer)){++readFailures;return;}
         if(maskResources(mainWidth,mainHeight))drawMask(vi->second,pi->second,vp,save,draw);
     }
     // The 0.3.140 mask pass; `save` restores everything it changes.
     template<class Draw> void drawMask(IDirect3DVertexShader9* maskVS,IDirect3DPixelShader9* maskPS,const D3DVIEWPORT9& vp,MaskRestore& save,Draw draw){
-        d->SetDepthStencilSurface(nullptr);for(unsigned i=1;i<4;++i)d->SetRenderTarget(i,nullptr);
+        // Clear affects every attached colour target, including native MRTs.
+        if(FAILED(compact.detachTargets(d,targetCount)))return;
         // s2 may still contain last frame's mask in host state. Avoid RT/sampler
         // alias. Only the extension hands the mask out (maskTextureForDepth,
         // render); a scan that read every stage and found none clears the flag.
         // Restores put the mask back, so a hit keeps scanning every draw.
-        if(maskMayBeBound){bool complete=true;unsigned short found=0;
-            for(unsigned i=0;i<16;++i){IDirect3DBaseTexture9* texture=nullptr;const HRESULT hr=d->GetTexture(i,&texture);complete=complete&&SUCCEEDED(hr);
-                if(SUCCEEDED(hr)&&texture==mask){d->SetTexture(i,nullptr);found|=1u<<i;}drop(texture);}
-            save.mask=mask;save.maskStages=found;
-            maskMayBeBound=found||!complete;++maskScans;}
+        if(maskMayBeBound){
+            ++maskScans;save.mask=mask;
+            for(unsigned i=0;i<16;++i){
+                IDirect3DBaseTexture9* texture=nullptr;
+                const HRESULT hr=d->GetTexture(i,&texture);
+                const bool bound=texture==mask;drop(texture);
+                if(FAILED(hr)){++readFailures;return;}
+                if(!bound)continue;
+                save.maskStages|=1u<<i;
+                if(FAILED(d->SetTexture(i,nullptr)))return;
+            }
+            maskMayBeBound=save.maskStages!=0;
+        }
         if(!check(d->SetRenderTarget(0,maskSurface),"mask target")||!check(d->SetDepthStencilSurface(depth),"mask depth bind"))return;
         d->SetViewport(&vp);
         if(!captured){if(!check(d->Clear(0,nullptr,D3DCLEAR_TARGET|D3DCLEAR_ZBUFFER,0,1,0),"clear mask"))return;maskMinZ=vp.MinZ;maskMaxZ=vp.MaxZ;++clears;}
@@ -260,7 +271,11 @@ public:
     // resolve by draw order (the last covering draw wins), where the second-draw pass kept the nearest. A multisampled game target gets a multisampled twin that
     // StretchRect averages once per frame; resolveMask() turns the averaged (n/N*distance, n/N) back into (distance, 1) for pixels with at least half of their samples covered.
     // The host's one-time device caps verdict: two render targets, independent write masks and bit depths, blending on the extra target, pixel shader 2.0.
-    void setMrtCaps(bool ok){mrtCaps=ok;}
+    void setMrtCaps(bool ok,unsigned count=4){
+        // Unknown caps require a complete save. Never assume an unreadable slot is empty.
+        targetCount=count&&count<4?count:4;
+        mrtCaps=ok&&targetCount>=2;
+    }
     bool mrtEnabled()const{return mrtVariants&&mrtCaps&&!mrtFailed&&usable();}
     bool isMrtBound()const{return mrtBound;}
     // The target stays bound across draws. Only the shader substitution
@@ -303,7 +318,7 @@ public:
         // A frame publishes one distance field. If an intervening draw changes
         // sample layout, merge its ordinary capture at resolve.
         if(mrtCaptured&&compactFrame&&!compact.matches(msType,msQuality))return degrade(32);
-        if(compactBackend&&!mrtBound&&!slotFree(1))return degrade(64);
+        if(!mrtBound&&!slotFree(1))return degrade(64);
         if(!mrtCaptured){
             const bool supported=compactBackend&&(ms?compactMS&&pi->second.coverage:compactSingle);
             if(supported&&ms&&!slotFree(2))return degrade(64);
@@ -356,15 +371,15 @@ public:
         if(!mrtDirty)return true;
         unbindMrt();mrtDirty=false;
         if(compactFrame){
-            const HRESULT hr=compact.resolve(width,height,captured?maskSurface:nullptr,stateBlocks,audit);
-            if(FAILED(hr)){mrtResolved=false;mrtFail("compact resolve",hr);return false;}
+            const HRESULT hr=compact.resolve(width,height,captured?maskSurface:nullptr,stateBlocks,targetCount,mrtDirty,audit);
+            if(FAILED(hr)){mrtResolved=false;if(!mrtDirty)mrtFail("compact resolve",hr);return false;}
             mrtResolved=true;return true;
         }
         if(failed||mrtFailed||!raw||!rawSurface||!maskSurface||!resolvePS){mrtFailed=true;return false;}
         if(twin){const HRESULT hr=d->StretchRect(twin,nullptr,rawSurface,nullptr,D3DTEXF_NONE);if(FAILED(hr)){mrtFail("resolve",hr);return false;}}
-        SavedState save(d,&stateBlocks);if(!save.ok){mrtFail("state save",D3DERR_INVALIDCALL);return false;}
-        d->SetDepthStencilSurface(nullptr);for(unsigned i=1;i<4;++i)d->SetRenderTarget(i,nullptr);
-        for(unsigned i=0;i<16;++i)d->SetTexture(i,nullptr); // the mask is about to be render target 0; no stage may still hold it
+        SavedState save(d,&stateBlocks,targetCount);if(!save.ok){mrtFail("state save",D3DERR_INVALIDCALL);return false;}
+        // Retain the pending resolve on a failed detach. No decode has run yet.
+        if(FAILED(compact.detachTargets(d,targetCount))||FAILED(compact.detachTextures(d))){mrtDirty=true;return false;}
         d->SetVertexShader(nullptr);d->SetFVF(D3DFVF_XYZRHW|D3DFVF_TEX1);d->SetStreamSourceFreq(0,1);
         const struct{D3DRENDERSTATETYPE s;DWORD v;} states[]={{D3DRS_ZENABLE,FALSE},{D3DRS_ZWRITEENABLE,FALSE},{D3DRS_ALPHATESTENABLE,FALSE},{D3DRS_ALPHABLENDENABLE,FALSE},{D3DRS_SEPARATEALPHABLENDENABLE,FALSE},{D3DRS_CULLMODE,D3DCULL_NONE},{D3DRS_COLORWRITEENABLE,15},{D3DRS_FOGENABLE,FALSE},{D3DRS_STENCILENABLE,FALSE},{D3DRS_SCISSORTESTENABLE,FALSE},{D3DRS_CLIPPLANEENABLE,0},{D3DRS_SRGBWRITEENABLE,FALSE},{D3DRS_FILLMODE,D3DFILL_SOLID},{D3DRS_MULTISAMPLEMASK,0xffffffff},{D3DRS_WRAP0,0}};
         for(auto& state:states)d->SetRenderState(state.s,state.v);
@@ -430,9 +445,8 @@ private:
     // Clear alone if ColorFill is refused: D3DCLEAR_TARGET clears every bound MRT.
     bool clearTarget(IDirect3DSurface9* target){
         if(SUCCEEDED(d->ColorFill(target,nullptr,0)))return true;
-        SavedState save(d,&stateBlocks);if(!save.ok)return false;
-        if(FAILED(d->SetDepthStencilSurface(nullptr)))return false;
-        for(unsigned i=1;i<4;++i)if(FAILED(d->SetRenderTarget(i,nullptr)))return false;
+        SavedState save(d,&stateBlocks,targetCount);if(!save.ok)return false;
+        if(FAILED(compact.detachTargets(d,targetCount)))return false;
         return SUCCEEDED(d->SetRenderTarget(0,target))&&SUCCEEDED(d->SetRenderState(D3DRS_SCISSORTESTENABLE,FALSE))
             &&SUCCEEDED(d->Clear(0,nullptr,D3DCLEAR_TARGET,0,1,0))&&save.restore();
     }

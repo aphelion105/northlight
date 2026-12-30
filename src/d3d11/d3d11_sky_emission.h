@@ -61,49 +61,57 @@ struct SkyEmission {
     Identity identify(ID3D11Device *dev,ID3D11DeviceContext *ctx,ID3D11ShaderResourceView *view) {
         Identity result;
         if (!view) return result;
+        D3D11_SHADER_RESOURCE_VIEW_DESC sv{}; view->GetDesc(&sv);
+        if (sv.ViewDimension!=D3D11_SRV_DIMENSION_TEXTURE2D || !sv.Texture2D.MipLevels) return result;
         const auto catalogKind=[&](const Identity &image) {
             return catalog.identify(image.hash,image.w,image.h,image.format) |
                    (image.rgba?catalog.identify(image.rgba,image.w,image.h,0):0u);
         };
         constexpr GUID key={0x8d8a5d88,0x451f,0x41d3,{0xb9,0x49,0x12,0xc8,0x09,0x22,0xf2,0xd5}};
+        // The immutable SRV owns the mip range and format interpretation. Writes to
+        // any subresource advance the shared resource version for all its views.
         ComPtr<ID3D11Resource> resource; view->GetResource(&resource);
         UINT bytes=sizeof result.version;
-        if (FAILED(resource->GetPrivateData(materialVersion,&bytes,&result.version)))
-            resource->SetPrivateData(materialVersion,sizeof result.version,&result.version);
+        const bool versioned=SUCCEEDED(resource->GetPrivateData(materialVersion,&bytes,&result.version));
         Identity old; bytes=sizeof old;
-        if (SUCCEEDED(resource->GetPrivateData(key,&bytes,&old)) && old.version==result.version) {
+        if (versioned && SUCCEEDED(view->GetPrivateData(key,&bytes,&old)) && old.version==result.version) {
             old.kind=catalogKind(old);
             return old;
         }
         ComPtr<ID3D11Texture2D> texture;
         if (FAILED(resource.As(&texture))) return result;
         D3D11_TEXTURE2D_DESC desc{}; texture->GetDesc(&desc);
-        D3D11_SHADER_RESOURCE_VIEW_DESC sv{}; view->GetDesc(&sv);
-        if (sv.ViewDimension!=D3D11_SRV_DIMENSION_TEXTURE2D || desc.ArraySize!=1 || desc.SampleDesc.Count!=1 ||
+        const UINT first=sv.Texture2D.MostDetailedMip;
+        if (first>=desc.MipLevels || desc.ArraySize!=1 || desc.SampleDesc.Count!=1 ||
             (desc.BindFlags&(D3D11_BIND_RENDER_TARGET|D3D11_BIND_DEPTH_STENCIL|D3D11_BIND_UNORDERED_ACCESS))) return result;
         bool rgba=false;
-        switch(desc.Format) {
-        case DXGI_FORMAT_BC1_TYPELESS: case DXGI_FORMAT_BC1_UNORM: case DXGI_FORMAT_BC1_UNORM_SRGB: result.format=0x31545844; break;
-        case DXGI_FORMAT_BC2_TYPELESS: case DXGI_FORMAT_BC2_UNORM: case DXGI_FORMAT_BC2_UNORM_SRGB: result.format=0x33545844; break;
-        case DXGI_FORMAT_BC3_TYPELESS: case DXGI_FORMAT_BC3_UNORM: case DXGI_FORMAT_BC3_UNORM_SRGB: result.format=0x35545844; break;
-        case DXGI_FORMAT_R8G8B8A8_UNORM: case DXGI_FORMAT_R8G8B8A8_UNORM_SRGB: case DXGI_FORMAT_R8G8B8A8_TYPELESS:
+        switch(sv.Format) {
+        case DXGI_FORMAT_BC1_UNORM: case DXGI_FORMAT_BC1_UNORM_SRGB: result.format=NorthlightTextureIdentity::DXT1; break;
+        case DXGI_FORMAT_BC2_UNORM: case DXGI_FORMAT_BC2_UNORM_SRGB: result.format=NorthlightTextureIdentity::DXT3; break;
+        case DXGI_FORMAT_BC3_UNORM: case DXGI_FORMAT_BC3_UNORM_SRGB: result.format=NorthlightTextureIdentity::DXT5; break;
+        case DXGI_FORMAT_R8G8B8A8_UNORM: case DXGI_FORMAT_R8G8B8A8_UNORM_SRGB:
             rgba=true; result.format=21; break;
-        case DXGI_FORMAT_B8G8R8A8_UNORM: case DXGI_FORMAT_B8G8R8A8_UNORM_SRGB: case DXGI_FORMAT_B8G8R8A8_TYPELESS:
+        case DXGI_FORMAT_B8G8R8A8_UNORM: case DXGI_FORMAT_B8G8R8A8_UNORM_SRGB:
             result.format=21; break;
+        default: return result;
         }
-        if (!result.format) return result;
         // Shared catalogs identify a small uploaded mip, independent of the
-        // native texture quality setting. Read each candidate only once/version.
-        const int picked=NorthlightTextureIdentity::pickMip(desc.Width,desc.Height,desc.MipLevels,sv.Texture2D.MostDetailedMip);
-        UINT level=sv.Texture2D.MostDetailedMip;
+        // native texture quality setting. Stay inside the visible subresource range.
+        const UINT end=first+std::min(sv.Texture2D.MipLevels,desc.MipLevels-first);
+        const int picked=NorthlightTextureIdentity::pickMip(desc.Width,desc.Height,end,first);
+        UINT level=first;
         if (picked<0) {
             // Rejected: keep the dimensions of the mip the old code stopped at.
-            while (level+1<desc.MipLevels && std::max(desc.Width>>level,desc.Height>>level)>32) ++level;
+            while (level+1<end && std::max(desc.Width>>level,desc.Height>>level)>32) ++level;
             result.w=std::max(1u,desc.Width>>level); result.h=std::max(1u,desc.Height>>level);
             return result;
         }
         level=UINT(picked);
         result.w=std::max(1u,desc.Width>>level); result.h=std::max(1u,desc.Height>>level);
+        // Predication can skip CopySubresourceRegion while Map still succeeds.
+        // Defer this miss so unwritten staging data never becomes the view's identity.
+        if (hasPredication(ctx)) return {};
+        const bool cacheable=versioned || SUCCEEDED(resource->SetPrivateData(materialVersion,sizeof result.version,&result.version));
         auto staging=desc; staging.Width=result.w; staging.Height=result.h; staging.MipLevels=1;
         staging.BindFlags=staging.MiscFlags=0; staging.Usage=D3D11_USAGE_STAGING; staging.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
         ComPtr<ID3D11Texture2D> copy;
@@ -117,7 +125,8 @@ struct SkyEmission {
         result.hash=shared.hash; result.rgba=shared.rgba;
         ctx->Unmap(copy.Get(),0);
         result.kind=catalogKind(result);
-        resource->SetPrivateData(key,sizeof result,&result); return result;
+        if (cacheable) view->SetPrivateData(key,sizeof result,&result);
+        return result;
     }
     static unsigned auroraBatch(const Identity &a,const Identity &b,unsigned first,unsigned count) {
         if (!NorthlightAuroraNative::candidate(a.hash,a.format,a.w,a.h)) return ~0u;
@@ -155,15 +164,14 @@ struct SkyEmission {
         if (!family) return false;
         const auto display=family==1?NorthlightAuroraSource::display(style):NorthlightAuroraSource::Display{};
         if (!display.changed() && (!hdr || (family==1 && !style.enabled))) return false;
-        ComPtr<ID3D11RenderTargetView> color,extra; ComPtr<ID3D11DepthStencilView> depth;
-        ID3D11RenderTargetView *targets[2]{}; ctx->OMGetRenderTargets(2,targets,&depth);
-        color.Attach(targets[0]); extra.Attach(targets[1]);
+        ComPtr<ID3D11RenderTargetView> color; ComPtr<ID3D11DepthStencilView> depth;
+        if (!skyDrawTargets(dev,ctx,color,depth) || !color) return false;
         ComPtr<ID3D11BlendState> blend; float factors[4]{}; UINT mask;
         ctx->OMGetBlendState(&blend,factors,&mask);
         D3D11_BLEND_DESC bs{}; if (blend) blend->GetDesc(&bs);
         const auto &rt=bs.RenderTarget[0];
         const bool over=hdr && family==Stars && rt.SrcBlend==D3D11_BLEND_SRC_ALPHA && rt.DestBlend==D3D11_BLEND_INV_SRC_ALPHA;
-        if (!color || extra || bs.AlphaToCoverageEnable || !rt.BlendEnable || rt.BlendOp!=D3D11_BLEND_OP_ADD || (!over && rt.DestBlend!=D3D11_BLEND_ONE) ||
+        if (bs.AlphaToCoverageEnable || !rt.BlendEnable || rt.BlendOp!=D3D11_BLEND_OP_ADD || (!over && rt.DestBlend!=D3D11_BLEND_ONE) ||
             (rt.SrcBlend!=D3D11_BLEND_ONE && rt.SrcBlend!=D3D11_BLEND_SRC_ALPHA)) return false;
         if (blend!=sourceBlend) {
             bs.RenderTarget[0].RenderTargetWriteMask&=7;

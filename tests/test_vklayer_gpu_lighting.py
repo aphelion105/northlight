@@ -349,6 +349,20 @@ assert ao_changed > changed // 2, f'AO erased the static shadow: {ao_changed} da
 assert 'ao shadowed copy' in names
 print(f'static sun with AO: {ao_changed} receiver pixels darkened')
 
+# A missing post-shadow copy must not let AO replace resolved lighting with
+# the pre-shadow kernel input. Direct sun bloom still reads that input.
+no_lit_copy = {'NORTHLIGHT_TEST_REFUSE_TARGET': 'ao shadowed scene'}
+for route, extra in [('direct', {}), ('deferred', {'NORTHLIGHT_TEST_DEFERRED_SUN': '1'})]:
+    recovered, recovery_log = run(3, **ao_options, static_shadows=125, catalogue_lamps=int(bool(extra)),
+                                  test_env={**no_lit_copy, **extra})
+    assert 'STATICSUN active' in recovery_log and 'target ao shadowed scene refused by the test' in recovery_log
+    assert recovered == shadowed, f'{route} sun lost after post-shadow copy failure'
+    assert 'CONTACTAO path=matched' not in recovery_log
+sun_bloom, sun_bloom_log = run(3, **shadow_options, static_shadows=125, bloom=1)
+retained, retained_log = run(3, **ao_options, static_shadows=125, bloom=1, test_env=no_lit_copy)
+assert 'CONTACTBLOOM active' in sun_bloom_log and 'CONTACTBLOOM active' in retained_log
+assert retained == sun_bloom, 'direct sun bloom lost its independent input'
+
 # D3D9's receiver keys: SoftShadows, ShadowStrength, ShadowContactRadius and ShadowSoftness change the image as on D3D9.
 assert soft_frame != hard_frame, 'SoftShadows=0 and 1 gave the same penumbra'
 assert shadow_darkness_total(hard_frame, clear) > 20, 'the hard filter drew no shadow'
@@ -595,6 +609,26 @@ assert shadow_darkness(culled_fine_back, culled_clear) > 400 and shadow_darkness
     shadow_darkness(culled_fine_back, culled_clear), shadow_darkness(culled_fine_front, culled_clear))
 print('culled indirect actor detail map: GPU-culled draws split between the near cascade and the detail map')
 
+# Keep the root inside the detail map for both the failure and its near-only reference.
+detail_cases = [('direct', actor_options, coarse_frame, fine_frame),
+                ('indexed', indirect_detail_options, indirect_coarse, indirect_fine),
+                ('culled', culled_detail_options, culled_coarse, culled_fine)]
+detail_recovery = run_parallel([
+    (3, dict(options, actor_shadows=1, actor_in_detail=1, actor_detail=detail,
+             test_env={'NORTHLIGHT_TEST_REFUSE_TARGET': 'actor detail map'} if detail else {}))
+    for _, options, _, _ in detail_cases for detail in (0, 1)
+])
+lost = []
+for index, (kind, _, coarse, fine) in enumerate(detail_cases):
+    (reference, _), (fallback, log) = detail_recovery[2*index:2*index+2]
+    assert 'EFFECTHOST target actor detail map refused by the test' in log, log[-1600:]
+    assert 'ACTORSHADOW detail map' not in log, log[-1600:]
+    assert reference == coarse and reference != fine, f'{kind} detail control did not isolate the map'
+    if fallback != reference:
+        lost.append(kind)
+assert not lost, f'actor detail allocation failure changed the near shadow for {lost}'
+print('Actor detail allocation failure kept the exact near shadow for direct, indexed and GPU-culled casters.')
+
 indirect_actor_sun = []
 for indirect_kind, ind_clear, ind_shad, ind_log, ind_rej, ind_rej_ref in (
     ('indexed', indirect_clear, ind_idx_shad, ind_idx_log, ind_idx_r_on, ind_idx_r_off),
@@ -837,6 +871,18 @@ assert composite_names.index('pre-ao copy') < composite_names.index('world compo
 assert 'ao shadowed copy' not in composite_names, composite_names
 ao_names = composite_passes(ao_final_log)
 assert ao_names.index('pre-ao copy') < ao_names.index('world composite') < ao_names.index('ao shadowed copy'), ao_names
+
+# Relit bloom, unlike direct sun bloom, needs the lamp composite. Exercise
+# each consumer independently, then together, with an exact RGBA oracle.
+_, lit_bloom_log = run(3, **lamp_options, catalogue_lamps=1, bloom=1)
+assert 'CONTACTBLOOM active' in lit_bloom_log and 'ao shadowed copy' in composite_passes(lit_bloom_log)
+for strength, glow in [(100, 0), (0, 1), (100, 1)]:
+    recovered, recovery_log = run(3, **dict(lamp_options, ao_strength=strength), catalogue_lamps=1,
+                                  bloom=glow, test_env=no_lit_copy)
+    assert 'WORLDCOMPOSITE active' in recovery_log and 'target ao shadowed scene refused by the test' in recovery_log
+    assert recovered == final, f'lamp composite changed after copy failure (AO {strength}, bloom {glow})'
+    assert 'CONTACTBLOOM active' not in recovery_log and 'CONTACTAO path=matched' not in recovery_log
+print('AO and bloom preserve direct, deferred and relit colour on copy failure')
 assert sum(px[2] > ref[2] + 4 for row, control in zip(final_one, plain) for px, ref in zip(row, control)) > 20
 assert all(px[0] <= ref[0] + 4 for row, control in zip(final_one, plain) for px, ref in zip(row, control)), 'limit 1 lit the blue lamp'
 ao_red = sum(px[2] > ref[2] + 4 for row, control in zip(ao_final, ao_plain) for px, ref in zip(row, control))

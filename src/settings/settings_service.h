@@ -90,7 +90,11 @@ class Service {
     // Caller holds no lock. Publishes the update the renderer applies at its next frame boundary.
     void publish(Config config,std::string revision,std::shared_ptr<const Config> runtime,bool preview){
         auto pending=std::make_shared<Update>(Update{std::move(config),std::move(revision),std::move(runtime),preview});
-        std::lock_guard<std::mutex> lock(mutex);update=std::move(pending);previewing=preview;
+        std::lock_guard<std::mutex> lock(mutex);
+        // A display profile can lengthen the revision. Grow its storage on the
+        // worker before the renderer receives the update to acknowledge.
+        if(!preview&&pending->revision.size()>activeRevision.capacity())activeRevision.reserve(pending->revision.size());
+        update=std::move(pending);previewing=preview;
     }
     void publishSnapshot(const std::string& revision,const std::string& activeRev,std::vector<Field> fields,
                          const NorthlightAppearancePresets::Catalog& presets,bool canSkipIntroduction=false){
@@ -276,10 +280,10 @@ public:
     bool clearPreview(){std::lock_guard<std::mutex> lock(mutex);previewJob=Preview{true,{}};wake.notify_one();return true;}
     bool commit(const std::string& baseRevision,std::vector<Change> changes,bool introduction=false){
         if(changes.size()>1024)return false;std::lock_guard<std::mutex> lock(mutex);if(commitJob||presetSaveJob||presetDeleteJob||committing||profileJob)return false;
-        // Commits run before queued previews. A rapid Continue must not replay
-        // a superseded preview after the saved preset reaches the renderer.
-        if(introduction)previewJob.reset();
-        commitJob=Commit{baseRevision,std::move(changes),introduction};wake.notify_one();return true;
+        commitJob=Commit{baseRevision,std::move(changes),introduction};
+        // Saves run before previews. Drop the older draft here so a preview
+        // queued after the save still reaches the renderer.
+        previewJob.reset();wake.notify_one();return true;
     }
     // The current look, with the draft, as a named file. `replace` allows writing over one of the player's own looks.
     bool savePreset(const std::string& name,const std::string& baseRevision,std::vector<Change> changes,bool replace=false){
@@ -295,7 +299,12 @@ public:
     }
     Status status()const{std::lock_guard<std::mutex> lock(mutex);Status s=last;s.restartRequired=restart;if(busy||snapshotJob||commitJob||presetSaveJob||presetDeleteJob||previewJob||profileJob)s.state=Status::State::Busy;return s;}
     std::shared_ptr<const Update> after(const std::string& revision)const{std::lock_guard<std::mutex> lock(mutex);return update&&update->revision!=revision?update:nullptr;}
-    void acknowledge(const Update& value){std::lock_guard<std::mutex> lock(mutex);active=value.runtime;activeRevision=value.preview?activeRevision:value.revision;}
+    void acknowledge(const Update& value){
+        std::lock_guard<std::mutex> lock(mutex);
+        // A failed revision allocation must leave the active runtime untouched.
+        if(!value.preview)activeRevision=value.revision;
+        active=value.runtime;
+    }
 };
 inline std::mutex serviceMutex;
 inline std::weak_ptr<Service> activeService;

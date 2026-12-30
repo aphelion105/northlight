@@ -76,33 +76,55 @@ bool drawWorldComposite(Device* dev,VkCommandBuffer cb,HostFrame& frame,const Wo
         pass.textures[slot::HdrLinearBase]={linearBase?linearBase->view:scene.view};
         pass.target=hdrTarget;
         pass.blend.colorWriteMask=0xf;
-        if(marked&&linearBase){
-            HostPass seed;
-            seed.name="hdr receiver base";seed.code=effect_copy_frag_spv;seed.bytes=sizeof effect_copy_frag_spv;
-            seed.target=hdrTarget;seed.textures[0]={linearBase->view};
-            if(!hostDraw(dev,cb,frame,seed,nlvk::Family::Hdr))return false;
-        }
         if(marked)pass.loadTarget=true;
     }
+    if(!marked)return hostDraw(dev,cb,frame,pass,nlvk::Family::Other);
+
     const unsigned rooms=marks.levels&((1u<<receiver::RoomLevelCount)-1);
     const bool unlit=(marks.levels&ReceiverUnlit)!=0;
-    if(marked)pass.stencil={true,0x70,0};   // (stencil & 0x70) == 0: unmarked pixels
-    if(!hostDraw(dev,cb,frame,pass,nlvk::Family::Other))return false;
-    if(!marked)return true;
     const uint32_t maskBits=uint32_t(receiver::roomStencilMask(rooms,unlit));
-    bool ok=true;
+    pass.stencil={true,0x70,0};   // (stencil & 0x70) == 0: unmarked pixels
+    HostPass unlitPass=pass,roomPass=pass;
     if(unlit){
         const auto unlitShader=hdr?nlvk::worldUnlitCompositeHdr():nlvk::worldUnlitComposite();
-        pass.name="world unlit composite";pass.code=unlitShader.code;pass.bytes=unlitShader.bytes;
-        pass.stencil={true,maskBits,uint32_t(receiver::Bit)};
-        ok=hostDraw(dev,cb,frame,pass,nlvk::Family::Other);
+        unlitPass.name="world unlit composite";unlitPass.code=unlitShader.code;unlitPass.bytes=unlitShader.bytes;
+        unlitPass.stencil={true,maskBits,uint32_t(receiver::Bit)};
     }
-    const auto room=hdr?(wet?nlvk::worldWaterPrelitCompositeHdr():nlvk::worldPrelitCompositeHdr()):
-        wet?nlvk::worldWaterPrelitComposite():distance.room?nlvk::worldPrelitCompositeDistance():nlvk::worldPrelitComposite();
-    pass.name="world prelit composite";pass.code=room.code;pass.bytes=room.bytes;
-    for(unsigned level=0;level<receiver::RoomLevelCount&&ok;++level)if(rooms&(1u<<level)){
-        pass.stencil={true,maskBits,uint32_t(receiver::roomComposite(level,true,rows[81],lighting.roomLightRetention))};
-        ok=hostDraw(dev,cb,frame,pass,nlvk::Family::Other);
+    if(rooms){
+        const auto room=hdr?(wet?nlvk::worldWaterPrelitCompositeHdr():nlvk::worldPrelitCompositeHdr()):
+            wet?nlvk::worldWaterPrelitComposite():distance.room?nlvk::worldPrelitCompositeDistance():nlvk::worldPrelitComposite();
+        roomPass.name="world prelit composite";roomPass.code=room.code;roomPass.bytes=room.bytes;
+        roomPass.stencil={true,maskBits,0};
+    }
+
+    // On failure the caller may still resolve the sun over the original scene.
+    // Acquire every pipeline, framebuffer and descriptor set before the first write.
+    HostDrawState ordinary,unlitDraw,roomDraw;
+    bool ok;
+    {
+        std::lock_guard<std::mutex> guard(hostLock);
+        ok=hostPrepareDraw(dev,frame,pass,ordinary)&&
+           (!unlit||hostPrepareDraw(dev,frame,unlitPass,unlitDraw))&&
+           (!rooms||hostPrepareDraw(dev,frame,roomPass,roomDraw));
+    }
+    if(ok&&hdr&&linearBase){
+        HostPass seed;
+        seed.name="hdr receiver base";seed.code=effect_copy_frag_spv;seed.bytes=sizeof effect_copy_frag_spv;
+        seed.target=hdrTarget;seed.textures[0]={linearBase->view};
+        ok=hostDraw(dev,cb,frame,seed,nlvk::Family::Hdr);
+    }
+    if(ok){
+        const auto draw=[&](const HostPass& p,const HostDrawState& prepared){
+            HostStage timing(dev,cb,p.name,nlvk::Family::Other);
+            hostRecordDraw(dev,cb,frame,p,prepared);
+        };
+        draw(pass,ordinary);
+        if(unlit)draw(unlitPass,unlitDraw);
+        // Only the dynamic stencil reference and c81 vary between room levels.
+        for(unsigned level=0;level<receiver::RoomLevelCount;++level)if(rooms&(1u<<level)){
+            roomPass.stencil.reference=uint32_t(receiver::roomComposite(level,true,rows[81],lighting.roomLightRetention));
+            draw(roomPass,roomDraw);
+        }
     }
     if(!dev->marks.passLogged.exchange(true))logf("RECEIVERMARK composite rooms=%x unlit=%d ok=%d",rooms,int(unlit),int(ok));
     return ok;

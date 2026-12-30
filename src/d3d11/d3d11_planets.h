@@ -3,6 +3,7 @@
 #include "celestial_disc.h"
 #include "PlanetSurface.h"
 #include "d3d11_glare.h"
+#include "d3d11_predication.h"
 
 namespace nl11 {
 struct Planets {
@@ -42,9 +43,9 @@ struct Planets {
         constexpr GUID identity={0x939955dd,0x7074,0x488a,{0xaa,0x43,0x23,0xb6,0x60,0xe7,0xa0,0x12}};
         struct Cached { uint64_t version; int index; } cached{};
         UINT size=sizeof cached.version; uint64_t version=0;
-        if (FAILED(res->GetPrivateData(materialVersion,&size,&version))) res->SetPrivateData(materialVersion,sizeof version,&version);
+        const bool versioned=SUCCEEDED(res->GetPrivateData(materialVersion,&size,&version));
         size=sizeof cached;
-        if (SUCCEEDED(res->GetPrivateData(identity,&size,&cached)) && cached.version==version) return cached.index;
+        if (versioned && SUCCEEDED(res->GetPrivateData(identity,&size,&cached)) && cached.version==version) return cached.index;
         ComPtr<ID3D11Texture2D> tex;
         if (FAILED(res.As(&tex))) return -1;
         D3D11_TEXTURE2D_DESC desc; tex->GetDesc(&desc);
@@ -60,9 +61,12 @@ struct Planets {
             case DXGI_FORMAT_BC3_TYPELESS: case DXGI_FORMAT_BC3_UNORM: m.format=0x35545844; break;
             case DXGI_FORMAT_B8G8R8A8_UNORM: case DXGI_FORMAT_B8G8R8A8_TYPELESS: m.format=21; break;
             case DXGI_FORMAT_R8G8B8A8_UNORM: case DXGI_FORMAT_R8G8B8A8_TYPELESS: m.format=21; break;
+            default: m.format=0; break;
             }
             if (m.format>22) { rows=(w+3)/4; pitch=rows*(m.format==0x31545844?8:16); }
             if (w>=8 && w<=128 && m.format) {
+                // Map can still succeed when predication skips the copy. Retry this miss later.
+                if (hasPredication(ctx)) return -1;
                 D3D11_TEXTURE2D_DESC staging=desc;
                 staging.Width=staging.Height=w; staging.MipLevels=1; staging.BindFlags=staging.MiscFlags=0;
                 staging.Usage=D3D11_USAGE_STAGING; staging.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
@@ -80,7 +84,10 @@ struct Planets {
                 for (int i=0;i<2;++i) if (bodies[i].art && NorthlightCelestialDisc::matches(m,bodies[i].original)) { body=i; break; }
             }
         }
-        cached={version,body}; res->SetPrivateData(identity,sizeof cached,&cached); return body;
+        if (versioned || SUCCEEDED(res->SetPrivateData(materialVersion,sizeof version,&version))) {
+            cached={version,body}; res->SetPrivateData(identity,sizeof cached,&cached);
+        }
+        return body;
     }
     int draw(ID3D11Device *d,ID3D11DeviceContext1 *ctx,const DrawCall &call,ID3D11Buffer *constants,bool hdr,float weatherGain) {
         if (!skyBand || (!bodies[0].art && !bodies[1].art) || !call.indexed || (call.count!=4 && call.count!=6) || call.instances!=1) return -1;

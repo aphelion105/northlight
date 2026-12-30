@@ -1,5 +1,6 @@
 #pragma once
 #include "d3d11_actor.h"
+#include "d3d11_sky_outputs.h"
 #include "SkyAngularProject.h"
 #include "SkyAngularFaces.h"
 #include "SkyAngularRadiance.h"
@@ -7,9 +8,16 @@
 #include "aurora_asset_data.h"
 #include "aurora_emission.h"
 #include "particle_lights.h"
+#include "d3d11_flash_reduction.h"
 
 namespace nl11 {
 struct AngularSky {
+    // The local light cap is fixed at startup. The scene's lamp region can
+    // still become resident between the sky draw and the world composite.
+    static bool wantsProjection(unsigned family,unsigned lampLimit) {
+        return family==1 || (family==2 && lampLimit);
+    }
+    static constexpr ULONGLONG sourceLifetimeMs=1500;
     struct Cube {
         ComPtr<ID3D11Texture2D> texture;
         ComPtr<ID3D11RenderTargetView> target;
@@ -32,9 +40,18 @@ struct AngularSky {
         std::vector<unsigned> batches;
         Cube image;
         ComPtr<ID3D11Texture2D> staging;
-        bool used=false,captured=false,pending=false,complete=false;
-        ULONGLONG sampled=0;
+        bool used=false,pending=false,complete=false;
+        unsigned captured=0;
+        int asset=-1;
+        ULONGLONG copied=0,sampled=0;
         std::shared_ptr<const NorthlightAuroraSource::Snapshot> source;
+        bool ensureStaging(ID3D11Device *dev) {
+            if(staging)return true;
+            D3D11_TEXTURE2D_DESC desc{};
+            image.texture->GetDesc(&desc);
+            desc.BindFlags=0;desc.Usage=D3D11_USAGE_STAGING;desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+            return SUCCEEDED(dev->CreateTexture2D(&desc,nullptr,&staging));
+        }
     };
     std::vector<Group> groups;
     ComPtr<ID3D11GeometryShader> project,faces;
@@ -42,6 +59,7 @@ struct AngularSky {
     ComPtr<ID3D11Buffer> camera,emission;
     ComPtr<ID3D11BlendState> unblended;
     NorthlightParticleLights::Frame flashes;
+    FlashReduction reduction;
     NorthlightLocalLightSelection::Tracker flashSelection;
     std::shared_ptr<const NorthlightAuroraSource::Snapshot> published;
     std::string map;
@@ -49,6 +67,11 @@ struct AngularSky {
     uint64_t revision=0,selection=1;
     bool begun=false,finished=false,refresh=false;
     bool init(ID3D11Device *dev) {
+        wchar_t value[2]{};
+        // Diagnostic comparison only. The compact result still has to wait
+        // for its producer before CPU lamp selection can see this frame.
+        if(GetEnvironmentVariableW(L"NORTHLIGHT_D3D11_FLASH_REDUCTION",value,2)==1 && value[0]==L'1')
+            reduction.init(dev);
         D3D11_BUFFER_DESC cb{};cb.ByteWidth=80;cb.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
         D3D11_BLEND_DESC blend{};blend.RenderTarget[0].RenderTargetWriteMask=15;
         if (FAILED(dev->CreateBuffer(&cb,nullptr,&camera))) return false;
@@ -61,34 +84,59 @@ struct AngularSky {
     static std::array<float,3> direction(unsigned face,float u,float v) {
         return NorthlightAuroraAngular::direction(face,u,v);
     }
-    bool read(ID3D11DeviceContext *ctx,Group &group,bool wait) {
-        NorthlightAuroraAngular::Accumulator acc;
-        NorthlightParticleLights::Sample flash;
+    template<class Reader>
+    static bool readFaces(ID3D11DeviceContext *ctx,Group &group,bool wait,unsigned count,Reader &reader) {
         const UINT n=group.image.size;
-        for(unsigned face=0;face<6;++face) {
+        for(unsigned face=0;face<count;++face) {
             D3D11_MAPPED_SUBRESOURCE mapped{};
             if (FAILED(ctx->Map(group.staging.Get(),face,D3D11_MAP_READ,wait?0:D3D11_MAP_FLAG_DO_NOT_WAIT,&mapped))) return false;
-            acc.addFace(face,static_cast<const uint16_t*>(mapped.pData),n,mapped.RowPitch,group.family==2?&flash:nullptr);
+            reader.addFace(face,static_cast<const uint16_t*>(mapped.pData),n,mapped.RowPitch);
             ctx->Unmap(group.staging.Get(),face);
         }
-        if(group.family==2) {flashes.observeSky(flash);return true;}
-        auto value=std::make_shared<NorthlightAuroraSource::Snapshot>();
-        if(!acc.finalize(selection,revision+1,*value)) {group.source.reset();return true;}
-        ++revision;
-        group.source=std::move(value);group.sampled=now;return true;
+        return true;
+    }
+    static std::shared_ptr<const NorthlightAuroraSource::Snapshot> snapshot(const NorthlightAuroraSource::Snapshot &value) {
+        try {return std::make_shared<NorthlightAuroraSource::Snapshot>(value);}
+        catch(const std::bad_alloc &) {return {};}
+    }
+    bool read(ID3D11DeviceContext *ctx,Group &group,bool wait) {
+        if(group.family==2) {
+            // Lightning feeds this frame's CPU lamp selection. Face 5 points
+            // entirely below the horizon and cannot contain a valid peak.
+            NorthlightAuroraAngular::FlashPeak peak;
+            if(!readFaces(ctx,group,wait,FlashReduction::Faces,peak))return false;
+            flashes.observeSky(peak.sample);return true;
+        }
+        if(now-group.copied>=sourceLifetimeMs){group.source.reset();return true;}
+        NorthlightAuroraAngular::Accumulator acc;
+        if(!readFaces(ctx,group,wait,NorthlightAuroraAngular::RadianceGrid::Faces,acc))return false;
+        NorthlightAuroraSource::Snapshot value;
+        group.source=acc.finalize(selection,revision+1,value)?snapshot(value):nullptr;
+        if(group.source){++revision;group.sampled=group.copied;}
+        return true;
     }
     void begin(ID3D11DeviceContext *ctx,const char *currentMap) {
-        if(begun)return;begun=true;finished=false;now=GetTickCount64();
-        if(map!=currentMap) {groups.clear();published.reset();map=currentMap;nextUpdate=0;++selection;flashes.reset();flashSelection.reset();}
+        const bool changed=map!=currentMap;
+        if(begun&&!changed)return;
+        begun=true;finished=false;now=GetTickCount64();
+        if(changed) {groups.clear();published.reset();map=currentMap;nextUpdate=0;++selection;flashes.reset();flashSelection.reset();}
         flashes.nextFrame();refresh=now>=nextUpdate;if(refresh)nextUpdate=now+250;
         for(auto &group:groups) {
             if(group.pending && read(ctx,group,false))group.pending=false;
-            group.used=group.captured=group.complete=false;group.batches.clear();
+            group.used=group.complete=false;group.captured=0;group.batches.clear();
         }
     }
     void observe(ID3D11Device *dev,ID3D11DeviceContext1 *ctx,Contact &renderer,const DrawCall &call,unsigned family,unsigned batch,
                  const char *currentMap,const NorthlightAurora::Style &style,const float projection[3],const float inverse[16]) {
-        begin(ctx,currentMap);if(finished || !project || !family || (family==1 && !style.enabled))return;
+        begin(ctx,currentMap);if(finished || !project || (family!=1 && family!=2) || (family==1 && !style.enabled))return;
+        ComPtr<ID3D11RenderTargetView> target;ComPtr<ID3D11DepthStencilView> depth;
+        if(!skyDrawTargets(dev,ctx,target,depth))return;
+        // Check the current draw even on frames that only reuse an earlier
+        // readback. A rejected blend cannot complete an authored batch set.
+        ComPtr<ID3D11BlendState> blend;float factors[4];UINT mask;ctx->OMGetBlendState(&blend,factors,&mask);
+        D3D11_BLEND_DESC bs{};if(blend)blend->GetDesc(&bs);const auto &rt=bs.RenderTarget[0];
+        if(!rt.BlendEnable || rt.BlendOp!=D3D11_BLEND_OP_ADD || rt.DestBlend!=D3D11_BLEND_ONE ||
+            (rt.SrcBlend!=D3D11_BLEND_ONE && rt.SrcBlend!=D3D11_BLEND_SRC_ALPHA))return;
         if(family==2 && !flashes.takeDraw(false,true))return;
         ComPtr<ID3D11GeometryShader> oldGS;ctx->GSGetShader(&oldGS,nullptr,nullptr);if(oldGS)return;
         ID3D11Buffer *streams[D3D11_SO_BUFFER_SLOT_COUNT]{};ctx->SOGetTargets(D3D11_SO_BUFFER_SLOT_COUNT,streams);
@@ -100,18 +148,13 @@ struct AngularSky {
             else {at=std::find_if(groups.begin(),groups.end(),[](const Group &g){return !g.used && !g.pending;});if(at==groups.end())return;*at={};}
             at->key=vb;at->family=family;at->base=call.base;at->offset=offset;
         }
-        auto &group=*at;group.used=true;if(family==1)group.batches.push_back(batch);
+        auto &group=*at;group.used=true;
+        if(family==1 && group.batches.size()<=128)group.batches.push_back(batch);
         if((family==1 && (!refresh || group.pending)) || group.batches.size()>128)return;
-        const UINT n=family==1?32:64;
+        const UINT n=family==1?32:FlashReduction::Size;
         if(scratch.size!=n && !scratch.create(dev,n))return;
         if(!group.image.texture && !group.image.create(dev,n))return;
-        if(!group.staging) {D3D11_TEXTURE2D_DESC d{};group.image.texture->GetDesc(&d);d.BindFlags=0;d.Usage=D3D11_USAGE_STAGING;d.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
-            if(FAILED(dev->CreateTexture2D(&d,nullptr,&group.staging)))return;}
-        ComPtr<ID3D11RenderTargetView> target;ComPtr<ID3D11DepthStencilView> depth;ctx->OMGetRenderTargets(1,&target,&depth);
-        ComPtr<ID3D11BlendState> blend;float factors[4];UINT mask;ctx->OMGetBlendState(&blend,factors,&mask);
-        D3D11_BLEND_DESC bs{};if(blend)blend->GetDesc(&bs);const auto &rt=bs.RenderTarget[0];
-        if(!rt.BlendEnable || rt.BlendOp!=D3D11_BLEND_OP_ADD || rt.DestBlend!=D3D11_BLEND_ONE ||
-            (rt.SrcBlend!=D3D11_BLEND_ONE && rt.SrcBlend!=D3D11_BLEND_SRC_ALPHA))return;
+        if(family==1 && !group.ensureStaging(dev))return;
         D3D11_VIEWPORT viewports[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE];UINT viewportCount=16;ctx->RSGetViewports(&viewportCount,viewports);
         ComPtr<ID3D11Buffer> oldCamera;UINT first=0,count=0;ctx->GSGetConstantBuffers1(0,1,&oldCamera,&first,&count);
         float values[20]{};std::copy_n(inverse,16,values);std::copy_n(projection,3,values+16);ctx->UpdateSubresource(camera.Get(),0,nullptr,values,0,0);
@@ -129,33 +172,81 @@ struct AngularSky {
         ctx->VSSetShader(renderer.vs.Get(),nullptr,0);ctx->GSSetShader(faces.Get(),nullptr,0);ctx->PSSetShader(radiance.Get(),nullptr,0);
         ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);ctx->RSSetViewports(1,&vp);
         ctx->OMSetRenderTargets(1,group.image.target.GetAddressOf(),nullptr);ctx->OMSetBlendState(blend.Get(),factors,~0u);ctx->Draw(3,0);
-        ctx->ClearState();ctx->SwapDeviceContextState(previous.Get(),nullptr);group.captured=true;
+        ctx->ClearState();ctx->SwapDeviceContextState(previous.Get(),nullptr);++group.captured;
     }
-    static int assetFamily(std::vector<unsigned> batches) {
+    static int assetFamily(std::vector<unsigned> &batches) {
         std::sort(batches.begin(),batches.end());
         for(unsigned i=0;i<std::size(NorthlightAuroraNative::AssetFamilies);++i) {
             const auto &family=NorthlightAuroraNative::AssetFamilies[i];
             if(batches.size()==family.count && std::equal(batches.begin(),batches.end(),NorthlightAuroraNative::AssetFamilyBatches+family.offset))return int(i);
         }return -1;
     }
-    void finish(ID3D11DeviceContext *ctx,const float *eye) {
+    void resolveFlashes(ID3D11DeviceContext1 *ctx,ID3DDeviceContextState *state,
+                        Group *const (&bolts)[FlashReduction::Limit],UINT count) {
+        ID3D11ShaderResourceView *inputs[FlashReduction::Limit]{};
+        for(UINT i=0;i<count;++i)inputs[i]=bolts[i]->image.view.Get();
+        if(reduction.submit(ctx,state,inputs,count)) {
+            D3D11_MAPPED_SUBRESOURCE mapped{};
+            if(SUCCEEDED(ctx->Map(reduction.staging.Get(),0,D3D11_MAP_READ,0,&mapped))) {
+                const auto *peaks=static_cast<const FlashReduction::Peak*>(mapped.pData);
+                for(UINT i=0;i<count;++i)flashes.observeSky(FlashReduction::finish(peaks+i*FlashReduction::Faces));
+                ctx->Unmap(reduction.staging.Get(),0);
+                return;
+            }
+        }
+        // A CPU fallback still consumes this frame. Issue all copies before
+        // the first blocking map so independent groups can progress together.
+        ComPtr<ID3D11Device> device;ctx->GetDevice(&device);
+        for(UINT i=0;i<count;++i)if(bolts[i]->ensureStaging(device.Get()))
+            ctx->CopyResource(bolts[i]->staging.Get(),bolts[i]->image.texture.Get());
+        for(UINT i=0;i<count;++i)if(bolts[i]->staging)read(ctx,*bolts[i],true);
+    }
+    void finish(ID3D11DeviceContext1 *ctx,const float *eye,ID3DDeviceContextState *state=nullptr,bool resolveLightning=true) {
         if(!begun || finished)return;finished=true;
         std::array<unsigned,std::size(NorthlightAuroraNative::AssetFamilies)> seen{};
-        for(auto &group:groups)if(group.used && group.family==1){const int f=assetFamily(group.batches);if(f>=0)++seen[f];}
+        // A vertex buffer can carry different authored families over time.
+        // Decode the current batch set once, even between scheduled captures.
+        for(auto &group:groups)if(group.family==1) {
+            const int asset=group.used?assetFamily(group.batches):-1;
+            if(asset!=group.asset) {
+                group.source.reset();group.pending=false;group.asset=asset;
+                if(asset>=0 && !group.captured)nextUpdate=0;
+            }
+            if(asset>=0)++seen[asset];
+        }
+        Group *bolts[FlashReduction::Limit]{};
+        UINT boltCount=0;
+        // A later game draw can have a predicate even though every captured
+        // draw was unconditional. It would suppress copies into staging.
+        const bool captured=std::any_of(groups.begin(),groups.end(),[resolveLightning](const Group &g){
+            return g.captured && (g.family==1 || resolveLightning);
+        });
+        UnpredicatedCopy copies{captured?ctx:nullptr};
         for(auto &group:groups) {
-            if(group.family==1) {const int f=assetFamily(group.batches);group.complete=group.used && f>=0 && seen[f]==1;
-                if(!group.complete){group.source.reset();continue;}}
+            if(group.family==1) {
+                const bool allDrawn=!refresh || group.pending || group.captured==group.batches.size();
+                group.complete=group.asset>=0 && seen[group.asset]==1 && allDrawn;
+                if(!group.complete){group.source.reset();group.pending=false;continue;}
+            }
             if(!group.captured)continue;
+            if(group.family==2) {
+                // takeDraw admits at most one group per admitted flash draw.
+                if(resolveLightning && boltCount<FlashReduction::Limit)bolts[boltCount++]=&group;
+                continue;
+            }
             ctx->CopyResource(group.staging.Get(),group.image.texture.Get());
-            if(group.family==2)read(ctx,group,true);else group.pending=true;
+            group.pending=true;group.copied=now;
         }
-        auto result=std::make_shared<NorthlightAuroraSource::Snapshot>();result->selection=selection;result->complete=true;result->revision=14695981039346656037ull;
-        bool any=false;
-        for(const auto &group:groups)if(group.family==1 && group.complete && group.source && now-group.sampled<1500) {
-            any=true;result->revision=(result->revision^group.source->revision)*1099511628211ull;
-            for(unsigned i=0;i<result->radiance.size();++i)for(unsigned c=0;c<3;++c)result->radiance[i][c]+=group.source->radiance[i][c];
+        if(boltCount)resolveFlashes(ctx,state,bolts,boltCount);
+        NorthlightAuroraSource::Snapshot result;
+        result.selection=selection;result.revision=14695981039346656037ull;
+        for(const auto &group:groups)if(group.family==1 && group.complete && group.source && now-group.sampled<sourceLifetimeMs) {
+            result.complete=true;result.revision=(result.revision^group.source->revision)*1099511628211ull;
+            for(unsigned i=0;i<result.radiance.size();++i)for(unsigned c=0;c<3;++c)result.radiance[i][c]+=group.source->radiance[i][c];
         }
-        if(any && NorthlightAuroraSource::valid(*result))published=std::move(result);else published.reset();
+        published=NorthlightAuroraSource::valid(result)?snapshot(result):nullptr;
+        // An empty publication retires the previous flash even if the
+        // current region could not consume any lightning.
         flashes.projectSky(nullptr,eye);static const std::vector<NorthlightLocalLights::Light> empty;
         flashes.publish(nullptr,0,empty,eye,flashSelection);
     }

@@ -208,7 +208,11 @@ static void testAngularSky(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact 
         ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);ctx->VSSetShader(vs.Get(),nullptr,0);ctx->PSSetShader(ps.Get(),nullptr,0);
         ctx->OMSetBlendState(additive.Get(),nullptr,~0u);D3D11_VIEWPORT viewport{0,0,16,16,0,1};ctx->RSSetViewports(1,&viewport);
     };
-    bind();sky.observe(dev,ctx,renderer,{3,1,0,0,0,false},2,~0u,"fixture",style,projection,inverse);sky.finish(ctx,eye);
+#include "d3d11_sky_targets.inl"
+    bind();sky.observe(dev,ctx,renderer,{3,1,0,0,0,false},2,~0u,"fixture",style,projection,inverse);
+    sky.finish(ctx,eye,renderer.state.Get());
+    check(!sky.groups.empty() && bool(sky.groups.front().staging)!=bool(sky.reduction.shader),
+          "Flash uses compact readback or a full CPU fallback without duplicate copies");
     check(sky.flashes.outputCount==1 && NorthlightLocalLights::valid(sky.flashes.output[0]) &&
         (sky.flashes.output[0].flags&NorthlightLocalLights::Flash),"Native angular lightning source and shared cloud-layer placement");
     auto lamp=sky.flashes.output[0];
@@ -218,10 +222,51 @@ static void testAngularSky(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact 
     receiver.clear();check(renderer.render(dev,ctx,receiver.scene.rtv.Get(),receiver.depth.Get(),receiver.screen,receiver.world,
         nullptr,nullptr,nullptr,nullptr,nullptr,nullptr,&lamps),"Lightning receiver illumination");
     const int flashed=receiver.pixel(32,32)[1];
+    // The region can still be loading when the sky draw arrives. Only a
+    // matching region at the world boundary may consume this frame's bolt.
+    const auto observeBolt=[&](unsigned limit) {
+        sky.nextFrame();sky.begin(ctx,"fixture");bind();
+        if(AngularSky::wantsProjection(2,limit))
+            sky.observe(dev,ctx,renderer,{3,1,0,0,0,false},2,~0u,"fixture",style,projection,inverse);
+        return sky.groups.front().captured!=0;
+    };
+    bool copied=false,fallback=false,retained=false;
+    for(bool compact:{true,false}) {
+        check(observeBolt(1),"Capture before lamp region readiness");
+        sky.groups.front().staging.Reset();
+        // A sentinel in the real staging buffer catches a reduction whose
+        // output was discarded only after a synchronous readback.
+        auto &gpu=sky.reduction;
+        if(compact && gpu.shader) {
+            std::array<FlashReduction::Peak,FlashReduction::Limit*FlashReduction::Faces> sentinel{};
+            sentinel[0].r=~0u;
+            ctx->UpdateSubresource(gpu.results.Get(),0,nullptr,sentinel.data(),0,0);
+            ctx->CopyResource(gpu.staging.Get(),gpu.results.Get());
+        }
+        sky.finish(ctx,eye,compact?renderer.state.Get():nullptr,false);
+        retained|=sky.flashes.hasLights() || sky.flashes.immediateCount!=0;
+        fallback|=bool(sky.groups.front().staging);
+        if(compact && gpu.shader) {
+            D3D11_MAPPED_SUBRESOURCE read{};
+            check(SUCCEEDED(ctx->Map(gpu.staging.Get(),0,D3D11_MAP_READ,0,&read)),"Inspect flash staging sentinel");
+            copied|=static_cast<const FlashReduction::Peak*>(read.pData)->r!=~0u;
+            ctx->Unmap(gpu.staging.Get(),0);
+        }
+    }
+    const bool disabled=observeBolt(0);
+    sky.finish(ctx,eye,renderer.state.Get(),false);
+    std::printf("Flash demand disabledCapture=%d compactCopy=%d fallback=%d retained=%d\n",
+                int(disabled),int(copied),int(fallback),int(retained));
+    check(!disabled && !copied && !fallback && !retained,"Skip unused flash capture and readback without retaining a light");
+    check(observeBolt(1),"Lamp region can become ready after the sky draw");
+    sky.finish(ctx,eye,renderer.state.Get(),true);
+    check(sky.flashes.outputCount==1,"Same-frame lighting resumes with the current region");
     sky.nextFrame();sky.begin(ctx,"fixture");sky.finish(ctx,eye);check(!sky.flashes.outputCount,"Retired lightning has no light tail");
     receiver.world[52][0]=0;receiver.clear();check(renderer.render(dev,ctx,receiver.scene.rtv.Get(),receiver.depth.Get(),receiver.screen,receiver.world),"Retired lightning receiver");
     const int retired=receiver.pixel(32,32)[1];check(flashed>retired+15,"Captured native lightning illuminates world geometry");
     sky.nextFrame();sky.nextUpdate=0;bind();
+    check(AngularSky::wantsProjection(1,0) && !AngularSky::wantsProjection(SkyEmission::Stars,1),
+          "Aurora capture remains independent of local lights");
     const auto family=NorthlightAuroraNative::AssetFamilies[3];std::vector<unsigned> batches;
     for(unsigned i=0;i<family.count;++i) {
         const unsigned batch=NorthlightAuroraNative::AssetFamilyBatches[family.offset+i];batches.push_back(batch);
@@ -229,7 +274,7 @@ static void testAngularSky(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact 
     }
     check(AngularSky::assetFamily(batches)==3,"Complete native aurora family admission");
     batches.pop_back();check(AngularSky::assetFamily(batches)<0,"Partial aurora family rejection");
-    sky.finish(ctx,eye);auto &group=sky.groups.back();
+    sky.finish(ctx,eye,renderer.state.Get(),false);auto &group=sky.groups.back();
     check(group.captured && group.complete && sky.read(ctx,group,true),"Complete native angular aurora readback");
     group.pending=false;sky.nextFrame();sky.begin(ctx,"fixture");group.used=true;group.batches.clear();
     for(unsigned i=0;i<family.count;++i)group.batches.push_back(NorthlightAuroraNative::AssetFamilyBatches[family.offset+i]);
@@ -250,8 +295,61 @@ static void testAngularSky(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact 
     const auto dark=evaluateIrradiance(solveProbe(closed,{0,0,0},light,256,1),{0,0,1});
     std::printf("Angular native sky: aurora irradiance %.3f, sheltered %.3f, lightning receiver %d, retired %d\n",lit.y,dark.y,flashed,retired);
     check(lit.y>.05f && dark.y<lit.y*.2f,"Captured native aurora reaches GI probes with geometry occlusion");
-    sky.nextFrame();sky.begin(ctx,"another map");sky.finish(ctx,eye);
+    // A loader transition can replace the decoded scene before Present.
+    const auto selection=sky.selection;
+    sky.begin(ctx,"another map");
+    check(sky.selection==selection+1 && sky.groups.empty() && !sky.published,
+          "Same-frame map change retained an angular publication");
+    sky.begin(ctx,"fixture");
+    check(sky.selection==selection+2 && !sky.published && !sky.flashes.outputCount,
+          "Returning to the first map revived its angular state");
+    check(observeBolt(1),"New scene can project lightning before Present");
+    sky.begin(ctx,"another map");sky.finish(ctx,eye);
     check(!sky.published && !sky.flashes.outputCount && sky.groups.empty(),"Angular sky map lifetime");
+
+    // The client can reuse one vertex stream for different authored sets.
+    // Advance the observation clock explicitly so no sleep or GPU load is needed.
+    AngularSky ages;
+    check(ages.init(dev),"Aurora source lifetime setup");
+    const auto observeFamily=[&](unsigned id,ULONGLONG tick,bool refresh,bool rejectLast=false) {
+        ages.nextFrame();ages.nextUpdate=refresh?0:~0ull;
+        ages.begin(ctx,"fixture");ages.now=tick;bind();
+        const auto asset=NorthlightAuroraNative::AssetFamilies[id];
+        for(unsigned i=0;i<asset.count;++i) {
+            if(rejectLast && i+1==asset.count)ctx->OMSetBlendState(nullptr,nullptr,~0u);
+            const auto batch=NorthlightAuroraNative::AssetFamilyBatches[asset.offset+i];
+            ages.observe(dev,ctx,renderer,{3,1,0,0,0,false},1,batch,"fixture",style,projection,inverse);
+        }
+        ages.finish(ctx,eye);
+    };
+    const auto completeAt=[&](ULONGLONG tick) {
+        auto &slot=ages.groups.back();
+        ages.now=tick;
+        check(slot.pending && ages.read(ctx,slot,true),"Aurora delayed readback");
+        slot.pending=false;
+    };
+    observeFamily(3,10000,true);
+    completeAt(11499);
+    observeFamily(3,11499,false);
+    check(bool(ages.published),"Aurora valid just before source expiry");
+    observeFamily(3,11500,false);
+    const bool expired=!ages.published;
+
+    observeFamily(3,12000,true);
+    completeAt(12001);
+    observeFamily(1,12002,false);
+    const bool changed=!ages.published;
+    observeFamily(1,12250,true);
+    completeAt(12251);
+    observeFamily(1,12252,false);
+    check(bool(ages.published),"New aurora family recovers on the same vertex binding");
+    observeFamily(1,12253,false,true);
+    check(!ages.published,"An ineligible blend cannot reuse cached aurora between captures");
+
+    observeFamily(3,12500,true,true);
+    const bool partial=!ages.groups.back().pending && !ages.published;
+    std::printf("Aurora capture guards expired=%d changed=%d partial=%d\n",int(expired),int(changed),int(partial));
+    check(expired && changed && partial,"Aurora requires fresh, matching and completely captured batches");
 }
 
 static void testSkyEmission(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &renderer) {
@@ -374,6 +472,11 @@ static void testNativeGlare(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact
     D3D11_VIEWPORT viewport{0,0,float(w),float(h),1,1}; ctx->RSSetViewports(1,&viewport);
     glare.anchor(ctx,{4,1,0,0,0,false},0);
     check(glare.captured==1,"Native clipped planet anchor capture");
+    glare.beginFrame();
+    withFalsePredicate(dev,ctx,[&]{glare.anchor(ctx,{4,1,0,0,0,false},0);});
+    check(!glare.captured && !glare.skyTarget,"A skipped planet cannot reuse the previous glare anchor");
+    glare.anchor(ctx,{4,1,0,0,0,false},0);
+    check(glare.captured==1,"Unconditional glare capture after a skipped planet");
     D3D11_BUFFER_DESC buffer{}; glare.anchors[0]->GetDesc(&buffer);
     buffer.BindFlags=0; buffer.Usage=D3D11_USAGE_STAGING; buffer.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
     ComPtr<ID3D11Buffer> anchorRead; check(SUCCEEDED(dev->CreateBuffer(&buffer,nullptr,&anchorRead)),"Anchor readback");

@@ -8,6 +8,7 @@ import struct
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -232,6 +233,91 @@ class PointTransmissionInstall(unittest.TestCase):
         manifest = json.loads((output / 'lights' / install.INSTANCE_MANIFEST).read_text())
         self.assertEqual(manifest['world_emitter_index']['sha256'], hashlib.sha256(payload).hexdigest())
         self.assertEqual({row['map'] for row in manifest['maps']}, {REBUILT, KEPT})
+
+    def resume_after_move(self, destination, *, legacy=False, consumed_rows=False):
+        staging, output, values = self.transaction()
+        ready = staging / install.INSTANCE_READY
+        digests = {'classic-dungeons': 'current'}
+        record = dict(install.read_json(ready), digests=digests)
+        record['manifest']['built_unix'] = 1234.5
+        if not legacy:
+            record['transmission_maps'] = [REBUILT]
+        document(ready, record)
+        points = Path('lights/point-transmission')
+        expected = {p: (staging / p).read_bytes() for p in (
+            points / REBUILT / '3_4.fg3', points / 'models' / (values['fresh'].hex() + '.fgs'))}
+        retry = install.retry
+
+        def interrupt(fn, *args):
+            result = retry(fn, *args)
+            if fn.__name__ in ('rename', 'replace') and args[-1] == output / destination:
+                raise InterruptedError('interrupted after move')
+            return result
+
+        with patch.object(install, 'retry', interrupt), self.assertRaisesRegex(InterruptedError, 'after move'):
+            install.apply_instances(staging, output)
+        if consumed_rows:
+            # Old installers consumed the staged manifest after merging it and had no transmission map list.
+            installed = install.read_json(output / 'lights' / install.INSTANCE_MANIFEST)
+            self.assertEqual([row['map'] for row in installed['maps']], [KEPT, REBUILT])
+            (staging / 'lights' / install.INSTANCE_MANIFEST).unlink()
+            document(ready, record)
+        self.assertTrue(install.finish_instances(staging, output, digests))
+        self.assertFalse(staging.exists())
+        manifest = install.read_json(output / 'lights' / install.INSTANCE_MANIFEST)
+        self.assertEqual([row['map'] for row in manifest['maps']], [KEPT, REBUILT])
+        self.assertEqual(manifest['world_emitter_index']['sha256'],
+                         hashlib.sha256((output / 'lights' / INDEX).read_bytes()).hexdigest())
+        self.assertFalse((output / points / REMOVED).exists())
+        for path, data in expected.items():
+            self.assertTrue((output / path).is_file(), path)
+            self.assertEqual((output / path).read_bytes(), data)
+
+    def test_resume_after_transmission_tiles_move_before_models(self):
+        self.resume_after_move(Path('lights/point-transmission') / REBUILT)
+
+    def test_resume_after_instance_manifest_move(self):
+        self.resume_after_move(install.INSTANCE_MANIFEST, legacy=True)
+
+    def test_resume_legacy_swap_after_consuming_staged_light_rows(self):
+        self.resume_after_move(install.INSTANCE_MANIFEST, legacy=True, consumed_rows=True)
+
+    def test_legacy_swap_replaces_stale_install_with_same_groups(self):
+        staging, output, _ = self.transaction()
+        ready = staging / install.INSTANCE_READY
+        record = dict(install.read_json(ready), digests={})
+        record['manifest']['built_unix'] = 1234.5
+        document(ready, record)
+        document(output / install.INSTANCE_MANIFEST, dict(record['manifest'], built_unix=1234))
+        (staging / 'lights' / install.INSTANCE_MANIFEST).unlink()
+        self.assertTrue(install.finish_instances(staging, output, {}))
+        self.assertEqual((output / 'lights' / (REBUILT + '.fgl')).read_bytes(), b'fresh-light')
+        self.assertEqual(install.read_json(output / install.INSTANCE_MANIFEST), record['manifest'])
+
+    def test_interrupted_cleanup_does_not_replay_committed_swap(self):
+        staging, output, _ = self.transaction()
+        retry = install.retry
+
+        def interrupt(fn, *args):
+            if fn == install.shutil.rmtree and args == (staging,):
+                raise InterruptedError('interrupted during cleanup')
+            return retry(fn, *args)
+
+        with patch.object(install, 'retry', interrupt), self.assertRaisesRegex(InterruptedError, 'during cleanup'):
+            install.apply_instances(staging, output)
+        self.assertFalse((staging / install.INSTANCE_READY).exists())
+        self.assertFalse(install.finish_instances(staging, output, {}))
+        self.assertTrue((output / 'lights/point-transmission' / REBUILT / '3_4.fg3').is_file())
+
+    def test_apply_empty_rebuild_removes_stale_transmission(self):
+        staging, output, values = self.transaction()
+        points = Path('lights/point-transmission')
+        (staging / points / REBUILT / '3_4.fg3').unlink()
+        (staging / points / REBUILT).rmdir()
+        install.apply_instances(staging, output)
+        self.assertFalse((output / points / REBUILT).exists())
+        self.assertFalse((output / points / 'models' / (values['stale'].hex() + '.fgs')).exists())
+        self.assertTrue((output / points / KEPT / '1_2.fg3').exists())
 
     def test_unknown_and_traversal_maps_are_rejected(self):
         sentinel = put(self.root / 'outside/keep.txt', b'unchanged')

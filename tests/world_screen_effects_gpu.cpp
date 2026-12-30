@@ -125,6 +125,22 @@ struct WorldScreenEffectsTest {
 #endif
 #ifdef NORTHLIGHT_SHARED_SHADOW_TEST
 #ifndef NORTHLIGHT_LEGACY_DIRECTIONAL_VISIBILITY_FIXTURE
+#include "actor_shadow_pose.inl"
+    static void checkSharedCasters(const WorldRenderer& w,unsigned sources,unsigned active){
+        for(unsigned source=0;source<sources;++source){
+            assert(w.actorValid[source]&&w.nearActorSkip[source]);
+            assert(w.actorCasterCount[source]==unsigned(source<active));
+        }
+#ifdef NORTHLIGHT_EMPTY_ACTOR_TEST
+        const bool enabled[2]={true,sources==2},inactive[2]={};
+        assert(w.actorShadowsUsed(true,0,enabled)==(active!=0));
+        assert(!w.actorShadowsUsed(false,0,enabled)&&!w.actorShadowsUsed(true,0,inactive));
+        if(sources==2&&active==1){
+            const bool moonOnly[2]={false,true}; // The moon receives the caster through its cascade.
+            assert(w.actorShadowsUsed(true,1,moonOnly));
+        }
+#endif
+    }
     static void visibilityAfterDeviceReset(WorldRenderer& w,D3DPRESENT_PARAMETERS& present){
         auto& visibility=w.directionalVisibility;
         const UINT width=present.BackBufferWidth,height=present.BackBufferHeight;
@@ -164,7 +180,14 @@ struct WorldScreenEffectsTest {
         auto& visibility=w.directionalVisibility;
         const unsigned savedTargets=meter.screenCreates;
         meter.failScreenAt=meter.screenCreates+1;
-        assert(!w.softShadowResources(meter.width,meter.height)&&meter.screenCreates==meter.failScreenAt);
+        const bool ready=w.softShadowResources(meter.width,meter.height);
+#ifdef NORTHLIGHT_EMPTY_ACTOR_TEST
+        if(meter.screenCreates!=meter.failScreenAt){
+            const auto budget=NorthlightGeometryMemory::defaultTargetBudget();
+            w.logGeometryMemory("fixture-visibility",w.geometryMemory(),0,true,&budget);
+        }
+#endif
+        assert(!ready&&meter.screenCreates==meter.failScreenAt);
         assert(!visibility.texture()&&!visibility.surface()&&!visibility.filter(false)&&!visibility.lighting(false));
         const unsigned afterFailure=meter.shaderCreates;
         assert(!w.softShadowResources(meter.width,meter.height)&&meter.shaderCreates==afterFailure);
@@ -178,11 +201,16 @@ struct WorldScreenEffectsTest {
         meter.shaderCreates=saved;
         std::puts("WORLD_SHARED_SHADOW_RESOURCES_PASS caps=guarded failures=contained retry=reset noRepeatedCreates=1");
     }
-    static void sharedSetup(WorldRenderer& w,IDirect3DVertexBuffer9* vb,IDirect3DIndexBuffer9* ib,unsigned mode){
+    static void sharedSetup(WorldRenderer& w,IDirect3DVertexBuffer9* vb,IDirect3DIndexBuffer9* ib,unsigned mode,unsigned active){
         giFallbackSetup(w,vb,ib,0,false);w.quality.gi=0;w.effects={false,true,false};
         w.quality.worldShadows=w.quality.actorShadows=w.quality.actorShadowDetail=1;w.quality.softShadows=mode==4?0:1;
         w.nativeShadowOwned=w.nativeShadowAvailable=true;w.captureMode=WorldRenderer::CaptureFresh;
         if(mode>=5){w.sourceColors[1]=w.sourceGlowColors[1]={.3f,.4f,.5f};w.sourceWeights[0]=w.sourceWeights[1]=.5f;}
+#ifndef NORTHLIGHT_LEGACY_DIRECTIONAL_VISIBILITY_FIXTURE
+        // At x=12 the packet projects inside the tilted sun inset but outside the
+        // vertical moon inset. Both sources still publish a valid actor map.
+        if(active)pose(w,mode>=5&&active==1?12.f:0.f);
+#endif
     }
 #endif
     static IDirect3DVolumeTexture9*& cloudNoiseTexture(WorldRenderer& w){
@@ -1302,8 +1330,10 @@ struct WorldScreenEffectsTest {
 };
 struct WorldScratchMeter:ForwardIDirect3DDevice9 {
 #ifdef NORTHLIGHT_SHARED_SHADOW_TEST
-    IDirect3DPixelShader9 *sharedShadowShader=nullptr,*sharedLightingShader=nullptr,*actorFilterShader=nullptr,*actorUniformShader=nullptr;
-    bool sharedShadowBound=false,sharedLightingBound=false,actorFilterBound=false,refuseSharedShadow=false;
+    IDirect3DPixelShader9 *sharedShadowShader=nullptr,*sharedLightingShader=nullptr,*actorFilterShader=nullptr,*actorUniformShader=nullptr,*actorTilesShader=nullptr;
+    bool sharedShadowBound=false,sharedLightingBound=false,actorFilterBound=false,actorTilesBound=false,refuseSharedShadow=false;
+    unsigned actorTileDraws=0;
+    float sharedActorEnabled[2]={-1,-1};
     unsigned sharedShadowDraws=0,sharedLightingDraws=0,actorFilterDraws=0,failSharedShadowAt=0,sharedShadowAttempts=0;
 #endif
 #ifdef NORTHLIGHT_GI_MERGE_TEST
@@ -1338,6 +1368,7 @@ struct WorldScratchMeter:ForwardIDirect3DDevice9 {
 #ifdef NORTHLIGHT_SHARED_SHADOW_TEST
         sharedShadowBound=shader&&shader==sharedShadowShader;sharedLightingBound=shader&&shader==sharedLightingShader;
         actorFilterBound=shader&&(shader==actorFilterShader||shader==actorUniformShader);
+        actorTilesBound=shader&&shader==actorTilesShader;
 #endif
         volumePrefixBound=shader&&shader==volumePrefix;
 #ifdef NORTHLIGHT_GI_MERGE_TEST
@@ -1349,6 +1380,7 @@ struct WorldScratchMeter:ForwardIDirect3DDevice9 {
 #ifdef NORTHLIGHT_SHARED_SHADOW_TEST
         if(sharedShadowBound&&++sharedShadowAttempts==failSharedShadowAt)return D3DERR_INVALIDCALL;
         sharedShadowDraws+=sharedShadowBound;sharedLightingDraws+=sharedLightingBound;actorFilterDraws+=actorFilterBound;
+        actorTileDraws+=actorTilesBound;
 #endif
         if(failVolumeDraw&&volumePrefixBound){failVolumeDraw=false;return D3DERR_INVALIDCALL;}
         if(failCombinedDraw&&combinedBound){failCombinedDraw=false;return D3DERR_INVALIDCALL;}
@@ -1388,6 +1420,7 @@ struct WorldScratchMeter:ForwardIDirect3DDevice9 {
             if(code==kWorldLightingSharedShader)sharedLightingShader=*shader;
             if(code==kActorShadowShader)actorFilterShader=*shader;
             if(code==kActorShadowUniformShader)actorUniformShader=*shader;
+            if(code==kActorTilesShader)actorTilesShader=*shader;
 #endif
 #ifdef NORTHLIGHT_FOG_VOLUME_TEST
             if(code==kVolumePrefixShader)volumePrefix=*shader;
@@ -1403,6 +1436,9 @@ struct WorldScratchMeter:ForwardIDirect3DDevice9 {
     }
     HRESULT STDMETHODCALLTYPE SetPixelShaderConstantF(UINT start,const float* values,UINT count)override{
         fogCommand(3,start,count);
+#ifdef NORTHLIGHT_SHARED_SHADOW_TEST
+        if(sharedShadowBound&&start==72&&count==1&&sharedShadowAttempts<2)sharedActorEnabled[sharedShadowAttempts]=values[0];
+#endif
         if(start==64&&count==1)fogWeight=values[1];return real->SetPixelShaderConstantF(start,values,count);
     }
     HRESULT STDMETHODCALLTYPE SetTexture(DWORD stage,IDirect3DBaseTexture9* texture)override{
@@ -2119,29 +2155,44 @@ int main(int argc,char** argv){
         // Compare a partially drawn shared resolve with a resolve refused at creation.
         std::vector<unsigned char> separateImage;
         constexpr size_t rowBytes=W*8; // RGBA16F
-        for(unsigned mode=0;mode<8;++mode){
+        // Modes 8–11 cover two empty maps, one populated map, and both
+        // creation and partial draw failures with one populated map.
+#ifdef NORTHLIGHT_EMPTY_ACTOR_TEST
+        constexpr unsigned modes=12;
+#else
+        constexpr unsigned modes=8;
+#endif
+        for(unsigned mode=0;mode<modes;++mode){
             WorldScratchMeter meter(d,W,H);
+            const unsigned sources=mode>=5?2:1;
+            const unsigned active=mode==8?0:mode>=9?1:sources;
             meter.shaderSlotLimit=mode==1?512:0;
-            meter.refuseSharedShadow=mode==2||mode==6;
-            meter.failSharedShadowAt=mode==3?1:mode==7?2:0;
-            auto world=std::make_unique<WorldRenderer>(&meter);WorldScreenEffectsTest::sharedSetup(*world,vb,ib,mode);
+            meter.refuseSharedShadow=mode==2||mode==6||mode==10;
+            meter.failSharedShadowAt=mode==3?1:mode==7||mode==11?2:0;
+            auto world=std::make_unique<WorldRenderer>(&meter);WorldScreenEffectsTest::sharedSetup(*world,vb,ib,mode,active);
             const bool rendered=renderChecked(*world,d,out,depth,W,H,D3DFMT_A16B16G16R16F,1,1000,0,1,0,nullptr,nullptr,scene,ao);
-            std::printf("WORLD_SHARED_SHADOW mode=%u rendered=%u shared=%u lighting=%u separate=%u attempts=%u\n",mode,unsigned(rendered),meter.sharedShadowDraws,meter.sharedLightingDraws,meter.actorFilterDraws,meter.sharedShadowAttempts);std::fflush(stdout);
+            std::printf("WORLD_SHARED_SHADOW mode=%u rendered=%u shared=%u lighting=%u separate=%u attempts=%u tileDraws=%u\n",mode,unsigned(rendered),meter.sharedShadowDraws,meter.sharedLightingDraws,meter.actorFilterDraws,meter.sharedShadowAttempts,meter.actorTileDraws);std::fflush(stdout);
             assert(rendered);
-            const unsigned expected=mode==0?1:mode==5?2:0;
-            assert(meter.sharedShadowDraws==(mode==7?1:expected)&&meter.sharedLightingDraws==expected);
-            assert(meter.actorFilterDraws==(expected?0:mode>=6?2:1));
+#ifdef NORTHLIGHT_EMPTY_ACTOR_TEST
+            WorldScreenEffectsTest::checkSharedCasters(*world,sources,active);
+            assert(meter.actorTileDraws==2*active);
+            if(mode==8)assert(!meter.sharedShadowAttempts&&!meter.sharedShadowShader);
+            if(mode==9||mode==11)assert(meter.sharedActorEnabled[0]==1&&meter.sharedActorEnabled[1]==0);
+#endif
+            const unsigned expected=mode==0||mode==5||mode==9?sources:0;
+            assert(meter.sharedShadowDraws==(meter.failSharedShadowAt==2?1:expected)&&meter.sharedLightingDraws==expected);
+            assert(meter.actorFilterDraws==(expected?0:active));
             if(mode==3)assert(meter.sharedShadowAttempts==1);
-            if(mode>=6){
-                assert(meter.sharedShadowAttempts==(mode==7?2:0));
+            if(mode==6||mode==7||mode==10||mode==11){
+                assert(meter.sharedShadowAttempts==meter.failSharedShadowAt);
                 if(msaa)screenOk(d->StretchRect(out,nullptr,resolved,nullptr,D3DTEXF_NONE));
                 screenOk(d->GetRenderTargetData(msaa?resolved:out,readback));
                 D3DLOCKED_RECT lock{};screenOk(readback->LockRect(&lock,nullptr,D3DLOCK_READONLY));
-                if(mode==6)separateImage.resize(rowBytes*H);
+                if(meter.refuseSharedShadow)separateImage.resize(rowBytes*H);
                 for(unsigned y=0;y<H;++y){
                     const auto* row=static_cast<const unsigned char*>(lock.pBits)+y*lock.Pitch;
                     auto* expectedRow=separateImage.data()+y*rowBytes;
-                    if(mode==6)std::memcpy(expectedRow,row,rowBytes);
+                    if(meter.refuseSharedShadow)std::memcpy(expectedRow,row,rowBytes);
                     else assert(std::memcmp(expectedRow,row,rowBytes)==0);
                 }
                 screenOk(readback->UnlockRect());
@@ -2149,6 +2200,9 @@ int main(int argc,char** argv){
             WorldScreenEffectsTest::removeFakeScene(*world);
         }
         vb->Release();ib->Release();
+#ifdef NORTHLIGHT_EMPTY_ACTOR_TEST
+        std::puts("WORLD_EMPTY_ACTOR_PASS zeroDraws=1 mixedSources=1 partialFailurePixels=exact");
+#endif
         std::puts("WORLD_SHARED_SHADOW_PASS onePass=1 twoSources=1 unsupported=legacy createFailure=legacy drawFailure=actorRestored hardShadows=legacy stateRestored=1 partialFailurePixels=exact");
     }
 #endif

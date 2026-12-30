@@ -19,36 +19,26 @@ NorthlightLocalLightSelection::Selection catalogueLamps(Device* dev,const nlvk::
     emitterControl.publishCamera(state.map,state.position);
     std::lock_guard<std::mutex> guard(hostLock);
     auto& lamps=dev->catalogueLamps;
+    const auto nowMs=GetTickCount64();
     try {
-        if(!lamps.pending.valid()&&!lamps.resident.covers(state.map,state.position,RefreshDistance)){
-            const auto lightsRoot=NorthlightFiles::pathUtf8(std::filesystem::path(layerDir).parent_path()/"world-cache"/"lights");
-            if(!lamps.cache)lamps.cache=std::make_shared<NorthlightLocalLights::Cache>(lightsRoot);
-            nlvk::CatalogueLamps::Region region;
-            region.map=state.map;
-            std::copy_n(state.position,3,region.eye.begin());
-            const bool reuseMeta=lamps.metadataMap==state.map&&(lamps.metadataCache||lamps.metadataCacheMissing);
-            auto cachedMeta=reuseMeta?lamps.metadataCache:nullptr;
-            const bool cachedMissing=reuseMeta?lamps.metadataCacheMissing:false;
-            lamps.pending=std::async(std::launch::async,[cache=lamps.cache,lightsRoot,cachedMeta,cachedMissing,reuseMeta,region=std::move(region)]() mutable {
-                SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_BELOW_NORMAL);
-                auto raw=std::make_shared<std::vector<NorthlightLocalLights::Light>>();
-                region.missing=!cache->loadLights(region.map,region.eye.data(),NorthlightLocalLightSelection::VisibilityEnd+MaxDistance,*raw,true);
-                nlvk::CatalogueLamps::admit(*raw);
-                region.baseAll=std::move(raw);
-                if(reuseMeta){
-                    region.metadata=cachedMeta;
-                    region.metadataMissing=cachedMissing;
-                }else if(!region.missing){
-                    auto meta=std::make_shared<NorthlightLightOverrides::Metadata>();
-                    if(NorthlightLightOverrides::readMetadata(lightsRoot+"/"+region.map+".fgm",*meta)){
-                        region.metadata=std::move(meta);
-                        region.metadataMissing=false;
-                    }else{
-                        region.metadataMissing=true;
-                    }
+        if(!lamps.pending.valid()){
+            const bool nearby=lamps.resident.covers(state.map,state.position,RefreshDistance);
+            if(lamps.requestedMap!=state.map){
+                lamps.requestedMap=state.map;
+                lamps.retry={};lamps.checkAt=0;
+            }
+            if(!lamps.retry.waiting(nowMs)&&(!nearby||nowMs>=lamps.checkAt)){
+                if(!lamps.files){
+                    const auto root=std::filesystem::path(layerDir).parent_path()/"world-cache"/"lights";
+                    lamps.files=std::make_shared<nlvk::CatalogueLamps::Files>(NorthlightFiles::pathUtf8(root));
                 }
-                return std::move(region);
-            });
+                std::array<float,3> eye{};
+                std::copy_n(state.position,3,eye.begin());
+                lamps.pending=std::async(std::launch::async,[files=lamps.files,map=lamps.requestedMap,eye]{
+                    SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_BELOW_NORMAL);
+                    return files->load(map,eye.data(),RefreshDistance,NorthlightLocalLightSelection::VisibilityEnd+MaxDistance);
+                });
+            }
         }
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
         if(const auto* pose=getenv("NORTHLIGHT_TEST_HAZE_SCENE");
@@ -57,19 +47,22 @@ NorthlightLocalLightSelection::Selection catalogueLamps(Device* dev,const nlvk::
 #endif
         if(lamps.pending.valid()&&lamps.pending.wait_for(std::chrono::seconds(0))==std::future_status::ready){
             auto ready=lamps.pending.get();
-            if(ready.map==state.map){
-                if(!ready.missing){
-                    lamps.missingMap.clear();
-                    lamps.metadataMap=ready.map;
-                    lamps.metadataCache=ready.metadata;
-                    lamps.metadataCacheMissing=ready.metadataMissing;
+            if(ready.covers(state.map,state.position,MaxDistance)){
+                if(ready.missing){
+                    lamps.retry.fail(nowMs);
+                    if(lamps.missingMap!=ready.map){lamps.missingMap=ready.map;logf("LOCALLIGHTS cache missing map=%s",ready.map.c_str());}
+                }else{
+                    lamps.retry={};lamps.missingMap.clear();
                 }
-                else if(lamps.missingMap!=ready.map){lamps.missingMap=ready.map;logf("LOCALLIGHTS cache missing map=%s",ready.map.c_str());}
-                lamps.resident=std::move(ready);
-                emitterControl.publishRegion(lamps.resident);
+                lamps.checkAt=ready.missing?lamps.retry.next:nowMs+nlvk::CatalogueLamps::FileCheckMs;
+                // Unchanged files must preserve the applied overrides and quantized dusk step.
+                if(ready.missing||ready.baseAll!=lamps.resident.baseAll||ready.metadata!=lamps.resident.metadata){
+                    lamps.resident=std::move(ready);
+                    emitterControl.publishRegion(lamps.resident);
+                }
             }
         }
-    }catch(const std::exception&){return {};}
+    }catch(const std::exception&){lamps.retry.fail(nowMs);}
     const bool residentReady=lamps.resident.covers(state.map,state.position,MaxDistance);
     if(!residentReady&&!skyFlash&&!equipment)return {};
     if(residentReady){
@@ -90,7 +83,7 @@ NorthlightLocalLightSelection::Selection catalogueLamps(Device* dev,const nlvk::
     const uint32_t tick=uint32_t(fixtureClockMs());
     if(skyFlash){
         lamps.particles.observeSky(*skyFlash);
-        lamps.particles.projectSky(state.inverseView,state.position);
+        lamps.particles.projectSky(nullptr,state.position); // pollSkyFlash supplied a world direction.
     }
     if(!equipment)emitterControl.clearCarried();
     if(equipment){

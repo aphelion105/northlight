@@ -20,6 +20,10 @@ assert 'if(coordinatedWater&&cooperativeWater.RegionBudgetReady())' in source
 assert 'reflectionPressure.update(available,lastWaterGap,memoryGuard.surfacesSuspended())' in source
 assert 'if((native&&presentation.stream)||dxvkX86)' in source and 'modelNormals->keepLiveTargetOnTrim(!useWineVirtualMemoryBias())' in source
 assert 'trimSuspendedWater=cooperativeWaterEnabled&&memoryGuard.surfacesSuspended()&&' in source
+sampling = source[source.index('const auto decision=memoryGuard.update('):source.index('if(decision.afterTrim)')]
+fresh = re.search(r'(?ms)^([ \t]*)if\(decision\.fresh\)\{\n(.*?)^\1\}', sampling)
+for consumer in ('lastWaterGap=sample.largestFree', 'world->coldLargestFree=sample.largestFree', 'nativeViewMemory.update('):
+    assert fresh and consumer in fresh.group(2) and sampling.count(consumer) == 1, f'Stale sample reaches {consumer}'
 allowed = ['!(' + p + ')' for p in predicates]
 harness = r'''
 #include "memory_guard.h"
@@ -45,6 +49,30 @@ int main(){
     memoryGuard.update(500*MiB,200*MiB,121000,0);assert(memoryGuard.capsHalved());check(true);
     memoryGuard.update(900*MiB,557*MiB,122000,0);check(true);
     memoryGuard.update(900*MiB,557*MiB,132000,0);assert(!memoryGuard.pressure());check(true);
+    // A sampler walk can straddle physical retirement, including tick wrap.
+    // It must not reopen weather or start the full-cap recovery hold.
+    for(std::uint32_t done:{1020u,0xfffffff0u,4u}){
+        memoryGuard=Guard{};
+        assert(memoryGuard.update(180*MiB,20*MiB,done-20).trim);check(false);
+        if(done!=1020u)memoryGuard.trimDeferred();
+        memoryGuard.trimCompleted(done);
+        for(auto start:{done-10,done}){
+            const auto stale=memoryGuard.update(900*MiB,300*MiB,done+20,0,start);
+            assert(!stale.fresh&&!stale.afterTrim&&!stale.recovered&&memoryGuard.canDeferInputs());
+            check(false);
+        }
+        const auto firstFresh=memoryGuard.update(900*MiB,300*MiB,done+10020,0,done+10010);
+        assert(firstFresh.fresh&&firstFresh.afterTrim&&!firstFresh.recovered&&memoryGuard.capsHalved()&&!memoryGuard.canDeferInputs());
+        check(true);
+        assert(!memoryGuard.update(900*MiB,300*MiB,done+20019).recovered);
+        assert(memoryGuard.update(900*MiB,300*MiB,done+20020).recovered);
+    }
+    // A fresh critical sample must still suspend surfaces after a demand-only trim.
+    memoryGuard=Guard{};
+    assert(memoryGuard.update(720*MiB,300*MiB,1000,768*MiB).trim);check(true);
+    memoryGuard.trimCompleted(1010);
+    const auto low=memoryGuard.update(180*MiB,20*MiB,1030,0,1011);
+    assert(low.fresh&&low.afterTrim&&low.capsChanged&&low.halfCaps);check(false);
     std::cout<<"Precipitation admission: production gate; sustained geometry demand, actual low memory and recovery passed\n";
 }
 '''.replace('__PREDICATES__', ','.join(allowed))

@@ -49,6 +49,10 @@ void drawWithStencil(Device* dev,VkPipeline pipeline){
         fallback(dev,ReceiverMarks::ClientWriter,fmt("pipeline=%llx dynamic stencil test",hid(pipeline)));
 }
 
+// Both pipelines use the same subpass. Keep the client's fragment shader for
+// alpha tests and discard its location 0 output without binding a colour image.
+constexpr VkPipelineColorBlendAttachmentState NoColourWrites{};
+
 // The layer's own pass over the world's stencil. The depth stays as the client left it.
 VkRenderPass stencilPass(Device* dev,VkFormat format,VkImageLayout layout){
     std::lock_guard<std::mutex> g(dev->marks.lock);
@@ -56,7 +60,9 @@ VkRenderPass stencilPass(Device* dev,VkFormat format,VkImageLayout layout){
     VkAttachmentDescription a{0,format,VK_SAMPLE_COUNT_1_BIT,VK_ATTACHMENT_LOAD_OP_LOAD,VK_ATTACHMENT_STORE_OP_STORE,
                               VK_ATTACHMENT_LOAD_OP_LOAD,VK_ATTACHMENT_STORE_OP_STORE,layout,layout};
     VkAttachmentReference ref{0,VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL};
+    const VkAttachmentReference colour{VK_ATTACHMENT_UNUSED,VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
     VkSubpassDescription sp{};sp.pipelineBindPoint=VK_PIPELINE_BIND_POINT_GRAPHICS;sp.pDepthStencilAttachment=&ref;
+    sp.colorAttachmentCount=1;sp.pColorAttachments=&colour;
     const VkPipelineStageFlags tests=VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT|VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
     VkSubpassDependency deps[2]={
         {VK_SUBPASS_EXTERNAL,0,tests|VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,tests,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
@@ -117,6 +123,7 @@ std::string make(Device* dev,VkPipeline original,const VkGraphicsPipelineCreateI
     VkPipelineDynamicStateCreateInfo state{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
     state.dynamicStateCount=uint32_t(dynamic.size());state.pDynamicStates=dynamic.data();
     VkPipelineColorBlendStateCreateInfo blend{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
+    blend.attachmentCount=1;blend.pAttachments=&NoColourWrites;
     VkGraphicsPipelineCreateInfo v=c;
     v.pNext=nullptr;v.flags&=~VkPipelineCreateFlags(VK_PIPELINE_CREATE_DERIVATIVE_BIT);v.basePipelineHandle=VK_NULL_HANDLE;v.basePipelineIndex=-1;
     v.pDepthStencilState=&depth;v.pDynamicState=&state;v.pColorBlendState=&blend;
@@ -345,6 +352,7 @@ VkPipeline clearPipeline(Device* dev,const HostWorld& w){
     depth.stencilTestEnable=VK_TRUE;
     depth.front=depth.back={VK_STENCIL_OP_REPLACE,VK_STENCIL_OP_REPLACE,VK_STENCIL_OP_REPLACE,VK_COMPARE_OP_ALWAYS,0xFF,0x70,0};
     VkPipelineColorBlendStateCreateInfo cbs{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
+    cbs.attachmentCount=1;cbs.pAttachments=&NoColourWrites;
     const VkDynamicState dyn[2]={VK_DYNAMIC_STATE_VIEWPORT,VK_DYNAMIC_STATE_SCISSOR};
     VkPipelineDynamicStateCreateInfo ds{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};ds.dynamicStateCount=2;ds.pDynamicStates=dyn;
     VkGraphicsPipelineCreateInfo gp{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};

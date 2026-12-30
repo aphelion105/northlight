@@ -268,8 +268,9 @@ void spellConsumerBindSets(Device* dev,VkCommandBuffer cb,uint32_t first,uint32_
     if(it!=s.recordings.end())it->second.extendedSets=true;
 }
 
-// Gives the recording a neutral slot if it has none; false when all are leased. The caller holds s.lock.
+// The caller holds s.lock. An inline pass can precede the layout that creates the slot storage.
 bool spellConsumerLease(SpellState& s,SpellState::Recording& r){
+    if(!s.usable||!s.neutral)return false;
     if(r.slot!=SpellState::NoSlot)return true;
     if(s.freeCount)r.slot=s.freeSlots[--s.freeCount];
     else if(s.slots<SpellState::Capacity)r.slot=s.slots++;
@@ -389,16 +390,17 @@ unsigned spellConsumerCopies(Device* dev,VkCommandBuffer primary,const OpenPass&
     return count;
 }
 
-void spellConsumerPublish(Device* dev,VkCommandBuffer primary,const OpenPass& pass,const HostTarget& curve){
+bool spellConsumerPublish(Device* dev,VkCommandBuffer primary,const OpenPass& pass,const HostTarget& curve){
     SpellCopies copies{};
     const unsigned count=spellConsumerCopies(dev,primary,pass,&copies);
-    if(!count)return;
+    if(!count)return false;
     auto& s=dev->spellConsumer;
     const std::lock_guard<std::mutex> guard(s.lock);
     if(spellTraceWindow(s))logf("SPELLTRACE frame=%llu medium published leases=%u",worldFrame(),count);
     VkImageMemoryBarrier image{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,nullptr,VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT|VK_ACCESS_SHADER_READ_BIT,
         VK_ACCESS_TRANSFER_READ_BIT,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
         VK_QUEUE_FAMILY_IGNORED,VK_QUEUE_FAMILY_IGNORED,curve.image,{VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1}};
+    // Fragment-to-transfer execution order protects earlier inline draws reading the same slot before this rewrite.
     dev->CmdPipelineBarrier(primary,VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT|VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,
                             0,0,nullptr,0,nullptr,1,&image);
     dev->CmdCopyImageToBuffer(primary,curve.image,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,s.buffer,count,copies.data());
@@ -412,6 +414,7 @@ void spellConsumerPublish(Device* dev,VkCommandBuffer primary,const OpenPass& pa
         logf("SPELLFOG medium published frame=%llu texels=%u secondary leases=%u",
              (unsigned long long)pass.earlySpellStamp,SpellState::Texels,count);
     }
+    return true;
 }
 
 void spellConsumerFree(Device* dev){

@@ -615,7 +615,7 @@ struct Renderer {
     struct {float inverseView[16]={},camera[3]={};} context;
     struct {unsigned actorShadows=1;} quality;
     std::vector<NorthlightActorShadowSelection::Draw> actorShadowDraws;
-    bool sampled=false;bool profileSampled()const{return sampled;}
+    bool sampled=false,memoryPressure=false;bool profileSampled()const{return sampled;}
     static NorthlightActorShadowSelection::Tuning selectionTuning(){return NorthlightActorShadowSelection::active();}
     mutable unsigned logs=0;void logf(const char*,...)const{++logs;}
     std::unique_ptr<Caches> prepareCaches=std::make_unique<Caches>();

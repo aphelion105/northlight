@@ -1,6 +1,8 @@
 #pragma once
 
 #include "held_light_crop.h"
+#include "point_caster_jobs.h"
+#include "region_retry.h"
 #include "../lights/local_light_selection.h"
 #include "../lights/local_light_batches.h"
 #include "../lights/equipment_lights.h"
@@ -27,6 +29,7 @@ struct EquipmentBanks {
 struct CatalogueLamps {
     // The lamps one lamp-fog draw takes (the register rows hold 64); the selection itself holds up to LocalLightLimit.
     static constexpr unsigned Capacity=64;
+    static constexpr uint64_t FileCheckMs=5000;
     // D3D9 admits every cache kind (1 WMO, 2 M2, 3 authored). Records that need a native-client binding go: the x64 client has none.
     static void admit(std::vector<NorthlightLocalLights::Light>& lights){
         lights.erase(std::remove_if(lights.begin(),lights.end(),[](const NorthlightLocalLights::Light& light){
@@ -69,12 +72,74 @@ struct CatalogueLamps {
             return distance2<radius*radius;
         }
     };
-    std::shared_ptr<NorthlightLocalLights::Cache> cache;
-    std::string metadataMap;
-    std::shared_ptr<const NorthlightLightOverrides::Metadata> metadataCache;
-    bool metadataCacheMissing=false;
+    // Owned by the sole outstanding worker. Check file revisions there, never
+    // on the recording thread. Reuse the decoded map and the cropped region
+    // independently, so a metadata edit does not rescan all lights.
+    struct Files {
+        struct Stamp {
+            std::filesystem::file_time_type modified{};
+            uintmax_t bytes=0;
+            bool present=false;
+            bool operator==(const Stamp& b)const{
+                return present==b.present&&modified==b.modified&&bytes==b.bytes;
+            }
+        };
+        static Stamp stamp(const std::string& path){
+            std::error_code ec;
+            std::filesystem::directory_entry file(NorthlightFiles::pathFromUtf8(path),ec);
+            if(ec)return {};
+            const auto time=file.last_write_time(ec);
+            if(ec)return {};
+            const auto bytes=file.file_size(ec);
+            return ec?Stamp{}:Stamp{time,bytes,true};
+        }
+        std::string root;
+        NorthlightLocalLights::Cache cache;
+        Stamp lightsFile,metaFile;
+        uint64_t retryMetaAt=0;
+        Region source; // Never contains overrides or time-of-day lighting.
+        explicit Files(const std::string& directory):root(directory),cache(root){}
+
+        Region load(const std::string& map,const float* eye,float refresh,float range){
+            const auto path=root+"/"+map;
+            const auto lights=stamp(path+".fgl");
+            if(source.map!=map||!(lightsFile==lights)){
+                cache.clear();
+                source={};source.map=map;lightsFile=lights;metaFile={};retryMetaAt=0;
+            }
+            if(!source.baseAll||!source.covers(map.c_str(),eye,refresh)){
+                std::copy_n(eye,3,source.eye.begin());
+                source.missing=true;
+                source.baseAll.reset();
+                if(!lights.present)return source;
+                auto raw=std::make_shared<std::vector<NorthlightLocalLights::Light>>();
+                if(!cache.loadLights(map,eye,range,*raw,true))return source;
+                admit(*raw);
+                source.baseAll=std::move(raw);
+                source.missing=false;
+            }
+            const auto meta=stamp(path+".fgm");
+            const auto now=GetTickCount64();
+            if(!(metaFile==meta)||(!source.metadata&&now>=retryMetaAt)){
+                std::shared_ptr<NorthlightLightOverrides::Metadata> data;
+                if(meta.present){
+                    data=std::make_shared<NorthlightLightOverrides::Metadata>();
+                    if(!NorthlightLightOverrides::readMetadata(path+".fgm",*data))data.reset();
+                }
+                source.metadata=std::move(data);
+                source.metadataMissing=!source.metadata;
+                retryMetaAt=now+FileCheckMs;
+                metaFile=meta;
+            }
+            return source;
+        }
+    };
+    std::shared_ptr<Files> files;
     std::future<Region> pending;
     Region resident;
+    RegionRetry retry;
+    std::string requestedMap;
+    uint64_t checkAt=0;
     bool logged=false;
     std::string missingMap;   // the map whose missing cache was logged (once per map)
     NorthlightLocalLightSelection::Tracker tracker;
@@ -90,15 +155,15 @@ struct CatalogueLamps {
 struct CataloguePointCasters {
     using Key=PointCasterKey;
     struct Build {static_mirror::Arena arena;std::string rejection;uint32_t triangles=0;};
-    Key pendingKey,residentKey,rejectedKey;
-    std::future<Build> pending;
+    Key residentKey,rejectedKey;
+    PointCasterJobs<Build>::Pending pending;
     std::shared_ptr<const static_mirror::DeviceArena> resident;
     uint64_t retryAt=0;
     std::atomic<bool> drew{false};
     std::atomic<bool> noEligible{false};
 
     // The crop to ask for, for a held light with `light` as its exact key.
-    Key follow(const Key& light)const{return held_crop::follow(light,pending.valid()?&pendingKey:nullptr,residentKey,rejectedKey);}
+    Key follow(const Key& light)const{return held_crop::follow(light,pending.active()?&pending.key:nullptr,residentKey,rejectedKey);}
 };
 
 // Shared state between the Vulkan layer's catalogueLamps and the in-game Light Emitters UI.

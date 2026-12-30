@@ -1,5 +1,6 @@
 #pragma once
 #include "d3d11_water_program.h"
+#include "d3d11_predication.h"
 #include "../water/tideglass_rain_packets.h"
 #include "TideglassContact.h"
 #include "TideglassLevel.h"
@@ -42,7 +43,7 @@ struct WaterSplashes {
         if (primitive!=D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST || !source || actual!=stride) return false;
         D3D11_BUFFER_DESC desc;source->GetDesc(&desc);
         const UINT64 begin=UINT64(offset)+UINT64(first)*stride,end=begin+count*stride;
-        if (end>desc.ByteWidth) return false;
+        if (end>desc.ByteWidth || hasPredication(ctx)) return false;
         expire(now);
         UINT total=0;
         for (auto &p:packets) {

@@ -129,6 +129,11 @@ dithers the final signal. UI white is independent of scene exposure. The
 stock Vulkan UI path estimates coverage because the application does not
 supply a separate transmission texture.
 
+The native D3D9 CPU presenter can lock a supported render target directly.
+With `D3DPRESENT_DONOTWAIT`, a busy lock or a transfer that would need
+synchronous staging returns `DXGI_ERROR_WAS_STILL_DRAWING`. A blocking retry
+transfers the then-current image. The D3D9On12 path retains its GPU copy.
+
 ### Probe uploads and draw reuse
 
 All hosts use `src/gi/probe_texels.h` for the RGB spherical harmonic
@@ -137,12 +142,27 @@ planes. The wrapped grids also share `probe_atlas_delta.h` and
 apply the changed slots only to the matching map, dimensions and upload
 serial. It computes blend and activation times on the display clock.
 
+D3D11 collects angular sky data on two schedules. Aurora may use an earlier
+completed capture of the same authored batches for less than 1,500 ms.
+Lightning must reach CPU lamp selection and shadow assignment in the same
+frame. The [D3D11 sky path](x64-d3d11.md#angular-sky-and-lightning) skips
+unusable flashes, copies the remaining groups together and searches only the
+five relevant faces. A compact, synchronous GPU reduction is opt-in.
+
 | Host | How the host publishes changes | Draw capture and replay |
 | --- | --- | --- |
 | x86 and x64 D3D9 proxies, source-linked D3D9 | Update retained managed textures and mark changed rectangles. | Share mesh lookups, captured constant banks and the replay pool. The Windows DXVK command stream can opt into additional instancing. |
-| x64 D3D11 | Keep the last uploaded CPU banks for the worker. Use bounded texture boxes or a full layer. | The host consumes the client's D3D11 commands directly. |
+| x64 D3D11 | Commit geometry with the uploaded bank. Combine consecutive slots within a row and repack dense layers. A stale nonzero base requires new textures. | The host consumes the client's D3D11 commands directly. |
 | Stock x64 Vulkan layer | Update persistent staging after the prior upload event completes. Preserve the existing image outside each copy. | The client owns the Vulkan draw buffers. |
 | Source-linked x64 Vulkan | Pack three colour planes and a validity plane. Reuse an immutable radiance image when the CPU texels match. Keep the two cascade origins and transition bindings. | The engine owns the draw lists and image lifetime. |
+
+The stock Vulkan GI worker takes a shared reference to the immutable
+publication under the request mutex, then copies the fine display fallback
+after releasing the mutex. It discards a publication if another map is pending.
+Ray-count changes invalidate both cascades. The linked Vulkan host retries a
+failed solve or immutable upload for an unchanged request. A completed bank
+can retry its upload without repeating the solve. Detail and device recovery
+have separate retry deadlines.
 
 D3D9 uses `draw_snapshot.h`, `replay_capture_constants.h` and the
 `WorldRenderer` pool for shared capture. The material and normal passes

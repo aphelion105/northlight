@@ -1,6 +1,10 @@
 #pragma once
 
 #include "actor_shadow_spirv.h"
+#include "actor_selection.h"
+#include <atomic>
+#include <chrono>
+#include <unordered_set>
 
 namespace nlvk::actor_shadow {
 struct Variant {
@@ -17,7 +21,19 @@ template<class Destroy> void destroyPipelines(const Variant& variant,Destroy&& d
     if(variant.unculled&&variant.unculled!=variant.pipeline)destroy(variant.unculled);
     if(variant.unculledIndirect&&variant.unculledIndirect!=variant.indirect)destroy(variant.unculledIndirect);
 }
+struct ActorSelectionDevice {
+    nlvk::actor_selection::Selector selector;
+    std::vector<char> keep;
+    std::atomic<int64_t> lastEnd{0}; // A disabled budget can skip the host lock after its first reset.
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+    std::chrono::steady_clock::time_point lastSteady{};
+#endif
+    bool logged=false;unsigned lastLog=0;
+    std::unordered_set<uint32_t> inDetail[2]; // Palette groups inside each source's detail map.
+    float selfAt[3]={};unsigned selfPresent=0;bool hasSelf=false;
+};
 struct State {
+    ActorSelectionDevice selection;
     bool enabled=false,shadows=false,mirror=false;
     VkRenderPass pass{};
     VkRenderPass mirrorPass{};

@@ -118,7 +118,7 @@ bool weatherMistDraw(Device* dev,VkCommandBuffer cb,uint32_t firstInstance){
     if(dev->weatherLens.menu.proven.load(std::memory_order_relaxed))return false;
     const auto rained=t.rainFrame.load(std::memory_order_relaxed);
     if(!rained||worldFrame()>rained+3)return false;
-    const auto& b=blobshadow::bind();
+    const auto& b=blobshadow::bind(dev,cb);
     if(b.cb!=cb||!b.pipeline||!weatherWorldDraw(dev,cb))return false;
     std::lock_guard<std::mutex> g(objectLock);
     const WeatherImage* mist=nullptr;
@@ -133,7 +133,7 @@ bool weatherMistDraw(Device* dev,VkCommandBuffer cb,uint32_t firstInstance){
         if(ok)mist=&w;
         return ok;
     };
-    auto& placed=blobshadow::state().placed;
+    auto& placed=dev->blobShadow.placed;
     unsigned index=0;
     const char* route="record";
     if(boundSetHit(placed,b.sets,b.pushed,isMist,index)){

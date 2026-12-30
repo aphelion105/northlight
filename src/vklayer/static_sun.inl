@@ -21,7 +21,8 @@ struct StaticSunSource {
     float sunFade=0;
     // D3D9-form light matrices (c7/c11), the quantised source direction and the far extent for the compiled receiver.
     float nearMatrix[16]{},farMatrix[16]{},direction[3]{},farRadius=NorthlightShadowCascades::FarRadius;
-    bool mapsReady=false;
+    bool mapsReady=false,farConverted=false;
+    bool actorCoverage=false;
     // Direction crossfade (step 7a), per cascade: set while the cascade's slot fades. The history is the old map in D3D9's form.
     bool fading[2]={};
     float fadeWeight[2]={1.f,1.f},farDirection[3]{},previousDirection[2][3]{};
@@ -31,32 +32,45 @@ struct StaticSunSource {
 
 struct StaticSunFrame {
     StaticSunSource sources[2];   // 0 = sun, 1 = moon
+    nlvk::TemporalHistory::Snapshot* recording=nullptr;
+    bool required[2]{};
+    bool farRequired=false,farTerrain=false;
     // Set by drawStaticSun (render maps) for drawStaticSunApply, which runs after the pre-AO copy.
     const HostTarget *normals=nullptr,*modelNormals=nullptr;
     // Set by drawStaticSunVisibility: this frame's world normals and dual-channel directional visibility (.r sun, .g moon).
     const HostTarget* visibility=nullptr;
     bool normalsDrawn=false;
     bool anyReady()const{return sources[0].mapsReady||sources[1].mapsReady;}
+    void stageReplacement(nlvk::ShadowHandoff::Pending request,bool applied)const{
+        if(!recording||!applied||!visibility||(!required[0]&&!required[1]))return;
+        // A missing moon during a crossfade still permits the sun pass. It
+        // cannot justify hiding the stock shadows for the whole receiver.
+        for(unsigned i=0;i<2;++i)if(required[i]){
+            const auto& source=sources[i];
+            if(!source.mapsReady||!source.nearMap)return;
+            // The receiver lights uncovered far cells if the far map or
+            // its conversion failed. Keep the stock contribution there.
+            if(farRequired&&!source.farConverted)return;
+            if(!source.actorCoverage||(farRequired&&!source.farActors))request.keepActorPolicy();
+        }
+        // A models-only far map can carry actor shadows while the terrain
+        // arena is still loading. Keep the user's terrain policy until then.
+        if(farRequired&&!farTerrain)request.keepTerrainPolicy();
+        recording->sunHandoff=request;
+    }
 };
 
-// Per-device cascade cadence: the kept maps, the rows they were drawn with and what they were drawn from, per source (0 sun, 1 moon).
-struct SunSourceCascades {
-    nlvk::SunCascadeState state;
-    const HostTarget* targets[2]={};
-    const void* casters[2]={};
-    const void* farTerrain=nullptr;   // the terrain arena the far map was drawn from
-    float actorCenter[3]{};bool actorCenterValid=false; // the detail map's leashed centre
-};
-struct SunDeviceCascades {
-    SunSourceCascades sources[2];
-};
-std::unordered_map<Device*,SunDeviceCascades> sunDeviceCascades;
+using SunSourceCascades=HostState::SunSourceCascades;
+using SunDeviceCascades=HostState::SunDeviceCascades;
+nlvk::TemporalHistory::Snapshot* temporalRecording(Device*,VkCommandBuffer,HostFrame&,uint64_t);
+
 // Rasters the selected actors for one source's cascades (actor_shadow_draw.inl): the detail map, and the casters
 // merged into the near and far maps.
 bool actorSelfPosition(Device*,unsigned present,float (&out)[3]);
+struct ActorCpuTimer;
 void drawSunActors(Device*,VkCommandBuffer,HostFrame&,const OpenPass&,const nlvk::FrameState&,const nlvk::AoSettings&,
                    unsigned source,SunSourceCascades&,const nlvk::SunCascadeState&,const nlvk::SunMatrixRows& nearRows,const nlvk::SunMatrixRows* farRows,
-                   NorthlightGI::Vec3 direction,StaticSunSource&);
+                   NorthlightGI::Vec3 direction,StaticSunSource&,ActorCpuTimer&);
 
 #include "static_sun_receiver.inl"
 
@@ -87,7 +101,7 @@ bool rasterStaticSun(Device* dev,VkCommandBuffer cb,HostFrame& frame,const Devic
 }
 
 bool drawStaticSun(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPass& world,const nlvk::FrameState& state,
-                   const nlvk::AoSettings& settings,const nlvk::SkyFrame& sky,StaticSunFrame& output){
+                   const nlvk::AoSettings& settings,const nlvk::SkyFrame& sky,StaticSunFrame& output,ActorCpuTimer& cpuTimer){
     const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Shadows);
     const bool skyDual=settings.skyParity&&sky.valid;
     const bool active[2]={
@@ -95,15 +109,15 @@ bool drawStaticSun(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPas
         skyDual&&sky.sourceActive[1]
     };
     if(!active[0]&&!active[1])return false;
+    output.required[0]=active[0];output.required[1]=active[1];
+    output.farRequired=settings.staticShadowFar;
     auto nearCasters=staticSunNearCasters(dev,state);
+    auto* recording=nearCasters?temporalRecording(dev,cb,frame,state.serial):nullptr;
     float knownFarRadius=NorthlightShadowCascades::FarRadius;
-    {
-        std::lock_guard<std::mutex> guard(hostLock);
-        const auto known=sunDeviceCascades.find(dev);
-        if(known!=sunDeviceCascades.end()){
-            for(unsigned src=0;src<2;++src)
-                if(active[src])knownFarRadius=std::max(knownFarRadius,known->second.sources[src].state.farRadius);
-        }
+    if(recording){
+        const auto& known=dev->host.sunCascades[recording->sunSlot];
+        for(unsigned src=0;src<2;++src)
+            if(active[src])knownFarRadius=std::max(knownFarRadius,known.sources[src].state.farRadius);
     }
     auto farCasters=settings.staticShadowFar?staticSunFarCasters(dev,state,knownFarRadius):nullptr;
     auto terrainCasters=settings.staticShadowFar?staticSunTerrainCasters(dev,state):nullptr;
@@ -116,7 +130,10 @@ bool drawStaticSun(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPas
             if(dev->host.staticSunFar.pending.valid())dev->host.staticSunFar.pending.wait();
             if(dev->host.staticSunTerrain.pending.valid())dev->host.staticSunTerrain.pending.wait();
         }
-        if(!nearCasters)nearCasters=staticSunNearCasters(dev,state);
+        if(!nearCasters){
+            nearCasters=staticSunNearCasters(dev,state);
+            if(nearCasters)recording=temporalRecording(dev,cb,frame,state.serial);
+        }
         if(!farCasters&&settings.staticShadowFar)farCasters=staticSunFarCasters(dev,state,knownFarRadius);
         if(!terrainCasters&&settings.staticShadowFar)terrainCasters=staticSunTerrainCasters(dev,state);
     }
@@ -124,7 +141,6 @@ bool drawStaticSun(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPas
     if(!nearCasters||!nearCasters->faceCount)return false;
     const uint32_t width=frame.world.key.w,height=frame.world.key.h;
     const HostTarget* normals=nullptr;
-    SunDeviceCascades* deviceCascades=nullptr;
     {
         std::lock_guard<std::mutex> guard(hostLock);
         normals=hostTarget(dev,frame,"world normals",std::max(1u,width/2),std::max(1u,height/2),VK_FORMAT_R16G16B16A16_SFLOAT);
@@ -133,10 +149,25 @@ bool drawStaticSun(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPas
             auto& pins=frame.staticMirrorPins;
             for(const auto& casters:{nearCasters,farCasters,terrainCasters})
                 if(casters&&std::find(pins.begin(),pins.end(),casters)==pins.end())pins.push_back(casters);
-            deviceCascades=&sunDeviceCascades[dev];
+            if(recording&&!frame.sunMapOwner)frame.sunMapOwner=++dev->host.nextSunMapOwner;
         }catch(const std::bad_alloc&){return false;}
     }
     output.normals=normals;
+    output.recording=recording;
+    output.farTerrain=terrainCasters&&terrainCasters->faceCount;
+
+    // Only the admitted primary may update the shared maps. Copy once for
+    // this recording, including when it contains several world passes.
+    // Reset/discard leaves the submitted bank and GPU image contents intact.
+    auto& host=dev->host;
+    if(recording&&recording->sunSlot==host.temporal.submitted.sunSlot){
+        const unsigned next=recording->sunSlot^1u;
+        try{host.sunCascades[next]=host.sunCascades[recording->sunSlot];}
+        catch(const std::bad_alloc&){return false;}
+        recording->sunSlot=next;
+    }
+    std::optional<SunDeviceCascades> isolated;
+    auto& deviceCascades=recording?host.sunCascades[recording->sunSlot]:isolated.emplace();
 
     using namespace NorthlightGI;
     const float forward[3]={state.inverseView[8],state.inverseView[9],state.inverseView[10]};
@@ -157,24 +188,28 @@ bool drawStaticSun(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPas
         bool farCreated=false;
         {
             std::lock_guard<std::mutex> guard(hostLock);
-            nearMap=hostTarget(dev,frame,nearName,SunMapSize,SunMapSize,VK_FORMAT_R32_SFLOAT);
+            // A reusable or overlapping recording renders fresh maps. It
+            // cannot overwrite this frame's last submitted near/far images.
+            const char* localNear=src?"isolated moon map":"isolated sun map";
+            const char* localFar=src?"isolated moon far map":"isolated sun far map";
+            nearMap=hostTarget(dev,frame,recording?nearName:localNear,SunMapSize,SunMapSize,VK_FORMAT_R32_SFLOAT);
             if(farCasters||terrainCasters){
                 // The device's far map keeps FarShadowInterval reuse across the client's rotating command buffers.
-                if(dev->host.worldQueues.shared()){
+                if(recording&&dev->host.worldQueues.shared()){
                     farMap=hostDeviceTarget(dev,dev->host.sunFar[src],SunMapSize,SunMapSize,VK_FORMAT_R32_SFLOAT,&farCreated);
                     farHistory=farMap?hostDeviceTarget(dev,dev->host.sunFarHistory[src],SunMapSize,SunMapSize,VK_FORMAT_R32_SFLOAT):nullptr;
                     if(!farHistory)farMap=nullptr;
                 }
-                if(!farMap)farMap=hostTarget(dev,frame,farName,SunMapSize,SunMapSize,VK_FORMAT_R32_SFLOAT);
+                if(!farMap)farMap=hostTarget(dev,frame,recording?farName:localFar,SunMapSize,SunMapSize,VK_FORMAT_R32_SFLOAT);
             }
         }
         if(!nearMap)continue;
 
         const float* dirPtr=skyDual?sky.sourceDirections[src]:state.lightDirection;
         const Vec3 dir(dirPtr[0],dirPtr[1],dirPtr[2]);
-        auto& cascades=deviceCascades->sources[src];
-        if(farCreated)cascades.targets[1]=nullptr;   // a new device image holds no kept map, even at a remembered address
+        auto& cascades=deviceCascades.sources[src];
         auto& sunState=cascades.state;
+        if(sunState.map!=state.map)cascades.actorCenterValid=false;
         const Vec3 center=nlvk::sunCascadePivot(sunState,state.position,forward,settings.shadow.pivotCorrection!=0,now,state.map,hasSelf?selfAt:nullptr);
         ++sunState.passes;
         const bool logCascades=NorthlightDiagnostics::enabled()&&sunState.logDue(present);
@@ -186,7 +221,7 @@ bool drawStaticSun(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPas
         request.actorShadows=settings.actorShadows;request.presentFrame=present;
         request.alignFarShadows=NorthlightFrameParityClock::alignFarShadowPresents();
         request.cascade=0;request.radius=NorthlightShadowCascades::NearRadius;
-        request.mapUsable=cascades.targets[0]==nearMap&&cascades.casters[0]==nearCasters.get();
+        request.mapUsable=recording&&cascades.inputs[0].matches(frame.sunMapOwner,nearCasters);
         const auto nearStep=nlvk::beginSunCascade(sunState,request,now);
         const auto& nearPlan=nearStep.plan;
         if(logCascades)logf("STATICSUN cascade near action=%c reason=%s interval=%u source=%u",nearPlan.action,nearPlan.reason?nearPlan.reason:"none",nearPlan.interval,src);
@@ -197,7 +232,7 @@ bool drawStaticSun(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPas
             nlvk::sunCascadeFailed(sunState,0);continue;
         }
         if(nlvk::finishSunCascade(sunState,0,nearStep,now,history[0]!=nullptr)&&nearStep.preserve)logSunFade("near",sunState.fade[0],nearPlan.direction);
-        cascades.targets[0]=nearMap;cascades.casters[0]=nearCasters.get();
+        cascades.inputs[0]={frame.sunMapOwner,nearCasters,{}};
         nlvk::SunMatrixRows farRows{};float farRadius=NorthlightShadowCascades::FarRadius;
         if(farMap){
             {   // Terrain ground and reach let flight growth widen the far cascade (D3D9: flightCoverage).
@@ -209,7 +244,8 @@ bool drawStaticSun(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPas
             const auto coverage=nlvk::sunFarCoverage(sunState,center);
             farRadius=coverage.radius;
             request.cascade=1;request.center=coverage.center;request.radius=farRadius;request.nearRenderedFresh=nearPlan.render;
-            request.mapUsable=cascades.targets[1]==farMap&&cascades.casters[1]==farCasters.get()&&cascades.farTerrain==terrainCasters.get();
+            const uint64_t farOwner=farHistory?0:frame.sunMapOwner;
+            request.mapUsable=recording&&!farCreated&&cascades.inputs[1].matches(farOwner,farCasters,terrainCasters);
             const auto farStep=nlvk::beginSunCascade(sunState,request,now);
             const auto& farPlan=farStep.plan;
             if(logCascades)logf("STATICSUN cascade far action=%c reason=%s interval=%u source=%u",farPlan.action,farPlan.reason?farPlan.reason:"none",farPlan.interval,src);
@@ -226,9 +262,9 @@ bool drawStaticSun(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPas
                 nlvk::sunCascadeFailed(sunState,1);farMap=nullptr;
             }else{
                 if(nlvk::finishSunCascade(sunState,1,farStep,now,history[1]!=nullptr)&&farStep.preserve)logSunFade("far",sunState.fade[1],farPlan.direction);
-                cascades.targets[1]=farMap;cascades.casters[1]=farCasters.get();cascades.farTerrain=terrainCasters.get();
+                cascades.inputs[1]={farOwner,farCasters,terrainCasters};
             }
-        }else{nlvk::sunCascadeFailed(sunState,1);cascades.targets[1]=nullptr;cascades.farTerrain=nullptr;}
+        }else{nlvk::sunCascadeFailed(sunState,1);cascades.inputs[1]={};}
         const auto& nearRows=nearPlan.rows;
 
         auto& outSrc=output.sources[src];
@@ -268,7 +304,7 @@ bool drawStaticSun(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPas
             outSrc.history[c]=old;outSrc.fadeWeight[c]=fade.slot.weight();outSrc.previousFrame[c]=fade.previous;
             outSrc.previousDirection[c][0]=previous.x;outSrc.previousDirection[c][1]=previous.y;outSrc.previousDirection[c][2]=previous.z;
         }
-        if(settings.actorShadows)drawSunActors(dev,cb,frame,world,state,settings,src,cascades,sunState,nearRows,farMap?&farRows:nullptr,keptNear,outSrc);
+        if(settings.actorShadows)drawSunActors(dev,cb,frame,world,state,settings,src,cascades,sunState,nearRows,farMap?&farRows:nullptr,keptNear,outSrc,cpuTimer);
         outSrc.mapsReady=true;
     }
     return output.anyReady();

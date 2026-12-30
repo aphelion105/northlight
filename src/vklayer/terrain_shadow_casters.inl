@@ -1,13 +1,18 @@
 // Terrain casters out to the regional shadow reach (`terrain_radius` in shadow-range-profiles.ini), in an arena of their
 // own beside the far models: D3D9 widens only the terrain caster load (world_region_build.inl), so there is no third map;
-// the arena is drawn into the existing far map. Reach rule: terrain_shadow_reach.h. The layer has no memory sample, so
-// the arena budget is the only limit: a build it refuses is retried at the base reach (NorthlightTerrainReach::memoryRefused).
+// the arena is drawn into the existing far map. Reach rule: terrain_shadow_reach.h. A crop that exceeds the geometry cap,
+// arena budget or device storage range is retried at the base reach (NorthlightTerrainReach::memoryRefused).
 
 // Terrain ground and the flight reach it implies are read back from the finished arena (D3D9: world_region_build.inl:220-224).
-Arena buildTerrainCasters(const std::filesystem::path& root,Location here,float reach,float flightReach){
+Arena buildTerrainCasters(const std::filesystem::path& root,Location here,float reach,float flightReach,uint64_t arenaLimit){
     using namespace NorthlightGI;
     SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_BELOW_NORMAL);
     const Vec3 center=here.eye;
+    const auto refused=[&](bool overBudget){
+        Arena result;
+        result.location=std::move(here);result.reach=reach;result.overBudget=overBudget;
+        return result;
+    };
     const bool extended=NorthlightTerrainReach::extended(reach);
     const float fullRadius=std::max(NorthlightRegionalShadow::DefaultRadius,flightReach);
     std::function<bool(Vec3,Vec3)> terrainFilter,chunkFilter;
@@ -28,24 +33,27 @@ Arena buildTerrainCasters(const std::filesystem::path& root,Location here,float 
     }
     if(files.empty()){
         logf("STATICSUN terrain cache refused map=%s tiles=0 reason=terrain tiles unavailable",here.map.c_str());
-        return Arena{};
+        return refused(false);
     }
     WorldScene scene;
     std::string error;
-    NorthlightCasterCoverage::Atlas coverage(ArenaBudget);
+    NorthlightCasterCoverage::Atlas coverage(arenaLimit);
     if(!loadDepthCasters(files,NorthlightFiles::pathUtf8(root/"models"),Vec3(center.x-reach,center.y-reach,-100000.f),
                             Vec3(center.x+reach,center.y+reach,center.z+reach),scene,error,1,
                             [](uint64_t bytes){return bytes<=ResidentBudget;},coverage.projection(),terrainFilter,chunkFilter)){
         logf("STATICSUN terrain cache refused map=%s tiles=%zu reason=%s",here.map.c_str(),files.size(),error.empty()?"geometry load failed":error.c_str());
-        Arena rejected;rejected.overBudget=coverage.overBudget||error==RegionGeometryLimit;return rejected;
+        return refused(coverage.overBudget||error==RegionGeometryLimit);
     }
     const float ground=NorthlightFlightShadow::ground(scene,center);
     float flight=flightReach;
     if(!flight&&std::isfinite(ground)&&center.z-ground>128.f)
         flight=NorthlightFlightShadow::terrainReach(NorthlightFlightShadow::coverage(center,ground,4096.f).radius);
-    auto result=packRasterCasters(here,scene,&coverage,reach,ArenaBudget,error);
-    if(result.words.empty())logf("STATICSUN terrain cache refused map=%s tiles=%zu reason=%s",here.map.c_str(),files.size(),error.c_str());
-    result.reach=reach;result.overBudget=result.overBudget&&result.words.empty();
+    auto result=packRasterCasters(here,scene,&coverage,reach,arenaLimit,error);
+    if(result.words.empty()){
+        logf("STATICSUN terrain cache refused map=%s tiles=%zu reason=%s",here.map.c_str(),files.size(),error.c_str());
+        return refused(result.overBudget);
+    }
+    result.reach=reach;result.overBudget=false;
     result.ground=ground;result.flight=flight;
     return result;
 }
@@ -70,14 +78,6 @@ const NorthlightRegionalShadow::Table& shadowRangeTable(){
     return table;
 }
 
-// Per device: the shared fallback state, and what the last SHADOWRANGE line said. Guarded by hostLock.
-struct TerrainReachMemo {
-    NorthlightTerrainReach::State reach;
-    std::string map;
-    uint32_t zone=~0u;
-    float logged=0.f;
-};
-std::unordered_map<Device*,TerrainReachMemo> terrainReachMemo;
 LayerZone terrainZone;
 
 std::shared_ptr<const DeviceArena> staticSunTerrainCasters(Device* dev,const nlvk::FrameState& frame){
@@ -86,23 +86,26 @@ std::shared_ptr<const DeviceArena> staticSunTerrainCasters(Device* dev,const nlv
     const Location here{frame.map,{frame.position[0],frame.position[1],frame.position[2]}};
     std::lock_guard<std::mutex> guard(hostLock);
     auto& state=dev->host.staticSunTerrain;
-    TerrainReachMemo* memo;
-    try {memo=&terrainReachMemo[dev];}catch(const std::bad_alloc&){return {};}
-    if(memo->map!=frame.map){memo->map=frame.map;memo->reach=NorthlightTerrainReach::State();memo->zone=~0u;memo->logged=0.f;}
+    auto& memo=dev->host.terrainReach;
+    if(memo.map!=frame.map){
+        memo.map=frame.map;++memo.generation;
+        memo.reach={};memo.zone=~0u;memo.logged=0.f;
+        state.retryAt=0;
+    }
     const auto now=GetTickCount64();
     const uint32_t tick=uint32_t(now);
     if(state.pending.valid()&&state.pending.wait_for(std::chrono::seconds(0))==std::future_status::ready){
+        const bool current=memo.pendingGeneration==memo.generation;
         try {
             auto source=state.pending.get();
-            const bool covered=terrainCasterCovers(source.location,here),over=source.overBudget;
-            const float used=source.reach;
-            adoptSunArena(dev,state,"terrain",here,now,std::move(source),covered);
-            // An extended reach the arena refused is rebuilt at the base reach at once.
-            if(over&&NorthlightTerrainReach::memoryRefused(memo->reach,used,tick)){
-                logf("SHADOWRANGE map=%s reach reduced from=%.0f to=%.0f reason=arena budget",here.map.c_str(),used,NorthlightTerrainReach::BaseReach);
-                state.retryAt=0;
+            // Stale refusals must neither lower the new region's reach nor postpone its first build.
+            if(current&&terrainCasterCovers(source.location,here)){
+                if(source.overBudget&&NorthlightTerrainReach::memoryRefused(memo.reach,source.reach,tick)){
+                    logf("SHADOWRANGE map=%s reach reduced from=%.0f to=%.0f reason=terrain memory budget",here.map.c_str(),source.reach,NorthlightTerrainReach::BaseReach);
+                    state.retryAt=0;
+                }else adoptSunArena(dev,state,"terrain",here,now,std::move(source),true);
             }
-        }catch(const std::exception&){state.retryAt=now+3000;}
+        }catch(const std::exception&){if(current&&terrainCasterCovers(state.pendingKey,here))state.retryAt=now+3000;}
     }
     bool wait=false;
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
@@ -112,7 +115,9 @@ std::shared_ptr<const DeviceArena> staticSunTerrainCasters(Device* dev,const nlv
     const auto root=std::filesystem::path(layerDir).parent_path()/"world-cache";
     const uint32_t zone=terrainZone.at(settingsRoot(),frame.map,here.eye.x,here.eye.y,wait);
     const float profile=nlvk::terrainProfileReach(shadowRangeTable(),frame.map,zone);
-    const float wanted=nlvk::terrainWantedReach(memo->reach,profile,state.flight,tick);
+    const bool covered=state.active&&terrainCasterCovers(state.active->location,here);
+    const float flight=covered?state.flight:0.f;
+    const float wanted=nlvk::terrainWantedReach(memo.reach,profile,flight,tick);
     const auto delta=state.active?here.eye-state.active->location.eye:NorthlightGI::Vec3{};
     const bool warm=!state.active||state.active->location.map!=here.map||
         std::abs(delta.x)>160.f||std::abs(delta.y)>160.f||std::abs(delta.z)>96.f||wanted>state.reach;
@@ -120,14 +125,14 @@ std::shared_ptr<const DeviceArena> staticSunTerrainCasters(Device* dev,const nlv
         try {
             const auto snap=[](float value){return std::round(value/128.f)*128.f;};
             const Location key{frame.map,{snap(here.eye.x),snap(here.eye.y),snap(here.eye.z)}};
-            if(zone!=memo->zone||wanted!=memo->logged){
-                logf("SHADOWRANGE map=%s zone=%u reach=%.0f profile=%.0f flight=%.0f",frame.map,zone,wanted,profile,state.flight);
-                memo->zone=zone;memo->logged=wanted;
+            if(zone!=memo.zone||wanted!=memo.logged){
+                logf("SHADOWRANGE map=%s zone=%u reach=%.0f profile=%.0f flight=%.0f",frame.map,zone,wanted,profile,flight);
+                memo.zone=zone;memo.logged=wanted;
             }
-            const float flight=state.flight;
-            state.requested=wanted;
-            state.pending=std::async(std::launch::async,[root,key,wanted,flight]{return buildTerrainCasters(root,key,wanted,flight);});
+            state.requested=wanted;state.pendingKey=key;memo.pendingGeneration=memo.generation;
+            const auto limit=std::min<uint64_t>(ArenaBudget,dev->host.staticMirror.maxRange);
+            state.pending=std::async(std::launch::async,[root,key,wanted,flight,limit]{return buildTerrainCasters(root,key,wanted,flight,limit);});
         }catch(const std::exception&){state.retryAt=now+3000;}
     }
-    return state.active&&terrainCasterCovers(state.active->location,here)?state.active:nullptr;
+    return covered?state.active:nullptr;
 }

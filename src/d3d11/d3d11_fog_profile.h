@@ -39,15 +39,14 @@ struct FogGpuProfile {
             if (sample.pending) {
                 constexpr auto flags=D3D11_ASYNC_GETDATA_DONOTFLUSH;
                 D3D11_QUERY_DATA_TIMESTAMP_DISJOINT clocks{};
-                if (ctx->GetData(sample.disjoint.Get(),&clocks,sizeof clocks,flags)!=S_OK) continue;
+                auto status=ctx->GetData(sample.disjoint.Get(),&clocks,sizeof clocks,flags);
                 UINT64 stamp[Count]{};
-                bool ready=true;
-                for (unsigned i=0;i<Count;++i)
-                    if ((sample.mask&(1u<<i)) &&
-                        ctx->GetData(sample.stamp[i].Get(),&stamp[i],sizeof stamp[i],flags)!=S_OK) ready=false;
-                if (!ready) continue;
+                for (unsigned i=0;status==S_OK && i<Count;++i)
+                    if (sample.mask&(1u<<i))
+                        status=ctx->GetData(sample.stamp[i].Get(),&stamp[i],sizeof stamp[i],flags);
+                if (status==S_FALSE) continue;
                 sample.pending=false;
-                if ((sample.mask&marchMask)==marchMask && !clocks.Disjoint && clocks.Frequency &&
+                if (status==S_OK && (sample.mask&marchMask)==marchMask && !clocks.Disjoint && clocks.Frequency &&
                     stamp[MarchEnd]>stamp[MarchBegin]) {
                     const double marchMs=1000.0*(stamp[MarchEnd]-stamp[MarchBegin])/clocks.Frequency;
                     const double lampMs=(sample.mask&lampMask)==lampMask && stamp[LampEnd]>stamp[LampBegin]?

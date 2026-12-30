@@ -245,11 +245,12 @@ def probe(name):
             ctypes.WinDLL('vulkan-1.dll')
         except OSError:
             return 'The Vulkan loader (vulkan-1.dll) is not installed'
-    if name in ('vulkan', 'vulkan-headers'):
+    if name in ('vulkan', 'vulkan-headers', 'glslang'):
         import build_vulkan_layer
         try:
-            build_vulkan_layer.headers(None)
-            if name == 'vulkan':
+            if name in ('vulkan', 'vulkan-headers'):
+                build_vulkan_layer.headers(None)
+            if name in ('vulkan', 'glslang'):
                 build_vulkan_layer.glslang(None)
         except SystemExit as e:
             return str(e)

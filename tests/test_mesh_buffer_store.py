@@ -11,22 +11,30 @@ import subprocess
 import tempfile
 
 HERE = Path(__file__).resolve().parent
+out=fp.output_dir();out.mkdir(parents=True,exist_ok=True)
+w = source_text(fp.src('world_renderer.h'))
+# Compile the actual metadata preparation and retirement gate with counted CPU
+# metadata and mock COM releases. No Direct3D device is involved.
+start=w.index('traceUpload("commit-enter");',w.index('bool commitStagedMesh('))
+end=w.index('size_t elidedAtCommit=',start)
+(out/'mesh_commit_gate.inl').write_text(w[start:end],encoding='utf-8')
+orphan=w.index('template<class Pending,class Active> static bool pendingOrphaned(')
+(out/'mesh_commit_orphan.inl').write_text(w[orphan:w.index('\n',orphan)],encoding='utf-8')
 if sys.platform == 'win32':
-    out=fp.output_dir();out.mkdir(parents=True,exist_ok=True);binary=out/'mesh-buffer-store.exe'
-    subprocess.run([str(fp.zig()),'c++','-target','x86-windows-gnu','-std=c++17','-O2','-UNDEBUG',*fp.test_include_flags(),str(HERE/'test_mesh_buffer_store.cpp'),'-o',str(binary)],env=fp.zig_env(),check=True)
+    binary=out/'mesh-buffer-store.exe'
+    subprocess.run([str(fp.zig()),'c++','-target','x86-windows-gnu','-std=c++17','-O2','-UNDEBUG','-I',str(out),*fp.test_include_flags(),str(HERE/'test_mesh_buffer_store.cpp'),'-o',str(binary)],env=fp.zig_env(),check=True)
     subprocess.run([str(binary)],check=True)
 else:
     with tempfile.TemporaryDirectory(prefix='mesh-buffer-store-') as temp:
         binary = Path(temp) / 'test'
         subprocess.run(['clang++', '-std=c++17', '-Wall', '-Wextra', '-Werror', '-UNDEBUG', '-O1', '-g', '-fsanitize=address,undefined', '-fno-sanitize-recover=all',
-                        *fp.test_include_flags(), str(HERE / 'test_mesh_buffer_store.cpp'), '-o', str(binary)], check=True)
+                        '-I',str(out),*fp.test_include_flags(), str(HERE / 'test_mesh_buffer_store.cpp'), '-o', str(binary)], check=True)
         result = subprocess.run([str(binary)], text=True, capture_output=True)
         print(result.stdout + result.stderr, end='')
         result.check_returncode()
 
 # Source wiring (world_renderer.h): the store replaces meshPool[2]; an active buffer is never written; claims are cancelled on every
 # path that drops a pending staging; only the missed pages are uploaded and admitted.
-w = source_text(fp.src('world_renderer.h'))
 for gone in ('meshPool[', 'activeMesh', 'stagingSlot', 'vbCapacity=0,ibCapacity=0;};'):
     assert gone not in w, gone
 assert 'NorthlightMeshBufferStore::Store& meshStore=gpuScene->meshPages.store;' in w

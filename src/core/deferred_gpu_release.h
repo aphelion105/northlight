@@ -13,9 +13,12 @@ template<class T> class DeferredRelease {
 public:
     static constexpr size_t MaxBytes=64u<<20;
     ~DeferredRelease(){clear();}
+    bool canEnqueue(const std::vector<T*>& values,size_t bytes)const noexcept{
+        return values.empty()||(count_<batches_.size()&&bytes<=MaxBytes-bytes_);
+    }
     bool enqueue(std::vector<T*>& values,size_t bytes){
+        if(!canEnqueue(values,bytes))return false;
         if(values.empty())return true;
-        if(count_==batches_.size()||bytes>MaxBytes-bytes_)return false;
         auto& b=batches_[(head_+count_)%batches_.size()];
         b.values.swap(values);b.cursor=0;b.bytes=bytes;++count_;bytes_+=bytes;return true;
     }

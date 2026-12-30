@@ -331,13 +331,86 @@ class ProjectHarness(unittest.TestCase):
         with mock.patch.object(build_vulkan_layer, 'headers', side_effect=SystemExit('Vulkan headers not found')), \
                 mock.patch.object(build_vulkan_layer, 'glslang', side_effect=AssertionError('shader compiler probed')):
             self.assertEqual(REAL_PROBE('vulkan-headers'), 'Vulkan headers not found')
-        with mock.patch.object(build_vulkan_layer, 'headers', return_value=self.root) as headers:
+        with mock.patch.object(build_vulkan_layer, 'headers', return_value=self.root) as headers, \
+                mock.patch.object(build_vulkan_layer, 'glslang', return_value=self.root / 'glslang') as compiler, \
+                mock.patch('ctypes.WinDLL', create=True, side_effect=OSError('no Vulkan loader')) as loader:
             self.assertIsNone(REAL_PROBE('vulkan-headers'))
+            compiler.assert_not_called()
+            self.assertIsNone(REAL_PROBE('glslang'))
+            loader.assert_not_called()
             headers.assert_called_once_with(None)
+            compiler.assert_called_once_with(None)
+            self.assertIsNotNone(REAL_PROBE('vulkan'))
         requires, _ = runner.tags(Path(__file__).with_name('test_vklayer_logic.py'))
-        self.assertEqual(requires, ['zig', 'vulkan-headers'])
+        self.assertEqual(requires, ['zig', 'vulkan-headers', 'glslang'])
         requires, _ = runner.tags(Path(__file__).with_name('test_vklayer_manifest.py'))
-        self.assertEqual(requires, ['zig', 'client', 'vulkan-headers'])
+        self.assertEqual(requires, ['zig', 'client', 'vulkan-headers', 'glslang'])
+        requires, _ = runner.tags(Path(__file__).with_name('test_vklayer_probe_worker.py'))
+        self.assertEqual(requires, ['zig', 'vulkan-headers'])
+
+    def test_missing_glslang_skips_only_shader_fixtures(self):
+        import build_vulkan_layer
+
+        self.test.write_text('# northlight-test: requires=vulkan-headers\n')
+        self.add_test('test_shader.py', '# northlight-test: requires=vulkan-headers,glslang\n')
+        self.probe.side_effect = REAL_PROBE
+        with mock.patch.object(build_vulkan_layer, 'headers', return_value=self.root), \
+                mock.patch.object(build_vulkan_layer, 'glslang', side_effect=SystemExit('glslang not found')):
+            self.assertEqual(self.invoke('--suite', 'source'), 0)
+        report = self.report()
+        self.assertEqual(report['requirements']['glslang'], 'glslang not found')
+        self.assertEqual(report['tests'][self.test.name]['status'], 'PASS')
+        self.assertEqual(report['tests']['test_shader.py']['status'], 'SKIP')
+        self.run.assert_called_once()
+
+    def test_vulkan_cache_separates_headers_from_shader_compiler(self):
+        import build_vulkan_layer
+
+        compiler = self.root / 'glslang'
+        compiler.write_bytes(b'first')
+        inputs = runner.result_cache.Inputs
+        with mock.patch.object(build_vulkan_layer, 'headers', return_value=self.source.parent), \
+                mock.patch.object(build_vulkan_layer, 'glslang', return_value=compiler):
+            before = inputs({})
+            headers = before.external('vulkan-headers')
+            shader = before.external('glslang')
+            compiler.write_bytes(b'second')
+            after = inputs({})
+            self.assertEqual(headers, after.external('vulkan-headers'))
+            self.assertNotEqual(shader, after.external('glslang'))
+
+    def test_vulkan_compiler_follows_the_build_host(self):
+        import build_vulkan_layer as layer
+
+        def tool(name):
+            path = self.root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.touch()
+            path.chmod(0o755)
+            return path
+
+        windows = tool('sdk/Bin/glslang.exe')
+        tool('tools/glslang-9/bin/glslang.exe')
+        sdk = tool('sdk/bin/glslangValidator')
+        local = tool('tools/glslang-2/bin/glslang')
+        native = tool('system/glslang')
+        header = tool('sdk/include/vulkan/vk_layer.h')
+        self.stack.enter_context(mock.patch.object(fp, 'tools', return_value=self.root / 'tools'))
+        self.stack.enter_context(mock.patch.dict(os.environ, VULKAN_SDK=str(self.root / 'sdk')))
+        self.stack.enter_context(mock.patch.object(layer.shutil, 'which', return_value=str(native)))
+        with mock.patch.object(sys, 'platform', 'win32'):
+            self.assertEqual(layer.glslang(None), windows)
+        with mock.patch.object(sys, 'platform', 'linux'):
+            self.assertEqual(layer.glslang(None), sdk)
+            self.assertEqual(layer.headers(None), header.parents[1])
+            self.assertEqual(layer.glslang(local), local)
+            sdk.unlink()
+            self.assertEqual(layer.glslang(None), local)
+            local.unlink()
+            self.assertEqual(layer.glslang(None), native)
+            with mock.patch.object(layer.shutil, 'which', return_value=None):
+                with self.assertRaisesRegex(SystemExit, 'glslang not found'):
+                    layer.glslang(None)
 
     def test_longest_previous_tests_start_first_and_durations_are_recorded(self):
         self.add_test('test_other.py');started=[]

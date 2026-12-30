@@ -15,32 +15,47 @@ bool skyCloudVolumeInputs(Device* dev,VkCommandBuffer cb,const HostFrame& frame,
     float gathered=0;
     {
         std::lock_guard<std::mutex> guard(hostLock);
-        if(!volume.requested){
-            volume.requested=true;
-            try {
-                for(unsigned i=0;i<2;++i)volume.generation[i]=std::async(std::launch::async,[i,size=sizes[i]]{
-                    SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_BELOW_NORMAL);
-                    return CloudNoise::VolumeLevels(size,i==0);
-                });
-            } catch(const std::exception&){return false;}
-#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
-            for(auto& generation:volume.generation)generation.wait();
-#endif
-        }
         if(!volume.usable){
-            for(auto& generation:volume.generation)
-                if(!generation.valid()||generation.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return false;
-            try {
-                for(unsigned i=0;i<2;++i){
-                    const auto levels=volume.generation[i].get();
+            if(volume.retry.waiting(GetTickCount64()))return false;
+            // Start both jobs before polling. A partial failure must not
+            // replace a running future or recreate an uploaded texture.
+            for(unsigned i=0;i<2;++i){
+                auto& job=volume.generation[i];
+                if(volume.textures[i].usable||job.valid())continue;
+                try {
+                    job=std::async(std::launch::async,[i,size=sizes[i]]{
+                        SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_BELOW_NORMAL);
+                        return CloudNoise::VolumeLevels(size,i==0);
+                    }).share();
+                } catch(const std::exception&){volume.retry.fail(GetTickCount64());return false;}
+            }
+            for(unsigned i=0;i<2;++i){
+                auto& texture=volume.textures[i];
+                if(texture.usable)continue;
+                auto& job=volume.generation[i];
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+                job.wait();
+#endif
+                if(job.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return false;
+                bool baked=false;
+                try {
+                    const auto& levels=job.get();
+                    baked=true;
                     const uint8_t* pixels[7]{};
                     for(size_t mip=0;mip<levels.size();++mip)pixels[mip]=levels[mip].data();
                     const auto size=uint32_t(sizes[i]);
-                    if(!hostCreateImmutable(dev,volume.textures[i],pixels,uint32_t(levels.size()),size,size,size,
-                                            VK_FORMAT_R8G8B8A8_UNORM,4,true))return false;
+                    if(!hostCreateImmutable(dev,texture,pixels,uint32_t(levels.size()),size,size,size,
+                                            VK_FORMAT_R8G8B8A8_UNORM,4,true)){
+                        volume.retry.fail(GetTickCount64());return false; // Keep the CPU levels for the retry.
+                    }
+                } catch(const std::exception&){
+                    if(baked)hostFreeImmutable(dev,texture);
+                    else job={}; // Only a failed bake requires another worker.
+                    volume.retry.fail(GetTickCount64());return false;
                 }
-                volume.usable=true;
-            } catch(const std::exception&){return false;}
+                job={};
+            }
+            volume.usable=true;
         }
         gathered=volume.weather.update(state.cloudWeather,state.map);
     }

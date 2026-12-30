@@ -22,8 +22,8 @@ bool rejectEarlySpellFog(Device* dev,unsigned bit,const char* reason){
     return false;
 }
 
-// Records the spell-fog curve for a world pass and publishes it to the consumer leases. With a resume pass it splits the
-// open pass (ends it, records, resumes it with LOAD); with none it records before the pass begins. False: nothing recorded.
+// For a secondary batch, report whether the open pass was split and resumed with LOAD.
+// Before an inline pass, report whether its primary received a fresh curve.
 bool recordEarlySpellFog(Device* dev,VkCommandBuffer cb,const OpenPass& pass,VkRenderPass resume){
     auto reject=[&](unsigned bit,const char* reason){return rejectEarlySpellFog(dev,bit,reason);};
     nlvk::AoSettings settings;
@@ -99,6 +99,7 @@ bool recordEarlySpellFog(Device* dev,VkCommandBuffer cb,const OpenPass& pass,VkR
         std::lock_guard<std::mutex> guard(hostLock);
         hostBeginFrame(dev,cb);
     }
+    bool published=false;
     const auto field=terrain?uploadFogTerrain(dev,cb,*frame,*terrain):VK_NULL_HANDLE;
     if(wantsNoise&&fixture)noise=hostAtmosphereNoise(dev,cb);
     if((!terrain||field)&&(!wantsNoise||noise.view)){
@@ -117,15 +118,17 @@ bool recordEarlySpellFog(Device* dev,VkCommandBuffer cb,const OpenPass& pass,VkR
         curve.rows=rows;curve.rowCount=std::size(rows);
         curve.textures[13]={field};curve.textures[14]=noise;
         if(const auto* completed=recordSpellFogCurve(dev,cb,*frame,curve,bool(field),bool(noise.view),state,true,regional))
-            spellConsumerPublish(dev,cb,pass,*completed);
+            published=spellConsumerPublish(dev,cb,pass,*completed);
     }else reject(11,"curve input allocation failed");
 
     if(resume){
         VkRenderPassBeginInfo info{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
         info.renderPass=resume;info.framebuffer=pass.fb;info.renderArea=pass.area;
         dev->CmdBeginRenderPass(cb,&info,VK_SUBPASS_CONTENTS_SECONDARY_COMMAND_BUFFERS);
+        return true;
     }
-    return true;
+    // A previous inline pass may have written this slot. Only a fresh copy authorizes folding.
+    return published;
 }
 
 bool splitEarlySpellFog(Device* dev,VkCommandBuffer cb,const OpenPass& pass,uint32_t count){

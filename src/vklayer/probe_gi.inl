@@ -23,7 +23,7 @@ struct Worker {
     NorthlightGI::CoarseProbeLayer coarse;
     NorthlightGI::Lighting lastLight;
     NorthlightGI::PreparedLighting prepared;
-    bool haveLight=false;
+    unsigned preparedRays=0;   // zero until the geometry, lighting and solve caches agree
     uint64_t generation=0;
     NorthlightGI::DetailProbeLayer detail;
     std::unique_ptr<NorthlightGI::SolvePool> pool;
@@ -37,9 +37,8 @@ struct Worker {
 };
 
 // The .fg3 crop around the request's geometry centre (radius 288*GIChunkRadius, +-320 z). False when the centre tile is missing.
-bool loadGeometry(Worker& w,const nlvk::ProbeGi::Request& request,std::atomic<bool>& stop,bool& changed){
+bool loadGeometry(Worker& w,const nlvk::ProbeGi::Request& request,std::atomic<bool>& stop){
     using namespace NorthlightGI;
-    changed=false;
     const auto offset=request.geometryCentre-w.geometrySource.geometryCentre;
     if(w.haveGeometry&&w.geometrySource.map==request.map&&w.geometrySource.fast==request.fast&&
        w.geometrySource.radius==request.radius&&dot(offset,offset)<GeometryReuse*GeometryReuse)return true;
@@ -62,10 +61,14 @@ bool loadGeometry(Worker& w,const nlvk::ProbeGi::Request& request,std::atomic<bo
     NorthlightJobs::GeometrySahScope lanes(request.geometryBuildLanes);
     if(!centre||!w.cache.build(files,NorthlightFiles::pathUtf8(root/"models"),request.map,low,high,geometry,error,admit,
                                request.fast,w.sources.provider(),revision)||geometry.scene().triangles.empty())return false;
-    w.geometry=std::move(geometry);
+    // A retry can reuse the new geometry even if preparing its lighting throws.
+    // Invalidate the old solve before publishing the replacement crop.
+    w.haveGeometry=false;
+    w.preparedRays=0;
+    w.relight.reset();w.visibility.reset();
     w.geometrySource=request;
+    w.geometry=std::move(geometry);
     w.haveGeometry=true;
-    changed=true;
     return true;
 }
 
@@ -77,8 +80,7 @@ bool solve(nlvk::ProbeGi& gi,Worker& w,const nlvk::ProbeGi::Request& r,std::atom
         return gi.stopping||(gi.pending&&!gi.request.sameSolve(r));
     };
     const auto started=GetTickCount64();
-    bool geometryChanged=false;
-    if(!loadGeometry(w,r,stop,geometryChanged)){
+    if(!loadGeometry(w,r,stop)){
         if(w.missingMap!=r.map){w.missingMap=r.map;logf("LOCALPROBEGI geometry missing map=%s",r.map.c_str());}
         return false;
     }
@@ -91,16 +93,20 @@ bool solve(nlvk::ProbeGi& gi,Worker& w,const nlvk::ProbeGi::Request& r,std::atom
     const auto actorScene=[&]{return w.actorBvh?&w.actorBvh->scene():nullptr;};
     // Another actor set: its box BVH is built here, on the solver thread; a pose-only change keeps the static generation.
     if(r.actorHash!=w.actorHash){
-        w.actorBvh.reset();
+        std::shared_ptr<BVH> next;
         if(!r.actors.empty()){
-            auto next=std::make_shared<BVH>();
+            next=std::make_shared<BVH>();
             std::string error;
-            if(next->buildActor(nlvk::actorBoxScene(r.actors),error,r.fast,w.pool.get()))w.actorBvh=next;
-            else logf("LOCALPROBEGI actor BVH rejected: %s",error.c_str());
+            if(!next->buildActor(nlvk::actorBoxScene(r.actors),error,r.fast,w.pool.get())){
+                logf("LOCALPROBEGI actor BVH rejected: %s",error.c_str());
+                return false;   // keep the previous actor key and let the worker retry
+            }
         }
+        try{w.dynamic.observe(next?&next->scene():nullptr);}
+        catch(const std::bad_alloc&){w.preparedRays=0;throw;}   // rebuild partially changed bounds on retry
         if((w.actorHash!=0)!=!r.actors.empty())logf("LOCALPROBEGI actors map=%s count=%u",r.map.c_str(),unsigned(r.actors.size()));   // none <-> some
+        w.actorBvh=std::move(next);
         w.actorHash=r.actorHash;
-        w.dynamic.observe(actorScene());
     }
 
     Lighting light;
@@ -112,26 +118,25 @@ bool solve(nlvk::ProbeGi& gi,Worker& w,const nlvk::ProbeGi::Request& r,std::atom
     const float eye[]={r.geometryCentre.x,r.geometryCentre.y,r.geometryCentre.z};
     if(w.lights&&w.lights->loadLights(r.map,eye,NorthlightLocalLights::BounceRadius,raw))
         NorthlightLocalLights::appendBounce(raw,light.points);
-    if(geometryChanged||!w.haveLight||!sameStaticLighting(w.lastLight,light)){
-        if(geometryChanged){w.relight.reset();w.visibility.reset();}
+    if(!w.preparedRays||w.preparedRays!=r.rays||!sameStaticLighting(w.lastLight,light)){
+        w.preparedRays=0;
         w.probeCache.clear();
-        w.lastLight=light;w.haveLight=true;
         if(!light.points.empty())logf("LOCALPROBEGI catalogue bounce map=%s points=%u",r.map.c_str(),unsigned(light.points.size()));
         w.prepared=prepareLighting(light);
+        if(!w.prepared.valid())return false;
         w.relight.configure(w.prepared,r.rays);
-        ++w.generation;
         w.fallback.clear();
         w.dynamic.reset(actorScene());   // every correction is stale under new geometry or lighting
-        uint64_t heldNs=0;
-        {
-            std::lock_guard<std::mutex> lock(gi.mutex);   // display continuity only; never solver input
-            const auto copyStart=nlvk::FramePacing::nowNs();
-            if(gi.published&&gi.published->map==r.map)w.fallback=gi.published->atlas;
-            heldNs=nlvk::FramePacing::nowNs()-copyStart;
-        }
-        if(heldNs>=1000000&&NorthlightDiagnostics::enabled())logf("LOCALPROBEGI fallback copy held the render thread's lock for %.2f ms",double(heldNs)/1e6);
+        // A single worker owns publication. Pin the immutable source under
+        // the render mutex, then copy only the fine layer outside it. Keeping
+        // the entire snapshot would retain its coarse and detail resources.
+        std::shared_ptr<const nlvk::ProbeGi::Snapshot> previous;
+        {std::lock_guard<std::mutex> lock(gi.mutex);previous=gi.published;}
+        if(previous&&previous->map==r.map)w.fallback=previous->atlas;
+        w.lastLight=std::move(light);
+        w.preparedRays=r.rays;
+        ++w.generation;
     }
-    if(!w.prepared.valid())return false;
     const auto origin=probeWindowOrigin(r.centre);
     unsigned validCount=0;
     // The static atlas with the dynamic correction applied by the last completed `apply`; empty until then.
@@ -152,10 +157,17 @@ bool solve(nlvk::ProbeGi& gi,Worker& w,const nlvk::ProbeGi::Request& r,std::atom
         // One solver publishes. Keep the comparison outside the render thread's lock.
         std::shared_ptr<const nlvk::ProbeGi::Snapshot> prior;
         uint64_t base=0;
-        {std::lock_guard<std::mutex> lock(gi.mutex);prior=gi.published;base=gi.serial;}
+        {
+            std::lock_guard<std::mutex> lock(gi.mutex);
+            if(gi.stopping||(gi.pending&&gi.request.map!=r.map))return;
+            prior=gi.published;base=gi.serial;
+        }
         if(prior)snapshot->delta.compare(base,prior->map,prior->atlas,prior->coarse.get(),
                                          snapshot->map,snapshot->atlas,snapshot->coarse.get());
         std::lock_guard<std::mutex> lock(gi.mutex);
+        // Same-map partial publications keep movement responsive, but a
+        // cancelled world must never replace a newer world's display bank.
+        if(gi.stopping||base!=gi.serial||(gi.pending&&gi.request.map!=r.map))return;
         gi.published=std::move(snapshot);++gi.serial;
     };
     StaticProbeSolve<decltype(w.relight)> solveStatic{w.relight,w.visibility,w.geometry,w.prepared,r.rays};
@@ -194,22 +206,29 @@ bool solve(nlvk::ProbeGi& gi,Worker& w,const nlvk::ProbeGi::Request& r,std::atom
 
 void run(nlvk::ProbeGi* gi,std::filesystem::path cacheRoot,std::atomic<bool>* stop){
     SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_BELOW_NORMAL);
-    Worker worker;
-    worker.cacheRoot=cacheRoot;
-    worker.lights=std::make_unique<NorthlightLocalLights::Cache>(NorthlightFiles::pathUtf8(cacheRoot/"lights"));
+    std::unique_ptr<Worker> worker;
     for(;;){
         nlvk::ProbeGi::Request request;
         {
             std::unique_lock<std::mutex> lock(gi->mutex);
             gi->wake.wait(lock,[&]{return gi->stopping||gi->pending;});
             if(gi->stopping){stop->store(true);return;}
-            request=gi->request;gi->pending=false;
+            request=std::move(gi->request);gi->pending=false;
+            gi->solving.store(true,std::memory_order_relaxed);
         }
         bool ok=false;
-        gi->solving.store(true,std::memory_order_relaxed);
         const auto solveStart=nlvk::FramePacing::nowNs();
-        try{ok=solve(*gi,worker,request,*stop);}
-        catch(const std::exception& error){logf("LOCALPROBEGI solve failed: %s",error.what());}
+        try{
+            // Worker construction reserves both solve caches. A failed
+            // allocation follows the same interruptible retry as a solve.
+            if(!worker){
+                auto next=std::make_unique<Worker>();
+                next->cacheRoot=cacheRoot;
+                next->lights=std::make_unique<NorthlightLocalLights::Cache>(NorthlightFiles::pathUtf8(cacheRoot/"lights"));
+                worker=std::move(next);
+            }
+            ok=solve(*gi,*worker,request,*stop);
+        }catch(const std::exception& error){logf("LOCALPROBEGI solve failed: %s",error.what());}
         gi->solving.store(false,std::memory_order_relaxed);
         if(NorthlightDiagnostics::enabled())logf("LOCALPROBEGI solve %s in %.1f ms map=%s threads=%u",ok?"finished":"needs retry",double(nlvk::FramePacing::nowNs()-solveStart)/1e6,
              request.map.c_str(),request.threads);
@@ -221,7 +240,7 @@ void run(nlvk::ProbeGi* gi,std::filesystem::path cacheRoot,std::atomic<bool>* st
         if(const char* ms=getenv("NORTHLIGHT_TEST_PROBE_RETRY_MS"))retryWait=std::chrono::milliseconds(std::strtoull(ms,nullptr,10));
 #endif
         if(gi->wake.wait_for(lock,retryWait,[&]{return gi->stopping||gi->pending;}))continue;
-        gi->request=request;gi->pending=true;
+        gi->request=std::move(request);gi->pending=true;
     }
 }
 }   // namespace probegi
@@ -234,14 +253,14 @@ void probeGiRequest(Device* dev,const nlvk::FrameState& state,const nlvk::AoSett
     const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Gi);
     using namespace probegi;
     auto& gi=dev->probeGi;
-    if(!NorthlightLocalLights::safeMap(state.map))return;
+    nlvk::ProbeGi::Request request;
+    try{request.map=state.map;}catch(const std::bad_alloc&){return;}
+    if(!NorthlightLocalLights::safeMap(request.map))return;
     // GIDistance fixes the grid for the process (D3D9: the first renderer's value); a later change needs a restart.
     static NorthlightQuality::Settings quality;
     static const unsigned grid=[&]{quality.giDistance=settings.gi.distance;return NorthlightQuality::giProbeGrid(quality);}();
     static const bool configured=NorthlightGI::configureProbeLayout(NorthlightGI::probeLayoutFor(grid));
     if(!configured)return;
-    nlvk::ProbeGi::Request request;
-    request.map=state.map;
     request.camera=V(state.position[0],state.position[1],state.position[2]);
     const auto centre=NorthlightGI::probeCentre(request.camera.x,request.camera.y,request.camera.z,state.inverseView[8],state.inverseView[9],
                                                  state.handedness(),settings.gi.ahead);
@@ -268,11 +287,13 @@ void probeGiRequest(Device* dev,const nlvk::FrameState& state,const nlvk::AoSett
     request.threads=std::max(1u,settings.gi.threads);
     request.geometryBuildLanes=settings.gi.geometryBuildLanes;
     request.radius=288.f*float(std::clamp(settings.gi.chunkRadius,1u,3u));
-    request.actors=actors;request.actorHash=nlvk::actorRootsHash(actors);
+    request.actorHash=nlvk::actorRootsHash(actors);
     std::lock_guard<std::mutex> lock(gi.mutex);
     if(!gi.thread.joinable()){
-        const auto root=std::filesystem::path(layerDir).parent_path()/"world-cache";
-        gi.thread=std::thread(probegi::run,&gi,root,&gi.stopFlag);
+        try{
+            const auto root=std::filesystem::path(layerDir).parent_path()/"world-cache";
+            gi.thread=std::thread(probegi::run,&gi,root,&gi.stopFlag);
+        }catch(const std::exception&){return;}   // No submission yet. Retry on the next request.
     }
     const bool solveInFlight=gi.pending||gi.solving.load(std::memory_order_relaxed);
     if(gi.haveSubmitted&&request.map==gi.submitted.map&&
@@ -282,8 +303,14 @@ void probeGiRequest(Device* dev,const nlvk::FrameState& state,const nlvk::AoSett
     }
     if(gi.haveSubmitted&&request.redundantAfter(gi.submitted,GeometryReuse))return;
     if(gi.haveSubmitted&&request.deferAnimatedAuroraAfter(gi.submitted,solveInFlight,GeometryReuse))return;
-    gi.submitted=request;gi.haveSubmitted=true;
-    gi.request=request;gi.pending=true;
+    // Admission compares the hash only. Copy the actor list once, only for
+    // an admitted solve, and commit both keys after all allocations succeed.
+    try{
+        auto work=request;
+        work.actors=actors;
+        gi.request=std::move(work);
+    }catch(const std::bad_alloc&){return;}
+    gi.submitted=std::move(request);gi.haveSubmitted=true;gi.pending=true;
     gi.wake.notify_one();
 }
 
@@ -295,288 +322,47 @@ std::shared_ptr<const nlvk::ProbeGi::Snapshot> probeGiLatest(Device* dev,const n
     return gi.published&&gi.published->map==state.map?gi.published:nullptr;
 }
 
-void probeGiPackWait(nlvk::ProbeGi& gi);
-
-void probeGiFree(Device* dev){
-    probeGiPackWait(dev->probeGi);
-    auto& a=dev->probeGi.atlas;
-    const auto vk=dev->handle;
-    const auto free=[&](nlvk::ProbeGi::Image& image){
-        if(image.view)dev->DestroyImageView(vk,image.view,nullptr);
-        if(image.image)dev->DestroyImage(vk,image.image,nullptr);
-        if(image.memory)dev->FreeMemory(vk,image.memory,nullptr);
-        if(image.mapped)dev->UnmapMemory(vk,image.stagingMemory);
-        if(image.staging)dev->DestroyBuffer(vk,image.staging,nullptr);
-        if(image.stagingMemory)dev->FreeMemory(vk,image.stagingMemory,nullptr);
-        image=nlvk::ProbeGi::Image{};
-    };
-    for(auto& image:a.channel)free(image);
-    free(a.previous);free(a.local);free(a.detail);a.detailAvailable=a.detailReady=false;a.uploadedDetail.reset();
-    if(a.uploaded)dev->DestroyEvent(vk,a.uploaded,nullptr);
-    for(VkEvent ev:a.retiredEvents)if(ev)dev->DestroyEvent(vk,ev,nullptr);
-    a.retiredEvents.clear();
-    a.uploaded=VK_NULL_HANDLE;a.uploadPending=false;a.ready=false;a.n=0;
-}
-
 bool probeGiImage(Device* dev,nlvk::ProbeGi::Image& image,uint32_t width,uint32_t height,VkFormat format,uint32_t texelBytes){
     const auto vk=dev->handle;
     HostTarget target;
-    if(!hostImage(dev,width,height,format,target,VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT)){hostFreeImage(dev,target);return false;}
-    image.image=target.image;image.memory=target.memory;image.view=target.view;
-    image.width=width;image.height=height;image.format=format;image.bytes=VkDeviceSize(width)*height*texelBytes;
+    if(!hostImage(dev,width,height,format,target,VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT))return false;
+    // Failed calls can overwrite their outputs. Publish only a mapped pair, even for optional detail.
+    VkBuffer staging;
     VkBufferCreateInfo buffer{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-    buffer.usage=VK_BUFFER_USAGE_TRANSFER_SRC_BIT;buffer.size=image.bytes;
-    if(dev->CreateBuffer(vk,&buffer,nullptr,&image.staging)!=VK_SUCCESS)return false;
+    buffer.usage=VK_BUFFER_USAGE_TRANSFER_SRC_BIT;buffer.size=VkDeviceSize(width)*height*texelBytes;
+    if(dev->CreateBuffer(vk,&buffer,nullptr,&staging)!=VK_SUCCESS){
+        hostFreeImage(dev,target);return false;
+    }
     VkMemoryRequirements requirements{};
-    dev->GetBufferMemoryRequirements(vk,image.staging,&requirements);
+    dev->GetBufferMemoryRequirements(vk,staging,&requirements);
+    VkDeviceMemory stagingMemory;
     VkMemoryAllocateInfo memory{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
     memory.allocationSize=requirements.size;
     memory.memoryTypeIndex=deviceMemoryType(dev,requirements.memoryTypeBits,VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+    if(memory.memoryTypeIndex==~0u||dev->AllocateMemory(vk,&memory,nullptr,&stagingMemory)!=VK_SUCCESS){
+        dev->DestroyBuffer(vk,staging,nullptr);hostFreeImage(dev,target);return false;
+    }
     void* mapped=nullptr;
-    if(memory.memoryTypeIndex==~0u||dev->AllocateMemory(vk,&memory,nullptr,&image.stagingMemory)!=VK_SUCCESS||
-       dev->BindBufferMemory(vk,image.staging,image.stagingMemory,0)!=VK_SUCCESS||
-       dev->MapMemory(vk,image.stagingMemory,0,image.bytes,0,&mapped)!=VK_SUCCESS)return false;
-    image.mapped=static_cast<uint8_t*>(mapped);
-    std::memset(image.mapped,0,size_t(image.bytes));
+    if(dev->BindBufferMemory(vk,staging,stagingMemory,0)!=VK_SUCCESS||
+       dev->MapMemory(vk,stagingMemory,0,buffer.size,0,&mapped)!=VK_SUCCESS){
+        dev->DestroyBuffer(vk,staging,nullptr);dev->FreeMemory(vk,stagingMemory,nullptr);
+        hostFreeImage(dev,target);return false;
+    }
+    std::memset(mapped,0,size_t(buffer.size));
+    image.image=target.image;image.memory=target.memory;image.view=target.view;
+    image.width=width;image.height=height;image.format=format;image.bytes=buffer.size;
+    image.staging=staging;image.stagingMemory=stagingMemory;image.mapped=static_cast<uint8_t*>(mapped);
     return true;
 }
 
-// Waits for an in-flight pack job and drops its result (the atlas is about to be freed). Render thread.
-void probeGiPackWait(nlvk::ProbeGi& gi){
-    auto& pack=gi.pack;
-    if(!pack.inFlight)return;
-    std::unique_lock<std::mutex> lock(pack.mutex);
-    pack.finished.wait(lock,[&]{return pack.done;});
-    pack.done=false;pack.inFlight=false;
-    pack.result=nlvk::ProbeGi::Packed{};
+inline std::thread probeGiPackThread(void (*run)(nlvk::ProbeGi*),nlvk::ProbeGi* gi){
+    return std::thread([run,gi]{
+        SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_BELOW_NORMAL);
+        run(gi);
+    });
 }
 
-// The CPU half of an upload: picks the texels (a patch of the changed probes, else the whole grid) and writes them to the staging
-// buffers. No Vulkan calls: it runs on the pack thread, which owns the atlas state while the job is in flight.
-void probeGiPack(nlvk::ProbeGi& gi,nlvk::ProbeGi::Packed& job){
-    using namespace NorthlightGI;
-    using GI=nlvk::ProbeGi;
-    using Atlas=GI::Atlas;
-    auto& a=gi.atlas;
-    const auto& snapshot=*job.snapshot;
-    const float now=job.now;
-    const unsigned n=probeLayout().atlas;
-    job.outcome=GI::Packed::Outcome::Skipped;
-    const auto packStart=nlvk::FramePacing::nowNs();
-    const bool hadAtlas=a.ready,mapChanged=a.uploadedMap!=snapshot.map;
-    const std::string& map=snapshot.map;
-    const Atlas& fine=snapshot.atlas;
-    const auto& delta=snapshot.delta;
-    const bool patch=a.ready&&delta.matches(a.uploadedSerial)&&a.uploadedMap==map;
-    if(fine.size()!=probeLayout().atlasSize()||(snapshot.coarse&&snapshot.coarse->size()!=fine.size()))return;
-    job.changeDetail=a.detailAvailable&&snapshot.detail&&(!patch||!a.detailReady||a.uploadedDetail.lock()!=snapshot.detail);
-    if(patch&&delta.empty()&&!delta.visibility&&!job.changeDetail){
-        a.uploadedCoarse=snapshot.coarse;
-        job.outcome=GI::Packed::Outcome::Unchanged;
-        return;
-    }
-    const bool checkLocal=!patch||delta.visibility;
-    const Atlas empty(snapshot.coarse||!checkLocal?0:fine.size());
-    const Atlas& coarse=snapshot.coarse?*snapshot.coarse:empty;
-    if(checkLocal&&!a.localMirror.prepare(fine.size()+coarse.size()))return;
-
-    const bool sameCoarse=a.ready&&snapshot.coarse&&a.uploadedCoarse.lock()==snapshot.coarse&&a.uploadedMap==map&&
-        !a.coarseBlend.currentDirty()&&!a.coarseBlend.previousDirty();
-    a.activation.begin(map);a.coarseActivation.begin(map);a.blend.begin(map);a.coarseBlend.begin(map);
-    const NorthlightProbeUpload::Layer layers[]={{fine,a.blend,a.activation},{coarse,a.coarseBlend,a.coarseActivation}};
-    layers[0].publish(0,now,patch?&delta:nullptr);
-    if(!sameCoarse)layers[1].publish(1,now,patch?&delta:nullptr);
-    const bool current=a.blend.currentDirty()||a.coarseBlend.currentDirty();
-    const bool history=a.blend.previousDirty()||a.coarseBlend.previousDirty();
-    unsigned count=0;
-    using Rect=NorthlightProbeUpload::DirtyRect;
-    const auto schedule=[&](GI::Image& image,Rect area,unsigned stride){
-        if(!area.right)return;
-        job.images[count]=&image;
-        auto& copy=job.copies[count++];
-        copy.bufferOffset=(VkDeviceSize(area.top)*image.width+area.left)*stride;
-        copy.bufferRowLength=image.width;
-        copy.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};
-        copy.imageOffset={int32_t(area.left),int32_t(area.top),0};
-        copy.imageExtent={area.right-area.left,area.bottom-area.top,1};
-    };
-    for(unsigned i=0;i<=GI::Channels;++i){
-        if(patch&&!NorthlightProbeUpload::needsPatch(i,delta,current,history))continue;
-        auto& image=i==GI::Channels?a.previous:a.channel[i];
-        const size_t pitch=size_t(image.width)*16;
-        Rect area{image.width,image.height,0,0};
-        for(unsigned level=0;level<GI::Layers;++level){
-            if(!patch){
-                layers[level].pack(i,image.mapped+level*(image.height/GI::Layers)*pitch,pitch,n,now);
-                area={0,0,image.width,image.height};
-            }else layers[level].patch(i,level,n,now,delta,[&](unsigned x,unsigned y,const float* value){
-                std::memcpy(image.mapped+y*pitch+x*16,value,16);
-                area.include(x,y);
-            });
-        }
-        schedule(image,area,16);
-    }
-    if(checkLocal){
-        Rect area{};
-        if(a.localMirror.changed(fine,coarse))
-            area=a.localMirror.write(a.local.mapped,size_t(a.local.width)*8,n,fine,GI::Layers,coarse);
-        if(!patch)area={0,0,a.local.width,a.local.height};
-        schedule(a.local,area,8);
-    }
-    if(job.changeDetail){
-        std::memcpy(a.detail.mapped,snapshot.detail->pixels.data(),DetailProbeVolume::Bytes);
-        schedule(a.detail,{0,0,a.detail.width,a.detail.height},sizeof(DetailProbeVolume::Texel));
-    }
-    for(const auto& layer:layers)layer.complete();
-    a.uploadedCoarse=snapshot.coarse;a.uploadedMap=map;
-    {
-        const double packMs=double(nlvk::FramePacing::nowNs()-packStart)/1e6;
-        if((!patch||packMs>=1.0)&&NorthlightDiagnostics::enabled())
-            logf("LOCALPROBEGI upload %s in %.2f ms serial=%llu uploaded=%llu images=%u complete=%d%s",patch?"patch":"full repack",packMs,
-                 (unsigned long long)job.serial,(unsigned long long)a.uploadedSerial,count,int(snapshot.complete),
-                 patch?"":!hadAtlas?" (no atlas uploaded yet)":mapChanged?" (map changed)":" (patch base lost: serial gap)");
-    }
-    job.patch=patch;job.count=count;
-    job.outcome=count?GI::Packed::Outcome::Copy:GI::Packed::Outcome::Unchanged;
-}
-
-void probeGiPackLoop(nlvk::ProbeGi* gi){
-    SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_BELOW_NORMAL);
-    auto& pack=gi->pack;
-    for(;;){
-        nlvk::ProbeGi::Packed job;
-        {
-            std::unique_lock<std::mutex> lock(pack.mutex);
-            pack.wake.wait(lock,[&]{return pack.stopping||pack.queued;});
-            if(pack.stopping)return;
-            job=std::move(pack.job);pack.queued=false;
-        }
-        try{probeGiPack(*gi,job);}
-        catch(const std::exception& error){job.outcome=nlvk::ProbeGi::Packed::Outcome::Skipped;logf("LOCALPROBEGI pack failed: %s",error.what());}
-        {
-            std::lock_guard<std::mutex> lock(pack.mutex);
-            pack.result=std::move(job);pack.done=true;
-        }
-        pack.finished.notify_all();
-    }
-}
-
-// Allocates the atlas once (the layout is fixed) and, when the solver published something new, writes it to the staging buffers and
-// records the copies. True when the textures hold a published atlas that WorldGI and the lighting entries can sample.
-bool probeGiUpload(Device* dev,VkCommandBuffer cb,const std::shared_ptr<const nlvk::ProbeGi::Snapshot>& latest,uint64_t latestSerial,float now){
-    using namespace NorthlightGI;
-    using GI=nlvk::ProbeGi;
-    auto& pack=dev->probeGi.pack;
-    auto& a=dev->probeGi.atlas;
-    const unsigned n=probeLayout().atlas;
-    if(a.n&&a.n!=n)probeGiFree(dev);
-    if(!a.n){
-        bool ok=true;
-        for(unsigned i=0;ok&&i<GI::Channels;++i){const auto size=probeChannelSize(n,i,GI::Layers);ok=probeGiImage(dev,a.channel[i],size.width,size.height,VK_FORMAT_R32G32B32A32_SFLOAT,16);}
-        const auto previous=probePreviousSize(n,GI::Layers);
-        const auto local=LocalProbeVisibility::atlas(n,GI::Layers);
-        ok=ok&&probeGiImage(dev,a.previous,previous.width,previous.height,VK_FORMAT_R32G32B32A32_SFLOAT,16)&&
-              probeGiImage(dev,a.local,local.width,local.height,VK_FORMAT_R16G16B16A16_SFLOAT,8);
-        if(!ok){probeGiFree(dev);logf("LOCALPROBEGI atlas allocation failed n=%u",n);a.n=0;return false;}
-        a.detailAvailable=probeGiImage(dev,a.detail,DetailProbeVolume::Width,DetailProbeVolume::Height,
-                                        VK_FORMAT_R16G16B16A16_SFLOAT,sizeof(DetailProbeVolume::Texel));
-        a.n=n;a.ready=false;a.uploadedSerial=0;
-        a.blend.reset();a.coarseBlend.reset();a.activation.reset();a.coarseActivation.reset();a.localMirror.reset();
-        logf("LOCALPROBEGI atlas n=%u cascades=%u channels=%ux%u previous=%ux%u local=%ux%u",n,GI::Layers,
-             a.channel[0].width,a.channel[0].height,a.previous.width,a.previous.height,a.local.width,a.local.height);
-    }
-    for(auto it=a.retiredEvents.begin();it!=a.retiredEvents.end();){
-        if(dev->GetEventStatus(dev->handle,*it)==VK_EVENT_SET){dev->DestroyEvent(dev->handle,*it,nullptr);it=a.retiredEvents.erase(it);}
-        else ++it;
-    }
-    // A previous copy still reading the staging buffers must finish before they are rewritten.
-    if(a.uploadPending){
-        if(a.uploaded&&dev->GetEventStatus(dev->handle,a.uploaded)==VK_EVENT_SET){
-            dev->DestroyEvent(dev->handle,a.uploaded,nullptr);a.uploaded=VK_NULL_HANDLE;a.uploadPending=false;
-        }else if(unsigned(presents.load(std::memory_order_relaxed))-unsigned(a.pendingSince)>300){
-            if(a.uploaded)a.retiredEvents.push_back(a.uploaded);
-            a.uploaded=VK_NULL_HANDLE;a.uploadPending=false;a.ready=false;   // an abandoned recording cannot be a patch base
-        }else return a.ready;
-    }
-    GI::Packed job;
-    if(pack.inFlight){
-        bool finished=false;
-        {
-            std::lock_guard<std::mutex> lock(pack.mutex);
-            if(pack.done){job=std::move(pack.result);pack.done=false;finished=true;}
-        }
-        if(!finished)return a.ready;
-        pack.inFlight=false;
-    }else{
-        if(a.ready&&latestSerial==a.uploadedSerial)return true;
-        // Without a completion signal we cannot safely rewrite staging on the next publish.
-        const VkEventCreateInfo event{VK_STRUCTURE_TYPE_EVENT_CREATE_INFO};
-        if(dev->CreateEvent(dev->handle,&event,nullptr,&a.uploaded)!=VK_SUCCESS)return a.ready;
-        job.snapshot=latest;job.serial=latestSerial;job.now=now;
-#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
-        // Probes fade in over 0.45 s from their first upload; backdate the fixture upload instead of sleeping 550 ms.
-        if(const auto* scene=getenv("NORTHLIGHT_TEST_HAZE_SCENE");scene&&!std::strcmp(scene,"local-probe-gi")&&!dev->probeGi.faded){
-            dev->probeGi.faded=true;
-            job.now=now-0.55f;
-        }
-        probeGiPack(dev->probeGi,job);   // the fixture renders a handful of frames: pack inline so they see the upload
-#else
-        {
-            std::lock_guard<std::mutex> lock(pack.mutex);
-            pack.job=std::move(job);pack.queued=true;
-            if(!pack.thread.joinable())pack.thread=std::thread(probeGiPackLoop,&dev->probeGi);
-        }
-        pack.inFlight=true;
-        pack.wake.notify_one();
-        return a.ready;
-#endif
-    }
-    // A finished job: nothing to copy, or the copies of its staging writes.
-    const auto discard=[&]{dev->DestroyEvent(dev->handle,a.uploaded,nullptr);a.uploaded=VK_NULL_HANDLE;};
-    if(job.outcome==GI::Packed::Outcome::Skipped){discard();return a.ready;}
-    if(job.snapshot->map!=latest->map){discard();a.ready=false;return false;}
-    if(!job.snapshot->detail){a.detailReady=false;a.uploadedDetail.reset();}
-    if(job.outcome==GI::Packed::Outcome::Unchanged){
-        discard();
-        a.uploadedSerial=job.serial;a.origin=job.snapshot->origin;
-        return true;
-    }
-    const auto& snapshot=*job.snapshot;
-    const std::string& map=snapshot.map;
-    HostStage timing(dev,cb,"probe atlas upload",nlvk::Family::Gi);
-    constexpr auto transfer=VK_PIPELINE_STAGE_TRANSFER_BIT,fragment=VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
-    VkImageMemoryBarrier barriers[GI::Channels+3]{};
-    for(unsigned i=0;i<job.count;++i){
-        auto& b=barriers[i];
-        b.sType=VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-        b.srcAccessMask=VK_ACCESS_SHADER_READ_BIT;b.dstAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;
-        b.oldLayout=job.patch&&job.images[i]!=&a.detail?VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:VK_IMAGE_LAYOUT_UNDEFINED;
-        b.newLayout=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-        b.srcQueueFamilyIndex=b.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
-        b.image=job.images[i]->image;b.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
-    }
-    dev->CmdPipelineBarrier(cb,fragment|transfer,transfer,0,0,nullptr,0,nullptr,job.count,barriers);
-    for(unsigned i=0;i<job.count;++i){
-        dev->CmdCopyBufferToImage(cb,job.images[i]->staging,job.images[i]->image,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,1,&job.copies[i]);
-        barriers[i].srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;barriers[i].dstAccessMask=VK_ACCESS_SHADER_READ_BIT;
-        barriers[i].oldLayout=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;barriers[i].newLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-    }
-    dev->CmdPipelineBarrier(cb,transfer,fragment,0,0,nullptr,0,nullptr,job.count,barriers);
-    dev->CmdSetEvent(cb,a.uploaded,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
-    a.uploadPending=true;a.pendingSince=presents.load(std::memory_order_relaxed);
-    if(job.changeDetail){
-        a.detailReady=true;a.detailWindow=snapshot.detail->window(now);a.uploadedDetail=snapshot.detail;
-    }
-    a.ready=true;a.uploadedSerial=job.serial;a.origin=snapshot.origin;
-    // A cold geometry build can trigger a publication before the first probe group.
-    // Reserve the one-time activity report for an upload with usable probes.
-    if(snapshot.valid&&!dev->probeGi.logged){
-        dev->probeGi.logged=true;
-        logf("LOCALPROBEGI active map=%s n=%u valid=%u complete=%d coarse=%d threads=%u",map.c_str(),n,snapshot.valid,int(snapshot.complete),
-             int(snapshot.coarse!=nullptr),dev->probeGi.submitted.threads);
-    }
-    return true;
-}
+#include "probe_gi_upload.inl"
 
 // The textures WorldGI and the lighting entries sample, and the constants that describe them. `ready` is D3D9's GridInfo.w.
 struct ProbeGiFrame {
@@ -606,7 +392,7 @@ ProbeGiFrame probeGiFrame(Device* dev,VkCommandBuffer cb,const nlvk::FrameState&
     const auto snapshot=probeGiLatest(dev,state,serial);
     if(!snapshot||!probeGiUpload(dev,cb,snapshot,serial,now))return frame;
     auto& a=dev->probeGi.atlas;
-    if(!a.ready)return frame;
+    if(!a.publication.matches(snapshot->map))return frame;
     for(unsigned i=0;i<nlvk::ProbeGi::Channels;++i)frame.channel[i]=a.channel[i].view;
     frame.previous=a.previous.view;frame.local=a.local.view;
     if(a.detailReady){frame.detail=a.detail.view;frame.detailWindow=a.detailWindow;}

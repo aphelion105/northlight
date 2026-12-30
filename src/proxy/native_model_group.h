@@ -76,7 +76,12 @@ inline bool shadersBound(const Packet& p,Address gx){
 }
 inline bool upload(const Packet& p){
     const Address ctx=p.renderer;
-    return word(ctx+0x5c)||word(ctx+0x64)!=p.model||!word(ctx+0x94)||half(word(ctx+0x94)+14)!=p.combo;
+    // The preceding draw only supplied its own palette prefix. The live
+    // section may have changed in place since those rows were packed.
+    const auto& previous=state.previous;
+    if(previous.combo!=p.combo||previous.bones<p.bones||word(ctx+0x5c)||word(ctx+0x64)!=p.model)return true;
+    const auto section=word(ctx+0x94);
+    return !section||half(section+14)!=p.combo;
 }
 inline bool live(Address gx){
     return gx&&word(gx+0xf58)&&!word(gx+0xf5c)&&word(word(gx)+0xa8)==0x6a3620;

@@ -104,7 +104,10 @@ struct BlobDecalData {
         VKCHECK(vkBindBufferMemory(device,buffer,bufferMemory,0));
         void* mapped;
         VKCHECK(vkMapMemory(device,bufferMemory,0,VK_WHOLE_SIZE,0,&mapped));   // stays mapped: the layer reads the upload through it
-        std::memcpy(mapped,pixels.data(),pixels.size());
+        const char* mutation=std::getenv("NORTHLIGHT_TEST_BLOB_UPLOAD");
+        const bool abandoned=mutation&&!std::strcmp(mutation,"abandoned");
+        if(abandoned)std::memset(mapped,0,pixels.size());
+        else std::memcpy(mapped,pixels.data(),pixels.size());
         alloc.pNext=nullptr;
 
         VkImageCreateInfo ii{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
@@ -173,8 +176,33 @@ struct BlobDecalData {
         vkCmdPipelineBarrier(cb,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,0,0,nullptr,0,nullptr,1,&barrier);
         VKCHECK(vkEndCommandBuffer(cb));
         VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};submit.commandBufferCount=1;submit.pCommandBuffers=&cb;
+        if(mutation&&!std::strcmp(mutation,"rewritten"))std::memset(mapped,0,pixels.size());
         VKCHECK(vkQueueSubmit(queue,1,&submit,VK_NULL_HANDLE));
         VKCHECK(vkQueueWaitIdle(queue));
+        if(abandoned||(mutation&&!std::strcmp(mutation,"cleared"))){
+            // Both paths leave ordinary pixels on the device. Only one
+            // records a matching upload, and that recording never executes.
+            VKCHECK(vkResetCommandPool(device,pool,0));
+            VKCHECK(vkBeginCommandBuffer(cb,&begin));
+            std::swap(barrier.srcAccessMask,barrier.dstAccessMask);
+            std::swap(barrier.oldLayout,barrier.newLayout);
+            vkCmdPipelineBarrier(cb,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,nullptr,0,nullptr,1,&barrier);
+            if(abandoned){
+                std::memcpy(mapped,pixels.data(),pixels.size());
+                vkCmdCopyBufferToImage(cb,buffer,image,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,1,&copy);
+            }else{
+                const VkClearColorValue zero{};
+                vkCmdClearColorImage(cb,image,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,&zero,1,&vi.subresourceRange);
+            }
+            std::swap(barrier.srcAccessMask,barrier.dstAccessMask);
+            std::swap(barrier.oldLayout,barrier.newLayout);
+            vkCmdPipelineBarrier(cb,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,0,0,nullptr,0,nullptr,1,&barrier);
+            VKCHECK(vkEndCommandBuffer(cb));
+            if(!abandoned){
+                VKCHECK(vkQueueSubmit(queue,1,&submit,VK_NULL_HANDLE));
+                VKCHECK(vkQueueWaitIdle(queue));
+            }
+        }
         vkDestroyCommandPool(device,pool,nullptr);
         return 0;
     }

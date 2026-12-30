@@ -58,12 +58,13 @@ struct SavedState {
     NorthlightStateBlockPool* pool;
     IDirect3DStateBlock9* block=nullptr;
     IDirect3DSurface9* targets[4]={};
+    const unsigned targetCount;
     IDirect3DSurface9* depth=nullptr;
     D3DVIEWPORT9 viewport={};
     bool ok=false;
     bool restored=false,restoreOK=false;
-    explicit SavedState(IDirect3DDevice9* device,NorthlightStateBlockPool* cache=nullptr)
-        :d(device),pool(cache&&cache->ownsDevice(device)?cache:nullptr){
+    explicit SavedState(IDirect3DDevice9* device,NorthlightStateBlockPool* cache=nullptr,unsigned count=4)
+        :d(device),pool(cache&&cache->ownsDevice(device)?cache:nullptr),targetCount(count&&count<4?count:4){
         if(!d)return;
         if(pool)block=pool->acquire();
         else{
@@ -71,7 +72,7 @@ struct SavedState {
             if(block&&FAILED(block->Capture())){block->Release();block=nullptr;return;}
         }
         if(!block)return;
-        for(int i=0;i<4;++i){const auto hr=d->GetRenderTarget(i,&targets[i]);if(FAILED(hr)&&hr!=D3DERR_NOTFOUND)return;}
+        for(unsigned i=0;i<targetCount;++i){const auto hr=d->GetRenderTarget(i,&targets[i]);if(FAILED(hr)&&hr!=D3DERR_NOTFOUND)return;}
         const auto hr=d->GetDepthStencilSurface(&depth);if(FAILED(hr)&&hr!=D3DERR_NOTFOUND)return;
         ok=targets[0]&&SUCCEEDED(d->GetViewport(&viewport));
     }
@@ -86,10 +87,10 @@ struct SavedState {
             auto retry=[](auto call){return SUCCEEDED(call())||SUCCEEDED(call());};
             restoreOK=retry([&]{return d->SetDepthStencilSurface(nullptr);});
             bool scrubbed[4]={};
-            for(int i=1;i<4;++i)scrubbed[i]=(emptyAuxiliaryTargets&(1u<<i))||
+            for(unsigned i=1;i<targetCount;++i)scrubbed[i]=(emptyAuxiliaryTargets&(1u<<i))||
                 retry([&]{return d->SetRenderTarget(i,nullptr);});
             restoreOK=retry([&]{return d->SetRenderTarget(0,targets[0]);})&&restoreOK;
-            for(int i=1;i<4;++i)if(targets[i]||!scrubbed[i])restoreOK=retry([&]{return d->SetRenderTarget(i,targets[i]);})&&restoreOK;
+            for(unsigned i=1;i<targetCount;++i)if(targets[i]||!scrubbed[i])restoreOK=retry([&]{return d->SetRenderTarget(i,targets[i]);})&&restoreOK;
             restoreOK=retry([&]{return d->SetDepthStencilSurface(depth);})&&restoreOK;
             restoreOK=retry([&]{return block->Apply();})&&restoreOK;
             restoreOK=retry([&]{return d->SetViewport(&viewport);})&&restoreOK;

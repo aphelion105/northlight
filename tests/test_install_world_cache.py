@@ -24,6 +24,7 @@ archive inputs can be separated from the one-time version migration."""
 import sys; from pathlib import Path; sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # repo root
 import northlight_paths as fp; fp.use_source_modules()
 import contextlib, io, json, os, shutil, struct
+from unittest.mock import patch
 import install_world_cache as iwc
 import server_spawns
 import instance_maps
@@ -97,7 +98,10 @@ def fake_cache(folder, digests_or_inputs):
     for name in [*(f'{m}/1_1.fg3' for m in iwc.MAPS), *(f'lights/{m}.fgl' for m in iwc.MAPS), 'lights/native-fixtures.bin', 'fog/manifest.json',
                  'celestial/sun.fct', 'celestial/moon.fct', 'transports/manifest.json']:
         (folder / name).parent.mkdir(parents=True, exist_ok=True)
-        (folder / name).write_text(f'old {name}')
+        if name.endswith('.fg3'):
+            (folder / name).write_bytes(struct.pack('<4sII', b'FGS3', 3, 0))
+        else:
+            (folder / name).write_text(f'old {name}')
     manifest = {'format': iwc.FORMAT, 'problems': [], 'maps_built': iwc.MAPS}
     manifest.update(digests_or_inputs)
     (folder / 'install-manifest.json').write_text(json.dumps(manifest))
@@ -488,6 +492,24 @@ BUILD = ''                                                                      
 CONTINENT_ONLY = key_of('continent-only')
 SHARED = key_of('shared')                                                       # a model a continent tile and instance tiles use
 
+# Legacy manifests have no output inventory. Reports from different bands must all be covered.
+recorded = fake_cache(cache, {'digests': base})
+model_file(cache, SHARED)
+for i in (1, 2):
+    (cache / 'Azeroth' / f'{i}_{i}.fg3').write_bytes(tile(SHARED))
+    (cache / f'build-Azeroth-100-{i}.json').write_text(json.dumps({'generated': [{'tile': [i, i]}]}))
+assert iwc.plan(base, recorded, cache, False, 'z') == ('up_to_date', [])
+missing = {}
+for path in [cache / 'Azeroth/1_1.fg3', cache / 'Kalimdor/1_1.fg3', cache / 'models' / f'{SHARED.hex()}.fgs']:
+    original = path.read_bytes()
+    path.unlink()
+    missing[path.parent.name] = iwc.plan(base, recorded, cache, False, 'z')[0]
+    path.write_bytes(original)
+broken = cache / 'Azeroth/1_1.fg3'
+broken.write_bytes(tile(SHARED)[:-1])
+assert iwc.plan(base, recorded, cache, False, 'z') == ('full', iwc.POST)
+broken.write_bytes(tile(SHARED))
+
 
 class FakeStep:
     def __init__(self, name, log, pid):
@@ -499,6 +521,7 @@ class FakeStep:
 
 
 built_groups, fail_group, called_steps, linked_models = [], [], [], set()
+with_points = True
 
 
 def fake_run_parallel(specs, jobs, budget=float('inf')):
@@ -521,6 +544,7 @@ def fake_run_parallel(specs, jobs, budget=float('inf')):
                 built_groups.extend([key] if key not in built_groups else [])
                 (staging / m).mkdir(parents=True, exist_ok=True)
                 (staging / m / '1_1.fg3').write_bytes(tile(SHARED, key_of('unique-' + m)))
+                (staging / m / '2_2.fg3').write_bytes(tile(SHARED))
                 for model in (SHARED, key_of('unique-' + m), CONTINENT_ONLY):
                     staged = staging / 'models' / (model.hex() + '.fgs')
                     if staged.exists():   # linked from the continents' or written by another map (never written again)
@@ -538,6 +562,13 @@ def fake_run_parallel(specs, jobs, budget=float('inf')):
                 assert (cache_ / m / '1_1.fg3').is_file()
                 (staging / f'{m}.fgl').parent.mkdir(parents=True, exist_ok=True)
                 (staging / f'{m}.fgl').write_text('lights ' + m)
+                (staging / f'{m}.fgm').write_text('metadata ' + m)
+                (staging / f'{m}.fga').write_text('attachments ' + m)
+                if m == raids[0] and with_points:
+                    points = staging / 'point-transmission'
+                    (points / m).mkdir(parents=True, exist_ok=True)
+                    (points / m / '1_1.fg3').write_bytes(tile(SHARED))
+                    model_file(points, SHARED)
             (staging / 'native-fixtures.bin').write_bytes(b'instance native fixture catalog')
             (staging / args[args.index('--manifest') + 1]).write_text(json.dumps({'maps': [{'map': m} for m in maps]}))
         elif name == 'instances validate':
@@ -692,15 +723,64 @@ assert called_steps == ['instances lights', 'instances validate'], called_steps
 legacy = iwc.read_json(icache / iwc.INSTANCE_MANIFEST)
 for record_ in legacy['groups'].values():
     record_.pop('digests')
+    record_.pop('scene_files', None)
+    record_.pop('light_files', None)
 (icache / iwc.INSTANCE_MANIFEST).write_text(json.dumps(legacy))
+assert not inst_run('2 6', '--instances-plan')[1]['build']
+assert iwc.read_json(icache / iwc.INSTANCE_MANIFEST) == legacy
 assert inst_run('2 6')[1]['event'] == 'up_to_date' and not called_steps
 assert all('digests' in r for r in iwc.read_json(icache / iwc.INSTANCE_MANIFEST)['groups'].values())
+with patch.object(iwc, 'tile_keys', wraps=iwc.tile_keys) as reads:
+    assert not inst_run('2 6', '--instances-plan')[1]['build']
+    assert inst_run('2 6')[1]['event'] == 'up_to_date'
+    repeated_reads = reads.call_count
 # a group with missing folders is built again; --force rebuilds the selected ones
 shutil.rmtree(icache / raids[0])
 assert inst_run('classic-raids,wotlk-raids')[1]['built'] == ['classic-raids']
 assert inst_run('2 6', '--force')[1]['built'] == ['classic-raids', 'wotlk-raids']
 (icache / 'lights' / f'{wotlk[0]}.fgl').unlink()                                # a missing .fgl counts as missing too
 assert inst_run('2 6')[1]['built'] == ['wotlk-raids']
+# Identical digests must not conceal missing outputs, even if the map still has another tile.
+points = icache / 'lights/point-transmission'
+lost_scene = [icache / raids[0] / '2_2.fg3', unique]
+lost_lights = [icache / 'lights' / f'{raids[0]}.{ext}' for ext in ('fga', 'fgm')] + [
+    points / raids[0] / '1_1.fg3', points / 'models' / f'{SHARED.hex()}.fgs']
+for path in lost_scene + lost_lights:
+    original = path.read_bytes()
+    path.unlink()
+    missing[str(path.relative_to(icache))] = inst_run('2 6', '--instances-plan')[1]['build']
+    path.write_bytes(original)
+assert missing == {'Azeroth': 'full', 'Kalimdor': 'full', 'models': 'full',
+                   **{str(p.relative_to(icache)): ['classic-raids'] for p in lost_scene + lost_lights}}, missing
+for path in lost_scene + lost_lights:
+    path.unlink()
+    code, last = inst_run('2 6')
+    assert (code, last['built'], last['kept']) == (0, ['classic-raids'], ['wotlk-raids']), last
+    expected = ['instances lights', 'instances validate']
+    if path in lost_scene:
+        expected.insert(0, 'instances scene')
+    assert list(dict.fromkeys(called_steps)) == expected and path.is_file(), (path, called_steps)
+    assert inst_run('2 6')[1]['event'] == 'up_to_date' and not called_steps
+# Legacy swaps could stop after consuming the staged light rows, or between moving
+# the last .fgl and deleting a map's now-empty transmission layer.
+recovery = []
+for with_points in (True, False):
+    ready = iwc.read_json(icache / iwc.INSTANCE_MANIFEST)
+    ready['built_unix'] += 1
+    (istaging / 'lights').mkdir(parents=True)
+    if not with_points:
+        (istaging / 'lights' / iwc.INSTANCE_MANIFEST).write_text(json.dumps({'maps': [{'map': m} for m in raids]}))
+    (istaging / iwc.INSTANCE_READY).write_text(json.dumps({
+        'digests': {k: inst[k] for k in ('classic-raids', 'wotlk-raids')}, 'lights_maps': raids,
+        'built_maps': raids + wotlk, 'reused_maps': raids + wotlk, 'drop_maps': [], 'prune': [], 'manifest': ready}))
+    code, last = inst_run('2 6')
+    assert code == 0 and not istaging.exists(), last
+    rows = iwc.read_json(icache / 'lights' / iwc.INSTANCE_MANIFEST)
+    recovery.append(({r['map'] for r in rows['maps']} == set(raids + wotlk),
+                     (points / raids[0]).exists(), last.get('built'), called_steps.copy()))
+with_points = True
+assert recovery == [(True, wanted, ['classic-raids'], ['instances lights', 'instances validate'])
+                    for wanted in (True, False)] and repeated_reads == 0, (recovery, repeated_reads)
 # 8c. removing a group: its folders, lights and the models only it used go; shared models stay; the continents are untouched
 code, last = inst_run('wotlk-raids')
 assert (code, last['built'], last['removed'], last['kept']) == (0, [], ['classic-raids'], ['wotlk-raids']), last
@@ -766,17 +846,47 @@ def spawn_run_parallel(specs, jobs, budget=float('inf')):
     for pid, (name, args, log, *_) in enumerate(specs, 5000):
         args = [str(a) for a in args]
         spawn_args.setdefault(name, []).append(args)
+        dest = Path(args[args.index('--output') + 1]) if '--output' in args else None
+        if dest:
+            dest.mkdir(parents=True, exist_ok=True)
         if name == 'scene':
             m = args[args.index('--map') + 1]
-            (Path(args[args.index('--output') + 1]) / m).mkdir(parents=True, exist_ok=True)
-            (Path(args[args.index('--output') + 1]) / m / '1_1.fg3').write_bytes(b'')
+            (dest / m).mkdir(exist_ok=True)
+            for f in ('1_1.fg3', '2_2.fg3'):
+                (dest / m / f).write_bytes(tile(SHARED))
+            model_file(dest, SHARED)
+        elif name == 'lights':
+            for f in ('Azeroth.fgl', 'Azeroth.fga', 'native-fixtures.bin'):
+                (dest / f).write_bytes(b'light')
+        elif name == 'celestial':
+            for f in ('sun.fct', 'moon.fct'):
+                (dest / f).write_bytes(b'disc')
+        elif name in ('fog', 'transports'):
+            (dest / 'manifest.json').write_text('{"maps": {}}')
         steps.append(FakeStep(name, log, pid))
     return steps
 scache = out / 'spawn-cache'
 shutil.rmtree(scache, ignore_errors=True)
 shutil.rmtree(out / 'spawn-cache.staging', ignore_errors=True)
 iwc.run_parallel = spawn_run_parallel
-run(['--client', str(client), '--output', str(scache), '--maps', 'Azeroth', '--jobs', '1', '--server-spawns', str(core)])
+spawn_cmd = ['--client', str(client), '--output', str(scache), '--maps', 'Azeroth', '--jobs', '1', '--server-spawns', str(core)]
+assert run(spawn_cmd)[1]['mode'] == 'full'
+legacy = iwc.read_json(scache / 'install-manifest.json')
+legacy.pop('scene_files')
+legacy.pop('light_files')
+(scache / 'install-manifest.json').write_text(json.dumps(legacy))
+assert run(spawn_cmd)[1]['event'] == 'up_to_date'
+with patch.object(iwc, 'tile_keys', side_effect=AssertionError('reopened migrated continent tiles')):
+    assert run(spawn_cmd)[1]['event'] == 'up_to_date'
+# Swapping just one post step retains the others' inventories, even without scene reports.
+for path, step in [('celestial/sun.fct', 'celestial'), ('lights/Azeroth.fga', 'lights')]:
+    (scache / path).unlink()
+    code, last = run(spawn_cmd)
+    assert (code, last['mode'], last['steps']) == (0, 'partial', [step]), last
+    assert run(spawn_cmd)[1]['event'] == 'up_to_date'
+assert len(spawn_args['scene']) == 1
+(scache / 'Azeroth/1_1.fg3').unlink()
+assert run(spawn_cmd)[1]['mode'] == 'full' and (scache / 'Azeroth/1_1.fg3').is_file()
 iwc.run_parallel = real_run_parallel
 assert spawn_args['scene'] and all(a[a.index('--server-spawns') + 1] == str(core) for a in spawn_args['scene'])
 assert {'lights', 'fog', 'celestial', 'validate'} <= set(spawn_args), set(spawn_args)
@@ -845,7 +955,7 @@ buffer = io.StringIO()
 with contextlib.redirect_stdout(buffer):
     iwc.swap(new, icache, False)
 iwc.carry_instances = real_carry
-assert 'instances_carry_failed' in buffer.getvalue() and (icache / 'Azeroth/1_1.fg3').read_text() == 'old Azeroth/1_1.fg3'
+assert 'instances_carry_failed' in buffer.getvalue() and (icache / 'Azeroth/1_1.fg3').read_bytes() == tile()
 assert not (icache / iwc.INSTANCE_MANIFEST).exists()
 shutil.rmtree(icache, ignore_errors=True)
 print('install_world_cache instance layer: digests, plan, build, removal, pruning, carry-over, staging leftovers OK')

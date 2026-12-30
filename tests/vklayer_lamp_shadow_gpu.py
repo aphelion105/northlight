@@ -115,6 +115,8 @@ def check_lamp_shadows(run, write_world_geometry, fixture_dir, out, actor_shader
         return layer
 
     def actor_call(layer, actor_shadows, root, pose='static-sun-actor', env={}, frames=25, cpu_ms=0, **options):
+        if cpu_ms:
+            env = dict(env, NORTHLIGHT_TEST_SLOW_LAMP_ACTORS='1')
         return (3, dict(directory=layer, haze_scene=pose, local_lighting_view=1, ao_strength=0, haze=0, static_shadows=0, day_fraction=0,
                         catalogue_lamps=1, point_shadows=1, point_shadow_slots=4, point_shadow_distance=48, catalogue_point_shadow='wait',
                         actor_shadows=actor_shadows, extra_frames=frames,
@@ -293,6 +295,8 @@ def check_lamp_shadows(run, write_world_geometry, fixture_dir, out, actor_shader
         culled = verify_shaded(plain, *results[('a1_cull', side, dynamic)], f'static-sun-actor {side}/{dynamic}')
         assert culled >= shaded, f'culling cut the lamp shadow in static-sun-actor {side}/{dynamic}: {culled} pixels, {shaded} without it'
     assert results['a1_away'][0] == plain, 'an actor out of the lamp range was drawn into its cube'
+    for key in ('a1_limited', 'a1_watched', 'carried_limited', 'carried_bystander'):
+        assert 'POINTSHADOW fixture actor budget level=3' in results[key][1], f'{key} never reached the tightest radius'
     assert results['a1_limited'][0] == plain, 'an actor past the lowered shadow radius still cast from a lamp'
     assert darker(results['a1_watched'][0], plain) > 50, 'the lowered shadow radius dropped the actor the camera looks at'
     carried_plain, _ = results['carried_plain']

@@ -1,7 +1,11 @@
 // water.ini snapshots and capture demand of the Vulkan layer (src/vklayer/water_frame_settings.h).
 #include <cstdio>
 #include <fstream>
+#include <atomic>
+#include <mutex>
+#include <optional>
 #include <string>
+#include <utility>
 #include "../src/vklayer/water_frame_settings.h"
 #include "../src/vklayer/slime_region.h"
 #include "../tideglass/src/reflection/reflection_extent.h"
@@ -15,6 +19,109 @@ static int failures = 0;
 
 static void write(const std::string& path, const char* keys) {
     std::ofstream(path, std::ios::trunc) << "[Water]\n" << keys;
+}
+
+namespace NorthlightCelestialProfiles {
+struct Table {
+    int id = 0;
+    inline static bool failCopy = false;
+    Table() = default;
+    Table(const Table& other) : id(other.id) { if (failCopy) throw std::bad_alloc(); }
+};
+}
+
+namespace publication {
+using Table = NorthlightCelestialProfiles::Table;
+struct Runtime {
+    NorthlightQuality::Settings quality;
+    std::array<float, 1> hdr{};
+    Table celestial;
+};
+struct Update { std::string revision; std::shared_ptr<const Runtime> runtime; bool preview; };
+struct Service {
+    mutable std::mutex mutex;
+    std::shared_ptr<const Update> update;
+    std::shared_ptr<const Runtime> active;
+    struct Revision : std::string {
+        bool fail = false;
+        void operator=(const std::string& s) { if (fail) throw std::bad_alloc(); assign(s); }
+    } activeRevision;
+#include "vklayer_settings_ack.inl"
+};
+struct {
+    std::shared_ptr<Service> service = std::make_shared<Service>();
+    std::string revision;
+    NorthlightQuality::Settings quality;
+    std::array<float, 1> hdr{};
+    std::shared_ptr<const Table> celestial;
+    std::shared_ptr<const NorthlightHeat::Models> shimmerModels;
+    Evidence evidence{};
+    nlvk::WaterFrames water;
+} layerSettings;
+namespace NorthlightDiagnostics {
+bool enabled = false;
+void configure(bool value) { enabled = value; }
+}
+std::string file;
+bool failPath = false;
+std::string waterSettingsPath() { if (failPath) throw std::bad_alloc(); return file; }
+void logf(const char*, const char*) {}
+#include "vklayer_settings_poll.inl"
+
+void check(const std::string& path) {
+    file = path;
+    auto& L = layerSettings;
+    auto& service = *L.service;
+    const auto queue = [&](const char* revision, int id, bool preview = false) {
+        auto runtime = std::make_shared<Runtime>();
+        runtime->quality.diagnostics = id % 2;
+        runtime->hdr[0] = float(id);
+        runtime->celestial.id = id;
+        service.update = std::make_shared<Update>(Update{revision, runtime, preview});
+    };
+    write(path, "WaveStrength=1\n");
+    queue("a", 1);
+    CHECK(layerSettingsPoll());
+    const auto first = service.active;
+    const auto water = L.water.current();
+    AoSettings held;
+    applyLayerSettings(held);
+    const auto unchanged = [&] {
+        CHECK(L.quality.diagnostics == 1 && NorthlightDiagnostics::enabled && L.hdr[0] == 1);
+        CHECK(L.celestial->id == 1 && L.water.current() == water && L.revision == "a");
+        CHECK(service.active == first && service.activeRevision == "a");
+    };
+    write(path, "WaveStrength=2\n");
+    queue("b", 2);
+    Table::failCopy = true;
+    failPath = true;
+    CHECK(!layerSettingsPoll());
+    unchanged();
+    Table::failCopy = false;
+    CHECK(!layerSettingsPoll());
+    unchanged();
+    failPath = false;
+    service.activeRevision.fail = true;
+    CHECK(!layerSettingsPoll());
+    unchanged();
+    service.activeRevision.fail = false;
+    Table::failCopy = true;
+    CHECK(layerSettingsPoll());
+    CHECK(L.celestial.get() == &service.update->runtime->celestial && L.hdr[0] == 2);
+    CHECK(L.water.current()->config.waveStrength == 2 && service.activeRevision == "b");
+    CHECK(!L.quality.diagnostics && !NorthlightDiagnostics::enabled && !layerSettingsPoll());
+    const auto saved = L.water.current();
+    queue("b+preview1", 3, true);
+    failPath = true;
+    CHECK(layerSettingsPoll());
+    CHECK(service.activeRevision == "b" && L.celestial->id == 3 && L.water.current() == saved);
+    AoSettings next;
+    applyLayerSettings(next);
+    CHECK(next.celestial->id == 3 && next.water == saved);
+    CHECK(held.celestial->id == 1 && held.water == water);
+    failPath = false;
+    Table::failCopy = false;
+}
 }
 
 static void snapshots(const std::string& path) {
@@ -301,6 +408,7 @@ static void slimeAreas(const std::string& path) {
 
 int main(int argc, char** argv) {
     if (argc != 2) return 2;
+    publication::check(argv[1]);
     snapshots(argv[1]);
     independentWork();
     reflectionSources();

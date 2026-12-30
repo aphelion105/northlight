@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 # northlight-test: requires=windows-gpu,zig timing prebuild
-# manual: its 1080p GPU benchmark (about 30000 draws) hung the display driver (WATCHDOG 4400 live dumps) on
-# the RTX 3080 that also drives the desktop; run it by name when you can afford to lose the screen.
+# A desktop RTX 3080 reported WATCHDOG 4400 during the original continuous benchmark.
+# Keep the full workload and drain the queue between short timed chunks.
 """Shared shadow resolve versus the existing actor/world passes, including GPU timing."""
 import argparse
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -43,6 +44,10 @@ def main():
               'source_sha256':before[str(a.shader_source.resolve())], 'inputs':before,
               'game_running':any(p['name'].lower() in ('wow.exe','wow64.exe') for p in running),
               'compiler':compiler.provenance, 'shaders':{}, 'cases':[]}
+    if not a.images_only:
+        report['timing'] = {'method':'Sum of chunk intervals per block divided by iterations, excluding queue drains.',
+                            'iterations_per_block':256, 'chunks_per_block':32, 'iterations_per_chunk':8,
+                            'max_draws_per_chunk':16}
     for entry in ('ActorShadow','DirectionalShadow','CombineReference','UnifiedDirectionalShadow'):
         compiler.compile(source,entry,'ps_3_0',out/(entry+'.bin'))
         report['shaders'][entry] = validate_assembly(out/(entry+'.bin.asm'),'ps_3_0',slot_limit=1024 if entry=='UnifiedDirectionalShadow' else 512)
@@ -60,20 +65,34 @@ def main():
         text=result.stdout+result.stderr;(run/'gpu.log').write_text(text)
         print(text[-1800:],flush=True)
         assert result.returncode==0 and 'SHARED_DIRECTIONAL_PASS cases=60 ' in text, result.returncode
+        adapter=next(line for line in text.splitlines() if line.startswith('ADAPTER '))
+        print(backend,adapter,flush=True)
+        case={'backend':str(backend),'adapter':adapter,'log':str(run/'gpu.log')}
         if a.images_only:
             assert 'TIMING ' not in text
-            report['cases'].append({'backend':str(backend),'log':str(run/'gpu.log')})
+            report['cases'].append(case)
             continue
-        rows=[dict(re.findall(r'(\w+)=([^ ]+)',line)) for line in text.splitlines() if line.startswith('TIMING ') and 'warm=0 ' in line]
+        rows=[dict(re.findall(r'(\w+)=([^ ]+)',line)) for line in text.splitlines() if line.startswith('TIMING ')]
+        shapes=(0,1,2,4,7)
+        assert [(int(r['shape']),int(r['block'])) for r in rows]==[(s,b) for s in shapes for b in range(16)]
+        timing=report['timing']
+        for r in rows:
+            block=int(r['block'])
+            assert int(r['warm'])==(block<4) and int(r['unified'])==(block%4 in (1,2)), r
+            assert int(r['iterations'])==timing['iterations_per_block'], r
+            assert int(r['chunks'])==timing['chunks_per_block'] and int(r['chunkIterations'])==timing['iterations_per_chunk'], r
+            gpu=float(r['gpuMs'])
+            assert math.isfinite(gpu) and gpu>0, r
+        rows=[r for r in rows if r['warm']=='0']
         observed=[]
-        for shape in (0,1,2,4,7):
+        for shape in shapes:
             record={'shape':shape}
             for mode in (0,1):
                 samples=[float(r['gpuMs']) for r in rows if int(r['shape'])==shape and int(r['unified'])==mode]
-                assert len(samples)==6 and all(v>=0 for v in samples)
+                assert len(samples)==6
                 record['shared_ms' if mode else 'baseline_ms']=statistics.median(samples)
             observed.append(record)
-        report['cases'].append({'backend':str(backend),'observed_gpu_times':observed,'uncontended_timing_valid':not report['game_running'],'log':str(run/'gpu.log')})
+        report['cases'].append(dict(case,observed_gpu_times=observed,uncontended_timing_valid=not report['game_running']))
     assert hashes()==before, 'Source changed during the GPU test'
     report['pass']=True
     (out/'validation.json').write_text(json.dumps(report,indent=2)+'\n')

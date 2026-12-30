@@ -6,8 +6,7 @@
 // It runs on the raw fog volume, before the depth-aware blur (imported fog) or the composite (regional fog): feeding blurred fog
 // into the history would compound the blur. Fog clouds get no temporal pass (a signed-off difference, see the plan).
 //
-// The history is per fog kind, two RGBA16F slots at the volume's size on the device (HostState::fogHistory): the world
-// framebuffer alternates between swapchain images, so a HostFrame cannot hold it.
+// The history has two RGBA16F slots per fog kind in the device bank for this extent.
 
 enum class FogHistoryKind : unsigned {Regional=0,Imported=1};
 
@@ -24,51 +23,46 @@ void fogCameraRows(const HostFrame& f,const nlvk::FrameState& state,const nlvk::
 struct FogDistance {const HostTarget *current=nullptr,*previous=nullptr;};
 
 FogDistance fogDistanceHistory(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::FrameState& state,const nlvk::AoSettings& s,
-                               uint32_t width,uint32_t height,uint64_t frame){
-    auto& history=dev->host.lightHistory;
-    const bool producedThisFrame=history.distance[0].view&&history.distanceFrame[1-history.next]==frame;
+                               HostHistoryImages& images,nlvk::TemporalHistory::Light& history){
+    const auto& latest=history.distance[1-history.next];
+    const bool producedThisFrame=latest.frame&&latest.frame==state.serial;
     if(producedThisFrame){
-        if(history.w!=width||history.h!=height)return {};   // the lighting history is at another size: never replace it mid-frame
+        // Fog consumes world depth, not the pre-water receiver. Do not
+        // replace a live lighting image to satisfy an incompatible pass.
+        if(history.bank!=images.id||latest.bottom)return {};
     }else{
-        if(!lightHistorySlots(dev,cb,f,width,height))return {};
+        if(!lightHistorySlots(dev,images,history))return {};
         float rows[65][4]{};
         fogCameraRows(f,state,s,rows);
         HostPass pass;
         pass.name="fog world distance";pass.code=nlvk::worldDistance().code;pass.bytes=nlvk::worldDistance().bytes;
-        pass.target=&history.distance[history.next];pass.rows=rows;pass.rowCount=std::size(rows);
+        pass.target=&images.distance[history.next];pass.rows=rows;pass.rowCount=std::size(rows);
         pass.textures[nlvk::worldlighting::distance::Depth]={f.depth,false,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
         if(!hostDraw(dev,cb,f,pass,nlvk::Family::Fog))return {};
-        history.distanceFrame[history.next]=frame;
+        history.distance[history.next]={state.serial,false};
         history.next=1-history.next;
         history.valid=false;   // a lighting frame after this one starts its own history over
     }
-    FogDistance out{&history.distance[1-history.next]};
-    if(history.distanceFrame[history.next]+1==frame)out.previous=&history.distance[history.next];
+    FogDistance out{&images.distance[1-history.next]};
+    if(history.distance[history.next].precedes(state.serial,false))out.previous=&images.distance[history.next];
     return out;
 }
 
 // Makes the two history slots at the volume's size (a new size drops the history). False when they cannot be made.
-bool fogHistorySlots(Device* dev,VkCommandBuffer cb,HostFrame& f,HostState::FogHistory& history,uint32_t width,uint32_t height){
-    if(history.w==width&&history.h==height&&history.slot[0].view)return true;
-    {
+bool fogHistorySlots(Device* dev,HostHistoryImages& images,FogHistoryKind kind,nlvk::TemporalHistory::Fog& history){
+    auto& slots=images.fog[unsigned(kind)];
+    if(!slots[0].view){
         std::lock_guard<std::mutex> guard(hostLock);
-        for(auto& image:history.slot){if(image.image||image.view||image.memory)history.retired.push_back(image);image=HostTarget{};}
-        history.w=history.h=0;history.valid=false;
         bool made=true;
-        for(auto& image:history.slot)made=made&&hostImage(dev,width,height,VK_FORMAT_R16G16B16A16_SFLOAT,image);
+        for(auto& image:slots)made=made&&hostImage(dev,images.w,images.h,VK_FORMAT_R16G16B16A16_SFLOAT,image);
         if(!made){
-            for(auto& image:history.slot)hostFreeImage(dev,image);
-            logf("FOGTEMPORAL targets unavailable %ux%u",width,height);return false;
+            for(auto& image:slots)hostFreeImage(dev,image);
+            logf("FOGTEMPORAL targets unavailable %ux%u",images.w,images.h);return false;
         }
-        history.w=width;history.h=height;
     }
-    bool cleared=true;
-    for(auto& image:history.slot)cleared=cleared&&lightHistoryClear(dev,cb,f,image);
-    if(!cleared){
-        std::lock_guard<std::mutex> guard(hostLock);
-        for(auto& image:history.slot){if(image.image||image.view||image.memory)history.retired.push_back(image);image=HostTarget{};}
-        history.w=history.h=0;
-        return false;
+    if(history.bank!=images.id){
+        history={};
+        history.bank=images.id;
     }
     return true;
 }
@@ -79,13 +73,17 @@ bool fogHistorySlots(Device* dev,VkCommandBuffer cb,HostFrame& f,HostState::FogH
 // the current alpha, where the regional volume stores the view distance.
 const HostTarget* drawFogTemporal(Device* dev,VkCommandBuffer cb,HostFrame& f,FogHistoryKind kind,const nlvk::FrameState& state,
                                   const nlvk::AoSettings& s,const HostTarget& volume,bool atlasDrawn){
-    auto& history=dev->host.fogHistory[unsigned(kind)];
-    if(atlasDrawn){history.valid=false;return nullptr;}
-    const uint64_t frame=dev->skyTextures.worldPasses.load(std::memory_order_relaxed);
+    if(atlasDrawn)return nullptr;
+    auto* recording=temporalRecording(dev,cb,f,state.serial);
+    if(!recording)return nullptr;
+    auto& history=recording->fog[unsigned(kind)];
+    auto* images=hostHistoryBank(dev,f,volume.w,volume.h);
+    if(!images)return nullptr;
+    const uint64_t frame=state.serial;
     const unsigned budget=gpuBudgetLevel.load(std::memory_order_relaxed);
-    if(!fogHistorySlots(dev,cb,f,history,volume.w,volume.h)){history.valid=false;return nullptr;}
-    const auto distance=fogDistanceHistory(dev,cb,f,state,s,volume.w,volume.h,frame);
+    const auto distance=fogDistanceHistory(dev,cb,f,state,s,*images,recording->light);
     if(!distance.current){history.valid=false;return nullptr;}
+    if(!fogHistorySlots(dev,*images,kind,history)){history.valid=false;return nullptr;}
     const bool accepted=nlvk::fogHistoryAccepts(history.valid,history.frame,frame,true,!std::strcmp(history.map,state.map),
                                                 history.budget==budget,false,distance.previous!=nullptr);
     if(history.valid&&history.frame+1==frame&&!distance.previous){
@@ -97,8 +95,9 @@ const HostTarget* drawFogTemporal(Device* dev,VkCommandBuffer cb,HostFrame& f,Fo
     fogCameraRows(f,state,s,rows);
     std::memcpy(rows[53],history.view,sizeof history.view);   // PreviousView c53..c56
     rows[64][1]=nlvk::fogHistoryWeight(accepted);
-    const HostTarget& write=history.slot[history.next];
-    const HostTarget& old=history.slot[1-history.next];
+    const auto& slots=images->fog[unsigned(kind)];
+    const HostTarget& write=slots[history.next];
+    const HostTarget& old=accepted?slots[1-history.next]:volume;
     using namespace nlvk::worldlighting;
     const auto shader=kind==FogHistoryKind::Regional?nlvk::fogTemporalKeepAlpha():nlvk::fogTemporal();
     HostPass pass;
@@ -107,9 +106,10 @@ const HostTarget* drawFogTemporal(Device* dev,VkCommandBuffer cb,HostFrame& f,Fo
     pass.textures[fogTemporal::Depth]={f.depth,false,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
     pass.textures[fogTemporal::FogBuffer]={volume.view};
     pass.textures[fogTemporal::FogHistory]={old.view,true};                                       // bilinear reprojection, clamp
-    pass.textures[fogTemporal::DepthHistory]={(distance.previous?distance.previous:distance.current)->view};   // point
+    pass.textures[fogTemporal::DepthHistory]={(accepted?distance.previous:distance.current)->view};   // point
     if(!hostDraw(dev,cb,f,pass,nlvk::Family::Fog)){history.valid=false;return nullptr;}
 
+    recording->lastBank=images->id;
     history.next=1-history.next;history.valid=true;history.frame=frame;history.budget=budget;
     std::memcpy(history.view,state.view,sizeof history.view);
     std::snprintf(history.map,sizeof history.map,"%s",state.map);

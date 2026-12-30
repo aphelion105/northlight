@@ -2,6 +2,7 @@
 // The water.ini settings of one frame, and the capture work they ask for.
 #include <memory>
 #include <string>
+#include <string_view>
 #include "shared_quality.h"
 #include "../../tideglass/src/settings/config.h"
 #include "../../tideglass/src/reflection/reflection_selection.h"
@@ -41,9 +42,12 @@ public:
         frame = std::make_shared<const WaterFrame>(WaterFrame{file.Get(), sharedWater(file.Get())});
     }
     // Takes the settings revision in use and the new one. Drafts only add a "+..." suffix and never touch the file.
+    static bool fileChanged(std::string_view applied, std::string_view next) {
+        return applied.substr(0, applied.find('+')) != next.substr(0, next.find('+'));
+    }
     // Returns whether the file was read.
     bool update(const std::string& path, const std::string& applied, const std::string& next) {
-        if (applied.substr(0, applied.find('+')) == next.substr(0, next.find('+'))) return false;
+        if (!fileChanged(applied, next)) return false;
         load(path);
         return true;
     }

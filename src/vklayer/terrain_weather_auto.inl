@@ -273,7 +273,7 @@ VkPipeline terrainAutoDraw(Device* dev,VkCommandBuffer cb,VkPipeline effect){
     if(std::getenv("NORTHLIGHT_TEST_TERRAIN_AUTO_SAMPLE"))logf("TERRAINWEATHER_AUTO fixture recorded shader=Terrain3:18");
 #endif
     const uint32_t offset=uint32_t(state.alignment*recording.slot);
-    const bool hidden=terrainShadowHidden.load(std::memory_order_relaxed)&&variant->second.noShadow;
+    const bool hidden=dev->host.temporal.shadows.hideTerrain()&&variant->second.noShadow;
     dev->CmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,hidden?variant->second.noShadow:variant->second.pipeline);
     dev->CmdBindDescriptorSets(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,variant->second.layout,4,1,&state.set,1,&offset);
     return terrainShadowBound(dev,variant->second.original);   // restore what the stock bind would have been

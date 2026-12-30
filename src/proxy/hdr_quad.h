@@ -9,8 +9,8 @@ inline HRESULT quadTarget(IDirect3DDevice9* device,IDirect3DSurface9* target,uns
     HRESULT hr=device->SetRenderTarget(0,target);if(FAILED(hr))return hr;
     D3DVIEWPORT9 viewport={0,0,width,height,0,1};return device->SetViewport(&viewport);
 }
-inline HRESULT quadState(IDirect3DDevice9* device,IDirect3DSurface9* target,unsigned width,unsigned height,unsigned samplers=1){
-    device->SetDepthStencilSurface(nullptr);for(unsigned i=1;i<4;++i)device->SetRenderTarget(i,nullptr);
+// For callers that have already detached depth and all secondary targets.
+inline HRESULT quadStateAfterDetach(IDirect3DDevice9* device,IDirect3DSurface9* target,unsigned width,unsigned height,unsigned samplers){
     HRESULT hr=quadTarget(device,target,width,height,samplers);if(FAILED(hr))return hr;
     device->SetVertexShader(nullptr);device->SetFVF(D3DFVF_XYZRHW|D3DFVF_TEX1);device->SetStreamSourceFreq(0,1);
     const struct{D3DRENDERSTATETYPE state;DWORD value;} states[]={
@@ -24,5 +24,9 @@ inline HRESULT quadState(IDirect3DDevice9* device,IDirect3DSurface9* target,unsi
         device->SetSamplerState(i,D3DSAMP_ADDRESSU,D3DTADDRESS_CLAMP);device->SetSamplerState(i,D3DSAMP_ADDRESSV,D3DTADDRESS_CLAMP);device->SetSamplerState(i,D3DSAMP_SRGBTEXTURE,FALSE);
     }
     return S_OK;
+}
+inline HRESULT quadState(IDirect3DDevice9* device,IDirect3DSurface9* target,unsigned width,unsigned height,unsigned samplers=1){
+    device->SetDepthStencilSurface(nullptr);for(unsigned i=1;i<4;++i)device->SetRenderTarget(i,nullptr);
+    return quadStateAfterDetach(device,target,width,height,samplers);
 }
 }

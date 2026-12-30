@@ -2,8 +2,8 @@
 // DrawImportedAtmosphereFroxels / IntegrateAtmosphereHistory (VulkanEffects.cpp). A froxel is one cell of the view volume cut
 // into 16x16-pixel columns by 64 depth slices; the atlas stores each column's slices as an 8x8 tile grid in one RGBA16F image.
 //
-// Per frame, with images P (prefix), I (injected) and H (history):
-//   inject -> I; admitted: reproject(I, H) -> P, swap(P, H); else swap(I, H); prefix(H) -> P; resolve(P) -> the volume target.
+// The three images never change addresses. Only the slot index in the
+// recording changes. Submission publishes it together with its camera.
 // With no history (budget level 3 and up, or a resource or shader failure) one build dispatch writes P directly.
 // A false return means nothing is drawn into the volume and the caller raymarches it as before.
 //
@@ -21,28 +21,21 @@ struct FroxelFog {
 struct FroxelCode {const uint32_t* code;size_t bytes;};
 template<size_t N> FroxelCode froxelCode(const uint32_t (&code)[N]){return {code,sizeof code};}
 
-// Under hostLock. The atlas images at this size; a new size retires the old ones (kept until the device goes, as the light
-// history keeps its own) and drops the history. False when the prefix image cannot exist.
-bool froxelStorage(Device* dev,uint32_t width,uint32_t height,bool history){
-    auto& atlas=dev->host.froxels;
-    if(atlas.w!=width||atlas.h!=height){
-        for(auto* image:{&atlas.prefix,&atlas.injected,&atlas.history}){
-            if(image->target.view)atlas.retired.push_back(*image);
-            *image=HostStorage{};
+// Under hostLock. A single image supports a current build. A partial
+// allocation keeps the good images and retries only the missing slots.
+void froxelStorage(Device* dev,HostHistoryImages& bank,uint32_t w,uint32_t h,bool history){
+    auto& retry=bank.froxelRetry;
+    if(retry.delay&&retry.waiting(GetTickCount64()))return;
+    for(unsigned i=0;i<(history?3u:1u);++i){
+        auto& image=bank.froxels[i];
+        if(image.view)continue;
+        if(!hostImage(dev,w,h,VK_FORMAT_R16G16B16A16_SFLOAT,image,VK_IMAGE_USAGE_STORAGE_BIT|VK_IMAGE_USAGE_SAMPLED_BIT)){
+            hostFreeImage(dev,image);
+            retry.fail(GetTickCount64());
+            return;
         }
-        atlas.w=width;atlas.h=height;
-        atlas.admission.valid=false;
-        atlas.historyUnavailable=false;
     }
-    if(!atlas.prefix.target.view&&!hostCreateStorage(dev,atlas.prefix,width,height))return false;
-    if(!history||atlas.historyUnavailable)return true;
-    if((!atlas.injected.target.view&&!hostCreateStorage(dev,atlas.injected,width,height))||
-       (!atlas.history.target.view&&!hostCreateStorage(dev,atlas.history,width,height))){
-        hostFreeStorage(dev,atlas.injected);
-        hostFreeStorage(dev,atlas.history);
-        atlas.historyUnavailable=true;
-    }
-    return true;
+    if(history)retry={};
 }
 
 bool drawFroxelVolume(Device* dev,VkCommandBuffer cb,HostFrame& f,const HostPass& volumePass,const HostTarget& volume,
@@ -52,16 +45,25 @@ bool drawFroxelVolume(Device* dev,VkCommandBuffer cb,HostFrame& f,const HostPass
                                       froxelCode(AtmosphereFroxelComputeNoise_comp_spv),froxelCode(AtmosphereFroxelComputeTerrainNoise_comp_spv)};
     static const FroxelCode inject[4]={froxelCode(AtmosphereFroxelInjectCompute_comp_spv),froxelCode(AtmosphereFroxelInjectComputeTerrain_comp_spv),
                                        froxelCode(AtmosphereFroxelInjectComputeNoise_comp_spv),froxelCode(AtmosphereFroxelInjectComputeTerrainNoise_comp_spv)};
-    auto& atlas=dev->host.froxels;
+    if(!dev->host.compute.storageImages||f.world.key.owner!=cb)return false;
     const uint32_t width=f.world.key.w,height=f.world.key.h;
     const unsigned columns=froxel::columns(width),rows=froxel::rows(height);
-    bool history=fog.allowHistory,confirmed=false;
+    const unsigned w=froxel::atlasWidth(width),h=froxel::atlasHeight(height);
+    auto* recording=temporalRecording(dev,cb,f,frame);
+    auto* bank=recording?hostHistoryBank(dev,f,volume.w,volume.h):nullptr;
+    const HostTarget* result=nullptr;
     {
         std::lock_guard<std::mutex> guard(hostLock);
-        if(!dev->host.compute.storageImages||!froxelStorage(dev,froxel::atlasWidth(width),froxel::atlasHeight(height),history))return false;
-        history=history&&!atlas.historyUnavailable;
-        confirmed=history&&hostStorageConfirmed(dev,atlas.history);
+        if(bank){
+            froxelStorage(dev,*bank,w,h,fog.allowHistory);
+            if(bank->froxels[0].view)result=&bank->froxels[0];
+        }else{
+            result=hostTarget(dev,f,"current froxels",w,h,VK_FORMAT_R16G16B16A16_SFLOAT,VK_IMAGE_USAGE_STORAGE_BIT);
+        }
     }
+    if(!result)return false;
+    const bool history=bank&&fog.allowHistory&&bank->froxels[2].view;
+    if(recording&&!history)recording->froxels.admission.valid=false;
     const float (*camera)[4]=volumePass.rows;
     // The volume does not depend on receiver depth; texture 1 (the world depth) only holds a valid view.
     HostCompute base;
@@ -70,14 +72,20 @@ bool drawFroxelVolume(Device* dev,VkCommandBuffer cb,HostFrame& f,const HostPass
     base.groups[0]=(columns+7)/8;base.groups[1]=(rows+7)/8;
 
     bool reprojected=false,integrated=false;
+    unsigned produced=0;
     if(history){
+        auto& atlas=recording->froxels;
+        if(atlas.bank!=bank->id||atlas.variant!=fog.variant)atlas.admission.valid=false;
+        const auto* slots=bank->froxels;
+        const unsigned previous=atlas.slot,injected=(previous+1)%3,spare=(previous+2)%3;
         float displacement[3];
-        const unsigned lightingMode=fog.lightingMode;
-        // admit consumes the history; the GPU must also have written the image before a recording reads it.
-        const bool admitted=NorthlightAtmosphereFroxels::admit(atlas.admission,camera,frame,fog.map,fog.region,lightingMode,displacement)&&confirmed;
+        // admit consumes only this recording's proposal. A discarded
+        // recording cannot invalidate or advance the submitted camera.
+        const bool admitted=NorthlightAtmosphereFroxels::admit(atlas.admission,camera,frame,fog.map,fog.region,
+                                                                fog.lightingMode,displacement);
         HostCompute step=base;
         step.name="atmosphere froxel inject";step.code=inject[fog.variant].code;step.bytes=inject[fog.variant].bytes;
-        step.image=&atlas.injected;
+        step.image=&slots[injected];
         integrated=hostDispatch(dev,cb,f,step,nlvk::Family::Fog);
         if(integrated&&admitted){
             float reprojection[7][4];
@@ -85,37 +93,33 @@ bool drawFroxelVolume(Device* dev,VkCommandBuffer cb,HostFrame& f,const HostPass
             HostCompute temporal;
             temporal.name="atmosphere froxel reproject";
             temporal.code=AtmosphereFroxelReprojectCompute_comp_spv;temporal.bytes=sizeof AtmosphereFroxelReprojectCompute_comp_spv;
-            temporal.image=&atlas.prefix;
-            temporal.textures[0]={atlas.injected.target.view};
-            temporal.textures[1]={atlas.history.target.view,true};
+            temporal.image=&slots[spare];
+            temporal.textures[0]={slots[injected].view};
+            temporal.textures[1]={slots[previous].view,true};
             temporal.rows=reprojection;temporal.rowCount=std::size(reprojection);
             temporal.groups[0]=base.groups[0];temporal.groups[1]=base.groups[1];temporal.groups[2]=froxel::Slices;
             integrated=hostDispatch(dev,cb,f,temporal,nlvk::Family::Fog);
-            if(integrated){std::swap(atlas.prefix,atlas.history);reprojected=true;}
-        }else if(integrated)std::swap(atlas.injected,atlas.history);
+            reprojected=integrated;
+        }
         if(integrated){
+            produced=reprojected?spare:injected;
+            result=&slots[reprojected?previous:spare];
             const float range[1][4]={{camera[froxel::RangeRow][3]}};
             HostCompute prefix;
             prefix.name="atmosphere froxel prefix";
             prefix.code=AtmosphereFroxelPrefixCompute_comp_spv;prefix.bytes=sizeof AtmosphereFroxelPrefixCompute_comp_spv;
-            prefix.image=&atlas.prefix;
-            prefix.textures[0]={atlas.history.target.view};
+            prefix.image=result;
+            prefix.textures[0]={slots[produced].view};
             prefix.rows=range;prefix.rowCount=1;
             prefix.groups[0]=base.groups[0];prefix.groups[1]=base.groups[1];
             integrated=hostDispatch(dev,cb,f,prefix,nlvk::Family::Fog);
         }
-        if(integrated)NorthlightAtmosphereFroxels::record(atlas.admission,camera,frame,fog.map,fog.region,lightingMode);
-        else{
-            // A pipeline or descriptor failure: build without history from here on (until the atlas is recreated).
-            atlas.historyUnavailable=true;
-            logf("FOGFROXELS history unavailable map=%s: building every frame",fog.mapName);
-        }
     }
     if(!integrated){
-        atlas.admission.valid=false;
+        reprojected=false;
         HostCompute single=base;
         single.name="atmosphere froxel build";single.code=build[fog.variant].code;single.bytes=build[fog.variant].bytes;
-        single.image=&atlas.prefix;
+        single.image=result;
         if(!hostDispatch(dev,cb,f,single,nlvk::Family::Fog))return false;
     }
 
@@ -124,12 +128,18 @@ bool drawFroxelVolume(Device* dev,VkCommandBuffer cb,HostFrame& f,const HostPass
     resolve.code=AtmosphereFroxelResolve_frag_spv;resolve.bytes=sizeof AtmosphereFroxelResolve_frag_spv;
     resolve.target=&volume;
     resolve.rows=volumePass.rows;resolve.rowCount=volumePass.rowCount;
-    resolve.textures[0]={atlas.prefix.target.view,true};
+    resolve.textures[0]={result->view,true};
     resolve.textures[1]=volumePass.textures[1];
-    if(!hostDraw(dev,cb,f,resolve,nlvk::Family::Fog)){atlas.admission.valid=false;return false;}
-    const int key=reprojected?2:history?1:0;
-    if(atlas.logKey!=key){
-        atlas.logKey=key;
+    if(!hostDraw(dev,cb,f,resolve,nlvk::Family::Fog))return false;
+    if(integrated){
+        auto& atlas=recording->froxels;
+        recording->lastBank=bank->id;
+        atlas.slot=produced;atlas.bank=bank->id;atlas.variant=fog.variant;
+        NorthlightAtmosphereFroxels::record(atlas.admission,camera,frame,fog.map,fog.region,fog.lightingMode);
+    }
+    const int key=reprojected?2:integrated?1:0;
+    if(bank&&bank->froxelLogKey!=key){
+        bank->froxelLogKey=key;
         logf("FOGFROXELS active map=%s history=%d",fog.mapName,reprojected?1:0);
     }
     return true;

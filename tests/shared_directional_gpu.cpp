@@ -16,6 +16,26 @@ struct ShadowTarget {
     }
     ~ShadowTarget(){surface->Release();texture->Release();}
 };
+
+// The event drains the draws. A timestamp query can still report S_FALSE.
+// Only the interval for this chunk may contribute to its block's average.
+static double chunkTime(NorthlightGpuFrameTimer& timer,unsigned id,unsigned shape){
+    using State=NorthlightGpuFrameTimer::SampleState;
+    const auto start=GetTickCount64();
+    for(;;){
+        double latest=0;
+        timer.poll(latest);
+        const auto sample=timer.sample(id);
+        if(sample.state==State::Ready&&sample.ms>0)return sample.ms;
+        if(sample.state!=State::Pending||GetTickCount64()-start>10000){
+            std::fprintf(stderr,"Invalid GPU interval shape=%u chunk=%u state=%s ms=%.6f\n",
+                         shape,id,NorthlightGpuFrameTimer::stateName(sample.state),sample.ms);
+            std::abort();
+        }
+        SwitchToThread();
+    }
+}
+
 int main(int argc,char** argv){
     const bool imagesOnly=argc==4&&std::string(argv[3])=="--images-only";
     assert(argc==3||imagesOnly);const std::string folder=argv[2];
@@ -25,6 +45,9 @@ int main(int argc,char** argv){
     auto create=reinterpret_cast<IDirect3D9*(WINAPI*)(UINT)>(reinterpret_cast<void*>(GetProcAddress(module,"Direct3DCreate9")));assert(create);
     auto api=create(D3D_SDK_VERSION);assert(api);D3DPRESENT_PARAMETERS pp{};pp.Windowed=TRUE;pp.hDeviceWindow=window;pp.BackBufferWidth=pp.BackBufferHeight=64;pp.BackBufferFormat=D3DFMT_X8R8G8B8;pp.SwapEffect=D3DSWAPEFFECT_DISCARD;pp.PresentationInterval=D3DPRESENT_INTERVAL_IMMEDIATE;
     IDirect3DDevice9* d=nullptr;ok(api->CreateDevice(0,D3DDEVTYPE_HAL,window,D3DCREATE_HARDWARE_VERTEXPROCESSING|D3DCREATE_FPU_PRESERVE,&pp,&d));
+    D3DADAPTER_IDENTIFIER9 adapter{};
+    ok(api->GetAdapterIdentifier(D3DADAPTER_DEFAULT,0,&adapter));
+    std::printf("ADAPTER vendor=%04lx device=%04lx name=%s\n",adapter.VendorId,adapter.DeviceId,adapter.Description);
     D3DCAPS9 caps{};ok(d->GetDeviceCaps(&caps));std::printf("CAPS slots=%lu\n",(unsigned long)caps.MaxPixelShader30InstructionSlots);
     IDirect3DPixelShader9* ps[4]={};unsigned n=0;
     for(const auto* name:{"ActorShadow","DirectionalShadow","CombineReference","UnifiedDirectionalShadow"}){
@@ -149,11 +172,34 @@ int main(int argc,char** argv){
                 assert(peak>.9f&&area>.9f&&area<1.1f);
             }
         }
-        if(benchmark&&!imagesOnly){NorthlightGpuFrameTimer timer(d);constexpr unsigned iterations=256;
-            for(unsigned block=0;block<16;++block){const bool unified=block%4==1||block%4==2;wait(event);ok(d->BeginScene());const bool timed=timer.begin(block);const auto started=std::chrono::steady_clock::now();
-                for(unsigned iteration=0;iteration<iterations;++iteration)render(unified,false);
-                const double cpu=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-started).count()/iterations;timer.end();ok(d->EndScene());wait(event);double gpu=-1;if(timed)timer.poll(gpu);
-                std::printf("TIMING shape=%u block=%u warm=%u unified=%u iterations=%u cpuMs=%.6f gpuMs=%.6f\n",shape,block,unsigned(block<4),unsigned(unified),iterations,cpu,gpu<0?gpu:gpu/iterations);std::fflush(stdout);
+        if(benchmark&&!imagesOnly){
+            NorthlightGpuFrameTimer timer(d);
+            // The baseline draws twice per iteration. Drain after at most 16 draws
+            // and use the same chunk boundaries for both sides of the comparison.
+            constexpr unsigned iterations=256,chunkIterations=8,chunks=iterations/chunkIterations;
+            static_assert(iterations%chunkIterations==0);
+            wait(event);
+            for(unsigned block=0;block<16;++block){
+                const bool unified=block%4==1||block%4==2;
+                double cpu=0,gpu=0;
+                for(unsigned chunk=0;chunk<chunks;++chunk){
+                    const unsigned id=block*chunks+chunk;
+                    ok(d->BeginScene());
+                    if(!timer.begin(id)){
+                        std::fprintf(stderr,"Cannot start GPU timer shape=%u chunk=%u\n",shape,id);
+                        std::abort();
+                    }
+                    const auto started=std::chrono::steady_clock::now();
+                    for(unsigned iteration=0;iteration<chunkIterations;++iteration)render(unified,false);
+                    cpu+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-started).count();
+                    timer.end();
+                    ok(d->EndScene());
+                    wait(event);
+                    gpu+=chunkTime(timer,id,shape);
+                }
+                std::printf("TIMING shape=%u block=%u warm=%u unified=%u iterations=%u cpuMs=%.6f gpuMs=%.6f chunks=%u chunkIterations=%u\n",
+                            shape,block,unsigned(block<4),unsigned(unified),iterations,cpu/iterations,gpu/iterations,chunks,chunkIterations);
+                std::fflush(stdout);
             }
         }
         staging->Release();for(unsigned s=0;s<16;++s)ok(d->SetTexture(s,nullptr));for(auto* t:textures)t->Release();

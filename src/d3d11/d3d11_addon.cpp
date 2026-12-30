@@ -91,11 +91,12 @@ struct ColorChainTimer {
                 constexpr auto flags=D3D11_ASYNC_GETDATA_DONOTFLUSH;
                 D3D11_QUERY_DATA_TIMESTAMP_DISJOINT duration{};
                 UINT64 begin=0,end=0;
-                if (context->GetData(sample.disjoint.Get(),&duration,sizeof duration,flags)!=S_OK ||
-                    context->GetData(sample.begin.Get(),&begin,sizeof begin,flags)!=S_OK ||
-                    context->GetData(sample.end.Get(),&end,sizeof end,flags)!=S_OK) continue;
+                auto status=context->GetData(sample.disjoint.Get(),&duration,sizeof duration,flags);
+                if (status==S_OK) status=context->GetData(sample.begin.Get(),&begin,sizeof begin,flags);
+                if (status==S_OK) status=context->GetData(sample.end.Get(),&end,sizeof end,flags);
+                if (status==S_FALSE) continue;
                 sample.pending=false;
-                if (sample.valid && !duration.Disjoint && duration.Frequency && end>begin) {
+                if (status==S_OK && sample.valid && !duration.Disjoint && duration.Frequency && end>begin) {
                     char message[192];
                     std::snprintf(message,sizeof message,
                         "Northlight D3D11 color chain gpuMs=%.6f copies=%u qpc=%lld qpcHz=%lld",
@@ -960,6 +961,14 @@ bool update(api::device *d,const void *data,api::resource res,uint64_t offset,ui
     return false;
 }
 
+// A proven intervening scene may contain no eligible actors or particles.
+// Invalidate older work as soon as the scene is known, before draw filtering.
+void observeCaptureScene(Device &s,const char *key) {
+    if (s.actorGeometry) s.actorGeometry->observeMap(key);
+    if (s.menuGeometry) s.menuGeometry->observeMap(key);
+    if (s.particleLights) s.particleLights->observeMap(key);
+}
+
 void observeScene(Device &s) {
     auto &frame=s.frame;
     if (frame.checkedScene) return;
@@ -978,6 +987,7 @@ void observeScene(Device &s) {
     else s.outdoorLightHistory={};
     if (s.water && frame.hasScene) s.water->observe(frame.scene.map,frame.scene.pose);
     if (frame.hasScene) {
+        observeCaptureScene(s,frame.scene.map);
         s.nativeLights.begin(frame.scene.map);
         if (s.weather) {
             s.weather->setBackdrop(false);
@@ -1530,8 +1540,9 @@ void apply(Device &s) {
         FamilyPass timing(s.contact.costs.get(),CostFamily::Sky,"Sky emission resolve");
         auto &emitter=*s.skyEmission;
         // The game can submit the sky after its first opaque world draw.
-        emitter.angular.finish(s.context.Get(),frame.scene.pose);
-        if (emitter.angular.flashes.outputCount && s.environment && s.environment->resident.map==frame.scene.map) {
+        const bool useLightning=s.environment && s.environment->limit && s.environment->resident.map==frame.scene.map;
+        emitter.angular.finish(s.context.Get(),frame.scene.pose,s.contact.state.Get(),useLightning);
+        if (useLightning && emitter.angular.flashes.outputCount) {
             selectWorldLights(s,true);
             if (!(emitter.reported&8)) {
                 log::message(log::level::info,"Northlight D3D11 native lightning world illumination");emitter.reported|=8;
@@ -2209,7 +2220,7 @@ bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
             const auto style=NorthlightAurora::style(frame.scene.map,emitter.strength,true,frame.sky.dayFraction,emitter.forever);
             const unsigned source=emitter.kind(s->device.Get(),s->context.Get(),call,s->hdr && (s->sampledTextures&1));
             const unsigned family=s->planets || source==SkyEmission::Stars?source:0;
-            if (family && family!=SkyEmission::Stars && s->projectionSign) {
+            if (s->projectionSign && AngularSky::wantsProjection(family,s->environment?s->environment->limit:0u)) {
                 Rows rows{};
                 nlvk::Projection projection;NorthlightWorldCamera::Camera camera;
                 if (vertexRows(s->context.Get(),rows) && nlvk::projectionAt(rows.c[2],projection) &&
@@ -2300,6 +2311,7 @@ bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
                         if (proof.key.empty() && match.scene) {
                             proof.key=std::string("Menu:")+match.scene;
                             proof.mood=match.mood;
+                            observeCaptureScene(*s,proof.key.c_str());
                         }
                     }
                 }

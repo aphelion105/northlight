@@ -217,7 +217,10 @@
         const auto& payload=*next.payload;
         auto phase=streamingPhases.measure(NorthlightStreaming::PhaseProfile::Commit);
         traceUpload("commit-enter");
-        // Allocate small commit metadata before releasing the previous GPU set.
+        // Only the device thread drains or fills this queue. Check capacity before
+        // copying metadata, but keep the active textures until preparation succeeds.
+        const bool deferMaterials=uploadedTextureBytes<=NorthlightStreaming::DeferredRelease<IDirect3DTexture9>::MaxBytes;
+        if(deferMaterials&&!retiredMaterials.canEnqueue(materials,uploadedTextureBytes))return false;
         std::vector<float> cutoffs;cutoffs.reserve(payload.materials.size());
         // Constant white passes every validated cutoff, including 1. Point and
         // directional casters can use their existing opaque shader/batching path.
@@ -227,7 +230,7 @@
         auto committedPointRanges=payload.pages->pointSubRanges;
         auto committedPointTree=payload.pages->pointTree;
         std::string committedMap=next.map;
-        const bool prepared=next.prepared&&next.prepared->plan==next.plan.get()&&next.prepared->owners&&next.prepared->fixed;preparedOwnerCommits+=prepared;
+        const bool prepared=next.prepared&&next.prepared->plan==next.plan.get()&&next.prepared->owners&&next.prepared->fixed;
         auto committedFixed=prepared?next.prepared->fixed:std::make_shared<const FixedChunks>(plan.fixedTerrainChunks);
         auto committedOwners=prepared?next.prepared->owners:StaticShadow::makeOwners(ownerPlacements(plan));
         // Retain only a bounded subset of immutable texels, by moving
@@ -236,8 +239,8 @@
         size_t retainedPixels=0;
         traceUpload("commit-prepared");
         // Keep the previous complete geometry drawable until publication fits.
-        if(uploadedTextureBytes<=NorthlightStreaming::DeferredRelease<IDirect3DTexture9>::MaxBytes&&
-           !retiredMaterials.enqueue(materials,uploadedTextureBytes))return false;
+        if(deferMaterials&&!retiredMaterials.enqueue(materials,uploadedTextureBytes))return false;
+        preparedOwnerCommits+=prepared;
         size_t elidedAtCommit=0;for(const auto& page:payload.pages->pages)elidedAtCommit+=page.elided;
         for(size_t i=0;i<next.payload->materials.size();++i){
             auto& material=next.payload->materials[i];

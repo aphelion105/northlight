@@ -148,12 +148,29 @@
         if(prepareCachesStale.exchange(false)){prepareCaches->sampled.clear();prepareCaches->bones.clear();++prepareStats.staleClears;}
         prepareCaches->sampled.beginFrame();prepareCaches->bones.beginFrame();
     }
+    // Erasing a shader transfers its pins to retiredPrograms. Only inserting
+    // a new shader can increase the combined number of references. Reserve
+    // before publication for both normal retirement and a possible timeout.
+    template<class Pins> bool prepareProgramRoom(Pins& pins,size_t extra){
+        const auto count=captureShaders.size()+actorPrograms.size()+retiredPrograms.size()+extra;
+        if(count<=pins.capacity())return true;
+        try{pins.reserve(count+count/4);return true;}
+        catch(...){return false;}
+    }
     // The frame's first selected skinned capture: worker or inline.
     void prepareOpen(){
         prepareTimed=profileSampled();prepareFrame=PrepareFrame::Inline;
         // Profiling observes the normal schedule; it must not periodically put
         // the worker's preparation back on the render thread.
-        if(!prepareOffload()){prepareStats.mode="inline";return;}
+        if(memoryPressure||!prepareOffload()){prepareStats.mode="inline";return;}
+        if(!prepareProgramRoom(prepareQuarantinedPrograms,0)){prepareStats.mode="inline";return;}
+        try{
+            // captureModel caps all accepted records, including constant donors,
+            // at 4096 before the join. Keep these reservations across normal frames.
+            prepareQuarantine.reserve(NorthlightActorPrepare::Worker<Replay>::Capacity);
+            prepareQuarantinedDecls.reserve(1);
+            if(!prepareAbandonedCaches)prepareAbandonedCaches=std::make_unique<NorthlightActorPrepare::Caches>();
+        }catch(...){prepareStats.mode="inline";return;}
         NorthlightActorPrepare::Frame frame;std::memcpy(frame.inverseView,context.inverseView,sizeof frame.inverseView);std::memcpy(frame.camera,context.camera,sizeof frame.camera);
         frame.timed=prepareTimed;prepareCachesOpen();
         if(prepareWorker.begin(frame,*prepareCaches)){prepareFrame=PrepareFrame::Worker;prepareStats.mode="worker";}
@@ -173,14 +190,12 @@
     // frame's replays captured so far (stamped with the abandoned epoch) are quarantined, its arena is
     // moved aside and every program a record can point at is pinned.
     void prepareAbandon(){
-        std::unique_ptr<NorthlightActorPrepare::Caches> fresh;
-        try{fresh=std::make_unique<NorthlightActorPrepare::Caches>();prepareQuarantinedPrograms.reserve(captureShaders.size()+actorPrograms.size()+retiredPrograms.size());prepareQuarantinedDecls.reserve(1);}catch(...){fresh.reset();}
-        if(fresh){prepareAbandonedCaches=std::move(prepareCaches);prepareCaches=std::move(fresh);prepareCachesOpen();
-            for(const auto& s:captureShaders)if(s.second.program)prepareQuarantinedPrograms.push_back(s.second.program); /* reserved: no throw */
-            for(const auto& a:actorPrograms)if(a.second)prepareQuarantinedPrograms.push_back(a.second);
-            for(const auto& r:retiredPrograms)if(r)prepareQuarantinedPrograms.push_back(r);
-            if(prepareDecls){prepareQuarantinedDecls.push_back(std::move(prepareDecls));try{prepareDecls=std::make_unique<NorthlightActorPrepare::DeclArena>();}catch(...){}} /* none: per-record copies */
-        }else while(!prepareWorker.settled())NorthlightActorPrepare::pause(); /* no memory: wait for the old ones, hold nothing */
+        // The worker still owns its caches. No allocation or second wait here.
+        prepareCaches.swap(prepareAbandonedCaches);prepareCachesOpen();
+        for(const auto& s:captureShaders)if(s.second.program)prepareQuarantinedPrograms.push_back(s.second.program);
+        for(const auto& a:actorPrograms)if(a.second)prepareQuarantinedPrograms.push_back(a.second);
+        for(const auto& r:retiredPrograms)if(r)prepareQuarantinedPrograms.push_back(r);
+        if(prepareDecls)prepareQuarantinedDecls.push_back(std::move(prepareDecls)); // Replaced at prepareFrameRelease.
         prepareAbandonedEpoch=prepareEpoch++;
         prepareStats.mode="watchdog";
         prepareAbandonTick=GetTickCount();

@@ -1,5 +1,6 @@
 #pragma once
 #include "../sky/weather_sand_lens.h"
+#include "menu_geometry_state.h"
 
 // Included inside the Vulkan layer's namespace, before Device.
 // Uploaded images the screen-weather family identifies (weather_textures.inl). Guarded by objectLock, never by LensWeatherState::lock.
@@ -38,21 +39,17 @@ struct MenuBackdropState {
     std::atomic<unsigned> draws{0};   // full-viewport draws examined this present (bounded)
     std::atomic<unsigned long long> drawFrame{0},glueVerdictFrame{0},drawnFrame{0},lastWorldPresent{0};
     MenuBackdropFrame frame;
+    uint64_t generation=0;
     std::string scene;unsigned mood=0;NorthlightWeather::State climate;
     nlvk::Projection projection;float rows[NorthlightEffectRegisters::TargetSize+1][4]{};   // camera rows with viewRows(), as D3D11's MenuFrame
     NorthlightMenuBackdrop::Light light{};
     unsigned reasonsLogged=0;unsigned long long nextLog=0;bool identityLogged=false;
     std::unique_ptr<NorthlightWeatherShelter::Worker> shelter;
     std::string weatherLoggedScene;unsigned weatherSkipLogged=0;
-    struct Geometry {
+    struct Geometry : MenuGeometryCapture {
         struct Pipe {int32_t offset=-1;uint32_t stride=0,binding=0;VkFormat format=VK_FORMAT_UNDEFINED;bool triangles=false;};
         std::mutex lock;   // never held with objectLock or MenuBackdropState::lock
         std::unordered_map<VkPipeline,Pipe> pipes;
-        std::future<std::shared_ptr<const NorthlightGI::BVH>> pending;
-        std::shared_ptr<const NorthlightGI::BVH> published;
-        std::string packetScene,residentScene;
-        std::vector<NorthlightGI::Vec3> captured;
-        bool recording=false;ULONGLONG due=0;
         std::atomic<unsigned> unreadableLogged{0};
     } geometry;
 };

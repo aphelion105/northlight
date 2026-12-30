@@ -37,14 +37,29 @@ def check_terrain_weather(out, exe, runtime, stock, *, validation_logs, auto_fix
     for binary in ('northlight.vulkan.dll', 'northlight.vulkan.manifest.json'):
         copyfile(runtime / binary, profile_runtime / binary)
 
-    def render(weather=None, control=None, profile=None, auto_sample=None, depth_dynamic=False, live_shadows=False):
+    production = not (auto_fixture or dynamic_depth)
+    settings_root = out / 'terrain-settings-root'
+    settings_root.mkdir(exist_ok=True)
+    # The player DLL reads the settings beside the host executable. Keep those
+    # files private to this receiver, including when the build is shared.
+    if production:
+        exe = copyfile(exe, settings_root / exe.name)
+
+    def render(weather=None, control=None, profile=None, auto_sample=None, depth_dynamic=False,
+               live_shadows=False, directional=False, materials_weather=None):
         mode = weather if weather is not None else profile
+        if production:
+            mode = 'auto' if materials_weather else 'none'
         forced = mode in ('rain', 'snow')
         name = f'{weather or "default"}-{profile or "env"}-{control or "receiver"}'
+        if materials_weather is not None:
+            name += f'-materials-weather-{int(materials_weather)}'
         if auto_sample is not None:
             name += '-' + auto_sample
+        if directional:
+            name += '-waiting' if live_shadows else '-original'
         active_runtime = runtime
-        if profile is not None:
+        if profile is not None and not production:
             active_runtime = profile_runtime
             (active_runtime / 'northlight.debug.ini').write_text('live = 0\n', encoding='ascii')
         image = out / (name + '.bgra')
@@ -54,13 +69,15 @@ def check_terrain_weather(out, exe, runtime, stock, *, validation_logs, auto_fix
                    VK_LOADER_LAYERS_DISABLE='~implicit~', GX_VULKAN_SHADERS=str(shaders), NORTHLIGHT_VKLAYER_MARKER='0' if profile is None else '3',
                    NORTHLIGHT_TEST_TERRAIN_WEATHER='terrain-neutral.frag.spv' if control == 'neutral' else 'terrain-stock.frag.spv')
         vk_validation.from_knob(env, logs=validation_logs)
-        settings_root = out / 'terrain-settings-root'
-        settings_root.mkdir(exist_ok=True)
+        if materials_weather is not None:
+            env.update(NORTHLIGHT_VKLAYER_EVIDENCE='Materials', NORTHLIGHT_VKLAYER_MARKER='3')
         (settings_root / 'northlight-quality.ini').write_text(
             '[Quality]\nAOStrength=0\nHorizonHaze=0\nNightBrightness=0\nWorldFog=0\nFogClouds=0\n'
-            + ('DisableOriginalTerrainShadows=1\n' if live_shadows else ''), encoding='ascii')
+            + (f'Effects=1\nWeather={int(materials_weather)}\n' if materials_weather is not None else '')
+            + (f'ShadowProvider=1\nWorldShadows={int(directional)}\nShadowStrength=80\n'
+               f'DisableOriginalTerrainShadows={int(live_shadows)}\n' if live_shadows or directional else ''), encoding='ascii')
         env.update(NORTHLIGHT_TEST_SETTINGS_ROOT=str(settings_root), NORTHLIGHT_TEST_BLOOM='0')
-        if live_shadows:
+        if live_shadows or directional:
             env['NORTHLIGHT_TEST_EXTRA_FRAMES'] = '1'
         if depth_dynamic:
             env['NORTHLIGHT_TEST_DYNAMIC_DEPTH'] = '1'
@@ -86,7 +103,13 @@ def check_terrain_weather(out, exe, runtime, stock, *, validation_logs, auto_fix
         expect = forced and control not in ('neutral', 'other-vertex', 'blended')
         assert f'TERRAINWEATHER startup mode={mode if forced or mode == "auto" else "none"}' in log, log[:1200]
         assert bool('TERRAINRAIN active' in log or 'TERRAINSNOW active' in log) == expect, log[-1200:]
-        if auto_sample is not None:
+        if production:
+            evidence = 'Materials' if materials_weather is not None else 'none'
+            assert f'GATE evidence={evidence} accepted=' in log, log[:1200]
+            assert 'CLIENT dynamic image=0 shadow=0 frame=0 weather=0' in log, log[:2400]
+            assert 'TERRAINWEATHER_AUTO fixture recorded' not in log, log[-1200:]
+            assert 'TERRAINWEATHER_AUTO active' not in log and 'TERRAINWEATHER_AUTO_LIVE primary=' not in log, log[-1200:]
+        elif auto_sample is not None:
             recording = auto_sample not in ('dry', 'closed') and control not in ('neutral', 'other-vertex', 'blended', 'reusable')
             assert ('TERRAINWEATHER_AUTO fixture recorded' in log) == recording, log[-1200:]
             wet = auto_sample in ('rain', 'snow', 'rain-observed', 'snow-observed')
@@ -97,7 +120,10 @@ def check_terrain_weather(out, exe, runtime, stock, *, validation_logs, auto_fix
         elif mode == 'auto':
             assert 'TERRAINWEATHER_AUTO active' not in log, log[-1200:]
         assert 'pipeline fallback' not in log, log[-1200:]
-        if depth_dynamic and live_shadows:
+        if directional:
+            assert 'STATICSUN active' not in log and 'DYNDEPTH clone P=' in log, log[-3200:]
+            assert 'DYNDEPTH fixture live terrain bind P=' not in log, 'terrain lost its native shadow before a replacement was submitted'
+        elif depth_dynamic and live_shadows:
             assert 'DYNDEPTH fixture live terrain bind P=' in log and 'DYNDEPTH clone P=' in log, log[-3200:]
         data = image.read_bytes()
         assert len(data) == 320 * 180 * 4
@@ -108,12 +134,35 @@ def check_terrain_weather(out, exe, runtime, stock, *, validation_logs, auto_fix
         reference, _ = render(**options)
         candidate, _ = render(**options, depth_dynamic=True)
         assert candidate == reference, 'dynamic terrain changed the live shadow or weather substitution'
+        # With directional shadows requested but no world casters, the same
+        # material must keep its baked shadows even after the first submit.
+        original, _ = render(profile='auto', auto_sample='rain', depth_dynamic=True, directional=True)
+        waiting, _ = render(**options, depth_dynamic=True, directional=True)
+        assert waiting == original, 'unavailable directional coverage changed baked terrain shadows'
         return
 
     dry, device = render()
     assert any(value != 255 for value in dry), 'the stock receiver never reached the colour target'
     (neutral, _) = render(control='neutral')
     assert dry == neutral, 'stock and rewritten terrain combiner differ'
+    controls = dict(materials_weather=True) if production else {}
+    assert render('rain', 'neutral', **controls)[0] == dry
+    assert render('rain', 'other-vertex', **controls)[0] == dry
+    for control in ('far', 'fog-zero', 'alpha-reject', 'blended', 'light-off'):
+        assert render('rain', control, **controls)[0] == render(control=control)[0], control
+    assert (out / 'default-env-alpha-reject.bgra').read_bytes() == bytes([255]) * len(dry)
+    if production:
+        # Materials plus Weather enables automatic sampling. An unverified
+        # host must stay dry even if it supplies the fixture's wet inputs.
+        assert render(materials_weather=True)[0] == dry
+        assert render('auto', materials_weather=False)[0] == dry
+        for weather in ('rain', 'snow'):
+            assert render(weather)[0] == dry, f'player accepted forced {weather}'
+            assert render(weather, auto_sample=weather, materials_weather=True)[0] == dry, weather
+        print(f'Terrain:25 / Terrain3:18: {device}; player kept unverified terrain dry with Materials off and on')
+        return {'device': device, 'vertex_sha256': vertex_sha256, 'fragment_sha256': fragment_sha256,
+                'neutral_combiner_byte_identical': True, 'automatic_unverified_dry': True,
+                'fixture_weather_overrides_ignored': True}
     brightened = {}
     modes = {}
     for weather in ('rain', 'snow'):
@@ -133,11 +182,6 @@ def check_terrain_weather(out, exe, runtime, stock, *, validation_logs, auto_fix
     assert render('none', profile='rain')[0] == dry, 'the explicit disable switch did not override the profile'
     assert render(profile='none')[0] == render(profile='invalid')[0] == dry
     assert render(profile='auto')[0] == dry, 'auto changed an unverified process image'
-    assert render('rain', 'neutral')[0] == dry
-    assert render('rain', 'other-vertex')[0] == dry
-    for control in ('far', 'fog-zero', 'alpha-reject', 'blended', 'light-off'):
-        assert render('rain', control)[0] == render(control=control)[0], control
-    assert (out / 'default-env-alpha-reject.bgra').read_bytes() == bytes([255]) * len(dry)
     if auto_fixture:
         for weather in ('rain', 'snow'):
             assert render(profile='auto', auto_sample=weather)[0] == modes[weather], weather

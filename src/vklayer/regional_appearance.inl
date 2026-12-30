@@ -25,17 +25,9 @@ StockAppearanceLook stockAppearanceLook(Device* dev,const nlvk::SkyFrame& sky){
     std::lock_guard<std::mutex> guard(appearance.lock);
     const auto& keys=sky.gradeKeys;
     if(std::none_of(keys.begin(),keys.end(),[](const auto& key){return key.strength!=0;}))return {};
-    if(appearance.waiting){
-        std::array<char,80> failure{};
-        appearance.waiting=!appearance.worker.ready(appearance.requested)&&!appearance.worker.failed(appearance.requested,failure);
-    }
-    if(!appearance.waiting&&appearance.requested!=keys){
-        appearance.requested=keys;
-        appearance.waiting=appearance.worker.request(keys)!=0;
-    }
     StockAppearanceLook look;
     look.zone=sky.zone;
-    look.grade=appearance.worker.ready(keys);
+    look.grade=appearance.requests.resolve(appearance.worker,keys,std::chrono::steady_clock::now());
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
     const char* hourEnv=getenv("NORTHLIGHT_TEST_REGIONAL_APPEARANCE_HOUR");
     const char* appEnv=getenv("NORTHLIGHT_TEST_REGIONAL_APPEARANCE");

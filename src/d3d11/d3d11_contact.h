@@ -173,6 +173,18 @@ struct Pass {
     }
 };
 
+// A query failure releases the slot. Only a completed query can replace the
+// last observation, including when a driver wrote the output on failure.
+inline bool pollWitness(ID3D11DeviceContext *ctx,ID3D11Query *query,bool &pending,UINT64 &samples) {
+    if (!pending) return false;
+    UINT64 value=0;
+    const auto status=ctx->GetData(query,&value,sizeof value,D3D11_ASYNC_GETDATA_DONOTFLUSH);
+    pending=status==S_FALSE;
+    if (status!=S_OK) return false;
+    samples=value;
+    return true;
+}
+
 struct FogHistory {
     struct Frame { Texture fog,distance; };
     Frame frames[2];
@@ -206,10 +218,7 @@ struct FogHistory {
             }
             for (unsigned i=0;i<2;++i) frames[i]=std::move(created[i]);
         }
-        if (pending && ctx->GetData(witness.Get(),&changedPixels,sizeof changedPixels,D3D11_ASYNC_GETDATA_DONOTFLUSH)==S_OK) {
-            pending=false;
-            reportedAt=submittedAt;
-        }
+        if (pollWitness(ctx,witness.Get(),pending,changedPixels)) reportedAt=submittedAt;
         float travel=0,turn=0;
         for (unsigned i=0;i<3;++i) {
             const float distance=world[6][i]-eye[i];
@@ -440,6 +449,12 @@ struct Contact {
         }
     }
 
+    const Pass &selectActorFilter(const float (&tuning)[4]) const {
+        // An absent c115 bank uses the shader's legacy softness of 0.5.
+        const bool uniform=tuning[3]==1 || (tuning[3]>.5f && tuning[1]==0);
+        return uniform?actorUniform:actorShadow;
+    }
+
     bool init(ID3D11Device1 *d,unsigned aoMethod=0,unsigned quality=0) {
         method=aoMethod;
         D3D11_BLEND_DESC blend{};
@@ -555,10 +570,8 @@ struct Contact {
         const bool previousFroxels=froxels.valid;
         froxels.valid=false;
         fogHistoryReused=false;
-        if (questPending && ctx->GetData(questQuery.Get(),&questSamples,sizeof questSamples,D3D11_ASYNC_GETDATA_DONOTFLUSH)==S_OK)
-            questPending=false;
-        if (prelitPending && ctx->GetData(prelitQuery.Get(),&prelitSamples,sizeof prelitSamples,D3D11_ASYNC_GETDATA_DONOTFLUSH)==S_OK)
-            prelitPending=false;
+        pollWitness(ctx,questQuery.Get(),questPending,questSamples);
+        pollWitness(ctx,prelitQuery.Get(),prelitPending,prelitSamples);
         ComPtr<ID3D11Resource> color,depth;
         rtv->GetResource(&color); dsv->GetResource(&depth);
         ComPtr<ID3D11Texture2D> ct,dt;
@@ -674,7 +687,7 @@ struct Contact {
             std::fill_n(worldSamplers,D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT,point.Get());
             worldSamplers[15]=linear.Get();
             ctx->PSSetSamplers(0,D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT,worldSamplers);
-            const auto &actorFilter=world[115][3]==1?actorUniform:actorShadow;
+            const auto &actorFilter=selectActorFilter(world[115]);
             if (actors && actors->visibility) {
                 timing.next(CostFamily::Shadows,"Actor visibility");
                 actorFilter.draw(ctx,actors->visibility->rtv.Get(),hw,hh,nullptr,z,nullptr,nullptr,maps);
@@ -931,8 +944,7 @@ struct Contact {
                 timing.next(CostFamily::Settings,"Receiver diagnostics",false);
                 dualSurfaceRendered=dualSurface;
                 if (actors && actors->menuPoint && !menuPointSamples) {
-                    if (menuPointPending && ctx->GetData(menuPointQuery.Get(),&menuPointSamples,sizeof menuPointSamples,
-                                                         D3D11_ASYNC_GETDATA_DONOTFLUSH)==S_OK) menuPointPending=false;
+                    pollWitness(ctx,menuPointQuery.Get(),menuPointPending,menuPointSamples);
                     if (!menuPointPending && !menuPointSamples) {
                         if (!prelitProbeBlend) {
                             const D3D11_BLEND_DESC blend{};
@@ -971,9 +983,8 @@ struct Contact {
                     }
                 }
                 if (actors && actors->receiverNormals) {
-                    for (unsigned kind=0;kind<2;++kind) if (normalPending[kind] &&
-                        ctx->GetData(normalQuery[kind].Get(),normalSamples+kind,sizeof(normalSamples[0]),D3D11_ASYNC_GETDATA_DONOTFLUSH)==S_OK)
-                        normalPending[kind]=false;
+                    for (unsigned kind=0;kind<2;++kind)
+                        pollWitness(ctx,normalQuery[kind].Get(),normalPending[kind],normalSamples[kind]);
                     if (!(normalWitnessFrame++%60) && (!normalSamples[0] || !normalSamples[1])) {
                         timing.next(CostFamily::Settings,"Receiver normal diagnostic");
                         if (!prelitProbeBlend) {
@@ -996,8 +1007,7 @@ struct Contact {
                         ctx->UpdateSubresource(constants.Get(),0,nullptr,world,0,0);
                     }
                 }
-                if (materialSpecularPending && ctx->GetData(materialSpecularQuery.Get(),&materialSpecularSamples,sizeof materialSpecularSamples,D3D11_ASYNC_GETDATA_DONOTFLUSH)==S_OK)
-                    materialSpecularPending=false;
+                pollWitness(ctx,materialSpecularQuery.Get(),materialSpecularPending,materialSpecularSamples);
                 if (specular && prelitProbeBlend && !materialSpecularSamples && !materialSpecularPending && !(materialSpecularFrame++%60)) {
                     if (!materialSpecularQuery) {
                         const D3D11_QUERY_DESC query{D3D11_QUERY_OCCLUSION,0};

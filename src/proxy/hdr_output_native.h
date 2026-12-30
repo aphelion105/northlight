@@ -244,6 +244,7 @@ public:
     }
 
     HRESULT transferCpu(bool immediate){
+        if(immediate&&!lockableOutput)return DXGI_ERROR_WAS_STILL_DRAWING;
         Microsoft::WRL::ComPtr<ID3D11Texture2D> back;
         HRESULT hr=chain->GetBuffer(0,IID_PPV_ARGS(&back));
         if(FAILED(hr))return hr;
@@ -254,6 +255,9 @@ public:
             hr=source->LockRect(&pixels,nullptr,flags);
             if(hr==D3DERR_WASSTILLDRAWING)return DXGI_ERROR_WAS_STILL_DRAWING;
             if(FAILED(hr)&&hr!=D3DERR_INVALIDCALL&&hr!=D3DERR_NOTAVAILABLE)return hr;
+            // A driver may reject only the optional DONOTWAIT flag. Leave
+            // normal locks available and never fall back to a blocking copy.
+            if(FAILED(hr)&&immediate)return DXGI_ERROR_WAS_STILL_DRAWING;
             if(FAILED(hr))lockableOutput=false;
         }
         if(!lockableOutput){
@@ -272,13 +276,16 @@ public:
 
     HRESULT present(const RECT* source,const RECT* destination,HWND overrideWindow,const RGNDATA*,DWORD flags){
         if(source||destination||(overrideWindow&&overrideWindow!=window))return D3DERR_INVALIDCALL;
+        const bool immediate=(flags&D3DPRESENT_DONOTWAIT)!=0;
+        // GetRenderTargetData has no nonblocking mode. Reject this transfer
+        // before copying SDR or touching a flip-chain buffer.
+        if(immediate&&!on12&&!lockableOutput)return DXGI_ERROR_WAS_STILL_DRAWING;
         if(sdr){
             Microsoft::WRL::ComPtr<IDirect3DSurface9> back;
             HRESULT hr=device->GetBackBuffer(0,0,D3DBACKBUFFER_TYPE_MONO,&back);
             if(SUCCEEDED(hr))hr=device->StretchRect(back.Get(),nullptr,renderTarget.Get(),nullptr,D3DTEXF_NONE);
             if(FAILED(hr))return hr;
         }
-        const bool immediate=(flags&D3DPRESENT_DONOTWAIT)!=0;
         const HRESULT hr=on12?transferGpu(immediate):transferCpu(immediate);
         if(FAILED(hr))return hr;
         RECT area{};

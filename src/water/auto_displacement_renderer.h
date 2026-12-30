@@ -31,7 +31,7 @@
 
 struct NorthlightDisplacementStorage {
     using Mesh=NorthlightDrawSnapshot::Mesh;using Height=NorthlightDisplacementGeometry::Height;
-    struct Texture {IDirect3DTexture9* source=nullptr,*gpu=nullptr;Height height;uint64_t used=0,version=0;bool model=false,cpuNeeded=false;};
+    struct Texture {IDirect3DTexture9* source=nullptr,*gpu=nullptr;Height height;uint64_t used=0,version=0,failedReadFrame=0;bool model=false,cpuNeeded=false;};
     struct Entry {
         std::shared_ptr<const Mesh> source;IDirect3DTexture9* texture=nullptr,*texture1=nullptr,*height=nullptr;
         IDirect3DVertexBuffer9* vb=nullptr;IDirect3DIndexBuffer9* ib=nullptr;IDirect3DVertexDeclaration9* decl=nullptr,*sourceDecl=nullptr;
@@ -536,8 +536,11 @@ class NorthlightAutoDisplacement {
     }
     unsigned heightReadbacks=0,heightReadbackFailures=0;
     bool restoreHeightCPU(Texture& texture){
-        if(!texture.gpu||readsThisFrame>=2)return false;++readsThisFrame;
-        const auto failed=[&]{++heightReadbackFailures;return false;};
+        // A failed restore of this revision must not consume both reads on repeated draws.
+        const auto frame=uint64_t(frames)+1;
+        if(!texture.gpu||readsThisFrame>=2||texture.failedReadFrame==frame)return false;
+        ++readsThisFrame;
+        const auto failed=[&]{texture.failedReadFrame=frame;++heightReadbackFailures;return false;};
         const auto& h=texture.height;NorthlightDrawSnapshot::Ref<IDirect3DSurface9> source,staging;
         if(FAILED(texture.gpu->GetSurfaceLevel(0,source.out()))||!source.p||
            FAILED(d->CreateOffscreenPlainSurface(h.width,h.height,D3DFMT_R32F,D3DPOOL_SYSTEMMEM,staging.out(),nullptr))||!staging.p||

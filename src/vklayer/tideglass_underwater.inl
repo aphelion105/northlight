@@ -78,6 +78,7 @@ const HostTarget* tideglassUnderside(Device* dev,VkCommandBuffer cb,HostFrame& f
     if(slime&&!resolved)return nullptr;
     HostPass depth;
     depth.name=slime?"Tideglass slime depth":"Tideglass surface depth";
+    depth.colorOutputs=slime?1u:2u;
     depth.code=slime?tideglass_slime_depth_frag_spv:tideglass_surface_depth_frag_spv;
     depth.bytes=slime?sizeof tideglass_slime_depth_frag_spv:sizeof tideglass_surface_depth_frag_spv;
     {

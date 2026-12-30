@@ -35,6 +35,40 @@ public:
     static uint64_t nowNs(){
         return uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
     }
+    // Keep an inclusive call and its exclusive stages together. A concurrent
+    // present must not consume sub-intervals from a call that has not returned.
+    class Present {
+    public:
+        enum Stage{Panel,Order,Fences,Record,Submit,Driver,Other,Count};
+        explicit Present(FramePacing& pacing):pacing_(pacing){
+            if(NorthlightDiagnostics::enabled()){
+                start_=last_=nowNs();
+                pacing_.begin(PresentCall);
+            }
+        }
+        Present(const Present&)=delete;
+        Present& operator=(const Present&)=delete;
+        void next(Stage stage){
+            if(!start_)return;
+            const auto now=nowNs();
+            elapsed_[stage_]+=now-last_;
+            last_=now;
+            stage_=stage;
+        }
+        ~Present(){
+            if(!start_)return;
+            next(Other);
+            std::lock_guard<std::mutex> guard(pacing_.lock_);
+            --pacing_.open_;
+            pacing_.add(PresentCall,last_-start_);
+            for(unsigned i=0;i<Count;++i)pacing_.presentNs_[i]+=elapsed_[i];
+        }
+    private:
+        FramePacing& pacing_;
+        Stage stage_=Other;
+        uint64_t start_=0,last_=0;
+        std::array<uint64_t,Count> elapsed_{};
+    };
     void add(Part part,uint64_t ns){
         ns_[part].fetch_add(ns,std::memory_order_relaxed);
         calls_[part].fetch_add(1,std::memory_order_relaxed);
@@ -67,6 +101,9 @@ public:
             ms[i]=double(ns_[i].exchange(0,std::memory_order_relaxed))/1e6;
             calls[i]=unsigned(calls_[i].exchange(0,std::memory_order_relaxed));
         }
+        std::array<double,Present::Count> stages;
+        for(unsigned i=0;i<Present::Count;++i)stages[i]=double(presentNs_[i])/1e6;
+        presentNs_.fill(0);
         uint64_t work[Works];
         for(unsigned i=0;i<Works;++i)work[i]=work_[i].exchange(0,std::memory_order_relaxed);
         const bool overlap=overlap_,spans=spans_||open_>0;
@@ -88,14 +125,17 @@ public:
                 if(lastSpikeNs_)std::snprintf(since,sizeof since,"%llu presents, %.0f ms",frame-lastSpikeFrame_,double(now-lastSpikeNs_)/1e6);
                 char gpu[32]="n/a";
                 if(layerGpuMs>=0)std::snprintf(gpu,sizeof gpu,"%.2f ms",double(layerGpuMs));
-                char line[896];
+                char line[1280];
                 std::snprintf(line,sizeof line,
                     "PACING spike present=%llu interval=%.1f ms avg=%.1f ms since last spike %s | submit %.2f ms (driver %.2f ms, %u calls) present prep %.2f ms call %.2f ms acquire %.2f ms app fence waits %.2f ms elsewhere %.1f ms"
                     " | world pass gi %.2f ms (latest %.2f ms) | layer gpu %s"
-                    " | world record %.2f ms (point shadows %.2f ms, lamp actors %.2f ms) unexplained %.1f ms%s%s",
+                    " | world record %.2f ms (point shadows %.2f ms, lamp actors %.2f ms) unexplained %.1f ms%s%s"
+                    " | present stages: panel %.2f order %.2f fences %.2f HDR record %.2f submit %.2f driver %.2f other %.2f ms",
                     frame,interval,average_,since,ms[SubmitHook],ms[SubmitDriver],calls[SubmitHook],ms[PresentPrep],ms[PresentCall],ms[Acquire],ms[FenceWait],
                     elsewhere,ms[GiFrame],ms[GiLatest],gpu,
-                    ms[WorldPassRecord],ms[PointShadowCpu],ms[LampActorsCpu],unexplained,overlap?" [overlap]":"",spans?" [spans present]":"");
+                    ms[WorldPassRecord],ms[PointShadowCpu],ms[LampActorsCpu],unexplained,overlap?" [overlap]":"",spans?" [spans present]":"",
+                    stages[Present::Panel],stages[Present::Order],stages[Present::Fences],stages[Present::Record],
+                    stages[Present::Submit],stages[Present::Driver],stages[Present::Other]);
                 report.spike=line;
             }else ++suppressed_;
             lastSpikeFrame_=frame;lastSpikeNs_=now;
@@ -104,7 +144,11 @@ public:
         samples_.push_back(float(interval));
         for(unsigned i=0;i<Parts;++i)sums_[i]+=ms[i];
         for(unsigned i=0;i<Works;++i)workSums_[i]+=work[i];
-        elsewhereSum_+=elsewhere;unexplainedSum_+=unexplained;
+        for(unsigned i=0;i<Present::Count;++i)presentSums_[i]+=stages[i];
+        if(!overlap&&!spans){
+            elsewhereSum_+=elsewhere;unexplainedSum_+=unexplained;
+            ++residualFrames_;
+        }
         overlapFrames_+=overlap;spanFrames_+=spans;
         if(samples_.size()>=SummaryFrames){
             std::sort(samples_.begin(),samples_.end());
@@ -112,14 +156,20 @@ public:
             double total=0;
             for(float s:samples_)total+=double(s);
             const double n=double(samples_.size());
-            char line[896];
+            char residual[128]="elsewhere n/a unexplained n/a";
+            if(residualFrames_)std::snprintf(residual,sizeof residual,"elsewhere %.3f unexplained %.3f",
+                                              elsewhereSum_/residualFrames_,unexplainedSum_/residualFrames_);
+            char line[1280];
             std::snprintf(line,sizeof line,
                 "PACING summary present=%llu frames=%u avg=%.2f p50=%.2f p95=%.2f p99=%.2f max=%.2f ms spikes=%u unlogged spikes=%u"
                 " | per frame: submit %.3f ms (driver %.3f) present prep %.3f call %.3f acquire %.3f fence waits %.3f gi %.3f (latest %.3f)"
-                " world record %.3f (point shadows %.3f lamp actors %.3f) elsewhere %.3f unexplained %.3f | overlap frames=%u spanning frames=%u",
+                " world record %.3f (point shadows %.3f lamp actors %.3f) %s | overlap frames=%u spanning frames=%u residual frames=%u"
+                " | present stages: panel %.3f order %.3f fences %.3f HDR record %.3f submit %.3f driver %.3f other %.3f ms",
                 frame,unsigned(samples_.size()),total/n,at(.5),at(.95),at(.99),double(samples_.back()),spikes_,suppressed_,
                 sums_[SubmitHook]/n,sums_[SubmitDriver]/n,sums_[PresentPrep]/n,sums_[PresentCall]/n,sums_[Acquire]/n,sums_[FenceWait]/n,sums_[GiFrame]/n,sums_[GiLatest]/n,
-                sums_[WorldPassRecord]/n,sums_[PointShadowCpu]/n,sums_[LampActorsCpu]/n,elsewhereSum_/n,unexplainedSum_/n,overlapFrames_,spanFrames_);
+                sums_[WorldPassRecord]/n,sums_[PointShadowCpu]/n,sums_[LampActorsCpu]/n,residual,overlapFrames_,spanFrames_,residualFrames_,
+                presentSums_[Present::Panel]/n,presentSums_[Present::Order]/n,presentSums_[Present::Fences]/n,presentSums_[Present::Record]/n,
+                presentSums_[Present::Submit]/n,presentSums_[Present::Driver]/n,presentSums_[Present::Other]/n);
             report.summary=line;
             const auto total64=[&](Work item){return static_cast<unsigned long long>(workSums_[item]);};
             std::snprintf(line,sizeof line,
@@ -155,9 +205,10 @@ private:
     void clearWindow(){
         samples_.clear();
         sums_.fill(0.0);
+        presentSums_.fill(0.0);
         workSums_.fill(0);
         elsewhereSum_=unexplainedSum_=0;
-        spikes_=overlapFrames_=spanFrames_=0;
+        spikes_=overlapFrames_=spanFrames_=residualFrames_=0;
     }
 
     std::array<std::atomic<uint64_t>,Parts> ns_{},calls_{};
@@ -167,6 +218,9 @@ private:
     double average_=0;
     std::vector<float> samples_;
     std::array<double,Parts> sums_{};
+    std::array<uint64_t,Present::Count> presentNs_{};
+    std::array<double,Present::Count> presentSums_{};
+    unsigned residualFrames_=0;
     std::array<uint64_t,Works> workSums_{};
     double elsewhereSum_=0,unexplainedSum_=0;
     unsigned open_=0,overlapFrames_=0,spanFrames_=0;   // open_: outer parts running now, on any thread
@@ -175,6 +229,8 @@ private:
     unsigned long long lastSpikeFrame_=0;
     unsigned spikes_=0,lines_=0,suppressed_=0;   // spikes_ per summary window; lines_ and suppressed_ for the session
 };
+
+using PresentTiming=FramePacing::Present;
 
 // Adds the time from construction to destruction to one part. Off with Diagnostics=0.
 class PacingScope {

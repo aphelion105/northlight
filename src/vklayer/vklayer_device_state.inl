@@ -47,8 +47,10 @@ struct OpenPass {VkRenderPass rp=VK_NULL_HANDLE;VkFramebuffer fb=VK_NULL_HANDLE;
                 uint64_t earlySpellStamp=0;bool earlySpellSplit=false,magmaBracket=false,magmaColourBracket=false;};
 struct LiveProjection {
     nlvk::Projection value,logged;
+    VkRect2D area{};
+    uint32_t cursor=0,candidates=0;
     unsigned long long frames=0,hits=0,misses=0;
-    bool reportedMiss=false;
+    bool valid=false,reportedMiss=false;
 };
 struct LiveFog {nlvk::Fog value,logged;bool has=false;unsigned long long frames=0,hits=0;};
 struct FrameStats {unsigned long long stack=0,basis=0,failed=0,sky=0,drawAge[5]={},buildings=0,scenery=0,drawUnmatched=0,drawNone=0;nlvk::WorldRead last=nlvk::WorldRead::Ok;bool logged=false;char map[64]={};};
@@ -159,14 +161,12 @@ constexpr uint32_t StorageImageBinding=17;   // the compute layout's storage ima
 constexpr VkDeviceSize RegsBytes=VkDeviceSize(NorthlightEffectRegisters::Rows)*16;
 
 struct HostTarget {VkImage image=VK_NULL_HANDLE;VkDeviceMemory memory=VK_NULL_HANDLE;VkImageView view=VK_NULL_HANDLE;
-                   uint32_t w=0,h=0;VkFormat format=VK_FORMAT_UNDEFINED;};
+                   uint32_t w=0,h=0;VkFormat format=VK_FORMAT_UNDEFINED;
+                   uint32_t failedFrame=0;};   // Only for a named target without a view.
 // A sampled input: a view in the layout it is in while the pass runs (the world depth is DEPTH_STENCIL_READ_ONLY).
 struct HostTexture {VkImageView view=VK_NULL_HANDLE;bool linear=false;VkImageLayout layout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
                     VkSampler sampler=VK_NULL_HANDLE;
                     bool operator==(const HostTexture& o)const{return view==o.view&&linear==o.linear&&layout==o.layout&&sampler==o.sampler;}};
-// A device-level storage image (compute output, then sampled). `written` is signalled by the GPU after the first
-// command buffer that wrote it ran: until `confirmed`, a recording cannot assume the image holds anything.
-struct HostStorage {HostTarget target;VkEvent written=VK_NULL_HANDLE;bool confirmed=false;};
 struct HostImmutableTexture {
     bool tried=false,usable=false,resident=false;
     HostTarget image;
@@ -202,9 +202,24 @@ struct TideglassGroundHeights {
     bool liquid=false,slime=false;
 };
 
+// One bank per full extent. Half-resolution light and fog round down, but
+// froxel grids round up. The last submitted set can outlive its HostFrames.
+struct HostHistoryImages {
+    uint64_t id=0;
+    uint32_t w=0,h=0;
+    size_t frames=0;
+    HostTarget light[2],distance[2],fog[2][2];
+    HostTarget froxels[3];
+    nlvk::RegionRetry froxelRetry;
+    int froxelLogKey=-1;
+};
 struct HdrWsiTimer;
 struct HostFrame {
-    bool ok=false;HostWorld world;
+    bool ok=false;uint32_t failedFrame=0;HostWorld world;
+    HostHistoryImages* history=nullptr;
+    uint64_t skippedHistoryFrame=0;
+    VkFramebuffer sourceFramebuffer=VK_NULL_HANDLE;
+    VkRenderPass sourcePass=VK_NULL_HANDLE;
     HdrWsiTimer* presentationTimer=nullptr;   // only the frame owned by a scRGB swapchain image
     VkDescriptorSet actorSunSet=VK_NULL_HANDLE;
     VkDescriptorSet lampMergeSet=VK_NULL_HANDLE;
@@ -235,6 +250,7 @@ struct HostFrame {
     struct ComputeSet {HostTexture t[HostTextures];VkImageView storage;VkDescriptorSet set;VkDescriptorPool pool;};
     std::vector<ComputeSet> computeSets;
     std::vector<std::shared_ptr<const nlvk::static_mirror::DeviceArena>> staticMirrorPins;
+    uint64_t sunMapOwner=0;
     struct LiquidMediaUpload {
         HostImmutableTexture texture;
         std::shared_ptr<const NorthlightLiquidArchive::LiquidMedia> source;
@@ -273,9 +289,14 @@ struct HostPass {
     const float (*rows)[4]=nullptr;uint32_t rowCount=0;   // Regs c[0 .. rowCount-1]; the rest keep what an earlier pass wrote
     VkPipelineColorBlendAttachmentState blend{VK_FALSE,VK_BLEND_FACTOR_ONE,VK_BLEND_FACTOR_ZERO,VK_BLEND_OP_ADD,
                                               VK_BLEND_FACTOR_ONE,VK_BLEND_FACTOR_ZERO,VK_BLEND_OP_ADD,0xf};
-    // Extra colour attachments 1 and 2 of a multiple-render-target pass (D3D9's MRT lighting passes). They need `target`, share
-    // its clear/load behaviour and, as D3D9 does, its size; null means the pass has fewer attachments.
+    // Extra targets share the first target's size and clear/load behaviour.
+    // A shader may still write locations for which no image is bound.
     const HostTarget* more[2]={};
+    uint32_t colorOutputs=1;
+    uint32_t colorSlots()const{
+        const uint32_t bound=!target?1u:more[1]?3u:more[0]?2u:1u;
+        return std::max(bound,colorOutputs);
+    }
     VkPipelineColorBlendAttachmentState moreBlend[2]{
         {VK_FALSE,VK_BLEND_FACTOR_ONE,VK_BLEND_FACTOR_ZERO,VK_BLEND_OP_ADD,VK_BLEND_FACTOR_ONE,VK_BLEND_FACTOR_ZERO,VK_BLEND_OP_ADD,0xf},
         {VK_FALSE,VK_BLEND_FACTOR_ONE,VK_BLEND_FACTOR_ZERO,VK_BLEND_OP_ADD,VK_BLEND_FACTOR_ONE,VK_BLEND_FACTOR_ZERO,VK_BLEND_OP_ADD,0xf}};
@@ -286,7 +307,7 @@ struct HostPass {
 struct HostCompute {
     const char* name="compute";                      // the timing stage (and the log)
     const uint32_t* code=nullptr;size_t bytes=0;     // compute SPIR-V
-    HostStorage* image=nullptr;
+    const HostTarget* image=nullptr;
     HostTexture textures[HostTextures]{};
     const float (*rows)[4]=nullptr;uint32_t rowCount=0;
     uint32_t groups[3]={1,1,1};
@@ -344,21 +365,25 @@ struct HostState {
     VkBuffer regs=VK_NULL_HANDLE;VkDeviceMemory regsMemory=VK_NULL_HANDLE;
     struct NoiseVolume {
         struct Source {std::vector<uint8_t> voxels;NorthlightFogClouds::Quantiles distribution;};
-        bool requested=false;
-        std::future<Source> generation;
+        nlvk::RegionRetry retry;
+        std::shared_future<Source> generation;
         HostImmutableTexture texture;
         NorthlightFogClouds::Quantiles distribution;
     } noise;
     HostImmutableTexture skyCloudAtlas;
+    nlvk::RegionRetry skyCloudAtlasRetry;
     HostImmutableTexture menuSnowArt,menuRoofArt,menuZeroMask;
     struct SkyCloudVolume {
         using Levels=std::vector<std::vector<uint8_t>>;
-        bool requested=false,usable=false;
-        std::future<Levels> generation[2];
+        bool usable=false;
+        nlvk::RegionRetry retry;
+        std::shared_future<Levels> generation[2];
         HostImmutableTexture textures[2];
         NorthlightX64World::StockCloudCover weather;
     } skyCloudVolume;
     HostImmutableTexture celestialArt[2];
+    std::shared_future<std::vector<NorthlightCelestialDisc::Texture>> celestialLevels[2];
+    nlvk::RegionRetry celestialRetry[2];
     unsigned celestialArtWidth[2]={};
     bool magmaPatternsSupported=false,magmaGlowSupported=false;
     VkSampler magmaGlowSampler=VK_NULL_HANDLE;
@@ -381,61 +406,59 @@ struct HostState {
     nlvk::static_mirror::FarState staticSunNear;
     nlvk::static_mirror::FarState staticSunFar;
     nlvk::static_mirror::FarState staticSunTerrain;   // terrain casters out to the regional shadow reach
+    nlvk::TerrainReachMemo terrainReach;
     struct PassKey {VkFormat format;VkAttachmentLoadOp load;VkImageLayout initial,final;VkRenderPass pass;};
     std::vector<PassKey> passes;
     // The world colour pass with the depth-stencil attached read-only: colour and depth formats, colour layout.
     struct StencilPassKey {VkFormat color,depth;VkImageLayout colorLayout;VkRenderPass pass;};
     std::vector<StencilPassKey> stencilPasses;
-    // Multiple-render-target passes: the formats of attachments 0..count-1, one load op, loaded layout as in PassKey.
-    // skipSlot1: 3-slot subpass with attachment 0 at COLOR0, VK_ATTACHMENT_UNUSED at COLOR1, and attachment 1 at COLOR2.
-    struct MultiPassKey {VkFormat format[3];uint32_t count;VkAttachmentLoadOp load;VkImageLayout initial;VkRenderPass pass;bool skipSlot1=false;VkImageLayout worldLayout=VK_IMAGE_LAYOUT_UNDEFINED;};
+    // Formats are indexed by shader location. VK_FORMAT_UNDEFINED means the slot has no image.
+    struct MultiPassKey {VkFormat format[3];uint32_t count;VkAttachmentLoadOp load;VkImageLayout initial;VkRenderPass pass;VkImageLayout worldLayout=VK_IMAGE_LAYOUT_UNDEFINED;};
     std::vector<MultiPassKey> multiPasses;
     struct Pipe {const uint32_t* code;const uint32_t* vertexCode;VkFormat format;VkPipelineLayout layout;VkPipelineColorBlendAttachmentState blend;VkPipeline pipeline;
                  uint32_t count=1;VkFormat moreFormat[2]={};VkPipelineColorBlendAttachmentState moreBlend[2]={};
-                 bool stencil=false;VkRenderPass pass=VK_NULL_HANDLE;bool skipSlot1=false;};   // a stencil pipeline is also keyed by its render pass
+                 bool stencil=false;VkRenderPass pass=VK_NULL_HANDLE;};   // a stencil pipeline is also keyed by its render pass
     std::vector<Pipe> pipelines;
     std::unordered_map<const uint32_t*,VkShaderModule> modules;
-    // Compute (hostDispatch): its own descriptor layout, and pipelines by code pointer (null: the pipeline failed once).
+    // Keep allocation retries local to the layout or the specific shader.
     struct Compute {
         bool storageImages=false;   // CreateDevice: RGBA16F can be a storage image and sampled
         bool tried=false,unavailableLogged=false;
+        nlvk::RegionRetry layoutRetry;
         VkDescriptorSetLayout setLayout=VK_NULL_HANDLE;
         VkPipelineLayout layout=VK_NULL_HANDLE;
-        struct Pipe {const uint32_t* code;VkPipeline pipeline;};
+        struct Pipe {const uint32_t* code;VkPipeline pipeline;nlvk::RegionRetry retry;};
         std::vector<Pipe> pipelines;
     } compute;
-    // The imported-fog froxel atlas (fog_froxels.inl). Three images swap roles every frame, so the atlas lives on
-    // the device rather than in a HostFrame.
-    struct Froxels {
-        HostStorage prefix,injected,history;
-        std::vector<HostStorage> retired;
-        uint32_t w=0,h=0;
-        NorthlightAtmosphereFroxels::History admission;
-        bool historyUnavailable=false;
-        int logKey=-1;
-    } froxels;
     std::unordered_map<HostKey,HostFrame,HostKeyHash> frames;
-    // Light history (lights-gi step 6): two {light, distance} slots, `next` the pending one; the other is the produced one.
-    struct LightHistory {
-        HostTarget light[2],distance[2];
-        std::vector<HostTarget> retired;
-        unsigned next=0,produced=0;uint32_t w=0,h=0;
-        bool valid=false,lighting=false,contactShadows=false,logged=false;int logKey=-1;
-        float view[16]{},camera[3]{};char map[64]{};
-        uint64_t distanceFrame[2]{};   // the world pass index each distance slot was written in (0: never)
-    } lightHistory;
-    // Screen-space fog temporal (fog_history.inl): per fog kind, two RGBA16F slots at the half-resolution fog volume's size;
-    // `next` is the slot the next pass writes and the other holds the previous result.
-    struct FogHistory {
-        HostTarget slot[2];
-        std::vector<HostTarget> retired;
-        unsigned next=0;uint32_t w=0,h=0;
-        bool valid=false;uint64_t frame=0;unsigned budget=0;
-        float view[16]{};char map[64]{};
-    } fogHistory[2];   // 0: regional fog, 1: imported fog
+    // Element addresses stay stable across rehash. Only the current
+    // temporal owner can record draws against these images.
+    std::unordered_map<uint64_t,HostHistoryImages> historyBanks;
+    uint64_t historyId=0;
+    nlvk::TemporalHistory temporal;
     // The far sun/moon maps and their fade history, one per source for the device (static_sun.inl): per-frame images
     // change with the client's rotating command buffers, so FarShadowInterval could never reuse them.
     HostTarget sunFar[2],sunFarHistory[2];
+    // Both target addresses and GPU handles can be recycled. Frame identities
+    // survive command re-recording and expire with the frame's target list.
+    uint64_t nextSunMapOwner=0;
+    struct SunMapInputs {
+        using Arena=const nlvk::static_mirror::DeviceArena;
+        uint64_t owner=0;   // zero identifies the shared device map
+        std::weak_ptr<Arena> models,terrain;
+        bool matches(uint64_t frame,const std::shared_ptr<Arena>& m,const std::shared_ptr<Arena>& t={})const{
+            return owner==frame&&!models.owner_before(m)&&!m.owner_before(models)&&
+                   !terrain.owner_before(t)&&!t.owner_before(terrain);
+        }
+    };
+    struct SunSourceCascades {
+        nlvk::SunCascadeState state;
+        SunMapInputs inputs[2];
+        float actorCenter[3]{};bool actorCenterValid=false;
+    };
+    struct SunDeviceCascades {
+        SunSourceCascades sources[2];
+    } sunCascades[2];
     nlvk::WorldQueueWatch worldQueues;   // under hostLock
     struct TideglassRipples {   // under hostLock
         // Where the waves stand after the last step: which texture has them, and what that step was taken for.
@@ -531,10 +554,7 @@ struct SkyPipelineInfo {
     bool replayable=false;
     VkPipeline bgPipeline=VK_NULL_HANDLE,fgPipeline=VK_NULL_HANDLE;
 };
-struct SkyReadback {
-    VkFence fence=VK_NULL_HANDLE;
-    VkCommandBuffer recordedCb=VK_NULL_HANDLE;
-    bool pending=false;
+struct SkyReadback : nlvk::SkyReadbackFence {
     uint64_t submittedFrame=0;
 };
 struct SkyVisReadback : SkyReadback {
@@ -543,6 +563,8 @@ struct SkyVisReadback : SkyReadback {
     void* mapped=nullptr;
 };
 struct SkyFlashSlot : SkyReadback {
+    uint64_t selection=0;
+    float inverseView[16]{};
     VkImage image=VK_NULL_HANDLE;
     VkDeviceMemory imageMemory=VK_NULL_HANDLE;
     VkImageView view=VK_NULL_HANDLE;
@@ -568,11 +590,25 @@ struct SkyTexturesState {
     uint32_t starSlots[nlvk::aurora::slotLimit]{};
     std::unordered_map<VkPipeline,SkyPipelineInfo> pipelines;
     VkRenderPass layersPass=VK_NULL_HANDLE;
+    struct CelestialWarmup {
+        std::atomic<uint64_t> disc[2]{{0},{0}},complete{0};
+        void record(uint64_t frame,unsigned attempted,unsigned drawn){
+            for(unsigned i=0;i<2;++i)if(drawn&(1u<<i))disc[i].store(frame,std::memory_order_relaxed);
+            if(drawn&&drawn==attempted)complete.store(frame,std::memory_order_relaxed);
+        }
+        bool suppress(int index,uint64_t frame,bool enabled)const{
+            // Catalog order: suncenter, moon, moon02, sunglare, moonglare.
+            // Unidentified celestial layers need all attempted discs to have drawn.
+            const auto& last=(index==0||index==3)?disc[0]:(index==1||index==2||index==4)?disc[1]:complete;
+            return nlvk::skytex::canSuppressBillboard(last.load(std::memory_order_relaxed),frame,enabled);
+        }
+    } celestialWarmup;
     SkyVisReadback visReadback[2];
     nlvk::skytex::NativeSkyVisibilitySmoother visSmoother[2];
     SkyFlashSlot flashSlots[2];
+    std::string flashMap;
+    uint64_t flashSelection=0,lastFlashFrame=0,lastFlashPoll=0;
     std::atomic<uint64_t> worldPasses{0};
-    std::atomic<uint64_t> lastCelestialFrame{0};
     std::atomic<uint32_t> billboardLogged{0};
     std::atomic<bool> foreverDomeLogged{false};
     std::atomic<bool> visLogged[2]{{false},{false}};
