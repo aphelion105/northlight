@@ -1,7 +1,10 @@
 // Exercise the real two-cascade solve, geometry cache and request queue without a GPU.
 #include <vulkan/vulkan_core.h>
+#include <bitset>
 #include "frame_pacing.h"
 #include "probe_gi_state.h"
+#include "probe_index.h"
+#include "probe_batch.h"
 #include "regional_fog.h"
 #include <cassert>
 #include <cstdio>
@@ -17,6 +20,17 @@ unsigned GetTickCount(){return 0;}
 uint64_t GetTickCount64(){return 0;}
 #endif
 void logf(const char*,...){}
+std::atomic<unsigned long long> presents{0};
+// A device without ray queries.
+struct Device {
+    VkDevice handle=VK_NULL_HANDLE;
+    PFN_vkDestroyBuffer DestroyBuffer=nullptr;
+    PFN_vkFreeMemory FreeMemory=nullptr;
+    nlvk::RayQueryDevice rayQuery;
+    struct {bool off()const{return false;}} probeTracer;
+    nlvk::ProbeBatchMailbox<nlvk::ProbeIndex<Device>> probeBatches;
+    GI probeGi;
+};
 bool failLight=false;
 void failLightAllocation(){if(failLight)throw std::bad_alloc();}
 // Check from a second thread to avoid recursively locking a non-recursive mutex.
@@ -61,6 +75,7 @@ template<class... Args> std::thread launch(Args&&...){
 void submit(GI& gi,GI::Request request){
     using namespace probegi;
     const char* layerDir="layer";
+    Device* dev=nullptr;
     const auto actors=std::move(request.actors);
 #include "probe_worker_submit.inc"
 }
@@ -89,15 +104,18 @@ int main(){
         CHECK(!queue.pending);
     }
     {
-        GI startup;
+        Device device;
+        GI& startup=device.probeGi;
         startup.pending=true;startup.request=r;
-        try{probegi::run(&startup,"world-cache",&startup.stopFlag);}
+        try{probegi::run(&device,"world-cache");}
         catch(const std::bad_alloc&){CHECK(false&&"worker startup failure escaped the thread");}
         CHECK(starts==2&&startup.published&&startup.published->map=="A"&&!startup.pending);
     }
     GI gi;
     current=&gi;
+    Device device;
     probegi::Worker w;
+    w.dev=&device;
     w.cacheRoot="world-cache";
     const auto solve=[&]{
         assert(probegi::solve(gi,w,r,gi.stopFlag));

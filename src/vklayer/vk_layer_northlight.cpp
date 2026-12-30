@@ -19,6 +19,7 @@
 #include "vulkan_effect_cache.h"
 #include "dynamic_depth_key.h"
 #include "wall_upload_barriers.h"
+#include "ray_query_device.h"
 #include <algorithm>
 #include <atomic>
 #include <condition_variable>
@@ -34,6 +35,7 @@
 #include <list>
 #include <map>
 #include <memory>
+#include <bitset>
 #include <mutex>
 #include <optional>
 #include <shared_mutex>
@@ -205,6 +207,7 @@
 #include "../world/composite_distance.h"
 #include "receiver_marks_state.h"
 #include "probe_gi_state.h"
+#include "probe_tracer.h"
 #include "native_shadow_state.h"
 #include "../world/native_shadow_x64.h"
 #include "static_sun_cascades.h"
@@ -383,7 +386,7 @@ std::atomic<bool> equipmentFogTraceWanted{false};
     X(CreateQueryPool) X(CmdResetQueryPool) X(GetQueryPoolResults) \
     X(CreateEvent) X(DestroyEvent) X(GetEventStatus) X(ResetEvent) X(CreateSemaphore) X(DestroySemaphore) \
     X(GetSemaphoreCounterValue) X(GetSemaphoreCounterValueKHR) \
-    X(CreateFence) X(DestroyFence) X(ResetFences) X(CreateCommandPool)
+    X(CreateFence) X(DestroyFence) X(ResetFences) X(CreateCommandPool) X(InvalidateMappedMemoryRanges)
 
 #include "vklayer_device_state.inl"
 #include "blob_shadow_state.h"
@@ -472,6 +475,7 @@ struct Device {
     PFN_vkSetDeviceLoaderData setDeviceLoaderData=nullptr;
     bool independentBlend=false;
     bool depth32Format=false;
+    nlvk::RayQueryDevice rayQuery;
 #define NL_MEMBER(name) PFN_vk##name name=nullptr;
     NL_DEVICE_FUNCS(NL_MEMBER)
     NL_DEVICE_EXTRA(NL_MEMBER)
@@ -549,6 +553,8 @@ struct Device {
     std::atomic<int> localLightsLogKey{-1};
     nlvk::CatalogueLamps catalogueLamps;
     nlvk::PointShadowCubes pointCubes;
+    nlvk::ProbeBatchMailbox<nlvk::ProbeIndex<Device>> probeBatches;   // both before probeGi, whose solver thread uses them
+    nlvk::ProbeTracer<Device> probeTracer;
     nlvk::ProbeGi probeGi;
     bool staticSunFormat=false;
     std::mutex wakeLock;
@@ -1066,6 +1072,7 @@ template<class F> void blobDrawn(Device* dev,VkCommandBuffer cb,const BlobDraw& 
 }
 
 #include "pipeline_warmup_cache.inl"
+#include "ray_query_device.inl"
 
 VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical,const VkDeviceCreateInfo* info,const VkAllocationCallbacks* alloc,VkDevice* out){
     Instance* inst=instanceOf(physical);
@@ -1138,7 +1145,20 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical,const VkDe
             createInfo=&patchedInfo;
         }
     }
-    const VkResult r=create(physical,createInfo,alloc,out);
+    const nlvk::RayQuerySupport raySupport=rayQuerySupport(*inst,physical,*createInfo,nextI);
+    nlvk::RayQueryRequest rayRequest;
+    const char* rayRefusal=nlvk::rayQueryRefusal(raySupport);
+    if(!rayRefusal)rayRefusal=rayRequest.extend(*createInfo);
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+    // Building on the CPU is a feature hardly any driver has, so asking for it gets the whole request refused.
+    if(const char* fixture=getenv("NORTHLIGHT_TEST_RAY_QUERY");!rayRefusal&&fixture&&!std::strcmp(fixture,"refused"))
+        for(auto* s=static_cast<VkBaseOutStructure*>(const_cast<void*>(rayRequest.info().pNext));s;s=s->pNext)
+            if(s->sType==VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR)
+                reinterpret_cast<VkPhysicalDeviceAccelerationStructureFeaturesKHR*>(s)->accelerationStructureHostCommands=VK_TRUE;
+#endif
+    const nlvk::RayQueryCreate made=nlvk::createRayQueryDevice(*createInfo,rayRefusal?nullptr:&rayRequest.info(),out,
+        [&](const VkDeviceCreateInfo* request,VkDevice* device){return create(physical,request,alloc,device);});
+    const VkResult r=made.result;
     if(r!=VK_SUCCESS)return r;
     logf("X64 camera layout %s",NorthlightX64World::verifiedImage().vulkanDeviceVtable?"resolved":"unavailable");
     auto* dev=new Device;
@@ -1166,6 +1186,16 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical,const VkDe
     NL_DEVICE_FUNCS(NL_LOAD)
     NL_DEVICE_EXTRA(NL_LOAD)
 #undef NL_LOAD
+    if(made.refused!=VK_SUCCESS)rayRefusal=made.refused==VK_ERROR_FEATURE_NOT_PRESENT?"driver refused a feature":"driver refused an extension";
+    if(made.enabled)rayRefusal=dev->rayQuery.load(raySupport,[&](const char* name)->PFN_vkVoidFunction{
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+        if(const char* fixture=getenv("NORTHLIGHT_TEST_RAY_QUERY");fixture&&!std::strcmp(fixture,"missing-function")&&
+           !std::strcmp(name,"vkCmdBuildAccelerationStructuresKHR"))return nullptr;
+#endif
+        return nextD(*out,name);
+    });
+    if(raySupport.requested||NorthlightDiagnostics::enabled())
+        logf("GIRAYQUERY %s%s%s",dev->rayQuery.ready?"available":"off: ",made.enabled&&rayRefusal?"missing ":"",rayRefusal?rayRefusal:"");
     inst->GetPhysicalDeviceMemoryProperties(physical,&dev->memory);
     {std::lock_guard<std::mutex> g(dispatchLock);devices[key(*out)]=dev;}
     deviceEpoch.fetch_add(1,std::memory_order_release);
@@ -1297,12 +1327,14 @@ VKAPI_ATTR void VKAPI_CALL GetDeviceQueue(VkDevice device,uint32_t family,uint32
     Device* dev=deviceOf(device);
     dev->GetDeviceQueue(device,family,index,queue);
     overlayQueue(dev,*queue,family);
+    dev->probeTracer.addQueue(dev,*queue,family);
     logf("QUEUE %llx family=%u index=%u",hid(*queue),family,index);
 }
 VKAPI_ATTR void VKAPI_CALL GetDeviceQueue2(VkDevice device,const VkDeviceQueueInfo2* info,VkQueue* queue){
     Device* dev=deviceOf(device);
     dev->GetDeviceQueue2(device,info,queue);
     overlayQueue(dev,*queue,info->queueFamilyIndex);
+    if(!info->flags)dev->probeTracer.addQueue(dev,*queue,info->queueFamilyIndex);
     logf("QUEUE %llx family=%u index=%u (2)",hid(*queue),info->queueFamilyIndex,info->queueIndex);
 }
 
@@ -7363,6 +7395,7 @@ VKAPI_ATTR VkResult VKAPI_CALL QueueSubmit(VkQueue queue,uint32_t count,const Vk
         skyReadbacksOnSubmit(dev,queue,hasCommand,result);
         tideglassRipplesOnSubmit(dev,hasCommand,result);
         tideglassSkyOnSubmit(dev,hasCommand,result);
+        probeTracerOnSubmit(dev,queue,result);
         return result;
     };
     return blobSubmit(dev,count,submits,[&]{
@@ -7403,6 +7436,7 @@ VkResult submit2(PFN_vkQueueSubmit2 next,VkQueue queue,uint32_t count,const VkSu
         skyReadbacksOnSubmit(dev,queue,hasCommand,result);
         tideglassRipplesOnSubmit(dev,hasCommand,result);
         tideglassSkyOnSubmit(dev,hasCommand,result);
+        probeTracerOnSubmit(dev,queue,result);
         return result;
     };
     return blobSubmit(dev,count,submits,[&]{

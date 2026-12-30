@@ -24,6 +24,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <future>
 #include <iterator>
 #include <sstream>
@@ -1647,7 +1648,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
         clears[0].color={{.24f,.24f,.24f,.375f}};
         clears[1].depthStencil.depth=.9334f;
     }
-    if(hazePose&&!std::strcmp(hazePose,"local-probe-gi")){
+    if(hazePose&&(!std::strcmp(hazePose,"local-probe-gi")||!std::strcmp(hazePose,"ray-query-gi"))){
         clears[0].color={{.24f,.24f,.24f,.375f}};
         clears[1].depthStencil.depth=.918f;
     }
@@ -1896,7 +1897,13 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
 
     if(submit){
         VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};si.commandBufferCount=1;si.pCommandBuffers=&cb;
-        VKCHECK(vkQueueSubmit(queue,1,&si,VK_NULL_HANDLE));
+        if(std::getenv("NORTHLIGHT_TEST_SUBMIT2")){
+            const auto submit2=reinterpret_cast<PFN_vkQueueSubmit2KHR>(vkGetDeviceProcAddr(device,"vkQueueSubmit2KHR"));
+            if(!submit2)FAIL("missing vkQueueSubmit2KHR");
+            VkCommandBufferSubmitInfo frame{VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO};frame.commandBuffer=cb;
+            VkSubmitInfo2 si2{VK_STRUCTURE_TYPE_SUBMIT_INFO_2};si2.commandBufferInfoCount=1;si2.pCommandBufferInfos=&frame;
+            VKCHECK(submit2(queue,1,&si2,VK_NULL_HANDLE));
+        }else VKCHECK(vkQueueSubmit(queue,1,&si,VK_NULL_HANDLE));
         VKCHECK(vkQueueWaitIdle(queue));
         if(hdrReference&&hdr.save(frameOutput.c_str()))return 1;
         void* mapped;VKCHECK(vkMapMemory(device,readbackMemory,0,W*H*4,0,&mapped));
@@ -2065,6 +2072,12 @@ int main(int argc,char** argv){
         dci.pNext=&eds;
         extensions.push_back(VK_EXT_EXTENDED_DYNAMIC_STATE_EXTENSION_NAME);
     }
+    VkPhysicalDeviceSynchronization2Features sync2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES};
+    if(std::getenv("NORTHLIGHT_TEST_SUBMIT2")){
+        sync2.synchronization2=VK_TRUE;sync2.pNext=const_cast<void*>(dci.pNext);
+        dci.pNext=&sync2;
+        extensions.push_back(VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME);
+    }
     dci.enabledExtensionCount=uint32_t(extensions.size());dci.ppEnabledExtensionNames=extensions.data();
     VKCHECK(vkCreateDevice(physical,&dci,nullptr,&device));
     if(dynamicDepth)std::printf("extended dynamic state enabled\n");
@@ -2104,7 +2117,24 @@ int main(int argc,char** argv){
         std::snprintf(buf,sizeof buf,"%llu",(unsigned long long)clockOffsetMs);
         _putenv_s("NORTHLIGHT_TEST_CLOCK_OFFSET_MS",buf);
     };
-    if(const char* frames=std::getenv("NORTHLIGHT_TEST_EXTRA_FRAMES")){
+    const auto readLog=[&](std::streamoff from){
+        const char* path=std::getenv("NORTHLIGHT_TEST_LOG_PATH");
+        std::ifstream file(path?path:"",std::ios::binary);
+        file.seekg(from);
+        return std::string(std::istreambuf_iterator<char>(file),{});
+    };
+    std::streamoff logStart=0;   // where the current device's lines begin
+    const ULONGLONG waitUntil=GetTickCount64()+40000;   // for all devices together, below the harness's own limit
+    const auto extraFrames=[&]{
+        const char* frames=std::getenv("NORTHLIGHT_TEST_EXTRA_FRAMES");
+        if(!frames)return 0;
+        // Render until the layer's log has this text.
+        if(const char* text=std::getenv("NORTHLIGHT_TEST_WAIT_LOG"))
+            while(readLog(logStart).find(text)==std::string::npos){
+                if(GetTickCount64()>=waitUntil)FAIL("the layer never logged what NORTHLIGHT_TEST_WAIT_LOG waits for");
+                advanceClock(50);
+                if(render(device,family,argv[1],shaders,colorOnly))return 1;
+            }
         // Time-based trackers (equipment lights fade in over several frames) need a running session.
         const unsigned sleepMs=std::getenv("NORTHLIGHT_TEST_EXTRA_FRAME_SLEEP_MS")?unsigned(std::atoi(std::getenv("NORTHLIGHT_TEST_EXTRA_FRAME_SLEEP_MS"))):0u;
         for(int frame=0;frame<std::atoi(frames);++frame){
@@ -2112,7 +2142,9 @@ int main(int argc,char** argv){
             if(sleepMs)Sleep(sleepMs);
             if(render(device,family,argv[1],shaders,colorOnly))return 1;
         }
-    }
+        return 0;
+    };
+    if(extraFrames())return 1;
     if(const char* path=std::getenv("NORTHLIGHT_TEST_MEDIUM_PATH")){
         // One frame with the camera in each of these, separated by ';'.
         const std::string media=path;
@@ -2162,6 +2194,7 @@ int main(int argc,char** argv){
         }
     }
     if(std::getenv("NORTHLIGHT_TEST_RECREATE_DEVICE")){
+        logStart=std::streamoff(readLog(0).size());
         VkDevice second;
         VKCHECK(vkCreateDevice(physical,&dci,nullptr,&second));
         const std::string secondFrame=std::string(argv[1])+".second";
@@ -2170,6 +2203,7 @@ int main(int argc,char** argv){
         device=second;
         const std::string afterDestroy=std::string(argv[1])+".after-destroy";
         if(render(device,family,afterDestroy.c_str(),shaders,colorOnly))return 1;
+        if(extraFrames())return 1;   // the picture is now the second device's
     }
     vkDestroyDevice(device,nullptr);
     vkDestroyInstance(instance,nullptr);

@@ -100,6 +100,14 @@ class GameplayBenchmarkTests(unittest.TestCase):
             with self.subTest(options=options):
                 self.assertIsNone(evidence(**options))
 
+    def test_ray_query_choice_reaches_the_layer_with_gi_measurements(self):
+        for choice, expected in ((None, {}), ('on', {'NORTHLIGHT_VKLAYER_GI_RAY_QUERY': '1', 'NORTHLIGHT_VKLAYER_GI_MEASURE': '1'}),
+                                 ('off', {'NORTHLIGHT_VKLAYER_GI_RAY_QUERY': '0', 'NORTHLIGHT_VKLAYER_GI_MEASURE': '1'})):
+            with self.subTest(choice=choice):
+                environment = {}
+                bench.layer_environment(environment, Namespace(case='x64-vklayer', effects=None, gi_ray_query=choice))
+                self.assertEqual(environment, expected)
+
     def test_receipt_and_client_environment_agree_on_the_evidence(self):
         for family, expected in (('none', None), ('Tideglass', 'Tideglass'), ('1', '1')):
             with (self.subTest(family=family), TemporaryDirectory(dir=bench.live.fp.output_dir()) as temporary,

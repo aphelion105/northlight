@@ -47,6 +47,7 @@
       "test_northrend_fixture.py",
       "test_qa_scene.py",
       "test_gameplay_benchmark.py",
+      "test_compare_gi_ray_query.py",
       "test_northrend_frame_parity.py",
       "test_release_live_contract.py"
     ]
@@ -328,7 +329,8 @@
       "test_vklayer_gpu_lighting.py",
       "test_vklayer_hdr_sky_gpu.py",
       "test_vklayer_gpu_water.py",
-      "test_vklayer_dynamic_depth.py"
+      "test_vklayer_dynamic_depth.py",
+      "test_vklayer_probe_first_hit_gpu.py"
     ]
   },
   "shadow-experiments": {
@@ -488,6 +490,7 @@
       "test_vklayer_hdr_sky_gpu.py",
       "test_vklayer_gpu_water.py",
       "test_vklayer_dynamic_depth.py",
+      "test_vklayer_probe_first_hit_gpu.py",
       "test_vklayer_loader.py"
     ]
   }

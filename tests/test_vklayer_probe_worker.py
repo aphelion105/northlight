@@ -14,13 +14,17 @@ import build_vulkan_layer as layer
 out = fp.output_dir()
 vk = fp.SRC / 'vklayer'
 source = (vk / 'probe_gi.inl').read_text(encoding='utf-8')
-worker = source[:source.index('void run(nlvk::ProbeGi*')]
+worker = source[:source.index('void run(Device*')]
+# Without ray queries the solver never prepares a GPU index, so its Vulkan half is not needed.
+start = worker.index('void updateIndex(Worker& w){')
+worker = worker[:start] + 'void updateIndex(Worker&){std::abort();}' + worker[worker.index('\n}\n', start) + 2:]
+worker = worker.replace('#include "probe_first_hit_comp.h"\n', '')
 worker = worker.replace('    Lighting light;', '    failLightAllocation();\n    Lighting light;')
 worker = worker.replace('    nlvk::ProbeGi::Atlas fallback;', '    CheckedFallback fallback;')
 worker = worker.replace('std::make_shared<BVH>()', 'actorAllocation()')
 worker = worker.replace('next->buildActor(', 'buildActor(*next,')
 (out / 'probe_worker_solve.inc').write_text(worker + '}\n', encoding='utf-8')
-loop = source[source.index('void run(nlvk::ProbeGi*'):source.index('}   // namespace probegi')]
+loop = source[source.index('void run(Device*'):source.index('}   // namespace probegi')]
 loop = loop.replace('std::make_unique<NorthlightLocalLights::Cache>(', 'newLights(')
 loop = loop.replace('if(ok)continue;', 'if(ok)return;')
 loop = loop.replace('std::chrono::milliseconds(3000)', 'std::chrono::milliseconds(1)')

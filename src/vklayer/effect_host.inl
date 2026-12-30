@@ -1465,6 +1465,7 @@ HostFrame* hostOpen(Device* dev,VkCommandBuffer cb,const OpenPass& pass,bool own
 void freeShot(Device* dev);
 
 void probeGiFree(Device* dev);   // probe_gi.inl
+void probeTracerFree(Device* dev);
 void hostDeviceGone(Device* dev){
     auto& host=dev->host;
     const VkDevice device=dev->handle;
@@ -1480,6 +1481,8 @@ void hostDeviceGone(Device* dev){
     hostFreeImage(dev,host.tideglassSky.sky);hostFreeImage(dev,host.tideglassSky.update);
     for(auto& image:host.sunFarHistory)hostFreeImage(dev,image);
     host.magmaPatterns.reset();
+    dev->probeGi.stopSolver();
+    probeTracerFree(dev);
     probeGiFree(dev);
     {
         auto& cubes=dev->pointCubes;

@@ -243,11 +243,11 @@ and override in `docs/x64-vulkan-layer.md`.
 
 ## Acceptance criteria
 
-- [ ] AC-1 — Steps 1–3 quantify the opportunity and verify equivalent first hits and lighting before changing game device creation.
-- [ ] AC-2 — Steps 2, 4–5 preserve CPU GI on unsupported GPUs, small batches, cache hits, unavailable results and recoverable RT failures.
-- [ ] AC-3 — Steps 2–5 leave other renderers, moving corrections, publication order and visual settings unchanged.
-- [ ] AC-4 — Steps 4–6 demonstrate successful startup, safe resource retirement and clean Vulkan validation through recreation and cancellation.
-- [ ] AC-5 — Steps 5–6 prove index reuse and actual consumption of GPU results without render-thread waits.
+- [x] AC-1 — Steps 1–3 quantify the opportunity and verify equivalent first hits and lighting before changing game device creation.
+- [x] AC-2 — Steps 2, 4–5 preserve CPU GI on unsupported GPUs, small batches, cache hits, unavailable results and recoverable RT failures.
+- [x] AC-3 — Steps 2–5 leave other renderers, moving corrections, publication order and visual settings unchanged.
+- [x] AC-4 — Steps 4–6 demonstrate successful startup, safe resource retirement and clean Vulkan validation through recreation and cancellation.
+- [x] AC-5 — Steps 5–6 prove index reuse and actual consumption of GPU results without render-thread waits.
 - [ ] AC-6 — Step 6 records matched gameplay measurements and justifies automatic selection or continued opt-in (manual — leave unticked, report as pending).
 
 ## Decisions log
@@ -263,12 +263,12 @@ beside this plan when settled.
 - *Depends on* nothing
 - *Try it* Run the opt-in measurement in-game on a cold region, a revisit, and a stationary scene, or run the test-harness replay to compare first-hit time against total solve time.
 
-- [ ] **1.1 Add opt-in static GI request and frame-arrival measurements** — step 1 (measurement)
+- [x] **1.1 Add opt-in static GI request and frame-arrival measurements** — step 1 (measurement)
   - *Done when* Opt-in measurement logs uncached probe counts, eligible rays, cancellations, geometry replacements, first-hit vs total solve time, and first/complete lighting frame arrival with default runs unchanged.
   - *Satisfies* AC-1
   - *Commit* `Add opt-in timing and counters for static GI first hits`
 
-- [ ] **1.2 Add ideal first-hit replay to bound the speedup** — step 1 (replay & stop-gate)
+- [x] **1.2 Add ideal first-hit replay to bound the speedup** — step 1 (replay & stop-gate)
   - *Done when* Test harness replays recorded requests with precomputed first hits and reports the best possible completion gain against repeated CPU runs.
   - *Satisfies* AC-1
   - *Commit* `Add ideal first-hit replay harness for static GI probes`
@@ -277,7 +277,7 @@ beside this plan when settled.
 
 - *Depends on* Group 1 (passing the Step 1 stop-gate)
 
-- [ ] **2.1 Accept optional precomputed first hits with exact CPU fallback** — step 2
+- [x] **2.1 Accept optional precomputed first hits with exact CPU fallback** — step 2
   - *Done when* `tests/test_probe_preflight.py` passes x86 bit-for-bit checks and new x64 cases (hits, misses, partial/rejected data, coincident triangles in fast and legacy BVH modes, `0.02f` boundary, cached relighting, and ray-search counters).
   - *Satisfies* AC-1, AC-2, AC-3
   - *Commit* `Accept optional static GI first hits with exact CPU fallback`
@@ -286,7 +286,7 @@ beside this plan when settled.
 
 - *Depends on* Group 2
 
-- [ ] **3.1 Add ray-query compute shader and standalone GPU verification fixture** — step 3
+- [x] **3.1 Add ray-query compute shader and standalone GPU verification fixture** — step 3
   - *Done when* `scripts/build_vulkan_layer.py` compiles `src/vklayer/probe_first_hit.comp` with a shader-scoped Vulkan 1.2 target, and the GPU fixture matches CPU hit decisions and lighting (including cutouts, ties, and `0.02f` boundary fallbacks) and reports 8/32/128/512-probe and recorded-workload timings.
   - *Satisfies* AC-1, AC-3
   - *Commit* `Add Vulkan ray-query shader and CPU comparison fixture`
@@ -295,7 +295,7 @@ beside this plan when settled.
 
 - *Depends on* Group 3 (passing the Step 3 stop-gate)
 
-- [ ] **4.1 Add opt-in Vulkan RT capability negotiation and safe fallback** — step 4
+- [x] **4.1 Add opt-in Vulkan RT capability negotiation and safe fallback** — step 4
   - *Done when* `tests/vklayer_logic.cpp` covers missing extensions/features, already-enabled features, duplicate structs, incompatible queues, opt-out, and baseline retry; unsupported devices start with GI active and no RT allocations or commands.
   - *Satisfies* AC-2, AC-3, AC-4
   - *Commit* `Negotiate optional Vulkan ray-query support in CreateDevice`
@@ -304,17 +304,17 @@ beside this plan when settled.
 
 - *Depends on* Groups 2, 3, 4
 
-- [ ] **5.1 Track geometry revisions and manage bounded GPU triangle index** — step 5 (Geometry)
+- [x] **5.1 Track geometry revisions and manage bounded GPU triangle index** — step 5 (Geometry)
   - *Done when* Geometry revision advances only after `w.geometry` replacement, lighting-only changes reuse the static triangle search index, memory budget denials or oversized scenes fall back to CPU, and existing tests pass.
   - *Satisfies* AC-2, AC-3, AC-5
   - *Commit* `Track GI geometry revisions and bounded RT index memory`
 
-- [ ] **5.2 Schedule bounded future probe windows through a worker mailbox** — step 5 (Scheduling)
+- [x] **5.2 Schedule bounded future probe windows through a worker mailbox** — step 5 (Scheduling)
   - *Done when* Nearest eight-probe group stays on CPU, cached/relightable probes are skipped, busy/late slots fall back to CPU immediately, stale results are discarded, and existing tests pass.
   - *Satisfies* AC-2, AC-3
   - *Commit* `Schedule future static GI probe batches for async RT`
 
-- [ ] **5.3 Submit async RT batches, drain safely, and verify end-to-end display** — step 5 (Submission, Lifetime, Integration test)
+- [x] **5.3 Submit async RT batches, drain safely, and verify end-to-end display** — step 5 (Submission, Lifetime, Integration test)
   - *Done when* Queue owner submits outside render passes on both submit paths with non-blocking fence polling, `DestroyDevice`/map-change/cancellation drain safely, and the multi-frame integration test proves a consumed GPU hit reaches uploaded lighting data used by a later frame.
   - *Satisfies* AC-2, AC-3, AC-4, AC-5
   - *Commit* `Submit async GI ray-query batches with safe lifetime drain`
@@ -323,7 +323,7 @@ beside this plan when settled.
 
 - *Depends on* Group 5
 
-- [ ] **6.1 Tune automatic batch threshold from live runs and document limits** — step 6
+- [x] **6.1 Tune automatic batch threshold from live runs and document limits** — step 6
   - *Done when* Matched NVIDIA/AMD/unsupported runs and Vulkan validation runs are recorded, automatic selection (or continued opt-in) and CPU override are wired, and `docs/x64-vulkan-layer.md` documents the measured range, fallback reasons, and override (AC-6 remains manual until live runs are completed).
   - *Satisfies* AC-4, AC-5, AC-6
   - *Commit* `Enable measured Vulkan ray-query batch range and document limits`

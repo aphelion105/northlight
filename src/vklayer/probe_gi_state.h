@@ -29,6 +29,8 @@ struct ProbeGi {
     using Atlas=std::vector<NorthlightGI::ProbeAtlasEntry>;
 
     using Request=ProbeRequest;
+    // A probe solved with hits from the GPU, followed until a frame draws from it.
+    struct TracedProbe {uint64_t pass=0;V position;unsigned hits=0;uint64_t serial=0;bool uploaded=false;};
     // One published solve: the near atlas, the coarse bank and the window origin they belong to.
     struct Snapshot {
         std::string map;
@@ -39,7 +41,11 @@ struct ProbeGi {
         std::shared_ptr<const NorthlightGI::DetailProbeVolume> detail;
         unsigned valid=0;
         bool complete=false;
+        ProbeArrivalTag measure;
+        TracedProbe traced;
     };
+    ProbeArrival arrival;            // render thread only
+    uint64_t measureRequests=0;      // render thread only
 
     // Everything below `mutex` is shared between the render thread and the solver thread.
     std::mutex mutex;
@@ -101,6 +107,7 @@ struct ProbeGi {
         NorthlightProbeBlend::Mirror blend,coarseBlend;
         NorthlightProbeUpload::LocalVisibilityMirror localMirror;
         std::weak_ptr<const Atlas> uploadedCoarse;
+        TracedProbe traced;bool tracedLogged=false;
     } atlas;
 
     // The CPU half of an atlas upload (texel selection and staging writes) runs on its own thread, so the render thread only
@@ -128,6 +135,13 @@ struct ProbeGi {
         Packed job,result;
     } pack;
 
+    // The solver owns Vulkan objects, so it has to end before the device does.
+    void stopSolver(){
+        {std::lock_guard<std::mutex> lock(mutex);stopping=true;stopFlag.store(true);}
+        wake.notify_all();
+        if(thread.joinable())thread.join();
+    }
+
     // Actor roots read from the replay (render thread only). An empty map means no valid sample.
     std::string rootsMap;
     std::chrono::steady_clock::time_point rootsAt;
@@ -135,9 +149,7 @@ struct ProbeGi {
     void clearRoots(){rootsMap.clear();roots.clear();rootsAt={};}
 
     ~ProbeGi(){
-        {std::lock_guard<std::mutex> lock(mutex);stopping=true;stopFlag.store(true);}
-        wake.notify_all();
-        if(thread.joinable())thread.join();
+        stopSolver();
         {std::lock_guard<std::mutex> lock(pack.mutex);pack.stopping=true;}
         pack.wake.notify_all();
         if(pack.thread.joinable())pack.thread.join();

@@ -286,7 +286,21 @@ private:
     }
 public:
 #endif
-    Probe solve(const BVH& bvh,ProbeGridKey key,Vec3 position,const PreparedLighting& prepared,unsigned rays,uint32_t seed){
+#ifdef NORTHLIGHT_PROBE_FIRST_HITS
+    // True when solve() would answer from this cache instead of tracing.
+    bool reusable(ProbeGridKey key,Vec3 position,unsigned rays,uint32_t seed,float maxDistance)const{
+        std::lock_guard<std::mutex> lock(mutex_);
+        if(!ready_)return false;
+        const auto& e=entries_[slotIndex(key)];const auto& f=e.response.fixed;
+        if(!(e.key==key)||e.seed!=seed||!same(f.position,position))return false;
+        return e.epoch==epoch_||(e.geometryEpoch==geometryEpoch_&&!f.valid&&f.samples==rays&&f.maxDistance==maxDistance);
+    }
+#endif
+    Probe solve(const BVH& bvh,ProbeGridKey key,Vec3 position,const PreparedLighting& prepared,unsigned rays,uint32_t seed
+#ifdef NORTHLIGHT_PROBE_FIRST_HITS
+        ,const ProbeFirstHits* supplied=nullptr
+#endif
+        ){
 #if defined(NORTHLIGHT_WINDOWS_GI_WORKERS)
         uint64_t generation=0;bool needsAngular=false;
 #endif
@@ -305,14 +319,22 @@ public:
              generation=epoch_;needsAngular=angularStorage_;
 #endif
          }++stats_.misses;}
-        if(!cached)return solveProbePrepared(bvh,position,prepared,rays,seed);
+        if(!cached)return solveProbePrepared(bvh,position,prepared,rays,seed
+#ifdef NORTHLIGHT_PROBE_FIRST_HITS
+            ,nullptr,supplied
+#endif
+            );
         ProbeResponse response;std::optional<AngularSkyResponse> angular;
 #if defined(NORTHLIGHT_WINDOWS_GI_WORKERS)
         if(needsAngular)angular.emplace();
 #else
         if(angularStorage_)angular.emplace();
 #endif
-        Probe result=solveProbeResponse(bvh,position,prepared,rays,seed,response,angular?&*angular:nullptr);
+        Probe result=solveProbeResponse(bvh,position,prepared,rays,seed,response,angular?&*angular:nullptr
+#ifdef NORTHLIGHT_PROBE_FIRST_HITS
+            ,supplied
+#endif
+            );
         {std::lock_guard<std::mutex> lock(mutex_);
 #if defined(NORTHLIGHT_WINDOWS_GI_WORKERS)
          // An in-flight trace belongs to its original configuration only.

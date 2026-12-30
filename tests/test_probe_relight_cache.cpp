@@ -9,7 +9,11 @@
 using namespace NorthlightGI;
 static std::atomic<int> stage{2};
 namespace NorthlightGI {
-static Probe gatedSolve(const BVH& b,Vec3 p,const PreparedLighting& l,unsigned rays,uint32_t seed,ProbeResponse& out,AngularSkyResponse* angular){
+static Probe gatedSolve(const BVH& b,Vec3 p,const PreparedLighting& l,unsigned rays,uint32_t seed,ProbeResponse& out,AngularSkyResponse* angular
+#ifdef NORTHLIGHT_PROBE_FIRST_HITS
+    ,const ProbeFirstHits* =nullptr
+#endif
+    ){
     Probe answer=solveProbeResponse(b,p,l,rays,seed,out,angular);
     if(stage==0){
         stage=1;
@@ -175,12 +179,25 @@ int main(){
     auto changed=light;changed.sunDirection={1,0,.1f};changed.maxBounces=1;changed.rayBias=.01f;
     changed.worldUp={0,1,0};changed.points.push_back({{4,4,4},{3,2,1},1,32});
     auto next=prepareLighting(changed);cache.configure(next,32);auto stats=cache.stats();
+#ifdef NORTHLIGHT_PROBE_FIRST_HITS
+    const float reach=next.values().maxDistance;
+    assert(cache.reusable(buried,below,32,91,reach)&&!cache.reusable(buried,below,64,91,reach)&&!cache.reusable(buried,below,32,91,reach+1));
+    assert(!cache.reusable(buried,below,32,92,reach)&&!cache.reusable(buried,{0,0,-7},32,91,reach)&&!cache.reusable({0,0,1},below,32,91,reach));
+#endif
     auto reused=cache.solve(floor,buried,below,next,32,91),plain=solveProbePrepared(floor,below,next,32,91);
     assert(!reused.valid&&cache.stats().misses==stats.misses&&cache.stats().invalidHits==stats.invalidHits+1);
     assert(!std::memcmp(reused.sh,plain.sh,sizeof plain.sh)&&!std::memcmp(reused.moments,plain.moments,sizeof plain.moments));
     assert(reused.samples==plain.samples&&reused.backFaceSamples==plain.backFaceSamples);
     // Lattice, reach and geometry changes still require a solve.
     cache.configure(next,64);stats=cache.stats();cache.solve(floor,buried,below,next,64,91);assert(cache.stats().misses==stats.misses+1);
+#ifdef NORTHLIGHT_PROBE_FIRST_HITS
+    // A valid probe is reusable only until the light layout changes.
+    const ProbeGridKey open{0,0,1};const Vec3 above{0,0,8};
+    assert(!cache.reusable(open,above,64,91,reach)&&cache.solve(floor,open,above,next,64,91).valid&&cache.reusable(open,above,64,91,reach));
+    auto turned=changed;turned.sunDirection={0,1,.1f};cache.configure(prepareLighting(turned),64);
+    assert(!cache.reusable(open,above,64,91,reach)&&cache.reusable(buried,below,64,91,reach));
+    cache.configure(next,64);
+#endif
     changed.maxDistance=16;next=prepareLighting(changed);cache.configure(next,64);stats=cache.stats();cache.solve(floor,buried,below,next,64,91);assert(cache.stats().misses==stats.misses+1);
     stats=cache.stats();cache.solve(floor,buried,below,next,64,92);assert(cache.stats().misses==stats.misses+1);
     cache.reset();cache.configure(next,64);stats=cache.stats();assert(cache.solve(bvh,buried,below,next,64,92).valid);assert(cache.stats().misses==stats.misses+1);

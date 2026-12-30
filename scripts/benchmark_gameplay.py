@@ -1591,6 +1591,8 @@ def stage(args, scene, client, report):
             settings.update(Diagnostics=1, DiagReplayProbe=0)
         elif getattr(args, 'present_intervals', False):
             settings.update(Diagnostics=0, DiagReplayProbe=0)
+        if getattr(args, 'gi_ray_query', None):
+            settings['Diagnostics'] = 1   # the "GIRAYQUERY off" line of a CPU run needs it
         if shared_layer and (getattr(args, 'spell_visual_kit', None) is not None or getattr(args, 'require_aurora', False)):
             settings['Diagnostics'] = 1   # a command capture needs the PIPELINE lines logged since startup
         for key in settings:
@@ -3354,6 +3356,8 @@ def layer_environment(env, args):
     # families that are not accepted yet only run with evidence, and Effects=0 still turns everything off
     if evidence := layer_evidence(args):
         env['NORTHLIGHT_VKLAYER_EVIDENCE'] = evidence
+    if choice := getattr(args, 'gi_ray_query', None):
+        env.update(NORTHLIGHT_VKLAYER_GI_RAY_QUERY=str(int(choice == 'on')), NORTHLIGHT_VKLAYER_GI_MEASURE='1')
 
 
 def attempt(args, scene):
@@ -3689,6 +3693,8 @@ def main():
     parser.add_argument('--validation', action='store_true',
                         help='Run x64-vklayer with the Khronos validation layer and synchronization validation; '
                              'the log is kept in the output folder')
+    parser.add_argument('--gi-ray-query', choices=('on', 'off'),
+                        help='Trace x64-vklayer probe GI with Vulkan ray queries or on the CPU, and log its timing. Requires --effects 1')
     parser.add_argument('--render-profile', action='store_true',
                         help='Enable Northlight per-pass timing for every scene')
     parser.add_argument('--d3d11-direct-composite', action=argparse.BooleanOptionalAction, default=None,
@@ -3848,6 +3854,8 @@ def main():
         parser.error('--engine-mode requires the x86 D3D9 proxy')
     if args.private_adapter_probe and (args.case not in ('x64-vklayer', 'x64-d3d11') or args.desktop != 'private'):
         parser.error('--private-adapter-probe requires x64-vklayer or x64-d3d11 on an inactive desktop')
+    if args.gi_ray_query and (args.case != 'x64-vklayer' or args.effects != 1):
+        parser.error('--gi-ray-query requires x64-vklayer with --effects 1')
     if args.stock_spell_fog is not None and args.case != 'x64-vklayer':
         parser.error('--stock-spell-fog requires x64-vklayer')
     if args.spell_visual_kit is not None and (args.case not in ('x64-vklayer', 'native-vulkan', 'native-vulkan-hdr')

@@ -1,0 +1,53 @@
+#version 460
+#extension GL_EXT_ray_query : require
+// First surface along each static GI probe ray. Layouts match probe_first_hit.h.
+layout(local_size_x = 64) in;
+
+struct Ray { vec3 origin; float reach; vec3 direction; float unused; };
+struct Hit { uint triangle; float distance; };
+
+layout(set = 0, binding = 0) uniform accelerationStructureEXT scene;
+layout(std430, set = 0, binding = 1) readonly buffer Rays { Ray rays[]; };
+layout(std430, set = 0, binding = 2) writeonly buffer Hits { Hit hits[]; };
+layout(push_constant) uniform Batch { uint count; float margin; float needleError; } batch;
+
+const uint Miss = 0xffffffffu;
+const uint Uncertain = 0xfffffffeu;
+
+void main() {
+    const uint index = gl_GlobalInvocationID.x;
+    if (index >= batch.count) return;
+    const Ray ray = rays[index];
+
+    rayQueryEXT nearest;
+    rayQueryInitializeEXT(nearest, scene, gl_RayFlagsCullNoOpaqueEXT, 0xff, ray.origin, 0.0, ray.direction,
+                          ray.reach + batch.margin);
+    while (rayQueryProceedEXT(nearest)) {}
+    const bool found = rayQueryGetIntersectionTypeEXT(nearest, true) != gl_RayQueryCommittedIntersectionNoneEXT;
+    const float distance = found ? rayQueryGetIntersectionTEXT(nearest, true) : ray.reach;
+
+    // A needle's distance is unreliable too, so look past the hit as well.
+    if (batch.needleError > 0.0) {
+        rayQueryEXT needle;
+        rayQueryInitializeEXT(needle, scene, gl_RayFlagsCullOpaqueEXT, 0xff, ray.origin, 0.0, ray.direction,
+                              distance + batch.margin + batch.needleError);
+        if (rayQueryProceedEXT(needle)) {
+            hits[index] = Hit(Uncertain, distance);
+            return;
+        }
+    }
+    if (!found) {
+        hits[index] = Hit(Miss, distance);
+        return;
+    }
+
+    // Any second triangle this close could win on the CPU. Seeing it needs non-opaque candidates.
+    const uint triangle = rayQueryGetIntersectionPrimitiveIndexEXT(nearest, true);
+    rayQueryEXT rival;
+    rayQueryInitializeEXT(rival, scene, gl_RayFlagsNoOpaqueEXT, 0xff, ray.origin, max(0.0, distance - batch.margin),
+                          ray.direction, distance + batch.margin);
+    bool alone = true;
+    while (alone && rayQueryProceedEXT(rival))
+        alone = rayQueryGetIntersectionPrimitiveIndexEXT(rival, false) == triangle;
+    hits[index] = Hit(alone ? triangle : Uncertain, distance);
+}
