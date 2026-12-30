@@ -1146,6 +1146,7 @@ void hostRecordDraw(Device* dev,VkCommandBuffer cb,const HostFrame& f,const Host
     dev->CmdBeginRenderPass(cb,&bi,VK_SUBPASS_CONTENTS_INLINE);
     dev->CmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,draw.pipeline);
     if(p.stencil.on){
+        if(auto* list=replayListOf(cb))list->stencilFreePass=VK_NULL_HANDLE;
         dev->CmdSetStencilCompareMask(cb,VK_STENCIL_FACE_FRONT_AND_BACK,p.stencil.compareMask);
         dev->CmdSetStencilReference(cb,VK_STENCIL_FACE_FRONT_AND_BACK,p.stencil.reference);
     }

@@ -2184,6 +2184,7 @@ bool worldRainBlendEnabled(){
 }
 std::mutex frameLock;            // guards frameState (see the frame state section)
 
+ReplayList* replayListOf(VkCommandBuffer cb);
 #include "effect_host.inl"       // the effect host (groundwork G2): targets, Regs, pipelines, freeing, timing
 void layerPanelGone(HWND window);   // layer_settings.inl: destroys the panel session (window null: any)
 #include "settings_overlay.inl"  // the settings panel drawn at present time
@@ -2217,7 +2218,6 @@ inline std::chrono::steady_clock::time_point fixtureSteadyNow(){
 #include "static_sun.inl"
 #include "probe_gi.inl"
 #include "world_lighting.inl"
-ReplayList* replayListOf(VkCommandBuffer cb);
 #include "light_history.inl"
 #include "catalogue_lamps.inl"
 #include "local_lights.inl"
@@ -2773,6 +2773,7 @@ void replayBegin(Device* dev,VkCommandBuffer cb,const VkCommandBufferBeginInfo* 
     l->ops.clear();l->broken=false;
     l->primaryJournal=!(info->flags&VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT);
     l->primaryBroken=l->primaryStateLost=false;l->primaryState.clear();
+    l->stencilFreePass=VK_NULL_HANDLE;l->stencilPipelineKnown=false;
     l->boundary={};l->boundaryPipeline={};l->boundaryViewport={};l->boundaryWorld={};l->boundaryStateLost=false;
     l->oneTime=(info->flags&VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT)&&!(info->flags&VK_COMMAND_BUFFER_USAGE_SIMULTANEOUS_USE_BIT);
     l->actorDraws=l->grassDraws=l->terrainDraws=l->nameDraws=l->skyLayerDraws=l->skyFlashDraws=l->particleLightDraws=l->skyEmitterDraws=l->felDraws=l->sceneDraws=l->surfaceDraws=l->hdrDraws=l->hdrLightDraws=l->receiverDraws=0;
@@ -6071,6 +6072,9 @@ void passBegun(Device* dev,VkCommandBuffer cb,const VkRenderPassBeginInfo* b,boo
         const auto record=dev->replayLists.find(cb);
         blocked=!dev->waterCommandPools.count(cb)||record==dev->replayLists.end()||record->second->waterPrimaryGuard;
     }
+    if(auto* list=replayListOf(cb))
+        list->stencilFreePass=legacyBegin&&contents==VK_SUBPASS_CONTENTS_INLINE&&!b->pNext&&list->primaryJournal?
+            b->renderPass:VK_NULL_HANDLE;
     const bool legacy=legacyBegin&&contents==VK_SUBPASS_CONTENTS_SECONDARY_COMMAND_BUFFERS&&!b->pNext;
     const bool frameStamp=legacy&&((!blocked&&(spellFogEarlyWanted()||equipmentFogWanted.load(std::memory_order_relaxed)))||dev->appearance.supported);
     const uint64_t stamp=frameStamp?spellFogOpenFrame(true):0;
@@ -6121,7 +6125,7 @@ void passBegun(Device* dev,VkCommandBuffer cb,const VkRenderPassBeginInfo* b,boo
 
 // The stock client creates four passes per format, differing only in colour/depth load and
 // initial layout. Look for its LOAD/LOAD variant without assuming creation order or handle reuse.
-VkRenderPass waterResumePass(Device* dev,VkRenderPass original){
+VkRenderPass compatibleResumePass(Device* dev,VkRenderPass original,bool stencilUnused){
     std::lock_guard<std::mutex> g(objectLock);
     const auto source=dev->passShapes.find(original);
     if(source==dev->passShapes.end()||!source->second.waterLayout)return VK_NULL_HANDLE;
@@ -6129,7 +6133,9 @@ VkRenderPass waterResumePass(Device* dev,VkRenderPass original){
     const auto& depth=from.attachments[1];
     const bool stencil=depth.format==VK_FORMAT_D32_SFLOAT_S8_UINT||depth.format==VK_FORMAT_D24_UNORM_S8_UINT||
                        depth.format==VK_FORMAT_D16_UNORM_S8_UINT;
-    if((stencil&&depth.stencilStoreOp!=VK_ATTACHMENT_STORE_OP_STORE)||
+    const bool discard=stencilUnused&&depth.stencilLoadOp==VK_ATTACHMENT_LOAD_OP_DONT_CARE&&
+                       depth.stencilStoreOp==VK_ATTACHMENT_STORE_OP_DONT_CARE;
+    if((stencil&&!discard&&depth.stencilStoreOp!=VK_ATTACHMENT_STORE_OP_STORE)||
        depth.samples!=VK_SAMPLE_COUNT_1_BIT||from.attachments[0].samples!=VK_SAMPLE_COUNT_1_BIT)return VK_NULL_HANDLE;
     const auto loadMatches=[](const VkAttachmentDescription& before,const VkAttachmentDescription& resume){
         return before.flags==resume.flags&&before.format==resume.format&&before.samples==resume.samples&&
@@ -6145,13 +6151,16 @@ VkRenderPass waterResumePass(Device* dev,VkRenderPass original){
     const auto compatible=[&](const PassShape& resume){
         return resume.waterLayout&&loadMatches(from.attachments[0],resume.attachments[0])&&
             loadMatches(from.attachments[1],resume.attachments[1])&&
-            (!stencil||
-             resume.attachments[1].stencilLoadOp==VK_ATTACHMENT_LOAD_OP_LOAD)&&
+            (!stencil||resume.attachments[1].stencilLoadOp==(discard?VK_ATTACHMENT_LOAD_OP_DONT_CARE:VK_ATTACHMENT_LOAD_OP_LOAD))&&
             std::equal(from.dependencies.begin(),from.dependencies.end(),resume.dependencies.begin(),resume.dependencies.end(),sameDependency);
     };
     if(compatible(from))return original;
     for(const auto& [pass,shape]:dev->passShapes)if(compatible(shape))return pass;
     return VK_NULL_HANDLE;
+}
+
+VkRenderPass waterResumePass(Device* dev,VkRenderPass original){
+    return compatibleResumePass(dev,original,false);
 }
 
 bool fullWorldTarget(Device* dev,const OpenPass& pass){
@@ -6410,6 +6419,7 @@ bool collectWorld(Device* dev,VkCommandBuffer cb,OpenPass pass,const nlvk::World
 // Called after the app's vkCmdEndRenderPass has been forwarded.
 void passEnded(Device* dev,VkCommandBuffer cb){
     if(!markerEnabled)return;
+    if(auto* list=replayListOf(cb))list->stencilFreePass=VK_NULL_HANDLE;
     spellConsumerInlineEnd(dev,cb);
     OpenPass pass;
     {
@@ -6978,7 +6988,9 @@ void prepareDrawDepth(Device* dev,VkCommandBuffer cb,bool nonempty,bool indexed=
     if(boundCb!=cb||boundPipeline!=binding.game)bindClass(dev,cb,binding.game);
     if(!replayEnabled)return;
     const auto effect=effectDepthPipeline(dev,cb,binding);
-    if(auto* l=replayListOf(cb);nonempty&&l&&l->boundary.collecting){
+    auto* l=replayListOf(cb);
+    if(nonempty&&l&&l->stencilFreePass&&!stencilDisabled(*l,binding))l->stencilFreePass=VK_NULL_HANDLE;
+    if(nonempty&&l&&l->boundary.collecting){
         l->boundaryPipeline.beforeDraw(l->boundary,boundClass,binding.values,l->boundaryViewport,
                                        l->boundaryExtent,l->ops.size(),command);
         const auto& b=l->boundary;
@@ -6990,7 +7002,7 @@ void prepareDrawDepth(Device* dev,VkCommandBuffer cb,bool nonempty,bool indexed=
                 const auto open=dev->openPasses.find(cb);
                 if(open!=dev->openPasses.end())pass=open->second;
             }
-            NL_RECORD(cb,"WORLD_BOUNDARY restart=%s",inlineRestart(dev,cb,pass,indexed).renderPass?"supported":"unsafe");
+            NL_RECORD(cb,"WORLD_BOUNDARY restart=%s",inlineRestart(dev,cb,pass,indexed,EffectStencil::Unused).renderPass?"supported":"unsafe");
         }
         if(NorthlightDiagnostics::enabled()){
             const auto& d=b.observed;
@@ -7272,6 +7284,10 @@ VKAPI_ATTR void VKAPI_CALL CmdCopyImageToBuffer(VkCommandBuffer cb,VkImage s,VkI
     flushOnWorldCopy(cb,s);
     NL_RECORD(cb,"READBACK_IMAGE %llx",hid(s));deviceOf(cb)->CmdCopyImageToBuffer(cb,s,l,d,n,r);}
 VKAPI_ATTR void VKAPI_CALL CmdClearAttachments(VkCommandBuffer cb,uint32_t n,const VkClearAttachment* a,uint32_t rn,const VkClearRect* r){
+    if(n&&rn)for(uint32_t i=0;i<n;++i)if(a[i].aspectMask&VK_IMAGE_ASPECT_STENCIL_BIT){
+        if(auto* list=replayListOf(cb))list->stencilFreePass=VK_NULL_HANDLE;
+        break;
+    }
     if(n&&rn&&(waterSnapshotEnabled||capturing.load(std::memory_order_relaxed))){
         if(ReplayList* replay=replayOf(cb)){
             nlvk::noteLiquidOrder(replay->liquidOrder,nlvk::DrawClass::FixedFunction);
@@ -8007,7 +8023,7 @@ NL_EXPORT int nlvk_restart_selftest(VkCommandBuffer cb,VkRenderPass candidate,bo
     if(candidate&&!interrupt)pass.rp=candidate;
     const char* scenario=std::getenv("NORTHLIGHT_TEST_RESTART");
     const bool indexed=scenario&&!std::strcmp(scenario,"state");
-    const auto resume=inlineRestart(dev,cb,pass,indexed);
+    const auto resume=inlineRestart(dev,cb,pass,indexed,EffectStencil::Unused);
     if(!resume.renderPass)return 0;
     if(!interrupt)return 1;
     if(indexed){
@@ -8034,6 +8050,17 @@ NL_EXPORT int nlvk_restart_selftest(VkCommandBuffer cb,VkRenderPass candidate,bo
     snapshotWaterScene(dev,cb,copy);
     const bool drawn=drawWaterSceneFixture(dev,cb,pass);
     resumeInlinePass(dev,cb,resume);
+    if(scenario&&!std::strncmp(scenario,"discard-",8)){
+        // The physical water restart must neither lose nor manufacture logical pass history.
+        pass.waterCaptured=true;
+        if(resume.framebuffer!=pass.fb||resume.renderArea.offset.x||resume.renderArea.offset.y||
+           resume.renderArea.extent.width!=pass.area.extent.width||resume.renderArea.extent.height!=pass.area.extent.height||
+           waterResumePass(dev,pass.rp)||inlineRestart(dev,cb,pass,indexed,EffectStencil::Required).renderPass||
+           !inlineRestart(dev,cb,pass,indexed,EffectStencil::Unused).renderPass)return -1;
+        auto* list=replayListOf(cb);
+        list->stencilFreePass=VK_NULL_HANDLE;
+        if(inlineRestart(dev,cb,pass,indexed,EffectStencil::Unused).renderPass)return -1;
+    }
     return drawn?1:-1;
 }
 

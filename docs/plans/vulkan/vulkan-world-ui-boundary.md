@@ -95,7 +95,7 @@ See [pipeline binding lifetime](https://docs.vulkan.org/refpages/latest/refpages
 
 - *Depends on* Group 1
 
-- [ ] **2.1 Share the water and UI safety checks** — §2 bullets 1–3
+- [x] **2.1 Share the water and UI safety checks** — §2 bullets 1–3
   - *Evidence* In `out/restart21/api.txt`, the 2560 × 1440 passes beginning at lines 79786 and 88251 use the same framebuffer. Their definitions (75150–75215 and 74946–75011 respectively) clear then store or load then store colour and depth. Both use `D24_UNORM_S8_UINT` with stencil load and store set to `DONT_CARE`. [waterResumePass](../../../src/vklayer/vk_layer_northlight.cpp#L5966) rejects both at its stencil STORE check and also requires stencil LOAD on restart. The capture shows client passes only.
   - *First* Add a GPU regression to `NORTHLIGHT_TEST_RESTART` with the captured `B8G8R8A8_UNORM` and `D24_UNORM_S8_UINT` formats, layouts and both dependencies. Exercise CLEAR → LOAD and LOAD → LOAD with unused stencil and water disabled. Seed known pixels before the initial LOAD and compare depth at 24-bit precision. Confirm the current check rejects the expected restart before changing it.
   - *How* Only `inlineRestart` may opt into the exception with proof from the current recording. Keep `waterResumePass` strict for callers supplying only a pass handle. Allow matching stencil `DONT_CARE` load and store operations on both passes only when no stencil value can cross the split. Track the whole logical pass from its start, including earlier water splits, client and layer draws, dynamic stencil state and attachment clears. Reject this exception on any stencil use, unknown state, incomplete tracking or effect that needs the discarded mask. A disabled stencil test on the candidate draw alone is insufficient.

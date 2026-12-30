@@ -432,12 +432,14 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     const char* restart=std::getenv("NORTHLIGHT_TEST_RESTART");
     const auto scenario=[&](const char* name){return restart&&!std::strcmp(restart,name);};
     const bool stateRestart=scenario("state");
-    const bool checkContents=scenario("color")||scenario("depth")||scenario("bias");
+    const bool discard=restart&&!std::strncmp(restart,"discard-",8);
+    const auto depthFormat=discard?VK_FORMAT_D24_UNORM_S8_UINT:VK_FORMAT_D32_SFLOAT_S8_UINT;
+    const bool checkContents=scenario("discard-clear")||scenario("discard-load")||scenario("color")||scenario("depth")||scenario("bias");
     const bool readStencil=checkContents||std::getenv("NORTHLIGHT_TEST_RECEIVER_MARKS");
     VkImage color,depth;VkImageView colorView,depthView;
     if(!image(VK_FORMAT_B8G8R8A8_UNORM,VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
               VK_IMAGE_ASPECT_COLOR_BIT,color,colorView,colorMemory))FAIL("colour target");
-    if(!image(VK_FORMAT_D32_SFLOAT_S8_UINT,VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT|VK_IMAGE_USAGE_SAMPLED_BIT|
+    if(!image(depthFormat,VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT|VK_IMAGE_USAGE_SAMPLED_BIT|
               (readStencil?VK_IMAGE_USAGE_TRANSFER_SRC_BIT:0),
               VK_IMAGE_ASPECT_DEPTH_BIT|VK_IMAGE_ASPECT_STENCIL_BIT,depth,depthView,depthMemory))FAIL("depth target");
     StockHdrFixture hdr;
@@ -450,8 +452,12 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     att[0].loadOp=VK_ATTACHMENT_LOAD_OP_CLEAR;att[0].storeOp=VK_ATTACHMENT_STORE_OP_STORE;
     att[0].stencilLoadOp=VK_ATTACHMENT_LOAD_OP_DONT_CARE;att[0].stencilStoreOp=VK_ATTACHMENT_STORE_OP_DONT_CARE;
     att[0].initialLayout=VK_IMAGE_LAYOUT_UNDEFINED;att[0].finalLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-    att[1]=att[0];att[1].format=VK_FORMAT_D32_SFLOAT_S8_UINT;att[1].stencilLoadOp=VK_ATTACHMENT_LOAD_OP_CLEAR;
+    att[1]=att[0];att[1].format=depthFormat;att[1].stencilLoadOp=VK_ATTACHMENT_LOAD_OP_CLEAR;
     att[1].stencilStoreOp=VK_ATTACHMENT_STORE_OP_STORE;att[1].finalLayout=VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+    if(discard){
+        att[1].stencilLoadOp=scenario("discard-initial")?VK_ATTACHMENT_LOAD_OP_CLEAR:VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+        att[1].stencilStoreOp=VK_ATTACHMENT_STORE_OP_DONT_CARE;
+    }
     // NORTHLIGHT_TEST_RECEIVER_FIXTURE: a world pass the receiver marks must refuse (store-dont-care, load-dont-care), or a client
     // pipeline that writes stencil bit 0x10 (writer, below).
     const char* receiverFixture=std::getenv("NORTHLIGHT_TEST_RECEIVER_FIXTURE");
@@ -463,6 +469,11 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     sub.pipelineBindPoint=VK_PIPELINE_BIND_POINT_GRAPHICS;sub.colorAttachmentCount=1;sub.pColorAttachments=&colorRef;sub.pDepthStencilAttachment=colorOnly?nullptr:&depthRef;
     VkRenderPassCreateInfo rpi{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
     rpi.attachmentCount=colorOnly?1:2;rpi.pAttachments=att;rpi.subpassCount=1;rpi.pSubpasses=&sub;
+    // Exact stage and access masks from the client's CLEAR and LOAD passes.
+    const VkSubpassDependency captured[]={
+        {VK_SUBPASS_EXTERNAL,0,8064,1792,7456,1920,0},
+        {0,VK_SUBPASS_EXTERNAL,1792,8064,1280,4000,0}};
+    if(discard){rpi.dependencyCount=2;rpi.pDependencies=captured;}
     VkRenderPass pass;VKCHECK(vkCreateRenderPass(device,&rpi,nullptr,&pass));
     VkRenderPass resumedPass=VK_NULL_HANDLE,inlineOverlayPass=VK_NULL_HANDLE,depthlessPass=VK_NULL_HANDLE;
     const char* curveMode=std::getenv("NORTHLIGHT_TEST_SPELL_FOG_CURVE");
@@ -476,7 +487,8 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
             attachment.loadOp=VK_ATTACHMENT_LOAD_OP_LOAD;
             attachment.initialLayout=attachment.finalLayout;
         }
-        loaded[1].stencilLoadOp=VK_ATTACHMENT_LOAD_OP_LOAD;
+        loaded[1].stencilLoadOp=discard&&!scenario("discard-mismatch")?VK_ATTACHMENT_LOAD_OP_DONT_CARE:VK_ATTACHMENT_LOAD_OP_LOAD;
+        if(scenario("discard-store"))loaded[1].stencilStoreOp=VK_ATTACHMENT_STORE_OP_STORE;
         if(scenario("color-load"))loaded[0].loadOp=VK_ATTACHMENT_LOAD_OP_DONT_CARE;
         if(scenario("depth-load"))loaded[1].loadOp=VK_ATTACHMENT_LOAD_OP_DONT_CARE;
         if(scenario("stencil-load"))loaded[1].stencilLoadOp=VK_ATTACHMENT_LOAD_OP_DONT_CARE;
@@ -739,7 +751,14 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
                 }
             }
         }
-        VKCHECK(createQuadPipeline(&effectPipe));
+        VKCHECK(createQuadPipeline(&effectPipe,false,scenario("discard-dynamic")));
+        if(scenario("discard-draw")){
+            auto stencil=ds;
+            stencil.stencilTestEnable=VK_TRUE;
+            stencil.front=stencil.back={VK_STENCIL_OP_KEEP,VK_STENCIL_OP_REPLACE,VK_STENCIL_OP_KEEP,VK_COMPARE_OP_ALWAYS,255,255,1};
+            auto writer=gp;writer.pDepthStencilState=&stencil;
+            VKCHECK(vkCreateGraphicsPipelines(device,VK_NULL_HANDLE,1,&writer,nullptr,&staticDepthProbe));
+        }
         if(stateRestart){
             VkShaderModule ui{};
             if(!module("restart.vert.spv",ui))FAIL("missing UI vertex shader");
@@ -1902,6 +1921,12 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
         }
         clears[0].color={{.25f,.5f,.75f,1.f}};
         clears[1].depthStencil={.375f,0xa5};
+        if(scenario("discard-load")){
+            vkCmdBeginRenderPass(cb,&rbi,VK_SUBPASS_CONTENTS_INLINE);
+            vkCmdEndRenderPass(cb);
+            rbi.renderPass=resumedPass;
+            rbi.clearValueCount=0;
+        }
         if(scenario("partial"))--rbi.renderArea.extent.width;
         VkDeviceGroupRenderPassBeginInfo group{VK_STRUCTURE_TYPE_DEVICE_GROUP_RENDER_PASS_BEGIN_INFO};
         group.deviceMask=1;
@@ -1959,6 +1984,27 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
                 vkCmdSetViewport(cb,0,1,&viewport);
             }
             vkCmdSetScissor(cb,0,1,&rect);
+            if(scenario("discard-draw")){
+                if(probe(cb,VK_NULL_HANDLE,false)!=1)FAIL("missing initial stencil proof");
+                vkCmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,staticDepthProbe);
+                vkCmdDraw(cb,4,1,0,0);
+                vkCmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,effectPipe);
+            }
+            if(scenario("discard-dynamic")){
+                setFixtureDepth(cb,VK_FALSE);
+                if(probe(cb,VK_NULL_HANDLE,false)!=0)FAIL("accepted unknown dynamic stencil");
+                vkCmdSetStencilTestEnableEXT(cb,VK_FALSE);
+                if(probe(cb,VK_NULL_HANDLE,false)!=1)FAIL("rejected disabled dynamic stencil");
+                vkCmdSetStencilTestEnableEXT(cb,VK_TRUE);
+                vkCmdDraw(cb,4,1,0,0);
+                vkCmdSetStencilTestEnableEXT(cb,VK_FALSE);
+            }
+            if(scenario("discard-mask")){
+                if(probe(cb,VK_NULL_HANDLE,false)!=1)FAIL("missing proof before stencil clear");
+                VkClearAttachment clear{};clear.aspectMask=VK_IMAGE_ASPECT_STENCIL_BIT;
+                const VkClearRect area{rbi.renderArea,0,1};
+                vkCmdClearAttachments(cb,1,&clear,1,&area);
+            }
         }
         if(scenario("bias")){
             // Restoring the old positive offset would hide the blue quad behind the cleared depth.
@@ -1990,7 +2036,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
                 vkDestroyRenderPass(device,other,nullptr);
                 return result==0;
             };
-            for(unsigned i=0;i<3;++i){
+            for(unsigned i=0;i<(discard?2u:3u);++i){
                 VkAttachmentDescription attachments[]={att[0],att[1]};
                 if(i<2)attachments[i].storeOp=VK_ATTACHMENT_STORE_OP_DONT_CARE;
                 else attachments[1].stencilStoreOp=VK_ATTACHMENT_STORE_OP_DONT_CARE;
@@ -2017,7 +2063,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
             multi[0].samples=multi[1].samples=VK_SAMPLE_COUNT_4_BIT;
             info.pAttachments=multi;
             if(!reject(info))FAIL("multiple samples");
-            if(probe(cb,VK_NULL_HANDLE,true)!=1)FAIL("inline restart failed");
+            if(probe(cb,VK_NULL_HANDLE,true)!=1)FAIL("inline restart failed: %s",restart);
             vkCmdDraw(cb,4,1,0,0);
         }else if(!stateRestart&&probe(cb,VK_NULL_HANDLE,false)!=0)FAIL("unsafe restart: %s",restart);
         vkCmdEndRenderPass(cb);
@@ -2130,6 +2176,12 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
             if(checkContents){
                 const auto* bytes=static_cast<const unsigned char*>(stencil);
                 for(unsigned i=0;i<W*H;++i){
+                    if(discard){
+                        uint32_t packed{};
+                        std::memcpy(&packed,bytes+W*H+4*i,sizeof packed);
+                        if((packed&0xffffffu)!=0x600000u)FAIL("restart changed D24 depth at %u: %08x",i,packed);
+                        continue;
+                    }
                     float z{};
                     std::memcpy(&z,bytes+W*H+4*i,sizeof z);
                     if(bytes[i]!=0xa5||z!=.375f)FAIL("restart changed stencil or depth at %u",i);
@@ -2225,6 +2277,10 @@ int main(int argc,char** argv){
     for(VkPhysicalDevice p:physicals){
         VkPhysicalDeviceProperties props;vkGetPhysicalDeviceProperties(p,&props);
         VkFormatProperties depth;vkGetPhysicalDeviceFormatProperties(p,VK_FORMAT_D32_SFLOAT_S8_UINT,&depth);
+        if(const char* test=std::getenv("NORTHLIGHT_TEST_RESTART");test&&!std::strncmp(test,"discard-",8)){
+            vkGetPhysicalDeviceFormatProperties(p,VK_FORMAT_D24_UNORM_S8_UINT,&depth);
+            if(!(depth.optimalTilingFeatures&VK_FORMAT_FEATURE_TRANSFER_SRC_BIT))continue;
+        }
         const VkFormatFeatureFlags need=VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT|VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
         if((depth.optimalTilingFeatures&need)!=need)continue;
         uint32_t n=0;vkGetPhysicalDeviceQueueFamilyProperties(p,&n,nullptr);

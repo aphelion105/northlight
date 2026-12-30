@@ -463,6 +463,7 @@ bool bindDynamicDepth(Device* dev,VkCommandBuffer cb,VkPipeline game,VkPipeline 
         const auto found=registry.staticDepth.find(game);
         if(found!=registry.staticDepth.end())fixed=found->second.fixed;
         if(list){
+            list->stencilPipelineKnown=found!=registry.staticDepth.end();
             list->boundaryPipeline=found!=registry.staticDepth.end()?found->second:nlvk::BoundaryPipeline{};
             if(!list->boundaryPipeline.dynamicViewport)list->boundaryViewport={};
         }

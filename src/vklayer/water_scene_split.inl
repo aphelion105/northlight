@@ -194,8 +194,15 @@ bool splitWaterScene(Device* dev,VkCommandBuffer cb,const OpenPass& pass,uint32_
     return true;
 }
 
+bool stencilDisabled(const ReplayList& list,const DynamicDepthBinding& binding){
+    if(!list.stencilPipelineKnown||!binding.game||binding.live!=binding.game)return false;
+    const auto state=list.boundaryPipeline.resolve(binding.values);
+    return (state.valid&nlvk::StencilTest)&&!state.stencilTest;
+}
+
+enum class EffectStencil {Unused,Required};
 // Preflight only. The caller still owns the live pass and all pending work on rejection.
-VkRenderPassBeginInfo inlineRestart(Device* dev,VkCommandBuffer cb,const OpenPass& pass,bool indexed=false){
+VkRenderPassBeginInfo inlineRestart(Device* dev,VkCommandBuffer cb,const OpenPass& pass,bool indexed,EffectStencil stencil){
     const auto* l=replayListOf(cb);
     if(!dev->inlineSplitSupported||!pass.inlinePass||pass.executes||!pass.secondaries.empty()||
        !l||!l->primaryJournal||l->activeQueries||l->conditionalRendering||l->transformFeedback)return {};
@@ -217,7 +224,9 @@ VkRenderPassBeginInfo inlineRestart(Device* dev,VkCommandBuffer cb,const OpenPas
     }
     VkRenderPassBeginInfo info{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
     if(!restartStateReady(dev,cb,*l,indexed))return {};
-    info.renderPass=waterResumePass(dev,pass.rp);
+    const bool unused=stencil==EffectStencil::Unused&&l->stencilFreePass==pass.rp&&
+                      stencilDisabled(*l,dynamicDepthBinding(dev,cb));
+    info.renderPass=compatibleResumePass(dev,pass.rp,unused);
     info.framebuffer=pass.fb;info.renderArea=pass.area;
     return info;
 }
@@ -255,7 +264,7 @@ void captureDirectWater(Device* dev,VkCommandBuffer cb,bool indexed=false){
         pass=open->second;
     }
     if(waterCapturedEarlier(dev,cb))return;
-    const auto resume=inlineRestart(dev,cb,pass,indexed);
+    const auto resume=inlineRestart(dev,cb,pass,indexed,EffectStencil::Unused);
     WaterSceneCopy water;
     if(!resume.renderPass||!prepareWaterScene(dev,cb,pass,water))return;
     RestoreState state{dev,cb,{}};
