@@ -26,7 +26,8 @@ compile_hdr_fixture(layer.glslang(None), fp.REPO, shaders)
 def hdr_presentation_frame(profile):
     run(0, hdr_presentation=profile)
     image = out / f'hdr-{profile}.bgra'
-    return image.read_bytes(), image.with_suffix('.bgra.fp16').read_bytes()
+    suffix = '.bgra.pq10' if profile.endswith('-pq') else '.bgra.fp16'
+    return image.read_bytes(), image.with_suffix(suffix).read_bytes()
 
 
 check_hdr_fixture(hdr_presentation_frame, W, H)

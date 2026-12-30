@@ -26,6 +26,7 @@ def compile_hdr_fixture(tool, repo, output):
                     str(native / 'HdrLegacyTranslucency.frag')], check=True)
 
     effects = (repo / 'shaders/hdr_effects.hlsl').read_text(encoding='utf-8')
+    effects = effects.replace('#include "hdr_output.hlsli"', (repo / 'shaders/hdr_output.hlsli').read_text(encoding='utf-8'))
     decode = (repo / 'shaders/world_effects_transfer.hlsl').read_text(encoding='utf-8')
     bindings = '''
 [[vk::binding(0,0)]] sampler2D HdrScene;
@@ -190,4 +191,24 @@ def check_stock_hdr(read_frame, width, height):
         expect(frame, overlay, tuple(2.5*decode(c) for c in (255, 51, 153)), .6)
     for point in (background, emitter):
         expect(menu, point, tuple(2.5*c for c in base), a/255)
+    def pq10(sc_rgb):
+        r, g, b = sc_rgb[:3]
+        matrix = ((.627404, .329283, .043313), (.069097, .919541, .011362), (.016391, .088014, .895595))
+        luminance = [max(0., min(1., (r*x + g*y + b*z)*80/10000)) for x, y, z in matrix]
+        lms = [value**(2610/16384) for value in luminance]
+        return [1023*((3424/4096 + (2413/128)*v)/(1 + (2392/128)*v))**(2523/32) for v in lms]
+
+    for mode, reference in (('world', world), ('menu', menu)):
+        src, packed = read_frame('stock-' + mode + '-pq')
+        assert src == stock and len(packed) == width*height*4
+        for point in (background, emitter, overlay, panel, (7, 7), (8, 7), (15, 7), (16, 7), (8, 8)):
+            x, y = point
+            bits, = struct.unpack_from('<I', packed, 4*(y*width+x))
+            assert bits >> 30 == 3
+            channels = [(bits >> shift) & 1023 for shift in (0, 10, 20)]
+            calibration = y < 8 and x < 16
+            expected = pq10((1. if x < 8 else 12.5,)*3 if calibration else at(reference, point))
+            if calibration:
+                assert channels[0] == channels[1] == channels[2], (mode, point, channels)
+            assert all(abs(a-e) <= 1.15 for a, e in zip(channels, expected)), (mode, point, channels, expected)
     print(f'Stock HDR emitter round trip {at(resolve, emitter)}, attenuated {at(resolve, overlay)}, graded {at(world, emitter)}')

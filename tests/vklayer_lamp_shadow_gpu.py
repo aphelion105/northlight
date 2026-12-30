@@ -53,14 +53,21 @@ def check_lamp_shadows(run, write_world_geometry, fixture_dir, out, actor_shader
 
     # Cold burst: every lamp that turns into view gets its shadow in the same frame.
     burst_layer, burst_cache = private_layer(out, fixture_dir, 'lamp-burst')
-    write_tiles(burst_cache, write_world_geometry, [(26, -13.2, -5.2), (26, -10.8, -5.2), (26, -10.8, -2.8), (26, -13.2, -2.8)])
-    write_lamps(burst_cache, [((24, -12 + .4 * i, -4), (.3, .1, .1), 9, 40 + i) for i in range(5)])
+    burst_quad = [(26, -13.2, -5.2), (26, -10.8, -5.2), (26, -10.8, -2.8), (26, -13.2, -2.8)]
+    burst_lamps = [((24, -12 + .4 * i, -4), (.3, .1, .1), 9, 40 + i) for i in range(5)]
+    write_tiles(burst_cache, write_world_geometry, burst_quad)
+    write_lamps(burst_cache, burst_lamps)
     burst_options = dict(directory=burst_layer, haze_scene='catalogue-point-shadow', ao_strength=0, haze=0, static_shadows=0,
                          catalogue_lamps=1, point_shadow_slots=8, point_shadow_distance=48, catalogue_point_shadow='wait',
                          quality={'WorldShadows': 1, 'ShadowStrength': 0})
     jobs['burst_first'] = (3, dict(point_shadows=1, **burst_options))
     jobs['burst_settled'] = (3, dict(point_shadows=1, extra_frames=6, **burst_options))
     jobs['burst_unshadowed'] = (3, dict(point_shadows=0, **burst_options))
+    # Identical lamps and triangle lists, but the left half of the source image is transparent.
+    cutout_layer, cutout_cache = private_layer(out, fixture_dir, 'lamp-cutout')
+    write_tiles(cutout_cache, write_world_geometry, burst_quad, cutout=True)
+    write_lamps(cutout_cache, burst_lamps)
+    jobs['burst_cutout'] = (3, dict(burst_options, directory=cutout_layer, point_shadows=1))
 
     # Adaptive refresh: a lamp that covers little of the screen keeps its shadow map for every second frame.
     for name, end in (('small', 6), ('large', 13)):
@@ -244,6 +251,13 @@ def check_lamp_shadows(run, write_world_geometry, fixture_dir, out, actor_shader
     assert shaded > 20, shaded
     assert first == settled, 'some lamps lit their first frame without a shadow'
     print(f'lamp burst: 5 lamps shadowed in their first frame, {shaded} pixels shaded')
+
+    cutout, log = results['burst_cutout']
+    assert 'POINTSHADOW refresh map=Kalimdor slots=5 faces=30' in log, log[-1200:]
+    opaque_part, clear_part = darker(cutout, unshadowed), darker(settled, cutout)
+    assert 5 < opaque_part < shaded and clear_part > 5, (opaque_part, clear_part, shaded)
+    assert not darker(cutout, settled, 2) and not darker(unshadowed, cutout, 2), 'cutout exceeded solid or unshadowed bounds'
+    print(f'lamp cutout: {opaque_part} pixels shaded and {clear_part} brighter than the solid silhouette')
 
     # Assert adaptive refresh.
     redraws = {}

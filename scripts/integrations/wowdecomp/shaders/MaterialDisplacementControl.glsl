@@ -3,6 +3,7 @@
 // Only the edge endpoints set this factor. Adjacent patches get the same
 // tessellation even when their third vertices or material constants differ.
 float nlEdgeLevel(vec4 a, vec4 b) {
+    if (nl.geometry.x <= 0.0 || nl.geometry.y <= 0.0 || nl.viewport.z <= 0.0 || nl.viewport.w <= 0.0) return 1.0;
 #ifdef NORTHLIGHT_WALL
     float nearZ = max(0.0, min(a.w, b.w));
     if (nearZ >= nl.geometry.y || max(a.w, b.w) <= 0.01) return 1.0;

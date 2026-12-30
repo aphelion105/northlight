@@ -11,6 +11,7 @@
 
 namespace NorthlightEmission {
 inline constexpr unsigned Glow=1,Lightning=2,SkyLightning=4;
+inline bool worldGlow(unsigned kind){return (kind&Glow)&&!(kind&SkyLightning);}
 // Native sky models expose their asset paths. Keep their lexical admission in
 // step with the stock sky classification used to build the proxy catalog.
 inline bool skyModelPath(const char* path){

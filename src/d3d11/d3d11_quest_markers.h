@@ -3,19 +3,13 @@
 #include "d3d11_sky_emission.h"
 #include "d3d11_spell_fog.h"
 #include "QuestMarkerFog.h"
+#include "quest_marker_material.h"
 
 namespace nl11 {
 struct QuestMarkers {
-    struct Proof {
-        uint64_t mesh;
-        unsigned vertices,first,count;
-        uint64_t texture;
-        unsigned width,height,format,blend,tone;
-    };
-    struct Upload {uint64_t mesh;UINT stride,offset,instances;};
-    static constexpr Proof proofs[]={
-#include "d3d11_quest_markers_catalog.inl"
-    };
+    using Proof=NorthlightQuestMarker::Proof;
+    using Upload=NorthlightQuestMarker::Upload;
+    static constexpr auto& proofs=NorthlightQuestMarker::proofs;
     static constexpr GUID uploadTag={0xd5988f0f,0x0393,0x4ab3,{0x8c,0xa0,0x70,0x0b,0x2d,0xc3,0x39,0x96}};
     ComPtr<ID3D11GeometryShader> neutralFog;
     ComPtr<ID3D11BlendState> glowBlend;
@@ -26,12 +20,6 @@ struct QuestMarkers {
         return SUCCEEDED(dev->CreateGeometryShader(bytes_QuestMarkerFog,sizeof bytes_QuestMarkerFog,nullptr,&neutralFog));
     }
 
-    static uint64_t hashPositions(const unsigned char *data,unsigned stride,unsigned vertices) {
-        uint64_t hash=14695981039346656037ull;
-        for (unsigned v=0;v<vertices;++v)
-            for (unsigned i=0;i<12;++i) hash=(hash^data[v*stride+i])*1099511628211ull;
-        return hash;
-    }
     static void upload(ID3D11Buffer *buffer,const D3D11_BUFFER_DESC &desc,const void *data,uint64_t offset,uint64_t size) {
         if (!(desc.BindFlags&D3D11_BIND_VERTEX_BUFFER) || !data || offset>=desc.ByteWidth) return;
         if (size==UINT64_MAX) size=desc.ByteWidth-offset;
@@ -45,7 +33,7 @@ struct QuestMarkers {
                 if (p.mesh==last) continue;
                 last=p.mesh;
                 const auto block=p.vertices*stride;
-                if (size%block || size/block>64 || hashPositions(static_cast<const unsigned char *>(data),stride,p.vertices)!=p.mesh) continue;
+                if (size%block || size/block>64 || NorthlightQuestMarker::hashPositions(static_cast<const unsigned char *>(data),stride,p.vertices)!=p.mesh) continue;
                 const Upload proof{p.mesh,stride,UINT(offset),UINT(size/block)};
                 buffer->SetPrivateData(uploadTag,sizeof proof,&proof);
                 return;
@@ -53,15 +41,15 @@ struct QuestMarkers {
         }
     }
     static bool matches(const Proof &p,const Upload &upload,const DrawCall &draw,const SkyEmission::Identity &texture) {
-        return p.mesh==upload.mesh && p.first*upload.instances==draw.first && p.count==draw.count && p.texture==texture.hash &&
-               p.width==texture.w && p.height==texture.h && p.format==texture.format;
+        return NorthlightQuestMarker::matches(p,upload,draw.first,draw.count,texture);
     }
     static bool blendMatches(unsigned mode,const D3D11_RENDER_TARGET_BLEND_DESC &rt) {
+        using B=NorthlightQuestMarker::Blend;
         if ((rt.RenderTargetWriteMask&7)!=7) return false;
-        // The native fading passes also submit opaque and keyed materials with straight alpha.
-        if (!rt.BlendEnable) return mode<=1;
-        return (mode<=2 || mode==4) && rt.BlendOp==D3D11_BLEND_OP_ADD && rt.SrcBlend==D3D11_BLEND_SRC_ALPHA &&
-            rt.DestBlend==(mode<=2?D3D11_BLEND_INV_SRC_ALPHA:D3D11_BLEND_ONE);
+        if (!rt.BlendEnable) return NorthlightQuestMarker::blendMatches(mode,B::Opaque);
+        if (rt.BlendOp!=D3D11_BLEND_OP_ADD || rt.SrcBlend!=D3D11_BLEND_SRC_ALPHA) return false;
+        const auto blend=rt.DestBlend==D3D11_BLEND_INV_SRC_ALPHA?B::Alpha:rt.DestBlend==D3D11_BLEND_ONE?B::Additive:B::Other;
+        return NorthlightQuestMarker::blendMatches(mode,blend);
     }
 
     unsigned draw(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,const DrawCall &call,ID3D11RenderTargetView *world,
@@ -72,7 +60,7 @@ struct QuestMarkers {
         ctx->IAGetVertexBuffers(0,1,&vertices,&stride,&offset);
         Upload upload{};UINT bytes=sizeof upload;
         if (!vertices || FAILED(vertices->GetPrivateData(uploadTag,&bytes,&upload)) || stride!=upload.stride || offset!=upload.offset) return 0;
-        const auto batch=[&](const Proof &p){return p.mesh==upload.mesh && p.first*upload.instances==call.first && p.count==call.count;};
+        const auto batch=[&](const Proof &p){return NorthlightQuestMarker::batch(p,upload,call.first,call.count);};
         if (std::none_of(std::begin(proofs),std::end(proofs),batch)) return 0;
         D3D11_PRIMITIVE_TOPOLOGY topology{};
         ctx->IAGetPrimitiveTopology(&topology);
@@ -105,7 +93,7 @@ struct QuestMarkers {
         ctx->PSGetShaderResources(0,1,&view);
         const auto image=textures.identify(dev,ctx,view.Get());
         const auto *proof=std::find_if(std::begin(proofs),std::end(proofs),[&](const Proof &p){
-            return matches(p,upload,call,image) && blendMatches(p.blend,bs.RenderTarget[0]);
+            return QuestMarkers::matches(p,upload,call,image) && blendMatches(p.blend,bs.RenderTarget[0]);
         });
         if (proof==std::end(proofs)) return 0;
         if (prelit && variant && replayable) {

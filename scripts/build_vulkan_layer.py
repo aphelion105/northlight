@@ -100,7 +100,8 @@ def compile_shaders(tool, generated):
     static_sun = haze.with_name('StaticSunComposite.frag')
     prepare_stock_wmo_cavity(haze.with_name('MaterialRelief.glsl'), generated)
     sources = [layer / 'stock_wall.tesc', layer / 'stock_wall.tese', *sorted(layer.glob('*.vert')), *sorted(layer.glob('*.frag')), haze, lens, bloom, static_sun,
-               *atmosphere, *regional_fog, *local_fog, haze.with_name('RegionalAppearance.frag')]
+               *atmosphere, *regional_fog, *local_fog, haze.with_name('RegionalAppearance.frag'),
+               northlight_paths.SHADERS / 'menu_palette.frag']
     variants = [
         (atmosphere[1], 'DepthBlur', ['-DATMOSPHERE_DEPTH_BLUR=1']),
         (layer / 'stock_hdr_stars.frag', 'Dual', ['-DSTAR_MASK=1']),
@@ -174,9 +175,10 @@ def compile_shaders(tool, generated):
                     defines.append('-I' + str(haze.parent))
                 if source.name == 'stock_wmo_diffuse.frag':
                     defines.append('-I' + str(generated))
+                target = 'vulkan1.0' if source.name == 'stock_quest_colour.frag' else 'vulkan1.2'
                 _submit_shader(
                     _run_glslang,
-                    [str(tool), '-V', '--target-env', 'vulkan1.2', *defines, '--vn', name + '_spv',
+                    [str(tool), '-V', '--target-env', target, *defines, '--vn', name + '_spv',
                      '-o', str(generated / (name + '.h')), str(source)],
                     source.name,
                 )
@@ -186,6 +188,8 @@ def compile_shaders(tool, generated):
             compile_menu_weather(tool, generated)
             compile_atmosphere_froxels(tool, generated)
             compile_spell_fog(tool, generated)
+            compile_material_donors(tool, generated)
+            compile_material_geometry(tool, generated)
             compile_celestial_veil(tool, generated)
             compile_celestial_sky(tool, generated)
             compile_aurora(tool, generated)
@@ -214,6 +218,32 @@ const MaterialRelief nl = MaterialRelief(
 """
     adapted = header.replace(declaration, 'struct MaterialRelief {') + '};\n' + params + body
     (generated / 'StockMaterialRelief.glsl').write_text(adapted, encoding='utf-8')
+
+
+def compile_material_geometry(tool, generated):
+    from shaders.stock_material_stages import generate
+    native = Path(__file__).resolve().parent / 'integrations/wowdecomp/shaders'
+    generate(native, generated, northlight_paths.SRC / 'vklayer', northlight_paths.SHADERS, tool,
+             lambda command, label: _submit_shader(_run_glslang, command, label))
+
+
+def compile_material_donors(tool, generated):
+    """Compile the native relief and leaf functions with the layer's frame binding."""
+    native = Path(__file__).resolve().parent / 'integrations/wowdecomp/shaders'
+    source = northlight_paths.SRC / 'vklayer/stock_material_donor.glsl'
+    block = (native / 'MaterialRelief.glsl').read_text(encoding='utf-8')
+    declaration = 'layout(push_constant) uniform MaterialRelief {'
+    if block.count(declaration) != 1 or block.count('} nl;') != 1:
+        raise SystemExit('MaterialRelief.glsl: native material block changed')
+    (generated / 'LayerMaterialRelief.glsl').write_text(
+        block.replace(declaration, 'struct MaterialRelief {').replace('} nl;', '};\nMaterialRelief nl;'), encoding='utf-8')
+    leaf = (native / 'MaterialCanopy.glsl').read_text(encoding='utf-8')
+    (generated / 'LayerMaterialCanopy.glsl').write_text(
+        leaf.replace('regs.p[18]', 'frame.leafLight').replace('regs.p[19]', 'frame.leafColor'), encoding='utf-8')
+    for name, defines in [('SurfaceDonor', []), ('ModelDonor', ['-DNORTHLIGHT_MODEL_RELIEF=1'])]:
+        _submit_shader(_run_glslang, [str(tool), '-V', '-S', 'frag', '--target-env', 'vulkan1.0', '--spirv-val',
+                                     '-I' + str(generated), '-I' + str(northlight_paths.SHADERS), *defines,
+                                     '--vn', name + '_spv', '-o', str(generated / (name + '.h')), str(source)], name)
 
 
 def compile_hlsl_fragment(tool, generated, shader, source, entry, output_type, swizzle='', defines=()):
@@ -878,14 +908,14 @@ NL_VertexOut main([[vk::location(0)]] float3 position : POSITION0, [[vk::locatio
 }
 '''
 # The static caster mirror's triangles come from a storage buffer (set 1, binding 0: words[1] = first face, words[2] =
-# first vertex, faces of 4 words = 3 vertex indices + material, vertices of 8 words = position, ..., uv at +6), drawn
+# first vertex, faces of 4 words = 3 vertex indices + material, vertices of 5 words = position, uv), drawn
 # non-indexed, 3 vertices per face; the vertex stage is D3D9's LocalShadowVS all the same.
 CASTER_ARENA_VERTEX = '''[[vk::binding(0, 1)]] StructuredBuffer<uint> CasterArena;
 struct NL_VertexOut {
     float4 position : SV_Position;
     [[vk::location(0)]] float2 uv : TEXCOORD0;
     [[vk::location(1)]] float4 clip : TEXCOORD7;
-    [[vk::location(2)]] float4 diffuse : COLOR0;
+    [[vk::location(2)]] nointerpolation uint material : TEXCOORD6;
 };
 NL_VertexOut main(uint id : SV_VertexID) {
     uint face = CasterArena[1] + (id / 3) * 4;
@@ -894,14 +924,19 @@ NL_VertexOut main(uint id : SV_VertexID) {
     float2 uv = asfloat(uint2(CasterArena[vertex + 3], CasterArena[vertex + 4]));
     LocalCaster c = LocalShadowVS(position, uv);
     NL_VertexOut o;
-    o.position = c.position; o.uv = c.uv; o.clip = c.clip; o.diffuse = float4(1, 1, 1, 1);
+    o.position = c.position; o.uv = c.uv; o.clip = c.clip; o.material = CasterArena[face + 3];
     return o;
 }
 '''
-# The cube pass stores only COLOR0. Keep LocalShadowPS's clip and material logic.
-CASTER_PIXEL = '''float4 main([[vk::location(0)]] float2 uv : TEXCOORD0, [[vk::location(1)]] float4 clip : TEXCOORD7,
-            [[vk::location(2)]] float4 diffuse : COLOR0) : SV_Target0 {
-    return LocalShadowPS(uv, clip, diffuse).native;
+# The cube pass stores only COLOR0. Apply the static arena's material coverage
+# before D3D9's range, carrier exclusion and depth calculation.
+CASTER_PIXEL = '''[[vk::binding(0, 1)]] StructuredBuffer<uint> CasterArena;
+#define NL_CASTER_WORD(index) CasterArena[index]
+#include "caster_coverage.hlsli"
+float4 main([[vk::location(0)]] float2 uv : TEXCOORD0, [[vk::location(1)]] float4 clip : TEXCOORD7,
+            [[vk::location(2)]] nointerpolation uint material : TEXCOORD6) : SV_Target0 {
+    if (!casterCovered(material, uv.x, uv.y)) discard;
+    return LocalShadowPS(uv, clip, float4(1, 1, 1, 1)).native;
 }
 '''
 LIGHTING_MRT = ('LightingOutput', ('correction', 'baseline', 'daylight'))
@@ -979,7 +1014,7 @@ def compile_world_lighting_stage(tool, generated, name, source, stage, table, ex
         spirv = spv_path.read_bytes()
         spv_path.unlink()
         for descriptor_set, binding in pass_bindings(spirv):
-            if (descriptor_set, binding) == (1, 0) and name == 'wl_LocalShadowArenaVS':
+            if (descriptor_set, binding) == (1, 0) and name in ('wl_LocalShadowArenaVS', 'wl_LocalShadowPS'):
                 continue
             if descriptor_set != 0 or binding not in allowed:
                 raise SystemExit(f'{name}: reads a descriptor (set {descriptor_set}, binding {binding}) outside its '
@@ -1045,7 +1080,7 @@ def compile_world_lighting(tool, generated):
         build(entry, rebind_source(local, tables['LocalLighting'], keep=LOCAL_LIGHTING_CONSTANTS)
               + UV_ONLY.replace('{entry}', entry), 'frag', 'LocalLighting')
     build('LocalShadowPS', rebind_source(local, tables['Caster'], keep={'LocalMaterial', 'LocalSphere'})
-          + CASTER_PIXEL, 'frag', 'Caster')
+          + inline_hlsl_includes(CASTER_PIXEL), 'frag', 'Caster')
     vertex = rebind_source(local, tables['Caster'], keep={'LocalFaceMatrix'},
                            cbuffer=('CasterRegs', CASTER_VERTEX_BINDING)) + CASTER_VERTEX
     build('LocalShadowVS', vertex, 'vert', 'Caster')
@@ -1155,7 +1190,8 @@ def compile_aurora(tool, generated):
         _submit_shader(
             _run_glslang,
             [str(tool), '-V', '--target-env', 'vulkan1.2', '--spirv-val', *options,
-             '-I' + str(northlight_paths.SHADERS), '--vn', f'{name}_frag_spv', '-o', str(generated / f'{name}_frag.h'), str(path)],
+             '-I' + str(northlight_paths.SHADERS), '-I' + str(northlight_paths.SRC / 'vklayer'),
+             '--vn', f'{name}_frag_spv', '-o', str(generated / f'{name}_frag.h'), str(path)],
             name,
         )
     geom = northlight_paths.SRC / 'vklayer/aurora_angular.geom'
@@ -1670,6 +1706,7 @@ float4 main(float4 raster : SV_Position) : SV_Target0
                  northlight_paths.SRC / 'vklayer' / 'tideglass_shore_ao_coverage.hlsl',
                  northlight_paths.SRC / 'vklayer' / 'tideglass_reflection_resolve.hlsl',
                  northlight_paths.SRC / 'vklayer' / 'tideglass_static_mirror.hlsli',
+                 northlight_paths.SRC / 'water' / 'water_mirror_trace.hlsli',
                  northlight_paths.SRC / 'vklayer' / 'tideglass_underwater_mirror.hlsl',
                  northlight_paths.SHADERS / 'world_effects_transfer.hlsl',
                  northlight_paths.REPO / 'src' / 'water' / 'water_screen_reflection.hlsli'):

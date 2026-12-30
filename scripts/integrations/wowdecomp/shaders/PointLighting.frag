@@ -182,7 +182,7 @@ void main() {
             if (dot(ray, ray) < pose.w * pose.w) {
                 float weight = 1.0 - smoothstep(0.0625, 0.35, length(lamp.xyz - pose.xyz));
                 lit = mix(1.0, pointVisibility(movingShadowAtlas, movingActorShadowAtlas,
-                    ray + lightingNormal * 0.065, pose.w, bank, fract(shadow) > 0.0), weight);
+                    ray + lightingNormal * 0.065, pose.w, bank, fract(shadow) > 0.0, regs.c[85 + bank / 4][bank % 4]), weight);
             }
         } else if (shadow >= 0.0) {
             lit = pointVisibility(shadowAtlas, actorShadowAtlas, -delta + lightingNormal * 0.065,

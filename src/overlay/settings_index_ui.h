@@ -182,6 +182,15 @@ inline bool beginRows(const char* id){
     return true;
 }
 
+inline bool compareButton(bool enabled){
+    ImGui::BeginDisabled(!enabled);
+    ImGui::Button("Compare");
+    const bool held=ImGui::IsItemActive();
+    ImGui::EndDisabled();
+    hint("Hold to see saved settings. Release to restore the live preview.");
+    return enabled&&held;
+}
+
 inline bool saveButton(const char* label,bool enabled,std::size_t hidden){
     ImGui::BeginDisabled(!enabled);
     if(enabled){

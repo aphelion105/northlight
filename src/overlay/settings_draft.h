@@ -10,6 +10,7 @@
 #include <utility>
 #include <vector>
 #include "settings_schema.h"
+#include "settings_choice_labels.h"
 
 namespace NorthlightSettingsDraft {
 using NorthlightSettings::ApplyMode;
@@ -32,8 +33,7 @@ inline bool same(const Field& f,const std::string& a,const std::string& b){
     for(std::size_t i=0;i<x.size();++i){double p=0,q=0;if(!numeric(x[i],p)||!numeric(y[i],q)||std::fabs(p-q)>1e-6*std::max(1.0,std::fabs(q)))return false;}
     return true;
 }
-// Material domains use named modes; grass exposes only its supported range.
-inline bool modeField(const Field& f){return f.file==Quality&&(f.key=="ShadowProvider"||f.key=="AutoBumpTerrain"||f.key=="AutoBumpWalls"||f.key=="AutoBumpGrass"||f.key=="AutoBumpModels"||f.key=="AutoNormalFilter");}
+inline bool modeField(const Field& f){return f.file==Quality&&NorthlightSettings::qualityModeLabel(f.key,0);}
 inline std::vector<std::string> modeOptions(const Field& f){std::vector<std::string> out;for(int i=0;i<=std::atoi(f.high.c_str());++i)out.push_back(std::to_string(i));return out;}
 // Quality keys other than Preset and the named enums carry their per-preset values in options ("quality,balanced,performance").
 inline bool presetValued(const Field& f){return f.file==Quality&&f.key!="Preset"&&f.kind!="enum";}

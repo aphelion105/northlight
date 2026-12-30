@@ -10,7 +10,8 @@ NorthlightLocalLightScissor::View catalogueLampView(const nlvk::FrameState& stat
 // `skyFlash` (null: no sky lightning flash this frame) joins through `lamps.particles` so `LocalFlash` dispatches even without a light cache.
 NorthlightLocalLightSelection::Selection catalogueLamps(Device* dev,const nlvk::FrameState& state,unsigned limit,unsigned width,unsigned height,
                                                         const nlvk::EquipmentBanks* equipment=nullptr,bool attachedShadows=false,
-                                                        const NorthlightParticleLights::Sample* skyFlash=nullptr){
+                                                        const NorthlightParticleLights::Sample* skyFlash=nullptr,
+                                                        const NorthlightParticleLights::ScreenSamples* emitters=nullptr){
     const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Lights);
     if(!NorthlightLocalLights::safeMap(state.map))return {};
     constexpr float RefreshDistance=48.f,MaxDistance=64.f;
@@ -64,7 +65,7 @@ NorthlightLocalLightSelection::Selection catalogueLamps(Device* dev,const nlvk::
         }
     }catch(const std::exception&){lamps.retry.fail(nowMs);}
     const bool residentReady=lamps.resident.covers(state.map,state.position,MaxDistance);
-    if(!residentReady&&!skyFlash&&!equipment)return {};
+    if(!residentReady&&!skyFlash&&!equipment&&!emitters)return {};
     if(residentReady){
         const uint64_t rev=emitterControl.ensureLoadedAndRevision(overridesFile);
         if(lamps.resident.overrideRevision!=rev)emitterControl.applyToRegion(overridesFile,lamps.resident);
@@ -78,6 +79,7 @@ NorthlightLocalLightSelection::Selection catalogueLamps(Device* dev,const nlvk::
     const float dt=continuous?std::chrono::duration<float>(now-lamps.lastUpdate).count():0.f;
     if(!continuous){lamps.tracker.reset();lamps.arrivals.reset();lamps.equipment.reset();lamps.particles.reset();}
     lamps.particles.nextFrame();
+    if(emitters)emitters->publish(lamps.particles,state.position);
     lamps.trackerMap=state.map;lamps.lastUpdate=now;
     const auto view=catalogueLampView(state,width,height);
     const uint32_t tick=uint32_t(fixtureClockMs());
@@ -91,7 +93,7 @@ NorthlightLocalLightSelection::Selection catalogueLamps(Device* dev,const nlvk::
             nlvk::equipment_fog::publish(lamps.equipment,lamps.particles,lamps.tracker,fixed,equipment->banks.data(),equipment->count,
                                          state.position,tick,dt,attachedShadows,&carried,&store);});
         lamps.equipmentOn=true;
-    }else if(skyFlash){
+    }else if(skyFlash||emitters){
         lamps.particles.publish(nullptr,0,fixed,state.position,lamps.tracker,dt);
         lamps.equipmentOn=true;
     }else if(lamps.equipmentOn){lamps.equipment.reset();lamps.particles.reset();lamps.equipmentOn=false;}

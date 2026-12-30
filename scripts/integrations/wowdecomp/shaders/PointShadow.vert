@@ -3,6 +3,7 @@ layout(set = 0, binding = 14) uniform sampler2D indices;
 layout(set = 0, binding = 15) uniform sampler2D casters;
 layout(std140, set = 0, binding = 16) uniform Regs { vec4 c[256]; } regs;
 #include "PointShadowFaces.glsl"
+layout(location = 2) out vec3 fromEmitter;
 
 #ifdef POINT_TRANSMISSION
 layout(location = 0) out vec2 maskUv;
@@ -27,6 +28,7 @@ void main() {
     int width = textureSize(casters, 0).x;
     vec3 world = texelFetch(casters, ivec2(index % width, index / width), 0).xyz;
 #endif
-    vec3 p = pointFace(world - regs.c[0].xyz, int(regs.c[1].x));
+    fromEmitter = world - regs.c[0].xyz;
+    vec3 p = pointFace(fromEmitter, int(regs.c[1].x));
     gl_Position = vec4(p.xy, pointClipDepth(p.z, regs.c[0].w), p.z);
 }

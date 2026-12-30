@@ -11,9 +11,13 @@ struct StockHdrFixture {
     struct Buffer { VkBuffer buffer{}; VkDeviceMemory memory{}; };
 
     VkDevice device{};
-    VkRenderPass fp16{}, bgra{}, dual{};
+    VkRenderPass fp16{}, bgra{}, dual{}, hdr10{};
     VkFramebuffer dualFrame{};
     bool split = false;
+    VkRenderPass targetPass(unsigned target) const {
+        if (target == Present && hdr10) return hdr10;
+        return target == Interface && mode != LegacyLayer ? bgra : fp16;
+    }
     VkSampler sampler{};
     VkDescriptorSetLayout bindings{};
     VkDescriptorPool pool{};
@@ -123,12 +127,13 @@ struct StockHdrFixture {
     template<class MakeImage>
     int createTarget(unsigned i, MakeImage image) {
         auto& target = targets[i];
-        const auto format = i == Interface && mode != LegacyLayer ? VK_FORMAT_B8G8R8A8_UNORM : VK_FORMAT_R16G16B16A16_SFLOAT;
+        const auto format = i == Present && hdr10 ? VK_FORMAT_A2B10G10R10_UNORM_PACK32 :
+                            i == Interface && mode != LegacyLayer ? VK_FORMAT_B8G8R8A8_UNORM : VK_FORMAT_R16G16B16A16_SFLOAT;
         if (!image(format, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
                             VK_IMAGE_USAGE_TRANSFER_SRC_BIT, VK_IMAGE_ASPECT_COLOR_BIT,
                    target.image, target.view, target.memory)) FAIL("fullscreen fixture image");
         const VkFramebufferCreateInfo info{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO, nullptr, 0,
-            i == Interface && mode != LegacyLayer ? bgra : fp16, 1, &target.view, W, H, 1};
+            targetPass(i), 1, &target.view, W, H, 1};
         VKCHECK(vkCreateFramebuffer(device, &info, nullptr, &target.framebuffer));
         return 0;
     }
@@ -182,6 +187,7 @@ struct StockHdrFixture {
     int create(VkDevice vk, const char* directory, VkImageView stock, MakeImage image, const char* reference) {
         device = vk;
         if (renderPass(fp16, VK_FORMAT_R16G16B16A16_SFLOAT) || renderPass(bgra, VK_FORMAT_B8G8R8A8_UNORM)) return 1;
+        if (std::strstr(reference, "-pq") && renderPass(hdr10, VK_FORMAT_A2B10G10R10_UNORM_PACK32)) return 1;
         split = !std::strcmp(reference, "legacy-emission");
         if (split || !std::strcmp(reference, "legacy")) mode = LegacyLayer;
         for (unsigned i = 0; i < TargetCount; ++i)
@@ -192,8 +198,8 @@ struct StockHdrFixture {
         if (createBindings(sampled, 4)) return 1;
 
         if (!std::strcmp(reference, "stock-resolve")) mode = StockResolve;
-        if (!std::strcmp(reference, "stock-world")) mode = StockWorld;
-        if (!std::strcmp(reference, "stock-menu")) mode = StockMenu;
+        if (!std::strcmp(reference, "stock-world") || !std::strcmp(reference, "stock-world-pq")) mode = StockWorld;
+        if (!std::strcmp(reference, "stock-menu") || !std::strcmp(reference, "stock-menu-pq")) mode = StockMenu;
         VkImageView views[4][sampled];
         for (auto& row : views) std::fill_n(row, sampled, stock);
         views[1][0] = targets[Linear].view;
@@ -233,6 +239,14 @@ struct StockHdrFixture {
                 else if (mode != LegacyLayer) {
                     rows[0][0] = 2.5f;
                     rows[0][1] = mode == StockWorld ? 1.f : 0.f;
+                    rows[0][2] = hdr10 ? 1.f : 0.f;
+                    if (hdr10) {
+                        rows[0][3] = 2.f;
+                        rows[1][2] = 16.f; rows[1][3] = 8.f;
+                        std::fill_n(rows[2], 3, 1.f); // 80 nits
+                        rows[3][0] = 8.f; rows[3][2] = 16.f; rows[3][3] = 8.f;
+                        std::fill_n(rows[4], 3, 12.5f); // 1000 nits over the first patch
+                    }
                 }
             }
             if (buffer(uniforms[i], sizeof rows, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, rows)) return 1;
@@ -273,13 +287,13 @@ struct StockHdrFixture {
                (mode == NativeUi && pipeline(Transmission, directory, "hdr_transmission.frag.spv", false, bgra, transmission)) ||
                pipeline(Ui, directory, "quad.frag.spv", true, bgra, mode == NativeUi ? ui : replace) ||
                pipeline(Panel, directory, "quad.frag.spv", true, layerPass, ui) ||
-               pipeline(Composite, directory, output, false, fp16, replace) ||
+               pipeline(Composite, directory, output, false, targetPass(Present), replace) ||
                buffer(readback, W * H * 8, VK_BUFFER_USAGE_TRANSFER_DST_BIT);
     }
 
     void begin(VkCommandBuffer cb, Target target) const {
         const VkRenderPassBeginInfo pass{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO, nullptr,
-            target == Interface && mode != LegacyLayer ? bgra : fp16, targets[target].framebuffer, {{0, 0}, {W, H}}, 0, nullptr};
+            targetPass(target), targets[target].framebuffer, {{0, 0}, {W, H}}, 0, nullptr};
         vkCmdBeginRenderPass(cb, &pass, VK_SUBPASS_CONTENTS_INLINE);
     }
 
@@ -412,14 +426,15 @@ struct StockHdrFixture {
     }
 
     int save(const char* output) const {
-        const std::string path = std::string(output) + ".fp16";
+        const std::string path = std::string(output) + (hdr10 ? ".pq10" : ".fp16");
+        const size_t bytes = W * H * (hdr10 ? 4 : 8);
         void* mapped;
         VKCHECK(vkMapMemory(device, readback.memory, 0, W * H * 8, 0, &mapped));
         FILE* file = std::fopen(path.c_str(), "wb");
-        const size_t written = file ? std::fwrite(mapped, 1, W * H * 8, file) : 0;
+        const size_t written = file ? std::fwrite(mapped, 1, bytes, file) : 0;
         if (file) std::fclose(file);
         vkUnmapMemory(device, readback.memory);
-        if (written != W * H * 8) FAIL("cannot write %s", path.c_str());
+        if (written != bytes) FAIL("cannot write %s", path.c_str());
         return 0;
     }
 
@@ -438,6 +453,7 @@ struct StockHdrFixture {
             vkDestroyImage(device, target.image, nullptr);
             vkFreeMemory(device, target.memory, nullptr);
         }
+        vkDestroyRenderPass(device, hdr10, nullptr);
         vkDestroyRenderPass(device, bgra, nullptr);
         vkDestroyRenderPass(device, fp16, nullptr);
         for (auto& uniform : uniforms) {

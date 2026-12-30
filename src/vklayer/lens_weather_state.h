@@ -39,6 +39,8 @@ struct MenuBackdropState {
     std::atomic<unsigned> draws{0};   // full-viewport draws examined this present (bounded)
     std::atomic<unsigned long long> drawFrame{0},glueVerdictFrame{0},drawnFrame{0},lastWorldPresent{0};
     MenuBackdropFrame frame;
+    VkImage color=VK_NULL_HANDLE,depth=VK_NULL_HANDLE;
+    unsigned lightingLogged=0;
     uint64_t generation=0;
     std::string scene;unsigned mood=0;NorthlightWeather::State climate;
     nlvk::Projection projection;float rows[NorthlightEffectRegisters::TargetSize+1][4]{};   // camera rows with viewRows(), as D3D11's MenuFrame
@@ -52,6 +54,9 @@ struct MenuBackdropState {
         std::unordered_map<VkPipeline,Pipe> pipes;
         std::atomic<unsigned> unreadableLogged{0};
     } geometry;
+    // hostLock. Primary command buffers keep their own pins until reset.
+    std::shared_ptr<const nlvk::static_mirror::DeviceArena> casters;
+    std::weak_ptr<const MenuGeometryCapture::Mesh> casterMesh;
 };
 struct LensWeatherState {
     std::mutex lock;

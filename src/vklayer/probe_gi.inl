@@ -54,8 +54,18 @@ struct Worker {
 // The .fg3 crop around the request's geometry centre (radius 288*GIChunkRadius, +-320 z). False when the centre tile is missing.
 bool loadGeometry(Worker& w,const nlvk::ProbeGi::Request& request,std::atomic<bool>& stop){
     using namespace NorthlightGI;
+    if(request.backdrop){
+        if(!w.haveGeometry||w.geometrySource.backdrop!=request.backdrop||w.geometrySource.map!=request.map){
+            w.haveGeometry=false;
+            w.preparedRays=0;
+            w.relight.reset();w.visibility.reset();
+            w.geometrySource=request;
+            w.haveGeometry=true;
+        }
+        return true;
+    }
     const auto offset=request.geometryCentre-w.geometrySource.geometryCentre;
-    if(w.haveGeometry&&w.geometrySource.map==request.map&&w.geometrySource.fast==request.fast&&
+    if(w.haveGeometry&&!w.geometrySource.backdrop&&w.geometrySource.map==request.map&&w.geometrySource.fast==request.fast&&
        w.geometrySource.radius==request.radius&&dot(offset,offset)<GeometryReuse*GeometryReuse)return true;
     const Vec3 extent(request.radius,request.radius,320.f),low=request.geometryCentre-extent,high=request.geometryCentre+extent;
     const auto tile=[](float v){return int(std::floor((NorthlightRegionalFog::WorldZero-v)/NorthlightRegionalFog::TileSize));};
@@ -134,6 +144,7 @@ bool solve(nlvk::ProbeGi& gi,Worker& w,const nlvk::ProbeGi::Request& r,std::atom
         return false;
     }
     w.missingMap.clear();
+    const auto& geometry=r.backdrop?*r.backdrop:w.geometry;
     if(r.threads!=w.poolThreads){
         w.pool.reset();
         w.pool=makeSolvePool(r.threads);
@@ -166,7 +177,7 @@ bool solve(nlvk::ProbeGi& gi,Worker& w,const nlvk::ProbeGi::Request& r,std::atom
     light.aurora=r.aurora;
     std::vector<NorthlightLocalLights::Light> raw;
     const float eye[]={r.geometryCentre.x,r.geometryCentre.y,r.geometryCentre.z};
-    if(w.lights&&w.lights->loadLights(r.map,eye,NorthlightLocalLights::BounceRadius,raw))
+    if(!r.backdrop&&w.lights&&w.lights->loadLights(r.map,eye,NorthlightLocalLights::BounceRadius,raw))
         NorthlightLocalLights::appendBounce(raw,light.points);
     if(!w.preparedRays||w.preparedRays!=r.rays||!sameStaticLighting(w.lastLight,light)){
         w.preparedRays=0;
@@ -230,10 +241,10 @@ bool solve(nlvk::ProbeGi& gi,Worker& w,const nlvk::ProbeGi::Request& r,std::atom
         if(gi.stopping||base!=gi.serial||(gi.pending&&gi.request.map!=r.map))return;
         gi.published=std::move(snapshot);++gi.serial;
     };
-    StaticProbeSolve<decltype(w.relight)> solveStatic{w.relight,w.visibility,w.geometry,w.prepared,r.rays};
+    StaticProbeSolve<decltype(w.relight)> solveStatic{w.relight,w.visibility,geometry,w.prepared,r.rays};
     const auto order=probeSolveOrder(r.centre);
     using Batches=nlvk::ProbeBatchSchedule<nlvk::ProbeIndex<Device>>;
-    Batches batches(w.dev->probeBatches,{++w.staticPasses,w.geometryRevision,w.geometry,w.probeCache,w.relight,origin,order,
+    Batches batches(w.dev->probeBatches,{++w.staticPasses,w.geometryRevision,geometry,w.probeCache,w.relight,origin,order,
                                          r.rays,w.prepared.values().maxDistance});
     solveStatic.firstHits=&batches.hits;solveStatic.request=w.staticPasses;solveStatic.geometry=w.geometryRevision;
     uint64_t lastPublish=started;
@@ -263,7 +274,7 @@ bool solve(nlvk::ProbeGi& gi,Worker& w,const nlvk::ProbeGi::Request& r,std::atom
             }
             if(superseded()){cancelled=true;return false;}
             if(const auto now=GetTickCount64();now-lastPublish>=250){publish(false,w.coarse.atlas(r.map));lastPublish=now;}
-            if(cursor){   // the nearest group goes first, so lighting is not held up
+            if(cursor&&!r.backdrop){   // the nearest group goes first, so lighting is not held up
                 if(w.dev->probeTracer.off()||(w.index.stale(w.dev,w.geometryRevision)&&batches.wants(cursor)))updateIndex(w);
                 batches.advance(cursor,w.index.find(w.geometryRevision));
             }
@@ -272,7 +283,7 @@ bool solve(nlvk::ProbeGi& gi,Worker& w,const nlvk::ProbeGi::Request& r,std::atom
             static const unsigned groupMs=[]{const char* v=getenv("NORTHLIGHT_TEST_PROBE_GROUP_MS");return v?unsigned(std::atoi(v)):0u;}();
             if(groupMs&&cursor<1024)std::this_thread::sleep_for(std::chrono::milliseconds(groupMs));
             // The wrong answers have to reach the probes in view, so none of them may be late.
-            if(const char* fixture=getenv("NORTHLIGHT_TEST_RAY_QUERY");cursor==16&&fixture&&!std::strcmp(fixture,"empty-index"))
+            if(const char* fixture=getenv("NORTHLIGHT_TEST_RAY_QUERY");!r.backdrop&&cursor==16&&fixture&&!std::strcmp(fixture,"empty-index"))
                 for(unsigned waited=0;waited<2000&&batches.hits.probes.empty();++waited){
                     std::this_thread::sleep_for(std::chrono::milliseconds(1));
                     batches.advance(cursor,w.index.find(w.geometryRevision));
@@ -292,7 +303,7 @@ bool solve(nlvk::ProbeGi& gi,Worker& w,const nlvk::ProbeGi::Request& r,std::atom
     // The static pass is complete: solve the moving correction (D3D9's final apply). An actor change cancels it, not the static pass.
     corrected=w.probeCache.atlas();
     unsigned dynamicReused=0,dynamicSolved=0;
-    MovingProbeGroup moving(w.geometry,w.actorBvh.get(),w.prepared,r.rays,w.generation,w.moving,w.pool.get());
+    MovingProbeGroup moving(geometry,w.actorBvh.get(),w.prepared,r.rays,w.generation,w.moving,w.pool.get());
     const bool applied=w.dynamic.apply(corrected,std::ref(moving),
         [&]{
             std::lock_guard<std::mutex> lock(gi.mutex);
@@ -301,13 +312,13 @@ bool solve(nlvk::ProbeGi& gi,Worker& w,const nlvk::ProbeGi::Request& r,std::atom
         dynamicReused,dynamicSolved);
     if(!applied){publish(false,w.coarse.atlas(r.map));remember();return true;}   // the newer request solves the corrections it needs
     haveCorrected=true;
-    w.detail.refine(r.camera,w.generation,r.map,w.pool.get(),w.geometry,w.prepared,r.rays,superseded,DetailProbeVolume::Count);
+    w.detail.refine(r.camera,w.generation,r.map,w.pool.get(),geometry,w.prepared,r.rays,superseded,DetailProbeVolume::Count);
     tag.complete=true;
     remember();
     publish(true,w.coarse.atlas(r.map));
-    w.coarse.run(r.centre,r.geometryCentre,r.radius,w.geometry,w.prepared,r.rays,w.generation,r.map,superseded,
+    w.coarse.run(r.centre,r.geometryCentre,r.radius,geometry,w.prepared,r.rays,w.generation,r.map,superseded,
                  [&](auto atlas){tag.distant=true;remember();publish(true,atlas);},[]{return uint32_t(GetTickCount());},
-                 0,coarseSolvePool(w.pool.get(),w.geometry));
+                 0,coarseSolvePool(w.pool.get(),geometry));
     gi.solved.fetch_add(1);
     return true;
 }
@@ -360,13 +371,15 @@ void run(Device* dev,std::filesystem::path cacheRoot){
 void probeGiRequest(Device* dev,const nlvk::FrameState& state,const nlvk::AoSettings& settings,float sunScale,
                     const std::vector<NorthlightGI::Vec3>& actors,const nlvk::SkyFrame& skyFrame,
                     const NorthlightMoonClouds::Field& moonClouds,
-                    const std::shared_ptr<const NorthlightAuroraSource::Snapshot>& aurora){
+                    const std::shared_ptr<const NorthlightAuroraSource::Snapshot>& aurora,
+                    const std::shared_ptr<const NorthlightGI::BVH>& backdrop={}){
     const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Gi);
     using namespace probegi;
     auto& gi=dev->probeGi;
     nlvk::ProbeGi::Request request;
     try{request.map=state.map;}catch(const std::bad_alloc&){return;}
-    if(!NorthlightLocalLights::safeMap(request.map))return;
+    if(!backdrop&&!NorthlightLocalLights::safeMap(request.map))return;
+    request.backdrop=backdrop;
     // GIDistance fixes the grid for the process (D3D9: the first renderer's value); a later change needs a restart.
     static NorthlightQuality::Settings quality;
     static const unsigned grid=[&]{quality.giDistance=settings.gi.distance;return NorthlightQuality::giProbeGrid(quality);}();
@@ -390,7 +403,7 @@ void probeGiRequest(Device* dev,const nlvk::FrameState& state,const nlvk::AoSett
     }else{
         request.sunDirection=V(state.lightDirection[0],state.lightDirection[1],state.lightDirection[2]);
         // The sun term follows the celestial weight (Overrides): none below the horizon or when the weight is 0.
-        const bool sun=state.lightDirection[2]>0.f&&sunScale>0.f;
+        const bool sun=(backdrop||state.lightDirection[2]>0.f)&&sunScale>0.f;
         request.sunIrradiance=sun?V(state.direct[0],state.direct[1],state.direct[2])*(Pi*sunScale):V();
         request.sky=V(state.ambient[0],state.ambient[1],state.ambient[2]);
     }

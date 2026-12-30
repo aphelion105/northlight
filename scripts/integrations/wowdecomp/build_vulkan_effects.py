@@ -95,6 +95,21 @@ def shore_swash_source(tideglass, scratch):
     return (Path(__file__).resolve().parent / "shaders" / "NativeShoreSwash.hlsl").read_text(encoding="utf-8")
 
 
+def projected_cloud_source(shader_root):
+    """Adapt only the syntax of the shared surface and fog projection."""
+    geometry = (shader_root / "world_effects_geometry.hlsl").read_text(encoding="utf-8")
+    begin = geometry.index("float moonCloudTransmission(")
+    end = geometry.index("float moonCloudVisibility(", begin)
+    kernel = geometry[begin:end]
+    sample = "tex2Dlod(atlas,float4(uv,0,0))"
+    if kernel.count(sample) != 1:
+        raise ValueError("Unexpected cloud atlas sample in world_effects_geometry.hlsl")
+    return (kernel.replace(sample, "textureLod(atlas,uv,0.0)")
+            .replace("float3", "vec3").replace("float2", "vec2")
+            .replace("MoonCloudLayer", "regs.c[127]")
+            .replace("saturate(", "projectedCloudUnit(").replace("mad(", "fma("))
+
+
 def build(args):
     sys.path.insert(0, str(args.wowdecomp / "Tools" / "VulkanShaders"))
     from bls import dx9ir
@@ -406,6 +421,7 @@ void main()
     if (hashlib.sha256(hdr_source.read_bytes()).hexdigest() != hdr_manifest["source_sha256"] or
             hashlib.sha256((shader_root / "world_effects_transfer.hlsl").read_bytes()).hexdigest() != hdr_manifest.get("transfer_sha256") or
             hashlib.sha256((shader_root / "hdr_emission.hlsli").read_bytes()).hexdigest() != hdr_manifest.get("emission_sha256") or
+            hashlib.sha256((shader_root / "hdr_output.hlsli").read_bytes()).hexdigest() != hdr_manifest.get("output_sha256") or
             hashlib.sha256((shader_root / "wide_bloom.hlsl").read_bytes()).hexdigest() != hdr_manifest.get("wide_bloom_sha256")):
         raise ValueError(f"{hdr_source}: rebuild the D3D9 HDR shaders before translating them")
     for name, expected in world_manifest["normal_sources"].items():
@@ -428,6 +444,8 @@ void main()
     cascade = (native_shaders / "DirectionalCascade.glsl").read_text(encoding="utf-8")
     surface = (native_shaders / "OpaqueSurface.glsl").read_text(encoding="utf-8")
     surface_weather = (native_shaders / "SurfaceWeather.glsl").read_text(encoding="utf-8")
+    surface_weather = surface_weather.replace('#include "material_highlights.hlsli"',
+                                              (shader_root / "material_highlights.hlsli").read_text(encoding="utf-8"))
     actor_receiver = (native_shaders / "ActorReceiver.glsl").read_text(encoding="utf-8")
     material_normals = actor_receiver + (native_shaders / "MaterialNormals.glsl").read_text(encoding="utf-8")
     coefficients = (native_shaders / "ProbeLightingCoefficients.glsl").read_text(encoding="utf-8")
@@ -468,6 +486,9 @@ void main()
         sources[name] = (source.replace('#include "DirectionalCascade.glsl"', cascade)
                          .replace('#include "world_effects_shadow_kernel.hlsl"', kernel)
                          .replace('#include "contact_shadows.hlsli"', contacts))
+    sources["StaticSunComposite"] = (sources["StaticSunComposite"]
+        .replace("#version 450", "#version 450\n#define PROJECTED_CLOUDS 1", 1)
+        .replace('#include "world_effects_geometry.hlsl"', projected_cloud_source(shader_root)))
     for name in ("ProbeComposite", "StaticSunComposite"):
         sources[name] = (sources[name].replace('#include "OpaqueSurface.glsl"', surface)
                          .replace('#include "SurfaceWeather.glsl"', surface_weather)
@@ -487,6 +508,8 @@ void main()
             "#version 450", "#version 450\n#define NIGHT_FLOOR_ONLY 1", 1)
     for name in ("HdrInterfaceTransmission", "HdrInterfaceComposite", "HdrLegacyOpaque", "HdrLegacyEmission", "RegionalAppearance"):
         sources[name] = (native_shaders / (name + ".frag")).read_text(encoding="utf-8")
+    sources["MenuPalette"] = (shader_root / "menu_palette.frag").read_text(encoding="utf-8").replace(
+        '#include "sky_dome_gradient.hlsli"', (shader_root / "sky_dome_gradient.hlsli").read_text(encoding="utf-8"))
     legacy_translucency = (native_shaders / "HdrLegacyTranslucency.frag").read_text(encoding="utf-8")
     sources["HdrLegacyTranslucency"] = legacy_translucency
     sources["HdrLegacyTranslucencyPrepare"] = legacy_translucency.replace(
@@ -854,7 +877,8 @@ void main()""", 1).replace("void main()\n{", """void main()
     for name, filename in (("PointShadowVertex", "PointShadow.vert"), ("PointLighting", "PointLighting.frag")):
         sources[name] = (native_shaders / filename).read_text(encoding="utf-8").replace('#include "PointShadowFaces.glsl"', faces)
     sources["PointTransmissionVertex"] = sources["PointShadowVertex"].replace("#version 450", "#version 450\n#define POINT_TRANSMISSION 1", 1)
-    sources["PointTransmission"] = (native_shaders / "PointTransmission.frag").read_text(encoding="utf-8")
+    sources["PointShadow"] = (native_shaders / "PointTransmission.frag").read_text(encoding="utf-8")
+    sources["PointTransmission"] = sources["PointShadow"].replace("#version 450", "#version 450\n#define POINT_TRANSMISSION 1", 1)
     sources["PointLighting"] = sources["PointLighting"].replace('#include "MaterialNormals.glsl"', material_normals)
     sources["PointLightingMaterial"] = sources["PointLighting"].replace("#version 450", "#version 450\n#define MATERIAL_REFLECTION 1", 1)
     for name in ("PointLighting", "PointLightingMaterial"):

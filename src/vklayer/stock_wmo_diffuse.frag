@@ -1,8 +1,6 @@
 #version 450
 #extension GL_EXT_nonuniform_qualifier : require
-#ifdef NORTHLIGHT_STOCK_WMO_CAVITY
 #extension GL_GOOGLE_include_directive : require
-#endif
 
 // The stock November 30 MapObjDiffuse:0 and MapObjDiffuse:3 descriptor ABI.
 layout(location = 0) in vec4 vertexColour;
@@ -23,29 +21,7 @@ layout(set = 0, binding = 5) uniform sampler2D s5;
 layout(set = 0, binding = 6) uniform sampler2D s6;
 layout(set = 0, binding = 7) uniform sampler2D s7;
 #endif
-layout(std140, set = 1, binding = 0) uniform Regs {
-    vec4 p[16];
-    vec4 misc;
-    vec4 v[64];
-} regs;
-layout(set = 2, binding = 0) uniform sampler2D bindlessTextures[];
-
-struct PerDrawData {
-    mat4 xform;
-    vec4 params;
-    vec4 tex[3];
-    uvec4 texIndices;
-    uint flags;
-    uint boneBaseOffset;
-    uint shadowBaseOffset;
-    uint pad;
-};
-layout(std430, set = 3, binding = 0) readonly buffer PerDrawBuffer {
-    PerDrawData draws[];
-};
-layout(std430, set = 3, binding = 1) readonly buffer PixelRows {
-    vec4 rows[];
-};
+#include "stock_draw_textures.glsl"
 
 #ifdef NORTHLIGHT_STOCK_WMO_CAVITY
 #include "StockMaterialRelief.glsl"
@@ -64,22 +40,6 @@ vec4 diffuse(sampler2D source, vec2 uv) {
 }
 #endif
 
-vec4 pixelRegister(int index, uint base) {
-    if (base != 0u) return rows[base + uint(index)];
-    if (index == 16) return regs.misc;
-    return regs.p[index];
-}
-
-uint textureSlot(uint slot) {
-    if (vDrawIndex == 0u) return 0u;
-    uint packed = draws[vDrawIndex].texIndices[slot & 3u];
-    return slot < 4u ? packed & 65535u : packed >> 16u;
-}
-
-bool useBindless(uint index) {
-    return vDrawIndex != 0u && (index != 0u || (draws[vDrawIndex].flags & 5u) != 0u);
-}
-
 #ifdef NORTHLIGHT_STOCK_WMO_SHADOWED
 float compareShadow(sampler2D source, vec2 uv, float referenceDepth) {
     return textureLod(source, uv, 0.0).r - referenceDepth >= 0.0 ? 1.0 : 0.0;
@@ -96,7 +56,7 @@ float shadowTaps(sampler2D source, vec3 projection, mat4 offsets) {
 
 float shadowCount(uint slot, sampler2D fallback, vec3 projection, mat4 offsets) {
     uint index = textureSlot(slot);
-    if (useBindless(index)) return shadowTaps(bindlessTextures[nonuniformEXT(index)], projection, offsets);
+    if (index != 0u) return shadowTaps(bindlessTextures[nonuniformEXT(index)], projection, offsets);
     return shadowTaps(fallback, projection, offsets);
 }
 
@@ -134,7 +94,7 @@ float stockShadowLight(uint base) {
 void main() {
     uint base = vDrawIndex != 0u ? draws[vDrawIndex].shadowBaseOffset : 0u;
     uint index = textureSlot(0u);
-    vec4 sampleColour = useBindless(index)
+    vec4 sampleColour = index != 0u
         ? diffuse(bindlessTextures[nonuniformEXT(index)], texcoord0.xy)
         : diffuse(s0, texcoord0.xy);
     vec3 fog = pixelRegister(2, base).rgb;

@@ -149,9 +149,14 @@ inline std::vector<uint32_t> vertex(const actor_spirv::Module& m){
     return code;
 }
 
-// Wraps a stock M2 fragment shader so it keeps its original body (including alpha-test discard)
-// and then writes vec4(normalize(inNormal), 1.0 / max(gl_FragCoord.w, 1e-6)) to Location 0.
-inline std::vector<uint32_t> fragment(const actor_spirv::Module& m){
+// Preserve the stock material, including texture selection and alpha-test discard.
+// The normal capture writes a unit normal and view Z. The light capture writes
+// emitted RGB after the source blend factor and view Z divided by its reach.
+enum class Capture {Normal,Emission,EmissionAlpha};
+inline std::vector<uint32_t> fragment(const actor_spirv::Module& m,Capture capture=Capture::Normal,
+                                      float reach=1.f,float threshold=0.f){
+    const bool light=capture!=Capture::Normal;
+    if(light&&!(reach>0.f&&threshold>0.f))return {};
     using namespace actor_spirv;
     using namespace detail;
     const uint32_t original=m.entry(4);
@@ -166,7 +171,7 @@ inline std::vector<uint32_t> fragment(const actor_spirv::Module& m){
     const uint32_t* entryOp=m.find(EntryPoint,4,[](const auto* op){return op[1]==4;});
     const uint32_t* memModel=m.find(MemoryModel,3,[](const auto*){return true;});
     if(!firstType||!firstFunction||!entryOp||!memModel)return {};
-    if(m.find(Variable,4,[&](const auto* op){return op[3]==Input&&m.decorated(op[2],Location,NormalLocation);}))return {};
+    if(!light&&m.find(Variable,4,[&](const auto* op){return op[3]==Input&&m.decorated(op[2],Location,NormalLocation);}))return {};
 
     // Locate Location 0 Output vec4 variable.
     uint32_t outColor=0,vec4Type=0,floatType=0;
@@ -180,7 +185,7 @@ inline std::vector<uint32_t> fragment(const actor_spirv::Module& m){
             outColor=op[2];vec4Type=vec[1];floatType=flt[1];
         }
     }
-    if(!outColor)return {};
+    if(!outColor||(light&&!m.find(Store,3,[&](const auto* op){return op[1]==outColor;})))return {};
 
     uint32_t next=m.code[3];
     const auto* existingGlsl=m.find(ExtInstImport,6,isGlslStd450);
@@ -204,10 +209,15 @@ inline std::vector<uint32_t> fragment(const actor_spirv::Module& m){
     const uint32_t ptrInVec4=(!newFragCoord||existingPtrInVec4)?(existingPtrInVec4?existingPtrInVec4[1]:0):next++;
     if(newFragCoord)fragCoord=next++;
 
-    const uint32_t bitsOne=floatBits(1.f),bitsEpsW=floatBits(1e-6f),bitsEpsN=floatBits(1e-12f);
+    const auto* boolean=m.find(TypeBool,2,[](const auto*){return true;});
+    const uint32_t boolType=boolean?boolean[1]:next++;
+    const uint32_t bitsOne=floatBits(1.f),bitsEpsW=floatBits(1e-6f),bitsEpsN=floatBits(light?threshold:1e-12f);
     const auto findFloatConst=[&](uint32_t bits){
         return m.find(Constant,4,[&](const auto* op){return op[1]==floatType&&op[3]==bits;});
     };
+    const auto* existingScale=findFloatConst(floatBits(1.f/reach));
+    const auto* existingZero=findFloatConst(0);
+    const uint32_t scale=existingScale?existingScale[2]:next++,zero=existingZero?existingZero[2]:next++;
     const auto* existingOne=findFloatConst(bitsOne);
     const auto* existingEpsW=findFloatConst(bitsEpsW);
     const auto* existingEpsN=findFloatConst(bitsEpsN);
@@ -228,23 +238,27 @@ inline std::vector<uint32_t> fragment(const actor_spirv::Module& m){
         if(op==memModel&&!existingGlsl)
             emit(ExtInstImport,{glsl,0x4c534c47u,0x6474732eu,0x3035342eu,0u});
         if(op==firstType){
-            emit(Decorate,{inNormal,Location,NormalLocation});
+            if(!light)emit(Decorate,{inNormal,Location,NormalLocation});
             if(newFragCoord)emit(Decorate,{fragCoord,BuiltIn,FragCoord});
         }
         if(op==firstFunction){
             if(!existingVec3)emit(TypeVector,{vec3Type,floatType,3});
-            if(!existingPtrInVec3)emit(TypePointer,{ptrInVec3,Input,vec3Type});
+            if(!light&&!existingPtrInVec3)emit(TypePointer,{ptrInVec3,Input,vec3Type});
             if(newFragCoord&&!existingPtrInVec4)emit(TypePointer,{ptrInVec4,Input,vec4Type});
             if(!existingOne)emit(Constant,{floatType,constOne,bitsOne});
             if(!existingEpsW)emit(Constant,{floatType,constEpsW,bitsEpsW});
             if(!existingEpsN)emit(Constant,{floatType,constEpsN,bitsEpsN});
-            emit(Variable,{ptrInVec3,inNormal,Input});
+            if(light){
+                if(!boolean)emit(TypeBool,{boolType});
+                if(!existingScale)emit(Constant,{floatType,scale,floatBits(1.f/reach)});
+                if(!existingZero)emit(Constant,{floatType,zero,0});
+            }else emit(Variable,{ptrInVec3,inNormal,Input});
             if(newFragCoord)emit(Variable,{ptrInVec4,fragCoord,Input});
         }
         const uint32_t oc=opcode(op),len=length(op);
         if(op==entryOp){
             std::vector<uint32_t> extra;
-            if(!entryPointHasInterface(op,inNormal))extra.push_back(inNormal);
+            if(!light&&!entryPointHasInterface(op,inNormal))extra.push_back(inNormal);
             if(!entryPointHasInterface(op,fragCoord))extra.push_back(fragCoord);
             code.push_back(((len+uint32_t(extra.size()))<<16)|EntryPoint);
             code.push_back(op[1]);
@@ -267,18 +281,48 @@ inline std::vector<uint32_t> fragment(const actor_spirv::Module& m){
     emit(Function,{voidType,wrapper,0,functionType});
     emit(Label,{lbl});
     emit(FunctionCall,{voidType,origCall,original});
-    emit(Load,{vec3Type,nRaw,inNormal});
-    emit(Dot,{floatType,len2,nRaw,nRaw});
-    emit(ExtInst,{floatType,safeLen2,glsl,GlslFMax,len2,constEpsN});
-    emit(ExtInst,{floatType,invLen,glsl,GlslInverseSqrt,safeLen2});
-    emit(VectorTimesScalar,{vec3Type,nUnit,nRaw,invLen});
+    if(light){
+        const uint32_t rgba=next++;
+        emit(Load,{vec4Type,rgba,outColor});
+        emit(VectorShuffle,{vec3Type,nRaw,rgba,rgba,0,1,2});
+        uint32_t gain=constOne;
+        if(capture==Capture::EmissionAlpha){
+            constexpr uint32_t FClamp=43;
+            const uint32_t alpha=next++;
+            gain=next++;
+            emit(CompositeExtract,{floatType,alpha,rgba,3});
+            emit(ExtInst,{floatType,gain,glsl,FClamp,alpha,zero,constOne});
+        }
+        emit(VectorTimesScalar,{vec3Type,nUnit,nRaw,gain});
+    }else{
+        emit(Load,{vec3Type,nRaw,inNormal});
+        emit(Dot,{floatType,len2,nRaw,nRaw});
+        emit(ExtInst,{floatType,safeLen2,glsl,GlslFMax,len2,constEpsN});
+        emit(ExtInst,{floatType,invLen,glsl,GlslInverseSqrt,safeLen2});
+        emit(VectorTimesScalar,{vec3Type,nUnit,nRaw,invLen});
+    }
     emit(Load,{vec4Type,fc,fragCoord});
     emit(CompositeExtract,{floatType,invW,fc,3});
     emit(ExtInst,{floatType,safeW,glsl,GlslFMax,invW,constEpsW});
-    emit(FDiv,{floatType,linZ,constOne,safeW});
+    emit(FDiv,{floatType,linZ,light?scale:constOne,safeW});
     emit(CompositeExtract,{floatType,nx,nUnit,0});
     emit(CompositeExtract,{floatType,ny,nUnit,1});
     emit(CompositeExtract,{floatType,nz,nUnit,2});
+    if(light){
+        // A transparent texel or a distant effect cannot erase a previous emitter.
+        constexpr uint32_t FOrdLessThan=184,FOrdGreaterThanEqual=190,LogicalAnd=167;
+        const uint32_t xy=next++,peak=next++,close=next++,bright=next++,keep=next++,skip=next++,write=next++;
+        emit(ExtInst,{floatType,xy,glsl,GlslFMax,nx,ny});
+        emit(ExtInst,{floatType,peak,glsl,GlslFMax,xy,nz});
+        emit(FOrdLessThan,{boolType,close,linZ,constOne});
+        emit(FOrdGreaterThanEqual,{boolType,bright,peak,constEpsN});
+        emit(LogicalAnd,{boolType,keep,close,bright});
+        emit(SelectionMerge,{write,0});
+        emit(BranchConditional,{keep,write,skip});
+        emit(Label,{skip});
+        emit(Kill,{});
+        emit(Label,{write});
+    }
     emit(CompositeConstruct,{vec4Type,outVec,nx,ny,nz,linZ});
     emit(Store,{outColor,outVec});
     emit(Return,{});

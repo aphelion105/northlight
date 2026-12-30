@@ -343,7 +343,7 @@ index 4eab209..1dc1985 100644
      int32_t IPlaceD3d(VkViewport& viewport, VkRect2D& scissor);
      void IModelViewProj(float out[16]);
 diff --git a/Engine/Source/Gx/CGxDeviceVulkan/CGxDeviceVulkanDraw.cpp b/Engine/Source/Gx/CGxDeviceVulkan/CGxDeviceVulkanDraw.cpp
-index bfcad75..d6da6eb 100644
+index bfcad75..cb4fdc4 100644
 --- a/Engine/Source/Gx/CGxDeviceVulkan/CGxDeviceVulkanDraw.cpp
 +++ b/Engine/Source/Gx/CGxDeviceVulkan/CGxDeviceVulkanDraw.cpp
 @@ -3,10 +3,17 @@
@@ -395,7 +395,7 @@ index bfcad75..d6da6eb 100644
                  d.textureMask |= 1u << stage;
              }
          }
-@@ -226,7 +248,34 @@ void CGxDeviceVulkan::Draw(CGxBatch* batch, int32_t count) {
+@@ -226,7 +248,40 @@ void CGxDeviceVulkan::Draw(CGxBatch* batch, int32_t count) {
      d.params[2] = static_cast<float>(colourOp0 | (colourOp1 << 3));
      d.params[3] = static_cast<float>(alphaOp0 | (alphaOp1 << 3));
      d.misc[0] = d.params[0] / 255.0f;
@@ -406,6 +406,12 @@ index bfcad75..d6da6eb 100644
 +    // Bit 0 belongs to terrain shadows. Tag UI before the private legacy
 +    // world draw also opts into tracking destination transmission.
 +    if (d.uiTransmission) d.misc[1] += 16.0f;
++    const unsigned markerTone = !d.uiTransmission && d.fragment == pipelines::FragmentProgram::Translated &&
++        (d.colourMask & 7u) ? GxEffects::questMarkerTone : 0u;
++    if (markerTone) {
++        d.misc[1] += float(markerTone << 6);
++        if (markerTone == 3 && d.blend == GxBlend_Alpha) d.blend = GxBlend_Add;
++    }
 +    const bool legacyWorld = gxvk::vk::effects::HdrLegacyLayerActive();
 +    const bool hdrScene = !d.uiTransmission && (legacyWorld || !frame::Target()) &&
 +        GxVulkanSceneHasHdrHeadroom() && GxGetVulkanHdrSdrWhiteNits() > 0.0f;
@@ -415,13 +421,13 @@ index bfcad75..d6da6eb 100644
 +        const bool additive = !d.depthWrite && (d.blend == GxBlend_Add || d.blend == GxBlend_NoAlphaAdd ||
 +            d.blend == GxBlend_InvSrcAlphaAdd);
 +        const bool selfLit = d.vertexRecord && d.vertexRecord->hdrColour == 2;
-+        if (d.depthTest && d.vertexRecord && d.vertexRecord->hdrColour && (surface || (additive && selfLit))) {
++        if (!markerTone && d.depthTest && d.vertexRecord && d.vertexRecord->hdrColour && (surface || (additive && selfLit))) {
 +            d.misc[1] += 2.0f;
 +            d.params[1] += 4.0f; // Bits 0 and 1 retain the texture stage mask.
 +        }
 +        const bool star = GxEffects::HdrStarScope::Active() &&
 +            (additive || (!d.depthWrite && d.blend == GxBlend_Alpha));
-+        if ((d.colourMask & 7u) &&
++        if (!markerTone && (d.colourMask & 7u) &&
 +            (star || (additive && d.depthTest && (selfLit || gxvk::vk::effects::FixedSpellDraw())))) {
 +            d.misc[1] += 8.0f;
 +            d.params[1] += 8.0f;
@@ -431,7 +437,7 @@ index bfcad75..d6da6eb 100644
      d.misc[2] = static_cast<float>(colourOp0);
      d.misc[3] = static_cast<float>(alphaOp0);
      this->ITexTransforms(d);
-@@ -245,10 +294,12 @@ void CGxDeviceVulkan::Draw(CGxBatch* batch, int32_t count) {
+@@ -245,10 +300,12 @@ void CGxDeviceVulkan::Draw(CGxBatch* batch, int32_t count) {
      pixelRows[15 * 4 + 0] = ((fogColour >> 16) & 0xFF) / 255.0f;
      pixelRows[15 * 4 + 1] = ((fogColour >> 8) & 0xFF) / 255.0f;
      pixelRows[15 * 4 + 2] = (fogColour & 0xFF) / 255.0f;
@@ -445,7 +451,7 @@ index bfcad75..d6da6eb 100644
  
      if (!this->IPlaceD3d(d.viewport, d.scissor)) {
          return;
-@@ -257,14 +308,344 @@ void CGxDeviceVulkan::Draw(CGxBatch* batch, int32_t count) {
+@@ -257,14 +314,344 @@ void CGxDeviceVulkan::Draw(CGxBatch* batch, int32_t count) {
      d.viewport.x += kD3d9CentreShift;
      d.viewport.y += kD3d9CentreShift;
  
@@ -646,7 +652,7 @@ index bfcad75..d6da6eb 100644
 +    }
 +#ifdef WOWDECOMP_NORTHLIGHT
 +    using pipelines::FragmentProgram;
-+    const bool checkSpell = (effects & DrawSpellFog) || spellTraceOpen;
++    const bool checkSpell = !markerTone && ((effects & DrawSpellFog) || spellTraceOpen);
 +    const bool translatedSpell = checkSpell && d.vertex == pipelines::VertexProgram::Translated &&
 +        d.fragment == FragmentProgram::Translated && d.fragmentRecord && d.fragmentRecord->spellFog[0];
 +    const bool fixedSpell = checkSpell && (d.fragment == FragmentProgram::FixedFunction ||
@@ -687,7 +693,7 @@ index bfcad75..d6da6eb 100644
 +            gxvk::vk::effects::TraceSpellDraw(d.blend, d.depthFunc, d.count, shader, spellTraceResult);
 +        }
 +    }
-+    if ((effects & (DrawRelief | DrawCanopy)) && !recorded && d.fragment == pipelines::FragmentProgram::Translated && d.fragmentRecord &&
++    if (!markerTone && (effects & (DrawRelief | DrawCanopy)) && !recorded && d.fragment == pipelines::FragmentProgram::Translated && d.fragmentRecord &&
 +        d.vertex == pipelines::VertexProgram::Translated && d.depthTest && (d.colourMask & 7u) &&
 +        (d.fragmentRecord->relief[0] || (d.fragmentRecord->canopy[0] && d.textures[0].canopy))) {
 +        using gxvk::vk::manifest::ReliefKind;
@@ -792,7 +798,7 @@ index bfcad75..d6da6eb 100644
      static bool loggedLiquid = false;
      if (!loggedLiquid && d.fragmentRecord && std::strstr(gxvk::vk::manifest::FirstName(*d.fragmentRecord), "Liquid")) {
          loggedLiquid = true;
-@@ -276,7 +657,12 @@ void CGxDeviceVulkan::Draw(CGxBatch* batch, int32_t count) {
+@@ -276,7 +663,12 @@ void CGxDeviceVulkan::Draw(CGxBatch* batch, int32_t count) {
          return;
      }
  
@@ -1585,7 +1591,7 @@ index 0309e6d..10fe105 100644
      PUBLIC
          VulkanHeaders
 diff --git a/Engine/Source/Gx/CGxDeviceVulkan/Shaders/Compile.py b/Engine/Source/Gx/CGxDeviceVulkan/Shaders/Compile.py
-index 118d272..90ae5c3 100644
+index 118d272..b404a49 100644
 --- a/Engine/Source/Gx/CGxDeviceVulkan/Shaders/Compile.py
 +++ b/Engine/Source/Gx/CGxDeviceVulkan/Shaders/Compile.py
 @@ -33,6 +33,17 @@ OUTPUTS = [
@@ -1619,7 +1625,7 @@ index 118d272..90ae5c3 100644
      ]
 -    for source, symbol in shaders:
 +    includes = ["-I" + HERE]
-+    if any(shader[0] in ("Ff.frag", "FfTranslated.frag", "Aurora.frag") for shader in shaders):
++    if any(shader[0] in ("Ff.frag", "FfTranslated.frag", "Aurora.frag", "Present.frag") for shader in shaders):
 +        root = os.environ["NORTHLIGHT_SOURCE_DIR"]
 +        includes += ["-I" + os.path.join(root, "shaders"),
 +                     "-I" + os.path.join(root, "scripts", "integrations", "wowdecomp", "shaders")]
@@ -1694,10 +1700,19 @@ index 803963c..52cc1d7 100644
      oC0 = cur;
  }
 diff --git a/Engine/Source/Gx/CGxDeviceVulkan/Shaders/Present.frag b/Engine/Source/Gx/CGxDeviceVulkan/Shaders/Present.frag
-index 1e915ce..ab9d9f4 100644
+index 1e915ce..524b58e 100644
 --- a/Engine/Source/Gx/CGxDeviceVulkan/Shaders/Present.frag
 +++ b/Engine/Source/Gx/CGxDeviceVulkan/Shaders/Present.frag
-@@ -6,9 +6,11 @@ layout(location = 0) in vec2 vTexCoord;
+@@ -1,14 +1,21 @@
+ // The present pass's fragment stage: the scene's texel at this pixel, through the gamma ramp when
+ // the ramp applies (D3D9's SetGammaRamp, which the engine uses in fullscreen).
+ #version 450
++#extension GL_GOOGLE_include_directive : require
++#define NORTHLIGHT_GLSL
++#include "world_effects_transfer.hlsl"
++#include "hdr_output.hlsli"
+
+ layout(location = 0) in vec2 vTexCoord;
  
  layout(location = 0) out vec4 outColor;
  
@@ -1706,50 +1721,47 @@ index 1e915ce..ab9d9f4 100644
  layout(set = 0, binding = 0) uniform sampler2D scene;
  
 -// The ramp as 256 entries of (r, g, b, 0) in 0..1, and params.x = 1 when it applies.
-+// The ramp as 256 entries of (r, g, b, 0) in 0..1, params.x enables it, params.y scales SDR white.
++// The ramp has 256 RGB entries. Parameters select the ramp, SDR white,
++// linear HDR input and a PQ swapchain, in that order.
  layout(set = 0, binding = 1) uniform Gamma
  {
      vec4 lut[256];
-@@ -18,10 +20,22 @@ layout(set = 0, binding = 1) uniform Gamma
+@@ -18,10 +25,15 @@ layout(set = 0, binding = 1) uniform Gamma
  void main()
  {
      vec4 c = texture(scene, vTexCoord);
-+    if (gamma.params.z > 0.5)
-+    {
-+        outColor = vec4(c.rgb, 1.0);
-+        return;
-+    }
-     if (gamma.params.x > 0.5)
+-    if (gamma.params.x > 0.5)
++    bool pq = gamma.params.w > 0.5;
++    if (gamma.params.z <= 0.5)
      {
-         ivec3 i = ivec3(clamp(c.rgb * 255.0 + 0.5, 0.0, 255.0));
-         c.rgb   = vec3(gamma.lut[i.r].r, gamma.lut[i.g].g, gamma.lut[i.b].b);
+-        ivec3 i = ivec3(clamp(c.rgb * 255.0 + 0.5, 0.0, 255.0));
+-        c.rgb   = vec3(gamma.lut[i.r].r, gamma.lut[i.g].g, gamma.lut[i.b].b);
++        if (gamma.params.x > 0.5)
++        {
++            ivec3 i = ivec3(clamp(c.rgb * 255.0 + 0.5, 0.0, 255.0));
++            c.rgb = vec3(gamma.lut[i.r].r, gamma.lut[i.g].g, gamma.lut[i.b].b);
++        }
++        if (linearOutput || pq) c.rgb = hdrDecode(clamp(c.rgb, 0.0, 1.0)) * gamma.params.y;
      }
-+    if (linearOutput)
-+    {
-+        // Decode the legacy sRGB image once, then apply the output's SDR white in linear light.
-+        vec3 encoded = clamp(c.rgb, 0.0, 1.0);
-+        c.rgb = mix(encoded / 12.92, pow((encoded + 0.055) / 1.055, vec3(2.4)),
-+                    greaterThanEqual(encoded, vec3(0.04045))) * gamma.params.y;
-+    }
-     outColor = vec4(c.rgb, 1.0);
+-    outColor = vec4(c.rgb, 1.0);
++    outColor = vec4(pq ? hdr10Transfer(c.rgb, gl_FragCoord.xy) : c.rgb, 1.0);
  }
 diff --git a/Engine/Source/Gx/CGxDeviceVulkan/Shaders/PresentSpirv.inc b/Engine/Source/Gx/CGxDeviceVulkan/Shaders/PresentSpirv.inc
-index cba26c4..096c781 100644
+index cba26c4..57eb547 100644
 --- a/Engine/Source/Gx/CGxDeviceVulkan/Shaders/PresentSpirv.inc
 +++ b/Engine/Source/Gx/CGxDeviceVulkan/Shaders/PresentSpirv.inc
-@@ -41,58 +41,90 @@ static const uint32_t kPresentVert[] = {
+@@ -41,58 +41,135 @@ static const uint32_t kPresentVert[] = {
  };
  
  static const uint32_t kPresentFrag[] = {
 -    0x07230203, 0x00010000, 0x0008000B, 0x00000062, 0x00000000, 0x00020011, 0x00000001, 0x0006000B,
-+    0x07230203, 0x00010000, 0x0008000B, 0x000000AA, 0x00000000, 0x00020011, 0x00000001, 0x0006000B,
++    0x07230203, 0x00010000, 0x0008000B, 0x0000017B, 0x00000000, 0x00020011, 0x00000001, 0x0006000B,
      0x00000001, 0x4C534C47, 0x6474732E, 0x3035342E, 0x00000000, 0x0003000E, 0x00000000, 0x00000001,
 -    0x0007000F, 0x00000004, 0x00000004, 0x6E69616D, 0x00000000, 0x00000011, 0x0000004D, 0x00030010,
-+    0x0007000F, 0x00000004, 0x00000004, 0x6E69616D, 0x00000000, 0x00000011, 0x00000026, 0x00030010,
-     0x00000004, 0x00000007, 0x00030003, 0x00000002, 0x000001C2, 0x00040005, 0x00000004, 0x6E69616D,
-     0x00000000, 0x00040005, 0x0000000D, 0x6E656373, 0x00000065, 0x00050005, 0x00000011, 0x78655476,
-     0x726F6F43, 0x00000064, 0x00040005, 0x00000017, 0x6D6D6147, 0x00000061, 0x00040006, 0x00000017,
-     0x00000000, 0x0074756C, 0x00050006, 0x00000017, 0x00000001, 0x61726170, 0x0000736D, 0x00040005,
+-    0x00000004, 0x00000007, 0x00030003, 0x00000002, 0x000001C2, 0x00040005, 0x00000004, 0x6E69616D,
+-    0x00000000, 0x00040005, 0x0000000D, 0x6E656373, 0x00000065, 0x00050005, 0x00000011, 0x78655476,
+-    0x726F6F43, 0x00000064, 0x00040005, 0x00000017, 0x6D6D6147, 0x00000061, 0x00040006, 0x00000017,
+-    0x00000000, 0x0074756C, 0x00050006, 0x00000017, 0x00000001, 0x61726170, 0x0000736D, 0x00040005,
 -    0x00000019, 0x6D6D6167, 0x00000061, 0x00050005, 0x0000004D, 0x4374756F, 0x726F6C6F, 0x00000000,
 -    0x00040047, 0x0000000D, 0x00000021, 0x00000000, 0x00040047, 0x0000000D, 0x00000022, 0x00000000,
 -    0x00040047, 0x00000011, 0x0000001E, 0x00000000, 0x00040047, 0x00000016, 0x00000006, 0x00000010,
@@ -1797,85 +1809,135 @@ index cba26c4..096c781 100644
 -    0x00000000, 0x00050051, 0x00000006, 0x00000052, 0x00000061, 0x00000001, 0x00050051, 0x00000006,
 -    0x00000053, 0x00000061, 0x00000002, 0x00070050, 0x00000007, 0x00000054, 0x00000051, 0x00000052,
 -    0x00000053, 0x00000050, 0x0003003E, 0x0000004D, 0x00000054, 0x000100FD, 0x00010038,
-+    0x00000019, 0x6D6D6167, 0x00000061, 0x00050005, 0x00000026, 0x4374756F, 0x726F6C6F, 0x00000000,
-+    0x00060005, 0x0000005B, 0x656E696C, 0x754F7261, 0x74757074, 0x00000000, 0x00040047, 0x0000000D,
-+    0x00000021, 0x00000000, 0x00040047, 0x0000000D, 0x00000022, 0x00000000, 0x00040047, 0x00000011,
-+    0x0000001E, 0x00000000, 0x00040047, 0x00000016, 0x00000006, 0x00000010, 0x00030047, 0x00000017,
-+    0x00000002, 0x00050048, 0x00000017, 0x00000000, 0x00000023, 0x00000000, 0x00050048, 0x00000017,
-+    0x00000001, 0x00000023, 0x00001000, 0x00040047, 0x00000019, 0x00000021, 0x00000001, 0x00040047,
-+    0x00000019, 0x00000022, 0x00000000, 0x00040047, 0x00000026, 0x0000001E, 0x00000000, 0x00040047,
-+    0x0000005B, 0x00000001, 0x00000000, 0x00020013, 0x00000002, 0x00030021, 0x00000003, 0x00000002,
-+    0x00030016, 0x00000006, 0x00000020, 0x00040017, 0x00000007, 0x00000006, 0x00000004, 0x00090019,
-+    0x0000000A, 0x00000006, 0x00000001, 0x00000000, 0x00000000, 0x00000000, 0x00000001, 0x00000000,
-+    0x0003001B, 0x0000000B, 0x0000000A, 0x00040020, 0x0000000C, 0x00000000, 0x0000000B, 0x0004003B,
-+    0x0000000C, 0x0000000D, 0x00000000, 0x00040017, 0x0000000F, 0x00000006, 0x00000002, 0x00040020,
-+    0x00000010, 0x00000001, 0x0000000F, 0x0004003B, 0x00000010, 0x00000011, 0x00000001, 0x00040015,
-+    0x00000014, 0x00000020, 0x00000000, 0x0004002B, 0x00000014, 0x00000015, 0x00000100, 0x0004001C,
-+    0x00000016, 0x00000007, 0x00000015, 0x0004001E, 0x00000017, 0x00000016, 0x00000007, 0x00040020,
-+    0x00000018, 0x00000002, 0x00000017, 0x0004003B, 0x00000018, 0x00000019, 0x00000002, 0x00040015,
-+    0x0000001A, 0x00000020, 0x00000001, 0x0004002B, 0x0000001A, 0x0000001B, 0x00000001, 0x0004002B,
-+    0x00000014, 0x0000001C, 0x00000002, 0x00040020, 0x0000001D, 0x00000002, 0x00000006, 0x0004002B,
-+    0x00000006, 0x00000020, 0x3F000000, 0x00020014, 0x00000021, 0x00040020, 0x00000025, 0x00000003,
-+    0x00000007, 0x0004003B, 0x00000025, 0x00000026, 0x00000003, 0x00040017, 0x00000027, 0x00000006,
-+    0x00000003, 0x0004002B, 0x00000006, 0x0000002A, 0x3F800000, 0x0004002B, 0x00000014, 0x00000030,
-+    0x00000000, 0x00040017, 0x00000036, 0x0000001A, 0x00000003, 0x0004002B, 0x00000006, 0x0000003B,
-+    0x437F0000, 0x0004002B, 0x00000006, 0x0000003F, 0x00000000, 0x0004002B, 0x0000001A, 0x00000044,
-+    0x00000000, 0x0004002B, 0x00000014, 0x0000004A, 0x00000001, 0x00030031, 0x00000021, 0x0000005B,
-+    0x0004002B, 0x00000006, 0x0000006A, 0x3D6147AE, 0x0004002B, 0x00000006, 0x00000070, 0x4019999A,
-+    0x0006002C, 0x00000027, 0x00000071, 0x00000070, 0x00000070, 0x00000070, 0x0004002B, 0x00000006,
-+    0x00000074, 0x3D25AEE6, 0x0006002C, 0x00000027, 0x00000075, 0x00000074, 0x00000074, 0x00000074,
-+    0x00040017, 0x00000076, 0x00000021, 0x00000003, 0x0006002C, 0x00000027, 0x0000008E, 0x00000020,
-+    0x00000020, 0x00000020, 0x0006002C, 0x00000027, 0x0000008F, 0x0000003F, 0x0000003F, 0x0000003F,
-+    0x0006002C, 0x00000027, 0x00000090, 0x0000003B, 0x0000003B, 0x0000003B, 0x0006002C, 0x00000027,
-+    0x00000091, 0x0000002A, 0x0000002A, 0x0000002A, 0x0006002C, 0x00000027, 0x00000093, 0x0000006A,
-+    0x0000006A, 0x0000006A, 0x0004002B, 0x00000006, 0x00000095, 0x3D9E8391, 0x0006002C, 0x00000027,
-+    0x00000096, 0x00000095, 0x00000095, 0x00000095, 0x0004002B, 0x00000006, 0x00000097, 0x3F72A76F,
-+    0x0006002C, 0x00000027, 0x00000098, 0x00000097, 0x00000097, 0x00000097, 0x00050036, 0x00000002,
-+    0x00000004, 0x00000000, 0x00000003, 0x000200F8, 0x00000005, 0x000300F7, 0x00000088, 0x00000000,
-+    0x000300FB, 0x00000030, 0x00000089, 0x000200F8, 0x00000089, 0x0004003D, 0x0000000B, 0x0000000E,
-+    0x0000000D, 0x0004003D, 0x0000000F, 0x00000012, 0x00000011, 0x00050057, 0x00000007, 0x00000013,
-+    0x0000000E, 0x00000012, 0x00060041, 0x0000001D, 0x0000001E, 0x00000019, 0x0000001B, 0x0000001C,
-+    0x0004003D, 0x00000006, 0x0000001F, 0x0000001E, 0x000500BA, 0x00000021, 0x00000022, 0x0000001F,
-+    0x00000020, 0x000300F7, 0x00000024, 0x00000000, 0x000400FA, 0x00000022, 0x00000023, 0x00000024,
-+    0x000200F8, 0x00000023, 0x00050051, 0x00000006, 0x0000002B, 0x00000013, 0x00000000, 0x00050051,
-+    0x00000006, 0x0000002C, 0x00000013, 0x00000001, 0x00050051, 0x00000006, 0x0000002D, 0x00000013,
-+    0x00000002, 0x00070050, 0x00000007, 0x0000002E, 0x0000002B, 0x0000002C, 0x0000002D, 0x0000002A,
-+    0x0003003E, 0x00000026, 0x0000002E, 0x000200F9, 0x00000088, 0x000200F8, 0x00000024, 0x00060041,
-+    0x0000001D, 0x00000031, 0x00000019, 0x0000001B, 0x00000030, 0x0004003D, 0x00000006, 0x00000032,
-+    0x00000031, 0x000500BA, 0x00000021, 0x00000033, 0x00000032, 0x00000020, 0x000300F7, 0x00000035,
-+    0x00000000, 0x000400FA, 0x00000033, 0x00000034, 0x00000035, 0x000200F8, 0x00000034, 0x0008004F,
-+    0x00000027, 0x0000003A, 0x00000013, 0x00000013, 0x00000000, 0x00000001, 0x00000002, 0x0005008E,
-+    0x00000027, 0x0000003C, 0x0000003A, 0x0000003B, 0x00050081, 0x00000027, 0x0000003E, 0x0000003C,
-+    0x0000008E, 0x0008000C, 0x00000027, 0x00000042, 0x00000001, 0x0000002B, 0x0000003E, 0x0000008F,
-+    0x00000090, 0x0004006E, 0x00000036, 0x00000043, 0x00000042, 0x00050051, 0x0000001A, 0x00000047,
-+    0x00000043, 0x00000000, 0x00070041, 0x0000001D, 0x00000048, 0x00000019, 0x00000044, 0x00000047,
-+    0x00000030, 0x0004003D, 0x00000006, 0x00000049, 0x00000048, 0x00050051, 0x0000001A, 0x0000004C,
-+    0x00000043, 0x00000001, 0x00070041, 0x0000001D, 0x0000004D, 0x00000019, 0x00000044, 0x0000004C,
-+    0x0000004A, 0x0004003D, 0x00000006, 0x0000004E, 0x0000004D, 0x00050051, 0x0000001A, 0x00000050,
-+    0x00000043, 0x00000002, 0x00070041, 0x0000001D, 0x00000051, 0x00000019, 0x00000044, 0x00000050,
-+    0x0000001C, 0x0004003D, 0x00000006, 0x00000052, 0x00000051, 0x00060052, 0x00000007, 0x0000009D,
-+    0x00000049, 0x00000013, 0x00000000, 0x00060052, 0x00000007, 0x0000009F, 0x0000004E, 0x0000009D,
-+    0x00000001, 0x00060052, 0x00000007, 0x000000A1, 0x00000052, 0x0000009F, 0x00000002, 0x000200F9,
-+    0x00000035, 0x000200F8, 0x00000035, 0x000700F5, 0x00000007, 0x000000A8, 0x00000013, 0x00000024,
-+    0x000000A1, 0x00000034, 0x000300F7, 0x0000005D, 0x00000000, 0x000400FA, 0x0000005B, 0x0000005C,
-+    0x0000005D, 0x000200F8, 0x0000005C, 0x0008004F, 0x00000027, 0x00000061, 0x000000A8, 0x000000A8,
-+    0x00000000, 0x00000001, 0x00000002, 0x0008000C, 0x00000027, 0x00000064, 0x00000001, 0x0000002B,
-+    0x00000061, 0x0000008F, 0x00000091, 0x00050085, 0x00000027, 0x00000068, 0x00000064, 0x00000096,
-+    0x00050081, 0x00000027, 0x0000006C, 0x00000064, 0x00000093, 0x00050085, 0x00000027, 0x0000006F,
-+    0x0000006C, 0x00000098, 0x0007000C, 0x00000027, 0x00000072, 0x00000001, 0x0000001A, 0x0000006F,
-+    0x00000071, 0x000500BE, 0x00000076, 0x00000077, 0x00000064, 0x00000075, 0x000600A9, 0x00000027,
-+    0x00000078, 0x00000077, 0x00000072, 0x00000068, 0x00060041, 0x0000001D, 0x00000079, 0x00000019,
-+    0x0000001B, 0x0000004A, 0x0004003D, 0x00000006, 0x0000007A, 0x00000079, 0x0005008E, 0x00000027,
-+    0x0000007B, 0x00000078, 0x0000007A, 0x00050051, 0x00000006, 0x0000007D, 0x0000007B, 0x00000000,
-+    0x00060052, 0x00000007, 0x000000A3, 0x0000007D, 0x000000A8, 0x00000000, 0x00050051, 0x00000006,
-+    0x0000007F, 0x0000007B, 0x00000001, 0x00060052, 0x00000007, 0x000000A5, 0x0000007F, 0x000000A3,
-+    0x00000001, 0x00050051, 0x00000006, 0x00000081, 0x0000007B, 0x00000002, 0x00060052, 0x00000007,
-+    0x000000A7, 0x00000081, 0x000000A5, 0x00000002, 0x000200F9, 0x0000005D, 0x000200F8, 0x0000005D,
-+    0x000700F5, 0x00000007, 0x000000A9, 0x000000A8, 0x00000035, 0x000000A7, 0x0000005C, 0x00050051,
-+    0x00000006, 0x00000084, 0x000000A9, 0x00000000, 0x00050051, 0x00000006, 0x00000085, 0x000000A9,
-+    0x00000001, 0x00050051, 0x00000006, 0x00000086, 0x000000A9, 0x00000002, 0x00070050, 0x00000007,
-+    0x00000087, 0x00000084, 0x00000085, 0x00000086, 0x0000002A, 0x0003003E, 0x00000026, 0x00000087,
-+    0x000200F9, 0x00000088, 0x000200F8, 0x00000088, 0x000100FD, 0x00010038,
++    0x0008000F, 0x00000004, 0x00000004, 0x6E69616D, 0x00000000, 0x00000096, 0x000000EA, 0x000000F0,
++    0x00030010, 0x00000004, 0x00000007, 0x00030003, 0x00000002, 0x000001C2, 0x000A0004, 0x475F4C47,
++    0x4C474F4F, 0x70635F45, 0x74735F70, 0x5F656C79, 0x656E696C, 0x7269645F, 0x69746365, 0x00006576,
++    0x00080004, 0x475F4C47, 0x4C474F4F, 0x6E695F45, 0x64756C63, 0x69645F65, 0x74636572, 0x00657669,
++    0x00040005, 0x00000004, 0x6E69616D, 0x00000000, 0x00040005, 0x00000093, 0x6E656373, 0x00000065,
++    0x00050005, 0x00000096, 0x78655476, 0x726F6F43, 0x00000064, 0x00040005, 0x0000009E, 0x6D6D6147,
++    0x00000061, 0x00040006, 0x0000009E, 0x00000000, 0x0074756C, 0x00050006, 0x0000009E, 0x00000001,
++    0x61726170, 0x0000736D, 0x00040005, 0x000000A0, 0x6D6D6167, 0x00000061, 0x00060005, 0x000000D4,
++    0x656E696C, 0x754F7261, 0x74757074, 0x00000000, 0x00050005, 0x000000EA, 0x4374756F, 0x726F6C6F,
++    0x00000000, 0x00060005, 0x000000F0, 0x465F6C67, 0x43676172, 0x64726F6F, 0x00000000, 0x00040047,
++    0x00000093, 0x00000021, 0x00000000, 0x00040047, 0x00000093, 0x00000022, 0x00000000, 0x00040047,
++    0x00000096, 0x0000001E, 0x00000000, 0x00040047, 0x0000009D, 0x00000006, 0x00000010, 0x00030047,
++    0x0000009E, 0x00000002, 0x00050048, 0x0000009E, 0x00000000, 0x00000023, 0x00000000, 0x00050048,
++    0x0000009E, 0x00000001, 0x00000023, 0x00001000, 0x00040047, 0x000000A0, 0x00000021, 0x00000001,
++    0x00040047, 0x000000A0, 0x00000022, 0x00000000, 0x00040047, 0x000000D4, 0x00000001, 0x00000000,
++    0x00040047, 0x000000EA, 0x0000001E, 0x00000000, 0x00040047, 0x000000F0, 0x0000000B, 0x0000000F,
++    0x00020013, 0x00000002, 0x00030021, 0x00000003, 0x00000002, 0x00030016, 0x00000006, 0x00000020,
++    0x00040017, 0x00000007, 0x00000006, 0x00000003, 0x00040017, 0x0000000D, 0x00000006, 0x00000002,
++    0x0004002B, 0x00000006, 0x00000019, 0x00000000, 0x0004002B, 0x00000006, 0x00000021, 0x3D6147AE,
++    0x0004002B, 0x00000006, 0x00000027, 0x4019999A, 0x0006002C, 0x00000007, 0x00000028, 0x00000027,
++    0x00000027, 0x00000027, 0x0004002B, 0x00000006, 0x0000002A, 0x3D25AEE6, 0x0004002B, 0x00000006,
++    0x00000031, 0x4253EE82, 0x0004002B, 0x00000006, 0x00000033, 0x3D897143, 0x0004002B, 0x00000006,
++    0x00000034, 0x3BBF4590, 0x0005002C, 0x0000000D, 0x00000035, 0x00000033, 0x00000034, 0x00040015,
++    0x0000003F, 0x00000020, 0x00000000, 0x0004002B, 0x0000003F, 0x00000040, 0x00000000, 0x0004002B,
++    0x0000003F, 0x00000044, 0x00000001, 0x0004002B, 0x00000006, 0x00000048, 0x3F209D8C, 0x0004002B,
++    0x00000006, 0x00000049, 0x3D8D82BA, 0x0004002B, 0x00000006, 0x0000004A, 0x3C86466B, 0x0006002C,
++    0x00000007, 0x0000004B, 0x00000048, 0x00000049, 0x0000004A, 0x0004002B, 0x0000003F, 0x0000004E,
++    0x00000002, 0x0004002B, 0x00000006, 0x00000054, 0x3D3168F9, 0x0004002B, 0x00000006, 0x00000055,
++    0x3C3A27AF, 0x0004002B, 0x00000006, 0x00000056, 0x3F6545B7, 0x0006002C, 0x00000007, 0x00000057,
++    0x00000054, 0x00000055, 0x00000056, 0x0004002B, 0x00000006, 0x0000005C, 0x3C03126F, 0x0004002B,
++    0x00000006, 0x0000005E, 0x3F800000, 0x0004002B, 0x00000006, 0x00000064, 0x3E232000, 0x0006002C,
++    0x00000007, 0x00000065, 0x00000064, 0x00000064, 0x00000064, 0x0004002B, 0x00000006, 0x00000068,
++    0x3F560000, 0x0004002B, 0x00000006, 0x00000069, 0x4196D000, 0x0004002B, 0x00000006, 0x0000006E,
++    0x41958000, 0x0004002B, 0x00000006, 0x00000074, 0x429DB000, 0x0006002C, 0x00000007, 0x00000075,
++    0x00000074, 0x00000074, 0x00000074, 0x0004002B, 0x00000006, 0x0000007C, 0x3F000000, 0x0004002B,
++    0x00000006, 0x00000082, 0x358637BD, 0x00040017, 0x0000008D, 0x00000006, 0x00000004, 0x00090019,
++    0x00000090, 0x00000006, 0x00000001, 0x00000000, 0x00000000, 0x00000000, 0x00000001, 0x00000000,
++    0x0003001B, 0x00000091, 0x00000090, 0x00040020, 0x00000092, 0x00000000, 0x00000091, 0x0004003B,
++    0x00000092, 0x00000093, 0x00000000, 0x00040020, 0x00000095, 0x00000001, 0x0000000D, 0x0004003B,
++    0x00000095, 0x00000096, 0x00000001, 0x00020014, 0x00000099, 0x0004002B, 0x0000003F, 0x0000009C,
++    0x00000100, 0x0004001C, 0x0000009D, 0x0000008D, 0x0000009C, 0x0004001E, 0x0000009E, 0x0000009D,
++    0x0000008D, 0x00040020, 0x0000009F, 0x00000002, 0x0000009E, 0x0004003B, 0x0000009F, 0x000000A0,
++    0x00000002, 0x00040015, 0x000000A1, 0x00000020, 0x00000001, 0x0004002B, 0x000000A1, 0x000000A2,
++    0x00000001, 0x0004002B, 0x0000003F, 0x000000A3, 0x00000003, 0x00040020, 0x000000A4, 0x00000002,
++    0x00000006, 0x00040017, 0x000000B2, 0x000000A1, 0x00000003, 0x0004002B, 0x00000006, 0x000000B7,
++    0x437F0000, 0x0004002B, 0x000000A1, 0x000000BF, 0x00000000, 0x00030031, 0x00000099, 0x000000D4,
++    0x00040020, 0x000000E9, 0x00000003, 0x0000008D, 0x0004003B, 0x000000E9, 0x000000EA, 0x00000003,
++    0x00040020, 0x000000EF, 0x00000001, 0x0000008D, 0x0004003B, 0x000000EF, 0x000000F0, 0x00000001,
++    0x0006002C, 0x00000007, 0x00000155, 0x0000007C, 0x0000007C, 0x0000007C, 0x0006002C, 0x00000007,
++    0x00000156, 0x00000019, 0x00000019, 0x00000019, 0x0006002C, 0x00000007, 0x00000157, 0x000000B7,
++    0x000000B7, 0x000000B7, 0x0006002C, 0x00000007, 0x00000158, 0x0000005E, 0x0000005E, 0x0000005E,
++    0x0006002C, 0x00000007, 0x00000159, 0x00000068, 0x00000068, 0x00000068, 0x0006002C, 0x00000007,
++    0x0000015A, 0x00000082, 0x00000082, 0x00000082, 0x0006002C, 0x00000007, 0x0000015C, 0x00000021,
++    0x00000021, 0x00000021, 0x0006002C, 0x00000007, 0x0000015E, 0x0000002A, 0x0000002A, 0x0000002A,
++    0x0004002B, 0x00000006, 0x0000015F, 0x3D9E8391, 0x0006002C, 0x00000007, 0x00000160, 0x0000015F,
++    0x0000015F, 0x0000015F, 0x0004002B, 0x00000006, 0x00000161, 0x3F72A76F, 0x0006002C, 0x00000007,
++    0x00000162, 0x00000161, 0x00000161, 0x00000161, 0x0004002B, 0x00000006, 0x00000163, 0x3A802008,
++    0x0003002E, 0x00000007, 0x00000164, 0x00050036, 0x00000002, 0x00000004, 0x00000000, 0x00000003,
++    0x000200F8, 0x00000005, 0x0004003D, 0x00000091, 0x00000094, 0x00000093, 0x0004003D, 0x0000000D,
++    0x00000097, 0x00000096, 0x00050057, 0x0000008D, 0x00000098, 0x00000094, 0x00000097, 0x00060041,
++    0x000000A4, 0x000000A5, 0x000000A0, 0x000000A2, 0x000000A3, 0x0004003D, 0x00000006, 0x000000A6,
++    0x000000A5, 0x000500BA, 0x00000099, 0x000000A7, 0x000000A6, 0x0000007C, 0x00060041, 0x000000A4,
++    0x000000A8, 0x000000A0, 0x000000A2, 0x0000004E, 0x0004003D, 0x00000006, 0x000000A9, 0x000000A8,
++    0x000500BC, 0x00000099, 0x000000AA, 0x000000A9, 0x0000007C, 0x000300F7, 0x000000AC, 0x00000000,
++    0x000400FA, 0x000000AA, 0x000000AB, 0x000000AC, 0x000200F8, 0x000000AB, 0x00060041, 0x000000A4,
++    0x000000AD, 0x000000A0, 0x000000A2, 0x00000040, 0x0004003D, 0x00000006, 0x000000AE, 0x000000AD,
++    0x000500BA, 0x00000099, 0x000000AF, 0x000000AE, 0x0000007C, 0x000300F7, 0x000000B1, 0x00000000,
++    0x000400FA, 0x000000AF, 0x000000B0, 0x000000B1, 0x000200F8, 0x000000B0, 0x0008004F, 0x00000007,
++    0x000000B6, 0x00000098, 0x00000098, 0x00000000, 0x00000001, 0x00000002, 0x0005008E, 0x00000007,
++    0x000000B8, 0x000000B6, 0x000000B7, 0x00050081, 0x00000007, 0x000000BA, 0x000000B8, 0x00000155,
++    0x0008000C, 0x00000007, 0x000000BD, 0x00000001, 0x0000002B, 0x000000BA, 0x00000156, 0x00000157,
++    0x0004006E, 0x000000B2, 0x000000BE, 0x000000BD, 0x00050051, 0x000000A1, 0x000000C2, 0x000000BE,
++    0x00000000, 0x00070041, 0x000000A4, 0x000000C3, 0x000000A0, 0x000000BF, 0x000000C2, 0x00000040,
++    0x0004003D, 0x00000006, 0x000000C4, 0x000000C3, 0x00050051, 0x000000A1, 0x000000C6, 0x000000BE,
++    0x00000001, 0x00070041, 0x000000A4, 0x000000C7, 0x000000A0, 0x000000BF, 0x000000C6, 0x00000044,
++    0x0004003D, 0x00000006, 0x000000C8, 0x000000C7, 0x00050051, 0x000000A1, 0x000000CA, 0x000000BE,
++    0x00000002, 0x00070041, 0x000000A4, 0x000000CB, 0x000000A0, 0x000000BF, 0x000000CA, 0x0000004E,
++    0x0004003D, 0x00000006, 0x000000CC, 0x000000CB, 0x00060052, 0x0000008D, 0x00000169, 0x000000C4,
++    0x00000098, 0x00000000, 0x00060052, 0x0000008D, 0x0000016B, 0x000000C8, 0x00000169, 0x00000001,
++    0x00060052, 0x0000008D, 0x0000016D, 0x000000CC, 0x0000016B, 0x00000002, 0x000200F9, 0x000000B1,
++    0x000200F8, 0x000000B1, 0x000700F5, 0x0000008D, 0x00000178, 0x00000098, 0x000000AB, 0x0000016D,
++    0x000000B0, 0x000500A6, 0x00000099, 0x000000D6, 0x000000D4, 0x000000A7, 0x000300F7, 0x000000D8,
++    0x00000000, 0x000400FA, 0x000000D6, 0x000000D7, 0x000000D8, 0x000200F8, 0x000000D7, 0x0008004F,
++    0x00000007, 0x000000DA, 0x00000178, 0x00000178, 0x00000000, 0x00000001, 0x00000002, 0x0008000C,
++    0x00000007, 0x000000DD, 0x00000001, 0x0000002B, 0x000000DA, 0x00000156, 0x00000158, 0x0007000C,
++    0x00000007, 0x00000104, 0x00000001, 0x00000028, 0x000000DD, 0x00000156, 0x00050085, 0x00000007,
++    0x00000107, 0x00000104, 0x00000160, 0x00050081, 0x00000007, 0x0000010A, 0x00000104, 0x0000015C,
++    0x00050085, 0x00000007, 0x0000010C, 0x0000010A, 0x00000162, 0x0007000C, 0x00000007, 0x0000010D,
++    0x00000001, 0x0000001A, 0x0000010C, 0x00000028, 0x0007000C, 0x00000007, 0x00000110, 0x00000001,
++    0x00000030, 0x0000015E, 0x00000104, 0x0008000C, 0x00000007, 0x00000111, 0x00000001, 0x0000002E,
++    0x00000107, 0x0000010D, 0x00000110, 0x00060041, 0x000000A4, 0x000000E0, 0x000000A0, 0x000000A2,
++    0x00000044, 0x0004003D, 0x00000006, 0x000000E1, 0x000000E0, 0x0005008E, 0x00000007, 0x000000E2,
++    0x00000111, 0x000000E1, 0x00050051, 0x00000006, 0x000000E4, 0x000000E2, 0x00000000, 0x00060052,
++    0x0000008D, 0x0000016F, 0x000000E4, 0x00000178, 0x00000000, 0x00050051, 0x00000006, 0x000000E6,
++    0x000000E2, 0x00000001, 0x00060052, 0x0000008D, 0x00000171, 0x000000E6, 0x0000016F, 0x00000001,
++    0x00050051, 0x00000006, 0x000000E8, 0x000000E2, 0x00000002, 0x00060052, 0x0000008D, 0x00000173,
++    0x000000E8, 0x00000171, 0x00000002, 0x000200F9, 0x000000D8, 0x000200F8, 0x000000D8, 0x000700F5,
++    0x0000008D, 0x0000017A, 0x00000178, 0x000000B1, 0x00000173, 0x000000D7, 0x000200F9, 0x000000AC,
++    0x000200F8, 0x000000AC, 0x000700F5, 0x0000008D, 0x00000179, 0x00000098, 0x00000005, 0x0000017A,
++    0x000000D8, 0x000300F7, 0x000000EE, 0x00000000, 0x000400FA, 0x000000A7, 0x000000ED, 0x000000F8,
++    0x000200F8, 0x000000ED, 0x0004003D, 0x0000008D, 0x000000F5, 0x000000F0, 0x0007004F, 0x0000000D,
++    0x000000F6, 0x000000F5, 0x000000F5, 0x00000000, 0x00000001, 0x0008004F, 0x00000007, 0x0000011B,
++    0x00000179, 0x00000164, 0x00000001, 0x00000001, 0x00000001, 0x00050051, 0x00000006, 0x0000011D,
++    0x00000179, 0x00000000, 0x00050051, 0x00000006, 0x0000011F, 0x00000179, 0x00000001, 0x00050083,
++    0x00000006, 0x00000120, 0x0000011D, 0x0000011F, 0x0005008E, 0x00000007, 0x00000121, 0x0000004B,
++    0x00000120, 0x00050081, 0x00000007, 0x00000122, 0x0000011B, 0x00000121, 0x00050051, 0x00000006,
++    0x00000124, 0x00000179, 0x00000002, 0x00050083, 0x00000006, 0x00000127, 0x00000124, 0x0000011F,
++    0x0005008E, 0x00000007, 0x00000128, 0x00000057, 0x00000127, 0x00050081, 0x00000007, 0x00000129,
++    0x00000122, 0x00000128, 0x0005008E, 0x00000007, 0x0000012B, 0x00000129, 0x0000005C, 0x0008000C,
++    0x00000007, 0x0000012E, 0x00000001, 0x0000002B, 0x0000012B, 0x00000156, 0x00000158, 0x0007000C,
++    0x00000007, 0x00000130, 0x00000001, 0x0000001A, 0x0000012E, 0x00000065, 0x0005008E, 0x00000007,
++    0x00000132, 0x00000130, 0x00000069, 0x00050081, 0x00000007, 0x00000134, 0x00000159, 0x00000132,
++    0x0005008E, 0x00000007, 0x00000136, 0x00000130, 0x0000006E, 0x00050081, 0x00000007, 0x00000138,
++    0x00000158, 0x00000136, 0x00050088, 0x00000007, 0x00000139, 0x00000134, 0x00000138, 0x0007000C,
++    0x00000007, 0x0000013A, 0x00000001, 0x0000001A, 0x00000139, 0x00000075, 0x0006000C, 0x0000000D,
++    0x0000013C, 0x00000001, 0x00000008, 0x000000F6, 0x00050094, 0x00000006, 0x0000014D, 0x0000013C,
++    0x00000035, 0x0006000C, 0x00000006, 0x0000014E, 0x00000001, 0x0000000A, 0x0000014D, 0x00050085,
++    0x00000006, 0x0000014F, 0x00000031, 0x0000014E, 0x0006000C, 0x00000006, 0x00000150, 0x00000001,
++    0x0000000A, 0x0000014F, 0x00050083, 0x00000006, 0x0000013E, 0x00000150, 0x0000007C, 0x00050085,
++    0x00000006, 0x0000013F, 0x0000013E, 0x00000163, 0x0007000C, 0x00000007, 0x00000144, 0x00000001,
++    0x00000030, 0x0000015A, 0x0000012E, 0x0005008E, 0x00000007, 0x00000145, 0x00000144, 0x0000013F,
++    0x00050081, 0x00000007, 0x00000146, 0x0000013A, 0x00000145, 0x0008000C, 0x00000007, 0x00000149,
++    0x00000001, 0x0000002B, 0x00000146, 0x00000156, 0x00000158, 0x000200F9, 0x000000EE, 0x000200F8,
++    0x000000F8, 0x0008004F, 0x00000007, 0x000000FA, 0x00000179, 0x00000179, 0x00000000, 0x00000001,
++    0x00000002, 0x000200F9, 0x000000EE, 0x000200F8, 0x000000EE, 0x000700F5, 0x00000007, 0x00000154,
++    0x00000149, 0x000000ED, 0x000000FA, 0x000000F8, 0x00050051, 0x00000006, 0x000000FC, 0x00000154,
++    0x00000000, 0x00050051, 0x00000006, 0x000000FD, 0x00000154, 0x00000001, 0x00050051, 0x00000006,
++    0x000000FE, 0x00000154, 0x00000002, 0x00070050, 0x0000008D, 0x000000FF, 0x000000FC, 0x000000FD,
++    0x000000FE, 0x0000005E, 0x0003003E, 0x000000EA, 0x000000FF, 0x000100FD, 0x00010038,
  };
 diff --git a/Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Context.cpp b/Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Context.cpp
 index 91ad9ae..5efbd3d 100644
@@ -1957,14 +2019,15 @@ index 616cc32..45bf483 100644
              // fillModeNonSolid: the engine's wireframe (GxMasterEnable_PolygonFill off) is a LINE
              // polygon mode, legal only with the feature; without it such a draw stays filled.
 diff --git a/Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Context/Swapchain.cpp b/Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Context/Swapchain.cpp
-index ddefe61..327382e 100644
+index ddefe61..0696ff2 100644
 --- a/Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Context/Swapchain.cpp
 +++ b/Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Context/Swapchain.cpp
-@@ -1,13 +1,98 @@
+@@ -1,13 +1,100 @@
  // The swapchain: its format, its present mode, its images, its rebuild.
  #include "Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Context/Internal.hpp"
  
 +#ifdef WOWDECOMP_NORTHLIGHT
++#include "vulkan_hdr_surface.h"
 +#include <dxgi1_6.h>
 +#include <wrl/client.h>
 +#include <cwchar>
@@ -1977,6 +2040,7 @@ index ddefe61..327382e 100644
  {
 +#ifdef WOWDECOMP_NORTHLIGHT
 +    static bool hdrOutputEnabled = true;
++    static bool preferHdr10 = false;
 +    static float hdrSdrWhiteNits = 0.0f;
 +    static float hdrPeakNits = 0.0f;
 +
@@ -2061,7 +2125,7 @@ index ddefe61..327382e 100644
       *
       * B8G8R8A8 first because it is what the engine already produces. The engine's back buffer is a
       * CGxFormat colour format of Fmt_ArgbX888 or Fmt_Argb8888, and a D3D A8R8G8B8 is blue-green-red-alpha
-@@ -46,8 +131,24 @@ namespace gxvk::vk::context::detail
+@@ -46,8 +133,24 @@ namespace gxvk::vk::context::detail
                  return f;
              }
  
@@ -2088,7 +2152,7 @@ index ddefe61..327382e 100644
      }
  
      /**
-@@ -166,7 +267,27 @@ namespace gxvk::vk::context::detail
+@@ -166,7 +269,31 @@ namespace gxvk::vk::context::detail
          }
  
          const char* formatWhy = "";
@@ -2100,14 +2164,18 @@ index ddefe61..327382e 100644
 +        const HMONITOR monitor = MonitorFromWindow(win.hwnd, MONITOR_DEFAULTTONEAREST);
 +        float measuredPeak = 0.0f;
 +        if (hdrOutputEnabled && g.scRgb && MonitorUsesHdr(monitor, measuredPeak))
-+            for (const auto& candidate : formats)
-+                if (candidate.format == VK_FORMAT_R16G16B16A16_SFLOAT
-+                    && candidate.colorSpace == VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT)
-+                {
-+                    format = candidate;
-+                    formatWhy = "Northlight scRGB presentation";
-+                    break;
-+                }
++        {
++            const auto candidate = NorthlightVulkanHdr::select(formats.data(), formatCount, preferHdr10, [&](VkFormat value) {
++                VkFormatProperties props = {};
++                g.iapi.GetPhysicalDeviceFormatProperties(g.physical, value, &props);
++                return (props.optimalTilingFeatures & VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT) != 0;
++            });
++            if (candidate.format != VK_FORMAT_UNDEFINED)
++            {
++                format = candidate;
++                formatWhy = NorthlightVulkanHdr::hdr10(format) ? "Northlight HDR10 presentation" : "Northlight scRGB presentation";
++            }
++        }
 +#endif
 +        if (format.format == VK_FORMAT_UNDEFINED)
 +        {
@@ -2117,15 +2185,15 @@ index ddefe61..327382e 100644
  
          // --- usage, transform, alpha ---
          if ((caps.supportedUsageFlags & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) == 0)
-@@ -223,6 +344,18 @@ namespace gxvk::vk::context::detail
+@@ -223,6 +350,18 @@ namespace gxvk::vk::context::detail
          info.oldSwapchain     = VK_NULL_HANDLE;
  
          r = g.dapi.CreateSwapchainKHR(g.device, &info, nullptr, &g.swapchain);
 +#ifdef WOWDECOMP_NORTHLIGHT
-+        if (r == VK_ERROR_FORMAT_NOT_SUPPORTED && format.colorSpace == VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT
++        if (r == VK_ERROR_FORMAT_NOT_SUPPORTED && (NorthlightVulkanHdr::scRgb(format) || NorthlightVulkanHdr::hdr10(format))
 +            && sdrFormat.format != VK_FORMAT_UNDEFINED)
 +        {
-+            Write(Warn, "vulkan: scRGB surface lost format support; retrying with SDR");
++            Write(Warn, "vulkan: HDR surface lost format support, retrying with SDR");
 +            format = sdrFormat;
 +            formatWhy = sdrWhy;
 +            info.imageFormat = format.format;
@@ -2136,24 +2204,25 @@ index ddefe61..327382e 100644
          if (r != VK_SUCCESS)
          {
              Write(Warn, "vulkan: vkCreateSwapchainKHR failed: %s; the next rebuild retries", ResultName(r));
-@@ -244,6 +377,16 @@ namespace gxvk::vk::context::detail
+@@ -244,6 +383,17 @@ namespace gxvk::vk::context::detail
          g.zeroSizeLogged = false;
          ++g.swapGen;
  
 +#ifdef WOWDECOMP_NORTHLIGHT
-+        const bool scRgb = format.colorSpace == VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT;
-+        const float sdrWhiteScale = scRgb ? MonitorSdrWhiteScale(monitor) : 1.0f;
-+        present::SetSdrWhiteScale(sdrWhiteScale);
-+        hdrSdrWhiteNits = scRgb ? 80.0f * sdrWhiteScale : 0.0f;
-+        hdrPeakNits = scRgb ? measuredPeak : 0.0f;
-+        if (scRgb)
++        const bool pq = NorthlightVulkanHdr::hdr10(format);
++        const bool hdr = pq || NorthlightVulkanHdr::scRgb(format);
++        const float sdrWhiteScale = hdr ? MonitorSdrWhiteScale(monitor) : 1.0f;
++        present::SetSdrWhiteScale(sdrWhiteScale, pq);
++        hdrSdrWhiteNits = hdr ? 80.0f * sdrWhiteScale : 0.0f;
++        hdrPeakNits = hdr ? measuredPeak : 0.0f;
++        if (hdr)
 +            Write(Debug, "vulkan: present: SDR reference white %.1f nits (scRGB multiplier %.3f)",
 +                  hdrSdrWhiteNits, sdrWhiteScale);
 +#endif
          Write(Debug,
                "vulkan: swapchain created %ux%u, %s / %s, %s, %u image(s) (asked %u, surface allows %u..%u), sharing %s; "
                "extent from %s (client rect %ux%u); format chosen because %s; present mode chosen because %s",
-@@ -263,6 +406,10 @@ namespace gxvk::vk::context::detail
+@@ -263,6 +413,10 @@ namespace gxvk::vk::context::detail
  
          g.dapi.DestroySwapchainKHR(g.device, g.swapchain, nullptr);
          g.swapchain = VK_NULL_HANDLE;
@@ -2164,12 +2233,22 @@ index ddefe61..327382e 100644
          g.extent    = VkExtent2D{ 0, 0 };
          g.imageCount = 0;
          g.usage      = 0;
-@@ -278,3 +425,23 @@ namespace gxvk::vk::context::detail
+@@ -278,3 +432,33 @@ namespace gxvk::vk::context::detail
          g.hwnd    = nullptr;
      }
  }
 +
 +#ifdef WOWDECOMP_NORTHLIGHT
++void GxSetVulkanHdrColorSpace(bool hdr10)
++{
++    namespace vk = gxvk::vk;
++    auto& preference = vk::context::detail::preferHdr10;
++    if (preference == hdr10) return;
++    preference = hdr10;
++    if (vk::context::detail::hdrOutputEnabled && vk::context::detail::g.swapchain != VK_NULL_HANDLE)
++        vk::frame::RequestRebuild();
++}
++
 +void GxSetVulkanHdrOutputEnabled(bool enabled)
 +{
 +    namespace vk = gxvk::vk;
@@ -2189,10 +2268,10 @@ index ddefe61..327382e 100644
 +}
 +#endif
 diff --git a/Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Effects.cpp b/Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Effects.cpp
-index 6a98b13..c966c76 100644
+index 6a98b13..c5d3bf2 100644
 --- a/Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Effects.cpp
 +++ b/Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Effects.cpp
-@@ -15,6 +15,7 @@
+@@ -15,22 +15,36 @@
  // like every other target and go to GENERAL for the dispatch only; the barriers around it order it
  // after everything recorded before and before everything after.
  #include "Engine/Source/Gx/GxEffects.h"
@@ -2200,7 +2279,13 @@ index 6a98b13..c966c76 100644
  
  #include "Engine/Source/Gx/CGxDeviceVulkan/CGxDeviceVulkan.h"
  
-@@ -27,10 +28,22 @@
+ #include "Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Context.hpp"
+ #include "Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Effects.hpp"
+ #include "Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Frame.hpp"
++#include "Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Present.hpp"
+ #include "Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Log.hpp"
+ #include "Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Manifest.hpp"
+ #include "Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Md5.hpp"
  #include "Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Memory.hpp"
  #include "Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Pipelines.hpp"
  #include "Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Texture.hpp"
@@ -2224,7 +2309,7 @@ index 6a98b13..c966c76 100644
  #include <cstring>
  #include <vector>
  
-@@ -49,8 +62,10 @@ struct GxEffects::Texture
+@@ -49,8 +63,10 @@ struct GxEffects::Texture
      texture::Image    image;
      VkImage           raw     = VK_NULL_HANDLE;
      VkImageView       rawView = VK_NULL_HANDLE;
@@ -2235,7 +2320,7 @@ index 6a98b13..c966c76 100644
      uint64_t          lastUsed = 0;
  
      VkImageView View() const { return raw != VK_NULL_HANDLE ? rawView : image.view; }
-@@ -91,6 +106,9 @@ namespace
+@@ -91,6 +107,9 @@ namespace
      {
          const GxEffects::Program* program = nullptr;
          const GxEffects::Program* vertex  = nullptr;   ///< null: the full-screen triangle
@@ -2245,7 +2330,7 @@ index 6a98b13..c966c76 100644
          VkFormat           format    = VK_FORMAT_UNDEFINED;
          GxEffects::Blend   blend     = GxEffects::Blend::Opaque;
          uint32_t           writeMask = 0;
-@@ -114,6 +132,7 @@ namespace
+@@ -114,6 +133,7 @@ namespace
          VkDescriptorPool pool     = VK_NULL_HANDLE;
          memory::Buffer   uniforms;
          VkDeviceSize     cursor   = 0;
@@ -2253,7 +2338,7 @@ index 6a98b13..c966c76 100644
          uint64_t         serial   = 0;
      };
 
-@@ -123,11 +142,13 @@ namespace
+@@ -123,11 +143,13 @@ namespace
          bool                  failed = false;
          VkDevice              device = VK_NULL_HANDLE;
          const loader::Device* dapi   = nullptr;
@@ -2268,7 +2353,7 @@ index 6a98b13..c966c76 100644
          SlotState             slots[frame::kFramesInFlight];
          std::vector<PassPair>      passes;
          std::vector<PipelineEntry> pipelines;
-@@ -156,6 +177,7 @@ namespace
+@@ -156,6 +178,7 @@ namespace
          {
          case GxEffects::Format::BGRA8:   return VK_FORMAT_B8G8R8A8_UNORM;
          case GxEffects::Format::RGBA16F: return VK_FORMAT_R16G16B16A16_SFLOAT;
@@ -2276,7 +2361,7 @@ index 6a98b13..c966c76 100644
          case GxEffects::Format::RGBA32F: return VK_FORMAT_R32G32B32A32_SFLOAT;
          case GxEffects::Format::R32F:    return VK_FORMAT_R32_SFLOAT;
          case GxEffects::Format::RG16F:   return VK_FORMAT_R16G16_SFLOAT;
-@@ -171,7 +193,7 @@ namespace
+@@ -171,7 +194,7 @@ namespace
          switch (f)
          {
          case GxEffects::Format::BGRA8:   return 4;
@@ -2285,7 +2370,7 @@ index 6a98b13..c966c76 100644
          case GxEffects::Format::RGBA32F: return 16;
          case GxEffects::Format::R32F:    return 4;
          case GxEffects::Format::RG16F:   return 4;
-@@ -256,7 +278,7 @@ namespace
+@@ -256,7 +279,7 @@ namespace
          pl.pPushConstantRanges    = &push;
          if (!Check(s.dapi->CreatePipelineLayout(s.device, &pl, nullptr, &s.layout), "vkCreatePipelineLayout")) return false;
  
@@ -2294,7 +2379,7 @@ index 6a98b13..c966c76 100644
          {
              VkSamplerCreateInfo si = {};
              si.sType        = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
-@@ -264,7 +286,7 @@ namespace
+@@ -264,7 +287,7 @@ namespace
              si.minFilter    = si.magFilter;
              si.mipmapMode   = (i & 4) ? VK_SAMPLER_MIPMAP_MODE_LINEAR : VK_SAMPLER_MIPMAP_MODE_NEAREST;
              si.addressModeU = (i & 2) ? VK_SAMPLER_ADDRESS_MODE_REPEAT : VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
@@ -2303,7 +2388,7 @@ index 6a98b13..c966c76 100644
              si.addressModeW = si.addressModeU;
              si.maxLod       = (i & 4) ? VK_LOD_CLAMP_NONE : 0.0f;
              si.borderColor  = VK_BORDER_COLOR_FLOAT_TRANSPARENT_BLACK;
-@@ -306,6 +328,7 @@ namespace
+@@ -306,6 +329,7 @@ namespace
          {
              s.dapi->ResetDescriptorPool(s.device, slot.pool, 0);
              slot.cursor = 0;
@@ -2311,7 +2396,7 @@ index 6a98b13..c966c76 100644
              slot.serial = serial;
          }
          return &slot;
-@@ -338,7 +361,7 @@ namespace
+@@ -338,7 +362,7 @@ namespace
              VkSubpassDependency dep[2] = {};
              dep[0].srcSubpass    = VK_SUBPASS_EXTERNAL;
              dep[0].dstSubpass    = 0;
@@ -2320,7 +2405,7 @@ index 6a98b13..c966c76 100644
              dep[0].srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
              dep[0].dstStageMask  = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
              dep[0].dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT;
-@@ -346,7 +369,7 @@ namespace
+@@ -346,7 +370,7 @@ namespace
              dep[1].dstSubpass    = VK_SUBPASS_EXTERNAL;
              dep[1].srcStageMask  = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
              dep[1].srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
@@ -2329,7 +2414,7 @@ index 6a98b13..c966c76 100644
              dep[1].dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
              VkRenderPassCreateInfo info = {};
              info.sType           = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
-@@ -393,22 +416,35 @@ namespace
+@@ -393,22 +417,35 @@ namespace
              a.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
              a.dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
              break;
@@ -2370,7 +2455,7 @@ index 6a98b13..c966c76 100644
  
          VkPipelineShaderStageCreateInfo stages[2] = {};
          stages[0].sType  = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-@@ -424,7 +460,7 @@ namespace
+@@ -424,7 +461,7 @@ namespace
          vertex.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
          VkPipelineInputAssemblyStateCreateInfo assembly = {};
          assembly.sType    = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
@@ -2379,7 +2464,7 @@ index 6a98b13..c966c76 100644
          VkPipelineViewportStateCreateInfo viewport = {};
          viewport.sType         = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
          viewport.viewportCount = 1;
-@@ -437,6 +473,11 @@ namespace
+@@ -437,6 +474,11 @@ namespace
          VkPipelineMultisampleStateCreateInfo multisample = {};
          multisample.sType                = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
          multisample.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
@@ -2391,7 +2476,7 @@ index 6a98b13..c966c76 100644
          VkPipelineColorBlendAttachmentState attachment;
          BlendState(blend, mask, attachment);
          VkPipelineColorBlendStateCreateInfo colour = {};
-@@ -459,16 +500,20 @@ namespace
+@@ -459,16 +501,20 @@ namespace
          info.pRasterizationState = &raster;
          info.pMultisampleState   = &multisample;
          info.pColorBlendState    = &colour;
@@ -2414,7 +2499,7 @@ index 6a98b13..c966c76 100644
          s.pipelines.push_back(e);
          return e.pipeline;
      }
-@@ -483,7 +528,7 @@ namespace
+@@ -483,7 +529,7 @@ namespace
          info.stage.module = program->module;
          info.stage.pName  = "main";
          info.layout       = s.layout;
@@ -2423,7 +2508,7 @@ index 6a98b13..c966c76 100644
          return program->compute;
      }
 
-@@ -604,18 +649,37 @@ namespace
+@@ -604,18 +650,37 @@ namespace
              return Create(width, height, format, target, false);
          }
  
@@ -2462,7 +2547,7 @@ index 6a98b13..c966c76 100644
              t->target  = target && format != GxEffects::Format::Depth;
              t->storage = storage && t->target;
              VkCommandBuffer cmd = frame::PrePass();
-@@ -642,14 +706,25 @@ namespace
+@@ -642,14 +707,25 @@ namespace
              }
              else if (ok)
              {
@@ -2490,7 +2575,7 @@ index 6a98b13..c966c76 100644
                      ok = t->fb != VK_NULL_HANDLE;
                  }
              }
-@@ -754,7 +829,9 @@ namespace
+@@ -754,7 +830,9 @@ namespace
          void Destroy(GxEffects::Texture* t) override
          {
              if (!t) return;
@@ -2501,7 +2586,7 @@ index 6a98b13..c966c76 100644
              if (t->raw != VK_NULL_HANDLE) frame::RetireRaw(VK_NULL_HANDLE, t->rawView, t->raw, t->rawBlock, t->lastUsed);
              if (t->image.handle != VK_NULL_HANDLE) frame::RetireImage(t->image, t->lastUsed);
              for (size_t i = 0; i < s.textures.size(); ++i)
-@@ -775,8 +852,14 @@ namespace
+@@ -775,8 +853,14 @@ namespace
  
          bool Upload(GxEffects::Texture* t, const void* texels) override
          {
@@ -2518,7 +2603,7 @@ index 6a98b13..c966c76 100644
              VkBuffer buffer = VK_NULL_HANDLE;
              VkDeviceSize offset = 0;
              void* mapped = nullptr;
-@@ -784,13 +867,40 @@ namespace
+@@ -784,13 +868,40 @@ namespace
              if (!cmd || !frame::Stage(bytes, buffer, offset, mapped)) return false;
              std::memcpy(mapped, texels, static_cast<size_t>(bytes));
              texture::RegionCopy region;
@@ -2560,7 +2645,7 @@ index 6a98b13..c966c76 100644
          GxEffects::Program* CreateProgram(const uint32_t* spirv, size_t bytes, const char* name) override
          {
              if (!Init() || !spirv || bytes < 20 || spirv[0] != 0x07230203u) return nullptr;
-@@ -820,6 +930,7 @@ namespace
+@@ -820,6 +931,7 @@ namespace
                  if (!s.blank) return VK_NULL_HANDLE;
              }
 
@@ -2568,7 +2653,7 @@ index 6a98b13..c966c76 100644
              SlotState* slot = OpenSlot();
              VkDescriptorSet set = VK_NULL_HANDLE;
              VkDescriptorSetAllocateInfo ai = {};
-@@ -834,18 +945,27 @@ namespace
+@@ -834,18 +946,27 @@ namespace
                  return VK_NULL_HANDLE;
              }
              const VkDeviceSize constantBytes = VkDeviceSize(GxEffects::kMaxConstantRows) * 16;
@@ -2606,7 +2691,7 @@ index 6a98b13..c966c76 100644
 
              const uint64_t serial = frame::Serial();
              VkDescriptorImageInfo images[GxEffects::kMaxTextures] = {};
-@@ -853,20 +973,32 @@ namespace
+@@ -853,20 +974,32 @@ namespace
              {
                  GxEffects::Texture* t = textures[i].texture ? textures[i].texture : s.blank;
                  t->lastUsed          = serial;
@@ -2642,7 +2727,7 @@ index 6a98b13..c966c76 100644
                  }
              }
              VkDescriptorBufferInfo buffer = { slot->uniforms.handle, at, constantBytes };
-@@ -888,10 +1020,33 @@ namespace
+@@ -888,10 +1021,33 @@ namespace
              return set;
          }
  
@@ -2676,7 +2761,7 @@ index 6a98b13..c966c76 100644
              VkCommandBuffer cmd = frame::Outside();
              if (!cmd) return false;
  
-@@ -912,24 +1067,66 @@ namespace
+@@ -912,24 +1068,66 @@ namespace
                  extent = image->extent;
              }
              for (const GxEffects::Binding& b : pass.textures)
@@ -2756,7 +2841,7 @@ index 6a98b13..c966c76 100644
  
              VkViewport vp = {};
              vp.x        = static_cast<float>(pass.x);
-@@ -946,11 +1143,22 @@ namespace
+@@ -946,11 +1144,22 @@ namespace
              s.dapi->CmdSetScissor(cmd, 0, 1, &scissor);
              s.dapi->CmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
              s.dapi->CmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, s.layout, 0, 1, &set, 0, nullptr);
@@ -2781,7 +2866,7 @@ index 6a98b13..c966c76 100644
              return true;
          }
  
-@@ -1061,6 +1269,13 @@ namespace
+@@ -1061,6 +1270,13 @@ namespace
              return width && height;
          }
  
@@ -2795,7 +2880,7 @@ index 6a98b13..c966c76 100644
          bool CopyColor(GxEffects::Texture* dst, int32_t x, int32_t y, uint32_t width, uint32_t height, bool linear) override
          {
              uint32_t targetW, targetH;
-@@ -1079,6 +1294,19 @@ namespace
+@@ -1079,6 +1295,19 @@ namespace
              return frame::CopyFromTarget(dst->image, src, rect, linear);
          }
  
@@ -2815,7 +2900,7 @@ index 6a98b13..c966c76 100644
          bool CopyDepth(GxEffects::Texture* dst) override
          {
              const VkExtent2D extent = frame::Extent();
-@@ -1087,6 +1315,26 @@ namespace
+@@ -1087,6 +1316,26 @@ namespace
              return frame::CopyTargetDepth(dst->raw);
          }
  
@@ -2842,7 +2927,7 @@ index 6a98b13..c966c76 100644
          bool Read(GxEffects::Texture* t, uint32_t x, uint32_t y, uint32_t width, uint32_t height, void* out) override
          {
              // frame::ReadImage moves four bytes a texel.
-@@ -1138,22 +1386,118 @@ namespace
+@@ -1138,22 +1387,118 @@ namespace
      };
  
      VulkanEffects g_device;
@@ -2961,7 +3046,7 @@ index 6a98b13..c966c76 100644
              if (t->rawView != VK_NULL_HANDLE) s.dapi->DestroyImageView(s.device, t->rawView, nullptr);
              if (t->raw != VK_NULL_HANDLE) s.dapi->DestroyImage(s.device, t->raw, nullptr);
              memory::Free(t->rawBlock);
-@@ -1208,6 +1552,977 @@ namespace
+@@ -1208,6 +1553,978 @@ namespace
          uint32_t            key     = 0;
      };
      DrawOverride g_drawOverride[pipelines::kTextureStages];
@@ -3595,6 +3680,7 @@ index 6a98b13..c966c76 100644
 +        draw.centreAndRange[slot][3] = source.range;
 +        draw.bank[slot] = source.bank;
 +        draw.strength[slot] = source.strength;
++        draw.innerSquared[slot] = source.innerSquared;
 +        g_pointShadowMapped[family] = true;
 +    }
 +    if (!g_pointShadowMapped[family] || kind == NativeLightKind::Terrain) return;
@@ -3939,7 +4025,7 @@ index 6a98b13..c966c76 100644
  }
  
  void GxEffects::SetDrawTexture(uint32_t stage, Texture* texture, bool linear, bool wrap, bool mips)
-@@ -1235,3 +2550,140 @@ GxEffects::Device* GxEffects::Get()
+@@ -1235,3 +2552,142 @@ GxEffects::Device* GxEffects::Get()
  {
      return context::Live() && !s.failed && !frame::Failed() ? &g_device : nullptr;
  }
@@ -4045,6 +4131,8 @@ index 6a98b13..c966c76 100644
 +        manifest::HasMaterialRelief(ReliefKind::Model), displacement(ReliefKind::Walls),
 +        displacement(ReliefKind::Terrain), displacement(ReliefKind::Model), displacement(ReliefKind::Grass),
 +        manifest::HasSpellFog(), manifest::HasCanopy()};
++    host.hdr10Supported = true;
++    host.hdr10Active = gxvk::vk::present::Hdr10();
 +    host.nativeModelLights = manifest::HasNativeLights(GxEffects::NativeLightKind::Model) ||
 +                             manifest::HasNativeLights(GxEffects::NativeLightKind::Building);
 +    host.nativeTerrainLights = manifest::HasNativeLights(GxEffects::NativeLightKind::Terrain);
@@ -4168,7 +4256,7 @@ index a076256..b5daa90 100644
 +#endif
  }
 diff --git a/Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Frame.cpp b/Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Frame.cpp
-index 853b43e..1d1743b 100644
+index 853b43e..6e15d51 100644
 --- a/Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Frame.cpp
 +++ b/Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Frame.cpp
 @@ -4,19 +4,84 @@
@@ -4532,8 +4620,8 @@ index 853b43e..1d1743b 100644
      const texture::Image* Scene() { return s.scene.handle != VK_NULL_HANDLE ? &s.scene : nullptr; }
 +    bool SetHdrPresentImage(const texture::Image* image)
 +    {
-+        if (!s.open || !image || s.format != VK_FORMAT_R16G16B16A16_SFLOAT ||
-+            image->format != s.format || image->extent.width != s.extent.width ||
++        if (!s.open || !image || (s.format != VK_FORMAT_R16G16B16A16_SFLOAT && !present::Hdr10()) ||
++            image->format != VK_FORMAT_R16G16B16A16_SFLOAT || image->extent.width != s.extent.width ||
 +            image->extent.height != s.extent.height || image->layout != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) return false;
 +        s.hdrPresent = image;
 +        return true;
@@ -4993,7 +5081,7 @@ index 193f45a..044aa61 100644
          uint64_t passResumes     = 0;   ///< passes begun with the target's contents kept
          uint64_t targetPasses    = 0;   ///< passes on a render-target texture
 diff --git a/Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Frame/Images.cpp b/Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Frame/Images.cpp
-index fa06f66..57be428 100644
+index fa06f66..2f8e584 100644
 --- a/Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Frame/Images.cpp
 +++ b/Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Frame/Images.cpp
 @@ -8,6 +8,20 @@ namespace gxvk::vk::frame::detail
@@ -5002,7 +5090,7 @@ index fa06f66..57be428 100644
  
 +    static bool SupportsHdrScene(const context::Handles& h)
 +    {
-+        if (h.format != kHdrSceneFormat) return false;
++        if (h.format != kHdrSceneFormat && !present::Hdr10()) return false;
 +        VkFormatProperties hdr = {}, sdr = {};
 +        h.iapi->GetPhysicalDeviceFormatProperties(h.physical, kHdrSceneFormat, &hdr);
 +        h.iapi->GetPhysicalDeviceFormatProperties(h.physical, kSdrSceneFormat, &sdr);
@@ -5054,7 +5142,7 @@ index fa06f66..57be428 100644
              DropImageObjects();
              return false;
          }
-+        if (h.format == kHdrSceneFormat)
++        if (h.format == kHdrSceneFormat || present::Hdr10())
 +            Write(Info, "vulkan: frame: HDR world colour %s", hdrScene ? "RGBA16F" : "BGRA8 fallback");
          if (!present::Rebuild(h.format, h.extent, s.views, count, s.scene.view) && !s.loggedNoPresent)
          {
@@ -6448,7 +6536,7 @@ index 5498b41..2b3400a 100644
          if (r != VK_SUCCESS)
          {
 diff --git a/Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Pipelines/Internal.hpp b/Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Pipelines/Internal.hpp
-index d7aa630..ce1dd30 100644
+index d7aa630..32e9480 100644
 --- a/Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Pipelines/Internal.hpp
 +++ b/Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Pipelines/Internal.hpp
 @@ -103,6 +103,10 @@ namespace gxvk::vk::pipelines::detail
@@ -6458,7 +6546,7 @@ index d7aa630..ce1dd30 100644
 +    constexpr uint32_t kNativeLightBytes = sizeof(GxEffects::NativeLightBank);
 +    static_assert(kNativeLightBytes == 16 * 16);
 +    constexpr uint32_t kNativePointShadowBytes = sizeof(GxEffects::NativePointShadowBank);
-+    static_assert(kNativePointShadowBytes == 31 * 16);
++    static_assert(kNativePointShadowBytes == 33 * 16);
  
      /// The constant stream a vertex without a colour or a texcoord reads at stride 0: 16 bytes of
      /// D3DCOLOR white at 0 (opaque white), 16 zero bytes at 16 (a zero texcoord).
@@ -6907,7 +6995,7 @@ index b1b32c7..97f0df6 100644
          s.stats.regsBytes += bytes;
          return true;
 diff --git a/Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Present.cpp b/Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Present.cpp
-index a40a1a4..891812f 100644
+index a40a1a4..05d0b2f 100644
 --- a/Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Present.cpp
 +++ b/Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Present.cpp
 @@ -37,6 +37,8 @@ namespace
@@ -6919,15 +7007,16 @@ index a40a1a4..891812f 100644
      };
  
      struct State
-@@ -73,6 +75,7 @@ namespace
+@@ -73,6 +75,8 @@ namespace
          float    lut[kGammaBytes / sizeof(float)] = {};
          uint32_t gammaGen = 0;
          bool     applies  = false;
 +        float    sdrWhiteScale = 1.0f;
++        bool     hdr10 = false;
  
          bool loggedNoRecord = false;
      };
-@@ -155,6 +158,11 @@ namespace
+@@ -155,6 +159,11 @@ namespace
          stages[1].stage  = VK_SHADER_STAGE_FRAGMENT_BIT;
          stages[1].module = s.frag;
          stages[1].pName  = "main";
@@ -6939,7 +7028,7 @@ index a40a1a4..891812f 100644
  
          VkPipelineVertexInputStateCreateInfo vertexInput = {};
          vertexInput.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
-@@ -241,6 +249,7 @@ namespace
+@@ -241,6 +250,7 @@ namespace
              writes[i].descriptorCount = 1;
              writes[i].descriptorType  = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
              writes[i].pImageInfo      = &image;
@@ -6947,20 +7036,22 @@ index a40a1a4..891812f 100644
          }
          s.dapi->UpdateDescriptorSets(s.device, kSlots, writes, 0, nullptr);
      }
-@@ -448,10 +457,12 @@ namespace gxvk::vk::present
+@@ -448,10 +458,14 @@ namespace gxvk::vk::present
          std::memcpy(lut, s.lut, sizeof lut);
          const uint32_t gen     = s.gammaGen;
          const bool     applies = s.applies;
 +        const float    sdrWhiteScale = s.sdrWhiteScale;
++        const bool     hdr10 = s.hdr10;
          s = State();
          std::memcpy(s.lut, lut, sizeof lut);
          s.gammaGen = gen;
          s.applies  = applies;
 +        s.sdrWhiteScale = sdrWhiteScale;
++        s.hdr10 = hdr10;
      }
  
      bool Rebuild(VkFormat format, VkExtent2D extent, const VkImageView* views, uint32_t count, VkImageView scene)
-@@ -485,7 +496,7 @@ namespace gxvk::vk::present
+@@ -485,7 +499,7 @@ namespace gxvk::vk::present
          s.scene   = VK_NULL_HANDLE;
      }
  
@@ -6969,7 +7060,7 @@ index a40a1a4..891812f 100644
      {
          if (!s.ready || !cmd || image >= s.fbCount || slotIndex >= kSlots || s.pipeline == VK_NULL_HANDLE)
          {
-@@ -498,19 +509,34 @@ namespace gxvk::vk::present
+@@ -498,19 +512,34 @@ namespace gxvk::vk::present
          }
          const loader::Device& d    = *s.dapi;
          Slot&                 slot = s.slots[slotIndex];
@@ -6998,30 +7089,34 @@ index a40a1a4..891812f 100644
              dst[kLutEntries * 4 + 0] = s.applies ? 1.0f : 0.0f;
 -            dst[kLutEntries * 4 + 1] = 0.0f;
 -            dst[kLutEntries * 4 + 2] = 0.0f;
+-            dst[kLutEntries * 4 + 3] = 0.0f;
 +            dst[kLutEntries * 4 + 1] = s.sdrWhiteScale;
 +            dst[kLutEntries * 4 + 2] = hdr ? 1.0f : 0.0f;
-             dst[kLutEntries * 4 + 3] = 0.0f;
++            dst[kLutEntries * 4 + 3] = s.hdr10 ? 1.0f : 0.0f;
              memory::FlushHost(slot.gamma.block);
              slot.gammaGen = s.gammaGen;
 +            slot.linear = bool(hdr);
          }
  
          VkRenderPassBeginInfo begin = {};
-@@ -547,5 +573,12 @@ namespace gxvk::vk::present
+@@ -547,5 +576,15 @@ namespace gxvk::vk::present
          ++s.gammaGen;
      }
  
-+    void SetSdrWhiteScale(float scale)
++    bool Hdr10() { return s.hdr10; }
++
++    void SetSdrWhiteScale(float scale, bool hdr10)
 +    {
-+        if (s.sdrWhiteScale == scale) return;
++        if (s.sdrWhiteScale == scale && s.hdr10 == hdr10) return;
 +        s.sdrWhiteScale = scale;
++        s.hdr10 = hdr10;
 +        ++s.gammaGen;
 +    }
 +
      bool Ready() { return s.ready && s.fbCount != 0; }
  }
 diff --git a/Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Present.hpp b/Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Present.hpp
-index 9dc932e..323c209 100644
+index 9dc932e..c6606bc 100644
 --- a/Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Present.hpp
 +++ b/Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Present.hpp
 @@ -43,7 +43,7 @@ namespace gxvk::vk::present
@@ -7033,12 +7128,13 @@ index 9dc932e..323c209 100644
  
      /**
       * The gamma ramp, as the engine's CGxGammaRamp holds it (three 256-entry tables of 16-bit
-@@ -51,6 +51,9 @@ namespace gxvk::vk::present
+@@ -51,6 +51,10 @@ namespace gxvk::vk::present
       */
      void SetGamma(const uint16_t* red, const uint16_t* green, const uint16_t* blue, bool apply);
  
 +    /// Maps SDR reference white into the units of the scRGB swapchain.
-+    void SetSdrWhiteScale(float scale);
++    void SetSdrWhiteScale(float scale, bool hdr10);
++    bool Hdr10();
 +
      /// Whether Init() succeeded and a Rebuild() stands: Record() will draw.
      bool Ready();
@@ -7399,7 +7495,7 @@ index 5cb93da..2f4b53b 100644
      return GxApi_Vulkan;
  #else
 diff --git a/Engine/Source/Gx/GxEffects.h b/Engine/Source/Gx/GxEffects.h
-index 99cfc3f..3d5fda5 100644
+index 99cfc3f..660383d 100644
 --- a/Engine/Source/Gx/GxEffects.h
 +++ b/Engine/Source/Gx/GxEffects.h
 @@ -3,8 +3,13 @@
@@ -7531,7 +7627,7 @@ index 99cfc3f..3d5fda5 100644
  
      // Blocks until the frame so far has run, then reads a rectangle of a BGRA8 or float target, as its texels
      // lie. For tests and rare probes only.
-@@ -167,6 +209,167 @@ class Device {
+@@ -167,6 +209,169 @@ class Device {
  // the stage; the texture must not be a target of the draw. mips: filter between its mip levels (trilinear).
  void SetDrawTexture(uint32_t stage, Texture* texture, bool linear = false, bool wrap = false, bool mips = false);
  
@@ -7626,6 +7722,8 @@ index 99cfc3f..3d5fda5 100644
 +};
 +bool ModelReliefEnabled();
 +float ModelReliefMinPixels();
++// Only set during a protected CM2 batch submission on the render thread.
++inline thread_local unsigned questMarkerTone = 0;
 +void SetModelReliefDraw(uint32_t layers, float viewDepth = 0.0f, float viewRadius = 0.0f);
 +#endif
 +enum class ModelReceiver { None, Lit, Unlit };
@@ -7699,7 +7797,7 @@ index 99cfc3f..3d5fda5 100644
  // While on, the engine's draws write depth whatever their own state says (Lumenveil turns it on through the liquid
  // pass, which the client draws without depth writes, so the water surface is in the depth the passes read).
  void ForceDepthWrite(bool on);
-@@ -174,6 +377,7 @@ bool DepthWriteForced();
+@@ -174,6 +379,7 @@ bool DepthWriteForced();
  
  // The active backend's device, or null when it has none (or it is not up yet).
  Device* Get();
@@ -7769,7 +7867,7 @@ index 3386371..e031f75 100644
  
  #endif
 diff --git a/Engine/Source/Model2/CM2SceneRender.cpp b/Engine/Source/Model2/CM2SceneRender.cpp
-index f6cc7d4..d16a706 100644
+index f6cc7d4..8df474b 100644
 --- a/Engine/Source/Model2/CM2SceneRender.cpp
 +++ b/Engine/Source/Model2/CM2SceneRender.cpp
 @@ -1,3 +1,4 @@
@@ -7777,18 +7875,20 @@ index f6cc7d4..d16a706 100644
  #include <cmath>
  #include <cstdint>
  #include "Engine/Source/Model2/CM2SceneRender.h"
-@@ -7,6 +8,10 @@
+@@ -7,6 +8,12 @@
  #include "Engine/Source/Gx/CGxBuf.h"
  #include "Engine/Source/Gx/CGxDevice/CGxDevice.h"
  #include "Engine/Source/Gx/Gx.h"
 +#ifdef WOWDECOMP_NORTHLIGHT
 +#include "Engine/Source/Gx/GxEffects.h"
++#include "quest_marker_material.h"
++#include <array>
 +#include "Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Log.hpp"
 +#endif
  #include "Engine/Source/Model2/M2Cache.h"
  #include "Engine/Source/Model2/M2Light.h"
  #include "Engine/Source/Model2/M2Model.h"
-@@ -449,6 +454,157 @@ void CM2SceneRender::SetupMaterial() {
+@@ -449,6 +456,231 @@ void CM2SceneRender::SetupMaterial() {
      CShaderEffect::SetEmissive(color);
  }
  
@@ -7827,6 +7927,52 @@ index f6cc7d4..d16a706 100644
 +namespace {
 +const CM2Model* outlandPlanetModel = nullptr;
 +const CM2Model* zoneSkyboxModel = nullptr;
++
++// Retain indices only, within the world's current frame. The engine owns
++// the sorted elements, animated pose, material and textures through names.
++struct ProtectedMarkers {
++    CM2Scene* scene = nullptr;
++    uint32_t frame = 0;
++    struct Pass {
++        std::array<uint32_t, 1024> indices;
++        uint32_t count = 0;
++    };
++    Pass passes[3];
++    M2PASS order[3]{};
++    unsigned count = 0;
++    bool replay = false;
++};
++ProtectedMarkers markers;
++
++NorthlightQuestMarker::Tone MarkerTone(const M2Element& element) {
++    using namespace NorthlightQuestMarker;
++    if (element.m_type != 0 || !element.m_batch || !element.m_skinSection || !element.m_model ||
++        !element.m_model->m_shared || !element.m_model->m_attachParent) return None;
++    const auto& shared = *element.m_model->m_shared;
++    if (shared.m_fileName[0] != 'I' && shared.m_fileName[0] != 'i') return None;
++    const auto& batch = *element.m_batch;
++    const auto* data = shared.m_data;
++    if (!data || batch.m_textureCount != 1 || batch.m_textureComboIndex >= data->m_textureCombos.m_count ||
++        batch.m_materialIndex >= data->m_materials.m_count) return None;
++    const auto index = data->m_textureCombos[batch.m_textureComboIndex];
++    if (index >= data->m_textures.m_count) return None;
++    const auto& texture = data->m_textures[index];
++    if (texture.m_type || texture.m_filename.m_count < 2) return None;
++    return authoredTone(shared.m_fileName, {texture.m_filename.Data(), texture.m_filename.m_count},
++        M2ProcessedIndexStart(element.m_skinSection), element.m_skinSection->m_indexCount,
++        data->m_materials[batch.m_materialIndex].m_blendMode);
++}
++
++bool DeferQuestMarker(CM2Scene* scene, M2PASS pass, M2Element* elements, uint32_t index) {
++    if (!scene || markers.scene != scene || markers.replay || markers.frame != scene->m_frameStamp ||
++        elements != scene->m_elements.m_data || index >= scene->m_elements.m_count ||
++        unsigned(pass) >= 3 || !CShaderEffect::s_enableShaders || !MarkerTone(elements[index])) return false;
++    auto& batch = markers.passes[pass];
++    if (batch.count == batch.indices.size()) return false;
++    if (!batch.count) markers.order[markers.count++] = pass;
++    batch.indices[batch.count++] = index;
++    return true;
++}
 +
 +bool IsAuthoredSkyboxMaterial(const M2Data& model, const M2Batch& batch, unsigned indices) {
 +    if (!batch.m_textureCount || batch.m_textureComboIndex >= model.m_textureCombos.m_count) return false;
@@ -7939,6 +8085,34 @@ index f6cc7d4..d16a706 100644
 +
 +}
 +
++void CM2Scene::BeginQuestMarkers(CM2Scene* scene) {
++    markers.scene = scene;
++    markers.frame = scene ? scene->m_frameStamp : 0;
++    markers.count = 0;
++    markers.replay = false;
++    for (auto& pass : markers.passes) pass.count = 0;
++}
++
++bool CM2Scene::HasQuestMarkers(CM2Scene* scene) {
++    return scene && markers.scene == scene && markers.frame == scene->m_frameStamp && markers.count;
++}
++
++void CM2Scene::DrawQuestMarkers(CM2Scene* scene) {
++    if (!HasQuestMarkers(scene)) return;
++    markers.replay = true;
++    for (unsigned i = 0; i < markers.count; ++i) {
++        const auto pass = markers.order[i];
++        auto& batch = markers.passes[pass];
++        auto end = batch.indices.begin() + batch.count;
++        end = std::remove_if(batch.indices.begin(), end, [&](uint32_t index) {
++            return index >= scene->m_elements.m_count || !MarkerTone(scene->m_elements.m_data[index]);
++        });
++        CM2SceneRender render(scene);
++        render.Draw(pass, scene->m_elements.m_data, batch.indices.data(), uint32_t(end - batch.indices.begin()));
++    }
++    BeginQuestMarkers(nullptr);
++}
++
 +void GxEffects::SetOutlandPlanetModel(const CM2Model* model) { outlandPlanetModel = model; }
 +void GxEffects::SetZoneSkyboxModel(const CM2Model* model) { zoneSkyboxModel = model; }
 +#endif
@@ -7946,7 +8120,7 @@ index f6cc7d4..d16a706 100644
  // VERIFY: aeedaf63 manual
  // OFFSET: 0x008203B0
  void CM2SceneRender::DrawBatch() {
-@@ -504,13 +660,47 @@ void CM2SceneRender::DrawBatch() {
+@@ -504,13 +736,52 @@ void CM2SceneRender::DrawBatch() {
      batch.m_start = M2ProcessedIndexStart(this->m_curSkinSection);
      batch.m_count = this->m_curSkinSection->m_indexCount;
  
@@ -7957,9 +8131,11 @@ index f6cc7d4..d16a706 100644
 +    const auto submit = [&] {
 +#ifdef WOWDECOMP_NORTHLIGHT
 +        if (authoredSky) GxEffects::TrackNativeSkyboxDraw(true);
++        if (markers.replay) GxEffects::questMarkerTone = MarkerTone(*element);
 +#endif
 +        g_theGxDevicePtr->Draw(&batch, 1);
 +#ifdef WOWDECOMP_NORTHLIGHT
++        if (markers.replay) GxEffects::questMarkerTone = 0;
 +        if (authoredSky) GxEffects::TrackNativeSkyboxDraw(false);
 +#endif
 +    };
@@ -7992,10 +8168,13 @@ index f6cc7d4..d16a706 100644
 +        receiver.Finish();
 +        if (aurora) GxEffects::SetAuroraMaterial(false);
 +#endif
++#ifdef WOWDECOMP_NORTHLIGHT
++        if (markers.replay) return;
++#endif
          this->DrawRetailGlow(batch);
      } else if (sharedVertices) {
          CGxMatrixStack& world = g_theGxDevicePtr->m_xforms[GxXform_World];
-@@ -522,7 +712,7 @@ void CM2SceneRender::DrawBatch() {
+@@ -522,7 +793,7 @@ void CM2SceneRender::DrawBatch() {
          batch.m_maxIndex = this->m_curSkinSection->m_vertexCount + this->m_curSkinSection->m_vertexStart - 1;
          // Not in the original binary: the unit outline re-draws a recorded unit's batch into its mask first.
          CUnitOutline::StampBatch(batch, this->m_curModel);
@@ -8004,7 +8183,7 @@ index f6cc7d4..d16a706 100644
  
          CGxMatrixStack& restore = g_theGxDevicePtr->m_xforms[GxXform_World];
          restore.m_dirty = 1;
-@@ -533,7 +723,7 @@ void CM2SceneRender::DrawBatch() {
+@@ -533,7 +804,7 @@ void CM2SceneRender::DrawBatch() {
          batch.m_maxIndex = this->m_curSkinSection->m_vertexCount - 1;
          // Not in the original binary: the unit outline re-draws a recorded unit's batch into its mask first.
          CUnitOutline::StampBatch(batch, this->m_curModel);
@@ -8013,7 +8192,7 @@ index f6cc7d4..d16a706 100644
      }
  }
  
-@@ -658,6 +848,9 @@ void CM2SceneRender::DrawBatchProj() {
+@@ -658,6 +929,9 @@ void CM2SceneRender::DrawBatchProj() {
      this->SetupBillboardView(*reinterpret_cast<const C3Vector*>(&this->m_scene->m_viewInv.d0));
      CShaderEffect::SetTexMtx_TexGen(GxTexGen_EyeLinear, texMatrix, 0);
      CShaderEffect::SetTexMtx_TexGen(GxTexGen_EyeLinear, depthMatrix, 1);
@@ -8023,7 +8202,7 @@ index f6cc7d4..d16a706 100644
      this->m_scene->m_projectTextureCallback(box, imColor, this->m_curLocalLighting, this->m_scene->m_projectTextureParam, (this->m_curModel->m_fFlags >> 2) & 1);
      g_theGxDevicePtr->XformSetView(s_identity);
 
-@@ -737,6 +930,13 @@ void CM2SceneRender::DrawBatchDoodad(M2Element* elements, uint32_t* indices) {
+@@ -737,6 +1011,13 @@ void CM2SceneRender::DrawBatchDoodad(M2Element* elements, uint32_t* indices) {
              batch.m_count = instances * this->m_curSkinSection->m_indexCount;
              batch.m_maxIndex = static_cast<uint16_t>(instances * this->m_curShared->m_skinData->m_vertices.m_count - 1);
              CUnitOutline::StampBatch(batch, this->m_curModel);
@@ -8037,7 +8216,7 @@ index f6cc7d4..d16a706 100644
              g_theGxDevicePtr->Draw(&batch, 1);
          }
      } else {
-@@ -792,6 +992,9 @@ void CM2SceneRender::DrawRibbon() {
+@@ -792,6 +1073,9 @@ void CM2SceneRender::DrawRibbon() {
      this->SetupMaterial();
      this->SetupBillboardView(C3Vector(0.0f, 0.0f, 0.0f));
      CShaderEffect::SetTexMtx_Identity(0);
@@ -8047,7 +8226,7 @@ index f6cc7d4..d16a706 100644
      this->m_curModel->m_ribbonEmitters[this->m_curElement->m_index]->Render(static_cast<const C44Matrix*>(this->m_curModel->m_frameOfReference));
      g_theGxDevicePtr->XformSetView(s_identity);
 
-@@ -811,6 +1014,9 @@ void CM2SceneRender::RenderBatchedParticle(CParticleEmitter2* emitter, CGxBuf* b
+@@ -811,6 +1095,9 @@ void CM2SceneRender::RenderBatchedParticle(CParticleEmitter2* emitter, CGxBuf* b
      effect->SetCurrent();
      this->SetupLighting();
      this->SetupMaterial();
@@ -8057,7 +8236,7 @@ index f6cc7d4..d16a706 100644
      CParticleEmitter2::RenderParticleVertices(buf, format, vertexCount, indexCount);
  }
 
-@@ -972,6 +1178,9 @@ uint32_t CM2SceneRender::DrawParticle(uint32_t index, M2Element* elements, uint3
+@@ -972,6 +1259,9 @@ uint32_t CM2SceneRender::DrawParticle(uint32_t index, M2Element* elements, uint3
      this->SetupLighting();
      this->SetupMaterial();
      this->SetupBillboardView(*reinterpret_cast<const C3Vector*>(&this->m_scene->m_viewInv.d0));
@@ -8067,6 +8246,16 @@ index f6cc7d4..d16a706 100644
      emitter->Render(static_cast<const C44Matrix*>(this->m_curModel->m_frameOfReference), nullptr, 1);
      g_theGxDevicePtr->XformSetView(s_identity);
 
+@@ -1060,6 +1350,9 @@ void CM2SceneRender::Draw(M2PASS pass, M2Element* elements, uint32_t* indices, u
+             continue;
+         }
+
++#ifdef WOWDECOMP_NORTHLIGHT
++        if (markers.scene && DeferQuestMarker(this->m_scene, pass, elements, indices[i])) continue;
++#endif
+         this->m_curElement = element;
+         this->m_curType = element->m_type;
+         this->m_curModel = element->m_model;
 diff --git a/Engine/Source/Model2/M2Light.cpp b/Engine/Source/Model2/M2Light.cpp
 index 05712e0..c113274 100644
 --- a/Engine/Source/Model2/M2Light.cpp
@@ -8662,15 +8851,18 @@ index 3791359..ad89ab0 100644
          }
  
 diff --git a/Engine/Source/Model2/M2Scene.h b/Engine/Source/Model2/M2Scene.h
-index f29a267..18cd940 100644
+index f29a267..431532d 100644
 --- a/Engine/Source/Model2/M2Scene.h
 +++ b/Engine/Source/Model2/M2Scene.h
-@@ -87,6 +87,9 @@ class CM2Scene {
+@@ -87,6 +87,12 @@ class CM2Scene {
      /* 0144 */ uint32_t m_passMask;
  
      static uint32_t s_optFlags;
 +#ifdef WOWDECOMP_NORTHLIGHT
 +    static bool s_keepOffscreenPointLights;
++    static void BeginQuestMarkers(CM2Scene* scene);
++    static bool HasQuestMarkers(CM2Scene* scene);
++    static void DrawQuestMarkers(CM2Scene* scene);
 +#endif
  
      static void AnimateThread(void* param);
@@ -8897,7 +9089,7 @@ index edaf1e9..c889658 100644
      s_edgeFailed = false;
      return true;
 diff --git a/Tools/VulkanShaders/bls/emitter.py b/Tools/VulkanShaders/bls/emitter.py
-index 4cad735..30ed6b9 100644
+index 4cad735..c8ebf0a 100644
 --- a/Tools/VulkanShaders/bls/emitter.py
 +++ b/Tools/VulkanShaders/bls/emitter.py
 @@ -26,6 +26,7 @@ companion pixel module -- the fixed-function stage D3D runs after them -- is gen
@@ -9218,7 +9410,7 @@ index 4cad735..30ed6b9 100644
          P('} regs;')
 +        if self.light_last_row:
 +            P('layout(std140, set = 1, binding = 1) uniform NativeLights { vec4 c[%d]; } nlLights;' %
-+              (31 if point_shadow else 16))
++              (33 if point_shadow else 16))
 +            if point_shadow:
 +                if native_lighting.kind == 'terrain':
 +                    P('#define NL_TERRAIN_POINT_SHADOW')
@@ -9281,7 +9473,7 @@ index 4cad735..30ed6b9 100644
          L.append('flag %s' % f)
      if companion:
 diff --git a/Tools/VulkanShaders/bls/translate.py b/Tools/VulkanShaders/bls/translate.py
-index adf32cc..e3af361 100644
+index adf32cc..7f6d656 100644
 --- a/Tools/VulkanShaders/bls/translate.py
 +++ b/Tools/VulkanShaders/bls/translate.py
 @@ -13,14 +13,16 @@ import argparse
@@ -9550,7 +9742,7 @@ index adf32cc..e3af361 100644
      ap.add_argument('--no-compile', action='store_true', help='emit GLSL only')
      args = ap.parse_args(argv)
  
-@@ -80,6 +306,54 @@ def main(argv):
+@@ -80,6 +306,61 @@ def main(argv):
          print('no glslang.exe found (--glslang PATH or $GLSLANG)', file=sys.stderr)
          return 2
  
@@ -9567,7 +9759,7 @@ index adf32cc..e3af361 100644
 +    relief_source = read_material(args.material_relief) if args.material_relief else None
 +    forward = read_material(args.material_relief.with_name("HdrForwardEmission.glsl")) if relief_source else None
 +
-+    def forward_pixel(glsl, output="oC0"):
++    def forward_pixel(glsl, output="oC0", *, marker_model=False):
 +        if not forward:
 +            return glsl
 +        # The draw supplies the actual blend mode and emissive classification.
@@ -9575,6 +9767,13 @@ index adf32cc..e3af361 100644
 +        marker = f"    if (regs.misc.x > 0.0 && {output}.a < regs.misc.x) discard;\n"
 +        assert glsl.count(marker) == 1
 +        glsl = glsl.replace("void main()\n{\n", forward + "\nvoid main()\n{\n", 1)
++        if marker_model:
++            # Bits 6..7 are scoped to a verified late M2 icon draw. Neutralize
++            # distance fog while retaining the original alpha test and coverage.
++            glsl = glsl.replace("vec4(fog0, 0.0, 0.0, 0.0)",
++                                "vec4((int(regs.misc.y) & 192) != 0 ? 1.0 : fog0, 0.0, 0.0, 0.0)")
++            glsl = glsl.replace(marker, marker +
++                "    if ((int(regs.misc.y) & 192) != 0) oC0.rgb = questMarkerColour(oC0.rgb, float((int(regs.misc.y) >> 6) & 3));\n")
 +        return glsl.replace(marker, marker +
 +            f"    if ((int(regs.misc.y) & 8) != 0) {output}.rgb = nlHdrEmission({output}.rgb);\n")
 +
@@ -9605,7 +9804,7 @@ index adf32cc..e3af361 100644
      only = set(args.names.split(',')) if args.names else None
      out = args.out
      scratch = None
-@@ -120,7 +394,15 @@ def main(argv):
+@@ -120,7 +401,15 @@ def main(argv):
      for kind in ('vertex', 'pixel'):
          os.makedirs(os.path.join(out, kind), exist_ok=True)
  
@@ -9622,7 +9821,7 @@ index adf32cc..e3af361 100644
          """Writes <kind>/<md5>.glsl, compiles it to .spv and keeps the .spvasm; returns (status, log)."""
          kind_dir = os.path.join(out, kind)
          glsl_path = os.path.join(kind_dir, md5 + '.glsl')
-@@ -129,7 +411,13 @@ def main(argv):
+@@ -129,7 +418,13 @@ def main(argv):
              f.write(glsl)
          if args.no_compile:
              return 'emitted', ''
@@ -9637,7 +9836,7 @@ index adf32cc..e3af361 100644
          if not ok:
              for p in (glsl_path if not args.print else None, spv_path):
                  if p and os.path.exists(p):
-@@ -142,18 +430,21 @@ def main(argv):
+@@ -142,18 +437,22 @@ def main(argv):
      results = []          # (rec, status, reason, em)
      blocks = []
      index_lines = []
@@ -9653,7 +9852,8 @@ index adf32cc..e3af361 100644
          except Refused as e:
              results.append((rec, 'refused', str(e), em))
              continue
-+        program = forward_pixel(glsl) if rec.kind == "pixel" else glsl
++        marker_model = rec.kind == "pixel" and any(n.startswith("Combiners_") for n in rec.names)
++        program = forward_pixel(glsl, marker_model=marker_model) if rec.kind == "pixel" else glsl
          if args.print:
 -            print(glsl)
 -        status, log = write_module(rec.kind, md5, glsl)
@@ -9662,7 +9862,7 @@ index adf32cc..e3af361 100644
          if status == 'failed':
              results.append((rec, 'failed', log, em))
              continue
-@@ -163,16 +454,121 @@ def main(argv):
+@@ -163,16 +462,121 @@ def main(argv):
          comp_md5 = None
          if rec.kind == 'vertex' and em.flags:
              ctext, meta = companion_module(em, rec)
@@ -9785,7 +9985,7 @@ index adf32cc..e3af361 100644
          for n in rec.names:
              if ':' in n:
                  extra = (' '.join('s%d:%s' % kv for kv in sorted(em.samplers.items())) or '-') \
-@@ -185,7 +581,8 @@ def main(argv):
+@@ -185,7 +589,8 @@ def main(argv):
          if cstatus == 'failed':
              print('FAILED companion %s: %s' % (' = '.join(cnames), clog), file=sys.stderr)
              continue
@@ -9976,7 +10176,7 @@ index 2b6c68a..3f49da5 100644
  }
  
 diff --git a/WoW/Source/Game/GameClient/PlayerName.cpp b/WoW/Source/Game/GameClient/PlayerName.cpp
-index 2d96967..557735b 100644
+index 2d96967..dce2e25 100644
 --- a/WoW/Source/Game/GameClient/PlayerName.cpp
 +++ b/WoW/Source/Game/GameClient/PlayerName.cpp
 @@ -1,5 +1,8 @@
@@ -9988,13 +10188,14 @@ index 2d96967..557735b 100644
  #include "Engine/Source/Base/CDataAllocator.h"
  #include "Engine/Source/Base/Handle.h"
  #include "Engine/Source/Base/Status.h"
-@@ -31,6 +34,65 @@
+@@ -31,6 +34,75 @@
  #include "Engine/Source/Tempest/CWFrustum.h"
  #include "WoW/Source/WorldClient/World.h"
  #include "Engine/Source/Os/TimeManager.h"
 +#ifdef WOWDECOMP_NORTHLIGHT
 +#include "Engine/Source/ShaderEffect/ShaderEffect.h"
 +#include "WoW/Source/WorldClient/Northlight/VulkanEffects.h"
++#include "Engine/Source/Model2/M2Scene.h"
 +#endif
 +
 +#ifdef WOWDECOMP_NORTHLIGHT
@@ -10008,13 +10209,18 @@ index 2d96967..557735b 100644
 +
 +void PlayerNameBeginProtected() {
 +    protectedNames.clear();
++    CM2Scene::BeginQuestMarkers(nullptr);
 +    g_theGxDevicePtr->DeviceGetRenderTarget(GxBuffers_Color, protectedNameTarget);
 +    collectProtectedNames = true;
 +}
 +
 +void PlayerNameFinishProtected() {
 +    collectProtectedNames = false;
-+    if (protectedNames.empty()) return;
++    const bool icons = CM2Scene::HasQuestMarkers(World::s_m2Scene);
++    if (protectedNames.empty() && !icons) {
++        CM2Scene::BeginQuestMarkers(nullptr);
++        return;
++    }
 +    CGxTex* target = nullptr;
 +    g_theGxDevicePtr->DeviceGetRenderTarget(GxBuffers_Color, target);
 +    if (target == protectedNameTarget) {
@@ -10023,19 +10229,22 @@ index 2d96967..557735b 100644
 +        GxXformView(view);
 +        GxXformProjection(projection);
 +        GxXformViewport(viewport[0], viewport[1], viewport[2], viewport[3], viewport[4], viewport[5]);
-+        GxXformSetView(protectedNameView);
-+        GxXformSetProjection(protectedNameProjection);
-+        const auto& vp = protectedNameViewport;
-+        GxXformSetViewport(vp[0], vp[1], vp[2], vp[3], vp[4], vp[5]);
++        if (!protectedNames.empty()) {
++            GxXformSetView(protectedNameView);
++            GxXformSetProjection(protectedNameProjection);
++            const auto& vp = protectedNameViewport;
++            GxXformSetViewport(vp[0], vp[1], vp[2], vp[3], vp[4], vp[5]);
++        }
 +        GxXformPush(GxXform_World, C44Matrix{});
 +        g_theGxDevicePtr->RsPush();
++        const bool nameMask = NorthlightVulkan::BeginNameMask();
++        if (icons) CM2Scene::DrawQuestMarkers(World::s_m2Scene);
 +        GxRsSet(GxRs_DepthFunc, 0);
 +        GxRsSet(GxRs_PolygonOffset, 0);
 +        GxRsSet(GxRs_ColorWrite, 15);
 +        g_theGxDevicePtr->RsSet(GxRs_VertexShader, nullptr);
 +        g_theGxDevicePtr->RsSet(GxRs_PixelShader, nullptr);
 +        g_theGxDevicePtr->RsSet(GxRs_Texture1, nullptr);
-+        const bool nameMask = NorthlightVulkan::BeginNameMask();
 +        for (const auto& guid : protectedNames) {
 +            auto* object = ClntObjMgrObjectPtr(guid, TYPEMASK_OBJECT, __FILE__, __LINE__);
 +            if (object && object->m_nameDesc) object->m_nameDesc->Render();
@@ -10048,13 +10257,14 @@ index 2d96967..557735b 100644
 +        GxXformSetViewport(viewport[0], viewport[1], viewport[2], viewport[3], viewport[4], viewport[5]);
 +        CShaderEffect::UpdateProjMatrix();
 +    }
++    CM2Scene::BeginQuestMarkers(nullptr);
 +    protectedNames.clear();
 +}
 +#endif
  
  // STATIC: 0x00D380A0
  uint32_t s_nameMask;
-@@ -487,9 +549,24 @@ void PLAYERNAMEDESC::RenderIfVisible(CM2Model* model, const CM2Lighting* lightin
+@@ -487,9 +559,24 @@ void PLAYERNAMEDESC::RenderIfVisible(CM2Model* model, const CM2Lighting* lightin
  
      CGObject_C* object = ClntObjMgrObjectPtr(desc->m_guid, TYPEMASK_OBJECT, __FILE__, __LINE__);
  
@@ -10592,7 +10802,7 @@ index ab4f9a7..84708eb 100644
  
  }  // namespace Visuals
 diff --git a/WoW/Source/Ui/WorldFrame.cpp b/WoW/Source/Ui/WorldFrame.cpp
-index c2e877f..9182776 100644
+index c2e877f..bea9fca 100644
 --- a/WoW/Source/Ui/WorldFrame.cpp
 +++ b/WoW/Source/Ui/WorldFrame.cpp
 @@ -1,6 +1,14 @@
@@ -10749,7 +10959,17 @@ index c2e877f..9182776 100644
      CWorld::Render(this->m_camera->m_position, this->m_elapsedSec);
      CMap::RenderFootprints();
      ClntObjMgrEnumVisibleObjects(UnitPostAnimateProc, this);
-@@ -1785,28 +1918,74 @@ void CGWorldFrame::OnWorldRender() {
+@@ -1769,6 +1902,9 @@ void CGWorldFrame::OnWorldRender() {
+
+     scene->SetFloat18(-CWorld::s_unk_CD7758);
+     scene->m_passMask = CWorld::m_M2PassMask;
++#ifdef WOWDECOMP_NORTHLIGHT
++    if (protectedNames.active) CM2Scene::BeginQuestMarkers(scene);
++#endif
+     // Not in the original binary: Lumenveil takes the world's camera and viewport as the opaque models leave them.
+     Lumenveil::OpaqueBegin();
+     scene->Draw(M2PASS_0);
+@@ -1785,28 +1921,74 @@ void CGWorldFrame::OnWorldRender() {
      GxuFlushDrawList(GxuCat_0, *World::GetCamPos());
      HD::ContactShadowPrepare();  // not in the original binary: the contact shadows' mask, from the depth without the grass
      CWorldScene::RenderDetailDoodads();
@@ -10761,6 +10981,10 @@ index c2e877f..9182776 100644
      HD::ContactShadowRenderOpaque();
      HD::GIRenderOpaque();
      HD::Frame::Close();
+-
+-    if (World::SceneCamLiquidStatus(nullptr)) {
+-        CWorldScene::RenderBarriers(this->m_elapsedSec);
+-        scene->Draw(M2PASS_1);
 +    float liquidDepth = 0.0f;
 +    const auto liquidId = World::SceneCamLiquidStatus(&liquidDepth);
 +    const bool cameraSubmerged = liquidId != 0;
@@ -10775,10 +10999,7 @@ index c2e877f..9182776 100644
 +        authoredReceivers.finish();
 +    }
 +#endif
- 
--    if (World::SceneCamLiquidStatus(nullptr)) {
--        CWorldScene::RenderBarriers(this->m_elapsedSec);
--        scene->Draw(M2PASS_1);
++
 +    bool lateRain = false;
 +#ifdef WOWDECOMP_NORTHLIGHT
 +    lateRain = !cameraSubmerged && NorthlightVulkan::UseNorthlightRain() && World::s_weather && World::s_weather->m_rain;
@@ -10831,7 +11052,7 @@ index c2e877f..9182776 100644
      }
  
      if (s_spellShadowStyle < 2) {
-@@ -1823,6 +2002,11 @@ void CGWorldFrame::OnWorldRender() {
+@@ -1823,6 +2005,11 @@ void CGWorldFrame::OnWorldRender() {
      CWorldScene::RenderParticulate();
      GxuSortDrawList(GxuCat_1, GxuSort_B2F, *World::GetCamPos());
      GxuFlushDrawList(GxuCat_1, *World::GetCamPos());
@@ -10843,7 +11064,7 @@ index c2e877f..9182776 100644
      DayNight::RenderGlares();
      PlayerNameUpdateLate();
      // Not in the original binary: Azeroth Remastered's bloom and sun rays, then colour grading, over the finished
-@@ -1830,6 +2014,21 @@ void CGWorldFrame::OnWorldRender() {
+@@ -1830,6 +2017,21 @@ void CGWorldFrame::OnWorldRender() {
      HD::Bloom::World();
      HD::Grade::World();
      HD::Frame::Close();
@@ -10865,7 +11086,7 @@ index c2e877f..9182776 100644
  
      if (CWorld::enables & 0x20000000) {
          GxMasterEnableSet(GxMasterEnable_PolygonFill, 1);
-@@ -1847,6 +2046,14 @@ void CGWorldFrame::OnWorldRender() {
+@@ -1847,6 +2049,14 @@ void CGWorldFrame::OnWorldRender() {
      // Not in the original binary: Lumenveil's passes go onto the finished world, before the full-screen effects,
      // where the stock-client mod hooked the call to FFX::Finish.
      Lumenveil::WorldDone();
@@ -10880,7 +11101,7 @@ index c2e877f..9182776 100644
      FFX::Finish();
      CVehiclePassenger_C::PostRenderUpdateAll();
  }
-@@ -2173,6 +2380,10 @@ void CGWorldFrame::RenderWorld(void* param) {
+@@ -2173,6 +2383,10 @@ void CGWorldFrame::RenderWorld(void* param) {
  
      // Not in the original: the world is drawn and the device still holds the world camera.
      sExtensionMgr->OnWorldRendered();
@@ -10892,10 +11113,10 @@ index c2e877f..9182776 100644
      g_theGxDevicePtr->XformSetProjection(projection);
      g_theGxDevicePtr->XformSetView(view);
 diff --git a/WoW/Source/WorldClient/CMakeLists.txt b/WoW/Source/WorldClient/CMakeLists.txt
-index e92fb9f..93a8bdb 100644
+index e92fb9f..6ef710f 100644
 --- a/WoW/Source/WorldClient/CMakeLists.txt
 +++ b/WoW/Source/WorldClient/CMakeLists.txt
-@@ -13,3 +13,194 @@ target_link_libraries(WorldClient
+@@ -13,3 +13,198 @@ target_link_libraries(WorldClient
      PRIVATE
          Extension
  )
@@ -10977,13 +11198,16 @@ index e92fb9f..93a8bdb 100644
 +            "${NORTHLIGHT_SOURCE_DIR}/shaders/world_normals.hlsl" "${NORTHLIGHT_SOURCE_DIR}/shaders/world_view.hlsl"
 +            "${NORTHLIGHT_SOURCE_DIR}/shaders/world-shader-build.json"
 +            "${NORTHLIGHT_SOURCE_DIR}/shaders/world_effects_reference.hlsl"
++            "${NORTHLIGHT_SOURCE_DIR}/shaders/world_effects_geometry.hlsl"
 +            "${NORTHLIGHT_SOURCE_DIR}/shaders/vulkan_receiver_fog.glsl"
 +            "${NORTHLIGHT_SOURCE_DIR}/shaders/surface_effects.hlsl" "${NORTHLIGHT_SOURCE_DIR}/shaders/rain_lens.hlsli" "${NORTHLIGHT_SOURCE_DIR}/shaders/snow_lens.hlsli" "${NORTHLIGHT_SOURCE_DIR}/shaders/lens_coatings.hlsli" "${NORTHLIGHT_SOURCE_DIR}/shaders/surface-shader-build.json"
-+            "${NORTHLIGHT_SOURCE_DIR}/shaders/hdr_emission.hlsli"
++            "${NORTHLIGHT_SOURCE_DIR}/shaders/hdr_emission.hlsli" "${NORTHLIGHT_SOURCE_DIR}/shaders/hdr_output.hlsli"
++        "${NORTHLIGHT_SOURCE_DIR}/shaders/material_highlights.hlsli"
 +            "${NORTHLIGHT_SOURCE_DIR}/shaders/hdr_effects.hlsl" "${NORTHLIGHT_SOURCE_DIR}/shaders/wide_bloom.hlsl" "${NORTHLIGHT_SOURCE_DIR}/shaders/world_effects_transfer.hlsl" "${NORTHLIGHT_SOURCE_DIR}/shaders/world_effects_haze.hlsl" "${NORTHLIGHT_SOURCE_DIR}/shaders/hdr-shader-build.json"
 +            "${NORTHLIGHT_SOURCE_DIR}/shaders/celestial_disc_effects.hlsl"
 +            "${NORTHLIGHT_SOURCE_DIR}/shaders/celestial_glare_profile.hlsli"
 +            "${NORTHLIGHT_SOURCE_DIR}/shaders/sky_dome_gradient.hlsli"
++            "${NORTHLIGHT_SOURCE_DIR}/shaders/menu_palette.frag"
 +            "${NORTHLIGHT_SOURCE_DIR}/shaders/hdr_contact_transfer.hlsli"
 +            "${NORTHLIGHT_SOURCE_DIR}/scripts/shaders/shader_sources.py"
 +            "${NORTHLIGHT_SOURCE_DIR}/shaders/celestial-disc-shader-build.json"
@@ -11084,8 +11308,9 @@ index e92fb9f..93a8bdb 100644
 +        "${NORTHLIGHT_SOURCE_DIR}/tideglass/src/world/world_wmo.cpp"
 +        "${NORTHLIGHT_SOURCE_DIR}/tideglass/src/world/world_texture.cpp")
 +    target_include_directories(WorldClient PRIVATE "${CMAKE_CURRENT_BINARY_DIR}"
-+        "${NORTHLIGHT_SOURCE_DIR}/src/core" "${NORTHLIGHT_SOURCE_DIR}/src/sky"
++        "${NORTHLIGHT_SOURCE_DIR}/src/core" "${NORTHLIGHT_SOURCE_DIR}/src/sky" "${NORTHLIGHT_SOURCE_DIR}/src/world"
 +        "${NORTHLIGHT_SOURCE_DIR}/src/gi" "${NORTHLIGHT_SOURCE_DIR}/src/lights" "${NORTHLIGHT_SOURCE_DIR}/src/water"
++        "${NORTHLIGHT_SOURCE_DIR}/src/shadows"
 +        "${NORTHLIGHT_SOURCE_DIR}/src/generated" "${NORTHLIGHT_SOURCE_DIR}/src/settings"
 +        "${NORTHLIGHT_TIDEGLASS_SHADER_DIR}/shaders"
 +        "${NORTHLIGHT_SOURCE_DIR}/tideglass/src" "${NORTHLIGHT_SOURCE_DIR}/tideglass/src/client" "${NORTHLIGHT_SOURCE_DIR}")
@@ -12331,7 +12556,7 @@ index 4e6540d..13446a4 100644
  
  // VERIFY: 42550704 manual
 diff --git a/WoW/Source/WorldClient/ShadowQuery.cpp b/WoW/Source/WorldClient/ShadowQuery.cpp
-index 7404ca2..32fc77a 100644
+index 7404ca2..10dd514 100644
 --- a/WoW/Source/WorldClient/ShadowQuery.cpp
 +++ b/WoW/Source/WorldClient/ShadowQuery.cpp
 @@ -6,6 +6,7 @@
@@ -12526,7 +12751,7 @@ index 7404ca2..32fc77a 100644
              buffers.m_untextured.Optimize();
              buffers.m_textured.Optimize();
          }
-@@ -634,24 +721,283 @@ int32_t CShadowQuery::RenderCallback(CShadowCacheQueryData& data, int32_t band,
+@@ -634,24 +721,286 @@ int32_t CShadowQuery::RenderCallback(CShadowCacheQueryData& data, int32_t band,
              s_maxTexturedBatches = buffers.m_textured.m_count;
          }
  
@@ -12754,7 +12979,7 @@ index 7404ca2..32fc77a 100644
 +
 +bool CShadowQuery::RenderPointCasterFaces(CGxTex& target, const C3Vector& lamp, float range,
 +                                         unsigned x, unsigned y, unsigned side, unsigned first, unsigned count,
-+                                         unsigned minCharacterTriangles, NorthlightActorShadowPolicy actorPolicy) {
++                                         unsigned minCharacterTriangles, NorthlightActorShadowPolicy actorPolicy, float inner) {
 +    if (!CShaderEffect::s_enableShaders || !CShaderEffectManager::GetEffect("ShadowMapRenderSL")) return false;
 +    auto* device = g_theGxDevicePtr;
 +    if (target.m_needsCreation || !target.m_apiSpecificData) {
@@ -12769,7 +12994,10 @@ index 7404ca2..32fc77a 100644
 +    data.m_queryFlags[0] = 1; // Only animated units. Static terrain and WMO have their own atlas.
 +    const C3Vector extent(range, range, range);
 +    data.m_extents[0] = CAaBox(lamp - extent, lamp + extent);
-+    GxuXformCreateProjection_Exact(1.57079632679f, 1.0f, 0.10f, range, data.m_matrices[0]);
++    // Cull the cube inscribed in the exclusion sphere. The shared per-tap
++    // distance check handles the remaining shell on all six faces.
++    const float nearPlane = std::max(0.10f, inner * 0.57735026919f);
++    GxuXformCreateProjection_Exact(1.57079632679f, 1.0f, nearPlane, range, data.m_matrices[0]);
 +    AllocBuffers();
 +    GatherShadowCasters(data, 0, 0, false, 0.0f, nullptr, minCharacterTriangles, actorPolicy, "point");
 +
@@ -12815,7 +13043,7 @@ index 7404ca2..32fc77a 100644
      float maxRadius[3];
      float minRadius[3];
      maxRadius[0] = 10000.0f;
-@@ -666,6 +1012,20 @@ void CShadowQuery::GatherShadowCasters(CShadowCacheQueryData& data, int32_t firs
+@@ -666,6 +1015,20 @@ void CShadowQuery::GatherShadowCasters(CShadowCacheQueryData& data, int32_t firs
      maxRadius[2] = 10000.0f;
      minRadius[2] = 10.0f;
  
@@ -12836,7 +13064,7 @@ index 7404ca2..32fc77a 100644
      for (CMapEntity* entity = CMap::entityList.Head(); entity; entity = CMap::entityList.Next(entity)) {
          if (entity->m_staticFlags & 0x4) {
              continue;
-@@ -734,13 +1094,91 @@ void CShadowQuery::GatherShadowCasters(CShadowCacheQueryData& data, int32_t firs
+@@ -734,13 +1097,91 @@ void CShadowQuery::GatherShadowCasters(CShadowCacheQueryData& data, int32_t firs
              CAaBox& extents = data.m_extents[band];
              CAaBox& bbox = entity->m_bbox;
  
@@ -12931,7 +13159,7 @@ index 7404ca2..32fc77a 100644
  
  // VERIFY: 7278bb56 manual
 diff --git a/WoW/Source/WorldClient/ShadowQuery.h b/WoW/Source/WorldClient/ShadowQuery.h
-index f49b12a..ebde5ac 100644
+index f49b12a..d99db38 100644
 --- a/WoW/Source/WorldClient/ShadowQuery.h
 +++ b/WoW/Source/WorldClient/ShadowQuery.h
 @@ -1,12 +1,20 @@
@@ -12998,7 +13226,7 @@ index f49b12a..ebde5ac 100644
 +        unsigned minCharacterTriangles, NorthlightActorShadowPolicy actorPolicy, bool flash = false, bool alternateSky = false);
 +    static bool RenderPointCasterFaces(CGxTex& target, const C3Vector& lamp, float range,
 +                                       unsigned x, unsigned y, unsigned side, unsigned first, unsigned count,
-+                                       unsigned minCharacterTriangles, NorthlightActorShadowPolicy actorPolicy);
++                                       unsigned minCharacterTriangles, NorthlightActorShadowPolicy actorPolicy, float inner = 0.0f);
 +#endif
 +    private:
 +    static int32_t RenderBand(CShadowCacheQueryData& data, int32_t band, CGxTex* target, CGxTex* depthTarget,
@@ -13252,13 +13480,14 @@ index 42a505c..cb1893a 100644
      GxRsSet(GxRs_AlphaOp0, 3);
 diff --git a/Engine/Source/Gx/CGxDeviceVulkan/HdrOutput.h b/Engine/Source/Gx/CGxDeviceVulkan/HdrOutput.h
 new file mode 100644
-index 0000000..a1608f3
+index 0000000..17166d3
 --- /dev/null
 +++ b/Engine/Source/Gx/CGxDeviceVulkan/HdrOutput.h
-@@ -0,0 +1,8 @@
+@@ -0,0 +1,9 @@
 +#pragma once
 +
-+// Vulkan output preference and the active scRGB reference white, or zero in SDR.
++// HDR output preference and active reference white in nits, or zero in SDR.
++void GxSetVulkanHdrColorSpace(bool hdr10);
 +void GxSetVulkanHdrOutputEnabled(bool enabled);
 +float GxGetVulkanHdrSdrWhiteNits();
 +float GxGetVulkanHdrPeakNits();
@@ -15874,10 +16103,10 @@ index 0000000..c3767e4
 +}
 diff --git a/Engine/Source/Gx/GxNativeLights.h b/Engine/Source/Gx/GxNativeLights.h
 new file mode 100644
-index 0000000..101386e
+index 0000000..3a87386
 --- /dev/null
 +++ b/Engine/Source/Gx/GxNativeLights.h
-@@ -0,0 +1,45 @@
+@@ -0,0 +1,47 @@
 +#pragma once
 +
 +#include <cstdint>
@@ -15906,6 +16135,7 @@ index 0000000..101386e
 +    float range = 0.0f;
 +    float bank = 0.0f; // zero is unshadowed, integer part minus one is the cube bank
 +    float strength = 0.0f;
++    float innerSquared = 0.0f;
 +};
 +struct NativePointShadowBank {
 +    NativeLightBank lights;
@@ -15913,6 +16143,7 @@ index 0000000..101386e
 +    float centreAndRange[8][4]{};
 +    float bank[8]{};
 +    float strength[8]{};
++    float innerSquared[8]{};
 +};
 +#ifdef WOWDECOMP_NORTHLIGHT
 +void SetNativePointShadows(Texture* staticAtlas, CGxTex* actorAtlas, const NativePointShadow (&shadows)[8]);
@@ -16648,10 +16879,10 @@ index 0000000..dc6c618
 +}
 diff --git a/WoW/Source/WorldClient/Northlight/VulkanEffects.cpp b/WoW/Source/WorldClient/Northlight/VulkanEffects.cpp
 new file mode 100644
-index 0000000..938a164
+index 0000000..bfd531a
 --- /dev/null
 +++ b/WoW/Source/WorldClient/Northlight/VulkanEffects.cpp
-@@ -0,0 +1,6697 @@
+@@ -0,0 +1,6750 @@
 +#ifdef WOWDECOMP_NORTHLIGHT
 +#include "color_transfer.h"
 +#include "benchmark_present_windows.h"
@@ -16724,6 +16955,7 @@ index 0000000..938a164
 +#include "aurora_emission.h"
 +#include "fog_clouds.h"
 +#include "caustic_cloud_light.h"
++#include "moon_cloud_field.h"
 +#include "forever_atmosphere.h"
 +#include "imported_fog_bank.h"
 +#include "atmosphere_froxels.h"
@@ -16759,6 +16991,8 @@ index 0000000..938a164
 +#include "src/generated/weather_texture_data.h"
 +#include "src/sky/menu_weather.h"
 +#include "src/world/menu_scene.h"
++#include "src/world/menu_backdrop.h"
++#include "src/sky/menu_environment.h"
 +#include "src/shadows/regional_shadow_range.h"
 +#include "tideglass_x64_inputs.h"
 +#include "tideglass_ripple_clock.h"
@@ -16806,10 +17040,10 @@ index 0000000..938a164
 +    NORTHLIGHT_MODULE(HeatShimmer), NORTHLIGHT_MODULE(WeatherLensParticle), NORTHLIGHT_MODULE(WeatherLensVertex), NORTHLIGHT_MODULE(FrostVignette),
 +    NORTHLIGHT_MODULE(StaticSunMap), NORTHLIGHT_MODULE(StaticSunMapVertex), NORTHLIGHT_MODULE(StaticSunMerge),
 +    NORTHLIGHT_MODULE(StaticSunComposite), NORTHLIGHT_MODULE(StaticSunVisibility),
-+    NORTHLIGHT_MODULE(PointShadowVertex), NORTHLIGHT_MODULE(PointTransmissionVertex), NORTHLIGHT_MODULE(PointTransmission),
++    NORTHLIGHT_MODULE(PointShadowVertex), NORTHLIGHT_MODULE(PointShadow), NORTHLIGHT_MODULE(PointTransmissionVertex), NORTHLIGHT_MODULE(PointTransmission),
 +    NORTHLIGHT_MODULE(PointLighting), NORTHLIGHT_MODULE(PointLightingMaterial),
 +    NORTHLIGHT_MODULE(AtmosphereVolume), NORTHLIGHT_MODULE(AtmosphereComposite),
-+    NORTHLIGHT_MODULE(SandLens), NORTHLIGHT_MODULE(SnowQuality), NORTHLIGHT_MODULE(SnowPerformance), NORTHLIGHT_MODULE(TideglassWater), NORTHLIGHT_MODULE(TideglassSlime),
++    NORTHLIGHT_MODULE(SandLens), NORTHLIGHT_MODULE(SnowQuality), NORTHLIGHT_MODULE(SnowPerformance), NORTHLIGHT_MODULE(MenuPalette), NORTHLIGHT_MODULE(TideglassWater), NORTHLIGHT_MODULE(TideglassSlime),
 +    NORTHLIGHT_MODULE(TideglassNoiseLattice), NORTHLIGHT_MODULE(TideglassFoamPoints),
 +    NORTHLIGHT_MODULE(TideglassMagmaCells), NORTHLIGHT_MODULE(TideglassMagmaSlope),
 +    NORTHLIGHT_MODULE(TideglassMagmaNoise), NORTHLIGHT_MODULE(TideglassMagmaFoam), NORTHLIGHT_MODULE(TideglassMagmaFlow),
@@ -16863,8 +17097,8 @@ index 0000000..938a164
 +                 ShowSunShadows, SampleProbeGI, ApplyProbeGI, SampleMaterialProbeGI, ResolveProbeGI, ResolveMaterialProbeGI,
 +                 SampleRegionalFog, ApplyRegionalFog, SampleLocalFog, ApplyLocalFog, ApplyUnderwater,
 +                 ApplyHeatShimmer, ApplyWeatherLens, WeatherLensVertices, ApplyFrost, RenderStaticSun, StaticSunVertices, MergeStaticSun, ApplyStaticSun, ResolveStaticSunVisibility,
-+                 PointShadowVertices, PointTransmissionVertices, RenderPointTransmission,
-+                 ApplyPointLighting, ApplyPointLightingMaterial, SampleAtmosphere, ApplyAtmosphere, ApplySandCoating, MenuSnowQuality, MenuSnowPerformance,
++                 PointShadowVertices, RenderPointShadow, PointTransmissionVertices, RenderPointTransmission,
++                 ApplyPointLighting, ApplyPointLightingMaterial, SampleAtmosphere, ApplyAtmosphere, ApplySandCoating, MenuSnowQuality, MenuSnowPerformance, MenuSkyPalette,
 +                 ApplyWater, ApplySlime, BakeLiquidNoise, BakeFoamPoints,
 +                 BakeMagmaCells, BakeMagmaSlope, BakeMagmaNoise, BakeMagmaFoam, BakeMagmaFlow,
 +                 ApplyMagma, RenderMagmaHalo, RenderMagmaHaloColours, ApplyMagmaGlow,
@@ -17040,6 +17274,7 @@ index 0000000..938a164
 +struct State {
 +    GxEffects::Texture* probeCoefficients = nullptr;
 +    GxEffects::Texture* directionalVisibility = nullptr;
++    GxEffects::Texture* cloudAtlas = nullptr;
 +    uint64_t generation = 0;
 +    uint32_t width = 0;
 +    uint32_t height = 0;
@@ -17133,6 +17368,7 @@ index 0000000..938a164
 +}
 +
 +bool ShadowsEnabled() { return quality.worldShadows && NorthlightNativeClient::vulkanEffectSwitches().shadows; }
++bool LocalShadowsEnabled() { return NorthlightQuality::localShadowWork(quality) && NorthlightNativeClient::vulkanEffectSwitches().shadows; }
 +bool FogEnabled() { return quality.worldFog && NorthlightNativeClient::vulkanEffectSwitches().fog; }
 +bool ProbeEnabled() { return NorthlightQuality::giWork(quality, NorthlightNativeClient::vulkanEffectSwitches().gi); }
 +std::shared_ptr<const NorthlightCelestialProfiles::Table> celestialProfiles;
@@ -17143,6 +17379,12 @@ index 0000000..938a164
 +NorthlightCelestialProfiles::Profile framePalette;
 +NorthlightCelestial::Context frameCelestial;
 +bool frameCelestialResolved = false;
++NorthlightMoonClouds::Field frameProjectedClouds;
++
++double CloudSeconds() {
++    static const uint32_t epoch = FrameTime::s_curTimeMs;
++    return NorthlightFrameParityClock::animationSeconds(celestialFrame, FrameTime::s_curTimeMs - epoch);
++}
 +bool framePrimaryMoon = false;
 +bool frameResolveUnderwaterCelestial = false;
 +std::optional<C3Vector> frameSkyLightRay;
@@ -17301,7 +17543,7 @@ index 0000000..938a164
 +    const auto generation = GxEffects::DeviceGeneration();
 +    const auto format = device->TargetColorFormat();
 +    if (state.generation != generation || state.width != width || state.height != height || state.sceneFormat != format) {
-+        for (auto* texture : {state.scene, state.depth, state.solarCoverage, state.nameDepth, state.raw, state.probeCoefficients, state.directionalVisibility, state.atmosphere.prefix,
++        for (auto* texture : {state.scene, state.depth, state.solarCoverage, state.nameDepth, state.raw, state.probeCoefficients, state.directionalVisibility, state.cloudAtlas, state.atmosphere.prefix,
 +                             state.atmosphere.injected, state.atmosphere.history, state.filtered, state.normal, state.materialNormals, state.inspection,
 +                             state.underwaterScene, state.underwaterDepth, state.underwaterFoam, state.lensParticles, state.frostArt,
 +                             state.snowArt, state.sandArt, state.magma.halo, state.magma.haloColours,
@@ -17317,6 +17559,7 @@ index 0000000..938a164
 +        state.scene = state.depth = state.solarCoverage = state.nameDepth = state.raw = state.filtered = state.normal = nullptr;
 +        state.probeCoefficients = nullptr;
 +        state.directionalVisibility = nullptr;
++        state.cloudAtlas = nullptr;
 +        state.atmosphere = {};
 +        state.nameMaskReady = false;
 +    state.hdrDepthReady = false;
@@ -17748,9 +17991,10 @@ index 0000000..938a164
 +
 +void BindStaticSun(GxEffects::Pass& pass, float (&constants)[WorldRegisterRows][4],
 +                   const NorthlightVulkan::StaticSunCascades& maps = frameStaticSun,
-+                   const NorthlightSunCasterMap& casters = sunCasterMap, bool merged = sunCastersMerged) {
++                   const NorthlightSunCasterMap& casters = sunCasterMap, bool merged = sunCastersMerged,
++                   const C3Vector* backdropEye = nullptr) {
 +    const auto& shadow = maps.nearMap;
-+    const auto& eye = DayNight::GetInfo()->m_cameraPos;
++    const auto& eye = backdropEye ? *backdropEye : DayNight::GetInfo()->m_cameraPos;
 +    constants[6][0] = eye.x - shadow.origin[0];
 +    constants[6][1] = eye.y - shadow.origin[1];
 +    constants[6][2] = eye.z - shadow.origin[2];
@@ -17762,7 +18006,7 @@ index 0000000..938a164
 +    constants[14][0] = 1.0f;
 +    const bool separateCasterMap = casters.texture && !merged;
 +    constants[14][1] = separateCasterMap ? 1.0f : 0.0f;
-+    constants[14][2] = CShadowCache::NorthlightSuppressesMaps() ? 1.0f : 0.0f;
++    constants[14][2] = backdropEye || CShadowCache::NorthlightSuppressesMaps() ? 1.0f : 0.0f;
 +    constants[14][3] = quality.actorShadowDetail || !quality.actorShadows ? 1.0f : 0.0f;
 +    const auto& z = shadow.projection[2];
 +    const float depthPerYard = std::sqrt(z[0]*z[0] + z[1]*z[1] + z[2]*z[2]);
@@ -17816,7 +18060,7 @@ index 0000000..938a164
 +    rows[106][2] = -alternateLight.ray.z;
 +}
 +
-+void BindSurfaceDirectional(GxEffects::Pass& pass, float (&rows)[WorldRegisterRows][4], bool shadowMaps) {
++void BindSurfaceDirectional(GxEffects::Device& device, GxEffects::Pass& pass, float (&rows)[WorldRegisterRows][4], bool shadowMaps) {
 +    const auto& day = *DayNight::GetInfo();
 +    if (shadowMaps) {
 +        BindStaticSun(pass, rows);
@@ -17825,6 +18069,22 @@ index 0000000..938a164
 +        BindAlternateDirectional(pass, rows, day.m_cameraPos);
 +    }
 +    if (!frameSkyLightRay) return;
++    if (frameProjectedClouds.active()) {
++        if (!state.cloudAtlas) {
++            constexpr auto size = NorthlightMoonClouds::Size;
++            const void* texels = NorthlightMoonClouds::atlas().data();
++            state.cloudAtlas = device.CreateFilled(size, size, 1, GxEffects::Format::R8, &texels);
++        }
++        if (state.cloudAtlas) {
++            pass.textures[13] = {state.cloudAtlas, nullptr, true, true};
++            std::copy_n(frameProjectedClouds.layer, 4, rows[127]);
++            rows[128][0] = day.m_cameraPos.x;
++            rows[128][1] = day.m_cameraPos.y;
++            rows[128][2] = day.m_cameraPos.z;
++            std::copy_n(frameProjectedClouds.sun, 4, rows[129]);
++            std::copy_n(frameProjectedClouds.moon, 4, rows[130]);
++        }
++    }
 +    std::copy_n(framePrimaryMoon ? frameCelestial.sunColor : frameCelestial.moonColor, 3, rows[104]);
 +    std::copy_n(framePrimaryMoon ? frameCelestial.moonColor : frameCelestial.sunColor, 3, rows[105]);
 +    rows[105][3] = std::max(0.0f, 1.0f - frameCelestial.sunWeight - frameCelestial.moonWeight);
@@ -17885,10 +18145,10 @@ index 0000000..938a164
 +}
 +
 +NorthlightVulkan::PointLights PreparePointLights(GxEffects::Device& device, const char* map, bool shadows, unsigned nativeMask = 0) {
-+    const unsigned shadowLimit = ShadowsEnabled() && quality.pointShadows ? NorthlightQuality::localShadowLimit(quality) : 0u;
++    const unsigned shadowLimit = LocalShadowsEnabled() ? NorthlightQuality::localShadowLimit(quality) : 0u;
 +    NorthlightVulkan::PointShadowPrograms programs;
 +    if (shadows && shadowLimit) {
-+        programs = {Program(device, PointShadowVertices), Program(device, RenderStaticSun),
++        programs = {Program(device, PointShadowVertices), Program(device, RenderPointShadow),
 +                    Program(device, PointTransmissionVertices), Program(device, RenderPointTransmission)};
 +    }
 +    return NorthlightVulkan::AcquirePointLights(device, map, quality.localLightLimit, shadows ? shadowLimit : 0u,
@@ -17896,7 +18156,7 @@ index 0000000..938a164
 +        float(quality.pointShadowDistance), quality.pointShadowFacesPerFrame, quality.actorShadows != 0,
 +        quality.minSkinnedTriangles, ActorShadowPolicy(), quality.pointShadowRefreshMs, quality.pointShadowAdaptiveRefresh != 0,
 +        quality.shadowRefreshCpuMs, directionalShadowCpuTime, programs,
-+        shadows && localMaterialSpecular > 0.0f, nativeMask);
++        shadows && localMaterialSpecular > 0.0f, nativeMask, quality.attachedLightShadows != 0, quality.attachedShadowInner);
 +}
 +
 +bool BindFlashShadows(GxEffects::Device& device, const char* map, const NorthlightVulkan::PointLights& lights,
@@ -18062,8 +18322,12 @@ index 0000000..938a164
 +    pass.textures[6].engine = lights.actorShadowAtlas;
 +    pass.textures[11].texture = lights.movingShadowAtlas;
 +    pass.textures[12].engine = lights.movingActorShadowAtlas;
-+    if (lights.movingShadowAtlas)
++    if (lights.movingShadowAtlas) {
 +        std::memcpy(constants[MovingPointShadowFirstRow], lights.movingShadowPose, sizeof lights.movingShadowPose);
++        // Rows 73..84 are flash cascades. The receiver stencil starts at 111.
++        static_assert(85 + sizeof lights.movingInnerSquared / sizeof constants[0] <= NorthlightAOActorReceiver::FirstRegister);
++        std::memcpy(constants[85], lights.movingInnerSquared, sizeof lights.movingInnerSquared);
++    }
 +    pass.textures[14].texture = state.normal;
 +    pass.constants = constants;
 +    pass.constantRows = std::size(constants);
@@ -18102,25 +18366,31 @@ index 0000000..938a164
 +    return applied;
 +}
 +
-+void SetProbeLightingConstants(float (&constants)[WorldRegisterRows][4]) {
-+    const auto& day = *DayNight::GetInfo();
-+    constexpr float channel = 1.0f / 255.0f;
-+    const auto& ambient = day.m_light1.m_ambient;
-+    constants[18][0] = ambient.r * channel;
-+    constants[18][1] = ambient.g * channel;
-+    constants[18][2] = ambient.b * channel;
-+    constants[18][3] = frameTwilightFillGain + weatherFog.ambientLift();
++void SetProbeLightingConstants(float (&constants)[WorldRegisterRows][4], const float* backdropAmbient = nullptr) {
++    if (backdropAmbient) {
++        std::copy_n(backdropAmbient, 3, constants[18]);
++        constants[18][3] = 0.0f;
++        constants[22][3] = 1.0f;
++    } else {
++        const auto& day = *DayNight::GetInfo();
++        constexpr float channel = 1.0f / 255.0f;
++        const auto& ambient = day.m_light1.m_ambient;
++        constants[18][0] = ambient.r * channel;
++        constants[18][1] = ambient.g * channel;
++        constants[18][2] = ambient.b * channel;
++        constants[18][3] = frameTwilightFillGain + weatherFog.ambientLift();
++        constants[22][3] = day.m_showSky ? 1.0f : 0.0f;
++    }
 +    constants[22][0] = NorthlightQuality::giIntensity(quality);
 +    constants[22][1] = 1.0f + 0.01f * static_cast<float>(quality.giBrightness);
 +    constants[22][2] = 0.01f * float(quality.giPrelitMix);
-+    constants[22][3] = day.m_showSky ? 1.0f : 0.0f;
 +}
 +
 +bool RenderProbeIrradiance(GxEffects::Device& device, const NorthlightVulkan::Probes& probes,
 +                           float (&constants)[WorldRegisterRows][4], bool preview, GxEffects::Texture* inspection = nullptr,
-+                           GxEffects::Texture** lighting = nullptr) {
-+    // The world draw is camera-relative. The probe lattice is anchored in absolute coordinates.
-+    const auto& eye = DayNight::GetInfo()->m_cameraPos;
++                           GxEffects::Texture** lighting = nullptr, const C3Vector* backdropEye = nullptr) {
++    // The world grid uses absolute coordinates. Backdrops use the captured local frame.
++    const auto& eye = backdropEye ? *backdropEye : DayNight::GetInfo()->m_cameraPos;
 +    constants[6][0] = eye.x;
 +    constants[6][1] = eye.y;
 +    constants[6][2] = eye.z;
@@ -18136,7 +18406,7 @@ index 0000000..938a164
 +    constants[24][3] = probes.coarse.blend;
 +    constants[25][0] = probes.coarse.previousAtlas ? 1.0f : 0.0f;
 +    GxEffects::Pass pass;
-+    const bool material = state.receiverStencil && state.materialNormalsCaptured;
++    const bool material = !backdropEye && state.receiverStencil && state.materialNormalsCaptured;
 +    pass.program = Program(device, material ? SampleMaterialProbeGI : SampleProbeGI);
 +    pass.target = preview ? inspection : state.raw;
 +    pass.textures[1].texture = state.depth;
@@ -18206,7 +18476,7 @@ index 0000000..938a164
 +
 +void DrawProbePreview(GxEffects::Device& device, const char* map, const NorthlightVulkan::PointLights& lights,
 +                      GxEffects::Texture* inspection = nullptr) {
-+    const auto probes = NorthlightVulkan::AcquireProbes(device, map, &lights, quality);
++    const auto probes = NorthlightVulkan::AcquireProbes(device, map, &lights, quality, frameProjectedClouds);
 +    if (!probes.local.atlas && !probes.coarse.atlas) {
 +        Status(probeStatus, "probe GI", probes.status);
 +        return;
@@ -18344,11 +18614,11 @@ index 0000000..938a164
 +    GxEffects::CaptureDiagnostic(Diagnostic::World, "surface-shadow-visibility", state.directionalVisibility);
 +}
 +
-+bool DrawOpaqueLighting(GxEffects::Device& device, const char* map, bool sunRequested, bool lunarSurface, bool probeRequested,
++bool DrawOpaqueLighting(GxEffects::Device& device, const char* map, bool sunRequested, bool relight, bool probeRequested,
 +                        bool night, const NorthlightVulkan::PointLights& lights, bool depthReady,
 +                        NorthlightBenchmark::Witness& applied, GxEffects::EffectsTimingScope& timing) {
 +    if (probeRequested) timing.select(GxEffects::EffectStage::ProbeGI);
-+    const auto probes = probeRequested ? NorthlightVulkan::AcquireProbes(device, map, &lights, quality) :
++    const auto probes = probeRequested ? NorthlightVulkan::AcquireProbes(device, map, &lights, quality, frameProjectedClouds) :
 +        NorthlightVulkan::Probes{};
 +    timing.select(GxEffects::EffectStage::OpaqueLighting);
 +    const bool hasProbes = probes.local.atlas || probes.coarse.atlas;
@@ -18356,10 +18626,10 @@ index 0000000..938a164
 +    const bool exterior = DayNight::GetInfo()->m_showSky;
 +    const bool wantsProbes = probeRequested && (hasProbes || exterior);
 +    if (!wantsProbes && probeRequested) Status(probeStatus, "probe GI", probes.status);
-+    if (!sunRequested && !lunarSurface && !wantsProbes && !night && !response) return false;
++    if (!sunRequested && !relight && !wantsProbes && !night && !response) return false;
 +
 +    float constants[WorldRegisterRows][4] = {};
-+    const bool needsNormals = sunRequested || lunarSurface || wantsProbes || night;
++    const bool needsNormals = sunRequested || relight || wantsProbes || night;
 +    if (!WorldCamera(constants) || !CopyWorld(device, depthReady, GxEffects::ReceiverStencilHasMarks()) ||
 +        (needsNormals && !BuildNormals(device, constants))) {
 +        if (sunRequested) ReportStaticSun(false);
@@ -18368,7 +18638,7 @@ index 0000000..938a164
 +    }
 +    const bool regularSun = CShadowCache::NorthlightSuppressesMaps();
 +    const bool sun = sunRequested && (regularSun || state.receiverStencil);
-+    const bool directional = sun || lunarSurface;
++    const bool directional = sun || relight;
 +    // The proxy keeps the analytic hemisphere contribution while the first atlas is being solved.
 +    const bool sampleProbes = wantsProbes && (exterior || state.receiverStencil);
 +    GxEffects::Texture* probeLighting = nullptr;
@@ -18388,7 +18658,7 @@ index 0000000..938a164
 +
 +    GxEffects::Pass pass;
 +    BindOpaqueLighting(pass, constants, night);
-+    if (directional) BindSurfaceDirectional(pass, constants, sun);
++    if (directional) BindSurfaceDirectional(device, pass, constants, sun);
 +    if (sun && quality.softShadows) {
 +        timing.select(GxEffects::EffectStage::ShadowResolve);
 +        ResolveSurfaceShadows(device, pass, constants);
@@ -18443,7 +18713,7 @@ index 0000000..938a164
 +    if (!WorldCamera(constants) || !CopyWorld(device) || !BuildNormals(device, constants)) return;
 +    GxEffects::Pass pass;
 +    BindOpaqueLighting(pass, constants, false);
-+    BindSurfaceDirectional(pass, constants, true);
++    BindSurfaceDirectional(device, pass, constants, true);
 +    constants[14][2] = 1.0f;
 +    pass.target = inspection;
 +    pass.program = Program(device, InspectStaticSun);
@@ -19401,8 +19671,7 @@ index 0000000..938a164
 +    float caustics = waterQuality.caustics;
 +    if (caustics > 0.0f && quality.celestialEffects && quality.skyCloudCoverage &&
 +        (framePaletteValid || frameResolveUnderwaterCelestial) && !day.m_flashBlend) {
-+        static const uint32_t cloudEpoch = FrameTime::s_curTimeMs;
-+        const auto seconds = NorthlightFrameParityClock::animationSeconds(celestialFrame, FrameTime::s_curTimeMs - cloudEpoch);
++        const auto seconds = CloudSeconds();
 +        const float eye[] = {day.m_cameraPos.x, day.m_cameraPos.y, day.m_cameraPos.z};
 +        caustics *= NorthlightCaustics::cloudGain(quality.skyCloudCoverage, CMap::mapName, seconds, eye, light.direction);
 +    }
@@ -20836,6 +21105,7 @@ index 0000000..938a164
 +    frameTwilightFillGain = 0.0f;
 +    frameCelestial = {};
 +    frameCelestialResolved = false;
++    frameProjectedClouds = {};
 +    framePrimaryMoon = false;
 +    frameSkyLightRay.reset();
 +    frameResolveUnderwaterCelestial = false;
@@ -21075,6 +21345,11 @@ index 0000000..938a164
 +        }
 +    }
 +    if (!quality.celestialEffects || day.m_flashBlend) return;
++    if (frameSkyLightRay && quality.skyCloudCoverage) {
++        NorthlightMoonClouds::layer(frameProjectedClouds.layer, 0.01f * quality.skyCloudCoverage, CMap::mapName, CloudSeconds());
++        NorthlightMoonClouds::sources(frameProjectedClouds.moon, frameProjectedClouds.sun,
++            frameCelestial.moon.direction, frameCelestial.sun.direction, frameCelestial.sunWeight);
++    }
 +
 +    // Billboards use the enhanced sky palette. World surfaces retain the
 +    // authored material bank until the directional compositor applies it.
@@ -21294,7 +21569,7 @@ index 0000000..938a164
 +    return device.Draw(pass);
 +}
 +
-+bool DrawContactLighting(bool depthReady, GxEffects::Texture* inspection = nullptr) {
++bool DrawContactLighting(bool depthReady, GxEffects::Texture* inspection = nullptr, bool menu = false, bool probes = false) {
 +    if (!inspection && !OptionCVars::Bool(contact, false)) {
 +        Status(contactStatus, "contact lighting", "disabled");
 +        Status(aoActorStatus, "actor AO", "inactive");
@@ -21305,8 +21580,9 @@ index 0000000..938a164
 +    if (!device) return false;
 +    float constants[WorldRegisterRows][4] = {};
 +    if (!Projection(constants)) { Status(contactStatus, "contact lighting", "projection or viewport unsupported"); return false; }
++    if (probes) constants[1][3] = 0.0f;
 +    const bool hdr = !inspection && GxGetVulkanHdrSdrWhiteNits() > 0.0f;
-+    if (hdr) {
++    if (hdr && !menu) {
 +        const auto& fog = DayNight::GetInfo()->m_fog;
 +        const float range = fog.m_end - fog.m_start;
 +        if (std::isfinite(range) && range > 0.0f && std::isfinite(fog.m_end) &&
@@ -21321,7 +21597,7 @@ index 0000000..938a164
 +        }
 +    }
 +    auto* filtered = HalfResolutionScratch(*device);
-+    const bool actorRequested = !inspection && AOActorEnabled();
++    const bool actorRequested = !menu && !inspection && AOActorEnabled();
 +    const bool actorCoverage = actorRequested && GxEffects::AOActorStencilHasCoverage();
 +    if (actorCoverage) GxEffects::CopyNativeReceivers(constants + NorthlightVulkanNativeReceivers::FirstRegister);
 +    if (!filtered || !CopyWorld(*device, depthReady, actorCoverage)) {
@@ -21479,6 +21755,7 @@ index 0000000..938a164
 +}
 +
 +bool NorthlightVulkan::BeginAuthoredReceivers() {
++    if (auto* device = GxEffects::Get()) LeaveBackdrop(*device);
 +    framePointLights.reset();
 +    surfaceWeather = {};
 +    localMaterialSpecular = 0.0f;
@@ -21544,7 +21821,7 @@ index 0000000..938a164
 +        !quality.localLights || !quality.localLightLimit || !quality.equipmentLights || !OptionCVars::Bool(pointLights, false))
 +        return;
 +    const unsigned sources = CaptureNativeReceiverLights(DayNight::GetInfo()->m_lightRefPos);
-+    if (!sources || !ShadowsEnabled() || !quality.pointShadows) return;
++    if (!sources || !LocalShadowsEnabled()) return;
 +    const GxEffects::EffectsTimingScope timing(GxEffects::EffectStage::LocalShadows);
 +    if (auto* device = Prepare()) {
 +        framePointLights = PreparePointLights(*device, CMap::mapName, true, sources);
@@ -21611,14 +21888,14 @@ index 0000000..938a164
 +    timing.select(GxEffects::EffectStage::OpaqueLighting);
 +    const bool sunRequested = frameStaticSun.nearMap.map &&
 +        (CShadowCache::NorthlightSuppressesMaps() || GxEffects::ReceiverStencilHasMarks());
-+    const bool lunarSurface = !submerged && LunarSurfaceActive();
++    const bool relight = !submerged && (LunarSurfaceActive() || frameProjectedClouds.active());
 +    const bool probeRequested = OptionCVars::Bool(staticProbeGI, false) && ProbeEnabled() &&
 +        !submerged && (DayNight::GetInfo()->m_showSky || GxEffects::ReceiverStencilHasMarks());
 +    const bool localEnabled = quality.localLights && quality.localLightLimit && !submerged;
 +    const bool localRequested = localEnabled && OptionCVars::Bool(pointLights, false);
 +    const bool night = !submerged && frameNightWeight > 0.0f;
 +    const bool response = !submerged && surfaceWeather.gain != 0.0f && GxEffects::ReceiverStencilHasMarks();
-+    auto* lightingDevice = (sunRequested || lunarSurface || probeRequested || localRequested || night || response) ? Prepare() : nullptr;
++    auto* lightingDevice = (sunRequested || relight || probeRequested || localRequested || night || response) ? Prepare() : nullptr;
 +    const auto lights = lightingDevice && localEnabled && (probeRequested || localRequested) ?
 +        (framePointLights ? *framePointLights : PreparePointLights(*lightingDevice, map, localRequested,
 +            localRequested ? GxEffects::NativeReceiverLightMask() : 0)) :
@@ -21673,7 +21950,7 @@ index 0000000..938a164
 +        effectPrepJobs.start(std::thread::hardware_concurrency());
 +    if (parallel) effectPrepJobs.kick(preparation.done, prepareEmitters);
 +    NorthlightBenchmark::Witness applied{};
-+    const bool probeNormalsReady = lightingDevice && DrawOpaqueLighting(*lightingDevice, map, sunRequested, lunarSurface, probeRequested,
++    const bool probeNormalsReady = lightingDevice && DrawOpaqueLighting(*lightingDevice, map, sunRequested, relight, probeRequested,
 +                                                                       night, lights, legacyDepthReady, applied, timing);
 +    if (NorthlightBenchmark::enabled()) {
 +        const float position[] = {eye.x, eye.y, eye.z};
@@ -22939,6 +23216,8 @@ index 0000000..938a164
 +}
 +
 +namespace {
++#include "VulkanBackdropLighting.inl"
++
 +bool MenuSheltered(CM2Model& model, const C44Matrix& inverse) {
 +    const auto* data = model.m_shared->m_data;
 +    if (!data || !data->m_collisionFaceNormals.m_count) return false;
@@ -22997,7 +23276,7 @@ index 0000000..938a164
 +
 +    WarmMenuPrograms();
 +    const auto weather = NorthlightMenu::backdropWeather(name);
-+    if (!EffectsEnabled() || !quality.weather || weather.kind != NorthlightWeather::Kind::Snow) {
++    if (!EffectsEnabled()) {
 +        Status(menuWeatherStatus, "menu weather", "inactive");
 +        return true;
 +    }
@@ -23016,6 +23295,11 @@ index 0000000..938a164
 +    if (!(p.a0 > 0.0f && p.b1 > 0.0f && nearZ > 0.0f && farZ > nearZ && std::isfinite(farZ) &&
 +          p.c3 == 1.0f && p.d3 == 0.0f && viewport.m_z.m_h > viewport.m_z.m_l)) return true;
 +
++    const bool depthReady = DrawBackdropLighting(*model, name);
++    if (!quality.weather || weather.kind != NorthlightWeather::Kind::Snow) {
++        Status(menuWeatherStatus, "menu weather", "inactive");
++        return true;
++    }
 +    const auto& inverse = frame.GetScene()->m_viewInv;
 +    if (MenuSheltered(*model, inverse)) {
 +        Status(menuWeatherStatus, "menu weather", "camera sheltered");
@@ -23032,7 +23316,7 @@ index 0000000..938a164
 +    auto* device = Prepare();
 +    if (!device || !EnsureSnowArt(*device)) return true;
 +    if (!state.depth) state.depth = device->CreateTexture(state.width, state.height, GxEffects::Format::Depth, false);
-+    if (!state.depth || !device->CopyDepth(state.depth)) {
++    if (!state.depth || (!depthReady && !device->CopyDepth(state.depth))) {
 +        Status(menuWeatherStatus, "menu weather", "depth unavailable");
 +        return true;
 +    }
@@ -23435,10 +23719,10 @@ index 0000000..4ce0840
 +}
 diff --git a/WoW/Source/WorldClient/Northlight/VulkanHdr.cpp b/WoW/Source/WorldClient/Northlight/VulkanHdr.cpp
 new file mode 100644
-index 0000000..452b28c
+index 0000000..4b916aa
 --- /dev/null
 +++ b/WoW/Source/WorldClient/Northlight/VulkanHdr.cpp
-@@ -0,0 +1,516 @@
+@@ -0,0 +1,518 @@
 +#ifdef WOWDECOMP_NORTHLIGHT
 +#include "WoW/Source/WorldClient/Northlight/VulkanHdr.h"
 +#include "WoW/Source/WorldClient/Northlight/VulkanEffects.h"
@@ -23794,6 +24078,7 @@ index 0000000..452b28c
 +bool NorthlightVulkan::HdrRequestedAtStartup()
 +{
 +    LoadStartupSettings();
++    GxSetVulkanHdrColorSpace(settings[Config::ColorSpace] >= 0.5f);
 +    return settings[Config::Enabled] >= 0.5f;
 +}
 +
@@ -23821,6 +24106,7 @@ index 0000000..452b28c
 +    {
 +        initialized = true;
 +        std::copy_n(values, count, settings.begin());
++        GxSetVulkanHdrColorSpace(settings[Config::ColorSpace] >= 0.5f);
 +    }
 +}
 +
@@ -26129,10 +26415,10 @@ index 0000000..4b803ee
 +}
 diff --git a/WoW/Source/WorldClient/Northlight/VulkanPointLights.cpp b/WoW/Source/WorldClient/Northlight/VulkanPointLights.cpp
 new file mode 100644
-index 0000000..2ac2618
+index 0000000..d31dfe7
 --- /dev/null
 +++ b/WoW/Source/WorldClient/Northlight/VulkanPointLights.cpp
-@@ -0,0 +1,1100 @@
+@@ -0,0 +1,1164 @@
 +#ifdef WOWDECOMP_NORTHLIGHT
 +#include "WoW/Source/WorldClient/Northlight/VulkanPointLights.h"
 +#include "WoW/Source/WorldClient/Northlight/VulkanStaticSun.h"
@@ -26145,6 +26431,7 @@ index 0000000..2ac2618
 +#include <filesystem>
 +#include <future>
 +#include <map>
++#include <memory>
 +#include <string>
 +#include <vector>
 +
@@ -26164,9 +26451,10 @@ index 0000000..2ac2618
 +#include "WoW/Source/WorldClient/ShadowQuery.h"
 +#include "WoW/Source/WorldClient/World.h"
 +#include "src/lights/local_light_selection.h"
++#include "regional_fog.h"
 +#include "src/lights/model_light_attachment_cache.h"
 +#include "src/lights/particle_lights.h"
-+#include "src/lights/point_shadow_refresh.h"
++#include "src/lights/point_shadow_schedule.h"
 +#include "src/lights/point_shadow_spans.h"
 +#include "benchmark_present_windows.h"
 +#include "src/lights/point_transmission_gpu.h"
@@ -26195,6 +26483,7 @@ index 0000000..2ac2618
 +    C3Vector root{};
 +    std::array<float, 3> nativePosition{};
 +    unsigned sourceIndex = 64;
++    bool attached = false;
 +};
 +
 +std::array<NativeReceiverLight, NorthlightVulkanNativeReceivers::MaxLights> nativeReceiverLights{};
@@ -26219,6 +26508,26 @@ index 0000000..2ac2618
 +    std::vector<Lighting::Light> fixtureSources;
 +    std::vector<AuthoredNativeLight> nativeFixtures;
 +    NorthlightHeat::Fires heatFires;
++    // The worker preselects both banks once per region. The owner thread only
++    // switches banks at dusk/dawn and scales the selected window colours.
++    std::shared_ptr<const Selection::Selection> dayBank, nightBank;
++    float windowGain = 0.0f;
++
++    bool setNight(float night) {
++        if (!nightBank) return false;
++        const float gain = Selection::windowGain(night);
++        if (gain == windowGain) return false;
++        windowGain = gain;
++        lights = gain > 0.0f ? *nightBank : *dayBank;
++        for (unsigned i = 0; i < lights.count; ++i) {
++            auto& lamp = lights.sources[i];
++            if (lamp.flags & Lighting::NightOnly)
++                for (unsigned k = 0; k < 3; ++k) lights.color[i][k] = (lamp.diffuse[k] *= gain);
++        }
++        fixtureSources.assign(lights.sources.begin(), lights.sources.begin() + lights.count);
++        status = lights.count ? "active" : "no nearby local lights";
++        return true;
++    }
 +};
 +
 +LightSet LoadPoints(Region region) {
@@ -26228,11 +26537,11 @@ index 0000000..2ac2618
 +    static NorthlightLightAttachments::Cache attachments("world-cache/lights");
 +    static NorthlightLightAttachments::Cache parentAttachments("../world-cache/lights");
 +    const float origin[]{region.cell[0] * CellSize, region.cell[1] * CellSize, region.cell[2] * CellSize};
-+    std::vector<Lighting::Light> points;
++    std::vector<Lighting::Light> points, windows;
 +    const auto* models = NorthlightVulkan::HeatModels();
 +    const float range = models ? std::max(96.0f, models->catalogueDistance + CellSize) : 96.0f;
-+    const bool local = cache.loadLights(region.map, origin, range, points);
-+    if (!local && !parent.loadLights(region.map, origin, range, points))
++    const bool local = cache.loadLights(region.map, origin, range, points, windows);
++    if (!local && !parent.loadLights(region.map, origin, range, points, windows))
 +        return {std::move(region), {}, "light cache unavailable"};
 +
 +    std::vector<AuthoredNativeLight> native;
@@ -26257,13 +26566,23 @@ index 0000000..2ac2618
 +    auto selected = Selection::select(points, origin, region.limit);
 +    const char* status = selected.count ? "active" : "no nearby local lights";
 +    std::vector<Lighting::Light> visible(selected.sources.begin(), selected.sources.begin() + selected.count);
-+    return {std::move(region), std::move(selected), status, std::move(visible), std::move(native), std::move(fires)};
++    LightSet result{std::move(region), std::move(selected), status, std::move(visible), std::move(native), std::move(fires)};
++    if (!windows.empty()) {
++        auto afterDark = Selection::select(points, origin, result.region.limit, {&windows, 1.0f});
++        if (std::any_of(afterDark.sources.begin(), afterDark.sources.begin() + afterDark.count,
++                [](const auto& lamp) { return lamp.flags & Lighting::NightOnly; })) {
++            result.dayBank = std::make_shared<Selection::Selection>(result.lights);
++            result.nightBank = std::make_shared<Selection::Selection>(std::move(afterDark));
++            result.fixtureSources.reserve(result.region.limit);
++        }
++    }
++    return result;
 +}
 +
 +std::future<LightSet> pending;
 +Region submitted;
 +LightSet resident;
-+uint64_t lightRevision = 0;
++uint64_t lightRevision = 0, lightLayoutRevision = 0;
 +static_assert(NorthlightVulkan::PointLightCount == Selection::Capacity);
 +
 +struct TransmissionKey {
@@ -26365,11 +26684,11 @@ index 0000000..2ac2618
 +
 +bool DrawPointFace(GxEffects::Device& device, GxEffects::Texture* image, const NorthlightVulkan::StaticCasters& casters,
 +                   const PointShadow::CubePose& lamp, uint64_t source, unsigned bank, unsigned face, ClearFace clear,
-+                   const PointShadowPrograms& programs, const TransmissionView& transmission) {
++                   const PointShadowPrograms& programs, const TransmissionView& transmission, float inner = 0.0f) {
 +    const float constants[2][4] = {
 +        {lamp.position[0] - casters.origin[0], lamp.position[1] - casters.origin[1],
 +         lamp.position[2] - casters.origin[2], lamp.range},
-+        {float(face), casters.indices ? 1.0f : 0.0f},
++        {float(face), casters.indices ? 1.0f : 0.0f, inner * inner},
 +    };
 +    GxEffects::Pass pass;
 +    pass.target = image;
@@ -26439,16 +26758,16 @@ index 0000000..2ac2618
 +
 +bool UpdateAtlas(GxEffects::Device& device, const NorthlightVulkan::StaticCasters& casters,
 +                 unsigned limit, float distance, unsigned& budget, const PointShadowPrograms& programs,
-+                 const TransmissionView& transmission) {
++                 const TransmissionView& transmission, unsigned activeLimit) {
 +    const auto generation = GxEffects::DeviceGeneration();
-+    if (atlas.generation != generation || atlas.lightRevision != lightRevision ||
++    if (atlas.generation != generation || atlas.lightRevision != lightLayoutRevision ||
 +        atlas.casterRevision != casters.revision || atlas.transmissionRevision != transmission.revision ||
 +        atlas.limit != limit || atlas.distance != distance) {
 +        device.Destroy(atlas.image);
 +        atlas = {};
 +        ++atlasRevision;
 +        atlas.generation = generation;
-+        atlas.lightRevision = lightRevision;
++        atlas.lightRevision = lightLayoutRevision;
 +        atlas.casterRevision = casters.revision;
 +        atlas.transmissionRevision = transmission.revision;
 +        atlas.limit = limit;
@@ -26462,14 +26781,14 @@ index 0000000..2ac2618
 +            atlas.banks[atlas.count++] = i;
 +        }
 +    }
-+    if (!atlas.count || !casters.vertices || !programs.vertex || !programs.fragment) return false;
++    if (!activeLimit || !atlas.count || !casters.vertices || !programs.vertex || !programs.fragment) return false;
 +    if (!atlas.image && device.CanBlend(GxEffects::Format::R32F)) {
 +        const unsigned columns = std::min(atlas.count, LampsPerRow);
 +        const unsigned rows = (atlas.count + LampsPerRow - 1) / LampsPerRow;
 +        atlas.image = device.CreateTexture(columns * 6 * Side, rows * Side, GxEffects::Format::R32F, true);
 +    }
 +    if (!atlas.image) return false;
-+    while (budget && atlas.face < 6 * atlas.count) {
++    while (budget && atlas.face < 6 * std::min(activeLimit, atlas.count)) {
 +        const unsigned face = atlas.face % 6, bank = atlas.face / 6;
 +        const auto& lamp = resident.lights.sources[atlas.banks[bank]];
 +        if (!DrawPointFace(device, atlas.image, casters, Pose(lamp), lamp.sourceId, bank, face,
@@ -26610,20 +26929,32 @@ index 0000000..2ac2618
 +}
 +
 +struct MovingRequests {
-+    struct Request { unsigned source = 0; unsigned bank = 0; uint64_t id = 0; PointShadow::CubePose pose; };
++    struct Request { unsigned source = 0; unsigned bank = 0; uint64_t id = 0; PointShadow::CubePose pose; float inner = 0.0f; };
 +    std::array<Request, MovingShadows> lights{};
 +    unsigned count = 0;
 +};
 +
 +MovingRequests FindMovingLights(const C3Vector& focus, const NorthlightVulkan::StaticCasters& casters,
-+                                unsigned limit, float distance, unsigned receiverMask) {
++                                unsigned limit, float distance, unsigned receiverMask, bool attachedShadows, unsigned inner) {
 +    MovingRequests wanted;
 +    const auto& fixtures = resident.nativeFixtures;
-+    if (!receiverMask || fixtures.empty()) return wanted;
++    if (!receiverMask || (!attachedShadows && fixtures.empty())) return wanted;
 +    constexpr float tolerance = 0.25f;
 +    for (unsigned i = 0; i < nativeReceiverLightCount; ++i) {
 +        auto& live = nativeReceiverLights[i];
 +        if (!(receiverMask & (1u << i)) || live.sourceIndex >= 64 || !std::isfinite(live.anchor.x)) continue;
++        if (live.attached) {
++            if (!attachedShadows || wanted.count >= limit) continue;
++            // A linked CM2Light carries an engine identity for its lifetime.
++            // Keep it in the runtime namespace, separate from authored fixtures.
++            auto& lamp = live.light;
++            lamp.sourceId = 0xfec0000000000000ull | (reinterpret_cast<uintptr_t>(live.identity) & 0x000fffffffffffffull);
++            lamp.flags = Lighting::CastShadow | Lighting::Attached;
++            const auto pose = Pose(lamp);
++            if (Lighting::valid(lamp) && CanShadow(pose, casters, focus, distance))
++                wanted.lights[wanted.count++] = {i, 0, lamp.sourceId, pose, PointShadow::attachedInner(lamp, inner)};
++            continue;
++        }
 +        const float point[] = {live.anchor.x, live.anchor.y, live.anchor.z};
 +        const float root[] = {live.root.x, live.root.y, live.root.z};
 +        auto at = std::lower_bound(fixtures.begin(), fixtures.end(), live.anchor.x - tolerance,
@@ -26661,6 +26992,7 @@ index 0000000..2ac2618
 +struct MovingAtlas {
 +    struct Slot {
 +        PointShadow::MovingCube cube;
++        float inner = 0.0f;
 +        unsigned actorFace = 0;
 +        uint32_t actorTick = 0;
 +        bool actorReady = false;
@@ -26722,6 +27054,14 @@ index 0000000..2ac2618
 +        moving.slots[slot] = {};
 +    }
 +
++    for (unsigned i = 0; i < wanted.count; ++i) {
++        const auto& request = wanted.lights[i];
++        auto& slot = moving.slots[request.bank];
++        if (slot.inner != request.inner) {
++            slot = {};
++            slot.inner = request.inner;
++        }
++    }
 +    const unsigned start = moving.cursor % wanted.count;
 +    for (unsigned n = 0; n < wanted.count && budget; ++n) {
 +        const unsigned i = (start + n) % wanted.count;
@@ -26731,7 +27071,7 @@ index 0000000..2ac2618
 +        if (!cube.prepare(request.id, request.pose, transmission.revision)) continue;
 +        const unsigned bank = request.bank * 2 + unsigned(cube.back());
 +        while (budget && DrawPointFace(device, moving.texture, casters, cube.staging, request.id, bank, cube.nextFace,
-+                                      ClearFace::Tile, programs, transmission)) {
++                                      ClearFace::Tile, programs, transmission, slot.inner)) {
 +            --budget;
 +            if (!cube.completeFace()) continue;
 +            slot.actorFace = 0;
@@ -26795,7 +27135,7 @@ index 0000000..2ac2618
 +        const C3Vector origin(pose.position[0], pose.position[1], pose.position[2]);
 +        if (!CShadowQuery::RenderPointCasterFaces(*texture, origin, pose.range,
 +            bank % LampsPerRow * 6 * Side, bank / LampsPerRow * Side, Side, slot.actorFace, count,
-+            minTriangles, policy)) break;
++            minTriangles, policy, slot.inner)) break;
 +        slot.actorFace += count;
 +        budget -= count;
 +        if (slot.actorFace == 6) {
@@ -26828,6 +27168,8 @@ index 0000000..2ac2618
 +            movementSquared += movement * movement;
 +        }
 +        sample.range = pose[3];
++        sample.innerSquared = slot.inner * slot.inner;
++        result.movingInnerSquared[bank] = sample.innerSquared;
 +        sample.bank = float(bank + 1) + (actorReady ? 0.5f : 0.0f);
 +        const float fade = std::clamp((std::sqrt(movementSquared) - PointShadow::MovingCube::RefreshDistance) /
 +            (PointShadow::MovingCube::SampleDistance - PointShadow::MovingCube::RefreshDistance), 0.0f, 1.0f);
@@ -26860,7 +27202,7 @@ index 0000000..2ac2618
 +    unsigned limit, unsigned shadowLimit, bool shareDirectionalGeometry, float shadowDistance, unsigned faceBudget, bool actorShadows,
 +    unsigned minCharacterTriangles, NorthlightActorShadowPolicy actorPolicy, unsigned refreshMs, bool adaptiveRefresh, unsigned refreshBudgetMs,
 +    std::chrono::steady_clock::duration directionalTime,
-+    const PointShadowPrograms& programs, bool reflect, unsigned nativeMask) {
++    const PointShadowPrograms& programs, bool reflect, unsigned nativeMask, bool attachedShadows, unsigned attachedInner) {
 +    PointLights result;
 +    if (!map || !Lighting::safeMap(map) || !limit) return result;
 +    const auto& day = *DayNight::GetInfo();
@@ -26872,6 +27214,7 @@ index 0000000..2ac2618
 +        try { resident = pending.get(); }
 +        catch (const std::exception&) { resident = {submitted, {}, "light cache worker failed"}; }
 +        ++lightRevision;
++        ++lightLayoutRevision;
 +    }
 +    if (!pending.valid() && !(requested == submitted)) {
 +        submitted = requested;
@@ -26881,6 +27224,11 @@ index 0000000..2ac2618
 +    if (!(resident.region == requested)) {
 +        result.status = pending.valid() ? "loading local lights" : resident.status;
 +        return result;
++    }
++    const bool windowsLit = resident.windowGain > 0.0f;
++    if (resident.setNight(NorthlightRegionalFog::nightFactor(day.m_dayProgression))) {
++        ++lightRevision;
++        if (windowsLit != (resident.windowGain > 0.0f)) ++lightLayoutRevision;
 +    }
 +    result.count = resident.lights.count;
 +    result.revision = lightRevision;
@@ -26900,17 +27248,18 @@ index 0000000..2ac2618
 +    const auto geometry = shadowLimit ? AcquireStaticCasters(device, map, shareDirectionalGeometry) : StaticCasters{};
 +    const auto transmission = geometry.vertices && programs.transmissionVertex && programs.transmissionFragment
 +        ? AcquireTransmission(device, map, geometry.origin) : TransmissionView{};
-+    unsigned noFaces = 0;
-+    if (shadowLimit) UpdateAtlas(device, geometry, shadowLimit, shadowDistance, noFaces, programs, transmission);
-+    const unsigned openSlots = shadowLimit && geometry.vertices ? shadowLimit - atlas.count : 0;
-+    auto wanted = FindMovingLights(focus, geometry, openSlots, shadowDistance, nativeMask);
++    auto wanted = FindMovingLights(focus, geometry, geometry.vertices ? shadowLimit : 0u, shadowDistance,
++                                   nativeMask, attachedShadows, attachedInner);
++    // Keep the static banks resident when a held light enters or leaves.
++    // Charge both groups against the same source and per-frame face limits.
++    const unsigned staticLimit = shadowLimit - wanted.count;
 +    if (shadowLimit) {
 +        unsigned budget = std::clamp(faceBudget, 1u, 6u);
 +        // Leave one face for moving sources, or alternate on a one-face budget.
 +        const bool movingFirst = wanted.count && (++moving.budgetFrame & 1u);
 +        const unsigned reservation = wanted.count && (budget > 1 || movingFirst) ? 1 : 0;
 +        unsigned staticFaces = budget - reservation;
-+        const bool staticReady = UpdateAtlas(device, geometry, shadowLimit, shadowDistance, staticFaces, programs, transmission);
++        const bool staticReady = UpdateAtlas(device, geometry, shadowLimit, shadowDistance, staticFaces, programs, transmission, staticLimit);
 +        budget = staticFaces + reservation;
 +        const bool actorRefresh = movingFirst && actorShadows &&
 +            std::any_of(wanted.lights.begin(), wanted.lights.begin() + wanted.count, [](const auto& request) {
@@ -26924,7 +27273,7 @@ index 0000000..2ac2618
 +        UpdateMovingAtlas(device, wanted, geometry, movingFaces, programs, transmission);
 +        budget = reserved + movingFaces;
 +        if (staticReady) {
-+            result.shadowCount = atlas.face / 6;
++            result.shadowCount = std::min(staticLimit, atlas.face / 6);
 +            result.shadowAtlas = atlas.image;
 +            for (unsigned i = 0; i < result.shadowCount; ++i) result.shadowSlot[atlas.banks[i]] = float(i);
 +            result.status = "active with point shadows";
@@ -27031,12 +27380,13 @@ index 0000000..2ac2618
 +        identities[i] = light;
 +        candidate.nativePosition = {light->m_pos.x, light->m_pos.y, light->m_pos.z};
 +        const auto* model = light->m_sourceModel;
-+        if (!model || model->m_attachParent || light->m_sourceIndex >= 64 || !model->m_shared ||
++        if (!model || light->m_sourceIndex >= 64 || !model->m_shared ||
 +            !model->m_shared->m_data || light->m_sourceIndex >= model->m_shared->m_data->m_lights.m_count) continue;
 +        const auto& transform = model->m_worldTransform;
 +        candidate.anchor = model->m_shared->m_data->m_lights[light->m_sourceIndex].m_position * transform;
 +        candidate.root = {transform.d0, transform.d1, transform.d2};
 +        candidate.sourceIndex = light->m_sourceIndex;
++        candidate.attached = model->m_attachParent != nullptr;
 +    }
 +    GxEffects::SetNativeReceiverSources(identities, nativeReceiverLightCount);
 +    return (1u << nativeReceiverLightCount) - 1u;
@@ -27064,7 +27414,7 @@ index 0000000..2ac2618
 +        return std::sqrt(dx * dx + dy * dy + dz * dz) - light.attenuationEnd;
 +    };
 +    for (unsigned i = 0; i < fixtures.count; ++i)
-+        picks[count++] = {score(sources[i]), i, Source::Fixture};
++        picks[count++] = {Selection::priority(score(sources[i]), sources[i]), i, Source::Fixture};
 +    for (unsigned i = 0; i < particles.size(); ++i) {
 +        const float distance = score(particles[i]);
 +        if (distance < Selection::VisibilityEnd) picks[count++] = {distance, i, Source::Particle};
@@ -27235,10 +27585,10 @@ index 0000000..2ac2618
 +#endif
 diff --git a/WoW/Source/WorldClient/Northlight/VulkanPointLights.h b/WoW/Source/WorldClient/Northlight/VulkanPointLights.h
 new file mode 100644
-index 0000000..9a6e42f
+index 0000000..b761a95
 --- /dev/null
 +++ b/WoW/Source/WorldClient/Northlight/VulkanPointLights.h
-@@ -0,0 +1,74 @@
+@@ -0,0 +1,75 @@
 +#pragma once
 +
 +#include <array>
@@ -27279,6 +27629,7 @@ index 0000000..9a6e42f
 +    CGxTex* movingActorShadowAtlas = nullptr;
 +    // Each moving light has two banks. A visible bank and its source pose are published together.
 +    float movingShadowPose[MovingPointShadowCount * 2][4] = {};
++    float movingInnerSquared[MovingPointShadowCount * 2] = {};
 +    float nativeShadowSlot[MovingPointShadowCount] = {};
 +    GxEffects::NativePointShadow nativeShadows[MovingPointShadowCount] = {};
 +    unsigned count = 0;
@@ -27303,7 +27654,7 @@ index 0000000..9a6e42f
 +                               unsigned minCharacterTriangles, NorthlightActorShadowPolicy actorPolicy, unsigned refreshMs,
 +                               bool adaptiveRefresh, unsigned refreshBudgetMs,
 +                               std::chrono::steady_clock::duration directionalTime, const PointShadowPrograms& programs,
-+                               bool reflect, unsigned nativeMask);
++                               bool reflect, unsigned nativeMask, bool attachedShadows, unsigned attachedInner);
 +unsigned CaptureNativeReceiverLights(const C3Vector& focus);
 +PointLights PointLightsWithEmitters(const PointLights& fixtures, unsigned limit, float dt, bool reflect,
 +                                   const C3Vector& focus, const C3Vector& eye, bool particlesReady, unsigned nativeMask);
@@ -27315,13 +27666,14 @@ index 0000000..9a6e42f
 +}
 diff --git a/WoW/Source/WorldClient/Northlight/VulkanProbeActors.cpp b/WoW/Source/WorldClient/Northlight/VulkanProbeActors.cpp
 new file mode 100644
-index 0000000..af3d275
+index 0000000..2d0c113
 --- /dev/null
 +++ b/WoW/Source/WorldClient/Northlight/VulkanProbeActors.cpp
-@@ -0,0 +1,327 @@
+@@ -0,0 +1,347 @@
 +#ifdef WOWDECOMP_NORTHLIGHT
 +#include "WoW/Source/WorldClient/Northlight/VulkanProbeActors.h"
 +
++#include "src/world/menu_backdrop.h"
 +#include <algorithm>
 +#include <array>
 +#include <cmath>
@@ -27347,6 +27699,8 @@ index 0000000..af3d275
 +constexpr unsigned MaxPoses = 48;
 +constexpr unsigned VertexBudget = 16384;
 +constexpr unsigned IndexBudget = 3 * 24576;
++constexpr unsigned MenuVertices = 65536;
++constexpr unsigned MenuIndices = 3 * 98304;
 +
 +Vec3 Vec(const C3Vector& v) { return {v.x, v.y, v.z}; }
 +
@@ -27361,12 +27715,12 @@ index 0000000..af3d275
 +};
 +std::list<MeshEntry> actorMeshes;
 +
-+std::shared_ptr<const ProbeActorMesh> AcquireActorMesh(const CM2Shared& model, std::size_t byteLimit) {
++std::shared_ptr<const ProbeActorMesh> AcquireActorMesh(const CM2Shared& model, std::size_t byteLimit, bool backdrop) {
 +    const auto* data = model.m_data;
 +    const auto* skin = model.m_skinData;
 +    const auto vertexCount = data->m_vertices.m_count;
 +    const auto sectionCount = skin->m_skinSections.m_count;
-+    if (!vertexCount || vertexCount > VertexBudget || !sectionCount || sectionCount > 256 || !model.m_fileName[0])
++    if (!vertexCount || vertexCount > (backdrop ? MenuVertices : VertexBudget) || !sectionCount || sectionCount > 256 || !model.m_fileName[0])
 +        return {};
 +    const auto fixedBytes = sizeof(ProbeActorMesh) + std::size_t(vertexCount) * sizeof(ProbeActorVertex) +
 +                            std::size_t(sectionCount) * sizeof(ProbeActorMesh::Section);
@@ -27375,7 +27729,7 @@ index 0000000..af3d275
 +    const auto found = std::find_if(actorMeshes.begin(), actorMeshes.end(), [&](const auto& entry) {
 +        return entry.file == model.m_fileName && entry.vertices == vertexCount && entry.sections == sectionCount;
 +    });
-+    if (found != actorMeshes.end()) {
++    if (!backdrop && found != actorMeshes.end()) {
 +        if (!fits(found->mesh->indices.size())) return {};
 +        actorMeshes.splice(actorMeshes.begin(), actorMeshes, found);
 +        return found->mesh;
@@ -27388,7 +27742,7 @@ index 0000000..af3d275
 +        const auto& section = skin->m_skinSections[s];
 +        const auto first = M2WideIndexStart(&section, skin->m_indices.m_count);
 +        if (first > skin->m_indices.m_count || section.m_indexCount > skin->m_indices.m_count - first ||
-+            section.m_indexCount % 3 || mesh->indices.size() + section.m_indexCount > IndexBudget)
++            section.m_indexCount % 3 || mesh->indices.size() + section.m_indexCount > (backdrop ? MenuIndices : IndexBudget))
 +            continue;
 +        if (!fits(mesh->indices.size() + section.m_indexCount)) return {};
 +        const auto base = wide ? model.VertexStart(&section) : 0u;
@@ -27417,6 +27771,7 @@ index 0000000..af3d275
 +            vertex.uv[i] = {source.m_texcoord[i].x, source.m_texcoord[i].y};
 +        mesh->vertices.push_back(vertex);
 +    }
++    if (backdrop) return mesh;
 +    actorMeshes.push_front({model.m_fileName, vertexCount, sectionCount, mesh});
 +    if (actorMeshes.size() > 24) actorMeshes.pop_back();
 +    return mesh;
@@ -27550,7 +27905,7 @@ index 0000000..af3d275
 +}
 +
 +void CaptureModel(const CM2Model& model, ProbeActorPacket& packet, unsigned& vertices, unsigned& indices, unsigned depth,
-+                  GxProbeMaterials::CaptureBudget& textureBudget, std::size_t& bytes) {
++                  GxProbeMaterials::CaptureBudget& textureBudget, std::size_t& bytes, bool backdrop = false) {
 +    if (packet.size() >= MaxPoses || depth > 4 || !(model.m_fFlags & 1) || !model.m_scene || !model.m_shared ||
 +        !model.m_shared->m_data || !model.m_shared->m_skinData || !model.m_skinSections ||
 +        !model.m_boneMatrices || model.m_frameStamp != model.m_scene->m_frameStamp)
@@ -27560,7 +27915,7 @@ index 0000000..af3d275
 +    if (vertexCount <= vertices && data.m_bones.m_count && data.m_bones.m_count <= 512) {
 +        const auto poseBytes = sizeof(ProbeActorPose) + std::size_t(data.m_bones.m_count) * sizeof(ProbeActorMatrix);
 +        ProbeActorPose pose;
-+        if (poseBytes < bytes) pose.mesh = AcquireActorMesh(*model.m_shared, bytes - poseBytes);
++        if (poseBytes < bytes) pose.mesh = AcquireActorMesh(*model.m_shared, bytes - poseBytes, backdrop);
 +        if (pose.mesh) {
 +            const auto meshBytes = sizeof(ProbeActorMesh) + pose.mesh->vertices.size() * sizeof(ProbeActorVertex) +
 +                pose.mesh->indices.size() * sizeof(uint32_t) + pose.mesh->sections.size() * sizeof(ProbeActorMesh::Section);
@@ -27614,8 +27969,24 @@ index 0000000..af3d275
 +        }
 +    }
 +    for (auto* child = model.m_attachList; child; child = child->m_attachNext)
-+        CaptureModel(*child, packet, vertices, indices, depth + 1, textureBudget, bytes);
++        CaptureModel(*child, packet, vertices, indices, depth + 1, textureBudget, bytes, backdrop);
 +}
++}
++
++// Only the render owner touches live M2 data. Keep view-space geometry in
++// the same right-handed backdrop basis as the other two x64 adapters.
++std::shared_ptr<const NorthlightVulkan::ProbeActorPacket> NorthlightVulkan::CaptureBackdrop(const CM2Model& model) {
++    auto packet = std::make_shared<ProbeActorPacket>();
++    GxProbeMaterials::CaptureBudget textures;
++    unsigned vertices = MenuVertices, indices = MenuIndices;
++    std::size_t bytes = 24u * 1024u * 1024u;
++    CaptureModel(model, *packet, vertices, indices, 0, textures, bytes, true);
++    if (packet->empty()) return {};
++    const auto& view = NorthlightMenuBackdrop::viewRows();
++    for (auto& pose : *packet)
++        for (unsigned i = 0; i < 4; ++i)
++            pose.viewToWorld[i] = {view[i * 4], view[i * 4 + 1], view[i * 4 + 2]};
++    return packet;
 +}
 +
 +std::shared_ptr<const NorthlightVulkan::ProbeActorPacket> NorthlightVulkan::CaptureProbeActors(std::size_t byteLimit) {
@@ -27648,10 +28019,10 @@ index 0000000..af3d275
 +#endif
 diff --git a/WoW/Source/WorldClient/Northlight/VulkanProbeActors.h b/WoW/Source/WorldClient/Northlight/VulkanProbeActors.h
 new file mode 100644
-index 0000000..f6df8d8
+index 0000000..113005f
 --- /dev/null
 +++ b/WoW/Source/WorldClient/Northlight/VulkanProbeActors.h
-@@ -0,0 +1,264 @@
+@@ -0,0 +1,266 @@
 +#pragma once
 +
 +#include <algorithm>
@@ -27664,6 +28035,7 @@ index 0000000..f6df8d8
 +#include "Engine/Source/Gx/GxProbeMaterials.h"
 +#include "world_gi.h"
 +
++class CM2Model;
 +namespace NorthlightVulkan {
 +struct ProbeActorVertex {
 +    NorthlightGI::Vec3 position, normal;
@@ -27721,6 +28093,7 @@ index 0000000..f6df8d8
 +
 +using ProbeActorPacket = std::vector<ProbeActorPose>;
 +std::shared_ptr<const ProbeActorPacket> CaptureProbeActors(std::size_t byteLimit);
++std::shared_ptr<const ProbeActorPacket> CaptureBackdrop(const CM2Model& model);
 +
 +class ProbeActorTextures {
 +    static constexpr size_t Budget = 16u * 1024u * 1024u;
@@ -27918,10 +28291,10 @@ index 0000000..f6df8d8
 +}
 diff --git a/WoW/Source/WorldClient/Northlight/VulkanProbes.cpp b/WoW/Source/WorldClient/Northlight/VulkanProbes.cpp
 new file mode 100644
-index 0000000..9bddd7d
+index 0000000..a36eeaa
 --- /dev/null
 +++ b/WoW/Source/WorldClient/Northlight/VulkanProbes.cpp
-@@ -0,0 +1,792 @@
+@@ -0,0 +1,817 @@
 +#ifdef WOWDECOMP_NORTHLIGHT
 +#include "WoW/Source/WorldClient/Northlight/VulkanProbes.h"
 +#include "WoW/Source/WorldClient/Northlight/VulkanAtmosphere.h"
@@ -27948,6 +28321,8 @@ index 0000000..9bddd7d
 +#include "Engine/Source/Gx/GxEffects.h"
 +#include "WoW/Source/WorldClient/DayNight__DNInfo.h"
 +#include "world_gi.h"
++#include "src/world/world_math.h"
++#include "src/world/menu_backdrop.h"
 +#include "gi_solve_pool.h"
 +#include "replay_worker_budget.h"
 +#include "quality_settings.h"
@@ -28017,6 +28392,7 @@ index 0000000..9bddd7d
 +    std::array<int, 3> skyAmbientKey = {};
 +    std::array<int, 6> skyDirectKey = {};
 +    Vec3 eye{};
++    NorthlightMoonClouds::Field clouds{};
 +
 +    bool sameSampling(const Region& other) const {
 +        return horizontal == other.horizontal && rays == other.rays && bounces == other.bounces &&
@@ -28033,6 +28409,8 @@ index 0000000..9bddd7d
 +            pointRevision == other.pointRevision &&
 +            rays == other.rays && bounces == other.bounces && skyAmbientKey == other.skyAmbientKey &&
 +            skyDirectKey == other.skyDirectKey &&
++            !NorthlightMoonClouds::projectionModeChanged(clouds, other.clouds) &&
++            !NorthlightMoonClouds::projectionMoved(clouds, other.clouds) &&
 +            bool(auroraSelection) == bool(other.auroraSelection);
 +    }
 +
@@ -28355,7 +28733,7 @@ index 0000000..9bddd7d
 +    NorthlightProbeTexels::planes(texels.data() + index, count, probe);
 +}
 +
-+Bank SolveCoarse(Region region, std::shared_ptr<const StaticProbeSource> source, Bank previous) {
++Bank SolveGrid(Region region, std::shared_ptr<const StaticProbeSource> source, Bank previous, bool local) {
 +    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
 +    Bank bank;
 +    bank.region = std::move(region);
@@ -28372,11 +28750,11 @@ index 0000000..9bddd7d
 +    const auto& cell = next.cell;
 +    bool hasValid = false;
 +    for (unsigned index = 0; index < count; ++index) {
-+        if (cancelCoarse.load(std::memory_order_relaxed)) return {};
++        if (!local && cancelCoarse.load(std::memory_order_relaxed)) return {};
 +        const NorthlightGI::ProbeGridKey key{cell[0] + int(index % side), cell[1] + int(index / width),
 +                                             cell[2] + int(index % width / side)};
 +        const Vec3 position(key.x * next.step, key.y * next.step, key.z * next.step);
-+        if (!NorthlightGI::coarseProbeSupported(position, center, next.geometryRadius)) continue;
++        if (!local && !NorthlightGI::coarseProbeSupported(position, center, next.geometryRadius)) continue;
 +        const auto old = sameGeometry ? previous.region.indexAt(key.x, key.y, key.z) : std::optional<unsigned>{};
 +        const auto* oldFlags = old ? &(*previous.texels)[*old + 3 * oldCount] : nullptr;
 +        const bool oldValid = oldFlags && (*oldFlags)[0] > 0.0f;
@@ -28386,7 +28764,9 @@ index 0000000..9bddd7d
 +            for (unsigned plane = 0; plane < probePlanes; ++plane)
 +                (*texels)[index + plane * count] = (*previous.texels)[*old + plane * oldCount];
 +        } else {
-+            probe = NorthlightGI::solveCoarseRadiance(*source->geometry, key, position, source->light, next.rays);
++            probe = local ? NorthlightGI::solveProbePrepared(*source->geometry, position, source->light, next.rays,
++                                                              NorthlightGI::probeSeed(key))
++                          : NorthlightGI::solveCoarseRadiance(*source->geometry, key, position, source->light, next.rays);
 +            PackProbe(*texels, index, count, probe);
 +        }
 +        const bool valid = copyRadiance ? oldValid : probe.valid;
@@ -28398,7 +28778,8 @@ index 0000000..9bddd7d
 +            visibility->copyTile(index, prior.texels.data() + prior.tileStart(*old), prior.width);
 +        } else {
 +            ProbeLocalVisibility tile;
-+            NorthlightGI::LocalProbeVisibility::build(tile, *source->geometry, position, NorthlightGI::CoarseProbeVisibilityReach);
++            if (local) NorthlightGI::LocalProbeVisibility::build(tile, *source->geometry, position);
++            else NorthlightGI::LocalProbeVisibility::build(tile, *source->geometry, position, NorthlightGI::CoarseProbeVisibilityReach);
 +            visibility->writeTile(index, tile);
 +        }
 +    }
@@ -28407,6 +28788,10 @@ index 0000000..9bddd7d
 +        bank.visibility = visibility ? visibility : previous.visibility;
 +    }
 +    return bank;
++}
++
++Bank SolveCoarse(Region region, std::shared_ptr<const StaticProbeSource> source, Bank previous) {
++    return SolveGrid(std::move(region), std::move(source), std::move(previous), false);
 +}
 +
 +Bank Solve(Region region, NorthlightGI::Lighting lighting, NorthlightJobs::WorkerBudget budget,
@@ -28564,8 +28949,10 @@ index 0000000..9bddd7d
 +}
 +}
 +
++#include "VulkanBackdropGeometry.inl"
++
 +NorthlightVulkan::Probes NorthlightVulkan::AcquireProbes(GxEffects::Device& graphics, const char* map, const PointLights* points,
-+                                                       const NorthlightQuality::Settings& quality) {
++                                                       const NorthlightQuality::Settings& quality, const NorthlightMoonClouds::Field& clouds) {
 +    const auto& day = *DayNight::GetInfo();
 +    if (!map || !*map || std::string(map).find_first_of("/\\:") != std::string::npos ||
 +        !(day.m_dayProgression >= 0.0f && day.m_dayProgression <= 1.0f) ||
@@ -28598,6 +28985,12 @@ index 0000000..9bddd7d
 +    CelestialProbeLight sky[2];
 +    requested.eye = Vec3(day.m_cameraPos.x, day.m_cameraPos.y, day.m_cameraPos.z);
 +    const bool celestial = ReadCelestialProbeLights(sky);
++    if (celestial) {
++        requested.clouds = clouds;
++        if (submitted.map == requested.map && !NorthlightMoonClouds::projectionModeChanged(clouds, submitted.clouds) &&
++            (pending.valid() || !NorthlightMoonClouds::projectionMoved(clouds, submitted.clouds)))
++            requested.clouds = submitted.clouds;
++    }
 +    constexpr float channel = 1.0f / 255.0f;
 +    const auto& light = day.m_light1;
 +    const auto& atmosphere = AtmosphereProfile();
@@ -28661,6 +29054,7 @@ index 0000000..9bddd7d
 +            lighting.sunDirection = xyz(sky[0].direction);
 +            lighting.additionalDirections.push_back({xyz(sky[1].direction), xyz(sky[1].radiance) * pi});
 +        }
++        lighting.moonClouds = requested.clouds;
 +        lighting.skyRadiance = skyAmbient;
 +        lighting.aurora = aurora;
 +        lighting.maxBounces = requested.bounces;
@@ -28684,6 +29078,7 @@ index 0000000..9bddd7d
 +        ready.region.auroraSelection == requested.auroraSelection &&
 +        ready.region.celestialModel == requested.celestialModel && ready.region.skyAmbientKey == requested.skyAmbientKey &&
 +        ready.region.skyDirectKey == requested.skyDirectKey &&
++        !NorthlightMoonClouds::projectionModeChanged(ready.region.clouds, requested.clouds) &&
 +        ready.region.sameSampling(requested) &&
 +        (dynamicEnabled || !ready.region.actorRevision) &&
 +        ready.texels && ready.region.sharedCells(requested) && now >= nearRetry.at && nearCascade.settled(now)) {
@@ -28694,6 +29089,9 @@ index 0000000..9bddd7d
 +        else ready = {};
 +    }
 +    auto coarseRequest = requested;
++    // The far solve traces the light snapshot owned by the published near bank.
++    if (!NorthlightMoonClouds::projectionModeChanged(resident.region.clouds, requested.clouds))
++        coarseRequest.clouds = resident.region.clouds;
 +    const auto coarseAxis = [](float anchor, unsigned count) {
 +        return int(std::floor(anchor / coarseSpacing)) - int((count - 1) / 2);
 +    };
@@ -28716,14 +29114,18 @@ index 0000000..9bddd7d
 +#endif
 diff --git a/WoW/Source/WorldClient/Northlight/VulkanProbes.h b/WoW/Source/WorldClient/Northlight/VulkanProbes.h
 new file mode 100644
-index 0000000..133c469
+index 0000000..b47100a
 --- /dev/null
 +++ b/WoW/Source/WorldClient/Northlight/VulkanProbes.h
-@@ -0,0 +1,27 @@
+@@ -0,0 +1,41 @@
 +#pragma once
 +
++#include "VulkanStaticSun.h"
++class CM2Model;
++namespace NorthlightMenuBackdrop { struct Light; }
 +namespace GxEffects { class Device; struct Texture; }
 +namespace NorthlightQuality { struct Settings; }
++namespace NorthlightMoonClouds { struct Field; }
 +
 +namespace NorthlightVulkan {
 +struct PointLights;
@@ -28744,8 +29146,18 @@ index 0000000..133c469
 +    const char* status = "waiting for probes";
 +};
 +
++struct BackdropLighting {
++    Probes probes;
++    StaticSunCascades shadows;
++};
++
++BackdropLighting AcquireBackdropLighting(GxEffects::Device& graphics, const CM2Model& model, const char* scene, uint64_t revision,
++    NorthlightMenuBackdrop::Light light, unsigned rays, unsigned bounces, const GxEffects::Program* vertex,
++    const GxEffects::Program* fragment);
++void LeaveBackdrop(GxEffects::Device& graphics);
++
 +Probes AcquireProbes(GxEffects::Device& graphics, const char* map, const PointLights* points,
-+                     const NorthlightQuality::Settings& quality);
++                     const NorthlightQuality::Settings& quality, const NorthlightMoonClouds::Field& clouds);
 +}
 diff --git a/WoW/Source/WorldClient/Northlight/VulkanRegionalFog.cpp b/WoW/Source/WorldClient/Northlight/VulkanRegionalFog.cpp
 new file mode 100644
@@ -31171,3 +31583,345 @@ index 6d67fb9..299e23b 100644
  };
 
  static const uint32_t kOutlineEdgeFrag[] = {
+diff --git a/Engine/Source/Model2/CMakeLists.txt b/Engine/Source/Model2/CMakeLists.txt
+index b363d58..a25e5b9 100644
+--- a/Engine/Source/Model2/CMakeLists.txt
++++ b/Engine/Source/Model2/CMakeLists.txt
+@@ -9,6 +9,10 @@ target_include_directories(Model2
+         ${CMAKE_SOURCE_DIR}
+ )
+
++if (NORTHLIGHT_SOURCE_DIR)
++    target_include_directories(Model2 PRIVATE "${NORTHLIGHT_SOURCE_DIR}/src/core")
++endif ()
++
+ target_link_libraries(Model2
+     PRIVATE
+         Extension
+diff --git a/WoW/Source/WorldClient/Northlight/VulkanBackdropGeometry.inl b/WoW/Source/WorldClient/Northlight/VulkanBackdropGeometry.inl
+new file mode 100644
+index 0000000..1f5c59c
+--- /dev/null
++++ b/WoW/Source/WorldClient/Northlight/VulkanBackdropGeometry.inl
+@@ -0,0 +1,169 @@
++// Included from VulkanProbes.cpp. One backdrop owns a small, isolated grid.
++// Neither a menu switch nor a pending world solve can publish into the other.
++namespace {
++struct BackdropPacket {
++    static constexpr unsigned Width = 1024;
++    Bank probes;
++    std::vector<std::array<float, 4>> casters;
++    uint32_t vertices = 0;
++};
++
++BackdropPacket BuildBackdrop(std::shared_ptr<const NorthlightVulkan::ProbeActorPacket> poses,
++                             NorthlightMenuBackdrop::Light sun, unsigned rays, unsigned bounces, bool shadows) {
++    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
++    auto geometry = std::make_shared<NorthlightGI::BVH>();
++    NorthlightVulkan::ProbeActorTextures textures;
++    std::vector<uint32_t> materials;
++    BackdropPacket result;
++    if (!NorthlightVulkan::BuildProbeActors(*poses, textures, *geometry, materials, nullptr)) return result;
++    poses.reset();
++    if (shadows) {
++        const auto& scene = geometry->scene();
++        auto& dst = result.casters;
++        dst.reserve(scene.triangles.size() * 3);
++        for (const auto& face : scene.triangles) {
++            for (auto index : {face.v0, face.v1, face.v2}) {
++                const auto& p = scene.vertices[index].position;
++                dst.push_back({p.x, p.y, p.z, 1.0f});
++            }
++        }
++        result.vertices = uint32_t(dst.size());
++        constexpr auto width = BackdropPacket::Width;
++        dst.resize((dst.size() + width - 1) / width * width);
++    }
++    if (rays) {
++        NorthlightGI::Lighting input;
++        input.maxBounces = bounces;
++        input.sunDirection = Vec3(sun.direction[0], sun.direction[1], sun.direction[2]);
++        input.sunIrradiance = Vec3(sun.direct[0], sun.direct[1], sun.direct[2]) * 3.14159265f;
++        input.skyRadiance = Vec3(sun.ambient[0], sun.ambient[1], sun.ambient[2]);
++        auto source = std::make_shared<StaticProbeSource>();
++        source->geometry = std::move(geometry);
++        source->light = NorthlightGI::prepareLighting(input);
++        if (source->light.valid()) {
++            Region request;
++            request.map = "Backdrop";
++            request.horizontal = 9;
++            // The camera is at zero and looks along -Y. Keep most cells in front of it.
++            request.cell = {-4, -7, -int(layers / 2)};
++            request.rays = rays;
++            request.bounces = bounces;
++            result.probes = SolveGrid(std::move(request), std::move(source), {}, true);
++        }
++    }
++    return result;
++}
++
++struct BackdropCache {
++    uint64_t generation = 0, revision = 0;
++    std::string scene;
++    bool shadows = false;
++    unsigned rays = 0, bounces = 0;
++    ProbeRetry retry;
++    ResidentCascade grid;
++    NorthlightVulkan::StaticSun map;
++    BackdropPacket packet;
++    std::future<BackdropPacket> job;
++
++    void clear(GxEffects::Device& device) {
++        grid.releaseTextures(device);
++        grid = {};
++        device.Destroy(map.map);
++        map = {};
++        packet = {};
++        retry = {};
++        scene.clear();
++    }
++
++    bool raster(GxEffects::Device& device, const NorthlightMenuBackdrop::Light& light,
++                const GxEffects::Program* vertex, const GxEffects::Program* fragment) {
++        if (!packet.vertices || !vertex || !fragment || !device.CanBlend(GxEffects::Format::R32F)) return false;
++        auto* image = device.CreateTexture(1024, 1024, GxEffects::Format::R32F, true);
++        if (!image) return false;
++        const void* pixels = packet.casters.data();
++        constexpr auto width = BackdropPacket::Width;
++        NorthlightVulkan::StaticCasters casters;
++        casters.vertices = device.CreateFilled(width, uint32_t(packet.casters.size() / width), 1,
++                                               GxEffects::Format::RGBA32F, &pixels);
++        const auto* d = light.direction;
++        constexpr float radius = NorthlightShadowCascades::NearRadius;
++        const auto basis = NorthlightWorldMath::shadowFrame({}, {d[0], d[1], d[2]}, radius);
++        constexpr float depth = NorthlightWorldMath::InverseShadowDepth;
++        // The native surface receiver compares the maximum depth toward the light.
++        const float rows[4][4] = {
++            {basis.x.x / radius, basis.x.y / radius, basis.x.z / radius},
++            {basis.y.x / radius, basis.y.y / radius, basis.y.z / radius},
++            {basis.z.x * depth, basis.z.y * depth, basis.z.z * depth, 0.5f},
++            {}
++        };
++        const bool ok = NorthlightVulkan::RasterStaticCasters(device, image, casters, vertex, fragment,
++                                                               rows, 0, packet.vertices, true);
++        device.Destroy(casters.vertices);
++        if (!ok) {
++            device.Destroy(image);
++            return false;
++        }
++        map.map = image;
++        map.fadeStart = radius * 0.72f;
++        map.fadeEnd = radius * 0.9f;
++        std::memcpy(map.projection, rows, sizeof(map.projection));
++        map.status = "active";
++        packet.vertices = 0;
++        decltype(packet.casters){}.swap(packet.casters);
++        return true;
++    }
++};
++BackdropCache backdrop;
++}
++
++void NorthlightVulkan::LeaveBackdrop(GxEffects::Device& graphics) {
++    auto& cache = backdrop;
++    if (!cache.scene.empty()) cache.clear(graphics);
++    if (cache.job.valid() && cache.job.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
++        try { cache.job.get(); } catch (const std::exception&) {}
++    }
++}
++
++NorthlightVulkan::BackdropLighting NorthlightVulkan::AcquireBackdropLighting(GxEffects::Device& graphics,
++    const CM2Model& model, const char* scene, uint64_t revision, NorthlightMenuBackdrop::Light light, unsigned rays,
++    unsigned bounces, const GxEffects::Program* vertex, const GxEffects::Program* fragment) {
++    auto& cache = backdrop;
++    const auto now = ProbeClock::now();
++    const auto generation = GxEffects::DeviceGeneration();
++    const bool shadows = vertex && fragment;
++    if (cache.scene != scene || cache.revision != revision || cache.shadows != shadows ||
++        cache.generation != generation || cache.rays != rays || cache.bounces != bounces) {
++        // Discard a stale result without ever releasing a running future on the render thread.
++        LeaveBackdrop(graphics);
++        if (cache.job.valid()) return {};
++        cache.scene = scene;
++        cache.revision = revision;
++        cache.shadows = shadows;
++        cache.rays = rays;
++        cache.bounces = bounces;
++        cache.generation = generation;
++    }
++    auto& packet = cache.packet;
++    if (cache.job.valid()) {
++        if (cache.job.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return {};
++        try { packet = cache.job.get(); }
++        catch (const std::exception&) { cache.retry.defer(); }
++        if (!packet.vertices && !packet.probes.texels) cache.retry.defer();
++    }
++    if (now >= cache.retry.at) {
++        if (!packet.vertices && !packet.probes.texels && !cache.map.map && !cache.grid.bank.texels) {
++            try {
++                auto poses = CaptureBackdrop(model);
++                if (poses) cache.job = std::async(std::launch::async, BuildBackdrop, std::move(poses), light, rays, bounces, shadows);
++                else cache.retry.defer();
++            } catch (const std::exception&) { cache.retry.defer(); }
++            return {};
++        }
++        if (packet.vertices && !cache.raster(graphics, light, vertex, fragment)) cache.retry.defer();
++        if (packet.probes.texels && !cache.grid.publish(graphics, packet.probes, now, 0.2f)) cache.retry.defer();
++    }
++    BackdropLighting out;
++    out.shadows.nearMap = cache.map;
++    if (cache.grid.bank.texels) out.probes.local = cache.grid.view(graphics, now);
++    return out;
++}
+diff --git a/WoW/Source/WorldClient/Northlight/VulkanBackdropLighting.inl b/WoW/Source/WorldClient/Northlight/VulkanBackdropLighting.inl
+new file mode 100644
+index 0000000..5a30f8d
+--- /dev/null
++++ b/WoW/Source/WorldClient/Northlight/VulkanBackdropLighting.inl
+@@ -0,0 +1,146 @@
++// Called inside the verified full-screen model callback, after the last Model2
++// draw and before FFX/UI composition. No world history or weather state is read.
++void DrawBackdropSky(GxEffects::Device& device, const NorthlightEffectRegisters::Screen& screen,
++                     const NorthlightForever::Frame& atmosphere) {
++    float rows[10][4]{};
++    NorthlightMenu::paletteRows(screen.px, screen.py, NorthlightMenuBackdrop::viewRows(), atmosphere, rows);
++    GxEffects::Pass pass;
++    pass.program = Program(device, MenuSkyPalette);
++    pass.textures[0].texture = state.depth;
++    pass.constants = rows;
++    pass.constantRows = std::size(rows);
++    pass.writeMask = 7;
++    if (pass.program) device.Draw(pass);
++}
++
++void DrawBackdropFog(GxEffects::Device& device, const NorthlightEffectRegisters::Screen& screen,
++                     const NorthlightForever::Frame& profile, const NorthlightMenuBackdrop::Light& light,
++                     const NorthlightVulkan::StaticSunCascades& maps) {
++    auto noise = NorthlightVulkan::AcquireAtmosphereNoise(device);
++    if (!noise.volume || !device.CopyColor(state.scene)) return;
++    float rows[WorldRegisterRows][4]{};
++    NorthlightEffectRegisters::cameraRows(screen, NorthlightMenuBackdrop::viewRows(), rows);
++    NorthlightMenu::fogRows(profile, screen.farZ, 0.0f, rows + 40);
++    rows[7][0] = 1.0f;
++    rows[7][2] = float(FrameTime::s_curTimeMs % 1000000u) * 0.001f;
++    rows[7][3] = float(NorthlightGpuBudget::fogSteps(effectsGpuBudget.level));
++    std::copy_n(light.direction, 3, rows[16]);
++    const bool shafts = quality.godrays && OptionCVars::Bool(fogShafts, false);
++    rows[16][3] = shafts ? 1.0f : 0.0f;
++    rows[31][2] = 1.0f;
++    GxEffects::Pass pass;
++    const auto& shadow = maps.nearMap;
++    if (shafts && shadow.map) {
++        pass.textures[5].texture = shadow.map;
++        std::memcpy(rows[20], shadow.projection, sizeof(shadow.projection));
++        rows[28][1] = 1.0f;
++        BindStaticCascadeCoverage(pass, rows, C3Vector(0, 0, 0), maps);
++    }
++    pass.target = state.raw;
++    pass.program = Program(device, SampleAtmosphere);
++    pass.textures[1].texture = state.depth;
++    pass.textures[14] = {noise.volume, nullptr, true, true};
++    pass.constants = rows;
++    pass.constantRows = std::size(rows);
++    if (!pass.program || !device.Draw(pass)) return;
++    FilterAtmosphere(device, rows);
++    pass.target = nullptr;
++    pass.program = Program(device, ApplyAtmosphere);
++    pass.textures[0].texture = state.scene;
++    pass.textures[4].texture = state.raw;
++    pass.textures[5] = pass.textures[14] = {};
++    pass.writeMask = 7;
++    if (pass.program) device.Draw(pass);
++}
++
++bool RelightBackdrop(GxEffects::Device& device, const NorthlightEffectRegisters::Screen& screen,
++                     const NorthlightMenuBackdrop::Light& light, const NorthlightVulkan::BackdropLighting& geometry) {
++    const bool shadows = geometry.shadows.nearMap.map != nullptr;
++    if (!shadows && !geometry.probes.local.atlas) return false;
++    float rows[WorldRegisterRows][4]{};
++    NorthlightEffectRegisters::cameraRows(screen, NorthlightMenuBackdrop::viewRows(), rows);
++    if (!device.CopyColor(state.scene) || !BuildNormals(device, rows)) return false;
++    const C3Vector eye(0.0f, 0.0f, 0.0f);
++    bool gi = false;
++    if (geometry.probes.local.atlas) {
++        float transport[WorldRegisterRows][4];
++        std::memcpy(transport, rows, sizeof(transport));
++        gi = RenderProbeIrradiance(device, geometry.probes, transport, false, nullptr, nullptr, &eye);
++    }
++    if (!shadows && !gi) return false;
++    GxEffects::Pass pass;
++    if (shadows) {
++        const NorthlightSunCasterMap empty{};
++        BindStaticSun(pass, rows, geometry.shadows, empty, false, &eye);
++        rows[21][0] = NorthlightDirectionalShadow::Tuning(quality.shadowStrength, quality.shadowSoftness, quality.shadowContactRadius).strength;
++        rows[76][0] = NorthlightDirectionalShadow::receiverGain(quality.shadowStrength);
++        rows[76][1] = 1.0f;
++        rows[76][3] = NorthlightQuality::contactShadowWork(quality) ? 1.0f : 0.0f;
++        rows[109][1] = NorthlightActorShadowMap::slopeBias(false);
++        rows[109][2] = NorthlightActorShadowMap::slopeBias(true);
++    }
++    std::copy_n(light.direction, 3, rows[16]);
++    std::copy_n(light.direct, 3, rows[17]);
++    SetProbeLightingConstants(rows, light.ambient);
++    pass.program = Program(device, shadows ? (gi ? ApplyStaticSunProbes : ApplyStaticSun) : ApplyProbeGI);
++    pass.textures[0].texture = state.scene;
++    pass.textures[1].texture = state.depth;
++    if (gi) pass.textures[4].texture = state.raw;
++    pass.textures[14].texture = state.normal;
++    pass.constants = rows;
++    pass.constantRows = std::size(rows);
++    pass.writeMask = 7;
++    if (pass.program && device.Draw(pass)) return gi;
++    if (gi && shadows) {
++        pass.program = Program(device, ApplyStaticSun);
++        pass.textures[4] = {};
++        if (pass.program) device.Draw(pass);
++    }
++    return false;
++}
++
++uint64_t BackdropRevision(const CM2Model& model) {
++    // The address is an identity only. The worker receives a pose snapshot.
++    uint64_t revision = reinterpret_cast<uintptr_t>(model.m_shared);
++    const auto count = model.m_shared->m_skinData->m_skinSections.m_count;
++    for (uint32_t i = 0; i < count; ++i)
++        revision = (revision ^ model.m_skinSections[i]) * 1099511628211ull;
++    return revision;
++}
++
++bool DrawBackdropLighting(CM2Model& model, const char* name) {
++    auto* device = Prepare();
++    NorthlightEffectRegisters::Screen screen;
++    if (!device || !ScreenCamera(screen)) return false;
++    const bool shadows = NorthlightQuality::directionalShadowWork(quality) &&
++        NorthlightNativeClient::vulkanEffectSwitches().shadows && OptionCVars::Bool(staticSun, false);
++    const bool probes = ProbeEnabled() && OptionCVars::Bool(staticProbeGI, false);
++    const bool fog = quality.worldFog && OptionCVars::Bool(atmosphere, false);
++    if (!shadows && !probes && !fog && !quality.celestialEffects && !OptionCVars::Bool(contact, false)) {
++        NorthlightVulkan::DrawBloom();
++        return false;
++    }
++    if (!state.depth) state.depth = device->CreateTexture(screen.width, screen.height, GxEffects::Format::Depth, false);
++    if (!state.depth || !device->CopyDepth(state.depth)) return false;
++
++    const auto& authored = model.m_lighting;
++    NorthlightMenuBackdrop::Light light{};
++    const auto& d = authored.m_sunDir;
++    const auto& a = authored.m_sunAmbient;
++    const auto& s = authored.m_sunDiffuse;
++    const float direction[] = {d.x, d.y, d.z}, direct[] = {s.x, s.y, s.z}, ambient[] = {a.x, a.y, a.z};
++    const bool valid = NorthlightMenuBackdrop::lighting(direct, ambient, direction, light);
++    const auto scene = NorthlightMenu::environment(name, light.ambient, light.direct);
++    if (quality.celestialEffects) DrawBackdropSky(*device, screen, scene.atmosphere);
++    NorthlightVulkan::BackdropLighting geometry;
++    if (valid && (shadows || probes)) {
++        geometry = NorthlightVulkan::AcquireBackdropLighting(*device, model, name, BackdropRevision(model), light,
++            probes ? quality.giRays : 0u, quality.giBounces, shadows ? Program(*device, StaticSunVertices) : nullptr,
++            shadows ? Program(*device, RenderStaticSun) : nullptr);
++    }
++    const bool indirect = RelightBackdrop(*device, screen, light, geometry);
++    DrawContactLighting(true, nullptr, true, indirect);
++    if (fog) DrawBackdropFog(*device, screen, scene.atmosphere, light, geometry.shadows);
++    NorthlightVulkan::DrawBloom();
++    return true;
++}

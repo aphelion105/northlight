@@ -32,9 +32,10 @@ struct MenuLighting {
 
     bool init(ID3D11Device1 *device,bool enableShadows,bool enableFog,bool enableSky,bool enablePoints=false,bool diagnostics=false) {
         pointDiagnostics=enablePoints && diagnostics;
-        shadows=enableShadows && casters.init(device,false);
+        const bool ready=(enableShadows || enablePoints) && casters.init(device,false,enablePoints,enableShadows);
+        shadows=enableShadows && ready;
         casters.radius=0; // Menu actors and backdrop geometry share this local shadow map.
-        if (shadows && enablePoints && casters.pointProject) {
+        if (ready && enablePoints && casters.pointProject) {
             auto next=std::make_unique<MenuPointShadow>();
             if (next->init(device)) point=std::move(next);
         }
@@ -59,7 +60,7 @@ struct MenuLighting {
                 FAILED(device->CreateBlendState(&blend,&rgb)) ||
                 FAILED(device->CreatePixelShader(bytes_MenuSky,sizeof bytes_MenuSky,nullptr,&sky))) sky.Reset();
         }
-        return shadows || neutralField || sky;
+        return shadows || point || neutralField || sky;
     }
 
     bool capture(ID3D11DeviceContext1 *ctx,MenuFrame &frame,const DrawCall &draw,bool first) {
@@ -87,7 +88,7 @@ struct MenuLighting {
     template<class Rows> bool capture(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,MenuFrame &frame,const DrawCall &draw,
                                       bool first,ID3D11Buffer *native,const Rows &rows,unsigned slots,UINT constants,UINT nativeFirst=0) {
         if (!point) return capture(ctx,frame,draw,first);
-        if (!shadows || !frame.lit) return false;
+        if (!frame.lit) return false;
         if (first) point->begin(ctx,frame);
         point->observe(frame,rows.c[17],slots,first);
         if (!casters.capture(ctx,frame.color.Get(),frame.depth.Get(),draw,frame.world,frame.key.c_str(),
@@ -149,16 +150,15 @@ struct MenuLighting {
             c[24][0]=NorthlightWorldMath::ShadowBiasWorld*NorthlightWorldMath::InverseShadowDepth;
             c[35][0]=NorthlightWorldMath::InverseShadowDepth;
             result.nearMap=result.farMap=casters.nearMap.view.Get();
-            if (point && point->publish(c,casters,result.actor,shadowStrength)) {
-                result.lamps=&point->lamps;
-                result.pointCompare=point->compare.Get();
-            }
+        }
+        if (point && hasCasters && frame.lit && point->publish(c,casters,result.actor)) {
+            result.lamps=&point->lamps;
+            result.pointCompare=point->compare.Get();
         }
         if (neutralField && frame.mood!=NorthlightMenu::Mood::Unknown) {
             const auto backdrop=environment(frame);
             float fog[38][4];
-            NorthlightForever::constants(backdrop.atmosphere,fog,std::clamp(frame.camera.farZ,1.f,128.f),1);
-            fog[0][3]=c[6][2];
+            NorthlightMenu::fogRows(backdrop.atmosphere,frame.camera.farZ,c[6][2],fog);
             std::memcpy(c[116],fog,sizeof fog);
             c[21][0]=2;
             c[27][0]=1;

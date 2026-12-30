@@ -17,7 +17,7 @@ float pointClipDepth(float z, float range) {
 #include "point_shadow_taps.hlsli"
 #undef NORTHLIGHT_POINT_ATLAS
 
-float pointVisibility(sampler2D opaque, sampler2D actors, vec3 ray, float range, int slot, bool withActors) {
+float pointVisibility(sampler2D opaque, sampler2D actors, vec3 ray, float range, int slot, bool withActors, float innerSquared) {
     vec3 extent = abs(ray);
     int face = extent.x >= max(extent.y, extent.z) ? (ray.x >= 0.0 ? 0 : 1) :
         extent.y >= extent.z ? (ray.y >= 0.0 ? 2 : 3) : (ray.z >= 0.0 ? 4 : 5);
@@ -40,8 +40,18 @@ float pointVisibility(sampler2D opaque, sampler2D actors, vec3 ray, float range,
         float weight;
         ivec2 tap = ivec2(pointShadowTap(endpoints, i, weights, weight));
         if (expected < texelFetch(opaque, tap, 0).r) continue;
-        if (withActors && receiverDepth / range > texelFetch(actors, tap, 0).r) continue;
+        if (withActors) {
+            float actorZ = texelFetch(actors, tap, 0).r * range;
+            if (receiverDepth > actorZ) {
+                vec2 slope = (vec2(tap - atlasOrigin) + 0.5) * (2.0 / float(side)) - 1.0;
+                if (actorZ * actorZ * (1.0 + dot(slope, slope)) >= innerSquared) continue;
+            }
+        }
         lit += weight;
     }
     return lit;
+}
+
+float pointVisibility(sampler2D opaque, sampler2D actors, vec3 ray, float range, int slot, bool withActors) {
+    return pointVisibility(opaque, actors, ray, range, slot, withActors, 0.0);
 }

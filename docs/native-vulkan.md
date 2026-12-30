@@ -177,7 +177,11 @@ For HDR, turn on Windows HDR for the game's display. Press **Ctrl+Shift+F11**
 and check **Enable HDR** under **Display & engine → HDR output**. Save any
 changes and close the game. In the same PowerShell window, clear the example's
 SDR override with `Remove-Item Env:NORTHLIGHT_VULKAN_SCRGB -ErrorAction SilentlyContinue`
-and launch the client again. The GPU and driver must expose an scRGB swapchain format.
+and launch the client again. The current source supports scRGB and HDR10. With HDR enabled,
+`HDRColorSpace=1` selects an advertised 10-bit ST 2084 surface when available.
+The client tries linear FP16 scRGB if that pair is unavailable. Use
+`HDRColorSpace=0` to request scRGB directly. Keep the matching presentation
+and translated material shaders with the executable.
 
 ## Verify the run
 

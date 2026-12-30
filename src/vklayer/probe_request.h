@@ -25,6 +25,8 @@ struct ProbeRequest {
     V moonDirection{0,0,1},moonIrradiance{0,0,0};
     NorthlightMoonClouds::Field moonClouds;
     std::shared_ptr<const NorthlightAuroraSource::Snapshot> aurora;
+    // A verified character backdrop owns its geometry. Its scene/revision key never names a disk tile.
+    std::shared_ptr<const NorthlightGI::BVH> backdrop;
     unsigned rays=32,bounces=2,threads=1;
     unsigned geometryBuildLanes=0;
     float radius=288.f;
@@ -34,19 +36,10 @@ struct ProbeRequest {
     ProbeArrivalTag measure;   // never part of the comparisons below
 
     static bool moonCloudsModeChanged(const NorthlightMoonClouds::Field& a,const NorthlightMoonClouds::Field& b){
-        if(a.active()!=b.active())return true;
-        if(!a.active())return false;
-        return std::abs(a.layer[0]-b.layer[0])>=.005f||a.layer[1]!=b.layer[1];
+        return NorthlightMoonClouds::projectionModeChanged(a,b);
     }
     static bool moonCloudsMoved(const NorthlightMoonClouds::Field& a,const NorthlightMoonClouds::Field& b){
-        if(!a.active()||!b.active())return false;
-        const float dx=std::remainder(a.layer[2]-b.layer[2],1.f),dy=std::remainder(a.layer[3]-b.layer[3],1.f);
-        if(std::hypot(dx,dy)*NorthlightMoonClouds::TileYards>=3.f)return true;
-        const auto close3=[](const float* p,const float* q,float tol){
-            const float d0=p[0]-q[0],d1=p[1]-q[1],d2=p[2]-q[2];
-            return d0*d0+d1*d1+d2*d2<=tol*tol;
-        };
-        return !close3(a.moon,b.moon,.002f)||!close3(a.sun,b.sun,.002f);
+        return NorthlightMoonClouds::projectionMoved(a,b);
     }
     static bool sameMoonClouds(const NorthlightMoonClouds::Field& a,const NorthlightMoonClouds::Field& b){
         return !moonCloudsModeChanged(a,b)&&!moonCloudsMoved(a,b);
@@ -61,7 +54,7 @@ struct ProbeRequest {
     // The inputs that make an existing probe stale (D3D9's sameStaticLighting plus the solver settings).
     bool sameLightingWithoutAuroraRevision(const ProbeRequest& o)const{
         const auto close=[](V a,V b,float tolerance){const V d=a-b;return NorthlightGI::dot(d,d)<=tolerance*tolerance;};
-        return map==o.map&&rays==o.rays&&bounces==o.bounces&&fast==o.fast&&radius==o.radius&&
+        return map==o.map&&backdrop==o.backdrop&&rays==o.rays&&bounces==o.bounces&&fast==o.fast&&radius==o.radius&&
             close(sunDirection,o.sunDirection,.02f)&&close(sunIrradiance,o.sunIrradiance,.02f)&&
             close(moonDirection,o.moonDirection,.02f)&&close(moonIrradiance,o.moonIrradiance,.02f)&&
             close(sky,o.sky,.02f)&&sameMoonClouds(moonClouds,o.moonClouds);

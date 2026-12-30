@@ -25,6 +25,10 @@ static_assert(Slots%DirectBatchSize==0&&Slots%FogBatchSize==0,"whole batches");
 inline constexpr float FadeSeconds=.4f;    // full 0<->1 change
 inline constexpr float StickyBias=4.f;     // world units subtracted from an incumbent's score
 inline constexpr float WindowPenalty=12.f;  // world units; a facade has many windows, so nearby lamps keep their slots
+inline float priority(float reach,const NorthlightLocalLights::Light& light){
+    return reach+((light.flags&NorthlightLocalLights::NightOnly)?WindowPenalty:0.f);
+}
+inline float windowGain(float night){return night>0.f?std::round(std::min(night,1.f)*64.f)/64.f:0.f;}
 // Worker-owned regions keep the full-night colours. Apply the clock only to
 // selected sources, so a change at dusk never reloads the region or rebuilds
 // its static equipment index. Callers with pre-scaled lights use the default.
@@ -33,7 +37,7 @@ struct WindowSources {
     float gain=1.f;
     WindowSources()=default;
     WindowSources(const std::vector<NorthlightLocalLights::Light>* region,float night){
-        gain=night>0.f?std::round(std::min(night,1.f)*64.f)/64.f:0.f;
+        gain=windowGain(night);
         if(gain>0.f&&region&&!region->empty())lights=region;
     }
     float factor(const NorthlightLocalLights::Light& l)const{return (l.flags&NorthlightLocalLights::NightOnly)?gain:1.f;}
@@ -125,7 +129,7 @@ inline Selection select(const std::vector<NorthlightLocalLights::Light>& lights,
     if(!limit)return {};
     struct Pick {float score;const NorthlightLocalLights::Light* light;};
     const auto before=[](const Pick& a,const Pick& b){
-        const auto rank=[](const Pick& p){return p.score+((p.light->flags&NorthlightLocalLights::NightOnly)?WindowPenalty:0.f);};
+        const auto rank=[](const Pick& p){return priority(p.score,*p.light);};
         const float x=rank(a),y=rank(b);
         return x!=y?x<y:a.light->sourceId<b.light->sourceId;
     };
@@ -237,7 +241,7 @@ struct Tracker {
             const float score=std::sqrt(d2)-l.attenuationEnd;if(!(score<VisibilityEnd))return;
             if(n==cap&&!better(Pick{score,score-StickyBias,&l},heap[0]))return; // not even as an incumbent in view
             const bool inc=count&&incumbent(l.sourceId);
-            float biased=score-(inc?StickyBias:0.f)+((l.flags&NorthlightLocalLights::NightOnly)?WindowPenalty:0.f);
+            float biased=priority(score,l)-(inc?StickyBias:0.f);
             if(view&&view->valid){
               if(!planesReady){
                 planes[0]=1/std::fabs(view->projX);planes[1]=1/std::fabs(view->projY);

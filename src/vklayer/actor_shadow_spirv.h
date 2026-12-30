@@ -3,10 +3,12 @@
 #include "actor_mask_spirv.h"
 
 namespace nlvk::actor_shadow_spirv {
-// Reproject the final skinned clip position only. The original model and
+// Reproject the final animated clip position only. The original model and
 // fragment inputs, textures, cutouts and animation remain in the stock stages.
 // The appended set contains a matrix for (clip.x, clip.y, clip.w, 1).
-inline std::vector<uint32_t> vertex(const actor_spirv::Module& m,bool* guardsProjection=nullptr){
+// Model projection starts at c2. DetailDoodad uses c4, without bones.
+inline constexpr uint32_t projectionRow(bool grass){return grass?21u:19u;}
+inline std::vector<uint32_t> vertex(const actor_spirv::Module& m,bool* guardsProjection=nullptr,bool grass=false){
     using namespace actor_spirv;
     enum : uint32_t {TypeFloat=22,TypeVector=23,TypeMatrix=24,VectorShuffle=79,CompositeInsert=82,
                      CompositeConstruct=80,CompositeExtract=81,ArrayLength=68,IAdd=128,MatrixTimesVector=145,
@@ -75,7 +77,8 @@ inline std::vector<uint32_t> vertex(const actor_spirv::Module& m,bool* guardsPro
     const uint32_t input=next++,homogeneous=next++,pointer=next++,transform=next++,output=next++;
     uint32_t boolean=0,bools=0,recordUint=0,rowVector=0,noPosition=0,checkType=0,check=0,rejected=0;
     bool newBoolean=false,newBools=false,newRecordUint=false,newRowVector=false,newCheckType=false;
-    constexpr uint32_t rowConstants[]{0,1,5,6,19,20,21,22};
+    const uint32_t p=projectionRow(grass);
+    const uint32_t rowConstants[]{0,1,5,6,p,p+1,p+2,p+3};
     uint32_t indexes[8]{};
     bool newIndexes[8]{};
     if(guard){
@@ -124,9 +127,12 @@ inline std::vector<uint32_t> vertex(const actor_spirv::Module& m,bool* guardsPro
         const auto recordCount=id(ArrayLength,uintType,{records.variable,0});
         const auto hasRecord=id(LogicalAnd,boolean,{id(INotEqual,boolean,{drawIndex,zero}),id(ULessThan,boolean,{drawIndex,recordCount})});
         require(hasRecord);
-        const auto bone=id(Load,uintType,{id(AccessChain,recordUint,{records.variable,zero,drawIndex,indexes[2]})});
+        if(!grass){
+            const auto bone=id(Load,uintType,{id(AccessChain,recordUint,{records.variable,zero,drawIndex,indexes[2]})});
+            require(id(INotEqual,boolean,{bone,zero}));
+        }
         const auto base=id(Load,uintType,{id(AccessChain,recordUint,{records.variable,zero,drawIndex,indexes[3]})});
-        require(id(LogicalAnd,boolean,{id(INotEqual,boolean,{bone,zero}),id(INotEqual,boolean,{base,zero})}));
+        require(id(INotEqual,boolean,{base,zero}));
         const auto rowCount=id(ArrayLength,uintType,{rows[2],0});
         const auto last=id(IAdd,uintType,{base,indexes[7]});
         const auto hasRows=id(LogicalAnd,boolean,{id(UGreaterThanEqual,boolean,{last,base}),id(ULessThan,boolean,{last,rowCount})});

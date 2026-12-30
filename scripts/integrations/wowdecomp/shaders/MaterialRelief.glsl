@@ -132,7 +132,13 @@ vec4 nlSurface(sampler2D source, vec2 originalUv, int layer, ReliefFragment surf
         vec2 ray = eye.xy * inversesqrt(max(eye.z * eye.z + 0.25 * dot(eye.xy, eye.xy), 1e-20)) * amplitude;
         uv = nlParallax(source, originalUv, dx, dy, ray, mean);
         vec4 moved = textureGrad(source, uv, dx, dy);
+#ifdef NORTHLIGHT_LAYER_RELIEF
+        // The stock combiner still tests its original alpha. Do not fetch
+        // colour from a transparent neighbour across an alpha-tested edge.
+        if (moved.a >= min(stock.a, 0.5)) stock.rgb = moved.rgb;
+#else
         if (regs.misc.x <= 0.0 || moved.a >= min(stock.a, regs.misc.x)) stock.rgb = moved.rgb;
+#endif
     }
 
     vec2 texel = max(1.0 / vec2(textureSize(source, 0)), vec2(1.0 / 512.0));
@@ -161,6 +167,9 @@ vec4 nlSurface(sampler2D source, vec2 originalUv, int layer, ReliefFragment surf
 #endif
     vec3 incident = nl.light.xyz * frame;
     vec3 detailed = normalize(frame * vec3(-gradient * (3.0 * nl.bump.x * fade), 1.0));
+#ifdef NORTHLIGHT_LAYER_RELIEF
+    nlLayerNormal = detailed;
+#endif
 #ifdef NORTHLIGHT_CAPTURE_RELIEF_NORMAL
     if (nl.shadow.w > 0.5 && nlCapturedNormal.a == 0.0)
         nlCapturedNormal = vec4(detailed * 0.5 + 0.5, 1.0);

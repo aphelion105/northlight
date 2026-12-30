@@ -1,6 +1,6 @@
 #pragma once
 // Portable per-light point-shadow refresh scheduling, shared by the D3D9 renderer and the
-// Vulkan layer. Pure decisions over RefreshSchedule/FaceCycle state; no device APIs.
+// D3D11 and Vulkan hosts. Pure decisions over RefreshSchedule/FaceCycle state.
 #include "point_light_shadow.h"
 #include "shadow_refresh_budget.h"
 namespace NorthlightPointShadow {
@@ -51,6 +51,7 @@ inline unsigned coldCubeLimit(bool withReplays,size_t replayCount){return withRe
 inline bool deferCold(bool cold,unsigned coldCubes,unsigned limit){return cold&&coldCubes>=limit;}
 // A held light's own holder (hand, torch shaft) sits inside this radius and is not a caster.
 inline float attachedInner(const NorthlightLocalLights::Light& light,unsigned attachedShadowInner){
-    return (light.flags&NorthlightLocalLights::Attached)?attachedShadowInner*.01f:0.f;
+    const float gap=attachedShadowInner*.01f;
+    return (light.flags&NorthlightLocalLights::Attached)&&gap<light.attenuationEnd?gap:0.f;
 }
 }

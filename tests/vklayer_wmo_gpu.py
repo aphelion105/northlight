@@ -9,6 +9,7 @@ import subprocess
 import build_vulkan_layer as layer
 import northlight_paths as fp
 import vk_validation
+from vklayer_material_gpu import check_stock_materials
 
 
 def check_wmo_cavity(out, exe, runtime, stock=None, *, validation_logs, shadowed=False, dynamic_depth=False):
@@ -89,6 +90,7 @@ def check_wmo_cavity(out, exe, runtime, stock=None, *, validation_logs, shadowed
         return data, run.stdout.splitlines()[0]
 
     if not shadowed and not dynamic_depth and stock is None:
+        check_stock_materials(out, exe, runtime, validation_logs=validation_logs)
         flat = render(False, geometry=0)[0]
         raised = render(False, geometry=100)[0]
         assert flat != raised, 'WMO tessellation did not change the textured triangle'

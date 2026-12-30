@@ -11,7 +11,8 @@ ActorRows actorRows(Device* dev,const ReplayOp& op){
 }
 
 bool actorProjectionMatches(Device* dev,const ReplayOp& op,const nlvk::Projection& world){
-    if(!op.instances||op.instances>64||!skinnedActor(dev,op))return false;
+    const bool grass=op.kind==ReplayOp::Grass;
+    if(!op.instances||op.instances>64||(!grass&&!skinnedActor(dev,op)))return false;
     std::lock_guard<std::mutex> guard(objectLock);
     const auto [records,rows]=actorRows(dev,op);
     if(!records||!rows)return false;
@@ -24,7 +25,7 @@ bool actorProjectionMatches(Device* dev,const ReplayOp& op,const nlvk::Projectio
         const auto* record=bytes(*records,(VkDeviceSize(op.actor.instance)+i)*160+152,4);
         if(!record)return false;
         uint32_t block;std::memcpy(&block,record,sizeof block);
-        const auto* matrix=block?bytes(*rows,(VkDeviceSize(block)+ProjectionRow)*16,64):nullptr;
+        const auto* matrix=block?bytes(*rows,(VkDeviceSize(block)+nlvk::actor_shadow_spirv::projectionRow(grass))*16,64):nullptr;
         if(!matrix)return false;
         float values[16];std::memcpy(values,matrix,sizeof values);
         nlvk::Projection p;
@@ -62,11 +63,12 @@ struct ActorCommand {
     ActorRegion region=ActorRegion::Near;
     VkPipeline unculled{};
 };
+using GrassCommands=std::vector<ActorCommand>;
 struct ActorFunnel {
     uint32_t lists=0,skipped=0,actors=0,notCast=0,noGeometry=0,badProjection=0,indirect=0;
 };
 template<class Emit> void visitActorCommands(Device* dev,const OpenPass& world,const nlvk::FrameState& state,
-        const std::unordered_map<VkPipeline,nlvk::actor_shadow::Variant>& variants,Emit emit,ActorFunnel& counts){
+        const std::unordered_map<VkPipeline,nlvk::actor_shadow::Variant>& variants,Emit emit,ActorFunnel& counts,bool grass=false){
     for(const auto secondary:world.secondaries){
         const ReplayList* list=nullptr;
         {
@@ -75,13 +77,17 @@ template<class Emit> void visitActorCommands(Device* dev,const OpenPass& world,c
             if(journal!=dev->replayLists.end())list=journal->second.get();
         }
         ++counts.lists;
-        if(!list||list->broken||!list->active||!list->actorDraws||!list->inheritedPass){++counts.skipped;continue;}
+        if(!list||list->broken||!list->active||!(grass?list->grassDraws:list->actorDraws)||!list->inheritedPass){++counts.skipped;continue;}
+        if(grass){
+            std::lock_guard<std::mutex> guard(objectLock);
+            if(!compatibleScenePassLocked(dev,world.rp,list->inheritedPass))continue;
+        }
         VkPipeline current=VK_NULL_HANDLE;
         nlvk::actor_shadow::Variant variant{};
         emit(ActorCommand{},current,false);
         for(const auto& op:list->ops){
             if(op.kind==ReplayOp::State){emit(ActorCommand{&op},current,false);continue;}
-            if(op.kind!=ReplayOp::Actor)continue;
+            if(op.kind!=(grass?ReplayOp::Grass:ReplayOp::Actor))continue;
             if(current!=op.pipeline){
                 std::lock_guard<std::mutex> guard(objectLock);
                 current=op.pipeline;
@@ -92,8 +98,10 @@ template<class Emit> void visitActorCommands(Device* dev,const OpenPass& world,c
             if(!variant.pipeline){++counts.notCast;continue;}
             if(op.indirect.args)++counts.indirect;
             if(!op.instances||!op.primitives)++counts.noGeometry;
-            if(op.instances){
-                if(!actorProjectionMatches(dev,op,state.projection)){++counts.badProjection;continue;}
+            const bool uniform=grass&&!op.actor.instance&&op.instances==1;
+            const bool guarded=!op.instances;
+            if(!guarded){
+                if(!uniform&&!actorProjectionMatches(dev,op,state.projection)){++counts.badProjection;continue;}
             }else{
                 if(!variant.indirect)continue;
                 std::lock_guard<std::mutex> guard(objectLock);
@@ -110,6 +118,38 @@ template<class Emit> void visitActorCommands(Device* dev,const OpenPass& world,c
 
 #include "actor_shadow_selection.inl"
 
+// The same pass-local handles and state commands are used for each projection.
+// Grass never enters the skinned actor selector, AO mask or coverage decision.
+GrassCommands selectGrassCasters(Device* dev,const OpenPass& world,const nlvk::FrameState& state,bool enabled)try{
+    GrassCommands commands;
+    if(!enabled)return commands;
+    using Budget=NorthlightDetailShadow::Budget;
+    Budget budget;
+    ActorFunnel counts;
+    size_t kept=0;
+    visitActorCommands(dev,world,state,dev->actorSun.variants,[&](const ActorCommand& command,VkPipeline,bool){
+        if(!command.op)commands.resize(kept);
+        if(budget.draws>=Budget::MaxDraws||budget.vertices>=Budget::MaxVertices)return;
+        if(!command.op||command.op->kind==ReplayOp::State){commands.push_back(command);return;}
+        const auto& op=*command.op;
+        // The journal stores triangle counts, not the vertex range of an indexed draw.
+        // Count its indices as an upper bound. An opaque indirect batch has a
+        // draw-count bound but no host-visible vertex counts.
+        if(op.instances){
+            const auto upper=uint64_t(op.primitives)*3*op.instances;
+            if(upper>Budget::MaxVertices-budget.vertices||!upper)return;
+            ++budget.draws;budget.vertices+=unsigned(upper);
+        }else{
+            if(!op.indirect.args||!op.indirect.max||op.indirect.max>Budget::MaxDraws-budget.draws)return;
+            budget.draws+=op.indirect.max;
+        }
+        commands.push_back(command);
+        kept=commands.size();
+    },counts,true);
+    commands.resize(kept);
+    return commands;
+}catch(const std::bad_alloc&){return {};}
+
 struct ActorProjectionDraws {unsigned direct=0,indirect=0;};
 // Which sub-draws of a split indirect op a pass replays: Whole ignores the split, Near the sub-draws the detail map does not take.
 enum class SplitPass {Whole,Near,Detail};
@@ -118,7 +158,8 @@ ActorProjectionDraws replayActorProjection(Device* dev,VkCommandBuffer cb,HostFr
                                const std::unordered_map<VkPipeline,nlvk::actor_shadow::Variant>& variants,
                                VkRenderPass pass,VkFramebuffer framebuffer,uint32_t width,uint32_t height,
                                const float (&matrix)[4][4],bool colour,const char* name,nlvk::Family family,const VkViewport* projectedViewport=nullptr,
-                               const ActorSelection* selection=nullptr,SplitPass splitPass=SplitPass::Whole){
+                               const ActorSelection* selection=nullptr,SplitPass splitPass=SplitPass::Whole,
+                               const GrassCommands* grass=nullptr){
     float constants[8][4];
     std::memcpy(constants,matrix,sizeof matrix);
     std::memcpy(constants+4,state.projectionRows,sizeof state.projectionRows);
@@ -143,7 +184,7 @@ ActorProjectionDraws replayActorProjection(Device* dev,VkCommandBuffer cb,HostFr
         if(op.kind==ReplayOp::State){bound=VK_NULL_HANDLE;op.run(dev,cb);return;}
         if(command.region==ActorRegion::Dropped)return;
         const std::vector<char>* flags=nullptr;
-        if(splitPass!=SplitPass::Whole){
+        if(splitPass!=SplitPass::Whole&&op.kind!=ReplayOp::Grass){
             if(command.split)flags=&selection->split[command.split-1];
             else if((command.region==ActorRegion::Detail)!=(splitPass==SplitPass::Detail))return;
         }
@@ -177,6 +218,7 @@ ActorProjectionDraws replayActorProjection(Device* dev,VkCommandBuffer cb,HostFr
         ActorFunnel unused;
         visitActorCommands(dev,world,state,variants,submit,unused);
     }
+    if(grass&&!colour)for(const auto& command:*grass)submit(command,VK_NULL_HANDLE,false);
     dev->CmdEndRenderPass(cb);
     return draws;
 }
@@ -204,7 +246,7 @@ void actorMapMatrix(const nlvk::FrameState& state,const float (&rows)[3][4],cons
 const HostTarget* drawActorMap(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPass& world,const nlvk::FrameState& state,
                                const char* targetName,const float (&matrix)[4][4],
                                const ActorSelection& selection,SplitPass splitPass,
-                               ActorProjectionDraws& draws,bool* recorded=nullptr){
+                               ActorProjectionDraws& draws,bool* recorded=nullptr,const GrassCommands* grass=nullptr){
     if(!dev->actorSun.enabled||!frame.regs||!state.hazeInputs)return nullptr;
     const auto pass=dev->actorSun.pass;
     if(!pass)return nullptr;
@@ -237,7 +279,7 @@ const HostTarget* drawActorMap(Device* dev,VkCommandBuffer cb,HostFrame& frame,c
         if(!actorReplaySet(dev,frame))return nullptr;
     }
     draws=replayActorProjection(dev,cb,frame,world,state,dev->actorSun.variants,pass,framebuffer,
-                                SunMapSize,SunMapSize,matrix,false,targetName,nlvk::Family::Shadows,nullptr,&selection,splitPass);
+                                SunMapSize,SunMapSize,matrix,false,targetName,nlvk::Family::Shadows,nullptr,&selection,splitPass,grass);
     if(recorded)*recorded=true;
     if(!draws.direct&&!draws.indirect)return nullptr;
     if(!dev->actorSun.drawn.exchange(true))logf("STATICSUN actors active map=%s direct draws=%u",state.map,draws.direct);
@@ -261,6 +303,7 @@ void drawSunActors(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPas
         NorthlightActorShadowMap::matrix(centre,pivot,direction,mapMatrix);
         detail=NorthlightActorShadowMap::finiteMatrix(mapMatrix);
     }
+    const auto grass=selectGrassCasters(dev,world,state,settings.grassShadows);
     const auto selection=selectActorCasters(dev,world,state,dev->actorSun.variants,sunState.rawPivotValid?sunState.rawPivot:nullptr,settings,
                                             source?nlvk::actor_selection::Source::Moon:nlvk::actor_selection::Source::Sun,detail?mapMatrix:nullptr);
     float matrix[4][4];
@@ -277,7 +320,7 @@ void drawSunActors(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPas
     actorMapMatrix(state,firstRows(nearRows),nearRows[3],true,matrix);
     const auto nearPass=output.detailMap?SplitPass::Near:SplitPass::Whole;
     bool nearRecorded=false;
-    output.nearActors=drawActorMap(dev,cb,frame,world,state,source?"actor moon map":"actor sun map",matrix,selection,nearPass,draws,&nearRecorded);
+    output.nearActors=drawActorMap(dev,cb,frame,world,state,source?"actor moon map":"actor sun map",matrix,selection,nearPass,draws,&nearRecorded,&grass);
     // An empty near pass is valid when every actor is in the detail map.
     // Recording an indirect op alone cannot prove that the GPU has casters.
     // Use only existing selection reads and keep replaying uncertain batches.
@@ -286,7 +329,7 @@ void drawSunActors(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPas
     // The far cascade replays every selected caster with its own matrix, so actors beyond the near map still cast.
     if(farRows&&output.farMap){
         actorMapMatrix(state,firstRows(*farRows),(*farRows)[3],true,matrix);
-        output.farActors=drawActorMap(dev,cb,frame,world,state,source?"actor moon far map":"actor far map",matrix,selection,SplitPass::Whole,draws);
+        output.farActors=drawActorMap(dev,cb,frame,world,state,source?"actor moon far map":"actor far map",matrix,selection,SplitPass::Whole,draws,nullptr,&grass);
         if(output.farActors)record(cb,fmt("NORTHLIGHT_ACTOR_FAR_PASS direct=%u indirect=%u",draws.direct,draws.indirect));
     }
     if(!output.detailMap)return;

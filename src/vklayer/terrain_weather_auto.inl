@@ -1,6 +1,10 @@
 using TerrainAutoSample = NorthlightX64World::StockPrecipitationSample;
 using TerrainAutoRecording = TerrainWeatherAutoState::Recording;
 
+bool stockFrameStorage(){
+    return stockMaterialsStartup||terrainWeatherAuto.load(std::memory_order_relaxed);
+}
+
 uint32_t deviceMemoryType(Device*,uint32_t,VkMemoryPropertyFlags);
 
 void freeTerrainAutoStorage(Device* dev){
@@ -19,7 +23,10 @@ bool createTerrainAutoStorage(Device* dev){
     auto& state=dev->terrainAuto;
     const VkDevice device=dev->handle;
     const VkDescriptorType type=VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
-    const VkDescriptorSetLayoutBinding binding{0,type,1,VK_SHADER_STAGE_FRAGMENT_BIT,nullptr};
+    VkShaderStageFlags stages=VK_SHADER_STAGE_FRAGMENT_BIT;
+    if(dev->wallTessellation&&stockGeometryKinds)
+        stages|=VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT|VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT;
+    const VkDescriptorSetLayoutBinding binding{0,type,1,stages,nullptr};
     VkDescriptorSetLayoutCreateInfo layout{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
     layout.bindingCount=1;layout.pBindings=&binding;
     if(dev->CreateDescriptorSetLayout(device,&layout,nullptr,&state.setLayout)!=VK_SUCCESS)return false;
@@ -45,7 +52,7 @@ bool createTerrainAutoStorage(Device* dev){
        dev->BindBufferMemory(device,state.regs,state.memory,0)!=VK_SUCCESS||
        dev->MapMemory(device,state.memory,0,VK_WHOLE_SIZE,0,&mapped)!=VK_SUCCESS)return false;
     state.mapped=static_cast<unsigned char*>(mapped);
-    const VkDescriptorBufferInfo row{state.regs,0,16};
+    const VkDescriptorBufferInfo row{state.regs,0,sizeof(nlvk::stock_material::Frame)};
     VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
     write.dstSet=state.set;write.descriptorCount=1;write.descriptorType=type;write.pBufferInfo=&row;
     dev->UpdateDescriptorSets(device,1,&write,0,nullptr);
@@ -53,7 +60,7 @@ bool createTerrainAutoStorage(Device* dev){
 }
 
 void terrainAutoLayout(Device* dev,VkPipelineLayout original,const VkPipelineLayoutCreateInfo& info){
-    if(!terrainWeatherAuto.load(std::memory_order_relaxed)||!dev->terrainAuto.alignment||info.pNext||info.flags||
+    if(!stockFrameStorage()||!dev->terrainAuto.alignment||info.pNext||info.flags||
        info.setLayoutCount!=4||info.pushConstantRangeCount!=1||
        info.pPushConstantRanges[0].offset!=0||info.pPushConstantRanges[0].size!=128)return;
     auto& state=dev->terrainAuto;
@@ -72,7 +79,7 @@ void terrainAutoLayout(Device* dev,VkPipelineLayout original,const VkPipelineLay
 }
 
 void terrainAutoForgetLayout(Device* dev,VkPipelineLayout original){
-    if(!terrainWeatherAuto.load(std::memory_order_relaxed))return;
+    if(!stockFrameStorage())return;
     auto& state=dev->terrainAuto;
     std::lock_guard<std::mutex> guard(state.lock);
     const auto found=state.layouts.find(original);
@@ -122,15 +129,86 @@ void terrainAutoPipeline(Device* dev,VkPipeline original,const VkGraphicsPipelin
     state.variants.emplace(original,TerrainWeatherAutoState::Variant{original,variant,layout->second,noShadow});
 }
 
-void terrainAutoForgetPipeline(Device* dev,VkPipeline original){
-    if(!terrainWeatherAuto.load(std::memory_order_relaxed))return;
+// A compatible set-4 layout extends the stock ABI. Build against the actual
+// pixel module, including a twin without baked terrain shadows when needed.
+void stockMaterialPipeline(Device* dev,VkPipeline original,const VkGraphicsPipelineCreateInfo& info){
+    if(!stockMaterialsStartup)return;
     auto& state=dev->terrainAuto;
-    std::lock_guard<std::mutex> guard(state.lock);
-    const auto found=state.variants.find(original);
-    if(found==state.variants.end())return;
-    dev->DestroyPipeline(dev->handle,found->second.pipeline,nullptr);
-    if(found->second.noShadow)dev->DestroyPipeline(dev->handle,found->second.noShadow,nullptr);
-    state.variants.erase(found);
+    VkPipelineLayout layout=VK_NULL_HANDLE;
+    {
+        std::lock_guard<std::mutex> g(state.lock);
+        const auto found=state.layouts.find(info.layout);
+        if(found==state.layouts.end())return;
+        layout=found->second;
+    }
+    ModuleClass pixel;
+    bool wall=false;
+    unsigned fragment=0;
+    stockSurfaceFragment(dev,info,false,nullptr,fragment,&wall,&pixel);
+    if(!pixel.material||!pixel.words)return;
+    const auto kind=pixel.material.kind;
+    const StockPatchPlan plan=stockPatchPlan(dev,pixel,info);
+    const auto build=[&](const std::vector<uint32_t>& source,bool& patch)->VkPipeline{
+        std::vector<uint32_t> result;
+        using namespace nlvk::stock_material;
+        const bool ok=kind==Model?fold(source.data(),source.size(),ModelDonor_spv,pixel.material,result):
+                                  fold(source.data(),source.size(),SurfaceDonor_spv,pixel.material,result);
+        if(!ok)return VK_NULL_HANDLE;
+        VkShaderModuleCreateInfo module{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+        module.codeSize=result.size()*sizeof(uint32_t);module.pCode=result.data();
+        VkShaderModule shader=VK_NULL_HANDLE;
+        if(dev->CreateShaderModule(dev->handle,&module,nullptr,&shader)!=VK_SUCCESS)return VK_NULL_HANDLE;
+        VkPipelineShaderStageCreateInfo stages[]={info.pStages[0],info.pStages[1]};
+        stages[fragment].module=shader;
+        auto create=info;
+        create.layout=layout;create.pStages=stages;
+        VkPipeline pipeline=VK_NULL_HANDLE;
+        if(plan.program){
+            pipeline=stockPatchPipeline(dev,plan,create);
+            patch=pipeline!=VK_NULL_HANDLE;
+        }
+        if(!pipeline&&(!wall||!createWallPipeline(dev,VK_NULL_HANDLE,create,nullptr,&pipeline))){
+            if(dev->createNorthlightPipeline(create,&pipeline)!=VK_SUCCESS&&pipeline){
+                dev->DestroyPipeline(dev->handle,pipeline,nullptr);
+                pipeline=VK_NULL_HANDLE;
+            }
+        }
+        dev->DestroyShaderModule(dev->handle,shader,nullptr);
+        return pipeline;
+    };
+    TerrainWeatherAutoState::Material entry;
+    entry.kind=kind;entry.layout=layout;
+    entry.dynamicTopology=plan.dynamicTopology;
+    entry.pipeline=build(*pixel.words,entry.patch);
+    if(!entry.pipeline)return;
+    if(kind==nlvk::stock_material::Terrain&&shadowsFamilyOn()){
+        const nlvk::actor_spirv::Module stock(pixel.words->data(),pixel.words->size());
+        auto hidden=nlvk::terrain_shadow::rewrite(stock);
+        if(hidden.status==nlvk::terrain_shadow::Status::Rewritten)entry.noShadow=build(hidden.code,entry.noShadowPatch);
+    }
+    bool published=false;
+    try{
+        std::lock_guard<std::mutex> g(state.lock);
+        published=state.materials.emplace(original,entry).second;
+    }catch(const std::bad_alloc&){}
+    if(!published){
+        if(entry.noShadow)dev->DestroyPipeline(dev->handle,entry.noShadow,nullptr);
+        dev->DestroyPipeline(dev->handle,entry.pipeline,nullptr);
+    }
+}
+
+void terrainAutoForgetPipeline(Device* dev,VkPipeline original){
+    if(!stockFrameStorage())return;
+    auto& state=dev->terrainAuto;
+    TerrainWeatherAutoState::Material material;
+    TerrainWeatherAutoState::Variant weather;
+    {
+        std::lock_guard<std::mutex> guard(state.lock);
+        if(auto node=state.variants.extract(original))weather=node.mapped();
+        if(auto node=state.materials.extract(original))material=node.mapped();
+    }
+    for(auto pipeline:{material.pipeline,material.noShadow,weather.pipeline,weather.noShadow})
+        if(pipeline)dev->DestroyPipeline(dev->handle,pipeline,nullptr);
 }
 
 void releaseTerrainAutoSlot(TerrainWeatherAutoState& state,TerrainAutoRecording& recording){
@@ -139,7 +217,7 @@ void releaseTerrainAutoSlot(TerrainWeatherAutoState& state,TerrainAutoRecording&
 }
 
 void terrainAutoAllocate(Device* dev,const VkCommandBufferAllocateInfo& info,const VkCommandBuffer* list){
-    if(!terrainWeatherAuto.load(std::memory_order_relaxed))return;
+    if(!stockFrameStorage())return;
     auto& state=dev->terrainAuto;
     std::lock_guard<std::mutex> guard(state.lock);
     for(unsigned i=0;i<info.commandBufferCount;++i){
@@ -149,7 +227,7 @@ void terrainAutoAllocate(Device* dev,const VkCommandBufferAllocateInfo& info,con
 }
 
 void terrainAutoBegin(Device* dev,VkCommandBuffer cb,const VkCommandBufferBeginInfo& info){
-    if(!terrainWeatherAuto.load(std::memory_order_relaxed))return;
+    if(!stockFrameStorage())return;
     auto& state=dev->terrainAuto;
     std::lock_guard<std::mutex> guard(state.lock);
     const auto found=state.recordings.find(cb);
@@ -168,7 +246,7 @@ void terrainAutoBegin(Device* dev,VkCommandBuffer cb,const VkCommandBufferBeginI
 }
 
 void terrainAutoForgetCommands(Device* dev,VkCommandPool pool,uint32_t count,const VkCommandBuffer* list,bool reset){
-    if(!terrainWeatherAuto.load(std::memory_order_relaxed))return;
+    if(!stockFrameStorage())return;
     auto& state=dev->terrainAuto;
     std::lock_guard<std::mutex> guard(state.lock);
     auto erase=[&](auto it){
@@ -193,6 +271,10 @@ void terrainAutoForgetCommands(Device* dev,VkCommandPool pool,uint32_t count,con
 
 void terrainAutoFree(Device* dev){
     auto& state=dev->terrainAuto;
+    for(const auto& [key,variant]:state.materials){
+        dev->DestroyPipeline(dev->handle,variant.pipeline,nullptr);
+        if(variant.noShadow)dev->DestroyPipeline(dev->handle,variant.noShadow,nullptr);
+    }
     for(const auto& [key,variant]:state.variants){
         dev->DestroyPipeline(dev->handle,variant.pipeline,nullptr);
         if(variant.noShadow)dev->DestroyPipeline(dev->handle,variant.noShadow,nullptr);
@@ -241,7 +323,7 @@ void terrainAutoBind(Device* dev,VkCommandBuffer cb,VkPipeline pipeline,bool res
     recording.bound=pipeline;recording.bind=sample;
 }
 
-VkPipeline terrainAutoDraw(Device* dev,VkCommandBuffer cb,VkPipeline effect){
+VkPipeline terrainAutoDraw(Device* dev,VkCommandBuffer cb,VkPipeline effect,bool materialBound=false){
     if(!terrainWeatherAuto.load(std::memory_order_relaxed))return VK_NULL_HANDLE;
     auto& state=dev->terrainAuto;
     std::lock_guard<std::mutex> guard(state.lock);
@@ -257,13 +339,7 @@ VkPipeline terrainAutoDraw(Device* dev,VkCommandBuffer cb,VkPipeline effect){
         recording.conflicted=true;
         return VK_NULL_HANDLE;
     }
-    if(recording.slot==TerrainWeatherAutoState::NoSlot){
-        if(!state.freeSlots.empty()){
-            recording.slot=state.freeSlots.back();state.freeSlots.pop_back();
-        }else if(state.createdSlots<TerrainWeatherAutoState::Capacity)recording.slot=state.createdSlots++;
-        if(recording.slot==TerrainWeatherAutoState::NoSlot)return VK_NULL_HANDLE;
-        state.write(recording.slot);
-    }
+    if(!state.reserve(recording))return VK_NULL_HANDLE;
     recording.drawn=true;recording.draw=current;recording.drawnPipeline=effect;
     if(capturing.load(std::memory_order_relaxed))
         record(cb,fmt("TERRAINWEATHER_AUTO_DRAW pipeline=%llx generation=%llu serial=%llu tick=%u kind=%s intensity=%.4f",
@@ -272,6 +348,9 @@ VkPipeline terrainAutoDraw(Device* dev,VkCommandBuffer cb,VkPipeline effect){
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
     if(std::getenv("NORTHLIGHT_TEST_TERRAIN_AUTO_SAMPLE"))logf("TERRAINWEATHER_AUTO fixture recorded shader=Terrain3:18");
 #endif
+    // A linked surface already has this frame row. Keep its relief and the
+    // validated precipitation in a single draw.
+    if(materialBound)return VK_NULL_HANDLE;
     const uint32_t offset=uint32_t(state.alignment*recording.slot);
     const bool hidden=dev->host.temporal.shadows.hideTerrain()&&variant->second.noShadow;
     dev->CmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,hidden?variant->second.noShadow:variant->second.pipeline);

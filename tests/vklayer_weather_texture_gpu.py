@@ -52,6 +52,12 @@ def check_weather_textures(out, exe, runtime, *, validation_logs, dynamic_depth=
         (sdir / 'manifest.txt').write_text('record 10000000000000000000000000000000 vertex vs_3_0 wmo.vert.spv\n'
                                            f'name {shaderName}:0\n', encoding='ascii')
         shader_dirs[shaderName] = sdir
+    rig = shaders / 'backdrop-geometry'
+    rig.mkdir(exist_ok=True)
+    copyfile(shaders / 'blob.frag.spv', rig / 'blob.frag.spv')
+    copyfile(shader_dirs['Diffuse_T1'] / 'manifest.txt', rig / 'manifest.txt')
+    subprocess.run([str(tool), '-V', '--target-env', 'vulkan1.2', '--spirv-val', '-o', str(rig / 'wmo.vert.spv'),
+                    str(fp.TESTS / 'vklayer_menu_pose.vert')], check=True, capture_output=True)
     settings_root = out / 'weather-texture-settings-root'
     settings_root.mkdir(exist_ok=True)
 
@@ -60,7 +66,7 @@ def check_weather_textures(out, exe, runtime, *, validation_logs, dynamic_depth=
         # `rain` names the vertex shader a Weather-class pipeline, so its draws count as native rain. A menu backdrop's draws are
         # the model class ("Diffuse_T1").
         shaderName = 'rain' if raining else 'Diffuse_T1' if (backdrop or menu_backdrop) else 'MapObjDiffuse_T1'
-        active_shaders = shader_dirs[shaderName]
+        active_shaders = rig if backdrop == 'pose' else shader_dirs[shaderName]
         image = out / f'weather-{blend}-{path}-{name}.bgra'
         call_settings = settings_root / f'{blend}-{path}-{name}'
         call_settings.mkdir(exist_ok=True)
@@ -73,6 +79,11 @@ def check_weather_textures(out, exe, runtime, *, validation_logs, dynamic_depth=
                    NORTHLIGHT_TEST_SETTINGS_ROOT=str(call_settings), NORTHLIGHT_TEST_LOG_PATH=str(log_path),
                    NORTHLIGHT_TEST_BLOOM='0', NORTHLIGHT_TEST_TERRAIN_WEATHER_MODE='none',
                    NORTHLIGHT_TEST_REGIONAL_APPEARANCE='0', NORTHLIGHT_TEST_REGIONAL_FOG='0')
+        if backdrop == 'pose':
+            env['NORTHLIGHT_TEST_BACKDROP_GEOMETRY'] = '1'
+            if quality.get('GI'):
+                env.update(NORTHLIGHT_TEST_EXTRA_FRAMES='2', NORTHLIGHT_TEST_EXTRA_FRAME_SLEEP_MS='10',
+                           NORTHLIGHT_TEST_WAIT_LOG='MENULIGHTING active scene=Menu:ui_dwarf sky=1 shadows=1 gi=1')
         if dynamic_depth:
             env['NORTHLIGHT_TEST_DYNAMIC_DEPTH'] = '1'
         if menu_backdrop:
@@ -127,6 +138,10 @@ def check_weather_textures(out, exe, runtime, *, validation_logs, dynamic_depth=
         ('backdrop-half-viewport', 'backdrop-half-viewport', dict(backdrop_base, full=False)),
         ('backdrop-unlit', 'backdrop-unlit', dict(backdrop_base, backdrop='unlit')),
         ('backdrop-weather-off', 'backdrop-weather-off', dict(backdrop_base, quality={'Weather': 0})),
+        ('pose-off', 'pose-off', dict(backdrop_base, backdrop='pose', quality={'Weather': 0})),
+        ('pose-on', 'pose-on', dict(backdrop_base, backdrop='pose', quality={
+            'Weather': 0, 'WorldShadows': 1, 'ShadowStrength': 90, 'GI': 1, 'GIStrength': 80, 'GIRays': 8,
+            'GIDistance': 32, 'CelestialEffects': 1, 'AOStrength': 80, 'WorldFog': 1})),
         ('rain-100', 'rain-100', dict(menu_base, menu_climate='rain', quality={'RainDropSize': 100})),
         ('rain-300', 'rain-300', dict(menu_base, menu_climate='rain', quality={'RainDropSize': 300})),
         ('snow-100', 'snow-100', dict(menu_base, menu_climate='snow', quality={'SnowFlakeSize': 100})),
@@ -196,6 +211,14 @@ def check_weather_textures(out, exe, runtime, *, validation_logs, dynamic_depth=
     assert 'MENUBACKDROP' not in log and 'MENUWEATHER' not in log, ('weather-off', log[-1500:])
     print('menu backdrop: proven without evidence with a full-viewport model draw, rows and a backdrop texture; '
           'not with a half viewport, a failed lighting proof, or with Weather=0')
+
+    dark, off_log = results['pose-off']
+    lit, pose_log = results['pose-on']
+    assert 'MENULIGHTING active' not in off_log and 'MENUWEATHER active' not in pose_log
+    assert 'MENULIGHTING active scene=Menu:ui_dwarf sky=1 shadows=1 gi=1 ao=1' in pose_log, pose_log[-1900:]
+    lit_pixels = diff_pixels(lit, dark)
+    assert lit_pixels > 100, 'lighting without weather did not affect the scene'
+    print(f'menu lighting: captured pose, sky, shadows, probes and contact AO, {lit_pixels} changed pixels without snow')
 
     # Menu precipitation sizing (RainDropSize / SnowFlakeSize) and climate selection via NORTHLIGHT_TEST_MENU_BACKDROP.
     rain100, log_r100 = results['rain-100']

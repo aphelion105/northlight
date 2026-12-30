@@ -15,6 +15,8 @@ struct LayerSettings {
 };
 LayerSettings layerSettings;
 bool fogFamilyOn() { return nlvk::familyOn(nlvk::Family::Fog, layerSettings.evidence); }
+bool lightsFamilyOn() { return nlvk::familyOn(nlvk::Family::Lights, layerSettings.evidence); }
+bool materialsFamilyOn() { return nlvk::familyOn(nlvk::Family::Materials,layerSettings.evidence); }
 bool skyFamilyOn() { return nlvk::familyOn(nlvk::Family::Sky, layerSettings.evidence); }
 bool shadowsFamilyOn() { return nlvk::familyOn(nlvk::Family::Shadows, layerSettings.evidence); }
 bool tideglassFamilyOn() { return nlvk::familyOn(nlvk::Family::Tideglass, layerSettings.evidence); }
@@ -944,6 +946,23 @@ OverlayDrawFn layerPanelFrame(Device* dev, const VkPresentInfoKHR* info, Northli
         monitor.publish(owner, now.QuadPart, frequency.QuadPart, foreground, sample);
     }
     if (p.overlay && p.hwnd == hwnd && (p.overlay->visible()||warmup)){
+        if(layerSettings.service&&p.overlay->visible()){
+            float peak=0.f;
+            bool pq=false;
+            {
+                std::lock_guard<std::mutex> guard(dev->presentationLock);
+                const auto& wsi=dev->hdrWsi;
+                for(uint32_t i=0;i<info->swapchainCount;++i){
+                    const auto it=wsi.swaps.find(info->pSwapchains[i]);
+                    if(it==wsi.swaps.end()||it->second->images.empty())continue;
+                    peak=it->second->peak;
+                    pq=NorthlightVulkanHdr::packed(it->second->images.front().frame.world.colorFormat);
+                    break;
+                }
+            }
+            layerSettings.service->setHdrStatus(NorthlightSettings::vulkanHdrStatus(
+                layerSettings.service->hdrValues(),peak,peak>0.f,pq));
+        }
         const auto status=warmup?*warmup:NorthlightOverlay::ShaderWarmupProgress{};
         draw = [status](HWND window, uint32_t width, uint32_t height) {
             if (panelSession.overlay) panelSession.overlay->drawVulkan(window, width, height,status.total?&status:nullptr);

@@ -24,11 +24,8 @@ float2 spellExtinction(float depth) {
 
 float4 nlFogSpell(float4 color,float4 position) {
     if (spellScatter.w<0) {
-        if (spellScatter.w==-2) {
-            color.rgb=saturate(color.rgb);
-            color.rgb=.70*color.rgb/(color.rgb+.018);
-        } else if (spellScatter.w==-3) color.rgb*=4;
-        else if (spellScatter.w<=-4) {
+        if (spellScatter.w>-4) color.rgb=questMarkerColour(color.rgb,-spellScatter.w);
+        else {
             if (spellScatter.w==-5) clip(color.a-.001);
             return float4(0,0,0,-1);
         }

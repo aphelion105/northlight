@@ -160,14 +160,14 @@ struct MenuPointShadow {
         ctx->OMSetBlendState(originalBlend.Get(),factor,samples);
     }
 
-    bool publish(float (&world)[256][4],const ActorCasters &casters,ActorLighting &actor,float strength) {
-        if (rejection || !captures || casters.cubeCount!=pick.count || !delta || !compare || !(strength>0)) return false;
+    bool publish(float (&world)[256][4],const ActorCasters &casters,ActorLighting &actor) {
+        if (rejection || !captures || casters.cubeCount!=pick.count || !delta || !compare) return false;
         for (unsigned i=0;i<pick.count;++i) {
             std::copy_n(lights[i].position,3,lamps.position[i]);
             lamps.position[i][3]=matched[i]?lights[i].attenuationEnd:0;
         }
         actor.cubes=casters.cubes.Get(); actor.menuPoint=delta.Get();
-        world[197][0]=float(dims.SampleDesc.Count); world[197][1]=std::min(strength,1.f); world[197][2]=float(pick.count);
+        world[197][0]=float(dims.SampleDesc.Count); world[197][1]=1.f; world[197][2]=float(pick.count);
         return true;
     }
 

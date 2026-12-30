@@ -1,8 +1,6 @@
 #version 450
 #extension GL_EXT_nonuniform_qualifier : require
-#ifdef NORTHLIGHT_STOCK_TERRAIN_WEATHER
 #extension GL_GOOGLE_include_directive : require
-#endif
 
 // Paired with the stock Terrain:25 vertex program and Terrain3:18 bindings.
 layout(location = 0) in vec4 color0;
@@ -26,47 +24,11 @@ layout(set = 0, binding = 5) uniform sampler2D s5;
 layout(set = 0, binding = 6) uniform sampler2D s6;
 layout(set = 0, binding = 7) uniform sampler2D s7;
 layout(set = 0, binding = 8) uniform sampler2D s8;
-layout(std140, set = 1, binding = 0) uniform Regs {
-    vec4 p[16];
-    vec4 misc;
-    vec4 v[64];
-} regs;
-layout(set = 2, binding = 0) uniform sampler2D bindlessTextures[];
-struct PerDrawData {
-    mat4 xform;
-    vec4 params;
-    vec4 tex[3];
-    uvec4 texIndices;
-    uint flags;
-    uint boneBaseOffset;
-    uint shadowBaseOffset;
-    uint pad;
-};
-layout(std430, set = 3, binding = 0) readonly buffer PerDrawBuffer {
-    PerDrawData draws[];
-};
-layout(std430, set = 3, binding = 1) readonly buffer DrawRegisters {
-    vec4 rows[];
-};
-
-vec4 pixelRegister(int index, uint base) {
-    if (base != 0u) return rows[base + uint(index)];
-    return index == 16 ? regs.misc : regs.p[index];
-}
-
-uint textureSlot(uint slot) {
-    if (vDrawIndex == 0u || slot >= 8u) return 0u;
-    uint packed = draws[vDrawIndex].texIndices[slot & 3u];
-    return slot < 4u ? packed & 65535u : packed >> 16u;
-}
-
-bool useBindless(uint slot, uint index) {
-    return vDrawIndex != 0u && slot < 8u && (index != 0u || (draws[vDrawIndex].flags & 5u) != 0u);
-}
+#include "stock_draw_textures.glsl"
 
 vec4 albedoSample(uint slot, sampler2D fallback, vec2 uv) {
     uint index = textureSlot(slot);
-    return useBindless(slot, index) ? texture(bindlessTextures[nonuniformEXT(index)], uv) : texture(fallback, uv);
+    return index != 0u ? texture(bindlessTextures[nonuniformEXT(index)], uv) : texture(fallback, uv);
 }
 
 float shadowCompare(sampler2D source, vec2 uv, float referenceDepth) {
@@ -84,7 +46,7 @@ float shadowTaps(sampler2D source, vec3 projection, mat4 offsets) {
 
 float shadowCount(uint slot, sampler2D fallback, vec3 projection, mat4 offsets) {
     uint index = textureSlot(slot);
-    if (useBindless(slot, index)) return shadowTaps(bindlessTextures[nonuniformEXT(index)], projection, offsets);
+    if (index != 0u) return shadowTaps(bindlessTextures[nonuniformEXT(index)], projection, offsets);
     return shadowTaps(fallback, projection, offsets);
 }
 
@@ -103,7 +65,7 @@ float nearShadow(sampler2D source, vec3 projection, uint base) {
 float legacyVisibility(uint base) {
     if (clamp(projectionExtent(texcoord4.xy) * -3.4482758 + 3.41379309, 0.0, 1.0) > 0.0) {
         uint index = textureSlot(5u);
-        if (useBindless(5u, index)) return nearShadow(bindlessTextures[nonuniformEXT(index)], texcoord4.xyz, base);
+        if (index != 0u) return nearShadow(bindlessTextures[nonuniformEXT(index)], texcoord4.xyz, base);
         return nearShadow(s5, texcoord4.xyz, base);
     }
     mat4 offsets = mat4(pixelRegister(3, base), pixelRegister(5, base),
@@ -139,7 +101,7 @@ vec3 terrainWeather(vec3 stock, uint shadowBase, float visible) {
     float amount = observed.weather.y;
     if (amount <= 0.0) return stock;
     float snow = observed.weather.x == 2.0 ? 1.0 : 0.0;
-    vec3 gain = mix(vec3(0.15, 0.17, 0.19), vec3(0.17, 0.20, 0.25), snow) * amount;
+    vec3 gain = surfaceWeatherTint(amount, snow);
 #elif NORTHLIGHT_STOCK_TERRAIN_WEATHER == 2
     const float snow = 1.0;
     const vec3 gain = vec3(0.17, 0.20, 0.25);

@@ -1,9 +1,15 @@
-// The client keeps its native encoded attachments. Only scRGB shares images
+// The client keeps its native encoded attachments. Both HDR modes share images
 // between world and presentation commands, ordered by the WSI adapter.
 bool layerHdrRequested(){
     std::lock_guard<std::mutex> guard(aoLock);
     return nlvk::hdrAvailable(layerSettings.evidence)&&
         layerSettings.hdr[NorthlightHdrSettingsContract::Enabled]>.5f;
+}
+
+bool layerHdrColorSpacePq(){
+    std::lock_guard<std::mutex> guard(aoLock);
+    constexpr auto HDRColorSpace=NorthlightHdrSettingsContract::ColorSpace;
+    return layerSettings.hdr[HDRColorSpace]>.5f;
 }
 
 VkRenderPass skyEmissionPass(Device* dev){
@@ -168,7 +174,8 @@ const HostTarget* composite(Passes& p,const WorldLightingFrame& lighting,const H
     return p.resolve(scene,*light,nullptr)?light:nullptr;
 }
 
-bool display(Passes& p,const HostTarget& proxy,float displayPeak,const StockHdrRecording& record);
+bool display(Passes& p,const HostTarget& proxy,float displayPeak,const StockHdrRecording& record,
+             const HdrCalibrationBatch* calibration=nullptr);
 
 bool registerWrite(Passes& p,StockHdrRecording& record){
     record.generation=p.dev->hdrWsi.generation.load();
@@ -447,7 +454,8 @@ const HostTarget* adapt(Passes& p,const Controls& controls,const StockHdrRecordi
     hdr.pending=now;
     return next;
 }
-bool display(Passes& p,const HostTarget& proxy,float displayPeak,const StockHdrRecording& record){
+bool display(Passes& p,const HostTarget& proxy,float displayPeak,const StockHdrRecording& record,
+             const HdrCalibrationBatch* calibration){
     auto& hdr=p.dev->hdrWorld;
     const auto values=settings();
     const Controls controls(values);
@@ -468,18 +476,32 @@ bool display(Passes& p,const HostTarget& proxy,float displayPeak,const StockHdrR
     }
     if(record.images&&!graded)hdr.pending=0;
     HostPass pass;
-    pass.name="hdr scRGB output";pass.code=stock_hdr_output_frag_spv;pass.bytes=sizeof stock_hdr_output_frag_spv;
+    // Use this swapchain's actual target. A pending setting or an scRGB
+    // fallback must not change the transfer of an already-created chain.
+    const bool pq=NorthlightVulkanHdr::packed(p.f.world.colorFormat);
+    pass.name=pq?"hdr HDR10 output":"hdr scRGB output";
+    pass.code=stock_hdr_output_frag_spv;pass.bytes=sizeof stock_hdr_output_frag_spv;
     pass.textures[0]={proxy.view};pass.textures[1]={graded?record.images->reference.view:proxy.view,true};
     pass.textures[2]={graded?graded->view:proxy.view};
-    p.rows[0][0]=controls.requested?scRgb(output.uiWhite):1.f;p.rows[0][1]=graded?1.f:0.f;
-    pass.rows=p.rows;pass.rowCount=1;
+    float displayRows[1+2*std::extent_v<decltype(HdrCalibrationBatch::patches)>][4];
+    displayRows[0][0]=controls.requested?scRgb(output.uiWhite):1.f;
+    displayRows[0][1]=graded?1.f:0.f;
+    displayRows[0][2]=pq?1.f:0.f;
+    const unsigned patches=calibration?calibration->count:0;
+    displayRows[0][3]=float(patches);
+    for(unsigned i=0;i<patches;++i){
+        std::copy_n(calibration->patches[i].rect,4,displayRows[1+2*i]);
+        std::copy_n(calibration->patches[i].colour,4,displayRows[2+2*i]);
+    }
+    pass.rows=displayRows;pass.rowCount=1+2*patches;
     const bool drawn=hostDraw(p.dev,p.cb,p.f,pass,nlvk::Family::Hdr);
     if(drawn&&bloomSampled&&!p.dev->hdrBloomLogged.exchange(true))logf("HDR world bloom active");
     return drawn;
 }
 } // namespace stockhdr
 
-bool recordHdrOutput(Device* dev,VkCommandBuffer cb,HostFrame& frame,const HostTarget& proxy,float displayPeak,uint64_t generation){
+bool recordHdrOutput(Device* dev,VkCommandBuffer cb,HostFrame& frame,const HostTarget& proxy,float displayPeak,uint64_t generation,
+                     const HdrCalibrationBatch* calibration){
     StockHdrRecording record;
     {
         std::lock_guard<std::mutex> guard(dev->hdrWorld.lock);
@@ -491,7 +513,7 @@ bool recordHdrOutput(Device* dev,VkCommandBuffer cb,HostFrame& frame,const HostT
         }
     }
     stockhdr::Passes p{dev,cb,frame};
-    return stockhdr::display(p,proxy,displayPeak,record);
+    return stockhdr::display(p,proxy,displayPeak,record,calibration);
 }
 
 void stockHdrPresentEnded(Device* dev,VkResult result,uint64_t generation){

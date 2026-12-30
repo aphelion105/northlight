@@ -83,6 +83,15 @@ inline bool applyAppearancePreset(NorthlightCelestialProfiles::Table& settings,c
     settings=NorthlightAppearancePresets::compose(settings,selected->table,defaults);
     return true;
 }
+inline auto hdrOf(const Values& renderer,const std::string& profile=""){
+    namespace H=NorthlightHdrSettingsContract;
+    auto values=H::defaults();
+    for(unsigned i=0;i<values.size();++i){
+        const auto section=!profile.empty()&&H::displayKey(i)?"hdr."+profile:"renderer";
+        values[i]=H::read(H::Keys[i],explicitValue(renderer,section,H::Keys[i].name));
+    }
+    return values;
+}
 inline Config configOf(const Documents& d,const std::string& legacy,bool validate=false,const std::string& hdrProfile="",
                        const std::filesystem::path& directory={},const NorthlightAppearancePresets::Catalog* presets=nullptr){
     Config c;c.quality=qualityOf(d[0],legacy);std::string error;std::istringstream celestial(d[2].text()),shadow(d[3].text());NorthlightRegionalShadow::Table ranges;
@@ -118,8 +127,8 @@ inline Config configOf(const Documents& d,const std::string& legacy,bool validat
     for(unsigned i=0;i<2;++i){unsigned n=8;const auto& raw=renderer["renderer"][limits[i]];
         if(!raw.empty()&&!NorthlightQuality::number(raw,n)){if(validate)throw std::runtime_error("Invalid native light limit");n=8;}
         if(validate&&(n<(i?3u:4u)||n>8))throw std::runtime_error("Native light limit out of range");c.nativeLightLimits[i]=std::clamp(n,i?3u:4u,8u);}
-    for(unsigned i=0;i<c.hdr.size();++i){const auto& key=NorthlightHdrSettingsContract::Keys[i];const auto section=!hdrProfile.empty()&&NorthlightHdrSettingsContract::displayKey(i)?"hdr."+hdrProfile:"renderer";
-        c.hdr[i]=NorthlightHdrSettingsContract::read(key,renderer[section][lower(key.name)]);}return c;
+    c.hdr=hdrOf(renderer,hdrProfile);
+    return c;
 }
 inline std::pair<std::string,uint32_t> region(const std::string& section){
     auto suffix=section.find("@inside");

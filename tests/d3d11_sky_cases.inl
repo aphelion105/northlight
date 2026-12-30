@@ -91,7 +91,8 @@ static void testMenuLighting(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contac
 static void testMenuPointShadow(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &renderer,UINT samples) {
     LightingFixture f(dev,ctx,64,64,samples);
     MenuLighting lighting;
-    check(lighting.init(dev,true,false,false,true) && lighting.point,"Menu point resources");
+    const bool directional=samples==1;
+    check(lighting.init(dev,directional,false,false,true) && lighting.point,"Menu point resources");
     MenuFrame backdrop;
     backdrop.color=f.scene.rtv; backdrop.depth=f.depth; backdrop.camera={64,64,1,1,.1f,100,0,1};
     backdrop.key="Menu:ui_dwarf"; backdrop.light.lightDirection[2]=1; backdrop.lit=true;
@@ -159,7 +160,8 @@ static void testMenuPointShadow(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Con
     overwrite.submitNative(ctx);
     ctx->OMSetRenderTargets(0,nullptr,nullptr);
     const auto unmodified=f.pixel(36,32);
-    auto resolved=lighting.prepare(ctx,renderer,backdrop,true,1);
+    auto resolved=lighting.prepare(ctx,renderer,backdrop,true,directional?1.f:0.f);
+    check(bool(resolved.nearMap)==directional && bool(resolved.farMap)==directional,"Independent menu shadow maps");
     renderer.menuPointSamples=0; renderer.menuPointPending=false;
     check(resolved.lamps && resolved.actor.menuPoint && resolved.actor.cubes && lighting.casters.cubeCount==2 &&
           renderer.render(dev,ctx,f.scene.rtv.Get(),f.depth.Get(),f.screen,backdrop.world,nullptr,nullptr,

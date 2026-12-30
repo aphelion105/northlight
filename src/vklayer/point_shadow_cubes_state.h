@@ -17,7 +17,7 @@ namespace nlvk {
 // Each slot has a worker. Share decoded positions and UVs, without a
 // separate spatial tree and RGBA image set for every light.
 struct PointCasterGeometry {
-    NorthlightGI::SceneSourceCache sources{8ull*1024*1024,NorthlightGI::loadSceneWithoutTexels};
+    NorthlightGI::SceneSourceCache sources{8ull*1024*1024,NorthlightGI::loadSceneWithCutoutTexels};
     // All outstanding cube builds hold this same owner until their ranges join.
     // Start at most one helper pool per device, never one per light.
     std::once_flag startMasks;

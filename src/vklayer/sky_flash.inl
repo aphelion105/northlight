@@ -1,5 +1,5 @@
-// Sky-band lightning capture into ping-pong 80x45 RGBA8 offscreen targets with async
-// readback into NorthlightParticleLights::Sample (plan slice 5, step 8).
+// Independent sky and world emitter captures share a submit-time fence protocol.
+// Only the capture camera and projection may be used to reconstruct positions.
 // Included right after sky_textures.inl.
 #include "../sky/native_sky_flash_sample.h"
 
@@ -18,10 +18,8 @@ void skyFreeFlashSlot(Device* dev, SkyFlashSlot& slot) {
     slot = {};
 }
 
-bool skyCreateFlashSlot(Device* dev, SkyFlashSlot& slot, VkRenderPass rp) {
+bool skyCreateFlashSlot(Device* dev, SkyFlashSlot& slot, VkRenderPass rp, uint32_t W, uint32_t H) {
     if (slot.framebuffer) return true;
-    constexpr uint32_t W = NorthlightNativeSkyFlashSample::Width;
-    constexpr uint32_t H = NorthlightNativeSkyFlashSample::Height;
     const VkDevice d = dev->handle;
 
     VkImageCreateInfo ii{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
@@ -166,30 +164,47 @@ void skyReadbacksOnSubmit(Device* dev, VkQueue queue, const HasCommand& hasComma
     if (!angular.recordedCb) angular.recordedPool = VK_NULL_HANDLE;
 }
 
-// Polls both ping-pong 80x45 readback slots without stalling and extracts the peak flash lobe.
-// Called at the start of drawWorldEffects before catalogueLamps (does not touch dev->catalogueLamps).
-std::optional<NorthlightParticleLights::Sample> pollSkyFlash(Device* dev, uint64_t frameNow, const char* map) {
-    const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Sky);
-    std::lock_guard<std::mutex> g(hostLock);
+// Caller holds hostLock through extraction so the GPU cannot reacquire the slot.
+SkyFlashSlot* newestFlashSlot(Device* dev, uint64_t frameNow, const char* map, bool particle) {
     auto& sky = dev->skyTextures;
-    if (frameNow < sky.lastFlashPoll) return std::nullopt;
-    // A skipped world pass can hide a map change or a disabled camera.
+    if (frameNow < sky.lastFlashPoll) return nullptr;
     if (sky.flashMap != map || frameNow - sky.lastFlashPoll > 1) {
         sky.flashMap = map;
         ++sky.flashSelection;
     }
     sky.lastFlashPoll = frameNow;
+    auto& last = particle ? sky.lastParticleFrame : sky.lastFlashFrame;
+    const auto slots = std::size(sky.flashSlots) / 2;
     SkyFlashSlot* latest = nullptr;
-    for (auto& slot : sky.flashSlots) {
+    for (unsigned i = 0; i < slots; ++i) {
+        auto& slot = sky.flashSlots[i + (particle ? slots : 0)];
         if (!skyReadbackReady(dev, slot)) continue;
-        if (slot.selection == sky.flashSelection && slot.submittedFrame > sky.lastFlashFrame &&
+        if (slot.selection == sky.flashSelection && slot.submittedFrame > last &&
             frameNow >= slot.submittedFrame && frameNow - slot.submittedFrame <= 2 &&
-            (!latest || slot.submittedFrame > latest->submittedFrame)) {
-            latest = &slot;
-        }
+            (!latest || slot.submittedFrame > latest->submittedFrame)) latest = &slot;
     }
-    if (!latest || !latest->mapped) return std::nullopt;
-    sky.lastFlashFrame = latest->submittedFrame;
+    if (!latest || !latest->mapped) return nullptr;
+    last = latest->submittedFrame;
+    return latest;
+}
+
+NorthlightParticleLights::ScreenSamples pollParticleLights(Device* dev, uint64_t frameNow, const char* map) {
+    const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Lights);
+    std::lock_guard<std::mutex> g(hostLock);
+    NorthlightParticleLights::ScreenSamples samples{};
+    if (const auto* slot = newestFlashSlot(dev, frameNow, map, true)) {
+        samples.extract(static_cast<const uint8_t*>(slot->mapped), slot->projection, slot->inverseView);
+        if (samples.count && !dev->skyTextures.particleLogged.exchange(true, std::memory_order_relaxed))
+            logf("PARTICLELIGHTS active samples=%u frame=%llu", samples.count, (unsigned long long)slot->submittedFrame);
+    }
+    return samples;
+}
+
+std::optional<NorthlightParticleLights::Sample> pollSkyFlash(Device* dev, uint64_t frameNow, const char* map) {
+    const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Sky);
+    std::lock_guard<std::mutex> g(hostLock);
+    const auto* latest = newestFlashSlot(dev, frameNow, map, false);
+    if (!latest) return std::nullopt;
     NorthlightParticleLights::Sample sample{};
     if (!NorthlightNativeSkyFlashSample::extract(
             static_cast<const std::uint8_t*>(latest->mapped),
@@ -216,18 +231,21 @@ std::optional<NorthlightParticleLights::Sample> pollSkyFlash(Device* dev, uint64
     return sample;
 }
 
-// Replays recorded ReplayMask::SkyFlash draws into an available 80x45 ping-pong slot and
+// Replays recorded draws into an available slot for the requested source and
 // schedules an async transfer-to-host readback synchronized by a submit-time VkFence.
 bool recordSkyFlash(Device* dev, VkCommandBuffer cb, const OpenPass& pass,
-                    const nlvk::FrameState& state, uint64_t frameNow) {
-    const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Sky);
+                    const nlvk::FrameState& state, uint64_t frameNow, bool particle = false) {
+    const auto family = particle ? nlvk::Family::Lights : nlvk::Family::Sky;
+    const nlvk::CpuFamilyScope cpuFamily(family);
+    const uint32_t W = particle ? NorthlightParticleLights::ScreenSamples::Width : NorthlightNativeSkyFlashSample::Width;
+    const uint32_t H = particle ? NorthlightParticleLights::ScreenSamples::Height : NorthlightNativeSkyFlashSample::Height;
     bool hasFlash = false;
     {
         std::lock_guard<std::mutex> g(replayLock);
         for (VkCommandBuffer sc : pass.secondaries) {
             const auto it = dev->replayLists.find(sc);
             if (it != dev->replayLists.end() && it->second->active && !it->second->broken &&
-                it->second->skyFlashDraws > 0) {
+                (particle ? it->second->particleLightDraws : it->second->skyFlashDraws) > 0) {
                 hasFlash = true;
                 break;
             }
@@ -240,22 +258,22 @@ bool recordSkyFlash(Device* dev, VkCommandBuffer cb, const OpenPass& pass,
     SkyFlashSlot* slot = nullptr;
     {
         std::lock_guard<std::mutex> g(hostLock);
-        for (auto& candidate : dev->skyTextures.flashSlots) {
+        const auto slots = std::size(dev->skyTextures.flashSlots) / 2;
+        for (unsigned i = 0; i < slots; ++i) {
+            auto& candidate = dev->skyTextures.flashSlots[i + (particle ? slots : 0)];
             if (!candidate.pending() && candidate.recordedCb == VK_NULL_HANDLE) {
                 slot = &candidate;
                 break;
             }
         }
         if (!slot || dev->skyTextures.lastFlashPoll != frameNow || dev->skyTextures.flashMap != state.map ||
-            !skyCreateFlashSlot(dev, *slot, rp)) return false;
+            !skyCreateFlashSlot(dev, *slot, rp, W, H)) return false;
         slot->selection = dev->skyTextures.flashSelection;
         slot->recordedCb = cb;
     }
 
-    constexpr uint32_t W = NorthlightNativeSkyFlashSample::Width;
-    constexpr uint32_t H = NorthlightNativeSkyFlashSample::Height;
     {
-        HostStage timing(dev, cb, "sky flash",nlvk::Family::Sky);
+        HostStage timing(dev, cb, particle ? "particle light samples" : "sky flash", family);
         VkClearValue clear{};
         clear.color = {{0.f, 0.f, 0.f, 0.f}};
         VkRenderPassBeginInfo bi{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
@@ -265,7 +283,7 @@ bool recordSkyFlash(Device* dev, VkCommandBuffer cb, const OpenPass& pass,
         bi.clearValueCount = 1;
         bi.pClearValues = &clear;
         dev->CmdBeginRenderPass(cb, &bi, VK_SUBPASS_CONTENTS_INLINE);
-        replayMasks(dev, cb, pass.secondaries, ReplayMask::SkyFlash, W, H);
+        replayMasks(dev, cb, pass.secondaries, particle ? ReplayMask::ParticleLight : ReplayMask::SkyFlash, W, H);
         dev->CmdEndRenderPass(cb);
 
         VkImageMemoryBarrier toSrc{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};

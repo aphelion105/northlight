@@ -12,7 +12,6 @@ thread_local Bound bound;
 Bound& bind(VkCommandBuffer cb){if(bound.cb!=cb){bound=Bound{};bound.cb=cb;}return bound;}
 
 void pipeline(Device* dev,VkPipeline handle,const VkGraphicsPipelineCreateInfo& c){
-    if(!screenWeatherFamilyOn())return;
     const auto pos=nlvk::positionInput(c.pVertexInputState,c.pDynamicState);
     if(pos.offset<0||!pos.stride||pos.binding>=4)return;
     const bool dynamicTopology=nlvk::hasDynamicState(c.pDynamicState,VK_DYNAMIC_STATE_PRIMITIVE_TOPOLOGY);
@@ -25,12 +24,12 @@ void pipelineGone(Device* dev,VkPipeline handle){
     dev->weatherLens.menu.geometry.pipes.erase(handle);
 }
 void vertex(VkCommandBuffer cb,uint32_t first,uint32_t count,const VkBuffer* buffers,const VkDeviceSize* offsets){
-    if(!screenWeatherFamilyOn())return;
+    if(!menuBackdropWanted.load(std::memory_order_relaxed)&&!stockMaterialsStartup)return;
     auto& b=bind(cb);
     for(uint32_t i=0;i<count;++i)if(first+i<4){b.vertex[first+i]=buffers[i];b.vertexOffset[first+i]=offsets[i];}
 }
 void indices(VkCommandBuffer cb,VkBuffer buffer,VkDeviceSize offset,VkIndexType type){
-    if(!screenWeatherFamilyOn())return;
+    if(!menuBackdropWanted.load(std::memory_order_relaxed)&&!stockMaterialsStartup)return;
     auto& b=bind(cb);b.index=buffer;b.indexOffset=offset;b.indexType=type;
 }
 

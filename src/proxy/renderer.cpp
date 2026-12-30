@@ -45,6 +45,7 @@
 #include "shader_tags.h"
 #include "stream_hooks.h"
 #include "settings_service.h"
+#include "vulkan_hdr_status.h"
 #include "settings_overlay.h"
 #include "shader_warmup_overlay.h"
 #include "vulkan_panel_session.h"
@@ -7687,6 +7688,7 @@ struct VulkanSettingsSession {
     std::string revision;
     float white=-1.0f;
     float peak=-1.0f;
+    bool pq=false;
     ULONGLONG nextDisplayCheck=0;
     bool statusDirty=true;
     bool initialized=false;
@@ -7964,7 +7966,7 @@ bool renderVulkanSettings(void* window,const VulkanSettingsHost& host,unsigned w
             session.masterEnabled=!session.masterEnabled;
             logf("NORTHLIGHT Vulkan effects %s (Ctrl+Shift+F10)",session.masterEnabled?"ON":"OFF");
         }
-        const bool outputChanged=hdrSdrWhite!=session.white||displayPeak!=session.peak;
+        const bool outputChanged=hdrSdrWhite!=session.white||displayPeak!=session.peak||host.hdr10Active!=session.pq;
         const auto now=GetTickCount64();
         bool displayChanged=false;
         bool rebindOutput=false;
@@ -7990,21 +7992,10 @@ bool renderVulkanSettings(void* window,const VulkanSettingsHost& host,unsigned w
             session.white=hdrSdrWhite;
             session.peak=displayPeak;
             session.statusDirty=false;
-            NorthlightSettings::HdrStatus status;
-            status.active=hdrSdrWhite>0.0f;
+            session.pq=host.hdr10Active;
+            auto status=NorthlightSettings::vulkanHdrStatus(session.service->hdrValues(),displayPeak,hdrSdrWhite>0.f,session.pq);
             status.display=session.monitor->info.name;
             status.profile=session.monitor->info.profile;
-            if(status.active){
-                namespace H=NorthlightHdrSettingsContract;
-                const auto values=session.service->hdrValues();
-                const auto output=H::outputNits(values,displayPeak);
-                status.detectedPeak=displayPeak;
-                status.effectivePeak=output.peak;
-                status.peakSource=values[H::PeakMode]<0.5f?"Manual":output.measured?"Windows calibration / display metadata":"Fallback";
-                status.paperWhite=output.paperWhite;
-                status.uiWhite=output.uiWhite;
-            }
-            else status.reason="Vulkan is presenting SDR";
             session.service->setHdrStatus(std::move(status));
         }
         if(session.overlay)session.overlay->drawVulkan(static_cast<HWND>(window),width,height);

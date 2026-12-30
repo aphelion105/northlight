@@ -1,3 +1,5 @@
+#include "ModelDonor.h"
+#include "SurfaceDonor.h"
 #include "stock_wall_tesc.h"
 #include "stock_wall_tese.h"
 #include "stock_wmo_diffuseCavity_frag.h"
@@ -108,15 +110,17 @@ bool wallStages(uint64_t vertex,uint64_t pixel){
 }
 
 const StockSurfaceProgram* stockSurfaceFragment(Device* dev,const VkGraphicsPipelineCreateInfo& info,
-                                               bool cavity,const StockSurfaceProgram* weather,unsigned& fragment,bool* wall=nullptr){
+                                               bool cavity,const StockSurfaceProgram* weather,unsigned& fragment,bool* wall=nullptr,
+                                               ModuleClass* material=nullptr){
     const auto* blend=info.pColorBlendState;
     const auto* depth=info.pDepthStencilState;
     // Values the client sets while recording are unknown here; the shaders and blend identify the draw without them.
     const auto dynamicDepth=nlvk::dynamicDepthMask(info.pDynamicState);
+    const bool blades=material&&grassFadePipeline(info);
     if(info.flags||info.pNext||!info.renderPass||info.subpass||info.stageCount!=2||!info.pStages||
-       !depth||(!(dynamicDepth&nlvk::DepthTest)&&!depth->depthTestEnable)||(!(dynamicDepth&nlvk::DepthWrite)&&!depth->depthWriteEnable)||
+       !depth||(!(dynamicDepth&nlvk::DepthTest)&&!depth->depthTestEnable)||(!blades&&!(dynamicDepth&nlvk::DepthWrite)&&!depth->depthWriteEnable)||
        (!(dynamicDepth&nlvk::StencilTest)&&depth->stencilTestEnable)||
-       !blend||blend->logicOpEnable||blend->attachmentCount!=1||!blend->pAttachments||blend->pAttachments[0].blendEnable||
+       !blend||blend->logicOpEnable||blend->attachmentCount!=1||!blend->pAttachments||(!blades&&blend->pAttachments[0].blendEnable)||
        !info.pMultisampleState||info.pMultisampleState->rasterizationSamples!=VK_SAMPLE_COUNT_1_BIT||
        info.pMultisampleState->alphaToCoverageEnable||info.pMultisampleState->alphaToOneEnable)return nullptr;
     if(info.pDynamicState)
@@ -134,8 +138,11 @@ const StockSurfaceProgram* stockSurfaceFragment(Device* dev,const VkGraphicsPipe
     if(pass==dev->passShapes.end()||!pass->second.simple||pass->second.colors.size()!=1||pass->second.depth<0)return nullptr;
     const auto attachment=pass->second.colors.front().attachment;
     if(attachment>=pass->second.attachments.size())return nullptr;
-    if(pass->second.attachments[attachment].format!=VK_FORMAT_B8G8R8A8_UNORM)return nullptr;
+    const auto format=pass->second.attachments[attachment].format;
+    if(format!=VK_FORMAT_B8G8R8A8_UNORM&&(!material||format!=VK_FORMAT_R8G8B8A8_UNORM))return nullptr;
     uint64_t vertex=0,pixel=0;
+    const ModuleClass* vs=nullptr;
+    const ModuleClass* ps=nullptr;
     nlvk::DrawClass vertexClass=nlvk::DrawClass::Unknown,pixelClass=nlvk::DrawClass::Unknown;
     for(unsigned i=0;i<2;++i){
         const auto& stage=info.pStages[i];
@@ -144,20 +151,38 @@ const StockSurfaceProgram* stockSurfaceFragment(Device* dev,const VkGraphicsPipe
         if(module==dev->moduleClasses.end()||!module->second.listed)return nullptr;
         if(stage.stage==VK_SHADER_STAGE_VERTEX_BIT){
             vertex=module->second.hash;
-            vertexClass=module->second.value;
+            vertexClass=module->second.value;vs=&module->second;
         }
         if(stage.stage==VK_SHADER_STAGE_FRAGMENT_BIT){
             pixel=module->second.hash;
-            pixelClass=module->second.value;
+            pixelClass=module->second.value;ps=&module->second;
             fragment=i;
         }
     }
+    if(material&&vs&&ps&&ps->material&&ps->words&&!dynamicDepth&&!depth->depthBoundsTestEnable&&
+       (depth->depthCompareOp==VK_COMPARE_OP_LESS_OR_EQUAL||depth->depthCompareOp==VK_COMPARE_OP_LESS)&&
+       (blend->pAttachments[0].colorWriteMask&7u)==7u&&info.pRasterizationState&&
+       !info.pRasterizationState->rasterizerDiscardEnable&&!info.pRasterizationState->depthBiasEnable){
+        using Kind=nlvk::stock_material::Kind;
+        using Class=nlvk::DrawClass;
+        const auto kind=ps->material.kind;
+        if(blades&&kind!=Kind::Grass)return nullptr;
+        if((kind==Kind::Wall&&vertexClass==Class::Wmo)||(kind==Kind::Terrain&&vertexClass==Class::Terrain)||
+           (kind==Kind::Grass&&vertexClass==Class::Detail)||
+           (kind==Kind::Model&&vertexClass==Class::Model&&vs->modelLighting==nlvk::ModelLighting::Lit)){
+            *material=*ps;
+            material->varyings=dev->wallTessellation&&dev->wallLayouts.count(info.layout)?vs->varyings:0;
+            if(kind==Kind::Model)material->material.mask&=vs->diffuseMask;
+        }
+    }
+    if(blades||format!=VK_FORMAT_B8G8R8A8_UNORM)return nullptr;
     if(vertexClass==nlvk::DrawClass::Wmo&&pixelClass==vertexClass){
         const auto* assembly=info.pInputAssemblyState;
         bool dynamicTopology=false;
         if(info.pDynamicState)for(unsigned i=0;i<info.pDynamicState->dynamicStateCount;++i)
             dynamicTopology|=info.pDynamicState->pDynamicStates[i]==VK_DYNAMIC_STATE_PRIMITIVE_TOPOLOGY;
-        if(wall&&dev->wallTessellation&&dev->wallLayouts.count(info.layout)&&wallStages(vertex,pixel)&&
+        if(wall&&wallStartup.strength>0&&dev->wallTessellation&&dev->wallLayouts.count(info.layout)&&
+           wallStages(vertex,pixel)&&
            !dynamicTopology&&assembly&&!assembly->pNext&&!assembly->primitiveRestartEnable&&
            assembly->topology==VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST&&!info.pTessellationState&&
            !dynamicDepth&&depth->depthCompareOp==VK_COMPARE_OP_LESS_OR_EQUAL)*wall=true;

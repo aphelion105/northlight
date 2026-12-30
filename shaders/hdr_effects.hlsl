@@ -29,8 +29,7 @@ float4 HdrNameContrast(float2 uv:TEXCOORD0):COLOR0 {
 // Keep the gray quest state and its shading while lifting deep shadows.
 // In the native encoded target the curve approaches gray, never white.
 float4 HdrQuestGray(float4 original:COLOR0):COLOR0 {
-    float3 gray=saturate(original.rgb);
-    return float4(HdrColor.rgb*(.70*gray/(gray+.018)),original.a);
+    return float4(HdrColor.rgb*questMarkerColour(original.rgb,2.0),original.a);
 }
 float4 HdrUi(float4 original:COLOR0):COLOR0 {
     float alpha=original.a;
@@ -222,10 +221,7 @@ float4 HdrBloomVertical(float2 uv:TEXCOORD0):COLOR0 {
 }
 #include "wide_bloom.hlsl"
 struct HdrPresentationOutput {float4 hdr:COLOR0;float4 legacy:COLOR1;};
-// A stationary interleaved pattern avoids both a visible tap grid and temporal noise.
-float hdrPixelNoise(float2 pixel){
-    return frac(52.9829189*frac(dot(pixel,float2(.06711056,.00583715))));
-}
+#include "hdr_output.hlsli"
 // Accept opposite samples as a pair so a detail or silhouette cannot pull
 // the gradient toward the other side. One source code is estimated in linear
 // light. Only the displayed world changes, never the legacy copy or UI alpha.
@@ -309,18 +305,7 @@ float4 HdrLegacyEncode(float2 uv:TEXCOORD0):COLOR0 {return HdrWorldLinear(uv).le
 float4 HdrCalibration(float2 uv:TEXCOORD0):COLOR0 {return HdrColor;}
 
 float4 Hdr10Output(float2 uv:TEXCOORD0,float2 pixel:VPOS):COLOR0 {
-    float3 scRgb=tex2D(HdrScene,uv).rgb;
-    // Express the Rec.709 to Rec.2020 matrix around green. The chroma
-    // deltas are exactly zero on a neutral ramp, including at a PQ step.
-    float3 wide=scRgb.ggg+(scRgb.r-scRgb.g)*float3(.627404,.069097,.016391)
-                          +(scRgb.b-scRgb.g)*float3(.043313,.011362,.895595);
-    // scRGB uses 80 nits per unit. ST 2084 uses 10,000 nits per unit.
-    float3 luminance=saturate(wide*0.008);
-    float3 y=pow(luminance,0.1593017578125);
-    float3 pq=pow((0.8359375+18.8515625*y)/(1.0+18.6875*y),78.84375);
-    // Dither at the destination quantizer. One common sample keeps greys neutral.
-    float noise=(hdrPixelNoise(floor(pixel))-.5)/1023.0;
-    return float4(saturate(pq+noise*step(.000001,luminance)),1.0);
+    return float4(hdr10Transfer(tex2D(HdrScene,uv).rgb,pixel),1.0);
 }
 float4 HdrLayer(float2 uv:TEXCOORD0):COLOR0 {
     float4 layer=tex2D(HdrScene,uv);float alpha=saturate(layer.a);

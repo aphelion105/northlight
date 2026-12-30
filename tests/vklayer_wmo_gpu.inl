@@ -15,10 +15,17 @@ struct StockMaterialData {
     VkImage image{};
     VkImageView views[TextureCount]{};
     VkSampler sampler{};
+    static constexpr VkDeviceSize MipOffset=CountOffset+sizeof(uint32_t);
+    static constexpr unsigned MarkerCount=384;
+    static constexpr VkDeviceSize MarkerVertices=MipOffset+Size*Size*TextureCount;
+    static constexpr VkDeviceSize MarkerIndices=MarkerVertices+128*8*sizeof(float);
+    unsigned levels=1;
 
     int create(VkDevice device,bool terrain){
         VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-        bi.size=CountOffset+sizeof(uint32_t);
+        levels=std::getenv("NORTHLIGHT_TEST_MATERIAL_FRAME")?2u:1u;
+        const char* indicesPath=std::getenv("NORTHLIGHT_TEST_QUEST_INDICES");
+        bi.size=indicesPath?MarkerIndices+MarkerCount*sizeof(uint16_t):MipOffset+(levels>1?Size*Size*TextureCount:0);
         bi.usage=VK_BUFFER_USAGE_TRANSFER_SRC_BIT|VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT|VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|
                  VK_BUFFER_USAGE_VERTEX_BUFFER_BIT|VK_BUFFER_USAGE_INDEX_BUFFER_BIT|VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT;
         VKCHECK(vkCreateBuffer(device,&bi,nullptr,&buffer));
@@ -46,7 +53,11 @@ struct StockMaterialData {
                 p[3]=255;
             }
         const uint32_t one=1;
-        const uint32_t textureIndices[]={1u<<16,terrain?(5u<<16)|1u:2u<<16,
+        // WMO stage zero uses a real nonzero bindless index. Keep its
+        // diffuse texels equal to the inline sampler for the A/B comparison.
+        const bool wmo=!terrain && levels==1 && std::getenv("NORTHLIGHT_TEST_WMO_CAVITY");
+        if(wmo)std::memcpy(bytes+7*Size*Size*4,bytes,Size*Size*4);
+        const uint32_t textureIndices[]={(1u<<16)|(wmo?7u:0u),terrain?(5u<<16)|1u:2u<<16,
                                          terrain?(6u<<16)|2u:3u<<16,terrain?7u<<16:4u<<16};
         std::memcpy(bytes+DrawOffset+160+128,textureIndices,sizeof textureIndices);
         if(std::getenv("NORTHLIGHT_TEST_BLOB_DECAL")){   // draw 1 samples element 1, in a packed high half like the client's records
@@ -60,6 +71,14 @@ struct StockMaterialData {
             const float lighting[]={.8f,.7f,.6f,unlit?.9f:.4f, .4f,.5f,.6f,.6f, .6f,0,.8f,0};
             std::memcpy(bytes+RowsOffset+(1+17+2)*16,projection,sizeof projection);
             std::memcpy(bytes+RowsOffset+(1+17+10)*16,lighting,sizeof lighting);
+            if(std::getenv("NORTHLIGHT_TEST_BACKDROP_GEOMETRY")){
+                constexpr uint32_t boneBase=80;
+                const float pose[]={1,0,0,0, 0,1,0,0, 0,0,1,3};
+                const float points[][8]={{-1.f,-.75f,0,1},{1.f,-.75f,0,1},{0,.8f,0,1}};
+                std::memcpy(bytes+DrawOffset+160+148,&boneBase,sizeof boneBase);
+                std::memcpy(bytes+RowsOffset+boneBase*16,pose,sizeof pose);
+                std::memcpy(bytes+VertexOffset,points,sizeof points);
+            }
         }
         std::memcpy(bytes+DrawOffset+160+144,&one,sizeof one);
         std::memcpy(bytes+DrawOffset+160+152,&one,sizeof one);
@@ -143,11 +162,55 @@ struct StockMaterialData {
             row(26,0,0,0,20.5f/32);row(27,0,0,0,12.5f/16);
             row(46,1,1,1,1);row(47,0,0,0,0);row(48,0,1,1,0);
         }
-        if(!std::getenv("NORTHLIGHT_TEST_BLOB_DECAL"))vkUnmapMemory(device,bufferMemory);   // the layer reads draw records through the mapping
+        // The layer reads draw records through the live mapping.
+        if(levels>1){
+            const uint16_t indices[]={0,1,2};
+            std::memcpy(bytes+IndexOffset,indices,sizeof indices);
+            std::memcpy(bytes+DrawOffset+160+128,&one,sizeof one);
+            std::memcpy(bytes+Size*Size*4,bytes,Size*Size*4);
+            if(const auto* grass=std::getenv("NORTHLIGHT_TEST_GRASS_FRAME")){
+                if(!std::strcmp(grass,"inline")){
+                    // A stale slot names the opaque decoy, but flags require the inline cutout.
+                    const uint32_t decoy=2,disabled=0;
+                    std::memcpy(bytes+DrawOffset+160+128,&decoy,sizeof decoy);
+                    std::memcpy(bytes+DrawOffset+160+144,&disabled,sizeof disabled);
+                }
+                constexpr float scale=2500.f/(2500.f-.2f);
+                const float focal=!std::strcmp(grass,"foreign")?1.7f:1.1f;
+                const float projection[]={focal,0,0,0, 0,1.96f,0,0, 0,0,scale,-.2f*scale, 0,0,1,0};
+                std::memcpy(bytes+RowsOffset+(1+21)*16,projection,sizeof projection);
+                const float reference=!std::strcmp(grass,"fade")?0.f:.4f;
+                std::memcpy(bytes+RowsOffset+(1+16)*16,&reference,sizeof reference);
+            }
+            if(indicesPath){
+                FILE* input=std::fopen(indicesPath,"rb");
+                if(!input)FAIL("Missing marker index data");
+                uint16_t batch[MarkerCount];
+                const auto count=std::fread(batch,sizeof(uint16_t),MarkerCount,input);
+                std::fclose(input);
+                if(count!=MarkerCount||*std::max_element(batch,batch+MarkerCount)>=128)FAIL("Invalid marker batch");
+                // Exercise one triangle in the batch. All remaining vertices
+                // collapse onto the first corner. The original index proof remains intact.
+                const float vertices[][8]={{0,0},{1,0},{0,1}};
+                std::memcpy(bytes+MarkerVertices,vertices,sizeof vertices);
+                std::memcpy(bytes+MarkerIndices,batch,sizeof batch);
+                const VkDrawIndexedIndirectCommand command{MarkerCount,1,0,0,1};
+                std::memcpy(bytes+IndirectOffset,&command,sizeof command);
+                std::memcpy(bytes+CountOffset,&one,sizeof one);
+            }
+            // Model height is the high-frequency residual against a lower mip.
+            // A one-level fixture should produce a perfectly flat model.
+            for(unsigned y=0;y<Size*TextureCount;y+=2)for(unsigned x=0;x<Size;x+=2){
+                const auto* src=bytes+4*(y*Size+x);
+                auto* dst=bytes+MipOffset+y*Size+2*x;
+                for(unsigned channel=0;channel<4;++channel)
+                    dst[channel]=uint8_t((src[channel]+src[4+channel]+src[4*Size+channel]+src[4*Size+4+channel]+2)/4);
+            }
+        }else if(!std::getenv("NORTHLIGHT_TEST_BLOB_DECAL"))vkUnmapMemory(device,bufferMemory);
 
         VkImageCreateInfo ii{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
         ii.imageType=VK_IMAGE_TYPE_2D;ii.format=VK_FORMAT_R8G8B8A8_UNORM;ii.extent={Size,Size,1};
-        ii.mipLevels=1;ii.arrayLayers=TextureCount;ii.samples=VK_SAMPLE_COUNT_1_BIT;ii.tiling=VK_IMAGE_TILING_OPTIMAL;
+        ii.mipLevels=levels;ii.arrayLayers=TextureCount;ii.samples=VK_SAMPLE_COUNT_1_BIT;ii.tiling=VK_IMAGE_TILING_OPTIMAL;
         ii.usage=VK_IMAGE_USAGE_TRANSFER_DST_BIT|VK_IMAGE_USAGE_SAMPLED_BIT;
         VKCHECK(vkCreateImage(device,&ii,nullptr,&image));
         vkGetImageMemoryRequirements(device,image,&req);
@@ -159,11 +222,11 @@ struct StockMaterialData {
         VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
         vi.image=image;vi.viewType=VK_IMAGE_VIEW_TYPE_2D;vi.format=ii.format;
         for(unsigned texture=0;texture<TextureCount;++texture){
-            vi.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,texture,1};
+            vi.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,levels,texture,1};
             VKCHECK(vkCreateImageView(device,&vi,nullptr,&views[texture]));
         }
         VkSamplerCreateInfo si{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
-        si.magFilter=si.minFilter=VK_FILTER_LINEAR;
+        si.magFilter=si.minFilter=VK_FILTER_LINEAR;si.maxLod=float(levels-1);
         si.addressModeU=si.addressModeV=si.addressModeW=VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
         VKCHECK(vkCreateSampler(device,&si,nullptr,&sampler));
 
@@ -213,14 +276,18 @@ struct StockMaterialData {
         barrier.dstAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;
         barrier.oldLayout=VK_IMAGE_LAYOUT_UNDEFINED;barrier.newLayout=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
         barrier.srcQueueFamilyIndex=barrier.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
-        barrier.image=image;barrier.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,TextureCount};
+        barrier.image=image;barrier.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,levels,0,TextureCount};
         vkCmdPipelineBarrier(cb,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,nullptr,0,nullptr,1,&barrier);
         VkBufferImageCopy copy{};
         copy.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,TextureCount};copy.imageExtent={Size,Size,1};
         vkCmdCopyBufferToImage(cb,buffer,image,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,1,&copy);
+        if(levels>1){
+            copy.bufferOffset=MipOffset;copy.imageSubresource.mipLevel=1;copy.imageExtent={Size/2,Size/2,1};
+            vkCmdCopyBufferToImage(cb,buffer,image,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,1,&copy);
+        }
         barrier.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;barrier.dstAccessMask=VK_ACCESS_SHADER_READ_BIT;
         barrier.oldLayout=barrier.newLayout;barrier.newLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-        vkCmdPipelineBarrier(cb,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,0,0,nullptr,0,nullptr,1,&barrier);
+        vkCmdPipelineBarrier(cb,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT,0,0,nullptr,0,nullptr,1,&barrier);
     }
 
     void destroy(VkDevice device)const{

@@ -14,9 +14,10 @@
 #include "aurora_state.h"
 #include "../sky/aurora_angular_integrate.h"
 #include "../sky/native_sky_flash_sample.h"
+#include "../lights/particle_screen_samples.h"
 
 namespace nlvk {
-enum class Family { Sky };
+enum class Family { Sky, Lights };
 struct CpuFamilyScope { explicit CpuFamilyScope(Family) {} };
 struct FrameState {
     const char* map="A";
@@ -295,7 +296,45 @@ bool flashDirection(bool skip){
     return sample&&sample->position[0]==1.f&&sample->position[1]==0.f&&sample->position[2]==0.f;
 }
 
+bool worldEmitters(){
+    using namespace NorthlightParticleLights;
+    Device d;
+    auto& source=d.skyTextures.flashSlots[2];
+    unsigned char pixels[ScreenSamples::Width*ScreenSamples::Height*4]{};
+    auto* p=pixels+4*(45*ScreenSamples::Width+80);
+    p[0]=255;p[1]=100;p[3]=64;
+    p[4]=127;p[7]=30; // Weaker sample in the same tile.
+    pixels[0]=pixels[3]=255; // Saturated depth must not create another source.
+    assert(!pollParticleLights(&d,10,"A").count);
+    source.selection=d.skyTextures.flashSelection;
+    source.fence=1;
+    source.mapped=pixels;
+    nlvk::FrameState state;
+    state.inverseView[0]=state.inverseView[10]=0;
+    state.inverseView[2]=-1;
+    state.inverseView[8]=1;
+    state.inverseView[12]=70;
+    stamp(&source,10,state);
+    source.recordedCb=cb;
+    submit(d,queue,VK_SUCCESS,true);
+    assert(!pollParticleLights(&d,11,"A").count&&source.pending());
+    d.complete=true;
+    assert(!pollSkyFlash(&d,11,"A")&&source.pending());
+    const auto result=pollParticleLights(&d,11,"A");
+    if(result.count!=1||source.pending()||pollParticleLights(&d,11,"A").count)return false;
+    const auto& s=result.samples[0];
+    const float z=64*MaxDistance/255.f;
+    if(std::fabs(s.position[0]-70-z)>1e-4f||std::fabs(s.position[1]+z/90)>1e-4f||
+       std::fabs(s.position[2]+z/160)>1e-4f||s.rgb[0]!=1.f||s.rgb[1]!=100/255.f)return false;
+    stamp(&source,11,state);
+    source.recordedCb=cb;
+    submit(d,queue,VK_SUCCESS,true);
+    d.complete=true;
+    return !pollParticleLights(&d,12,"B").count&&!source.pending();
+}
+
 int main(){
+    assert(worldEmitters());
     bool marker=markerFailure(),expired=angularAge(1500,0),fresh=angularAge(1499,0);
     bool cycle=angularAge(10,1),strength=angularAge(10,2),flash=lateFlash();
     assert(angularAge(10,3)&&angularAge(10,4));

@@ -5,82 +5,23 @@
 #include "../../tideglass/shaders/reflection_visibility.hlsli"
 #include "../water/water_screen_reflection.hlsli"
 
-struct Box { float3 lo; uint end; float3 hi; uint first; uint count; };
-struct Vertex { float3 p; float3 n; float2 uv; };
-struct Material { float3 albedo; float cutoff; uint start,width,height,address; float3 room; };
-StructuredBuffer<Box> boxes : register(t20);
-StructuredBuffer<uint4> faces : register(t21);
-StructuredBuffer<Vertex> vertices : register(t22);
-StructuredBuffer<Material> materials : register(t23);
-StructuredBuffer<uint> texels : register(t24);
-StructuredBuffer<Box> actorBoxes : register(t25);
-StructuredBuffer<uint4> actorFaces : register(t26);
-StructuredBuffer<Vertex> actorVertices : register(t27);
-StructuredBuffer<Material> actorMaterials : register(t28);
-StructuredBuffer<uint> actorTexels : register(t29);
+ByteAddressBuffer reflectionBvh : register(t20);
+ByteAddressBuffer actorBvh : register(t21);
+ByteAddressBuffer shipModels : register(t22);
+static const int MirrorShipRow=102;
+#define MIRROR_ACTORS
+#include "../water/water_mirror_trace.hlsli"
 
-float coordinate(float uv,uint mode) {
-    if (mode==3) return saturate(uv);
-    if (mode==2) return 1-abs(frac(uv*.5)*2-1);
-    return frac(uv);
-}
-int address(int i,int size,uint mode) {
-    if (mode!=1) return clamp(i,0,size-1);
-    return i<0?i+size:(i>=size?i-size:i);
-}
-float4 tap(StructuredBuffer<uint> pixels,Material m,int2 p) {
-    int x=address(p.x,m.width,m.address&15),y=address(p.y,m.height,m.address>>4);
-    uint v=pixels[m.start+y*m.width+x];
-    return float4(hdrDecode(float3(v&255,(v>>8)&255,(v>>16)&255)/255.),(v>>24)/255.);
-}
-float4 diffuse(StructuredBuffer<uint> pixels,Material m,float2 uv) {
-    float2 p=float2(coordinate(uv.x,m.address&15)*m.width,coordinate(uv.y,m.address>>4)*m.height)-.5;
-    int2 base=int2(floor(p));
-    float2 f=frac(p);
-    return lerp(lerp(tap(pixels,m,base),tap(pixels,m,base+int2(1,0)),f.x),
-                lerp(tap(pixels,m,base+int2(0,1)),tap(pixels,m,base+1),f.x),f.y);
-}
 struct MirrorResult {float4 colour:SV_Target0; float4 hit:SV_Target1;};
-bool traceSurface(StructuredBuffer<Box> nodes,StructuredBuffer<uint4> triangles,StructuredBuffer<Vertex> verts,
-        StructuredBuffer<Material> mats,StructuredBuffer<uint> pixels,uint count,float3 origin,float3 dir,
-        inout float best,out float3 color) {
-    float3 inv=(dir<0?-1.:1.)/max(abs(dir),1e-8);
-    float limit=best;
-    float2 bary=0;
-    uint found=0;
-    [loop] for (uint i=0;i<count;) {
-        Box b=nodes[i];
-        float3 a=(b.lo-origin)*inv,z=(b.hi-origin)*inv;
-        float3 entry=min(a,z),leave=max(a,z);
-        if (max(max(entry.x,entry.y),max(entry.z,.02))>min(min(leave.x,leave.y),min(leave.z,best))) {
-            i=b.end; continue;
-        }
-        ++i;
-        [loop] for (uint j=b.first;j<b.first+b.count;++j) {
-            uint4 tri=triangles[j];
-            Vertex v0=verts[tri.x],v1=verts[tri.y],v2=verts[tri.z];
-            float3 e1=v1.p-v0.p,e2=v2.p-v0.p,p=cross(dir,e2),s=origin-v0.p;
-            float det=dot(e1,p);
-            if (abs(det)<1e-7) continue;
-            float3 q=cross(s,e1);
-            float2 uv=float2(dot(s,p),dot(dir,q))/det;
-            float t=dot(e2,q)/det;
-            if (min(uv.x,uv.y)<0 || uv.x+uv.y>1 || t<=.02 || t>=best) continue;
-            Material m=mats[tri.w];
-            if (m.cutoff>0 && diffuse(pixels,m,v0.uv+uv.x*(v1.uv-v0.uv)+uv.y*(v2.uv-v0.uv)).a<m.cutoff) continue;
-            best=t; found=j; bary=uv;
-        }
-    }
-    color=0;if (best>=limit) return false;
-    uint4 tri=triangles[found];
-    Vertex v0=verts[tri.x],v1=verts[tri.y],v2=verts[tri.z];
-    Material mat=mats[tri.w];
-    float3 normal=v0.n+bary.x*(v1.n-v0.n)+bary.y*(v2.n-v0.n);
-    if (dot(normal,normal)<.001) normal=cross(v1.p-v0.p,v2.p-v0.p);
-    normal=normalize(normal);
-    float3 light=cAmbientColor.rgb+cDirectColor.rgb*saturate(dot(normal,cToLight.xyz))+mat.room;
-    color=hdrEncode(diffuse(pixels,mat,v0.uv+bary.x*(v1.uv-v0.uv)+bary.y*(v2.uv-v0.uv)).rgb*mat.albedo)*light;
-    return true;
+float3 mirrorScene(float3 origin,float3 dir,inout float best) {
+    float3 color=0,hit;
+    bool complete;
+    [branch] if (nlRegisters[100].x>0)
+        if (traceAuthoredMirror(origin,dir,best,hit,complete)) color=hit;
+    [branch] if (nlRegisters[100].z>0)
+        if (traceSceneMirror(2,origin,dir,best,hit,complete)) color=hit;
+    if (traceShips(origin,dir,best,hit,complete)) color=hit;
+    return color;
 }
 MirrorResult WaterMirror(float4 raster:SV_Position) {
     float2 pixel=min(floor(raster.xy*cViewportPx.zw/cReflectionGrid.xy),cViewportPx.zw-1);
@@ -91,9 +32,7 @@ MirrorResult WaterMirror(float4 raster:SV_Position) {
     float3 origin,dir;
     reflectionRay(pixel,surface,origin,dir);
     float reach=nlRegisters[100].y,best=reach;
-    float3 color,actor;
-    traceSurface(boxes,faces,vertices,materials,texels,uint(nlRegisters[100].x),origin,dir,best,color);
-    if (traceSurface(actorBoxes,actorFaces,actorVertices,actorMaterials,actorTexels,uint(nlRegisters[100].z),origin,dir,best,actor)) color=actor;
+    float3 color=mirrorScene(origin,dir,best);
     MirrorResult result;
     float2 screenPixel; float nativeDistance;
     if (visibleReflection(origin,dir,surface.baseNormal,best,screenPixel,nativeDistance,true)) {
@@ -151,9 +90,7 @@ MirrorResult UnderwaterMirror(float4 raster:SV_Position) {
     dir.z=-dir.z;
     origin+=.025*dir;
     float reach=nlRegisters[100].y-t,best=reach;
-    float3 color,actor;
-    traceSurface(boxes,faces,vertices,materials,texels,uint(nlRegisters[100].x),origin,dir,best,color);
-    if (traceSurface(actorBoxes,actorFaces,actorVertices,actorMaterials,actorTexels,uint(nlRegisters[100].z),origin,dir,best,actor)) color=actor;
+    float3 color=mirrorScene(origin,dir,best);
     float2 samplePixel;float nativeDistance;
     float3 object=origin+best*dir;
     if (visibleReflection(origin,dir,float3(0,0,-1),best,samplePixel,nativeDistance,false)) {

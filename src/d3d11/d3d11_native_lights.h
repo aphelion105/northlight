@@ -76,7 +76,7 @@ struct NativeLighting {
         NorthlightEquipmentLights::decodeBank(rows.c[17],count,world[3],world[6],values,valid);
         const auto now=GetTickCount();
         for (unsigned i=0;i<count;++i) if (valid[i])
-            tracker.observe(values[i],now,fixed,world[6],0,NorthlightLocalLights::CastShadow);
+            tracker.observe(values[i],now,fixed,world[6]);
     }
     enum class Source { Tracked, MenuBank };
     template<class Rows> ComPtr<ID3D11Buffer> bind(ID3D11Device1 *d,ID3D11DeviceContext1 *ctx,ID3D11Buffer *native,

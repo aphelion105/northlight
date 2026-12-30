@@ -44,13 +44,28 @@ struct OverlayDevice{
     std::atomic<bool> disabled{false};
 };
 
+// Calibration bypasses UI white and the grade. Rectangles are already clipped
+// by the shared panel. Keep them on the stack of this specific present call.
+struct HdrCalibrationBatch {
+    VkSwapchainKHR chain=VK_NULL_HANDLE;
+    unsigned count=0;
+    struct Patch {float rect[4],colour[4];};
+    Patch patches[48];
+    void add(const float* rect,const float* colour){
+        if(!rect||!colour||count==std::size(patches)||!(rect[0]<rect[2]&&rect[1]<rect[3]))return;
+        auto& p=patches[count++];
+        std::copy_n(rect,4,p.rect);std::copy_n(colour,4,p.colour);
+    }
+};
+
 // The recording in progress, for the host callbacks (plain functions): only trivial members.
 struct OverlayFrame{
     nlvk::PresentTiming* timing=nullptr;
     Device* dev=nullptr;OverlayTarget* target=nullptr;OverlaySlot* slot=nullptr;VkQueue queue=VK_NULL_HANDLE;
     bool open=false,pass=false,drew=false;
+    HdrCalibrationBatch* calibration=nullptr;
 };
-OverlayFrame overlayFrame;
+thread_local OverlayFrame overlayFrame;
 
 using OverlayDrawFn=std::function<void(HWND window,uint32_t width,uint32_t height)>;
 
@@ -278,7 +293,7 @@ VkCommandBuffer overlayFrameEnd(){
     auto& f=overlayFrame;
     const bool drew=f.open&&f.drew;
     f.open=false;
-    f.timing=nullptr;
+    f.timing=nullptr;f.calibration=nullptr;
     if(!drew)return VK_NULL_HANDLE;
     f.dev->CmdEndRenderPass(f.slot->cb);
     const VkResult r=f.dev->EndCommandBuffer(f.slot->cb);
@@ -434,8 +449,10 @@ void overlayDrawList(unsigned width,unsigned height,void* fontHandle,const Setti
     }
 }
 
-bool overlayCanCalibrate(){return false;}                       // HDR calibration belongs to the HDR family
-void overlayCalibration(const float*,const float*){}
+bool overlayCanCalibrate(){return overlayFrame.open&&overlayFrame.calibration;}
+void overlayCalibration(const float* rect,const float* colour){
+    if(overlayCanCalibrate())overlayFrame.calibration->add(rect,colour);
+}
 
 // The host the panel session passes to NorthlightOverlay::createVulkan, with the adapter of `dev`.
 NorthlightNativeClient::VulkanSettingsHost overlayHost(Device* dev){
@@ -537,7 +554,7 @@ bool overlayWindowOf(Device* dev,const VkPresentInfoKHR* info,HWND& hwnd,VkExten
 // swapchain of the present. The HDR conversion follows the panel draw, including when the panel is closed.
 VkResult overlayPresent(Device* dev,VkQueue queue,const VkPresentInfoKHR* info,const OverlayDrawFn& draw,nlvk::PresentTiming& timing){
     auto* o=dev->overlay;
-    if(!draw||!o||o->disabled||!info->swapchainCount)return hdrWsiPresent(dev,queue,info,timing);
+    if(!draw||!o||o->disabled||!info->swapchainCount)return hdrWsiPresent(dev,queue,info,timing,nullptr);
     timing.next(nlvk::PresentTiming::Order);
     std::lock_guard<std::mutex> frame(o->frameLock);
     timing.next(nlvk::PresentTiming::Panel);
@@ -551,7 +568,7 @@ VkResult overlayPresent(Device* dev,VkQueue queue,const VkPresentInfoKHR* info,c
             swap=s->second.get();chain=info->pSwapchains[i];image=info->pImageIndices[i];family=q->second;
         }
     }
-    if(!swap)return hdrWsiPresent(dev,queue,info,timing);
+    if(!swap)return hdrWsiPresent(dev,queue,info,timing,nullptr);
     if(!swap->built){
         swap->built=true;   // one try: a failure disables the overlay
         auto& t=swap->target;
@@ -567,15 +584,20 @@ VkResult overlayPresent(Device* dev,VkQueue queue,const VkPresentInfoKHR* info,c
         if(r!=VK_SUCCESS||images.empty()||family>=o->graphicsFamily.size()||!o->graphicsFamily[family]||!overlayDeviceReady(dev)||
            !overlayTargetBuild(dev,t,images)){
             overlayDisable(dev,"swapchain objects failed",r);
-            return hdrWsiPresent(dev,queue,info,timing);
+            return hdrWsiPresent(dev,queue,info,timing,nullptr);
         }
         logf("OVERLAY ready: %ux%u format=%d images=%zu",t.extent.width,t.extent.height,int(t.format),images.size());
     }
     if(o->disabled||family!=swap->target.family||!overlayFrameBegin(dev,swap->target,queue,image,&timing))
-        return hdrWsiPresent(dev,queue,info,timing);
+        return hdrWsiPresent(dev,queue,info,timing,nullptr);
+    HdrCalibrationBatch calibration;
+    if(swap->target.layout==VK_IMAGE_LAYOUT_GENERAL){
+        calibration.chain=chain;
+        overlayFrame.calibration=&calibration;
+    }
     draw(swap->hwnd,swap->extent.width,swap->extent.height);
     const VkCommandBuffer cb=overlayFrameEnd();
-    if(!cb)return hdrWsiPresent(dev,queue,info,timing);
+    if(!cb)return hdrWsiPresent(dev,queue,info,timing,nullptr);
     auto& slot=swap->target.slots[image];
     const std::vector<VkPipelineStageFlags> stages(info->waitSemaphoreCount,VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT);
     VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
@@ -587,11 +609,11 @@ VkResult overlayPresent(Device* dev,VkQueue queue,const VkPresentInfoKHR* info,c
         r=dev->QueueSubmit(queue,1,&si,slot.fence);
         timing.next(nlvk::PresentTiming::Panel);
     }
-    if(r!=VK_SUCCESS){overlayDisable(dev,"queue submit failed",r);return hdrWsiPresent(dev,queue,info,timing);}
+    if(r!=VK_SUCCESS){overlayDisable(dev,"queue submit failed",r);return hdrWsiPresent(dev,queue,info,timing,nullptr);}
     slot.submitted=true;
     VkPresentInfoKHR ours=*info;
     ours.waitSemaphoreCount=1;ours.pWaitSemaphores=&slot.done;
-    return hdrWsiPresent(dev,queue,&ours,timing);
+    return hdrWsiPresent(dev,queue,&ours,timing,calibration.count?&calibration:nullptr);
 }
 
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE

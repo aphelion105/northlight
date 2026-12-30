@@ -5,6 +5,7 @@
 #undef small // Windows RPC headers define this name before the portable fog code.
 #endif
 #include "settings_schema.h"
+#include "settings_choice_labels.h"
 #include "quality_settings.h"
 #include "hdr_settings_contract.h"
 #include "../overlay/settings_index_ui.h"
@@ -26,6 +27,8 @@ struct SettingsOverlay : Index::PanelUI {
         bool integer;
         const Index::Group* group=nullptr;
         bool advanced=false;
+        bool isHdrMode()const{return file==1&&std::strcmp(key,"HDRColorSpace")==0;}
+        const char* modeLabel(int value)const{return file==0?NorthlightSettings::qualityModeLabel(key,value):nullptr;}
         bool isSkyStyle()const{return file==0&&std::strcmp(key,"CelestialStyle")==0;}
         const char* aoOptions()const{
             if(file!=0)return nullptr;
@@ -34,6 +37,8 @@ struct SettingsOverlay : Index::PanelUI {
             return nullptr;
         }
         std::string choiceLabel(float v)const{
+            if(isHdrMode())return NorthlightSettings::hdrColorSpaceLabel(v>.5f);
+            if(const auto* mode=modeLabel(int(v)))return mode;
             const auto name=format(v);
             return name=="HBAOPlus"?"HBAO+":name;
         }
@@ -107,6 +112,12 @@ struct SettingsOverlay : Index::PanelUI {
         }
         return std::string(keys[1]?"Ctrl+":"")+(keys[2]?"Shift+":"")+(keys[3]?"Alt+":"")+key;
     }
+    struct Preview {
+        NorthlightQuality::Settings quality;
+        std::array<float,NorthlightHdrSettingsContract::Count> hdr;
+    };
+    std::optional<Preview> staged;
+    bool comparingSaved=false,draftDrawn=false;
     Images saved;
     NorthlightQuality::Settings quality;
     std::map<std::pair<unsigned,std::string>,std::string> edits;
@@ -123,6 +134,7 @@ struct SettingsOverlay : Index::PanelUI {
     static constexpr unsigned files[]={0,1,NorthlightSettings::WaterFile};
     static constexpr const char *sections[]={"Quality","Renderer","Water"};
     void read() {
+        cancelDraftPreview();
         auto next=store.read();
         std::array<NorthlightSettings::Document,std::size(files)> docs;
         for (unsigned i=0;i<docs.size();++i) {
@@ -154,20 +166,50 @@ struct SettingsOverlay : Index::PanelUI {
         if(key=="ReflectionScenery"&&value=="1"&&NorthlightSettings::explicitValue(doc,"Water","ScreenReflections")=="0")
             doc.set("Water","ScreenReflections",nullptr);
     }
+    static bool liveField(unsigned file,const std::string& key){
+        return file==0||(file==1&&key!="ExperimentalHDR"&&key!="HDRColorSpace");
+    }
+    NorthlightSettings::Document edited(unsigned file,bool liveOnly=false)const{
+        NorthlightSettings::Document doc(saved[files[file]].raw);
+        for(const auto &[field,value]:edits){
+            if(field.first!=file||(liveOnly&&!liveField(file,field.second)))continue;
+            if(file==2)setWater(doc,field.second,value);
+            else doc.set(sections[file],field.second,&value);
+        }
+        return doc;
+    }
+    bool canPreview()const{
+        return std::any_of(edits.begin(),edits.end(),[](const auto& edit){
+            return liveField(edit.first.first,edit.first.second);
+        });
+    }
+    void previewEdits(){
+        if(!canPreview())return;
+        staged=Preview{NorthlightSettings::qualityOf(edited(0,true),""),
+                       NorthlightSettings::hdrOf(edited(1,true).values())};
+        comparingSaved=false;
+        reload=true;
+        status.clear();
+    }
+    const Preview* visiblePreview()const{return staged&&!comparingSaved?&*staged:nullptr;}
+    void compareSaved(bool held){
+        if(!staged||held==comparingSaved)return;
+        comparingSaved=held;
+        reload=true;
+    }
+    void cancelDraftPreview(){
+        if(visiblePreview())reload=true;
+        staged.reset();
+        comparingSaved=false;
+    }
     void save() {
         auto after=saved;
-        for (unsigned i=0;i<3;++i) {
-            NorthlightSettings::Document doc(saved[files[i]].raw);
-            bool changed=false;
-            for (const auto &[field,value]:edits) if (field.first==i) {
-                if(i==2)setWater(doc,field.second,value);
-                else doc.set(sections[i],field.second,&value);
-                changed=true;
-            }
-            if (changed) after[files[i]]={true,doc.bytes()};
+        for(unsigned i=0;i<std::size(files);++i){
+            if(std::any_of(edits.begin(),edits.end(),[&](const auto& edit){return edit.first.first==i;}))
+                after[files[i]]={true,edited(i).bytes()};
         }
         store.commit(saved,after);
-        const bool outputChange=edits.count({1,"ExperimentalHDR"})!=0;
+        const bool outputChange=edits.count({1,"ExperimentalHDR"}) || edits.count({1,"HDRColorSpace"});
         reload=true; read();
         status=outputChange?"Settings saved. Restart the client to change the HDR output mode.":"Settings saved.";
     }
@@ -184,11 +226,20 @@ struct SettingsOverlay : Index::PanelUI {
             "Effects GI GIStrength GIBrightness GIPrelitMix GIRoomLightRetention GIPreserveRigidRoomLight "
             "GIRays GIBounces GIChunkRadius GIDistance GIDynamicProbes GIThreads GIFastBVH "
             "ContactAO AOMethod AOQuality AOStrength AORadius LocalLights LocalLightLimit EquipmentLights "
-            "PointShadows PointShadowDistance PointShadowLimit WorldShadows ContactShadows ShadowStrength "
+            "PointShadows PointShadowDistance PointShadowLimit AttachedLightShadows AttachedShadowInner "
+            "WorldShadows ShadowProvider ShadowDirectionSteps ContactShadows ShadowStrength "
             "SoftShadows ShadowSoftness ShadowContactRadius ActorShadowDetail ActorShadowRadius GrassShadows "
-            "RainRivulets SnowFrost RainFog FogCloudDensity TreeCanopy TreeCrown "
+            "WeatherMemory WeatherWindDirection WeatherWindStrength WeatherCameraMotion RainRivulets RainFog "
+            "RainLensStrength SnowLensStrength RainDropSize SnowFlakeSize RainLensSize SnowLensSize SnowFrost "
+            "SnowFrostStrength SandLens SandLensStrength SandLensSize FogCloudDensity TreeCanopy TreeCrown "
+            "NightBrightness AuroraStrength HorizonHaze HorizonHazeStart HorizonHazeBand HorizonHazeTerrain "
             "ActorShadows DisableOriginalTerrainShadows BlobShadows BlobShadowStrength AutoBump AutoBumpStrength "
-            "AutoCavity AutoCavityStrength AutoMaterialOcclusionDistance SpellFog Weather RainLens SnowLens "
+            "AutoBumpTerrain AutoBumpWalls AutoBumpGrass AutoBumpModels AutoBumpDistance AutoNormalFilter "
+            "AutoParallaxDepth AutoParallaxDistance AutoParallaxShadows AutoParallaxShadowStrength "
+            "AutoParallaxSteps AutoParallaxShadowSteps AutoDisplacementStrength AutoDisplacementDistance "
+            "AutoModelDisplacementStrength AutoModelDisplacementDistance AutoDisplacementDetail AutoModelDisplacementDetail "
+            "AutoHeightBalance AutoHeightPolarity AutoHeightDetails AutoCavity AutoCavityStrength AutoMaterialOcclusionDistance "
+            "SpellLayer SpellFog NameMask Weather RainLens SnowLens "
             "CelestialEffects CelestialStyle SkyCloudCoverage WorldFog PointLightFogScatter FogClouds Godrays");
         for(const auto& item:Index::Pages)for(const auto& key:Index::qualityKeys(item.page)){
             if(std::find(supported.begin(),supported.end(),key)==supported.end())continue;
@@ -205,19 +256,15 @@ struct SettingsOverlay : Index::PanelUI {
         };
         // ReShade reads Enable in water.ini. Only expose controls used by this renderer.
         water({"Enable",1,0,1,1});
-        for(const auto& w:WaterControls){
-            const std::string_view key=w.key;
-            if(key!="AntiAliasing"&&key!="ReflectionSceneryDetails")water(w);
-        }
+        for(const auto& w:WaterControls)water(w);
         for(const auto& w:PuddleControls)water(w);
         namespace HDR=NorthlightHdrSettingsContract;
         for(unsigned i=0;i<HDR::Count;++i){
-            if(i==HDR::ColorSpace)continue; // This host always uses scRGB for HDR.
             const auto& k=HDR::Keys[i];
             const auto& v=values[1][NorthlightSettings::lower(k.name)];
             const float initial=i==HDR::Enabled&&v.empty()?0:HDR::read(k,v);
             const char* label=i==HDR::Enabled?"Enable HDR (restart required)":i==HDR::ExposureMode?"Automatic exposure":
-                i==HDR::PeakMode?"Use display peak":Index::Labels.at(k.name);
+                i==HDR::PeakMode?"Use display peak":i==HDR::ColorSpace?"HDR output (restart required)":Index::Labels.at(k.name);
             controls.push_back({Page::Renderer,1,k.name,label,initial,k.low,k.high,k.step==1});
         }
         for(auto& list:controlGroups)list.clear();
@@ -288,7 +335,7 @@ struct SettingsOverlay : Index::PanelUI {
             bool forever=v!=0;
             changed=Index::skyStyle(forever);
             v=forever?1.f:0.f;
-        }else if(c.aoOptions()||(c.file==2&&std::strcmp(c.key,"ReflectionResolution")==0)){
+        }else if(c.isHdrMode()||c.modeLabel(0)||c.aoOptions()||(c.file==2&&std::strcmp(c.key,"ReflectionResolution")==0)){
             changed=false;
             ImGui::SetNextItemWidth(-FLT_MIN);
             if(ImGui::BeginCombo("##value",c.choiceLabel(v).c_str())){
@@ -309,6 +356,7 @@ struct SettingsOverlay : Index::PanelUI {
         }
         controlTooltip(c);
         if(changed){
+            if(liveField(c.file,c.key))cancelDraftPreview();
             if(v==c.initial)edits.erase(key);
             else edits[key]=c.format(v);
             status.clear();
@@ -404,6 +452,8 @@ struct SettingsOverlay : Index::PanelUI {
     void endFrame(){
         // ReShade stops calling draw when the tab is hidden. Restore the
         // saved configuration at the same boundary used for normal changes.
+        if(!draftDrawn)cancelDraftPreview();
+        draftDrawn=false;
         if(!welcomeDrawn&&showIntroduction)cancelWelcomePreview();
         welcomeDrawn=false;
     }
@@ -485,9 +535,11 @@ struct SettingsOverlay : Index::PanelUI {
             Index::Theme theme(ImGui::GetFontSize()/16.f);
             if(introduction.showingShortcut()){introduction.shortcutNotice(shortcut.c_str(),true);return;}
             if(showIntroduction){welcome();return;}
+            draftDrawn=true;
             const auto previous=navigation.page;
             if(toolbar(navigation)){lastQuery.clear();hits.clear();highlight.clear();reveal=false;}
-            const float footer=ImGui::GetFrameHeightWithSpacing()+ImGui::GetTextLineHeightWithSpacing()*2;
+            const bool narrow=ImGui::GetContentRegionAvail().x<ImGui::GetFontSize()*23.f;
+            const float footer=ImGui::GetFrameHeightWithSpacing()*(narrow?2:1)+ImGui::GetTextLineHeightWithSpacing()*2;
             if(searchText[0]){
                 if(ImGui::BeginChild("search-results",{0,-footer}))results();
                 ImGui::EndChild();
@@ -502,7 +554,7 @@ struct SettingsOverlay : Index::PanelUI {
                     if(c.onOverview())changed|=Index::bit(Page::Overview);
                     if(pinned)changed|=Index::bit(Page::Overview);
                 }
-                const auto restart=edits.count({1,"ExperimentalHDR"})?Index::bit(Page::Renderer):0;
+                const auto restart=(edits.count({1,"ExperimentalHDR"}) || edits.count({1,"HDRColorSpace"}))?Index::bit(Page::Renderer):0;
                 Index::body(*this,footer,changed,restart,visiblePins,[](Index::Page){},[&]{
                     if(previous!=navigation.page)highlight.clear();
                     page();
@@ -517,18 +569,32 @@ struct SettingsOverlay : Index::PanelUI {
                     const auto edit=edits.find({c.file,c.key});
                     if(edit==edits.end()||!visibleControl(c))continue;
                     const auto before=c.format(c.initial);
-                    if(Index::undoRow(c.key,c.label,Index::info(c.page).title,before,edit->second))edits.erase(edit);
+                    if(Index::undoRow(c.key,c.label,Index::info(c.page).title,before,edit->second)){
+                        if(liveField(c.file,c.key))cancelDraftPreview();
+                        edits.erase(edit);
+                    }
                 }
             });
             ImGui::SameLine();
+            if(staged){
+                compareSaved(Index::compareButton(true));
+            }else{
+                ImGui::BeginDisabled(!canPreview());
+                if(ImGui::Button("Preview"))previewEdits();
+                ImGui::EndDisabled();
+                Index::hint("Preview quality and HDR tuning. Water changes apply on save. HDR output changes require a restart.");
+            }
+            if(!narrow)ImGui::SameLine();
             if(ImGui::Button("Revert")){read();status.clear();}
             Index::hint("Reload saved settings and discard unsaved changes.");
             ImGui::SameLine();
             const bool apply=Index::saveButton("Save and apply",!edits.empty(),hidden);
             Index::hint("Write changes to the INI files and apply them.");
             if(apply)save();
-            if(!edits.empty())ImGui::TextColored(Index::Amber,"%zu unsaved change%s",edits.size(),edits.size()==1?"":"s");
+            if(!edits.empty())ImGui::TextColored(Index::Amber,"%zu unsaved change%s%s",edits.size(),edits.size()==1?"":"s",
+                comparingSaved?" (showing saved settings)":staged?" (preview active)":"");
         }catch(const std::exception& error){
+            cancelDraftPreview();
             if(showIntroduction)cancelWelcomePreview();
             status=error.what();
         }

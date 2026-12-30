@@ -11,10 +11,13 @@ struct ModuleClass {
     uint64_t hash=0;
     unsigned pointLights=0;
     nlvk::ModelLighting modelLighting=nlvk::ModelLighting::Unknown;
-    // SPIR-V of a stock fragment module spell fog may fold into (kept only while SpellFog is on).
+    // Shared with dynamic depth copies and fragment passes that preserve the stock shader.
     std::shared_ptr<const std::vector<uint32_t>> words;
     nlvk::LiquidSurface liquid=nlvk::LiquidSurface::Unknown;
     bool worldGlow=false;
+    nlvk::stock_material::Source material;
+    unsigned varyings=0;     // Typed vertex outputs for stock patch stages.
+    unsigned diffuseMask=3;  // M2 environment coordinates never supply height.
 };
 struct PassShape {
     std::vector<VkAttachmentDescription> attachments;
@@ -89,7 +92,7 @@ struct ReplayRun {
     void operator()(Device* d,VkCommandBuffer c) const;   // defined after Device
 };
 struct ReplayOp {
-    enum Kind:uint8_t {State,Pipeline,Draw,Actor,SceneDraw,Receiver,SkyEmission,Terrain} kind;
+    enum Kind:uint8_t {State,Pipeline,Draw,Actor,SceneDraw,Receiver,SkyEmission,Terrain,Grass} kind;
     VkPipeline pipeline;
     ReplayRun run;
     HazeDraw actor{};
@@ -108,13 +111,15 @@ struct ReplayOp {
     bool felMagma=false;       // a liquid draw that samples a fel magma texture (ReplayMask::FelMagma)
     bool rigidReceiver=false,unlitReceiver=false;
     bool hdrOpaque=false,hdrLight=false; // depth-equal FP16 reference and eligible lifted draws
+    bool particleLightDraw=false;
     bool skyFlashDraw=false;   // true when additive SkyLightning draw (ReplayMask::SkyFlash)
 };
+struct QuestCullInput;
 struct ReplayList {
     bool active=false,broken=false;std::vector<ReplayOp> ops;
     bool oneTime=false;
-    unsigned actorDraws=0,terrainDraws=0,nameDraws=0,skyLayerDraws=0,skyFlashDraws=0,felDraws=0,sceneDraws=0;   // sceneDraws: nlvk::sceneDrawClass
-    unsigned hdrDraws=0,hdrLightDraws=0,skyEmitterDraws=0;
+    unsigned actorDraws=0,grassDraws=0,terrainDraws=0,nameDraws=0,skyLayerDraws=0,skyFlashDraws=0,felDraws=0,sceneDraws=0;   // sceneDraws: nlvk::sceneDrawClass
+    unsigned hdrDraws=0,hdrLightDraws=0,skyEmitterDraws=0,particleLightDraws=0;
     bool actorCaptured=false,terrainCaptured=false;
     unsigned receiverDraws=0;  // draws that receivermarks::mark may replay
     unsigned surfaceDraws=0;   // nlvk::worldSurfaceClass, counted without a journal too
@@ -132,6 +137,7 @@ struct ReplayList {
     uint64_t earlySpellStamp=0;
     VkRenderPass inheritedPass=VK_NULL_HANDLE;
     VkFramebuffer inheritedFramebuffer=VK_NULL_HANDLE;
+    std::shared_ptr<QuestCullInput> questCull;
     nlvk::aurora::Recording aurora;
     // A primary's state commands (graphics pipeline, sets, push constants, buffers, dynamic state) outside the
     // journaled world pass, so a world pass drawn inline can be replayed and the primary's state restored after the
@@ -536,6 +542,7 @@ struct HostState {
 struct SkyTrackedImage {
     unsigned code=0;
     bool bgra=true;
+    bool canopy=false,questArt=false;
     int skyLevel=-1,emissionLevel=-1;
     uint32_t skyWidth=0,skyHeight=0,emissionWidth=0,emissionHeight=0;
     uint64_t skyHash=0,emissionHash=0;
@@ -551,9 +558,10 @@ struct SkyPipelineInfo {
     VkColorComponentFlags colorWriteMask=0xf;
     VkPrimitiveTopology topology=VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
     bool dynamicTopology=false;
+    unsigned emissionSlots=0,atlasSlots=0;
     bool dynamicViewportScissor=false;
     bool replayable=false;
-    VkPipeline bgPipeline=VK_NULL_HANDLE,fgPipeline=VK_NULL_HANDLE;
+    VkPipeline bgPipeline=VK_NULL_HANDLE,fgPipeline=VK_NULL_HANDLE,particlePipeline=VK_NULL_HANDLE;
 };
 struct SkyReadback : nlvk::SkyReadbackFence {
     uint64_t submittedFrame=0;
@@ -584,6 +592,9 @@ struct SkyTexturesState {
     bool assetsLoaded=false;
     std::vector<NorthlightCelestialDisc::MatchMip> sunMatch,moonMatch;
     NorthlightEmission::Catalog emissionCatalog;
+    std::atomic<bool> questArtSeen{false};
+    VkDescriptorSet canopySet=VK_NULL_HANDLE;
+    std::array<uint32_t,2048> canopySlots{};
     std::unordered_map<VkImage,SkyTrackedImage> images;
     // objectLock. A sky model reuses the same bindless table across batches.
     VkDescriptorSet starSet=VK_NULL_HANDLE;
@@ -606,13 +617,15 @@ struct SkyTexturesState {
     } celestialWarmup;
     SkyVisReadback visReadback[2];
     nlvk::skytex::NativeSkyVisibilitySmoother visSmoother[2];
-    SkyFlashSlot flashSlots[2];
+    // Independent pairs for sky lightning and world emitters. All four use
+    // the same command ownership, submission fences and destruction path.
+    SkyFlashSlot flashSlots[4];
     std::string flashMap;
-    uint64_t flashSelection=0,lastFlashFrame=0,lastFlashPoll=0;
+    uint64_t flashSelection=0,lastFlashFrame=0,lastParticleFrame=0,lastFlashPoll=0;
     std::atomic<uint64_t> worldPasses{0};
     std::atomic<uint32_t> billboardLogged{0};
     std::atomic<bool> foreverDomeLogged{false};
     std::atomic<bool> visLogged[2]{{false},{false}};
-    std::atomic<bool> flashLogged{false};
+    std::atomic<bool> flashLogged{false},particleLogged{false};
     std::atomic<bool> emissionMissingLogged{false};
 };
