@@ -18,7 +18,7 @@ AORadius=200
 | HBAOPlus / HBAO+ / 2 | D3D9 adaptation of the NVIDIA HBAO+ coarse kernel: 8 directions, 4 radial steps, normal bias, squared-distance falloff. |
 | GTAO / 3 | Cosine-weighted horizon integration, 4 slices and 4 paired steps. |
 | ASSAO / 4 | Intel ASSAO fixed-quality kernel adapted to D3D9: weighted progressive paired samples, distance falloff, halo reduction and detail AO. |
-| VBAO / SSAOVB / 5 | Cosine-weighted 32-bit Visibility Bitmask AO (Therrien et al., CDRIN) for x64 Vulkan (SPIR-V) and D3D11 (`ps_5_0`), 4x6 / 3x5 / 2x4 slices x paired steps with finite distance-scaled thickness. Falls back to GTAO on D3D9 `ps_3_0`. |
+| VBAO / SSAOVB / 5 | Cosine-weighted 32-bit Visibility Bitmask AO (Therrien et al., CDRIN) for the stock x64 Vulkan layer (SPIR-V) and D3D11 (`ps_5_0`), 4x6 / 3x5 / 2x4 slices x paired steps with finite distance-scaled thickness. Falls back to GTAO on D3D9 `ps_3_0` and SSAO on the source-linked Vulkan renderer. |
 
 Names are case insensitive. Invalid values retain the previous value and produce a
 QUALITY warning. `AOStrength` is 0..200 percent; 100 preserves the existing

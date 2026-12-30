@@ -173,7 +173,8 @@ int main(int argc,char** argv){
     ++field.revision;
     scene.values.cameraRelativeView[10]=-1;
     scene.values.cameraPosition[2]=5.8f;
-    auto receiverBrightness=[&]{
+    constexpr DWORD foregroundColor=0x531d4abe;
+    auto receiverBrightness=[&](bool preserveForeground=false){
         ok(d->GetRenderTargetData(target,staging));
         D3DLOCKED_RECT lock{};ok(staging->LockRect(&lock,nullptr,D3DLOCK_READONLY));
         unsigned total=0;
@@ -181,30 +182,45 @@ int main(int argc,char** argv){
             const auto* row=reinterpret_cast<const DWORD*>(static_cast<const char*>(lock.pBits)+y*lock.Pitch);
             for(unsigned x=0;x<size;++x){
                 assert((row[x]>>24)==(stock>>24));
+                if(preserveForeground)assert(row[x]==foregroundColor);
                 total+=(row[x]&255)+((row[x]>>8)&255)+((row[x]>>16)&255);
             }
         }
         ok(staging->UnlockRect());
         return total;
     };
-    auto above=[&](IDirect3DTexture9* nearMap,IDirect3DTexture9* actor){
+    auto above=[&](IDirect3DTexture9* nearMap,IDirect3DTexture9* actor,const WaterHostShoreMasks* foreground=nullptr,
+                   bool puddles=false,IDirect3DTexture9* earlier=nullptr,bool lateColor=false){
         auto* frame=api->copy_frame(&scene.values,sizeof(scene));assert(frame);
         WaterHostStamp stamp{};
         assert(api->begin_frame(context,frame,&stamp));api->release_frame(frame);
-        WaterHostResources plain{sizeof(plain),opaque,z};
+        WaterHostResources plain{sizeof(plain),earlier?earlier:opaque,z};
         assert(api->draw(context,stamp,WaterHostHasCausticDetail,&plain,1));
         ok(d->Clear(0,nullptr,D3DCLEAR_TARGET,stock,1,0));
         ok(d->BeginScene());
         assert(api->draw(context,stamp,WaterHostBeforeLiquid,&plain,1));
+        if(puddles){
+            WaterHostPuddleResources rain{};
+            rain.base={sizeof(rain),opaque,z};
+            rain.wetness=1;
+            assert(api->draw(context,stamp,WaterHostPuddles,&rain.base,1));
+        }
+        if(lateColor)ok(d->Clear(0,nullptr,D3DCLEAR_TARGET,foregroundColor,1,0));
         bounce.nearMap=nearMap;bounce.actorMap=actor;
-        WaterHostShadowedSurface receiver{};
+        WaterHostShoreSurface shorePass{};
+        auto& receiver=shorePass.receiver;
         receiver.lighting.surface.opaqueDepth=opaque;
         receiver.shadows=&bounce;
         auto& base=receiver.lighting.surface.terrain.base;
         base={sizeof(receiver),surface,z,mask};
+        if(foreground){
+            assert(api->draw(context,stamp,WaterHostHasShoreMasks,&plain,1));
+            shorePass.masks=*foreground;
+            base.size=sizeof(shorePass);
+        }
         assert(api->draw(context,stamp,WaterHostCompositeWater,&base,1));
         ok(d->EndScene());assert(api->end_frame(context));
-        const auto total=receiverBrightness();
+        const auto total=receiverBrightness(lateColor);
         std::printf("Surface receiver RGB sum %u\n",total);std::fflush(stdout);
         return total;
     };
@@ -212,6 +228,51 @@ int main(int argc,char** argv){
     assert(sunlit>occluded+size);
     assert(above(mask,blocked)==occluded);
     assert(above(mask,nullptr)==sunlit);
+    // Flat sand just above and below a 3.8-yard water plane. The dry half
+    // has no depth change. The original, paired terrain depth drives both.
+    auto* deep=opaque;
+    auto* waterPlane=surface;
+    std::vector<float> swash(4*water.size());
+    WaterHostShoreMasks foreground{};
+    for(bool wet:{false,true}){
+        const float h=wet?3.79f:3.81f;
+        const float raw=1.001f-.1f/(5.8f-h);
+        opaque=plane(raw);
+        surface=wet?waterPlane:plane(raw);
+        for(unsigned i=0;i<water.size();++i){
+            bed[4*i]=h;bed[4*i+1]=1;
+            swash[4*i+2]=wet?0.f:.6f;swash[4*i+3]=3.8f;
+        }
+        ++field.revision;
+        const unsigned base=above(mask,nullptr);
+        scene.swash=swash.data(); // same revision, newly available shoreline
+        const unsigned active=above(mask,nullptr,&foreground);
+        assert(active!=base);
+        // With no actor texture a late depth writer inside the 0.1-yard
+        // terrain tolerance still owns its pixels, even after rain.
+        auto* earlier=plane(1.001f-.1f/(5.8f-h+.04f));
+        assert(above(mask,nullptr,&foreground,false,earlier)==base);
+        if(!wet){
+            assert(above(mask,nullptr,&foreground,true)==active); // unchanged terrain under puddles
+            above(mask,nullptr,&foreground,true,earlier,true);
+            above(mask,nullptr,&foreground,false,nullptr,true); // colour-only foreground, unchanged depth
+        }
+        for(auto** slot:{&foreground.actors,&foreground.effects,&foreground.rainMask}){
+            *slot=mask;assert(above(mask,nullptr,&foreground)==base);*slot=nullptr;
+        }
+        foreground.effects=solid({0,0,1,0});foreground.emission=1;
+        assert(above(mask,nullptr,&foreground)==base);
+        foreground={};
+        for(unsigned i=0;i<water.size();++i)swash[4*i+2]=-1;
+        ++field.revision;
+        assert(above(mask,nullptr,&foreground)==base);
+        if(!wet)assert(above(mask,nullptr,&foreground,true)!=base); // inland puddles still draw
+        scene.swash=nullptr;
+    }
+    opaque=deep;
+    surface=waterPlane;
+    for(unsigned i=0;i<water.size();++i)bed[4*i]=bed[4*i+1]=0;
+    ++field.revision;
     assert(api->destroy(context));
     context=api->create(d,argv[4]);assert(context);
     bounce.base.depth=opaque;

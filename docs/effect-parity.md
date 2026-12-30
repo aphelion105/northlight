@@ -120,11 +120,14 @@ On x64 D3D9 and D3D11, tree lighting follows the active sun and moon with either
 
 ## Water and reflections
 
+**After 0.4.1** the waterline can move across shallow outdoor terrain. It leaves deep water, steep banks, indoor pools, lava and slime alone. Keep `Surface`, `WaveStrength` and `ShoreWaves` above zero in the `[Water]` section of `water.ini`. If terrain or liquid data is missing, the usual water surface remains visible. Use a matching proxy and water core on D3D9.
+
 These rows assume **Tideglass 0.2.0** is installed and enabled. A D3D9 install without Tideglass keeps the game's liquids. For Native VK, include [the matching Tideglass shader inputs](native-vulkan.md#2-build-the-renderer-and-x64-client) when building the client.
 
 | Effect | D3D9 x86 | D3D9 x64 | D3D11 | VK layer | Native VK |
 | --- | --- | --- | --- | --- | --- |
 | Waves, refraction, shore and crest foam | Yes | Yes | Yes | Yes | Yes |
+| Moving shoreline and drying sand ([unreleased](changelog.md#unreleased)) | Yes | Yes | Yes | Yes | Yes |
 | Sky reflections | Yes | Yes | Yes | Yes | Yes |
 | Reflections of terrain and buildings outside the view | Yes | Yes | Yes | Yes | Yes |
 | Moving characters in reflections | Yes | Yes | Yes | Yes | Yes |

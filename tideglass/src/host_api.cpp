@@ -143,7 +143,8 @@ WaterHostFrame* __cdecl CopyFrame(const WaterFrameValues* values, uint32_t size)
 {
     return Boundary([&]() -> WaterHostFrame* {
         if (!values || (size != sizeof(*values) && size != kWaterHostWorldFrameBaseSize &&
-                        size != kWaterHostTransportSize && size != kWaterHostGroundSize && size != sizeof(WaterHostWorldFrame))) return nullptr;
+                        size != kWaterHostTransportSize && size != kWaterHostGroundSize &&
+                        size != kWaterHostClassifiedSize && size != sizeof(WaterHostWorldFrame))) return nullptr;
         FrameInputs input = {};
         static_cast<WaterFrameValues&>(input) = *values;
         if (size != sizeof(*values)) {
@@ -165,10 +166,12 @@ WaterHostFrame* __cdecl CopyFrame(const WaterFrameValues* values, uint32_t size)
                 // Keep the prepared revision across frames. Publish takes its immutable snapshot.
                 thread_local std::unique_ptr<GroundMap> map;
                 thread_local uint64_t revision = 0;
-                const auto* excluded = size == sizeof(WaterHostWorldFrame) ? world.nonWater : nullptr;
+                const auto* excluded = size >= kWaterHostClassifiedSize ? world.nonWater : nullptr;
+                const auto* swash = size == sizeof(WaterHostWorldFrame) ? world.swash : nullptr;
                 thread_local bool classified = false;
-                if (!map || revision != field.revision || classified != (excluded != nullptr)) {
-                    map = std::make_unique<GroundMap>(field, excluded);
+                if (!map || revision != field.revision || classified != (excluded != nullptr) ||
+                    (map->Swash() != nullptr) != (swash != nullptr)) {
+                    map = std::make_unique<GroundMap>(field, excluded, swash);
                     classified = excluded != nullptr;
                     revision = field.revision;
                 }
@@ -544,8 +547,9 @@ int DrawPass(WaterHostContext* context, WaterHostStamp stamp, WaterHostPass pass
         const bool caustics = (pass == WaterHostCausticBounce || pass == WaterHostWorldDone) &&
             resources && (resources->size == sizeof(WaterHostCausticResources) ||
                           resources->size == offsetof(WaterHostCausticResources, actorMap));
-        const bool bed = pass == WaterHostCompositeWater && resources &&
-                         resources->size == sizeof(WaterHostShadowedSurface);
+        const bool shore = pass == WaterHostCompositeWater && resources && resources->size == sizeof(WaterHostShoreSurface);
+        const bool bed = shore || (pass == WaterHostCompositeWater && resources &&
+                                   resources->size == sizeof(WaterHostShadowedSurface));
         if (!Current(context, stamp)) return 0;
         if (pass == WaterHostCausticLight) {
             if (!resources || resources->size != sizeof(WaterHostCausticLightResources)) return 0;
@@ -556,7 +560,7 @@ int DrawPass(WaterHostContext* context, WaterHostStamp stamp, WaterHostPass pass
             return 1;
         }
         if (!puddles && !caustics && !bed && !ResourcesSize(resources)) return 0;
-        if (pass == WaterHostHasCausticDetail) return 1;
+        if (pass == WaterHostHasCausticDetail || pass == WaterHostHasShoreMasks) return 1;
         const auto& cfg = context->config.Get();
         if (!cfg.enable) return 0;
         if (pass == WaterHostBeforeModels) return 1; // retired
@@ -567,6 +571,7 @@ int DrawPass(WaterHostContext* context, WaterHostStamp stamp, WaterHostPass pass
         if (pass == WaterHostWantsUnderwaterShadows && (!cfg.underwater || cfg.caustics <= 0)) return 0;
         auto input = LiquidInputs(context);
         if (caustics) input.caustics = reinterpret_cast<const WaterHostCausticResources*>(resources);
+        if (shore) input.shoreMasks = &reinterpret_cast<const WaterHostShoreSurface*>(resources)->masks;
         if (bed) input.caustics = reinterpret_cast<const WaterHostShadowedSurface*>(resources)->shadows;
         if (puddles) input.puddles = reinterpret_cast<const WaterHostPuddleResources*>(resources);
         if(pass==WaterHostWorldDone&&cfg.traceLiquids){

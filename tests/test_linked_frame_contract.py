@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # northlight-test: requires=zig
-"""Exercise linked Vulkan submissions, effect timings and probe publication failures."""
+"""Exercise linked Vulkan submissions, effect timings, probe publication and shoreline capture."""
 from pathlib import Path
 import subprocess
 import sys
@@ -59,8 +59,26 @@ driver = '\n'.join([
 ])
 driver = driver.replace('std::future<Bank>', 'Future').replace('std::async(', 'launch(')
 (out / 'linked_probe_driver.inc').write_text(driver.replace('std::chrono::steady_clock', 'Clock'), encoding='utf-8')
+seabed = patched('WoW/Source/WorldClient/Northlight/VulkanSeabed.cpp')
+seabed_types = patched('WoW/Source/WorldClient/Northlight/VulkanSeabed.h')
+shore = (fp.SCRIPTS / 'integrations/wowdecomp/shaders/NativeShoreSwash.hlsl').read_text(encoding='utf-8')
+model = (fp.SRC / 'water/tideglass_shore_swash.hlsli').read_text(encoding='utf-8')
+(out / 'linked_shore_contract.inc').write_text('\n'.join([
+    section(seabed_types, 'namespace NorthlightVulkan {', 'Seabed AcquireSeabed(') + '}',
+    'namespace atlas {',
+    section(seabed, 'using NorthlightVulkan::Seabed;', 'void Reset('),
+    section(seabed, 'bool BuildStep(', 'Seabed NorthlightVulkan::AcquireSeabed('),
+    section(model, 'static const float kShoreSwashMaxWetHeight', '\n'),
+    section(shore, 'bool ShoreTerrain(', 'float4 main('),
+    'struct World { NorthlightVulkan::Seabed seabed; LiquidCapture liquid; GxEffects::Texture* depth;',
+    '    bool shoreDryDrawn, shoreReceivers; GxEffects::Texture *liquidNoise, *liquidFoam; float shoreTime; } state;',
+    section(world, 'bool ShoreSwashEnabled()', 'bool LiquidPatterns('),
+    'bool capture(GxEffects::Device* device, bool opaque, unsigned surfaces) {',
+    section(world, '    state.liquid.shoreDepth = nullptr;', 'bool NorthlightVulkan::BeginLiquidMask('),
+    section(world, 'void DrawShoreSwash(', '\n#endif'),
+]), encoding='utf-8')
 exe = out / ('linked-frame-contract' + ('.exe' if sys.platform == 'win32' else ''))
 fp.build_fixture([str(fp.zig()), 'c++', '-std=c++17', '-O0', '-Wall', '-Werror', '-UNDEBUG',
-                  '-I', out, *fp.test_include_flags(), fp.TESTS / 'linked_frame_contract.cpp',
+                  '-I', out, '-I', fp.REPO / 'tideglass/shaders', *fp.test_include_flags(), fp.TESTS / 'linked_frame_contract.cpp',
                   fp.TESTS / 'linked_probe_contract.cpp', '-o', exe])
 subprocess.run([str(exe)], check=True, timeout=15)

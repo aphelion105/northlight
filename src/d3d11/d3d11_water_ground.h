@@ -8,7 +8,8 @@ struct WaterGround {
     using Field=NorthlightTideglass::GroundField<LiquidTiles>;
     Field field;
     Texture bed,shore,waterOnly;
-    bool mixed=false;
+    bool mixed=false,shoreCurrent=false;
+    float shoreMinDepth=1.e30f;
     ID3D11ShaderResourceView* causticBed() const { return (mixed?waterOnly:bed).srv.Get(); }
     float origin[2]{};
     bool update(ID3D11Device *d,ID3D11DeviceContext *ctx,const std::string &map,const float *eye,
@@ -16,16 +17,19 @@ struct WaterGround {
                 bool terrainOnly=false) {
         const bool distances=!coarse && !terrainOnly;
         const auto wanted=Field::keyAt(map,eye,window,scene);
-        field.update(wanted,{coarse,terrainOnly,distances},[]{SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_BELOW_NORMAL);},
+        field.update(wanted,{coarse,terrainOnly,distances,false,distances},[]{SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_BELOW_NORMAL);},
             [&](Field::Data &data) {
                 const auto n=GroundMap::kCells;
                 const bool known=terrainOnly?data.ground:data.liquid;
                 if (known && !bed.srv) bed.create(d,n,n,DXGI_FORMAT_R32G32B32A32_FLOAT,DXGI_FORMAT_R32G32B32A32_FLOAT,{1,0},false);
-                if (known && distances && !shore.srv) shore.create(d,n,n,DXGI_FORMAT_R32G32_FLOAT,DXGI_FORMAT_R32G32_FLOAT,{1,0},false);
+                if (known && distances && !shore.srv) shore.create(d,n,n,DXGI_FORMAT_R32G32B32A32_FLOAT,DXGI_FORMAT_R32G32B32A32_FLOAT,{1,0},false);
                 if (!known || !bed.srv || (distances && !shore.srv)) return false;
                 std::copy_n(data.origin,2,origin);
                 ctx->UpdateSubresource(bed.texture.Get(),0,nullptr,data.bed.data(),n*16,0);
-                if (distances) ctx->UpdateSubresource(shore.texture.Get(),0,nullptr,data.shore.data(),n*8,0);
+                if (distances) {
+                    ctx->UpdateSubresource(shore.texture.Get(),0,nullptr,data.swash.data(),n*16,0);
+                    shoreMinDepth=data.shoreMinDepth;
+                }
                 mixed=!data.nonWater.empty();
                 if (mixed) {
                     // The normal upload is complete. Only the bounce pass reads this filtered copy.
@@ -38,6 +42,7 @@ struct WaterGround {
                 }
                 return true;
             });
+        shoreCurrent=distances && field.coversShore(wanted);
         if (!field.covers(wanted)) return false;
         if (coarse) {
             rows[90][0]=origin[0];rows[90][1]=origin[1];rows[90][2]=.25f/GroundMap::kArea;return true;

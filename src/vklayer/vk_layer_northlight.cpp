@@ -2790,7 +2790,7 @@ template<class F> void replayActorDraw(VkCommandBuffer cb,uint32_t first,uint32_
         l->ops.back().primitives=primitives;
         l->ops.back().indirect=indirect;
         ++l->actorDraws;
-    }
+    }else if(l)l->actorCaptured=false;   // A missing model binding is not an empty beach.
 }
 // The draws that receivermarks::mark can repeat. A zero count leaves the instance range to the indirect command.
 template<class F> void replayReceiverDraw(VkCommandBuffer cb,nlvk::DrawClass c,uint32_t first,uint32_t count,const ReplayIndirect& indirect,F&& f){
@@ -3809,7 +3809,6 @@ ReplayStats replayMasks(Device* dev,VkCommandBuffer cb,const std::vector<VkComma
 #include "tideglass_caustics.inl"
 #include "tideglass_slime.inl"
 #include "tideglass_puddles.inl"
-#include "tideglass_shore_swash.inl"
 #include "tideglass_liquid_medium.inl"
 #include "tideglass_caustic_bounce.inl"
 #include "tideglass_magma_receiver.inl"
@@ -3848,7 +3847,8 @@ bool shoreSwashRuntimeEnabled(){
 bool wantsShoreSwashCapture(const nlvk::AoSettings& s){
     return shoreSwashRuntimeEnabled()&&s.masks&&s.live&&!s.debug&&s.tideglassSurface&&s.water&&s.water->config.enable&&
            s.water->config.surface&&!s.water->config.refractionDebug&&!tideglassReflectionView(s.water->config)&&
-           !s.water->config.seabedDebug&&ConfigFile::WaterStyle(s.water->config).waveStrength>0.f;
+           !s.water->config.seabedDebug&&s.water->config.shoreWaves>0.f&&
+           ConfigFile::WaterStyle(s.water->config).waveStrength>1.e-4f;
 }
 const NorthlightOverlay::ShaderWarmupProgress* advanceVulkanWarmup(Device* dev,VkFormat format);
 #include "layer_settings.inl"
@@ -4804,8 +4804,8 @@ VkImageAspectFlags depthFormatAspect(VkFormat format){
 
 // Depth-only pass that restores the captured pre-water R32_SFLOAT depth copy into a depth attachment for exact-depth replay. Under hostLock.
 VkRenderPass opaqueDepthRestorePass(Device* dev,VkFormat depthFormat){
-    auto it=dev->depthRestorePasses.find(int(depthFormat));
-    if(it!=dev->depthRestorePasses.end())return it->second;
+    auto& pass=dev->depthRestorePasses[int(depthFormat)];
+    if(pass)return pass;
     VkAttachmentDescription a{};
     a.format=depthFormat;a.samples=VK_SAMPLE_COUNT_1_BIT;
     a.loadOp=VK_ATTACHMENT_LOAD_OP_DONT_CARE;a.storeOp=VK_ATTACHMENT_STORE_OP_STORE;
@@ -4823,17 +4823,17 @@ VkRenderPass opaqueDepthRestorePass(Device* dev,VkFormat depthFormat){
     VkRenderPassCreateInfo rc{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
     rc.attachmentCount=1;rc.pAttachments=&a;rc.subpassCount=1;rc.pSubpasses=&sp;rc.dependencyCount=2;rc.pDependencies=deps;
     VkRenderPass out=VK_NULL_HANDLE;
-    if(dev->CreateRenderPass(dev->handle,&rc,nullptr,&out)!=VK_SUCCESS)out=VK_NULL_HANDLE;
-    dev->depthRestorePasses[int(depthFormat)]=out;
-    return out;
+    if(dev->CreateRenderPass(dev->handle,&rc,nullptr,&out)!=VK_SUCCESS)return VK_NULL_HANDLE;
+    return pass=out;
 }
 
 // Fullscreen triangle pipeline writing gl_FragDepth from binding 0 (depth_restore.frag). Under hostLock.
 VkPipeline opaqueDepthRestorePipeline(Device* dev,VkFormat depthFormat,VkRenderPass pass){
-    auto it=dev->depthRestorePipelines.find(int(depthFormat));
-    if(it!=dev->depthRestorePipelines.end())return it->second;
+    if(!pass||!dev->host.vertex)return VK_NULL_HANDLE;
+    auto& pipeline=dev->depthRestorePipelines[int(depthFormat)];
+    if(pipeline)return pipeline;
     VkShaderModule fs=hostShaderModule(dev,depth_restore_frag_spv,sizeof depth_restore_frag_spv,"opaque depth restore");
-    if(!dev->host.vertex||!fs||!pass){dev->depthRestorePipelines[int(depthFormat)]=VK_NULL_HANDLE;return VK_NULL_HANDLE;}
+    if(!fs)return VK_NULL_HANDLE;
     VkPipelineShaderStageCreateInfo stages[2]={
         {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,nullptr,0,VK_SHADER_STAGE_VERTEX_BIT,dev->host.vertex,"main",nullptr},
         {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,nullptr,0,VK_SHADER_STAGE_FRAGMENT_BIT,fs,"main",nullptr}};
@@ -4853,9 +4853,15 @@ VkPipeline opaqueDepthRestorePipeline(Device* dev,VkFormat depthFormat,VkRenderP
     gp.pMultisampleState=&ms;gp.pDepthStencilState=&ds;gp.pColorBlendState=&cbs;gp.pDynamicState=&dy;
     gp.layout=dev->host.layout;gp.renderPass=pass;gp.subpass=0;
     VkPipeline out=VK_NULL_HANDLE;
-    if(dev->createNorthlightPipeline(gp,&out)!=VK_SUCCESS)out=VK_NULL_HANDLE;
-    dev->depthRestorePipelines[int(depthFormat)]=out;
-    return out;
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+    static std::atomic<bool> refused{false};
+    if(std::getenv("NORTHLIGHT_TEST_SHORE_RESTORE_RETRY")&&!refused.exchange(true)){
+        logf("TIDEGLASS opaque depth pipeline refused once by the test");
+        return VK_NULL_HANDLE;
+    }
+#endif
+    if(dev->createNorthlightPipeline(gp,&out)!=VK_SUCCESS)return VK_NULL_HANDLE;
+    return pipeline=out;
 }
 
 const HostTarget* restoreOpaqueDepth(Device* dev,VkCommandBuffer cb,HostFrame& frame,const HostTarget& prefixDepth){
@@ -4877,7 +4883,8 @@ const HostTarget* restoreOpaqueDepth(Device* dev,VkCommandBuffer cb,HostFrame& f
             return nullptr;
         }
         if(!depth){
-            frame.targets.emplace_back(OpaqueDepthName,HostTarget{});
+            try{frame.targets.emplace_back(OpaqueDepthName,HostTarget{});}
+            catch(const std::bad_alloc&){return nullptr;}
             HostTarget& t=frame.targets.back().second;
             if(!hostImage(dev,w,h,world.depthFormat,t,VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,1,depthFormatAspect(world.depthFormat))){
                 hostFreeImage(dev,t);frame.targets.pop_back();return nullptr;
@@ -4909,15 +4916,16 @@ bool shoreCaptureReady(Device* dev,const OpenPass& pass){
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
     if(std::getenv("NORTHLIGHT_TEST_SHORE_MISSING_REPLAY"))return false;
 #endif
-    if(pass.secondaries.empty())return false;
+    bool terrain=false;
     std::lock_guard<std::mutex> guard(replayLock);
     for(const auto secondary:pass.secondaries){
         const auto entry=dev->replayLists.find(secondary);
         if(entry==dev->replayLists.end())return false;
         const auto& list=*entry->second;
         if(!list.active||list.broken||!list.actorCaptured||!list.terrainCaptured)return false;
+        terrain|=list.terrainDraws!=0;
     }
-    return true;
+    return terrain;   // Empty actor masks are valid. Without terrain neither half can contribute.
 }
 
 const HostTarget* drawExactDepthMaskOn(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPass& pass,
@@ -4971,6 +4979,8 @@ const HostTarget* drawExactDepthMask(Device* dev,VkCommandBuffer cb,HostFrame& f
                                     ReplayMask kind,bool inspection,unsigned& draws,bool emptyAllowed=false,int waterQuery){
     return drawExactDepthMaskOn(dev,cb,frame,pass,kind,inspection,draws,emptyAllowed,waterQuery,VK_NULL_HANDLE,nullptr);
 }
+
+#include "tideglass_shore_swash.inl"
 
 const HostTarget* drawVisibleSurfaces(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPass& pass,ReplayMask mask,bool* hasMaterials=nullptr){
     const bool light=mask==ReplayMask::HdrLight,native=mask==ReplayMask::HdrOpaque||light;
@@ -5341,24 +5351,12 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     auto ground=(liquidSurface&&(s.tideglassSurface||s.tideglassSlime||s.wantsMagmaReceiver()))||underwater||puddles?tideglassGroundMap(dev,cb,*f,state):TideglassGroundMap{};
     if((puddles||(liquidSurface&&s.tideglassSurface))&&s.water&&state.camera)
         prepareTideglassSplashes(dev,cb,*f,state,s.water->config.rainRings,ground);
-    // Single per-frame shoreline eligibility state shared by wet-side composite (1.4) and dry-beach swash (2.1).
-    struct ShoreSwashFrame {
-        bool eligible=false;
-        bool enabled=false;
-        bool surfaceDrawn=false;
-        bool swashDrawn=false;
-        const HostTarget* opaqueActor=nullptr;
-        const HostTarget* opaqueTerrain=nullptr;
-        const HostTarget* visibleTerrain=nullptr;
-        const HostTarget* visibleActor=nullptr;
-        const HostTarget* aoCoverage=nullptr;
-        const HostTarget* aoDepth=nullptr;
-    } shoreSwash;
+    std::optional<TideglassShoreFrame> shore;
     const bool shoreWanted=liquidSurface&&wantsShoreSwashCapture(s)&&submerged.depth<=0.f&&
                            ground.bed.view&&ground.shore.view&&ground.liquid&&!r.broken&&!r.missing&&shoreCaptureReady(dev,pass);
     unsigned actorDraws=0;
     const bool aoActors=wantsActorMask(s);
-    const HostTarget* actorMask=aoActors||puddles||shoreWanted?drawExactDepthMask(dev,cb,*f,pass,ReplayMask::Actor,s.debug==nlvk::ActorMaskView,actorDraws,puddles||shoreWanted):nullptr;
+    const HostTarget* actorMask=aoActors||puddles?drawExactDepthMask(dev,cb,*f,pass,ReplayMask::Actor,s.debug==nlvk::ActorMaskView,actorDraws,puddles||shoreWanted):nullptr;
     // Puddles and shoreline need the mask with no actor in view too. AO only takes it with an actor on it.
     const HostTarget* actor=aoActors&&(actorDraws||s.debug==nlvk::ActorMaskView)?actorMask:nullptr;
     const HostTarget* causticLight=nullptr;
@@ -5390,31 +5388,19 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
                 else if(magma&&!mixed)rejectSurface(9,"no liquid archive entry separates magma from slime here");
                 if(mixed&&!resolved)rejectSurface(10,"visible liquids could not be separated");
                 else if(s.tideglassSurface&&waterDraws){
-                    if(shoreWanted&&actorMask){
-                        const HostTarget *prefixColor=nullptr,*prefixDepth=nullptr;
-                        {std::lock_guard<std::mutex> guard(hostLock);tideglassPrefix(*f,prefixColor,prefixDepth);}
-                        if(const HostTarget* opaqueDepth=prefixDepth?restoreOpaqueDepth(dev,cb,*f,*prefixDepth):nullptr){
-                            unsigned opaqueActorDraws=0,opaqueTerrainDraws=0,visibleTerrainDraws=0;
-                            shoreSwash.opaqueActor=drawExactDepthMaskOn(dev,cb,*f,pass,ReplayMask::Actor,false,opaqueActorDraws,true,-1,opaqueDepth->view,"opaque actor mask");
-                            shoreSwash.opaqueTerrain=drawExactDepthMaskOn(dev,cb,*f,pass,ReplayMask::Terrain,false,opaqueTerrainDraws,true,-1,opaqueDepth->view,"opaque terrain mask");
-                            shoreSwash.visibleTerrain=drawExactDepthMaskOn(dev,cb,*f,pass,ReplayMask::Terrain,false,visibleTerrainDraws,true,-1,VK_NULL_HANDLE,"terrain mask");
-                            shoreSwash.visibleActor=actorMask;
-                            shoreSwash.eligible=shoreSwash.visibleActor&&shoreSwash.opaqueActor&&shoreSwash.opaqueTerrain&&shoreSwash.visibleTerrain;
-                            if(shoreSwash.eligible&&ao&&s.debug!=nlvk::ActorMaskView){
-                                const auto shoreAo=prepareTideglassShoreAoCoverage(dev,cb,*f,state,s,ground,*prefixDepth,*water,*effect,
-                                    *shoreSwash.opaqueActor,*shoreSwash.opaqueTerrain,*shoreSwash.visibleActor,*shoreSwash.visibleTerrain,skyFrame,storm);
-                                shoreSwash.aoCoverage=shoreAo.coverage;
-                                shoreSwash.aoDepth=shoreAo.depth;
-                                if(!shoreSwash.aoCoverage||!shoreSwash.aoDepth)shoreSwash.eligible=false;
-                            }
-                            shoreSwash.enabled=shoreSwashRuntimeEnabled()&&shoreSwash.eligible;
-                        }
+                    if(shoreWanted){
+                        // Water hidden by the stock query needs no shoreline-only masks.
+                        if(!aoActors&&!puddles)
+                            actorMask=drawExactDepthMask(dev,cb,*f,pass,ReplayMask::Actor,false,actorDraws,true);
+                        if(actorMask&&!prepareTideglassShore(dev,cb,*f,pass,state,s,ground,surfaceViewport,skyFrame,storm,
+                                                           *actorMask,actorDraws,*water,*effect,ao,shore.emplace()))shore.reset();
                     }
-                    const TideglassShoreInputs shoreInputs{shoreSwash.enabled,shoreSwash.opaqueActor,shoreSwash.opaqueTerrain};
-                    shoreSwash.surfaceDrawn=drawTideglassSurface(dev,cb,*f,pass,state,s,resolved?*liquids.waterSlime:*visible,*effect,foreground,surfaceViewport,waterRain,storm,skyFrame,ground,
-                                          localLighting?s.lights.limit:0,receivers.surface,worldLighting?&lighting:nullptr,mirrorClouds?&*mirrorClouds:nullptr,
-                                          staticSun?&causticLight:nullptr,&shoreInputs);
-                    if(!shoreSwash.surfaceDrawn)rejectSurface(8,"Tideglass inputs or render targets unavailable");
+                    if(!drawTideglassSurface(dev,cb,*f,pass,state,s,resolved?*liquids.waterSlime:*visible,*effect,foreground,surfaceViewport,waterRain,storm,skyFrame,ground,
+                                             localLighting?s.lights.limit:0,receivers.surface,worldLighting?&lighting:nullptr,mirrorClouds?&*mirrorClouds:nullptr,
+                                             staticSun?&causticLight:nullptr,shore?&shore->inputs:nullptr)){
+                        shore.reset();
+                        rejectSurface(8,"Tideglass inputs or render targets unavailable");
+                    }
                 }
                 if(s.tideglassSlime&&resolved&&media->slime&&
                    !drawTideglassSlime(dev,cb,*f,pass,state,s,*liquids.waterSlime,*effect,foreground,surfaceViewport,waterRain,storm,skyFrame,ground))
@@ -5565,8 +5551,8 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     // The AO kernel can sample preAo, but its final pass replaces RGB.
     // Keep successful lighting in the world if its colour copy failed.
     const bool aoReady=s.debug||(!sunResolved&&!composited)||aoShadowed;
-    const HostTarget& aoWater=shoreSwash.enabled&&shoreSwash.surfaceDrawn&&shoreSwash.aoCoverage?*shoreSwash.aoCoverage:*water;
-    const HostTarget* aoDepth=shoreSwash.enabled&&shoreSwash.surfaceDrawn&&shoreSwash.aoDepth?shoreSwash.aoDepth:nullptr;
+    const HostTarget& aoWater=shore&&shore->aoCoverage?*shore->aoCoverage:*water;
+    const HostTarget* aoDepth=shore?shore->aoDepth:nullptr;
     if(ao&&aoReady&&drawContactAo(cb,dev,*f,state,s,aoWater,*effect,actor,actorDraws,indirect,preAo,aoShadowed,aoDepth)){
         if(markers.fetch_add(1)==0)logf("CONTACTAO first injection after world pass rp=%llx fb=%llx executes=%u",hid(pass.rp),hid(pass.fb),pass.executes);
         record(cb,"NORTHLIGHT_CONTACT_AO_PASS");
@@ -5582,11 +5568,10 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         cloudLight=skyCloudLight(dev,cb,*f,state,s,skyFrame,cloudSeconds);
     if(causticLight)drawTideglassCaustics(dev,cb,*f,state,skyFrame,surfaceViewport,*causticLight,*effect,sunShadows,cloudLight);
     if(causticBounce&&sunMaps)drawTideglassCausticBounce(dev,cb,*f,state,s,skyFrame,ground,*water,*effect,sunShadows,storm,cloudLight);
-    if(shoreSwash.enabled&&shoreSwash.surfaceDrawn&&!r.broken&&!r.missing)
-        shoreSwash.swashDrawn=drawTideglassShoreSwash(dev,cb,*f,state,s,ground,shoreSwash.visibleActor,shoreSwash.visibleTerrain,*water,*effect,skyFrame,storm);
+    if(shore)drawTideglassShoreSwash(dev,cb,*f,state,*shore);
     // After the light and shade on the ground, as a puddle mirrors the sky. Before the fog that covers both.
     if(puddles)drawTideglassPuddles(dev,cb,*f,state,s,ground,r.broken||r.missing?nullptr:actorMask,*water,*effect,skyFrame,storm,
-                                    shoreSwash.swashDrawn?shoreSwash.visibleTerrain:nullptr);
+                                    shore?&shore->inputs:nullptr);
     shotStage(2);
     const bool localFog=(s.catalogueFog||s.equipmentFog)&&s.lights.limit&&!underwater&&submerged.depth<=0.f;
     std::shared_ptr<const NorthlightRegionalFog::Field> lampField;

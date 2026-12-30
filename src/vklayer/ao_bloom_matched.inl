@@ -185,8 +185,9 @@ bool drawContactAo(VkCommandBuffer cb,Device* dev,HostFrame& f,const nlvk::Frame
     ambient(s.debug==5?raw:blur);
     if(composite)p.textures[6]={composite->view,true};
     p.blend.colorWriteMask=VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT;
-    ok=ok&&matchedPass(p,"ao composite",s.debug>=3&&s.debug<=7?nlvk::matchedDebugView():nlvk::matchedComposite(),nullptr)&&
-        hostDraw(dev,cb,f,p,nlvk::Family::AoBloom);
+    const auto apply=s.debug>=3&&s.debug<=7?nlvk::matchedDebugView():
+                     depthOverride?nlvk::matchedShoreComposite():nlvk::matchedComposite();
+    ok=ok&&matchedPass(p,"ao composite",apply,nullptr)&&hostDraw(dev,cb,f,p,nlvk::Family::AoBloom);
     if(ok&&sceneCheck){
         HostPass back;
         back.name="scene copy back";back.code=effect_copy_frag_spv;back.bytes=sizeof effect_copy_frag_spv;back.textures[0]={pre->view};

@@ -108,6 +108,11 @@ bool hostInit(Device* dev){
     return true;
 }
 
+// A failed allocation says nothing about whether this recipe will work on the next recording.
+bool hostAllocationFailed(VkResult result){
+    return result==VK_ERROR_OUT_OF_DEVICE_MEMORY||result==VK_ERROR_OUT_OF_HOST_MEMORY;
+}
+
 // A single-attachment colour pass. Under hostLock.
 VkRenderPass hostRenderPass(Device* dev,VkFormat format,VkAttachmentLoadOp load,VkImageLayout initial,VkImageLayout final){
     for(const auto& p:dev->host.passes)if(p.format==format&&p.load==load&&p.initial==initial&&p.final==final)return p.pass;
@@ -125,7 +130,9 @@ VkRenderPass hostRenderPass(Device* dev,VkFormat format,VkAttachmentLoadOp load,
     VkRenderPassCreateInfo rc{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
     rc.attachmentCount=1;rc.pAttachments=&a;rc.subpassCount=1;rc.pSubpasses=&sp;rc.dependencyCount=2;rc.pDependencies=deps;
     VkRenderPass out=VK_NULL_HANDLE;
-    if(dev->CreateRenderPass(dev->handle,&rc,nullptr,&out)!=VK_SUCCESS)out=VK_NULL_HANDLE;
+    const auto result=dev->CreateRenderPass(dev->handle,&rc,nullptr,&out);
+    if(hostAllocationFailed(result))return VK_NULL_HANDLE;
+    if(result!=VK_SUCCESS)out=VK_NULL_HANDLE;
     dev->host.passes.push_back({format,load,initial,final,out});
     return out;
 }
@@ -154,7 +161,9 @@ VkRenderPass hostRenderPassStencil(Device* dev,VkFormat color,VkFormat depth,VkI
     VkRenderPassCreateInfo rc{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
     rc.attachmentCount=2;rc.pAttachments=a;rc.subpassCount=1;rc.pSubpasses=&sp;rc.dependencyCount=2;rc.pDependencies=deps;
     VkRenderPass out=VK_NULL_HANDLE;
-    if(dev->CreateRenderPass(dev->handle,&rc,nullptr,&out)!=VK_SUCCESS)out=VK_NULL_HANDLE;
+    const auto result=dev->CreateRenderPass(dev->handle,&rc,nullptr,&out);
+    if(hostAllocationFailed(result))return VK_NULL_HANDLE;
+    if(result!=VK_SUCCESS)out=VK_NULL_HANDLE;
     dev->host.stencilPasses.push_back({color,depth,colorLayout,out});
     return out;
 }
@@ -193,7 +202,9 @@ VkRenderPass hostRenderPassMulti(Device* dev,const VkFormat (&formats)[3],uint32
     VkRenderPassCreateInfo rc{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
     rc.attachmentCount=descCount;rc.pAttachments=a;rc.subpassCount=1;rc.pSubpasses=&sp;rc.dependencyCount=2;rc.pDependencies=deps;
     VkRenderPass out=VK_NULL_HANDLE;
-    if(dev->CreateRenderPass(dev->handle,&rc,nullptr,&out)!=VK_SUCCESS)out=VK_NULL_HANDLE;
+    const auto result=dev->CreateRenderPass(dev->handle,&rc,nullptr,&out);
+    if(hostAllocationFailed(result))return VK_NULL_HANDLE;
+    if(result!=VK_SUCCESS)out=VK_NULL_HANDLE;
     HostState::MultiPassKey key{{formats[0],formats[1],formats[2]},count,load,initial,out,worldLayout};
     dev->host.multiPasses.push_back(key);
     return out;
@@ -261,8 +272,19 @@ VkPipeline hostPipeline(Device* dev,const HostPass& p,VkRenderPass pass,VkFormat
     gp.pMultisampleState=&ms;gp.pColorBlendState=&cbs;gp.pDynamicState=&ds;gp.layout=layout;gp.renderPass=pass;gp.subpass=0;
     if(p.stencil.on)gp.pDepthStencilState=&stencil;
     VkPipeline out=VK_NULL_HANDLE;
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+    static std::atomic<bool> refused{false};
+    const auto* name=std::getenv("NORTHLIGHT_TEST_REFUSE_PIPELINE_ONCE");
+    const VkResult r=name&&!std::strcmp(name,p.name)&&!refused.exchange(true)?
+        VK_ERROR_OUT_OF_DEVICE_MEMORY:dev->createNorthlightPipeline(gp,&out);
+#else
     const VkResult r=dev->createNorthlightPipeline(gp,&out);
-    if(r!=VK_SUCCESS){logf("EFFECTHOST %s: pipeline failed r=%d",p.name,int(r));out=VK_NULL_HANDLE;}
+#endif
+    if(r!=VK_SUCCESS){
+        logf("EFFECTHOST %s: pipeline failed r=%d",p.name,int(r));
+        if(hostAllocationFailed(r))return VK_NULL_HANDLE;
+        out=VK_NULL_HANDLE;
+    }
     HostState::Pipe entry{p.code,p.vertexCode,format,layout,p.blend,out,count};
     std::copy(moreFormat,moreFormat+2,entry.moreFormat);std::copy(p.moreBlend,p.moreBlend+2,entry.moreBlend);
     entry.stencil=p.stencil.on;entry.pass=pass;
@@ -1223,6 +1245,16 @@ void hostColorReadBarrier(Device* dev,VkCommandBuffer cb,const HostWorld& w,VkIm
     }
 }
 
+// Also used to prepare a scene read before recording passes that depend on its success.
+HostPass hostSceneCopyPass(const HostWorld& w,const HostTarget& scene,const char* name,VkRect2D scissor={}){
+    HostPass p;
+    p.name=name;p.code=effect_copy_frag_spv;p.bytes=sizeof effect_copy_frag_spv;p.target=&scene;
+    p.scissor=scissor;
+    const auto layout=w.colorLayout==VK_IMAGE_LAYOUT_GENERAL?w.colorLayout:VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    p.textures[0]={w.key.color,false,layout};
+    return p;
+}
+
 // Copies the world colour into the frame's "scene" target (the world colour's format and size) for passes
 // that read the scene while they write the world colour. Null when it cannot.
 // passName: the pass is timed by name, so callers that must be told apart give their copy its own.
@@ -1235,13 +1267,9 @@ const HostTarget* hostSceneCopy(Device* dev,VkCommandBuffer cb,HostFrame& f,nlvk
     const HostTarget* scene=destination;
     if(!scene){std::lock_guard<std::mutex> g(hostLock);scene=hostTarget(dev,f,targetName,w.key.w,w.key.h,w.colorFormat);}
     if(!scene)return nullptr;
-    const bool move=w.colorLayout!=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL&&w.colorLayout!=VK_IMAGE_LAYOUT_GENERAL;
-    const VkImageLayout readLayout=move?VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:w.colorLayout;
+    const auto p=hostSceneCopyPass(w,*scene,passName,scissor);
+    const auto readLayout=p.textures[0].layout;
     hostColorReadBarrier(dev,cb,w,readLayout,true);
-    HostPass p;
-    p.name=passName;p.code=effect_copy_frag_spv;p.bytes=sizeof effect_copy_frag_spv;p.target=scene;
-    p.scissor=scissor;
-    p.textures[0]={w.key.color,false,readLayout};
     const bool ok=hostDraw(dev,cb,f,p,family);
     hostColorReadBarrier(dev,cb,w,readLayout,false);
     return ok?scene:nullptr;

@@ -157,7 +157,8 @@ public:
     bool Composite(IDirect3DTexture9* opaqueDepth, IDirect3DTexture9* mask, IDirect3DSurface9* boundDepth,
                    float nearPlane, float farPlane, float minDepth, float maxDepth, bool enhancedFogReady,
                    IDirect3DTexture9* refractionScene = nullptr, IDirect3DTexture9* surfaceVisibility = nullptr, bool spatialFog = false, uint32_t stencilBit = 0,
-                   water::SurfaceFog fog = {}, IDirect3DTexture9** diffuse = nullptr, bool waitForMaps = false)
+                   water::SurfaceFog fog = {}, IDirect3DTexture9** diffuse = nullptr, bool waitForMaps = false,
+                   const WaterHostShoreMasks* shoreMasks = nullptr)
     {
         if (!m_liquid) return false;
         m_liquid = false;
@@ -177,7 +178,7 @@ public:
             m_pendingComposite = true;
             return true;
         }
-        return m_passes.AfterLiquid({sizeof(WaterHostResources), m_frameDepth, boundDepth, mask, refractionScene, surfaceVisibility}, true, stencilBit, fog, m_opaqueDepth, diffuse);
+        return m_passes.AfterLiquid({sizeof(WaterHostResources), m_frameDepth, boundDepth, mask, refractionScene, surfaceVisibility}, true, stencilBit, fog, m_opaqueDepth, diffuse, nullptr, shoreMasks);
     }
     // scene, sceneDepth and sceneViewport: the host's finished world colour, its resolved depth and viewport, used when
     // no liquid was drawn this frame. The camera can be under a surface it cannot see (looking down from under the sea,
@@ -185,7 +186,7 @@ public:
     bool WorldDone(IDirect3DSurface9* boundDepth, IDirect3DSurface9* scene = nullptr,
                    IDirect3DTexture9* sceneDepth = nullptr, const D3DVIEWPORT9* sceneViewport = nullptr, uint32_t stencilBit = 0,
                    const WaterHostCausticResources* shadows = nullptr, bool surfaceOnly = false,
-                   IDirect3DTexture9** diffuse = nullptr)
+                   IDirect3DTexture9** diffuse = nullptr, const WaterHostShoreMasks* shoreMasks = nullptr)
     {
         // Consume the deferred pass once, even if finalisation cannot bind the
         // completed scene. End never flushes it over an incomplete world or UI.
@@ -216,7 +217,7 @@ public:
         const WaterHostResources resources = {sizeof(WaterHostResources), m_frameDepth, boundDepth, m_nativeWater};
         const bool detail = shadows && HasCausticDetail();
         const bool composed = pending && bound && m_passes.AfterLiquid(resources, true, stencilBit, m_pendingFog,
-            m_opaqueDepth, diffuse, detail ? shadows : nullptr);
+            m_opaqueDepth, diffuse, detail ? shadows : nullptr, shoreMasks);
         // Keep sky memory and the underwater view at their normal world boundary.
         if (surfaceOnly) return saved.Restore() && composed;
         // A memory-only WorldDone can succeed internally while reporting no

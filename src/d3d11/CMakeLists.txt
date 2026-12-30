@@ -241,7 +241,12 @@ set(mirror_inputs "${sm5}/water/sources.stamp" "${shader_root}/world_effects_tra
 shader(WaterMirror ps_5_0 d3d11_water_mirror.hlsl ${mirror_inputs})
 shader(UnderwaterMirror ps_5_0 d3d11_water_mirror.hlsl ${mirror_inputs})
 shader(WaterMirrorShore ps_5_0 d3d11_water_mirror.hlsl ${mirror_inputs})
-shader(RegionalSlime ps_5_0 d3d11_regional_slime.hlsl "${sm5}/water/sources.stamp")
+set(regional_inputs "${sm5}/water/sources.stamp" "d3d11_regional_share.hlsli")
+set(shore_inputs ${regional_inputs} "../water/tideglass_shore_swash.hlsli")
+shader(TideglassShore ps_5_0 d3d11_shore_swash.hlsl ${shore_inputs})
+shader(TideglassShoreMS ps_5_0 d3d11_shore_swash.hlsl ${shore_inputs})
+shader(TideglassShorePuddles ps_5_0 d3d11_shore_puddles.hlsl ${shore_inputs})
+shader(RegionalSlime ps_5_0 d3d11_regional_slime.hlsl ${regional_inputs})
 shader(HeatShimmer ps_5_0 d3d11_heat_shimmer.hlsl "${shader_root}/heat_shimmer.hlsli")
 shader(TideglassLava ps_5_0 d3d11_lava.hlsl "${sm5}/water/sources.stamp")
 foreach(water_pass IN ITEMS TideglassSurface TideglassDetail TideglassUnderwater TideglassSkyMemory TideglassSkyExtend TideglassSlime

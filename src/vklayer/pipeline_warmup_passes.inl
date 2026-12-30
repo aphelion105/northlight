@@ -27,6 +27,7 @@ const NorthlightOverlay::ShaderWarmupProgress* advanceVulkanWarmup(Device* dev,V
         add("AO filter",nlvk::matchedAoBlur(),fp16);
         add("AO filter without water",nlvk::matchedAoBlurNoWater(),fp16);
         add("AO composite",nlvk::matchedComposite(),format,rgb);
+        add("AO shore composite",nlvk::matchedShoreComposite(),format,rgb);
         add("AO debug",nlvk::matchedDebugView(),format,rgb);
         add("contact bloom",nlvk::matchedContactBloom(),fp16);
         add("wide bloom horizontal",nlvk::matchedHdrBloomWideHorizontal(),fp16);

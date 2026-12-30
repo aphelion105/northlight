@@ -59,8 +59,29 @@ struct State final : IDirect3DStateBlock9 {
     HRESULT STDMETHODCALLTYPE Apply() noexcept override { return E_NOTIMPL; }
 };
 
+static void checkShore()
+{
+    const float eye[3]{};
+    auto floor=[](float x,float,float,float,float& z){z=x<0?-0.08f:0.08f;return true;};
+    auto liquid=[](float x,float,float,float,float& z){z=0;return x<0;};
+    auto ordinary=[](float,float,float,float,float&){return false;};
+    auto map=std::make_unique<GroundMap>(GroundMap::kCellSize,false,true);
+    map->Update(eye,floor,liquid,60,true,ordinary);
+    auto frozen=map->Snapshot();
+    const auto* edge=frozen->Swash();
+    const unsigned i=(GroundMap::kCells/2)*GroundMap::kCells+unsigned(-map->Origin()[0]/GroundMap::kCellSize+.5f);
+    assert(edge && edge[i-1].distance==0 && edge[i].distance>0 && edge[i].height==0 && edge[i+6].distance<0);
+    map->ShiftDerived(1,0);
+    assert(map->Swash()[i-1].distance==edge[i].distance && map->Swash()[GroundMap::kCells-1].distance<0);
+    map->Clear();
+    assert(!map->Swash() && edge[i].distance>0);
+    map->Update(eye,floor,liquid,60,false,[](float,float,float,float,float&){return true;});
+    assert(!map->Swash() || map->Swash()[i].distance<0);
+}
+
 static void checkGround()
 {
+    checkShore();
     using namespace std::chrono_literals;
     auto map = std::make_unique<GroundMap>();
     map->m_worker = std::make_unique<GroundMap::Worker>(*map);

@@ -307,6 +307,8 @@ private:
     IDirect3DPixelShader9* m_waterPs = nullptr;
     bool DrawLampGlints(IDirect3DDevice9*,const FrameInputs&);
     IDirect3DPixelShader9* m_waterLampPs=nullptr;
+    bool DrawShoreSwash(IDirect3DDevice9*,const FrameInputs&,IDirect3DTexture9* beforeDepth,bool exported);
+    IDirect3DPixelShader9* m_shoreSwashPs=nullptr;
     IDirect3DPixelShader9* m_waterFinePs = nullptr;
     IDirect3DPixelShader9* m_waterMomentsPs = nullptr;
     IDirect3DPixelShader9* m_waterMomentsFinePs = nullptr;
@@ -452,6 +454,8 @@ private:
     // The ground heights around the camera (engine::UpdateGround) as a texture: height, and whether it is known.
     IDirect3DTexture9* m_ground = nullptr;
     IDirect3DTexture9* m_shore = nullptr;
+    bool m_shoreRGBA = false;
+    float m_shoreMinDepth = 1e9f;
     // The ships' paths for their wakes (see BoatPathTexture).
     IDirect3DTexture9* m_boatPaths = nullptr;
     unsigned m_boatPathsFrame = 0;
@@ -479,6 +483,7 @@ private:
     UINT m_snapshotWidth = 0;
     UINT m_snapshotHeight = 0;
     bool m_snapshotValid = false;
+    unsigned m_snapshotPuddles = 0;
     IDirect3DTexture9* m_sceneBefore = nullptr;
     IDirect3DTexture9* m_sceneWithWater = nullptr;
     IDirect3DTexture9* m_diffuseWater = nullptr;

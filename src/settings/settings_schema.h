@@ -175,11 +175,13 @@ struct Field {
     std::array<std::string,3> presetNames{}; // Named enum defaults, independent of the list of choices.
     std::string id()const{return std::string(1,FileIds[file])+"\t"+section+"\t"+key;}
 };
+inline constexpr char AoMethodOptions[]="SSAO,HDAO,HBAOPlus,GTAO,ASSAO,VBAO";
 // Case-insensitive match against a comma list of options; unknown values (and "~") stay as written so validation still reports them.
 inline std::string canonicalOption(const std::string& value,const std::string& options){
-    if(options=="SSAO,HDAO,HBAOPlus,GTAO,ASSAO"||options=="High,Medium,Low"){
+    if(options==AoMethodOptions||options=="High,Medium,Low"){
         unsigned index=0;
-        if(NorthlightQuality::number(value,index)){
+        const bool valid=options==AoMethodOptions?NorthlightQuality::aoNumber(value,index):NorthlightQuality::aoQualityNumber(value,index);
+        if(valid){
             std::istringstream input(options);std::string name;
             while(std::getline(input,name,','))if(index--==0)return name;
         }
@@ -221,7 +223,10 @@ inline std::vector<Field> schema(const Documents& docs,const Documents& initial,
         f.saved=std::to_string(k.get(saved.quality));f.active=std::to_string(k.get(active.quality));f.factory=std::to_string(k.get(defaults.quality));f.apply=liveQuality(k.name)?ApplyMode::FrameBoundary:ApplyMode::Restart;
         f.variesByPreset=k.preset[0]!=k.preset[1]||k.preset[1]!=k.preset[2];
         f.options=std::to_string(k.get(legacyQuality))+","+std::to_string(k.preset[1])+","+std::to_string(k.preset[2]);f.inherited=std::to_string(saved.quality.preset==NorthlightQuality::Preset::Quality?k.get(legacyQuality):k.preset[unsigned(saved.quality.preset)]);
-        if(f.key=="AOMethod"){const char* names[]={"SSAO","HDAO","HBAOPlus","GTAO","ASSAO","VBAO"};f.kind="enum";f.saved=names[saved.quality.aoMethod<6?saved.quality.aoMethod:0];f.active=names[active.quality.aoMethod<6?active.quality.aoMethod:0];f.factory=names[defaults.quality.aoMethod<6?defaults.quality.aoMethod:0];f.options="SSAO,HDAO,HBAOPlus,GTAO,ASSAO,VBAO";}
+        if(f.key=="AOMethod"){
+            f.kind="enum";f.options=AoMethodOptions;
+            f.factory=canonicalOption(f.factory,f.options); // add() normalizes saved, active and overrides.
+        }
         if(f.key=="CelestialStyle"){f.kind="enum";f.saved=NorthlightQuality::celestialStyleName(saved.quality.celestialStyle);f.active=NorthlightQuality::celestialStyleName(active.quality.celestialStyle);f.factory=f.inherited="Default";f.options="Default,Forever";}
         if(f.key=="AOQuality"){f.kind="enum";f.saved=NorthlightQuality::aoQualityName(saved.quality.aoQuality);f.active=NorthlightQuality::aoQualityName(active.quality.aoQuality);f.factory=NorthlightQuality::aoQualityName(defaults.quality.aoQuality);f.options="High,Medium,Low";}
         if(f.key=="AOMethod"||f.key=="AOQuality"){

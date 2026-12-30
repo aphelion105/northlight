@@ -1,6 +1,6 @@
 # Northlight changelog
 
-[Downloads](https://github.com/aphelion105/northlight/releases) · [0.4.1](#041--tideglass-020-2026-11-29) · [0.3.218 series](#maintenance-releases)
+[Downloads](https://github.com/aphelion105/northlight/releases) · [Unreleased](#unreleased) · [0.4.1](#041--tideglass-020-2026-11-29) · [0.3.218 series](#maintenance-releases)
 
 `[A]` Added · `[F]` Fixed · `[C]` Changed · `[R]` Removed · `[P]` Performance · `[!]` Action needed
 
@@ -14,6 +14,12 @@ Link separate release notes only for details that need more space.
 Keep published anchors intact. The 0.4.1 commit history is a one-time snapshot. -->
 
 <a name="unreleased"></a>
+
+## Unreleased
+
+- [A] **Moving shorelines.** Waves roll up gently sloping beaches, retreat into shallow water and leave a band of wet sand that gradually dries. This works with Tideglass on D3D9 (x86 and x64), D3D11 and both Vulkan renderers. Set `ShoreWaves=0` under `[Water]` in `water.ini` to turn off the beach effect. Thanks to [chompDev](https://github.com/aphelion105/northlight/pull/169) for the original Vulkan implementation.
+- [A] **Visibility bitmask ambient occlusion.** Choose `VBAO` (`AOMethod=5`) on D3D11 or the stock Vulkan layer. The menu displays the method name even when your settings file uses a number. Existing presets keep their previous methods.
+
 <a name="041--tideglass-020-2026-11-29"></a>
 <a name="original-041-release"></a>
 

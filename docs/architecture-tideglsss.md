@@ -55,6 +55,20 @@ of each new revision. D3D9 x64 and the layer match moving actor roots to
 nearby liquid surfaces with `Contacts::sampleWindow`. D3D11 detects crossings
 in the depth buffer. The x86 core samples the client directly.
 
+The [shoreline model](../src/water/tideglass_shore_swash.hlsli) uses the same wave phase for the
+retreating water, thin sheet, foam and drying sand. The fine shore map retains its two distance
+channels. The other two channels carry distance from ordinary water and the local water height.
+A negative distance invalidates the sample. The [ground worker](../src/water/tideglass_ground_field.h)
+rejects conflicting water levels and blocks indoor liquids. Native Vulkan prepares its field on
+the GPU. The x86 core derives the same inputs from its ground queries.
+
+The stock Vulkan layer integrates retreat into the water shader and uses separate coverage for
+contact shadows. D3D9, D3D11 and Native Vulkan blend the shared result over the current surface,
+preserving depth and destination alpha. D3D11 compares a depth-only terrain replay with opaque
+depth for each sample. Native Vulkan checks the terrain receiver in the stencil attachment. The
+D3D9 host supplies foreground masks and retains support for older frame layouts. Missing inputs
+leave the regular water pass intact. See the [integration notes](plans/vulkan-realistic-shoreline.md).
+
 The x64 proxy and Vulkan layer share the
 [rain packet decoder](../src/water/tideglass_rain_packets.h). It validates
 the client triangles, retains their world positions and times until the

@@ -888,8 +888,10 @@ bool updateTexture(api::device *d,const api::subresource_data &data,api::resourc
 }
 bool clearTarget(api::command_list *cmd,api::resource_view view,const float *,uint32_t,const api::rect *) {
     if (auto *s=cmd->get_device()->get_private_data<Device>(); s &&
-        view.handle==reinterpret_cast<uintptr_t>(s->receiverNormals.frameColor) &&
-        reinterpret_cast<ID3D11DeviceContext *>(cmd->get_native())->GetType()==D3D11_DEVICE_CONTEXT_IMMEDIATE) s->receiverNormals.frame();
+        reinterpret_cast<ID3D11DeviceContext *>(cmd->get_native())->GetType()==D3D11_DEVICE_CONTEXT_IMMEDIATE) {
+        if (view.handle==reinterpret_cast<uintptr_t>(s->receiverNormals.frameColor)) s->receiverNormals.frame();
+        if (s->water && view.handle==reinterpret_cast<uintptr_t>(s->water->shoreline.frameColor)) s->water->shoreline.frame();
+    }
     if (auto *s=cmd->get_device()->get_private_data<Device>(); s && s->prelit.active &&
         reinterpret_cast<ID3D11DeviceContext *>(cmd->get_native())->GetType()==D3D11_DEVICE_CONTEXT_IMMEDIATE &&
         view.handle==reinterpret_cast<uintptr_t>(s->frame.color.Get())) s->prelit.invalidate();
@@ -897,8 +899,10 @@ bool clearTarget(api::command_list *cmd,api::resource_view view,const float *,ui
 }
 bool clearReceiverDepth(api::command_list *cmd,api::resource_view dsv,const float *depth,const uint8_t *,uint32_t,const api::rect *) {
     if (auto *s=cmd->get_device()->get_private_data<Device>(); depth && s &&
-        dsv.handle==reinterpret_cast<uintptr_t>(s->receiverNormals.frameDepth) &&
-        reinterpret_cast<ID3D11DeviceContext *>(cmd->get_native())->GetType()==D3D11_DEVICE_CONTEXT_IMMEDIATE) s->receiverNormals.frame();
+        reinterpret_cast<ID3D11DeviceContext *>(cmd->get_native())->GetType()==D3D11_DEVICE_CONTEXT_IMMEDIATE) {
+        if (dsv.handle==reinterpret_cast<uintptr_t>(s->receiverNormals.frameDepth)) s->receiverNormals.frame();
+        if (s->water && dsv.handle==reinterpret_cast<uintptr_t>(s->water->shoreline.frameDepth)) s->water->shoreline.frame();
+    }
     if (auto *s=cmd->get_device()->get_private_data<Device>(); depth && s && s->prelit.active &&
         reinterpret_cast<ID3D11DeviceContext *>(cmd->get_native())->GetType()==D3D11_DEVICE_CONTEXT_IMMEDIATE &&
         dsv.handle==reinterpret_cast<uintptr_t>(s->frame.depth.Get())) s->prelit.invalidate();
@@ -1528,7 +1532,7 @@ void finishSurface(Device *s) {
     frame.waterFinished=true;
     frame.magmaWritesDepth=false;
 }
-void apply(Device &s) {
+void apply(Device &s,bool waterFollows=false) {
     if (!s.frame.color || s.frame.done) return;
     s.frame.done=true;
     const bool preserveNames=s.names && s.names->snapshot(s.device.Get(),s.context.Get(),s.frame.color.Get(),s.frame.depth.Get());
@@ -1620,7 +1624,7 @@ void apply(Device &s) {
             !frame.authoredFog.valid && s.sky && s.sky->map==frame.scene.map && s.sky->lighting.skyValid
                 ?s.sky->lighting.sky.color:nullptr,
             s.weather?NorthlightWeatherEffects::derive(weather,1,s.weather->rainFog).discGain():1.f,
-            s.probes?s.probes->sceneFor(frame.scene.map):nullptr)) {
+            s.probes?s.probes->sceneFor(frame.scene.map):nullptr,waterFollows)) {
         s.capture.save(s.device.Get(),s.context.Get(),frame.color.Get(),"puddles.frame");
         if (!s.reportedPuddles) {
             s.reportedPuddles=true;
@@ -2500,7 +2504,7 @@ bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
                 return false;
             }
         }
-        apply(*s);
+        apply(*s,liquid==LiquidSurface::Water);
         frame.magmaWritesDepth=false;
         if (s->water && frame.worldRendered && frame.camera && frame.hasSky && !s->settings.debug) {
             FamilyPass timing(s->contact.costs.get(),CostFamily::Tideglass,"Liquid capture");
@@ -2609,6 +2613,11 @@ bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
                              s->receiver!=ReceiverKind::Ordinary)) ||
             (s->vertex==Shader::Terrain && !frame.terrain)) observeWorld(*s);
         else if (s->pixel==Shader::Boundary) apply(*s);
+        if (!frame.done && s->vertex==Shader::Terrain && frame.camera && frame.hasScene && !s->settings.debug &&
+            s->water && s->water->wantsShore()) {
+            FamilyPass timing(s->contact.costs.get(),CostFamily::Tideglass,"Shoreline terrain");
+            s->water->shoreline.record(s->device.Get(),s->context.Get(),call,frame.color.Get(),frame.depth.Get(),frame.world);
+        }
     }
     if (s->questMarkers && (s->spellGeometry || s->vertex==Shader::Model) && frame.camera && frame.color && frame.depth &&
         frame.hasScene && !s->settings.debug && s->particleQueries.empty()) {
@@ -2974,6 +2983,7 @@ void present(api::command_queue *,api::swapchain *chain,const api::rect *,const 
         s->prelit.frame();
         if (s->names) s->names->labels.frame();
         s->receiverNormals.frame();
+        if (s->water) s->water->shoreline.frame();
         s->contact.targets.fogHistory.endFrame();
         if (!s->frame.checkedScene) s->outdoorLightHistory={};
         s->frame={};

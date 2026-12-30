@@ -39,7 +39,9 @@ host = (vk / 'effect_host.inl').read_text(encoding='utf-8')
     section(host, 'bool hostCreateRegs(', '// Under hostLock.'),
     section(host, 'bool hostImage(', '// The world pass'),
     section(host, 'HostFrame* hostFrame(', '// A target of the device'),
-    section(host, 'VkRenderPass hostRenderPass(', 'bool hostImage('),
+    section(host, 'bool hostAllocationFailed(', 'bool hostImage('),
+    section((vk / 'vk_layer_northlight.cpp').read_text(encoding='utf-8'),
+            'VkRenderPass opaqueDepthRestorePass(', 'const HostTarget* restoreOpaqueDepth('),
     section(host, 'VkFramebuffer hostFramebuffer(', '// A descriptor set of the frame'),
     section(host, 'struct HostDrawState {', '// A command buffer may be reset'),
 ]), encoding='utf-8')

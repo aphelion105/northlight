@@ -19,6 +19,7 @@
 #include "TideglassCausticBounce.h"
 #include "d3d11_water_mirror.h"
 #include "d3d11_water_program.h"
+#include "d3d11_shoreline.h"
 #include "d3d11_water_contacts.h"
 #include "d3d11_water_refraction.h"
 #include "d3d11_water_waves.h"
@@ -47,6 +48,14 @@ struct LiquidTargets {
         ctx->OMSetRenderTargets(0,nullptr,nullptr);
         ctx->CopyResource(haloSamples.texture.Get(),source.Get());
         return true;
+    }
+    // Refraction needs the raw opaque scene. Keep the fogged pre-liquid colour
+    // in before for exposed sand. The MSAA world composite has finished using processed.
+    ID3D11ShaderResourceView *refractionSource(ID3D11DeviceContext *ctx,const Targets &world,bool hostFog) const {
+        if (!hostFog) return before.srv.Get();
+        if (samples.Count==1) return world.preFogWater.srv.Get();
+        ctx->ResolveSubresource(world.processed.texture.Get(),0,world.originalSamples.texture.Get(),0,format);
+        return world.processed.srv.Get();
     }
     bool prepareFog(ID3D11Device *d,bool spatial) {
         const auto half=DXGI_FORMAT_R16G16B16A16_FLOAT;
@@ -143,6 +152,15 @@ struct Water {
     WaterStyles styles;
     bool regionalStyle=false;
     WaterGround ground,farGround;
+    Shoreline shoreline;
+    bool wantsShore() const {
+        const auto &cfg=settings.Get();
+        if (!lastWaterDraw || !shoreline.over || !ground.shoreCurrent || !cfg.enable || !cfg.surface ||
+            cfg.shoreWaves<=0 || submerged() || cfg.reflectionView || cfg.reflectionDebug ||
+            cfg.refractionDebug || cfg.seabedDebug) return false;
+        const float strength=ConfigFile::WaterStyle(cfg).waveStrength;
+        return strength>1.e-4f && ground.shoreMinDepth<=.4f+.4f*std::max(1.f,strength);
+    }
     WaterContacts contacts;
     WaterSplashes splashes;
     bool reportedSplash=false;
@@ -167,6 +185,7 @@ struct Water {
         settings.Load(config);
         contacts.init(device);
         splashes.init(device);
+        shoreline.init(device);
         refraction.init(device);
         underside.init(device);
         mirrorShore.init(device,bytes_WaterMirrorShore);
@@ -280,6 +299,7 @@ struct Water {
         }
         if (!matches || !targets.prepare(dev,renderer.targets)) return false;
         if (material==LiquidSurface::Water && !submerged()) renderer.waterFogRequested=true;
+        if (first) shoreline.captured=material==LiquidSurface::Water && shoreline.matches(color,worldDepth);
         ComPtr<ID3D11PixelShader> ps; ctx->PSGetShader(&ps,nullptr,nullptr);
         ComPtr<ID3D11BlendState> blend;
         float factor[4]; UINT mask; ctx->OMGetBlendState(&blend,factor,&mask);
@@ -395,7 +415,8 @@ struct Water {
             c[16+i][j]=world[3+j][i]; c[19][j]-=world[6][i]*c[16+i][j];
         }
         c[19][3]=1;
-        const float time=cfg.testSeconds>=0?cfg.testSeconds:float((GetTickCount64()-startedAt)%3600000)*.001f;
+        const float time=shoreline.seconds>=0?shoreline.seconds:
+            cfg.testSeconds>=0?cfg.testSeconds:float((GetTickCount64()-startedAt)%3600000)*.001f;
         const float rain=cfg.testRain>=0?cfg.testRain:(weather.kind==NorthlightWeather::Kind::Rain?weather.intensity:0.f);
         const float storm=std::clamp(NorthlightWeather::stormWeight(weather,true),0.f,1.f);
         NorthlightWmoContext::rgb(sky.packedDirect,c[12]);NorthlightWmoContext::rgb(sky.packedAmbient,c[13]);
@@ -496,10 +517,7 @@ struct Water {
             ctx->RSSetViewports(1,&vp);
         }
         auto *waterDepth=targets.coverage.srv.Get(); const bool ms=targets.samples.Count>1;
-        if (hostFog) {
-            if (ms) ctx->ResolveSubresource(targets.before.texture.Get(),0,renderer.targets.originalSamples.texture.Get(),0,targets.format);
-            else ctx->CopyResource(targets.before.texture.Get(),renderer.targets.preFogWater.texture.Get());
-        }
+        auto *refractionScene=targets.refractionSource(ctx,renderer.targets,hostFog);
         if (ms && hasSurface) {
             ctx->OMSetRenderTargets(1,targets.nearest.rtv.GetAddressOf(),nullptr); ctx->PSSetShader(renderer.msDepth.Get(),nullptr,0);
             ctx->PSSetShaderResources(0,1,&waterDepth); ctx->Draw(3,0);
@@ -518,7 +536,7 @@ struct Water {
         samplers[7]=samplers[8]=renderer.linear.Get();
         ctx->PSSetSamplers(0,16,samplers);
         ID3D11ShaderResourceView *inputs[29]={waterDepth,ms?renderer.targets.resolved.srv.Get():renderer.targets.depth.srv.Get(),
-                                             targets.before.srv.Get(),targets.after.srv.Get()};
+                                             refractionScene,targets.after.srv.Get()};
         inputs[16]=transport.boatCount?path.srv.Get():nullptr;
         if (groundReady) {inputs[7]=ground.bed.srv.Get();inputs[8]=ground.shore.srv.Get();}
         if (farReady) {inputs[25]=farGround.bed.srv.Get();ctx->PSSetSamplers(4,1,renderer.linear.GetAddressOf());}
@@ -562,7 +580,7 @@ struct Water {
                 ctx->UpdateSubresource(renderer.constants.Get(),0,nullptr,c,0,0);
                 inputs[2]=targets.after.srv.Get(); // Observe the visible sky while refraction keeps its pre-fog scene.
                 skyMemory.bind(ctx,inputs); ctx->Draw(3,0);
-                inputs[2]=targets.before.srv.Get();
+                inputs[2]=refractionScene;
                 std::copy_n(mirrorGrid,4,c[46]);
                 skyRead=next; c[45][3]=0; inputs[5]=target.srv.Get();
                 auto &extended=skyHistory[1-next];
@@ -751,6 +769,23 @@ struct Water {
             ctx->OMSetRenderTargets(1,&color,nullptr);
             ID3D11ShaderResourceView *coverage[]={hostFog?targets.after.srv.Get():targets.shaded.srv.Get(),targets.coverage.srv.Get(),renderer.targets.depth.srv.Get()};
             ctx->PSSetShaderResources(2,3,coverage); ctx->PSSetShader(samples.Get(),nullptr,0); ctx->Draw(3,0);
+        }
+        if (!under && regular && hasSurface && shadeBase && groundReady && shoreline.captured &&
+            shoreline.frameColor==color && wantsShore()) {
+            timing.next(CostFamily::Tideglass,"Shoreline");
+            // Fog, regional slime and the MSAA resolve all borrow the surface constant buffer and slots.
+            surfaceStyle(style,false,true);
+            NorthlightTideglass::groundFieldRows(c,ground.origin);
+            c[255][3]=float(shoreline.dryDrawn);
+            ctx->UpdateSubresource(renderer.constants.Get(),0,nullptr,c,0,0);
+            ctx->PSSetConstantBuffers(0,1,renderer.constants.GetAddressOf());
+            ctx->PSSetSamplers(0,16,samplers);
+            ctx->RSSetViewports(1,&vp);
+            inputs[2]=targets.before.srv.Get();
+            shoreline.draw(ctx,color,shoreline.terrainDepth.srv.Get(),targets.coverage.srv.Get(),
+                           renderer.targets.depth.srv.Get(),inputs,ms);
+            shoreline.dryDrawn=true;
+            shoreline.seconds=time;
         }
         if (lavaHalo && (!ms || targets.captureHaloSamples(dev,ctx,color))) {
             timing.next(CostFamily::Tideglass,"Magma glow");

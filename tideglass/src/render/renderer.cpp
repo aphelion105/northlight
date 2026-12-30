@@ -1,6 +1,7 @@
 // Shaders, shared targets and the frame itself: the snapshot before liquid, the water composite and the release paths.
 // The other parts of Renderer are in renderer_*.cpp and lava_resources.cpp.
 #include "render/renderer_internal.h"
+#include "host_api.h"
 #include "render/underwater_lighting.h"
 #include "ps_ao.h"
 #include "ps_ao_blur.h"
@@ -51,6 +52,7 @@
 #include "ps_water.h"
 #include "ps_water_fine.h"
 #include "ps_water_lamps.h"
+#include "ps_shore_swash.h"
 #include "ps_water_moments.h"
 #include "ps_water_moments_fine.h"
 #include "ps_surface_detail_moments.h"
@@ -75,6 +77,7 @@ bool Renderer::EnsurePixelShader(IDirect3DDevice9* dev, IDirect3DPixelShader9*& 
         {&m_probePs, &p_ps_probe},
         {&m_waterPs, &p_ps_water},
         {&m_waterLampPs, &p_ps_water_lamps},
+        {&m_shoreSwashPs, &p_ps_shore_swash},
         {&m_waterFinePs, &p_ps_water_fine},
         {&m_fxaaPs, &p_ps_fxaa},
         {&m_levelPs, &p_ps_level},
@@ -376,6 +379,7 @@ bool Renderer::SnapshotBeforeLiquid(IDirect3DDevice9* dev, IDirect3DTexture9* de
 {
     m_snapshotValid = false;
     m_sceneValid = false;
+    m_snapshotPuddles = m_groundEffects.puddles;
     D3DSURFACE_DESC desc = {};
     if (FAILED(boundDepth->GetDesc(&desc)) || !EnsureSnapshotTarget(dev, desc.Width, desc.Height))
         return false;
@@ -678,6 +682,13 @@ bool Renderer::CompositeWater(IDirect3DDevice9* dev, IDirect3DTexture9* depthTex
         if(shaded && cfg.fineHighlights && cfg.specular>0 && in.lamps.positions[0][3]>0 &&
            !cfg.reflectionView && !cfg.refractionDebug && !cfg.seabedDebug && !cfg.reflectionDebug)
             shaded=DrawLampGlints(dev,in);
+        // The shader accepts a 0.1-yard terrain mismatch. Skip wholly deep maps
+        // only when no valid corner can be within its conservative height band.
+        const float waves=constants[WATER_SLOT_cWaterTimeWavesFoamClarity-kFrameConstants][1];
+        if(shaded && in.ground && !in.cameraInWater && !in.cameraInSlime && cfg.shoreWaves>0 &&
+           waves>1.e-4f && m_shoreMinDepth<=.11f+.4f*std::max(1.f,waves) &&
+           !cfg.reflectionView && !cfg.refractionDebug && !cfg.seabedDebug && !cfg.reflectionDebug)
+            shaded=DrawShoreSwash(dev,in,depthScope.original,exported);
         TimeEnd(GpuTimer::WaterComposite);
         if(captured)reflection::CapturePassOutputs(dev,capture,"output",ActiveCaptureBurst());
         ok=bound&&shaded;
@@ -685,6 +696,43 @@ bool Renderer::CompositeWater(IDirect3DDevice9* dev, IDirect3DTexture9* depthTex
         if(!ok)Skip(bound?"water surface draw failed":"water surface bindings failed");
     }
     return finish(ok);
+}
+
+// Reuse the paired terrain/water depths, scene colours, sky and fine ground
+// from the surface draw. Keep the foreground stencil and never write alpha.
+bool Renderer::DrawShoreSwash(IDirect3DDevice9* dev,const FrameInputs& in,IDirect3DTexture9* beforeDepth,bool exported)
+{
+    if(FAILED(BindPixelShader(dev,m_shoreSwashPs)))return true;
+    const WaterHostShoreMasks empty{};
+    const auto& masks=in.shoreMasks?*in.shoreMasks:empty;
+    const float flags[]={float(masks.actors!=nullptr),masks.effects?(masks.emission?2.f:1.f):0.f,
+                         float(masks.rainMask!=nullptr),in.shoreMasks?(m_snapshotPuddles!=m_groundEffects.puddles?2.f:1.f):0.f};
+    // A disabled ripple simulation has no current origin.
+    const auto* origin=in.ground->Origin();
+    const float area[]={origin[0],origin[1],1.f/GroundMap::kArea,0.f};
+    if(!BindPointTexture(dev,12,masks.actors) || !BindPointTexture(dev,13,beforeDepth) ||
+       !BindPointTexture(dev,14,masks.effects) || !BindPointTexture(dev,15,masks.rainMask) ||
+       FAILED(dev->SetPixelShaderConstantF(kRippleAreaRegister,area,1)) ||
+       FAILED(dev->SetPixelShaderConstantF(91,flags,1)) ||
+       FAILED(dev->SetRenderState(D3DRS_ALPHABLENDENABLE,TRUE)) ||
+       FAILED(dev->SetRenderState(D3DRS_BLENDOP,D3DBLENDOP_ADD)) ||
+       FAILED(dev->SetRenderState(D3DRS_SRCBLEND,D3DBLEND_ONE)) ||
+       FAILED(dev->SetRenderState(D3DRS_DESTBLEND,D3DBLEND_INVSRCALPHA)))return true;
+    if(exported){
+        // Keep the diffuse transmission consistent with the final colour.
+        D3DCAPS9 caps{};
+        IDirect3DSurface9* target=nullptr;
+        const bool bound=SUCCEEDED(dev->GetDeviceCaps(&caps)) &&
+            (caps.PrimitiveMiscCaps&D3DPMISCCAPS_MRTPOSTPIXELSHADERBLENDING) &&
+            SUCCEEDED(m_diffuseWater->GetSurfaceLevel(0,&target)) &&
+            SUCCEEDED(dev->SetRenderState(D3DRS_COLORWRITEENABLE1,kColorOnly)) &&
+            SUCCEEDED(dev->SetRenderTarget(1,target));
+        SafeRelease(target);
+        if(!bound)return true;
+    }
+    const bool drawn=SUCCEEDED(DrawScreenTriangle(dev));
+    if(exported && FAILED(dev->SetRenderTarget(1,nullptr)))return false;
+    return drawn;
 }
 
 bool Renderer::DrawLampGlints(IDirect3DDevice9* dev,const FrameInputs& in)
@@ -982,6 +1030,7 @@ void Renderer::ReleaseAll()
     SafeRelease(m_probePs);
     SafeRelease(m_waterPs);
     SafeRelease(m_waterLampPs);
+    SafeRelease(m_shoreSwashPs);
     SafeRelease(m_waterFinePs);
     SafeRelease(m_waterMomentsPs);
     SafeRelease(m_waterMomentsFinePs);
@@ -999,6 +1048,8 @@ void Renderer::ReleaseAll()
     SafeRelease(m_waterBed);
     m_waterBedSource = 0;
     SafeRelease(m_shore);
+    m_shoreRGBA = false;
+    m_shoreMinDepth = 1e9f;
     SafeRelease(m_farGround);
     m_farGroundSource = 0;
     m_farGroundRevision = 0;

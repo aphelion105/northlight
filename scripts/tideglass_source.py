@@ -18,6 +18,13 @@ def verify(root=ROOT):
         path = root / name
         if not path.resolve().is_relative_to(root.resolve()) or hashlib.sha256(path.read_bytes()).hexdigest() != digest:
             raise ValueError('Tideglass export differs: ' + name)
+    # The SM3 shoreline shader shares its model with SM5 and SPIR-V. A change
+    # to that include must invalidate the checked-in D3D9 binary as well.
+    for shader in manifest.get('shaders', {}).values():
+        for name, digest in shader.get('shared_inputs', {}).items():
+            path = root.parent / name
+            if not path.resolve().is_relative_to(root.parent.resolve()) or hashlib.sha256(path.read_bytes()).hexdigest() != digest:
+                raise ValueError('Tideglass shared shader input differs: ' + name)
     return manifest
 
 

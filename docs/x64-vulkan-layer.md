@@ -187,7 +187,7 @@ Working:
 - **Contact AO.** D3D9's contact AO renders correctly (mode 3). It darkens
   creases, step edges and the ground under characters and props.
 - **AO methods.** In `northlight-quality.ini`, use `AOMethod = 0` for Contact, `1` for HDAO,
-  `2` for HBAO+, `3` for GTAO or `4` for ASSAO. All kernels use the
+  `2` for HBAO+, `3` for GTAO, `4` for ASSAO or `5` for VBAO. All kernels use the
   same masks, depth-aware filter and composite. `AOQuality` selects
   High (0), Medium (1) or Low (2). High HBAO+ and GTAO can correct silhouettes
   for skinned models with matching scene depth. Compatible stock shaders

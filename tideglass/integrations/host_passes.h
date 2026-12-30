@@ -74,18 +74,25 @@ public:
     }
     bool AfterLiquid(const WaterHostResources& resources, bool drewWater, uint32_t stencilBit = 0,
                      water::SurfaceFog fog = {}, IDirect3DTexture9* opaqueDepth = nullptr,
-                     IDirect3DTexture9** diffuse = nullptr, const WaterHostCausticResources* shadows = nullptr)
+                     IDirect3DTexture9** diffuse = nullptr, const WaterHostCausticResources* shadows = nullptr,
+                     const WaterHostShoreMasks* masks = nullptr)
     {
         if (!m_liquid) return false;
         m_liquid = false;
         if (diffuse) *diffuse = nullptr;
-        WaterHostShadowedSurface receiver{{{{resources, fog}, opaqueDepth}, diffuse}, shadows};
+        WaterHostShoreSurface shore{};
+        auto& receiver = shore.receiver;
+        receiver = {{{{resources, fog}, opaqueDepth}, diffuse}, shadows};
         auto& lighting = receiver.lighting;
         auto& input = lighting.surface;
         auto& base = input.terrain.base;
-        if (m_liquidAPI && m_liquidAPI->abi >= 13 && opaqueDepth && resources.nativeWater)
+        if (m_liquidAPI && m_liquidAPI->abi >= 13 && opaqueDepth && resources.nativeWater) {
             base.size = shadows ? sizeof(receiver) : m_liquidAPI->abi >= 14 && diffuse ? sizeof(lighting) : sizeof(input);
-        else if (m_liquidAPI && m_liquidAPI->abi >= 12 && fog.valid())
+            if (masks && Draw(WaterHostHasShoreMasks, {sizeof(WaterHostResources), nullptr, nullptr})) {
+                shore.masks = *masks;
+                base.size = sizeof(shore);
+            }
+        } else if (m_liquidAPI && m_liquidAPI->abi >= 12 && fog.valid())
             base.size = sizeof(input.terrain);
         if(drewWater && stencilBit && Current() && m_liquidAPI && m_liquidAPI->abi>=10)
             return m_liquidAPI->composite_masked_water(m_context,m_stamp,&base,stencilBit);

@@ -62,7 +62,7 @@ public:
         if(!tiles.window.cells)return;
         float camera[3]{};
         auto key=Field::keyAt(map,eye,tiles.window,world.tideglassTerrain(camera));
-        field.update(key,{false,true,true,true},nullptr,[&](Field::Data& data){
+        field.update(key,{false,true,true,true,true},nullptr,[&](Field::Data& data){
             if(!data.liquid||data.shore.empty()||data.rawLiquid.empty())return false;
             resident=std::move(data);revision=nextRevision.fetch_add(1);return true;
         });
@@ -72,6 +72,7 @@ public:
             std::copy_n(resident.origin,2,g.origin);
             g.bed=resident.bed.data();g.shore=resident.shore.data();g.liquid=resident.rawLiquid.data();
             out.nonWater=resident.nonWater.empty()?nullptr:resident.nonWater.data();
+            out.swash=field.coversShore(key)&&!resident.swash.empty()?resident.swash.data():nullptr;
         }
         world.tideglassRoots(roots);
         contacts.sampleWindow(roots.data(),roots.size()/3,eye,unsigned(now),tiles.window);

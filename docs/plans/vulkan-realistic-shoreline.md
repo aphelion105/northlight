@@ -1,6 +1,21 @@
-# Vulkan Tideglass Realistic Shoreline Plan (Wet-Side Edge + Dry-Beach Swash & Wet Sand)
+# Tideglass moving shorelines
 
-## Goal
+## Cross-renderer integration, December 30, 2026
+
+[The original Vulkan layer change](https://github.com/aphelion105/northlight/pull/169) supplied the wet edge, the dry sheet and the fixed-time GPU scenes. This integration retains its commits and extends the effect to all five renderer configurations. It follows the published [0.4.1 release](https://github.com/aphelion105/northlight/releases/tag/v0.4.1).
+
+| Renderer | Implementation | Regression coverage |
+| --- | --- | --- |
+| D3D9 x86 and x64 | Cooperative core, bounded field and RGB blend after liquid lighting. Optional frame data keeps older host layouts valid. | `test_tideglass_puddles_gpu.py` runs the built core on D3D9, DXVK and DXVK 2, including startup and ABI checks. |
+| D3D11 | Replay opaque terrain into a private depth target only near a valid shore. Compare final depth per sample before blending. | `d3d11_contact_gpu --shoreline` checks the field and the 1× and 4× MSAA paths. |
+| Vulkan layer | Match terrain, actor and effect masks to the current viewport. Prepare both passes before drawing. Use the same time for water, contact shadows, dry sand and puddles. | `test_vklayer_gpu_water.py` covers the crest, ebb, drain, wet/dry join, blocked terrain, feet, low docks, fog, rain, indoor pools and setup failure. |
+| Native Vulkan | Build the field on the GPU. Use the terrain stencil and matching depth for the two liquid routes. | `test_linked_frame_contract.py` checks recording, fallback, wrapped receivers and the once-per-frame dry pass. `test_vulkan_native_water_gpu.py` exercises the production shader in 19 shoreline scenes. The linked client was built against engine `dc9d0a52`. |
+
+The [shared shader](../../src/water/tideglass_shore_swash.hlsli) and [field builder](../../src/water/tideglass_shore_field.h) now live outside the Vulkan layer. The D3D9 shader has its own generated binary and dependency hashes. `ShoreWaves=0` or `WaveStrength=0` disables the new effect. The historical Vulkan-only constraint and original checklist below describe the first implementation. The cross-renderer checks above replace the requirement to leave the D3D binaries byte-identical.
+
+The integration checks use isolated scenes on a GeForce RTX 4090. A live tour of beaches, canals and wading characters is still a separate visual check. The original checklist records the contributor's status.
+
+## Original Vulkan goal
 Replace the static water-to-beach intersection line in the Vulkan Tideglass pipeline (`src/vklayer/`) with a continuously animated shoreline that:
 1. **Ebbs inward** past WoW's static waterline during wave troughs (Part 1 — wet side, inside `water_ps.hlsl`).
 2. **Surges onto dry beach terrain** during wave crests and leaves a **dark, glossy wet-sand band** that slowly drains (Part 2 — dry side, new Vulkan screen-space pass).
@@ -191,6 +206,6 @@ Per `.agents/docs/testing-rules.md` and `AGENTS.md`:
   - *Done when* the shared per-frame shoreline gate enables both halves together and `python scripts/run_tests.py --agent --discard-passed test_vklayer_gpu_water.py` passes all fixed-time shoreline cases (crest/trough/drain/join continuity, 0.1 yd low dock, both caustic paths with shadows on/off, empty beach with rain off, protected actors/shallow feet, non-water liquids, flat inland terrain, invalid masks/ground, underwater view, failed surface setup, missing replay, AO contact shadow across the static line, rain+puddles toggle, and sloping river).
   - *Commit* `Enable Vulkan realistic shoreline and add GPU regression tests`
 
-- [x] **2.4 Run full test suite, D3D verification, and live-client visual checks/tuning** — Execution Order step 4; Testing & Verification Plan (items 1–3)
+- [x] **2.4 Run full test suite, D3D verification, and live-client visual checks/tuning** (original contributor checklist) — Execution Order step 4; Testing & Verification Plan (items 1–3)
   - *Done when* `python scripts/run_tests.py --agent --discard-passed`, D3D9/D3D11 builds and hash checks, and live-client visual checks (gentle beaches, steep cliffs, wading actors/docks/rocks, indoor pools/canals, rain+puddles, distant fog, zero new Vulkan validation errors) pass with any needed constant tuning (`maxRunup`, `retreat`, `kWetSandDarken`, `slope` cutoff) applied.
   - *Commit* `Tune Vulkan shoreline constants and verify live client beaches`

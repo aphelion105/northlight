@@ -21,7 +21,7 @@ struct GroundPuddles {
     bool draw(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &contact,Water &water,
               ID3D11RenderTargetView *color,ID3D11DepthStencilView *depth,const float (*world)[4],
               const NorthlightWmoContext::Lighting &sky,const float (*skyPalette)[3],float lightTransmission,
-              const std::shared_ptr<const NorthlightGI::BVH> &terrain) {
+              const std::shared_ptr<const NorthlightGI::BVH> &terrain,bool waterFollows=false) {
         if (!attempted) {attempted=true;program.init(dev,bytes_TideglassPuddles);}
         if (!program.shader) return false;
         FamilyPass timing(contact.costs.get(),CostFamily::Tideglass,"Terrain puddles");
@@ -54,6 +54,15 @@ struct GroundPuddles {
         std::copy_n(light.colour,3,c[20]);c[21][3]=farZ;
         c[42][0]=wetness.value();c[42][1]=wetness.rain();c[42][2]=cfg.puddles;c[42][3]=cfg.rainRingStrength;
         std::copy_n(c[26],3,c[43]);c[43][3]=GroundMap::kCellSize;
+        // Keep the puddle grid in c43. A camera move can put the fine shore grid at a different origin.
+        const bool shore=waterFollows && water.wantsShore() && water.shoreline.matches(color,depth) &&
+            water.ground.field.coversShore(WaterGround::Field::keyAt(water.map,world[6],water.liquids.window,terrain));
+        if (shore) {
+            NorthlightTideglass::groundFieldRows(c,water.ground.origin);
+            water.shoreline.seconds=c[9][0];
+            c[9][1]=ConfigFile::WaterStyle(cfg).waveStrength;
+        }
+        const bool regional=shore && water.regionalStyle && water.styles.bind(dev,ctx,water.liquids.window,c);
         auto *skyMemory=water.skyRead>=0?water.skyHistory[water.skyRead].srv.Get():nullptr;
         c[45][3]=skyMemory?0.f:-1.f;
         if (cfg.waterAtmosphere && skyPalette) {
@@ -88,7 +97,12 @@ struct GroundPuddles {
         for (UINT slot:{2u,7u,9u}) ctx->PSSetSamplers(slot,1,contact.linear.GetAddressOf());
         auto *output=ms?targets.processed.rtv.Get():color;
         ctx->OMSetRenderTargets(1,&output,nullptr);ctx->OMSetBlendState(water.rgb.Get(),nullptr,~0u);
-        program.bind(ctx,inputs);ctx->Draw(3,0);
+        if (shore) {
+            inputs[6]=water.ground.bed.srv.Get();inputs[8]=water.ground.shore.srv.Get();
+            if (regional) inputs[28]=water.styles.regions.srv.Get();
+            for (UINT slot:{6u,8u}) ctx->PSSetSamplers(slot,1,contact.linear.GetAddressOf());
+        }
+        (shore?water.shoreline.puddles:program).bind(ctx,inputs);ctx->Draw(3,0);
         if (ms) {
             ctx->OMSetRenderTargets(1,&color,nullptr);
             ID3D11ShaderResourceView *samples[]={targets.originalSamples.srv.Get(),targets.processed.srv.Get()};

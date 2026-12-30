@@ -112,18 +112,29 @@ IDirect3DTexture9* Renderer::GroundTexture(IDirect3DDevice9* dev, const GroundMa
         Skip("ground texture could not be created");
         return nullptr;
     }
-    if (!waterOnly && !m_shore && FAILED(dev->CreateTexture(GroundMap::kCells, GroundMap::kCells, 1, 0, D3DFMT_G32R32F, D3DPOOL_MANAGED,
-                                              &m_shore, nullptr)))
+    float minDepth = 1e9f;
+    if (!waterOnly)
     {
-        Skip("shore distance texture could not be created");
-        return nullptr;
-    }
-    if (!waterOnly && ground->Identity() == m_groundSource && ground->Revision() == m_groundRevision)
-        return m_ground;
-    D3DLOCKED_RECT shore = {};
-    if (!waterOnly && SUCCEEDED(m_shore->LockRect(0, &shore, nullptr, 0)))
-    {
-        // r: how far water is from the land. g: how far the land is from the water.
+        if (ground->Identity() == m_groundSource && ground->Revision() == m_groundRevision)
+            return m_ground;
+        m_groundSource = 0;
+        m_shoreMinDepth = 1e9f;
+        if (!m_shore) {
+            const auto create = [&](D3DFORMAT format) {
+                return SUCCEEDED(dev->CreateTexture(GroundMap::kCells, GroundMap::kCells, 1, 0, format,
+                                                    D3DPOOL_MANAGED, &m_shore, nullptr));
+            };
+            m_shoreRGBA = create(D3DFMT_A32B32G32R32F);
+            if (!m_shoreRGBA && !create(D3DFMT_G32R32F)) {
+                Skip("shore distance texture could not be created");
+                return nullptr;
+            }
+        }
+        D3DLOCKED_RECT shore = {};
+        if (FAILED(m_shore->LockRect(0, &shore, nullptr, 0))) return nullptr;
+        // Keep the original two distance channels, even on a two-channel fallback.
+        const auto* swash = m_shoreRGBA ? ground->Swash() : nullptr;
+        const float* heights = ground->Heights();
         const float* water = ground->ShoreDistances();
         const float* land = ground->LandDistances();
         for (int y = 0; y < GroundMap::kCells; ++y)
@@ -131,11 +142,18 @@ IDirect3DTexture9* Renderer::GroundTexture(IDirect3DDevice9* dev, const GroundMa
             float* row = reinterpret_cast<float*>(static_cast<char*>(shore.pBits) + y * shore.Pitch);
             for (int x = 0; x < GroundMap::kCells; ++x)
             {
-                row[2 * x] = water[y * GroundMap::kCells + x];
-                row[2 * x + 1] = land[y * GroundMap::kCells + x];
+                const int i = y * GroundMap::kCells + x;
+                *row++ = water[i];
+                *row++ = land[i];
+                if (m_shoreRGBA) {
+                    const auto cell = swash ? swash[i] : GroundMap::SwashCell{-1,0};
+                    *row++ = cell.distance;
+                    *row++ = cell.height;
+                    if (cell.distance >= 0) minDepth = std::min(minDepth, cell.height - heights[i]);
+                }
             }
         }
-        m_shore->UnlockRect(0);
+        if (FAILED(m_shore->UnlockRect(0))) return nullptr;
     }
     D3DLOCKED_RECT locked = {};
     if (FAILED(texture->LockRect(0, &locked, nullptr, 0)))
@@ -172,6 +190,7 @@ IDirect3DTexture9* Renderer::GroundTexture(IDirect3DDevice9* dev, const GroundMa
         }
     }
     if (FAILED(texture->UnlockRect(0))) return nullptr;
+    if (!waterOnly) m_shoreMinDepth = minDepth;
     (waterOnly ? m_waterBedSource : m_groundSource) = ground->Identity();
     (waterOnly ? m_waterBedRevision : m_groundRevision) = ground->Revision();
     return texture;

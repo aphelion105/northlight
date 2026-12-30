@@ -1041,7 +1041,7 @@ bool FillFrameInputs(const OpaqueState& camera, FrameInputs& out);
 
 namespace
 {
-GroundMap g_ground;
+GroundMap g_ground(GroundMap::kCellSize, false, true);
 GroundMap g_farGround(2.4f, true);
 std::atomic<uint64_t> g_lavaDrawnAt{0};
 constexpr DWORD kFarGroundKeptMs = 5000;

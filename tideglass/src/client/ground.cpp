@@ -1,5 +1,6 @@
 #include "client/ground.h"
 #include "../host_ground.h"
+#include "../../../src/water/tideglass_shore_field.h"
 #include "client/ground_shift.h"
 #include "render/ripple_grid.h"
 
@@ -72,7 +73,7 @@ uint64_t NextGroundIdentity()
     return identity.fetch_add(1, std::memory_order_relaxed) + 1;
 }
 }
-GroundMap::GroundMap(const WaterHostGround& field, const uint8_t* nonWater) : GroundMap()
+GroundMap::GroundMap(const WaterHostGround& field, const uint8_t* nonWater, const float* swash) : GroundMap()
 {
     std::copy_n(field.origin, 2, m_origin);
     m_nearbyWater = field.nearby;
@@ -83,9 +84,11 @@ GroundMap::GroundMap(const WaterHostGround& field, const uint8_t* nonWater) : Gr
     m_packedRevision = m_revision = 1;
     m_filled = kCells * kCells;
     m_packed.assign(field.bed, field.bed + 4 * m_filled);
+    if (swash) m_swash.resize(m_filled);
     for (int i = 0; i < m_filled; ++i) {
         m_looked[i] = true;
         m_hot[i] = nonWater && nonWater[i];
+        if (swash) m_swash[i] = {swash[4*i+2], swash[4*i+3]};
         m_height[i] = field.bed[4*i+1] ? field.bed[4*i] : kUnknown;
         m_liquidNear[i] = field.bed[4*i+2];
         m_liquidTrust[i] = field.bed[4*i+3];
@@ -96,7 +99,8 @@ GroundMap::GroundMap(const WaterHostGround& field, const uint8_t* nonWater) : Gr
 }
 
 GroundMap::GroundMap() : m_identity(NextGroundIdentity()) {}
-GroundMap::GroundMap(float cellSize, bool retryMissing) : m_identity(NextGroundIdentity()), m_cell(cellSize), m_retryMissing(retryMissing) {}
+GroundMap::GroundMap(float cellSize, bool retryMissing, bool nativeShore)
+    : m_identity(NextGroundIdentity()), m_nativeShore(nativeShore), m_cell(cellSize), m_retryMissing(retryMissing) {}
 GroundMap::GroundMap(const GroundMap& source, SnapshotTag) : m_identity(source.m_identity)
 {
     CopySnapshotData(source);
@@ -120,6 +124,7 @@ void GroundMap::CopySnapshotData(const GroundMap& source)
     m_valid = source.m_valid;
     m_revision = source.m_revision;
     m_filled = source.m_filled;
+    m_swash = source.m_swash;
     m_packed = source.m_packed;
     m_packedRevision = source.m_packedRevision;
     m_packingEnabled = source.m_packingEnabled;
@@ -195,6 +200,7 @@ void GroundMap::Clear()
     std::fill(std::begin(m_liquidNear), std::end(m_liquidNear), kUnknown);
     std::memset(m_looked, 0, sizeof(m_looked));
     std::memset(m_hot, 0, sizeof(m_hot));
+    m_swash.clear();
     m_filled = 0;
     m_nearbyWaterKnown = false; m_waterHeightRange = 0;
     m_ring = 0;
@@ -227,6 +233,8 @@ void GroundMap::Recentre(const float* origin,bool shiftDerived)
 }
 
 void GroundMap::ShiftDerived(int dx,int dy){
+    // Previous liquid sources are valid only in the retained area.
+    if (!m_swash.empty()) water::ShiftGroundCells<kCells>(m_swash.data(), dx, dy, SwashCell{-1,0}, false);
     water::ShiftGroundCells<kCells>(m_shore,dx,dy,0.0f,true);
     water::ShiftGroundCells<kCells>(m_land,dx,dy,0.0f,true);
     water::ShiftGroundCells<kCells>(m_liquidTrust,dx,dy,0.0f,true);
@@ -515,6 +523,10 @@ void GroundMap::BuildShoreDistances()
     m_nearbyWater = nearbyWater;
     m_waterHeightRange = waterKnown ? high-low : 0;
 
+    if (m_nativeShore) {
+        if (waterKnown) BuildSwash();
+        else m_swash.clear();
+    }
     const bool partialWater = waterKnown && waterCount < kCells * kCells;
     // Every gap gets the same nearest height on a level surface. Preserve
     // signed zero on mixed-sign inputs by using the ordinary propagation.
@@ -618,6 +630,45 @@ void GroundMap::BuildShoreDistances()
             land[i] = wetSide[i];
     for (int pass = 0; pass < 2; ++pass) Smooth(land, scratch);
     std::copy(land.begin(), land.end(), m_land);
+}
+
+// The native client provides separate terrain and liquid queries. Present the
+// raw cells to the same solver as the x64 archive without duplicating either
+// grid. Only BA is new here. RG continues to come from the original maps.
+void GroundMap::BuildSwash()
+{
+    struct NativeField {
+        struct Bed {
+            const float* z;
+            size_t size() const { return size_t(kCells)*kCells*4; }
+            float operator[](size_t i) const {
+                const float h=z[i/4];
+                return i%4==0 ? h : float(h>kUnknown);
+            }
+        } bed;
+        struct Levels {
+            const float* z;
+            size_t size() const { return size_t(kCells)*kCells; }
+            float operator[](size_t i) const { return z[i]; }
+        } rawLiquid;
+        struct Flags {
+            const bool* cells;
+            bool empty() const { return !cells; }
+            size_t size() const { return size_t(kCells)*kCells; }
+            bool operator[](size_t i) const { return cells[i]; }
+        } nonWater, liquidConflict;
+        bool liquid=true;
+        std::vector<float> shore;
+    };
+    try {
+        const NativeField data{{m_height},{m_liquid},{m_hot},{nullptr},true,{}};
+        std::vector<float> field;
+        NorthlightTideglass::fillShoreSwashField(data,field);
+        m_swash.resize(kCells*kCells);
+        for (size_t i=0;i<m_swash.size();++i) m_swash[i]={field[4*i+2],field[4*i+3]};
+    } catch (const std::bad_alloc&) {
+        m_swash.clear(); // Optional swash must not invalidate the original shoreline.
+    }
 }
 
 void GroundMap::PackTexture(){

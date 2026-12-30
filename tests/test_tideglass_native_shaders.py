@@ -16,12 +16,15 @@ manifest = tideglass_source.verify()
 for name, record in manifest['shaders'].items():
     for path, digest in record['dependencies'].items():
         assert manifest['files'][path] == digest, (name, path)
+    for path, digest in record.get('shared_inputs', {}).items():
+        assert hashlib.sha256((tideglass_source.ROOT.parent / path).read_bytes()).hexdigest() == digest, (name, path)
+assert 'src/water/tideglass_shore_swash.hlsli' in manifest['shaders']['ps_shore_swash']['shared_inputs']
 
 # The shared underwater programs read the noise table on s14 and the far
 # shadow on s15. The separate foam pass keeps its original sine.
 for name, samplers in (('ps_surface_depth_scalar', 2), ('ps_puddle_host', 16),
                        ('ps_caustic_bounce', 16), ('ps_caustic_visibility', 6),
-                       ('ps_water', 16), ('ps_water_fine', 16),
+                       ('ps_water', 16), ('ps_water_fine', 16), ('ps_shore_swash', 16),
                        ('ps_water_moments', 16), ('ps_water_moments_fine', 16),
                        ('ps_surface_detail', 16), ('ps_underwater_foam', 15),
                        ('ps_underwater_scenery', 16), ('ps_underwater_shared', 16)):

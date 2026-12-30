@@ -10,6 +10,7 @@
 
 class GroundMap;
 struct WaterHostPuddleResources;
+struct WaterHostShoreMasks;
 struct WaterHostCausticResources;
 using Mover = WaterMover;
 using WakePoint = WaterWakePoint;
@@ -53,6 +54,7 @@ struct FrameInputs : WaterFrameValues
     float causticLight[2] = {1.f, 1.f}; // Sun and moon, reset on each host frame.
     const WaterHostCausticResources* caustics = nullptr;
     const WaterHostPuddleResources* puddles = nullptr; // draw-local, never retained in a snapshot
+    const WaterHostShoreMasks* shoreMasks = nullptr; // borrowed for CompositeWater only
     const GroundMap* ground = nullptr;
     // Coarser and reaching further; only while lava has been drawn lately.
     const GroundMap* farGround = nullptr;

@@ -50,7 +50,11 @@ struct WaterHostWorldFrame
     // Optional side*side byte mask, borrowed for copy_frame just like ground.bed.
     // Revisions cover the mask too. Older hosts supplied only the ground record.
     const uint8_t* nonWater = nullptr;
+    // Optional side*side RGBA field, borrowed only during copy_frame. Keep
+    // the previous record's trailing padding in its accepted byte count.
+    alignas(uint64_t) const float* swash = nullptr;
 };
+constexpr uint32_t kWaterHostClassifiedSize = offsetof(WaterHostWorldFrame, swash);
 constexpr uint32_t kWaterHostGroundSize = offsetof(WaterHostWorldFrame, nonWater);
 constexpr uint32_t kWaterHostTransportSize = offsetof(WaterHostWorldFrame, ground);
 constexpr uint32_t kWaterHostWorldFrameBaseSize = offsetof(WaterHostWorldFrame, reflectionObjectCount);
@@ -75,6 +79,7 @@ enum WaterHostPass : uint32_t
     WaterHostCausticLight,
     WaterHostWantsUnderwaterShadows, // Optional query before supplying maps to WorldDone.
     WaterHostHasCausticDetail, // Accepts the fine-map tail and shadowed surface input.
+    WaterHostHasShoreMasks, // Accepts draw-local foreground masks for the shore extension.
 };
 // Native is the default each frame. Enhanced coverage must be confirmed by the
 // host for this exact frame; DLL presence is never a readiness signal.
@@ -155,6 +160,16 @@ struct WaterHostShadowedSurface
 {
     WaterHostLightingResources lighting;
     const WaterHostCausticResources* shadows;
+};
+struct WaterHostShoreMasks
+{
+    IDirect3DTexture9 *actors, *effects, *rainMask;
+    uint32_t emission;
+};
+struct WaterHostShoreSurface
+{
+    WaterHostShadowedSurface receiver;
+    WaterHostShoreMasks masks;
 };
 struct WaterHostAPI
 {
