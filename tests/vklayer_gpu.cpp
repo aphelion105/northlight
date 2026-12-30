@@ -2344,9 +2344,17 @@ int main(int argc,char** argv){
     if(render(device,family,argv[1],shaders,colorOnly))return 1;
     if(const char* mode=std::getenv("NORTHLIGHT_TEST_CATALOGUE_POINT_SHADOW");mode&&!std::strcmp(mode,"reusable"))
         _putenv_s("NORTHLIGHT_TEST_CATALOGUE_POINT_SHADOW","wait");
-    // The layer's blob filter state is set when a world pass starts recording, after the secondaries are recorded; the client's
-    // next frame sees it, so the decal case judges the second frame.
-    if((std::getenv("NORTHLIGHT_TEST_BLOB_DECAL")||std::getenv("NORTHLIGHT_TEST_RECEIVER_MARKS"))&&render(device,family,argv[1],shaders,colorOnly))return 1;
+    if(const char* prefix=std::getenv("NORTHLIGHT_TEST_NATIVE_SEQUENCE")){
+        // Save the first three frames separately. The normal output holds recovery.
+        for(int i=0;i<3;++i){
+            const auto path=std::string(prefix)+std::to_string(i);
+            if(!CopyFileA(argv[1],path.c_str(),FALSE))return 1;
+            if(render(device,family,argv[1],shaders,colorOnly))return 1;
+        }
+    }else if(std::getenv("NORTHLIGHT_TEST_BLOB_DECAL")||std::getenv("NORTHLIGHT_TEST_RECEIVER_MARKS")){
+        // Secondary draws see the filter settings from the preceding world pass.
+        if(render(device,family,argv[1],shaders,colorOnly))return 1;
+    }
     if(std::getenv("NORTHLIGHT_TEST_OVERLAY_DRAW")){
         // The layer draws a clipped settings-panel quad list onto its own offscreen image (settings_overlay.inl).
         using Selftest=int(*)(VkDevice,VkQueue,uint32_t,uint32_t*,uint32_t*,uint32_t*);

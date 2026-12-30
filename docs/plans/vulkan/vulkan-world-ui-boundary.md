@@ -111,7 +111,7 @@ See [pipeline binding lifetime](https://docs.vulkan.org/refpages/latest/refpages
 
 - *Depends on* Group 2
 
-- [ ] **3.1 Preserve native sky and weather when replacement is uncertain** — §3 early draw changes
+- [x] **3.1 Preserve native sky and weather when replacement is uncertain** — §3 early draw changes
   - *Done when* Test success, two consecutive skips and recovery with visible sun or moon and again in rain. Verify sun, moon, glare and mist remain visible without duplicates where expected. Check other early changes for dependence on a later replacement and preserve originals when uncertain.
   - *Commit* `Preserve native Vulkan sky and weather across skipped effects`
 

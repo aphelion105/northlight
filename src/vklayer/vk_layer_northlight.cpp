@@ -1089,9 +1089,6 @@ BlobDraw blobIndirect(Device* dev,VkCommandBuffer cb,uint32_t count);
 void weatherImageCreated(Device* dev,VkImage image,const VkImageCreateInfo& info);
 void weatherImageGone(Device* dev,VkImage image);
 void weatherUpload(Device* dev,VkBuffer source,VkImage image,uint32_t count,const VkBufferImageCopy* regions);
-void weatherPipeline(Device* dev,VkPipeline pipeline,const VkGraphicsPipelineCreateInfo& info);
-void weatherPipelineGone(Device* dev,VkPipeline pipeline);
-bool weatherMistDraw(Device* dev,VkCommandBuffer cb,uint32_t firstInstance);
 // Fel magma textures (tideglass_magma_receiver.inl).
 void liquidImageCreated(Device* dev,VkImage image,const VkImageCreateInfo& info);
 void liquidImageGone(Device* dev,VkImage image);
@@ -1113,7 +1110,6 @@ void skyTopology(VkCommandBuffer cb,VkPrimitiveTopology topology);
 enum class SkyDrawAction : uint8_t;
 SkyDrawAction skyDrawAction(Device* dev,VkCommandBuffer cb,bool indexed,uint32_t count,uint32_t instanceCount,uint32_t firstInstance);
 template<class F> void skyRecordLayerDraw(VkCommandBuffer cb,SkyDrawAction action,F&& draw);
-void weatherUpdate(Device* dev,const OpenPass& pass,const nlvk::FrameState& state,const nlvk::AoSettings& s);
 // Menu backdrop recognition feeds lighting, shadows and weather independently.
 std::atomic<bool> menuBackdropWanted{false};
 void menuBackdropPass(VkCommandBuffer cb,VkFramebuffer fb);
@@ -1761,7 +1757,6 @@ void registerGraphicsPipelines(Device* dev,uint32_t count,const VkGraphicsPipeli
         const bool dynamicDepth=nlvk::dynamicDepthMask(infos[i].pDynamicState)!=0;
         if(!effectCopy){
             blobPipeline(dev,out[i],infos[i]);
-            weatherPipeline(dev,out[i],infos[i]);
             menugeom::pipeline(dev,out[i],infos[i]);
         }
         if(classes[i]==nlvk::DrawClass::Terrain)terrainShadowPipeline(dev,out[i],infos[i],count);
@@ -2783,8 +2778,7 @@ void replayBegin(Device* dev,VkCommandBuffer cb,const VkCommandBufferBeginInfo* 
     l->actorDraws=l->grassDraws=l->terrainDraws=l->nameDraws=l->skyLayerDraws=l->skyFlashDraws=l->particleLightDraws=l->skyEmitterDraws=l->felDraws=l->sceneDraws=l->surfaceDraws=l->hdrDraws=l->hdrLightDraws=l->receiverDraws=0;
     l->actorCaptured=actorReplayWanted.load(std::memory_order_relaxed);
     l->terrainCaptured=terrainReplayWanted.load(std::memory_order_relaxed);
-    l->skyPreserveNative=l->skyDomeSeen=l->skyForegroundSeen=false;
-    l->skySuppressedMask=0;
+    l->nativeCelestial=l->skyPreserveNative=l->skyDomeSeen=l->skyForegroundSeen=false;
     l->conditionalRendering=l->transformFeedback=false;
     l->activeQueries=0;l->dynamicTopology=VK_PRIMITIVE_TOPOLOGY_MAX_ENUM;
     l->aurora={};
@@ -3740,7 +3734,6 @@ void destroyGraphicsPipeline(Device* dev,VkPipeline pipeline,const VkAllocationC
         terrainShadowForgetPipeline(dev,pipeline);
         blobPipelineGone(dev,pipeline);
         lightprobe::pipelineGone(dev,pipeline);
-        weatherPipelineGone(dev,pipeline);
         skyPipelineGone(dev,pipeline);
         menugeom::pipelineGone(dev,pipeline);
         spellConsumerForgetPipeline(dev,pipeline);
@@ -5319,7 +5312,6 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     // Measure the spell draw before a second fog composite can saturate its receiver.
     if(std::getenv("NORTHLIGHT_TEST_SPELL_FOG_BLEND"))return;
 #endif
-    weatherUpdate(dev,pass,state,s);
     ActorCpuTimer cpuTimer(dev,s.replayShadowCasters()?s.shadow.actorCpuMs:0u);
     HostWorld world;
     if(!hostWorld(dev,pass,world))return;
@@ -5597,7 +5589,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
                 hdrPasses.material=drawVisibleSurfaces(dev,cb,*f,pass,ReplayMask::HdrLight);
             hdrPasses.coverage=effect;hdrPasses.water=water;
         }
-        const bool dome=skyLayersRes.layers&&s.skyParity&&skyFrame.valid&&s.foreverCelestial&&
+        const bool dome=!skyLayersRes.nativeCelestial&&skyLayersRes.layers&&s.skyParity&&skyFrame.valid&&s.foreverCelestial&&
                         skyFrame.foreverSkyActive&&skyFrame.environment.skyValid;
         hdrScene.begin(r.effect&&!r.broken&&!r.missing,pass,skyVisible&&skyLayersRes.emitters,skyLayersRes.layers,
                        state,dome?&skyFrame:nullptr);
@@ -5697,9 +5689,9 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     }
     if(s.skyParity&&s.gi.on&&s.aurora&&fullSdr&&!s.debug)auroraRadianceRecord(dev,cb,pass,state,s);
     CelestialBodiesResult celestialRes;
-    if(celestial&&!r.broken&&!r.missing&&!skyLayersRes.preserveNative){
+    if(celestial&&!r.broken&&!r.missing&&!skyLayersRes.preserveNative&&!skyLayersRes.nativeCelestial){
         celestialRes=drawCelestialBodies(dev,cb,*f,state,s,skyFrame,climate,underwaterScale,*water,*effect,
-                                         skyLayersRes.layers,skyLayersRes.foreverReplaced,skyLayersRes.suppressedMask);
+                                         skyLayersRes.layers,skyLayersRes.foreverReplaced);
         if(celestialRes.drawnBodiesMask&1u){
             if(!dev->solarVeilRecorded.exchange(true))
                 logf("SOLARGLARE recorded map=%s day=%.4f style=%s glare=1",
@@ -5712,8 +5704,6 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
             record(cb,"NORTHLIGHT_LUNAR_GLARE_PASS");
         }
     }
-    if(s.skyParity&&s.celestialEffects&&skyFrame.valid&&!skyLayersRes.preserveNative)
-        dev->skyTextures.celestialWarmup.record(skyPassIndex,celestialRes.attemptedDiscs,celestialRes.drawnDiscs);
     // The D3D9 path takes one pre-AO copy (after probe GI) that the bounce kernel and the apply read; full SDR only.
     // Bloom reads the same copy (D3D9's ContactBloom samples the scene the AO pass sees), so it is taken when either runs.
     const bool copyScene=fullSdr&&(ao||bloom||worldLighting||(!hdrPasses.working&&hdrPasses.opaque))&&s.debug!=nlvk::ActorMaskView;
@@ -5842,7 +5832,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     bool ridgeApplied=false;
     shafts.sun=&sunShadows;
     // Every fog pass blends over the scene, so the clouds must already be in it.
-    if(skyClouds&&!r.broken&&!r.missing&&drawSkyClouds(dev,cb,*f,state,s,skyFrame,moonClouds,cloudSeconds,*water,*effect,skyLayersRes.layers,skyLayersRes.suppressedMask)){
+    if(skyClouds&&!r.broken&&!r.missing&&drawSkyClouds(dev,cb,*f,state,s,skyFrame,moonClouds,cloudSeconds,*water,*effect,skyLayersRes.layers,skyLayersRes.nativeCelestial)){
         if(!dev->skyCloudsActive.exchange(true))logf("SKYCLOUDS active map=%s coverage=%u style=%s",state.map,
             s.skyCloudCoverage,s.foreverCelestial?"Forever":"Default");
         record(cb,"NORTHLIGHT_SKY_CLOUDS_PASS");
@@ -6107,7 +6097,7 @@ void passBegun(Device* dev,VkCommandBuffer cb,const VkRenderPassBeginInfo* b,boo
         std::lock_guard<std::mutex> g(replayLock);
         auto& l=dev->replayLists[cb];
         if(!l)l=std::make_unique<ReplayList>();
-        l->ops=l->primaryState;l->broken=!l->primaryJournal||l->primaryBroken;l->primaryStateLost=false;l->actorDraws=0;l->grassDraws=0;l->terrainDraws=0;l->actorCaptured=actorReplayWanted.load(std::memory_order_relaxed);l->terrainCaptured=terrainReplayWanted.load(std::memory_order_relaxed);l->skyLayerDraws=0;l->felDraws=0;l->receiverDraws=0;l->sceneDraws=l->surfaceDraws=l->hdrDraws=l->hdrLightDraws=0;l->skyFlashDraws=l->particleLightDraws=l->skyEmitterDraws=0;l->skyPreserveNative=l->skyDomeSeen=l->skyForegroundSeen=false;l->dynamicTopology=VK_PRIMITIVE_TOPOLOGY_MAX_ENUM;l->modelCount=l->buildingCount=l->buildingBatchCount=0;
+        l->ops=l->primaryState;l->broken=!l->primaryJournal||l->primaryBroken;l->primaryStateLost=false;l->actorDraws=0;l->grassDraws=0;l->terrainDraws=0;l->actorCaptured=actorReplayWanted.load(std::memory_order_relaxed);l->terrainCaptured=terrainReplayWanted.load(std::memory_order_relaxed);l->skyLayerDraws=0;l->felDraws=0;l->receiverDraws=0;l->sceneDraws=l->surfaceDraws=l->hdrDraws=l->hdrLightDraws=0;l->skyFlashDraws=l->particleLightDraws=l->skyEmitterDraws=0;l->nativeCelestial=l->skyPreserveNative=l->skyDomeSeen=l->skyForegroundSeen=false;l->dynamicTopology=VK_PRIMITIVE_TOPOLOGY_MAX_ENUM;l->modelCount=l->buildingCount=l->buildingBatchCount=0;
         l->rainPrimitives=l->snowPrimitives=l->sandPrimitives=0;l->aurora={};l->viewport={};l->waterDraw=l->waterViewportChanged=l->waterUnsupported=false;
         l->directWater=contents==VK_SUBPASS_CONTENTS_INLINE&&!b->pNext&&!blocked&&dev->waterSceneDevice&&waterJournalWanted.load(std::memory_order_relaxed);
         l->inheritedPass=b->renderPass;l->inheritedFramebuffer=b->framebuffer;
@@ -6222,6 +6212,12 @@ void injectWorld(Device* dev,VkCommandBuffer cb,const OpenPass& pass){
             repairedAurora=auroraReplay(dev,cb,pass,waterResumePass(dev,pass.rp));
         auroraRecordPass(dev,cb,pass);
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+        if(getenv("NORTHLIGHT_TEST_NATIVE_SEQUENCE")){
+            static unsigned frame=0;
+            ++frame;
+            logf("NATIVE fixture frame=%u effects=%d",frame,frame==1||frame==4);
+            if(frame==2||frame==3)return;
+        }
         if(inspectTideglassActorMirror(dev,cb,pass,state))return;
         if(pass.waterCaptured&&drawWaterSceneFixture(dev,cb,pass))return;
 #endif
@@ -7027,8 +7023,8 @@ VKAPI_ATTR void VKAPI_CALL CmdDraw(VkCommandBuffer cb,uint32_t v,uint32_t inst,u
     BlobDraw blob;
     SkyDrawAction skyAct=SkyDrawAction::None;
     if(keep){menuBackdropDraw(dev,cb,cls,fi);menugeom::draw(dev,cb,cls,false,v,inst,fv,0,fi);}
-    if(keep){blob=blobDraw(dev,cb,fi,v);if(weatherMistDraw(dev,cb,fi))blob.skip=true;}
-    if(keep&&!blob.skip){skyAct=skyDrawAction(dev,cb,boundEffectPipeline,false,v,inst,fi);if(skyAct==SkyDrawAction::Suppress)blob.skip=true;}
+    if(keep)blob=blobDraw(dev,cb,fi,v);
+    if(keep&&!blob.skip)skyAct=skyDrawAction(dev,cb,boundEffectPipeline,false,v,inst,fi);
     if(keep&&!blob.skip){
         drawStockEffects(dev,cb,cls,[&]{blobDrawn(dev,cb,blob,[&]{dev->CmdDraw(cb,v,inst,fv,fi);});},"draw",v);
         if(v&&inst){
@@ -7060,8 +7056,8 @@ VKAPI_ATTR void VKAPI_CALL CmdDrawIndexed(VkCommandBuffer cb,uint32_t n,uint32_t
     BlobDraw blob;
     SkyDrawAction skyAct=SkyDrawAction::None;
     if(keep){menuBackdropDraw(dev,cb,cls,finst);menugeom::draw(dev,cb,cls,true,n,inst,fi,vo,finst);}
-    if(keep){blob=blobDraw(dev,cb,finst,n);if(weatherMistDraw(dev,cb,finst))blob.skip=true;}
-    if(keep&&!blob.skip){skyAct=skyDrawAction(dev,cb,boundEffectPipeline,true,n,inst,finst);if(skyAct==SkyDrawAction::Suppress)blob.skip=true;}
+    if(keep)blob=blobDraw(dev,cb,finst,n);
+    if(keep&&!blob.skip)skyAct=skyDrawAction(dev,cb,boundEffectPipeline,true,n,inst,finst);
     if(keep&&!blob.skip){
         if(skyAct==SkyDrawAction::None&&cls==nlvk::DrawClass::Model&&n&&inst&&
            questMarkerDraw(dev,cb,{n,inst,fi,vo,finst},{},[=](Device* d,VkCommandBuffer c){d->CmdDrawIndexed(c,n,inst,fi,vo,finst);}))return;

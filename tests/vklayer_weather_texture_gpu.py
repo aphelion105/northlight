@@ -5,9 +5,8 @@ left draw samples bindless element 0 and is the control; the right draw's per-dr
  - Rain blend: the pipeline's vertex shader is named `rain` and its blend is DST_COLOR*SRC_COLOR; the layer rewrites it to
    source alpha at pipeline creation. A quarter grey source then draws as 0.25, where the stock blend gives half the background.
  - Menu backdrop: see check_weather_textures' last block.
- - Rain mist: element 1 is an 8x32 B8G8R8A8 image whose hash NORTHLIGHT_TEST_MIST_HASH admits, and the pipeline is the
-   mist's source-alpha blend. The first frame's rain draws (the `rain` vertex name) tell the second frame it rains; the
-   mist draw is then skipped (right half shows the background) and the control draw is not."""
+ - Rain mist: element 1 is an 8x32 B8G8R8A8 image and the pipeline uses the
+   mist's source-alpha blend. The native mist and control draws must survive skipped effects."""
 from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
@@ -96,11 +95,13 @@ def check_weather_textures(out, exe, runtime, *, validation_logs, dynamic_depth=
             if full:
                 env['NORTHLIGHT_TEST_BACKDROP_FULL'] = '1'
         elif blend == 'mist':
-            env.update(NORTHLIGHT_TEST_MIST_TEXTURE='1', NORTHLIGHT_TEST_MIST_HASH='%x' % fnv1a64(MIST))
+            env['NORTHLIGHT_TEST_MIST_TEXTURE'] = '1'
             if opaque:
                 env['NORTHLIGHT_TEST_MIST_OPAQUE'] = '1'
         else:
             env['NORTHLIGHT_TEST_RAIN_BLEND'] = '1'
+        if name == 'rain' and blend == 'mist':
+            env['NORTHLIGHT_TEST_NATIVE_SEQUENCE'] = str(image)
         if upload_reads:
             env['NORTHLIGHT_TEST_UPLOAD_READS'] = '1'
             env['NORTHLIGHT_VKLAYER_EVIDENCE'] = 'Tideglass'
@@ -125,6 +126,10 @@ def check_weather_textures(out, exe, runtime, *, validation_logs, dynamic_depth=
         assert 'LAYER VK_LAYER_NORTHLIGHT loaded' in log, log[:400]
         data = image.read_bytes()
         assert len(data) == W * H * 4
+        if 'NORTHLIGHT_TEST_NATIVE_SEQUENCE' in env:
+            assert re.findall(r'NATIVE fixture frame=(\d) effects=(\d)', log) == [('1','1'), ('2','0'), ('3','0'), ('4','1')]
+            for frame in range(3):
+                assert Path(str(image) + str(frame)).read_bytes()[RIGHT:RIGHT + 3] == bytes(3), (path, frame)
         if full_image:
             return data, log
         return data[LEFT:LEFT + 3], data[RIGHT:RIGHT + 3], log
@@ -175,21 +180,15 @@ def check_weather_textures(out, exe, runtime, *, validation_logs, dynamic_depth=
 
     for path in ('record', 'inline'):   # the per-draw record (bindless set 2) and the client's own set 0
         assert results[(path, 'rain-upload-reads')][:2] == results[(path, 'rain')][:2], f'{path}: the trapped upload changed the picture'
-        drawn, hidden, log = results[(path, 'rain')]
-        assert 'MISTSKIP hiding rain mist' in log, log[-1500:]
-        assert drawn == bytes(3), f'{path}: the control draw changed: {drawn!r}'
-        background = hidden[0]
-        assert background > 40 and hidden == bytes([background]) * 3, f'{path}: the mist was not hidden: {hidden!r}'
+        drawn, mist, log = results[(path, 'rain')]
+        assert drawn == mist == bytes(3), (path, drawn, mist)
         names = ('dry', 'weather-off', 'opaque') if path == 'inline' else ('dry', 'weather-off')
         for name in names:
             left, right, log = results[(path, name)]
             assert left == bytes(3) and right == bytes(3), (path, name, left, right)
             assert 'MISTSKIP hiding' not in log, (path, name)
-            if name == 'opaque':
-                assert 'is not a SrcAlpha/InvSrcAlpha blend' in log, log[-1500:]   # a hit on the wrong blend is only logged
-        print(f'rain mist ({path}): hidden while raining without evidence (background {background}); drawn when dry or with Weather=0'
-              + (', opaque' if path == 'inline' else ''))
-        result[path] = {'background': background}
+        print(f'rain mist ({path}) preserved through two skips and recovery')
+        result[path] = {'mist': mist[0]}
 
     # Menu backdrop recognition (menu_backdrop.inl) and precipitation (menu_weather.inl). A glue frame whose full-viewport
     # Model draw has a projection and lighting in its rows and samples the synthetic upload is a proven backdrop ("Menu:ui_dwarf",

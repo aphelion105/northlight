@@ -3095,11 +3095,10 @@ static void skyTextures(){
     CHECK(classifyUpload(0xa32ce8387f6b0f1eull,I::DXT1,32,32).tag==Tag::SkyLightning);
     CHECK(classifyUpload(0xf4227e1c77fc5837ull,I::DXT5,128,128).tag==Tag::None);
 
-    // 1-frame warm-up billboard suppression gate.
-    CHECK(!canSuppressBillboard(0,1,true));   // frame 1 warm-up: never suppress
-    CHECK(canSuppressBillboard(1,2,true));    // frame 2 after frame 1 completed: suppress
-    CHECK(!canSuppressBillboard(1,3,true));   // skipped frame 2: fail-closed
-    CHECK(!canSuppressBillboard(1,2,false));  // CelestialEffects off: never suppress
+    using SkyRole = NorthlightSkyComposition::Role;
+    for (int art : {0, 1, 2}) CHECK(nativeCelestial(art, SkyRole::Unknown));
+    CHECK(nativeCelestial(-1, SkyRole::Celestial));
+    CHECK(!nativeCelestial(-1, SkyRole::Background));
 
     // A draw's sky image: the first tagged image wins, but a stock sun/moon billboard outranks every other image the draw
     // sees (a star or cloud texture left in an earlier-bound set must not hide the moon in its per-draw record).

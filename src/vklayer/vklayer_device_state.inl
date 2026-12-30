@@ -134,7 +134,7 @@ struct ReplayList {
     unsigned receiverDraws=0;  // draws that receivermarks::mark may replay
     unsigned surfaceDraws=0;   // nlvk::worldSurfaceClass, counted without a journal too
     bool skyPreserveNative=false,skyDomeSeen=false,skyForegroundSeen=false;
-    uint32_t skySuppressedMask=0;
+    bool nativeCelestial=false;
     unsigned activeQueries=0;
     bool simultaneousUse=false,conditionalRendering=false,transformFeedback=false;
     VkPrimitiveTopology dynamicTopology=VK_PRIMITIVE_TOPOLOGY_MAX_ENUM;
@@ -636,7 +636,6 @@ struct SkyTexturesState {
     std::string flashMap;
     uint64_t flashSelection=0,lastFlashFrame=0,lastParticleFrame=0,lastFlashPoll=0;
     std::atomic<uint64_t> worldPasses{0};
-    std::atomic<uint32_t> billboardLogged{0};
     std::atomic<bool> foreverDomeLogged{false};
     std::atomic<bool> visLogged[2]{{false},{false}};
     std::atomic<bool> flashLogged{false},particleLogged{false};
