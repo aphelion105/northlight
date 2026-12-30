@@ -2,6 +2,47 @@
 
 **[Task 1.2](../plans/vulkan/vulkan-world-ui-boundary.md) recheck on 30 December** — The revised detector located a candidate in all ten visible-UI frames with glow off. **Keep rendering unchanged.** No candidate passed the restart check. The original detector missed all eight visible-UI frames on 29 December. No tested rule identifies glow in time.
 
+## Glow-off restart recheck after the blend fix, 30 December 2026
+
+**All four outdoor UI boundaries passed the restart checks.** In the local
+`out/restart-blend/final.log`, lines 2925, 3496, 4104 and 4686 report
+`restart=supported reason=ok missing=0x0 stencilHistory=1 stencilUnused=yes`.
+The four world passes ended with `proposed=1 unsafe=0 broken=0 stateLost=0`.
+This confirms state readiness and a compatible LOAD pass with unused stencil
+for this view in Azeroth at 2560 × 1440 with `ffxGlow=0`. The live check
+did not interrupt drawing or switch effect timing. Glow-on detection and
+other scenes remain separate questions.
+
+The GPU case `discard-alpha` failed first with `blend-constants missing=0x10`.
+It now restarts and checks the output using source-alpha blending without a
+constant. The `blend-constants` case still rejects an unset constant used by
+a colour factor. Recording retains the full dynamic declaration across
+pipeline binds, even when a particular draw ignores the value.
+
+## Restart rejection after tasks 2.1 and 3.2, 30 December 2026
+
+With `ffxGlow=0`, all six outdoor frames proposed the UI shader pair and
+ended with `unsafe=0 broken=0 stateLost=0`. The independent restart check
+rejected all six **before checking the resume pass**. In the local
+`out/restart-reason/capture2.log`, lines 5857, 6465, 9637, 10243, 10880
+and 11489 report `reason=dynamic-or-buffer missing=0x10 stencilHistory=1`.
+The diagnostic now names that single bit `blend-constants`.
+
+The UI pipeline at line 5854 matches the definition at line 118. It declares
+dynamic blend constants (state 4), but both colour and alpha use source
+alpha and one minus source alpha (factors 6 and 7). These factors mix pixels
+using the source opacity and do not read a separate constant. The restart
+check requires every declared dynamic state. Its recorded state lacked only
+`restart::Blend` (0x10) at that check. This does not establish whether the
+client omitted the command or tracking lost it.
+
+Stencil history was intact at each proposal. The original diagnostic's
+`stencilUnused=0` was the default before that check ran. It now reports
+`unchecked`. Stencil proof loss at line 6145 belongs to another pass after
+the world pass ended at 6125. Later checks, including descriptor bindings
+and task 2.1's compatible LOAD pass, remain unverified live. No restart
+was attempted at the UI boundary.
+
 ## Live recheck on 30 December 2026
 
 The installed executable still requested the GUID and age below. All three

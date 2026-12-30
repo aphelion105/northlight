@@ -412,18 +412,21 @@ void hostFreeImage(Device* dev,HostTarget& t){
 }
 
 // The world pass's attachments; false when they are not a single-sample colour + depth pair the host knows.
-bool hostWorld(Device* dev,const OpenPass& pass,HostWorld& out){
+bool hostWorld(Device* dev,const OpenPass& pass,HostWorld& out,restart::Check* diagnostic=nullptr){
+    const auto reject=[&](const char* reason){return diagnostic?diagnostic->reject(reason):false;};
     std::lock_guard<std::mutex> g(objectLock);
     auto si=dev->passShapes.find(pass.rp);auto fi=dev->framebuffers.find(pass.fb);
-    if(si==dev->passShapes.end()||fi==dev->framebuffers.end()||si->second.colors.empty()||si->second.depth<0)return false;
+    if(si==dev->passShapes.end()||fi==dev->framebuffers.end()||si->second.colors.empty()||si->second.depth<0)return reject("host-attachments");
     const PassShape& shape=si->second;const FramebufferInfo& fb=fi->second;
     const uint32_t c=shape.colors[0].attachment,z=uint32_t(shape.depth);
-    if(c>=fb.views.size()||z>=fb.views.size()||c>=shape.attachments.size()||z>=shape.attachments.size())return false;
+    if(c>=fb.views.size()||z>=fb.views.size()||c>=shape.attachments.size()||z>=shape.attachments.size())return reject("host-view-index");
     auto cv=dev->views.find(fb.views[c]);auto zv=dev->views.find(fb.views[z]);
-    if(cv==dev->views.end()||zv==dev->views.end())return false;
+    if(cv==dev->views.end()||zv==dev->views.end())return reject("host-view");
     const auto& colorDesc=shape.attachments[c];const auto& depthDesc=shape.attachments[z];
-    if(colorDesc.samples!=VK_SAMPLE_COUNT_1_BIT||depthDesc.samples!=VK_SAMPLE_COUNT_1_BIT)return false;
-    if(!zv->second.sampled||depthDesc.storeOp!=VK_ATTACHMENT_STORE_OP_STORE||colorDesc.storeOp!=VK_ATTACHMENT_STORE_OP_STORE)return false;
+    if(colorDesc.samples!=VK_SAMPLE_COUNT_1_BIT||depthDesc.samples!=VK_SAMPLE_COUNT_1_BIT)return reject("host-samples");
+    if(!zv->second.sampled)return reject("depth-not-sampled");
+    if(depthDesc.storeOp!=VK_ATTACHMENT_STORE_OP_STORE)return reject("depth-store");
+    if(colorDesc.storeOp!=VK_ATTACHMENT_STORE_OP_STORE)return reject("color-store");
     out.key={fb.views[c],fb.views[z],zv->second.image,fb.width,fb.height,
              colorDesc.finalLayout,depthDesc.finalLayout,pass.area};
     out.colorImage=cv->second.image;out.colorFormat=colorDesc.format;out.depthFormat=zv->second.format;

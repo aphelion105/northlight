@@ -202,31 +202,49 @@ bool stencilDisabled(const ReplayList& list,const DynamicDepthBinding& binding){
 
 enum class EffectStencil {Unused,Required};
 // Preflight only. The caller still owns the live pass and all pending work on rejection.
-VkRenderPassBeginInfo inlineRestart(Device* dev,VkCommandBuffer cb,const OpenPass& pass,bool indexed,EffectStencil stencil){
+VkRenderPassBeginInfo inlineRestart(Device* dev,VkCommandBuffer cb,const OpenPass& pass,bool indexed,
+                                    EffectStencil stencil,restart::Check* diagnostic=nullptr){
+    const auto reject=[&](const char* reason){
+        if(diagnostic)diagnostic->reject(reason);
+        return VkRenderPassBeginInfo{};
+    };
     const auto* l=replayListOf(cb);
-    if(!dev->inlineSplitSupported||!pass.inlinePass||pass.executes||!pass.secondaries.empty()||
-       !l||!l->primaryJournal||l->activeQueries||l->conditionalRendering||l->transformFeedback)return {};
+    if(!dev->inlineSplitSupported)return reject("device-extension");
+    if(!pass.inlinePass)return reject("not-inline");
+    if(pass.executes||!pass.secondaries.empty())return reject("secondary");
+    if(!l||!l->primaryJournal)return reject("primary-journal");
+    if(l->activeQueries)return reject("active-query");
+    if(l->conditionalRendering)return reject("conditional-rendering");
+    if(l->transformFeedback)return reject("transform-feedback");
     {
         std::lock_guard<std::mutex> guard(replayLock);
-        if(!dev->waterCommandPools.count(cb)||l->simultaneousUse)return {};
+        if(!dev->waterCommandPools.count(cb))return reject("command-pool");
+        if(l->simultaneousUse)return reject("simultaneous-use");
     }
     HostWorld world;
-    if(!hostWorld(dev,pass,world)||!world.sampledColor||
-       (world.colorFormat!=VK_FORMAT_B8G8R8A8_UNORM&&world.colorFormat!=VK_FORMAT_R8G8B8A8_UNORM)||
-       pass.area.offset.x||pass.area.offset.y||pass.area.extent.width!=world.key.w||pass.area.extent.height!=world.key.h||
-       (world.colorLayout!=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL&&world.colorLayout!=VK_IMAGE_LAYOUT_GENERAL&&
-        world.colorLayout!=VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL)||
-       (world.depthLayout!=VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL&&world.depthLayout!=VK_IMAGE_LAYOUT_GENERAL))return {};
+    if(!hostWorld(dev,pass,world,diagnostic))return {};
+    if(!world.sampledColor)return reject("color-not-sampled");
+    if(world.colorFormat!=VK_FORMAT_B8G8R8A8_UNORM&&world.colorFormat!=VK_FORMAT_R8G8B8A8_UNORM)return reject("color-format");
+    if(pass.area.offset.x||pass.area.offset.y||pass.area.extent.width!=world.key.w||pass.area.extent.height!=world.key.h)
+        return reject("render-area");
+    if(world.colorLayout!=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL&&world.colorLayout!=VK_IMAGE_LAYOUT_GENERAL&&
+       world.colorLayout!=VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL)return reject("color-layout");
+    if(world.depthLayout!=VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL&&world.depthLayout!=VK_IMAGE_LAYOUT_GENERAL)
+        return reject("depth-layout");
     {
         std::lock_guard<std::mutex> guard(objectLock);
-        if(!dev->framebuffers.at(pass.fb).plain||!dev->views.at(world.key.color).baseView||
-           !dev->views.at(world.key.depth).baseView)return {};
+        if(!dev->framebuffers.at(pass.fb).plain)return reject("framebuffer");
+        if(!dev->views.at(world.key.color).baseView)return reject("color-view");
+        if(!dev->views.at(world.key.depth).baseView)return reject("depth-view");
     }
     VkRenderPassBeginInfo info{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
-    if(!restartStateReady(dev,cb,*l,indexed))return {};
+    restart::Check local;
+    auto& check=diagnostic?*diagnostic:local;
+    if(!restartStateReady(dev,cb,*l,indexed,check))return {};
     const bool unused=stencil==EffectStencil::Unused&&l->stencilFreePass==pass.rp&&
                       stencilDisabled(*l,dynamicDepthBinding(dev,cb));
-    info.renderPass=compatibleResumePass(dev,pass.rp,unused);
+    check.stencilUnused=unused?"yes":"no";
+    info.renderPass=compatibleResumePass(dev,pass.rp,unused,diagnostic);
     info.framebuffer=pass.fb;info.renderArea=pass.area;
     return info;
 }

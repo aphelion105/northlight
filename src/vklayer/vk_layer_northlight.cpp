@@ -475,16 +475,40 @@ struct StockHdrState {
 struct RestartPipeline {
     VkPipelineLayout layout{};
     uint32_t dynamic=0,depth=0,buffers=0;
+    uint32_t requiredDynamic=0;
 };
 struct RestartLayout {
     uint32_t sets=0;
     VkShaderStageFlags push[ReplayRun::MaxPushBytes/4]{};
 };
 namespace restart {
+struct Check {
+    const char* reason="ok";
+    uint32_t missing=0;
+    const char* stencilUnused="unchecked";
+    bool reject(const char* why,uint32_t mask=0){
+        reason=why;missing=mask;
+        return false;
+    }
+};
 enum : uint32_t {
     Viewport=1,Scissor=2,LineWidth=4,Bias=8,Blend=16,Bounds=32,Cull=64,Front=128,Topology=256,
     CompareMask=512,WriteMask=2048,Reference=8192,Index=32768,Vertex=65536
 };
+bool needsBlendConstants(const VkPipelineColorBlendStateCreateInfo* blend){
+    if(!blend||blend->pNext||!blend->pAttachments)return true;
+    if(blend->logicOpEnable)return false;
+    const auto constant=[](VkBlendFactor factor){
+        return factor==VK_BLEND_FACTOR_CONSTANT_COLOR||factor==VK_BLEND_FACTOR_ONE_MINUS_CONSTANT_COLOR||
+               factor==VK_BLEND_FACTOR_CONSTANT_ALPHA||factor==VK_BLEND_FACTOR_ONE_MINUS_CONSTANT_ALPHA;
+    };
+    for(uint32_t i=0;i<blend->attachmentCount;++i){
+        const auto& a=blend->pAttachments[i];
+        if(a.blendEnable&&(constant(a.srcColorBlendFactor)||constant(a.dstColorBlendFactor)||
+                           constant(a.srcAlphaBlendFactor)||constant(a.dstAlphaBlendFactor)))return true;
+    }
+    return false;
+}
 uint32_t dynamicBit(VkDynamicState state){
     switch(state){
     case VK_DYNAMIC_STATE_VIEWPORT:return Viewport;
@@ -1699,6 +1723,11 @@ void registerGraphicsPipelines(Device* dev,uint32_t count,const VkGraphicsPipeli
                 if(!bits)supported=false;
                 requirements.dynamic|=bits;
             }
+            // A dynamic declaration preserves previously set values across a bind, even
+            // when this draw does not consume them. Only narrow the draw requirement.
+            requirements.requiredDynamic=requirements.dynamic;
+            if(supported&&(requirements.dynamic&restart::Blend)&&!restart::needsBlendConstants(c.pColorBlendState))
+                requirements.requiredDynamic&=~restart::Blend;
             if(supported&&c.pVertexInputState){
                 const auto& vi=*c.pVertexInputState;
                 for(uint32_t j=0;j<vi.vertexAttributeDescriptionCount;++j){
@@ -6000,19 +6029,22 @@ const char* primaryStateOps(Device* dev,VkCommandBuffer cb,std::vector<ReplayOp>
 }
 // Scan only at an interruption candidate. Static pipeline state invalidates
 // earlier dynamic commands, while descriptors and buffers survive a bind.
-bool restartStateReady(Device* dev,VkCommandBuffer cb,const ReplayList& list,bool indexed){
-    if(list.primaryBroken||list.primaryStateLost||list.boundaryStateLost||list.broken)return false;
+bool restartStateReady(Device* dev,VkCommandBuffer cb,const ReplayList& list,bool indexed,restart::Check& check){
+    if(list.primaryBroken)return check.reject("primary-broken");
+    if(list.primaryStateLost)return check.reject("primary-state-lost");
+    if(list.boundaryStateLost)return check.reject("boundary-state-lost");
+    if(list.broken)return check.reject("journal-broken");
     const auto& ops=list.active?list.ops:list.primaryState;
     const auto binding=dynamicDepthBinding(dev,cb);
     std::lock_guard<std::mutex> guard(objectLock);
     const auto pipeline=dev->restartPipelines.find(binding.game);
-    if(pipeline==dev->restartPipelines.end()||!binding.live)return false;
+    if(pipeline==dev->restartPipelines.end()||!binding.live)return check.reject("pipeline");
     const auto& need=pipeline->second;
     const auto layout=dev->restartLayouts.find(need.layout);
-    if(layout==dev->restartLayouts.end())return false;
+    if(layout==dev->restartLayouts.end())return check.reject("pipeline-layout");
     const auto& depth=binding.values;
-    if((need.depth&~nlvk::StencilOps)&~depth.valid)return false;
-    if((need.depth&nlvk::StencilOps)&&(!depth.frontValid||!depth.backValid))return false;
+    if((need.depth&~nlvk::StencilOps)&~depth.valid)return check.reject("dynamic-depth");
+    if((need.depth&nlvk::StencilOps)&&(!depth.frontValid||!depth.backValid))return check.reject("stencil-ops");
     const ReplayOp* last=nullptr;
     uint32_t available=0;
     RestartLayout supplied{};
@@ -6022,14 +6054,14 @@ bool restartStateReady(Device* dev,VkCommandBuffer cb,const ReplayList& list,boo
             const auto p=dev->restartPipelines.find(op.pipeline);
             available&=~(restart::Index-1u)|(p==dev->restartPipelines.end()?0:p->second.dynamic);
         }else if(op.kind==ReplayOp::State){
-            if(!op.run)return false;
+            if(!op.run)return check.reject("state-command");
             available|=op.restartState;
             if(op.run.tag==ReplayRun::Tag::Sets){
                 const auto& sets=op.run.sets;
                 if(sets.point!=VK_PIPELINE_BIND_POINT_GRAPHICS)continue;
                 if(sets.layout!=need.layout){supplied.sets=0;continue;}
                 for(uint32_t i=0;i<sets.setCount;++i){
-                    if(!sets.sets[i])return false;
+                    if(!sets.sets[i])return check.reject("null-descriptor");
                     supplied.sets|=1u<<(sets.first+i);
                 }
             }else if(op.run.tag==ReplayRun::Tag::Push){
@@ -6041,11 +6073,12 @@ bool restartStateReady(Device* dev,VkCommandBuffer cb,const ReplayList& list,boo
             }
         }
     }
-    if(!last||last->pipeline!=binding.game||last->livePipeline!=binding.live)return false;
-    if((need.dynamic|need.buffers|(indexed?restart::Index:0))&~available)return false;
-    if(layout->second.sets&~supplied.sets)return false;
+    if(!last||last->pipeline!=binding.game||last->livePipeline!=binding.live)return check.reject("pipeline-binding");
+    if(const auto missing=(need.requiredDynamic|need.buffers|(indexed?restart::Index:0))&~available)
+        return check.reject(missing==restart::Blend?"blend-constants":"dynamic-or-buffer",missing);
+    if(const auto missing=layout->second.sets&~supplied.sets)return check.reject("descriptor-sets",missing);
     for(size_t i=0;i<std::size(supplied.push);++i)
-        if(layout->second.push[i]&~supplied.push[i])return false;
+        if(const auto missing=layout->second.push[i]&~supplied.push[i])return check.reject("push-constants",missing);
     return true;
 }
 #include "weather_textures.inl"
@@ -6126,18 +6159,23 @@ void passBegun(Device* dev,VkCommandBuffer cb,const VkRenderPassBeginInfo* b,boo
 
 // The stock client creates four passes per format, differing only in colour/depth load and
 // initial layout. Look for its LOAD/LOAD variant without assuming creation order or handle reuse.
-VkRenderPass compatibleResumePass(Device* dev,VkRenderPass original,bool stencilUnused){
+VkRenderPass compatibleResumePass(Device* dev,VkRenderPass original,bool stencilUnused,restart::Check* diagnostic=nullptr){
+    const auto reject=[&](const char* reason)->VkRenderPass{
+        if(diagnostic)diagnostic->reject(reason);
+        return VK_NULL_HANDLE;
+    };
     std::lock_guard<std::mutex> g(objectLock);
     const auto source=dev->passShapes.find(original);
-    if(source==dev->passShapes.end()||!source->second.waterLayout)return VK_NULL_HANDLE;
+    if(source==dev->passShapes.end())return reject("unknown-pass");
+    if(!source->second.waterLayout)return reject("pass-shape");
     const auto& from=source->second;
     const auto& depth=from.attachments[1];
     const bool stencil=depth.format==VK_FORMAT_D32_SFLOAT_S8_UINT||depth.format==VK_FORMAT_D24_UNORM_S8_UINT||
                        depth.format==VK_FORMAT_D16_UNORM_S8_UINT;
     const bool discard=stencilUnused&&depth.stencilLoadOp==VK_ATTACHMENT_LOAD_OP_DONT_CARE&&
                        depth.stencilStoreOp==VK_ATTACHMENT_STORE_OP_DONT_CARE;
-    if((stencil&&!discard&&depth.stencilStoreOp!=VK_ATTACHMENT_STORE_OP_STORE)||
-       depth.samples!=VK_SAMPLE_COUNT_1_BIT||from.attachments[0].samples!=VK_SAMPLE_COUNT_1_BIT)return VK_NULL_HANDLE;
+    if(stencil&&!discard&&depth.stencilStoreOp!=VK_ATTACHMENT_STORE_OP_STORE)return reject("stencil-store");
+    if(depth.samples!=VK_SAMPLE_COUNT_1_BIT||from.attachments[0].samples!=VK_SAMPLE_COUNT_1_BIT)return reject("samples");
     const auto loadMatches=[](const VkAttachmentDescription& before,const VkAttachmentDescription& resume){
         return before.flags==resume.flags&&before.format==resume.format&&before.samples==resume.samples&&
             before.storeOp==VK_ATTACHMENT_STORE_OP_STORE&&resume.storeOp==before.storeOp&&
@@ -6149,15 +6187,24 @@ VkRenderPass compatibleResumePass(Device* dev,VkRenderPass original,bool stencil
             a.dstStageMask==b.dstStageMask&&a.srcAccessMask==b.srcAccessMask&&a.dstAccessMask==b.dstAccessMask&&
             a.dependencyFlags==b.dependencyFlags;
     };
+    // If none match, report the furthest check reached by any candidate.
+    const char* const failures[]={"pass-shape","color-load","depth-load","stencil-load","dependencies"};
+    unsigned furthest=0;
     const auto compatible=[&](const PassShape& resume){
-        return resume.waterLayout&&loadMatches(from.attachments[0],resume.attachments[0])&&
-            loadMatches(from.attachments[1],resume.attachments[1])&&
-            (!stencil||resume.attachments[1].stencilLoadOp==(discard?VK_ATTACHMENT_LOAD_OP_DONT_CARE:VK_ATTACHMENT_LOAD_OP_LOAD))&&
-            std::equal(from.dependencies.begin(),from.dependencies.end(),resume.dependencies.begin(),resume.dependencies.end(),sameDependency);
+        if(!resume.waterLayout)return false;
+        furthest=std::max(furthest,1u);
+        if(!loadMatches(from.attachments[0],resume.attachments[0]))return false;
+        furthest=std::max(furthest,2u);
+        if(!loadMatches(from.attachments[1],resume.attachments[1]))return false;
+        furthest=std::max(furthest,3u);
+        if(stencil&&resume.attachments[1].stencilLoadOp!=(discard?VK_ATTACHMENT_LOAD_OP_DONT_CARE:VK_ATTACHMENT_LOAD_OP_LOAD))
+            return false;
+        furthest=4;
+        return std::equal(from.dependencies.begin(),from.dependencies.end(),resume.dependencies.begin(),resume.dependencies.end(),sameDependency);
     };
     if(compatible(from))return original;
     for(const auto& [pass,shape]:dev->passShapes)if(compatible(shape))return pass;
-    return VK_NULL_HANDLE;
+    return reject(failures[furthest]);
 }
 
 VkRenderPass waterResumePass(Device* dev,VkRenderPass original){
@@ -6990,7 +7037,12 @@ void prepareDrawDepth(Device* dev,VkCommandBuffer cb,bool nonempty,bool indexed=
     if(!replayEnabled)return;
     const auto effect=effectDepthPipeline(dev,cb,binding);
     auto* l=replayListOf(cb);
-    if(nonempty&&l&&l->stencilFreePass&&!stencilDisabled(*l,binding))l->stencilFreePass=VK_NULL_HANDLE;
+    if(nonempty&&l&&l->stencilFreePass&&!stencilDisabled(*l,binding)){
+        NL_RECORD(cb,"WORLD_BOUNDARY stencil-proof-lost known=%d game=%d replaced=%d valid=%d",
+                  l->stencilPipelineKnown,!!binding.game,binding.live!=binding.game,
+                  !!(l->boundaryPipeline.resolve(binding.values).valid&nlvk::StencilTest));
+        l->stencilFreePass=VK_NULL_HANDLE;
+    }
     if(nonempty&&l&&l->boundary.collecting){
         l->boundaryPipeline.beforeDraw(l->boundary,boundClass,binding.values,l->boundaryViewport,
                                        l->boundaryExtent,l->ops.size(),command);
@@ -7003,7 +7055,12 @@ void prepareDrawDepth(Device* dev,VkCommandBuffer cb,bool nonempty,bool indexed=
                 const auto open=dev->openPasses.find(cb);
                 if(open!=dev->openPasses.end())pass=open->second;
             }
-            NL_RECORD(cb,"WORLD_BOUNDARY restart=%s",inlineRestart(dev,cb,pass,indexed,EffectStencil::Unused).renderPass?"supported":"unsafe");
+            if(capturing.load(std::memory_order_relaxed)){
+                restart::Check check;
+                const auto resume=inlineRestart(dev,cb,pass,indexed,EffectStencil::Unused,&check);
+                NL_RECORD(cb,"WORLD_BOUNDARY restart=%s reason=%s missing=0x%x stencilHistory=%d stencilUnused=%s",
+                          resume.renderPass?"supported":"unsafe",check.reason,check.missing,l->stencilFreePass==pass.rp,check.stencilUnused);
+            }
         }
         if(NorthlightDiagnostics::enabled()){
             const auto& d=b.observed;
@@ -8024,7 +8081,9 @@ NL_EXPORT int nlvk_restart_selftest(VkCommandBuffer cb,VkRenderPass candidate,bo
     if(candidate&&!interrupt)pass.rp=candidate;
     const char* scenario=std::getenv("NORTHLIGHT_TEST_RESTART");
     const bool indexed=scenario&&!std::strcmp(scenario,"state");
-    const auto resume=inlineRestart(dev,cb,pass,indexed,EffectStencil::Unused);
+    restart::Check check;
+    const auto resume=inlineRestart(dev,cb,pass,indexed,EffectStencil::Unused,&check);
+    logf("RESTART_TEST reason=%s missing=0x%x",check.reason,check.missing);
     if(!resume.renderPass)return 0;
     if(!interrupt)return 1;
     if(indexed){

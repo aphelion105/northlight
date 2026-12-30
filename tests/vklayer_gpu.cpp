@@ -434,7 +434,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     const bool stateRestart=scenario("state");
     const bool discard=restart&&!std::strncmp(restart,"discard-",8);
     const auto depthFormat=discard?VK_FORMAT_D24_UNORM_S8_UINT:VK_FORMAT_D32_SFLOAT_S8_UINT;
-    const bool checkContents=scenario("discard-clear")||scenario("discard-load")||scenario("color")||scenario("depth")||scenario("bias");
+    const bool checkContents=scenario("discard-alpha")||scenario("discard-clear")||scenario("discard-load")||scenario("color")||scenario("depth")||scenario("bias");
     const bool readStencil=checkContents||std::getenv("NORTHLIGHT_TEST_RECEIVER_MARKS");
     VkImage color,depth;VkImageView colorView,depthView;
     if(!image(VK_FORMAT_B8G8R8A8_UNORM,VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
@@ -675,6 +675,12 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
         VkDynamicState dyn[]={VK_DYNAMIC_STATE_VIEWPORT,VK_DYNAMIC_STATE_SCISSOR,VK_DYNAMIC_STATE_DEPTH_BIAS};
         VkPipelineDynamicStateCreateInfo dsi{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};dsi.dynamicStateCount=2;dsi.pDynamicStates=dyn;
         if(scenario("bias")){rs.depthBiasEnable=VK_TRUE;dsi.dynamicStateCount=3;}
+        // The live UI declares dynamic constants even though its source-alpha factors ignore them.
+        if(scenario("blend-constants")||scenario("discard-alpha")){
+            dyn[2]=VK_DYNAMIC_STATE_BLEND_CONSTANTS;
+            dsi.dynamicStateCount=3;
+            if(scenario("blend-constants"))blend.srcColorBlendFactor=VK_BLEND_FACTOR_CONSTANT_COLOR;
+        }
         VkGraphicsPipelineCreateInfo gp{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
         gp.stageCount=2;gp.pStages=stages;gp.pVertexInputState=&vi;gp.pInputAssemblyState=&ia;gp.pViewportState=&vp;gp.pRasterizationState=&rs;
         gp.pMultisampleState=&ms;gp.pDepthStencilState=&ds;gp.pColorBlendState=&cbs;gp.pDynamicState=&dsi;gp.layout=quadLayout;gp.renderPass=pass;
