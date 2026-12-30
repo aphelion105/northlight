@@ -323,7 +323,7 @@ beside this plan when settled.
 
 - *Depends on* Group 5
 
-- [x] **6.1 Tune automatic batch threshold from live runs and document limits** — step 6
+- [ ] **6.1 Tune automatic batch threshold from live runs and document limits** — step 6
   - *Done when* Matched NVIDIA/AMD/unsupported runs and Vulkan validation runs are recorded, automatic selection (or continued opt-in) and CPU override are wired, and `docs/x64-vulkan-layer.md` documents the measured range, fallback reasons, and override (AC-6 remains manual until live runs are completed).
   - *Satisfies* AC-4, AC-5, AC-6
   - *Commit* `Enable measured Vulkan ray-query batch range and document limits`

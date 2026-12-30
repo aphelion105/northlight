@@ -709,14 +709,16 @@ places, index already built, negative = slower):
 
 `scripts/compare_gi_ray_query.py` plays an automated route in alternating ray-query and
 CPU runs. It rejects runs that don't match, and counts a gap only from 2% up and when the
-two modes' ranges don't overlap. Medians of three runs per mode (RTX 3080, 1920x1080):
+two modes' ranges don't overlap. Medians of three runs per mode (RTX 3080, 1920x1080, with
+`Diagnostics=1`):
 
 | | Ray query | CPU |
 | --- | --- | --- |
 | First lighting, median | 72 ms | 70 ms (ranges overlap) |
 | Complete lighting, median | 106 ms | 146 ms |
 | Complete lighting, 90th percentile | 389 ms | 524 ms |
-| Solve per probe | 0.132 ms | 0.164 ms |
+| Solve per probe, without the CPU work around each batch | 0.132 ms | 0.164 ms |
+| Elapsed pass time per probe, with that work, several solver threads | 0.076 ms | 0.099 ms |
 | Frame time, 99th percentile | 10.2 ms | 10.3 ms (ranges overlap) |
 
 Why it isn't automatic:
@@ -730,7 +732,8 @@ The CPU takes over, with the reason in the log, when:
 - `GIRAYQUERY off`: Vulkan 1.2, an extension, a feature, a limit or a compute queue
   is missing, or the driver refused the extended device.
 - `GIRAYINDEX ... on the CPU`: the area can't be searched on the card, has too many
-  triangles, or needs more than 256 MiB or an eighth of video memory.
+  triangles, needs more than 256 MiB or an eighth of video memory, or memory for the
+  index could not be allocated.
 - `GIRAYTRACE off`: setup, a fence or readback failed, the device was lost, or three
   submits in a row failed. This lasts until the device is recreated.
 

@@ -4100,7 +4100,9 @@ static void probeIndex(){
     {
         IndexDevice dev;
         nlvk::ProbeIndexSlot<IndexDevice> slot;
+        CHECK(slot.stale(&dev,1));
         CHECK(slot.update(&dev,plain,1,plenty)&&slot.index&&!slot.refusal);
+        CHECK(!slot.stale(&dev,1)&&slot.stale(&dev,2));
         const auto* first=slot.index.get();
         CHECK(first->bottomBuild.geometryCount==1&&first->bottomRanges[0].primitiveCount==2&&first->topRange.primitiveCount==1);
         CHECK(first->scene.positions.empty()&&first->scene.alwaysOpaque.size()==1);
@@ -4161,6 +4163,7 @@ static void probeIndex(){
         IndexDevice dev;
         dev.rayQuery.ready=false;
         nlvk::ProbeIndexSlot<IndexDevice> slot;
+        CHECK(!slot.stale(&dev,1));
         CHECK(!slot.update(&dev,plain,1,plenty)&&!slot.index&&!IndexDevice::allocations&&!IndexDevice::buffers);
     }
     VkPhysicalDeviceMemoryProperties memory{};

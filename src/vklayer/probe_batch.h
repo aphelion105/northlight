@@ -150,7 +150,7 @@ private:
     }
     void offer(unsigned from,const std::shared_ptr<Index>& index){
         const auto& order=pass_.order;
-                auto batch=std::make_shared<ProbeBatch<Index>>();
+        auto batch=std::make_shared<ProbeBatch<Index>>();
         unsigned at=from;
         for(;at<order.size();++at){
             if(at%8==0&&batch->probes.size()+8>ProbeBatchProbes)break;   // whole groups only

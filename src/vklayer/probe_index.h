@@ -190,10 +190,13 @@ template<class Dev> struct ProbeIndexSlot {
     // Null while `geometry` has no index of its own.
     std::shared_ptr<ProbeIndex<Dev>> find(uint64_t geometry)const{return geometry==revision?index:nullptr;}
 
+    // Whether an index could still be prepared for `geometry`.
+    bool stale(const Dev* dev,uint64_t geometry)const{return dev->rayQuery.ready&&geometry!=revision;}
+
     // True when this geometry was new and the slot changed. An index the GPU still has isn't replaced yet: two would not fit
     // the budget, and its last owner would then free it on the frame path.
     bool update(Dev* dev,const NorthlightGI::BVH& bvh,uint64_t geometry,VkDeviceSize budget){
-        if(!dev->rayQuery.ready||geometry==revision||(index&&index.use_count()>1))return false;
+        if(!stale(dev,geometry)||(index&&index.use_count()>1))return false;
         revision=geometry;
         index.reset();   // before the new one is allocated, so only one counts against the budget
         try{

@@ -1592,7 +1592,7 @@ def stage(args, scene, client, report):
         elif getattr(args, 'present_intervals', False):
             settings.update(Diagnostics=0, DiagReplayProbe=0)
         if getattr(args, 'gi_ray_query', None):
-            settings['Diagnostics'] = 1   # the layer drops its GI timing lines without it
+            settings['Diagnostics'] = 1   # the "GIRAYQUERY off" line of a CPU run needs it
         if shared_layer and (getattr(args, 'spell_visual_kit', None) is not None or getattr(args, 'require_aurora', False)):
             settings['Diagnostics'] = 1   # a command capture needs the PIPELINE lines logged since startup
         for key in settings:
