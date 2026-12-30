@@ -290,6 +290,7 @@ struct PointTerrainCoverageTest {
         for(auto state:{D3DRS_ALPHATESTENABLE,D3DRS_ALPHABLENDENABLE,D3DRS_FOGENABLE,D3DRS_STENCILENABLE,D3DRS_SCISSORTESTENABLE,D3DRS_SRGBWRITEENABLE})must(d->SetRenderState(state,FALSE));
         must(d->SetRenderState(D3DRS_ZENABLE,TRUE));must(d->SetRenderState(D3DRS_ZWRITEENABLE,TRUE));must(d->SetRenderState(D3DRS_ZFUNC,D3DCMP_LESSEQUAL));must(d->SetRenderState(D3DRS_CULLMODE,D3DCULL_NONE));
         IDirect3DSurface9* read=nullptr;must(d->CreateOffscreenPlainSurface(256,256,D3DFMT_R32F,D3DPOOL_SYSTEMMEM,&read,nullptr));IDirect3DQuery9* event=nullptr;must(d->CreateQuery(D3DQUERYTYPE_EVENT,&event));
+        auto image=[&]{std::vector<float> out(6*256*256);for(unsigned f=0;f<6;++f){must(d->GetRenderTargetData(w.pointSlot().faces[f],read));D3DLOCKED_RECT lock{};must(read->LockRect(&lock,nullptr,D3DLOCK_READONLY));for(unsigned y=0;y<256;++y)std::memcpy(out.data()+f*256*256+y*256,static_cast<char*>(lock.pBits)+y*lock.Pitch,256*4);must(read->UnlockRect());}return out;};
         auto drain=[&]{must(event->Issue(D3DISSUE_END));const auto start=GetTickCount();HRESULT hr;while((hr=event->GetData(nullptr,0,D3DGETDATA_FLUSH))==S_FALSE){assert(GetTickCount()-start<30000);SwitchToThread();}must(hr);};
         {
             constexpr UINT size=NorthlightWorldDirectionalTargets::Size;
@@ -424,6 +425,77 @@ struct PointTerrainCoverageTest {
             assert(moved!=separate&&directional(true,true,true).second==moved);
             assert(pages.stats.hits==1&&!pages.stats.uploads&&pages.clear()>0);
             std::puts("M2_WEIGHTED_GPU_PASS influences=4 zeroLane=1 cached=1 exactDepth=1");
+            // Exercise the real cube path with two immutable four-influence meshes.
+            // Alternate their bone order and use a different pose for every actor.
+            {
+                decltype(w.replays) savedReplays;
+                savedReplays.swap(w.replays);
+                NorthlightDrawSnapshot::Ref<IDirect3DVertexBuffer9> buffer;
+                must(d->CreateVertexBuffer(UINT(stream.bytes.size()),0,0,D3DPOOL_MANAGED,buffer.out(),nullptr));
+                must(buffer.p->Lock(0,0,&data,0));std::memcpy(data,stream.bytes.data(),stream.bytes.size());must(buffer.p->Unlock());
+                auto other=std::make_shared<NorthlightDrawSnapshot::Mesh>(*skin);
+                auto& bytes=other->streams[0].bytes;
+                for(size_t offset=0;offset<bytes.size();offset+=48){
+                    for(unsigned lane=0;lane<4;++lane){
+                        auto& bone=bytes[offset+16+lane];
+                        if(bone<17)bone=16-bone;
+                    }
+                    const float x=vertices[offset/48].x*.75f;
+                    std::memcpy(bytes.data()+offset,&x,sizeof x);
+                }
+                NorthlightDrawSnapshot::Ref<IDirect3DVertexBuffer9> alternate;
+                must(d->CreateVertexBuffer(UINT(bytes.size()),0,0,D3DPOOL_MANAGED,alternate.out(),nullptr));
+                must(alternate.p->Lock(0,0,&data,0));std::memcpy(data,bytes.data(),bytes.size());must(alternate.p->Unlock());
+                auto kernel=std::make_shared<NorthlightActorDeformation::Program>();
+                assert(NorthlightActorDeformation::compile(four,std::size(four),*kernel));
+                auto usage=NorthlightShaderConstants::analyze(four,std::size(four),2);
+                const auto patchedUsage=NorthlightShaderConstants::analyze(skinCode.data(),skinCode.size(),2);
+                usage.weightedFloats=patchedUsage.weightedFloats;
+                usage.pageBones=patchedUsage.pageBones;usage.pageMask=patchedUsage.pageMask;
+                assert(usage.pageBones&&usage.pageMask);
+                for(unsigned i=0;i<256;++i){
+                    auto r=std::make_unique<WorldRenderer::Replay>();
+                    r->program=kernel.get();r->shared=i%2?other:immutable;
+                    r->shader=weighted.p;weighted.p->AddRef();r->decl=decl;decl->AddRef();
+                    r->stream[0]=i%2?alternate.p:buffer.p;r->stream[0]->AddRef();r->stride[0]=48;r->index=ib;ib->AddRef();
+                    r->type=D3DPT_TRIANGLELIST;r->indexed=true;r->base=0;r->min=0;r->vertices=skin->vertexCount;
+                    r->start=7;r->count=skin->primitiveCount;r->projectionKind=2;r->constantUsage=usage;
+                    r->constantGroup=i+1;r->shadowSkinned=true;r->gpuCached=true;r->pointBounds.valid=true;
+                    std::copy_n(savedReplays[i%savedReplays.size()]->constants,1024,r->writableConstants());
+                    for(unsigned axis=0;axis<3;++axis){r->pointBounds.low[axis]=-12;r->pointBounds.high[axis]=12;}
+                    w.replays.push_back(std::move(r));
+                }
+                const auto savedHeld=w.pointHasHeldLights;
+                const auto drawCube=[&](bool batch){
+                    w.pointHasHeldLights=batch;
+                    w.shadowPalette.unsupported_=false;w.pointReplayOrderReady=false;w.pointReplayCasters.invalidate();
+                    w.pointSlot().schedule.invalidate();w.pointSlot().retryAt=0;w.pointWork={};w.pointSkinCache.next();
+                    w.replayBoundsResolved=true;w.pointBoundsValid=unsigned(w.replays.size());
+                    must(d->BeginScene());
+                    assert(w.renderPointShadow({{0,0,4},{1,.4f,.1f},1,12,17,2,
+                        NorthlightLocalLights::CastShadow|NorthlightLocalLights::Attached},true,true));
+                    must(d->EndScene());drain();
+                    return image();
+                };
+                const auto before=drawCube(false);const auto draws=w.pointWork.replay;
+                assert(std::count_if(before.begin(),before.end(),[](float v){return v<.999f;})>1000);
+                assert(drawCube(true)==before&&w.pointSkinCache.stats.pages&&w.pointWork.replay<draws);
+                for(auto& packet:w.replays)for(unsigned b=0;b<17;++b)packet->writableConstants()[4*(31+3*b)+7]+=.375f;
+                const auto movedCube=drawCube(false);assert(movedCube!=before);
+                assert(drawCube(true)==movedCube&&w.pointSkinCache.stats.hits);
+                // Actor 9 is on the +X side. Drop it from the other
+                // faces and force those lists to use the ordinary replay path.
+                auto& partial=w.replays[9]->pointBounds;
+                partial.low[0]=3;partial.high[0]=6;
+                partial.low[1]=2;partial.high[1]=4;
+                partial.low[2]=2;partial.high[2]=5;
+                const auto culled=drawCube(false);
+                assert(culled==movedCube&&drawCube(true)==culled);
+                w.pointHasHeldLights=savedHeld;
+                savedReplays.swap(w.replays);w.pointSkinPages.clear();w.pointSkinCache.clear();
+                w.pointSlot().schedule.invalidate();w.pointReplayOrderReady=false;w.pointReplayCasters.invalidate();
+                std::puts("POINT_SKIN_CUBE_GPU_PASS faces=6 currentPoses=1 exactDepth=1");
+            }
             --middle.base;middle.offset[0]+=sizeof(Vertex);
             for(unsigned i=0;i<saved.size();++i)std::copy_n(saved[i].data(),1024,w.replays[i]->writableConstants());
             bounds(21);w.shadowPalette.unsupported_=false;
@@ -431,7 +503,6 @@ struct PointTerrainCoverageTest {
             must(d->SetPixelShader(nullptr));
             std::puts("DIRECTIONAL_PALETTE_GPU_PASS disjointBefore=3 disjointAfter=2 overlapping=3 exactDepth=1");
         }
-        auto image=[&]{std::vector<float> out(6*256*256);for(unsigned f=0;f<6;++f){must(d->GetRenderTargetData(w.pointSlot().faces[f],read));D3DLOCKED_RECT lock{};must(read->LockRect(&lock,nullptr,D3DLOCK_READONLY));for(unsigned y=0;y<256;++y)std::memcpy(out.data()+f*256*256+y*256,static_cast<char*>(lock.pBits)+y*lock.Pitch,256*4);must(read->UnlockRect());}return out;};
         auto compare=[&](const std::vector<float>& a,const std::vector<float>& b){assert(a.size()==b.size());size_t covered=0;for(size_t i=0;i<a.size();++i){assert(std::isfinite(a[i])&&std::isfinite(b[i])&&std::fabs(a[i]-b[i])<=2e-6f);covered+=a[i]<.999f;}assert(covered>1000);};
         NorthlightLocalLights::Light light{{0,0,4},{1,.4f,.1f},1,12,17,3,NorthlightLocalLights::CastShadow};
         auto render=[&](bool optimized){w.shadowPalette.unsupported_=!optimized;w.pointReplayOrderReady=false;w.pointReplayCasters.invalidate();w.pointSlot().schedule.invalidate();w.pointSlot().retryAt=0;w.pointWork={};must(d->BeginScene());const auto result=w.renderPointShadow(light,true,true);must(d->EndScene());drain();for(unsigned stream=0;stream<2;++stream){UINT freq=0;must(d->GetStreamSourceFreq(stream,&freq));assert(freq==1);}return result;};

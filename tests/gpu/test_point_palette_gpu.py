@@ -30,6 +30,7 @@ for index,backend in enumerate(a.backend):
     assert b'DIRECTIONAL_PALETTE_GPU_PASS' in r.stdout
     assert b'M2_PAGE_GPU_PASS disjoint=3 overlapping=3 cached=1 exactDepth=1' in r.stdout
     assert b'M2_WEIGHTED_GPU_PASS influences=4 zeroLane=1 cached=1 exactDepth=1' in r.stdout
+    assert b'POINT_SKIN_CUBE_GPU_PASS faces=6 currentPoses=1 exactDepth=1' in r.stdout
     assert b'SHADOW_PALETTE_DEVICE_RESET_PASS' in r.stdout
     assert b'POINT_CASTER_RESOURCES_PASS' in r.stdout
     assert b'SHARED_SHADOW_PROGRAMS_PASS' in r.stdout

@@ -5,7 +5,6 @@
         unsigned paletteDraws=0,palettePackets=0;
         uint64_t triangles=0;
     };
-#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
     bool weightedPageLayout(IDirect3DVertexDeclaration9* decl){
         const D3DVERTEXELEMENT9* e=nullptr;UINT count=0;
         UINT extent[4]={};
@@ -43,7 +42,6 @@
         }
         return true;
     }
-#endif
     static bool legacyDirectionalReplay(){
 #ifdef NORTHLIGHT_REPLAY_STAND
         static const bool legacy=[] {

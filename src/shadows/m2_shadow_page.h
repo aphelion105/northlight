@@ -324,7 +324,8 @@ public:
         if(plan.weighted&&(!layout||!shader))return S_FALSE;
         stats.planned+=plan.count;
         if(plan.weighted)stats.weighted+=plan.count;
-        float bank[Plan::MaxBones*12];
+        float registers[256*4];
+        float* bank=registers+(plan.weighted?31*4:0);
         Entry* page=nullptr;
         try{
             if(verify){
@@ -342,11 +343,10 @@ public:
         HRESULT hr=d->SetVertexDeclaration(plan.weighted?layout:declaration.p);
         if(SUCCEEDED(hr))hr=d->SetVertexShader(shader);
         if(plan.weighted){
-            float fixed[31*4];
-            std::memcpy(fixed,get(0),sizeof fixed);
-            std::memcpy(fixed+8,rows,16*sizeof(float));
-            if(SUCCEEDED(hr))hr=d->SetVertexShaderConstantF(0,fixed,31);
-            if(SUCCEEDED(hr))hr=d->SetVertexShaderConstantF(31,bank,plan.bones*3);
+            // The rebased palette follows the fixed registers without a gap.
+            std::memcpy(registers,get(0),31*4*sizeof(float));
+            std::memcpy(registers+8,rows,16*sizeof(float));
+            if(SUCCEEDED(hr))hr=d->SetVertexShaderConstantF(0,registers,31+plan.bones*3);
         }else{
             if(SUCCEEDED(hr))hr=d->SetVertexShaderConstantF(0,rows,4);
             if(SUCCEEDED(hr))hr=d->SetVertexShaderConstantF(4,bank,plan.bones*3);
