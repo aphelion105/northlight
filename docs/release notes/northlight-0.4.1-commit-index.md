@@ -4,9 +4,9 @@
 
 ## From 0.3.218.17 to 0.4.1
 
-The seven December 30 downloads use [`2dd62d1d`](https://github.com/aphelion105/northlight/tree/2dd62d1dbf71d2d74fa49189300b58af6dd912ad). Since [0.3.218.17](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.17), the previous release of this fork, the history adds **1,077 commits** including **168 merges**. See the [complete comparison](https://github.com/aphelion105/northlight/compare/v0.3.218.17...v0.4.1) or run `git log --reverse --oneline v0.3.218.17..2dd62d1d`.
+The seven refreshed December 30 packages use [`v0.4.1`](https://github.com/aphelion105/northlight/tree/v0.4.1). Check [packages.json](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) for the exact build commit and archive hashes. Since [0.3.218.17](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.17), the previous release of this fork, the history adds **1,099 commits** including **172 merges**. See the [complete comparison](https://github.com/aphelion105/northlight/compare/v0.3.218.17...v0.4.1) or run `git log --reverse --oneline v0.3.218.17..v0.4.1`.
 
-The [December 25 revision list](https://github.com/aphelion105/northlight/blob/2dd62d1dbf71d2d74fa49189300b58af6dd912ad/docs/release%20notes/northlight-0.4.1-commit-index.md) stopped at [`22a33717`](https://github.com/aphelion105/northlight/tree/22a33717d19c7a4f9e6aa6bff15960dab8c0dd3b). The updated [daily history](northlight-0.4.1-commit-history.md#2026-12-25) includes the [214 subsequent commits](https://github.com/aphelion105/northlight/compare/22a33717d19c7a4f9e6aa6bff15960dab8c0dd3b...2dd62d1dbf71d2d74fa49189300b58af6dd912ad) in the release. [Later work](../changelog.md#unreleased) is tracked separately.
+The [December 25 revision list](https://github.com/aphelion105/northlight/blob/2dd62d1dbf71d2d74fa49189300b58af6dd912ad/docs/release%20notes/northlight-0.4.1-commit-index.md) stopped at [`22a33717`](https://github.com/aphelion105/northlight/tree/22a33717d19c7a4f9e6aa6bff15960dab8c0dd3b). The updated [daily history](northlight-0.4.1-commit-history.md#2026-12-25) includes the [236 subsequent commits](https://github.com/aphelion105/northlight/compare/22a33717d19c7a4f9e6aa6bff15960dab8c0dd3b...v0.4.1bf71d2d74fa49189300b58af6dd912ad) in the release.
 
 ## Comparing the two repositories
 
@@ -14,13 +14,13 @@ This index covers the public GitHub releases with downloadable packages in both 
 
 | Published release history | Exclusive commits |
 | --- | ---: |
-| aphelion105 releases through the December 30 build of 0.4.1 | 1,929 |
+| aphelion105 releases through the December 30 build of 0.4.1 | 1,951 |
 | lepola releases through the 0.3.218 + Tideglass 0.2.0 beta | 140 |
 
-Comparing the two release trees gives **1,929** commits exclusive to aphelion105 and **133** exclusive to lepola. The other seven lepola commits belong to the separate 0.3.189 prerelease branch. Counts include merges and use Git IDs. Two commits can carry equivalent changes.
+Comparing the two release trees gives **1,951** commits exclusive to aphelion105 and **133** exclusive to lepola. The other seven lepola commits belong to the separate 0.3.189 prerelease branch. Counts include merges and use Git IDs. Two commits can carry equivalent changes.
 
 ```text
-git diff 6d69aef57f87516dca806f4459b865f21861e611 2dd62d1dbf71d2d74fa49189300b58af6dd912ad
+git diff 6d69aef57f87516dca806f4459b865f21861e611 v0.4.1
 ```
 
 ## Published release revisions
@@ -29,7 +29,7 @@ Each row counts commits reachable from the listed revision and absent from every
 
 | Published release | Source revision | Exclusive commits |
 | --- | --- | ---: |
-| [aphelion105 v0.4.1](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) | [`2dd62d1d`](https://github.com/aphelion105/northlight/tree/2dd62d1dbf71d2d74fa49189300b58af6dd912ad) | 1,929 |
+| [aphelion105 v0.4.1](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) | [`v0.4.1`](https://github.com/aphelion105/northlight/tree/v0.4.1) | 1,951 |
 | [aphelion105 v0.3.218.17](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.17) | [`b0845f3f`](https://github.com/aphelion105/northlight/commit/b0845f3f4206388267046d496824116e378eda88) | 852 |
 | [aphelion105 v0.3.218.16](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.16) | [`af5c8ff9`](https://github.com/aphelion105/northlight/commit/af5c8ff96ae91fc801f598bc86738e6a7f09d8ee) | 851 |
 | [aphelion105 v0.3.218.15](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.15) | [`79bee966`](https://github.com/aphelion105/northlight/commit/79bee966a979fb998db8b984da1d95cc03580ee7) | 835 |
@@ -74,7 +74,7 @@ Each row counts commits reachable from the listed revision and absent from every
 
 ## Commits exclusive to aphelion105 releases
 
-[Browse all 1,929 commits by day](northlight-0.4.1-commit-history.md) for a description of each change and a link to its diff. The [December 25 snapshot](https://github.com/aphelion105/northlight/blob/2dd62d1dbf71d2d74fa49189300b58af6dd912ad/docs/release%20notes/northlight-0.4.1-commit-history.md) preserves the earlier 1,715 entries.
+[Browse all 1,951 commits by day](northlight-0.4.1-commit-history.md) for a description of each change and a link to its diff. The [December 25 snapshot](https://github.com/aphelion105/northlight/blob/2dd62d1dbf71d2d74fa49189300b58af6dd912ad/docs/release%20notes/northlight-0.4.1-commit-history.md) preserves the earlier 1,715 entries.
 
 ## Commits exclusive to lepola 0.3.218
 

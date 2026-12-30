@@ -12,6 +12,8 @@
 
 `[!]` **Already on 0.4.1?** Close WoW, download a fresh ZIP for your edition and rerun its installer. The filenames are unchanged. Keep your settings and world cache. If you build your own client, download the updated [Native Vulkan kit](#building-your-own-client).
 
+- `[A]` **[Moving shorelines](#water-and-reflections).** Waves run up a beach, retreat and leave a band of wet sand that gradually dries. Tideglass now does this on both D3D9 editions, D3D11 and both Vulkan renderers.
+- `[A]` **[Visibility bitmask ambient occlusion](#settings-and-display).** Try **VBAO** on D3D11 or the stock Vulkan layer. It is optional and keeps your preset defaults intact.
 - `[A]` **Water and fire.** Watch sunlight move across the bottom of a canal, the walls beside it and the underside of a bridge. Shadows and cloud cover dim the light. Under **Surfaces & water**, choose which fires, forges and lava pools produce **Heat shimmer**.
 - `[F]` **Characters and lamps.** Close-up lighting and shadows follow moving characters more closely. Rows of identical lamps keep their individual glow and shadows. On the Vulkan layer, a moving torch no longer leaves a patch of light behind its owner.
 - `[C]` **HDR.** Small bright lights and black borders have less effect on exposure. Bright skies and auroras keep more of their colour through fog and water. Translucent interface artwork blends more like the original game. The stock [Vulkan layer](#vulkan-on-the-stock-client) adds experimental scRGB output.
@@ -103,6 +105,10 @@ The changes below cover the November 29 release and all updates through December
 <a name="water-and-reflections"></a>
 
 ### Water and reflections
+
+**On a gently sloping beach**, watch the water climb the bank and retreat over the shallows. Wet sand darkens and then dries. Steep banks, deep water and indoor pools keep their usual surface. On D3D11, exposed sand keeps the scene fog and foam fades as water turns to regional slime.
+
+Keep `Surface`, `WaveStrength` and `ShoreWaves` above zero under `[Water]` in `water.ini`. Set `ShoreWaves=0` to turn off the beach effect. Update the D3D9 proxy and Tideglass core together. Without matching terrain and liquid data, Tideglass keeps the usual water surface. See [local liquid data](#vulkan-on-the-stock-client) for the x64 client.
 
 **Under a canal bridge**, look up at the moving light reflected from the water below. **Caustics strength** ranges from 0 to 4 and defaults to 1. Set it to 0 to turn the effect off. Sunlight on walls and bridges needs shadow maps and a known water level. Lava and slime no longer reflect sunlight onto nearby scenery.
 
@@ -205,6 +211,8 @@ On renderers without a sky selector, **Continue** saves the quality preset direc
 
 On D3D9 and D3D11, a progress indicator shows shader preparation. Northlight can reuse prepared shaders on later visits. Shader preparation no longer requires a camera sweep.
 
+**VBAO** adds a sixth ambient occlusion method on D3D11 and the stock Vulkan layer. Select **VBAO** in the settings panel or use `AOMethod=5`. The menu recognises numeric overrides. With shared settings, D3D9 falls back to GTAO and Native Vulkan to SSAO. Choosing a preset still selects its original method.
+
 The graphics presets now choose different ambient occlusion (AO) methods, lighting ranges and water reflections. The numbers below are preset defaults. You can override individual settings.
 
 | Preset | AO | Indirect light range | Local lights / shadowed lights | Material detail | Water reflections |
@@ -241,7 +249,7 @@ With **Quality**, nearby stones can change shape as well as catch the light. On 
 
 On the original Windows client (WoW build 12340), open **Overview → Game engine → Client engine optimizations**. Choose **Accelerated**, save and restart WoW. This mode reduces repeated work on animated models and particles. **Standard** remains the default. Choose **Off** to disable engine changes. [How the three modes work](https://github.com/aphelion105/northlight/blob/main/docs/development.md#windows-x86-client-engine-modes)
 
-Large buildings load in smaller pieces. On the 32-bit client, Northlight restores light and shadows near the camera first after a loading screen. When memory runs low, reflections can reuse a smaller scene. In rooms with many lamps, unchanged shadows can be reused without reducing their resolution. All five ambient occlusion methods do less work, so you can keep your preferred method.
+Large buildings load in smaller pieces. On the 32-bit client, Northlight restores light and shadows near the camera first after a loading screen. When memory runs low, reflections can reuse a smaller scene. In rooms with many lamps, unchanged shadows can be reused without reducing their resolution. The five existing ambient occlusion methods do less work, so you can keep your preferred method.
 
 On x64 DXVK, turning towards many lamps in a crowd spreads new shadows over several frames. A newly visible lamp can gain its shadow a few frames later. On x86, the renderer frees old terrain and models earlier when you change continents. It can keep nearby lighting and shadows active with less free memory.
 
@@ -406,8 +414,8 @@ Use the [Native Vulkan build kit](https://github.com/aphelion105/northlight/rele
 
 ## Release references
 
-[Player changelog](https://github.com/aphelion105/northlight/blob/main/docs/changelog.md#what-changed-since-0321817) · [Compare 0.3.218.17 with 0.4.1](https://github.com/aphelion105/northlight/compare/v0.3.218.17...v0.4.1) · [All 1,929 fork commits by day](https://github.com/aphelion105/northlight/blob/main/docs/release%20notes/northlight-0.4.1-commit-history.md)
+[Player changelog](https://github.com/aphelion105/northlight/blob/main/docs/changelog.md#what-changed-since-0321817) · [Compare 0.3.218.17 with 0.4.1](https://github.com/aphelion105/northlight/compare/v0.3.218.17...v0.4.1) · [Fork commits by day](https://github.com/aphelion105/northlight/blob/main/docs/release%20notes/northlight-0.4.1-commit-history.md)
 
 For the separate lepola 0.3.218 beta, see the [edition comparison](https://github.com/aphelion105/northlight/blob/main/docs/release%20notes/northlight-0.4.1-vs-lepola-0.3.218.md) and [release index](https://github.com/aphelion105/northlight/blob/main/docs/release%20notes/northlight-0.4.1-commit-index.md). The [original release notes](https://github.com/aphelion105/northlight/blob/22a33717d19c7a4f9e6aa6bff15960dab8c0dd3b/docs/changelog.md) cover 0.3.166 through the December 25 build.
 
-Thanks to **lepola** for Northlight, **Steven** for Tideglass and the regional appearance editor, and **Chomp** for Vulkan lighting and weather, shop-sign shadows and x64 client support.
+Thanks to **lepola** for Northlight, **Steven** for Tideglass and the regional appearance editor, and **Chomp** for the [original Vulkan shoreline](https://github.com/aphelion105/northlight/pull/169), [VBAO](https://github.com/aphelion105/northlight/pull/182), Vulkan lighting and weather, shop-sign shadows and x64 client support.

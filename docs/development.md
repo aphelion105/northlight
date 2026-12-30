@@ -646,15 +646,15 @@ cmake -S <wowdecomp> -B <wowdecomp-build> -G "Visual Studio 18 2026" -A x64 -DNO
 cmake --build <wowdecomp-build> --config Release --target WowClient XvidDecoder
 ```
 
-For embedded Tideglass 0.2.0, extract the `tideglass/` tree from the
-`v0.3.218-tideglass-0.2.0` Northlight release tag. Pass the extracted
-`tideglass` directory as `-DNORTHLIGHT_TIDEGLASS_SHADER_DIR=<path>` when
-configuring CMake. The Vulkan shader builder verifies the released shader
-bytecode against its manifest. CMake uses the same export for the
+For embedded Tideglass 0.2.0, use the same Northlight checkout as the static
+library and client patch. For a downloaded 0.4.1 kit, use `source_commit` from
+`BUILD-INFO.json`. Pass `-DNORTHLIGHT_TIDEGLASS_SHADER_DIR=<Northlight>/tideglass`
+when configuring CMake. Keep the shared shoreline helpers in `src/water/`.
+The Vulkan shader builder verifies the released shader bytecode against
+its manifest. CMake uses the same checkout for the
 `water.ini` parser. For sky and atmospheric tint in reflections, include
 `shaders/compiled/WaterSkyGradient.bin` and
-`shaders/world-shader-build.json` beside the extracted `tideglass/`
-directory, preserving their paths from the same release tag.
+`shaders/world-shader-build.json` from that checkout.
 
 Place the new executable, its client runtime files and the matching
 `<out>/x64-native/northlight-assets.bin` beside a 3.3.5a `Data` directory.
@@ -913,8 +913,8 @@ command also builds the regular Northlight renderer with the pinned Zig toolchai
 
 ```powershell
 python scripts/build_combo.py --storm-source <clean-pinned-StormLib-checkout>
-python renderer/build_packages.py --platform windows --version 0.3.218-tideglass-0.2.0 --water-core <out>/tideglass/water-core.dll
-python tests/verify_packages.py <out>/packages/Northlight-0.3.218-tideglass-0.2.0-Windows.zip
+python renderer/build_packages.py --platform windows --version 0.4.1-tideglass-0.2.0 --water-core <out>/tideglass/water-core.dll
+python tests/verify_packages.py <out>/packages/Northlight-0.4.1-tideglass-0.2.0-Windows.zip
 ```
 
 Omit `--storm-source` to let CMake fetch the pinned revision. The installer
@@ -939,8 +939,8 @@ moving ship samples and poses, and the native textures used to identify indoor s
 Build and verify the Windows x64 release ZIP from the combo output:
 
 ```powershell
-python renderer/build_packages.py --platform windows-x64 --version 0.3.218-tideglass-0.2.0 --water-core <out>/x64-proxy/water-core.dll
-python tests/verify_packages.py <out>/packages/Northlight-0.3.218-tideglass-0.2.0-Windows-x64.zip
+python renderer/build_packages.py --platform windows-x64 --version 0.4.1-tideglass-0.2.0 --water-core <out>/x64-proxy/water-core.dll
+python tests/verify_packages.py <out>/packages/Northlight-0.4.1-tideglass-0.2.0-Windows-x64.zip
 ```
 
 Extract the x64 ZIP outside the game folder and run `Install.cmd`. Select the

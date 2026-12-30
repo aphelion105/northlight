@@ -2,7 +2,7 @@
 
 **Upgrading from this fork's 0.3.218.17?** See [what changed in 0.4.1](../changelog.md#what-changed-since-0321817) and the [December 30 release notes](release-0.4.1.md). This page compares a different release, the **lepola beta**, with the December 25 build of this fork.
 
-**December 30 update.** [The release index](northlight-0.4.1-commit-index.md) covers the 214 later commits in 0.4.1. Cloud shadows and low fog have separate controls. The old procedural cloud switch described below no longer applies to D3D9, D3D11 or the stock Vulkan layer. See [current renderer support](../effect-parity.md).
+**December 30 update.** [The release index](northlight-0.4.1-commit-index.md) covers the 236 later commits in 0.4.1, including moving shorelines on all five renderers and optional VBAO on D3D11 and the stock Vulkan layer. Cloud shadows and low fog have separate controls. The old procedural cloud switch described below no longer applies to D3D9, D3D11 or the stock Vulkan layer. See [current renderer support](../effect-parity.md).
 
 **December 25, 2026 snapshot.** This comparison covers all seven 0.4.1 archives built from [`22a33717`](https://github.com/aphelion105/northlight/commit/22a33717d19c7a4f9e6aa6bff15960dab8c0dd3b). The baseline is [lepola's Northlight 0.3.218 + Tideglass 0.2.0 beta](https://github.com/lepola/northlight/releases/tag/v0.3.218-tideglass-0.2.0), published on November 27, 2026. See the [0.4.1 release notes](release-0.4.1.md) for later updates under the same tag.
 

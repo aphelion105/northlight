@@ -120,14 +120,14 @@ On x64 D3D9 and D3D11, tree lighting follows the active sun and moon with either
 
 ## Water and reflections
 
-**After 0.4.1** the waterline can move across shallow outdoor terrain. It leaves deep water, steep banks, indoor pools, lava and slime alone. Keep `Surface`, `WaveStrength` and `ShoreWaves` above zero in the `[Water]` section of `water.ini`. If terrain or liquid data is missing, the usual water surface remains visible. Use a matching proxy and water core on D3D9.
+**In the December 30 refresh of 0.4.1**, the waterline can move across shallow outdoor terrain. It leaves deep water, steep banks, indoor pools, lava and slime alone. Keep `Surface`, `WaveStrength` and `ShoreWaves` above zero in the `[Water]` section of `water.ini`. If terrain or liquid data is missing, the usual water surface remains visible. Use a matching proxy and water core on D3D9.
 
 These rows assume **Tideglass 0.2.0** is installed and enabled. A D3D9 install without Tideglass keeps the game's liquids. For Native VK, include [the matching Tideglass shader inputs](native-vulkan.md#2-build-the-renderer-and-x64-client) when building the client.
 
 | Effect | D3D9 x86 | D3D9 x64 | D3D11 | VK layer | Native VK |
 | --- | --- | --- | --- | --- | --- |
 | Waves, refraction, shore and crest foam | Yes | Yes | Yes | Yes | Yes |
-| Moving shoreline and drying sand ([unreleased](changelog.md#unreleased)) | Yes | Yes | Yes | Yes | Yes |
+| Moving shoreline and drying sand ([0.4.1](changelog.md#water-and-reflections)) | Yes | Yes | Yes | Yes | Yes |
 | Sky reflections | Yes | Yes | Yes | Yes | Yes |
 | Reflections of terrain and buildings outside the view | Yes | Yes | Yes | Yes | Yes |
 | Moving characters in reflections | Yes | Yes | Yes | Yes | Yes |
@@ -214,6 +214,8 @@ Keep `Effects=1` and the individual effects enabled. To return to the regular pa
 - **Native VK** offers **Expand native light slots** for models, buildings and terrain where the installed shader package supports them. **Keep off-screen lights** lets a source keep lighting the scene after it leaves the view.
 
 ### What changes with a preset?
+
+**VBAO** is an optional [ambient occlusion method](../renderer/docs/ao-methods.md) on D3D11 and the stock Vulkan layer. Choose it in the settings panel or set `AOMethod=5`. If you share that setting, D3D9 uses GTAO and Native Vulkan uses SSAO. The preset defaults below are unchanged.
 
 These are [shared quality defaults](../src/core/quality_settings.h) where the renderer implements the setting. Overrides and regional profiles can change the result. A preset cannot turn on a gated Vulkan family.
 

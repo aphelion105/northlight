@@ -112,9 +112,10 @@ under `x64-native` in the configured Northlight output directory. Keep those
 files from the same build. The CMake build produces
 `WowClientNorthlight64.exe` and `XvidDecoder.dll` in `$engine\bin\Win`.
 
-For embedded Tideglass, configure the client with
-`-DNORTHLIGHT_TIDEGLASS_SHADER_DIR=<release-directory>/tideglass`. Use the
-`v0.3.218-tideglass-0.2.0` export and its matching shader inputs. See
+For embedded Tideglass, add `"-DNORTHLIGHT_TIDEGLASS_SHADER_DIR=$northlight/tideglass"`
+to `$cmakeArgs` before configuring the client. Check out the Northlight revision
+listed as `source_commit` in the kit's `BUILD-INFO.json`. Use its `tideglass/`,
+`src/water/` and `shaders/` together so the shoreline code matches the library. See
 [Tideglass build inputs](development.md#source-linked-windows-x64-client)
 for the required manifest and optional sky-gradient bytecode. Stage the
 AMD64 `water-core.dll`, `water.ini`, and `water-host.ini` from the x64 combo

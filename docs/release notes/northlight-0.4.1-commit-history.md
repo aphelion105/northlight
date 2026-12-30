@@ -1,18 +1,18 @@
 # Northlight 0.4.1 commit history
 
-[Player changelog](../changelog.md#what-changed-since-0321817) · [0.4.1 release notes](release-0.4.1.md) · [Release revisions and upstream comparison](northlight-0.4.1-commit-index.md) · [Unreleased changes](../changelog.md#unreleased)
+[Player changelog](../changelog.md#what-changed-since-0321817) · [0.4.1 release notes](release-0.4.1.md) · [Release revisions and upstream comparison](northlight-0.4.1-commit-index.md)
 
-The December 30 build of [0.4.1](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) contains **1,929 commits** since the fork's last shared revision with lepola. The daily tables list each commit once in UTC, including **1,669 individual changes** and **260 merges**. A merge can bring in changes already described on its source branch.
+The December 30 build of [0.4.1](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) contains **1,951 commits** since the fork's last shared revision with lepola. The daily tables list each commit once in UTC, including **1,687 individual changes** and **264 merges**. A merge can bring in changes already described on its source branch.
 
-| Starting point | Commits through [`2dd62d1d`](https://github.com/aphelion105/northlight/commit/2dd62d1dbf71d2d74fa49189300b58af6dd912ad) | Changes | Merges |
+| Starting point | Commits through [`v0.4.1`](https://github.com/aphelion105/northlight/tree/v0.4.1) | Changes | Merges |
 | --- | ---: | ---: | ---: |
-| [Last shared revision](https://github.com/aphelion105/northlight/commit/e19ffee601acbad2b991917109bcb6d8b2f7d5ca) | 1,929 | 1,669 | 260 |
-| [Previous release, 0.3.218.17](https://github.com/aphelion105/northlight/compare/v0.3.218.17...v0.4.1) | 1,077 | 909 | 168 |
-| [December 25 snapshot](https://github.com/aphelion105/northlight/blob/2dd62d1dbf71d2d74fa49189300b58af6dd912ad/docs/release%20notes/northlight-0.4.1-commit-history.md) | 214 | 169 | 45 |
+| [Last shared revision](https://github.com/aphelion105/northlight/commit/e19ffee601acbad2b991917109bcb6d8b2f7d5ca) | 1,951 | 1,687 | 264 |
+| [Previous release, 0.3.218.17](https://github.com/aphelion105/northlight/compare/v0.3.218.17...v0.4.1) | 1,099 | 927 | 172 |
+| [December 25 snapshot](https://github.com/aphelion105/northlight/blob/2dd62d1dbf71d2d74fa49189300b58af6dd912ad/docs/release%20notes/northlight-0.4.1-commit-history.md) | 236 | 187 | 49 |
 
-These ranges overlap. The December 25 snapshot ended at [`22a33717`](https://github.com/aphelion105/northlight/commit/22a33717d19c7a4f9e6aa6bff15960dab8c0dd3b) with 1,715 commits. Five more commits landed on [December 25](#2026-12-25) and 209 followed from [December 26](#2026-12-26) through [December 30](#2026-12-30).
+These ranges overlap. The December 25 snapshot ended at [`22a33717`](https://github.com/aphelion105/northlight/commit/22a33717d19c7a4f9e6aa6bff15960dab8c0dd3b) with 1,715 commits. Five more commits landed on [December 25](#2026-12-25) and 231 followed from [December 26](#2026-12-26) through [December 30](#2026-12-30).
 
-Check the full history with `git rev-list --count e19ffee6..2dd62d1d`. For the changes since the previous release, run `git log --reverse --format="%H %s" v0.3.218.17..2dd62d1d`.
+Check the full history with `git rev-list --count e19ffee6..v0.4.1`. For the changes since the previous release, run `git log --reverse --format="%H %s" v0.3.218.17..v0.4.1`.
 
 **[A]** Added · **[F]** Fixed · **[R]** Removed · **[C]** Changed
 
@@ -20,8 +20,8 @@ Check the full history with `git rev-list --count e19ffee6..2dd62d1d`. For the c
 | --- | --- | ---: | ---: |
 | [October](#october-2026) | [19](#2026-10-19) · [20](#2026-10-20) · [21](#2026-10-21) · [22](#2026-10-22) · [23](#2026-10-23) · [24](#2026-10-24) · [25](#2026-10-25) · [26](#2026-10-26) · [27](#2026-10-27) · [28](#2026-10-28) · [29](#2026-10-29) · [30](#2026-10-30) · [31](#2026-10-31) | 531 | 71 |
 | [November](#november-2026) | [01](#2026-11-01) · [02](#2026-11-02) · [03](#2026-11-03) · [04](#2026-11-04) · [05](#2026-11-05) · [06](#2026-11-06) · [08](#2026-11-08) · [09](#2026-11-09) · [10](#2026-11-10) · [11](#2026-11-11) · [12](#2026-11-12) · [13](#2026-11-13) · [14](#2026-11-14) · [15](#2026-11-15) · [16](#2026-11-16) · [17](#2026-11-17) · [18](#2026-11-18) · [19](#2026-11-19) · [20](#2026-11-20) · [21](#2026-11-21) · [23](#2026-11-23) · [24](#2026-11-24) · [25](#2026-11-25) · [26](#2026-11-26) · [27](#2026-11-27) · [28](#2026-11-28) · [29](#2026-11-29) · [30](#2026-11-30) | 590 | 55 |
-| [December](#december-2026) | [01](#2026-12-01) · [02](#2026-12-02) · [03](#2026-12-03) · [04](#2026-12-04) · [05](#2026-12-05) · [06](#2026-12-06) · [07](#2026-12-07) · [08](#2026-12-08) · [09](#2026-12-09) · [10](#2026-12-10) · [11](#2026-12-11) · [12](#2026-12-12) · [13](#2026-12-13) · [14](#2026-12-14) · [15](#2026-12-15) · [16](#2026-12-16) · [17](#2026-12-17) · [18](#2026-12-18) · [19](#2026-12-19) · [20](#2026-12-20) · [21](#2026-12-21) · [22](#2026-12-22) · [23](#2026-12-23) · [24](#2026-12-24) · [25](#2026-12-25) · [26](#2026-12-26) · [27](#2026-12-27) · [28](#2026-12-28) · [29](#2026-12-29) · [30](#2026-12-30) | 808 | 134 |
-| **Total** | **71 days** | **1,929** | **260** |
+| [December](#december-2026) | [01](#2026-12-01) · [02](#2026-12-02) · [03](#2026-12-03) · [04](#2026-12-04) · [05](#2026-12-05) · [06](#2026-12-06) · [07](#2026-12-07) · [08](#2026-12-08) · [09](#2026-12-09) · [10](#2026-12-10) · [11](#2026-12-11) · [12](#2026-12-12) · [13](#2026-12-13) · [14](#2026-12-14) · [15](#2026-12-15) · [16](#2026-12-16) · [17](#2026-12-17) · [18](#2026-12-18) · [19](#2026-12-19) · [20](#2026-12-20) · [21](#2026-12-21) · [22](#2026-12-22) · [23](#2026-12-23) · [24](#2026-12-24) · [25](#2026-12-25) · [26](#2026-12-26) · [27](#2026-12-27) · [28](#2026-12-28) · [29](#2026-12-29) · [30](#2026-12-30) | 830 | 138 |
+| **Total** | **71 days** | **1,951** | **264** |
 
 ## October 2026
 
@@ -2448,11 +2448,33 @@ Check the full history with `git rev-list --count e19ffee6..2dd62d1d`. For the c
 
 ### 2026-12-30
 
-2 commits · [Back to dates](#northlight-041-commit-history)
+24 commits, including 4 merges · [Back to dates](#northlight-041-commit-history)
 
 | Type | Change | Commit |
 | --- | --- | --- |
 | [F] | Kept frame data with its scene, grouped probe updates and recovered from failed rendering work in [PR #180](https://github.com/aphelion105/northlight/pull/180). | [4b55bedb](https://github.com/aphelion105/northlight/commit/4b55bedb0fb025fb3608f95af1d261c562e70103) |
 | [C] | Updated the player changelog, renderer support and 0.4.1 release notes in [PR #181](https://github.com/aphelion105/northlight/pull/181). | [2dd62d1d](https://github.com/aphelion105/northlight/commit/2dd62d1dbf71d2d74fa49189300b58af6dd912ad) |
+| [A] | Added a bounded terrain height and distance field for Vulkan shorelines. | [8abe7aa6](https://github.com/aphelion105/northlight/commit/8abe7aa664c605eb91e92ec10c4787935b61287b) |
+| [A] | Shared wave motion along the waterline. | [5138be96](https://github.com/aphelion105/northlight/commit/5138be96c3ae59aa4bc94355ea9ac4f017ef458e) |
+| [A] | Added shoreline visibility masks and shallow-water retreat on Vulkan. | [823fa366](https://github.com/aphelion105/northlight/commit/823fa3660ae6eab465470d93fb7036eed5a8a255) |
+| [F] | Corrected shoreline mask replay, capture gating and foam fading over caustics. | [346a8d31](https://github.com/aphelion105/northlight/commit/346a8d31a6731b510bc7f8fb2b9f51f82d5ce892) |
+| [A] | Drew the advancing wave over exposed terrain on Vulkan. | [0294ca99](https://github.com/aphelion105/northlight/commit/0294ca992c6fc1bb2bcf31fb59c45e3313063aca) |
+| [A] | Enabled moving shorelines on Vulkan and added GPU tests. | [f4777708](https://github.com/aphelion105/northlight/commit/f47777080fc3217c149b958b78003537a9d56a81) |
+| [C] | Tuned wave motion and checked beaches in the Vulkan client. | [38b8b36a](https://github.com/aphelion105/northlight/commit/38b8b36a0c9eb4b017dd3e3738a404374a7ca2ec) |
+| [F] | Removed a duplicate default argument in the depth mask code. | [8edc2653](https://github.com/aphelion105/northlight/commit/8edc265304bc9a9703a448da518078a9e2b63163) |
+| [F] | Disabled shoreline capture in Vulkan water debug views and restored line endings. | [bd936619](https://github.com/aphelion105/northlight/commit/bd93661938b6fe800c3804bd1c4a9b815b93dfb2) |
+| [C] | **Merge** · [PR #169](https://github.com/aphelion105/northlight/pull/169) for moving shorelines on the Vulkan layer. | [74413696](https://github.com/aphelion105/northlight/commit/74413696ec1a8ee856a652e3c8df23e0c8eef2f4) |
+| [A] | Added visibility bitmask ambient occlusion on D3D11 and the Vulkan layer. | [6cd96377](https://github.com/aphelion105/northlight/commit/6cd963776064053b672a51003ad9ebaa58ae7d3f) |
+| [C] | Updated the D3D9 pipeline reference for the VBAO fallback. | [335082e7](https://github.com/aphelion105/northlight/commit/335082e7ce8497338b8cdf34da25809b05f48de5) |
+| [A] | Shared beach waves, retreat and drying sand across all five renderers. | [49f468d1](https://github.com/aphelion105/northlight/commit/49f468d19d027426213811e7500c5f31dde0fe3a) |
+| [C] | **Merge** · [PR #182](https://github.com/aphelion105/northlight/pull/182) for optional VBAO. | [3a95ac9c](https://github.com/aphelion105/northlight/commit/3a95ac9cdf75cab0352e8e92e8c507b82c3badec) |
+| [F] | Preserved fog on exposed sand and respected regional slime at the D3D11 shoreline. | [201d4436](https://github.com/aphelion105/northlight/commit/201d4436c787c40b46ecf7deab9eba96098c45b5) |
+| [F] | Kept the standard Vulkan ambient occlusion pass outside moving shorelines. | [c9167b3c](https://github.com/aphelion105/northlight/commit/c9167b3cd6a19374ae64625af0a972fed7330d33) |
+| [C] | **Merge** · Integrated VBAO into the shared shoreline changes. | [1528edbb](https://github.com/aphelion105/northlight/commit/1528edbbc4b6d06f578c95e864e5258d2f95fa4d) |
+| [F] | Corrected menu labels for presets and numeric ambient occlusion overrides. | [620d0e06](https://github.com/aphelion105/northlight/commit/620d0e06ab9da1516aeba88f250db468abb4cdad) |
+| [C] | **Merge** · [PR #183](https://github.com/aphelion105/northlight/pull/183) for moving shorelines on all renderers. | [de94f91c](https://github.com/aphelion105/northlight/commit/de94f91c8a369ebe2beda91f6cbb5a26eb8bde34) |
+| [C] | Completed the tagged comparison with 0.3.218.17 in [PR #184](https://github.com/aphelion105/northlight/pull/184). | [07570a1d](https://github.com/aphelion105/northlight/commit/07570a1d2f0acf729bbfd477eb471420adc639cc) |
+| [C] | Added navigation targets to the GitHub release notes in [PR #185](https://github.com/aphelion105/northlight/pull/185). | [22857f96](https://github.com/aphelion105/northlight/commit/22857f96a2aa5828e0b87c2f49f0aa157d6e4a06) |
+| [C] | Included moving shorelines and VBAO in the 0.4.1 release notes, player changelog and renderer matrix. | [`v0.4.1`](https://github.com/aphelion105/northlight/tree/v0.4.1) |
 
 [Back to dates](#northlight-041-commit-history) · [Player changelog](../changelog.md)
