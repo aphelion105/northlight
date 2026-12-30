@@ -15,7 +15,8 @@ current = source[start:source.index('\n            if(pointTimed)', start)]
 replays = fp.src('world_point_replays.inl').read_text(encoding='utf-8')
 order = (source[source.index('    using PointPaletteGeometry='):source.index('    UINT pointPrimitiveLimit=')]
          + replays[replays.index('    unsigned pointPaletteSpan('):replays.index('    bool pointSingleBonePacket(')]
-         + replays[replays.index('    static PointPaletteGeometry pointPaletteGeometry('):replays.index('    bool pointPaletteResources(')])
+         + replays[replays.index('    static PointPaletteGeometry pointPaletteGeometry('):replays.index('    void planPointSkinPages(')]
+         + replays[replays.index('    void pointOrderReplays('):replays.index('    bool pointPaletteResources(')])
 harness = r'''
 #define NOMINMAX
 #include "point_replay_casters.h"
@@ -107,6 +108,16 @@ struct Order : Fixture {
     struct {bool unsupported()const{return false;}} shadowPalette;
     struct {unsigned orderEligible=0,orderPackets=0;int64_t order=0;} pointCold;
     struct QpcClock {static int now(){return 0;}};
+    // The GPU fixture exercises the actual page planner. Check its input
+    // here and leave markers that the next capture must clear before planning.
+    unsigned plans=0;
+    void planPointSkinPages(){
+        ++plans;
+        for(auto& packet:pointReplayPalette){
+            assert(!packet.skinPage);
+            packet.skinPage=1;
+        }
+    }
     @ORDER@
 };
 static void checkOrder(){
@@ -136,8 +147,8 @@ static void checkOrder(){
         r[253]->cutoff=r[259]->cutoff=1;r[255]->cutoff=-1;r[256]->cutoff=-.5f;r[258]->bank[124]=1;
         auto run=[&](bool enabled,bool pressure){
             o.enableJobs=enabled;o.memoryPressure=pressure;o.pointCold={};o.pointReplayOrderReady=false;
-            o.pointReplaySortKeys.clear();o.pointOrderReplays();o.pointOrderReplays();
-            assert(o.pointReplayOrderReady&&o.pointCold.orderPackets==n);
+            o.plans=0;o.pointReplaySortKeys.clear();o.pointOrderReplays();o.pointOrderReplays();
+            assert(o.plans==1&&o.pointReplayOrderReady&&o.pointCold.orderPackets==n);
             return o.replayJobs_.take().jobs;
         };
         assert(!run(false,false));
