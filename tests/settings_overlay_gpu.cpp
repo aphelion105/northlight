@@ -705,7 +705,12 @@ int main(int argc,char** argv){
     auto waterValue=[&](const char* key){
         return NorthlightSettings::explicitValue(NorthlightSettings::Document(NorthlightSettings::readImage(waterPath).raw),"Water",key);
     };
-    assert(waterValue("Underwater")=="~"&&waterValue("Ripples")=="~");
+    // Only the confirmed introduction writes a water tier. The draft must
+    // leave its values intact until Save, including the pending Ripples edit.
+    assert(waterValue("Underwater")=="~");
+    for(auto key:{"Ripples","ShoreWaves","SlimeShoreWaves","Puddles","Caustics","FineHighlights",
+                  "RainRingStrength","UnderwaterDaylight","AntiAliasing"})
+        assert(waterValue(key)==(skipSetup?"~":"1"));
     assert(waterValue("ReflectionScenery")==(skipSetup?"~":"1"));
     assert(waterValue("ReflectionResolution")==(skipSetup?"~":"100"));
     settleService();
@@ -716,6 +721,8 @@ int main(int argc,char** argv){
     assert(engineValue()=="~");
 #endif
     assert(waterValue("Ripples")=="0"&&waterValue("RippleStrength")=="1.25");
+    assert(waterValue("ShoreWaves")==(skipSetup?"~":"1"));
+    assert(waterValue("SlimeShoreWaves")==(skipSetup?"~":"1"));
     // A confirmed Quality introduction starts with scenery on. Skip leaves it at the water default.
     assert(waterValue("Underwater")=="0"&&waterValue("ReflectionScenery")==(skipSetup?"1":"0"));
     assert(NorthlightSettings::explicitValue(NorthlightSettings::Document(NorthlightSettings::readImage(hostPath).raw),"WaterIntegration","Enable")=="1");
