@@ -85,7 +85,9 @@ inline bool vectorTranslation(CodeCursor c,uintptr_t origin,uintptr_t view){
         }else if(c.op(0x0fc6,false,op)){ // SHUFPS broadcasts a component
             if(!op.registers||!c.byte(0)||op.base!=op.reg||xmm[op.reg].kind!=Scalar)return false;
             xmm[op.reg].kind=Broadcast;
-        }else if(c.op(0x0f10,false,op)||c.op(0x0f28,false,op)){
+        }else if(c.op(0x0f10,false,op)||c.op(0x0f28,false,op)||c.op(0x0f6f,false,op,0x66)){
+            // MOVUPS, MOVAPS and MOVDQA all copy 128 bits. Interleaved
+            // constant loads must invalidate any partial sum in the destination.
             xmm[op.reg]=source(op);
         }else if(c.op(0x0f59,false,op)){
             const auto a=xmm[op.reg],b=source(op);

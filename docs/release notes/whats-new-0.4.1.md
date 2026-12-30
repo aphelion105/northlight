@@ -5,7 +5,7 @@
 - `[A]` Added VBAO and contact shadows on all five renderers. Each has its own switch.
 - `[C]` **Quality** uses VBAO High and contact shadows. **Balanced** uses HBAO+ Medium. **Performance** uses SSAO Low.
 - `[C]` Performance disables shore waves, puddles, caustics and heat shimmer. You can adjust each separately.
-- `[F]` Fixed stale AO overrides in D3D11 setup and fog disappearing from wet sand.
+- `[F]` Fixed x64 D3D9 camera detection, stale D3D11 AO settings and missing fog on wet sand.
 - `[P]` Indirect lighting now uses multiple CPU cores. Reflections skip hidden scenery.
 - `[R]` Removed the extra cloud layer. Cloud shadows remain available.
 
