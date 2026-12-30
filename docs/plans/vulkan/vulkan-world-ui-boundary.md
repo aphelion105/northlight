@@ -115,7 +115,7 @@ See [pipeline binding lifetime](https://docs.vulkan.org/refpages/latest/refpages
   - *Done when* Test success, two consecutive skips and recovery with visible sun or moon and again in rain. Verify sun, moon, glare and mist remain visible without duplicates where expected. Check other early changes for dependence on a later replacement and preserve originals when uncertain.
   - *Commit* `Preserve native Vulkan sky and weather across skipped effects`
 
-- [ ] **3.2 Separate world collection from pass completion** — §3 item 1
+- [x] **3.2 Separate world collection from pass completion** — §3 item 1
   - *Done when* Tests merge earlier passes and the current journal in order through the last world draw including sky, exclude the triggering UI draw and handle a separate overlay-only pass. Existing injection timing remains unchanged until task 3.3.
   - *Commit* `Separate Vulkan world draw collection from pass completion`
 

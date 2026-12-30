@@ -309,6 +309,41 @@ static void worldProof(){
 static void frameWorldPasses(){
     using A=nlvk::FrameWorldPasses::Action;
     const std::uintptr_t cb=0x8d0;
+    {   // Collect before forwarding UI. The live journal stays open for the rest of the pass.
+        using C=nlvk::DrawClass;
+        const nlvk::WorldBoundary::Draw ui{C::UI,5,6,0,1,true,true,false,false,false};
+        for(bool overlay:{false,true}){
+            nlvk::FrameWorldPasses f;
+            nlvk::FrameWorldPasses::Merge merge;
+            struct Pass {std::vector<int> secondaries;};
+            Pass lists,workers{{10,11}},earlier{{12}};
+            CHECK(f.collect(cb,merge,lists,workers,false));
+            CHECK(f.collect(cb,merge,lists,earlier,true));
+            nlvk::WorldBoundary boundary;
+            std::vector<int> ops,state{20};
+            boundary.begin(true,true,ops,state,false);
+            if(!overlay){
+                boundary.beforeDraw({C::Model,1,2,0,.94f,true,true,true,true,false},ops.size());
+                ops.push_back(21);
+                boundary.beforeDraw({C::Unknown,3,4,1,1,true,true,false,false,false},ops.size());
+                ops.push_back(22);
+            }
+            boundary.beforeDraw(ui,ops.size());
+            CHECK(boundary.atUI(ops.size()));
+            Pass current;
+            if(boundary.worldDraws)current.secondaries=ops;
+            CHECK(f.collect(cb,merge,lists,current,true,&boundary));
+            ops.push_back(23);
+            CHECK(!boundary.atUI(ops.size()));
+            if(overlay){
+                CHECK((lists.secondaries==std::vector<int>{10,11,12}));
+                CHECK(merge.passes==2&&merge.copies==1);
+            }else{
+                CHECK((lists.secondaries==std::vector<int>{10,11,12,20,21,22}));
+                CHECK(merge.passes==3&&merge.copies==2);
+            }
+        }
+    }
     for(unsigned required:{3u,4u,2u}){
         nlvk::FrameWorldPasses f;
         nlvk::FrameWorldPasses::Merge merge;

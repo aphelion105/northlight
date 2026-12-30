@@ -649,6 +649,8 @@ struct WorldBoundary {
         ++draws;
     }
     bool usable() const {return world&&!uncertain;}
+    // Only snapshot the live list before the proposed UI command enters it.
+    bool atUI(size_t cursor) const {return collecting&&usable()&&proposed&&cursor==end;}
     template<class Op>
     void finish(std::vector<Op>& ops,bool complete,bool active){
         collecting=false;
@@ -707,6 +709,16 @@ public:
         }
         ++merge.passes;
         if(copied)++merge.copies;
+        return true;
+    }
+    // A separate UI pass contributes neither state nor a copy slot to the pending world.
+    template<class Pass>
+    bool collect(std::uintptr_t primary,Merge& merge,Pass& held,Pass& current,
+                 bool inlineContents,const WorldBoundary* boundary=nullptr){
+        if(boundary&&!boundary->worldDraws)return merge.passes!=0;
+        if(!mergePass(primary,merge,inlineContents,inlineContents&&!current.secondaries.empty()))return false;
+        if(merge.passes==1)held=std::move(current);
+        else held.secondaries.insert(held.secondaries.end(),current.secondaries.begin(),current.secondaries.end());
         return true;
     }
     // A render pass begins in primary. worldFramebuffer: on the world framebuffer. inlineContents: begun inline.

@@ -6257,15 +6257,20 @@ void injectWorld(Device* dev,VkCommandBuffer cb,const OpenPass& pass){
 // Copies the journal of the inline pass just ended in primary cb under its own key (the original is cleared when the
 // pass's InlineJournal goes), with an inherited pass: the actor shadow paths take only journals with one. Null when the
 // journal is incomplete or empty.
-VkCommandBuffer copyInlineJournal(Device* dev,VkCommandBuffer cb,unsigned slot,VkRenderPass rp,VkFramebuffer fb){
+VkCommandBuffer copyInlineJournal(Device* dev,VkCommandBuffer cb,unsigned slot,VkRenderPass rp,VkFramebuffer fb,
+                                  const nlvk::WorldBoundary* boundary=nullptr){
     if(!slot||slot>MaxInlineCopies)return VK_NULL_HANDLE;
     std::lock_guard<std::mutex> g(replayLock);
     const auto own=dev->replayLists.find(cb);
-    if(own==dev->replayLists.end()||!own->second->active||own->second->broken||own->second->ops.empty())return VK_NULL_HANDLE;
+    if(own==dev->replayLists.end()||own->second->broken||own->second->ops.empty())return VK_NULL_HANDLE;
+    if(boundary){
+        if(!boundary->atUI(own->second->ops.size())||own->second->primaryBroken||own->second->boundaryStateLost)return VK_NULL_HANDLE;
+    }else if(!own->second->active)return VK_NULL_HANDLE;
     try{
         // Build before inserting. Rehash can invalidate own and a failed
         // allocation must never publish an empty list in the registry.
         auto copy=std::make_unique<ReplayList>(*own->second);
+        copy->active=true;
         copy->primaryState.clear();copy->inheritedPass=rp;copy->inheritedFramebuffer=fb;
         const auto key=inlineCopyKey(cb,slot);
         dev->replayLists.insert_or_assign(key,std::move(copy));
@@ -6355,6 +6360,51 @@ void forgetWorldPool(Device* dev,VkCommandPool pool){
         for(const auto& [cb,owner]:dev->waterCommandPools)if(owner==pool)owned.push_back(cb);
     }
     for(const auto cb:owned)forgetWorld(dev,cb);
+}
+
+// Take the pass by value so a pre-UI snapshot leaves the client's open pass and journal intact.
+// With no boundary, preserve the existing whole-pass collection at pass end.
+bool collectWorld(Device* dev,VkCommandBuffer cb,OpenPass pass,const nlvk::WorldBoundary* boundary=nullptr){
+    if(boundary){
+        const auto* list=replayListOf(cb);
+        if(pass.executes||!list||boundary!=&list->boundary||!boundary->atUI(list->ops.size()))return false;
+    }
+    const bool overlay=boundary&&!boundary->worldDraws;
+    unsigned slot=0;
+    if(!pass.executes&&!overlay){
+        {
+            std::lock_guard<std::mutex> g(passLock);
+            const auto p=dev->pendingWorld.find(cb);
+            slot=p==dev->pendingWorld.end()?1:p->second.journals.nextSlot();
+        }
+        pass.secondaries.clear();
+        if(const VkCommandBuffer copy=copyInlineJournal(dev,cb,slot,pass.rp,pass.fb,boundary))pass.secondaries.push_back(copy);
+    }
+    HostWorld images;
+    const bool imagesKnown=!overlay&&hostWorld(dev,pass,images);
+    std::lock_guard<std::mutex> g(passLock);
+    if(overlay&&dev->pendingWorld.find(cb)==dev->pendingWorld.end())return false;
+    auto& held=dev->pendingWorld[cb];
+    if(!dev->frameWorld.collect(std::uintptr_t(cb),held.journals,held.merged,pass,!pass.executes,boundary)){
+        dev->pendingWorld.erase(cb);
+        if(worldFlushesSkipped.fetch_add(1)<8)logf("EFFECTS skipped for a frame: %s",
+            slot?"inline world journal copy failed":"inline world journal capacity exceeded");
+        return false;
+    }
+    if(overlay)return true;
+    OpenPass& merged=held.merged;
+    if(held.journals.passes>1){
+        // The merged pass: every list in execution order, the last pass's render pass, framebuffer and area.
+        merged.rp=pass.rp;merged.fb=pass.fb;merged.area=pass.area;merged.executes+=pass.executes;
+        merged.legacySecondary|=pass.legacySecondary;merged.waterCaptured|=pass.waterCaptured;merged.waterBlocked|=pass.waterBlocked;
+        merged.earlySpellSplit|=pass.earlySpellSplit;merged.magmaBracket|=pass.magmaBracket;merged.magmaColourBracket|=pass.magmaColourBracket;
+        if(pass.earlySpellStamp)merged.earlySpellStamp=pass.earlySpellStamp;
+    }
+    if(imagesKnown){
+        held.colorImage=images.colorImage;held.colorLayout=images.colorLayout;
+        held.depthImage=images.key.depthImage;held.depthLayout=images.depthLayout;
+    }
+    return true;
 }
 
 // Called after the app's vkCmdEndRenderPass has been forwarded.
@@ -6488,42 +6538,7 @@ void passEnded(Device* dev,VkCommandBuffer cb){
         injectWorld(dev,cb,pass);
         return;
     }
-    // Defer: the pass joins the primary's held world passes; flushWorld runs their effects once.
-    bool copied=false;
-    unsigned slot=0;
-    if(!pass.executes){
-        {
-            std::lock_guard<std::mutex> g(passLock);
-            const auto p=dev->pendingWorld.find(cb);
-            slot=p==dev->pendingWorld.end()?1:p->second.journals.nextSlot();
-        }
-        pass.secondaries.clear();
-        if(const VkCommandBuffer copy=copyInlineJournal(dev,cb,slot,pass.rp,pass.fb)){pass.secondaries.push_back(copy);copied=true;}
-    }
-    HostWorld images;
-    const bool imagesKnown=hostWorld(dev,pass,images);
-    std::lock_guard<std::mutex> g(passLock);
-    auto& held=dev->pendingWorld[cb];
-    if(!dev->frameWorld.mergePass(std::uintptr_t(cb),held.journals,!pass.executes,copied)){
-        dev->pendingWorld.erase(cb);
-        if(worldFlushesSkipped.fetch_add(1)<8)logf("EFFECTS skipped for a frame: %s",
-            slot?"inline world journal copy failed":"inline world journal capacity exceeded");
-        return;
-    }
-    OpenPass& merged=held.merged;
-    if(held.journals.passes==1)merged=std::move(pass);
-    else{
-        // The merged pass: every list in execution order, the last pass's render pass, framebuffer and area.
-        merged.secondaries.insert(merged.secondaries.end(),pass.secondaries.begin(),pass.secondaries.end());
-        merged.rp=pass.rp;merged.fb=pass.fb;merged.area=pass.area;merged.executes+=pass.executes;
-        merged.legacySecondary|=pass.legacySecondary;merged.waterCaptured|=pass.waterCaptured;merged.waterBlocked|=pass.waterBlocked;
-        merged.earlySpellSplit|=pass.earlySpellSplit;merged.magmaBracket|=pass.magmaBracket;merged.magmaColourBracket|=pass.magmaColourBracket;
-        if(pass.earlySpellStamp)merged.earlySpellStamp=pass.earlySpellStamp;
-    }
-    if(imagesKnown){
-        held.colorImage=images.colorImage;held.colorLayout=images.colorLayout;
-        held.depthImage=images.key.depthImage;held.depthLayout=images.depthLayout;
-    }
+    collectWorld(dev,cb,std::move(pass));
 }
 
 // ---- command recording ----------------------------------------------------------------------------
