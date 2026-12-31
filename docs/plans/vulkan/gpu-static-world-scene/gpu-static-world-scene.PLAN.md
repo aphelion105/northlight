@@ -291,7 +291,7 @@ When a settled decision deviates from or extends this plan, append one line — 
 - *Depends on* Group 1
 - *Try it* start the x64 client with `NORTHLIGHT_VKLAYER_GI_RAY_QUERY=1`
 
-- [ ] **2.1 Add the lighting shader and the code that runs it** — step 6, step 7 (dispatch, direct tests and Dalaran peak memory)
+- [x] **2.1 Add the lighting shader and the code that runs it** — step 6, step 7 (dispatch, direct tests and Dalaran peak memory)
   - *Done when* `test_vklayer_probe_solve_gpu` passes its exact checks with zero CPU transport calls and zero validation messages, and Dalaran peak memory with solver buffers is under the cap
   - *Satisfies* AC-3, AC-7 (part)
   - *Commit* `Solve complete static GI probes in a Vulkan compute shader`

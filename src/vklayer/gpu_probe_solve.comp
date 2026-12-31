@@ -1,0 +1,196 @@
+#version 460
+#extension GL_EXT_ray_query : require
+
+layout(local_size_x=64) in;
+layout(binding=0) uniform accelerationStructureEXT world;
+struct Placement { uvec4 bases; uvec4 ranges; };
+layout(std430,binding=1) readonly buffer Instances { Placement instances[]; };
+layout(std430,binding=2) readonly buffer Page0 { uint words0[]; };
+layout(std430,binding=3) readonly buffer Page1 { uint words1[]; };
+layout(std430,binding=4) readonly buffer Page2 { uint words2[]; };
+layout(std430,binding=5) readonly buffer Page3 { uint words3[]; };
+layout(std430,binding=6) readonly buffer Batch {
+    uvec4 counts; // rays, bounces, points, sectors
+    vec4 upReach;
+    vec4 sunBias;
+    vec4 sunPower;
+    vec4 moon;
+    vec4 moonPower;
+    vec4 data[]; // pairs of point vectors, then position/seed and result address/key
+};
+layout(std430,binding=7) writeonly buffer Results { vec4 result[]; };
+const float pi=3.141592653589793;
+uint word(uint page,uint i){
+    if(page==0)return words0[i];
+    if(page==1)return words1[i];
+    if(page==2)return words2[i];
+    return words3[i];
+}
+vec3 triple(uint page,uint i){
+    return uintBitsToFloat(uvec3(word(page,i),word(page,i+1),word(page,i+2)));
+}
+vec3 normalAt(uint bits,mat3 transform){
+    if(bits==0x80008000u)return vec3(0);
+    vec2 p=unpackSnorm2x16(bits);
+    vec3 n=vec3(p,1-abs(p.x)-abs(p.y));
+    n.xy-=sign(p)*max(-n.z,0);
+    return normalize(transform*n);
+}
+struct Hit { vec3 geometric,normal,color,room; float distance; bool back; };
+bool trace(vec3 origin,vec3 d,float reach,bool shadow,out Hit h){
+    rayQueryEXT q;
+    rayQueryInitializeEXT(q,world,shadow?gl_RayFlagsTerminateOnFirstHitEXT:gl_RayFlagsNoneEXT,
+                          255,origin,.0005,d,reach);
+    while(rayQueryProceedEXT(q)){} // Only opaque triangles commit.
+    if(rayQueryGetIntersectionTypeEXT(q,true)!=gl_RayQueryCommittedIntersectionTriangleEXT)return false;
+    if(shadow)return true;
+    Placement p=instances[rayQueryGetIntersectionInstanceCustomIndexEXT(q,true)];
+    uint page=p.bases.w;
+    uint tri=uint(rayQueryGetIntersectionPrimitiveIndexEXT(q,true));
+    if(rayQueryGetIntersectionGeometryIndexEXT(q,true)!=0)tri+=p.ranges.y;
+    uint first=(p.ranges.x+tri)*3;
+    uint ids=(p.ranges.x+p.ranges.y+p.ranges.w)*3;
+    uint material=(p.bases.y+word(page,ids+tri))*8;
+    mat4x3 model=rayQueryGetIntersectionObjectToWorldEXT(q,true);
+    mat3 normals=transpose(mat3(rayQueryGetIntersectionWorldToObjectEXT(q,true)));
+    vec3 v[3],n=vec3(0);
+    vec2 uv=rayQueryGetIntersectionBarycentricsEXT(q,true);
+    vec3 weights=vec3(1-uv.x-uv.y,uv);
+    for(uint i=0;i<3;i++){
+        uint base=(p.bases.x+word(page,first+i))*4;
+        v[i]=model*vec4(triple(page,base),1);
+        n+=normalAt(word(page,base+3),normals)*weights[i];
+    }
+    vec3 g=normalize(cross(v[1]-v[0],v[2]-v[0]));
+    n=dot(n,n)>1e-20?normalize(n):g;
+    h.back=dot(n,d)>0;
+    if(dot(g,d)>0)g=-g;
+    if(dot(n,g)<0)n=-n;
+    h.geometric=g;
+    h.normal=dot(n,d)>-.001?g:n;
+    h.color=triple(page,material);
+    h.room=h.back?vec3(0):triple(page,material+4);
+    h.distance=rayQueryGetIntersectionTEXT(q,true);
+    return true;
+}
+float randomUnit(inout uint state){
+    if(state==0)state=0x9e3779b9u;
+    state^=state<<13;state^=state>>17;state^=state<<5;
+    return float(state>>8)/16777216.;
+}
+vec3 cosineRay(vec3 n,inout uint state){
+    float u=randomUnit(state);
+    float phi=2*pi*randomUnit(state);
+    vec3 tangent=normalize(cross(abs(n.z)<.999?vec3(0,0,1):vec3(0,1,0),n));
+    return normalize(sqrt(u)*(cos(phi)*tangent+sin(phi)*cross(n,tangent))+sqrt(1-u)*n);
+}
+float direct(Hit h,vec3 o,vec3 d,vec3 power,float reach){
+    float c=dot(h.normal,d);
+    if(c<=0||dot(h.geometric,d)<=0||dot(power,power)<1e-16)return 0;
+    Hit ignored;
+    return trace(o,d,reach,true,ignored)?0:c/pi;
+}
+struct Ray {
+    vec4 directionDistance;
+    vec3 terms[4]; // sun, sky, moon, fixed
+    vec3 escape;
+    int sector;
+    uint back;
+};
+shared Ray tile[64];
+shared vec3 sums[144];
+shared uint backs;
+shared float closest;
+
+Ray solve(vec3 origin,uint seed,uint i){
+    uint state=seed^0xa511e9b3u;
+    float azimuth=randomUnit(state)*2*pi;
+    float z=1-2*(float(i)+.5)/float(counts.x);
+    float angle=float(i)*2.39996322972865332;
+    if(counts.x>64)angle+=azimuth;
+    vec2 xy=sqrt(max(0,1-z*z))*vec2(cos(angle),sin(angle));
+    if(counts.x<=64)xy=mat2(cos(azimuth),sin(azimuth),-sin(azimuth),cos(azimuth))*xy;
+    vec3 d=vec3(xy,z),throughput=vec3(1);
+    state=seed^((i+1)*0x9e3779b9u);
+    Ray r;
+    r.directionDistance=vec4(d,upReach.w);
+    for(int j=0;j<4;j++)r.terms[j]=vec3(0);
+    r.back=0;r.sector=-1;r.escape=vec3(0);
+    for(uint bounce=0;bounce<=counts.y;bounce++){
+        Hit h;
+        if(!trace(origin,d,upReach.w,false,h)){
+            if(dot(d,upReach.xyz)>0)r.terms[1]+=throughput;
+            if(counts.w!=0&&d.z>0){
+                int height=min(3,int(4*d.z/length(d)));
+                int a=int((atan(d.x,d.y)/(2*pi)+.5)*8);
+                r.sector=height*8+(a&7);
+                r.escape=throughput;
+            }
+            break;
+        }
+        if(bounce==0){r.directionDistance.w=h.distance;r.back=uint(h.back);}
+        throughput*=h.color;
+        r.terms[3]+=throughput*h.room;
+        if(bounce==counts.y)break;
+        origin+=d*h.distance+h.geometric*sunBias.w;
+        r.terms[0]+=throughput*direct(h,origin,sunBias.xyz,sunPower.xyz,upReach.w);
+        r.terms[2]+=throughput*direct(h,origin,moon.xyz,moonPower.xyz,upReach.w);
+        for(uint j=0;j<counts.z;j++){
+            vec4 point=data[2*j],light=data[2*j+1];
+            vec3 delta=point.xyz-origin;
+            float squared=dot(delta,delta);
+            if(squared<1e-8||squared>=light.w*light.w)continue;
+            float dist=sqrt(squared);
+            vec3 power=light.xyz*clamp((light.w-dist)/max(.0001,light.w-point.w),0,1);
+            r.terms[3]+=throughput*power*direct(h,origin,delta/dist,power,max(.0006,dist-sunBias.w));
+        }
+        if(max(throughput.x,max(throughput.y,throughput.z))<1e-6)break;
+        d=cosineRay(h.normal,state);
+        if(dot(d,h.geometric)<=0)break;
+    }
+    return r;
+}
+
+void main(){
+    uint lane=gl_LocalInvocationIndex;
+    uint inputBase=2*(counts.z+gl_WorkGroupID.x);
+    vec4 probe=data[inputBase];
+    uvec4 key=floatBitsToUint(data[inputBase+1]);
+    uint base=key.x,coefficients=16+4*counts.w;
+    if(lane==0){backs=0;closest=upReach.w;}
+    vec3 moment=vec3(0);
+    for(uint j=lane;j<coefficients;j+=64)sums[j]=vec3(0);
+    for(uint start=0;start<counts.x;start+=64){
+        uint size=min(64u,counts.x-start);
+        if(lane<size)tile[lane]=solve(probe.xyz,floatBitsToUint(probe.w),start+lane);
+        barrier();
+        // Each coefficient has a single owner. Ignore inactive lanes in the final tile.
+        for(uint i=0;i<size;i++){
+            vec4 ray=tile[i].directionDistance;
+            if(lane==0){backs+=tile[i].back;closest=min(closest,ray.w);}
+            if(lane<6){
+                float c=ray[lane/2];
+                if(uint(c<0)==lane%2){
+                    float w=c*c;w*=w;w*=w;
+                    moment+=w*vec3(ray.w,ray.w*ray.w,1);
+                }
+            }
+            vec4 basis=vec4(.2820947918,.4886025119*ray.xyz)*(4*pi/float(counts.x));
+            for(uint j=lane;j<coefficients;j+=64){
+                if(j<16)sums[j]+=tile[i].terms[j/4]*basis[j%4];
+                else if(tile[i].sector==int(j/4)-4)sums[j]+=tile[i].escape*basis[j%4];
+            }
+        }
+        barrier();
+    }
+    bool valid=backs<=counts.x/4&&closest>=.02;
+    if(lane==0){
+        result[base]=uintBitsToFloat(key);
+        result[base+1]=uintBitsToFloat(uvec4(counts.x,backs,uint(valid),counts.w));
+    }
+    if(lane<6){
+        vec2 m=moment.z>1e-10?moment.xy/moment.z:vec2(upReach.w,upReach.w*upReach.w);
+        result[base+2+lane]=vec4(m,0,0);
+    }
+    for(uint j=lane;j<coefficients;j+=64)result[base+8+j]=vec4(valid?sums[j]:vec3(0),0);
+}

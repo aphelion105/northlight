@@ -412,6 +412,11 @@ python scripts/run_tests.py --agent "test_vklayer_gpu*" test_vklayer_dynamic_dep
 ray query on its own device, without the layer or the shared build. It compares every hit with the CPU solver
 and reports batch timings.
 
+[test_vklayer_probe_solve_gpu.py](test_vklayer_probe_solve_gpu.py) solves whole probes on a standalone
+Vulkan device. It requires the world cache and synchronization validation. It checks exact probe keys,
+counts, unambiguous validity, CPU transport counters and peak scene plus solver allocations.
+Numerical lighting and moment comparisons await frozen calibration limits.
+
 [test_vklayer_static_scene_gpu.py](test_vklayer_static_scene_gpu.py) exercises `GpuStaticWorldScene` on a standalone
 ray-query device: incremental BLAS caching across tile edges, eviction under a tight cap, and Dalaran peak memory.
 

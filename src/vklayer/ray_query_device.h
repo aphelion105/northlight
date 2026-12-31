@@ -221,6 +221,11 @@ struct RayQueryDevice {
 #if defined(_M_X64)||defined(__x86_64__)
     uint64_t maxGeometry=0,maxInstance=0;
     VkPhysicalDeviceLimits limits{};
+    bool supportsProbeSolve()const{
+        return ready&&limits.maxPerStageDescriptorStorageBuffers>=7&&limits.maxDescriptorSetStorageBuffers>=7&&
+               limits.maxPerStageResources>=8&&limits.maxComputeWorkGroupInvocations>=64&&
+               limits.maxComputeWorkGroupSize[0]>=64&&limits.maxComputeSharedMemorySize>=16384;
+    }
 #endif
     uint32_t scratchAlignment=0;
 #define NL_RAY_QUERY_MEMBER(name) PFN_vk##name name=nullptr;
