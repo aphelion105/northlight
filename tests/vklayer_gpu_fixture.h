@@ -192,6 +192,10 @@ inline std::shared_ptr<const NorthlightRegionalFog::Field> gpuAtmosphereTerrain(
         for (unsigned x = 0; x < N; ++x)
             field->texels[y * N + x] = lamps ? Texel{-6.f,.16f,0.f,12.f} : regional ? Texel{-2.f,.018f,0.f,32.f}
                 : Texel{clouds ? -2.f : (horizon || y < N / 2 ? -80.f : 0.f),0.f,0.f,1.f};
+    // Goldshire: the camera orbits across an untagged cell beside the inn.
+    // The distant ground in front of it still supports drifting banks.
+    if (std::strcmp(pose, "rain-clouds-edge") == 0)
+        field->texels[(N / 2) * N + N / 2].height = 0.f;
     field->groundCells = N * N;
     return field;
 }

@@ -264,6 +264,7 @@ _unavail_poses = ('no-camera', 'no-sky', 'indoors', 'no-profile', 'stale-rows')
  (regional, regional_log), (regional_off, _),
  (wet_regional, wet_regional_log), (rain_regional_0, _), (level_regional, _), (_, selected),
  (clouds, clouds_log), (clear_clouds, _), (moving_clouds, clouds_later_log), (clouds_zero, _),
+ (edge_clouds, _),
  (imported_only, _), (imported_clouds, imported_log), (imported_clouds_zero, _),
  (cloud_sky, sky_log), (moving_sky, _), (bare_sky, _), (covered_sky, _), (cover_control, _),
  (sky_zero, _), (sky_no_masks, _), (sky_indoors, _), (sky_long_uptime, _)) = run_parallel([
@@ -290,6 +291,7 @@ _unavail_poses = ('no-camera', 'no-sky', 'indoors', 'no-profile', 'stale-rows')
     (fog_frame, ('rain-clouds',), dict(enabled=0)),
     (fog_frame, ('rain-clouds-later',), cloud_options),
     (fog_frame, ('rain-clouds',), dict(enabled=0, fogclouds=1, fogclouddensity=0)),
+    (fog_frame, ('rain-clouds-edge',), cloud_options),
     (fog_frame, ('rain-clouds',), dict(fogclouds=0, regionalfog=1, rainfog=2)),
     (fog_frame, ('rain-clouds',), dict(fogclouds=1, fogclouddensity=200, regionalfog=1, rainfog=2)),
     (fog_frame, ('rain-clouds',), dict(fogclouds=1, fogclouddensity=0, regionalfog=1, rainfog=2)),
@@ -355,6 +357,8 @@ assert clouds != moving_clouds, 'advancing the wind left fog banks at the same p
 assert clouds[H // 2][W // 2] == clear_clouds[H // 2][W // 2], 'fog banks crossed the foreground receiver'
 assert all(a[3] == b[3] == 96 for first, second in zip(clouds, moving_clouds) for a, b in zip(first, second))
 assert clouds_zero == clear_clouds
+assert sum(a != b for line, other in zip(edge_clouds, clear_clouds) for a, b in zip(line, other)) > W * H // 16, \
+    'an untagged camera cell removed fog banks over visible outdoor ground'
 # Fog banks draw over the imported atmosphere, regional fog does not.
 assert 'WORLDFOG active' in imported_log and 'FOGCLOUDS active' in imported_log, 'the imported atmosphere suppressed the fog banks'
 assert 'REGIONALFOG active' not in imported_log, 'regional fog stacked with imported fog'

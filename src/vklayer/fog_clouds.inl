@@ -11,12 +11,15 @@ FogCloudZone fogCloudZone(Device* dev,const nlvk::FrameState& state,const Northl
     using namespace NorthlightRegionalFog;
     using namespace NorthlightFogClouds;
     FogCloudZone out;
-    const auto zone=cloudZone(&terrain,state.position,0.f);
-    if(!zone.valid)return out;
-    const float denseTarget=zone.dense,lushTarget=zone.lush;
     std::lock_guard<std::mutex> guard(frameLock);
     const auto now=GetTickCount64();
-    if(!dev->fogCloudTick||now-dev->fogCloudTick>2000||dev->fogCloudMap!=state.map){
+    const bool reset=!dev->fogCloudTick||now-dev->fogCloudTick>2000||dev->fogCloudMap!=state.map;
+    // An orbit can put the eye over an untagged building cell while the
+    // road ahead is outdoors. Keep the last lushness as D3D9 does and let
+    // the shader reject unsupported ground at each sample along the ray.
+    const auto zone=cloudZone(&terrain,state.position,reset?1.f:dev->fogCloudLush);
+    const float denseTarget=zone.dense,lushTarget=zone.lush;
+    if(reset){
         dev->fogCloudTick=now;dev->fogCloudMap=state.map;
         dev->fogCloudDense=denseTarget;dev->fogCloudLush=lushTarget;
     }

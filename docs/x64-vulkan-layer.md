@@ -944,8 +944,10 @@ already-composited water, particles and world text.
 `RainFog` controls the rain and snow contribution to haze and regional fog
 from 0 to 2. `FogClouds` enables moving ground fog banks, over the imported
 atmosphere too (D3D9 draws them only without it). The banks use the local
-terrain field, shared wind and 3D noise. `FogCloudDensity` sets coverage from
-0 to 200 percent.
+terrain field, shared wind and 3D noise. Each point along the line of sight
+uses the outdoor ground beneath it. If the camera moves over a cell with no
+outdoor tag, the banks keep drifting over visible outdoor terrain.
+`FogCloudDensity` sets coverage from 0 to 200 percent.
 
 The 1 December harbour fixtures exercised the 26 November `WowClient64.exe`
 (`d2d45cda…`) with its matching shader distribution, and the installed
@@ -1889,6 +1891,13 @@ family that gets no class.
 - **Python `write_text` adds CRLF on Windows.** The repository's files are
   LF. Patch scripts must read and write bytes, or the whole file shows as
   changed.
+- **Drifting fog banks near the Goldshire inn.** Turning the camera across
+  the edge of an untagged eight-yard terrain cell used to hide all banks.
+  Keep the last vegetation value across gaps. Use 1.0 on the first frame,
+  after a map change or after a gap longer than two seconds.
+  The `rain-clouds-edge` GPU test checks that banks remain visible with an
+  untagged cell under the camera. Turning left and right at the inn also
+  confirmed the fix in game.
 - **Not every model draw carries the world's fog.** Additive models carry a
   black fog colour, some blended models grey, and the sky dome a flat
   (switched-off) ramp. Reading the fog from any model draw made it flicker
