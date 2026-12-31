@@ -5889,8 +5889,9 @@ struct RestoreState {
 // replayLock held.
 const char* primaryStateOps(Device* dev,VkCommandBuffer cb,std::vector<ReplayOp>& ops){
     const auto l=dev->replayLists.find(cb);
-    // Right after an inline pass on the world framebuffer its journal is still active: the state is in its ops.
-    const bool inPass=l!=dev->replayLists.end()&&l->second->active&&!l->second->inheritedPass;
+    // Both inline and inherited recordings carry a pass handle for replay
+    // compatibility. An active primary's latest binds are still in its ops.
+    const bool inPass=l!=dev->replayLists.end()&&l->second->active&&l->second->primaryJournal;
     const char* lost=l==dev->replayLists.end()?"no journal":!l->second->primaryJournal?"primary recorded as render pass continue":
                     inPass&&l->second->broken?"pass journal broken":!inPass&&l->second->primaryBroken?"primary journal broken":nullptr;
     if(lost)return lost;
@@ -6191,7 +6192,7 @@ void passEnded(Device* dev,VkCommandBuffer cb){
         ~InlineJournal(){
             std::lock_guard<std::mutex> g(replayLock);
             auto i=dev->replayLists.find(cb);
-            if(i==dev->replayLists.end()||!i->second->active||i->second->inheritedPass)return;
+            if(i==dev->replayLists.end()||!i->second->active||!i->second->primaryJournal)return;
             ReplayList& l=*i->second;
             l.primaryState.clear();
             if(l.broken)l.primaryBroken=true;

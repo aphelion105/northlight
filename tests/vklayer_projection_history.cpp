@@ -3,6 +3,7 @@
 #define VK_USE_64_BIT_PTR_DEFINES 0
 #include <vulkan/vulkan_core.h>
 #include "frame_state.h"
+#include "actor_shadow_spirv.h"
 #include <atomic>
 #include <cassert>
 #include <cstdio>
