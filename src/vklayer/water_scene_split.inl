@@ -76,6 +76,7 @@ bool splitWaterScene(Device* dev,VkCommandBuffer cb,const OpenPass& pass,uint32_
     const ReplayList* mixed=nullptr;
     MagmaDrawBlock magma;
     uint32_t firstLiquid=0;
+    bool stencilUnused=true;
     const auto replacementOf=[&](VkPipeline copy){
         std::shared_lock<std::shared_mutex> r(classLock);
         const auto found=dev->terrainShadowVariants.find(copy);
@@ -97,6 +98,8 @@ bool splitWaterScene(Device* dev,VkCommandBuffer cb,const OpenPass& pass,uint32_
         for(const auto secondary:pass.secondaries){
             const auto* record=waterSecondary(dev,pass,secondary);
             if(!record||!record->waterJournal||record->waterUnsupported)return unavailable("unsupported secondary recording");
+            // Include earlier batches and the entire mixed recording, even draws after the split.
+            stencilUnused&=record->stencilFreePass==record->inheritedPass&&record->inheritedPass!=VK_NULL_HANDLE;
         }
         if(plan.status==nlvk::WaterCaptureStatus::MixedSecondary){
             mixed=waterSecondary(dev,pass,batch[firstLiquid]);
@@ -114,9 +117,10 @@ bool splitWaterScene(Device* dev,VkCommandBuffer cb,const OpenPass& pass,uint32_
             if(magmaBracketWanted.load(std::memory_order_relaxed))magma=magmaDrawBlock(dev,*mixed);
         }
     }
-    const auto resume=waterResumePass(dev,pass.rp);
+    restart::Check check;
+    const auto resume=compatibleResumePass(dev,pass.rp,stencilUnused,&check);
     WaterSceneCopy water;
-    if(!resume)return unavailable("no compatible LOAD render pass");
+    if(!resume)return unavailable(check.reason);
     if(!prepareWaterScene(dev,cb,pass,water))return unavailable("snapshot targets unavailable");
     MagmaAttachmentCopy magmaBefore,magmaAfter,colourBefore,colourAfter;
     capture.depth=magma.draws&&prepareMagmaAttachment(dev,*water.frame,MagmaDepthBefore,false,magmaBefore)&&
@@ -195,7 +199,10 @@ bool splitWaterScene(Device* dev,VkCommandBuffer cb,const OpenPass& pass,uint32_
 }
 
 bool stencilDisabled(const ReplayList& list,const DynamicDepthBinding& binding){
-    if(!list.stencilPipelineKnown||!binding.game||binding.live!=binding.game)return false;
+    if(!list.stencilPipelineKnown||!binding.game||!binding.live)return false;
+    // bindDynamicDepth receives only the original or terrainShadowBound's shader-only
+    // variant. Secondary water replay preserves that bind and its depth/stencil state.
+    if(binding.live!=binding.game&&!list.waterJournal)return false;
     const auto state=list.boundaryPipeline.resolve(binding.values);
     return (state.valid&nlvk::StencilTest)&&!state.stencilTest;
 }

@@ -1256,21 +1256,17 @@ Shaders:
    pair is still world when it drew terrain, WMOs or water, or follows a world
    pass of its frame (`nlvk::scenePassInjects`).
    Menu scenes draw only models and are never learned this way. Destroying the framebuffer or render
-   pass forgets the pair. A learned pass drawn inline is journaled in the
-   primary, starting with the state the primary bound before it; the layer's
-   passes run only with a complete journal, and that state is bound again after
-   them for the commands that follow.
-   The effects run once per frame, not per world pass (`nlvk::FrameWorldPasses`).
-   `passEnded` holds each world pass of a primary and merges their lists;
-   `flushWorld` injects them once, after the last world pass and before the
-   overlay and UI: at the next Begin that cannot be world (a), at
-   `vkEndCommandBuffer` (b), or at a barrier, copy or blit that moves a world
-   image out of its pass layout (c), such as the client's scene copy for its
-   glow. An inline world-framebuffer pass that turns out to draw only overlays
-   is predicted from the previous frame, so its Begin does not flush; a held
-   inline pass that drew no scene flushes right after itself. Injecting per
-   pass ran the effects two to three times a frame, over the UI, and the
-   world-state hold expired early (it counts frames: `HoldFrames`).
+   pass forgets the pair. The layer provisionally records plausible inline
+   passes, including state bound before the pass. Only current world evidence
+   allows the journal to contribute to effects.
+   `FrameWorldPasses` merges world work on one primary command buffer.
+   A verified UI draw lets the layer end the physical pass, run effects
+   once, resume with LOAD to keep the existing pixels, restore client state
+   and forward the UI draw. A verified glow downsample blit can also trigger
+   effects before it copies the scene into a smaller image. An ordinary
+   transfer, a different framebuffer or command buffer end cannot authorize
+   effects. If the boundary or restart is unsafe, the frame skips effects
+   and records the reason without retrying over the UI.
 3. The mode's pass looks up the pass shape and framebuffer views. That yields the
    colour view and image (B8G8R8A8, final layout 5 =
    `SHADER_READ_ONLY_OPTIMAL`) and the depth view and image (D24S8, final layout
@@ -1605,8 +1601,8 @@ create separate present, dedicated transfer (`gxVkTransferQueue`) and compute
    two to four passes on the world framebuffer (inline or with secondaries),
    draws part of it inline in the cleared pass, and ends with an inline pass on
    the same framebuffer that holds only overlays (name plates, the glow
-   composite, UI). **Our passes go in once, after the last world pass and
-   before that overlay** (see "How an injected pass works").
+   composite, UI). World and UI draws can also share a pass. Effects run
+   once at a verified UI or glow boundary (see "How an injected pass works").
 4. Blit, then bloom at 640×360.
 5. UI in a classic render pass. The client never uses dynamic rendering
    ([client reference](x64-client-renderer-reference.md) 3.1); the dynamic
@@ -1778,6 +1774,15 @@ used. The shader names are enough. Liquid draws carry 205, model draws 5 to
 family that gets no class.
 
 ## Pitfalls already hit
+
+- **Tideglass appeared only during harbour startup.** A secondary water split
+  rejected the client's discarded stencil mask. Tracking unused stencil on
+  each inherited recording restored the first snapshots, then terrain shadow
+  replacement invalidated the proof. The replacement changes the shader and
+  keeps stencil state. Check for `Tideglass surface` in the measured GPU
+  samples after `TERRAINSHADOW hidden=1`. A startup activation alone can pass
+  the harbour check. A stencil clear, unknown draw state or enabled stencil
+  test still prevents a discard restart.
 
 - **All world effects, point lights and shadow debug views vanished with the camera inside a building.**
   With no terrain chunks visible, the client opens an empty
@@ -1962,11 +1967,9 @@ family that gets no class.
   framebuffer, log one token per pass in `passEnded` (render pass, primary,
   inline or secondaries, executes, the world decision, scene and sky draws)
   and one per `flushWorld`, and count the shapes per second: the client mixes
-  several layouts from one camera angle to the next. About 1.5 world passes
-  per present in `FRAMESTATE stats` means the prediction of the inline tail
-  flips every frame, so the effects go in before the tail in one frame and
-  after it in the next. It is kept per inline pass, because without the scene
-  copy the UI pass follows the tail directly.
+  several layouts from one camera angle to the next. Check `WORLD_SKIP`
+  for suppressed frames. Compare the first frame and repeats with the same
+  commands, including after a different layout.
 - **Layer host and hook boundaries:**
   - Passes that feed `sampleContactBloom` or must survive `drawContactAo` run
     before the `preAo` copy (`vk_layer_northlight.cpp`); AO composites from

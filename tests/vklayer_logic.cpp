@@ -377,11 +377,11 @@ static void frameWorldPasses(){
         nlvk::FrameWorldPasses f;
         for(bool previousScene:{false,true,false,true}){
             f.end(cb,true,true,false,0,0);
-            f.begin(cb,true,true);
+            f.begin(cb,true);
             f.end(cb,true,false,true,previousScene?1:0,0);
             f.finish(cb);
             f.end(cb,true,true,false,0,0);
-            f.begin(cb,true,true);
+            f.begin(cb,true);
             using C=nlvk::DrawClass;
             nlvk::WorldBoundary probe;
             std::vector<int> ops,state{1,2,3,4};
@@ -592,19 +592,19 @@ static void frameWorldPasses(){
     }
     // Captures 2-4 (layout A): 750 inline (terrain) > 2d0 secondaries > 2d0 secondaries (models, sky) > 2d0 inline world
     // tail (models, particles) > barrier to transfer + blit > glow passes on other framebuffers > 2d0 inline (glow
-    // composite + UI) > the swapchain pass. Returns the effects runs (Flush, Reinject) of one frame.
+    // composite + UI) > the swapchain pass. Count effect runs in one frame.
     const auto layoutA=[&](nlvk::FrameWorldPasses& f,unsigned& runs){
         runs=0;
-        const auto count=[&](A a){if(a==A::Flush||a==A::Reinject)++runs;return a;};
-        count(f.begin(cb,true,true));count(f.end(cb,true,true,true,3,0));
-        count(f.begin(cb,true,false));count(f.end(cb,true,true,false,0,0));
-        count(f.begin(cb,true,false));count(f.end(cb,true,true,false,0,2));
-        const A tailBegin=count(f.begin(cb,true,true));
+        const auto count=[&](A a){if(a==A::Flush)++runs;return a;};
+        count(f.begin(cb,true));count(f.end(cb,true,true,true,3,0));
+        count(f.begin(cb,true));count(f.end(cb,true,true,false,0,0));
+        count(f.begin(cb,true));count(f.end(cb,true,true,false,0,2));
+        const A tailBegin=count(f.begin(cb,true));
         const A tailEnd=count(f.end(cb,true,false,true,90,0));
         count(f.transfer(cb));
-        count(f.begin(cb,false,true));count(f.end(cb,false,false,true,0,0));
-        count(f.begin(cb,true,true));count(f.end(cb,true,false,true,0,0));     // the UI pass: after the flush
-        count(f.begin(cb,false,true));count(f.end(cb,false,false,true,0,0));
+        count(f.begin(cb,false));count(f.end(cb,false,false,true,0,0));
+        count(f.begin(cb,true));count(f.end(cb,true,false,true,0,0));     // the UI pass: after the flush
+        count(f.begin(cb,false));count(f.end(cb,false,false,true,0,0));
         count(f.finish(cb));
         return std::make_pair(tailBegin,tailEnd);
     };
@@ -622,13 +622,13 @@ static void frameWorldPasses(){
         nlvk::FrameWorldPasses f;
         for(int frame=0;frame<3;++frame){
             unsigned runs=0;
-            const auto count=[&](A a){if(a==A::Flush||a==A::Reinject)++runs;return a;};
-            count(f.begin(cb,true,true));count(f.end(cb,true,false,true,0,0));
-            count(f.begin(cb,true,false));CHECK(f.end(cb,true,true,false,0,0)==A::Defer);
-            const A b=count(f.begin(cb,true,true));
+            const auto count=[&](A a){if(a==A::Flush)++runs;return a;};
+            count(f.begin(cb,true));count(f.end(cb,true,false,true,0,0));
+            count(f.begin(cb,true));CHECK(f.end(cb,true,true,false,0,0)==A::Defer);
+            const A b=count(f.begin(cb,true));
             const A e=count(f.end(cb,true,false,true,40,2));
             count(f.transfer(cb));
-            count(f.begin(cb,true,true));count(f.end(cb,true,false,true,0,0));
+            count(f.begin(cb,true));count(f.end(cb,true,false,true,0,0));
             count(f.finish(cb));
             CHECK(b==A::None);CHECK(e==A::Defer);CHECK(runs==0);
         }
@@ -636,32 +636,32 @@ static void frameWorldPasses(){
     {   // An empty overlay pass is not a confirmed UI draw.
         nlvk::FrameWorldPasses f;
         for(int frame=0;frame<3;++frame){
-            f.begin(cb,true,false);f.end(cb,true,true,false,0,2);
-            CHECK(f.begin(cb,true,true)==A::None);
+            f.begin(cb,true);f.end(cb,true,true,false,0,2);
+            CHECK(f.begin(cb,true)==A::None);
             CHECK(f.end(cb,true,false,true,0,0)==A::None);
-            CHECK(f.begin(cb,false,true)==A::None);
+            CHECK(f.begin(cb,false)==A::None);
             CHECK(f.finish(cb)==A::None);
         }
     }
     {   // Changing the previous layout cannot authorize a flush.
         nlvk::FrameWorldPasses f;
-        f.begin(cb,true,false);f.end(cb,true,true,false,0,0);
-        f.begin(cb,true,true);f.end(cb,true,false,true,50,0);f.finish(cb);       // learns the inline tail
-        f.begin(cb,true,false);f.end(cb,true,true,false,0,0);
-        CHECK(f.begin(cb,true,true)==A::None);
+        f.begin(cb,true);f.end(cb,true,true,false,0,0);
+        f.begin(cb,true);f.end(cb,true,false,true,50,0);f.finish(cb);       // previous frame ended without a UI draw
+        f.begin(cb,true);f.end(cb,true,true,false,0,0);
+        CHECK(f.begin(cb,true)==A::None);
         CHECK(f.end(cb,true,false,true,0,0)==A::None);
         CHECK(f.finish(cb)==A::None);
-        f.begin(cb,true,false);f.end(cb,true,true,false,0,0);
-        CHECK(f.begin(cb,true,true)==A::None);
+        f.begin(cb,true);f.end(cb,true,true,false,0,0);
+        CHECK(f.begin(cb,true)==A::None);
     }
     {   // A verified UI draw after the inline tail, on cold start and repeats.
         nlvk::FrameWorldPasses f;
         for(int frame=0;frame<6;++frame){
             unsigned runs=0;
-            const auto count=[&](A a){if(a==A::Flush||a==A::Reinject)++runs;return a;};
-            count(f.begin(cb,true,false));count(f.end(cb,true,true,false,3,0));
-            const A tailBegin=count(f.begin(cb,true,true)),tailEnd=count(f.end(cb,true,false,true,40,2));
-            const A uiBegin=count(f.begin(cb,true,true));
+            const auto count=[&](A a){if(a==A::Flush)++runs;return a;};
+            count(f.begin(cb,true));count(f.end(cb,true,true,false,3,0));
+            const A tailBegin=count(f.begin(cb,true)),tailEnd=count(f.end(cb,true,false,true,40,2));
+            const A uiBegin=count(f.begin(cb,true));
             CHECK(count(f.ui(cb))==A::Flush);
             CHECK(count(f.ui(cb))==A::None);
             const A uiEnd=count(f.end(cb,true,false,true,0,0));
@@ -674,34 +674,34 @@ static void frameWorldPasses(){
     {   // Layout C: 750 inline with models and sky > barrier to transfer + blit > small passes on other framebuffers >
         // 2d0 inline on the world framebuffer (glow composite + UI) > the swapchain pass.
         nlvk::FrameWorldPasses f;
-        CHECK(f.begin(cb,true,true)==A::None);CHECK(f.end(cb,true,true,true,80,2)==A::Defer);
+        CHECK(f.begin(cb,true)==A::None);CHECK(f.end(cb,true,true,true,80,2)==A::Defer);
         CHECK(f.transfer(cb)==A::None);
         CHECK(f.transfer(cb)==A::None);                             // the blit after it: nothing pending
-        CHECK(f.begin(cb,false,true)==A::None);CHECK(f.end(cb,false,false,true,0,0)==A::None);
-        CHECK(f.begin(cb,true,true)==A::None);
+        CHECK(f.begin(cb,false)==A::None);CHECK(f.end(cb,false,false,true,0,0)==A::None);
+        CHECK(f.begin(cb,true)==A::None);
         CHECK(f.end(cb,true,true,true,0,0)==A::None);               // the transfer already suppressed the recording
-        CHECK(f.begin(cb,false,true)==A::None);CHECK(f.end(cb,false,false,true,0,0)==A::None);
+        CHECK(f.begin(cb,false)==A::None);CHECK(f.end(cb,false,false,true,0,0)==A::None);
         CHECK(f.finish(cb)==A::None);
     }
     {   // An unrelated pass cannot trigger effects.
         nlvk::FrameWorldPasses f;
-        f.begin(cb,true,true);f.end(cb,true,true,true,80,2);
-        CHECK(f.begin(cb,false,true)==A::None);
+        f.begin(cb,true);f.end(cb,true,true,true,80,2);
+        CHECK(f.begin(cb,false)==A::None);
     }
     {   // A world-only frame ends without injecting.
         nlvk::FrameWorldPasses f;
-        f.begin(cb,true,false);f.end(cb,true,true,false,0,0);
+        f.begin(cb,true);f.end(cb,true,true,false,0,0);
         CHECK(f.finish(cb)==A::None);CHECK(f.finish(cb)==A::None);
     }
     {   // Primaries are independent, and a primary recorded again starts clean.
         nlvk::FrameWorldPasses f;
-        f.begin(1,true,false);f.end(1,true,true,false,0,0);
-        CHECK(f.begin(2,false,true)==A::None);                      // another primary's pass does not flush the first
+        f.begin(1,true);f.end(1,true,true,false,0,0);
+        CHECK(f.begin(2,false)==A::None);                      // another primary's pass does not flush the first
         CHECK(f.transfer(2)==A::None);
         f.forget(1);CHECK(f.finish(1)==A::None);                    // reset or begun again: its pending passes are gone
-        f.begin(cb,true,false);f.end(cb,true,true,false,0,0);CHECK(f.begin(cb,true,true)==A::None);
+        f.begin(cb,true);f.end(cb,true,true,false,0,0);CHECK(f.begin(cb,true)==A::None);
         f.forget(cb);
-        CHECK(f.begin(cb,true,true)==A::None);
+        CHECK(f.begin(cb,true)==A::None);
         CHECK(f.end(cb,true,true,true,80,2)==A::Defer);             // the next frame's clearing pass is world again
     }
     {   // Unverified transfers (depth read, colour write, intermediate or glow copy)
@@ -712,7 +712,7 @@ static void frameWorldPasses(){
             if(glow)CHECK(f.transfer(cb)==A::None);
             CHECK(f.ui(cb)==(glow?A::None:A::Flush));
             CHECK(f.ui(cb)==A::None);
-            CHECK(f.begin(cb,false,true)==A::None);
+            CHECK(f.begin(cb,false)==A::None);
             CHECK(f.end(cb,true,true,true,4,1)==A::None);
             CHECK(f.transfer(cb)==A::None);
             CHECK(f.finish(cb)==A::None);
@@ -722,7 +722,7 @@ static void frameWorldPasses(){
             f.reject(cb);
             CHECK(f.ui(cb)==A::None);
             CHECK(f.transfer(cb)==A::None);
-            CHECK(f.begin(cb,false,true)==A::None);
+            CHECK(f.begin(cb,false)==A::None);
             CHECK(f.end(cb,true,true,true,2,1)==A::None);
             if(reset)f.forget(cb);
             else CHECK(f.finish(cb)==A::None);

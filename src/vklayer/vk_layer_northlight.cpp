@@ -2836,6 +2836,8 @@ void replayBegin(Device* dev,VkCommandBuffer cb,const VkCommandBufferBeginInfo* 
     l->inheritedFramebuffer=legacy?inherited->framebuffer:VK_NULL_HANDLE;
     const bool journalWater=waterJournalWanted.load(std::memory_order_relaxed);
     l->waterJournal=legacy&&journalWater&&dev->waterSceneDevice&&!inherited->occlusionQueryEnable&&!inherited->queryFlags&&!inherited->pipelineStatistics;
+    // The same draw and clear hooks invalidate this proof for inline and inherited passes.
+    if(l->waterJournal)l->stencilFreePass=l->inheritedPass;
     l->waterUnsupported=false;l->firstLiquid=0;
     l->viewport={};l->waterViewport={};l->waterDraw=false;l->waterViewportChanged=false;
     l->simultaneousUse=(info->flags&VK_COMMAND_BUFFER_USAGE_SIMULTANEOUS_USE_BIT)!=0;
@@ -6208,8 +6210,7 @@ void passBegun(Device* dev,VkCommandBuffer cb,const VkRenderPassBeginInfo* b,boo
         std::lock_guard<std::mutex> g(passLock);
         const auto held=dev->pendingWorld.find(cb);
         const bool same=held!=dev->pendingWorld.end()&&held->second.merged.fb==b->framebuffer;
-        dev->frameWorld.begin(std::uintptr_t(cb),same,contents!=VK_SUBPASS_CONTENTS_SECONDARY_COMMAND_BUFFERS);
-        NL_RECORD(cb,"WORLD_COMPARE begin old=%d",int(dev->frameWorld.comparison));
+        dev->frameWorld.begin(std::uintptr_t(cb),same);
         if(held!=dev->pendingWorld.end()&&(!same||held->second.colorInTransferSrc))
             suppressWorld(dev,cb,!same?"different-framebuffer":"unverified-transfer");
     }
@@ -6353,9 +6354,9 @@ void injectWorld(Device* dev,VkCommandBuffer cb,const OpenPass& pass){
                 std::scoped_lock g(replayLock,objectLock);
                 return waterPlan(dev,pass);
             }();
-            const auto resume=plan.status==nlvk::WaterCaptureStatus::Ready?waterResumePass(dev,pass.rp):VK_NULL_HANDLE;
-            record(cb,fmt("NORTHLIGHT_WATER_CAPTURE_PLAN %s prefix=%zu total=%zu resume=%llx",nlvk::waterCaptureStatus(plan.status),
-                          plan.before,pass.secondaries.size(),hid(resume)));
+            // A merged journal cannot reconstruct the stencil proof at the original split.
+            record(cb,fmt("NORTHLIGHT_WATER_CAPTURE_PLAN %s prefix=%zu total=%zu captured=%d",nlvk::waterCaptureStatus(plan.status),
+                          plan.before,pass.secondaries.size(),int(pass.waterCaptured)));
         }
     }
     nlvk::AoSettings settings;
@@ -6484,7 +6485,6 @@ template<class Each> void flushOnWorldImage(Device* dev,VkCommandBuffer cb,Each 
     each([&](VkImage image,int newLayout){touched|=leavesHeldWorld(p->second,image,newLayout);});
     if(touched){
         dev->frameWorld.transfer(std::uintptr_t(cb));
-        NL_RECORD(cb,"WORLD_COMPARE transfer old=%d",int(dev->frameWorld.comparison));
         suppressWorld(dev,cb,"unverified-transfer");
     }
 }
@@ -6512,7 +6512,6 @@ void flushOnWorldBarrier(Device* dev,VkCommandBuffer cb,uint32_t count,const Bar
     if(deferGlow){p->second.colorInTransferSrc=true;return;}
     if(touched){
         dev->frameWorld.transfer(std::uintptr_t(cb));
-        NL_RECORD(cb,"WORLD_COMPARE transfer old=%d",int(dev->frameWorld.comparison));
         suppressWorld(dev,cb,"unverified-transfer");
     }
 }
@@ -6546,7 +6545,6 @@ void flushOnWorldBlit(Device* dev,VkCommandBuffer cb,VkImage src,VkImageLayout s
         if(!glow||!claimWorld(dev,cb,p->second.merged.fb)||
            dev->frameWorld.glow(key)!=nlvk::FrameWorldPasses::Action::Flush){
             dev->frameWorld.transfer(key);
-            NL_RECORD(cb,"WORLD_COMPARE transfer old=%d",int(dev->frameWorld.comparison));
             suppressWorld(dev,cb,"unverified-transfer");
             return;
         }
@@ -6746,7 +6744,7 @@ void passEnded(Device* dev,VkCommandBuffer cb){
             world=worldFb&&(nlvk::prepassInjects(pass.executes,models,actors)||nlvk::scenePassInjects(pass.executes,fullTarget,sceneDraws,inWorld));
             notWorld=!worldFb||(pass.executes&&!world);
         }else{
-            // Preserve the historical classification for comparison and menu detection.
+            // Use the learned target to distinguish world passes from menu scenes.
             if(learned&&proof==nlvk::WorldProof::Surfaces)notWorld=true;
             else world=learned||!(i->second.frame==frameNow&&!pass.executes);
             i->second.frame=frameNow;
@@ -6761,7 +6759,6 @@ void passEnded(Device* dev,VkCommandBuffer cb){
         const bool pending=dev->pendingWorld.count(cb)!=0;
         const bool current=pass.executes?((world&&!notWorld)||pending):confirmed&&list->boundary.worldDraws;
         const auto action=dev->frameWorld.end(key,current||pending,current,!pass.secondaryContents&&!pass.executes,sceneDraws,skyDraws);
-        NL_RECORD(cb,"WORLD_COMPARE end old=%d current=%d",int(dev->frameWorld.comparison),int(action));
         if(dev->frameWorld.closed(key)||((current||pending)&&!claimWorld(dev,cb,pass.fb)))return;
         if(nlvk::suppressUnverifiedInlinePass(pass.secondaryContents,pass.executes,pending,confirmed,
                                               list&&list->boundary.uncertain,list&&list->boundary.proposed)){
@@ -6959,7 +6956,6 @@ VKAPI_ATTR VkResult VKAPI_CALL EndCommandBuffer(VkCommandBuffer cb){
         std::lock_guard<std::mutex> g(passLock);
         if(dev->pendingWorld.count(cb))suppressWorld(dev,cb,"no-ui");
         dev->frameWorld.finish(std::uintptr_t(cb));
-        NL_RECORD(cb,"WORLD_COMPARE finish old=%d",int(dev->frameWorld.comparison));
     }
     // An unsuccessful end leaves the command buffer invalid. Unlike a
     // failed submit there is no executable recording that can be retried.

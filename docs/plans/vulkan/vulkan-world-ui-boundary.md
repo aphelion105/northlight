@@ -132,7 +132,7 @@ See [pipeline binding lifetime](https://docs.vulkan.org/refpages/latest/refpages
 
 - *Depends on* Group 3
 
-- [ ] **4.1 Remove prediction after validation passes** — §4
+- [x] **4.1 Remove prediction after validation passes** — §4
   - *Done when* Run Vulkan logic and GPU suites with validation and synchronization checks. Compare matched client views, controlled UI pixels, world coverage, frame and GPU times. Report skip frequency and regressions. Restore settings and close the client. If a gate fails, retain diagnostics and evidence and stop before removal.
   - *Done when* After all gates pass, remove the comparison, `inlineTails_`, ordinal prediction and `Reinject` together. Repeat the checks and update the Vulkan layer documentation.
   - *Commit* `Retire Vulkan pass prediction and reinjection after boundary validation`

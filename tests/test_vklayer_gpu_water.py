@@ -64,6 +64,14 @@ _, discarded_log = run(3, water_scene='ready', water_snapshot=1, ao_strength=0, 
                        test_env={'NORTHLIGHT_TEST_RECEIVER_FIXTURE': 'store-dont-care'})
 assert 'WATERSCENE captured prefix=' not in discarded_log, 'water split discarded live stencil'
 
+for scene in ('discard', 'mixed-discard', 'discard-clear'):
+    _, log = water_snapshot_frame(scene, True)
+    assert ('WATERSCENE captured prefix=' in log) == (scene != 'discard-clear'), scene
+
+_, variant_log = run(3, water_scene='mixed-discard', water_snapshot=1, ao_strength=0, haze=0,
+                     test_env={'NORTHLIGHT_TEST_LIVE_VARIANT': '1'})
+assert 'WATERSCENE captured prefix=mixed-secondary' in variant_log, 'terrain variant lost stencil proof'
+
 _water_batch = run_parallel([
     *[item for scene in _snapshot_scenes for item in (
         _water_snapshot_call(scene, False),

@@ -789,11 +789,10 @@ inline bool suppressUnverifiedInlinePass(bool secondaryContents,unsigned execute
     if(executes||secondaryContents)return false;
     return (pending||confirmed)&&(!confirmed||uncertain||proposed);
 }
-// Only the current recording may authorize an interruption. Keep the old
-// ordinal predictor isolated so diagnostics can compare timing without acting on it.
+// Only the current recording may authorize an interruption.
 class FrameWorldPasses {
 public:
-    enum class Action {None,Flush,Defer,Reinject};
+    enum class Action {None,Flush,Defer};
     struct Merge {
         static constexpr unsigned MaxInlineCopies=3;
         unsigned passes=0,copies=0;
@@ -839,13 +838,11 @@ public:
         const auto i=decisions_.find(primary);
         return i!=decisions_.end()&&i->second!=Decision::Pending;
     }
-    Action begin(std::uintptr_t primary,bool target,bool inlined){
-        comparison=prediction_.begin(primary,target,inlined);
+    Action begin(std::uintptr_t primary,bool target){
         if(!target&&decisions_.count(primary)&&!closed(primary))reject(primary);
         return Action::None;
     }
     Action end(std::uintptr_t primary,bool target,bool world,bool inlined,unsigned scene,unsigned sky){
-        comparison=prediction_.end(primary,target,world,inlined,scene,sky);
         if(closed(primary)||!target||(!world&&!(inlined&&(scene||sky)&&decisions_.count(primary))))return Action::None;
         decisions_[primary]=Decision::Pending;
         return Action::Defer;
@@ -861,86 +858,22 @@ public:
         return Action::Flush;
     }
     Action transfer(std::uintptr_t primary){
-        comparison=prediction_.transfer(primary);
         if(!closed(primary))reject(primary);
         return Action::None;
     }
     Action finish(std::uintptr_t primary){
-        comparison=prediction_.finish(primary);
         decisions_.erase(primary);
         return Action::None;
     }
     void forget(std::uintptr_t primary){
         if(owner_==primary)owner_=0;
-        prediction_.forget(primary);
         decisions_.erase(primary);
     }
-    Action comparison=Action::None;
 private:
     uint64_t frame_=0;
     std::uintptr_t owner_=0,target_=0;
     enum class Decision {Pending,Complete,Suppressed};
     std::unordered_map<std::uintptr_t,Decision> decisions_;
-    class Prediction {
-    public:
-    // A render pass begins in primary. worldFramebuffer: on the world framebuffer. inlineContents: begun inline.
-    Action begin(std::uintptr_t primary,bool worldFramebuffer,bool inlineContents){
-        const auto p=primaries_.find(primary);
-        if(p==primaries_.end()||!p->second.pending)return Action::None;
-        if(!worldFramebuffer)return flush(p->second);
-        if(!inlineContents)return Action::None;
-        p->second.probe=true;
-        const auto place=p->second.probes++;
-        if(place<inlineTails_.size()&&inlineTails_[place]){p->second.heldInline=true;return Action::None;}
-        return flush(p->second);
-    }
-    // A render pass ended. world: the layer classes it as a world pass (learned pair, pre-pass or proven).
-    // sceneDraws, skyDraws: the scene (sceneDrawClass) and sky-layer draws an inline pass recorded.
-    Action end(std::uintptr_t primary,bool worldFramebuffer,bool world,bool inlineContents,unsigned sceneDraws,unsigned skyDraws){
-        if(!worldFramebuffer)return Action::None;
-        auto& p=primaries_[primary];
-        if(p.probe){
-            p.probe=false;
-            if(inlineTails_.size()<p.probes)inlineTails_.resize(p.probes);
-            inlineTails_[p.probes-1]=sceneDraws!=0;
-            if(p.heldInline){
-                p.heldInline=false;
-                if(!sceneDraws)return flush(p);
-                p.pending=true;
-                return Action::Defer;
-            }
-            return skyDraws?Action::Reinject:Action::None;
-        }
-        if(p.flushed&&inlineContents)return skyDraws?Action::Reinject:Action::None;
-        if(!world)return Action::None;
-        p.pending=true;
-        return Action::Defer;
-    }
-    // A barrier or copy takes a world image out of its pass layout.
-    Action transfer(std::uintptr_t primary){
-        const auto p=primaries_.find(primary);
-        return p!=primaries_.end()&&p->second.pending?flush(p->second):Action::None;
-    }
-    // The primary ends: nothing can follow its world passes.
-    Action finish(std::uintptr_t primary){
-        const auto p=primaries_.find(primary);
-        if(p==primaries_.end())return Action::None;
-        const bool pending=p->second.pending;
-        primaries_.erase(p);
-        return pending?Action::Flush:Action::None;
-    }
-    // The primary is begun again, reset or freed.
-    void forget(std::uintptr_t primary){primaries_.erase(primary);}
-private:
-    // probe: an inline pass on the world framebuffer begun with passes held; heldInline: it was held, not flushed.
-    // probes: how many of them this primary has begun.
-    struct Primary {bool pending=false,flushed=false,probe=false,heldInline=false;std::size_t probes=0;};
-    static Action flush(Primary& p){p.pending=false;p.flushed=true;return Action::Flush;}
-    std::unordered_map<std::uintptr_t,Primary> primaries_;
-    // Whether the nth probe drew scene last time (all primaries draw the same frames). Keep one entry per place: the UI
-    // can follow the tail directly, and a shared one would flip every frame.
-    std::vector<bool> inlineTails_;
-    } prediction_;
 };
 // Whether a barrier to newLayout takes a world attachment out of its pass layout: the client moves the world colour to
 // COLOR_ATTACHMENT_OPTIMAL (2) and back to its final layout before every Begin on the world framebuffer, also between two

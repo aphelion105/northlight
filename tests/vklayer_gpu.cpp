@@ -454,7 +454,8 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     att[0].initialLayout=VK_IMAGE_LAYOUT_UNDEFINED;att[0].finalLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     att[1]=att[0];att[1].format=depthFormat;att[1].stencilLoadOp=VK_ATTACHMENT_LOAD_OP_CLEAR;
     att[1].stencilStoreOp=VK_ATTACHMENT_STORE_OP_STORE;att[1].finalLayout=VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
-    if(discard){
+    const bool waterDiscard=waterScene&&std::strstr(waterScene,"discard");
+    if(discard||waterDiscard){
         att[1].stencilLoadOp=scenario("discard-initial")?VK_ATTACHMENT_LOAD_OP_CLEAR:VK_ATTACHMENT_LOAD_OP_DONT_CARE;
         att[1].stencilStoreOp=VK_ATTACHMENT_STORE_OP_DONT_CARE;
     }
@@ -487,7 +488,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
             attachment.loadOp=VK_ATTACHMENT_LOAD_OP_LOAD;
             attachment.initialLayout=attachment.finalLayout;
         }
-        loaded[1].stencilLoadOp=discard&&!scenario("discard-mismatch")?VK_ATTACHMENT_LOAD_OP_DONT_CARE:VK_ATTACHMENT_LOAD_OP_LOAD;
+        loaded[1].stencilLoadOp=(discard||waterDiscard)&&!scenario("discard-mismatch")?VK_ATTACHMENT_LOAD_OP_DONT_CARE:VK_ATTACHMENT_LOAD_OP_LOAD;
         if(scenario("discard-store"))loaded[1].stencilStoreOp=VK_ATTACHMENT_STORE_OP_STORE;
         if(scenario("color-load"))loaded[0].loadOp=VK_ATTACHMENT_LOAD_OP_DONT_CARE;
         if(scenario("depth-load"))loaded[1].loadOp=VK_ATTACHMENT_LOAD_OP_DONT_CARE;
@@ -1216,6 +1217,11 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     const auto recordWorld=[&](VkCommandBuffer* secondaries)->int{
     for(unsigned i=0;i<secondaryCount;++i){
         if(!direct)VKCHECK(vkBeginCommandBuffer(secondaries[i],&sbi));
+        if(i==0&&waterDiscard&&std::strstr(waterScene,"clear")){
+            VkClearAttachment stencil{VK_IMAGE_ASPECT_STENCIL_BIT};
+            VkClearRect rect{{{0,0},{W,H}},0,1};
+            vkCmdClearAttachments(secondaries[i],1,&stencil,1,&rect);
+        }
         if(materialShader&&i==1){
             vkCmdBindPipeline(secondaries[i],VK_PIPELINE_BIND_POINT_GRAPHICS,effectPipe);
             setFixtureDepth(secondaries[i],!blobDecal&&!std::getenv("NORTHLIGHT_TEST_WMO_BLEND"),VK_COMPARE_OP_LESS,VK_TRUE,!menuGeometry);
