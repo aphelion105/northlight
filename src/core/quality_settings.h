@@ -15,9 +15,9 @@
 namespace NorthlightQuality {
 enum class Preset { Quality, Balanced, Performance };
 #ifdef NORTHLIGHT_OVERLAY_VULKAN
-inline constexpr unsigned DefaultLocalLights=128,MaxLocalLights=256;
+inline constexpr unsigned DefaultLocalLights=128,MaxLocalLights=256,DefaultPointShadowDistance=80;
 #else
-inline constexpr unsigned DefaultLocalLights=64,MaxLocalLights=128;
+inline constexpr unsigned DefaultLocalLights=64,MaxLocalLights=128,DefaultPointShadowDistance=48;
 #endif
 struct Settings {
     Preset preset=Preset::Quality;
@@ -25,7 +25,7 @@ struct Settings {
     unsigned minSkinnedTriangles=0,captureBudgetMiB=32,actorShadowBudgetMiB=0;
     unsigned farShadowInterval=4,nearShadowInterval=1,localLightLimit=DefaultLocalLights,pointShadows=1,pointShadowLimit=64,pointShadowRefreshMs=0,shadowDirectionSteps=2048;
     // Camera distance to the light's influence sphere, in yards.
-    unsigned pointShadowDistance=48;
+    unsigned pointShadowDistance=DefaultPointShadowDistance;
     unsigned pointShadowAdaptiveRefresh=0;
     // AttachedLightShadows: 1 = held/attached native M2 lights (an NPC's torch, weapon glows) may take a point
     // shadow cube like world fixtures; 0 = fixtures only, as before. AttachedShadowInner: casters closer than this many
@@ -299,7 +299,7 @@ inline const Key Keys[]={
     {"WeatherWindDirection",&Settings::weatherWindDirection,0,360,{360,360,360}},
     {"WeatherWindStrength",&Settings::weatherWindStrength,0,300,{100,100,100}},
     {"WeatherCameraMotion",&Settings::weatherCameraMotion,0,1,{1,1,0}},
-    {"PointShadowDistance",&Settings::pointShadowDistance,8,192,{48,36,24}},
+    {"PointShadowDistance",&Settings::pointShadowDistance,8,192,{DefaultPointShadowDistance,36,24}},
     {"PointShadowAdaptiveRefresh",&Settings::pointShadowAdaptiveRefresh,0,1,{0,0,0}},
     {"AttachedLightShadows",&Settings::attachedLightShadows,0,1,{0,0,0}},
     {"AttachedShadowInner",&Settings::attachedShadowInner,0,200,{40,40,40}},

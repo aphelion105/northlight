@@ -205,7 +205,7 @@ void applyLayerSettings(nlvk::AoSettings& s) {
     // The flags above set only the switches; give the tuning the D3D9 Quality values the shared mapping would have set.
     if (s.lights.on || s.catalogueFog || s.equipmentFog || s.lights.pointShadows) {
         if (!s.lights.limit) s.lights.limit = NorthlightQuality::DefaultLocalLights;
-        if (!s.lights.shadowDistance) s.lights.shadowDistance = 48;
+        if (!s.lights.shadowDistance) s.lights.shadowDistance = NorthlightQuality::DefaultPointShadowDistance;
         if (s.lights.pointShadows) {
             if (!s.lights.shadowLimit) s.lights.shadowLimit = 4;
             if (!s.lights.facesPerFrame) s.lights.facesPerFrame = 6;

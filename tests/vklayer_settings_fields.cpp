@@ -182,6 +182,8 @@ int main() {
     auto unknown = field(0, "SomethingElse");
     CHECK(!nlvk::availableLayerSetting(unknown, nlvk::Evidence::all()));
     CHECK(!unknown.hidden); // greyed, not hidden
+    CHECK(NorthlightQuality::Settings{}.pointShadowDistance == 70);
+    CHECK(NorthlightQuality::preset(NorthlightQuality::Preset::Quality).pointShadowDistance == 70);
     std::printf(failures ? "vklayer settings fields: %d failure(s)\n" : "vklayer settings fields: all checks passed\n", failures);
     return failures ? 1 : 0;
 }

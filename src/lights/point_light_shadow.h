@@ -307,6 +307,18 @@ inline Picks selectMany(const NorthlightLocalLights::Light* lights,size_t count,
     }
     return out;
 }
+// Smoothstep fade over the outer band of PointShadowDistance so walking across the cutoff never pops 0<->1.
+inline float distanceFade(const NorthlightLocalLights::Light& l,const float* camera,float maxCameraDistance){
+    if(!camera||!std::isfinite(maxCameraDistance)||maxCameraDistance<=0)return 0.f;
+    double distance2=0;for(int k=0;k<3;++k){if(!std::isfinite(camera[k]))return 0.f;const double d=l.position[k]-camera[k];distance2+=d*d;}
+    const double reach=double(maxCameraDistance)+l.attenuationEnd;
+    if(distance2>=reach*reach)return 0.f;
+    const double width=std::min(12.,double(maxCameraDistance)*.25);
+    const double inner=reach-width;
+    if(inner<=0||distance2<=inner*inner)return 1.f;
+    const double t=std::clamp((reach-std::sqrt(distance2))/width,0.,1.);
+    return float(t*t*(3.-2.*t));
+}
 // Fade an outgoing correction before handing its cube slot to a new source.
 // The configured limit remains a hard bound, including during transitions.
 struct SelectionTracker {
@@ -352,7 +364,7 @@ struct SelectionTracker {
             if(index<0||!NorthlightLocalLights::valid(lights[index])||!eligible(lights[index])){e={};continue;}
             // Off screen: its subtraction is scissored away, so hold the slot until HoldMs or a shortage, ready to return in full.
             if(projected?!projected[index].area():!visible(lights[index],view)){
-                e.gain=1;
+                e.gain=distanceFade(lights[index],camera,maxCameraDistance);
                 if(!e.hidden){e.hidden=true;e.hiddenAt=now;}
                 if(now-e.hiddenAt>HoldMs){e={};continue;}
                 out[slot]={index,e.gain};++resident;continue;
@@ -363,7 +375,8 @@ struct SelectionTracker {
 #if defined(_WIN32) && defined(__i386__)
             if(wanted[slot]&&unsigned(index)<MaxLights)retainedIndex[index]=true;
 #endif
-            e.gain=wanted[slot]?std::min(1.f,e.gain+step):std::max(0.f,e.gain-step);
+            const float target=wanted[slot]?distanceFade(lights[index],camera,maxCameraDistance):0.f;
+            e.gain=e.gain<target?std::min(target,e.gain+step):std::max(target,e.gain-step);
             if(!wanted[slot]&&e.gain<=0){e={};continue;}
             out[slot]={index,e.gain};++resident;
         }
@@ -384,7 +397,8 @@ struct SelectionTracker {
                 entries[oldest]={};out[oldest]={};--resident;
             }
             unsigned slot=0;while(entries[slot].occupied)++slot;
-            const float gain=wasOnScreen(lights[index].sourceId)?step:1.f;
+            const float target=distanceFade(lights[index],camera,maxCameraDistance);
+            const float gain=wasOnScreen(lights[index].sourceId)?std::min(step,target):target;
             entries[slot]={lights[index].sourceId,gain,true};out[slot]={index,gain};++resident;
         }
         if(lights)last.assign(lights,lights+count);else last.clear();
