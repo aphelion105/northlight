@@ -28,7 +28,7 @@ end = clock.index('\n    }', start)
 (out / 'hdr_publication_state.inc').write_text('\n'.join([
     section('settings_overlay.inl', 'constexpr uint64_t OverlayWaitNs=', 'void overlayDisable('),
     section('hdr_wsi_state.inl', 'struct HdrWsiTimer {', 'bool hdrColorSpaceAvailable('),
-    section('vk_layer_northlight.cpp', 'struct StockHdrImages {', 'struct Device {'),
+    section('vk_layer_northlight.cpp', 'struct StockHdrImages {', 'struct RestartPipeline {'),
 ]), encoding='utf-8')
 (out / 'hdr_publication_paths.inc').write_text('\n'.join([
     section('stock_hdr_world.inl', 'void stockHdrPresentEnded(', 'void stockHdrFree('),

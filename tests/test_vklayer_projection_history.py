@@ -35,6 +35,6 @@ def section(text, start, end):
     encoding='utf-8')
 exe = out / 'projection-history.exe'
 fp.build_fixture([str(fp.zig()), 'c++', '-target', 'x86_64-windows-gnu', '-std=c++17', '-O0', '-UNDEBUG',
-                  '-I', out, '-I', fp.SRC / 'vklayer', '-I', layer.headers(None),
+                  '-I', out, '-I', fp.SRC / 'vklayer', '-I', fp.SRC / 'core', '-I', layer.headers(None),
                   fp.TESTS / 'vklayer_projection_history.cpp', '-o', exe])
 subprocess.run([str(exe)], check=True, timeout=15)

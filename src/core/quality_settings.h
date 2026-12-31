@@ -15,7 +15,7 @@
 namespace NorthlightQuality {
 enum class Preset { Quality, Balanced, Performance };
 #ifdef NORTHLIGHT_OVERLAY_VULKAN
-inline constexpr unsigned DefaultLocalLights=128,MaxLocalLights=256,DefaultPointShadowDistance=80;
+inline constexpr unsigned DefaultLocalLights=128,MaxLocalLights=256,DefaultPointShadowDistance=70;
 #else
 inline constexpr unsigned DefaultLocalLights=64,MaxLocalLights=128,DefaultPointShadowDistance=48;
 #endif
