@@ -13,11 +13,9 @@ The repository holds no game files: every tool that needs game data reads it fro
 3.3.5a client. Licensed under the [MIT License](LICENSE).
 
 Compare effects across D3D9, D3D11 and both Vulkan editions in [Effect Parity](docs/effect-parity.md).
-See [what changed from 0.3.218.17 to 0.4.1](docs/changelog.md#what-changed-since-0321817)
-or browse the [changelog](docs/changelog.md) for earlier releases. The latest 0.4.1
-downloads include moving Tideglass shorelines and optional VBAO on all five renderers.
-The [0.4.1 release notes](docs/release%20notes/release-0.4.1.md) cover downloads,
-upgrades and compatibility.
+The [0.4.2 pre-release](docs/release%20notes/release-0.4.2.md) keeps equipment lighting on in Quality
+and makes held-light shadows optional. See the [changelog](docs/changelog.md#northlight-plus-042-pre-release)
+for the changes since 0.4.1. For the stable release, see [0.4.1 downloads and installation](docs/release%20notes/release-0.4.1.md#choose-your-download).
 
 Download this fork's releases: https://github.com/aphelion105/northlight/releases
 
