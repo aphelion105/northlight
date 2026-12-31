@@ -207,6 +207,7 @@ public:
 
     VkCommandBuffer cmd() const { return cmd_; }
     VkFence fence() const { return fence_; }
+    const VkPhysicalDeviceProperties& properties() const { return basicProps_; }
 private:
     VkInstance instance_ = VK_NULL_HANDLE;
     VkPhysicalDevice physical_ = VK_NULL_HANDLE;
@@ -622,15 +623,718 @@ void workload(Gpu& gpu,char** argv){
     std::printf("%s probes=%zu median_ms=%.3f peak=%llu cap=%llu\n",name.c_str(),requests.size(),
                 timings[runs/2],scene.budget().peak,scene.budget().cap);
 }
+
+struct CpuAnswer {
+    ProbeResponse response{};
+    AngularSkyResponse angular{};
+    bool hasAngular = false;
+};
+
+struct MetricSummary {
+    double p95 = 0, maxVal = 0;
+    size_t worstIndex = 0;
+    uint32_t worstSeed = 0;
+    Vec3 worstPos{};
+    void finish(std::vector<double>& vals) {
+        if (vals.empty()) return;
+        std::sort(vals.begin(), vals.end());
+        const size_t idx = std::min(vals.size() - 1, size_t(std::ceil(0.95 * double(vals.size()))) - 1);
+        p95 = vals[idx];
+    }
+};
+
+struct ParityReport {
+    size_t total = 0, jointValid = 0, validMismatch = 0;
+    double validityMismatchFraction = 0;
+    MetricSummary fixedSh, sunSh, skySh, secondarySh, relitSh, auroraSh, moment1, moment2;
+};
+
+bool finiteVec3(Vec3 v) { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z); }
+
+double shChannelL2Max(const Vec3 a[4], const Vec3 b[4]) {
+    double sx = 0, sy = 0, sz = 0;
+    for (int k = 0; k < 4; ++k) {
+        REQUIRE(finiteVec3(a[k]) && finiteVec3(b[k]), "nonfinite SH coefficient");
+        const double dx = double(a[k].x) - double(b[k].x);
+        const double dy = double(a[k].y) - double(b[k].y);
+        const double dz = double(a[k].z) - double(b[k].z);
+        sx += dx * dx; sy += dy * dy; sz += dz * dz;
+    }
+    return std::max({std::sqrt(sx), std::sqrt(sy), std::sqrt(sz)});
+}
+
+ParityReport compareProbes(std::span<const Input> keys, const std::vector<CpuAnswer>& cpu,
+                           const std::vector<Answer>& gpu, const PreparedLighting& light, bool angular) {
+    REQUIRE(!keys.empty() && cpu.size() == keys.size() && gpu.size() == keys.size(), "empty or mismatched comparison");
+    const double reach = double(light.values().maxDistance);
+    REQUIRE(std::isfinite(reach) && reach > 0, "invalid reach");
+    ParityReport r{};
+    r.total = keys.size();
+    std::vector<double> vFixed, vSun, vSky, vSec, vRelit, vAurora, vM1, vM2;
+    auto push = [&](std::vector<double>& v, MetricSummary& m, double val, size_t i) {
+        REQUIRE(std::isfinite(val), "nonfinite parity metric");
+        v.push_back(val);
+        if (v.size() == 1 || val > m.maxVal) {
+            m.maxVal = val;
+            m.worstIndex = i;
+            m.worstSeed = keys[i].seed;
+            m.worstPos = keys[i].position;
+        }
+    };
+    for (size_t i = 0; i < keys.size(); ++i) {
+        const auto& cp = cpu[i].response.fixed;
+        const auto& gp = gpu[i].response.fixed;
+        if (cp.valid != gp.valid) ++r.validMismatch;
+        double m1 = 0, m2 = 0;
+        for (int d = 0; d < 6; ++d) {
+            REQUIRE(std::isfinite(cp.moments[d].mean) && std::isfinite(cp.moments[d].meanSquare) &&
+                    std::isfinite(gp.moments[d].mean) && std::isfinite(gp.moments[d].meanSquare), "nonfinite moment");
+            m1 = std::max(m1, std::abs(double(gp.moments[d].mean) - double(cp.moments[d].mean)) / reach);
+            m2 = std::max(m2, std::abs(double(gp.moments[d].meanSquare) - double(cp.moments[d].meanSquare)) / (reach * reach));
+        }
+        push(vM1, r.moment1, m1, i);
+        push(vM2, r.moment2, m2, i);
+        if (cp.valid && gp.valid) {
+            ++r.jointValid;
+            push(vFixed, r.fixedSh, shChannelL2Max(gp.sh, cp.sh), i);
+            push(vSun, r.sunSh, shChannelL2Max(gpu[i].response.sources[0], cpu[i].response.sources[0]), i);
+            push(vSky, r.skySh, shChannelL2Max(gpu[i].response.sources[1], cpu[i].response.sources[1]), i);
+            push(vSec, r.secondarySh, shChannelL2Max(gpu[i].response.sources[2], cpu[i].response.sources[2]), i);
+            const Probe cRelit = relightProbe(cpu[i].response, light, angular ? &cpu[i].angular : nullptr);
+            const Probe gRelit = relightProbe(gpu[i].response, light, angular && gpu[i].angular ? &*gpu[i].angular : nullptr);
+            push(vRelit, r.relitSh, shChannelL2Max(gRelit.sh, cRelit.sh), i);
+            if (angular) {
+                REQUIRE(cpu[i].hasAngular && gpu[i].angular, "missing angular response");
+                double aMax = 0;
+                for (unsigned s = 0; s < NorthlightAuroraSource::SectorCount; ++s)
+                    aMax = std::max(aMax, shChannelL2Max(gpu[i].angular->sectors[s], cpu[i].angular.sectors[s]));
+                push(vAurora, r.auroraSh, aMax, i);
+            }
+        }
+    }
+    REQUIRE(r.jointValid > 0, "no jointly valid probes to compare");
+    r.validityMismatchFraction = double(r.validMismatch) / double(r.total);
+    r.fixedSh.finish(vFixed); r.sunSh.finish(vSun); r.skySh.finish(vSky); r.secondarySh.finish(vSec);
+    r.relitSh.finish(vRelit); r.auroraSh.finish(vAurora); r.moment1.finish(vM1); r.moment2.finish(vM2);
+    return r;
+}
+
+void printMetricJson(const char* name, const MetricSummary& m, bool comma) {
+    std::printf("\"%s\":{\"p95\":%.9g,\"max\":%.9g,\"worst_index\":%zu,\"worst_seed\":%u,\"worst_pos\":[%.3f,%.3f,%.3f]}%s",
+                name, m.p95, m.maxVal, m.worstIndex, m.worstSeed, m.worstPos.x, m.worstPos.y, m.worstPos.z, comma ? "," : "");
+}
+
+void printParityJson(const char* tag, const std::string& dataset, const std::string& cls, const std::string& map,
+                     Vec3 pos, unsigned rays, unsigned bounces, size_t models, size_t placements,
+                     const VkPhysicalDeviceProperties& props, const ParityReport& r) {
+    std::printf("%s {\"dataset\":\"%s\",\"class\":\"%s\",\"map\":\"%s\",\"pos\":[%.3f,%.3f,%.3f],"
+                "\"rays\":%u,\"bounces\":%u,\"models\":%zu,\"placements\":%zu,"
+                "\"device\":\"%s\",\"vendor_id\":%u,\"device_id\":%u,\"driver_version\":%u,\"api_version\":%u,"
+                "\"total\":%zu,\"joint_valid\":%zu,\"valid_mismatch\":%zu,\"validity_mismatch_fraction\":%.9g,\"metrics\":{",
+                tag, dataset.c_str(), cls.c_str(), map.c_str(), pos.x, pos.y, pos.z,
+                rays, bounces, models, placements,
+                props.deviceName, props.vendorID, props.deviceID, props.driverVersion, props.apiVersion,
+                r.total, r.jointValid, r.validMismatch, r.validityMismatchFraction);
+    printMetricJson("fixed_sh", r.fixedSh, true);
+    printMetricJson("source_sun_sh", r.sunSh, true);
+    printMetricJson("source_sky_sh", r.skySh, true);
+    printMetricJson("source_secondary_sh", r.secondarySh, true);
+    printMetricJson("relit_sh", r.relitSh, true);
+    printMetricJson("aurora_sector_sh", r.auroraSh, true);
+    printMetricJson("moment1_norm", r.moment1, true);
+    printMetricJson("moment2_norm", r.moment2, false);
+    std::printf("}}\n");
+}
+
+std::shared_ptr<const NorthlightAuroraSource::Snapshot> makeAurora(uint64_t rev, float phase) {
+    auto snap = std::make_shared<NorthlightAuroraSource::Snapshot>();
+    snap->revision = rev;
+    snap->selection = rev;
+    snap->complete = true;
+    for (unsigned s = 0; s < NorthlightAuroraSource::SectorCount; ++s) {
+        const float a = float(s) * 0.37f + phase;
+        snap->radiance[s] = {0.08f + 0.06f * std::fabs(std::sin(a)),
+                             0.24f + 0.16f * std::fabs(std::cos(a * 0.7f)),
+                             0.14f + 0.10f * std::fabs(std::sin(a * 1.3f))};
+    }
+    return snap;
+}
+
+std::vector<CpuAnswer> solveCpuBatch(const BVH& bvh, const PreparedLighting& light, std::span<const Input> keys,
+                                     unsigned rays, bool angular) {
+    std::vector<CpuAnswer> out(keys.size());
+    auto pool = makeSolvePool(std::min(8u, std::max(1u, std::thread::hardware_concurrency())));
+    auto job = [&](size_t i) {
+        out[i].hasAngular = angular;
+        solveProbeResponse(bvh, keys[i].position, light, rays, keys[i].seed, out[i].response,
+                           angular ? &out[i].angular : nullptr);
+    };
+    if (pool) pool->run(keys.size(), job);
+    else for (size_t i = 0; i < keys.size(); ++i) job(i);
+    return out;
+}
+
+template<class Lease>
+std::vector<Answer> solveGpuBatch(Gpu& gpu, Solver& solver, const Lease& lease, const PreparedLighting& light,
+                                  std::span<const Input> keys, unsigned rays, bool angular) {
+    std::vector<Answer> all;
+    all.reserve(keys.size());
+    std::span<const Input> pending = keys;
+    while (!pending.empty()) {
+        const auto count = prepare(solver, light, pending, rays, angular);
+        REQUIRE(count > 0, "no solver capacity");
+        gpu.begin();
+        auto part = finish(gpu, solver, lease, pending.first(count), rays, angular);
+        all.insert(all.end(), std::make_move_iterator(part.begin()), std::make_move_iterator(part.end()));
+        pending = pending.subspan(count);
+    }
+    return all;
+}
+
+std::vector<Input> collectWindowKeys(Vec3 camera) {
+    const Vec3 origin = probeWindowOrigin(camera);
+    const auto order = probeSolveOrder(camera);
+    std::vector<Input> keys;
+    keys.reserve(order.size());
+    for (unsigned idx : order) {
+        const Vec3 p = probeWindowPosition(origin, idx);
+        ProbeGridKey key{};
+        if (probeGridKey(p, key)) keys.push_back({p, probeSeed(key)});
+    }
+    return keys;
+}
+
+std::vector<Input> filterCutoutProbes(const BVH& bvh, std::span<const Input> keys, float radius = 24.f) {
+    const auto& scene = bvh.scene();
+    std::vector<uint8_t> isCutout(scene.materials.size(), 0);
+    for (size_t i = 0; i < scene.materials.size(); ++i) {
+        StaticMaterialSummary s{};
+        if (summarizeStaticMaterial(scene.materials[i], s) && s.cutout) isCutout[i] = 1;
+    }
+    std::vector<Vec3> cutoutCenters;
+    for (size_t t = 0; t < scene.triangles.size(); ++t) {
+        const auto& tri = scene.triangles[t];
+        if (tri.material < isCutout.size() && isCutout[tri.material]) {
+            const Vec3 c = (scene.vertices[tri.v0].position + scene.vertices[tri.v1].position +
+                            scene.vertices[tri.v2].position) / 3.f;
+            cutoutCenters.push_back(c);
+        }
+    }
+    if (cutoutCenters.empty()) return {};
+    const float r2 = radius * radius;
+    std::vector<Input> out;
+    for (const auto& k : keys) {
+        for (const auto& c : cutoutCenters) {
+            const Vec3 d = k.position - c;
+            if (dot(d, d) <= r2) { out.push_back(k); break; }
+        }
+    }
+    return out;
+}
+
+// worldParity: used by both calibrate-world and accept-world.
+void worldParity(Gpu& gpu, char** argv, bool isCalibration) {
+    const std::filesystem::path root = NorthlightFiles::pathFromUtf8(argv[0]);
+    const unsigned rays = std::atoi(argv[1]), bounces = std::atoi(argv[2]);
+    const std::string name = argv[3], map = argv[4];
+    const Vec3 start{float(std::atof(argv[5])), float(std::atof(argv[6])), float(std::atof(argv[7]))};
+    const std::string mode = argv[8]; // calibrate: opaque_untextured|textured|cutout ; accept: step (float)
+    REQUIRE(rays >= 6 && rays <= 64, "rays");
+
+    const bool stripOpaque = isCalibration && mode == "opaque_untextured";
+    const bool cutoutOnly = isCalibration && mode == "cutout";
+    const float moveStep = isCalibration ? 0.f : float(std::atof(mode.c_str()));
+
+    const Vec3 extent(288, 288, 320);
+    const auto tile = [](float v) { return int(std::floor((17066.666015625f - v) / 533.333313f)); };
+    auto collectTiles = [&](Vec3 low, Vec3 high) {
+        std::vector<std::string> files;
+        for (int y = tile(high.x); y <= tile(low.x); ++y)
+            for (int x = tile(high.y); x <= tile(low.y); ++x) {
+                const auto path = root / map / (std::to_string(x) + "_" + std::to_string(y) + ".fg3");
+                if (std::filesystem::is_regular_file(path)) files.push_back(NorthlightFiles::pathUtf8(path));
+            }
+        REQUIRE(!files.empty(), "no world cache tiles at %s", name.c_str());
+        return files;
+    };
+
+    SceneSourceCache rawSources;
+    std::map<std::string, std::shared_ptr<const WorldScene>> strippedCache;
+    uint64_t nextStrippedId = 1000000;
+    auto makeSources = [&]() {
+        sw::Sources s{};
+        s.admit = [](uint64_t bytes) { return bytes <= 96u * 1024u * 1024u; };
+        if (stripOpaque) {
+            s.provider = [&](const std::string& path, std::string& err, const AllocationAdmission& admit) -> std::shared_ptr<const WorldScene> {
+                auto it = strippedCache.find(path);
+                if (it != strippedCache.end()) return it->second;
+                auto base = rawSources.provider()(path, err, admit);
+                if (!base) return {};
+                auto copy = std::make_shared<WorldScene>(*base);
+                copy->sourceIdentity = ++nextStrippedId;
+                for (auto& m : copy->materials) {
+                    StaticMaterialSummary sum{};
+                    if (summarizeStaticMaterial(m, sum)) m.albedo = sum.reflectance;
+                    m.rgba.clear(); m.sharedTexels.reset(); m.sharedTexelBytes = 0;
+                    m.width = 0; m.height = 0; m.alphaCutoff = 0.f;
+                }
+                strippedCache.emplace(path, copy);
+                return copy;
+            };
+            s.revision = [&](const std::string& path) -> uint64_t {
+                auto it = strippedCache.find(path);
+                return it != strippedCache.end() ? it->second->sourceIdentity : 0;
+            };
+        } else {
+            s.provider = rawSources.provider();
+            s.revision = [&](const std::string& path) { return rawSources.findIdentity(path); };
+        }
+        return s;
+    };
+    auto provider = makeSources();
+
+    LocalSceneCache cache{LocalSceneCache::Limits{16u * 1024u * 1024u}};
+    auto dev = gpu.makeSceneDevice();
+    Scene scene(dev);
+    Solver solver(dev, scene);
+    uint64_t revision = 0;
+
+    auto runAt = [&](const std::string& dsName, Vec3 center, bool checkReuse, bool checkRepeatability) {
+        const Vec3 low = center - extent, high = center + extent;
+        auto files = collectTiles(low, high);
+        StaticSelection selection; BVH bvh; std::string error;
+        REQUIRE(cache.build(files, NorthlightFiles::pathUtf8(root / "models"), map, low, high, bvh, error,
+                            provider.admit, true, provider.provider, provider.revision, false, nullptr, {}, &selection),
+                "%s: %s", dsName.c_str(), error.c_str());
+
+        Lighting lighting;
+        lighting.sunDirection = {.35f, -.4f, .85f};
+        lighting.sunIrradiance = {3.f, 2.8f, 2.5f};
+        lighting.skyRadiance = {.3f, .4f, .6f};
+        lighting.additionalDirections.push_back({normalized({-.55f, .6f, .58f}), {.45f, .5f, .7f}});
+        lighting.aurora = isCalibration ? makeAurora(1, 0.3f) : makeAurora(2, 1.1f);
+        lighting.maxBounces = bounces;
+        NorthlightLocalLights::Cache lamps(NorthlightFiles::pathUtf8(root / "lights"));
+        std::vector<NorthlightLocalLights::Light> raw;
+        const float eye[] = {center.x, center.y, center.z};
+        if (lamps.loadLights(map, eye, NorthlightLocalLights::BounceRadius, raw))
+            NorthlightLocalLights::appendBounce(raw, lighting.points);
+        const auto light = prepareLighting(lighting);
+        REQUIRE(light.valid(), "lighting");
+
+        auto keys = collectWindowKeys(center);
+        if (cutoutOnly) {
+            keys = filterCutoutProbes(bvh, keys, 8.f);
+            REQUIRE(!keys.empty(), "no cutout probes found in %s", dsName.c_str());
+        }
+        REQUIRE(!keys.empty(), "no probes in %s", dsName.c_str());
+
+        size_t placementCount = 0;
+        for (const auto& m : selection.models) placementCount += m.placements.size();
+
+        auto cpu = solveCpuBatch(bvh, light, keys, rays, true);
+        REQUIRE(transportCalls.load() > 0, "CPU reference did not trace");
+        transportCalls = 0;
+
+        sw::Request<StaticSelection> req{map, {{low.x, low.y, low.z}, {high.x, high.y, high.z}}, ++revision, selection, true, provider};
+        gCounters.resetBuilds();
+        auto ticket = scene.prepare(req);
+        REQUIRE(ticket, "prepare %s: %s", dsName.c_str(), ticket.reason.c_str());
+        gpu.begin();
+        REQUIRE(!scene.record(gpu.cmd()), "record %s", dsName.c_str());
+        gpu.submitAsync(); gpu.waitFence();
+        REQUIRE(scene.complete(ticket, VK_SUCCESS), "complete %s", dsName.c_str());
+        if (checkReuse) REQUIRE(gCounters.tlasBuilds == 1, "expected incremental TLAS rebuild");
+        auto lease = scene.acquire();
+        REQUIRE(lease, "lease %s", dsName.c_str());
+
+        auto gpuAns = solveGpuBatch(gpu, solver, lease, light, keys, rays, true);
+
+        if (checkRepeatability) {
+            auto gpuAns2 = solveGpuBatch(gpu, solver, lease, light, keys, rays, true);
+            std::vector<CpuAnswer> asCpu(gpuAns.size());
+            for (size_t i = 0; i < gpuAns.size(); ++i) {
+                asCpu[i].response = gpuAns[i].response;
+                if (gpuAns[i].angular) { asCpu[i].angular = *gpuAns[i].angular; asCpu[i].hasAngular = true; }
+            }
+            const auto rep = compareProbes(keys, asCpu, gpuAns2, light, true);
+            printParityJson("REPEATABILITY_RESULT", dsName + "-repeat", "repeatability", map, center, rays, bounces,
+                            selection.models.size(), placementCount, gpu.properties(), rep);
+        }
+
+        const std::string cls = stripOpaque ? "opaque_untextured" : (cutoutOnly ? "cutout" : "textured");
+        const auto report = compareProbes(keys, cpu, gpuAns, light, true);
+        printParityJson("PARITY_RESULT", dsName, cls, map, center, rays, bounces,
+                        selection.models.size(), placementCount, gpu.properties(), report);
+
+        if (!isCalibration && !cutoutOnly) {
+            auto cutKeys = filterCutoutProbes(bvh, keys, 8.f);
+            if (!cutKeys.empty()) {
+                std::vector<CpuAnswer> cCut; std::vector<Answer> gCut;
+                cCut.reserve(cutKeys.size()); gCut.reserve(cutKeys.size());
+                // Match by seed+pos order (subset of keys in same order).
+                size_t ci = 0;
+                for (size_t i = 0; i < keys.size() && ci < cutKeys.size(); ++i) {
+                    if (keys[i].seed == cutKeys[ci].seed && keys[i].position.x == cutKeys[ci].position.x &&
+                        keys[i].position.y == cutKeys[ci].position.y && keys[i].position.z == cutKeys[ci].position.z) {
+                        cCut.push_back(cpu[i]); gCut.push_back(std::move(gpuAns[i])); ++ci;
+                    }
+                }
+                if (cCut.size() == cutKeys.size()) {
+                    const auto cutReport = compareProbes(cutKeys, cCut, gCut, light, true);
+                    printParityJson("PARITY_RESULT", dsName + "-cutout", "cutout", map, center, rays, bounces,
+                                    selection.models.size(), placementCount, gpu.properties(), cutReport);
+                }
+            }
+        }
+    };
+
+    runAt(name, start, false, isCalibration && stripOpaque && name == "stormwind-cal-opaque");
+    if (!isCalibration && moveStep != 0.f) {
+        runAt(name + "-moved", {start.x + moveStep, start.y, start.z}, true, false);
+    }
+}
+
+void addBoxQuad(WorldScene& s, Vec3 p0, Vec3 p1, Vec3 p2, Vec3 p3, Vec3 n, uint32_t mat,
+                float u0 = 0, float v0 = 0, float u1 = 1, float v1 = 1) {
+    const uint32_t base = uint32_t(s.vertices.size());
+    s.vertices.push_back({p0, n, u0, v0});
+    s.vertices.push_back({p1, n, u1, v0});
+    s.vertices.push_back({p2, n, u1, v1});
+    s.vertices.push_back({p3, n, u0, v1});
+    s.triangles.push_back({base, base + 1, base + 2, mat});
+    s.triangles.push_back({base, base + 2, base + 3, mat});
+}
+
+void runSyntheticParity(Gpu& gpu, const std::string& name, const std::string& cls,
+                        const std::vector<std::shared_ptr<WorldScene>>& models,
+                        const StaticSelection& selection, const Lighting& lighting,
+                        const std::vector<Input>& keys, unsigned rays,
+                        const StaticSelection* movedSelection = nullptr, const std::string& movedName = "") {
+    auto dev = gpu.makeSceneDevice();
+    Scene scene(dev);
+    Solver solver(dev, scene);
+    sw::Sources sources{};
+    sources.provider = [&](const std::string& path, std::string&, const AllocationAdmission&) -> std::shared_ptr<const WorldScene> {
+        const size_t idx = size_t(path.front() - 'a');
+        return idx < models.size() ? models[idx] : nullptr;
+    };
+    sources.revision = [&](const std::string& path) -> uint64_t {
+        const size_t idx = size_t(path.front() - 'a');
+        return idx < models.size() ? models[idx]->sourceIdentity : 0;
+    };
+    const auto light = prepareLighting(lighting);
+    REQUIRE(light.valid(), "synthetic lighting");
+
+    auto buildCpu = [&](const StaticSelection& sel) {
+        WorldScene merged;
+        for (const auto& m : sel.models) {
+            const auto& src = *models[size_t(m.hash.front() - 'a')];
+            for (const auto& pl : m.placements) {
+                const uint32_t vBase = uint32_t(merged.vertices.size());
+                const uint32_t mBase = uint32_t(merged.materials.size());
+                const auto& mat = pl.matrix;
+                const float c0 = mat[4] * mat[8] - mat[5] * mat[7], c1 = mat[5] * mat[6] - mat[3] * mat[8], c2 = mat[3] * mat[7] - mat[4] * mat[6];
+                const float det = mat[0] * c0 + mat[1] * c1 + mat[2] * c2;
+                const float inv = 1.f / det;
+                const float adj[9] = {c0 * inv, (mat[2] * mat[7] - mat[1] * mat[8]) * inv, (mat[1] * mat[5] - mat[2] * mat[4]) * inv,
+                                      c1 * inv, (mat[0] * mat[8] - mat[2] * mat[6]) * inv, (mat[2] * mat[3] - mat[0] * mat[5]) * inv,
+                                      c2 * inv, (mat[1] * mat[6] - mat[0] * mat[7]) * inv, (mat[0] * mat[4] - mat[1] * mat[3]) * inv};
+                for (size_t i = 0; i < src.vertices.size(); ++i) {
+                    const auto& v = src.vertices[i];
+                    Vec3 p{mat[0] * v.position.x + mat[1] * v.position.y + mat[2] * v.position.z + pl.translation.x,
+                           mat[3] * v.position.x + mat[4] * v.position.y + mat[5] * v.position.z + pl.translation.y,
+                           mat[6] * v.position.x + mat[7] * v.position.y + mat[8] * v.position.z + pl.translation.z};
+                    Vec3 n{adj[0] * v.normal.x + adj[3] * v.normal.y + adj[6] * v.normal.z,
+                           adj[1] * v.normal.x + adj[4] * v.normal.y + adj[7] * v.normal.z,
+                           adj[2] * v.normal.x + adj[5] * v.normal.y + adj[8] * v.normal.z};
+                    merged.vertices.push_back({p, normalized(n), v.u, v.v});
+                }
+                for (const auto& mt : src.materials) merged.materials.push_back(mt);
+                for (size_t i = 0; i < src.triangles.size(); ++i) {
+                    const auto& t = src.triangles[i];
+                    merged.triangles.push_back({vBase + t.v0, vBase + t.v1, vBase + t.v2, mBase + t.material});
+                }
+            }
+        }
+        BVH bvh; std::string err;
+        REQUIRE(bvh.build(std::move(merged), err, true), "synth BVH: %s", err.c_str());
+        return bvh;
+    };
+
+    auto runOne = [&](const std::string& ds, const StaticSelection& sel, uint64_t rev, bool expectZeroBlas) {
+        BVH bvh = buildCpu(sel);
+        auto cpu = solveCpuBatch(bvh, light, keys, rays, true);
+        REQUIRE(transportCalls.load() > 0, "synth CPU reference did not trace");
+        transportCalls = 0;
+        sw::Request<StaticSelection> req{sel.map, {{sel.low.x, sel.low.y, sel.low.z}, {sel.high.x, sel.high.y, sel.high.z}}, rev, sel, true, sources};
+        gCounters.resetBuilds();
+        auto ticket = scene.prepare(req);
+        REQUIRE(ticket, "synth prepare %s: %s", ds.c_str(), ticket.reason.c_str());
+        gpu.begin();
+        REQUIRE(!scene.record(gpu.cmd()), "synth record %s", ds.c_str());
+        gpu.submitAsync(); gpu.waitFence();
+        REQUIRE(scene.complete(ticket, VK_SUCCESS), "synth complete %s", ds.c_str());
+        if (expectZeroBlas) REQUIRE(gCounters.blasBuilds == 0 && gCounters.tlasBuilds == 1, "expected zero BLAS rebuilds on move");
+        auto lease = scene.acquire();
+        auto gpuAns = solveGpuBatch(gpu, solver, lease, light, keys, rays, true);
+        size_t plc = 0;
+        for (const auto& m : sel.models) plc += m.placements.size();
+        const auto rep = compareProbes(keys, cpu, gpuAns, light, true);
+        printParityJson("PARITY_RESULT", ds, cls, sel.map, keys[0].position, rays, lighting.maxBounces,
+                        sel.models.size(), plc, gpu.properties(), rep);
+    };
+
+    runOne(name, selection, 1, false);
+    if (movedSelection) runOne(movedName, *movedSelection, 2, true);
+}
+
+void calibrateHighContrast(Gpu& gpu, char** argv) {
+    const unsigned rays = std::atoi(argv[0]), bounces = std::atoi(argv[1]);
+    auto s = std::make_shared<WorldScene>();
+    s->sourceIdentity = 1;
+    // Material 0: 2x2 large black/white checker (50/50 balanced high contrast).
+    WorldMaterial bw{};
+    bw.albedo = {1, 1, 1}; bw.width = 2; bw.height = 2; bw.alphaCutoff = 0.f;
+    bw.rgba = {0,0,0,255, 255,255,255,255, 255,255,255,255, 0,0,0,255};
+    bw.roomDiffuse = {0.14f, 0.05f, 0.02f};
+    // Material 1: skewed 4:1 black/white stripes (mean 0.20, max deviation 0.80 from white).
+    WorldMaterial darkSkew{};
+    darkSkew.albedo = {1, 1, 1}; darkSkew.width = 5; darkSkew.height = 1; darkSkew.alphaCutoff = 0.f;
+    darkSkew.rgba = {0,0,0,255, 0,0,0,255, 0,0,0,255, 0,0,0,255, 255,255,255,255};
+    // Material 2: skewed 1:4 black/white stripes (mean 0.80, max deviation 0.80 from black).
+    WorldMaterial lightSkew{};
+    lightSkew.albedo = {0.95f, 0.92f, 0.88f}; lightSkew.width = 5; lightSkew.height = 1; lightSkew.alphaCutoff = 0.f;
+    lightSkew.rgba = {255,255,255,255, 255,255,255,255, 255,255,255,255, 255,255,255,255, 0,0,0,255};
+    lightSkew.roomDiffuse = {0.08f, 0.12f, 0.16f};
+    s->materials = {bw, darkSkew, lightSkew};
+    addBoxQuad(*s, {-20,-20,0}, {20,-20,0}, {20,20,0}, {-20,20,0}, {0,0,1}, 1);
+    addBoxQuad(*s, {-20,-20,0}, {20,-20,0}, {20,-20,12}, {-20,-20,12}, {0,1,0}, 2);
+    addBoxQuad(*s, {20,-20,0}, {20,20,0}, {20,20,12}, {20,-20,12}, {-1,0,0}, 0);
+    addBoxQuad(*s, {-20,-20,12}, {4,-20,12}, {4,20,12}, {-20,20,12}, {0,0,-1}, 2);
+
+    StaticSelection sel{};
+    sel.map = "CalHighContrast"; sel.low = {-24,-24,-4}; sel.high = {24,24,16}; sel.reason = StaticSelection::Ready;
+    auto& m = sel.models.emplace_back();
+    m.hash = std::string(64, 'a'); m.path = m.hash + ".fgs"; m.sourceIdentity = 1;
+    m.placements.push_back({1, 2, {-20,-20,0}, {20,20,12}, {}, {1,0,0, 0,1,0, 0,0,1}});
+
+    Lighting lighting{};
+    lighting.sunDirection = normalized({.4f, -.3f, .86f}); lighting.sunIrradiance = {2.8f, 2.6f, 2.4f};
+    lighting.skyRadiance = {.3f, .4f, .6f};
+    lighting.additionalDirections.push_back({normalized({-.5f, .6f, .6f}), {.45f, .5f, .7f}});
+    lighting.points.push_back({{-6, 6, 5}, {1.2f, 0.8f, 0.4f}, 1.f, 18.f});
+    lighting.aurora = makeAurora(1, 0.5f);
+    lighting.maxDistance = 64.f; lighting.maxBounces = bounces;
+
+    std::vector<Input> keys;
+    uint32_t seed = 100;
+    for (float x : {-14.f, -5.f, 5.f, 14.f})
+        for (float y : {-14.f, -5.f, 5.f, 14.f})
+            for (float z : {1.5f, 4.5f, 8.f})
+                keys.push_back({{x, y, z}, ++seed});
+
+    runSyntheticParity(gpu, "cal-high-contrast", "high_contrast", {s}, sel, lighting, keys, rays);
+}
+
+void acceptSynthetic(Gpu& gpu, char** argv) {
+    const unsigned rays = std::atoi(argv[0]), bounces = std::atoi(argv[1]);
+    // 1. Fresh held-out opaque untextured with reflection + nonuniform scale + roomDiffuse + multi-bounce + aurora.
+    {
+        auto room = std::make_shared<WorldScene>(); room->sourceIdentity = 211;
+        WorldMaterial m0{}; m0.albedo = {0.54f, 0.56f, 0.44f}; m0.roomDiffuse = {0.13f, 0.09f, 0.05f}; m0.alphaCutoff = 0.f;
+        WorldMaterial m1{}; m1.albedo = {0.46f, 0.50f, 0.62f}; m1.alphaCutoff = 0.f;
+        room->materials = {m0, m1};
+        addBoxQuad(*room, {-20,-16,0}, {20,-16,0}, {20,16,0}, {-20,16,0}, {0,0,1}, 0);
+        addBoxQuad(*room, {-20,-16,0}, {-20,16,0}, {-20,16,13}, {-20,-16,13}, {1,0,0}, 1);
+        addBoxQuad(*room, {-20,-16,13}, {2,-16,13}, {2,16,13}, {-20,16,13}, {0,0,-1}, 0);
+        auto pillar = std::make_shared<WorldScene>(); pillar->sourceIdentity = 212;
+        WorldMaterial pm{}; pm.albedo = {0.58f, 0.38f, 0.30f}; pm.alphaCutoff = 0.f;
+        pillar->materials = {pm};
+        addBoxQuad(*pillar, {-1,-1,0}, {1,-1,0}, {1,-1,10}, {-1,-1,10}, {0,-1,0}, 0);
+        addBoxQuad(*pillar, {1,-1,0}, {1,1,0}, {1,1,10}, {1,-1,10}, {1,0,0}, 0);
+        addBoxQuad(*pillar, {1,1,0}, {-1,1,0}, {-1,1,10}, {1,1,10}, {0,1,0}, 0);
+        addBoxQuad(*pillar, {-1,1,0}, {-1,-1,0}, {-1,-1,10}, {-1,1,10}, {-1,0,0}, 0);
+
+        StaticSelection sel{};
+        sel.map = "AccOpaqueV3"; sel.low = {-28,-24,-4}; sel.high = {28,24,18}; sel.reason = StaticSelection::Ready;
+        auto& ma = sel.models.emplace_back(); ma.hash = std::string(64, 'a'); ma.path = ma.hash + ".fgs"; ma.sourceIdentity = 211;
+        ma.placements.push_back({1, 2, {-20,-16,0}, {20,16,13}, {}, {1,0,0, 0,1,0, 0,0,1}});
+        auto& mb = sel.models.emplace_back(); mb.hash = std::string(64, 'b'); mb.path = mb.hash + ".fgs"; mb.sourceIdentity = 212;
+        mb.placements.push_back({2, 1, {3,-5,0}, {9,3,12}, {6,-1,0}, {-1.15f,0,0, 0,1.2f,0, 0,0,0.85f}});
+
+        Lighting lighting{};
+        lighting.sunDirection = normalized({.42f, -.38f, .82f}); lighting.sunIrradiance = {2.5f, 2.4f, 2.2f};
+        lighting.skyRadiance = {.27f, .35f, .52f};
+        lighting.additionalDirections.push_back({normalized({-.52f, .48f, .70f}), {.35f, .40f, .58f}});
+        lighting.points.push_back({{-6, 5, 5.5f}, {0.95f, 0.80f, 0.55f}, 1.f, 18.f});
+        lighting.aurora = makeAurora(22, 2.3f);
+        lighting.maxDistance = 64.f; lighting.maxBounces = bounces;
+
+        std::vector<Input> keys; uint32_t seed = 2200;
+        for (float x : {-13.f, -4.f, 3.f, 12.f})
+            for (float y : {-10.f, -2.f, 5.f, 11.f})
+                for (float z : {1.7f, 5.1f, 8.6f})
+                    keys.push_back({{x, y, z}, ++seed});
+        runSyntheticParity(gpu, "acc-synthetic-opaque-v3", "opaque_untextured", {room, pillar}, sel, lighting, keys, rays);
+    }
+
+    // 2. Fresh held-out textured courtyard.
+    {
+        auto s = std::make_shared<WorldScene>(); s->sourceIdentity = 221;
+        WorldMaterial brick{}; brick.albedo = {1,1,1}; brick.width = 4; brick.height = 4; brick.alphaCutoff = 0.f;
+        brick.rgba.resize(4 * 4 * 4);
+        for (int i = 0; i < 16; ++i) {
+            const uint8_t v = uint8_t(120 + ((i * 29) % 50));
+            brick.rgba[i*4+0] = v; brick.rgba[i*4+1] = uint8_t(v - 18); brick.rgba[i*4+2] = uint8_t(v - 28); brick.rgba[i*4+3] = 255;
+        }
+        WorldMaterial dirt{}; dirt.albedo = {1,1,1}; dirt.width = 4; dirt.height = 4; dirt.alphaCutoff = 0.f;
+        dirt.rgba.resize(4 * 4 * 4);
+        for (int i = 0; i < 16; ++i) {
+            const uint8_t g = uint8_t(100 + ((i * 19) % 42));
+            dirt.rgba[i*4+0] = uint8_t(g * 0.88f); dirt.rgba[i*4+1] = uint8_t(g * 0.82f); dirt.rgba[i*4+2] = uint8_t(g * 0.64f); dirt.rgba[i*4+3] = 255;
+        }
+        s->materials = {dirt, brick};
+        addBoxQuad(*s, {-24,-20,0}, {24,-20,0}, {24,20,0}, {-24,20,0}, {0,0,1}, 0, 0, 0, 6, 5);
+        addBoxQuad(*s, {-24,16,0}, {24,16,0}, {24,16,12}, {-24,16,12}, {0,-1,0}, 1, 0, 0, 5, 2);
+
+        StaticSelection sel{};
+        sel.map = "AccTexturedV3"; sel.low = {-28,-24,-4}; sel.high = {28,24,16}; sel.reason = StaticSelection::Ready;
+        auto& m = sel.models.emplace_back(); m.hash = std::string(64, 'a'); m.path = m.hash + ".fgs"; m.sourceIdentity = 221;
+        m.placements.push_back({1, 2, {-24,-20,0}, {24,20,12}, {}, {1,0,0, 0,1,0, 0,0,1}});
+
+        Lighting lighting{};
+        lighting.sunDirection = normalized({.30f, -.52f, .80f}); lighting.sunIrradiance = {2.5f, 2.35f, 2.15f};
+        lighting.skyRadiance = {.26f, .37f, .54f};
+        lighting.additionalDirections.push_back({normalized({-.48f, .56f, .67f}), {.38f, .42f, .54f}});
+        lighting.points.push_back({{5, 9, 4.5f}, {0.85f, 0.72f, 0.48f}, 1.f, 16.f});
+        lighting.aurora = makeAurora(23, 2.8f);
+        lighting.maxDistance = 64.f; lighting.maxBounces = bounces;
+
+        std::vector<Input> keys; uint32_t seed = 2300;
+        for (float x : {-14.f, -5.f, 5.f, 14.f})
+            for (float y : {-11.f, -3.f, 4.f, 11.f})
+                for (float z : {2.1f, 5.6f})
+                    keys.push_back({{x, y, z}, ++seed});
+        runSyntheticParity(gpu, "acc-synthetic-textured-v3", "textured", {s}, sel, lighting, keys, rays);
+    }
+
+    // 3. Fresh held-out cutout scene (opaque ground + vertical cutout fence & partial canopy).
+    {
+        auto s = std::make_shared<WorldScene>(); s->sourceIdentity = 231;
+        WorldMaterial ground{}; ground.albedo = {0.42f, 0.41f, 0.34f}; ground.alphaCutoff = 0.f;
+        WorldMaterial foliage{}; foliage.albedo = {1,1,1}; foliage.width = 2; foliage.height = 2; foliage.alphaCutoff = 0.5f;
+        foliage.rgba = {50,120,42,255, 50,120,42,0, 50,120,42,0, 62,138,52,255};
+        s->materials = {ground, foliage};
+        addBoxQuad(*s, {-24,-24,0}, {24,-24,0}, {24,24,0}, {-24,24,0}, {0,0,1}, 0);
+        addBoxQuad(*s, {-7,-5,9}, {7,-5,9}, {7,7,9}, {-7,7,9}, {0,0,-1}, 1);
+        addBoxQuad(*s, {0,-11,0}, {0,11,0}, {0,11,5.5f}, {0,-11,5.5f}, {1,0,0}, 1);
+
+        StaticSelection sel{};
+        sel.map = "AccCutoutV3"; sel.low = {-28,-28,-4}; sel.high = {28,28,16}; sel.reason = StaticSelection::Ready;
+        auto& m = sel.models.emplace_back(); m.hash = std::string(64, 'a'); m.path = m.hash + ".fgs"; m.sourceIdentity = 231;
+        m.placements.push_back({1, 2, {-24,-24,0}, {24,24,10}, {}, {1,0,0, 0,1,0, 0,0,1}});
+
+        Lighting lighting{};
+        lighting.sunDirection = normalized({-.38f, .34f, .86f}); lighting.sunIrradiance = {2.2f, 2.15f, 2.0f};
+        lighting.skyRadiance = {.29f, .39f, .53f};
+        lighting.additionalDirections.push_back({normalized({.48f, -.52f, .70f}), {.34f, .39f, .51f}});
+        lighting.points.push_back({{-5, -4, 3.2f}, {0.82f, 0.68f, 0.44f}, 1.f, 14.f});
+        lighting.aurora = makeAurora(24, 1.7f);
+        lighting.maxDistance = 64.f; lighting.maxBounces = bounces;
+
+        std::vector<Input> keys; uint32_t seed = 2400;
+        for (float x : {-12.f, -4.f, 4.f, 12.f})
+            for (float y : {-12.f, -4.f, 4.f, 12.f})
+                for (float z : {1.9f, 4.9f})
+                    keys.push_back({{x, y, z}, ++seed});
+        runSyntheticParity(gpu, "acc-synthetic-cutout-v3", "cutout", {s}, sel, lighting, keys, rays);
+    }
+
+    // 4. Fresh held-out high-contrast fixture (disjoint geometry, 3:1 stripes, different lighting/seeds).
+    {
+        auto s = std::make_shared<WorldScene>(); s->sourceIdentity = 241;
+        WorldMaterial floorStripe{}; floorStripe.albedo = {1,1,1}; floorStripe.width = 4; floorStripe.height = 1; floorStripe.alphaCutoff = 0.f;
+        floorStripe.rgba = {0,0,0,255, 0,0,0,255, 0,0,0,255, 255,255,255,255};
+        WorldMaterial wallStripe{}; wallStripe.albedo = {0.92f, 0.90f, 0.94f}; wallStripe.width = 4; wallStripe.height = 1; wallStripe.alphaCutoff = 0.f;
+        wallStripe.rgba = {255,255,255,255, 255,255,255,255, 255,255,255,255, 0,0,0,255};
+        wallStripe.roomDiffuse = {0.08f, 0.10f, 0.11f};
+        s->materials = {floorStripe, wallStripe};
+        addBoxQuad(*s, {-22,-20,0}, {22,-20,0}, {22,20,0}, {-22,20,0}, {0,0,1}, 0);
+        addBoxQuad(*s, {-22,-20,0}, {22,-20,0}, {22,-20,12}, {-22,-20,12}, {0,1,0}, 1);
+        addBoxQuad(*s, {22,-20,0}, {22,20,0}, {22,20,12}, {22,-20,12}, {-1,0,0}, 1);
+        addBoxQuad(*s, {0,-20,12}, {22,-20,12}, {22,20,12}, {0,20,12}, {0,0,-1}, 1);
+
+        StaticSelection sel{};
+        sel.map = "AccHighContrastV3"; sel.low = {-26,-24,-4}; sel.high = {26,24,16}; sel.reason = StaticSelection::Ready;
+        auto& m = sel.models.emplace_back(); m.hash = std::string(64, 'a'); m.path = m.hash + ".fgs"; m.sourceIdentity = 241;
+        m.placements.push_back({1, 2, {-22,-20,0}, {22,20,12}, {}, {1,0,0, 0,1,0, 0,0,1}});
+
+        Lighting lighting{};
+        lighting.sunDirection = normalized({.48f, -.42f, .77f}); lighting.sunIrradiance = {2.4f, 2.35f, 2.5f};
+        lighting.skyRadiance = {.25f, .34f, .52f};
+        lighting.additionalDirections.push_back({normalized({-.52f, .46f, .72f}), {.40f, .40f, .48f}});
+        lighting.points.push_back({{-9, 7, 4.8f}, {0.70f, 0.88f, 1.02f}, 1.f, 16.f});
+        lighting.aurora = makeAurora(25, 3.2f);
+        lighting.maxDistance = 64.f; lighting.maxBounces = bounces;
+
+        std::vector<Input> keys; uint32_t seed = 2500;
+        for (float x : {-14.f, -4.f, 6.f, 14.f})
+            for (float y : {-12.f, -2.f, 10.f})
+                for (float z : {1.8f, 5.0f, 8.4f})
+                    keys.push_back({{x, y, z}, ++seed});
+        runSyntheticParity(gpu, "acc-synthetic-high-contrast-v3", "high_contrast", {s}, sel, lighting, keys, rays);
+    }
+
+    // 5. Fresh held-out tile-movement + out-of-crop shadow caster before/after move (AC-2).
+    {
+        auto ground = std::make_shared<WorldScene>(); ground->sourceIdentity = 251;
+        WorldMaterial gm{}; gm.albedo = {0.46f, 0.45f, 0.42f}; gm.alphaCutoff = 0.f;
+        ground->materials = {gm};
+        addBoxQuad(*ground, {-40,-34,0}, {54,-34,0}, {54,34,0}, {-40,34,0}, {0,0,1}, 0);
+        auto tower = std::make_shared<WorldScene>(); tower->sourceIdentity = 252;
+        WorldMaterial tm{}; tm.albedo = {0.38f, 0.36f, 0.44f}; tm.alphaCutoff = 0.f;
+        tower->materials = {tm};
+        addBoxQuad(*tower, {24,-15,0}, {24,15,0}, {24,15,28}, {24,-15,28}, {-1,0,0}, 0);
+        addBoxQuad(*tower, {24,-15,28}, {40,-15,28}, {40,15,28}, {24,15,28}, {0,0,1}, 0);
+
+        StaticSelection sel1{};
+        sel1.map = "AccMoveShadowV3"; sel1.low = {-30,-26,-4}; sel1.high = {26,26,20}; sel1.reason = StaticSelection::Ready;
+        auto& m1 = sel1.models.emplace_back(); m1.hash = std::string(64, 'a'); m1.path = m1.hash + ".fgs"; m1.sourceIdentity = 251;
+        m1.placements.push_back({1, 0, {-40,-34,0}, {54,34,1}, {}, {1,0,0, 0,1,0, 0,0,1}});
+        auto& m2 = sel1.models.emplace_back(); m2.hash = std::string(64, 'b'); m2.path = m2.hash + ".fgs"; m2.sourceIdentity = 252;
+        m2.placements.push_back({2, 2, {24,-15,0}, {40,15,28}, {}, {1,0,0, 0,1,0, 0,0,1}});
+
+        StaticSelection sel2 = sel1;
+        sel2.low = {-14,-26,-4}; sel2.high = {42,26,32};
+
+        Lighting lighting{};
+        lighting.sunDirection = normalized({.70f, -.12f, .70f}); lighting.sunIrradiance = {2.35f, 2.25f, 2.05f};
+        lighting.skyRadiance = {.25f, .35f, .50f};
+        lighting.additionalDirections.push_back({normalized({-.42f, .58f, .70f}), {.34f, .37f, .46f}});
+        lighting.aurora = makeAurora(26, 1.1f);
+        lighting.maxDistance = 64.f; lighting.maxBounces = bounces;
+
+        std::vector<Input> keys; uint32_t seed = 2600;
+        for (float x : {-10.f, -2.f, 6.f, 16.f})
+            for (float y : {-10.f, 1.f, 10.f})
+                for (float z : {1.9f, 5.2f})
+                    keys.push_back({{x, y, z}, ++seed});
+        runSyntheticParity(gpu, "acc-synthetic-move-shadow-v3-before", "opaque_untextured", {ground, tower}, sel1, lighting, keys, rays,
+                           &sel2, "acc-synthetic-move-shadow-v3-after");
+    }
+}
 }
 
 int main(int argc,char** argv){
     Gpu gpu;
     if(argc==2&&!std::strcmp(argv[1],"synthetic"))synthetic(gpu);
-    else{
-        REQUIRE(argc==12&&!std::strcmp(argv[1],"workload"),"usage");
-        workload(gpu,argv+2);
-    }
+    else if(argc==12&&!std::strcmp(argv[1],"workload"))workload(gpu,argv+2);
+    else if(argc==11&&!std::strcmp(argv[1],"calibrate-world"))worldParity(gpu,argv+2,true);
+    else if(argc==4&&!std::strcmp(argv[1],"calibrate-high-contrast"))calibrateHighContrast(gpu,argv+2);
+    else if(argc==11&&!std::strcmp(argv[1],"accept-world"))worldParity(gpu,argv+2,false);
+    else if(argc==4&&!std::strcmp(argv[1],"accept-synthetic"))acceptSynthetic(gpu,argv+2);
+    else REQUIRE(false,"usage");
     REQUIRE(completions&&!transportCalls.load(),"no GPU completions or CPU fallback");
     std::printf("PROBE_SOLVE_GPU_DONE completions=%u CPU transport=0\n",completions);
 }

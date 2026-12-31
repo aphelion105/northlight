@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 # northlight-test: requires=windows-exe,zig,vulkan,ray-query timing prebuild slow
-"""Exact GPU probe checks and recorded workload timings. No held-out numerical comparisons."""
+"""Direct GPU probe solves, calibration, and held-out tolerance acceptance."""
 import argparse
 import json
+import math
 import os
 from pathlib import Path
 import subprocess
@@ -24,10 +25,33 @@ WORKLOADS = [
     ('goldshire-step', 'Azeroth', (-9464, 62, 56), 16),
 ]
 
+CALIBRATION_WORLD = [
+    ('stormwind-cal', 'Azeroth', (-8833, 626, 94), ('opaque_untextured', 'textured', 'cutout')),
+    ('stormwind-keep-cal', 'Azeroth', (-8455, 349.5, 124), ('textured', 'cutout')),
+    ('goldshire-cal', 'Azeroth', (-9464, 62, 56), ('opaque_untextured', 'textured', 'cutout')),
+    ('darkshire-cal', 'Azeroth', (-10560, -1170, 28), ('opaque_untextured', 'textured', 'cutout')),
+]
+
+ACCEPTANCE_WORLD = [
+    ('dalaran-acc-v3', 'Northrend', (5785, 670, 648), 40),
+    ('orgrimmar-acc-v3', 'Kalimdor', (1610, -4380, 22), 0),
+    ('ratchet-acc-v3', 'Kalimdor', (-945, -3795, 14), 0),
+    ('felwood-forest-acc-v3', 'Kalimdor', (5165, -245, 258), 0),
+]
+
+REQUIRED_CLASSES = ('opaque_untextured', 'textured', 'cutout', 'high_contrast')
+METRIC_NAMES = (
+    'fixed_sh', 'source_sun_sh', 'source_sky_sh', 'source_secondary_sh',
+    'relit_sh', 'aurora_sector_sh', 'moment1_norm', 'moment2_norm',
+)
+TOLERANCES_PATH = Path(__file__).resolve().parent / 'probe_gi_tolerances.json'
+
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--runs', type=int, default=9)
 parser.add_argument('--rays', type=int, default=48)
 parser.add_argument('--bounces', type=int, default=3)
+parser.add_argument('--calibrate', action='store_true',
+                    help='Run disjoint calibration scenes only and print calibration summary')
 args = parser.parse_args()
 
 out = fp.output_dir()/'probe-solve-gpu'
@@ -63,19 +87,114 @@ def run(*arguments):
     return result
 
 
+def parse_tagged(stdout, tag):
+    rows = []
+    prefix = tag + ' '
+    for line in stdout.splitlines():
+        if line.startswith(prefix):
+            rows.append(json.loads(line[len(prefix):]))
+    return rows
+
+
+def round_up_2sig(value, floor_val):
+    v = max(float(value), float(floor_val))
+    if v <= 0.0:
+        return float(floor_val)
+    exp = math.floor(math.log10(v)) - 1
+    scale = 10.0 ** exp
+    return float(f'{math.ceil(v / scale) * scale:.2g}')
+
+
+cache = fp.world_cache(required=False)
+
+if args.calibrate:
+    assert cache, 'Calibration requires the world cache'
+    cal_rows = []
+    rep_rows = []
+    report = []
+    for name, map_name, position, variants in CALIBRATION_WORLD:
+        for variant in variants:
+            suffix = 'opaque' if variant == 'opaque_untextured' else variant
+            ds = f'{name}-{suffix}'
+            result = run('calibrate-world', cache, args.rays, args.bounces, ds, map_name, *position, variant)
+            assert result.returncode == 0 and 'PROBE_SOLVE_GPU_DONE' in result.stdout, f'{ds} failed ({result.returncode})'
+            report.append(result.stdout)
+            cal_rows.extend(parse_tagged(result.stdout, 'PARITY_RESULT'))
+            rep_rows.extend(parse_tagged(result.stdout, 'REPEATABILITY_RESULT'))
+    result = run('calibrate-high-contrast', args.rays, args.bounces)
+    assert result.returncode == 0 and 'PROBE_SOLVE_GPU_DONE' in result.stdout, f'cal-high-contrast failed ({result.returncode})'
+    report.append(result.stdout)
+    cal_rows.extend(parse_tagged(result.stdout, 'PARITY_RESULT'))
+    assert len(logs) == len(report)
+    vk_validation.check_logs(logs)
+
+    summary = {'calibration_rows': cal_rows, 'repeatability_rows': rep_rows}
+    (out/'calibration_summary.json').write_text(json.dumps(summary, indent=2) + '\n', encoding='utf-8')
+    print(f'CALIBRATION_DONE rows={len(cal_rows)} summary={out / "calibration_summary.json"}')
+    sys.exit(0)
+
+# Acceptance mode: require frozen tolerances before running any held-out comparison.
+assert TOLERANCES_PATH.is_file(), f'Frozen tolerances missing: {TOLERANCES_PATH}'
+tolerances = json.loads(TOLERANCES_PATH.read_text(encoding='utf-8'))
+class_limits = tolerances.get('classes', {})
+for cls in REQUIRED_CLASSES:
+    assert cls in class_limits, f'Missing tolerance class: {cls}'
+
 report = []
 result = run('synthetic')
 assert result.returncode == 0 and 'PROBE_SOLVE_GPU_DONE' in result.stdout, f'synthetic scenes failed ({result.returncode})'
 report.append(result.stdout)
-cache = fp.world_cache(required=False)
+
 for name, map_name, position, step in WORKLOADS if cache else []:
     result = run('workload', cache, args.runs, args.rays, args.bounces, name, map_name, *position, step)
     assert result.returncode == 0 and 'PROBE_SOLVE_GPU_DONE' in result.stdout, f'{name} failed ({result.returncode})'
     report.append(result.stdout)
 assert cache, 'Recorded probe workloads require the world cache'
+
+parity_rows = []
+result = run('accept-synthetic', args.rays, args.bounces)
+assert result.returncode == 0 and 'PROBE_SOLVE_GPU_DONE' in result.stdout, f'accept-synthetic failed ({result.returncode})'
+report.append(result.stdout)
+parity_rows.extend(parse_tagged(result.stdout, 'PARITY_RESULT'))
+
+for name, map_name, position, step in ACCEPTANCE_WORLD:
+    result = run('accept-world', cache, args.rays, args.bounces, name, map_name, *position, step)
+    assert result.returncode == 0 and 'PROBE_SOLVE_GPU_DONE' in result.stdout, f'{name} failed ({result.returncode})'
+    report.append(result.stdout)
+    parity_rows.extend(parse_tagged(result.stdout, 'PARITY_RESULT'))
+
 assert len(logs) == len(report)
 vk_validation.check_logs(logs)
-(out/'report.txt').write_text(''.join(report))
+
+seen_classes = set()
+failures = []
+for row in parity_rows:
+    ds = row['dataset']
+    cls = row['class']
+    assert cls in class_limits, f'{ds}: unknown class {cls}'
+    seen_classes.add(cls)
+    assert row['total'] > 0 and row['joint_valid'] > 0, f'{ds}: empty comparison'
+    limits = class_limits[cls]
+    vmf = float(row['validity_mismatch_fraction'])
+    assert math.isfinite(vmf), f'{ds}: nonfinite validity_mismatch_fraction'
+    if vmf > float(limits['validity_mismatch_fraction']):
+        failures.append(f"{ds} ({cls}) validity_mismatch_fraction={vmf:.6g} > {limits['validity_mismatch_fraction']}")
+    for metric in METRIC_NAMES:
+        m = row['metrics'][metric]
+        p95, mx = float(m['p95']), float(m['max'])
+        assert math.isfinite(p95) and math.isfinite(mx), f'{ds}: nonfinite {metric}'
+        lim = limits[metric]
+        if p95 > float(lim['p95']):
+            failures.append(f"{ds} ({cls}) {metric}.p95={p95:.6g} > {lim['p95']} (worst={m['worst_pos']} seed={m['worst_seed']})")
+        if mx > float(lim['max']):
+            failures.append(f"{ds} ({cls}) {metric}.max={mx:.6g} > {lim['max']} (worst={m['worst_pos']} seed={m['worst_seed']})")
+
+missing_classes = set(REQUIRED_CLASSES) - seen_classes
+assert not missing_classes, f'Missing acceptance classes: {sorted(missing_classes)}'
+assert not failures, 'Acceptance tolerance failures:\n' + '\n'.join(failures)
+
+(out/'report.txt').write_text(''.join(report), encoding='utf-8')
+(out/'acceptance_parity.json').write_text(json.dumps(parity_rows, indent=2) + '\n', encoding='utf-8')
 (out/'validation.json').write_text(json.dumps(dict(pass_=True, runs=args.runs, rays=args.rays, bounces=args.bounces,
-                                                   workloads=bool(cache)), indent=2)+'\n')
-print('PROBE_SOLVE_GPU_PASS: exact checks, GPU completions and memory budget passed')
+                                                   workloads=bool(cache), parity_datasets=len(parity_rows)), indent=2)+'\n')
+print(f'PROBE_SOLVE_GPU_PASS: exact checks, GPU completions, memory budget and {len(parity_rows)} held-out parity datasets passed')
