@@ -5676,6 +5676,78 @@ static void staticModelPacking(){
     model.path="cache/"+std::string(64,'b')+".fgs";
     CHECK(!sw::resolveKey(model,sources,other));
 }
+
+#if defined(NORTHLIGHT_WINDOWS_GI_WORKERS)
+static void probeSolveCacheAndMeasure(){
+    using namespace NorthlightGI;
+    // Unit check of ProbeSolveTotals: distinct CPU timed/control vs GPU counts and once-per-batch elapsed time.
+    const uint64_t t0=probeMeasureNs();
+    const uint64_t t1=probeMeasureNs();
+    CHECK(t1>=t0);
+    ProbeSolveTotals unit;
+    ProbeSolveSample cpuHit{},cpuTimed{true,true},cpuCtrl{false,true};
+    unit.addCpu(cpuHit,100);
+    unit.addCpu(cpuTimed,11);
+    unit.addCpu(cpuCtrl,7);
+    unit.addGpuProbe();
+    unit.addGpuProbe(2);
+    unit.addGpuBatchOnce(42,12345);
+    unit.addGpuBatchOnce(42,12345); // same batch id must not double-count
+    unit.addGpuBatchOnce(43,67890);
+    CHECK(unit.probes[1]==1&&unit.solveNs[1]==11&&unit.probes[0]==1&&unit.solveNs[0]==7);
+    CHECK(unit.gpuProbes==3&&unit.gpuBatches==2&&unit.gpuNs==12345+67890&&unit.traced()==5);
+
+    // End-to-end StaticProbeSolve + CompletedProbeBatch + ProbeSolveTotals across pool sizes 1 and 4.
+    WorldScene scene;scene.materials.emplace_back();
+    scene.vertices={{{-64,-64,0},{0,0,1}},{{64,-64,0},{0,0,1}},{{64,64,0},{0,0,1}},{{-64,64,0},{0,0,1}}};
+    scene.triangles={{0,1,2,0},{0,2,3,0}};
+    BVH bvh;std::string err;CHECK(bvh.build(std::move(scene),err));
+    Lighting l;l.sunDirection={0,0,1};l.sunIrradiance={1,1,1};l.skyRadiance={.2f,.3f,.4f};l.maxDistance=32.f;
+    const auto light=prepareLighting(l);CHECK(light.valid());
+    const unsigned rays=16;
+    const Vec3 origin{0,0,8};
+    const auto fullOrder=probeSolveOrder(origin);
+    std::vector<unsigned> order(fullOrder.begin(),fullOrder.begin()+16);
+    SolvePool pool4(3,[]{});
+    for(int poolSize:{1,4}){
+        SolvePool* pool=poolSize==4?&pool4:nullptr;
+        ProbeRelightCache relight;ProbeVisibilityCache vis;ProbeCache probes;
+        relight.configure(light,rays);
+        const auto epochs=relight.epochs();CHECK(epochs.valid());
+        std::vector<CompletedProbe> half;
+        for(unsigned i=0;i<8;++i){
+            const Vec3 p=probeWindowPosition(origin,order[i]);
+            ProbeGridKey k;CHECK(probeGridKey(p,k));
+            CompletedProbe cp{};
+            cp.key=k;cp.position=p;cp.seed=probeSeed(k);cp.rays=rays;cp.reach=light.values().maxDistance;cp.epochs=epochs;
+            solveProbeResponse(bvh,p,light,rays,cp.seed,cp.response,nullptr);
+            half.push_back(cp);
+        }
+        const CompletedProbeBatch batch(std::move(half),700+uint64_t(poolSize),900000);
+        ProbeSolveTotals totals;
+        StaticProbeSolve<ProbeRelightCache> solver{relight,vis,bvh,light,rays};
+        solver.solveMeasure=&totals;
+        solver.completed=&batch;
+        CHECK(solveProbePass(pool,probes,origin,order,solver,[](unsigned){return true;},
+                             [](Vec3){CHECK(false);},[](bool,bool){}));
+        // 8 GPU probes counted once with batch time recorded exactly once; 8 CPU probes timed distinctly.
+        CHECK(totals.gpuProbes==8&&totals.gpuBatches==1&&totals.gpuNs==900000);
+        CHECK(totals.probes[1]==8&&totals.probes[0]==0&&totals.traced()==16);
+        // Colour-only relight pass uses cache hits: zero new GPU or CPU solves.
+        probes.clear();
+        auto tinted=l;tinted.sunIrradiance={.4f,.7f,1.2f};
+        const auto tintedLight=prepareLighting(tinted);
+        relight.configure(tintedLight,rays);
+        ProbeSolveTotals relightTotals;
+        StaticProbeSolve<ProbeRelightCache> relightSolver{relight,vis,bvh,tintedLight,rays};
+        relightSolver.solveMeasure=&relightTotals;
+        CHECK(solveProbePass(pool,probes,origin,order,relightSolver,[](unsigned){return true;},
+                             [](Vec3){CHECK(false);},[](bool,bool){}));
+        CHECK(relightTotals.gpuProbes==0&&relightTotals.gpuBatches==0&&relightTotals.gpuNs==0);
+        CHECK(relightTotals.probes[0]==0&&relightTotals.probes[1]==0&&relightTotals.traced()==0);
+    }
+}
+#endif
 #endif
 
 int main(int argc,char** argv){
@@ -5695,6 +5767,9 @@ int main(int argc,char** argv){
 #endif
 #if defined(NORTHLIGHT_WINDOWS_GI_WORKERS)
     probeBatchSchedule();
+#if defined(_M_X64)||defined(__x86_64__)
+    probeSolveCacheAndMeasure();
+#endif
 #endif
     wallBarrierScopes();
     mappedBlocks();

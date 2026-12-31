@@ -8,12 +8,14 @@
 #include <atomic>
 using namespace NorthlightGI;
 static std::atomic<int> stage{2};
+static std::atomic<uint64_t> cpuResponseCalls{0};
 namespace NorthlightGI {
 static Probe gatedSolve(const BVH& b,Vec3 p,const PreparedLighting& l,unsigned rays,uint32_t seed,ProbeResponse& out,AngularSkyResponse* angular
 #ifdef NORTHLIGHT_PROBE_FIRST_HITS
     ,const ProbeFirstHits* =nullptr
 #endif
     ){
+    ++cpuResponseCalls;
     Probe answer=solveProbeResponse(b,p,l,rays,seed,out,angular);
     if(stage==0){
         stage=1;
@@ -145,6 +147,150 @@ static void checkRelightGroup(){
     relight.release();
     assert(!solver.cached(8,slots,keys,points,result));
 }
+
+static void checkCompletedProbeBatchAndPool(){
+    using namespace NorthlightGI;
+    WorldScene s;s.materials.emplace_back();
+    s.vertices={{{-64,-64,0},{0,0,1}},{{64,-64,0},{0,0,1}},{{64,64,0},{0,0,1}},{{-64,64,0},{0,0,1}}};
+    s.triangles={{0,1,2,0},{0,2,3,0}};
+    BVH floor;std::string error;assert(floor.build(std::move(s),error));
+
+    Lighting l;l.sunDirection={0,0,1};l.sunIrradiance={1.5f,1.2f,.9f};l.skyRadiance={.2f,.3f,.4f};l.maxDistance=32.f;
+    const auto light=prepareLighting(l);assert(light.valid());
+    const unsigned rays=16;
+    const Vec3 origin{0,0,8};
+    // Build a custom order covering 24 probes including a repeated key and a wrapping atlas collision.
+    const auto fullOrder=probeSolveOrder(origin);
+    std::vector<unsigned> order;
+    for(unsigned i=0;i<20;++i)order.push_back(fullOrder[i]);
+    order.push_back(fullOrder[0]); // repeated key in a later group
+    order.push_back(fullOrder[2]); // repeated key in the same group as [20]
+
+    // Reference CPU run (serial, plain solver).
+    ProbeRelightCache refRelight;ProbeVisibilityCache refVis;ProbeCache refProbes;
+    refRelight.configure(light,rays);
+    std::vector<unsigned> refVisits;
+    const auto refSolve=[&](ProbeGridKey key,Vec3 p){
+        auto v=refRelight.solve(floor,key,p,light,rays,probeSeed(key));
+        if(v.valid)v.localVisibility=refVis.get(floor,key,p);
+        return v;
+    };
+    assert(solveProbePass(nullptr,refProbes,origin,order,refSolve,[](unsigned){return true;},
+                          [](Vec3){assert(false);},[&](bool cached,bool valid){refVisits.push_back(unsigned(cached)*2+valid);}));
+    const auto refAtlas=refProbes.atlas();
+
+    // Test both pool size 1 (serial / nullptr) and pool size 4 (caller + 3 helpers).
+    SolvePool pool4(3,[]{});
+    for(int poolSize:{1,4}){
+        SolvePool* pool=poolSize==4?&pool4:nullptr;
+        // 1. Full GPU batch: zero CPU transport calls, exact match to CPU reference.
+        {
+            ProbeRelightCache relight;ProbeVisibilityCache vis;ProbeCache probes;
+            relight.configure(light,rays);
+            const auto epochs=relight.epochs();assert(epochs.valid());
+            std::vector<CompletedProbe> ready;
+            for(unsigned idx:order){
+                const Vec3 p=probeWindowPosition(origin,idx);
+                ProbeGridKey k;assert(probeGridKey(p,k));
+                CompletedProbe cp{};
+                cp.key=k;cp.position=p;cp.seed=probeSeed(k);cp.rays=rays;cp.reach=light.values().maxDistance;cp.epochs=epochs;
+                solveProbeResponse(floor,p,light,rays,cp.seed,cp.response,nullptr);
+                ready.push_back(cp);
+            }
+            const CompletedProbeBatch batch(std::move(ready),101,500000);
+            StaticProbeSolve<ProbeRelightCache> solver{relight,vis,floor,light,rays};
+            solver.completed=&batch;
+            cpuResponseCalls=0;
+            std::vector<unsigned> visits;
+            assert(solveProbePass(pool,probes,origin,order,solver,[](unsigned){return true;},
+                                  [](Vec3){assert(false);},[&](bool cached,bool valid){visits.push_back(unsigned(cached)*2+valid);}));
+            assert(cpuResponseCalls==0);
+            assert(visits==refVisits);
+            const auto gotAtlas=probes.atlas();
+            for(size_t i=0;i<refAtlas.size();++i){
+                assert(gotAtlas[i].occupied==refAtlas[i].occupied&&gotAtlas[i].key==refAtlas[i].key);
+                if(!refAtlas[i].occupied)continue;
+                const auto& a=refAtlas[i].probe;const auto& b=gotAtlas[i].probe;
+                assert(!std::memcmp(&a.position,&b.position,sizeof(Vec3)));
+                for(unsigned j=0;j<4;++j){const Vec3 d=a.sh[j]-b.sh[j];assert(dot(d,d)<1e-9f);}
+                assert(!std::memcmp(a.moments,b.moments,sizeof a.moments)&&a.valid==b.valid&&a.samples==b.samples);
+            }
+            // Colour-only relight pass reuses admitted entries without new dispatch or CPU tracing.
+            probes.clear();
+            auto tinted=l;tinted.sunIrradiance={.5f,.8f,1.4f};tinted.skyRadiance={0,0,0};
+            const auto tintedLight=prepareLighting(tinted);
+            relight.configure(tintedLight,rays);
+            StaticProbeSolve<ProbeRelightCache> relightSolver{relight,vis,floor,tintedLight,rays};
+            const auto before=relight.stats();
+            cpuResponseCalls=0;
+            assert(solveProbePass(pool,probes,origin,order,relightSolver,[](unsigned){return true;},
+                                  [](Vec3){assert(false);},[](bool,bool){}));
+            assert(cpuResponseCalls==0&&relight.stats().misses==before.misses&&relight.stats().hits>=20);
+        }
+        // 2. Partial GPU batch: first half covered by GPU, second half solved on CPU.
+        {
+            ProbeRelightCache relight;ProbeVisibilityCache vis;ProbeCache probes;
+            relight.configure(light,rays);
+            const auto epochs=relight.epochs();
+            std::vector<CompletedProbe> partial;
+            for(unsigned i=0;i<10;++i){
+                const Vec3 p=probeWindowPosition(origin,order[i]);
+                ProbeGridKey k;assert(probeGridKey(p,k));
+                CompletedProbe cp{};
+                cp.key=k;cp.position=p;cp.seed=probeSeed(k);cp.rays=rays;cp.reach=light.values().maxDistance;cp.epochs=epochs;
+                solveProbeResponse(floor,p,light,rays,cp.seed,cp.response,nullptr);
+                partial.push_back(cp);
+            }
+            const CompletedProbeBatch batch(std::move(partial),102,250000);
+            StaticProbeSolve<ProbeRelightCache> solver{relight,vis,floor,light,rays};
+            solver.completed=&batch;
+            cpuResponseCalls=0;
+            assert(solveProbePass(pool,probes,origin,order,solver,[](unsigned){return true;},
+                                  [](Vec3){assert(false);},[](bool,bool){}));
+            assert(cpuResponseCalls==10);
+            const auto gotAtlas=probes.atlas();
+            for(size_t i=0;i<refAtlas.size();++i){
+                assert(gotAtlas[i].occupied==refAtlas[i].occupied&&gotAtlas[i].key==refAtlas[i].key);
+                if(!refAtlas[i].occupied)continue;
+                const auto& a=refAtlas[i].probe;const auto& b=gotAtlas[i].probe;
+                for(unsigned j=0;j<4;++j){const Vec3 d=a.sh[j]-b.sh[j];assert(dot(d,d)<1e-9f);}
+                assert(!std::memcmp(a.moments,b.moments,sizeof a.moments)&&a.valid==b.valid&&a.samples==b.samples);
+            }
+        }
+        // 3. Trim during flight: release() before pass rejects GPU batch and falls back to CPU.
+        {
+            ProbeRelightCache relight;ProbeVisibilityCache vis;ProbeCache probes;
+            relight.configure(light,rays);
+            const auto epochs=relight.epochs();
+            std::vector<CompletedProbe> ready;
+            for(unsigned i=0;i<8;++i){
+                const Vec3 p=probeWindowPosition(origin,order[i]);
+                ProbeGridKey k;assert(probeGridKey(p,k));
+                CompletedProbe cp{};
+                cp.key=k;cp.position=p;cp.seed=probeSeed(k);cp.rays=rays;cp.reach=light.values().maxDistance;cp.epochs=epochs;
+                solveProbeResponse(floor,p,light,rays,cp.seed,cp.response,nullptr);
+                ready.push_back(cp);
+            }
+            const CompletedProbeBatch batch(std::move(ready),103,100000);
+            relight.release(); // trim during flight
+            StaticProbeSolve<ProbeRelightCache> solver{relight,vis,floor,light,rays};
+            solver.completed=&batch;
+            std::vector<unsigned> smallOrder(order.begin(),order.begin()+8);
+            assert(solveProbePass(pool,probes,origin,smallOrder,solver,[](unsigned){return true;},
+                                  [](Vec3){assert(false);},[](bool,bool){}));
+            assert(relight.stats().bytes==0);
+            const auto gotAtlas=probes.atlas();
+            for(unsigned i=0;i<8;++i){
+                const Vec3 p=probeWindowPosition(origin,smallOrder[i]);
+                ProbeGridKey k;assert(probeGridKey(p,k));
+                Probe got;assert(probes.get(k,got));
+                Probe expected;assert(refProbes.get(k,expected));
+                assert(!std::memcmp(got.sh,expected.sh,sizeof got.sh));
+            }
+        }
+    }
+    std::puts("PASS completed probe batch: serial and 4-thread pool, partial fallback and trim during flight");
+}
 #endif
 #include "world_dynamic_probes.h"
 #include <cassert>
@@ -274,5 +420,154 @@ int main(){
         cache.configure(sunClear,32);
     }
     std::puts("PASS solar probe transmission: cloud-dependent bounce and unchanged sky");
+
+    // CompletedProbe admission: relight without new dispatch, invalidation triggers, collisions,
+    // angular mismatch, invalid geometry reuse, trim during flight and disabled caching.
+    {
+        auto makeCompleted=[&](const BVH& geom,ProbeGridKey k,Vec3 pos,const PreparedLighting& prep,unsigned r,
+                               ProbeRelightEpochs ep,bool withAngular){
+            CompletedProbe cp{};
+            cp.key=k;cp.position=pos;cp.seed=probeSeed(k);cp.rays=r;cp.reach=prep.values().maxDistance;cp.epochs=ep;
+            if(withAngular)cp.angular.emplace();
+            solveProbeResponse(geom,pos,prep,r,cp.seed,cp.response,cp.angular?&*cp.angular:nullptr);
+            return cp;
+        };
+        Lighting base;
+        base.sunDirection={0,0,1};base.sunIrradiance={1.4f,1.1f,.8f};
+        base.skyRadiance={.2f,.3f,.5f};base.maxDistance=32.f;
+        base.additionalDirections.push_back({{.3f,.2f,.93f},{.6f,.5f,.4f}});
+        base.points.push_back({{4,4,8},{2,1.5f,1},1,24});
+        auto auroraA=std::make_shared<NorthlightAuroraSource::Snapshot>();
+        auroraA->complete=true;auroraA->revision=1;auroraA->selection=3;
+        for(unsigned i=0;i<NorthlightAuroraSource::SectorCount;++i){
+            auroraA->radiance[i][0]=.1f;auroraA->radiance[i][1]=.4f;auroraA->radiance[i][2]=.2f;
+        }
+        base.aurora=auroraA;
+        const auto basePrep=prepareLighting(base);assert(basePrep.valid());
+
+        ProbeRelightCache admitCache;
+        const ProbeGridKey k1{1,2,1};const Vec3 p1{8,16,8};const uint32_t s1=probeSeed(k1);
+        // Disabled caching: before configure(), isMiss is true, admit rejects, solve uses plain CPU.
+        assert(!admitCache.epochs().valid()&&admitCache.isMiss(k1,p1,32,s1,32.f));
+        auto dummyCp=makeCompleted(floor,k1,p1,basePrep,32,{1,1,true,true},true);
+        Probe out{};
+        assert(!admitCache.admit(dummyCp,basePrep,out));
+
+        admitCache.configure(basePrep,32);
+        const auto ep0=admitCache.epochs();
+        assert(ep0.valid()&&ep0.angular&&admitCache.isMiss(k1,p1,32,s1,32.f));
+
+        // Angular mismatch: missing required angular data when aurora is active -> rejected.
+        auto missingAng=makeCompleted(floor,k1,p1,basePrep,32,ep0,false);
+        assert(!admitCache.admit(missingAng,basePrep,out));
+        assert(admitCache.isMiss(k1,p1,32,s1,32.f));
+
+        // Admit valid CompletedProbe with angular data.
+        auto goodCp=makeCompleted(floor,k1,p1,basePrep,32,ep0,true);
+        bool cacheHit=true;
+        const auto stBefore=admitCache.stats();
+        assert(admitCache.admit(goodCp,basePrep,out,&cacheHit)&&!cacheHit);
+        assert(admitCache.stats().misses==stBefore.misses+1&&admitCache.stats().hits==stBefore.hits);
+        assert(!admitCache.isMiss(k1,p1,32,s1,32.f));
+        const Probe refBase=solveProbePrepared(floor,p1,basePrep,32,s1);
+        for(unsigned i=0;i<4;++i){
+            const Vec3 d=out.sh[i]-refBase.sh[i];
+            assert(dot(d,d)<1e-8f);
+        }
+
+        // Repeated admit for the same key hits the cache without incrementing misses.
+        assert(admitCache.admit(goodCp,basePrep,out,&cacheHit)&&cacheHit);
+        assert(admitCache.stats().hits==stBefore.hits+1&&admitCache.stats().misses==stBefore.misses+1);
+
+        // Relight without new dispatch for: colour/intensity, sky zero, clouds, aurora radiance.
+        auto checkRelightHit=[&](const Lighting& mod){
+            const auto prep=prepareLighting(mod);assert(prep.valid());
+            admitCache.configure(prep,32);
+            assert(!admitCache.isMiss(k1,p1,32,s1,32.f));
+            const auto s0=admitCache.stats();
+            const Probe relit=admitCache.solve(floor,k1,p1,prep,32,s1);
+            assert(admitCache.stats().hits==s0.hits+1&&admitCache.stats().misses==s0.misses);
+            const Probe ref=solveProbePrepared(floor,p1,prep,32,s1);
+            for(unsigned i=0;i<4;++i){
+                const Vec3 d=relit.sh[i]-ref.sh[i];
+                assert(dot(d,d)<1e-7f);
+            }
+        };
+        { auto m=base; m.sunIrradiance={3.f,.4f,.2f}; m.additionalDirections[0].irradiance={.2f,.9f,1.1f}; checkRelightHit(m); }
+        { auto m=base; m.skyRadiance={0,0,0}; checkRelightHit(m); }
+        { auto m=base; m.moonClouds=lunar.moonClouds; checkRelightHit(m); }
+        {
+            auto m=base;
+            auto auroraB=std::make_shared<NorthlightAuroraSource::Snapshot>(*auroraA);
+            for(unsigned i=0;i<NorthlightAuroraSource::SectorCount;++i){
+                auroraB->radiance[i][0]=.9f;auroraB->radiance[i][1]=.1f;auroraB->radiance[i][2]=.7f;
+            }
+            m.aurora=auroraB;
+            checkRelightHit(m);
+        }
+
+        // Require new traces (isMiss==true and stale CompletedProbe rejected) for:
+        // direction, source activation, lamp layout/colour, geometry and ray changes.
+        auto checkNeedsTrace=[&](const Lighting& mod,unsigned r,bool resetGeom){
+            if(resetGeom)admitCache.reset();
+            const auto prep=prepareLighting(mod);assert(prep.valid());
+            admitCache.configure(prep,r);
+            assert(admitCache.isMiss(k1,p1,r,s1,prep.values().maxDistance));
+            assert(!admitCache.admit(goodCp,prep,out)); // stale epochs rejected
+        };
+        { auto m=base; m.sunDirection={.6f,0,.8f}; checkNeedsTrace(m,32,false); } // sun direction
+        { auto m=base; m.additionalDirections[0].direction={0,.6f,.8f}; checkNeedsTrace(m,32,false); } // secondary direction
+        { auto m=base; m.sunIrradiance={0,0,0}; checkNeedsTrace(m,32,false); } // source activation (sun off)
+        { auto m=base; m.additionalDirections[0].irradiance={0,0,0}; checkNeedsTrace(m,32,false); } // source activation (secondary off)
+        { auto m=base; m.aurora.reset(); checkNeedsTrace(m,32,false); } // source activation (aurora off)
+        { auto m=base; m.points[0].position={12,4,8}; checkNeedsTrace(m,32,false); } // lamp layout
+        { auto m=base; m.points[0].irradiance={5,0,0}; checkNeedsTrace(m,32,false); } // lamp colour
+        { checkNeedsTrace(base,64,false); } // ray count change
+        { checkNeedsTrace(base,32,true); } // geometry reset
+
+        // Angular mismatch (reverse): aurora OFF + unexpected angular payload -> rejected.
+        {
+            auto noAurora=base;noAurora.aurora.reset();
+            const auto noAuroraPrep=prepareLighting(noAurora);
+            admitCache.configure(noAuroraPrep,32);
+            const auto epNoAng=admitCache.epochs();assert(epNoAng.valid()&&!epNoAng.angular);
+            auto unexpectedAng=makeCompleted(floor,k1,p1,noAuroraPrep,32,epNoAng,true);
+            assert(!admitCache.admit(unexpectedAng,noAuroraPrep,out));
+            auto plainCp=makeCompleted(floor,k1,p1,noAuroraPrep,32,epNoAng,false);
+            assert(admitCache.admit(plainCp,noAuroraPrep,out));
+
+            // Collision replacement: k2 maps to the same slot as k1.
+            const ProbeGridKey k2{k1.x+int32_t(probeLayout().atlas),k1.y,k1.z};
+            const Vec3 p2{float(k2.x*8),float(k2.y*8),float(k2.z*8)};
+            auto cp2=makeCompleted(floor,k2,p2,noAuroraPrep,32,epNoAng,false);
+            assert(admitCache.isMiss(k2,p2,32,cp2.seed,32.f));
+            assert(admitCache.admit(cp2,noAuroraPrep,out,&cacheHit)&&!cacheHit);
+            assert(!admitCache.isMiss(k2,p2,32,cp2.seed,32.f));
+            assert(admitCache.isMiss(k1,p1,32,s1,32.f)); // k1 was evicted by collision
+
+            // Invalid geometry reuse after GPU-admitted buried probe.
+            const ProbeGridKey buriedK{0,0,-1};const Vec3 buriedP{0,0,-8};
+            auto buriedCp=makeCompleted(floor,buriedK,buriedP,noAuroraPrep,32,epNoAng,false);
+            assert(!buriedCp.response.fixed.valid);
+            assert(admitCache.admit(buriedCp,noAuroraPrep,out)&&!out.valid);
+            auto dirChanged=noAurora;dirChanged.sunDirection={.8f,0,.6f};
+            const auto dirPrep=prepareLighting(dirChanged);
+            admitCache.configure(dirPrep,32);
+            assert(!admitCache.isMiss(buriedK,buriedP,32,buriedCp.seed,32.f));
+            const auto stInv=admitCache.stats();
+            const Probe invOut=admitCache.solve(floor,buriedK,buriedP,dirPrep,32,buriedCp.seed);
+            assert(!invOut.valid&&admitCache.stats().invalidHits==stInv.invalidHits+1);
+
+            // Trim during flight rejects admission.
+            const auto epBeforeTrim=admitCache.epochs();
+            auto beforeTrimCp=makeCompleted(floor,k1,p1,dirPrep,32,epBeforeTrim,false);
+            admitCache.release();
+            assert(!admitCache.admit(beforeTrimCp,dirPrep,out));
+        }
+        std::puts("PASS CompletedProbe admission: relight, invalidation, collisions, angular mismatch and trim");
+    }
+#if defined(NORTHLIGHT_WINDOWS_GI_WORKERS)
+    checkCompletedProbeBatchAndPool();
+#endif
     std::puts("PASS relight cache: release frees the slots, plain solves meanwhile, configure allocates again");
 }

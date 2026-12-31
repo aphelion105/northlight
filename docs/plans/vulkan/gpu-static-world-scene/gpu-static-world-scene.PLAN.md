@@ -299,7 +299,7 @@ When a settled decision deviates from or extends this plan, append one line — 
   - *Done when* `tests/probe_gi_tolerances.json` is frozen before any held-out run and the held-out scenes then pass `test_vklayer_probe_solve_gpu`
   - *Satisfies* AC-2, AC-3 (part)
   - *Commit* `Freeze GPU probe GI tolerances and check held-out scenes`
-- [ ] **2.3 Accept GPU results into the existing caches** — step 8
+- [x] **2.3 Accept GPU results into the existing caches** — step 8
   - *Done when* `test_probe_relight_cache` and `test_vklayer_logic` pass
   - *Satisfies* AC-3, AC-4 (part)
   - *Commit* `Admit GPU-solved probes to the relight cache`

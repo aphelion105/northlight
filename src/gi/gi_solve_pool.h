@@ -26,6 +26,7 @@
 #include "probe_local_visibility.h"
 #endif
 #include "probe_first_hit_measure.h"
+#include "probe_solve_measure.h"
 
 namespace NorthlightGI {
 class SolvePool {
@@ -118,7 +119,10 @@ template<class Cache> struct StaticProbeSolve {
     unsigned rays;
 #ifdef NORTHLIGHT_PROBE_MEASURE
     ProbeFirstHitTotals* measure=nullptr;
+    ProbeSolveTotals* solveMeasure=nullptr;
 #endif
+    // Optional immutable batch of pre-solved static probes (e.g. GPU) for misses.
+    const CompletedProbeBatch* completed=nullptr;
 #ifdef NORTHLIGHT_PROBE_FIRST_HITS
     // Optional. Used only when the batch was made for this request and geometry revision.
     const ProbeFirstHitBatch* firstHits=nullptr;
@@ -126,21 +130,51 @@ template<class Cache> struct StaticProbeSolve {
 #endif
     Probe operator()(ProbeGridKey key,Vec3 p)const{
 #ifdef NORTHLIGHT_PROBE_MEASURE
-        if(measure){
-            ProbeFirstHitSample sample;sample.timed=measure->timing.load(std::memory_order_relaxed);
-            const ProbeFirstHitScope scope(sample);
+        if(measure||solveMeasure){
+            ProbeFirstHitSample firstHitSample;
+            ProbeSolveSample solveSample;
+            if(measure)firstHitSample.timed=measure->timing.load(std::memory_order_relaxed);
+            if(solveMeasure)solveSample.timed=solveMeasure->timing.load(std::memory_order_relaxed);
+            const ProbeFirstHitScope firstHitScope(firstHitSample);
+            const ProbeSolveScope solveScope(solveSample);
             const auto start=probeMeasureNs();
-            auto value=solve(key,p);
-            measure->add(sample,probeMeasureNs()-start);
+            bool fromGpu=false;
+            auto value=solve(key,p,&fromGpu);
+            const auto elapsed=probeMeasureNs()-start;
+            if(measure&&!fromGpu)measure->add(firstHitSample,elapsed);
+            if(solveMeasure&&!fromGpu){
+                if(firstHitSample.traced)solveSample.traced=true;
+                solveMeasure->addCpu(solveSample,elapsed);
+            }
             return value;
         }
 #endif
         return solve(key,p);
     }
-    Probe solve(ProbeGridKey key,Vec3 p)const{
-        auto value=relight.solve(bvh,key,p,light,rays,probeSeed(key)
+    Probe solve(ProbeGridKey key,Vec3 p,bool* fromGpu=nullptr)const{
+        if(fromGpu)*fromGpu=false;
+        const uint32_t seed=probeSeed(key);
+        if(completed){
+            if(const auto* ready=completed->find(key,p,rays,seed,light.values().maxDistance)){
+                Probe value;bool cacheHit=false;
+                if(relight.admit(*ready,light,value,&cacheHit)){
+                    if(!cacheHit){
+                        if(fromGpu)*fromGpu=true;
+#ifdef NORTHLIGHT_PROBE_MEASURE
+                        if(solveMeasure){
+                            solveMeasure->addGpuProbe();
+                            solveMeasure->addGpuBatchOnce(completed->batchId(),completed->elapsedNs());
+                        }
+#endif
+                    }
+                    if(value.valid)value.localVisibility=visibility.get(bvh,key,p);
+                    return value;
+                }
+            }
+        }
+        auto value=relight.solve(bvh,key,p,light,rays,seed
 #ifdef NORTHLIGHT_PROBE_FIRST_HITS
-            ,firstHits?firstHits->find(request,geometry,p,probeSeed(key),rays,light.values().maxDistance):nullptr
+            ,firstHits?firstHits->find(request,geometry,p,seed,rays,light.values().maxDistance):nullptr
 #endif
             );
         if(value.valid)value.localVisibility=visibility.get(bvh,key,p);
