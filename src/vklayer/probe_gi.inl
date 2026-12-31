@@ -460,6 +460,12 @@ void probeTracerOnSubmit(Device* dev,VkQueue queue,VkResult submitted){
     if(const char* ended=dev->probeTracer.pump(dev,dev->probeBatches,queue))logf("GIRAYTRACE off: %s",ended);
 }
 
+template<class HasCommand> void probeAtlasOnSubmit(Device* dev,const HasCommand& hasCommand,VkResult submitted){
+    if(submitted!=VK_SUCCESS)return;
+    std::lock_guard<std::mutex> guard(hostLock);
+    dev->probeGi.atlas.onSubmit(hasCommand,dev->host.worldQueues.shared());
+}
+
 void probeTracerFree(Device* dev){
     const auto counts=dev->probeTracer.drain(dev,dev->probeBatches);
     if(counts.submitted)logf("GIRAYTRACE ended builds=%u submitted=%u answered=%u",counts.builds,counts.submitted,counts.answered);

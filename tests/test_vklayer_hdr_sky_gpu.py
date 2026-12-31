@@ -9,17 +9,30 @@ from vklayer_gpu_harness import (SKY_ROWS, W, fp, manifest_shaders, out, private
 
 fp.use_source_modules()
 from build_sky_material_catalog import fnv, texture_mip_data  # noqa: E402
+from mpq import Archive  # noqa: E402
 from world_scene_builder import Assets  # noqa: E402
+
+
+def sky_sources(path):
+    yield assets.read(path)
+    # The optional aurora art pack may be parked outside the active archive chain.
+    backup = fp.client_root() / 'Data' / 'backup' / 'patch-E.mpq'
+    if backup.is_file():
+        with Archive(backup) as archive:
+            if not archive.has(path):
+                return
+            blob = archive.read(path)
+        yield blob
 
 
 def art(name, identity):
     path = 'environments\\stars\\' + name + '.blp'
-    blob = assets.read(path)
-    for data, fmt, _, _ in texture_mip_data(blob, path):
-        if fmt == 0x35545844 and fnv(data) == identity:
-            target = out / (name + '.bc3')
-            target.write_bytes(data)
-            return str(target)
+    for blob in sky_sources(path):
+        for data, fmt, _, _ in texture_mip_data(blob, path):
+            if fmt == 0x35545844 and fnv(data) == identity:
+                target = out / (name + '.bc3')
+                target.write_bytes(data)
+                return str(target)
     raise AssertionError(f'No reviewed mip of {name} in the client')
 
 

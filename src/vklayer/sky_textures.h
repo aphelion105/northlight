@@ -125,6 +125,12 @@ inline Classification classifyUpload(
             out.tag = Tag::MoonBillboard;
             return out;
         }
+        if (const char* knob = std::getenv("NORTHLIGHT_TEST_GLARE_HASH"); knob && *knob && hash == std::strtoull(knob, nullptr, 16)) {
+            out.billboardIndex = 2;
+            out.role = NorthlightSkyComposition::Role::Celestial;
+            out.tag = Tag::ClockGlare;
+            return out;
+        }
         if (const char* knob = std::getenv("NORTHLIGHT_TEST_SKY_FLASH_HASH"); knob && *knob && hash == std::strtoull(knob, nullptr, 16)) {
             out.tag = Tag::SkyLightning;
             return out;
@@ -163,6 +169,11 @@ struct SkyImagePick {
     }
     bool billboard() const { return rank == 2; }
 };
+
+// Native celestial draws must survive even if this frame never reaches world effects.
+inline bool nativeCelestial(int billboardIndex, NorthlightSkyComposition::Role role) {
+    return billboardIndex >= 0 || role == NorthlightSkyComposition::Role::Celestial;
+}
 
 // 1-frame warm-up gate: suppress stock billboards only after a verified celestial pass completed on the previous frame.
 inline bool canSuppressBillboard(std::uint64_t lastCelestialFrame, std::uint64_t currentFrame, bool celestialEffects) {

@@ -164,7 +164,10 @@ static void aoLines(){
     CHECK(nlvk::applyAoLine(s,"fov=500")&&s.fov==160.f);
     CHECK(nlvk::applyAoLine(s,"depthmax=2")&&s.depthMax==1.f);
     CHECK(nlvk::applyAoLine(s,"debug=8")&&s.debug==nlvk::SceneCopyView);
-    CHECK(nlvk::applyAoLine(s,"debug=10")&&s.debug==nlvk::DebugViews&&nlvk::DebugViews==nlvk::ActorMaskView);
+    CHECK(nlvk::applyAoLine(s,"debug=9")&&s.debug==nlvk::ActorMaskView);
+    CHECK(nlvk::applyAoLine(s,"debug=10")&&s.debug==nlvk::ActiveLightsView);
+    CHECK(nlvk::applyAoLine(s,"debug=11")&&s.debug==nlvk::ActiveShadowsView);
+    CHECK(nlvk::applyAoLine(s,"debug=12")&&s.debug==nlvk::DebugViews&&nlvk::DebugViews==nlvk::ActiveShadowsView);
     CHECK(nlvk::stockLiquidSurface(UINT64_C(0x5bb2e262dd748726),UINT64_C(0x484a65c5de9728c7))==nlvk::LiquidSurface::Magma);
     CHECK(nlvk::stockLiquidSurface(UINT64_C(0x5bb2e262dd748726),UINT64_C(0xa93f9a1a58f20e26))==nlvk::LiquidSurface::Unknown);
     // vsLiquidWater:0 to :3, the client picks one by its shadow quality
@@ -309,21 +312,299 @@ static void worldProof(){
 static void frameWorldPasses(){
     using A=nlvk::FrameWorldPasses::Action;
     const std::uintptr_t cb=0x8d0;
+    {   // Collect before forwarding UI. The live journal stays open for the rest of the pass.
+        using C=nlvk::DrawClass;
+        const nlvk::WorldBoundary::Draw ui{C::UI,5,6,0,1,true,true,false,false,false};
+        for(bool overlay:{false,true}){
+            nlvk::FrameWorldPasses f;
+            nlvk::FrameWorldPasses::Merge merge;
+            struct Pass {std::vector<int> secondaries;};
+            Pass lists,workers{{10,11}},earlier{{12}};
+            CHECK(f.collect(cb,merge,lists,workers,false));
+            CHECK(f.collect(cb,merge,lists,earlier,true));
+            nlvk::WorldBoundary boundary;
+            std::vector<int> ops,state{20};
+            boundary.begin(true,true,ops,state,false);
+            if(!overlay){
+                boundary.beforeDraw({C::Model,1,2,0,.94f,true,true,true,true,false},ops.size());
+                ops.push_back(21);
+                boundary.beforeDraw({C::Unknown,3,4,1,1,true,true,false,false,false},ops.size());
+                ops.push_back(22);
+            }
+            boundary.beforeDraw(ui,ops.size());
+            CHECK(boundary.atUI(ops.size()));
+            Pass current;
+            if(boundary.worldDraws)current.secondaries=ops;
+            CHECK(f.collect(cb,merge,lists,current,true,&boundary));
+            ops.push_back(23);
+            CHECK(!boundary.atUI(ops.size()));
+            if(overlay){
+                CHECK((lists.secondaries==std::vector<int>{10,11,12}));
+                CHECK(merge.passes==2&&merge.copies==1);
+            }else{
+                CHECK((lists.secondaries==std::vector<int>{10,11,12,20,21,22}));
+                CHECK(merge.passes==3&&merge.copies==2);
+            }
+        }
+    }
+    for(unsigned required:{3u,4u,2u}){
+        nlvk::FrameWorldPasses f;
+        nlvk::FrameWorldPasses::Merge merge;
+        CHECK(f.end(cb,true,true,false,0,0)==A::Defer);
+        CHECK(f.mergePass(cb,merge,false,false)); // Secondary lists need no inline slot.
+        std::vector<unsigned> slots;
+        for(unsigned i=1;i<=required;++i){
+            const unsigned slot=merge.nextSlot();
+            const bool copied=slot&&!(required==2&&i==2);
+            if(copied)slots.push_back(slot);
+            CHECK(f.mergePass(cb,merge,true,copied)==copied);
+        }
+        CHECK(merge.copies==slots.size()&&merge.passes==1+slots.size());
+        if(required==3){
+            CHECK((slots==std::vector<unsigned>{1,2,3}));
+            CHECK(f.transfer(cb)==A::None);
+        }else{
+            CHECK(merge.copies==(required==4?3u:1u));
+            CHECK(f.transfer(cb)==A::None);
+            CHECK(f.end(cb,true,true,false,0,0)==A::None);
+            CHECK(f.transfer(cb)==A::None);
+        }
+        CHECK(f.finish(cb)==A::None);
+        CHECK(f.end(cb,true,true,false,0,0)==A::Defer);
+        CHECK(f.finish(cb)==A::None);
+    }
+    {   // The same inline model, sky, UI sequence follows either an overlay or a scene tail.
+        nlvk::FrameWorldPasses f;
+        for(bool previousScene:{false,true,false,true}){
+            f.end(cb,true,true,false,0,0);
+            f.begin(cb,true);
+            f.end(cb,true,false,true,previousScene?1:0,0);
+            f.finish(cb);
+            f.end(cb,true,true,false,0,0);
+            f.begin(cb,true);
+            using C=nlvk::DrawClass;
+            nlvk::WorldBoundary probe;
+            std::vector<int> ops,state{1,2,3,4};
+            probe.begin(true,true,ops,state,false);
+            CHECK(ops==state&&!probe.proposed);
+            probe.beforeDraw({C::Model,1,2,0,.94f,true,true,true,true,false},ops.size());
+            ops.push_back(5);
+            probe.beforeDraw({C::Unknown,3,4,1,1,true,true,false,false,false},ops.size());
+            ops.push_back(6);
+            probe.beforeDraw({C::UI,5,6,0,1,true,true,false,false,false},ops.size());
+            f.end(cb,true,false,true,1,1);
+            probe.finish(ops,true,false);
+            CHECK(probe.usable()&&probe.proposed&&probe.end==6);
+            CHECK(ops.empty());
+            const unsigned worldDraws=probe.worldDraws;
+            CHECK(worldDraws==2); // include sky, exclude UI
+            f.finish(cb);
+        }
+    }
+    {
+        using C=nlvk::DrawClass;
+        nlvk::WorldBoundary probe;
+        std::vector<int> ops,state{1};
+        const nlvk::WorldBoundary::Draw scene{C::Terrain,1,2,0,.94f,true,true,true,true,false};
+        const nlvk::WorldBoundary::Draw ui{C::UI,3,4,0,1,true,true,false,false,false};
+        probe.begin(false,true,ops,state,false);
+        probe.beforeDraw(ui,ops.size());
+        probe.finish(ops,true,false);
+        CHECK(!probe.usable()&&!probe.proposed&&ops.empty());
+        probe.begin(false,true,ops,state,false);
+        probe.beforeDraw(scene,ops.size());
+        ops.push_back(2);
+        probe.beforeDraw(ui,ops.size());
+        CHECK(probe.proposed&&probe.usable());
+        CHECK(probe.event==nlvk::WorldBoundary::Event::ClassUI);
+        probe.beforeDraw(scene,ops.size());
+        CHECK(probe.event==nlvk::WorldBoundary::Event::LaterScene);
+        auto sky=scene;sky.cls=C::FixedFunction;sky.minDepth=sky.maxDepth=1;
+        probe.beforeDraw(sky,ops.size());
+        CHECK(probe.event==nlvk::WorldBoundary::Event::LaterSky);
+        probe.finish(ops,true,false);
+        CHECK(probe.uncertain&&!probe.usable()&&!probe.end);
+        probe.begin(false,true,ops,state,false);
+        probe.beforeDraw(scene,ops.size()); // the client draw was skipped instead of journalled
+        probe.beforeDraw(ui,ops.size());
+        probe.finish(ops,true,false);
+        CHECK(probe.uncertain&&!probe.usable()&&!probe.end);
+        // Intentionally skipped draws (e.g. hidden blob decals) must not trigger JournalGap.
+        probe.begin(true,true,ops,state,false);
+        probe.beforeDraw(scene,ops.size());
+        probe.skipDraw(ops.size());
+        probe.beforeDraw(ui,ops.size());
+        CHECK(probe.atUI(ops.size())&&!probe.uncertain&&probe.worldDraws==0);
+        probe.begin(true,true,ops,state,false);
+        probe.beforeDraw(scene,ops.size());
+        ops.push_back(2);
+        probe.beforeDraw(scene,ops.size());
+        probe.skipDraw(ops.size());
+        probe.beforeDraw(ui,ops.size());
+        CHECK(probe.atUI(ops.size())&&!probe.uncertain&&probe.worldDraws==1);
+        // An earlier unrecorded draw still stays a JournalGap even if the next draw is skipped.
+        probe.begin(true,true,ops,state,false);
+        probe.beforeDraw(scene,ops.size());
+        probe.beforeDraw(scene,ops.size());
+        probe.skipDraw(ops.size());
+        CHECK(probe.uncertain&&probe.event==nlvk::WorldBoundary::Event::JournalGap);
+        probe.begin(true,false,ops,state,false);
+        probe.beforeDraw(ui,ops.size());
+        probe.finish(ops,true,false);
+        CHECK(!probe.usable()&&!probe.end);
+        ops=state;
+        probe.begin(true,true,ops,state,true);
+        auto unknown=ui;unknown.resolved=false;
+        probe.beforeDraw(unknown,ops.size());
+        CHECK(probe.event==nlvk::WorldBoundary::Event::MissedUI);
+        probe.finish(ops,true,true);
+        CHECK(!probe.usable()&&!probe.proposed&&ops==state);
+    }
+    {
+        using C=nlvk::DrawClass;
+        nlvk::WorldBoundary probe;
+        std::vector<int> ops,state{1};
+        const VkViewport full{0,0,1280,720,0,1};
+        VkPipelineViewportStateCreateInfo vp{};
+        vp.viewportCount=1;vp.pViewports=&full;
+        VkPipelineDepthStencilStateCreateInfo ds{};
+        VkGraphicsPipelineCreateInfo info{};
+        info.pViewportState=&vp;info.pDepthStencilState=&ds;
+        constexpr auto bits=nlvk::DepthTest|nlvk::DepthWrite|nlvk::StencilTest;
+        nlvk::BoundaryPipeline fixed{1,2};
+        fixed.capture(info,bits);
+        const VkDynamicState viewport=VK_DYNAMIC_STATE_VIEWPORT;
+        VkPipelineDynamicStateCreateInfo states{};
+        states.dynamicStateCount=1;states.pDynamicStates=&viewport;
+        info.pDynamicState=&states;
+        nlvk::BoundaryPipeline dynamic{0xf79e2d00f771063bull,0xfa615b14d14ee601ull};
+        dynamic.capture(info,0);
+        using Command=nlvk::WorldBoundary::Command;
+        for(unsigned flags=0;flags<8;++flags){
+            nlvk::DynamicDepthValues values;
+            values.valid=bits;values.depthTest=flags&1;values.depthWrite=(flags>>1)&1;values.stencilTest=flags>>2;
+            probe.begin(true,true,ops,state,false);
+            CHECK(!probe.proposed);
+            dynamic.beforeDraw(probe,C::Unknown,values,full,{1280,720},ops.size(),Command::IndexedCount);
+            CHECK(probe.proposed==(flags==0));
+            CHECK(probe.event==(flags?nlvk::WorldBoundary::Event::RejectedPair:nlvk::WorldBoundary::Event::ShaderPair));
+            probe.begin(true,true,ops,state,false);
+            fixed.beforeDraw(probe,C::UI,values,{}, {1280,720},ops.size());
+            CHECK(probe.proposed);
+        }
+        probe.begin(true,true,ops,state,false);
+        dynamic.beforeDraw(probe,C::UI,{},full,{1280,720},ops.size());
+        CHECK(probe.uncertain&&!probe.proposed);
+        nlvk::DynamicDepthValues off;off.valid=bits;
+        probe.begin(true,true,ops,state,false);
+        dynamic.beforeDraw(probe,C::Unknown,off,full,{1920,1080},ops.size(),Command::IndexedCount);
+        CHECK(!probe.proposed);
+        // Combat capture 4740. A screen draw precedes the usual indirect UI batch.
+        const VkViewport shifted{.4921875f,.4921875f,2560,1440,0,1};
+        auto world=shifted;world.maxDepth=.94f;
+        auto building=dynamic;building.vertex=1;building.pixel=2;
+        auto combat=dynamic;combat.vertex=0xe120ca3e3ec4864aull;combat.pixel=0xdc13e2c02ff42debull;
+        auto on=off;on.depthTest=on.depthWrite=VK_TRUE;
+        probe.begin(false,true,ops,state,false);
+        building.beforeDraw(probe,C::Wmo,on,world,{2560,1440},ops.size());
+        CHECK(probe.world);
+        ops.push_back(2);
+        combat.beforeDraw(probe,C::FixedFunction,off,shifted,{2560,1440},ops.size(),Command::Indexed);
+        CHECK(probe.atUI(ops.size()));
+        ops.push_back(3);
+        dynamic.beforeDraw(probe,C::FixedFunction,off,shifted,{2560,1440},ops.size(),Command::IndexedCount);
+        CHECK(probe.end==2&&probe.usable());
+        auto sky=shifted;sky.minDepth=.9990234375f;
+        building.beforeDraw(probe,C::FixedFunction,on,sky,{2560,1440},ops.size());
+        CHECK(probe.uncertain&&probe.event==nlvk::WorldBoundary::Event::LaterSky);
+        // Empty secondary-contents pass (0 executes, e.g. camera inside a building) between two
+        // inline world passes must not suppress pending world effects as an unverified inline pass.
+        CHECK(!nlvk::suppressUnverifiedInlinePass(true,0,true,false,false,false));
+        CHECK(!nlvk::suppressUnverifiedInlinePass(true,4,true,false,false,false));
+        // Unverified / uncertain / proposed inline passes still suppress.
+        CHECK(nlvk::suppressUnverifiedInlinePass(false,0,true,false,false,false));
+        CHECK(nlvk::suppressUnverifiedInlinePass(false,0,true,true,true,false));
+        CHECK(nlvk::suppressUnverifiedInlinePass(false,0,true,true,false,true));
+        // Verified inline world pass and unrelated non-world inline pass do not suppress.
+        CHECK(!nlvk::suppressUnverifiedInlinePass(false,0,true,true,false,false));
+        CHECK(!nlvk::suppressUnverifiedInlinePass(false,0,false,false,false,false));
+        probe.begin(true,true,ops,state,false);
+        dynamic.beforeDraw(probe,C::FixedFunction,off,shifted,{2560,1440},ops.size(),Command::Indexed);
+        CHECK(!probe.proposed&&probe.uncertain);
+        dynamic.beforeDraw(probe,C::FixedFunction,off,shifted,{2560,1440},ops.size(),Command::IndexedCount);
+        CHECK(!probe.atUI(ops.size()));
+        probe.begin(true,true,ops,state,false);
+        auto partial=shifted;partial.x=1;
+        dynamic.beforeDraw(probe,C::FixedFunction,off,partial,{2560,1440},ops.size(),Command::IndexedCount);
+        CHECK(!probe.proposed);
+        dynamic.beforeDraw(probe,C::FixedFunction,off,shifted,{2560,1440},ops.size(),Command::IndexedCount);
+        CHECK(probe.atUI(ops.size()));
+    }
+    {
+        // SPIR-V OpDecorate DescriptorSet extraction: UI shaders bind sets 0, 2, 3 and omit unused set 1.
+        const uint32_t spv[]={
+            0x07230203u,0x00010000u,0u,10u,0u,
+            (4u<<16)|71u, 1u, 34u, 0u, // OpDecorate %1 DescriptorSet 0
+            (4u<<16)|71u, 2u, 34u, 2u, // OpDecorate %2 DescriptorSet 2
+            (4u<<16)|71u, 3u, 34u, 3u, // OpDecorate %3 DescriptorSet 3
+            (4u<<16)|71u, 4u, 33u, 1u, // OpDecorate %4 Binding 1 (not DescriptorSet)
+        };
+        CHECK(nlvk::spirvDescriptorSets(spv,std::size(spv))==0b1101u);
+        const uint32_t emptySpv[]={0x07230203u,0x00010000u,0u,1u,0u};
+        CHECK(nlvk::spirvDescriptorSets(emptySpv,std::size(emptySpv))==0u);
+        const uint32_t badSpv[]={0u,0u,0u,0u,0u};
+        CHECK(nlvk::spirvDescriptorSets(badSpv,std::size(badSpv))==~0u);
+    }
+    {
+        // Verified glow downsample blit flushes once and closes the frame against later triggers.
+        nlvk::FrameWorldPasses f;
+        CHECK(f.end(cb,true,true,true,3,0)==A::Defer);
+        CHECK(f.glow(cb)==A::Flush);
+        CHECK(f.closed(cb));
+        CHECK(f.glow(cb)==A::None&&f.ui(cb)==A::None&&f.transfer(cb)==A::None);
+        nlvk::FrameWorldPasses rejected;
+        CHECK(rejected.end(cb,true,true,true,3,0)==A::Defer);
+        rejected.reject(cb);
+        CHECK(rejected.glow(cb)==A::None);
+        CHECK(nlvk::isGlowDownsampleBlit(2560,1440,640,360,true,0,0,2560,1440,0,0,640,360));
+        CHECK(nlvk::isGlowDownsampleBlit(2560,1440,2560,1440,true,0,0,2560,1440,0,0,2560,1440));
+        CHECK(!nlvk::isGlowDownsampleBlit(2560,1440,3840,2160,true,0,0,2560,1440,0,0,3840,2160));
+        CHECK(!nlvk::isGlowDownsampleBlit(2560,1440,640,360,false,0,0,2560,1440,0,0,640,360));
+        CHECK(!nlvk::isGlowDownsampleBlit(2560,1440,640,360,true,0,0,1280,720,0,0,640,360));
+    }
+    {
+        // Login/menu UI boundary detection (prevents fog/haze painting over login UI when ffxGlow=0).
+        using C=nlvk::DrawClass;
+        nlvk::WorldBoundary::Draw d{};
+        d.cls=C::FixedFunction;d.vertex=0xe120ca3e3ec4864aull;d.pixel=0xdc13e2c02ff42debull;
+        d.minDepth=0;d.maxDepth=1;d.fullViewport=true;d.resolved=true;
+        CHECK(nlvk::WorldBoundary::isMenuUiDraw(d));
+        d.vertex=0xf79e2d00f771063bull;d.pixel=0xfa615b14d14ee601ull;
+        CHECK(nlvk::WorldBoundary::isMenuUiDraw(d));
+        auto uiClass=d;uiClass.cls=C::UI;uiClass.vertex=1;uiClass.pixel=2;
+        CHECK(nlvk::WorldBoundary::isMenuUiDraw(uiClass));
+        auto model=d;model.cls=C::Model;model.depthTest=true;
+        CHECK(!nlvk::WorldBoundary::isMenuUiDraw(model));
+        auto partial=d;partial.fullViewport=false;
+        CHECK(!nlvk::WorldBoundary::isMenuUiDraw(partial));
+        auto worldDepth=d;worldDepth.maxDepth=.94f;
+        CHECK(!nlvk::WorldBoundary::isMenuUiDraw(worldDepth));
+    }
     // Captures 2-4 (layout A): 750 inline (terrain) > 2d0 secondaries > 2d0 secondaries (models, sky) > 2d0 inline world
     // tail (models, particles) > barrier to transfer + blit > glow passes on other framebuffers > 2d0 inline (glow
-    // composite + UI) > the swapchain pass. Returns the effects runs (Flush, Reinject) of one frame.
+    // composite + UI) > the swapchain pass. Count effect runs in one frame.
     const auto layoutA=[&](nlvk::FrameWorldPasses& f,unsigned& runs){
         runs=0;
-        const auto count=[&](A a){if(a==A::Flush||a==A::Reinject)++runs;return a;};
-        count(f.begin(cb,true,true));count(f.end(cb,true,true,true,3,0));
-        count(f.begin(cb,true,false));count(f.end(cb,true,true,false,0,0));
-        count(f.begin(cb,true,false));count(f.end(cb,true,true,false,0,2));
-        const A tailBegin=count(f.begin(cb,true,true));
+        const auto count=[&](A a){if(a==A::Flush)++runs;return a;};
+        count(f.begin(cb,true));count(f.end(cb,true,true,true,3,0));
+        count(f.begin(cb,true));count(f.end(cb,true,true,false,0,0));
+        count(f.begin(cb,true));count(f.end(cb,true,true,false,0,2));
+        const A tailBegin=count(f.begin(cb,true));
         const A tailEnd=count(f.end(cb,true,false,true,90,0));
         count(f.transfer(cb));
-        count(f.begin(cb,false,true));count(f.end(cb,false,false,true,0,0));
-        count(f.begin(cb,true,true));count(f.end(cb,true,false,true,0,0));     // the UI pass: after the flush
-        count(f.begin(cb,false,true));count(f.end(cb,false,false,true,0,0));
+        count(f.begin(cb,false));count(f.end(cb,false,false,true,0,0));
+        count(f.begin(cb,true));count(f.end(cb,true,false,true,0,0));     // the UI pass: after the flush
+        count(f.begin(cb,false));count(f.end(cb,false,false,true,0,0));
         count(f.finish(cb));
         return std::make_pair(tailBegin,tailEnd);
     };
@@ -331,99 +612,145 @@ static void frameWorldPasses(){
         nlvk::FrameWorldPasses f;
         unsigned runs;
         auto tail=layoutA(f,runs);
-        CHECK(tail.first==A::Flush);CHECK(tail.second==A::None);CHECK(runs==1);   // first frame: the tail is not known yet
+        CHECK(tail.first==A::None);CHECK(tail.second==A::Defer);CHECK(runs==0);
         tail=layoutA(f,runs);
-        CHECK(tail.first==A::None);CHECK(tail.second==A::Defer);CHECK(runs==1);   // then held: the flush is at the barrier
-        layoutA(f,runs);CHECK(runs==1);
+        CHECK(tail.first==A::None);CHECK(tail.second==A::Defer);CHECK(runs==0);
+        layoutA(f,runs);CHECK(runs==0);
     }
     {   // Layout B: 750 inline (not world) > 2d0 secondaries > the world tail inline with models and sky > barrier > UI.
-        // The first frame flushes before the tail and runs the effects again at its end; then the tail is held.
+        // Neither the old first-frame double run nor a late transfer is safe.
         nlvk::FrameWorldPasses f;
         for(int frame=0;frame<3;++frame){
             unsigned runs=0;
-            const auto count=[&](A a){if(a==A::Flush||a==A::Reinject)++runs;return a;};
-            count(f.begin(cb,true,true));count(f.end(cb,true,false,true,0,0));
-            count(f.begin(cb,true,false));CHECK(f.end(cb,true,true,false,0,0)==A::Defer);
-            const A b=count(f.begin(cb,true,true));
+            const auto count=[&](A a){if(a==A::Flush)++runs;return a;};
+            count(f.begin(cb,true));count(f.end(cb,true,false,true,0,0));
+            count(f.begin(cb,true));CHECK(f.end(cb,true,true,false,0,0)==A::Defer);
+            const A b=count(f.begin(cb,true));
             const A e=count(f.end(cb,true,false,true,40,2));
             count(f.transfer(cb));
-            count(f.begin(cb,true,true));count(f.end(cb,true,false,true,0,0));
+            count(f.begin(cb,true));count(f.end(cb,true,false,true,0,0));
             count(f.finish(cb));
-            if(!frame){CHECK(b==A::Flush);CHECK(e==A::Reinject);CHECK(runs==2);}
-            else{CHECK(b==A::None);CHECK(e==A::Defer);CHECK(runs==1);}
+            CHECK(b==A::None);CHECK(e==A::Defer);CHECK(runs==0);
         }
     }
-    {   // Without the client's glow (no scene copy): the inline pass after the world passes is the UI, which draws no
-        // scene. It is flushed before, every frame.
+    {   // An empty overlay pass is not a confirmed UI draw.
         nlvk::FrameWorldPasses f;
         for(int frame=0;frame<3;++frame){
-            f.begin(cb,true,false);f.end(cb,true,true,false,0,2);
-            CHECK(f.begin(cb,true,true)==A::Flush);
+            f.begin(cb,true);f.end(cb,true,true,false,0,2);
+            CHECK(f.begin(cb,true)==A::None);
             CHECK(f.end(cb,true,false,true,0,0)==A::None);
-            CHECK(f.begin(cb,false,true)==A::None);
+            CHECK(f.begin(cb,false)==A::None);
             CHECK(f.finish(cb)==A::None);
         }
     }
-    {   // A held inline pass that turns out to draw no scene (the layout changed): the effects go in after it, this frame
-        // only; the next frame flushes before it again.
+    {   // Changing the previous layout cannot authorize a flush.
         nlvk::FrameWorldPasses f;
-        f.begin(cb,true,false);f.end(cb,true,true,false,0,0);
-        f.begin(cb,true,true);f.end(cb,true,false,true,50,0);f.finish(cb);       // learns the inline tail
-        f.begin(cb,true,false);f.end(cb,true,true,false,0,0);
-        CHECK(f.begin(cb,true,true)==A::None);
-        CHECK(f.end(cb,true,false,true,0,0)==A::Flush);
+        f.begin(cb,true);f.end(cb,true,true,false,0,0);
+        f.begin(cb,true);f.end(cb,true,false,true,50,0);f.finish(cb);       // previous frame ended without a UI draw
+        f.begin(cb,true);f.end(cb,true,true,false,0,0);
+        CHECK(f.begin(cb,true)==A::None);
+        CHECK(f.end(cb,true,false,true,0,0)==A::None);
         CHECK(f.finish(cb)==A::None);
-        f.begin(cb,true,false);f.end(cb,true,true,false,0,0);
-        CHECK(f.begin(cb,true,true)==A::Flush);
+        f.begin(cb,true);f.end(cb,true,true,false,0,0);
+        CHECK(f.begin(cb,true)==A::None);
     }
-    {   // The world tail (models, sky) followed directly by the UI pass, without the client's scene copy between them. Each
-        // inline pass keeps its own prediction: the tail is held and the UI is flushed before, every frame after the first.
+    {   // A verified UI draw after the inline tail, on cold start and repeats.
         nlvk::FrameWorldPasses f;
         for(int frame=0;frame<6;++frame){
             unsigned runs=0;
-            const auto count=[&](A a){if(a==A::Flush||a==A::Reinject)++runs;return a;};
-            count(f.begin(cb,true,false));count(f.end(cb,true,true,false,3,0));
-            const A tailBegin=count(f.begin(cb,true,true)),tailEnd=count(f.end(cb,true,false,true,40,2));
-            const A uiBegin=count(f.begin(cb,true,true)),uiEnd=count(f.end(cb,true,false,true,0,0));
+            const auto count=[&](A a){if(a==A::Flush)++runs;return a;};
+            count(f.begin(cb,true));count(f.end(cb,true,true,false,3,0));
+            const A tailBegin=count(f.begin(cb,true)),tailEnd=count(f.end(cb,true,false,true,40,2));
+            const A uiBegin=count(f.begin(cb,true));
+            CHECK(count(f.ui(cb))==A::Flush);
+            CHECK(count(f.ui(cb))==A::None);
+            const A uiEnd=count(f.end(cb,true,false,true,0,0));
             count(f.finish(cb));
-            if(!frame)continue;
             CHECK(tailBegin==A::None);CHECK(tailEnd==A::Defer);
-            CHECK(uiBegin==A::Flush);CHECK(uiEnd==A::None);
+            CHECK(uiBegin==A::None);CHECK(uiEnd==A::None);
             CHECK(runs==1);
         }
     }
     {   // Layout C: 750 inline with models and sky > barrier to transfer + blit > small passes on other framebuffers >
         // 2d0 inline on the world framebuffer (glow composite + UI) > the swapchain pass.
         nlvk::FrameWorldPasses f;
-        CHECK(f.begin(cb,true,true)==A::None);CHECK(f.end(cb,true,true,true,80,2)==A::Defer);
-        CHECK(f.transfer(cb)==A::Flush);
+        CHECK(f.begin(cb,true)==A::None);CHECK(f.end(cb,true,true,true,80,2)==A::Defer);
+        CHECK(f.transfer(cb)==A::None);
         CHECK(f.transfer(cb)==A::None);                             // the blit after it: nothing pending
-        CHECK(f.begin(cb,false,true)==A::None);CHECK(f.end(cb,false,false,true,0,0)==A::None);
-        CHECK(f.begin(cb,true,true)==A::None);
-        CHECK(f.end(cb,true,true,true,0,0)==A::None);               // a learned pair, but inline after the flush: not world
-        CHECK(f.begin(cb,false,true)==A::None);CHECK(f.end(cb,false,false,true,0,0)==A::None);
+        CHECK(f.begin(cb,false)==A::None);CHECK(f.end(cb,false,false,true,0,0)==A::None);
+        CHECK(f.begin(cb,true)==A::None);
+        CHECK(f.end(cb,true,true,true,0,0)==A::None);               // the transfer already suppressed the recording
+        CHECK(f.begin(cb,false)==A::None);CHECK(f.end(cb,false,false,true,0,0)==A::None);
         CHECK(f.finish(cb)==A::None);
     }
-    {   // Without that barrier, the next pass on another framebuffer flushes.
+    {   // An unrelated pass cannot trigger effects.
         nlvk::FrameWorldPasses f;
-        f.begin(cb,true,true);f.end(cb,true,true,true,80,2);
-        CHECK(f.begin(cb,false,true)==A::Flush);
+        f.begin(cb,true);f.end(cb,true,true,true,80,2);
+        CHECK(f.begin(cb,false)==A::None);
     }
-    {   // A frame without an overlay flushes at the end of its primary, once.
+    {   // A world-only frame ends without injecting.
         nlvk::FrameWorldPasses f;
-        f.begin(cb,true,false);f.end(cb,true,true,false,0,0);
-        CHECK(f.finish(cb)==A::Flush);CHECK(f.finish(cb)==A::None);
+        f.begin(cb,true);f.end(cb,true,true,false,0,0);
+        CHECK(f.finish(cb)==A::None);CHECK(f.finish(cb)==A::None);
     }
     {   // Primaries are independent, and a primary recorded again starts clean.
         nlvk::FrameWorldPasses f;
-        f.begin(1,true,false);f.end(1,true,true,false,0,0);
-        CHECK(f.begin(2,false,true)==A::None);                      // another primary's pass does not flush the first
+        f.begin(1,true);f.end(1,true,true,false,0,0);
+        CHECK(f.begin(2,false)==A::None);                      // another primary's pass does not flush the first
         CHECK(f.transfer(2)==A::None);
         f.forget(1);CHECK(f.finish(1)==A::None);                    // reset or begun again: its pending passes are gone
-        f.begin(cb,true,false);f.end(cb,true,true,false,0,0);CHECK(f.begin(cb,true,true)==A::Flush);
+        f.begin(cb,true);f.end(cb,true,true,false,0,0);CHECK(f.begin(cb,true)==A::None);
         f.forget(cb);
-        CHECK(f.begin(cb,true,true)==A::None);
+        CHECK(f.begin(cb,true)==A::None);
         CHECK(f.end(cb,true,true,true,80,2)==A::Defer);             // the next frame's clearing pass is world again
+    }
+    {   // Unverified transfers (depth read, colour write, intermediate or glow copy)
+        // and unsafe restarts suppress every late trigger until a fresh recording.
+        nlvk::FrameWorldPasses f;
+        for(bool glow:{false,true,false,true,false}){
+            CHECK(f.end(cb,true,true,false,3,0)==A::Defer);
+            if(glow)CHECK(f.transfer(cb)==A::None);
+            CHECK(f.ui(cb)==(glow?A::None:A::Flush));
+            CHECK(f.ui(cb)==A::None);
+            CHECK(f.begin(cb,false)==A::None);
+            CHECK(f.end(cb,true,true,true,4,1)==A::None);
+            CHECK(f.transfer(cb)==A::None);
+            CHECK(f.finish(cb)==A::None);
+        }
+        for(bool reset:{true,false}){
+            f.end(cb,true,true,false,0,0);
+            f.reject(cb);
+            CHECK(f.ui(cb)==A::None);
+            CHECK(f.transfer(cb)==A::None);
+            CHECK(f.begin(cb,false)==A::None);
+            CHECK(f.end(cb,true,true,true,2,1)==A::None);
+            if(reset)f.forget(cb);
+            else CHECK(f.finish(cb)==A::None);
+            CHECK(f.end(cb,true,true,true,1,0)==A::Defer);
+            CHECK(f.ui(cb)==A::Flush);
+            f.forget(cb);
+        }
+    }
+    {
+        nlvk::FrameWorldPasses f;
+        CHECK(f.claim(10,cb));
+        CHECK(f.claim(10,cb));
+        CHECK(!f.claim(10,cb+1)); // World commands split across primaries.
+        CHECK(f.ui(cb)==A::None&&f.ui(cb+1)==A::None);
+        f.finish(cb);f.finish(cb+1);
+        CHECK(f.claim(11,cb+1));
+        CHECK(f.ui(cb+1)==A::Flush);
+        f.finish(cb+1);
+        CHECK(!f.claim(11,cb));
+        f.finish(cb);
+        f.forget(cb+1);
+        CHECK(f.claim(12,cb,42));
+        f.destroyed(42);
+        CHECK(f.claim(12,cb+1));
+        f.forget(cb+1);
+        CHECK(f.claim(12,cb));
+        f.forget(cb);
+        CHECK(f.claim(12,cb+1)); // An abandoned recording owns nothing.
     }
     // The scene classes: what makes an inline pass on the world framebuffer part of the world rather than an overlay.
     CHECK(nlvk::sceneDrawClass(nlvk::DrawClass::Model));CHECK(nlvk::sceneDrawClass(nlvk::DrawClass::Wmo));
@@ -432,7 +759,7 @@ static void frameWorldPasses(){
     CHECK(!nlvk::sceneDrawClass(nlvk::DrawClass::PostFx));CHECK(!nlvk::sceneDrawClass(nlvk::DrawClass::UI));
     CHECK(!nlvk::sceneDrawClass(nlvk::DrawClass::FixedFunction));CHECK(!nlvk::sceneDrawClass(nlvk::DrawClass::Unknown));
     // The client moves the world colour 5->2 and back before every Begin on the world framebuffer, also between two
-    // world passes: that must not flush. Moving it to a transfer layout (its scene copy) does.
+    // world passes. Only leaving the attachment layouts invalidates pending work.
     CHECK(!nlvk::leavesWorldLayout(2,5));CHECK(!nlvk::leavesWorldLayout(5,5));CHECK(!nlvk::leavesWorldLayout(3,3));
     CHECK(nlvk::leavesWorldLayout(6,5));CHECK(nlvk::leavesWorldLayout(7,5));CHECK(nlvk::leavesWorldLayout(1,5));
 }
@@ -2089,6 +2416,37 @@ static void panelLogic(){
     CHECK(nextDebugView(-3)==0&&nextDebugView(DebugViews+5)==0);
     int view=0;for(int i=0;i<DebugViews+1;++i)view=nextDebugView(view);
     CHECK(view==0);                        // a full cycle returns to the start
+    {
+        NorthlightLocalLights::Light lights[7]{};
+        lights[0].kind=1;lights[0].flags=NorthlightLocalLights::Baked;
+        lights[1].kind=2;lights[1].flags=0;
+        lights[2].kind=3;lights[2].flags=NorthlightLocalLights::CastShadow|NorthlightLocalLights::NightOnly;
+        lights[3].kind=3;lights[3].flags=NorthlightLocalLights::FirePulse;
+        lights[4].kind=2;lights[4].flags=NorthlightLocalLights::CastShadow|NorthlightLocalLights::Attached;
+        lights[5].kind=2;lights[5].flags=NorthlightLocalLights::NativeSceneEmitter;
+        lights[6].kind=2;lights[6].flags=NorthlightLocalLights::Flash;
+        const auto b=classifyActiveLights(lights,7);
+        CHECK(b.total==7&&b.world==1&&b.m2==1&&b.authored==2&&b.attached==1&&b.particle==1&&b.flash==1);
+        CHECK(b.nightOnly==1&&b.pulsing==1&&b.moonwell==0);
+        const auto empty=classifyActiveLights(nullptr,0);
+        CHECK(empty.total==0&&empty.world==0&&empty.m2==0&&empty.authored==0&&empty.attached==0&&empty.particle==0&&empty.flash==0);
+    }
+    {
+        NorthlightLocalLights::Light all[6]{};
+        all[0].kind=1;all[0].flags=NorthlightLocalLights::CastShadow;
+        all[1].kind=2;all[1].flags=NorthlightLocalLights::CastShadow;
+        all[2].kind=3;all[2].flags=NorthlightLocalLights::CastShadow;
+        all[3].kind=2;all[3].flags=NorthlightLocalLights::CastShadow|NorthlightLocalLights::Attached;
+        all[4].kind=1;all[4].flags=NorthlightLocalLights::CastShadow;
+        all[5].kind=1;all[5].flags=0;   // non-shadow light
+        NorthlightLocalLights::Light active[4]={all[0],all[1],all[2],all[3]};
+        const auto s=classifyActiveShadows(true,false,true,true,active,4,all,6,8);
+        CHECK(s.active==5&&s.total==7&&s.sun==1&&s.moon==0);
+        CHECK(s.pointActive==4&&s.pointTotal==5&&s.pointLimit==8);
+        CHECK(s.pointWorld==1&&s.pointM2==1&&s.pointAuthored==1&&s.pointAttached==1);
+        const auto empty=classifyActiveShadows(false,false,false,false,nullptr,0,nullptr,0,0);
+        CHECK(empty.active==0&&empty.total==0&&empty.sun==0&&empty.moon==0&&empty.pointActive==0&&empty.pointTotal==0);
+    }
     CHECK(panelWanted(true,true));
     CHECK(!panelWanted(false,true));       // [Renderer] SettingsOverlay=0: no panel
     CHECK(!panelWanted(true,false));
@@ -2962,11 +3320,10 @@ static void skyTextures(){
     CHECK(classifyUpload(0xa32ce8387f6b0f1eull,I::DXT1,32,32).tag==Tag::SkyLightning);
     CHECK(classifyUpload(0xf4227e1c77fc5837ull,I::DXT5,128,128).tag==Tag::None);
 
-    // 1-frame warm-up billboard suppression gate.
-    CHECK(!canSuppressBillboard(0,1,true));   // frame 1 warm-up: never suppress
-    CHECK(canSuppressBillboard(1,2,true));    // frame 2 after frame 1 completed: suppress
-    CHECK(!canSuppressBillboard(1,3,true));   // skipped frame 2: fail-closed
-    CHECK(!canSuppressBillboard(1,2,false));  // CelestialEffects off: never suppress
+    using SkyRole = NorthlightSkyComposition::Role;
+    for (int art : {0, 1, 2}) CHECK(nativeCelestial(art, SkyRole::Unknown));
+    CHECK(nativeCelestial(-1, SkyRole::Celestial));
+    CHECK(!nativeCelestial(-1, SkyRole::Background));
 
     // A draw's sky image: the first tagged image wins, but a stock sun/moon billboard outranks every other image the draw
     // sees (a star or cloud texture left in an earlier-bound set must not hide the moon in its per-draw record).

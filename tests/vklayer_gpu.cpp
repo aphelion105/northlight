@@ -80,13 +80,13 @@ VkCullModeFlags actorCull(){
     const char* side=std::getenv("NORTHLIGHT_TEST_ACTOR_CULL");
     return !side?VK_CULL_MODE_NONE:std::strcmp(side,"front")?VK_CULL_MODE_BACK_BIT:VK_CULL_MODE_FRONT_BIT;
 }
-void setFixtureDepth(VkCommandBuffer cb,VkBool32 write,VkCompareOp compare=VK_COMPARE_OP_LESS,VkBool32 test=VK_TRUE){
+void setFixtureDepth(VkCommandBuffer cb,VkBool32 write,VkCompareOp compare=VK_COMPARE_OP_LESS,VkBool32 test=VK_TRUE,bool dynamicTopology=true){
     if(!dynamicDepthFixture())return;
     const float constants[4]={};
     vkCmdSetDepthBias(cb,0,0,0);
     vkCmdSetBlendConstants(cb,constants);
     vkCmdSetCullModeEXT(cb,VK_CULL_MODE_NONE);
-    if(!menuGeometryFixture())vkCmdSetPrimitiveTopologyEXT(cb,VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP);
+    if(dynamicTopology)vkCmdSetPrimitiveTopologyEXT(cb,VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP);
     vkCmdSetDepthTestEnableEXT(cb,test);
     vkCmdSetDepthWriteEnableEXT(cb,write);
     vkCmdSetDepthCompareOpEXT(cb,compare);
@@ -363,7 +363,7 @@ bool indirectActorFixture(){
 }
 
 int render(VkDevice device,uint32_t family,const char* output,const char* shaderDir,bool colorOnly,bool submit=true,uint32_t queueIndex=0,
-           bool skipSpellResume=false){
+           bool skipSpellResume=false,uint32_t W=::W){
     const char* hdrReference=std::getenv("NORTHLIGHT_TEST_HDR_PRESENTATION");
     const bool frostWarmup=std::getenv("NORTHLIGHT_TEST_FROST_WARMUP")!=nullptr;
     const char* waterScene=std::getenv("NORTHLIGHT_TEST_WATER_SCENE");
@@ -429,11 +429,18 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     if(const char* cases=std::getenv("NORTHLIGHT_TEST_NATIVE_WATER_VISIBILITY"))
         return nativeWaterVisibility(device,queue,family,image,shaderDir,cases,output);
     VkDeviceMemory colorMemory,depthMemory;
+    const char* restart=std::getenv("NORTHLIGHT_TEST_RESTART");
+    const auto scenario=[&](const char* name){return restart&&!std::strcmp(restart,name);};
+    const bool stateRestart=scenario("state");
+    const bool discard=restart&&!std::strncmp(restart,"discard-",8);
+    const auto depthFormat=discard?VK_FORMAT_D24_UNORM_S8_UINT:VK_FORMAT_D32_SFLOAT_S8_UINT;
+    const bool checkContents=scenario("discard-alpha")||scenario("discard-clear")||scenario("discard-load")||scenario("color")||scenario("depth")||scenario("bias");
+    const bool readStencil=checkContents||std::getenv("NORTHLIGHT_TEST_RECEIVER_MARKS");
     VkImage color,depth;VkImageView colorView,depthView;
     if(!image(VK_FORMAT_B8G8R8A8_UNORM,VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
               VK_IMAGE_ASPECT_COLOR_BIT,color,colorView,colorMemory))FAIL("colour target");
-    if(!image(VK_FORMAT_D32_SFLOAT_S8_UINT,VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT|VK_IMAGE_USAGE_SAMPLED_BIT|
-              (std::getenv("NORTHLIGHT_TEST_RECEIVER_MARKS")?VK_IMAGE_USAGE_TRANSFER_SRC_BIT:0),
+    if(!image(depthFormat,VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT|VK_IMAGE_USAGE_SAMPLED_BIT|
+              (readStencil?VK_IMAGE_USAGE_TRANSFER_SRC_BIT:0),
               VK_IMAGE_ASPECT_DEPTH_BIT|VK_IMAGE_ASPECT_STENCIL_BIT,depth,depthView,depthMemory))FAIL("depth target");
     StockHdrFixture hdr;
     if(hdrReference&&(!shaderDir||hdr.create(device,shaderDir,colorView,image,hdrReference)))
@@ -445,8 +452,13 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     att[0].loadOp=VK_ATTACHMENT_LOAD_OP_CLEAR;att[0].storeOp=VK_ATTACHMENT_STORE_OP_STORE;
     att[0].stencilLoadOp=VK_ATTACHMENT_LOAD_OP_DONT_CARE;att[0].stencilStoreOp=VK_ATTACHMENT_STORE_OP_DONT_CARE;
     att[0].initialLayout=VK_IMAGE_LAYOUT_UNDEFINED;att[0].finalLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-    att[1]=att[0];att[1].format=VK_FORMAT_D32_SFLOAT_S8_UINT;att[1].stencilLoadOp=VK_ATTACHMENT_LOAD_OP_CLEAR;
+    att[1]=att[0];att[1].format=depthFormat;att[1].stencilLoadOp=VK_ATTACHMENT_LOAD_OP_CLEAR;
     att[1].stencilStoreOp=VK_ATTACHMENT_STORE_OP_STORE;att[1].finalLayout=VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+    const bool waterDiscard=waterScene&&std::strstr(waterScene,"discard");
+    if(discard||waterDiscard){
+        att[1].stencilLoadOp=scenario("discard-initial")?VK_ATTACHMENT_LOAD_OP_CLEAR:VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+        att[1].stencilStoreOp=VK_ATTACHMENT_STORE_OP_DONT_CARE;
+    }
     // NORTHLIGHT_TEST_RECEIVER_FIXTURE: a world pass the receiver marks must refuse (store-dont-care, load-dont-care), or a client
     // pipeline that writes stencil bit 0x10 (writer, below).
     const char* receiverFixture=std::getenv("NORTHLIGHT_TEST_RECEIVER_FIXTURE");
@@ -458,6 +470,11 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     sub.pipelineBindPoint=VK_PIPELINE_BIND_POINT_GRAPHICS;sub.colorAttachmentCount=1;sub.pColorAttachments=&colorRef;sub.pDepthStencilAttachment=colorOnly?nullptr:&depthRef;
     VkRenderPassCreateInfo rpi{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
     rpi.attachmentCount=colorOnly?1:2;rpi.pAttachments=att;rpi.subpassCount=1;rpi.pSubpasses=&sub;
+    // Exact stage and access masks from the client's CLEAR and LOAD passes.
+    const VkSubpassDependency captured[]={
+        {VK_SUBPASS_EXTERNAL,0,8064,1792,7456,1920,0},
+        {0,VK_SUBPASS_EXTERNAL,1792,8064,1280,4000,0}};
+    if(discard){rpi.dependencyCount=2;rpi.pDependencies=captured;}
     VkRenderPass pass;VKCHECK(vkCreateRenderPass(device,&rpi,nullptr,&pass));
     VkRenderPass resumedPass=VK_NULL_HANDLE,inlineOverlayPass=VK_NULL_HANDLE,depthlessPass=VK_NULL_HANDLE;
     const char* curveMode=std::getenv("NORTHLIGHT_TEST_SPELL_FOG_CURVE");
@@ -465,14 +482,23 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     const char* curvePose=std::getenv("NORTHLIGHT_TEST_HAZE_SCENE");
     const bool earlyCurve=(curveMode&&std::atoi(curveMode)>=3)||(useSpellFog&&!std::strcmp(useSpellFog,"1"));
     const bool noCurveResume=skipSpellResume||(curvePose&&!std::strcmp(curvePose,"spell-fog-no-resume"));
-    if((waterScene||earlyCurve)&&!colorOnly&&!missingResume&&!noCurveResume){
+    if((waterScene||earlyCurve||restart||std::getenv("NORTHLIGHT_TEST_MIXED_UI"))&&!colorOnly&&!missingResume&&!noCurveResume&&!scenario("missing")){
         VkAttachmentDescription loaded[2]={att[0],att[1]};
         for(auto& attachment:loaded){
             attachment.loadOp=VK_ATTACHMENT_LOAD_OP_LOAD;
             attachment.initialLayout=attachment.finalLayout;
         }
-        loaded[1].stencilLoadOp=VK_ATTACHMENT_LOAD_OP_LOAD;
+        loaded[1].stencilLoadOp=(discard||waterDiscard)&&!scenario("discard-mismatch")?VK_ATTACHMENT_LOAD_OP_DONT_CARE:VK_ATTACHMENT_LOAD_OP_LOAD;
+        if(scenario("discard-store"))loaded[1].stencilStoreOp=VK_ATTACHMENT_STORE_OP_STORE;
+        if(scenario("color-load"))loaded[0].loadOp=VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+        if(scenario("depth-load"))loaded[1].loadOp=VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+        if(scenario("stencil-load"))loaded[1].stencilLoadOp=VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+        if(scenario("layout"))loaded[0].initialLayout=VK_IMAGE_LAYOUT_GENERAL;
         auto resumed=rpi;
+        VkSubpassDependency dependency{VK_SUBPASS_EXTERNAL,0,VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                                       VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+                                       VK_ACCESS_COLOR_ATTACHMENT_READ_BIT,0};
+        if(scenario("dependency")){resumed.dependencyCount=1;resumed.pDependencies=&dependency;}
         resumed.pAttachments=loaded;
         VKCHECK(vkCreateRenderPass(device,&resumed,nullptr,&resumedPass));
     }
@@ -483,6 +509,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
 
     VkBufferCreateInfo bci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
     bci.size=W*H*4;bci.usage=VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+    if(scenario("conditional"))bci.usage|=VK_BUFFER_USAGE_CONDITIONAL_RENDERING_BIT_EXT;
     VkBuffer readback;VKCHECK(vkCreateBuffer(device,&bci,nullptr,&readback));
     VkMemoryRequirements breq;vkGetBufferMemoryRequirements(device,readback,&breq);
     VkMemoryAllocateInfo bai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
@@ -491,7 +518,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     VkDeviceMemory readbackMemory;VKCHECK(vkAllocateMemory(device,&bai,nullptr,&readbackMemory));
     VKCHECK(vkBindBufferMemory(device,readback,readbackMemory,0));
     // NORTHLIGHT_TEST_RECEIVER_MARKS also reads the world depth-stencil's stencil back (one byte a texel) into <frame>.stencil.
-    VkBufferCreateInfo sci=bci;sci.size=W*H;
+    VkBufferCreateInfo sci=bci;sci.size=W*H*(checkContents?5:1);
     VkBuffer stencilReadback;VKCHECK(vkCreateBuffer(device,&sci,nullptr,&stencilReadback));
     VkMemoryRequirements sreq;vkGetBufferMemoryRequirements(device,stencilReadback,&sreq);
     VkMemoryAllocateInfo sai=bai;sai.allocationSize=sreq.size;sai.memoryTypeIndex=memoryType(sreq.memoryTypeBits,VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
@@ -551,7 +578,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     VkPipelineLayout quadLayout=VK_NULL_HANDLE,shoreLayout=VK_NULL_HANDLE,shoreActorLayout=VK_NULL_HANDLE;
     VkPipeline effectPipe=VK_NULL_HANDLE,liquidPipe=VK_NULL_HANDLE;
     VkPipeline shoreTerrainPipe=VK_NULL_HANDLE,shoreWorldPipe=VK_NULL_HANDLE,shoreWaterPipe=VK_NULL_HANDLE,shoreActorPipe=VK_NULL_HANDLE;
-    VkPipeline staticDepthProbe=VK_NULL_HANDLE,depthlessPipeline=VK_NULL_HANDLE;
+    VkPipeline staticDepthProbe=VK_NULL_HANDLE,depthlessPipeline=VK_NULL_HANDLE,skyProbe=VK_NULL_HANDLE;
     const char* depthlessRestore=std::getenv("NORTHLIGHT_TEST_DYNAMIC_DEPTH_DEPTHLESS");
     VkPipeline overlayPipe=VK_NULL_HANDLE,opaquePipe=VK_NULL_HANDLE,magmaPipe=VK_NULL_HANDLE,namePipe=VK_NULL_HANDLE;
     VkPipeline skyBgPipe=VK_NULL_HANDLE,skyFgPipe=VK_NULL_HANDLE,skyBillPipe=VK_NULL_HANDLE;
@@ -572,7 +599,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     HdrSkyArt emitterArt[2];
     SpellFogConsumerFixture fogConsumer;
     if(waterScene&&!hazePose&&model.create(device,false,true))return 1;
-    if(materialShader&&(!shaderDir||material.create(device,terrainShader!=nullptr)))return 1;
+    if((materialShader||stateRestart)&&(!shaderDir||material.create(device,terrainShader||stateRestart)))return 1;
     BlobDecalData decal;
     if(blobDecal&&decal.create(device,family,material))return 1;
     if(questArt){
@@ -589,10 +616,16 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
         if(!art||emitterArt[0].upload(device,queue,pool,material,art,1,ribbon?32:128,ribbon?16:128))return 1;
         if(ribbon&&(!mask||emitterArt[1].upload(device,queue,pool,material,mask,2,32,16)))return 1;
     }
-    if(shaderDir&&!hdrReference){
+    VkPipeline uiPipe{},terrainProof{};
+    VkPipelineLayout boundaryLayout{};
+    const bool mixedUI=std::getenv("NORTHLIGHT_TEST_MIXED_UI")!=nullptr;
+    const bool boundary=!restart&&!colorOnly&&!hdrReference&&!std::getenv("NORTHLIGHT_TEST_READBACK_ONLY");
+    const char* fixtureShaders=shaderDir?shaderDir:std::getenv("GX_VULKAN_SHADERS");
+    if(!fixtureShaders)fixtureShaders="VulkanShaders";
+    if((shaderDir||boundary)&&!hdrReference){
         VkShaderModule cameraFs=VK_NULL_HANDLE;
         auto module=[&](const char* name,VkShaderModule& m){
-            const std::string path=std::string(shaderDir)+"\\"+name;
+            const std::string path=std::string(fixtureShaders)+"\\"+name;
             FILE* f=std::fopen(path.c_str(),"rb");if(!f)return false;
             std::vector<uint32_t> code;uint32_t word;
             while(std::fread(&word,4,1,f)==1)code.push_back(word);
@@ -610,11 +643,11 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
         const char* terrainVertex=std::getenv("NORTHLIGHT_TEST_TERRAIN_VERTEX");
         const char* vertex=skyEmitter?(std::getenv("NORTHLIGHT_TEST_SKY_UNLISTED")?"hdr-unlisted.vert.spv":"hdr-sky.vert.spv"):terrainShader?(terrainVertex?terrainVertex:"terrain.vert.spv"):materialShader?"wmo.vert.spv":"quad.vert.spv";
         if(!module(vertex,vs)||!module(effect,effectFs)||
-           (!materialShader&&!module(surface?"liquid_surface.frag.spv":"liquid.frag.spv",liquidFs)))FAIL("fixture shaders in %s",shaderDir);
+           (!materialShader&&!module(surface?"liquid_surface.frag.spv":"liquid.frag.spv",liquidFs)))FAIL("fixture shaders in %s",fixtureShaders);
         VkPushConstantRange range{VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof(Quad)};
         VkPipelineLayoutCreateInfo pli{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};pli.pushConstantRangeCount=1;pli.pPushConstantRanges=&range;
-        if(materialShader){
-            range.size=128;
+        if(materialShader||stateRestart){
+            if(materialShader)range.size=128;
             pli.setLayoutCount=4;pli.pSetLayouts=material.layouts;
         }
         VKCHECK(vkCreatePipelineLayout(device,&pli,nullptr,&quadLayout));
@@ -646,8 +679,15 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
         VkPipelineColorBlendAttachmentState blend{VK_TRUE,VK_BLEND_FACTOR_SRC_ALPHA,VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,VK_BLEND_OP_ADD,
                                                   VK_BLEND_FACTOR_SRC_ALPHA,VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,VK_BLEND_OP_ADD,0xf};
         VkPipelineColorBlendStateCreateInfo cbs{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};cbs.attachmentCount=1;cbs.pAttachments=&blend;
-        VkDynamicState dyn[2]={VK_DYNAMIC_STATE_VIEWPORT,VK_DYNAMIC_STATE_SCISSOR};
+        VkDynamicState dyn[]={VK_DYNAMIC_STATE_VIEWPORT,VK_DYNAMIC_STATE_SCISSOR,VK_DYNAMIC_STATE_DEPTH_BIAS};
         VkPipelineDynamicStateCreateInfo dsi{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};dsi.dynamicStateCount=2;dsi.pDynamicStates=dyn;
+        if(scenario("bias")){rs.depthBiasEnable=VK_TRUE;dsi.dynamicStateCount=3;}
+        // The live UI declares dynamic constants even though its source-alpha factors ignore them.
+        if(scenario("blend-constants")||scenario("discard-alpha")){
+            dyn[2]=VK_DYNAMIC_STATE_BLEND_CONSTANTS;
+            dsi.dynamicStateCount=3;
+            if(scenario("blend-constants"))blend.srcColorBlendFactor=VK_BLEND_FACTOR_CONSTANT_COLOR;
+        }
         VkGraphicsPipelineCreateInfo gp{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
         gp.stageCount=2;gp.pStages=stages;gp.pVertexInputState=&vi;gp.pInputAssemblyState=&ia;gp.pViewportState=&vp;gp.pRasterizationState=&rs;
         gp.pMultisampleState=&ms;gp.pDepthStencilState=&ds;gp.pColorBlendState=&cbs;gp.pDynamicState=&dsi;gp.layout=quadLayout;gp.renderPass=pass;
@@ -657,7 +697,8 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
                 VK_DYNAMIC_STATE_DEPTH_BIAS,VK_DYNAMIC_STATE_BLEND_CONSTANTS,VK_DYNAMIC_STATE_CULL_MODE_EXT,
                 VK_DYNAMIC_STATE_DEPTH_TEST_ENABLE_EXT,VK_DYNAMIC_STATE_DEPTH_WRITE_ENABLE_EXT,
                 VK_DYNAMIC_STATE_DEPTH_COMPARE_OP_EXT};
-            if(!menuGeometry)states.push_back(VK_DYNAMIC_STATE_PRIMITIVE_TOPOLOGY_EXT);
+            // Menu geometry capture requires a fixed triangle list even with dynamic depth.
+            if(!menuGeometry||out!=&effectPipe)states.push_back(VK_DYNAMIC_STATE_PRIMITIVE_TOPOLOGY_EXT);
             if(dynamicStencilMasks)states.insert(states.end(),{VK_DYNAMIC_STATE_STENCIL_COMPARE_MASK,VK_DYNAMIC_STATE_STENCIL_WRITE_MASK});
             if(dynamicStencilTest)states.push_back(VK_DYNAMIC_STATE_STENCIL_TEST_ENABLE_EXT);
             auto dynamic=dsi;
@@ -671,6 +712,30 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
             auto pipeline=base;pipeline.pDynamicState=&dynamic;pipeline.pDepthStencilState=&depth;
             return vkCreateGraphicsPipelines(device,VK_NULL_HANDLE,1,&pipeline,nullptr,out);
         };
+        if(boundary){
+            VkShaderModule fragment{};
+            if(!module("quad.frag.spv",fragment))FAIL("boundary fragment");
+            VkPushConstantRange push{VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof(Quad)};
+            VkPipelineLayoutCreateInfo layout{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+            layout.pushConstantRangeCount=1;layout.pPushConstantRanges=&push;
+            VKCHECK(vkCreatePipelineLayout(device,&layout,nullptr,&boundaryLayout));
+            VkPipelineVertexInputStateCreateInfo empty{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
+            VkPipelineDepthStencilStateCreateInfo off{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
+            auto graphics=gp;graphics.pVertexInputState=&empty;graphics.pDepthStencilState=&off;graphics.layout=boundaryLayout;
+            for(auto* target:{&uiPipe,&terrainProof}){
+                VkShaderModule vertexModule{};
+                if(!module(target==&uiPipe?"boundary-ui.vert.spv":"boundary-world.vert.spv",vertexModule))FAIL("boundary vertex");
+                auto shaderStages=std::array{stages[0],stages[1]};
+                shaderStages[0].module=vertexModule;shaderStages[1].module=fragment;graphics.pStages=shaderStages.data();
+                if(depthlessRestore&&target==&uiPipe){
+                    VKCHECK(createWorldPipeline(graphics,target));
+                }else{
+                    VKCHECK(vkCreateGraphicsPipelines(device,VK_NULL_HANDLE,1,&graphics,nullptr,target));
+                }
+                vkDestroyShaderModule(device,vertexModule,nullptr);
+            }
+            vkDestroyShaderModule(device,fragment,nullptr);
+        }
         auto createQuadPipeline=[&](VkPipeline* out,bool dynamicStencilMasks=false,bool dynamicStencilTest=false){
             return createWorldPipeline(gp,out,dynamicStencilMasks,dynamicStencilTest);};
         if(fogTorch)blend.dstColorBlendFactor=VK_BLEND_FACTOR_ONE;
@@ -724,7 +789,37 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
                 }
             }
         }
-        VKCHECK(createQuadPipeline(&effectPipe));
+        VKCHECK(createQuadPipeline(&effectPipe,false,scenario("discard-dynamic")));
+        if(scenario("discard-draw")){
+            auto stencil=ds;
+            stencil.stencilTestEnable=VK_TRUE;
+            stencil.front=stencil.back={VK_STENCIL_OP_KEEP,VK_STENCIL_OP_REPLACE,VK_STENCIL_OP_KEEP,VK_COMPARE_OP_ALWAYS,255,255,1};
+            auto writer=gp;writer.pDepthStencilState=&stencil;
+            VKCHECK(vkCreateGraphicsPipelines(device,VK_NULL_HANDLE,1,&writer,nullptr,&staticDepthProbe));
+        }
+        if(stateRestart){
+            // Reuse a quad shader outside sceneDrawClass. Only its viewport identifies sky.
+            VkShaderModule sky{};
+            if(!module("ripples.vert.spv",sky))FAIL("missing sky probe vertex shader");
+            stages[0].module=sky;
+            VKCHECK(createQuadPipeline(&skyProbe));
+            vkDestroyShaderModule(device,sky,nullptr);
+            VkShaderModule ui{};
+            if(!module("restart.vert.spv",ui))FAIL("missing UI vertex shader");
+            stages[0].module=ui;
+            vi.vertexBindingDescriptionCount=1;vi.pVertexBindingDescriptions=&terrainBinding;
+            vi.vertexAttributeDescriptionCount=1;vi.pVertexAttributeDescriptions=terrainAttributes;
+            VKCHECK(createQuadPipeline(&overlayPipe));
+            stages[0].module=vs;vi.vertexBindingDescriptionCount=vi.vertexAttributeDescriptionCount=0;
+            vkDestroyShaderModule(device,ui,nullptr);
+        }
+        if(checkContents){
+            const VkViewport fixed{0,0,float(W),float(H),0,1};
+            const VkRect2D rect{{0,0},{W,H}};
+            auto viewport=vp;viewport.pViewports=&fixed;viewport.pScissors=&rect;
+            auto pipeline=gp;pipeline.pDynamicState=nullptr;pipeline.pViewportState=&viewport;
+            VKCHECK(vkCreateGraphicsPipelines(device,VK_NULL_HANDLE,1,&pipeline,nullptr,&staticDepthProbe));
+        }
         if(depthlessRestore){
             auto depthlessSubpass=sub;depthlessSubpass.pDepthStencilAttachment=nullptr;
             auto depthlessInfo=rpi;depthlessInfo.attachmentCount=1;depthlessInfo.pSubpasses=&depthlessSubpass;
@@ -1033,7 +1128,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
         std::istringstream values(list);
         for(std::string value;std::getline(values,value,',');)cameraMaps.push_back(value);
     }
-    const unsigned sunFrames=sunStepMode?4u:std::max({1u,unsigned(resolutions.size()),unsigned(shipFrames.size()),unsigned(cameraMaps.size())});
+    const unsigned sunFrames=stateRestart&&W!=::W?2u:sunStepMode?4u:std::max({1u,unsigned(resolutions.size()),unsigned(shipFrames.size()),unsigned(cameraMaps.size())});
     const struct {const char* suffix;const char* direction;const char* clock;} sunSequence[4]={
         {"","-0.3,0,0.954","1000"},{".sunstep","-0.302,0,0.954","1100"},{".sunfade","-0.302,0,0.954","1600"},{".sunend","-0.302,0,0.954","2600"}};
     for(unsigned sunFrame=0;sunFrame<sunFrames;++sunFrame){
@@ -1122,9 +1217,14 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     const auto recordWorld=[&](VkCommandBuffer* secondaries)->int{
     for(unsigned i=0;i<secondaryCount;++i){
         if(!direct)VKCHECK(vkBeginCommandBuffer(secondaries[i],&sbi));
+        if(i==0&&waterDiscard&&std::strstr(waterScene,"clear")){
+            VkClearAttachment stencil{VK_IMAGE_ASPECT_STENCIL_BIT};
+            VkClearRect rect{{{0,0},{W,H}},0,1};
+            vkCmdClearAttachments(secondaries[i],1,&stencil,1,&rect);
+        }
         if(materialShader&&i==1){
             vkCmdBindPipeline(secondaries[i],VK_PIPELINE_BIND_POINT_GRAPHICS,effectPipe);
-            setFixtureDepth(secondaries[i],!blobDecal&&!std::getenv("NORTHLIGHT_TEST_WMO_BLEND"));
+            setFixtureDepth(secondaries[i],!blobDecal&&!std::getenv("NORTHLIGHT_TEST_WMO_BLEND"),VK_COMPARE_OP_LESS,VK_TRUE,!menuGeometry);
             vkCmdBindDescriptorSets(secondaries[i],VK_PIPELINE_BIND_POINT_GRAPHICS,quadLayout,0,4,material.sets,0,nullptr);
             if(terrainShader||menuGeometry||materialFrame){
                 vkCmdBindVertexBuffers(secondaries[i],0,1,&material.buffer,&StockMaterialData::VertexOffset);
@@ -1204,7 +1304,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
         if(!colorOnly&&i==0&&!reflectionScene&&!groundPlane&&!shoreBeach){
             VkClearAttachment clear{VK_IMAGE_ASPECT_DEPTH_BIT,0,{}};
             clear.clearValue.depthStencil={Box,0};
-            VkClearRect box{{{W*3/8,H*3/8},{W/4,H/3}},0,1};
+            VkClearRect box{{{int32_t(W*3/8),H*3/8},{W/4,H/3}},0,1};
             const bool flatShadowPlane=shadowActor||(hazePose&&
                 (!std::strcmp(hazePose,"static-sun-far")||!std::strcmp(hazePose,"static-sun-blend")));
             if(hazePose&&!std::strcmp(hazePose,"static-sun-contact")){
@@ -1221,7 +1321,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
             }else if(!flatShadowPlane)vkCmdClearAttachments(secondaries[i],1,&clear,1,&box);
             if(std::getenv("NORTHLIGHT_TEST_AO_GROOVE")){
                 clear.clearValue.depthStencil={Background,0};
-                VkClearRect groove{{{W/2-6,H*3/8},{12,H/3}},0,1};
+                VkClearRect groove{{{int32_t(W/2-6),H*3/8},{12,H/3}},0,1};
                 vkCmdClearAttachments(secondaries[i],1,&clear,1,&groove);
             }
             clear.clearValue.depthStencil={Sky,0};
@@ -1260,7 +1360,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
             }
             VkClearAttachment late{VK_IMAGE_ASPECT_COLOR_BIT,0,{}};
             late.clearValue.color={{.7f,.2f,.3f,.5f}};
-            const VkClearRect receiver{{{W/8,H/3},{W/8,H/3}},0,1};
+            const VkClearRect receiver{{{int32_t(W/8),H/3},{W/8,H/3}},0,1};
             vkCmdClearAttachments(secondaries[i],1,&late,1,&receiver);
         }
         if(quads&&nameMaskFixture&&i==1&&namePipe){
@@ -1693,6 +1793,46 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     if(std::getenv("NORTHLIGHT_TEST_REGIONAL_APPEARANCE_HOUR"))clears[0].color={{.45f,.55f,.65f,.375f}};
     VkRenderPassBeginInfo rbi{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
     rbi.renderPass=pass;rbi.framebuffer=framebuffer;rbi.renderArea={{0,0},{W,H}};rbi.clearValueCount=rpi.attachmentCount;rbi.pClearValues=clears;
+    // Use a real, classified UI draw. Clip it out of existing pixel comparisons.
+    auto boundaryDraw=[&](VkCommandBuffer cmd,VkPipeline pipeline){
+        const bool ui=pipeline==uiPipe;
+        const VkViewport viewport{0,0,float(W),float(H),0,ui?1.f:.94f};
+        VkRect2D rect{{0,0},{ui&&mixedUI?1u:0u,1}};
+        const Quad quad{{-1,-1,1,1},{0,1,0,.5f},0};
+        vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline);
+        if(ui&&depthlessRestore)setFixtureDepth(cmd,VK_FALSE,VK_COMPARE_OP_ALWAYS,VK_FALSE);
+        vkCmdSetViewport(cmd,0,1,&viewport);
+        vkCmdSetScissor(cmd,0,1,&rect);
+        vkCmdPushConstants(cmd,boundaryLayout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof quad,&quad);
+        vkCmdDraw(cmd,4,1,0,0);
+        if(ui&&mixedUI){
+            rect.offset.x=1;
+            vkCmdSetScissor(cmd,0,1,&rect);
+            vkCmdDraw(cmd,4,1,0,0);
+        }
+    };
+    auto overlayBoundary=[&](VkCommandBuffer cmd,VkRenderPassBeginInfo info,VkRenderPass& load,bool general=false)->int{
+        VkAttachmentDescription loaded[]={att[0],att[1]};
+        for(auto& a:loaded){
+            if(general)a.finalLayout=VK_IMAGE_LAYOUT_GENERAL;
+            a.initialLayout=a.finalLayout;a.loadOp=VK_ATTACHMENT_LOAD_OP_LOAD;
+        }
+        // The overlay must support a restart even when the preceding world
+        // pass deliberately discards its receiver marks.
+        loaded[1].stencilLoadOp=VK_ATTACHMENT_LOAD_OP_LOAD;
+        loaded[1].stencilStoreOp=VK_ATTACHMENT_STORE_OP_STORE;
+        auto create=rpi;create.pAttachments=loaded;
+        VKCHECK(vkCreateRenderPass(device,&create,nullptr,&load));
+        info.renderPass=load;info.clearValueCount=0;info.pClearValues=nullptr;
+        VkMemoryBarrier order{VK_STRUCTURE_TYPE_MEMORY_BARRIER,nullptr,VK_ACCESS_MEMORY_WRITE_BIT,
+                              VK_ACCESS_MEMORY_READ_BIT|VK_ACCESS_MEMORY_WRITE_BIT};
+        vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,0,1,&order,0,nullptr,0,nullptr);
+        vkCmdBeginRenderPass(cmd,&info,VK_SUBPASS_CONTENTS_INLINE);
+        boundaryDraw(cmd,uiPipe);
+        vkCmdEndRenderPass(cmd);
+        return 0;
+    };
+    VkRenderPass primeOverlay{},finalOverlay{};
     // Prime the host using the exact same image views and a compatible framebuffer.
     // The measured pass below clears the full scene and must use its own layouts and area.
     VkRenderPass earlierPass=VK_NULL_HANDLE,loadPass=VK_NULL_HANDLE;
@@ -1740,7 +1880,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
         }
         if(inlineEarlier){
             if(!effectPipe||colorOnly)FAIL("submitted-inline needs the quad shaders and a depth attachment");
-            const VkViewport viewport{0,0,float(W),float(H),0.f,1.f};const VkRect2D scissor{{0,0},{W,H}};
+            const VkViewport viewport{0,0,float(W),float(H),0.f,.94f};const VkRect2D scissor{{0,0},{W,H}};
             const Quad wall{{-.5f,-.5f,.5f,.5f},{.5f,.5f,.5f,1.f},.5f};
             vkCmdBeginRenderPass(primeCb,&earlier,VK_SUBPASS_CONTENTS_INLINE);
             vkCmdSetViewport(primeCb,0,1,&viewport);
@@ -1754,6 +1894,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
             vkCmdExecuteCommands(primeCb,cai.commandBufferCount,priming);
         }
         vkCmdEndRenderPass(primeCb);
+        if(boundary&&std::strcmp(reuse,"area")&&overlayBoundary(primeCb,earlier,primeOverlay,earlierPass!=VK_NULL_HANDLE))return 1;
         if(separate){
             VKCHECK(vkEndCommandBuffer(primeCb));
             if(abandon){
@@ -1805,6 +1946,14 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
         if(actorScene)vkCmdBindDescriptorSets(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,model.layout,3,1,&model.set,0,nullptr);
         if(!unbound){
             vkCmdBeginRenderPass(cb,&rbi,VK_SUBPASS_CONTENTS_INLINE);
+            if(!std::getenv("NORTHLIGHT_TEST_REUSE_WORLD")||std::strcmp(std::getenv("NORTHLIGHT_TEST_REUSE_WORLD"),"submitted-inline")){
+                boundaryDraw(cb,terrainProof);
+                vkCmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,effectPipe);
+                vkCmdSetViewport(cb,0,1,&viewport);
+                vkCmdSetScissor(cb,0,1,&scissor);
+                setFixtureDepth(cb,VK_FALSE);
+                vkCmdPushConstants(cb,quadLayout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof mark,&mark);
+            }
             if(depthlessRestore)vkCmdDraw(cb,4,1,0,0);
             if(actorScene){
                 const Quad actor{{.415f,0.f,.465f,.55f},{1,1,1,.375f},Box};
@@ -1819,26 +1968,43 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
                 vkCmdPushConstants(cb,quadLayout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof mark,&mark);
             }
             vkCmdEndRenderPass(cb);
+            if(std::getenv("NORTHLIGHT_TEST_EMPTY_SECONDARY_PASS")){
+                VkRenderPassBeginInfo emptySecondary=rbi;
+                emptySecondary.renderPass=inlineOverlayPass;
+                emptySecondary.clearValueCount=0;
+                emptySecondary.pClearValues=nullptr;
+                vkCmdBeginRenderPass(cb,&emptySecondary,VK_SUBPASS_CONTENTS_SECONDARY_COMMAND_BUFFERS);
+                vkCmdEndRenderPass(cb);
+            }
         }
         if(depthlessRestore){
             // A depthless bind preserves the depth state for the later overlay draw.
             setFixtureDepth(cb,VK_FALSE,VK_COMPARE_OP_NEVER);
             if(!unbound)vkCmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,depthlessPipeline);
-            VkImageMemoryBarrier flush{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
-            flush.srcAccessMask=flush.dstAccessMask=VK_ACCESS_MEMORY_READ_BIT|VK_ACCESS_MEMORY_WRITE_BIT;
-            flush.oldLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;flush.newLayout=VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
-            flush.srcQueueFamilyIndex=flush.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
-            flush.image=color;flush.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
-            vkCmdPipelineBarrier(cb,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,0,0,nullptr,0,nullptr,1,&flush);
-            std::swap(flush.oldLayout,flush.newLayout);
-            vkCmdPipelineBarrier(cb,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,0,0,nullptr,0,nullptr,1,&flush);
+            // Disable testing for the boundary, then re-enable it without reissuing
+            // the comparison. The next draw must still use NEVER after the split.
+            vkCmdSetDepthTestEnableEXT(cb,VK_FALSE);
+            vkCmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,uiPipe);
+            // The depthless pipeline has no tracked world viewport.
+            vkCmdSetViewport(cb,0,1,&viewport);
+            vkCmdSetScissor(cb,0,1,&scissor);
+            const Quad invisible{{-1,-1,1,1},{0,0,0,0},0};
+            vkCmdPushConstants(cb,boundaryLayout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof invisible,&invisible);
+        }
+        VkRenderPassBeginInfo overlay=rbi;overlay.renderPass=inlineOverlayPass;overlay.clearValueCount=0;overlay.pClearValues=nullptr;
+        if(!depthlessRestore){
+            vkCmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,uiPipe);
+            vkCmdPushConstants(cb,boundaryLayout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof mark,&mark);
+        }
+        vkCmdBeginRenderPass(cb,&overlay,VK_SUBPASS_CONTENTS_INLINE);
+        if(depthlessRestore){
+            vkCmdDraw(cb,4,1,0,0);
+            vkCmdSetDepthTestEnableEXT(cb,VK_TRUE);
             vkCmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,effectPipe);
             const Quad rejected{{.5f,.5f,.9f,.9f},{0.f,1.f,0.f,1.f},.5f};
             vkCmdPushConstants(cb,quadLayout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof rejected,&rejected);
             if(std::strstr(depthlessRestore,"reissue"))setFixtureDepth(cb,VK_FALSE,VK_COMPARE_OP_NEVER);
         }
-        VkRenderPassBeginInfo overlay=rbi;overlay.renderPass=inlineOverlayPass;overlay.clearValueCount=0;overlay.pClearValues=nullptr;
-        vkCmdBeginRenderPass(cb,&overlay,VK_SUBPASS_CONTENTS_INLINE);
         vkCmdDraw(cb,4,1,0,0);
         vkCmdEndRenderPass(cb);
     }else if(spellFogInline){
@@ -1858,12 +2024,182 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
         vkCmdSetViewport(cb,0,1,&viewport);
         vkCmdSetScissor(cb,0,1,&scissor);
         fogConsumer.draw(cb);
-        vkCmdEndRenderPass(cb);   // held: the layer injects its passes at the readback barrier below
+        vkCmdEndRenderPass(cb);
+    }else if(restart){
+        using Probe=int(*)(VkCommandBuffer,VkRenderPass,bool);
+        const auto probe=reinterpret_cast<Probe>(GetProcAddress(GetModuleHandleA("northlight.vulkan.dll"),"nlvk_restart_selftest"));
+        if(!probe)FAIL("missing restart probe");
+        if(scenario("color")){
+            using FailedFlush=int(*)(VkCommandBuffer,VkImage,VkImage);
+            const auto check=reinterpret_cast<FailedFlush>(GetProcAddress(GetModuleHandleA("northlight.vulkan.dll"),"nlvk_failed_flush_selftest"));
+            if(!check||check(cb,color,depth)!=1)FAIL("failed restore retained world draws across transfer");
+        }
+        clears[0].color={{.25f,.5f,.75f,1.f}};
+        clears[1].depthStencil={.375f,0xa5};
+        if(scenario("discard-load")){
+            vkCmdBeginRenderPass(cb,&rbi,VK_SUBPASS_CONTENTS_INLINE);
+            vkCmdEndRenderPass(cb);
+            rbi.renderPass=resumedPass;
+            rbi.clearValueCount=0;
+        }
+        if(scenario("partial"))--rbi.renderArea.extent.width;
+        VkDeviceGroupRenderPassBeginInfo group{VK_STRUCTURE_TYPE_DEVICE_GROUP_RENDER_PASS_BEGIN_INFO};
+        group.deviceMask=1;
+        if(scenario("extension"))rbi.pNext=&group;
+        vkCmdResetQueryPool(cb,directQueryPool,0,1);
+        vkCmdBeginRenderPass(cb,&rbi,scenario("secondary")?VK_SUBPASS_CONTENTS_SECONDARY_COMMAND_BUFFERS:VK_SUBPASS_CONTENTS_INLINE);
+        if(stateRestart){
+            VkViewport viewport{0,0,float(W),float(H),0,.94f};
+            VkRect2D rect{{0,0},{8,8}};
+            Quad quad{{-1,-1,1,1},{0,1,0,1},.125f};
+            constexpr auto stages=VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT;
+            vkCmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,effectPipe);
+            vkCmdSetViewport(cb,0,1,&viewport);
+            vkCmdSetScissor(cb,0,1,&rect);
+            setFixtureDepth(cb,VK_FALSE);
+            vkCmdPushConstants(cb,quadLayout,stages,0,sizeof quad,&quad);
+            vkCmdDraw(cb,4,1,0,0);
+            // Indirect sky bypasses direct sky-layer capture. The first four
+            // words of the terrain command are also a valid {4,1,0,0} draw.
+            vkCmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,skyProbe);
+            viewport.minDepth=viewport.maxDepth=1;
+            vkCmdSetViewport(cb,0,1,&viewport);
+            vkCmdDrawIndirect(cb,material.buffer,StockMaterialData::IndirectOffset,1,sizeof(VkDrawIndirectCommand));
+            viewport.minDepth=0;
+            vkCmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,overlayPipe);
+            viewport.maxDepth=1;
+            rect={{8,8},{16,16}};
+            quad={{-1,-1,1,1},{1,0,0,1},.75f};
+            vkCmdSetViewport(cb,0,1,&viewport);
+            vkCmdSetScissor(cb,0,1,&rect);
+            setFixtureDepth(cb,VK_FALSE,VK_COMPARE_OP_LESS,VK_FALSE);
+            vkCmdPushConstants(cb,quadLayout,stages,0,sizeof quad,&quad);
+            if(probe(cb,VK_NULL_HANDLE,false)!=0)FAIL("accepted missing resources");
+            vkCmdBindDescriptorSets(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,quadLayout,0,4,material.sets,0,nullptr);
+            if(probe(cb,VK_NULL_HANDLE,false)!=0)FAIL("accepted missing vertex buffer");
+            vkCmdBindVertexBuffers(cb,0,1,&material.buffer,&StockMaterialData::VertexOffset);
+            if(probe(cb,VK_NULL_HANDLE,false)!=0)FAIL("accepted missing index buffer");
+            vkCmdBindIndexBuffer(cb,material.buffer,StockMaterialData::IndexOffset,VK_INDEX_TYPE_UINT16);
+            if(probe(cb,VK_NULL_HANDLE,true)!=1)FAIL("state restart failed at width %u frame %u",W,sunFrame);
+            vkCmdDrawIndexed(cb,4,1,0,0,0);
+        }else if(!scenario("secondary")){
+            if(checkContents&&probe(cb,VK_NULL_HANDLE,false)!=0)FAIL("accepted missing pipeline");
+            const VkViewport viewport{0,0,24,24,0,1};
+            const VkRect2D rect{{8,8},{32,32}};
+            const Quad quad{{-1,-1,1,1},{1,0,0,1},.125f};
+            vkCmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,effectPipe);
+            vkCmdSetViewport(cb,0,1,&viewport);
+            if(checkContents){
+                vkCmdSetScissor(cb,0,1,&rect);
+                if(probe(cb,VK_NULL_HANDLE,false)!=0)FAIL("accepted missing push constants");
+                vkCmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,staticDepthProbe);
+                vkCmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,effectPipe);
+                vkCmdSetViewport(cb,0,1,&viewport);
+            }
+            vkCmdPushConstants(cb,quadLayout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof quad,&quad);
+            if(checkContents){
+                if(probe(cb,VK_NULL_HANDLE,false)!=0)FAIL("accepted missing scissor");
+                vkCmdSetScissor(cb,0,1,&rect);
+                vkCmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,staticDepthProbe);
+                vkCmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,effectPipe);
+                if(probe(cb,VK_NULL_HANDLE,false)!=0)FAIL("accepted invalidated viewport and scissor");
+                vkCmdSetViewport(cb,0,1,&viewport);
+            }
+            vkCmdSetScissor(cb,0,1,&rect);
+            if(scenario("discard-draw")){
+                if(probe(cb,VK_NULL_HANDLE,false)!=1)FAIL("missing initial stencil proof");
+                vkCmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,staticDepthProbe);
+                vkCmdDraw(cb,4,1,0,0);
+                vkCmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,effectPipe);
+            }
+            if(scenario("discard-dynamic")){
+                setFixtureDepth(cb,VK_FALSE);
+                if(probe(cb,VK_NULL_HANDLE,false)!=0)FAIL("accepted unknown dynamic stencil");
+                vkCmdSetStencilTestEnableEXT(cb,VK_FALSE);
+                if(probe(cb,VK_NULL_HANDLE,false)!=1)FAIL("rejected disabled dynamic stencil");
+                vkCmdSetStencilTestEnableEXT(cb,VK_TRUE);
+                vkCmdDraw(cb,4,1,0,0);
+                vkCmdSetStencilTestEnableEXT(cb,VK_FALSE);
+            }
+            if(scenario("discard-mask")){
+                if(probe(cb,VK_NULL_HANDLE,false)!=1)FAIL("missing proof before stencil clear");
+                VkClearAttachment clear{};clear.aspectMask=VK_IMAGE_ASPECT_STENCIL_BIT;
+                const VkClearRect area{rbi.renderArea,0,1};
+                vkCmdClearAttachments(cb,1,&clear,1,&area);
+            }
+        }
+        if(scenario("bias")){
+            // Restoring the old positive offset would hide the blue quad behind the cleared depth.
+            const auto oldBias=reinterpret_cast<PFN_vkCmdSetDepthBias>(vkGetDeviceProcAddr(device,"vkCmdSetDepthBias"));
+            const auto setBias=reinterpret_cast<PFN_vkCmdSetDepthBias2EXT>(vkGetDeviceProcAddr(device,"vkCmdSetDepthBias2EXT"));
+            if(!oldBias||!setBias)FAIL("missing depth bias control");
+            oldBias(cb,1.e9f,0,0);
+            VkDepthBiasInfoEXT bias{VK_STRUCTURE_TYPE_DEPTH_BIAS_INFO_EXT};
+            setBias(cb,&bias);
+        }
+        if(!stateRestart&&scenario("conditional")){
+            VkConditionalRenderingBeginInfoEXT cond{VK_STRUCTURE_TYPE_CONDITIONAL_RENDERING_BEGIN_INFO_EXT};
+            cond.buffer=readback;
+            const auto begin=reinterpret_cast<PFN_vkCmdBeginConditionalRenderingEXT>(vkGetDeviceProcAddr(device,"vkCmdBeginConditionalRenderingEXT"));
+            const auto end=reinterpret_cast<PFN_vkCmdEndConditionalRenderingEXT>(vkGetDeviceProcAddr(device,"vkCmdEndConditionalRenderingEXT"));
+            if(!begin||!end)FAIL("missing conditional rendering");
+            begin(cb,&cond);
+            if(probe(cb,VK_NULL_HANDLE,false)!=0)FAIL("accepted conditional rendering");
+            end(cb);
+        }else if(checkContents){
+            vkCmdBeginQuery(cb,directQueryPool,0,0);
+            if(probe(cb,VK_NULL_HANDLE,false)!=0)FAIL("accepted active query");
+            vkCmdEndQuery(cb,directQueryPool,0);
+            // Change one property at a time without ever binding a mismatched pass to the framebuffer.
+            auto reject=[&](const VkRenderPassCreateInfo& info){
+                VkRenderPass other{};
+                if(vkCreateRenderPass(device,&info,nullptr,&other)!=VK_SUCCESS)return false;
+                const int result=probe(cb,other,false);
+                vkDestroyRenderPass(device,other,nullptr);
+                return result==0;
+            };
+            for(unsigned i=0;i<(discard?2u:3u);++i){
+                VkAttachmentDescription attachments[]={att[0],att[1]};
+                if(i<2)attachments[i].storeOp=VK_ATTACHMENT_STORE_OP_DONT_CARE;
+                else attachments[1].stencilStoreOp=VK_ATTACHMENT_STORE_OP_DONT_CARE;
+                auto info=rpi;info.pAttachments=attachments;
+                if(!reject(info))FAIL("unsafe store %u",i);
+            }
+            auto info=rpi;
+            VkSubpassDescription steps[]={sub,sub};
+            info.pSubpasses=steps;info.subpassCount=2;
+            if(!reject(info))FAIL("multiple subpasses");
+            info.subpassCount=1;
+            steps[0].pDepthStencilAttachment=nullptr;
+            if(!reject(info))FAIL("missing depth");
+            steps[0]=sub;
+            VkAttachmentReference unused{VK_ATTACHMENT_UNUSED,VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
+            steps[0].pResolveAttachments=&unused;
+            if(!reject(info))FAIL("resolve array");
+            steps[0]=sub;
+            VkAttachmentReference colors[]={colorRef,unused};
+            steps[0].colorAttachmentCount=2;steps[0].pColorAttachments=colors;
+            if(!reject(info))FAIL("extra color slot");
+            steps[0]=sub;
+            VkAttachmentDescription multi[]={att[0],att[1]};
+            multi[0].samples=multi[1].samples=VK_SAMPLE_COUNT_4_BIT;
+            info.pAttachments=multi;
+            if(!reject(info))FAIL("multiple samples");
+            if(probe(cb,VK_NULL_HANDLE,true)!=1)FAIL("inline restart failed: %s",restart);
+            vkCmdDraw(cb,4,1,0,0);
+        }else if(!stateRestart&&probe(cb,VK_NULL_HANDLE,false)!=0)FAIL("unsafe restart: %s",restart);
+        vkCmdEndRenderPass(cb);
+    }else if(mixedUI){
+        vkCmdBeginRenderPass(cb,&rbi,VK_SUBPASS_CONTENTS_INLINE);
+        boundaryDraw(cb,terrainProof);
+        boundaryDraw(cb,uiPipe);
+        vkCmdEndRenderPass(cb);
     }else if(direct){
         const std::vector<VkCommandBuffer> lists(secondaries,secondaries+secondaryCount);
         std::fill_n(secondaries,secondaryCount,cb);
         vkCmdResetQueryPool(cb,directQueryPool,0,1);
         vkCmdBeginRenderPass(cb,&rbi,VK_SUBPASS_CONTENTS_INLINE);
+        boundaryDraw(cb,terrainProof);
         // The client asks what is visible after its water. "query-first" asks before it, "query-open" all the way through.
         const char* order=std::getenv("NORTHLIGHT_TEST_WORLD_DIRECT");
         const bool queryFirst=!std::strcmp(order,"query-first"),queryOpen=!std::strcmp(order,"query-open");
@@ -1872,7 +2208,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
         if(recordWorld(secondaries))return 1;
         if(!queryFirst&&!queryOpen)vkCmdBeginQuery(cb,directQueryPool,0,0);
         if(!queryFirst)vkCmdEndQuery(cb,directQueryPool,0);
-        vkCmdEndRenderPass(cb);   // held: the layer injects its passes at the readback barrier below
+        vkCmdEndRenderPass(cb);
         std::copy(lists.begin(),lists.end(),secondaries);
     }else{
     VkRenderPassBeginInfo worldBegin=rbi;
@@ -1882,6 +2218,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
         const Quad wall{{-1.f,-1.f,-.9f,-.9f},{.5f,.5f,.5f,1.f},.9f};
         vkCmdResetQueryPool(cb,directQueryPool,0,1);
         vkCmdBeginRenderPass(cb,&rbi,VK_SUBPASS_CONTENTS_INLINE);
+        boundaryDraw(cb,terrainProof);
         vkCmdSetViewport(cb,0,1,&viewport);
         vkCmdSetScissor(cb,0,1,&scissor);
         vkCmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,effectPipe);
@@ -1910,8 +2247,9 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     const char* worldSecondaries=std::getenv("NORTHLIGHT_TEST_WORLD_SECONDARIES");
     const unsigned executed=worldSecondaries?(std::atoi(worldSecondaries)>0&&unsigned(std::atoi(worldSecondaries))<secondaryCount?unsigned(std::atoi(worldSecondaries)):1u):stale?5:secondaryCount;
     vkCmdExecuteCommands(cb,executed,secondaries);
-    vkCmdEndRenderPass(cb);   // held: the layer injects its passes at the readback barrier below
+    vkCmdEndRenderPass(cb);
     }
+    if(boundary&&!mixedUI&&!std::getenv("NORTHLIGHT_TEST_WORLD_INLINE")&&overlayBoundary(cb,rbi,finalOverlay))return 1;
     if(hdrReference)hdr.record(cb);
 
     VkImageMemoryBarrier toCopy{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
@@ -1923,7 +2261,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     VkBufferImageCopy region{};
     region.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};region.imageExtent={W,H,1};
     vkCmdCopyImageToBuffer(cb,color,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,readback,1,&region);
-    if(std::getenv("NORTHLIGHT_TEST_RECEIVER_MARKS")){
+    if(readStencil){
         VkImageMemoryBarrier toStencil=toCopy;
         toStencil.srcAccessMask=VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;toStencil.oldLayout=VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
         toStencil.image=depth;toStencil.subresourceRange={VK_IMAGE_ASPECT_DEPTH_BIT|VK_IMAGE_ASPECT_STENCIL_BIT,0,1,0,1};
@@ -1931,6 +2269,11 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
         VkBufferImageCopy stencilRegion{};
         stencilRegion.imageSubresource={VK_IMAGE_ASPECT_STENCIL_BIT,0,0,1};stencilRegion.imageExtent={W,H,1};
         vkCmdCopyImageToBuffer(cb,depth,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,stencilReadback,1,&stencilRegion);
+        if(checkContents){
+            stencilRegion.bufferOffset=W*H;
+            stencilRegion.imageSubresource.aspectMask=VK_IMAGE_ASPECT_DEPTH_BIT;
+            vkCmdCopyImageToBuffer(cb,depth,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,stencilReadback,1,&stencilRegion);
+        }
     }
     VKCHECK(vkEndCommandBuffer(cb));
 
@@ -1946,13 +2289,34 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
         VKCHECK(vkQueueWaitIdle(queue));
         if(hdrReference&&hdr.save(frameOutput.c_str()))return 1;
         void* mapped;VKCHECK(vkMapMemory(device,readbackMemory,0,W*H*4,0,&mapped));
+        if(stateRestart){
+            const auto* pixels=static_cast<const uint32_t*>(mapped);
+            for(unsigned y=0;y<H;++y)for(unsigned x=0;x<W;++x){
+                const auto expected=x<8&&y<8?0xff00ff00u:x>=8&&x<24&&y>=8&&y<24?0xffff0000u:0xff4080bfu;
+                if(pixels[y*W+x]!=expected&&!(expected==0xff4080bfu&&pixels[y*W+x]==0xff407fbfu))FAIL("restart %u frame %u pixel %u,%u: %08x",W,sunFrame,x,y,pixels[y*W+x]);
+            }
+        }
         FILE* f=std::fopen(frameOutput.c_str(),"wb");
         if(!f||std::fwrite(mapped,1,W*H*4,f)!=W*H*4)FAIL("cannot write %s",frameOutput.c_str());
         std::fclose(f);
         std::printf("wrote %ux%u BGRA to %s\n",W,H,frameOutput.c_str());
         vkUnmapMemory(device,readbackMemory);
-        if(std::getenv("NORTHLIGHT_TEST_RECEIVER_MARKS")){
-            void* stencil;VKCHECK(vkMapMemory(device,stencilMemory,0,W*H,0,&stencil));
+        if(readStencil){
+            void* stencil;VKCHECK(vkMapMemory(device,stencilMemory,0,sci.size,0,&stencil));
+            if(checkContents){
+                const auto* bytes=static_cast<const unsigned char*>(stencil);
+                for(unsigned i=0;i<W*H;++i){
+                    if(discard){
+                        uint32_t packed{};
+                        std::memcpy(&packed,bytes+W*H+4*i,sizeof packed);
+                        if((packed&0xffffffu)!=0x600000u)FAIL("restart changed D24 depth at %u: %08x",i,packed);
+                        continue;
+                    }
+                    float z{};
+                    std::memcpy(&z,bytes+W*H+4*i,sizeof z);
+                    if(bytes[i]!=0xa5||z!=.375f)FAIL("restart changed stencil or depth at %u",i);
+                }
+            }
             const std::string stencilOutput=frameOutput+".stencil";
             FILE* sf=std::fopen(stencilOutput.c_str(),"wb");
             if(!sf||std::fwrite(stencil,1,W*H,sf)!=W*H)FAIL("cannot write %s",stencilOutput.c_str());
@@ -1961,6 +2325,8 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
         }
     }
     if(earlierFramebuffer)vkDestroyFramebuffer(device,earlierFramebuffer,nullptr);
+    vkDestroyRenderPass(device,primeOverlay,nullptr);
+    vkDestroyRenderPass(device,finalOverlay,nullptr);
     if(earlierPass)vkDestroyRenderPass(device,earlierPass,nullptr);
     if(loadPass)vkDestroyRenderPass(device,loadPass,nullptr);
     }
@@ -1968,6 +2334,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     if(hazePose||actorScene||waterScene)model.destroy(device);
     vkDestroyPipeline(device,effectPipe,nullptr);
     vkDestroyPipeline(device,staticDepthProbe,nullptr);
+    vkDestroyPipeline(device,skyProbe,nullptr);
     vkDestroyPipeline(device,depthlessPipeline,nullptr);
     vkDestroyPipeline(device,liquidPipe,nullptr);
     vkDestroyPipeline(device,shoreTerrainPipe,nullptr);
@@ -1993,9 +2360,12 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     vkDestroyBuffer(device,skyStageBuffer,nullptr);
     vkFreeMemory(device,skyStageMemory,nullptr);
     vkDestroyQueryPool(device,skyQueryPool,nullptr);vkDestroyQueryPool(device,directQueryPool,nullptr);
+    vkDestroyPipeline(device,uiPipe,nullptr);
+    vkDestroyPipeline(device,terrainProof,nullptr);
+    vkDestroyPipelineLayout(device,boundaryLayout,nullptr);
     vkDestroyPipelineLayout(device,quadLayout,nullptr);
     if(blobDecal)decal.destroy(device);
-    if(materialShader)material.destroy(device);
+    if(materialShader||stateRestart)material.destroy(device);
     for(auto& art:emitterArt)art.destroy(device);
     vkDestroyFramebuffer(device,framebuffer,nullptr);
     if(resumedPass)vkDestroyRenderPass(device,resumedPass,nullptr);
@@ -2043,6 +2413,10 @@ int main(int argc,char** argv){
     for(VkPhysicalDevice p:physicals){
         VkPhysicalDeviceProperties props;vkGetPhysicalDeviceProperties(p,&props);
         VkFormatProperties depth;vkGetPhysicalDeviceFormatProperties(p,VK_FORMAT_D32_SFLOAT_S8_UINT,&depth);
+        if(const char* test=std::getenv("NORTHLIGHT_TEST_RESTART");test&&!std::strncmp(test,"discard-",8)){
+            vkGetPhysicalDeviceFormatProperties(p,VK_FORMAT_D24_UNORM_S8_UINT,&depth);
+            if(!(depth.optimalTilingFeatures&VK_FORMAT_FEATURE_TRANSFER_SRC_BIT))continue;
+        }
         const VkFormatFeatureFlags need=VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT|VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
         if((depth.optimalTilingFeatures&need)!=need)continue;
         uint32_t n=0;vkGetPhysicalDeviceQueueFamilyProperties(p,&n,nullptr);
@@ -2117,6 +2491,21 @@ int main(int argc,char** argv){
         dci.pNext=&sync2;
         extensions.push_back(VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME);
     }
+    VkPhysicalDeviceConditionalRenderingFeaturesEXT conditional{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_CONDITIONAL_RENDERING_FEATURES_EXT};
+    VkPhysicalDeviceDepthBiasControlFeaturesEXT biasControl{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DEPTH_BIAS_CONTROL_FEATURES_EXT};
+    if(const char* restart=std::getenv("NORTHLIGHT_TEST_RESTART")){
+        if(!std::strcmp(restart,"bias")){
+            biasControl.depthBiasControl=VK_TRUE;
+            biasControl.pNext=const_cast<void*>(dci.pNext);dci.pNext=&biasControl;
+            extensions.push_back(VK_EXT_DEPTH_BIAS_CONTROL_EXTENSION_NAME);
+        }
+        if(!std::strcmp(restart,"conditional")){
+            conditional.conditionalRendering=VK_TRUE;
+            conditional.pNext=const_cast<void*>(dci.pNext);dci.pNext=&conditional;
+            extensions.push_back(VK_EXT_CONDITIONAL_RENDERING_EXTENSION_NAME);
+        }
+        if(!std::strcmp(restart,"feedback"))extensions.push_back(VK_EXT_TRANSFORM_FEEDBACK_EXTENSION_NAME);
+    }
     dci.enabledExtensionCount=uint32_t(extensions.size());dci.ppEnabledExtensionNames=extensions.data();
     VKCHECK(vkCreateDevice(physical,&dci,nullptr,&device));
     if(dynamicDepth)std::printf("extended dynamic state enabled\n");
@@ -2140,12 +2529,24 @@ int main(int argc,char** argv){
         // Allow a full refresh even on the old path before reading device pixels.
         advanceClock(200);
     }
+    if(const char* restart=std::getenv("NORTHLIGHT_TEST_RESTART");restart&&!std::strcmp(restart,"state")){
+        // Cold and repeat on the same framebuffer, then a new size on the same device.
+        if(render(device,family,argv[1],shaders,colorOnly,true,0,false,W+32))return 1;
+    }
     if(render(device,family,argv[1],shaders,colorOnly))return 1;
     if(const char* mode=std::getenv("NORTHLIGHT_TEST_CATALOGUE_POINT_SHADOW");mode&&!std::strcmp(mode,"reusable"))
         _putenv_s("NORTHLIGHT_TEST_CATALOGUE_POINT_SHADOW","wait");
-    // The layer's blob filter state is set when a world pass starts recording, after the secondaries are recorded; the client's
-    // next frame sees it, so the decal case judges the second frame.
-    if((std::getenv("NORTHLIGHT_TEST_BLOB_DECAL")||std::getenv("NORTHLIGHT_TEST_RECEIVER_MARKS"))&&render(device,family,argv[1],shaders,colorOnly))return 1;
+    if(const char* prefix=std::getenv("NORTHLIGHT_TEST_NATIVE_SEQUENCE")){
+        // Save the first three frames separately. The normal output holds recovery.
+        for(int i=0;i<3;++i){
+            const auto path=std::string(prefix)+std::to_string(i);
+            if(!CopyFileA(argv[1],path.c_str(),FALSE))return 1;
+            if(render(device,family,argv[1],shaders,colorOnly))return 1;
+        }
+    }else if(std::getenv("NORTHLIGHT_TEST_BLOB_DECAL")||std::getenv("NORTHLIGHT_TEST_RECEIVER_MARKS")){
+        // Secondary draws see the filter settings from the preceding world pass.
+        if(render(device,family,argv[1],shaders,colorOnly))return 1;
+    }
     if(std::getenv("NORTHLIGHT_TEST_OVERLAY_DRAW")){
         // The layer draws a clipped settings-panel quad list onto its own offscreen image (settings_overlay.inl).
         using Selftest=int(*)(VkDevice,VkQueue,uint32_t,uint32_t*,uint32_t*,uint32_t*);

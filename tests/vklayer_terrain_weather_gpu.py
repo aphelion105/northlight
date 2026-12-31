@@ -6,6 +6,7 @@ import subprocess
 
 import build_vulkan_layer as layer
 import vk_validation
+from vklayer_fixture_files import stage_boundary_shaders
 import northlight_paths as fp
 
 
@@ -32,6 +33,7 @@ def check_terrain_weather(out, exe, runtime, stock, *, validation_logs, auto_fix
         'record 499822c6ab02ffa53caad4bfbd51cc32 pixel ps_3_0 terrain-stock.frag.spv\nname Terrain3:18\n'
         'record b0000000000000000000000000000000 pixel ps_3_0 terrain-neutral.frag.spv\nname Terrain3:18\n', encoding='ascii')
 
+    stage_boundary_shaders(exe, shaders)
     profile_runtime = out / 'profile-layer'
     profile_runtime.mkdir(exist_ok=True)
     for binary in ('northlight.vulkan.dll', 'northlight.vulkan.manifest.json'):

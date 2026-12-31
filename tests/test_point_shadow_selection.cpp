@@ -98,7 +98,7 @@ int main(){
         assert(selectMany(&edge,1,camera,16,{},range,false,&view).count==1);
     }
     {
-        SelectionTracker tracker;Light distant=lamp(1,100);distant.attenuationEnd=10;
+        SelectionTracker tracker;Light distant=lamp(1,80);distant.attenuationEnd=10;
         assert(tracker.update(&distant,1,camera,16,100,&view)[0].index<0); // default 48
         auto slots=tracker.update(&distant,1,camera,16,116,&view,96);
         assert(slots[0].index==0&&std::fabs(slots[0].gain-.08f)<1e-6f);
@@ -108,6 +108,32 @@ int main(){
         assert(slots[0].index==0&&std::fabs(slots[0].gain-.92f)<1e-6f);
         for(unsigned now=356;now<=548;now+=16)slots=tracker.update(&distant,1,camera,16,now,&view,8);
         for(const auto& slot:slots)assert(slot.index<0);
+    }
+    // Shadows fade smoothly over the outer distance band instead of popping 0<->1 on a single step.
+    for(float range:{8.f,24.f,36.f,48.f,96.f}){
+        const float width=std::min(12.f,range*.25f),reach=range+10.f;
+        Light l=lamp(42,reach-width);l.attenuationEnd=10;
+        SelectionTracker tracker;
+        auto slots=tracker.update(&l,1,camera,16,100,&view,range);
+        assert(slots[0].index==0&&slots[0].gain==1.f);
+        l.position[2]=reach-width*.5f;
+        for(unsigned now=116;now<=400;now+=16)slots=tracker.update(&l,1,camera,16,now,&view,range);
+        assert(slots[0].index==0&&std::fabs(slots[0].gain-.5f)<1e-3f);
+        l.position[2]=reach-.25f;
+        for(unsigned now=416;now<=700;now+=16)slots=tracker.update(&l,1,camera,16,now,&view,range);
+        assert(slots[0].index==0&&slots[0].gain>0.f&&slots[0].gain<.05f);
+        const float nearEdge=slots[0].gain;
+        l.position[2]=reach+.25f;
+        slots=tracker.update(&l,1,camera,16,716,&view,range);
+        assert(slots[0].index<0||(slots[0].gain<=nearEdge));
+        l.position[2]=reach-.25f;
+        slots=tracker.update(&l,1,camera,16,732,&view,range);
+        assert(slots[0].index==0&&slots[0].gain<=nearEdge+1e-4f);
+        // Turning a light inside the fade band into view uses its distance-faded gain, not 1.
+        SelectionTracker fresh;
+        l.position[2]=reach-width*.5f;
+        slots=fresh.update(&l,1,camera,16,100,&view,range);
+        assert(slots[0].index==0&&std::fabs(slots[0].gain-.5f)<1e-3f);
     }
     {   // Turning back needs full gain on the first successful draw, even
         // if the renderer discarded dynamic faces while the lamp was hidden.

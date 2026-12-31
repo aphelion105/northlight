@@ -80,7 +80,7 @@ lens_roof = lens_layer('roof', roof=True)
  (snow_frame, snow_log), (snow_dry, snow_dry_log), (frost, frost_log),
  (cold, cold_log), (warm, warm_log), (screened, screened_log), (sheltered, sheltered_log),
  (_, roof_rain_log), (_, exposed_rain_log),
- (sand_frame, sand_log), (sand_attachment, _), (sand_dry, sand_dry_log)) = run_parallel([
+ (sand_frame, sand_log), (sand_attachment, attachment_log), (sand_dry, sand_dry_log)) = run_parallel([
     (3, dict(shaders_dir=sh_ps_snow, **weather_options)),
     (3, dict(shaders_dir=sh_ps_rain, **weather_options)),
     (3, dict(shaders_dir=sh_ps_rain, rain_lens=0, **weather_options)),
@@ -119,6 +119,7 @@ assert all(pixel[3] == control[3] for frame in (cold, warm, screened)
 assert 'WEATHERLENS exposure=sheltered' in roof_rain_log and 'RAINLENS active' not in roof_rain_log
 assert 'WEATHERLENS exposure=outdoors' in exposed_rain_log and 'RAINLENS active' in exposed_rain_log
 assert weather_pixels(sand_frame) > W*H//100 and 'SANDLENS active' in sand_log and 'sand veil' in sand_log and 'sand grains' in sand_log
+assert 'WORLD_INJECT boundary=ui' in attachment_log and 'SANDLENS active' in attachment_log, attachment_log[-1800:]
 assert weather_pixels(sand_attachment) > W*H//100, 'sand must work without sampling the world attachment'
 assert weather_pixels(sand_dry) == 0 and 'SANDLENS active' not in sand_dry_log
 
@@ -895,6 +896,18 @@ assert 'WORLDCOMPOSITE active' in ao_final_log and ao_red > final_red // 2, f'AO
 assert 'LOCALLIGHTS active map=Kalimdor count=1 batches=1 ' in one_log, one_log[-1500:]
 assert sum(px[2] > 4 for row in one for px in row) == red_lit and all(px[0] <= 4 for row in one for px in row), 'limit 1 kept the wrong lamp'
 print(f'local lights: red lamp {red_lit} and blue lamp {blue_lit} pixels in the local-lighting buffer; limit 1 keeps one')
+
+# Active lights debug view (debug=10): shows only active local lights on black (even with AO enabled), and pure black when none are active.
+(active_lit, active_lit_log), (active_none, active_none_log) = run_parallel([
+    (3, dict(catalogue_lamps=1, ao_debug=10, **ao_lamp_options)),
+    (3, dict(catalogue_lamps=0, ao_debug=10, **ao_lamp_options)),
+])
+assert 'LOCALLIGHTS active map=Kalimdor count=2 batches=1 ' in active_lit_log, active_lit_log[-1500:]
+assert 'WORLDCOMPOSITE active' not in active_lit_log and 'CONTACTAO path=matched' not in active_lit_log, active_lit_log[-1500:]
+assert active_lit == lit, 'active lights debug view did not match the local-lighting buffer'
+assert 'LOCALLIGHTS' not in active_none_log and 'WORLDCOMPOSITE active' not in active_none_log, active_none_log[-1500:]
+assert all(px[:3] == (0, 0, 0) for row in active_none for px in row), 'active lights debug view with 0 lights was not black'
+print('active lights debug view (debug=10): matches local-lighting buffer with 2 lights and renders black with 0 lights')
 assert 'cache missing' not in lamp_log and 'cache missing' not in final_log, lamp_log[-1500:]
 assert 'GATE evidence=Shadows accepted=' in no_token_log and 'Local lights' in no_token_log and 'GI' in no_token_log, no_token_log[-800:]
 assert no_token_frame != plain and 'LOCALLIGHTS active' in no_token_log and 'WORLDLIGHTING' in no_token_log, no_token_log[-1500:]

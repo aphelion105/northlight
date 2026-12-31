@@ -11,6 +11,7 @@ import subprocess
 
 import build_vulkan_layer as layer
 import vk_validation
+from vklayer_fixture_files import stage_boundary_shaders
 import northlight_paths as fp
 
 W, H = 320, 180
@@ -29,6 +30,7 @@ def check_blob_decal(out, exe, runtime, *, validation_logs):
             check=True, capture_output=True), compile_jobs))
     (shaders / 'manifest.txt').write_text('record 10000000000000000000000000000000 vertex vs_3_0 wmo.vert.spv\n'
                                           'name MapObjDiffuse_T1:0\n', encoding='ascii')
+    stage_boundary_shaders(exe, shaders)
     settings_root = out / 'blob-settings-root'
     settings_root.mkdir(exist_ok=True)
 

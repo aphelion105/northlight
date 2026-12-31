@@ -84,6 +84,10 @@ struct TemporalHistory {
     VkSemaphore timeline{};
     VkQueue lastQueue{};
     uint64_t lastUse=0;
+    // this many submits, all on one queue, before we trust the next one to go there too
+    static constexpr unsigned SettledSubmits=8;
+    unsigned submits=0;
+    bool queueChanged=false,ahead=false,unordered=false;   // ahead: recording started while lastUse was still pending
 
     void configure(uint32_t graphicsFamilies,uint32_t graphicsQueues,bool timelineEnabled){
         multipleQueues=graphicsQueues>1;
@@ -105,13 +109,17 @@ struct TemporalHistory {
             }
             return &recording;
         }
+        ahead=false;
         if(multipleQueues){
             // The next queue is unknown while recording. A pending producer
             // might itself be waiting for this application's next submission.
             // Never introduce an inter-queue wait for an unfinished point.
+            // One settled queue needs no wait, submission order and the pass dependencies cover it.
             const auto counter=dev->GetSemaphoreCounterValue?dev->GetSemaphoreCounterValue:dev->GetSemaphoreCounterValueKHR;
             uint64_t completed=0;
-            if(!counter||(lastUse&&(counter(dev->handle,timeline,&completed)!=VK_SUCCESS||completed<lastUse)))return nullptr;
+            if(!counter||(lastUse&&counter(dev->handle,timeline,&completed)!=VK_SUCCESS))return nullptr;
+            ahead=completed<lastUse;
+            if(ahead&&(queueChanged||submits<SettledSubmits))return nullptr;
         }
         if(multipleQueues&&!timeline){
             VkSemaphoreTypeCreateInfo type{VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO};
@@ -130,6 +138,18 @@ struct TemporalHistory {
         return &recording;
     }
 
+    // Call before the owner's submit, it can still go to another queue than expected.
+    // Keep the wait bounded: the pending work may itself be waiting for this submit.
+    template<class Device>
+    void settle(Device* dev,VkQueue queue){
+        unordered=false;
+        if(!ahead||queue==lastQueue)return;
+        const auto wait=dev->WaitSemaphores?dev->WaitSemaphores:dev->WaitSemaphoresKHR;
+        VkSemaphoreWaitInfo info{VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO};
+        info.semaphoreCount=1;info.pSemaphores=&timeline;info.pValues=&lastUse;
+        unordered=!wait||wait(dev->handle,&info,100'000'000)!=VK_SUCCESS;
+    }
+
     void discard(uint32_t count,const VkCommandBuffer* list){
         const auto active=owner.load();
         if(active&&count&&std::find(list,list+count,active)!=list+count)owner.store(VK_NULL_HANDLE);
@@ -142,7 +162,7 @@ struct TemporalHistory {
     template<class Batch,class Call>
     VkResult ordered(VkQueue queue,uint32_t count,const Batch* batches,const Call& call)const{
         if(!timeline)return call(count,batches);
-        const uint32_t wait=lastQueue&&lastQueue!=queue?1u:0u;
+        const uint32_t wait=lastQueue&&lastQueue!=queue&&!unordered?1u:0u;
         if(count>UINT32_MAX-1-wait)return VK_ERROR_OUT_OF_HOST_MEMORY;
         const uint32_t size=count+wait+1;
         std::array<Batch,8> local;
@@ -201,8 +221,10 @@ struct TemporalHistory {
             submitted=recording;
             shadows.publish(submitted.sunHandoff);
             if(prior&&prior!=submitted.lastBank)retire(submitted.lastBank);
+            queueChanged|=lastQueue&&lastQueue!=queue;
             lastQueue=queue;
             ++lastUse;
+            submits=std::min(submits+1,SettledSubmits);
             owner.store(VK_NULL_HANDLE);
         }else if(sourceLost||!owner.load()){
             // An explicit reset already dropped the old pins. A recycled

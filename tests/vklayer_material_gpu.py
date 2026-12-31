@@ -10,7 +10,7 @@ import build_vulkan_layer as layer
 import northlight_paths as fp
 import vk_validation
 from vklayer_gpu_harness import write_world_geometry
-from vklayer_fixture_files import stage_layer
+from vklayer_fixture_files import stage_boundary_shaders, stage_layer
 
 
 def particle_scene(root, runtime, env, settings, glow, equipment):
@@ -126,6 +126,7 @@ def material_scene(out, exe, runtime, *, validation_logs):
         (folder / 'manifest.txt').write_text(
             f'record 70000000000000000000000000000000 vertex vs_3_0 wmo.vert.spv\nname {vertex}\n'
             f'record 80000000000000000000000000000000 pixel ps_3_0 surface.frag.spv\nname {pixel}\n', encoding='ascii')
+        stage_boundary_shaders(exe, folder)
         return folder
 
     return programs, render, families

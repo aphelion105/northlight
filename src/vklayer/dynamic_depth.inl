@@ -398,7 +398,8 @@ void drainDynamicDepth(Device* dev){
 // All six fields belong to the fragment output state. A pipeline with no depth/stencil
 // attachment or with rasterization discarded leaves the previous values alone.
 constexpr uint32_t FixedStencilReference=1u<<6;
-void rememberStaticDepth(Device* dev,uint32_t count,const VkGraphicsPipelineCreateInfo* infos,const VkPipeline* outputs){
+void rememberStaticDepth(Device* dev,uint32_t count,const VkGraphicsPipelineCreateInfo* infos,const VkPipeline* outputs,
+                         std::vector<nlvk::BoundaryPipeline>& metadata){
     auto& registry=dev->dynamicDepth;
     std::shared_lock<std::shared_mutex> lifetime(registry.objects);
     std::lock_guard<std::mutex> lock(registry.lock);
@@ -418,7 +419,8 @@ void rememberStaticDepth(Device* dev,uint32_t count,const VkGraphicsPipelineCrea
         if(states)for(uint32_t j=0;j<states->dynamicStateCount;++j)
             dynamicReference|=states->pDynamicStates[j]==VK_DYNAMIC_STATE_STENCIL_REFERENCE;
         if(!dynamicReference)fixed|=FixedStencilReference;
-        registry.staticDepth.emplace(outputs[i],fixed);
+        metadata[i].capture(info,fixed);
+        registry.staticDepth.emplace(outputs[i],metadata[i]);
     }
 }
 
@@ -452,14 +454,19 @@ void resetDynamicDepthPool(Device* dev,VkCommandPool pool,bool destroy){
     for(auto& [cb,command]:registry.commands)if(command.pool==pool)command.binding={};
 }
 
-bool bindDynamicDepth(Device* dev,VkCommandBuffer cb,VkPipeline game,VkPipeline live){
+bool bindDynamicDepth(Device* dev,VkCommandBuffer cb,VkPipeline game,VkPipeline live,ReplayList* list){
     auto& registry=dev->dynamicDepth;
     uint32_t fixed=0;
     bool dynamic=false;
     {
         std::lock_guard<std::mutex> lock(registry.lock);
         const auto found=registry.staticDepth.find(game);
-        if(found!=registry.staticDepth.end())fixed=found->second;
+        if(found!=registry.staticDepth.end())fixed=found->second.fixed;
+        if(list){
+            list->stencilPipelineKnown=found!=registry.staticDepth.end();
+            list->boundaryPipeline=found!=registry.staticDepth.end()?found->second:nlvk::BoundaryPipeline{};
+            if(!list->boundaryPipeline.dynamicViewport)list->boundaryViewport={};
+        }
         dynamic=registry.pipelines.count(game)!=0;
     }
     changeDepthBinding(dev,cb,[&](DynamicDepthBinding& binding){

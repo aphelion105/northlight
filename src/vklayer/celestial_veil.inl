@@ -133,7 +133,7 @@ CelestialBodiesResult drawCelestialBodies(
     const nlvk::FrameState& state, const nlvk::AoSettings& s, const nlvk::SkyFrame& sky,
     const NorthlightWeatherEffects::Frame& climate, float underwaterScale,
     const HostTarget& water, const HostTarget& effect,
-    const HostTarget* skyLayers, bool foreverSkyReplaced, uint32_t suppressedMask) {
+    const HostTarget* skyLayers, bool foreverSkyReplaced) {
     const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Sky);
     using namespace NorthlightCelestialGlow;
     CelestialBodiesResult res;
@@ -154,8 +154,8 @@ CelestialBodiesResult drawCelestialBodies(
         if (outcome == last) return;
         last = outcome;
         if (++outcomeChanges[body] <= 200)
-            logf("CELESTIAL body=%s outcome=%s skyLayers=%d foreverReplaced=%d suppressed=%u", body ? "moon" : "sun", outcome,
-                 int(skyLayers != nullptr), int(foreverSkyReplaced), suppressedMask);
+            logf("CELESTIAL body=%s outcome=%s skyLayers=%d foreverReplaced=%d", body ? "moon" : "sun", outcome,
+                 int(skyLayers != nullptr), int(foreverSkyReplaced));
     };
 
     for (unsigned body = 0; body < 2; ++body) {
@@ -237,7 +237,7 @@ CelestialBodiesResult drawCelestialBodies(
         // (transmission). hostDraw succeeding, the CELESTIAL "drawn" outcome and LUNARGLARE recorded say only that the
         // draw was recorded. A moon that is drawn but not seen: read the masks back at its pixel first.
         if (skyLayers || hdr) {
-            rows[49][0] = skyLayers ? 1.f : (suppressedMask & (1u << body)) ? 2.f : 3.f;
+            rows[49][0] = skyLayers ? 1.f : 3.f;
             rows[49][1] = celBody.emission;
             rows[49][2] = disc.opacity * weatherGain;
             rows[49][3] = foreverSkyReplaced ? 1.f : 0.f;
@@ -296,10 +296,7 @@ CelestialBodiesResult drawCelestialBodies(
             discPass.name = body ? "lunar disc" : "solar disc";
             discPass.code = celestial_glare_spv;
             discPass.bytes = sizeof celestial_glare_spv;
-            const VkBlendFactor dstBlend = (suppressedMask & (1u << body))
-                                               ? VK_BLEND_FACTOR_ONE
-                                               : VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
-            discPass.blend = {VK_TRUE, VK_BLEND_FACTOR_SRC_ALPHA, dstBlend, VK_BLEND_OP_ADD,
+            discPass.blend = {VK_TRUE, VK_BLEND_FACTOR_SRC_ALPHA, VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA, VK_BLEND_OP_ADD,
                               VK_BLEND_FACTOR_ZERO, VK_BLEND_FACTOR_ONE, VK_BLEND_OP_ADD, 0x7};
             const bool discOk = hostDraw(dev, cb, frame, discPass,nlvk::Family::Sky);
             if (discOk) res.drawnDiscs |= 1u << body;

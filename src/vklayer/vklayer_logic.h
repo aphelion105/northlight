@@ -18,6 +18,7 @@
 #include "../core/name_blend.h"
 #include "../core/foreground_blend.h"
 #include "../sky/stock_weather_art.h"
+#include "../lights/world_local_lights.h"
 #include "../world/receiver_light_bank.h"
 
 namespace NorthlightCelestialProfiles {struct Table;}
@@ -451,8 +452,62 @@ struct AoSettings {float nearZ=.2f,farZ=2500.f,fov=92.2f,depthMax=.94f,radius=2.
 
 // The highest debug view: 1 the AO term, 2 depth, 3 normals, 4/5 AO texels, 6 the masks, 7 the fog share,
 // 8 the effect host's scene copy check (AO as usual, then the scene copied before it is put back: the frame
-// shows no AO when the copy works), 9 the actor ownership mask.
-constexpr int DebugViews=9,SceneCopyView=8,ActorMaskView=9;
+// shows no AO when the copy works), 9 the actor ownership mask, 10 active local lights only, 11 active shadows.
+constexpr int DebugViews=11,SceneCopyView=8,ActorMaskView=9,ActiveLightsView=10,ActiveShadowsView=11;
+struct ActiveLightsBreakdown {
+    unsigned total=0,world=0,m2=0,authored=0,attached=0,particle=0,flash=0;
+    unsigned nightOnly=0,pulsing=0,moonwell=0;
+};
+inline ActiveLightsBreakdown classifyActiveLights(const NorthlightLocalLights::Light* lights,unsigned count){
+    ActiveLightsBreakdown out;
+    out.total=count;
+    for(unsigned i=0;i<count;++i){
+        const auto& l=lights[i];
+        if(l.flags&NorthlightLocalLights::Attached)++out.attached;
+        else if(l.flags&NorthlightLocalLights::NativeSceneEmitter)++out.particle;
+        else if(l.flags&NorthlightLocalLights::Flash)++out.flash;
+        else if(l.kind==1)++out.world;
+        else if(l.kind==3)++out.authored;
+        else ++out.m2;
+        if(l.flags&NorthlightLocalLights::NightOnly)++out.nightOnly;
+        if(l.flags&(NorthlightLocalLights::FirePulse|NorthlightLocalLights::CandlePulse))++out.pulsing;
+        if(l.flags&NorthlightLocalLights::Moonwell)++out.moonwell;
+    }
+    return out;
+}
+struct ActiveShadowsBreakdown {
+    unsigned active=0,total=0;
+    unsigned sun=0,moon=0;
+    unsigned pointActive=0,pointTotal=0,pointLimit=0;
+    unsigned pointWorld=0,pointM2=0,pointAuthored=0,pointAttached=0;
+};
+inline ActiveShadowsBreakdown classifyActiveShadows(bool sunActive,bool moonActive,
+                                                    bool sunRequired,bool moonRequired,
+                                                    const NorthlightLocalLights::Light* pointActiveLights,unsigned pointActiveCount,
+                                                    const NorthlightLocalLights::Light* allLights,unsigned allLightCount,
+                                                    unsigned pointLimit){
+    ActiveShadowsBreakdown out;
+    out.sun=sunActive?1u:0u;
+    out.moon=moonActive?1u:0u;
+    out.pointActive=pointActiveCount;
+    out.pointLimit=pointLimit;
+    for(unsigned i=0;i<pointActiveCount;++i){
+        const auto& l=pointActiveLights[i];
+        if(l.flags&NorthlightLocalLights::Attached)++out.pointAttached;
+        else if(l.kind==1)++out.pointWorld;
+        else if(l.kind==3)++out.pointAuthored;
+        else ++out.pointM2;
+    }
+    unsigned pointEligible=0;
+    for(unsigned i=0;i<allLightCount;++i){
+        if(allLights[i].flags&NorthlightLocalLights::CastShadow)++pointEligible;
+    }
+    out.pointTotal=std::max(pointEligible,pointActiveCount);
+    out.active=out.sun+out.moon+out.pointActive;
+    const unsigned dirTotal=(sunRequired||sunActive?1u:0u)+(moonRequired||moonActive?1u:0u);
+    out.total=dirTotal+out.pointTotal;
+    return out;
+}
 // Ctrl+Shift+F12: the next debug view, wrapping from the last back to 0 (off); an out-of-range value restarts at 0.
 inline int nextDebugView(int view){return view<0||view>=DebugViews?0:view+1;}
 // The panel session exists only with [Renderer] SettingsOverlay on and a settings service (the window is known by then).
@@ -581,6 +636,109 @@ inline bool sceneDrawClass(DrawClass c){
 }
 // Draws that only the world makes: menu scenes and portraits are models.
 inline bool worldSurfaceClass(DrawClass c){return c==DrawClass::Terrain||c==DrawClass::Wmo;}
+
+// Cursor into the current primary journal, evaluated before recording each draw.
+struct WorldBoundary {
+    enum class Command {Other,Indexed,IndexedCount};
+    enum class Event {None,ClassUI,ShaderPair,ScreenDraw,LaterScene,LaterSky,MissedUI,RejectedPair,Unresolved,JournalGap,Ambiguous};
+    Event event=Event::None;
+    const char* eventName() const {
+        switch(event){
+        case Event::ClassUI:return "proposal-ui-class";
+        case Event::ShaderPair:return "proposal-shader-pair";
+        case Event::ScreenDraw:return "proposal-screen-draw";
+        case Event::Ambiguous:return "ambiguous-screen-draw";
+        case Event::LaterScene:return "later-scene";
+        case Event::LaterSky:return "later-sky";
+        case Event::MissedUI:return "missed-ui-class";
+        case Event::RejectedPair:return "rejected-shader-pair";
+        case Event::Unresolved:return "unresolved-state";
+        case Event::JournalGap:return "journal-gap";
+        default:return "none";
+        }
+    }
+    struct Draw {
+        DrawClass cls;
+        uint64_t vertex,pixel;
+        float minDepth,maxDepth;
+        bool fullViewport,resolved,depthTest,depthWrite,stencilTest;
+        Command command=Command::Other;
+        bool sky() const {return fullViewport&&(minDepth==1||minDepth==.9990234375f)&&maxDepth==1;}
+    };
+    static bool isMenuUiDraw(const Draw& d){
+        if(!d.fullViewport||!d.resolved||d.depthTest||d.depthWrite||d.stencilTest||d.minDepth!=0||d.maxDepth!=1)
+            return false;
+        if(d.cls==DrawClass::UI)return true;
+        return (d.vertex==0xe120ca3e3ec4864aull&&d.pixel==0xdc13e2c02ff42debull)||
+               (d.vertex==0xf79e2d00f771063bull&&d.pixel==0xfa615b14d14ee601ull);
+    }
+    bool collecting=false,world=false,uncertain=false,proposed=false;
+    unsigned draws=0,worldDraws=0;
+    size_t end=0,requiredEnd=0;
+    Draw candidate{},observed{};
+
+    template<class Op>
+    void begin(bool evidence,bool complete,std::vector<Op>& ops,const std::vector<Op>& state,bool active){
+        *this={};
+        collecting=true;
+        world=evidence;
+        uncertain=!complete;
+        if(!active)ops=state;
+    }
+    void beforeDraw(const Draw& d,size_t cursor){
+        event=Event::None;
+        if(!collecting)return;
+        observed=d;
+        if(cursor<requiredEnd){uncertain=true;event=Event::JournalGap;}
+        const bool sky=d.sky();
+        const bool scene=sceneDrawClass(d.cls);
+        if(proposed){
+            if(scene||sky){uncertain=true;event=sky?Event::LaterSky:Event::LaterScene;}
+            return;
+        }
+        if(!d.resolved||!d.vertex||!d.pixel){uncertain=true;event=Event::Unresolved;}
+        if(worldSurfaceClass(d.cls)&&d.fullViewport&&d.minDepth==0&&d.maxDepth<1&&d.maxDepth>0)
+            world=true;
+        // The observed shader pair is a clue, never sufficient evidence by itself.
+        const bool pair=d.vertex==0xf79e2d00f771063bull&&d.pixel==0xfa615b14d14ee601ull;
+        // The hidden HUD still uses the pair for direct draws. In combat the
+        // indexed screen draw can precede the first counted batch.
+        const bool batch=pair&&d.command==Command::IndexedCount;
+        const bool screen=d.vertex==0xe120ca3e3ec4864aull&&d.pixel==0xdc13e2c02ff42debull&&
+                          d.command==Command::Indexed;
+        const bool overlay=world&&!scene&&d.fullViewport&&d.minDepth==0&&d.maxDepth==1&&
+                           d.resolved&&!d.depthTest&&!d.depthWrite&&!d.stencilTest;
+        if(overlay&&(d.cls==DrawClass::UI||batch||screen)){
+            proposed=true;
+            event=d.cls==DrawClass::UI?Event::ClassUI:screen?Event::ScreenDraw:Event::ShaderPair;
+            candidate=d;
+            end=cursor;
+            worldDraws=draws;
+            return;
+        }
+        if(d.cls==DrawClass::UI){uncertain=true;event=Event::MissedUI;}
+        else if(overlay){uncertain=true;event=Event::Ambiguous;}
+        else if(pair&&event==Event::None)event=Event::RejectedPair;
+        if(scene||sky)requiredEnd=cursor+1;
+        ++draws;
+    }
+    void skipDraw(size_t cursor){
+        if(!collecting||proposed)return;
+        if(requiredEnd==cursor+1)requiredEnd=cursor;
+        if(draws)--draws;
+    }
+    bool usable() const {return world&&!uncertain;}
+    // Only snapshot the live list before the proposed UI command enters it.
+    bool atUI(size_t cursor) const {return collecting&&usable()&&proposed&&cursor==end;}
+    template<class Op>
+    void finish(std::vector<Op>& ops,bool complete,bool active){
+        collecting=false;
+        uncertain|=!complete||ops.size()<requiredEnd;
+        if(!proposed){end=ops.size();worldDraws=draws;}
+        if(!usable()){end=0;worldDraws=0;}
+        if(!active)ops.clear();
+    }
+};
 // How sure the layer is that a pass is the world, weakest first. fullTarget: it covers a whole SDR colour + sampled depth
 // framebuffer (shadow maps use another colour format).
 enum class WorldProof:uint8_t {None,Surfaces,Secondaries,Proven};
@@ -596,79 +754,126 @@ inline bool prepassInjects(unsigned executes,unsigned models,unsigned actors){re
 // inWorld: it drew terrain, WMOs or water, or follows a world pass of its frame. Models alone can be a menu scene.
 inline bool scenePassInjects(unsigned executes,bool fullTarget,unsigned sceneDraws,bool inWorld){return executes&&fullTarget&&sceneDraws&&inWorld;}
 
-// Where the layer's effects go in: once per frame, after the frame's last world pass. Every pass of a frame on the world
-// framebuffer is recorded in one primary (log 2026-12-18): a clearing pass (inline), the world passes that execute worker
-// secondaries, which pass holds the models and the sky depending on the camera angle, often a world tail drawn inline
-// (models, particles, sometimes the sky), then the client's scene copy, glow passes and the glow composite + UI pass. So
-// the world passes of a primary are held (Defer) and their effects run at the first command that cannot be world (Flush):
-//  - the Begin of a pass on another framebuffer;
-//  - a barrier or copy that takes a world image out of its pass layout (transfer: the scene copy);
-//  - the end of the primary (finish);
-//  - the Begin of an inline pass on the world framebuffer, when the pass in the same place last frame drew no scene
-//    (an overlay: the UI when the client draws no glow). One that drew scene draws (the inline tail) is held too.
-// That prediction is wrong only when the layout changes: a held inline pass that draws no scene gets the effects at its
-// end (this frame only), and after a flush an inline pass that drew the sky gets them again at its end (Reinject).
-// Handles are passed as integers so this stays free of Vulkan.
+// Bitmask of DescriptorSet indices statically referenced via OpDecorate in a SPIR-V module.
+// Returns ~0u if the SPIR-V header is malformed so callers fall back conservatively.
+inline uint32_t spirvDescriptorSets(const uint32_t* words,size_t wordCount){
+    if(!words||wordCount<5||words[0]!=0x07230203u)return ~0u;
+    uint32_t mask=0;
+    for(size_t i=5;i<wordCount;){
+        const uint32_t op=words[i]&0xffffu,len=words[i]>>16;
+        if(!len||i+len>wordCount)return ~0u;
+        if(op==71u&&len>=4&&words[i+2]==34u){
+            const uint32_t set=words[i+3];
+            if(set<32)mask|=1u<<set;
+        }
+        i+=len;
+    }
+    return mask;
+}
+// WoW's Full-Screen Glow blits the full world colour target into a smaller sampled colour attachment
+// (e.g. 2560x1440 -> 640x360) before running FFXBox4/FFXGauss4/FFXGlow and UI.
+inline bool isGlowDownsampleBlit(uint32_t worldW,uint32_t worldH,uint32_t dstW,uint32_t dstH,bool dstColorSampled,
+                                 int32_t src0x,int32_t src0y,int32_t src1x,int32_t src1y,
+                                 int32_t dst0x,int32_t dst0y,int32_t dst1x,int32_t dst1y){
+    if(!dstColorSampled||!worldW||!worldH||!dstW||!dstH)return false;
+    if(dstW>worldW||dstH>worldH)return false;
+    return src0x==0&&src0y==0&&src1x==int32_t(worldW)&&src1y==int32_t(worldH)&&
+           dst0x==0&&dst0y==0&&dst1x==int32_t(dstW)&&dst1y==int32_t(dstH);
+}
+// An inline-contents pass on or after a pending world must be verified by WorldBoundary.
+// An empty secondary-contents pass (VK_SUBPASS_CONTENTS_SECONDARY_COMMAND_BUFFERS with 0
+// vkCmdExecuteCommands, e.g. camera inside a WMO with no terrain secondaries) cannot draw
+// inline and must not suppress pending world passes.
+inline bool suppressUnverifiedInlinePass(bool secondaryContents,unsigned executes,bool pending,
+                                         bool confirmed,bool uncertain,bool proposed){
+    if(executes||secondaryContents)return false;
+    return (pending||confirmed)&&(!confirmed||uncertain||proposed);
+}
+// Only the current recording may authorize an interruption.
 class FrameWorldPasses {
 public:
-    enum class Action {None,Flush,Defer,Reinject};
-    // A render pass begins in primary. worldFramebuffer: on the world framebuffer. inlineContents: begun inline.
-    Action begin(std::uintptr_t primary,bool worldFramebuffer,bool inlineContents){
-        const auto p=primaries_.find(primary);
-        if(p==primaries_.end()||!p->second.pending)return Action::None;
-        if(!worldFramebuffer)return flush(p->second);
-        if(!inlineContents)return Action::None;
-        p->second.probe=true;
-        const auto place=p->second.probes++;
-        if(place<inlineTails_.size()&&inlineTails_[place]){p->second.heldInline=true;return Action::None;}
-        return flush(p->second);
+    enum class Action {None,Flush,Defer};
+    struct Merge {
+        static constexpr unsigned MaxInlineCopies=3;
+        unsigned passes=0,copies=0;
+        unsigned nextSlot()const{return copies<MaxInlineCopies?copies+1:0;}
+    };
+    // A failed copy or restore invalidates the whole recording, including later world passes.
+    void reject(std::uintptr_t primary){
+        decisions_[primary]=Decision::Suppressed;
     }
-    // A render pass ended. world: the layer classes it as a world pass (learned pair, pre-pass or proven).
-    // sceneDraws, skyDraws: the scene (sceneDrawClass) and sky-layer draws an inline pass recorded.
-    Action end(std::uintptr_t primary,bool worldFramebuffer,bool world,bool inlineContents,unsigned sceneDraws,unsigned skyDraws){
-        if(!worldFramebuffer)return Action::None;
-        auto& p=primaries_[primary];
-        if(p.probe){
-            p.probe=false;
-            if(inlineTails_.size()<p.probes)inlineTails_.resize(p.probes);
-            inlineTails_[p.probes-1]=sceneDraws!=0;
-            if(p.heldInline){
-                p.heldInline=false;
-                if(!sceneDraws)return flush(p);
-                p.pending=true;
-                return Action::Defer;
-            }
-            return skyDraws?Action::Reinject:Action::None;
+    bool mergePass(std::uintptr_t primary,Merge& merge,bool inlineContents,bool copied){
+        if(closed(primary))return false;
+        if(inlineContents&&(!copied||!merge.nextSlot())){
+            reject(primary);
+            return false;
         }
-        if(p.flushed&&inlineContents)return skyDraws?Action::Reinject:Action::None;
-        if(!world)return Action::None;
-        p.pending=true;
+        ++merge.passes;
+        if(copied)++merge.copies;
+        return true;
+    }
+    // A separate UI pass contributes neither state nor a copy slot to the pending world.
+    template<class Pass>
+    bool collect(std::uintptr_t primary,Merge& merge,Pass& held,Pass& current,
+                 bool inlineContents,const WorldBoundary* boundary=nullptr){
+        if(boundary&&!boundary->worldDraws)return merge.passes!=0;
+        if(!mergePass(primary,merge,inlineContents,inlineContents&&!current.secondaries.empty()))return false;
+        if(merge.passes==1)held=std::move(current);
+        else held.secondaries.insert(held.secondaries.end(),current.secondaries.begin(),current.secondaries.end());
+        return true;
+    }
+    // Upload-only primaries never claim the world. A second world recording
+    // cannot consume a partial merge or repeat an already completed injection.
+    bool claim(uint64_t frame,std::uintptr_t primary,std::uintptr_t target=0){
+        if(!owner_||frame!=frame_){owner_=primary;frame_=frame;target_=target;}
+        if(owner_==primary)return !closed(primary);
+        if(!closed(owner_))reject(owner_);
+        reject(primary);
+        return false;
+    }
+    void destroyed(std::uintptr_t target){
+        if(owner_&&target_==target)forget(owner_);
+    }
+    bool closed(std::uintptr_t primary)const{
+        const auto i=decisions_.find(primary);
+        return i!=decisions_.end()&&i->second!=Decision::Pending;
+    }
+    Action begin(std::uintptr_t primary,bool target){
+        if(!target&&decisions_.count(primary)&&!closed(primary))reject(primary);
+        return Action::None;
+    }
+    Action end(std::uintptr_t primary,bool target,bool world,bool inlined,unsigned scene,unsigned sky){
+        if(closed(primary)||!target||(!world&&!(inlined&&(scene||sky)&&decisions_.count(primary))))return Action::None;
+        decisions_[primary]=Decision::Pending;
         return Action::Defer;
     }
-    // A barrier or copy takes a world image out of its pass layout.
+    Action ui(std::uintptr_t primary){
+        if(closed(primary))return Action::None;
+        decisions_[primary]=Decision::Complete;
+        return Action::Flush;
+    }
+    Action glow(std::uintptr_t primary){
+        if(closed(primary))return Action::None;
+        decisions_[primary]=Decision::Complete;
+        return Action::Flush;
+    }
     Action transfer(std::uintptr_t primary){
-        const auto p=primaries_.find(primary);
-        return p!=primaries_.end()&&p->second.pending?flush(p->second):Action::None;
+        if(!closed(primary))reject(primary);
+        return Action::None;
     }
-    // The primary ends: nothing can follow its world passes.
     Action finish(std::uintptr_t primary){
-        const auto p=primaries_.find(primary);
-        if(p==primaries_.end())return Action::None;
-        const bool pending=p->second.pending;
-        primaries_.erase(p);
-        return pending?Action::Flush:Action::None;
+        decisions_.erase(primary);
+        return Action::None;
     }
-    // The primary is begun again, reset or freed.
-    void forget(std::uintptr_t primary){primaries_.erase(primary);}
+    void forget(std::uintptr_t primary){
+        if(owner_==primary)owner_=0;
+        decisions_.erase(primary);
+    }
 private:
-    // probe: an inline pass on the world framebuffer begun with passes held; heldInline: it was held, not flushed.
-    // probes: how many of them this primary has begun.
-    struct Primary {bool pending=false,flushed=false,probe=false,heldInline=false;std::size_t probes=0;};
-    static Action flush(Primary& p){p.pending=false;p.flushed=true;return Action::Flush;}
-    std::unordered_map<std::uintptr_t,Primary> primaries_;
-    // Whether the nth probe drew scene last time (all primaries draw the same frames). Keep one entry per place: the UI
-    // can follow the tail directly, and a shared one would flip every frame.
-    std::vector<bool> inlineTails_;
+    uint64_t frame_=0;
+    std::uintptr_t owner_=0,target_=0;
+    enum class Decision {Pending,Complete,Suppressed};
+    std::unordered_map<std::uintptr_t,Decision> decisions_;
 };
 // Whether a barrier to newLayout takes a world attachment out of its pass layout: the client moves the world colour to
 // COLOR_ATTACHMENT_OPTIMAL (2) and back to its final layout before every Begin on the world framebuffer, also between two

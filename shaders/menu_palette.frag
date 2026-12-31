@@ -12,6 +12,7 @@ void main(){
     if(texelFetch(finalDepth,ivec2(gl_FragCoord.xy),0).r<1.0)discard;
     vec2 ray=(uv*vec2(2,-2)+vec2(-1,1))/regs.c[0].xy;
     float height=normalize(ray.x*regs.c[1].xyz+ray.y*regs.c[2].xyz+regs.c[3].xyz).z;
+    if(height<-0.05)discard;
     colour=vec4(skyDomePalette(height,regs.c[4].rgb,regs.c[5].rgb,regs.c[6].rgb,
                               regs.c[7].rgb,regs.c[8].rgb,regs.c[9].rgb),0.0);
 }

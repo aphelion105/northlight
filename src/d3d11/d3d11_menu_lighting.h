@@ -105,7 +105,7 @@ struct MenuLighting {
     }
 
     bool seedSky(ID3D11DeviceContext1 *ctx,Contact &contact,const MenuFrame &frame) const {
-        if (!sky || frame.mood==NorthlightMenu::Mood::Unknown || !frame.color || !frame.depth) return false;
+        if (!sky || frame.mood==NorthlightMenu::Mood::Unknown || !NorthlightMenu::wantsSkyPalette(frame.key) || !frame.color || !frame.depth) return false;
         ComPtr<ID3D11DepthStencilView> depth;
         ComPtr<ID3D11RenderTargetView> color;
         ctx->OMGetRenderTargets(1,&color,&depth);

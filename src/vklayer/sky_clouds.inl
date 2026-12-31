@@ -131,7 +131,7 @@ bool drawSkyClouds(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk::F
                    const nlvk::AoSettings& settings,const nlvk::SkyFrame& sky,
                    const NorthlightMoonClouds::Field& moonClouds,double seconds,
                    const HostTarget& water,const HostTarget& effect,
-                   const HostTarget* skyLayers=nullptr,uint32_t suppressedMask=0){
+                   const HostTarget* skyLayers=nullptr,bool nativeCelestial=false){
     const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Sky);
     NorthlightCelestial::Context fallbackOrbit;
     const bool useSkyFrame=settings.skyParity&&sky.valid;
@@ -178,7 +178,7 @@ bool drawSkyClouds(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk::F
     pass.textures[2]=texture;pass.textures[3]={water.view};pass.textures[4]={effect.view};
     pass.textures[5]={effect.view};pass.textures[6]={effect.view};
     unsigned artWidth=0;
-    const HostTexture moonArt=(useSkyFrame&&sky.orbit.clockOnly&&sky.orbit.moonWeight>0.f&&!(suppressedMask&2u))
+    const HostTexture moonArt=(useSkyFrame&&sky.orbit.clockOnly&&sky.orbit.moonWeight>0.f&&!nativeCelestial)
         ?loadCelestialArt(dev,cb,1,artWidth):HostTexture{};
     if(moonArt.view){
         rows[163][0]=std::tan(sky.orbit.moon.angularRadius);

@@ -6,6 +6,70 @@ NorthlightLocalLightScissor::View catalogueLampView(const nlvk::FrameState& stat
     return NorthlightLocalLightScissor::view(state.inverseView,projection,state.projection.nearZ,NorthlightAtmosphere::LampNear,width,height);
 }
 
+nlvk::lampsight::Load lampSightLoader(){
+    struct Source {NorthlightGI::SceneSourceCache files;NorthlightGI::LocalSceneCache cache{NorthlightGI::LocalSceneCache::Limits{1u}};};
+    return [source=std::make_shared<Source>(),root=std::filesystem::path(layerDir).parent_path()/"world-cache"]
+           (const std::string& map,NorthlightGI::Vec3 centre,NorthlightGI::BVH& world,const std::atomic<bool>& stop){
+        using namespace NorthlightGI;
+        constexpr float Radius=nlvk::lampsight::RayLength+nlvk::lampsight::Watcher::WorldReuse;
+        const Vec3 extent(Radius,Radius,320.f),low=centre-extent,high=centre+extent;
+        const auto tile=[](float v){return int(std::floor((NorthlightRegionalFog::WorldZero-v)/NorthlightRegionalFog::TileSize));};
+        std::vector<std::string> tiles;
+        for(int y=tile(high.x);y<=tile(low.x);++y)for(int x=tile(high.y);x<=tile(low.y);++x){
+            const auto path=root/map/(std::to_string(x)+"_"+std::to_string(y)+".fg3");
+            std::error_code error;
+            if(std::filesystem::is_regular_file(path,error))tiles.push_back(NorthlightFiles::pathUtf8(path));
+        }
+        if(tiles.empty())return false;
+        const auto start=nlvk::FramePacing::nowNs();
+        std::string error;
+        const auto admit=[&](uint64_t bytes){return !stop.load(std::memory_order_relaxed)&&bytes<=96u*1024u*1024u;};
+        const auto revision=[&](const std::string& path){return source->files.findIdentity(path);};
+        const bool ok=source->cache.build(tiles,NorthlightFiles::pathUtf8(root/"models"),map,low,high,world,error,admit,true,
+                                          source->files.provider(),revision)&&!world.scene().triangles.empty();
+        if(!stop.load(std::memory_order_relaxed))
+            logf("LAMPSIGHT world %s map=%s triangles=%zu in %.0f ms",ok?"ready":"unavailable",map.c_str(),world.scene().triangles.size(),
+                 double(nlvk::FramePacing::nowNs()-start)/1e6);
+        return ok;
+    };
+}
+
+// Lamps that light no surface in sight, empty when every lamp in reach fits the limit anyway.
+void updateHiddenLamps(nlvk::CatalogueLamps& lamps,const nlvk::FrameState& state,unsigned limit,bool residentReady,bool published,uint64_t nowMs,
+                       const NorthlightLocalLightScissor::View& camera){
+    constexpr uint64_t KeepMs=30000;
+    lamps.hidden.clear();
+    size_t reach=published?lamps.particles.outputCount:0;
+    if(residentReady)for(const auto& l:lamps.resident.lights){
+        float square=0;
+        for(unsigned i=0;i<3;++i){const float d=l.position[i]-state.position[i];square+=d*d;}
+        const float range=NorthlightLocalLightSelection::VisibilityEnd+l.attenuationEnd;
+        reach+=square<range*range;
+    }
+    if(!residentReady||!limit||reach<=limit){
+        if(lamps.sight&&!lamps.sight->busy()&&nowMs-lamps.sightNeededAt>KeepMs)lamps.sight.reset();
+        return;
+    }
+    lamps.sightNeededAt=nowMs;
+    try {
+        if(!lamps.sight)lamps.sight=std::make_unique<nlvk::lampsight::Watcher>(lampSightLoader());
+        const auto& region=lamps.resident;
+        if(lamps.sightLamps!=region.baseAll.get()||lamps.sightOverrides!=region.overrideRevision){
+            lamps.sightLamps=region.baseAll.get();lamps.sightOverrides=region.overrideRevision;
+            ++lamps.sightRevision;
+        }
+        const auto* view=state.inverseView;
+        lamps.hidden=lamps.sight->update(state.map,{state.position[0],state.position[1],state.position[2]},{view[8],view[9],view[10]},
+                                         lamps.sightRevision,region.all,nowMs,&camera);
+        if(!published)return;
+        const auto fixed=std::ptrdiff_t(lamps.hidden.size());
+        for(unsigned i=0;i<lamps.particles.outputCount;++i)
+            if(lamps.sight->hides(lamps.particles.output[i]))lamps.hidden.push_back(lamps.particles.output[i].sourceId);
+        std::sort(lamps.hidden.begin()+fixed,lamps.hidden.end());
+        std::inplace_merge(lamps.hidden.begin(),lamps.hidden.begin()+fixed,lamps.hidden.end());
+    }catch(const std::exception&){lamps.hidden.clear();}
+}
+
 // `equipment` (null: equipment lights off) holds this pass's decoded banks; they join the selection as D3D9's `additional` input.
 // `skyFlash` (null: no sky lightning flash this frame) joins through `lamps.particles` so `LocalFlash` dispatches even without a light cache.
 NorthlightLocalLightSelection::Selection catalogueLamps(Device* dev,const nlvk::FrameState& state,unsigned limit,unsigned width,unsigned height,
@@ -102,15 +166,17 @@ NorthlightLocalLightSelection::Selection catalogueLamps(Device* dev,const nlvk::
     }else if(lamps.equipmentOn){lamps.equipment.reset();lamps.particles.reset();lamps.equipmentOn=false;}
     const bool published=lamps.equipmentOn;
     auto& arrivals=lamps.arrivals;
-    arrivals.begin(view);
-    arrivals.add(fixed.data(),fixed.size());
-    if(published){
-        arrivals.add(lamps.particles.output.data(),lamps.particles.outputCount);
-        arrivals.ids.insert(arrivals.ids.end(),lamps.particles.immediate.begin(),lamps.particles.immediate.begin()+lamps.particles.immediateCount);
-    }
+    arrivals.begin(view,dt);
+    lamps.previousHidden.swap(lamps.hidden);
+    updateHiddenLamps(lamps,state,limit,residentReady,published,nowMs,view);
+    arrivals.add(fixed.data(),fixed.size(),lamps.previousHidden,lamps.hidden);
+    if(published)arrivals.add(lamps.particles.output.data(),lamps.particles.outputCount,lamps.previousHidden,lamps.hidden);
+    NorthlightLocalLightSelection::Preference prefer;
+    prefer.hidden=lamps.hidden.data();prefer.hiddenCount=unsigned(lamps.hidden.size());
     auto selection=lamps.tracker.update(fixed,state.position,limit,dt,continuous,&view,
                                         published?lamps.particles.output.data():nullptr,published?lamps.particles.outputCount:0,
-                                        arrivals.ids.data(),unsigned(arrivals.ids.size()),tick);
+                                        published?lamps.particles.immediate.data():nullptr,published?lamps.particles.immediateCount:0,tick,{},
+                                        arrivals.ids.data(),unsigned(arrivals.ids.size()),&prefer);
     NorthlightLocalLightBatches::arrange(selection,view);
     return selection;
 }

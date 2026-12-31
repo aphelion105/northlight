@@ -375,6 +375,7 @@ bool beginCleared(Device* dev,VkCommandBuffer cb,HostFrame& f){
         bi.framebuffer=hostFramebuffer(dev,f,bi.renderPass,{f.depthStencil},w.key.w,w.key.h);
     }
     if(!bi.framebuffer)return false;
+    if(auto* list=replayListOf(cb))list->stencilFreePass=VK_NULL_HANDLE;
     dev->CmdBeginRenderPass(cb,&bi,VK_SUBPASS_CONTENTS_INLINE);
     dev->CmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline);
     const VkViewport vpt{0,0,float(w.key.w),float(w.key.h),0,1};

@@ -20,6 +20,58 @@ assert 'LAYER VK_LAYER_NORTHLIGHT loaded into' in log and 'vklayer-gpu.exe' in l
 assert 'first injection' not in log, 'mode 0 injected a pass'
 assert all(p == WHITE for row in pixels for p in row), 'mode 0 changed the frame'
 
+# The same scene with only a readback must never trigger effects.
+_, skipped = run(3, test_env={'NORTHLIGHT_TEST_READBACK_ONLY': '1'})
+assert 'first injection' not in skipped and 'WORLD_SKIP reason=unverified-transfer' in skipped, skipped[-1200:]
+pixels, mixed = run(3, quads=True, ao_strength=0, haze=0, test_env={'NORTHLIGHT_TEST_MIXED_UI': '1'})
+assert mixed.count('WORLD_INJECT boundary=ui') == 1, mixed[-1200:]
+# A half-transparent green draw over white, then a second draw using the restored bindings.
+for x in (0, 1):
+    assert all(abs(a-b) <= 1 for a, b in zip(pixels[0][x], (128, 255, 128, 191))), pixels[0][:2]
+
+# An empty secondary-contents pass (0 executes, e.g. camera inside a WMO) between an inline world
+# pass and the UI/overlay pass must not suppress world effects as an unverified inline pass.
+_, empty_sec_log = run(3, quads=True, ao_strength=0, haze=0,
+                       test_env={'NORTHLIGHT_TEST_WORLD_INLINE': '1',
+                                 'NORTHLIGHT_TEST_EMPTY_SECONDARY_PASS': '1'})
+assert 'WORLD_SKIP' not in empty_sec_log, empty_sec_log[-1200:]
+assert empty_sec_log.count('WORLD_INJECT boundary=ui') == 1, empty_sec_log[-1200:]
+
+# Interrupt before the first client draw without a learned world or a water draw.
+for case in ('discard-alpha', 'discard-load', 'discard-clear', 'discard-store', 'discard-mismatch', 'discard-initial',
+             'discard-draw', 'discard-dynamic', 'discard-mask',
+             'color', 'bias', 'blend-constants', 'depth', 'secondary', 'partial', 'extension', 'missing', 'layout',
+             'dependency', 'color-load', 'depth-load', 'stencil-load', 'conditional', 'feedback'):
+    view = 'color' if case in ('bias', 'discard-alpha', 'discard-clear', 'discard-load') else case if case in ('color', 'depth') else None
+    env = {'NORTHLIGHT_TEST_RESTART': case, 'NORTHLIGHT_TEST_WORLD_DIRECT': '1'}
+    if case == 'discard-dynamic':
+        env['NORTHLIGHT_TEST_DYNAMIC_DEPTH'] = '1'
+    pixels, log = run(3, quads=True, water_snapshot=0, tideglass_surface=0, water_view=view, test_env=env)
+    if case == 'blend-constants':
+        assert 'RESTART_TEST reason=blend-constants missing=0x10' in log, log[-800:]
+    if case in ('discard-clear', 'discard-draw', 'discard-mismatch'):
+        reason = {'discard-clear': 'ok', 'discard-draw': 'stencil-store',
+                  'discard-mismatch': 'stencil-load'}[case]
+        assert f'RESTART_TEST reason={reason} ' in log, (case, log[-800:])
+    if view:
+        expected = (191, 128, 64, 255) if view == 'color' else (0, 0, 96, 255)
+        for y, row in enumerate(pixels):
+            for x, pixel in enumerate(row):
+                target = (0, 0, 255, 255) if 8 <= x < 24 and 8 <= y < 24 else expected
+                assert all(abs(a - b) <= 1 for a, b in zip(pixel, target)), (case, x, y, pixel)
+
+# The first terrain draw and the indexed UI draw use distinct shader identities.
+manifest = shaders / 'manifest.txt'
+original = manifest.read_bytes()
+try:
+    manifest.write_bytes(original + b'record abc vertex vs_3_0 quad.vert.spv\nname TerrainFixture:0\n'
+                          b'record def vertex vs_3_0 restart.vert.spv\nname UI:0\n')
+    run(3, quads=True, water_snapshot=0, tideglass_surface=0, water_view='color',
+        test_env={'NORTHLIGHT_TEST_RESTART': 'state', 'NORTHLIGHT_TEST_WORLD_DIRECT': '1',
+                  'NORTHLIGHT_TEST_DYNAMIC_DEPTH': '1'})
+finally:
+    manifest.write_bytes(original)
+
 compile_hdr_fixture(layer.glslang(None), fp.REPO, shaders)
 
 
@@ -464,12 +516,13 @@ package.build_stub(client)
 for name in package.LAYER_FILES:
     (client / 'northlight' / name).write_bytes((layer_dir / name).read_bytes())
 (client / exe.name).write_bytes(exe.read_bytes())
+shutil.copytree(shaders, client / 'VulkanShaders')
 env = {k: v for k, v in os.environ.items()
        if k in ('VK_LOADER_DRIVERS_SELECT', 'VK_LOADER_DRIVERS_DISABLE') or
        (not k.startswith(('NORTHLIGHT_', 'VK_')) and k != 'GX_VULKAN_SHADERS')}
 env['VK_LOADER_LAYERS_DISABLE'] = '~implicit~'
 image = client / 'frame.bgra'
-result = subprocess.run([str(client / exe.name), str(image)], env=env, capture_output=True, text=True, timeout=60)
+result = subprocess.run([str(client / exe.name), str(image)], cwd=client, env=env, capture_output=True, text=True, timeout=60)
 print(f'stub: {result.stdout.strip()} {result.stderr.strip()}')
 assert result.returncode == 0, f'stub run exited {result.returncode}'
 log = (client / 'northlight' / 'northlight.vulkan.log').read_text(encoding='utf-8', errors='replace')

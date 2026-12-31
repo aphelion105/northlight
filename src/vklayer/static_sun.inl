@@ -30,8 +30,17 @@ struct StaticSunSource {
     const HostTarget* history[2]={};
 };
 
+struct StaticSunStats {
+    unsigned cascadesRendered=0,cascadesReused=0;
+    unsigned terrainDraws=0;
+    unsigned actorDirect=0,actorIndirect=0;
+    unsigned actorMaps=0;
+    unsigned farSources=0,detailSources=0;
+};
+
 struct StaticSunFrame {
     StaticSunSource sources[2];   // 0 = sun, 1 = moon
+    StaticSunStats stats;
     nlvk::TemporalHistory::Snapshot* recording=nullptr;
     bool required[2]{};
     bool farRequired=false,farTerrain=false;
@@ -41,8 +50,8 @@ struct StaticSunFrame {
     const HostTarget* visibility=nullptr;
     bool normalsDrawn=false;
     bool anyReady()const{return sources[0].mapsReady||sources[1].mapsReady;}
-    void stageReplacement(nlvk::ShadowHandoff::Pending request,bool applied)const{
-        if(!recording||!applied||!visibility||(!required[0]&&!required[1]))return;
+    void stageReplacement(nlvk::ShadowHandoff::Pending request,bool applied,nlvk::ShadowHandoff* immediate=nullptr)const{
+        if((!recording&&!immediate)||!applied||!visibility||(!required[0]&&!required[1]))return;
         // A missing moon during a crossfade still permits the sun pass. It
         // cannot justify hiding the stock shadows for the whole receiver.
         for(unsigned i=0;i<2;++i)if(required[i]){
@@ -56,7 +65,8 @@ struct StaticSunFrame {
         // A models-only far map can carry actor shadows while the terrain
         // arena is still loading. Keep the user's terrain policy until then.
         if(farRequired&&!farTerrain)request.keepTerrainPolicy();
-        recording->sunHandoff=request;
+        if(recording)recording->sunHandoff=request;
+        else immediate->publish(request);
     }
 };
 
@@ -70,7 +80,7 @@ bool actorSelfPosition(Device*,unsigned present,float (&out)[3]);
 struct ActorCpuTimer;
 void drawSunActors(Device*,VkCommandBuffer,HostFrame&,const OpenPass&,const nlvk::FrameState&,const nlvk::AoSettings&,
                    unsigned source,SunSourceCascades&,const nlvk::SunCascadeState&,const nlvk::SunMatrixRows& nearRows,const nlvk::SunMatrixRows* farRows,
-                   NorthlightGI::Vec3 direction,StaticSunSource&,ActorCpuTimer&);
+                   NorthlightGI::Vec3 direction,StaticSunSource&,ActorCpuTimer&,StaticSunStats&);
 
 #include "static_sun_receiver.inl"
 
@@ -231,6 +241,8 @@ bool drawStaticSun(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPas
         if(nearPlan.render&&!rasterStaticSun(dev,cb,frame,*nearCasters,*nearMap,nearPlan.rows,nearName)){
             nlvk::sunCascadeFailed(sunState,0);continue;
         }
+        if(nearPlan.render)++output.stats.cascadesRendered;
+        else ++output.stats.cascadesReused;
         if(nlvk::finishSunCascade(sunState,0,nearStep,now,history[0]!=nullptr)&&nearStep.preserve)logSunFade("near",sunState.fade[0],nearPlan.direction);
         cascades.inputs[0]={frame.sunMapOwner,nearCasters,{}};
         nlvk::SunMatrixRows farRows{};float farRadius=NorthlightShadowCascades::FarRadius;
@@ -254,10 +266,16 @@ bool drawStaticSun(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPas
             // Models first (clearing the map), then the terrain arena added to it; either may be absent.
             bool farDrawn=true;
             if(farPlan.render){
-                if(farCasters)farDrawn=rasterStaticSun(dev,cb,frame,*farCasters,*farMap,farPlan.rows,farName);
-                if(farDrawn&&terrainCasters)farDrawn=rasterStaticSun(dev,cb,frame,*terrainCasters,*farMap,farPlan.rows,
-                    src?"static moon far terrain map":"static sun far terrain map",farCasters!=nullptr);
-            }
+                if(farCasters){
+                    farDrawn=rasterStaticSun(dev,cb,frame,*farCasters,*farMap,farPlan.rows,farName);
+                    if(farDrawn)++output.stats.cascadesRendered;
+                }
+                if(farDrawn&&terrainCasters){
+                    farDrawn=rasterStaticSun(dev,cb,frame,*terrainCasters,*farMap,farPlan.rows,
+                        src?"static moon far terrain map":"static sun far terrain map",farCasters!=nullptr);
+                    if(farDrawn)++output.stats.terrainDraws;
+                }
+            }else ++output.stats.cascadesReused;
             if(!farDrawn){
                 nlvk::sunCascadeFailed(sunState,1);farMap=nullptr;
             }else{
@@ -304,7 +322,9 @@ bool drawStaticSun(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPas
             outSrc.history[c]=old;outSrc.fadeWeight[c]=fade.slot.weight();outSrc.previousFrame[c]=fade.previous;
             outSrc.previousDirection[c][0]=previous.x;outSrc.previousDirection[c][1]=previous.y;outSrc.previousDirection[c][2]=previous.z;
         }
-        if(settings.actorShadows)drawSunActors(dev,cb,frame,world,state,settings,src,cascades,sunState,nearRows,farMap?&farRows:nullptr,keptNear,outSrc,cpuTimer);
+        if(farMap)++output.stats.farSources;
+        if(settings.actorShadows)drawSunActors(dev,cb,frame,world,state,settings,src,cascades,sunState,nearRows,farMap?&farRows:nullptr,keptNear,outSrc,cpuTimer,output.stats);
+        if(outSrc.detailMap)++output.stats.detailSources;
         outSrc.mapsReady=true;
     }
     return output.anyReady();

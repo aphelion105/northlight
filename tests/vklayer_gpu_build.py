@@ -9,7 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import northlight_paths as fp
 sys.path.insert(0, str(fp.REPO / 'scripts'))
 import build_vulkan_layer as layer  # noqa: E402
-from vklayer_fixture_files import scene_command  # noqa: E402
+from vklayer_fixture_files import BOUNDARY_MANIFEST, scene_command  # noqa: E402
 
 out = fp.output_dir()
 layer_dir = out / 'layer'
@@ -54,6 +54,11 @@ _setup_commands = [
       '-o', str(shaders / 'hdr-self.vert.spv'), str(fp.TESTS / 'vklayer_hdr_material.vert')], None, True),
     ([_glslang, '-V', '--target-env', 'vulkan1.2', '-DCOVER=1',
       '-o', str(shaders / 'hdr-cover.vert.spv'), str(fp.TESTS / 'vklayer_hdr_material.vert')], None, True),
+    ([_glslang, '-V', '--target-env', 'vulkan1.2', '-DNORTHLIGHT_TEST_RESTART=1',
+      '-o', str(shaders / 'restart.vert.spv'), str(fp.TESTS / 'vklayer_quad.vert')], None, True),
+    *[([_glslang, '-V', '--target-env', 'vulkan1.2', f'-DBOUNDARY_DEPTH={depth}',
+        '-o', str(shaders / f'{name}.vert.spv'), str(fp.TESTS / 'vklayer_quad.vert')], None, True)
+      for name, depth in (('boundary-ui', '0.25'), ('boundary-world', '0.75'))],
     # Give models and ripples distinct SPIR-V identities while retaining the quad's geometry.
     ([_glslang, '-V', '-g', '--target-env', 'vulkan1.1', '-o', str(shaders / 'ripples.vert.spv'),
       str(fp.TESTS / 'vklayer_quad.vert')], None, True),
@@ -91,7 +96,8 @@ with ThreadPoolExecutor(max_workers=min(len(compiles) + len(_setup_commands), os
              for folder, tasks in ((layer_dir, production), (fixture_dir, fixture))]
     for future in setup + links:
         future.result()
-(shaders / 'manifest.txt').write_text('record 0123456789abcdef0123456789abcdef pixel ps_3_0 liquid.frag.spv\n'
+(shaders / 'manifest.txt').write_text(BOUNDARY_MANIFEST +
+                                      'record 0123456789abcdef0123456789abcdef pixel ps_3_0 liquid.frag.spv\n'
                                       'name psLiquidWater:0\n'
                                       'record 123456789abcdef0123456789abcdef0 pixel ps_3_0 liquid_surface.frag.spv\n'
                                       'name psLiquidWater:0\n'

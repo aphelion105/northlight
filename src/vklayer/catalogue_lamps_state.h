@@ -10,6 +10,7 @@
 #include "../lights/light_emitter_overrides.h"
 #include "../lights/carried_light_types.h"
 #include "lamp_arrivals.h"
+#include "lamp_sight.h"
 #include "tideglass_static_mirror_state.h"
 #include <algorithm>
 #include <chrono>
@@ -144,6 +145,9 @@ struct CatalogueLamps {
     std::string missingMap;   // the map whose missing cache was logged (once per map)
     NorthlightLocalLightSelection::Tracker tracker;
     LampArrivals arrivals;
+    std::unique_ptr<lampsight::Watcher> sight;   // only while more lamps are in reach than the limit allows
+    const void* sightLamps=nullptr;uint64_t sightOverrides=0,sightRevision=0,sightNeededAt=0;
+    std::vector<uint64_t> hidden,previousHidden;
     // D3D9's equipment flow state (step 10): the bank tracker and the stage that orders its output.
     NorthlightEquipmentLights::Tracker equipment;
     NorthlightParticleLights::Frame particles;

@@ -13,11 +13,6 @@ struct WeatherImage {
 };
 struct WeatherTextures {
     std::unordered_map<VkImage,WeatherImage> images;
-    std::unordered_set<VkPipeline> alphaBlend;   // pipelines with D3D9's mist blend: SrcAlpha/InvSrcAlpha
-    std::atomic<unsigned long long> rainFrame{0},mistNextLog{0};   // the world frame that last saw rain; the next frame a MISTSKIP line may log
-    std::atomic<bool> mistLogPending{false};
-    bool wasRaining=false;
-    std::atomic<unsigned> mistSkipped{0},mistLogged{0};
 };
 // Menu backdrop recognition (menu_backdrop.inl, plan slice 4 step 8). `lock` guards everything but the atomics and is never
 // held with objectLock or LensWeatherState::lock.

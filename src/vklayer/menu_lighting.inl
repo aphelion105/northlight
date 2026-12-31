@@ -67,14 +67,14 @@ bool shadowMap(Device* dev,VkCommandBuffer cb,HostFrame& f,const Mesh& mesh,cons
 enum Drawn : unsigned {Sky=1,Shadow=2,Bounce=4,Contact=8,Fog=16,Bloom=32};
 
 unsigned draw(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::AoSettings& s,const Mesh& mesh,
-              const nlvk::FrameState& state,const NorthlightMenu::Environment& environment,bool authored){
+              const nlvk::FrameState& state,const NorthlightMenu::Environment& environment,bool authored,bool skyPalette){
     const bool shadows=s.staticShadows&&shadowsFamilyOn()&&mesh;
     const bool probes=s.gi.on&&s.gi.strength&&mesh;
     const bool bloom=s.bloom&&s.bloomStrength>0&&!s.noBloom;
     const bool fog=authored&&s.worldFog;
     const bool ao=s.strength>0.f;
     unsigned drawn=0;
-    if(authored&&s.celestialEffects&&palette(dev,cb,f,state,environment.atmosphere))drawn|=Sky;
+    if(authored&&skyPalette&&s.celestialEffects&&palette(dev,cb,f,state,environment.atmosphere))drawn|=Sky;
     if(!shadows&&!probes&&!ao&&!fog){
         if(bloom)drawContactBloomAlone(dev,cb,f,s);
         return drawn;
@@ -162,7 +162,7 @@ bool drawMenuBackdropPass(Device* dev,VkCommandBuffer cb,const OpenPass& pass,co
     hostDepthBarrier(dev,cb,f->world,true);
     unsigned drawn=0;
     if(world.sampledColor&&(world.colorFormat==VK_FORMAT_B8G8R8A8_UNORM||world.colorFormat==VK_FORMAT_R8G8B8A8_UNORM))
-        drawn=menulighting::draw(dev,cb,*f,s,mesh,state,environment,authored);
+        drawn=menulighting::draw(dev,cb,*f,s,mesh,state,environment,authored,NorthlightMenu::wantsSkyPalette(scene));
     drawMenuWeatherFrame(dev,cb,*f,s,mesh,generation);
     hostDepthBarrier(dev,cb,f->world,false);
     if(drawn){

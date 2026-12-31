@@ -260,12 +260,18 @@ void loadLampCastersAhead(Device* dev,const nlvk::FrameState& state,float distan
     }
 }
 
+struct PointShadowStats {
+    unsigned activeSlots=0,refreshedSlots=0;
+    unsigned facesDrawn=0,actorFaces=0,resolveDraws=0;
+    std::array<NorthlightLocalLights::Light,nlvk::PointShadowCubes::MaxSlots> activeLights{};
+};
+
 // D3D9's per-frame point-shadow work: select slots, refresh their cubes, then subtract each shadowed light from `local`.
 // `lamps` is the frame's whole selection (the direct batches already added every lamp's unshadowed light).
 // Returns the number of slots whose cube was subtracted.
 unsigned drawPointShadows(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPass& world,const nlvk::FrameState& state,const nlvk::AoSettings& settings,
                           const nlvk::SkyFrame& sky,const NorthlightLocalLightSelection::Selection& lamps,const WorldLightingFrame& lighting,const HostTarget& local,
-                          ActorCpuTimer& cpuTimer){
+                          ActorCpuTimer& cpuTimer,PointShadowStats* statsOut=nullptr){
     const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Lights);
     using nlvk::PointShadowCubes;
     const nlvk::PacingScope shadowTime(framePacing,nlvk::FramePacing::PointShadowCpu);
@@ -386,6 +392,7 @@ unsigned drawPointShadows(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
     ++c.frame;
 
     // Face passes. Constants first (CmdUpdateBuffer is not allowed inside a render pass), then one pass per face.
+    unsigned facesDrawnTotal=0;
     if(!work.empty()){
         HostStage timing(dev,cb,"point shadow faces",nlvk::Family::Lights);
         const bool redraws=std::any_of(work.begin(),work.end(),[](const auto& item){return item.redraw!=0;});
@@ -450,6 +457,7 @@ unsigned drawPointShadows(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
                 if(std::find(pins.begin(),pins.end(),item.casters)==pins.end())pins.push_back(item.casters);
             }
         }
+        facesDrawnTotal=faces;
         framePacing.count(Pacing::SlotsRecorded,unsigned(work.size()));
         framePacing.count(Pacing::FacesRecorded,faces);
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
@@ -463,7 +471,7 @@ unsigned drawPointShadows(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
         if(before<0||(NorthlightDiagnostics::enabled()&&(before!=key||(present&&present%600==0))))
             logf("POINTSHADOW refresh map=%s slots=%u faces=%u limit=%u",state.map,unsigned(work.size()),covered,config.shadowLimit);
     }
-    if(!work.empty())drawLampActors(dev,cb,frame,world,state,settings,work,cpuTimer);
+    const unsigned actorFacesTotal=!work.empty()?drawLampActors(dev,cb,frame,world,state,settings,work,cpuTimer):0u;
 
     // The subtract passes: one LocalLighting* per slot whose cube holds a complete draw of its light.
     const bool soft=settings.shadow.soft;
@@ -508,7 +516,15 @@ unsigned drawPointShadows(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
             if(!hostPrepareDraw(dev,frame,pass,prepared))continue;
         }
         hostRecordDraw(dev,cb,frame,pass,prepared);
+        if(statsOut&&drawn<statsOut->activeLights.size())statsOut->activeLights[drawn]=light;
         ++drawn;
+    }
+    if(statsOut){
+        statsOut->activeSlots=drawn;
+        statsOut->refreshedSlots=unsigned(work.size());
+        statsOut->facesDrawn=facesDrawnTotal;
+        statsOut->actorFaces=actorFacesTotal;
+        statsOut->resolveDraws=drawn;
     }
     (void)width;(void)height;
     return drawn;

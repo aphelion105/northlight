@@ -10,6 +10,7 @@ import build_vulkan_layer as layer
 import northlight_paths as fp
 import vk_validation
 from vklayer_material_gpu import check_stock_materials
+from vklayer_fixture_files import stage_boundary_shaders
 
 
 def check_wmo_cavity(out, exe, runtime, stock=None, *, validation_logs, shadowed=False, dynamic_depth=False):
@@ -33,6 +34,7 @@ def check_wmo_cavity(out, exe, runtime, stock=None, *, validation_logs, shadowed
         f'record 20000000000000000000000000000000 pixel ps_3_0 wmo-stock.spv\nname MapObjDiffuse:{stock_index}\n'
         f'record 30000000000000000000000000000000 pixel ps_3_0 wmo-other.spv\nname MapObjDiffuse:{stock_index}\n', encoding='ascii')
 
+    stage_boundary_shaders(exe, shaders)
     profile_runtime = out / 'wmo-profile-layer'
     profile_runtime.mkdir(exist_ok=True)
     for binary in ('northlight.vulkan.dll', 'northlight.vulkan.manifest.json'):

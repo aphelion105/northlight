@@ -85,6 +85,7 @@ struct ProbeGi {
             V origin;
             bool pending=false;
             uint64_t pendingSince=0;
+            bool submitted=false;   // pending copy is on the queue, later frames can read it
             bool matches(const std::string& requested)const{return serial&&map==requested;}
         } publication;
         // A timeout cannot prove abandonment. Keep at most one spare set and
@@ -99,6 +100,10 @@ struct ProbeGi {
             };
             forget(*this);
             if(retired)forget(*retired);
+        }
+        // only after a successful submit, a dropped recording never runs its copy
+        template<class HasCommand> void onSubmit(const HasCommand& has,bool oneQueue){
+            if(publication.pending&&writer&&has(writer))publication.submitted=oneQueue;
         }
         bool detailReady=false;
         std::weak_ptr<const NorthlightGI::DetailProbeVolume> uploadedDetail;

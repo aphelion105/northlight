@@ -476,6 +476,7 @@
       "test_vklayer_cloud_recovery.py",
       "test_lamp_actor_casters.py",
       "test_lamp_arrivals.py",
+      "test_lamp_sight.py",
       "test_wmo_window_emission.py",
       "test_light_emitter_overrides.py",
       "test_texture_identity.py",

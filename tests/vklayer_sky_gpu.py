@@ -1,5 +1,6 @@
 """Offscreen Vulkan GPU checks for the Sky, haze, celestial and colour parity slice."""
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 import struct
 
 from vklayer_fixture_files import stage_layer
@@ -164,7 +165,7 @@ def check_sky_gpu(out, fixture_dir, run, width, height, sky_rows):
         terrain_luma(single_day), terrain_luma(twilight_dual))
     print('Sky parity GPU (Step 5): Moon shadows, shadow_contrast, rain softening, and dual-source twilight verified')
 
-    # Step 6: Sky-band texture classification, 1-frame warm-up billboard suppression, occlusion-query preservation,
+    # Step 6: Sky-band texture classification, native billboard preservation, occlusion-query preservation,
     # Forever sky dome replacement (CelestialSkyPS), and skyLayers cloud transmission capture + readback.
     profiles_ini.write_text('[default]\n', encoding='ascii')
     _write_forever_atmosphere(forever_bin, sun_rgb=(1.0, 0.9, 0.7), sky_rgb=(0.10, 0.80, 0.20))
@@ -192,7 +193,8 @@ def check_sky_gpu(out, fixture_dir, run, width, height, sky_rows):
         dict(sky_band='dome', **vis_opts),
         dict(sky_band='dome,cloud', **vis_opts),
     ])
-    assert 'CELESTIAL artwork unavailable body=sun' in native_log, native_log[-1200:]
+    # The native sun bypasses replacement artwork, even when the cache is empty.
+    assert 'CELESTIAL artwork unavailable body=sun' not in native_log, native_log[-1200:]
     assert 'SKYLAYERS clock artwork replaced index=0' not in native_log
     assert native_bill[bill_y][bill_x][2] > 200 and native_bill[bill_y][bill_x][1] > 200
     disc_rgba = bytes(v for y in range(32) for x in range(32) for v in
@@ -213,8 +215,7 @@ def check_sky_gpu(out, fixture_dir, run, width, height, sky_rows):
     assert right_forever[2] > left_forever[2] + 40, (left_forever, right_forever)
     assert 'SKYLAYERS clock artwork replaced index=0' not in frame1_log
     assert frame1_bill[bill_y][bill_x][2] > 200 and frame1_bill[bill_y][bill_x][1] > 200, frame1_bill[bill_y][bill_x]
-    assert 'SKYLAYERS clock artwork replaced index=0' in frame2_log, frame2_log[-1200:]
-    assert frame2_bill[bill_y][bill_x][2] < 100, frame2_bill[bill_y][bill_x]
+    assert frame2_bill[bill_y][bill_x] == frame1_bill[bill_y][bill_x]
     assert 'SKYLAYERS clock artwork replaced index=0' not in query_log
     assert frame2_query[bill_y][bill_x][2] > 200 and frame2_query[bill_y][bill_x][1] > 200, frame2_query[bill_y][bill_x]
     clear_m = re.search(r'SKYLAYERS vis body=0 sample=([0-9.]+)', clear_vis_log)
@@ -224,7 +225,7 @@ def check_sky_gpu(out, fixture_dir, run, width, height, sky_rows):
     assert clear_vis >= 0.95 and cloud_vis < clear_vis - 0.10, (clear_vis, cloud_vis)
 
     forever_bin.unlink(missing_ok=True)
-    print(f'Sky parity GPU (Step 6): Forever sky dome, skyLayers cloud transmission, 1-frame billboard suppression, query preservation, and visibility readback ({clear_vis:.2f} -> {cloud_vis:.2f}) verified')
+    print(f'Sky parity GPU (Step 6): Forever sky dome, skyLayers cloud transmission, native billboard preservation, query preservation, and visibility readback ({clear_vis:.2f} -> {cloud_vis:.2f}) verified')
 
     # Step 7: Mipmapped sun.fct/moon.fct discs, profile-tuned glare, skyLayers cloud occlusion, and post-haze fallback veil.
     sun_fct.unlink(missing_ok=True)
@@ -238,6 +239,20 @@ def check_sky_gpu(out, fixture_dir, run, width, height, sky_rows):
     # Stage synthetic 32x32 sun.fct and moon.fct.
     sun_fct.write_bytes(fct_bytes)
     moon_fct.write_bytes(fct_bytes)
+
+    for body, pose in [('SUN', 'solar-clear'), ('MOON', 'lunar-clear'), ('GLARE', 'solar-clear')]:
+        prefix = str(sky_root / f'native-{body}-')
+        native = dict(directory=sky_layer, haze_scene=pose, ao_strength=0, haze=0, worldfog=0,
+                      sky_band='billboard', celestialstyle=0)
+        env = {f'NORTHLIGHT_TEST_{body}_HASH': sun_hash}
+        reference, _ = run(3, **native, celestialeffects=0, test_env=env)
+        recovery, log = run(3, **native, celestialeffects=1, test_env=dict(env, NORTHLIGHT_TEST_NATIVE_SEQUENCE=prefix))
+        assert re.findall(r'NATIVE fixture frame=(\d) effects=(\d)', log) == [('1','1'), ('2','0'), ('3','0'), ('4','1')]
+        assert min(reference[bill_y][bill_x][1:3]) > 200
+        expected = bytes(c for row in reference[:height // 4] for pixel in row for c in pixel)
+        for frame in range(3):
+            assert Path(prefix + str(frame)).read_bytes()[:len(expected)] == expected, (body, frame)
+        assert recovery[:height // 4] == reference[:height // 4], body
 
     # 7b: sun_disc*, sun_glow*, moon_disc*, moon_glow* modulate discs & glare, and fallback solar veil runs post-haze.
     sun_opts = dict(directory=sky_layer, haze_scene='solar-clear', ao_strength=0, haze=0, worldfog=0, celestialeffects=1)

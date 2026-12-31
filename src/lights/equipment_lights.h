@@ -13,7 +13,8 @@
 
 namespace NorthlightEquipmentLights {
 enum class SceneSources { WorldFixtures, All };
-inline constexpr unsigned Capacity=NorthlightLocalLightSelection::Capacity,MemoBanks=64,MaxReadsPerFrame=64,BackgroundReads=32;
+// Native capture has its own bound, independent of the total fixed and carried light budget.
+inline constexpr unsigned Capacity=128,MemoBanks=64,MaxReadsPerFrame=64,BackgroundReads=32;
 inline constexpr float LifeSeconds=.25f,FadeSeconds=.10f,MaxRadius=NorthlightLocalLights::NativeMaxRadius,MaxDistance=NorthlightLocalLightSelection::VisibilityEnd+MaxRadius;
 inline constexpr unsigned FreshMilliseconds=100;
 // A stock model light needs all three attenuation rows, even for one slot.

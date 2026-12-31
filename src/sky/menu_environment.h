@@ -1,6 +1,7 @@
 #pragma once
 #include <algorithm>
 #include <cstring>
+#include <string_view>
 #include "menu_scene.h"
 #include "forever_atmosphere.h"
 #include "celestial_context.h"
@@ -54,6 +55,13 @@ inline Environment environment(const char* backdrop,const float* ambient,const f
         for(unsigned k=0;k<3;++k){l.color[0][k]=l.color[3][k]=hue[k];l.color[1][k]=hue[k]*.16f;l.color[2][k]=hue[k]*.07f;}
     }
     return out;
+}
+// Login screens (ui_mainmenu_*) paint their own background image at cleared depth.
+// Replacing depth == 1.0 with the procedural sky palette erases that background.
+inline bool wantsSkyPalette(std::string_view backdrop){
+    constexpr std::string_view tag="mainmenu";
+    const auto equal=[](char a,char b){return (a>='A'&&a<='Z'?a+('a'-'A'):a)==b;};
+    return std::search(backdrop.begin(),backdrop.end(),tag.begin(),tag.end(),equal)==backdrop.end();
 }
 inline Environment environment(const Snapshot& scene,const float* ambient,const float* direct){
     return environment(scene.name,ambient,direct);

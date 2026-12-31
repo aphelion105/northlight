@@ -1,4 +1,5 @@
-// Screen-weather texture tags (plan slice 4, step 5) and the rain mist skip (step 7). Included before passBegun.
+// Screen-weather texture tags. Keep native mist even after rain was detected:
+// the current frame can still skip all world effects.
 // Only with the ScreenWeather family on (evidence or accepted); nothing is tracked, hashed or hidden without it.
 //
 // Uploaded images get a NorthlightTextureIdentity tag at CmdCopyBufferToImage, on the picked mip: MistCandidate (the mist
@@ -72,84 +73,4 @@ void weatherUpload(Device* dev,VkBuffer source,VkImage image,uint32_t count,cons
         }
 #endif
     }
-}
-
-// CreateGraphicsPipelines hook: D3D9's mist blend is SrcAlpha/InvSrcAlpha (weather_detect.h).
-void weatherPipeline(Device* dev,VkPipeline pipeline,const VkGraphicsPipelineCreateInfo& info){
-    if(!screenWeatherFamilyOn()||!info.pColorBlendState||!info.pColorBlendState->attachmentCount||!info.pColorBlendState->pAttachments)return;
-    const auto& a=info.pColorBlendState->pAttachments[0];
-    if(!a.blendEnable||a.colorBlendOp!=VK_BLEND_OP_ADD||a.srcColorBlendFactor!=VK_BLEND_FACTOR_SRC_ALPHA||a.dstColorBlendFactor!=VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA)return;
-    std::lock_guard<std::mutex> g(objectLock);
-    dev->weatherLens.textures.alphaBlend.insert(pipeline);
-}
-void weatherPipelineGone(Device* dev,VkPipeline pipeline){
-    std::lock_guard<std::mutex> g(objectLock);
-    dev->weatherLens.textures.alphaBlend.erase(pipeline);
-}
-
-// Once per world pass (drawWorldEffects): is it raining? The verified weather sample, falling back to the native draw counts,
-// as the lens does (lensWeather). Not outdoorWeather(): that runs only for the fog keys. The draws of the next frame read it.
-void weatherUpdate(Device* dev,const OpenPass& pass,const nlvk::FrameState& state,const nlvk::AoSettings& s){
-    const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Materials);
-    auto& t=dev->weatherLens.textures;
-    const bool raining=screenWeatherFamilyOn()&&s.weather&&lensWeather(worldWeather(dev,pass),state,s,true).rain>0.f;
-    if(raining)t.rainFrame.store(worldFrame(),std::memory_order_relaxed);
-    if(raining!=t.wasRaining){t.wasRaining=raining;t.mistLogPending.store(true,std::memory_order_relaxed);}
-}
-
-// Does the draw target the world's colour and depth? A journaled primary is one by journalWorldPass. A secondary needs the
-// learned world pair, or a pass of one colour and one depth attachment (a pair is forgotten with its framebuffer, so a
-// client that recreates its framebuffers is judged by the pass's shape until the pair is learned again).
-bool weatherWorldDraw(Device* dev,VkCommandBuffer cb){
-    const ReplayList* list=replayOf(cb);
-    if(!list)return false;
-    if(!list->inheritedPass&&!list->inheritedFramebuffer)return true;
-    std::lock_guard<std::mutex> g(objectLock);
-    if(dev->worldPasses.count({list->inheritedPass,list->inheritedFramebuffer})||
-       nlvk::worldFramebuffer(worldFramebuffers(dev),std::uintptr_t(list->inheritedFramebuffer)))return true;
-    const auto shape=dev->passShapes.find(list->inheritedPass);
-    return shape!=dev->passShapes.end()&&shape->second.simple&&shape->second.colors.size()==1&&shape->second.depth>=0;
-}
-
-// Direct draws: hide the game's mist while it rains (D3D11's beforeDraw). Not on a proven menu backdrop frame (the last glue
-// frame's verdict, menu_backdrop.inl).
-bool weatherMistDraw(Device* dev,VkCommandBuffer cb,uint32_t firstInstance){
-    auto& t=dev->weatherLens.textures;
-    if(dev->weatherLens.menu.proven.load(std::memory_order_relaxed))return false;
-    const auto rained=t.rainFrame.load(std::memory_order_relaxed);
-    if(!rained||worldFrame()>rained+3)return false;
-    const auto& b=blobshadow::bind(dev,cb);
-    if(b.cb!=cb||!b.pipeline||!weatherWorldDraw(dev,cb))return false;
-    std::lock_guard<std::mutex> g(objectLock);
-    const WeatherImage* mist=nullptr;
-    const auto isMist=[&](VkImage image){
-        const auto found=t.images.find(image);
-        if(found==t.images.end()||found->second.tag!=nlvk::weathertex::Tag::Mist)return false;
-        const auto& w=found->second;
-        bool ok=NorthlightStockWeather::rainMist(w.hash,w.code,w.width,w.height,true,false);
-#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
-        if(const char* knob=std::getenv("NORTHLIGHT_TEST_MIST_HASH"))ok=ok||(w.hash&&w.hash==strtoull(knob,nullptr,16));
-#endif
-        if(ok)mist=&w;
-        return ok;
-    };
-    auto& placed=dev->blobShadow.placed;
-    unsigned index=0;
-    const char* route="record";
-    if(boundSetHit(placed,b.sets,b.pushed,isMist,index)){
-        // Other draws share small sets, so a bound-set hit counts only on D3D9's mist blend; the rest is only logged.
-        route="set";
-        if(!t.alphaBlend.count(b.pipeline)){
-            if(t.mistLogged.fetch_add(1)<8)logf("MISTSKIP not hidden: set %u holds mist art but pipeline=%llx is not a SrcAlpha/InvSrcAlpha blend",index,hid(b.pipeline));
-            return false;
-        }
-    }else if(!recordHit(dev,placed,b.sets,firstInstance,isMist))return false;
-    t.mistSkipped.fetch_add(1,std::memory_order_relaxed);
-    if(t.mistLogPending.load(std::memory_order_relaxed)&&worldFrame()>=t.mistNextLog.load(std::memory_order_relaxed)&&
-       t.mistLogPending.exchange(false)){
-        t.mistNextLog.store(worldFrame()+600,std::memory_order_relaxed);
-        logf("MISTSKIP hiding rain mist route=%s %ux%u hash=%016llx pipeline=%llx skipped=%u",route,mist?mist->width:0u,mist?mist->height:0u,
-             mist?(unsigned long long)mist->hash:0ull,hid(b.pipeline),t.mistSkipped.load(std::memory_order_relaxed));
-    }
-    return true;
 }

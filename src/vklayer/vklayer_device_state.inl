@@ -19,6 +19,7 @@ struct ModuleClass {
     unsigned varyings=0;     // Typed vertex outputs for stock patch stages.
     unsigned diffuseMask=3;  // M2 environment coordinates never supply height.
     bool actorMultiDraw=false;
+    uint32_t usedSets=~0u;   // Bitmask of DescriptorSet decorations referenced by this SPIR-V module.
 };
 struct PassShape {
     std::vector<VkAttachmentDescription> attachments;
@@ -27,11 +28,12 @@ struct PassShape {
     bool simple=false,waterLayout=false;
     std::vector<VkSubpassDependency> dependencies;
 };
-struct ViewInfo {VkImage image;VkFormat format;VkImageAspectFlags aspect;bool sampled=false,transferSource=false;};
+struct ViewInfo {VkImage image;VkFormat format;VkImageAspectFlags aspect;bool sampled=false,transferSource=false,baseView=false;};
 struct FramebufferInfo {
     std::vector<VkImageView> views;
     uint32_t width,height,layers=1;
     VkFramebuffer marker=VK_NULL_HANDLE;
+    bool plain=false;
 };
 // The client can finish writing uniform data between recording and submission.
 struct PendingRead {const float* ptr;bool full;int kind=0;const float* rows=nullptr;size_t rowCount=0;};
@@ -48,7 +50,8 @@ struct Recording {
 };
 struct OpenPass {VkRenderPass rp=VK_NULL_HANDLE;VkFramebuffer fb=VK_NULL_HANDLE;VkRect2D area{};unsigned executes=0;
                 std::vector<VkCommandBuffer> secondaries;bool legacySecondary=false,waterCaptured=false,waterBlocked=false;
-                uint64_t earlySpellStamp=0;bool earlySpellSplit=false,magmaBracket=false,magmaColourBracket=false;};
+                uint64_t earlySpellStamp=0;bool earlySpellSplit=false,magmaBracket=false,magmaColourBracket=false;
+                bool inlinePass=false,secondaryContents=false;};
 struct LiveProjection {
     nlvk::Projection value,logged;
     VkRect2D area{};
@@ -108,6 +111,7 @@ struct ReplayOp {
     bool skyOpaqueBg=false;    // true when opaque SkyBackground (for after-foreground fail-closed guard)
     VkPipeline livePipeline=VK_NULL_HANDLE; // driver-facing game bind, used for restore
     bool dynamicPipeline=false;
+    uint32_t restartState=0; // dynamic values or buffer bindings supplied by this command
     bool usesDrawPipeline=false;
     bool felMagma=false;       // a liquid draw that samples a fel magma texture (ReplayMask::FelMagma)
     bool rigidReceiver=false,unlitReceiver=false;
@@ -117,6 +121,15 @@ struct ReplayOp {
 };
 struct QuestCullInput;
 struct ReplayList {
+    nlvk::WorldBoundary boundary;
+    nlvk::BoundaryPipeline boundaryPipeline;
+    VkViewport boundaryViewport{};
+    VkExtent2D boundaryExtent{};
+    VkFramebuffer boundaryWorld{};
+    bool boundaryStateLost=false;
+    // Only the client's begin can establish this proof. Internal LOADs never reset it.
+    VkRenderPass stencilFreePass=VK_NULL_HANDLE;
+    bool stencilPipelineKnown=false;
     bool active=false,broken=false;std::vector<ReplayOp> ops;
     bool oneTime=false;
     unsigned actorDraws=0,grassDraws=0,terrainDraws=0,nameDraws=0,skyLayerDraws=0,skyFlashDraws=0,felDraws=0,sceneDraws=0;   // sceneDraws: nlvk::sceneDrawClass
@@ -125,8 +138,9 @@ struct ReplayList {
     unsigned receiverDraws=0;  // draws that receivermarks::mark may replay
     unsigned surfaceDraws=0;   // nlvk::worldSurfaceClass, counted without a journal too
     bool skyPreserveNative=false,skyDomeSeen=false,skyForegroundSeen=false;
-    uint32_t skySuppressedMask=0;
+    bool nativeCelestial=false;
     unsigned activeQueries=0;
+    bool simultaneousUse=false,conditionalRendering=false,transformFeedback=false;
     VkPrimitiveTopology dynamicTopology=VK_PRIMITIVE_TOPOLOGY_MAX_ENUM;
     VkDescriptorSet set3{};HazeDraw models[4]{},buildings[4]{};BuildingBatch buildingBatches[4]{};unsigned modelCount=0,buildingCount=0,buildingBatchCount=0,rainPrimitives=0,snowPrimitives=0,sandPrimitives=0;
     nlvk::LiquidOrder liquidOrder=nlvk::LiquidOrder::Unclassified;
@@ -626,7 +640,6 @@ struct SkyTexturesState {
     std::string flashMap;
     uint64_t flashSelection=0,lastFlashFrame=0,lastParticleFrame=0,lastFlashPoll=0;
     std::atomic<uint64_t> worldPasses{0};
-    std::atomic<uint32_t> billboardLogged{0};
     std::atomic<bool> foreverDomeLogged{false};
     std::atomic<bool> visLogged[2]{{false},{false}};
     std::atomic<bool> flashLogged{false},particleLogged{false};

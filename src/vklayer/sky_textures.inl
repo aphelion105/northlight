@@ -1,4 +1,4 @@
-// Sky-band texture classification, stock billboard suppression, skyLayers capture,
+// Sky-band texture classification, native billboard preservation, skyLayers capture,
 // Forever sky dome replacement (CelestialSkyPS), and async nativeSkyVisibility readback
 // (plan slice 5, step 6). Included after celestial_veil.inl, before drawWorldEffects.
 #include "celestial_sky.h"
@@ -427,13 +427,12 @@ void skyTopology(VkCommandBuffer cb, VkPrimitiveTopology topology) {
     if (ReplayList* l = replayListOf(cb)) l->dynamicTopology = topology;
 }
 
-enum class SkyDrawAction : uint8_t { None, Suppress, RecordBackground, RecordOpaqueBackground, RecordForeground, RecordFlash };
+enum class SkyDrawAction : uint8_t { None, RecordBackground, RecordOpaqueBackground, RecordForeground, RecordFlash };
 
 // Only direct draws (CmdDraw, CmdDrawIndexed) reach this. Skybox models drawn indirect (Dalaran's clouds and stars, most
 // of a skybox) are never classified here: they go through replayDraw as models, stay out of the sky-layer capture, and
 // are kept out of the effect mask only by nlvk::maskDraw's sky-band rule.
-// Classifies a sky-band direct draw: returns Suppress for stock billboards after 1-frame warm-up,
-// Record* for skyLayers capture, or None for non-sky / occlusion-query / additive-foreground draws.
+// Capture sky layers without withholding any client draw.
 SkyDrawAction skyDrawAction(Device* dev, VkCommandBuffer cb, VkPipeline effect, bool indexed, uint32_t count,
                             uint32_t instanceCount, uint32_t firstInstance) {
     if (!skyFamilyOn() || !count || !instanceCount) return SkyDrawAction::None;
@@ -441,12 +440,6 @@ SkyDrawAction skyDrawAction(Device* dev, VkCommandBuffer cb, VkPipeline effect, 
     if (!l || !nlvk::aurora::skyViewport(l->aurora.viewport) || l->activeQueries > 0) return SkyDrawAction::None;
     const auto& b = blobshadow::bind(dev,cb);
     if (b.cb != cb || !b.pipeline) return SkyDrawAction::None;
-
-    bool celestialOn = false;
-    {
-        std::lock_guard<std::mutex> g(aoLock);
-        celestialOn = aoSettings.skyParity && aoSettings.celestialEffects;
-    }
 
     std::lock_guard<std::mutex> g(objectLock);
     auto& st = dev->skyTextures;
@@ -492,21 +485,7 @@ SkyDrawAction skyDrawAction(Device* dev, VkCommandBuffer cb, VkPipeline effect, 
     if (!boundSetHit(placed, b.sets, b.pushed, inspect, setIndex))
         recordHit(dev, placed, b.sets, firstInstance, inspect);
 
-    const uint64_t currentFrame = st.worldPasses.load(std::memory_order_relaxed) + 1;
-    const bool canSuppress = st.celestialWarmup.suppress(billboardIdx, currentFrame, celestialOn);
-
-    // 1. Stock sun/moon billboard & glare suppression (with 1-frame warm-up).
-    if (count <= 6 && billboardIdx >= 0) {
-        // The dome subtracts its captured background. Keep native discs out of that capture.
-        if (!canSuppress || l->skyPreserveNative) return SkyDrawAction::None;
-        if (billboardIdx <= 2) l->skySuppressedMask |= (billboardIdx == 0 ? 1u : 2u);
-        const uint32_t bit = 1u << unsigned(billboardIdx);
-        if ((st.billboardLogged.fetch_or(bit, std::memory_order_relaxed) & bit) == 0)
-            logf("SKYLAYERS clock artwork replaced index=%d", billboardIdx);
-        return SkyDrawAction::Suppress;
-    }
-
-    // 1b. Sky-band additive lightning flash capture (capped at 4 draws/frame).
+    // 1. Sky-band additive lightning flash capture (capped at 4 draws/frame).
     if (hitImg && hitImg->tag == nlvk::skytex::Tag::SkyLightning &&
         pipe.blendEnable && pipe.colorBlendOp == VK_BLEND_OP_ADD &&
         pipe.dstColor == VK_BLEND_FACTOR_ONE && pipe.replayable && pipe.dynamicViewportScissor) {
@@ -522,12 +501,15 @@ SkyDrawAction skyDrawAction(Device* dev, VkCommandBuffer cb, VkPipeline effect, 
         else if (hitImg->tag == nlvk::skytex::Tag::SkyForeground) role = Role::Foreground;
         else if (hitImg->tag == nlvk::skytex::Tag::ClockGlare) role = Role::Celestial;
     }
+    // A later pass cannot restore a discarded draw. Keep the art and prevent a
+    // second disc, glare or opaque dome from being composited over it.
+    if (nlvk::skytex::nativeCelestial(billboardIdx, role)) {
+        l->nativeCelestial = true;
+        return SkyDrawAction::None;
+    }
     if (role == Role::Native) {
         l->skyPreserveNative = true;
         role = Role::Background;
-    } else if (role == Role::Celestial) {
-        if (canSuppress && !l->skyPreserveNative) return SkyDrawAction::Suppress;
-        return SkyDrawAction::None;
     }
     if (role == Role::Unknown) {
         if (nlvk::skytex::isSkyDomeDraw(indexed, count, instanceCount, unsigned(topo))) {
@@ -553,7 +535,7 @@ SkyDrawAction skyDrawAction(Device* dev, VkCommandBuffer cb, VkPipeline effect, 
 
 template <class F>
 void skyRecordLayerDraw(VkCommandBuffer cb, VkPipeline effect, SkyDrawAction action, F&& draw) {
-    if (action == SkyDrawAction::None || action == SkyDrawAction::Suppress) return;
+    if (action == SkyDrawAction::None) return;
     ReplayList* l = replayOf(cb);
     if (!l || l->broken) return;
     if (action == SkyDrawAction::RecordFlash) {
@@ -621,7 +603,7 @@ struct SkyLayersFrameResult {
     bool emitters = false;
     bool preserveNative = false;
     bool foreverReplaced = false;
-    uint32_t suppressedMask = 0;
+    bool nativeCelestial = false;
 };
 
 // Capture transmission before the HDR resolve. The optional dome is
@@ -630,11 +612,8 @@ SkyLayersFrameResult captureSkyLayers(Device* dev, VkCommandBuffer cb, HostFrame
                                      const nlvk::AoSettings& s, const nlvk::SkyFrame& sky, bool fullSdr) {
     const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Sky);
     SkyLayersFrameResult res;
-    if (!fullSdr || s.debug || ((!s.skyParity || !sky.valid) && layerHdrPeak(dev)<=0)) return res;
-
     bool hasDraws = false;
     bool preserveNative = false;
-    uint32_t suppressed = 0;
     {
         std::lock_guard<std::mutex> g(replayLock);
         for (VkCommandBuffer sc : pass.secondaries) {
@@ -643,11 +622,11 @@ SkyLayersFrameResult captureSkyLayers(Device* dev, VkCommandBuffer cb, HostFrame
             if (it->second->skyPreserveNative) preserveNative = true;
             if (it->second->skyLayerDraws > 0) hasDraws = true;
             if (it->second->skyEmitterDraws > 0) res.emitters = true;
-            suppressed |= it->second->skySuppressedMask;
+            res.nativeCelestial |= it->second->nativeCelestial;
         }
     }
     res.preserveNative = preserveNative;
-    res.suppressedMask = suppressed;
+    if (!fullSdr || s.debug || ((!s.skyParity || !sky.valid) && layerHdrPeak(dev)<=0)) return res;
     if (!hasDraws || preserveNative) return res;
 
     const VkRenderPass rp = skyLayersRenderPass(dev);
@@ -686,10 +665,9 @@ void drawForeverDome(Device* dev, VkCommandBuffer cb, HostFrame& f, const nlvk::
     if (!res.layers || !s.skyParity || !sky.valid) return;
     const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Sky);
     const auto* layers = res.layers;
-    const uint32_t suppressed = res.suppressedMask;
     const uint32_t w = f.world.key.w, h = f.world.key.h;
     // Forever sky dome replacement (CelestialSkyPS): post-world-pass over skyLayers, before preAo.
-    if (!res.foreverReplaced && s.foreverCelestial && sky.foreverSkyActive && sky.environment.skyValid) {
+    if (!res.nativeCelestial && !res.foreverReplaced && s.foreverCelestial && sky.foreverSkyActive && sky.environment.skyValid) {
         if (const HostTarget* sceneCopy = hostSceneCopy(dev, cb, f, nlvk::Family::Sky, "sky scene", "sky scene copy")) {
             float rows[57][4]{};
             rows[0][0] = 1.f / float(w);
@@ -744,8 +722,8 @@ void drawForeverDome(Device* dev, VkCommandBuffer cb, HostFrame& f, const nlvk::
         NorthlightCelestialDisc::Disc disc;
         if (!NorthlightCelestialDisc::prepare(celBody.direction, celBody.tint, celBody.alpha, celBody.angularRadius, disc))
             continue;
-        const bool outsideBillboard = (suppressed & (1u << body)) == 0;
-        const float minVisible = outsideBillboard ? 0.25f : 0.75f;
+        constexpr bool outsideBillboard = true;
+        constexpr float minVisible = 0.25f;
         float taps[45][4]{};
         if (NorthlightCelestialGlow::sourceTaps(disc, state.inverseView, projection, w, h, 1.f, outsideBillboard, taps) < minVisible)
             continue;

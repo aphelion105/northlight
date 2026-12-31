@@ -42,7 +42,7 @@ out = fp.output_dir()
 (out / 'actor_detail_call.inc').write_text(
     section(draw, '    const auto selection=selectActorCasters(', '    float matrix[4][4];'), encoding='utf-8')
 (out / 'actor_detail_coverage.inc').write_text(
-    section(draw, '    // An empty near pass', '    if(output.nearActors)record('), encoding='utf-8')
+    section(draw, '    // An empty near pass', '    if(output.nearActors)'), encoding='utf-8')
 (out / 'actor_cpu_timer.inc').write_text(
     section(selection, 'struct ActorCpuTimer {', '// The draws the selection leaves out'), encoding='utf-8')
 # Leave the actual timer scopes around simulated work. Neither fixture pays for a GPU or a busy wait.
