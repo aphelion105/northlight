@@ -726,10 +726,11 @@ diagnostics only (see "Settings").
 
 ## Ray-query probe GI
 
-With `NORTHLIGHT_VKLAYER_GI_RAY_QUERY=1` the graphics card finds the first surface
-each static probe ray hits. The CPU does the rest of the solve, and every ray the
-card can't answer in time or with certainty. It stays opt-in: unset the variable,
-or set it to `0`, to force the CPU.
+With `NORTHLIGHT_VKLAYER_GI_RAY_QUERY=1` the graphics card solves static GI probes
+in a Vulkan compute shader using hardware ray queries. The CPU handles the initial
+eight probes before a region's GPU scene is ready, dynamic/detail/coarse layers,
+and any fallback when the GPU cannot solve a batch. It stays opt-in: unset the
+variable, or set it to `0`, to force the CPU.
 
 The layer reads the variable when the game creates its Vulkan device, so set it before
 launch, in the game folder:

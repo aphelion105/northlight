@@ -10,7 +10,7 @@ namespace probegi {
 using V=NorthlightGI::Vec3;
 constexpr float Pi=3.14159265f,GeometryReuse=32.f;
 
-// NORTHLIGHT_VKLAYER_GI_MEASURE=1 logs static first-hit cost and how long requested probes take to reach a frame.
+// NORTHLIGHT_VKLAYER_GI_MEASURE=1 logs static GI solve cost and how long requested probes take to reach a frame.
 bool measureEnabled(){
     static const bool on=[]{const char* v=getenv("NORTHLIGHT_VKLAYER_GI_MEASURE");return v&&!std::strcmp(v,"1");}();
     return on;
