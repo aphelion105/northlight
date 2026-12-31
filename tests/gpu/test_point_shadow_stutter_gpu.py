@@ -88,7 +88,13 @@ for i,backend in enumerate(backends):
  assert 'POINT_WHITE_CUBE_GPU_PASS ' in text
  if not a.reference_point_from:
   assert 'SHADOW_REFRESH_GPU_PASS ' in text and 'POINT_MOVING_ADAPTIVE_GPU_PASS ' in text
-  assert text.count('POINT_MERGED_SKIN_GPU_PASS ')==2 or a.benchmark_preparation_from
+ if '-DNORTHLIGHT_POINT_OVERLAP_TEST=1' in reference:
+  assert text.count('POINT_MERGED_SKIN_GPU_PASS ')==2
+  assert 'POINT_INDEX_PRESSURE_PASS fallback=exact promoted=exact warm=exact faces=6' in text
+  assert 'POINT_RIGID_SHADOW_PASS poses=4 faces=6 exact=1 distantDraws=0' in text
+  assert 'POINT_RIGID_CLUSTERS_PASS poses=4 faces=6 exact=1 emptyDraws=0' in text
+  assert 'POINT_RIGID_ORDER_PASS poses=4 faces=6 exact=1 emptyDraws=0' in text
+  assert 'POINT_WEIGHTED_SHADOW_PASS poses=4 faces=6 exact=1 distantDraws=0' in text
  assert text.count('POINT_DIRECT_GPU_PASS ')==10
  assert 'POINT_RECYCLE_GPU_PASS ' in text
  if not a.reference_point_from:

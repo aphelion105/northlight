@@ -23,7 +23,7 @@ private:
         std::array<std::weak_ptr<const Mesh>,MaxParts> owners;
         NorthlightDrawSnapshot::Ref<IDirect3DIndexBuffer9> buffer;
         size_t bytes=0;
-        unsigned touched=0,count=0;
+        unsigned touched=0,count=0,uses=0;
     };
     std::map<Key,Entry> entries_;
     size_t bytes_=0,newBytes_=0;
@@ -38,7 +38,30 @@ private:
         bytes_-=it->second.bytes;
         entries_.erase(it);
     }
+
+    // At capacity, a directional pass touching every batch once per frame
+    // can otherwise keep the point faces on separate draws indefinitely.
+    // These counts only guide admission. Reuse always checks the full key
+    // and mesh owners, even if unrelated misses share both counters.
+    static constexpr unsigned Frequent=32,Previous=128,Buckets=1024;
+    std::array<unsigned char,2*Buckets> misses_{};
+    unsigned demand_=0,reserved_=0;
+
+    unsigned frequency(const Key& key,unsigned count){
+        uint32_t hash=0;
+        for(unsigned n=0;n<count;++n)
+            hash=(hash+uint32_t(key[n].first>>4))*16777619u+key[n].second;
+        hash=(hash^(hash>>16))*2654435761u;
+        auto& a=misses_[hash%Buckets];
+        auto& b=misses_[Buckets+(hash>>16)%Buckets];
+        if(a%Previous<=Frequent)++a;
+        if(b%Previous<=Frequent)++b;
+        // A single busy frame must not evict a resident batch. The upper
+        // bit records whether both buckets were busy in the last frame.
+        return (a&b&Previous)?std::min(a,b)%Previous:0;
+    }
 public:
+    static constexpr unsigned capacity(){return EntryLimit;}
     unsigned builds=0,hits=0;
     size_t bytes()const{return bytes_;}
     size_t uploaded()const{return newBytes_;}
@@ -48,10 +71,27 @@ public:
 
     size_t clear(){
         entries_.clear();
+        demand_=reserved_=0;
+        misses_.fill(0);
         return std::exchange(bytes_,0);
     }
 
     void begin(unsigned frame){
+        // Release only between frames. Reserve space for repeated requests
+        // for one frame, never more than the existing upload budget.
+        reserved_=0;
+        if(demand_&&entries_.size()==EntryLimit&&frame-frame_==1){
+            for(auto it=entries_.begin();it!=entries_.end()&&reserved_<demand_;){
+                auto current=it++;
+                const auto& entry=current->second;
+                if(entry.touched==frame_&&entry.uses>4)continue;
+                erase(current);
+                ++reserved_;
+            }
+        }
+        for(auto& value:misses_)
+            value=frame-frame_==1&&value%Previous>=Frequent?Previous:0;
+        demand_=0;
         frame_=frame;
         newBytes_=newBuffers_=builds=hits=0;
         admissionChecked_=admitted_=false;
@@ -82,6 +122,7 @@ public:
             bool current=true;
             for(unsigned n=0;n<count&&current;++n)current=NorthlightSourceIdentity::sameOwner(entry.owners[n],*parts[n].owner);
             if(current){
+                entry.uses=entry.touched==frame_?entry.uses+1:1;
                 entry.touched=frame_;
                 ++hits;
                 return entry.buffer.p;
@@ -99,11 +140,18 @@ public:
             words+=mesh.indices.size();
         }
         const uint64_t required=words*(narrow?2:4);
-        if(!required||newBuffers_>=BuildLimit||required>FrameLimit-newBytes_||required>ByteLimit-bytes_||entries_.size()>=EntryLimit)
+        if(!required||newBuffers_>=BuildLimit||required>FrameLimit-newBytes_||required>ByteLimit-bytes_)
             return nullptr;
         const size_t bytes=size_t(required);
+        const bool priority=entries_.size()+reserved_>=EntryLimit;
+        if(priority){
+            if(!reserved_&&demand_==BuildLimit)return nullptr;
+            const auto uses=frequency(key,count);
+            if(reserved_?uses<Frequent/2:uses!=Frequent)return nullptr;
+        }
         if(!admissionChecked_){admitted_=admit(ByteLimit);admissionChecked_=true;}
         if(!admitted_)return nullptr;
+        if(priority&&!reserved_){++demand_;return nullptr;}
         ++newBuffers_;
         const auto valid=[](const Mesh& mesh){
             return mesh.hasCheckedIndices()||std::all_of(mesh.indices.begin(),mesh.indices.end(),
@@ -133,6 +181,8 @@ public:
             entry.count=count;
             entry.bytes=bytes;
             entry.touched=frame_;
+            entry.uses=priority?Frequent:1;
+            if(priority)--reserved_;
             entry.buffer.p=std::exchange(buffer.p,nullptr);
             bytes_+=bytes;
             ++builds;

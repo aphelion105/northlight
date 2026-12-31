@@ -15,6 +15,9 @@ struct CrowdClock {
 #include "crowd_coverage_plan.h"
 #include "crowd_shadow_choice.h"
 #include "point_light_shadow.h"
+#ifdef _WIN32
+#include "point_rigid_clusters.h"
+#endif
 #include <cassert>
 #include <cstdio>
 
@@ -310,7 +313,189 @@ static void cameraEnclosure(){
     }
 }
 
+#ifdef _WIN32
+static void rigidClusterBounds(const NorthlightActorDeformation::Program& program){
+    using namespace NorthlightActorDeformation;
+    using Clusters=NorthlightPointShadow::RigidClusters;
+    Clusters cache;
+    D3DVERTEXELEMENT9 decl[]={{0,0,D3DDECLTYPE_FLOAT3,0,D3DDECLUSAGE_POSITION,0},D3DDECL_END()};
+    auto mesh=std::make_shared<Mesh>();mesh->vertexCount=6;mesh->primitiveCount=2;mesh->indexed=true;
+    auto& stream=mesh->streams[0];stream.stride=36;stream.bytes.resize(6*36);
+    for(unsigned i=0;i<6;++i){
+        const float xyz[]={float(i<3?-40:40),i%3==0?-1.f:1.f,float(i%3==2),1.f};
+        std::memcpy(stream.bytes.data()+i*36,xyz,16);
+    }
+    mesh->indices={0,1,2,3,4,5};
+    NorthlightLocalLights::Light light{};light.attenuationEnd=12;
+    float matrices[6][16];
+    for(unsigned f=0;f<6;++f)assert(NorthlightPointShadow::faceMatrix(light.position,.1f,12,f,matrices[f]));
+    const NorthlightPointShadow::FaceClip clip(matrices,light);
+    float rows[1024]={},basis[]={1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1};
+    std::memcpy(rows+31*4,basis,12*sizeof(float));
+    auto prepare=[&](const auto& source,const auto& pr){
+        cache.invalidate();assert(cache.mask(0,clip,63)==63);
+        const bool ok=cache.begin(3)&&cache.add(0,source,pr,decl,2,rows,basis);
+        assert(cache.mask(1,clip,5)==5);
+        if(!ok)assert(cache.mask(0,clip,63)==63);
+        return ok;
+    };
+    assert(prepare(mesh,program)&&!cache.mask(0,clip,63)&&cache.scannedIndices()==6);
+    // Both pillars fall in the same grid cell when the mesh also covers
+    // a distant wing. Its ordered index runs still leave the lamp clear.
+    auto wing=std::make_shared<Mesh>(*mesh);
+    wing->vertexCount=9;wing->primitiveCount=96;
+    auto& ws=wing->streams[0];ws.bytes.resize(9*ws.stride);
+    for(unsigned i=6;i<9;++i){
+        const float xyz[]={400.f,i==6?-1.f:1.f,float(i==8),1.f};
+        std::memcpy(ws.bytes.data()+i*ws.stride,xyz,16);
+    }
+    wing->indices.clear();
+    for(unsigned section=0;section<3;++section)for(unsigned i=0;i<32;++i)
+        for(unsigned j=0;j<3;++j)wing->indices.push_back(section*3+j);
+    assert(prepare(wing,program));
+    assert(cache.mask(0,clip,63)==0);
+    rows[127]=-38;
+    assert(prepare(wing,program)&&!cache.scannedIndices()&&cache.mask(0,clip,63)==1);
+    rows[127]=38;
+    assert(prepare(wing,program)&&cache.mask(0,clip,63)==2);
+    rows[127]=0;
+    // A partial block at the end can contain the only triangle near a lamp.
+    auto tail=std::make_shared<Mesh>(*wing);++tail->primitiveCount;
+    tail->indices.insert(tail->indices.end(),{0,1,6});
+    assert(prepare(tail,program)&&cache.mask(0,clip,63));
+    // Spatial partitioning must still reject interleaved distant pillars.
+    auto interleaved=std::make_shared<Mesh>(*mesh);
+    interleaved->primitiveCount=96;interleaved->indices.clear();
+    for(unsigned i=0;i<48;++i)for(unsigned j=0;j<6;++j)interleaved->indices.push_back(j);
+    assert(prepare(interleaved,program)&&!cache.mask(0,clip,63));
+    for(unsigned i=0;i<256;++i){
+        // Same immutable input, different poses, reflected axes, seams and translations.
+        const float angle=float(i)*.27f;
+        rows[124]=std::cos(angle);rows[125]=std::sin(angle);
+        rows[128]=-rows[125];rows[129]=rows[124];rows[134]=i%2?-1.f:1.f;
+        for(unsigned j=0;j<3;++j){
+            rows[127+4*j]=float(4100+193*j)+std::sin(angle+float(j))*22;
+            basis[12+j]=float(i%2?-40:40)*rows[124+4*j]-rows[127+4*j]+std::cos(angle*4+j)*6;
+        }
+        assert(prepare(mesh,program)&&!cache.scannedIndices());
+        std::vector<Position> points;
+        assert(worldPositions(program,*mesh,decl,2,rows,basis,points)&&points.size()==6);
+        unsigned required=0;
+        for(unsigned tri:{0u,3u}){
+            float lo[3]={INFINITY,INFINITY,INFINITY},hi[3]={-INFINITY,-INFINITY,-INFINITY};
+            for(unsigned k=tri;k<tri+3;++k){
+                const auto& v=points[mesh->indices[k]];
+                const float xyz[]={v.x,v.y,v.z};
+                for(unsigned j=0;j<3;++j){lo[j]=std::min(lo[j],xyz[j]);hi[j]=std::max(hi[j],xyz[j]);}
+            }
+            required|=clip.mask(lo,hi,true);
+        }
+        assert(required&&!(required&~cache.mask(0,clip,63)));
+        for(unsigned f=0;f<64;++f)assert(cache.mask(0,clip,f)==(cache.mask(0,clip,63)&f));
+    }
+    decl[0].Type=D3DDECLTYPE_FLOAT4;assert(!prepare(mesh,program));decl[0].Type=D3DDECLTYPE_FLOAT3;
+    decl[0].Offset=4;assert(!prepare(mesh,program));decl[0].Offset=0;
+    auto bad=program;bad.definitions[0].value[0]=.5f;buildKernel(bad);assert(!prepare(mesh,bad));
+    rows[127]=NAN;assert(!prepare(mesh,program));rows[127]=0;
+    auto invalid=std::make_shared<Mesh>(*mesh);invalid->indices.back()=6;
+    assert(!prepare(invalid,program));
+    invalid=std::make_shared<Mesh>(*mesh);invalid->streams[0].bytes.pop_back();assert(!prepare(invalid,program));
+    invalid=std::make_shared<Mesh>(*mesh);invalid->indices.pop_back();assert(!prepare(invalid,program));
+    invalid=std::make_shared<Mesh>(*mesh);invalid->topology=D3DPT_TRIANGLESTRIP;assert(!prepare(invalid,program));
+    invalid=std::make_shared<Mesh>(*mesh);const float nan=NAN;
+    std::memcpy(invalid->streams[0].bytes.data(),&nan,4);assert(!prepare(invalid,program));
+    cache.release();
+    assert(!cache.begin(4097)&&cache.mask(0,clip,63)==63);
+    cache.invalidate();
+    assert(cache.begin(3));
+    auto big=std::make_shared<Mesh>(*mesh);
+    big->primitiveCount=Clusters::IndexLimit/3;
+    big->indices.resize(3*big->primitiveCount);
+    assert(cache.add(0,big,program,decl,2,rows,basis));
+    assert(!cache.add(1,mesh,program,decl,2,rows,basis)&&cache.mask(1,clip,63)==63);
+    // The failed addition must not poison the next frame or pin the source.
+    std::weak_ptr<const Mesh> weak=big;big.reset();assert(weak.expired());
+    assert(prepare(mesh,program)&&cache.scannedIndices()==6);
+}
+
+static void rigidShadowBounds(){
+    using namespace NorthlightActorDeformation;
+    D3DVERTEXELEMENT9 decl[]={{0,0,D3DDECLTYPE_FLOAT3,0,D3DDECLUSAGE_POSITION,0},D3DDECL_END()};
+    auto mesh=std::make_shared<Mesh>();mesh->vertexCount=6;mesh->primitiveCount=2;mesh->topology=D3DPT_TRIANGLELIST;
+    auto& stream=mesh->streams[0];stream.stride=36;stream.bytes.resize(6*36);
+    for(unsigned i=0;i<6;++i){
+        const float xyz[]={i%2?80.f:-80.f,float(i%3)*.1f,float(i/3),2.f};
+        std::memcpy(stream.bytes.data()+i*36,xyz,16);
+    }
+    NorthlightLocalLights::Light light{};light.position[1]=-18;light.position[2]=.5f;light.attenuationEnd=12;
+    float matrices[6][16];
+    for(unsigned f=0;f<6;++f)assert(NorthlightPointShadow::faceMatrix(light.position,.1f,light.attenuationEnd,f,matrices[f],256));
+    const NorthlightPointShadow::FaceClip clip(matrices,light);
+    const auto faces=[&](const Bounds& b){return clip.mask(b.low,b.high,b.valid);};
+    for(unsigned move=0;move<4;++move){
+        Program p;p.major=move%2?2:3;p.positionRegister=0;p.inputs={{0,D3DDECLUSAGE_POSITION,0}};
+        p.definitions={{0,{1,0,0,0}}};
+        unsigned axis=0;
+        for(unsigned i=0;i<4;++i){
+            Operation op{};
+            if(i==move){op.code=1;op.destination=0x80080000;op.source[0].token=0xa0000000;}
+            else{op.code=9;op.destination=0x80000000u|(1u<<(16+axis));
+                op.source[0].token=0xa0e4001fu+axis++;op.source[1].token=0x90e40000;}
+            p.operations.push_back(op);
+        }
+        buildKernel(p);assert(p.kernel.rigidMove==move+1);
+        rigidClusterBounds(p);
+        auto key=EnvelopeCache::prepareProgram(p,decl,2);assert(key);
+        float rows[1024]={},basis[]={.6f,.8f,0,0,-.8f,.6f,0,0,0,0,1,0,0,0,0,1};
+        std::memcpy(rows+31*4,basis,12*sizeof(float));
+        Cache shadows;shadows.enableShadowWeightSupport();shadows.beginFrame(false);
+        EnvelopeCache other;other.beginFrame(false);
+        Bounds box,wide;Budget budget;WorkInfo info;
+        assert(shadows.calculatePreparedPhase(*key,*mesh,mesh,rows,basis,budget,box,EnvelopeCache::Stage::All)==Status::Valid);
+        assert(other.calculatePrepared(*key,*mesh,mesh,rows,basis,budget,wide)==Status::Valid);
+        assert(faces(wide)==63);
+        std::printf("RIGID_SHADOW move=%u width=%.4f faces=%u reference=%u\n",move,box.high[1]-box.low[1],faces(box),faces(wide));
+        std::fflush(stdout);
+        assert(box.low[1]<=0&&box.high[1]>=.2f&&box.high[1]<.21f&&!faces(box));
+        // A camera move must restore all affected faces without revisiting the source.
+        basis[13]=-18.1f;shadows.beginFrame(false);budget={};
+        assert(shadows.calculateCheap(*key,*mesh,mesh,rows,basis,budget,box,info)==Status::Valid);
+        assert(faces(box)==63&&budget.vertices==0&&budget.operations==4);
+        for(unsigned pose=0;pose<256;++pose){
+            for(unsigned j=0;j<12;++j)rows[31*4+j]=std::sin(float(pose+17*j))*(j%4==3?4000.f:3.f);
+            basis[0]=basis[5]=std::cos(float(pose));basis[1]=std::sin(float(pose));basis[4]=-basis[1];
+            for(unsigned j=0;j<3;++j)basis[12+j]=-(basis[j]*rows[127]+basis[j+4]*rows[131]+basis[j+8]*rows[135]);
+            shadows.beginFrame(false);budget={};
+            assert(shadows.calculateCheap(*key,*mesh,mesh,rows,basis,budget,box,info)==Status::Valid);
+            std::vector<Position> points;
+            assert(worldPositions(p,*mesh,decl,2,rows,basis,points)&&points.size()==6);
+            for(const auto& v:points){
+                const float xyz[]={v.x,v.y,v.z};
+                for(unsigned j=0;j<3;++j)assert(box.low[j]<=xyz[j]&&xyz[j]<=box.high[j]);
+            }
+        }
+        auto check=[&](D3DVERTEXELEMENT9* layout,Status expected){
+            auto prepared=EnvelopeCache::prepareProgram(p,layout,2);assert(prepared);
+            shadows.beginFrame(false);other.beginFrame(false);budget={};
+            assert(shadows.calculatePreparedPhase(*prepared,*mesh,mesh,rows,basis,budget,box,EnvelopeCache::Stage::All)==expected);
+            assert(other.calculatePrepared(*prepared,*mesh,mesh,rows,basis,budget,wide)==expected);
+            if(expected==Status::Valid)assert(!std::memcmp(box.low,wide.low,12)&&!std::memcmp(box.high,wide.high,12));
+            else assert(!box.valid&&faces(box)==63);
+        };
+        D3DVERTEXELEMENT9 explicitW[]={decl[0],decl[1]};explicitW[0].Type=D3DDECLTYPE_FLOAT4;
+        check(explicitW,Status::Valid);
+        rows[127]=NAN;check(decl,Status::Unsupported);
+        rows[127]=2000000;check(decl,Status::Unsupported);
+        rows[127]=0;p.definitions[0].value[0]=std::nextafter(1.f,0.f);buildKernel(p);
+        check(decl,Status::Unsupported);
+    }
+}
+#endif
+
 static void entryBounds(){
+#ifdef _WIN32
+    rigidShadowBounds();
+#endif
     using namespace NorthlightActorDeformation;
     const D3DVERTEXELEMENT9 decl[]={{0,0,D3DDECLTYPE_FLOAT3,0,D3DDECLUSAGE_POSITION,0},
                                   {0,12,D3DDECLTYPE_UBYTE4,0,D3DDECLUSAGE_BLENDINDICES,0},D3DDECL_END()};
@@ -343,7 +528,7 @@ static void entryBounds(){
         Budget budget;Bounds result;
         assert(cache.calculatePrepared(*key,*source,source,bank,basis,budget,result)==Status::Valid);
         assert(cache.singleView(*key,source,shape));
-#if defined(_WIN32) && defined(__i386__)
+#ifdef _WIN32
         {
             // Standard client stream. Rotate camera and bone in opposite
             // directions so view-space boxing used to expand a thin object.
@@ -447,6 +632,68 @@ static void entryBounds(){
     }
 }
 
+#ifdef _WIN32
+static void weightedShadowBudget(const std::shared_ptr<Mesh>& small,const std::shared_ptr<const Prepared>& key,const float* basis){
+    // Both meshes reference the last palette entry with a zero weight. The
+    // sparse walk still validates it, but never visits the holes in between.
+    auto large=std::make_shared<Mesh>(*small);
+    large->vertexCount=6;large->primitiveCount=2;
+    auto& bytes=large->streams[0].bytes;bytes.resize(6*32);
+    for(unsigned i=0;i<6;++i){
+        std::memcpy(bytes.data()+i*32,small->streams[0].bytes.data()+(i%3)*32,32);
+        bytes[i*32+28]=static_cast<unsigned char>(2*i);
+        bytes[i*32+29]=static_cast<unsigned char>(2*i+1);
+    }
+    float pose[1024]={};
+    for(unsigned bone=0;bone<75;++bone)for(unsigned k=0;k<3;++k)pose[4*(31+3*bone)+5*k]=1;
+    constexpr size_t Count=1722,Wide=951;
+    Cache cache;cache.enableShadowWeightSupport();
+    for(unsigned frame=0;frame<4;++frame){
+        const bool diagnostics=frame%2;
+        const bool mixed=frame<2;
+        pose[4*31+3]=float(1+frame);
+        cache.beginFrame(diagnostics,Count,false);
+        Budget reference;
+        Bounds expected[2];
+        for(unsigned j=0;j<2;++j){
+            const auto& mesh=j?large:small;
+            assert(cache.calculatePreparedPhase(*key,*mesh,mesh,pose,basis,reference,expected[j],EnvelopeCache::Stage::All)==Status::Valid);
+        }
+        std::vector<Item> items(Count);
+        for(size_t i=0;i<Count;++i){
+            items[i].owner=(!mixed||i<Wide)?large:small;
+            items[i].prepared=key;items[i].constants=pose;
+        }
+        cache.beginFrame(diagnostics,Count,false);
+        const auto totals=schedule(cache,items,basis);
+        std::fprintf(stderr,"SHADOW_WEIGHT_BUDGET packets=%zu valid=%u operations=%zu cap=%zu diagnostics=%u mixed=%u\n",
+            Count,totals.valid,totals.boundOperations,cache.operationLimit(),unsigned(diagnostics),unsigned(mixed));
+        assert(cache.operationLimit()==BaseOperationLimit&&totals.boundOperations<=BaseOperationLimit);
+        assert(mixed?totals.valid==Count:(totals.valid>0&&totals.valid<Count));
+        size_t used=0;
+        for(const auto& item:items)if(item.bounds.valid){
+            const bool wide=item.owner==large;
+            const auto& b=expected[wide];
+            assert(!std::memcmp(b.low,item.bounds.low,12)&&!std::memcmp(b.high,item.bounds.high,12));
+            assert(item.work.skin&&item.work.groups==(wide?13u:3u)&&item.work.weightedPaletteEnd==75);
+            used+=item.work.operations;
+        }
+        assert(used==totals.boundOperations);
+    }
+    // A one-unit shortfall must refuse the same pose on both evaluation paths.
+    for(auto stage:{EnvelopeCache::Stage::Cheap,EnvelopeCache::Stage::All}){
+        cache.beginFrame(false,Count,false);
+        Budget budget;Bounds b;WorkInfo info;
+        budget.maxOperations=13*17-1;
+        assert(cache.calculatePreparedPhase(*key,*large,large,pose,basis,budget,b,stage,&info)==Status::Budget);
+        assert(!b.valid&&!budget.operations&&info.operations==13*17);
+        ++budget.maxOperations;
+        assert(cache.calculatePreparedPhase(*key,*large,large,pose,basis,budget,b,stage,&info)==Status::Valid);
+        assert(b.valid&&budget.operations==budget.maxOperations);
+    }
+}
+#endif
+
 static void weightedEntryBounds(){
     using namespace NorthlightActorDeformation;
     const D3DVERTEXELEMENT9 decl[]={{0,0,D3DDECLTYPE_FLOAT3,0,D3DDECLUSAGE_POSITION,0},
@@ -475,7 +722,7 @@ static void weightedEntryBounds(){
     }
     float bank[1024]={},basis[16]={};
     for(unsigned i=0;i<4;++i)basis[5*i]=1;
-#if (defined(_WIN32) && defined(__i386__)) || (defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64))
+#if defined(_WIN32) || (defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64))
     {
         SkinEnvelope tight,full;tight.cameraSupport=true;
         const Four a[3]={{2,0,0,1},{1,0,0,0},{0,1,74,0}};
@@ -497,10 +744,11 @@ static void weightedEntryBounds(){
         assert(tight.add(zero)&&tight.evaluate(rows,basis,box)&&box.low[0]<=0&&box.high[0]>=5.5f);
     }
 #endif
-#if defined(_WIN32) && defined(__i386__)
+#ifdef _WIN32
     {
         p.definitions={{0,{3,1,0,0}}};buildKernel(p);
         auto key=EnvelopeCache::prepareProgram(p,decl,4);assert(key);
+        weightedShadowBudget(source,key,basis);
         auto displaced=p;displaced.operations.push_back(p.operations.back());
         assert(!SkinEnvelope::supports(displaced));
         // Bone 74 is read by the shader but its weight is zero for every
@@ -536,8 +784,42 @@ static void weightedEntryBounds(){
             auto& lane=rows[253*4+j];const float previous=lane;lane=j%2?INFINITY:NAN;
             cache.beginFrame(false);
             assert(cache.calculateCheap(*key,*source,source,rows,basis,budget,box,info)!=Status::Valid);
+            size_t operations=0;
+            assert(!cache.pointWorld(*key,source,rows,basis,operations,box));
             assert(!box.valid&&faces(box)==63);lane=previous;
         }
+        // The narrow point-only box must contain the same shader positions
+        // under rotation, non-unit weight sums and changing bone transforms.
+        auto posed=std::make_shared<Mesh>(*source);
+        auto& bytes=posed->streams[0].bytes;
+        const float weights[3][4]={{0,0,0,0},{.35f,.2f,0,0},{.75f,.5f,0,0}};
+        for(unsigned j=0;j<3;++j)std::memcpy(bytes.data()+j*32+12,weights[j],16);
+        cache.beginFrame(false);
+        assert(cache.calculatePreparedPhase(*key,*posed,posed,rows,basis,budget,box,EnvelopeCache::Stage::All)==Status::Valid);
+        for(unsigned i=0;i<256;++i){
+            float inverse[16];std::copy_n(basis,16,inverse);
+            const auto theta=float(i)*.041f;
+            inverse[0]=inverse[5]=std::cos(theta);inverse[1]=std::sin(theta);inverse[4]=-inverse[1];
+            inverse[12]=float(int(i%17)-8)*731.f;inverse[13]=float(i%7)*211.f;inverse[14]=650;
+            rows[31*4+3]=float(int(i%19)-9)*.3f;rows[34*4+7]=float(i%23)*.2f;
+            rows[34*4]=std::cos(theta);rows[34*4+1]=-std::sin(theta);
+            rows[35*4]=std::sin(theta);rows[35*4+1]=std::cos(theta);
+            cache.beginFrame(false);
+            size_t operations=0;
+            assert(cache.pointWorld(*key,posed,rows,inverse,operations,box)&&box.valid);
+            assert(operations==3*(1+88));
+            points.clear();assert(worldPositions(p,*posed,decl,4,rows,inverse,points)&&points.size()==3);
+            for(const auto& v:points){
+                const float xyz[]={v.x,v.y,v.z};
+                for(unsigned j=0;j<3;++j)assert(box.low[j]<=xyz[j]&&xyz[j]<=box.high[j]);
+            }
+        }
+        size_t used=cache.operationLimit()-1;
+        assert(!cache.pointWorld(*key,posed,rows,basis,used,box)&&used==cache.operationLimit()-1);
+        used=0;cache.chargeCheapPreparation(cache.phaseLimit(0));
+        assert(!cache.pointWorld(*key,posed,rows,basis,used,box)&&!used);
+        cache.beginFrame(false);cache.clear();
+        assert(!cache.pointWorld(*key,posed,rows,basis,used,box)&&!used);
     }
 #endif
     for(unsigned row:{31u,34u,253u})for(unsigned i=0;i<12;++i)bank[4*row+i]=float(i+row)*.03f;

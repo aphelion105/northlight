@@ -28,9 +28,32 @@ harness = r'''
 #include <vector>
 using UINT=unsigned;
 struct Bounds{float low[3]={},high[3]={};bool valid=true;};
+namespace NorthlightReplayBounds {using Bounds=::Bounds;}
 struct Fixture{
     NorthlightPointShadow::ReplayCasters pointReplayCasters;
     struct Replay{Bounds pointBounds;bool shadowSkinned=false;};
+#ifdef _WIN32
+    // Inject independent boxes and face masks. The real transforms are
+    // covered by the shader fixtures. The admission loop owns the order.
+    unsigned refinements=0;
+    const Replay* narrowed=nullptr;
+    bool pointSkinBox(const Replay& item,Bounds& out){
+        ++refinements;
+        if(&item!=narrowed)return false;
+        assert(item.shadowSkinned&&item.pointBounds.valid);
+        out=item.pointBounds;out.low[0]=out.high[0]=10.f;
+        return true;
+    }
+    struct Clusters{
+        bool ready=false;
+        size_t partial=SIZE_MAX,empty=SIZE_MAX;
+        unsigned mask(size_t i,const NorthlightPointShadow::FaceClip&,unsigned requested)const{
+            assert(ready);
+            return i==empty?0:i==partial?(requested&21):requested;
+        }
+    } pointRigidClusters;
+    void pointPrepareRigidClusters(){pointRigidClusters.ready=true;}
+#endif
     struct Work{unsigned unboundedSkinned=0,unboundedRigid=0;} pointWork;
     std::vector<std::unique_ptr<Replay>> replays;
     std::array<std::vector<size_t>,6> pointReplayCandidates;
@@ -189,6 +212,31 @@ int main(){
         assert(now.pointCulled==expectedCulled);++cases;
     }
     Fixture disabled;disabled.policy=1;disabled.replays.push_back(nullptr);disabled.newLoop(63,false);assert(!disabled.pointOrderCalls);
+#ifdef _WIN32
+    assert(!disabled.pointRigidClusters.ready&&!disabled.refinements);
+    Fixture precise;
+    precise.policy=1;
+    for(size_t i=0;i<64;++i)precise.add(true,false,i==17);
+    precise.narrowed=precise.replays[17].get();
+    precise.pointRigidClusters.partial=30;precise.pointRigidClusters.empty=61;
+    for(unsigned faces:{63u,35u}){
+        precise.newLoop(faces,true);
+        assert(precise.refinements==64&&precise.replays[17]->pointBounds.low[0]==0.f);
+        unsigned omitted=0;
+        for(unsigned f=0;f<6;++f){
+            std::vector<size_t> expected;
+            if(faces&(1u<<f))for(size_t n=64;n--;){
+                if(n==17||n==61||(n==30&&f%2))++omitted;
+                else expected.push_back(n);
+            }
+            assert(precise.pointReplayCandidates[f]==expected);
+        }
+        assert(precise.pointCulled==omitted);
+    }
+    precise.pointReplayCasters.invalidate();
+    precise.narrowed=nullptr;precise.newLoop(63,true);
+    assert(precise.refinements==128&&precise.pointCulled==9);
+#endif
     Fixture lamp;
     lamp.add(true,false);lamp.add(true,false);lamp.excludedLampReplay=0;
     lamp.newLoop(63,true);

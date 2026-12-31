@@ -218,9 +218,93 @@ static void indexPairProof(){
     assert(alive==0&&buffersAlive==0);
     std::puts("PASS shared index batches: ordered two to four parts, 16/32-bit software depth and colour, warm reuse, mesh lifetime");
 }
+// A common warm-up order is a directional pass over the whole scene,
+// followed by many point-light faces that need a different set of runs.
+static void indexCrowdProof(){
+    Device device;
+    NorthlightPointShadow::ReplayIndexBatches cache;
+    constexpr unsigned slots=cache.capacity(),warm=slots/8;
+    static_assert(slots>=256&&slots%8==0);
+    auto triangle=std::make_shared<Mesh>();
+    triangle->vertexCount=3;
+    triangle->indices={0,1,2};
+    const Owner a=triangle,b=std::make_shared<Mesh>(*triangle);
+    bool allow=true;
+    unsigned admissions=0;
+    const auto request=[&](UINT id){
+        const auto start=6*id;
+        auto* buffer=cache.get(&device,a,start,b,start+3,[&](size_t bytes){
+            assert(bytes==4*1024*1024);
+            ++admissions;
+            return allow;
+        });
+        if(buffer){
+            const auto& data=static_cast<IB*>(buffer)->data;
+            assert(data.size()==12);
+            for(UINT i=0;i<6;++i){
+                uint16_t index;
+                std::memcpy(&index,data.data()+2*i,2);
+                assert(index==start+i);
+            }
+        }
+        return buffer;
+    };
+    auto check=[&]{
+        assert(cache.builds<=8&&cache.uploaded()<=256*1024&&admissions<=1);
+        assert(cache.bytes()==alive&&buffersAlive<=slots&&alive<=4*1024*1024);
+        admissions=0;
+    };
+    for(unsigned frame=1;frame<=warm;++frame){
+        cache.begin(frame);
+        // Keep early entries live even when filling takes more than 32 frames.
+        for(unsigned n=0;n<(frame-1)*8;++n)assert(request(n));
+        for(unsigned n=0;n<8;++n)assert(request((frame-1)*8+n));
+        check();
+    }
+    // Neither a one-off sweep nor one busy frame should displace warm
+    // entries if the new requests disappear on the next frame.
+    cache.begin(warm+1);
+    for(unsigned n=0;n<slots;++n)assert(request(n));
+    for(unsigned n=slots;n<2*slots;++n)assert(!request(n));
+    for(unsigned n=0;n<64;++n)assert(!request(2*slots+18));
+    check();
+    cache.begin(warm+2);
+    unsigned retained=0;
+    for(unsigned n=0;n<slots;++n)retained+=request(n)!=nullptr;
+    std::fprintf(stderr,"INDEX_TRANSIENT retained=%u builds=%u\n",retained,cache.builds);
+    assert(retained==slots);
+    assert(!cache.builds);
+    check();
+    unsigned hits=0,lateBuilds=0;
+    for(unsigned frame=warm+3;frame<=warm+34;++frame){
+        cache.begin(frame);
+        for(unsigned n=0;n<slots;++n)request(n);
+        for(unsigned face=0;face<64;++face){
+            assert(request(0)); // Keep the original high-demand entry.
+            for(unsigned n=slots;n<slots+32;++n)hits+=request(n)!=nullptr&&frame>=warm+27;
+        }
+        if(frame>=warm+27)lateBuilds+=cache.builds;
+        check();
+    }
+    std::fprintf(stderr,"INDEX_CROWD reusable=%u total=%u lateBuilds=%u buffers=%u\n",hits,8*64*32,lateBuilds,buffersAlive);
+    assert(hits==8*64*32&&!lateBuilds);
+    allow=false;
+    for(unsigned frame=warm+35;frame<=warm+40;++frame){
+        cache.begin(frame);
+        for(unsigned face=0;face<64;++face){
+            assert(request(0));
+            assert(!request(2*slots+8));
+        }
+        assert(cache.builds==0);
+        check();
+    }
+    const auto before=cache.bytes();
+    assert(cache.clear()==before&&alive==0&&!buffersAlive);
+}
 int main(int argc,char**){
     NorthlightUpload::configureFreshBuffers(argc>1);
     indexPairProof();
+    indexCrowdProof();
     std::mt19937 rng(20260923);std::uniform_real_distribution<float> unit(0,1);
     // Models: consecutive submesh draws sharing one vertex layout; mostly 48-byte M2-like vertices.
     auto makeModel=[&](int i){std::vector<Owner> model;const float layout=unit(rng);const unsigned submeshes=1+unsigned(unit(rng)*9);

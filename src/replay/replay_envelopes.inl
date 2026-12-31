@@ -4,7 +4,7 @@
 class EnvelopeCache {
     const bool alignedSkin_;
 #ifdef NORTHLIGHT_REPLAY_WEIGHT_SUPPORT
-    bool cameraSupport_=false,shadowSingle_=false;
+    bool cameraSupport_=false,shadowWorld_=false;
 #endif
     std::uint64_t readySkinPrograms_=0;
     using Key=std::shared_ptr<const std::vector<std::uint32_t>>;
@@ -67,8 +67,8 @@ private:
         size_t vertex=0,index=0,indexCount=0;bool unsupported=false,ready=false;
         std::uint64_t touched=0,programHash=0,lastEvaluationNs=0,serial=0;size_t bytes=0,baseBytes=0;
         unsigned constantFirst=0,constantCount=256,poseSlot[2]={NoPoseSlot,NoPoseSlot};
-#if defined(_WIN32) && defined(__i386__)
-        bool shadowSingle=false;
+#ifdef _WIN32
+        bool shadowWorld=false;
 #endif
         bool copyDefinitions=true,singleBone=false,rigidPositions=false; /* singleBone resolves its control DEF directly */
         unsigned rigidStride=0,paletteSpan=0,paletteFirst=256;bool rigidPeerTried=false;
@@ -537,7 +537,7 @@ public:
         poseCapacity_(expandedPoses_?ExpandedPoseCapacity:unsigned(inlinePoses_.size())),
         poseValues_(comparePoseValues?new(std::nothrow) PoseValues[poseCapacity_]:nullptr){}
 #ifdef NORTHLIGHT_REPLAY_WEIGHT_SUPPORT
-    void enableCameraSupport(bool shadows=false){if(!alignedSkin_&&entries_.empty()){cameraSupport_=true;shadowSingle_=shadows;}}
+    void enableCameraSupport(bool shadows=false){if(!alignedSkin_&&entries_.empty()){cameraSupport_=true;shadowWorld_=shadows;}}
 #endif
     EnvelopeCache(const EnvelopeCache&)=delete;EnvelopeCache& operator=(const EnvelopeCache&)=delete;
     EnvelopeCache(EnvelopeCache&&)=delete;EnvelopeCache& operator=(EnvelopeCache&&)=delete;
@@ -738,6 +738,27 @@ public:
         if(!e.ready||e.unsupported||!e.skin||!canBorrowPalette(prepared.program_,*e.skin))return {};
         e.touched=++clock_;return e.skin;
     }
+#ifdef _WIN32
+    bool pointWorld(const Prepared& prepared,const std::shared_ptr<const NorthlightDrawSnapshot::Mesh>& owner,
+                    const float* constants,const float* inverse,size_t& operations,Bounds& output){
+        // Spend only the surplus after normal bounds have run. Never build
+        // missing metadata or copy shader-local overrides on this path.
+        if(!shadowWorld_||operations>=operationLimit_||!canReady())return false;
+        ++readyCalls_;
+        const auto start=BoundsClock::now();
+        const auto shape=cameraSkin(prepared,owner);
+        bool valid=false;
+        if(shape&&shape->cameraSupport&&shape->usedBones){
+            const size_t cost=skinOperations(shape->usedBones,true);
+            if(cost<=operationLimit_-operations){
+                operations+=cost;
+                valid=shape->pointWorld(constants,inverse,output);
+            }
+        }
+        chargeCheapPreparation(elapsedNs(BoundsClock::now(),start));
+        return valid;
+    }
+#endif
     std::shared_ptr<const SkinEnvelope> coarseSource(const Prepared& prepared,const std::shared_ptr<const NorthlightDrawSnapshot::Mesh>& owner){
         const auto found=findSource(owner,*prepared.key_,prepared.key_.get());
         std::shared_ptr<const SkinEnvelope> shape;
@@ -768,6 +789,20 @@ public:
         ++stats_.coarseValid;return true;
     }
     void coarseCulled(){++stats_.coarseCulled;}
+#ifdef _WIN32
+    // The same c31..33 DP4 and inverse-view error bound applies to each
+    // part of an immutable rigid caster as to its complete source box.
+    static bool rigidWorldBox(const float (&limits)[8],const float* rows,const float* inverse,Bounds& out){
+        double low[3]={INFINITY,INFINITY,INFINITY},high[3]={-INFINITY,-INFINITY,-INFINITY};
+        if(!singleWorld(limits,rows,inverse,low,high))return false;
+        for(unsigned j=0;j<3;++j){
+            if(!(low[j]>=-1000000&&high[j]<=1000000))return false;
+            out.low[j]=detail::outwardNormal<false>(float(low[j]));
+            out.high[j]=detail::outwardNormal<true>(float(high[j]));
+        }
+        out.valid=true;return true;
+    }
+#endif
     Status calculate(const NorthlightActorDeformation::Program& p,const NorthlightDrawSnapshot::Mesh& mesh,
         const std::shared_ptr<const NorthlightDrawSnapshot::Mesh>& owner,const D3DVERTEXELEMENT9* elements,size_t count,
         const float* constants,const float* inverse,Budget& budget,Bounds& output,Stage stage=Stage::All,WorkInfo* info=nullptr){
@@ -790,8 +825,8 @@ private:
         for(const auto& def:p.definitions){if(def.reg>=256)return nullptr;std::memcpy(storage+4*def.reg,def.value.data(),16);}
         return storage;
     }
-#if defined(_WIN32) && defined(__i386__)
-    // Compose the audited single-bone DP4 and inverse view before taking
+#ifdef _WIN32
+    // Compose the audited rigid or single-bone DP4 and inverse view before taking
     // extrema. Bounding XYZ in view space first loses the axis correlation
     // of long, narrow objects when the camera rotates.
     static bool singleWorld(const float* limits,const float* rows,const float* inverse,double low[3],double high[3]){
@@ -829,8 +864,14 @@ private:
             if(stop())return Status::Budget;
             budget.operations+=p.operations.size();detail::Vector inputs[CompactSingle?2:16]={};
             const auto& limits=pair.second.limits;
-#if defined(_WIN32) && defined(__i386__)
-            if constexpr(CompactSingle)if(e.shadowSingle&&e.paletteSpan&&e.paletteSpan<=75){
+#ifdef _WIN32
+            // The rigid kernel reads v0 and c31..33 with no relative indexing.
+            // FLOAT3 supplies input W=1. The effective DEF must also write W=1.
+            if constexpr(!CompactSingle)if(e.shadowWorld&&e.rigidPositions&&(*e.bindings)[0].reg==0&&
+                p.kernel.valid&&p.kernel.rigidMove&&p.kernel.ops.size()==p.operations.size()&&
+                e.constantFirst==31&&e.constantCount==3&&e.copyDefinitions&&constants[0]==1&&
+                singleWorld(limits.data(),constants+4*31,inverse,low,high))continue;
+            if constexpr(CompactSingle)if(e.shadowWorld&&e.paletteSpan&&e.paletteSpan<=75){
                 const auto control=e.copyDefinitions?NorthlightActorDeformation::Four{constants[0],constants[1]}:
                     NorthlightActorDeformation::singleSkinControl(p,constants);
                 if(control[0]==3&&control[1]==1){
@@ -869,8 +910,8 @@ private:
                 low[axis]=std::min(low[axis],double(world.value)-world.error);high[axis]=std::max(high[axis],double(world.value)+world.error);
             }
         }
-#if defined(_WIN32) && defined(__i386__)
-        if constexpr(CompactSingle)if(e.shadowSingle)for(unsigned axis=0;axis<3;++axis)
+#ifdef _WIN32
+        if(e.shadowWorld&&(CompactSingle||e.rigidPositions))for(unsigned axis=0;axis<3;++axis)
             if(!(low[axis]>=-1000000&&high[axis]<=1000000))return Status::Unsupported;
 #endif
         for(unsigned axis=0;axis<3;++axis){output.low[axis]=detail::outwardNormal<false>(float(low[axis]));output.high[axis]=detail::outwardNormal<true>(float(high[axis]));}
@@ -884,6 +925,16 @@ private:
         if(compact)return evaluateGroupsImpl<true>(p,e,constants,inverse,budget,output,std::forward<Stop>(stop),replay);
         return evaluateGroupsImpl<false>(p,e,constants,inverse,budget,output,std::forward<Stop>(stop));
     }
+    size_t skinOperations(size_t bones,bool projectPoint=false)const{
+        // The shadow evaluator walks order[] rather than scanning all
+        // 75 slots. Count one lookup per visited bone, including zero-weight
+        // rows that still need validation. Keep the material budgets intact.
+        size_t lookups=75;
+#ifdef _WIN32
+        if(FastReady&&shadowWorld_)lookups=bones;
+#endif
+        return lookups+bones*((alignedSkin_||projectPoint)?88:16);
+    }
     // Warm cheap skins and small generic envelopes share the batched clock.
     // Cold/heavy work retains its interruptible Timer path and reserved budget.
     bool fastReady(const Prepared& prepared,const std::shared_ptr<const NorthlightDrawSnapshot::Mesh>& owner,const float* constants,const float* inverse,
@@ -894,7 +945,7 @@ private:
         if(!e||e->unsupported||!e->ready||(e->skin&&e->copyDefinitions)||(!workOnly_&&e->lastEvaluationNs>=CheapSliceNanoseconds))return false;
         const auto& p=prepared.program_;
         const size_t groups=e->skin?e->skin->usedBones:e->groups.size();
-        const size_t operations=e->skin?size_t(75)+groups*(alignedSkin_?88:16):groups*p.operations.size();
+        const size_t operations=e->skin?skinOperations(groups):groups*p.operations.size();
         if((!e->skin||!batched)&&((!e->singleBone&&groups>8)||operations>128))return false;
         const bool fits=budget.operations<=budget.maxOperations&&operations<=budget.maxOperations-budget.operations;
         if(!fits&&(!batched||diagnostics_))return false;
@@ -966,8 +1017,8 @@ private:
                 const bool supported=prepare(p,mesh,elements,count,e,prepared);
 #ifdef NORTHLIGHT_REPLAY_WEIGHT_SUPPORT
                 if(e.skin)e.skin->cameraSupport=cameraSupport_;
-#if defined(_WIN32) && defined(__i386__)
-                e.shadowSingle=shadowSingle_;
+#ifdef _WIN32
+                e.shadowWorld=shadowWorld_;
 #endif
 #endif
                 if(!supported){++stats_.invalid;e.unsupported=true;e.skin.reset();}
@@ -998,7 +1049,7 @@ private:
                 if(stage==Stage::Build)return Status::Budget; // Classify/evaluate next frame; never bypass the heavy quota.
             }else if(stage==Stage::Build){++stats_.buildSkippedReady;return Status::Unsupported;} // No build needed; do not pin the build cursor.
             const size_t groups=e.skin?e.skin->usedBones:e.groups.size();
-            const size_t operations=e.skin?size_t(75)+size_t(e.skin->usedBones)*(alignedSkin_?88:16):e.groups.size()*p.operations.size();
+            const size_t operations=e.skin?skinOperations(groups):groups*p.operations.size();
             // Audited single-bone groups have a fixed small evaluator. Their
             // existing operation/slice caps suffice even above eight bones.
             const bool cheap=(e.skin||((e.singleBone||e.groups.size()<=8)&&operations<=128))&&(workOnly_||e.lastEvaluationNs<CheapSliceNanoseconds);

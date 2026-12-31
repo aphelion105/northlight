@@ -278,7 +278,7 @@ inline Status calculate(const NorthlightActorDeformation::Program& program,const
 }
 // Keep the narrow support optional. Material bounds and pose handoff
 // diagnostics rely on the original envelope including all palette lanes.
-#if (defined(_WIN32) && defined(__i386__)) || (defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64))
+#if defined(_WIN32) || (defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64))
 #define NORTHLIGHT_REPLAY_WEIGHT_SUPPORT
 #endif
 #include "replay_skin_envelope.inl"
@@ -331,8 +331,12 @@ class Cache {
     void evict(){auto oldest=entries_.end();for(auto it=entries_.begin();it!=entries_.end();++it)if(oldest==entries_.end()||it->second.owner.expired()||it->second.touched<oldest->second.touched){oldest=it;if(it->second.owner.expired())break;}
         if(oldest!=entries_.end()){bytes_-=oldest->second.bytes;entries_.erase(oldest);}}
 public:
-#if defined(_WIN32) && defined(__i386__)
+#ifdef _WIN32
     void enableShadowWeightSupport(){envelopes_.enableCameraSupport(true);}
+    bool pointWorld(const Prepared& prepared,const std::shared_ptr<const NorthlightDrawSnapshot::Mesh>& owner,
+                    const float* constants,const float* inverse,size_t& operations,Bounds& output){
+        return envelopes_.pointWorld(prepared,owner,constants,inverse,operations,output);
+    }
 #endif
     void clear(){envelopeValid_=fallbackValid_=deferred_=0;replayCursor_=readyCursor_=heavyCursor_=buildCursor_=0;envelopes_.clear();entries_.clear();scratch_.clear();bytes_=0;clock_=hits_=misses_=avoidedVertices_=lookupNanoseconds_=0;lookupCalls_=0;}
     void beginFrame(bool diagnostics=true,size_t packets=0,bool manyPointShadows=false,bool crowdOperations=true,bool workOnly=false,bool coldLampBounds=false,bool extendPointOperations=false){
