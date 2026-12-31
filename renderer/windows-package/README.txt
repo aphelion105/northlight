@@ -191,7 +191,7 @@ Individual settings (Quality / Balanced / Performance):
   MinSkinnedTriangles   0/0/180        minimum triangles per animated section (0 keeps small parts eligible)
   FarShadowInterval     4 / 5 / 6      distant shadows (beyond ~48 m) are drawn every Nth frame (1..16)
   NearShadowInterval    1 / 2 / 2      near environment shadows every Nth frame; moving casters stay current (1..16)
-  LocalLightLimit       64 / 40 / 24   total lamps lighting at the same time (0..128; 0 disables local lights; lamps in view first; shadowed lamps are a subset; the GPU budget never lowers it)
+  LocalLightLimit       64 / 40 / 24   Vulkan 128 / 40 / 24 (0..256). Other renderers allow 0..128. Total lamps lighting at the same time (0 disables local lights; lamps in view first; shadowed lamps are a subset; the GPU budget never lowers it)
   PointShadows          1 / 1 / 1      shadows from selected compact local sources, including supported street lamps, torches and braziers; enabled day and night with source visibility and sunlight fading
   PointShadowRefreshMs  0 / 33 / 66    lamp shadow update interval
   ShadowRefreshCpuMs    3 / 3 / 2      shared CPU time target in ms for directional and lamp shadow updates. A stationary lamp can retain its complete cube for one extra update. 0 disables the target.
@@ -290,7 +290,7 @@ Individual settings (Quality / Balanced / Performance):
   AOStrength 100 / 100 / 100   See the quality INI for the allowed range.
   AORadius 200 / 200 / 200   See the quality INI for the allowed range.
   PointShadowLimit 64 / 40 / 16   Allowed 1..128.
-  PointShadowDistance 48 / 36 / 24   local light shadow distance from the camera in yards (8..192), measured to the edge of the light's influence; applies on Save; Shadow light sources still caps the count
+  PointShadowDistance 48 / 36 / 24   Vulkan 70 / 36 / 24 (8..192). Local light shadow distance from the camera in yards (8..192), measured to the edge of the light's influence; applies on Save; Shadow light sources still caps the count
   AutoBump 1 / 1 / 0   See the quality INI for the allowed range.
   AutoBumpStrength 75 / 60 / 40   See the quality INI for the allowed range.
   AutoBumpDistance 48 / 36 / 24   See the quality INI for the allowed range.

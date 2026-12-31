@@ -17,30 +17,43 @@ readme = fp.src(README_NAME).read_text(encoding='utf-8')
 failures = []
 def fail(file, key, msg): failures.append(f'{file}: {key}: {msg}')
 
-# Keys[] entries: {"Name",&Settings::member,min,max,{a,b,c}}, trailing comments tolerated.
-table = code[code.index('inline const Key Keys[]={'):]
-table = table[:table.index('\n};')]
-keys = {}
-for m in re.finditer(r'\{\s*"(\w+)"\s*,\s*&Settings::(\w+)\s*,\s*(-?\d+)\s*,\s*(-?\d+)\s*,\s*\{\s*(-?\d+)\s*,\s*(-?\d+)\s*,\s*(-?\d+)\s*\}\s*\}', table):
-    keys[m.group(1)] = (m.group(2), int(m.group(3)), int(m.group(4)), tuple(int(m.group(i)) for i in (5, 6, 7)))
-assert len(keys) > 40 and len(keys) == table.count('&Settings::'), (len(keys), table.count('&Settings::'))
+# Resolve the literal constants from each build before parsing Keys and Settings.
+def settings_for(header, declarations):
+    constants = dict(re.findall(r'\b(\w+)\s*=\s*(\d+)\b', declarations))
+    code = re.sub(r'\b\w+\b', lambda m: constants.get(m[0], m[0]), header)
+    # Keys[] entries: {"Name",&Settings::member,min,max,{a,b,c}}, trailing comments tolerated.
+    table = code[code.index('inline const Key Keys[]={'):]
+    table = table[:table.index('\n};')]
+    keys = {}
+    for m in re.finditer(r'\{\s*"(\w+)"\s*,\s*&Settings::(\w+)\s*,\s*(-?\d+)\s*,\s*(-?\d+)\s*,\s*\{\s*(-?\d+)\s*,\s*(-?\d+)\s*,\s*(-?\d+)\s*\}\s*\}', table):
+        keys[m.group(1)] = (m.group(2), int(m.group(3)), int(m.group(4)), tuple(int(m.group(i)) for i in (5, 6, 7)))
+    assert len(keys) > 40 and len(keys) == table.count('&Settings::'), (len(keys), table.count('&Settings::'))
 
-# Settings member initialisers (unsigned a=1,b=2;), comments removed.
-body = code[code.index('struct Settings'):code.index('struct Key ')]
-body = re.sub(r'/\*.*?\*/|//[^\n]*', '', body, flags=re.S)
-defaults = {}
-for st in re.finditer(r'\b(?:unsigned|int)\s+([^;(){}]*);', body):
-    for name, val in re.findall(r'(\w+)\s*=\s*(-?\d+)', st.group(1)): defaults[name] = int(val)
+    # Settings member initialisers (unsigned a=1,b=2;), comments removed.
+    body = code[code.index('struct Settings'):code.index('struct Key ')]
+    body = re.sub(r'/\*.*?\*/|//[^\n]*', '', body, flags=re.S)
+    defaults = {}
+    for st in re.finditer(r'\b(?:unsigned|int)\s+([^;(){}]*);', body):
+        for name, val in re.findall(r'(\w+)\s*=\s*(-?\d+)', st.group(1)): defaults[name] = int(val)
+    return keys, defaults
+
+
+branches = re.search(r'#ifdef NORTHLIGHT_OVERLAY_VULKAN\s+(.*?)#else(.*?)#endif', code, re.S)
+assert branches, 'missing Vulkan and standard quality constants'
+keys, defaults = settings_for(code, branches[2])
+vk_keys, vk_defaults = settings_for(code, branches[1])
 
 # README.txt settings table: the consecutive rows after the "Individual settings" line.
 lines = readme.split('\n')
 start = next(i for i, l in enumerate(lines) if l.startswith('Individual settings')) + 1
 rows = {}
+descriptions = {}
 for l in lines[start:]:
     if not re.match(r'^  \w', l): break  # the table ends at the first line that is not indented by two spaces
     m = re.match(r'^  (\w+) +(-?\d+) ?/ ?(-?\d+) ?/ ?(-?\d+)(?: |$)', l)  # MinSkinnedTriangles and ShadowDirectionSteps write "a/b/c"
     if not m: fail(README_NAME, l[:40], 'line inside the settings table is not a "  Name a / b / c" row'); continue
     if not l[m.end():].strip(): fail(README_NAME, m.group(1), 'missing setting description')
+    descriptions[m.group(1)] = l[m.end():]
     rows[m.group(1)] = tuple(int(m.group(i)) for i in (2, 3, 4))
 
 # ini blocks: the comment lines before ";Name=value", up to the previous blank line.
@@ -59,6 +72,13 @@ for name, (member, low, high, preset) in keys.items():
         if name in readme: fail(README_NAME, name, 'developer key appears in README.txt')
         continue
     if preset[0] != defaults.get(member): fail('quality_settings.h', name, f'Quality preset {preset[0]} != Settings::{member} initialiser {defaults.get(member)}')
+    vk_member, vk_low, vk_high, vk_preset = vk_keys[name]
+    if vk_preset[0] != vk_defaults.get(vk_member):
+        fail('quality_settings.h', name, f'Vulkan preset {vk_preset[0]} != Settings::{vk_member} initialiser {vk_defaults.get(vk_member)}')
+    if vk_keys[name] != keys[name]:
+        note = f'Vulkan {vk_preset[0]} / {vk_preset[1]} / {vk_preset[2]} ({vk_low}..{vk_high})'
+        if note not in ini_keys.get(name, ('', ''))[1]: fail(INI_NAME, name, f'missing {note}')
+        if note not in descriptions.get(name, ''): fail(README_NAME, name, f'missing {note}')
     # the ini template documents the key with a commented ";Name=<Quality value>" line
     if name not in ini_keys: fail(INI_NAME, name, 'no commented ";Name=default" line'); 
     else:
