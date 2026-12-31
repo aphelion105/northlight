@@ -1,6 +1,6 @@
 # Northlight changelog
 
-[Downloads](https://github.com/aphelion105/northlight/releases) · [0.4.1](#northlight-plus-041-tideglass-included) · [What changed since 0.3.218.17](#what-changed-since-0321817) · [0.3.218 series](#maintenance-releases)
+[Downloads](https://github.com/aphelion105/northlight/releases) · [0.4.2 pre-release](#northlight-plus-042-pre-release) · [0.4.1](#northlight-plus-041-tideglass-included) · [What changed since 0.3.218.17](#what-changed-since-0321817) · [0.3.218 series](#maintenance-releases)
 
 `[A]` Added · `[F]` Fixed · `[C]` Changed · `[R]` Removed · `[P]` Performance · `[!]` Action needed
 
@@ -15,9 +15,28 @@ Keep published anchors intact. The 0.4.1 commit history is a one-time snapshot. 
 
 <a name="unreleased"></a>
 
-## Unreleased
+## Northlight Plus 0.4.2 pre-release
 
-- `[A]` **Optional ray tracing for bounced light.** Graphics cards with ray query support can take over part of the bounced light calculation, so lighting for a new area finishes sooner. The picture is meant to look the same. It is off by default. Set the environment variable `NORTHLIGHT_VKLAYER_GI_RAY_QUERY=1` before you start the game. See [ray-query probe GI](x64-vulkan-layer.md#ray-query-probe-gi). `Vulkan layer`
+December 31, 2026 · [Downloads and upgrade steps](release%20notes/release-0.4.2.md) · [Renderer support](effect-parity.md) · [Compare with 0.4.1](https://github.com/aphelion105/northlight/compare/v0.4.1...v0.4.2)
+
+### Lighting and performance
+
+- `[C]` **Quality keeps equipment lights on.** All presets now leave **Held light shadows** off by default. Weapons and torches still illuminate nearby surfaces in Quality, but walls and characters no longer block those lights. Turn shadows back on under **Advanced → Light & shadows → Local light shadows**. Existing `AttachedLightShadows=1` overrides still work. Sun, moon and fixed lamp shadows keep their own settings. [#203](https://github.com/aphelion105/northlight/pull/203)
+- `[F]` **City lighting stays steadier.** D3D9 keeps the last complete near shadow when a camera turn interrupts an update. Switching off equipment lights preserves confirmed world lamps. [#194](https://github.com/aphelion105/northlight/pull/194)
+- `[P]` **Crowded scenes take fewer shadow draws.** D3D9 on x86 and x64 reuses poses, groups visible parts of character meshes and skips triangles outside each shadow face. This also helps when you turn held-light shadows back on. [#197](https://github.com/aphelion105/northlight/pull/197) · [#200](https://github.com/aphelion105/northlight/pull/200) · [#201](https://github.com/aphelion105/northlight/pull/201) · [#202](https://github.com/aphelion105/northlight/pull/202)
+- `[P]` **Lower memory pressure.** Moving lights can draw directly into the final shadow map. The Vulkan layer waits until a shadow map is needed before allocating it. The renderers also reuse liquid data when neighbouring tiles overlap. [Measurements and test conditions](plans/performance-review-20261229/northlight-performance-review-20261229.md)
+- `[F]` **Recovery after a failed update.** D3D11 retains the working shadow maps if a larger allocation fails. Vulkan keeps a failed submission from advancing the shadow update schedule and restores the correct scene state after copying depth for water. [#203](https://github.com/aphelion105/northlight/pull/203)
+
+### Direct3D 11 and Vulkan
+
+- `[A]` **Direct3D 11** adds held-light shadows, off-screen ship and zeppelin reflections, smoother Tideglass edges, preview and comparison controls, and HDR10 on compatible outputs. [#198](https://github.com/aphelion105/northlight/pull/198)
+- `[A]` **Stock Vulkan** adds light from supported particles, grass and cutout shadows, character selection lighting, HDR10 and display calibration. The [Materials preview](effect-parity.md#stock-vulkan-preview) expands surface relief, displacement, foliage shading and grey quest-marker protection. [#198](https://github.com/aphelion105/northlight/pull/198)
+- `[A]` **Optional ray queries for bounced light.** On supported hardware the Vulkan layer can trace the first hit for static lighting probes on the GPU. The CPU handles late or uncertain results. This is off by default. Set `NORTHLIGHT_VKLAYER_GI_RAY_QUERY=1` before launch. [Setup](x64-vulkan-layer.md#ray-query-probe-gi) · [#170](https://github.com/aphelion105/northlight/pull/170)
+- `[C]` **Native Vulkan Build Kit** updates night-time windows, carried lights, cloud shadows, quest markers, menu lighting and HDR10. Use the source revision in the kit's `BUILD-INFO.json` when rebuilding. [#198](https://github.com/aphelion105/northlight/pull/198)
+
+### Build and test tools
+
+- `[C]` The x64 Vulkan layer builds with C++23. GPU tests can run by backend, and five long tests now share or parallelise work. [#193](https://github.com/aphelion105/northlight/pull/193) · [#195](https://github.com/aphelion105/northlight/pull/195) · [#196](https://github.com/aphelion105/northlight/pull/196) · [#199](https://github.com/aphelion105/northlight/pull/199)
 
 <a name="041--tideglass-020-2026-11-29"></a>
 <a name="original-041-release"></a>

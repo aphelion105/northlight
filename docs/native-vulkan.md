@@ -38,7 +38,7 @@ presets and other graphics backends stay in place.
 
 ## Build from source
 
-The **Windows x64 Native Vulkan Build Kit** in the [0.4.1 release](https://github.com/aphelion105/northlight/releases/tag/v0.4.1)
+The **Windows x64 Native Vulkan Build Kit** in the [0.4.2 pre-release](https://github.com/aphelion105/northlight/releases/tag/v0.4.2)
 contains the prebuilt Northlight static library, its matching renderer assets
 and the wowdecomp patch. When using the kit, check out Northlight at the
 source commit recorded in its `BUILD-INFO.json`. Follow step 1 with that

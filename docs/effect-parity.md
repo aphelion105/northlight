@@ -2,7 +2,7 @@
 
 **Development source · December 30, 2026**
 
-These tables describe the current source, including changes since 0.4.1. For a released build, check the [0.4.1 edition guide](release%20notes/release-0.4.1.md#choose-your-download), its [original comparison](https://github.com/aphelion105/northlight/blob/487542b7924dc25e142bbc6ef3a21ac8c1ca56a4/docs/effect-parity.md) and the [package manifest](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json).
+These tables cover the [0.4.2 pre-release](release%20notes/release-0.4.2.md). See the [package manifest](https://github.com/aphelion105/northlight/releases/download/v0.4.2/packages.json) for exact revisions. For 0.4.1, see the [edition guide](release%20notes/release-0.4.1.md#choose-your-download) and [original comparison](https://github.com/aphelion105/northlight/blob/487542b7924dc25e142bbc6ef3a21ac8c1ca56a4/docs/effect-parity.md).
 
 [Lighting](#lighting-and-shadows) · [Sky and weather](#sky-fog-and-weather) · [Surfaces](#surfaces-and-foliage) · [Water](#water-and-reflections) · [Display](#colour-display-and-menus) · [Settings](#controls-and-presets)
 
