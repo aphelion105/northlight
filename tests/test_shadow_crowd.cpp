@@ -416,6 +416,32 @@ static void rigidClusterBounds(const NorthlightActorDeformation::Program& progra
     // The failed addition must not poison the next frame or pin the source.
     std::weak_ptr<const Mesh> weak=big;big.reset();assert(weak.expired());
     assert(prepare(mesh,program)&&cache.scannedIndices()==6);
+
+    // Holding the source meshes in the world cache must not pin the first
+    // room in the cluster cache after the lights have moved across town.
+    cache.release();
+    const float identity[]={1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1};
+    std::memcpy(rows+31*4,identity,12*sizeof(float));
+    std::vector<std::shared_ptr<Mesh>> rooms;
+    for(unsigned i=0;i<128;++i)rooms.push_back(std::make_shared<Mesh>(*mesh));
+    assert(cache.begin(rooms.size()));
+    for(unsigned j=0;j<rooms.size();++j)
+        assert(cache.add(j,rooms[j],program,decl,2,rows,identity)&&!cache.mask(j,clip,63));
+    for(unsigned frame=0;frame<4;++frame){
+        cache.invalidate();assert(cache.begin(65));
+        // Reverse the order. The second half of the first batch is idle,
+        // but those meshes remain alive and could be drawn by another pass.
+        const bool entered=cache.add(0,wing,program,decl,2,rows,identity);
+        assert(cache.mask(0,clip,63)==(entered?0u:63u));
+        for(unsigned j=0;j<64;++j)
+            assert(cache.add(j+1,rooms[63-j],program,decl,2,rows,identity)&&!cache.mask(j+1,clip,63));
+        std::printf("RIGID_REVISIT frame=%u fresh=%d scanned=%zu mask=%u\n",frame,int(entered),
+                    cache.scannedIndices(),cache.mask(0,clip,63));
+        std::fflush(stdout);
+        if(frame>=1)assert(entered);
+        assert(cache.scannedIndices()<=wing->indices.size());
+        if(frame>=2)assert(!cache.scannedIndices());
+    }
 }
 
 static void rigidShadowBounds(){

@@ -210,6 +210,15 @@ struct Tracker {
     unsigned indexedQueries=0,indexedVisits=0;
     // AttachedLightShadows: non-fixture scene emitters (held torches, weapon glows) become cube candidates.
     bool attachedShadows=false;
+    void setAttachedShadows(bool enabled,NorthlightLocalLightSelection::Tracker& selection){
+        // The soft cap can retain the previous light for a fade even when a new
+        // publication is available. Drop its shadow request, preserving the fade.
+        if(attachedShadows&&!enabled)for(unsigned i=0;i<selection.count;++i){
+            auto& light=selection.entries[i].light;
+            if(light.flags&NorthlightLocalLights::Attached)light.flags=0;
+        }
+        attachedShadows=enabled;
+    }
     struct Entry {
         Native source;std::uint64_t id=0;std::uint32_t seen=0;float gain=0;std::uint64_t nativeId=0;std::uint32_t flags=0,fixtureTag=0;std::array<float,3> emitterOffset{};
         // Draw capture can advance a held item's pose before the next selection.
@@ -434,12 +443,10 @@ struct Tracker {
             if(owned(p.id))continue;
             if(std::max({p.color[0],p.color[1],p.color[2]})<.01f||p.attenuation[0]+p.attenuation[1]+p.attenuation[2]<.001f||distance2(p.position,camera)>MaxDistance*MaxDistance)continue;
             Native n;std::copy_n(p.position,3,n.position);std::copy_n(p.color,3,n.color);std::copy_n(p.attenuation,3,n.attenuation);
-            // Identified fixtures get cubes; with attachedShadows, so do held/attached
-            // emitters (Attached marks them). Equipment keeps its scene identity
-            // so a matching particle cannot replace its light.
+            // Store provenance independently of the current held-light shadow switch.
+            // The next bounded scene scan can omit a still-lit item.
             const bool fixture=(p.flags&(NorthlightNativeLights::WorldFixture|NorthlightNativeLights::MenuFixture))!=0;
-            const auto flags=fixture?NorthlightLocalLights::CastShadow:
-                attachedShadows?NorthlightLocalLights::CastShadow|NorthlightLocalLights::Attached:NorthlightLocalLights::NativeSceneEmitter;
+            const auto flags=fixture?NorthlightLocalLights::CastShadow:NorthlightLocalLights::NativeSceneEmitter;
             observe(n,now,fixed,camera,p.id,flags,fixture?p.reserved:0u,fixedIndex);
             for(unsigned j=0;j<count;++j)if(entries[j].nativeId==p.id){std::copy_n(p.emitterOffset,3,entries[j].emitterOffset.begin());break;}
         }
@@ -473,8 +480,14 @@ struct Tracker {
             e.published=e.gain>.0001f;
             if(e.published){auto l=light(e.source,e.id,e.gain);
                 std::copy_n(e.source.position,3,e.publishedPosition.begin());
-                // A draw-bank-only emitter (no scene identity, e.g. the x64 client without memory reads) is held equipment too.
-                l.flags=e.flags?e.flags:attachedShadows&&!e.nativeId?NorthlightLocalLights::CastShadow|NorthlightLocalLights::Attached:0u;for(unsigned k=0;k<3;++k)l.position[k]+=e.emitterOffset[k];output[outputCount++]=l;}++i;}
+                // A draw-only emitter also follows this switch. Fixtures always keep their own flags.
+                const bool held=!e.nativeId||e.flags==NorthlightLocalLights::NativeSceneEmitter;
+                l.flags=attachedShadows&&held?NorthlightLocalLights::CastShadow|NorthlightLocalLights::Attached:e.flags;
+                for(unsigned k=0;k<3;++k)l.position[k]+=e.emitterOffset[k];
+                output[outputCount++]=l;
+            }
+            ++i;
+        }
     }
 };
 // The opposite publication transition: an FGL lamp disappears, but its former

@@ -1299,6 +1299,12 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical,const VkDe
         dev->actorSun.enabled=(actorSunStartup||actorMirrorStartup)&&p.limits.maxBoundDescriptorSets>=5&&
             (format.optimalTilingFeatures&actorFlags)==actorFlags;
         dev->actorSun.shadows=dev->actorSun.enabled&&actorSunStartup;
+        if(coreFeatures&&coreFeatures->multiDrawIndirect==VK_TRUE)
+            dev->actorSun.indirectLimit=std::max(1u,p.limits.maxDrawIndirectCount);
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+        if(const auto* mode=std::getenv("NORTHLIGHT_TEST_ACTOR_INDIRECT");mode&&!std::strcmp(mode,"single"))
+            dev->actorSun.indirectLimit=1;
+#endif
         formats(physical,VK_FORMAT_B8G8R8A8_UNORM,&format);
         constexpr VkFormatFeatureFlags mirrorFlags=VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT|VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
         dev->actorSun.mirror=dev->actorSun.enabled&&actorMirrorStartup&&
@@ -1536,7 +1542,10 @@ void registerShaderModule(Device* dev,const VkShaderModuleCreateInfo* info,VkSha
         if(!actorCandidate)return;
         if(nlvk::actor_spirv::vertex(code)){
             actorShadowVertex(dev,shader,code);
+            const auto limit=nlvk::actor_shadow_spirv::indirectLimit(code,dev->actorSun.indirectLimit);
             std::lock_guard<std::mutex> g(objectLock);
+            const auto found=dev->moduleClasses.find(shader);
+            if(found!=dev->moduleClasses.end())found->second.actorMultiDraw=limit>1;
             dev->actorVertices.insert(shader);
         }else makeModule(nlvk::actor_spirv::fragment(code),dev->actorFragments);
         const auto normalVs=nlvk::model_normal_spirv::vertex(code);
@@ -5880,8 +5889,9 @@ struct RestoreState {
 // replayLock held.
 const char* primaryStateOps(Device* dev,VkCommandBuffer cb,std::vector<ReplayOp>& ops){
     const auto l=dev->replayLists.find(cb);
-    // Right after an inline pass on the world framebuffer its journal is still active: the state is in its ops.
-    const bool inPass=l!=dev->replayLists.end()&&l->second->active&&!l->second->inheritedPass;
+    // Both inline and inherited recordings carry a pass handle for replay
+    // compatibility. An active primary's latest binds are still in its ops.
+    const bool inPass=l!=dev->replayLists.end()&&l->second->active&&l->second->primaryJournal;
     const char* lost=l==dev->replayLists.end()?"no journal":!l->second->primaryJournal?"primary recorded as render pass continue":
                     inPass&&l->second->broken?"pass journal broken":!inPass&&l->second->primaryBroken?"primary journal broken":nullptr;
     if(lost)return lost;
@@ -6182,7 +6192,7 @@ void passEnded(Device* dev,VkCommandBuffer cb){
         ~InlineJournal(){
             std::lock_guard<std::mutex> g(replayLock);
             auto i=dev->replayLists.find(cb);
-            if(i==dev->replayLists.end()||!i->second->active||i->second->inheritedPass)return;
+            if(i==dev->replayLists.end()||!i->second->active||!i->second->primaryJournal)return;
             ReplayList& l=*i->second;
             l.primaryState.clear();
             if(l.broken)l.primaryBroken=true;

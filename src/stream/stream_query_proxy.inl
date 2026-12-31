@@ -5,10 +5,7 @@ inline unsigned queryDataSize(unsigned type){
 
 struct StreamQuery final:IDirect3DQuery9,ProxyBase {
     unsigned type;unsigned dataSize;
-    // EVENT completion is exact-generation only. Poll requests own no caller buffer;
-    // ordered Destroy removes the proxy only after its last queued poll has run.
-    struct PollRequest {StreamQuery* query;std::uint32_t generation;};
-    std::atomic<bool> eventPollQueued{false};
+    // EVENT completion is exact-generation only.
     std::atomic<std::uint32_t> eventDoneGen{0};
     std::atomic<HRESULT> eventStatus{S_FALSE};
     std::atomic<BOOL> eventValue{FALSE};
@@ -24,8 +21,8 @@ struct StreamQuery final:IDirect3DQuery9,ProxyBase {
         }
     }
     void completeEvent(HRESULT hr,const unsigned char* buf){
-        // Replay thread only. Publish a generation once: pollQueries polls a query PollEventQuery already completed, and a
-        // later error must not replace the published status or value (two relaxed stores a reader could pair across publications).
+        // A pumped wait and the background poller can observe the same END.
+        // Publish once so a reader cannot pair the status and value of different observations.
         if(hr==S_FALSE||eventDoneGen.load(std::memory_order_relaxed)==issueSeen)return;
         BOOL value=FALSE;if(hr==S_OK)std::memcpy(&value,buf,sizeof value);
         eventValue.store(value,std::memory_order_relaxed);eventStatus.store(hr,std::memory_order_relaxed);
@@ -114,38 +111,26 @@ struct StreamQuery final:IDirect3DQuery9,ProxyBase {
             eventCallerLogged=true;core->queryCaller(core->frameNo,this,__builtin_return_address(0));
         }
         const std::uint32_t issued=gen.load();
-        if(type==8&&!beginRecorded&&issued&&eventEpoch==core->queryEpoch.load()&&core->coopState.load()==D3D_OK&&(flags==0||flags==D3::kGetDataFlush)&&
-           ((!data&&!size)||(data&&size==dataSize))){
-            const bool done=eventDoneGen.load(std::memory_order_acquire)==issued;
-            if(!done&&flags==D3::kGetDataFlush){
-                // Returning pending here enters the client's Sleep(0) retry path.
-                // Wait with message pumping immediately; completed generations stay local.
-                if(inPumpedWait)return D3DERR_INVALIDCALL;
-                if(core->timing&&!eventPendingSince)eventPendingSince=nowNs();
-                goto pumped;
-            }
-            if(done){
+        const bool validOutput=(!data&&!size)||(data&&size==dataSize);
+        if(type==D3::kQEvent&&!beginRecorded&&issued&&validOutput&&(flags==0||flags==D3::kGetDataFlush)&&
+           eventEpoch==core->queryEpoch.load()&&core->coopState.load()==D3D_OK){
+            if(eventDoneGen.load(std::memory_order_acquire)==issued){
                 const HRESULT hr=eventStatus.load(std::memory_order_relaxed);
                 if(hr==S_OK&&data){const BOOL value=eventValue.load(std::memory_order_relaxed);std::memcpy(data,&value,sizeof value);}
                 if(eventPendingSince){own(q.stats.eventPendingNs,nowNs()-eventPendingSince);own(q.stats.eventCompleted);eventPendingSince=0;}
                 own(q.stats.eventLocal);observeBackendThreads(issued,eventEpoch,hr,EventPendingKind::Ready);return hr;
             }
-            if(flags==D3::kGetDataFlush){
-                if(inPumpedWait)return D3DERR_INVALIDCALL;
-                // At most one bounded FLUSH poll per query is in flight. Repeated
-                // S_FALSE probes publish progress without a stack task or sync wait.
-                if(!eventPollQueued.load(std::memory_order_acquire)){
-                    eventPollQueued.store(true,std::memory_order_relaxed);
-                    auto* request=static_cast<PollRequest*>(q.reserve((std::uint16_t)Cmd::PollEventQuery,sizeof(PollRequest)));
-                    *request={this,issued};q.commit();own(q.stats.eventRequests);
-                }
-            }
+            if(flags&&inPumpedWait)return D3DERR_INVALIDCALL;
             if(core->timing&&!eventPendingSince)eventPendingSince=nowNs();
-            q.publish();own(q.stats.eventPending);
+            // Only a non-flushing probe returns immediately. FLUSH continues
+            // to the pumped wait below to avoid the client's Sleep(0) loop.
+            if(!flags){
+                q.publish();own(q.stats.eventPending);
 #if defined(__i386__)||defined(__x86_64__)
-            __builtin_ia32_pause();
+                __builtin_ia32_pause();
 #endif
-            return S_FALSE;
+                return S_FALSE;
+            }
         }
         // A completed current generation needs no backend round trip. An older
         // occlusion result can describe a different object or alpha threshold.
@@ -153,15 +138,14 @@ struct StreamQuery final:IDirect3DQuery9,ProxyBase {
             const bool localFlush=flags==D3::kGetDataFlush&&type==9&&core->occlusionLocal;
             if((flags==0||localFlush)&&!beginRecorded&&issued&&readyGen.load(std::memory_order_acquire)==issued&&
                eventEpoch==core->queryEpoch.load()&&core->coopState.load()==D3D_OK&&
-               ((!data&&!size)||(data&&size==dataSize))){
+               validOutput){
                 if(flags==0)q.publish();else own(q.stats.queryFlushLocal);
                 readResult(data,size);return D3D_OK;
             }
         }
-        pumped:
         if(flags||beginRecorded||!issued||eventEpoch!=core->queryEpoch.load()||core->coopState.load()!=D3D_OK||
            failedGen.load(std::memory_order_acquire)==issued||
-           dataSize>sizeof result||(data?size!=dataSize:size!=0)){   // Invalidated/uncached/failed requests use the real query after all recorded work.
+           dataSize>sizeof result||!validOutput){   // Invalidated/uncached/failed requests use the real query after all recorded work.
             // Sent-message handlers may release the last external reference
             // while this call pumps. Keep both the query and its device alive.
             struct Hold {StreamQuery* query;explicit Hold(StreamQuery* p):query(p){query->comAddRef();}~Hold(){query->comRelease();}} hold(this);
@@ -171,7 +155,9 @@ struct StreamQuery final:IDirect3DQuery9,ProxyBase {
             const bool unissued=measure&&!gen.load();
             // Keep an ordinary GPU frame inside the pumped wait. The deadline
             // bounds an unresponsive query; completion returns immediately.
-            const bool event=type==8&&!beginRecorded&&flags==D3::kGetDataFlush&&gen.load();
+            // Bad arguments get one ordered native call with the original flags.
+            // A driver can return S_FALSE before validating the buffer.
+            const bool event=type==D3::kQEvent&&!beginRecorded&&flags==D3::kGetDataFlush&&issued&&validOutput;
             const auto tripStart=measure||event?nowNs():0;std::uint64_t replayStart=0,replayEnd=0;
             EventPauseProfile eventPauses;bool eventLongPhase=false,shortGpuTrip=false;EventPendingKind backendPending=EventPendingKind::None;
             std::uint64_t eventCpuCycles=0,eventCpuSamples=0;
@@ -183,7 +169,7 @@ struct StreamQuery final:IDirect3DQuery9,ProxyBase {
                 // Ordered reads see the last replayed Issue. Express reads already match the captured END.
                 if(FAILED(issueStatus)&&issueSeenEpoch==core->queryEpoch.load()&&
                    (flags==0||flags==D3::kGetDataFlush)&&
-                   ((!data&&!size)||(data&&size==dataSize))){
+                   validOutput){
                     hr=issueStatus;
                 }else if(cached&&eventDoneGen.load(std::memory_order_acquire)==issued){
                     hr=eventStatus.load(std::memory_order_relaxed);
@@ -234,8 +220,7 @@ struct StreamQuery final:IDirect3DQuery9,ProxyBase {
             }
             if(measure)replayEnd=nowNs();};
             bool ran=false;
-            if(event&&!inPumpedWait&&epoch==core->queryEpoch.load()&&core->coopState.load()==D3D_OK&&
-               ((!data&&!size)||(data&&size==dataSize))){
+            if(event&&!inPumpedWait&&epoch==core->queryEpoch.load()&&core->coopState.load()==D3D_OK){
                 // EVENT END fences only earlier work. After that END replayed,
                 // a boundary task need not drain unrelated later draws to poll it.
                 auto express=[&]{if(issueSeen==issued&&issueSeenEpoch==epoch&&core->queryEpoch.load()==epoch&&core->coopState.load()==D3D_OK&&!dead.load()&&inner){body(true);ran=true;}};

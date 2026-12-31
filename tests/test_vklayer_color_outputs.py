@@ -17,6 +17,11 @@ def section(source, start, end):
     return source[begin:source.index(end, begin)]
 
 
+def fallible(source):
+    # Fail the host's cache allocation independently of the recording device.
+    return source.replace('std::vector<', 'CacheVector<').replace('std::unordered_map<', 'CacheMap<')
+
+
 out = fp.output_dir()
 vk = root / 'src' / 'vklayer'
 state = (vk / 'vklayer_device_state.inl').read_text(encoding='utf-8')
@@ -28,21 +33,27 @@ host = (vk / 'effect_host.inl').read_text(encoding='utf-8')
     section(state, 'struct HostPass {', 'struct HostCompute {'),
     section(state, 'struct HostFrame {', '    HostHistoryImages* history='),
     section(state, '    VkImageView depth=VK_NULL_HANDLE;', '    struct TerrainUpload {'),
-    section(state, '    struct Fb {', '    std::vector<Fb> framebuffers;'),
-    '    std::vector<Fb> framebuffers; };',
+    section(state, '    struct Fb {', '    struct Set {HostTexture'),
+    fallible(section(state, '    struct Set {HostTexture', '    std::vector<std::shared_ptr<const nlvk::static_mirror::DeviceArena>>')),
+    '};',
     'struct HostState { VkPipelineLayout layout=1; VkShaderModule vertex=1;',
+    section(state, '    VkSampler nearest=', '    VkPipelineLayout layout=VK_NULL_HANDLE;'),
+    section(state, '    VkBuffer weatherArt=', '    struct NoiseVolume {'),
+    '    struct { VkDescriptorSetLayout setLayout=2; } compute;',
     '    std::unordered_map<HostKey,HostFrame,HostKeyHash> frames;',
-    section(state, '    struct PassKey {', '    // Keep allocation retries'),
+    fallible(section(state, '    struct PassKey {', '    // Keep allocation retries')),
     '};',
 ]), encoding='utf-8')
 (out / 'color_outputs_host.inc').write_text('\n'.join([
     section(host, 'bool hostCreateRegs(', '// Under hostLock.'),
     section(host, 'bool hostImage(', '// The world pass'),
     section(host, 'HostFrame* hostFrame(', '// A target of the device'),
-    section(host, 'bool hostAllocationFailed(', 'bool hostImage('),
+    section(host, 'bool hostAllocationFailed(', '// A failed driver call'),
+    section(host, 'VkRenderPass hostRenderPass(', 'bool hostImage('),
     section((vk / 'vk_layer_northlight.cpp').read_text(encoding='utf-8'),
             'VkRenderPass opaqueDepthRestorePass(', 'const HostTarget* restoreOpaqueDepth('),
-    section(host, 'VkFramebuffer hostFramebuffer(', '// A descriptor set of the frame'),
+    section(host, 'VkFramebuffer hostFramebuffer(', '// ---- timing ----'),
+    section(host, 'VkDescriptorSet hostComputeSet(', '// Records one dispatch.'),
     section(host, 'struct HostDrawState {', '// A command buffer may be reset'),
 ]), encoding='utf-8')
 exe = out / ('color-outputs' + ('.exe' if sys.platform == 'win32' else ''))

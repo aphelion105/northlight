@@ -3,6 +3,8 @@
     using PointSlot=NorthlightWorldPointTargets::Slot;
     using PointTerrainMemo=NorthlightPointShadow::TerrainMemo;
     NorthlightWorldPointTargets pointTargets;
+    NorthlightWorldStreaming::Retry pointSharedRetry;
+    bool pointSharedFailed=false;
     unsigned pointIndexedPairDraws=0,pointIndexedBatchDraws=0,pointIndexedBatchPackets=0;
     NorthlightShadowPalettePass shadowPalette;
 #if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
@@ -25,7 +27,7 @@
     const PointSlot& pointSlot()const{return pointTargets.slots()[pointIndex];}
     bool pointCubeIsWhite(const PointSlot& slot)const{
         if(!active||!slot.ready||!slot.cube||!slot.cacheValid||slot.map!=active->map||
-           slot.cacheSource!=slot.selected.sourceId||slot.staticOnlyFaces!=63)return false;
+           slot.cacheSource!=slot.selected.sourceId||slot.staticOnlyFaces!=63||slot.cubeOnlyFaces)return false;
         // A successful static-only refresh cleared empty faces to white on
         // every face. Existing bits describe stored content, including cycles.
         for(unsigned face=0;face<6;++face)if(!slot.faces[face]||slot.cacheFace[face]||slot.cacheSurface[face])return false;
@@ -120,24 +122,21 @@
         ++pointCold.weightedBoxes;
         return true;
     }
-    void pointPrepareRigidClusters(){
-        if(memoryPressure||!pointRigidClusters.begin(replays.size()))return;
-        for(size_t i=0;i<replays.size();++i){
-            const auto& p=*replays[i];
-            const auto& b=p.pointBounds;
-            if(!b.valid||p.shadowSkinned||!p.shared||!p.gpuCached||!p.indexed||!p.shader||
-               p.type!=D3DPT_TRIANGLELIST||p.projectionKind!=2||p.vertices!=p.shared->vertexCount||
-               p.count!=p.shared->primitiveCount||p.stride[0]!=p.shared->streams[0].stride)continue;
-            // Amortize the extra masks on structures much larger than a held light.
-            if(std::max({b.high[0]-b.low[0],b.high[1]-b.low[1],b.high[2]-b.low[2]})<24.f)continue;
-            // A re-registered shader can have a new slice while an older
-            // capture still owns the former replacement.
-            const auto pr=captureShaders.find(p.originalShader);
-            const D3DVERTEXELEMENT9* layout=nullptr;UINT count=0;
-            if(pr==captureShaders.end()||pr->second.replacement!=p.shader||!pr->second.program||
-               !declarationCache.get(p.decl,layout,count))continue;
-            pointRigidClusters.add(i,p.shared,*pr->second.program,layout,count,p.constants,context.inverseView);
-        }
+    void pointPrepareRigidCluster(size_t i){
+        const auto& p=*replays[i];
+        const auto& b=p.pointBounds;
+        if(!b.valid||p.shadowSkinned||!p.shared||!p.gpuCached||!p.indexed||!p.shader||
+           p.type!=D3DPT_TRIANGLELIST||p.projectionKind!=2||p.vertices!=p.shared->vertexCount||
+           p.count!=p.shared->primitiveCount||p.stride[0]!=p.shared->streams[0].stride)return;
+        // Amortize the extra masks on structures much larger than a held light.
+        if(std::max({b.high[0]-b.low[0],b.high[1]-b.low[1],b.high[2]-b.low[2]})<24.f)return;
+        // A re-registered shader can have a new slice while an older
+        // capture still owns the former replacement.
+        const auto pr=captureShaders.find(p.originalShader);
+        const D3DVERTEXELEMENT9* layout=nullptr;UINT count=0;
+        if(pr==captureShaders.end()||pr->second.replacement!=p.shader||!pr->second.program||
+           !declarationCache.get(p.decl,layout,count))return;
+        pointRigidClusters.add(i,p.shared,*pr->second.program,layout,count,p.constants,context.inverseView);
     }
 #endif
     struct PointCold {unsigned cubes=0,statics=0,shared=0,shaders=0,terrainMemoHits=0,terrainMemoMisses=0,orderPackets=0,orderEligible=0,contentPasses=0,alphaScopes=0,fixedDraws=0;
@@ -151,6 +150,7 @@
         NorthlightPointShadow::OpaqueFaceCache::Work mixedSaved;
         uint64_t constantBytes=0;
         unsigned facesWithoutCache=0,facesResized=0,facesMoved=0,facesMeshInvalidated=0;
+        unsigned directStatic=0,baseRefills=0;
         unsigned nativeShellChecks=0,nativeRejectedHits=0,placedShellChecks=0,placedCacheable=0,placedShellHits=0,mergeShellBuilds=0,mergeShellHits=0;
         unsigned placedBoxRejects=0,placedViewResets=0,placedPaletteMisses=0;
         unsigned placedWorldBuilds=0,placedWorldHits=0,placedParallel=0,placedOnWorkers=0;
@@ -200,6 +200,7 @@
 #endif
         pointSkinCache.clear();std::vector<PointSkinPage>().swap(pointSkinPages);
         pointTargets.releaseShared();
+        pointSharedRetry.clear();pointSharedFailed=false;
         shadowPalette.reset(preserveShaders);
         if(!preserveShaders)pointTargets.releaseCasterShaders();
         pointLighting.reset(preserveShaders);
@@ -296,8 +297,14 @@
             return;
         }
     }
-    bool pointResources(NorthlightPointShadow::ReplacementTargets* replacements=nullptr){
-        if(pointSlot().retryAt&&LONG(GetTickCount()-pointSlot().retryAt)<0)return false;
+    // The shared targets and programs are stable for one selection. Cache
+    // their result only for that loop, never across frames or device resets.
+    struct PointSelectionResources {
+        enum Shared {Unchecked,Ready,Failed} shared=Unchecked;
+        unsigned emptyAuxiliaryTargets=0;
+        NorthlightPointShadow::ReplacementTargets* replacements=nullptr;
+    };
+    bool pointSharedResources(){
         shadowDeviceCaps();
         if(!pointTargets.scratch()&&!pointCheck(pointAllocate(pointCold.shared,[&]{return pointTargets.createScratch(d);}),"cube scratch"))return false;
         if(!pointTargets.scratch())return pointCheck(E_FAIL,"empty cube scratch");
@@ -307,7 +314,29 @@
         if(!pointTargets.casterPixel()&&!pointCheck(pointAllocate(pointCold.shaders,[&]{return pointTargets.ensureCasterPixel(d);}),"cube pixel shader"))return false;
         if(!pointLighting.hardShader()&&!pointCheck(pointAllocate(pointCold.shaders,[&]{return pointLighting.createHard(d);}),"local lighting shader"))return false;
         if(!pointTargets.depth()||!pointTargets.scratchSurface()||!pointTargets.casterVertex()||!pointTargets.casterPixel()||!pointLighting.hardShader())return pointCheck(E_FAIL,"empty optional resource");
-        if(replacements)replacements->supplyCube(pointSlot());
+        return true;
+    }
+    bool pointSelectionSharedReady(){
+        if(pointSharedRetry.waiting&&!pointSharedRetry.ready(GetTickCount()))return false;
+        if(pointSharedResources()){
+            pointSharedRetry.clear();pointSharedFailed=false;
+            return true;
+        }
+        // The failure belongs to the pool. Let the next selection recover
+        // immediately, then keep the usual one-second delay if pressure lasts.
+        pointSlot().retryAt=0;
+        if(pointSharedFailed)pointSharedRetry.fail(GetTickCount());
+        pointSharedFailed=true;
+        return false;
+    }
+    bool pointResources(PointSelectionResources* resources=nullptr){
+        if(pointSlot().retryAt&&LONG(GetTickCount()-pointSlot().retryAt)<0)return false;
+        if(resources){
+            if(resources->shared==PointSelectionResources::Unchecked)
+                resources->shared=pointSelectionSharedReady()?PointSelectionResources::Ready:PointSelectionResources::Failed;
+            if(resources->shared==PointSelectionResources::Failed)return false;
+            if(resources->replacements)resources->replacements->supplyCube(pointSlot());
+        }else if(!pointSharedResources())return false;
         if(pointSlot().cube){
             bool faces=true;for(auto* face:pointSlot().faces)faces=faces&&face;if(faces){pointSlot().retryAt=0;return true;}
         }
@@ -453,7 +482,7 @@
     const char* pointRefreshReason="none";
     bool renderPointShadow(const NorthlightLocalLights::Light& light,bool fresh=true,bool withReplays=true,
                            const NorthlightShadowRefreshBudget* budget=nullptr,unsigned rendererFrame=0,PointWorldTriangles* world=nullptr,
-                           unsigned* emptyAuxiliaryTargets=nullptr,NorthlightPointShadow::ReplacementTargets* replacements=nullptr){
+                           PointSelectionResources* resources=nullptr){
         pointRefreshReason="unavailable";
         const bool previouslyHeld=std::exchange(pointSlot().budgetHeld,false);
         pointSlot().prewarmed=false;pointSlot().ready=false;pointDraws=pointCulled=pointFacesReused=0;
@@ -475,10 +504,15 @@
                 pointSlot().schedule.invalidate();pointSlot().faceCycle.reset();return false;
             }
         }
-        if(!pointResources(replacements))return false;
+        if(!pointResources(resources))return false;
+        auto* replacements=resources?resources->replacements:nullptr;
         // Static-cache keys exclude terrain. Complete cube faces additionally
         // retain its exact committed mesh/live revisions when no replay enters.
-        const bool lightChanged=!NorthlightPointShadow::sameCube(pointSlot().schedule.light,light);
+        // The holder exclusion clips static and animated fragments alike.
+        // A changed radius cannot reuse a completed cube or a partial cycle.
+        const float inner=pointAttachedInner(light);
+        const bool innerChanged=pointSlot().cacheInner!=inner;
+        const bool lightChanged=innerChanged||!NorthlightPointShadow::sameCube(pointSlot().schedule.light,light);
         const unsigned rebuildMask=pointStaticRebuild(pointSlot().selected,lightChanged);const bool rebuild=rebuildMask!=0;
         const DWORD updateAt=GetTickCount();if(fresh)pointReplayCount=withReplays?replays.size():0;
         if(!pointSlot().schedule.due(updateAt,pointSlot().selected,meshGeneration,pointReplayCount,rebuild,quality.pointShadowRefreshMs)){
@@ -544,11 +578,11 @@
             pointSlot().schedule.commit(updateAt,pointSlot().selected,meshGeneration);
             pointRefreshReason="geometry-reuse";pointFacesReused=6;pointSlot().ready=true;++pointReuses;return true;
         }
-        const bool smallMotion=lightChanged&&pointSlot().cacheValid&&pointSlot().cacheSource==light.sourceId&&
+        const bool smallMotion=lightChanged&&!innerChanged&&pointSlot().cacheValid&&pointSlot().cacheSource==light.sourceId&&
             NorthlightPointShadow::smallNativeCubeMotion(previous.light,light);
         const bool compatibleCube=(!rebuild&&!lightChanged)||smallMotion;
         const char* required=!budget?"no-budget":!withReplays||replays.empty()?"no-replays":
-            !previous.complete?"incomplete":!compatibleCube?(lightChanged?"light-change":"static-rebuild"):
+            !previous.complete?"incomplete":innerChanged?"inner-change":!compatibleCube?(lightChanged?"light-change":"static-rebuild"):
             pointSlot().geometryOnlyFaces==63?"geometry-only":
             liveMatch!=63?"terrain-change":
             meshMatch!=63?"mesh-change":quality.pointShadowFacesPerFrame!=6?"face-cycle":nullptr;
@@ -567,7 +601,8 @@
                     pointWork.triangles,previouslyHeld,lightChanged,hold.age,hold.period);
             pointRefreshReason=defer?(!hold.hold?"spread-hold":hold.adaptive?"adaptive-hold":"schedule-hold"):
                 !staggerColdCaptures?"spread-disabled":!quality.shadowRefreshCpuMs?"budget-disabled":
-                previouslyHeld?"prior-hold":lightChanged?"light-change":hold.age>=hold.period+33u?"age-limit":"within-budget";
+                previouslyHeld?"prior-hold":hold.age>=hold.period+33u?(smallMotion?"motion-age-limit":"age-limit"):
+                smallMotion?"motion-due":"within-budget";
             if(defer){
                 pointSlot().budgetHeld=true;
                 pointSlot().ready=true;
@@ -588,6 +623,11 @@
             pointSlot().faceWeights,lightChanged,pointSlot().cacheValid&&pointSlot().cacheSource==pointSlot().selected.sourceId,updateAt,meshGeneration);
         const bool cycling=choice.cycling;
         const unsigned faces=choice.faces;
+        // A missing separate copy does not make the final cube stale. Only
+        // reconstruct it for a face that actually needs a fresh dynamic draw.
+        const unsigned staticFaces=(rebuildMask|pointSlot().cubeOnlyFaces)&faces;
+        const bool movingGear=(light.flags&NorthlightLocalLights::Attached)&&
+            (lightChanged||!pointSlot().cacheValid||pointSlot().cacheSource!=light.sourceId);
         if(!preclassify&&!project(faces))return pointCheck(E_FAIL,"cube projection");
         const NorthlightPointShadow::FaceClip clip(faceMatrices,pointSlot().selected,faces);
         const bool pointTimed=NorthlightQuality::renderProfile(quality);
@@ -595,15 +635,14 @@
         PointLampSplits lampSplits;
         try {
             for(auto* lists:{&pointStaticCandidates,&pointTerrainCandidates,&pointReplayCandidates})for(auto& list:*lists)list.clear();
-            preparePointTerrain(clip,faces,rebuildMask&faces);
+            preparePointTerrain(clip,faces,staticFaces);
             std::vector<size_t> owned;
-            if(light.sourceId&&((rebuildMask&faces)||withReplays)){
+            if(light.sourceId&&(staticFaces||withReplays)){
                 const bool indexed=pointLampSources.prepare(batches,meshGeneration);
                 const auto candidates=pointLampSources.find(light.sourceId);
                 owned=NorthlightWmoLampShadow::parts(light,batches,indexed?&candidates:nullptr);
             }
-            if(rebuildMask&faces){
-                const unsigned staticFaces=rebuildMask&faces;
+            if(staticFaces){
                 const bool listed=terrainBatchListGeneration==meshGeneration&&terrainBatchListSize==batches.size();
                 pointMeshBounds.prepare(meshGeneration,batches,pointSubBatches);
                 const size_t outside=NorthlightPointMesh::classifyStatic(batches,pointSubBatches,pointSubRanges,listed?&pointStaticList:nullptr,
@@ -625,7 +664,7 @@
             if(withReplays){
                 pointOrderReplays();
 #ifdef _WIN32
-                pointPrepareRigidClusters();
+                pointRigidClusters.begin(memoryPressure?0:replays.size());
 #endif
                 auto lamp=pointLampReplay(light,owned);
                 if(world&&lamp.placed.lampTriangles)world->prepare(replays.size());
@@ -653,6 +692,7 @@
 #endif
                     [&](size_t i,unsigned mask){
 #ifdef _WIN32
+                        if(pointRigidClusters.firstVisit(i))pointPrepareRigidCluster(i);
                         mask=pointRigidClusters.mask(i,clip,mask);
                         if(!mask){pointCulled+=unsigned(__builtin_popcount(faces));return;}
 #endif
@@ -673,7 +713,7 @@
         NorthlightShadowReplay::Pass replayPass(d);
         const auto check=[&](HRESULT hr,const char* operation){return pointCheck(hr,operation);};
         NorthlightPointShadow::FacePass facePass(d,check,
-            PointResolution,pointTargets.depth(),pointTargets.casterPixel(),emptyAuxiliaryTargets,
+            PointResolution,pointTargets.depth(),pointTargets.casterPixel(),resources?&resources->emptyAuxiliaryTargets:nullptr,
             pointTimed?&pointBaseCopies:nullptr,pointCopyClear);
         using MeshPass=decltype(facePass)::MeshPass;
         // Moving views change the replay projection. Avoid building throwaway
@@ -690,7 +730,7 @@
             auto& opaqueToken=pointSlot().opaqueTokens[face];
             auto& mixedToken=pointSlot().mixedTokens[face];
             auto* const staticFace=pointSlot().cacheFace[face];
-            const bool proveOpaque=opaqueEnabled&&!geometryOnly&&!(rebuildMask&bit)&&
+            const bool proveOpaque=opaqueEnabled&&!geometryOnly&&!(staticFaces&bit)&&
                 (!staticFace||(pointMinBlend&&pointSlot().cacheSurface[face]))&&pointTerrainCandidates[face].empty()&&
                 (!liveTerrainIndexCount||pointLiveCandidates[face].empty());
             const auto replayAt=[&](size_t index)->const Replay&{return *replays[index];};
@@ -702,7 +742,7 @@
             float opaqueRows[16];
             const NorthlightPointShadow::OpaqueFaceCache::Key opaqueKey{
                 light.sourceId,meshGeneration,worldShaderGen,light.attenuationEnd,staticFace,faceMatrices[face],opaqueRows,
-                pointAttachedInner(light)};
+                inner};
             if(proveOpaque){
                 ++pointCold.opaqueTested;
                 NorthlightWorldMath::replayProjection(context.inverseView,faceMatrices[face],opaqueRows);
@@ -719,7 +759,7 @@
             const auto& candidates=pointReplayCandidates[face];
             // The ordinary static-base route already blends with MIN. Direct
             // faces use D24 overwrite order when two fragments tie.
-            const bool split=mixedEnabled&&withReplays&&pointMinBlend&&!(rebuildMask&bit)&&
+            const bool split=mixedEnabled&&withReplays&&pointMinBlend&&!(staticFaces&bit)&&
                 (mixedToken||pointMixedFaces.canStore())&&
                 staticFace&&pointSlot().cacheSurface[face]&&
                 (!pointReplayReuse||pointAdmission.canSplit())&&
@@ -761,7 +801,7 @@
                 }
             }
             pointSlot().geometryOnlyFaces&=~bit;
-            if(!facePass.beginFace(pointSlot().faces[face],pointSlot().selected.attenuationEnd,pointAttachedInner(pointSlot().selected)))return false;
+            if(!facePass.beginFace(pointSlot().faces[face],pointSlot().selected.attenuationEnd,inner))return false;
             const float* matrix=faceMatrices[face];
             const auto drawMesh=[&](const auto& candidates,MeshPass pass,unsigned& draws){
                 return facePass.drawMeshRanges(candidates.size(),pass,materials,uploadedAlphaCutoffs,
@@ -775,17 +815,26 @@
                 if(bound)replayPass.recordFloatPrefix(matrix,4);
                 return bound;
             };
-            if(rebuildMask&(1u<<face)){
+            if(staticFaces&bit){
+                bool direct=false;
                 if(pointStaticCandidates[face].empty()){drop(pointSlot().cacheSurface[face]);drop(pointSlot().cacheFace[face]);}
                 else {
-                    if(!pointCacheResources(face,replacements)||
-                       !facePass.beginStatic(pointSlot().cacheSurface[face],pointPairedTargets&&(staticOnly||pointMinBlend),pointPairedTargets)||
-                       !bindWorldGeometry()||
-                       !drawMesh(pointStaticCandidates[face],MeshPass::Static,pointWork.statics)||
+                    // Retain already allocated bases across stop/start motion.
+                    // Other formats and drivers keep their copy/union fallback.
+                    direct=movingGear&&pointPairedTargets&&pointMinBlend&&!staticFace&&!pointSlot().cacheSurface[face];
+                    if(direct){
+                        if(!facePass.beginStatic(pointSlot().faces[face],false,pointPairedTargets))return false;
+                    }else if(!pointCacheResources(face,replacements)||
+                             !facePass.beginStatic(pointSlot().cacheSurface[face],pointPairedTargets&&(staticOnly||pointMinBlend),pointPairedTargets))return false;
+                    if(!bindWorldGeometry()||!drawMesh(pointStaticCandidates[face],MeshPass::Static,pointWork.statics)||
                        !facePass.finishStatic())return false;
-                    if(facePass.seeded())++pointWork.pairedFaces;
+                    if(direct)++pointCold.directStatic;
+                    else if(facePass.seeded())++pointWork.pairedFaces;
                 }
-                pointRememberStaticFace(face,lightChanged);
+                if(direct)pointSlot().cubeOnlyFaces|=bit;
+                else pointSlot().cubeOnlyFaces&=~bit;
+                if(rebuildMask&bit)pointRememberStaticFace(face,lightChanged);
+                else ++pointCold.baseRefills;
                 ++pointFacesRebuilt;++pointWork.rebuilt;
             }
             pointSlot().staticOnlyFaces&=~bit;
@@ -874,7 +923,10 @@
             else if(lightChanged)pointCold.facesMoved+=written;
             else pointCold.facesMeshInvalidated+=written;
         }
-        if(rebuild){pointSlot().cacheValid=true;pointSlot().cacheSource=pointSlot().selected.sourceId;} /* cycling: already valid, its remaining faces wait for their frame */
+        if(rebuild){
+            pointSlot().cacheValid=true;pointSlot().cacheSource=pointSlot().selected.sourceId;
+            pointSlot().cacheInner=inner;
+        }
         // The next lamp reuses these face lists. Record this update while its
         // candidates still describe the faces whose content was just proved.
         if(withReplays&&profileSampled())profilePointUsed();
@@ -970,7 +1022,8 @@
         PointWorldTriangles world;
         world.parallel=withReplays&&jobsOn()&&!memoryPressure;
         // The point passes own MRTs until this selection ends. A nested bake restores them.
-        unsigned emptyAuxiliaryTargets=0;
+        PointSelectionResources resources;
+        resources.replacements=replacements;
         // A newly visible cube can replay the crowd on all six faces.
         // Keep the first render of two such lights out of the same crowded frame.
         const unsigned coldCubeLimit=NorthlightPointShadow::coldCubeLimit(withReplays,replays.size());
@@ -991,12 +1044,12 @@
                 } scope{cubeScanContext};
                 cubeScanContext={rendererFrame,int(pointIndex),lights.sources[pick.index].sourceId};
                 return renderPointShadow(lights.sources[pick.index],fresh,withReplays,&refreshBudget,rendererFrame,
-                    memoryPressure?nullptr:&world,&emptyAuxiliaryTargets,replacements);
+                    memoryPressure?nullptr:&world,&resources);
             }();
             if(trace)trace->detailCube(cold?"ColdCube":"Cube",pointIndex,lights.sources[pick.index].sourceId,
                 pointWork.replay-priorReplays,pointWork.triangles-priorTriangles,pointWork.rebuilt-priorRebuilt,
                 pointSlot().budgetHeld,replays.size(),pointBoundsValid,pointRefreshReason,priorReplays,priorTriangles);
-            if(!rendered)emptyAuxiliaryTargets=0;
+            if(!rendered)resources.emptyAuxiliaryTargets=0;
             pointReady|=pointSlot().ready;
             if(cold&&pointSlot().ready)++coldCubes;
             held+=pointSlot().budgetHeld;
@@ -1039,11 +1092,13 @@
 #endif
         if(profileSampled())logf("POINT_REPLAY_STATE rendererFrame=%u reuse=%u faces=%u geometryCalls=%u constantCalls=%u constantBytes=%llu weightedConstantDraws=%u",
             rendererFrame,unsigned(pointReplayStateReuse()),pointCold.replayFaces,pointCold.geometryCalls,pointCold.constantCalls,(unsigned long long)pointCold.constantBytes,pointCold.weightedConstantDraws);
-        if(pointReportedLimit!=NorthlightQuality::localShadowLimit(quality)||(frames%600==0&&NorthlightDiagnostics::enabled())){
+        // Include steady-state residency even in short, slow crowd profiles.
+        if(pointReportedLimit!=NorthlightQuality::localShadowLimit(quality)||(frames%600==0&&NorthlightDiagnostics::enabled())||
+           (coldTimed&&rendererFrame&&rendererFrame%30==0)){
             unsigned ready=0,resident=0,kept=0,staticFaces=0;for(const auto& p:pointTargets.slots()){ready+=p.ready;resident+=p.cube!=nullptr;for(auto* t:p.cacheFace)staticFaces+=t!=nullptr;}for(const auto& k:pointTargets.keeps()){kept+=k.slot.cacheValid;for(auto* t:k.slot.cacheFace)staticFaces+=t!=nullptr;}
             unsigned mixedFaces=0;
             pointMixedFaces.visitTextures([&](auto*){++mixedFaces;});
-            logf("POINT pool limit=%u selected=%u ready=%u cubeSlots=%u estimatedMiB=%.1f staticKeeps=%u staticFaces=%u mixedFaces=%u",NorthlightQuality::localShadowLimit(quality),selected,ready,resident,resident*1.5+(staticFaces+mixedFaces)*.25+(pointTargets.scratch()?.25:0)+(pointTargets.depth()?.25:0),kept,staticFaces,mixedFaces);
+            logf("POINT pool limit=%u selected=%u ready=%u cubeSlots=%u estimatedMiB=%.1f staticKeeps=%u staticFaces=%u mixedFaces=%u rendererFrame=%u",NorthlightQuality::localShadowLimit(quality),selected,ready,resident,resident*1.5+(staticFaces+mixedFaces)*.25+(pointTargets.scratch()?.25:0)+(pointTargets.depth()?.25:0),kept,staticFaces,mixedFaces,rendererFrame);
             pointReportedLimit=NorthlightQuality::localShadowLimit(quality);
         }
         if(coldTimed&&captureFrequency.QuadPart>0){const double scale=1000.0/double(captureFrequency.QuadPart),cpuMs=double(QpcClock::now()-coldStarted)*scale;
@@ -1057,7 +1112,7 @@
                 logf("POINT_BASE_COPY rendererFrame=%u attempts=%u failures=%u cpuMs=%.3f",rendererFrame,
                     pointBaseCopies.attempts,pointBaseCopies.failures,
                     std::chrono::duration<double,std::milli>(pointBaseCopies.elapsed).count());
-                logf("POINT_ORDER rendererFrame=%u cpuMs=%.3f packets=%u eligible=%u oncePerFrame=1 alphaBarriers=1 fixedDraws=%u alphaScopes=%u weightedBoxes=%u",rendererFrame,double(pointCold.order)*scale,pointCold.orderPackets,pointCold.orderEligible,pointCold.fixedDraws,pointCold.alphaScopes,pointCold.weightedBoxes);
+                logf("POINT_ORDER rendererFrame=%u cpuMs=%.3f packets=%u eligible=%u oncePerFrame=1 alphaBarriers=1 fixedDraws=%u alphaScopes=%u weightedBoxes=%u directStatic=%u baseRefills=%u",rendererFrame,double(pointCold.order)*scale,pointCold.orderPackets,pointCold.orderEligible,pointCold.fixedDraws,pointCold.alphaScopes,pointCold.weightedBoxes,pointCold.directStatic,pointCold.baseRefills);
                 // A reused cube may leave the bounds job running. Its mutable
                 // counters are readable only after that job has been joined.
                 const auto* stats=replayBoundsWorker.pending()?nullptr:&replayBoundsCache.envelopeStats();

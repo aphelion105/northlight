@@ -10,7 +10,13 @@ preserved, so their owners must resolve any art-layer conflict.
 
 Quality enables `EquipmentLights=1` and `CommandStream=1` by default, including
 live particle lighting for accepted equipment, mount and spell draws.
-Equipment emitters light surfaces and fog without creating point-shadow maps.
+Equipment emitters light surfaces and fog without creating shadow maps by default.
+To let walls and nearby characters block these lights, enable **Held light shadows**
+under **Advanced → Light & shadows → Local light shadows** or set
+`AttachedLightShadows=1` under `[Quality]`. This requires `PointShadows=1` and
+`EquipmentLights=1`. Each moving emitter can refresh six faces, so crowded
+areas can become much slower. Turning this option off keeps the light and leaves
+shadows from the sun and world lamps enabled if requested.
 Quality upgrades enable the new equipment/particle bundle and its CommandStream
 dependency once, including old explicit zeros. Later player edits are preserved.
 Balanced and Performance keep equipment lights

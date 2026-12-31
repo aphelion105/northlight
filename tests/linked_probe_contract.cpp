@@ -14,6 +14,7 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include "moon_cloud_field.h"
 
 namespace {
 using namespace std::chrono_literals;

@@ -220,14 +220,15 @@ static void indexPairProof(){
 }
 // A common warm-up order is a directional pass over the whole scene,
 // followed by many point-light faces that need a different set of runs.
-static void indexCrowdProof(){
+static void indexCrowdProof(bool bytePressure){
     Device device;
     NorthlightPointShadow::ReplayIndexBatches cache;
-    constexpr unsigned slots=cache.capacity(),warm=slots/8;
-    static_assert(slots>=256&&slots%8==0);
+    static_assert(cache.capacity()>=256&&cache.capacity()%8==0);
+    // At 32,760 bytes per pair the byte budget fills first, with 1 KiB left.
+    const unsigned copies=bytePressure?2730:1,slots=bytePressure?128:cache.capacity(),warm=slots/8;
     auto triangle=std::make_shared<Mesh>();
     triangle->vertexCount=3;
-    triangle->indices={0,1,2};
+    for(unsigned i=0;i<copies;++i)triangle->indices.insert(triangle->indices.end(),{0,1,2});
     const Owner a=triangle,b=std::make_shared<Mesh>(*triangle);
     bool allow=true;
     unsigned admissions=0;
@@ -240,10 +241,11 @@ static void indexCrowdProof(){
         });
         if(buffer){
             const auto& data=static_cast<IB*>(buffer)->data;
-            assert(data.size()==12);
+            assert(data.size()==12*copies);
             for(UINT i=0;i<6;++i){
                 uint16_t index;
-                std::memcpy(&index,data.data()+2*i,2);
+                const auto at=i<3?i:6*copies-6+i;
+                std::memcpy(&index,data.data()+2*at,2);
                 assert(index==start+i);
             }
         }
@@ -286,7 +288,7 @@ static void indexCrowdProof(){
         if(frame>=warm+27)lateBuilds+=cache.builds;
         check();
     }
-    std::fprintf(stderr,"INDEX_CROWD reusable=%u total=%u lateBuilds=%u buffers=%u\n",hits,8*64*32,lateBuilds,buffersAlive);
+    std::fprintf(stderr,"INDEX_CROWD reusable=%u total=%u lateBuilds=%u buffers=%u bytes=%zu\n",hits,8*64*32,lateBuilds,buffersAlive,alive);
     assert(hits==8*64*32&&!lateBuilds);
     allow=false;
     for(unsigned frame=warm+35;frame<=warm+40;++frame){
@@ -301,10 +303,49 @@ static void indexCrowdProof(){
     const auto before=cache.bytes();
     assert(cache.clear()==before&&alive==0&&!buffersAlive);
 }
+static void indexMixedPressure(){
+    Device device;
+    NorthlightPointShadow::ReplayIndexBatches cache;
+    auto mesh=[](size_t count){
+        auto source=std::make_shared<Mesh>();
+        source->vertexCount=3;
+        source->indices.resize(count);
+        for(size_t n=0;n<count;++n)source->indices[n]=uint32_t(n%3);
+        return Owner(source);
+    };
+    const Owner small=mesh(8190),large=mesh(65520);
+    auto request=[&](const Owner& source,unsigned id){
+        return cache.get(&device,source,6*id,source,6*id+3,[](size_t){return true;});
+    };
+    for(unsigned frame=1;frame<=16;++frame){
+        cache.begin(frame);
+        for(unsigned n=0;n<8;++n)assert(request(small,(frame-1)*8+n));
+    }
+    constexpr size_t bytes=32760;
+    assert(cache.bytes()==128*bytes);
+    // Seven cold entries cannot accommodate the first pair. The second
+    // needs just one. Do not lose the other six when skipping the first.
+    for(unsigned frame=17;frame<=18;++frame){
+        cache.begin(frame);
+        for(unsigned i=0;i<128;++i)
+            for(unsigned n=0;n<(i<121?5u:1u);++n)assert(request(small,i));
+        for(unsigned n=0;n<64;++n)assert(!request(large,129));
+        for(unsigned n=0;n<64;++n)assert(!request(small,130));
+    }
+    cache.begin(19);
+    std::fprintf(stderr,"INDEX_MIXED retained=%u bytes=%zu\n",buffersAlive,cache.bytes());
+    assert(cache.bytes()>=127*bytes);
+    for(unsigned i=0;i<121;++i)assert(request(small,i));
+    assert(cache.builds==0&&cache.bytes()==alive);
+    const auto before=cache.bytes();
+    assert(cache.clear()==before&&alive==0&&!buffersAlive);
+}
 int main(int argc,char**){
     NorthlightUpload::configureFreshBuffers(argc>1);
     indexPairProof();
-    indexCrowdProof();
+    indexCrowdProof(false);
+    indexCrowdProof(true);
+    indexMixedPressure();
     std::mt19937 rng(20260923);std::uniform_real_distribution<float> unit(0,1);
     // Models: consecutive submesh draws sharing one vertex layout; mostly 48-byte M2-like vertices.
     auto makeModel=[&](int i){std::vector<Owner> model;const float layout=unit(rng);const unsigned submeshes=1+unsigned(unit(rng)*9);

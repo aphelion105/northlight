@@ -12,8 +12,8 @@ face=fp.src('point_shadow_face_pass.h').read_text()
 # The same per-face invariants now apply to each independently owned light slot.
 
 body=pt[pt.index('    bool renderPointShadow('):pt.index('    bool renderPointLighting(')]
-assert body.index('NorthlightLocalLightScissor::batchRect(')<body.index('if(!screenArea){')<body.index('if(!pointResources(replacements))')
-assert 'pointSlot().schedule.invalidate();pointSlot().faceCycle.reset();return false;' in body[body.index('if(!screenArea){'):body.index('if(!pointResources(replacements))')]
+assert body.index('NorthlightLocalLightScissor::batchRect(')<body.index('if(!screenArea){')<body.index('if(!pointResources(resources))')
+assert 'pointSlot().schedule.invalidate();pointSlot().faceCycle.reset();return false;' in body[body.index('if(!screenArea){'):body.index('if(!pointResources(resources))')]
 pred=pt[pt.index('    bool pointRefreshPredicted()const{'):pt.index('    bool renderPointShadow(')]
 # 3a: static faces keyed on content; the generation only through the unknown-records fallback.
 assert 'pointCacheSerial' not in pt and pt.count('pointStaticRebuild(')==2
@@ -21,6 +21,7 @@ assert 'NorthlightPointShadow::selectMany(active->localLights.data(),active->loc
 assert 'NorthlightPointShadow::selectMany(equipmentLights.output.data(),equipmentLights.outputCount,context.camera,NorthlightQuality::localShadowLimit(quality),{},float(quality.pointShadowDistance),true).count!=0;' in pred
 assert 'const unsigned rebuildMask=pointStaticRebuild(pointSlot().selected,lightChanged);' in body
 assert 'if(!pointSlot().cacheValid||lightChanged||pointSlot().cacheSource!=light.sourceId)return 63;' in pt
+assert body.index('const unsigned staticFaces=(rebuildMask|pointSlot().cubeOnlyFaces)&faces;')>body.index('const auto choice=')
 assert 'if(pointStaticCandidates[face].empty()){drop(pointSlot().cacheSurface[face]);drop(pointSlot().cacheFace[face]);}' in body
 static_submission='drawMesh(pointStaticCandidates[face],MeshPass::Static,pointWork.statics)'
 assert body.index('if(!pointCacheResources(face,replacements)||') < body.index('!facePass.beginStatic(pointSlot().cacheSurface[face]') < body.index(static_submission)
@@ -32,14 +33,16 @@ hlsl=fp.src('local_light_effects.hlsl').read_text()
 ps=hlsl[hlsl.index('LocalShadowOutput LocalShadowPS('):hlsl.index('float2 localDepthUV(')]
 assert 'float4 LocalSphere : register(c1);' in hlsl and 'clip(LocalSphere.x-squared);' in ps
 assert 'clipPosition.x+LocalSphere.y*clipPosition.w,clipPosition.y-LocalSphere.y*clipPosition.w,clipPosition.w' in ps
-assert 'facePass.beginFace(pointSlot().faces[face],pointSlot().selected.attenuationEnd,pointAttachedInner(pointSlot().selected))' in body
+assert body.index('const float inner=pointAttachedInner(light);')<body.index('pointSlot().schedule.due(')
+assert 'facePass.beginFace(pointSlot().faces[face],pointSlot().selected.attenuationEnd,inner)' in body
 assert 'sphere_[0]=range*range;' in face and 'sphere_[1]=1.f/viewport_.Width;' in face
 assert 'check_(device_->SetPixelShaderConstantF(1,sphere_,1),"cube sphere")' in face
 # c1 lifetime: the union (c0..c1) runs after each face's casters, so the sphere is rebound by
 # bindCaster before any LocalShadowPS draw of the next face.
 bind=face[face.index('bool bindCaster('):face.index('\npublic:')]
 assert bind.index('SetPixelShader(caster_)')<bind.index('SetPixelShaderConstantF(1,sphere_,1)')
-loop=body[body.index('if(rebuildMask&(1u<<face)){'):body.index('pointSlot().faceWeights[face]=pointDraws-faceDraws')]
+loop=body[body.index('if(staticFaces&bit){'):body.index('pointSlot().faceWeights[face]=pointDraws-faceDraws')]
+assert loop.index('facePass.beginStatic(pointSlot().faces[face]') < loop.index(static_submission) < loop.index('pointSlot().cubeOnlyFaces|=bit')
 assert face.count('SetPixelShaderConstantF(1')==1 and 'SetPixelShaderConstantF(1' not in loop
 assert 'SetPixelShaderConstantF(0,&constants[0][0],2)' in face[face.index('bool resolve('):]
 assert loop.index('facePass.beginStatic(pointSlot().cacheSurface[face]') < loop.index(static_submission) < loop.index('facePass.finishStatic()')

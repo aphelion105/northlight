@@ -74,7 +74,7 @@ To use **Equipment and effect lights**, turn on **Local light illumination** and
 - **Contact Shadows** are on in Quality and off in Balanced and Performance. With Northlight world shadows active, enable them under **Light & shadows → World shadows**. Only visible surfaces contribute.
 - **Stock Vulkan** requires the game's **Shadow Quality** at **0** for Northlight directional shadows. Local shadows update animated casters on up to 48 cube faces per frame. Static cutouts use the same coverage data as directional shadows when the cache supplies it.
 - **Local light shadows** require world shadows, local lights and positive light and shadow limits. They can run with directional strength at zero. Enable **Character shadows** for moving characters to cast shadows under lamps.
-- **Held light shadows** are on in Quality and off in Balanced and Performance. Enable **Equipment and effect lights** and **Local light shadows**. If a hand blocks a torch, increase **Held light caster gap (cyd)** under **Advanced → Light & shadows → Local light shadows**. Each unit is a hundredth of a yard.
+- **Quality** keeps light from weapons and equipment on. **Held light shadows** are off in every preset. Nearby walls and characters do not block these lights until you enable **Held light shadows** under **Advanced → Light & shadows → Local light shadows**. This can be costly in crowds. It requires **Equipment and effect lights** and **Local light shadows**. If a hand blocks a torch, increase **Held light caster gap (cyd)**. Each unit is a hundredth of a yard.
 - **Grass shadows** require character shadows. Quality enables both by default. Stock Vulkan checks the blade texture and distance fade. Grass uses the remaining budget on already scheduled lamp faces.
 
 ## Sky, fog and weather
@@ -243,7 +243,8 @@ These are the [shared graphics defaults](../src/core/quality_settings.h) and [wa
 | Setting | Quality | Balanced | Performance |
 | --- | --- | --- | --- |
 | Ambient occlusion method and quality | VBAO High | HBAO+ Medium | SSAO Low |
-| Contact shadows, held light shadows and equipment lights | On | Off | Off |
+| Contact shadows and equipment lights | On | Off | Off |
+| Held light shadows | Off | Off | Off |
 | Character shadow distance | 40 yd | 35 yd | 20 yd |
 | Local light shadow distance | 48 yd | 36 yd | 24 yd |
 | Soft shadow edges and fine character shadows | On | On | Off |

@@ -141,8 +141,7 @@ int main(){
      s.treeCanopy=s.treeCrown=1;s.celestialEffects=0;assert(!treeLighting(s));}
     {Settings s;assert(giWork(s,true));assert(!giWork(s,false));s.giStrength=0;assert(!giWork(s,true));s.giStrength=1;assert(giWork(s,true));s.gi=0;assert(!giWork(s,true));
      std::vector<std::string> problems;const auto off=parse("[Quality]\nLocalLightLimit=0\n",nullptr,problems);assert(problems.empty()&&off.localLightLimit==0);}
-    /* Defaults: absent files, empty file and Preset=Quality are the 0.3.136 constants, except the 0.3.167 FarShadowInterval 4
-       and the 0.3.176 PointShadows 0 (off in every preset). */
+    // Absent files, an empty file and Preset=Quality use the same defaults.
     const Settings d{};
     assert(d.giStrength==120&&d.giBrightness==0&&d.auroraStrength==100&&giIntensity(d)==1);
     {auto legacy=d;legacy.giStrength=60;assert(giIntensity(legacy)==.5f);legacy.giStrength=240;assert(giIntensity(legacy)==2);}
@@ -169,10 +168,20 @@ int main(){
      assert(parse("[Quality]\nDisableOriginalTerrainShadows=1\n")==d);
      std::vector<std::string> problems;assert(parse("[Quality]\nDisableOriginalTerrainShadows=2\n",nullptr,problems)==d&&problems.size()==1);}
     assert(d.aoQuality==0);
+    // Keep equipment lighting and lamp shadows independent of the cost of held-light cubes.
+    assert(!Settings{}.attachedLightShadows&&!d.attachedLightShadows);
+    assert(d.equipmentLights&&d.localLights&&d.pointShadows&&d.actorShadows&&d.worldShadows);
+    assert(parse("[Quality]\nPreset=Quality\n;AttachedLightShadows=1\n")==d);
+    {
+        const auto held=parse("[Quality]\nPreset=Quality\nAttachedLightShadows=1\n");
+        auto expected=d;expected.attachedLightShadows=1;
+        assert(held==expected&&effective(held).attachedLightShadows);
+        assert(parse("[Quality]\nAttachedLightShadows=0\n")==d);
+    }
     for(auto p:{Preset::Quality,Preset::Balanced,Preset::Performance}){
         const auto q=preset(p);const unsigned tier=unsigned(p),mode=tier==0?3:tier==1?2:0;
         assert(q.aoQuality==tier&&q.aoMethod==(tier==0?5u:tier==1?2u:0u));
-        assert(q.attachedLightShadows==(tier==0)&&q.skyCloudCoverage==(tier==2?0u:32u));
+        assert(!q.attachedLightShadows&&q.equipmentLights==(tier==0)&&q.skyCloudCoverage==(tier==2?0u:32u));
         assert(q.pointLightFogScatter==(tier==0?100u:tier==1?75u:0u));
         for(auto on:{q.heatShimmerCampfires,q.heatShimmerForges,q.heatShimmerBonfires,q.heatShimmerBurningScenery,
                      q.heatShimmerVolcanic,q.heatShimmerBraziers,q.heatShimmerLava})assert(on==unsigned(tier<2));

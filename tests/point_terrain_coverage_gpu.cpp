@@ -5,8 +5,17 @@
 static void must(HRESULT hr){assert(SUCCEEDED(hr));}
 struct PointCopyFaults:ForwardIDirect3DDevice9 {
   using ForwardIDirect3DDevice9::ForwardIDirect3DDevice9;bool fail=false,after=false,failPair=false,failStatic=false;unsigned failures=0,copies=0;
+  bool refuseScratch=false,refuseCube=false;unsigned scratchFailures=0,cubeFailures=0;
+  HRESULT STDMETHODCALLTYPE CreateCubeTexture(UINT size,UINT levels,DWORD usage,D3DFORMAT format,D3DPOOL pool,
+     IDirect3DCubeTexture9** target,HANDLE* handle)override{
+   if(refuseCube&&format==D3DFMT_R32F){refuseCube=false;++cubeFailures;*target=nullptr;return E_OUTOFMEMORY;}
+   return real->CreateCubeTexture(size,levels,usage,format,pool,target,handle);
+  }
   HRESULT STDMETHODCALLTYPE CreateTexture(UINT w,UINT h,UINT levels,DWORD usage,D3DFORMAT format,D3DPOOL pool,
      IDirect3DTexture9** target,HANDLE* handle)override{
+   if(refuseScratch&&w==256&&h==256&&usage==D3DUSAGE_RENDERTARGET&&format==D3DFMT_R32F){
+    ++scratchFailures;*target=nullptr;return E_OUTOFMEMORY;
+   }
    if(failStatic&&w==256&&h==256&&usage==D3DUSAGE_RENDERTARGET&&format==D3DFMT_R32F){
     failStatic=false;*target=nullptr;return E_OUTOFMEMORY;
    }
@@ -259,6 +268,47 @@ struct PointTerrainCoverageTest {
    NorthlightLocalLightSelection::Selection selection;selection.count=2*limit;
    for(unsigned i=0;i<limit;++i){selection.sources[i]={{0,0,-13},{16,8,4},1,12,100+i,3,NorthlightLocalLights::CastShadow};
     selection.sources[limit+i]={{0,0,4},{1,.4f,.1f},1,12,1000+i,3,NorthlightLocalLights::CastShadow};}
+   if(limit==64){
+    const auto drawPool=[&]{
+     must(d->BeginScene());w.renderPointShadows(selection,true,false);must(d->EndScene());
+     unsigned ready=0;
+     for(const auto& item:w.pointTargets.slots())ready+=item.ready;
+     return ready;
+    };
+    // Every lamp needs this one texture. Its failure belongs to the pool.
+    calls.refuseScratch=true;
+    assert(!drawPool()&&!w.pointReady&&!w.pointTargets.scratch());
+    unsigned cooling=0;
+    for(const auto& item:w.pointTargets.slots())cooling+=item.retryAt!=0;
+    std::printf("POINT_SHARED_CHECK lamps=%u failures=%u cooling=%u\n",limit,calls.scratchFailures,cooling);std::fflush(stdout);
+    assert(calls.scratchFailures==1);
+    calls.refuseScratch=false;
+    const unsigned recovered=drawPool();
+    w.releasePointGPU();
+    // Persistent allocation pressure must not cause one driver call per frame.
+    calls.refuseScratch=true;calls.scratchFailures=0;
+    for(unsigned frame=0;frame<8;++frame){
+     assert(!drawPool());
+     if(frame==1)assert(w.pointSharedRetry.waiting);
+    }
+    std::printf("POINT_PERSISTENT_CHECK frames=8 failures=%u recovered=%u\n",calls.scratchFailures,recovered);std::fflush(stdout);
+    assert(calls.scratchFailures==2&&cooling==0&&recovered==limit);
+    calls.refuseScratch=false;
+    w.pointSharedRetry.failedAt=GetTickCount()-1000;
+    assert(drawPool()==limit&&!w.pointSharedRetry.waiting);
+    w.releasePointGPU();
+    calls.refuseScratch=true;
+    assert(!drawPool()&&!w.pointSharedRetry.waiting);
+    assert(!drawPool()&&w.pointSharedRetry.waiting);
+    calls.refuseScratch=false;
+    w.releasePointGPU();
+    assert(!w.pointSharedRetry.waiting);
+    // A failed private cube only affects its own lamp.
+    calls.refuseCube=true;
+    assert(drawPool()==limit-1&&calls.cubeFailures==1&&w.pointReady);
+    w.releasePointGPU();
+    std::puts("POINT_SHARED_RECOVERY_PASS lamps=64 sharedAttempts=1 repeatedAttempts=2 privateFailure=isolated");
+   }
    must(d->BeginScene());w.renderPointShadows(selection,true,false);must(d->EndScene());
    unsigned ready=0,resident=0;for(const auto& slot:w.pointTargets.slots()){resident+=slot.cube!=nullptr;if(slot.ready){++ready;assert(slot.selected.sourceId>=1000&&slot.selectionGain==1);}}
    assert(ready==limit&&resident==limit);std::printf("POINT_VISIBLE_POOL_PASS limit=%u ready=%u cubeSlots=%u\n",limit,ready,resident);
@@ -407,6 +457,158 @@ struct PointTerrainCoverageTest {
   w.pointSlot().cacheValid=false;assert(render(light,true,false)&&cubeImage()==unchanged);
   must(d->GetTexture(0,&sampled));assert(!sampled);must(d->GetRenderState(D3DRS_COLORWRITEENABLE,&mask));assert(mask==15);
   std::puts("POINT_REUSE_STATE_PASS cachedBindingsUntouched=1 rebuildUnbindsCube=1 exactFaces=6");
+  if(minSupported&&pairSupported){
+   // Compare the same moving lamp against ordinary paired static targets.
+   // With a zero exclusion radius the flags do not change caster coverage.
+   const auto savedInner=w.quality.attachedShadowInner;
+   w.quality.attachedShadowInner=0;w.quality.pointShadowRefreshMs=0;
+   w.pointMinBlend=w.pointPairedTargets=true;
+   // The two triangles use different halves of the square. Losing either
+   // the static depth or the replay is visible after the merge.
+   w.batches={first};w.batches[0].terrain=false;++w.meshGeneration;w.rebuildTerrainLists();
+   replay->count=1;replay->start=3;
+   auto moving=light;moving.sourceId=0xfec0000000000011ull;
+   const auto resident=[&](){
+    const auto& slot=w.pointSlot();unsigned faces=0;
+    for(unsigned f=0;f<6;++f){
+     assert(bool(slot.cacheFace[f])==bool(slot.cacheSurface[f]));
+     faces+=slot.cacheFace[f]!=nullptr;
+    }
+    return faces;
+   };
+   for(bool actors:{false,true}){
+    if(actors){replay->pointBounds={};w.replays.push_back(std::move(replay));}
+    for(unsigned slot:{2u,3u}){w.pointIndex=slot;w.pointSlot().reset();}
+    for(unsigned pose=0;pose<4;++pose){
+     moving.position[0]=.23f*float(pose);moving.position[2]=.75f+pose*.2f;
+     auto held=moving;held.flags|=NorthlightLocalLights::Attached;
+     w.pointIndex=2;assert(render(moving,true,actors)&&resident());
+     const auto expected=cubeImage();assert(!w.pointCubeIsWhite(w.pointSlot()));
+     w.pointIndex=3;const auto before=w.pointCold.statics,paired=w.pointWork.pairedFaces;
+     assert(render(held,true,actors)&&cubeImage()==expected&&!w.pointCubeIsWhite(w.pointSlot()));
+     std::printf("POINT_MOVING_BASE actors=%u pose=%u resident=%u allocations=%u paired=%u exact=1\n",
+          unsigned(actors),pose,resident(),w.pointCold.statics-before,w.pointWork.pairedFaces-paired);
+     std::fflush(stdout);
+     assert(!resident()&&w.pointCold.statics==before&&w.pointWork.pairedFaces==paired);
+     // Never refresh, reconstruct, or clear a currently usable image on a skipped capture.
+     w.quality.pointShadowRefreshMs=60000;const auto updated=w.pointUpdates;
+     assert(render(held,false,actors)&&cubeImage()==expected&&w.pointUpdates==updated&&!resident());
+     w.quality.pointShadowRefreshMs=0;
+    }
+    auto held=moving;held.flags|=NorthlightLocalLights::Attached;
+    w.pointIndex=2;const auto stopped=cubeImage();w.pointIndex=3;
+    if(actors){
+     // Partial refreshes need the static base of precisely the selected faces.
+     w.quality.pointShadowFacesPerFrame=1;
+     for(unsigned i=0;i<6;++i)assert(render(held,true,true)&&cubeImage()==stopped);
+     assert(w.pointSlot().schedule.complete&&resident());
+     w.quality.pointShadowFacesPerFrame=6;
+     const auto statics=w.pointWork.statics;
+     assert(render(held,true,true)&&cubeImage()==stopped&&w.pointWork.statics==statics);
+     // New source, first stationary refresh. Losing just the separate
+     // texture must invalidate the entire attempted update.
+     w.pointSlot().reset();
+     assert(render(held,true,true)&&cubeImage()==stopped&&!resident());
+     calls.failStatic=true;
+     const auto oldFaults=w.pointFailures;
+     assert(!render(held,true,true)&&!calls.failStatic&&w.pointFailures==oldFaults+1);
+     assert(!w.pointSlot().ready&&!w.pointSlot().schedule.usable&&!w.pointSlot().cacheValid);
+     w.pointSlot().retryAt=0;
+     assert(render(held,true,true)&&cubeImage()==stopped&&!resident());
+     // Disabling either capability between movement and rest leaves the
+     // ordinary paired, copy and union fallback paths available.
+     for(unsigned mode=0;mode<3;++mode){
+      w.pointPairedTargets=(mode&1)!=0;w.pointMinBlend=(mode&2)!=0;
+      assert(render(held,true,true)&&cubeImage()==stopped&&resident());
+      w.pointSlot().reset();
+      assert(render(held,true,true)&&cubeImage()==stopped&&resident());
+      w.pointSlot().reset();w.pointMinBlend=w.pointPairedTargets=true;
+      assert(render(held,true,true)&&cubeImage()==stopped&&!resident());
+     }
+     replay=std::move(w.replays.back());w.replays.clear();
+     w.pointIndex=2;assert(render(moving,true,false));const auto background=cubeImage();
+     unsigned added=0,kept=0;
+     for(size_t i=0;i<stopped.size();++i){
+      added+=background[i]==1.f&&stopped[i]<1.f;
+      kept+=background[i]<1.f&&stopped[i]==background[i];
+     }
+     assert(added>100&&kept>100);
+     w.pointIndex=3;assert(render(held,true,false)&&cubeImage()==background);
+     std::puts("POINT_MOVING_REFILL_PASS independent=1 failure=1 recovered=1 capabilities=3 departed=1");
+    }else{
+     assert(render(held,true,false)&&cubeImage()==stopped&&!w.pointDraws&&!resident());
+     w.keepPointSlot(w.pointSlot(),1);
+     w.restorePointSlot(held);
+     assert(!w.pointSlot().cacheValid);
+    }
+   }
+   for(unsigned slot:{2u,3u}){w.pointIndex=slot;w.pointSlot().reset();}
+   replay->count=2;replay->start=0;
+   w.batches={batch};w.batches[0].terrain=false;++w.meshGeneration;w.rebuildTerrainLists();
+   w.pointIndex=0;w.quality.attachedShadowInner=savedInner;
+   std::puts("POINT_MOVING_BASE_PASS poses=4 faces=6 static=exact replay=exact allocations=0 stopped=exact");
+  }else std::puts("POINT_MOVING_BASE_SKIP requires-min-and-pair");
+  // The held-light exclusion changes both the cached static depth and the
+  // replay depth. A long deadline, a skipped capture or a partial refresh
+  // must never publish old depth for the new radius.
+  {
+   auto held=light;held.position[2]=.5f;held.flags|=NorthlightLocalLights::Attached;
+   held.sourceId=0xfec0000000000012ull;
+   const auto savedInner=w.quality.attachedShadowInner;
+   w.quality.pointShadowRefreshMs=60000;w.quality.attachedShadowInner=0;
+   assert(render(held,true,false));const auto solid=cubeImage();
+   constexpr size_t center=5*256*256+128*256+128;
+   assert(solid[center]<1.f);
+   w.quality.attachedShadowInner=100;w.captureDemand=false;
+   const bool published=render(held,false,false);
+   assert(cubeImage()==solid);
+   assert(render(held,true,false));const auto changed=cubeImage();
+   w.pointSlot().cacheValid=false;w.pointSlot().schedule.invalidate();
+   assert(render(held,true,false));const auto clipped=cubeImage();
+   size_t differences=0;
+   for(size_t i=0;i<changed.size();++i)differences+=changed[i]!=clipped[i];
+   std::printf("POINT_INNER_CHECK skippedReady=%u demand=%u differentPixels=%zu\n",unsigned(published),unsigned(w.captureDemand),differences);
+   std::fflush(stdout);
+   assert(clipped[center]==1.f&&solid!=clipped&&!published&&w.captureDemand&&!differences);
+   const auto updates=w.pointUpdates;
+   assert(render(held,true,false)&&w.pointUpdates==updates&&cubeImage()==clipped);
+   // A fixture at the same position is not subject to the exclusion.
+   auto fixture=held;fixture.flags&=~NorthlightLocalLights::Attached;
+   assert(render(fixture,true,false)&&cubeImage()==solid);
+   w.quality.attachedShadowInner=150;
+   assert(render(fixture,true,false)&&w.pointUpdates==updates+1&&cubeImage()==solid);
+   w.batches.clear();++w.meshGeneration;w.rebuildTerrainLists();
+   w.quality.pointShadowRefreshMs=0;w.quality.pointShadowFacesPerFrame=1;
+   w.quality.attachedShadowInner=0;w.replays.push_back(std::move(replay));
+   w.pointSlot().cacheValid=false;w.pointSlot().schedule.invalidate();
+   assert(render(held,true,true));const auto actorSolid=cubeImage();
+   unsigned coverageMismatch=0;float maxDepthError=0;
+   for(size_t i=0;i<actorSolid.size();++i){
+    coverageMismatch+=(actorSolid[i]<1.f)!=(solid[i]<1.f);
+    maxDepthError=std::max(maxDepthError,std::fabs(actorSolid[i]-solid[i]));
+   }
+   std::printf("POINT_INNER_ACTOR_CHECK center=%.9f static=%.9f coverageMismatch=%u maxDepthError=%.9f\n",
+       actorSolid[center],solid[center],coverageMismatch,maxDepthError);std::fflush(stdout);
+   assert(actorSolid[center]==solid[center]&&!coverageMismatch);
+   assert(render(held,true,true)&&w.pointSlot().faceCycle.active());
+   w.quality.attachedShadowInner=100;
+   assert(render(held,true,true)&&w.pointSlot().schedule.complete&&!w.pointSlot().faceCycle.active());
+   const auto actorClipped=cubeImage();
+   assert(actorClipped[center]==1.f&&actorClipped!=actorSolid);
+   // Compare the entire cube with the same patched replay shader. Its side
+   // faces use the native clip Z, while static meshes reconstruct that Z.
+   w.pointSlot().cacheValid=false;w.pointSlot().schedule.invalidate();
+   assert(render(held,true,true)&&cubeImage()==actorClipped);
+   w.quality.pointShadowFacesPerFrame=6;w.quality.pointShadowRefreshMs=60000;w.quality.attachedShadowInner=0;
+   NorthlightShadowRefreshBudget pressure(1,std::chrono::milliseconds(20));
+   held.position[0]=.001f;
+   must(d->BeginScene());assert(w.renderPointShadow(held,true,true,&pressure));must(d->EndScene());
+   assert(!w.pointSlot().budgetHeld&&cubeImage()[center]<1.f);
+   replay=std::move(w.replays.back());w.replays.clear();
+   w.quality.attachedShadowInner=savedInner;
+   ++w.meshGeneration;w.rebuildTerrainLists();
+   std::puts("POINT_INNER_GPU_PASS static=exact replay=exact skipped=deferred partial=reset smallMotion=refreshed fixture=unchanged");
+  }
   // A sphere outside the receiver scissor needs no cube work. Preserve its
   // static resources, then force all dynamic faces current when it returns.
   auto lamp=light;w.batches={batch};w.quality.pointShadowRefreshMs=60000;

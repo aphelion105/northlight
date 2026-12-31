@@ -28,7 +28,7 @@ private:
     IDirect3DDevice9* device_=nullptr;
     Slot slots_[RingSize];
     int active_=-1;
-    uint64_t serial_=0;
+    uint64_t serial_=0,reported_=0;
     bool disabled_=false;
     std::array<Sample,HistorySize> history_;
     void remember(uint64_t frame,SampleState state,double ms=-1){
@@ -61,8 +61,8 @@ public:
     Sample sample(uint64_t frame)const{const auto& found=history_[frame%HistorySize];return found.frame==frame?found:Sample{};}
     // At the start of the effects. false: nothing was opened (disabled, or every slot still waits for its result).
     bool begin(uint64_t frame=NoFrame){
-        if(disabled_){remember(frame,SampleState::Disabled);return false;}
         if(active_>=0)end();
+        if(disabled_){remember(frame,SampleState::Disabled);return false;}
         for(unsigned i=0;i<RingSize;++i){Slot& s=slots_[i];
             if(s.pending)continue;
             if(!prepare(s)){remember(frame,SampleState::Disabled);return false;}
@@ -79,10 +79,10 @@ public:
         s.readStage=0;s.pending=true;
     }
     // Once per frame. Tries each pending slot once (flags 0, never D3DGETDATA_FLUSH, no loop until ready); true with the newest completed
-    // valid interval in ms. A slot whose result is not there yet stays pending for a later frame.
+    // valid interval in ms. Late results still populate history, but cannot move the budget back to an older interval.
     bool poll(double& ms){
         if(disabled_)return false;
-        bool found=false;uint64_t newest=0;
+        bool found=false;
         for(auto& s:slots_){
             if(!s.pending)continue;
             HRESULT hr;
@@ -104,7 +104,7 @@ public:
             if(!s.frequencyValue||t1<s.startValue){remember(s.frame,SampleState::Invalid);continue;}
             const double interval=double(t1-s.startValue)*1000.0/double(s.frequencyValue);
             remember(s.frame,SampleState::Ready,interval);
-            if(!found||s.serial>newest){newest=s.serial;ms=interval;found=true;}
+            if(s.serial>reported_){reported_=s.serial;ms=interval;found=true;}
         }
         return found;
     }

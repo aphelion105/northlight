@@ -443,7 +443,7 @@ private:
                     q->readyGen.load(std::memory_order_acquire)==q->issueSeen)done=true;
             else{
                 unsigned char buf[sizeof q->result]={};HRESULT hr;
-                // A FLUSH batch may already have completed this EVENT generation.
+                // A pumped FLUSH may already have completed this EVENT generation.
                 // Reuse that terminal result; a new END still takes the real poll.
                 if(q->type==8&&q->issueSeen&&q->issueSeenEpoch==core.queryEpoch.load(std::memory_order_relaxed)&&
                    q->eventDoneGen.load(std::memory_order_acquire)==q->issueSeen){
@@ -962,7 +962,8 @@ private:
         {char part[700];formatCounters(part,sizeof part,s);put(buf,n,"%s",part);}
         put(buf,n," diag=%u",unsigned(diag_));
         put(buf,n," eventTrips=%llu",(unsigned long long)get(s.eventWaitTrips));
-        put(buf,n," eventBatches=%llu eventPolls=%llu eventRequests=%llu eventLocal=%llu eventPending=%llu",(unsigned long long)get(s.eventPollBatches),(unsigned long long)get(s.eventPollCalls),(unsigned long long)get(s.eventRequests),(unsigned long long)get(s.eventLocal),(unsigned long long)get(s.eventPending));
+        // Keep the retired batch fields for older capture parsers.
+        put(buf,n," eventBatches=0 eventPolls=%llu eventRequests=0 eventLocal=%llu eventPending=%llu",(unsigned long long)get(s.eventPollCalls),(unsigned long long)get(s.eventLocal),(unsigned long long)get(s.eventPending));
         put(buf,n," eventCompleted=%llu eventPendingMs=%.3f",(unsigned long long)get(s.eventCompleted),get(s.eventPendingNs)/1e6);
         const double inv=avg_.n?1.0/avg_.n:0.0;
         const std::uint64_t wall=nowNs(),idle=idleNs.load(std::memory_order_relaxed),dWall=wall-lastWall_,dIdle=idle-lastIdle_,dBusy=dWall>dIdle?dWall-dIdle:0;lastWall_=wall;lastIdle_=idle;
@@ -1187,21 +1188,6 @@ private:
                 invalidateParticleTexture(ProxyBase::of(std::get<0>(args)));
             }
             if(!executeSync(*sc,tr))sc->done.store(2);return;}
-        case Cmd::PollEventQuery:{
-            const auto& request=*reinterpret_cast<const StreamQuery::PollRequest*>(h+1);
-            auto* query=request.query;
-            if(!query->beginSeen&&!FAILED(query->issueStatus)&&query->issueSeen==request.generation&&
-               query->eventDoneGen.load(std::memory_order_acquire)!=request.generation){
-                unsigned char buf[64]={};HRESULT hr=D3DERR_INVALIDCALL;
-                if(!query->dead.load()&&query->inner){
-                    unsigned calls=0;
-                    hr=pollEventQueryBriefly([&]{return static_cast<IDirect3DQuery9*>(query->inner)->GetData(buf,query->dataSize,D3::kGetDataFlush);},nowNs,calls);
-                    own(core.q.stats.eventPollBatches);own(core.q.stats.eventPollCalls,calls);
-                }
-                query->completeEvent(hr,buf);
-            }
-            query->eventPollQueued.store(false,std::memory_order_release);return;
-        }
         case Cmd::Quiesce:{Task* t;std::memcpy(&t,h+1,sizeof t);t->fn(t->arg,core);return;}
         case Cmd::Destroy:{ProxyBase* p;std::memcpy(&p,h+1,sizeof p);destroy(p);return;}
         case Cmd::Derive:derive(*reinterpret_cast<const DeriveArgs*>(h+1));return;

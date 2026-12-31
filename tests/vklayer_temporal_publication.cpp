@@ -19,6 +19,7 @@
 #include "region_retry.h"
 #include "probe_gi_state.h"
 #include "temporal_history.h"
+#include "lamp_kept_faces.h"
 
 struct RecordingState {
     struct {std::atomic<bool> used{false};} staticMirror;
@@ -85,6 +86,7 @@ struct HostFrame {
     VkFramebuffer sourceFramebuffer{};
     VkRenderPass sourcePass{};
     std::vector<unsigned> staticMirrorPins;
+    bool replayableLampWrites=false;
     VkImageView depth=1;
     std::map<std::string,HostTarget> scratch;
 };
@@ -438,10 +440,13 @@ void mirrorPinResets(){
         auto& frame=frames.emplace_back();
         frame.first.owner=cb;
         frame.second.staticMirrorPins.push_back(1);
+        frame.second.replayableLampWrites=true;
     }
     auto pins=[&](size_t x,size_t y){
         assert(frames[0].second.staticMirrorPins.size()==x&&frames[2].second.staticMirrorPins.size()==x);
         assert(frames[1].second.staticMirrorPins.size()==y);
+        assert(frames[0].second.replayableLampWrites==bool(x)&&frames[2].second.replayableLampWrites==bool(x));
+        assert(frames[1].second.replayableLampWrites==bool(y));
     };
     auto& atlas=d.probeGi.atlas;
     atlas.writer=a;
@@ -459,6 +464,7 @@ void mirrorPinResets(){
     assert(atlas.writer==a&&!atlas.retired->writer);
     pins(1,0);
     frames[1].second.staticMirrorPins.push_back(2);
+    frames[1].second.replayableLampWrites=true;
     assert(ResetCommandPool(d.handle,11,0)==VK_SUCCESS);
     assert(!atlas.writer&&!atlas.retired->writer);
     pins(0,1);
@@ -523,6 +529,37 @@ bool lifecycleCases(){
     std::fprintf(stderr,"Failed end discarded=%d, frame isolated=%d, command reuse=%d, pool reuse=%d\n",
                  ended,guarded,freed,destroyed);
     return ended&&guarded&&freed&&destroyed;
+}
+
+template<class Batch> void lampSubmission(){
+    World w;
+    auto& history=w.d.host.temporal;
+    nlvk::LampKeptFaces<2> faces;
+    unsigned invalid=0;
+    const auto begin=[&](uint64_t frame){
+        w.draw(a,frame);
+        assert(history.owner.load()==a);
+        faces.begin(history.recording.lampRevision,[&](size_t slot){invalid|=1u<<slot;});
+    };
+    begin(1);
+    faces.refresh(0);faces.drew(0,63);faces.forget(0,2);
+    w.submit<Batch>(a,q1,true);
+    assert(history.submitted.lampRevision==0);
+    w.submit<Batch>(a); // A successful retry keeps the actor's face dirty.
+    assert(history.submitted.lampRevision==1);
+    begin(2);
+    assert(!invalid&&faces.kept[0]==61);
+    faces.refresh(0);faces.drew(0,2);
+    w.submit<Batch>(a,q1,true);
+    w.discard(a); // The next primary cannot sample an unsubmitted clear.
+    begin(3);
+    assert(invalid==1&&!faces.kept[0]);
+    faces.refresh(0);faces.drew(0,63);
+    w.submit<Batch>(a);
+    invalid=0;
+    begin(4);
+    assert(!invalid&&faces.kept[0]==63);
+    w.discard(a);
 }
 
 void submissionCases(){
@@ -905,6 +942,8 @@ int main(){
     const bool froxels=froxelCases<World>(a,b);
     const bool compute=computeRecovery();
     submissionCases();
+    lampSubmission<VkSubmitInfo>();
+    lampSubmission<VkSubmitInfo2>();
     futureSignal();
     distanceCases();
     assert(recreatedTargets());

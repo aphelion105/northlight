@@ -6,6 +6,7 @@
 #include "catalogue_lamps_state.h"
 #include "point_caster_library.h"
 #include "lamp_kept_faces.h"
+#include "region_retry.h"
 #include "../gi/scene_source_cache.h"
 #include <array>
 #include <memory>
@@ -26,9 +27,8 @@ struct PointCasterGeometry {
 
 // D3D9's point-shadow cubes (lights-gi plan step 13): one 256x256 R32F cube per selected light slot, six faces each, drawn with the
 // caster shaders compiled from D3D9's HLSL and read by the LocalLighting* passes. Device-wide: the cubes persist across frames.
-struct PointShadowCubes {
+struct PointCubeResources {
     static constexpr unsigned Size=256,Faces=6,MaxSlots=NorthlightPointShadow::MaxLights;
-    bool tried=false,ok=false;
     unsigned slots=0;                                   // fixed at the first world frame (LocalShadowLimit then)
     VkImage colour=VK_NULL_HANDLE,depth=VK_NULL_HANDLE,alpha=VK_NULL_HANDLE;
     VkDeviceMemory colourMemory=VK_NULL_HANDLE,depthMemory=VK_NULL_HANDLE,alphaMemory=VK_NULL_HANDLE;
@@ -47,12 +47,19 @@ struct PointShadowCubes {
     VkPipeline pipeline=VK_NULL_HANDLE;
     VkEvent alphaUploaded=VK_NULL_HANDLE;
     bool alphaResident=false;
+};
+
+struct PointShadowCubes : PointCubeResources {
+    bool unsupported=false;
+    RegionRetry retry;
     LampKeptFaces<MaxSlots> keptFaces;
-    std::array<VkEvent,LampKeptFaces<MaxSlots>::Recordings> facesDrawn{};   // set once the GPU ran that recording
+    std::mutex recordingLock;
+    bool replayable=false;   // A reusable primary can still overwrite the cubes.
 
     // The merge of actor depth into a face (lamp_actor_shadow.inl). It reads the face's record in `constants`.
     struct ActorMerge {
-        bool tried=false;
+        RegionRetry retry;
+        bool unsupported=false;
         VkDescriptorSetLayout setLayout=VK_NULL_HANDLE;
         VkPipelineLayout layout=VK_NULL_HANDLE;
         VkRenderPass pass=VK_NULL_HANDLE;   // owned by the effect host, like the pipeline
@@ -69,7 +76,7 @@ struct PointShadowCubes {
         NorthlightPointShadow::RefreshSchedule schedule;
         NorthlightPointShadow::FaceCycle cycle;
         bool heldLastTime=false;
-        std::array<float,4> sphere{};   // LocalSphere of the last refresh
+        float innerSquared=0;   // Effective caster exclusion at the last refresh.
     };
     std::array<Slot,MaxSlots> perSlot;
     NorthlightPointShadow::SelectionTracker tracker;

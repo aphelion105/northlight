@@ -40,6 +40,7 @@ class RigidClusters {
         const Mesh* key=nullptr;
         std::array<Local,64> boxes;
         unsigned count=0,grid=0;
+        uint64_t lastUsed=0;
 
         bool build(const Mesh& mesh){
             const auto& stream=mesh.streams[0];
@@ -89,11 +90,12 @@ class RigidClusters {
             return count>1;
         }
     };
-    struct Range {unsigned first=0,grid=0,count=0;};
+    struct Range {unsigned first=~0u,grid=0,count=0;};
     std::vector<Source> sources_;
     std::vector<Range> ranges_;
     std::vector<FaceClip::PreparedBounds> world_;
     size_t vertices_=0,indices_=0,packets_=0;
+    uint64_t capture_=0;
     bool ready_=false;
 
     static bool supported(const Program& p,const D3DVERTEXELEMENT9* layout,UINT count){
@@ -114,17 +116,22 @@ class RigidClusters {
     }
     const Source* source(const std::shared_ptr<const Mesh>& mesh){
         Source* free=nullptr;
+        Source* idle=nullptr;
         for(auto& s:sources_){
-            if(s.key==mesh.get()&&!s.owner.expired())return &s;
+            if(s.key==mesh.get()&&!s.owner.expired()){s.lastUsed=capture_;return &s;}
             if(!free&&s.owner.expired())free=&s;
+            // The world cache can retain an entire previous room. Protect
+            // this capture and the preceding one against churn.
+            if(capture_-s.lastUsed>1&&(!idle||s.lastUsed<idle->lastUsed))idle=&s;
         }
         if(mesh->indices.size()>IndexLimit-indices_||mesh->vertexCount>VertexLimit-vertices_)return nullptr;
+        if(!free&&sources_.size()>=SourceLimit)free=idle;
         if(!free){
             if(sources_.size()>=SourceLimit)return nullptr;
             sources_.emplace_back();free=&sources_.back();
         }
         indices_+=mesh->indices.size();vertices_+=mesh->vertexCount;
-        free->key=mesh.get();free->owner=mesh;free->count=0;
+        free->key=mesh.get();free->owner=mesh;free->count=0;free->lastUsed=capture_;
         if(!free->build(*mesh))free->count=0;
         return free;
     }
@@ -135,10 +142,18 @@ public:
     void release(){*this=RigidClusters{};}
     bool begin(size_t packets){
         if(ready_)return false;
-        ready_=true;indices_=vertices_=0;
+        ready_=true;indices_=vertices_=0;++capture_;
         ranges_.clear();world_.clear();
         packets_=packets<=4096?packets:0;
+        try{ranges_.resize(packets_);}catch(const std::bad_alloc&){packets_=0;}
         return packets_!=0;
+    }
+    // Called on the submitting thread only after broad-phase rejection.
+    // Remember failed and unsupported attempts as well as successful ones.
+    bool firstVisit(size_t packet){
+        if(!ready_||packet>=packets_||ranges_[packet].first!=~0u)return false;
+        ranges_[packet].first=0;
+        return true;
     }
     bool add(size_t packet,const std::shared_ptr<const Mesh>& mesh,const Program& p,
              const D3DVERTEXELEMENT9* layout,UINT count,const float* constants,const float* inverse){
@@ -146,8 +161,8 @@ public:
            mesh->topology!=D3DPT_TRIANGLELIST||mesh->primitiveCount<2||3ull*mesh->primitiveCount!=mesh->indices.size()||
            mesh->streams[0].stride<12||uint64_t(mesh->vertexCount)*mesh->streams[0].stride>mesh->streams[0].bytes.size()||
            !supported(p,layout,count))return false;
-        if(ranges_.empty())try{
-            sources_.reserve(SourceLimit);world_.reserve(BoxLimit);ranges_.resize(packets_);
+        if(sources_.empty())try{
+            sources_.reserve(SourceLimit);world_.reserve(BoxLimit);
         }catch(const std::bad_alloc&){packets_=0;return false;}
         const auto* local=source(mesh);
         if(!local||!local->count||world_.size()+local->count>BoxLimit)return false;

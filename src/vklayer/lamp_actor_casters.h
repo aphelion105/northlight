@@ -181,6 +181,12 @@ inline Lamp reach(const NorthlightLocalLights::Light& light,const Casters& caste
     const NorthlightPointShadow::FaceClip clip(matrices);
     const NorthlightGI::Vec3 eye(light.position[0],light.position[1],light.position[2]);
     float nearest=std::numeric_limits<float>::max();
+    // Consecutive draws often describe different parts of the same body.
+    // Only the placement test depends on the axes. Both results belong to this lamp.
+    const NorthlightGI::Vec3* previous=nullptr;
+    const Axes* previousAxes=nullptr;
+    unsigned touched=0;
+    bool wasPlaced=false;
     lamp.masks.assign(casters.draws.size(),0);
     for(size_t i=0;i<casters.draws.size();++i){
         const auto& draw=casters.draws[i];
@@ -188,10 +194,19 @@ inline Lamp reach(const NorthlightLocalLights::Light& light,const Casters& caste
         float distance=nearest;
         for(uint32_t k=0;k<draw.count;++k){
             const auto& root=casters.roots[draw.first+k];
-            const unsigned touched=NorthlightPointShadow::staticCasterFaces(clip,light,bodyLow(root),bodyHigh(root));
+            if(!previous||previous->x!=root.x||previous->y!=root.y||previous->z!=root.z){
+                touched=NorthlightPointShadow::staticCasterFaces(clip,light,bodyLow(root),bodyHigh(root));
+                previous=&root;
+                previousAxes=nullptr;
+            }
             if(!touched)continue;
+            const auto& axes=casters.axes[draw.first+k];
+            if(!previousAxes||*previousAxes!=axes){
+                wasPlaced=placed(models,root,axes,eye,lamp.placementTests);
+                previousAxes=&axes;
+            }
             // An instanced draw cannot be split, so one placed instance keeps the whole draw out.
-            if(placed(models,root,casters.axes[draw.first+k],eye,lamp.placementTests)){mask=0;break;}
+            if(wasPlaced){mask=0;break;}
             mask|=touched;distance=std::min(distance,squaredDistance(root,eye));
         }
         if(!mask)continue;

@@ -189,10 +189,18 @@ int main(){
         assert(t.sample(628).state==S::Ready&&t.sample(628).ms==1);
         for(unsigned f=753;f<=756;++f){assert(t.begin(f));t.end();assert(t.poll(ms));}
         assert(t.sample(628).state==S::Unavailable&&t.sample(756).state==S::Ready);
+        // A late timestamp remains useful to diagnostics, but must not feed
+        // an old low-cost frame back into the adaptive budget.
+        t.reset();assert(t.begin(8));t.end();blockedStamp=d.time;
+        assert(t.begin(9));d.time+=5000;t.end();
+        assert(t.poll(ms)&&ms==6&&t.sample(8).state==S::Pending);
+        blockedStamp=0;
+        assert(!t.poll(ms)&&ms==6&&t.sample(8).state==S::Ready&&t.sample(8).ms==1);
+        assert(t.begin(10));t.end();assert(t.poll(ms)&&ms==1);
         // An older completion cannot overwrite a frame 128 places newer.
         t.reset();assert(t.begin(10));t.end();blockedStamp=d.time;assert(!t.poll(ms));
         for(unsigned f=11;f<=138;++f){assert(t.begin(f));d.time+=1000;t.end();assert(t.poll(ms)&&ms==2);}
-        blockedStamp=0;assert(t.poll(ms)&&ms==1);assert(t.sample(10).state==S::Unavailable&&t.sample(138).state==S::Ready&&t.sample(138).ms==2);
+        blockedStamp=0;assert(!t.poll(ms)&&ms==2);assert(t.sample(10).state==S::Unavailable&&t.sample(138).state==S::Ready&&t.sample(138).ms==2);
         t.reset();assert(t.sample(138).state==S::Unavailable);
         assert(t.begin(19));t.end();d.disjoint=true;assert(!t.poll(ms)&&t.sample(19).state==S::Disjoint);d.disjoint=false;
         assert(t.begin(20));t.end();d.frequency=0;assert(!t.poll(ms)&&t.sample(20).state==S::Invalid);d.frequency=1000000;
@@ -200,6 +208,14 @@ int main(){
         assert(t.begin(22));d.failIssue=true;t.end();assert(t.disabled()&&t.sample(22).state==S::Disabled);d.failIssue=false;
         assert(!t.begin(23)&&t.sample(23).state==S::Disabled);t.reset();
         assert(t.sample(22).state==S::Unavailable&&t.begin(22));t.end();assert(t.poll(ms)&&t.sample(22).state==S::Ready);
+        // A second begin closes the previous bracket. If that failed, it
+        // cannot allocate another set of queries on the disabled device.
+        assert(t.begin(23));const auto allocated=d.creates;
+        d.failIssue=true;
+        assert(!t.begin(24)&&t.disabled()&&!d.live&&d.creates==allocated);
+        assert(t.sample(23).state==S::Disabled&&t.sample(24).state==S::Disabled);
+        d.failIssue=false;t.reset();
+        assert(t.begin(0));t.end();assert(t.poll(ms)&&ms==1);
     }
     assert(d.live==0);NorthlightGpuFrameTimer null(nullptr);assert(!null.begin()&&null.disabled());double ms=0;assert(!null.poll(ms));null.end();null.reset();
     std::puts("PASS gpu frame timer: flags-0 reads, ring skip, newest result, dropped intervals, failure isolation, query release");

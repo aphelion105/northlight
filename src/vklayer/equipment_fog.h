@@ -67,7 +67,7 @@ inline void publish(NorthlightEquipmentLights::Tracker& equipment,NorthlightPart
                     std::uint32_t now,float dt,bool attachedShadows,
                     NorthlightLightOverrides::CarriedLights* carried=nullptr,const NorthlightLightOverrides::Store* edits=nullptr){
     equipment.nextFrame();
-    equipment.attachedShadows=attachedShadows;
+    equipment.setAttachedShadows(attachedShadows,selection);
     for(unsigned i=0;i<count;++i)equipment.observe(banks[i],now,fixed,camera);
     equipment.publish(now,&fixed);
     if(carried&&edits)carried->apply(equipment,*edits);

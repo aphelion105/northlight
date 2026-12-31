@@ -155,6 +155,44 @@ static void attachmentCost(){
 // AttachedLightShadows: a held (non-fixture) scene emitter becomes a valid,
 // cube-eligible source; a world fixture keeps plain CastShadow and its tag.
 static void attachedShadows(){
+    namespace L=NorthlightLocalLights;
+    namespace P=NorthlightPointShadow;
+    {
+        // A bounded scan may omit a still-lit weapon for several frames.
+        // Change just its shadow policy while the lamp beside it remains present.
+        auto pair=scene();pair.count=2;
+        auto& lamp=pair.lights[0];lamp.flags=RootAnchor|WorldFixture;lamp.reserved=1;
+        auto& held=pair.lights[1];held=lamp;++held.id;held.flags=held.reserved=0;held.position[0]+=2;
+        float eye[3]{};NorthlightEquipmentLights::Tracker equipment;
+        P::SelectionTracker cubes;
+        equipment.attachedShadows=true;
+        equipment.observeScene(pair,1000,{},eye);equipment.publish(1000);
+        equipment.observeScene(pair,1100,{},eye);equipment.publish(1100);
+        assert(equipment.outputCount==2&&equipment.fixture(equipment.output[0].sourceId));
+        const auto original=equipment.output[1];
+        assert(original.flags==(L::CastShadow|L::Attached));
+        const auto check=[&](unsigned now,bool shadows){
+            assert(equipment.outputCount==2&&equipment.output[0].flags==L::CastShadow);
+            auto light=equipment.output[1];
+            assert(light.flags==(shadows?L::CastShadow|L::Attached:L::NativeSceneEmitter));
+            assert(L::valid(light)&&P::eligible(light)==shadows);
+            light.flags=original.flags;
+            assert(!std::memcmp(&light,&original,sizeof light));
+            unsigned active=0;
+            for(const auto& pick:cubes.update(equipment.output.data(),2,eye,2,now)){
+                if(pick.index<0)continue;
+                assert(shadows||pick.index==0);++active;
+            }
+            assert(active==1u+unsigned(shadows));
+        };
+        check(1100,true);
+        pair.count=1;
+        for(unsigned now:{1101u,1102u,1103u}){
+            equipment.attachedShadows=now==1102;
+            equipment.observeScene(pair,now,{},eye);equipment.publish(now);
+            check(now,equipment.attachedShadows);
+        }
+    }
     auto s=scene();float camera[3]{};NorthlightEquipmentLights::Tracker tracker;tracker.attachedShadows=true;
     tracker.observeScene(s,1000,{},camera);tracker.publish(1000);tracker.publish(1050);
     assert(tracker.outputCount==1&&tracker.output[0].flags==(NorthlightLocalLights::CastShadow|NorthlightLocalLights::Attached));

@@ -1,12 +1,16 @@
 #pragma once
+#include "../core/resource_retry.h"
 #include "../miniz/miniz_tinfl.h"
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <future>
 #include <map>
+#include <memory>
+#include <string_view>
 #include <vector>
 #include <cstring>
 
@@ -52,27 +56,50 @@ public:
     };
     struct Chunk {std::vector<Cell> terrain;std::vector<WmoCell> indoors;};
     using Tile = std::array<Chunk,256>;
-    using Region = std::map<int,Tile>;
+    // Windows in flight can refer to the same immutable tile, including
+    // while a ground or liquid grid worker still reads the previous window.
+    using Region = std::map<int,std::shared_ptr<const Tile>>;
 private:
     struct Entry { uint64_t offset; uint32_t packed, raw; };
-    using Key = std::pair<std::string,int>;
+    static_assert(sizeof(Entry)==16);
+    // The writer emits (map, x, y) order. Keep a contiguous directory and
+    // sort only legacy archives that arrive in a different order.
+    using Key = std::pair<std::string_view,std::pair<int,int>>;
+    using Directory = std::vector<std::pair<Key,Entry>>;
     std::filesystem::path file;
-    std::map<Key,Entry> entries;
-    Key current,loading;
+    // The move-only archive owns the names. The backing buffer is sized once
+    // before forming views and moves with the index when a worker publishes it.
+    std::vector<char> names;
+    Directory entries;
+    // Archive names contain at most 63 bytes. Repeated samples, including
+    // hits on an empty window, need no string or directory allocations.
+    struct WindowKey {
+        std::array<char,63> name{};
+        size_t length=0;
+        int center=-1;
+        bool sameMap(const WindowKey& other)const {
+            return length==other.length&&!std::memcmp(name.data(),other.name.data(),length);
+        }
+        bool operator==(const WindowKey& other)const {return center==other.center&&sameMap(other);}
+    } current,loading;
     std::shared_ptr<const Region> tile;
-    std::future<Region> pending;
+    std::future<std::shared_ptr<Region>> pending;
+    NorthlightResourceRetry retry;
+    static uint64_t nowMs(){
+        return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    }
     bool hasWmo=false;
     static constexpr double unit=25./6.,chunk=8*unit,zero=chunk*512;
     static int grid(double coord) {return int(std::floor((zero-coord)/chunk));}
     template<class T> static bool get(std::istream &in,T &v) {
         return bool(in.read(reinterpret_cast<char*>(&v),sizeof v));
     }
-    static Tile load(std::filesystem::path path, int id, Entry e, bool hasWmo) {
+    static Tile load(std::ifstream &in, int id, Entry e, bool hasWmo) {
         Tile result;
-        std::ifstream in(path,std::ios::binary);
         std::vector<uint8_t> packed(e.packed),raw(e.raw);
-        if (!in.seekg(e.offset).read(reinterpret_cast<char*>(packed.data()),e.packed) ||
-            tinfl_decompress_mem_to_mem(raw.data(),raw.size(),packed.data(),packed.size(),
+        // A short read is a failed job. A malformed record is an empty tile.
+        in.seekg(e.offset).read(reinterpret_cast<char*>(packed.data()),e.packed);
+        if (tinfl_decompress_mem_to_mem(raw.data(),raw.size(),packed.data(),packed.size(),
                                        TINFL_FLAG_PARSE_ZLIB_HEADER)!=raw.size()) return {};
         size_t pos=0;
         while (pos<raw.size()) {
@@ -128,7 +155,7 @@ public:
             if (gx<0 || gx>=1024 || gy<0 || gy>=1024) return result;
             const auto found=cells->find((gy/16)*64+gx/16);
             if (found==cells->end()) return result;
-            const Chunk &area=found->second[(gy%16)*16+gx%16];
+            const Chunk &area=(*found->second)[(gy%16)*16+gx%16];
             bool seen=false,firstWmo=false;
             unsigned firstKind=0;
             float firstSurface=0;
@@ -192,57 +219,118 @@ public:
         if ((!withWmo && std::memcmp(magic,"NLLIQ11",8)) || !get(in,directory) || !get(in,count) ||
             !count || count>100000 || directory<20 || size<0 || directory>=uint64_t(size)) return false;
         in.seekg(directory);
-        std::map<Key,Entry> index;
+        // Each record has 19 fixed bytes followed by a 1..63 byte name.
+        const uint64_t bytes=uint64_t(size)-directory;
+        if(bytes<uint64_t(count)*20||bytes>uint64_t(count)*82)return false;
+        std::vector<char> storage(size_t(bytes)-19u*count);
+        size_t used=0;
+        Directory index;
+        index.reserve(count);
         for (uint32_t i=0;i<count;++i) {
-            uint8_t n,x,y; Entry e{};
-            if (!get(in,n) || !get(in,x) || !get(in,y) || !n || n>63 || x>=64 || y>=64 ||
-                !get(in,e.offset) || !get(in,e.packed) || !get(in,e.raw) || e.offset<20 || e.offset>=directory ||
+            uint8_t key[3]; Entry e{};
+            if (!get(in,key) || !get(in,e)) return false;
+            const auto [n,x,y]=key;
+            if (!n || n>63 || x>=64 || y>=64 || e.offset<20 || e.offset>=directory ||
                 !e.packed || !e.raw || e.packed>directory-e.offset || std::max(e.packed,e.raw)>16*1024*1024) return false;
-            std::string map(n,' ');
-            if (!in.read(map.data(),n) || !index.emplace(Key{map,y*64+x},e).second) return false;
+            if (n>storage.size()-used || !in.read(storage.data()+used,n)) return false;
+            index.emplace_back(Key{std::string_view(storage.data()+used,n),{x,y}},e);
+            used+=n;
         }
-        if (in.peek()!=std::char_traits<char>::eof()) return false;
-        file=path; entries=std::move(index); hasWmo=withWmo;
-        pending={};tile.reset();window={};current={};loading={};
+        if (used!=storage.size()) return false;
+        const auto less=[](const auto& a,const auto& b){return a.first<b.first;};
+        if(!std::is_sorted(index.begin(),index.end(),less))std::sort(index.begin(),index.end(),less);
+        for(size_t i=1;i<index.size();++i)if(index[i-1].first==index[i].first)return false;
+        file=path; names.swap(storage); entries.swap(index); hasWmo=withWmo;
+        pending={};tile.reset();window={};current={};loading={};retry={};
         return true;
     }
-    unsigned sample(const std::string &map,const float *eye,float &depth) {
+    unsigned sample(std::string_view map,const float *eye,float &depth) {
         depth=0;
-        if (entries.empty() || !std::isfinite(eye[0]) || !std::isfinite(eye[1]) || !std::isfinite(eye[2]) ||
-            std::abs(eye[0])>18000 || std::abs(eye[1])>18000) return 0;
+        if (entries.empty() || map.empty() || map.size()>current.name.size() ||
+            !std::isfinite(eye[0]) || !std::isfinite(eye[1]) || !std::isfinite(eye[2]) ||
+            std::abs(eye[0])>18000 || std::abs(eye[1])>18000) {window={};return 0;}
         const int gx=grid(eye[1]),gy=grid(eye[0]);
-        if (gx<0 || gx>=1024 || gy<0 || gy>=1024) return 0;
-        Key key{map,(gy/16)*64+gx/16};
-        for (char &ch:key.first) if (ch>='A' && ch<='Z') ch+=32;
+        if (gx<0 || gx>=1024 || gy<0 || gy>=1024) {window={};return 0;}
+        WindowKey key;
+        key.center=(gy/16)*64+gx/16;
+        for(char ch:map)key.name[key.length++]=ch>='A'&&ch<='Z'?char(ch+32):ch;
         if (pending.valid() && pending.wait_for(std::chrono::seconds(0))==std::future_status::ready) {
-            try {tile=std::make_shared<Region>(pending.get());} catch (const std::exception &) {tile.reset();}
-            current=loading;
+            // A return to the resident window can overtake a pending load.
+            // Drain the completed job without evicting the requested window.
+            try {
+                auto result=pending.get();
+                if (loading==key) {tile=std::move(result);current=key;retry={};}
+            } catch (const std::exception &) {
+                if (loading==key) retry.fail(nowMs());
+            }
         }
-        if (key!=current) {
+        if (!(key==current)) {
             window={};
-            if (!pending.valid()) {
-                std::map<int,Entry> nearby;
+            if (pending.valid()) return 0;
+            if (!(loading==key)) {loading=key;retry={};}
+            if (retry.delay&&retry.waiting(nowMs())) return 0;
+            try {
+                std::array<std::pair<int,Entry>,9> nearby{};
+                size_t count=0;
+                Key lookup{std::string_view(key.name.data(),key.length),{}};
                 const int x=gx/16,y=gy/16;
                 for (int j=std::max(0,y-1);j<=std::min(63,y+1);++j)
                     for (int i=std::max(0,x-1);i<=std::min(63,x+1);++i) {
-                        const int id=j*64+i;
-                        const auto found=entries.find({key.first,id});
-                        if (found!=entries.end()) nearby.emplace(id,found->second);
+                        lookup.second={i,j};
+                        const auto found=std::lower_bound(entries.begin(),entries.end(),lookup,
+                            [](const auto& item,const Key& value){return item.first<value;});
+                        if (found!=entries.end()&&found->first==lookup) nearby[count++]={j*64+i,found->second};
                     }
-                if (nearby.empty()) {tile.reset();current=key;return 0;}
-                loading=key;
-                try {pending=std::async(std::launch::async,[path=file,nearby=std::move(nearby),withWmo=hasWmo]{
-                    Region loaded;
-                    for (const auto &[id,entry]:nearby) loaded.emplace(id,load(path,id,entry,withWmo));
+                if (!count) {tile.reset();current=key;retry={};return 0;}
+                auto previous=current.sameMap(key)?tile:nullptr;
+                pending=std::async(std::launch::async,[path=file,nearby,count,previous=std::move(previous),withWmo=hasWmo]{
+                    auto loaded=std::make_shared<Region>();
+                    std::ifstream in;
+                    in.exceptions(std::ios::failbit|std::ios::badbit);
+                    for(size_t n=0;n<count;++n){
+                        const auto &[id,entry]=nearby[n];
+                        if(previous){
+                            const auto found=previous->find(id);
+                            if(found!=previous->end()){
+                                loaded->emplace(id,found->second);
+                                continue;
+                            }
+                        }
+                        if(!in.is_open())in.open(path,std::ios::binary);
+                        loaded->emplace(id,std::make_shared<const Tile>(load(in,id,entry,withWmo)));
+                    }
                     return loaded;
-                });} catch (const std::system_error &) {tile.reset();current=key;}
-            }
+                });
+            } catch (const std::exception &) {retry.fail(nowMs());}
             return 0;
         }
         window={tile};
         const Height h=window.sample(eye[0],eye[1],eye[2],true);
         depth=h.kind?h.surface-eye[2]:0;
         return h.kind;
+    }
+};
+
+// D3D9 and Vulkan open the archive on workers. A missing optional file is
+// a completed lookup. Only failure to launch or finish the job needs a retry.
+class OpenRequest {
+    std::future<LiquidTiles> pending;
+    NorthlightResourceRetry retry;
+    bool ready=false;
+public:
+    template<class Start> bool poll(LiquidTiles& tiles,uint64_t now,Start start){
+        if(ready)return true;
+        if(!pending.valid()){
+            if(retry.waiting(now))return false;
+            try {pending=start();}
+            catch(const std::exception&){retry.fail(now);}
+            return false;
+        }
+        if(pending.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return false;
+        try {tiles=pending.get();}
+        catch(const std::exception&){retry.fail(now);return false;}
+        retry={};ready=true;
+        return true;
     }
 };
 }

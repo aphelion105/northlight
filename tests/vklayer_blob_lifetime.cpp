@@ -34,6 +34,8 @@ std::mutex objectLock,aoLock;
 std::atomic<uint64_t> deviceEpoch{1};
 std::atomic<bool> layerEffectsOn{true};
 bool shadowsFamilyOn(){return true;}
+bool lightsFamilyOn(){return false;}
+bool stockMaterialsStartup=false;
 bool screenWeatherFamilyOn(){return false;}
 bool skyFamilyOn(){return false;}
 bool tideglassFamilyOn(){return false;}
@@ -54,7 +56,7 @@ bool hideOriginalTerrainShadows(const AoSettings& s,bool owns){return s.provider
 }
 nlvk::AoSettings aoSettings;
 struct BlobDraw {bool skip=false;VkPipeline faint=0,original=0;};
-struct Textures {std::unordered_set<VkImage> images;VkDescriptorSet starSet=0;};
+struct Textures {std::unordered_set<VkImage> images;VkDescriptorSet starSet=0,canopySet=0;};
 struct View {VkImage image;};
 struct SetBinding {uint32_t binding;VkDescriptorType type;VkBuffer buffer;VkDeviceSize offset,range;};
 constexpr VkImage Image=1;
@@ -272,11 +274,12 @@ void descriptorLifetime(Device& a,Device& b,VkCommandBuffer x,VkCommandBuffer y)
     const auto tag=[&]{
         write(&a,Set,Decal);a.sets[Set]={};a.pointCubes.cullSets={Set};
         a.aurora.descriptors[Set][0]=a.aurora.allDescriptors[Set][0]=Decal;
-        a.lastSet3=a.skyTextures.starSet=witness.bindless=witness.call.records=Set;
+        a.lastSet3=a.skyTextures.starSet=a.skyTextures.canopySet=witness.bindless=witness.call.records=Set;
     };
     const auto check=[&](bool live){
         CHECK(a.sets.count(Set)==live&&a.aurora.descriptors.count(Set)==live&&a.aurora.allDescriptors.count(Set)==live);
         CHECK((a.lastSet3==Set)==live&&(a.skyTextures.starSet==Set)==live&&(!a.pointCubes.cullSets.empty())==live);
+        CHECK((a.skyTextures.canopySet==Set)==live);
         CHECK((witness.bindless==Set)==live&&(witness.call.records==Set)==live);
         bindDraw(&a,x);CHECK(live?fades(&a,x):native(&a,x));
         bindDraw(&b,y);CHECK(fades(&b,y));
@@ -438,6 +441,7 @@ std::unordered_map<unsigned,Device*> devices;
 std::wstring layerDir;
 nlvk::AoSettings localAoSettings;
 std::atomic<bool> menuBackdropWanted{};
+bool menuEffectsWanted(const nlvk::AoSettings&){return false;}
 namespace receivermarks {std::atomic<bool> wanted{};}
 constexpr int markerMode=3;
 bool enabled=true;

@@ -14,6 +14,7 @@
 #include "actor_shadow_map.h"
 #include "actor_shadow_bias.h"
 #include "point_shadow_schedule.h"
+#include "resource_retry.h"
 #include "static_shadow_scene.h"
 #include "shadow_pivot.h"
 #include "actor_draw_policy.h"
@@ -246,9 +247,13 @@ struct ActorCasters {
             SUCCEEDED(d->CreatePixelShader(bytes_MergeCasters,sizeof bytes_MergeCasters,nullptr,&merge)) &&
             combined.create(d,1024,1024,DXGI_FORMAT_R32_FLOAT,DXGI_FORMAT_R32_FLOAT,{1,0},true);
     }
+    NorthlightResourceGrowth cubeGrowth;
     bool ensureGroups(ID3D11DeviceContext *ctx,unsigned count) {
         const unsigned needed=(count+GroupSize-1)/GroupSize;
         if (needed<=groups.size()) return true;
+        return cubeGrowth.grow(needed,GetTickCount64,[&]{ return createGroups(ctx,count,needed); });
+    }
+    bool createGroups(ID3D11DeviceContext *ctx,unsigned count,unsigned needed) {
         ComPtr<ID3D11Device> dev; ctx->GetDevice(&dev);
         D3D11_TEXTURE2D_DESC desc{};
         desc.Width=desc.Height=CubeSize; desc.MipLevels=desc.SampleDesc.Count=1;
@@ -275,7 +280,11 @@ struct ActorCasters {
         if (!makeGroups(GroupSize,next)) return false;
         // Both views address the same texture. Failure to allocate a wide
         // view only disables batching. No cubes or fallback programs change.
-        if (alphaPoint && !makeGroups(AlphaGroupSize,wide)) wide.clear();
+        if (alphaPoint) {
+            try {
+                if (!makeGroups(AlphaGroupSize,wide)) wide.clear();
+            } catch (const std::bad_alloc &) { wide.clear(); }
+        }
         groups=std::move(next); alphaGroups=std::move(wide); cubes=std::move(view);
         return true;
     }

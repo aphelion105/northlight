@@ -159,7 +159,11 @@ def check_lamp_shadows(run, write_world_geometry, fixture_dir, out, actor_shader
     a3 = make_actor_scene('lamp-actor-3', -8.7, 4.5)
     for pose in ('indexed', 'nonindexed', 'culled'):
         jobs[('a3_plain', pose)] = actor_call(a3, 0, (-8.7, 3, 24), f'static-sun-actor-indirect-{pose}')
-        jobs[('a3_cast', pose)] = actor_call(a3, 1, (-8.7, 3, 24), f'static-sun-actor-indirect-{pose}')
+        jobs[('a3_cast', pose)] = actor_call(a3, 1, (-8.7, 3, 24), f'static-sun-actor-indirect-{pose}',
+                                             env={'NORTHLIGHT_TEST_ACTOR_INDIRECT': 'ranges'})
+        if pose != 'culled':
+            jobs[('a3_single', pose)] = actor_call(a3, 1, (-8.7, 3, 24), f'static-sun-actor-indirect-{pose}',
+                                                   env={'NORTHLIGHT_TEST_ACTOR_INDIRECT': 'single'})
     for side, dynamic in cull_combos:
         jobs[('a3_cull', side, dynamic)] = actor_call(a3, 1, (-8.7, 3, 24), 'static-sun-actor-indirect-indexed',
                                                       env={'NORTHLIGHT_TEST_ACTOR_CULL': side, 'NORTHLIGHT_TEST_DYNAMIC_DEPTH': dynamic})
@@ -221,6 +225,8 @@ def check_lamp_shadows(run, write_world_geometry, fixture_dir, out, actor_shader
     jobs['many_plain'] = actor_call(many, 0, (9.5, -6.7, 24))
     jobs[('merge', 'many', 'dedicated')] = actor_call(many, 1, (9.5, -6.7, 24), env={'NORTHLIGHT_TEST_HOST_POOL_SETS': '32'})
     jobs[('merge', 'many', 'host')] = actor_call(many, 1, (9.5, -6.7, 24), env=host_merge)
+    jobs['merge_oom'] = actor_call(many, 1, (9.5, -6.7, 24),
+                                   env={'NORTHLIGHT_TEST_REFUSE_PIPELINE_ONCE': 'lamp actor merge'})
     jobs[('merge', 'direct', 'host')] = actor_call(a1, 1, (9.5, -6.7, 24), env=host_merge)
     jobs[('merge', 'culled', 'host')] = actor_call(a3, 1, (-8.7, 3, 24), 'static-sun-actor-indirect-culled', env=host_merge)
 
@@ -342,6 +348,14 @@ def check_lamp_shadows(run, write_world_geometry, fixture_dir, out, actor_shader
         batched[pose] = verify_shaded(results[('a3_plain', pose)][0], *results[('a3_cast', pose)], f'static-sun-actor-indirect-{pose}')
         # Of the batch's four draws, only the one without bones is left out.
         assert re.search(r'POINTSHADOW actors active .* draws=3 ', results[('a3_cast', pose)][1]), (pose, re.findall('POINTSHADOW actors.*', results[('a3_cast', pose)][1]))
+        if pose != 'culled':
+            grouped, log = results[('a3_cast', pose)]
+            singles, single_log = results[('a3_single', pose)]
+            pattern = rf'ACTORSHADOW range indexed={int(pose == "indexed")} first=\d+ records=(\d+)'
+            lengths = list(map(int, re.findall(pattern, log)))
+            assert lengths and max(lengths) > 1, (pose, lengths[:20])
+            assert set(re.findall(pattern, single_log)) == {'1'}, pose
+            assert grouped == singles, f'{pose} indirect ranges changed lamp shadow pixels'
     verify_shaded(results['a1_range_plain'][0], *results['a1_range'], 'a direct draw of two instances')
     assert re.search(r'POINTSHADOW actors active .* draws=1 ', results['a1_range'][1])
     for span, readable in ranges.items():
@@ -379,6 +393,10 @@ def check_lamp_shadows(run, write_world_geometry, fixture_dir, out, actor_shader
         assert lines[0][1] == lines[1][1], f'{scene}: the merge paths drew different faces: {lines[0][1]} and {lines[1][1]}'
         assert image == host_image, f'{scene}: {darker(image, host_image, 0) + darker(host_image, image, 0)} pixels differ between the merge paths'
         merged[scene] = int(re.search(r'faces=(\d+)', lines[0][1])[1])
+    fallback, log = results['merge_oom']
+    assert 'POINTSHADOW actor merge unavailable r=-2' in log, log[-2400:]
+    assert re.search(r'POINTSHADOW actors active .* merge=host', log), log[-2400:]
+    assert fallback == results[('merge', 'many', 'dedicated')][0], 'an allocation failure changed the actor shadows'
     shaded = darker(results[('merge', 'many', 'dedicated')][0], results['many_plain'][0])
     assert 'lamps=4 ' in results[('merge', 'many', 'dedicated')][1] and shaded > 50, shaded
     print(f'lamp actor merges: faces {merged} match the effect host path, {shaded} pixels shaded by 4 lamps')

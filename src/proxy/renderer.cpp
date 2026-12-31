@@ -5948,13 +5948,16 @@ public:
                             if(!coordinatedWater)deferWaterInputs.store(trimSuspendedWater,std::memory_order_release);
 #endif
                             if(world)world->coldLargestFree=sample.largestFree;
-                            if(sizeof(void*)==4&&selectedBackend==NorthlightBackend::Kind::Native&&
-                               !useWineVirtualMemoryBias()&&nativeViewMemory.update(sample.availableVirtual,sample.largestFree,DWORD(sample.tick))){
-                                NorthlightNativeViewDistance::pressureLimit.store(nativeViewMemory.limited(),std::memory_order_release);
-                                logf("MEMORY native view-distance pressure=%u capYards=%u availableMiB=%llu largestMiB=%llu",
-                                     unsigned(nativeViewMemory.limited()),NorthlightNativeViewDistance::PressureYards,
-                                     (unsigned long long)(sample.availableVirtual>>20),(unsigned long long)(sample.largestFree>>20));
-                            }
+                        }
+                        // Native textures need a larger margin than the surface passes.
+                        // Tighten even mid-retirement, but start recovery only on a fresh walk.
+                        if(sizeof(void*)==4&&selectedBackend==NorthlightBackend::Kind::Native&&
+                           (decision.fresh||memoryGuard.retiring())&&!useWineVirtualMemoryBias()&&
+                           nativeViewMemory.update(sample.availableVirtual,sample.largestFree,DWORD(sample.tick),!memoryGuard.retiring())){
+                            NorthlightNativeViewDistance::pressureLimit.store(nativeViewMemory.limited(),std::memory_order_release);
+                            logf("MEMORY native view-distance pressure=%u capYards=%u availableMiB=%llu largestMiB=%llu",
+                                 unsigned(nativeViewMemory.limited()),NorthlightNativeViewDistance::PressureYards,
+                                 (unsigned long long)(sample.availableVirtual>>20),(unsigned long long)(sample.largestFree>>20));
                         }
                         memoryTrim=decision.trim;
                         if(decision.afterTrim)logf("MEMORY guard after-trim exactWalk=1 availableVirtualMiB=%llu largestFreeMiB=%llu regions=%llu pressure=%u trims=%u sampleTick=%llu",

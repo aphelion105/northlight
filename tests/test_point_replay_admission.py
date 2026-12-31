@@ -46,13 +46,18 @@ struct Fixture{
     }
     struct Clusters{
         bool ready=false;
+        std::vector<unsigned char> visited;
+        void begin(size_t n){if(!ready){visited.resize(n);ready=true;}}
+        bool firstVisit(size_t i){assert(ready&&i<visited.size());if(visited[i])return false;visited[i]=1;return true;}
         size_t partial=SIZE_MAX,empty=SIZE_MAX;
         unsigned mask(size_t i,const NorthlightPointShadow::FaceClip&,unsigned requested)const{
             assert(ready);
             return i==empty?0:i==partial?(requested&21):requested;
         }
     } pointRigidClusters;
-    void pointPrepareRigidClusters(){pointRigidClusters.ready=true;}
+    bool memoryPressure=false;
+    unsigned prepared=0;
+    void pointPrepareRigidCluster(size_t){++prepared;}
 #endif
     struct Work{unsigned unboundedSkinned=0,unboundedRigid=0;} pointWork;
     std::vector<std::unique_ptr<Replay>> replays;
@@ -248,6 +253,9 @@ int main(){
         b.low[0]=b.high[0]=float(i/16)*10.f;
     }
     grouped.newLoop(63,true);
+#ifdef _WIN32
+    assert(grouped.prepared==16);
+#endif
     for(const auto& face:grouped.pointReplayCandidates){
         assert(face.size()==16);
         for(size_t i=0;i<face.size();++i)assert(face[i]==i);

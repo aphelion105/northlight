@@ -16,7 +16,7 @@
 #include <unordered_map>
 #include <unordered_set>
 
-struct ModuleClass {};
+struct ModuleClass {bool actorMultiDraw=false;};
 #include "depth_copy_registry.inc"
 
 constexpr VkPipeline Original=51,Clone=52;
@@ -37,10 +37,11 @@ struct Device {
     VkDevice handle{};
     VkPipelineCache northlightPipelineCache{};
     DynamicDepthRegistry dynamicDepth;
-    std::unordered_set<VkShaderModule> live,modules,moduleClasses,actorVertices;
+    std::unordered_set<VkShaderModule> live,modules,actorVertices;
+    std::unordered_map<VkShaderModule,ModuleClass> moduleClasses;
     std::unordered_set<uint64_t> terrainShadowLogged;
     struct {std::unordered_set<VkShaderModule> shaders;} aurora;
-    struct {bool enabled=false,shadows=true,mirror=false;Derivatives vertex,guardedVertex;} actorSun;
+    struct {bool enabled=false,shadows=true,mirror=false;uint32_t indirectLimit=8;Derivatives vertex,guardedVertex;} actorSun;
     Derivatives terrainShadowFragments;
     Derivatives cameraFragments,hdrDerivatives,actorFragments,modelNormalVertices,modelNormalFragments;
     unsigned created=0,registered=0,destroyed=0;
@@ -93,6 +94,7 @@ std::vector<uint32_t> vertex(const actor_spirv::Module& m){return std::vector<ui
 std::vector<uint32_t> fragment(const actor_spirv::Module&){return {1};}
 }
 namespace nlvk::actor_shadow_spirv {
+uint32_t indirectLimit(const actor_spirv::Module& code,uint32_t limit){return code.vs?limit:1;}
 std::vector<uint32_t> vertex(const actor_spirv::Module&,bool* guarded=nullptr,bool /*grass*/=false){
     if(guarded)*guarded=true;
     return {1};
@@ -153,7 +155,7 @@ void registerShaderModule(Device* dev,const VkShaderModuleCreateInfo*,VkShaderMo
 Device* deviceOf(VkDevice device){return reinterpret_cast<Device*>(device);}
 void registerShaderModule(Device* dev,const VkShaderModuleCreateInfo* info,VkShaderModule module){
     dev->modules.insert(module);
-    dev->moduleClasses.insert(module);
+    dev->moduleClasses.try_emplace(module);
     dev->dynamicDepth.shaders[module]={};
     dev->aurora.shaders.insert(module);
     derive(dev,info,module);
@@ -195,6 +197,7 @@ void exerciseModuleHooks(){
         assert(dev.live.size()>1&&dev.modules.count(original));
         if(vertex)assert(dev.actorSun.vertex.count(original)&&dev.actorSun.guardedVertex.count(original));
         else assert(dev.terrainShadowFragments.count(original));
+        assert(dev.moduleClasses.at(original).actorMultiDraw==(vertex!=0));
         DestroyShaderModule(dev.handle,original,nullptr);
         assert(dev.live.empty()&&dev.modules.empty()&&dev.actorSun.vertex.empty()&&dev.actorSun.guardedVertex.empty());
     }

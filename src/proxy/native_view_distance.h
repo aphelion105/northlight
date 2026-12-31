@@ -26,10 +26,10 @@ class AddressSpaceLimit {
     bool limited_=false,healthy=false;
 public:
     bool limited()const{return limited_;}
-    bool update(uint64_t available,uint64_t largest,uint32_t now){
+    bool update(uint64_t available,uint64_t largest,uint32_t now,bool allowRecovery=true){
         if(!limited_&&(available<1024*MiB||largest<96*MiB)){limited_=true;return true;}
         if(!limited_)return false;
-        if(available<1536*MiB||largest<256*MiB){healthy=false;return false;}
+        if(!allowRecovery||available<1536*MiB||largest<256*MiB){healthy=false;return false;}
         if(!healthy){healthy=true;healthySince=now;}
         if(uint32_t(now-healthySince)<12000)return false;
         limited_=healthy=false;return true;

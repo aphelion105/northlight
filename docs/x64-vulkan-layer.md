@@ -667,8 +667,17 @@ Working:
   cube shares an 8 MiB geometry budget. Empty faces still clear to full
   visibility. Each shadowed light gets its own `LocalLighting*` pass in the
   half-resolution local-lighting buffer.
-  Every lamp in view with loaded static casters draws its cube the same frame:
-  a skipped cube leaves the lamp unshadowed.
+  A newly visible lamp with ready casters draws all six faces on its first
+  eligible frame. A cycle ages from the time of its first group. Changing
+  the effective `AttachedShadowInner` radius refreshes all six faces at once.
+  A one-time primary can reuse earlier draws in the same recording. Other
+  frames can reuse them only after a successful queue submission. Discarding
+  a recording makes affected slots eligible again and keeps untouched scenery.
+  A reusable primary on a single graphics queue draws a self-contained cube.
+  Unsupported queue configurations and competing recordings keep direct lighting.
+  The effect host and the cubes release incomplete allocations immediately.
+  Memory failures retry after 1, 2, 4 and then 8 seconds while the effect is
+  requested. Unsupported colour or depth formats disable cube creation.
   Map changes cancel active and lookahead loads. Two device-owned slots hold
   cancelled tasks, with up to 32 MiB of additional packed geometry. Further
   cancelled loads keep their original slots until they finish. Only device
@@ -1301,7 +1310,13 @@ it.
   named targets (`hostTarget`: `ao raw`, `ao filtered`, the masks, `scene`),
   framebuffers and descriptor sets. `hostForget` frees them when the client
   destroys the view or image, or resets/frees that owning command buffer or its
-  pool.
+  pool. Graphics and compute passes reserve cache space before allocating a set.
+  A full or fragmented pool allows the search to continue. One request can
+  grow the pool list by one. If the new pool cannot supply the set, the host
+  destroys it immediately. Memory and device errors stop the search.
+  The first upload of a ground, liquid, menu weather or sky atlas texture
+  can retry after allocation failure. Each texture has its own delay of 1, 2,
+  4 and then 8 seconds, cleared on success or teardown.
 - **Scene copy.** `hostSceneCopy` draws the world colour into the frame's
   `scene` target, for passes that read the scene while they write the world
   colour. `debug=8` checks it: AO runs, then the copy taken before it is put

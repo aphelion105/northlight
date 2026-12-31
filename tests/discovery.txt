@@ -118,6 +118,7 @@ test_d3d11_actor_coverage.py
 test_d3d11_gpu_timers.py
 test_d3d11_liquid_cache.py
 test_d3d11_probe_retry.py
+test_d3d11_shadow_growth.py
 test_d3d11_spell_phase.py
 test_d3d11_world_gpu.py
 test_dalaran_candle_geometry.py
@@ -266,6 +267,7 @@ test_light_scissor_pairs.py
 test_linked_frame_contract.py
 test_linked_stream.py
 test_linux_package.py
+test_liquid_archive_jobs.py
 test_live_settings.py
 test_live_terrain_gpu.py
 test_live_terrain_order_gpu.py
@@ -744,6 +746,7 @@ test_vklayer_logic.py
 test_vklayer_manifest.py
 test_vklayer_menu_geometry.py
 test_vklayer_parity_inventory.py
+test_vklayer_point_resources.py
 test_vklayer_probe_first_hit_gpu.py
 test_vklayer_probe_upload.py
 test_vklayer_probe_worker.py

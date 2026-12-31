@@ -35,6 +35,10 @@ out = fp.output_dir()
     section(draw, 'const HostTarget* drawActorMap(', 'void drawSunActors('),
 ]), encoding='utf-8')
 (out / 'actor_detail_select.inc').write_text(selection[selection.index('ActorSelection selectActorCasters('):], encoding='utf-8')
+(out / 'actor_detail_indirect.inc').write_text(
+    section(draw, '        // Preserve the original offsets', '\n    };'), encoding='utf-8')
+(out / 'actor_detail_faces.inc').write_text(
+    section(lamp, '// The commands one face replays', 'HostPass lampMergePass('), encoding='utf-8')
 (out / 'actor_detail_call.inc').write_text(
     section(draw, '    const auto selection=selectActorCasters(', '    float matrix[4][4];'), encoding='utf-8')
 (out / 'actor_detail_coverage.inc').write_text(

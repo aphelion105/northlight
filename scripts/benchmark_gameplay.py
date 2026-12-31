@@ -3306,7 +3306,7 @@ def write_runtime(output, report):
             print(f'effect.{key}={state}', file=log)
 
 
-# D3D9 Quality preset values (src/core/quality_settings.h) for the Lights and Gi evidence gates.
+# Shared Quality preset values (src/core/quality_settings.h) for the Lights and Gi evidence gates.
 LAYER_LIGHTS_QUALITY = dict(
     LocalLights=1, LocalLightLimit=64, EquipmentLights=1, AttachedLightShadows=0, AttachedShadowInner=40, PointShadows=1,
     PointShadowLimit=64, PointShadowDistance=48, PointShadowRefreshMs=0, PointShadowFacesPerFrame=6,

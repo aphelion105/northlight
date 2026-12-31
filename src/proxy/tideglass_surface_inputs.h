@@ -10,8 +10,7 @@ class SurfaceInputs {
     using Tiles=NorthlightLiquidArchive::LiquidTiles;
     using Field=GroundField<Tiles>;
     Tiles tiles;
-    std::future<Tiles> opening;
-    bool started=false;
+    NorthlightLiquidArchive::OpenRequest opening;
     Field field;
     Field::Data resident;
     inline static std::atomic<uint64_t> nextRevision{1};
@@ -47,16 +46,11 @@ public:
         const auto now=GetTickCount64();
         rain.sample(now*.001,eye,drops);
         v.splashes=drops.data();v.splashCount=int(drops.size());v.splashReach=drops.empty()?0:kWaterSplashReach;
-        if(!started){
-            started=true;
-            try {opening=std::async(std::launch::async,[directory]{
+        if(!opening.poll(tiles,now,[&]{
+            return std::async(std::launch::async,[directory]{
                 Tiles archive;archive.open(directory/"northlight-liquids-d3d11.bin");return archive;
-            });}catch(const std::system_error&){}
-        }
-        if(opening.valid()){
-            if(opening.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return;
-            try {tiles=opening.get();}catch(const std::exception&){return;}
-        }
+            });
+        }))return;
         float depth=0;
         tiles.sample(map,eye,depth);
         if(!tiles.window.cells)return;

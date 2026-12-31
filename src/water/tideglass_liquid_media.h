@@ -22,7 +22,7 @@ struct LiquidMedia {
         for(const auto& [id,tile]:region)for(int index=0;index<256;++index){
             const int left=(id%64)*128+(index%16)*8,top=(id/64)*128+(index/16)*8;
             if(left-media->startX>=Side||top-media->startY>=Side)continue;
-            for(const auto& cell:tile[size_t(index)].terrain)
+            for(const auto& cell:(*tile)[size_t(index)].terrain)
                 for(int j=0;j<cell.h;++j)for(int i=0;i<cell.w;++i){
                     if(!(cell.mask&(uint64_t(1)<<(j*cell.w+i))))continue;
                     float low=cell.surface[0],high=low;
@@ -32,7 +32,7 @@ struct LiquidMedia {
                     }
                     media->add(cell.kind,left+cell.u+i,top+cell.v+j,low,high);
                 }
-            for(const auto& cell:tile[size_t(index)].indoors){
+            for(const auto& cell:(*tile)[size_t(index)].indoors){
                 const auto& c=cell.corners;
                 const auto [x0,x1]=std::minmax({c[0][0],c[1][0],c[2][0],c[3][0]});
                 const auto [y0,y1]=std::minmax({c[0][1],c[1][1],c[2][1],c[3][1]});

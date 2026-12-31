@@ -274,7 +274,7 @@ inline const std::map<std::string,std::vector<const char*>> Help={
     {"SnowLens",{"Crystalline snowflakes adhere and collect into clumps. Nearby classified flames melt them into moving droplets; walls block this heat. Requires Enhanced weather; the effect disappears under shelter."}},
     {"PointShadowLimit",{"Of the total local lights, how many eligible lamps may cast shadows. The smaller of this value and Total local lights is used; this never adds more lights. Higher limits increase shadow rendering and map memory. Extra static maps can be retained in unused slots of this same budget."}},
     {"PointShadowAdaptiveRefresh",{"Alternate whole-cube updates for small lamps when the light stays still or moves slightly. Shadows can briefly lag."}},
-    {"AttachedLightShadows",{"Torches and other lights held by characters cast shadows, sharing the shadowed-light budget with lamps."}},
+    {"AttachedLightShadows",{"Adds shadows to light from held torches and glowing gear. Leave off to keep the light and avoid costly shadow updates in crowds."}},
     {"AttachedShadowInner",{"Casters closer than this to a held light (hundredths of a yard) are skipped, so the holder's hand does not shadow the scene."}},
     {"PointShadowDistance",{"How far from the camera local lights can cast shadows: 8 to 192 yards; 48 by default. Measured to the edge of each light's influence, so large lights can cast shadows from farther away.",
         "Higher distances can increase rendering cost; Of these, shadowed lights still limits how many lights cast shadows."}},

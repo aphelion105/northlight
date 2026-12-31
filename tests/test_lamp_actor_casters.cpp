@@ -58,6 +58,31 @@ static void reaching(){
     auto swinging=at({{0,0,2.5f}});
     swinging.axes[0]=Turned;
     assert(!reach(light,swinging,model({0,0,2.5f}),256).faces);
+
+    // Consecutive parts of the same pose share the projection and placement
+    // result. Preserve every draw and re-evaluate even small pose changes.
+    Casters crowd;
+    auto models=model({4,0,0});
+    for(unsigned i=1;i<64;++i)models.push_back(model({40.f+i,0,0})[0]);
+    for(unsigned actor=0;actor<128;++actor)for(unsigned part=0;part<12;++part){
+        const auto n=crowd.roots.size();
+        crowd.draws.push_back({n,0,n,1});
+        crowd.roots.push_back({4.f,float(actor)*.025f,0});
+        crowd.axes.push_back(Turned);
+    }
+    const auto full=reach(light,crowd,models,256);
+    assert(full.masks.size()==128*12);
+    for(unsigned i=0;i<128;++i){
+        auto one=at({crowd.roots[12*i]});one.axes[0]=Turned;
+        const auto ref=reach(light,one,models,256);
+        for(unsigned j=0;j<12;++j)assert(full.masks[12*i+j]==ref.masks[0]&&ref.faces);
+    }
+    std::fprintf(stderr,"LAMP_BODY draws=%zu placementTests=%zu\n",full.masks.size(),full.placementTests);
+    assert(full.placementTests==128*64);
+    auto boundary=at({{4,0,0},{4,0,0},{4,0,0},{4.25f,0,0},{4.251f,0,0}});
+    boundary.axes[1]=Turned;
+    const auto separate=reach(light,boundary,models,256);
+    assert(!separate.masks[0]&&separate.masks[1]&&!separate.masks[2]&&!separate.masks[3]&&separate.masks[4]);
 }
 struct Lit {NorthlightLocalLights::Light light;};
 static void radius(){
@@ -259,29 +284,38 @@ static void boxes(){
 }
 
 static void keptFaces(){
-    using Faces=nlvk::LampKeptFaces<4>;
-    Faces faces;
-    // Drawn is not enough: the GPU has to run the recording.
-    const unsigned first=faces.begin();faces.drew(1,63);
-    assert(!faces.kept[1]);
-    faces.executed(first);
-    assert(faces.kept[1]==63&&!faces.kept[0]&&!faces.recordings[first].waiting);
-    // An actor joins two faces. Drawing them again is what brings them back, also while an older recording still waits.
-    const unsigned older=faces.begin();faces.drew(1,63);
-    faces.forget(1,5);
-    const unsigned newer=faces.begin();faces.drew(1,5);
-    assert(faces.kept[1]==58);
-    faces.executed(older);assert(faces.kept[1]==58);
-    faces.executed(newer);assert(faces.kept[1]==63);
-    // An actor drawn in the same recording as the scenery.
-    const unsigned both=faces.begin();faces.drew(2,63);faces.forget(2,8);
-    faces.executed(both);assert(faces.kept[2]==55);
-    // A dropped recording never counts, and its entry is used again.
-    Faces dropped;
-    const unsigned lost=dropped.begin();dropped.drew(0,63);
-    for(unsigned i=1;i<Faces::Recordings;++i)dropped.begin();
-    assert(dropped.begin()==lost);
-    dropped.executed(lost);assert(!dropped.kept[0]);
+    nlvk::LampKeptFaces<4> faces;
+    uint64_t submitted=0,recording=0;
+    unsigned invalid=0;
+    const auto invalidate=[&](size_t slot){invalid|=1u<<slot;};
+    faces.begin(recording,invalidate);
+    faces.refresh(1);faces.drew(1,63);faces.forget(1,5);
+    faces.refresh(2);faces.drew(2,63);
+    submitted=recording;
+    // Two passes in one primary can build on each other.
+    faces.begin(recording,invalidate);
+    assert(!invalid&&faces.kept[1]==58&&faces.kept[2]==63);
+    faces.refresh(1);faces.drew(1,5);
+    faces.begin(recording,invalidate);
+    assert(!invalid&&faces.kept[1]==63);
+    faces.refresh(3);faces.drew(3,63);faces.forget(3,8);
+    assert(faces.kept[3]==55);
+    // Abandon both passes. Only their two schedules must restart.
+    recording=submitted;faces.begin(recording,invalidate);
+    assert(invalid==10&&!faces.kept[1]&&!faces.kept[3]&&faces.kept[2]==63);
+    // Even an actor-only recording or a cycle that redrew no scenery needs a retry.
+    faces.refresh(2);recording=submitted;invalid=0;faces.begin(recording,invalidate);
+    assert(invalid==4&&faces.kept[2]==63);
+    // Dropping an actor merge makes that face dirty, not all its neighbours.
+    faces.refresh(2);faces.forget(2,8);
+    recording=submitted;invalid=0;faces.begin(recording,invalidate);
+    assert(invalid==4&&faces.kept[2]==55);
+    // A long run of abandoned writes must never alias a later recording.
+    for(unsigned i=0;i<32;++i){
+        faces.refresh(0);faces.drew(0,63);
+        recording=submitted;invalid=0;faces.begin(recording,invalidate);
+        assert(invalid==1&&!faces.kept[0]);
+    }
 }
 
 int main(){keptFaces();boxes();reaching();radius();carriers();unreachable();budget();projection();std::puts("PASS lamp actor casters: reach, placed models, radius, carriers, lamp range, face budget, projection, boxes, kept faces");}

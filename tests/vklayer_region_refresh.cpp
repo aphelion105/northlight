@@ -1,4 +1,5 @@
 #include "light_emitter_overrides.h"
+#include "local_light_selection.h"
 #include "region_retry.h"
 #include <array>
 #include <cassert>
@@ -36,7 +37,6 @@ bool countedRead(const std::string& path,NorthlightLightOverrides::Metadata& res
 }
 struct EmitterControl {template<class Region> void publishRegion(const Region&){}} emitterControl;
 }
-namespace NorthlightLocalLightSelection {constexpr float VisibilityEnd=96.f;}
 namespace NorthlightGI {
 struct Vec3 {float x,y,z;};
 Vec3 operator-(Vec3 a,Vec3 b){return {a.x-b.x,a.y-b.y,a.z-b.z};}

@@ -978,23 +978,16 @@ static void childrenOutliveTheDevice(){
     again.dev->SetTexture(0,t2);t2->Release();again.checkFlagged();again.dev->Release();CHECK(gDeviceDeletes.load()==deletes+2);checkClean();
 }
 static void eventQueryBatch(){
-    unsigned calls=0,clocks=0;HRESULT hr;
-    hr=pollEventQueryBriefly([]{return D3D_OK;},[&]()->std::uint64_t{++clocks;return 0;},calls);
-    CHECK(hr==D3D_OK&&calls==1&&clocks==0);
-    hr=pollEventQueryBriefly([]{return D3DERR_DEVICELOST;},[&]()->std::uint64_t{++clocks;return 0;},calls);
-    CHECK(hr==D3DERR_DEVICELOST&&calls==1&&clocks==0);
-    unsigned n=0;DWORD result=0;
-    std::uint64_t readyTick=0;
-    hr=pollEventQueryBriefly([&]()->HRESULT{if(++n<7)return S_FALSE;result=123;return D3D_OK;},[&]{readyTick+=2000;return readyTick;},calls);
-    CHECK(hr==D3D_OK&&calls==7&&result==123);
-    n=0;readyTick=0;hr=pollEventQueryBriefly([&]()->HRESULT{return ++n==3?D3DERR_DEVICELOST:S_FALSE;},[&]{readyTick+=2000;return readyTick;},calls);
+    unsigned calls=0,clocks=0;
+    auto now=[&]()->std::uint64_t{++clocks;return 0;};
+    const auto idle=[](std::uint64_t,std::uint64_t){};
+    HRESULT hr=waitEventQuery([]{return D3D_OK;},now,idle,calls);
+    CHECK(hr==D3D_OK&&calls==1&&!clocks);
+    hr=waitEventQuery([]{return D3DERR_DEVICELOST;},now,idle,calls);
+    CHECK(hr==D3DERR_DEVICELOST&&calls==1&&!clocks);
+    unsigned n=0;std::uint64_t tick=0;
+    hr=waitEventQuery([&]()->HRESULT{return ++n==3?D3DERR_DEVICELOST:S_FALSE;},[&]{tick+=5000;return tick;},idle,calls);
     CHECK(hr==D3DERR_DEVICELOST&&calls==3);
-    hr=pollEventQueryBriefly([]{return S_FALSE;},[]()->std::uint64_t{return 0;},calls);
-    CHECK(hr==S_FALSE&&calls==1);    // a stalled clock cannot cause an unbounded spin or a driver-poll storm
-    std::uint64_t pacedTick=0;hr=pollEventQueryBriefly([]{return S_FALSE;},[&]{const auto t=pacedTick;pacedTick+=1000;return t;},calls);
-    CHECK(hr==S_FALSE&&calls==25);   // 50 us span, at least 2 us between driver calls
-    std::uint64_t tick=0;hr=pollEventQueryBriefly([]{return S_FALSE;},[&]{const auto t=tick;tick+=10000;return t;},calls);
-    CHECK(hr==S_FALSE&&calls==5);    // time bound precedes the iteration bound
     // waitEventQuery: the held pumped trip polls at 20, 40, then 50 us and stops at completion or the budget.
     unsigned yields=0;std::vector<std::uint64_t> at;std::uint64_t clock=0;
     hr=waitEventQuery([&]()->HRESULT{at.push_back(clock);return at.size()==5?D3D_OK:S_FALSE;},[&]{clock+=5000;return clock;},[&](std::uint64_t left,std::uint64_t elapsed){CHECK(left&&left<=50000&&elapsed<2000000);++yields;},calls);
@@ -1008,13 +1001,13 @@ static void eventQueryBatch(){
 
     gTrace.clear();gKnobs.holdQueries.store(true);gKnobs.eventPendingFlush.store(7);Rig rig(true);auto& s=rig.core().q.stats;
     IDirect3DQuery9* q=nullptr;CHECK(rig.dev->CreateQuery((D3DQUERYTYPE)8,&q)==D3D_OK);
-    CHECK(q->GetData(nullptr,0,D3::kGetDataFlush)==S_FALSE&&get(s.eventPollBatches)==0&&gKnobs.eventPendingFlush.load()==6);   // unissued: one real call
+    CHECK(q->GetData(nullptr,0,D3::kGetDataFlush)==S_FALSE&&get(s.eventWaitTrips)==0&&gKnobs.eventPendingFlush.load()==6);   // unissued: one real call
     gKnobs.eventPendingFlush.store(7);CHECK(q->Issue(D3::kIssueEnd)==D3D_OK);DWORD data=0;
     const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(3);
     const auto trips=get(s.eventWaitTrips);
     hr=q->GetData(&data,4,D3::kGetDataFlush);
     // Completion needs seven real flushes; ordinary polls between cadence kicks are not flushes.
-    CHECK(hr==D3D_OK&&data==0xABCD0000u&&gKnobs.eventPendingFlush.load()==0&&get(s.eventPollCalls)>=8&&get(s.eventWaitTrips)==trips+1&&get(s.eventRequests)==0);
+    CHECK(hr==D3D_OK&&data==0xABCD0000u&&gKnobs.eventPendingFlush.load()==0&&get(s.eventPollCalls)>=8&&get(s.eventWaitTrips)==trips+1);
     gKnobs.eventFlushResult.store(D3DERR_DEVICELOST);const auto polls=get(s.eventPollCalls);data=456;
     // A new END must not return the previous generation's completed value.
     CHECK(q->Issue(D3::kIssueEnd)==D3D_OK);

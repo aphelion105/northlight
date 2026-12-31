@@ -3,6 +3,16 @@
 #include "actor_mask_spirv.h"
 
 namespace nlvk::actor_shadow_spirv {
+// A split shadow draw used to start gl_DrawID at zero for every record.
+// Only batch shaders that cannot observe the change. Search once per module
+// and keep single draws even when an unrelated word equals BuiltIn DrawIndex.
+inline uint32_t indirectLimit(const actor_spirv::Module& m,uint32_t deviceLimit){
+    if(deviceLimit<=1||!m.entry(0))return 1;
+    constexpr uint32_t DrawIndex=4426;
+    for(size_t i=5;i<m.words;++i)if(m.code[i]==DrawIndex)return 1;
+    return deviceLimit;
+}
+
 // Reproject the final animated clip position only. The original model and
 // fragment inputs, textures, cutouts and animation remain in the stock stages.
 // The appended set contains a matrix for (clip.x, clip.y, clip.w, 1).

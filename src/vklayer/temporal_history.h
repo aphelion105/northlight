@@ -48,6 +48,8 @@ struct TemporalHistory {
         // and fade state. Publish only their index on successful submission.
         unsigned sunSlot=0;
         ShadowHandoff::Pending sunHandoff;
+        // Only a successful submit makes this primary's lamp refreshes reusable.
+        uint64_t lampRevision=0;
         // Only a completed pass in this recording can retain its images
         // across the gap between destroying and recreating world targets.
         uint64_t lastBank=0;

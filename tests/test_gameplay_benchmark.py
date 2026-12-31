@@ -1088,11 +1088,21 @@ class GameplayBenchmarkTests(unittest.TestCase):
                 bench.stage(args, 'ratchet', client, {'runtime': {}})
                 staged = (client / quality).read_text().split()
                 self.assertEqual(('LocalLightLimit=64' in staged, 'GIRays=64' in staged), (lights, gi), family)
+                self.assertEqual([s for s in staged if s.startswith('AttachedLightShadows=')],
+                                 ['AttachedLightShadows=0'] if lights else [], family)
                 if lights:
                     self.assertTrue({'PointShadowFacesPerFrame=6', 'AttachedShadowInner=40', 'ShadowRefreshCpuMs=3'} <= set(staged))
                     self.assertNotIn('ColdLampBounds', (client / quality).read_text())
                 if gi:
                     self.assertTrue({'GIStrength=120', 'GIBounces=3', 'GIDistance=76', 'GIThreads=1'} <= set(staged))
+
+    def test_layer_evidence_uses_packaged_quality_defaults(self):
+        # test_quality_docs checks the packaged defaults against the shared C++ table.
+        template = bench.live.fp.RENDERER / 'windows-package' / 'northlight-quality.ini'
+        defaults = set(template.read_text(encoding='utf-8-sig').splitlines())
+        for key, value in (bench.LAYER_LIGHTS_QUALITY | bench.LAYER_GI_QUALITY).items():
+            with self.subTest(key=key):
+                self.assertTrue(f';{key}={value}' in defaults, f'{key}={value} differs from the Quality preset')
 
     def test_layer_shadow_setup_sets_the_client_shadow_quality_to_zero(self):
         shadows = lambda family, effects=1, case='x64-vklayer': bench.layer_shadows_requested(

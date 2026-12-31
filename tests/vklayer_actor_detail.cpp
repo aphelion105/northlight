@@ -1,5 +1,9 @@
 // Real caster admission and split masks over a fixed set of decoded records.
 #include "actor_selection.h"
+#include "actor_shadow_spirv.h"
+#include "lamp_actor_casters.h"
+#include <cstdlib>
+#include <new>
 #include <atomic>
 #include <cassert>
 #include <cstdio>
@@ -44,6 +48,47 @@ struct ReplayOp {
 };
 struct OpenPass {std::vector<ReplayOp> ops;};
 #include "actor_detail_types.inc"
+#include "actor_detail_faces.inc"
+
+// Count the mask allocations for a known batch length, independently of
+// the deque and the state commands in ActorSelection.
+constexpr size_t SubDraws=257;
+static size_t masksAllocated=0;
+void* operator new(size_t size){
+    if(size==SubDraws)++masksAllocated;
+    if(void* result=std::malloc(size?size:1))return result;
+    throw std::bad_alloc();
+}
+void operator delete(void* p)noexcept{std::free(p);}
+void operator delete(void* p,size_t)noexcept{std::free(p);}
+
+static void checkFaceMasks(){
+    ReplayOp source;
+    std::vector<ActorCommand> commands(128,ActorCommand{&source});
+    std::vector<uint32_t> draws(commands.size(),SubDraws);
+    nlvk::lamp_actors::Casters casters;
+    nlvk::lamp_actors::Lamp lamp;
+    for(size_t i=0;i<commands.size();++i)for(uint32_t sub:{0u,1u,256u}){
+        casters.draws.push_back({i,sub,0,1});
+        lamp.masks.push_back(i==12?(sub==1?2:1):i==70?(sub==1?1:2):0);
+    }
+    masksAllocated=0;
+    LampFaceScratch scratch;
+    for(unsigned n=0;n<48;++n){
+        const auto face=n%3;
+        const auto& selection=lampFaceSelection(scratch,commands,draws,casters,lamp,face);
+        assert(selection.commands.size()==(face==2?0:2));
+        for(size_t n=0;n<selection.commands.size();++n){
+            const auto& command=selection.commands[n];
+            assert(command.split&&command.region==ActorRegion::Detail);
+            const auto& mask=selection.split.at(command.split-1);
+            assert(mask.size()==SubDraws);
+            for(unsigned i=0;i<mask.size();++i)assert(mask[i]==(face!=n?i==1:i==0||i==256));
+        }
+    }
+    std::fprintf(stderr,"LAMP_MASK faces=48 allocated=%zu\n",masksAllocated);
+    assert(masksAllocated==2);
+}
 
 struct CulledDraw {uint32_t indices=3,instances=1,firstIndex=0;int32_t vertexOffset=0;uint32_t firstInstance=0;};
 struct CulledDraws {const ReplayOp::Indirect* call;bool searched=false;std::vector<CulledDraw> draws;};
@@ -224,7 +269,79 @@ bool coversActors([[maybe_unused]] const ActorSelection& selection){
     return output.actorCoverage;
 }
 
+// Run the actual split draw loop with a recording device. The index of
+// each source record stands for its complete, immutable draw parameters.
+struct IndirectTrace {
+    using VkDeviceSize=uint64_t;
+    struct {uint32_t indirectLimit=1;} actorSun;
+    uint64_t base=(uint64_t(1)<<34)+128;
+    unsigned stride=0,calls=0;
+    bool indexed=false;
+    std::vector<unsigned> selected;
+    void record(bool index,unsigned buffer,uint64_t offset,uint32_t count,uint32_t step){
+        assert(index==indexed&&buffer==17&&step==stride&&count);
+        assert(offset>=base&&!((offset-base)%step));
+        ++calls;
+        const auto first=(offset-base)/step;
+        for(unsigned n=0;n<count;++n)selected.push_back(unsigned(first+n));
+    }
+    void CmdDrawIndexedIndirect(VkCommandBuffer,unsigned b,uint64_t off,unsigned n,unsigned step){record(true,b,off,n,step);}
+    void CmdDrawIndirect(VkCommandBuffer,unsigned b,uint64_t off,unsigned n,unsigned step){record(false,b,off,n,step);}
+    void submit(const std::vector<char>* flags,char want,unsigned deviceLimit,unsigned step,bool multiDraw=true){
+        struct Indirect {unsigned args;bool indexed;uint64_t argsOffset;unsigned stride;};
+        const struct {Indirect indirect;} op{{17,indexed,base,step}};
+        actorSun.indirectLimit=deviceLimit;
+        ActorCommand command;
+        command.multiDraw=multiDraw;
+        auto* dev=this;VkCommandBuffer cb{};
+#include "actor_detail_indirect.inc"
+    }
+};
+static void checkIndirectShadows(){
+    // Keep the command vector at its original stride even for state-only operations.
+    constexpr size_t original=4*sizeof(void*)+8;
+    std::fprintf(stderr,"SHADOW_COMMAND bytes=%zu original=%zu\n",sizeof(ActorCommand),original);
+    assert(sizeof(ActorCommand)==original);
+    using nlvk::actor_shadow_spirv::indirectLimit;
+    using namespace nlvk::actor_spirv;
+    std::vector<uint32_t> module={0x07230203,0x10000,0,10,0,(5u<<16)|EntryPoint,0,1,0x6e69616d,0};
+    const auto limit=[&](uint32_t count){return indirectLimit(Module(module.data(),module.size()),count);};
+    assert(limit(0)==1&&limit(1)==1&&limit(4)==4);
+    module.insert(module.end(),{(4u<<16)|Decorate,3,BuiltIn,4426});
+    assert(limit(4)==1);
+    module.pop_back();
+    assert(limit(4)==1);
+    const std::vector<char> mask={0,1,1,0,1,1,1,0,1,1,1,1,0,0};
+    for(bool indexed:{false,true})for(unsigned step:{0u,32u})for(char want:{0,1})for(unsigned limit:{1u,2u,64u}){
+        IndirectTrace trace;
+        trace.stride=step?step:(indexed?20u:16u);trace.indexed=indexed;
+        trace.submit(&mask,want,limit,step);
+        unsigned calls=0,run=0;
+        std::vector<unsigned> expected;
+        for(unsigned i=0;i<mask.size();++i){
+            if(mask[i]!=want){run=0;continue;}
+            if(run++%limit==0)++calls;
+            expected.push_back(i);
+        }
+        assert(trace.selected==expected);
+        if(trace.calls!=calls)std::fprintf(stderr,"SHADOW_RANGES calls=%u expected=%u records=%zu limit=%u\n",trace.calls,calls,expected.size(),limit);
+        assert(trace.calls==calls);
+    }
+    IndirectTrace cube;
+    cube.indexed=true;cube.stride=20;
+    const std::vector<char> full(64,1);
+    for(unsigned face=0;face<48;++face)cube.submit(&full,1,64,20);
+    assert(cube.selected.size()==48*64&&cube.calls==48);
+    std::printf("SHADOW_INDIRECT_PASS calls=%u records=%zu\n",cube.calls,cube.selected.size());
+    IndirectTrace singles;
+    singles.indexed=true;singles.stride=20;
+    singles.submit(&full,1,64,20,false);
+    assert(singles.calls==64&&singles.selected.size()==64);
+}
+
 int main(){
+    checkIndirectShadows();
+    checkFaceMasks();
     namespace A=nlvk::actor_selection;
     constexpr float edge=NorthlightActorShadowMap::Inset-A::DetailRootMargin/NorthlightActorShadowMap::Radius;
     const float enter[16]={1,0,0,0, 0,1,0,0, 0,0,1,0, edge-.001f,0,0,1};

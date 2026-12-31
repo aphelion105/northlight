@@ -136,6 +136,7 @@ void actorShadowPipeline(Device* dev,VkPipeline original,const VkGraphicsPipelin
     VkPipelineShaderStageCreateInfo stages[]{info.pStages[0],info.pStages[1]};
     VkPipelineShaderStageCreateInfo* vertexStage=nullptr;
     VkShaderModule guardedVertex=VK_NULL_HANDLE;
+    bool multiDraw=false;
     for(auto& stage:stages){
         if(stage.pNext||std::strcmp(stage.pName,"main"))return;
         const auto originalClass=dev->moduleClasses.find(stage.module);
@@ -146,6 +147,7 @@ void actorShadowPipeline(Device* dev,VkPipeline original,const VkGraphicsPipelin
         if(module==modules.end())return;
         if(stage.stage==VK_SHADER_STAGE_VERTEX_BIT){
             vertexStage=&stage;
+            if(!grass)multiDraw=originalClass->second.actorMultiDraw;
             const auto guarded=state.guardedVertex.find(stage.module);
             if(guarded!=state.guardedVertex.end())guardedVertex=guarded->second;
         }
@@ -210,7 +212,7 @@ void actorShadowPipeline(Device* dev,VkPipeline original,const VkGraphicsPipelin
             for(uint32_t k=0;k<info.pVertexInputState->vertexAttributeDescriptionCount;++k)locations.push_back(info.pVertexInputState->pVertexAttributeDescriptions[k].location);
             rigid=nlvk::rigidVertexInputs(locations.data(),locations.size());
         }
-        state.variants.emplace(original,nlvk::actor_shadow::Variant{depthPipeline,layout->second,indirect,rigid,unculled,unculledIndirect});
+        state.variants.emplace(original,nlvk::actor_shadow::Variant{depthPipeline,layout->second,indirect,rigid,multiDraw,unculled,unculledIndirect});
     }
     if(grass||!state.mirrorPass)return;
     raster=*info.pRasterizationState;
