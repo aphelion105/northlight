@@ -495,6 +495,28 @@ private:
     uint32_t makePair(uint32_t start, uint32_t count, Vec3& low, Vec3& high);
 };
 
+#if defined(_M_X64)||defined(__x86_64__)
+// Full model references, independent of the triangles retained by the CPU crop.
+struct StaticPlacement {
+    uint64_t uid=0;
+    uint32_t category=0;
+    Vec3 low,high,translation;
+    std::array<float,9> matrix{};
+};
+struct StaticSelection {
+    struct Model {
+        std::string hash,path;
+        uint64_t sourceIdentity=0;
+        std::vector<StaticPlacement> placements;
+    };
+    enum Reason { Empty, Ready, FastDisabled, CaptureFailed } reason=Empty;
+    std::string map;
+    Vec3 low,high;
+    uint64_t revision=0; // Stamped by the worker when it installs the crop.
+    std::vector<Model> models;
+};
+#endif
+
 // Worker-owned incremental local geometry. Immutable placement pieces share
 // transformed geometry between adjacent crops.
 // Fast regions reuse admitted piece BLAS and build a TLAS plus a flat fallback
@@ -523,7 +545,11 @@ public:
                const std::string& map,Vec3 low,Vec3 high,BVH& output,
                std::string& error,const AllocationAdmission& admit={},bool fast=true,
                const SceneSourceProvider& sourceProvider={},const SceneSourceRevision& sourceRevision={},bool chunked=false,const BVH* reuseTexels=nullptr,
-               const SceneInstanceFilter& keep={},const SceneBuildCheck& current={});
+               const SceneInstanceFilter& keep={},const SceneBuildCheck& current={}
+#if defined(_M_X64)||defined(__x86_64__)
+               ,StaticSelection* selection=nullptr
+#endif
+               );
     void reset();
     const Stats& stats() const;
 private:

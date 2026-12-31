@@ -25,6 +25,7 @@ struct Worker {
     NorthlightGI::SceneSourceCache sources;
     NorthlightGI::LocalSceneCache cache{NorthlightGI::LocalSceneCache::Limits{16u*1024u*1024u}};
     NorthlightGI::BVH geometry;
+    NorthlightGI::StaticSelection selection;
     nlvk::ProbeGi::Request geometrySource;
     bool haveGeometry=false;
     uint64_t geometryRevision=0;   // counts the geometries installed, 0 before the first
@@ -60,6 +61,7 @@ bool loadGeometry(Worker& w,const nlvk::ProbeGi::Request& request,std::atomic<bo
             w.haveGeometry=false;
             w.preparedRays=0;
             w.relight.reset();w.visibility.reset();
+            w.selection={};
             w.geometrySource=request;
             w.haveGeometry=true;
         }
@@ -81,12 +83,13 @@ bool loadGeometry(Worker& w,const nlvk::ProbeGi::Request& request,std::atomic<bo
         files.push_back(NorthlightFiles::pathUtf8(path));
     }
     BVH geometry;
+    StaticSelection selection;
     std::string error;
     const auto admit=[&](uint64_t bytes){return !stop.load(std::memory_order_relaxed)&&bytes<=96u*1024u*1024u;};
     const auto revision=[&](const std::string& path){return w.sources.findIdentity(path);};
     NorthlightJobs::GeometrySahScope lanes(request.geometryBuildLanes);
     if(!centre||!w.cache.build(files,NorthlightFiles::pathUtf8(root/"models"),request.map,low,high,geometry,error,admit,
-                               request.fast,w.sources.provider(),revision,false,nullptr,{},current)||
+                               request.fast,w.sources.provider(),revision,false,nullptr,{},current,&selection)||
        !current()||geometry.scene().triangles.empty())return false;
     // A retry can reuse the new geometry even if preparing its lighting throws.
     // Invalidate the old solve before publishing the replacement crop.
@@ -96,6 +99,8 @@ bool loadGeometry(Worker& w,const nlvk::ProbeGi::Request& request,std::atomic<bo
     w.geometrySource=request;
     w.geometry=std::move(geometry);
     ++w.geometryRevision;
+    selection.revision=w.geometryRevision;
+    w.selection=std::move(selection);
     w.haveGeometry=true;
     return true;
 }

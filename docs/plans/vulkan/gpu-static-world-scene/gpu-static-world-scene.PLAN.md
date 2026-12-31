@@ -269,7 +269,7 @@ When a settled decision deviates from or extends this plan, append one line — 
 
 - *Depends on* nothing
 
-- [ ] **1.1 List full model placements beside the CPU crop** — step 1
+- [x] **1.1 List full model placements beside the CPU crop** — step 1
   - *Done when* `test_world_material_texels` passes and CPU output is unchanged
   - *Satisfies* AC-1, AC-2 (part)
   - *Commit* `Expose full static model placements to the Vulkan GI worker`

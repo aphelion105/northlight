@@ -34,6 +34,82 @@ static void checkGrowingScene(){
     s.materials.reserve(1024);s.vertices.reserve(1024);s.sourcePieces.reserve(512);
     assert(s.measureAppendOnly(cursor)==s.retainedBytes());
 }
+static void checkCrop(const std::filesystem::path& root){
+    std::vector<std::string> files;
+    for(unsigned tile:{0u,1u}){
+        files.push_back((root/(std::to_string(tile)+".fg3")).string());
+        FILE* f=fopen(files.back().c_str(),"wb");assert(f);
+        assert(fwrite("FGS3",1,4,f)==4);word(f,3);word(f,2);
+        for(unsigned category:{0u,2u}){
+            // Same UID in two categories. The second tile conflicts with the first.
+            unsigned char key[32]={};key[31]=tile+category+1;assert(fwrite(key,1,32,f)==32);
+            word(f,7);word(f,1);word(f,category);
+            for(float v:{-2.f,-2.f,-2.f,25.f,2.f,2.f,1.f,0.f,0.f,0.f,1.f,0.f,0.f,0.f,1.f,1.f,0.f,0.f})scalar(f,v);
+        }
+        fclose(f);
+    }
+    auto model=std::make_shared<WorldScene>();model->sourceIdentity=42;
+    model->vertices={{{-1,-1,0}},{{1,-1,0}},{{0,1,0}},{{19,-1,0}},{{21,-1,0}},{{20,1,0}}};
+    model->materials.resize(1);model->triangles={{0,1,2,0},{3,4,5,0}};
+    const std::string hash=std::string(63,'0')+"1",path=root.string()+"/"+hash+".fgs";
+    unsigned buildingReads=0;
+    SceneSourceProvider provider=[&](const std::string& name,std::string&,const AllocationAdmission&){
+        if(name!=path){assert(name==root.string()+"/"+std::string(63,'0')+"3.fgs");++buildingReads;}
+        return model;
+    };
+    SceneSourceRevision revision=[&](const std::string&){return model->sourceIdentity;};
+    LocalSceneCache cache;std::string error;
+#if defined(_M_X64)||defined(__x86_64__)
+    StaticSelection selection;
+#endif
+    for(bool fast:{true,true,false}){
+        BVH crop;
+        assert(cache.build(files,root.string(),"map",{-3,-4,-5},{6,7,8},crop,error,{},fast,provider,revision
+#if defined(_M_X64)||defined(__x86_64__)
+                          ,false,nullptr,{},{},&selection
+#endif
+                          ));
+        assert(crop.triangleCount()==2&&crop.scene().vertices.size()==6);
+        assert(crop.trace({1,0,1},{0,0,-1},0,4).hit&&!crop.trace({21,0,1},{0,0,-1},0,4).hit);
+        if(fast)assert(buildingReads==1);
+#if defined(_M_X64)||defined(__x86_64__)
+        if(!fast){
+            assert(selection.models.empty()&&selection.reason==StaticSelection::FastDisabled);
+            continue;
+        }
+        assert(selection.reason==StaticSelection::Ready&&selection.models.size()==2);
+        assert(selection.map=="map"&&selection.low.y==-4&&selection.high.z==8);
+        for(unsigned i=0;i<2;++i){
+            const auto& group=selection.models[i];
+            assert(group.hash==std::string(63,'0')+(i?"3":"1")&&group.path==root.string()+"/"+group.hash+".fgs");
+            assert(group.sourceIdentity==42&&group.placements.size()==1);
+            const auto& p=group.placements.front();
+            assert(p.category==i*2&&p.uid==0x100000007ull&&p.low.x==-2&&p.high.x==25);
+            assert(p.matrix[0]==1&&p.matrix[4]==1&&p.matrix[8]==1&&p.translation.x==1);
+        }
+#endif
+    }
+#if defined(_M_X64)||defined(__x86_64__)
+    BVH result;
+    auto capture=[&](const AllocationAdmission& admit,const SceneSourceProvider& source){
+        return cache.build(files,root.string(),"map",{-3,-4,-5},{6,7,8},result,error,admit,true,source,revision,false,nullptr,{},{},&selection);
+    };
+    assert(capture([](uint64_t bytes){return bytes!=sizeof(StaticPlacement);},provider));
+    assert(selection.reason==StaticSelection::CaptureFailed&&selection.models.empty()&&result.triangleCount()==2);
+    // Reject just the region index (two nodes, one pair and one index per piece).
+    const auto metadata=cache.stats().tlasPieces*(2*40+64+4);assert(metadata);
+    bool denied=false;
+    assert(capture([&](uint64_t bytes){
+        if(!denied&&bytes==metadata){denied=true;return false;}
+        return true;
+    },provider));
+    assert(denied&&cache.stats().legacyFallbacks==1&&result.triangleCount()==2);
+    assert(selection.models.size()==2&&selection.models[0].placements[0].high.x==25);
+    assert(!capture({},{})&&!error.empty());
+    assert(selection.models.empty()&&selection.reason!=StaticSelection::Ready);
+#endif
+}
+
 int main(int argc,char** argv){
     checkGrowingScene();
     assert(argc==2);const std::filesystem::path root=argv[1];
@@ -45,6 +121,7 @@ int main(int argc,char** argv){
         word(f,i);word(f,0);word(f,2);
         for(float v:{-2.f,-2.f,-2.f,2.f,2.f,2.f,1.f,0.f,0.f,0.f,1.f,0.f,0.f,0.f,1.f,0.f,0.f,0.f})scalar(f,v);
     }fclose(f);
+    checkCrop(root);
     auto model=std::make_shared<WorldScene>();
     model->vertices={{{-1,-1,0},{0,0,1},0,0},{{1,-1,0},{0,0,1},1,0},{{0,1,0},{0,0,1},.5f,1}};
     // Two identical lamps and one different image. Ownership and metadata must

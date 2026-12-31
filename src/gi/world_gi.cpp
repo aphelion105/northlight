@@ -472,7 +472,11 @@ bool selectInstances(const std::vector<std::string>& files,Vec3 low,Vec3 high,ui
 
 static bool loadInstances(const std::vector<std::string>& files,const std::string& modelDirectory,
                          Vec3 low,Vec3 high,WorldScene& output,std::string& error,uint32_t categoryMask,const AllocationAdmission& admission,const std::function<bool(Vec3,Vec3)>& instanceFilter,const std::function<bool(Vec3,Vec3)>& terrainChunkFilter,SceneSizeHint* sizeHint,const SceneSourceProvider& sourceProvider,bool terrainChunkProvenance,bool chunkedTerrain,bool spooledTerrain,PointTransmissionBudget* pointBudget,const SceneBuildCheck& current,
-                         const MaterialProjection* project=nullptr){
+                         const MaterialProjection* project=nullptr
+#if defined(_M_X64)||defined(__x86_64__)
+                         ,const InstanceGroups* selected=nullptr,StaticSelection* capture=nullptr
+#endif
+                         ){
     AllocationAdmission bounded;
     if(pointBudget){
         *pointBudget=PointTransmissionBudget{pointBudget->limit};
@@ -485,11 +489,20 @@ static bool loadInstances(const std::vector<std::string>& files,const std::strin
     const auto& admit=pointBudget?bounded:admission;
     error.clear();if(sizeHint)sizeHint->hinted=false;
     if(files.size()>((categoryMask==1&&instanceFilter)?256u:64u)||!finite(low)||!finite(high)||low.x>high.x||low.y>high.y||low.z>high.z){error="Invalid FGS3 region or tile count";return false;}
-    std::map<std::string,std::vector<Instance>> groups;
+    InstanceGroups localGroups;
+#if defined(_M_X64)||defined(__x86_64__)
+    const auto& groups=selected?*selected:localGroups;
+    size_t modelIndex=0;
+#else
+    const auto& groups=localGroups;
+#endif
     WorldScene result;uint64_t textureBytes=0;bool hinted=false;size_t hintV=0,hintT=0;
     try{
         if(spooledTerrain){result.vertices.spool(&admit);result.triangles.spool(&admit);}else if(chunkedTerrain){result.vertices.chunks(&admit);result.triangles.chunks(&admit);}
-        if(!selectInstances(files,low,high,categoryMask,groups,error,instanceFilter,pointBudget,current))return false;
+#if defined(_M_X64)||defined(__x86_64__)
+        if(!selected)
+#endif
+        if(!selectInstances(files,low,high,categoryMask,localGroups,error,instanceFilter,pointBudget,current))return false;
         uint64_t descriptors=0;
         if(pointBudget)for(const auto& group:groups)
             descriptors+=group.second.capacity()*sizeof(Instance)+group.first.capacity()+1+sizeof(group)+4*sizeof(void*);
@@ -516,6 +529,11 @@ static bool loadInstances(const std::vector<std::string>& files,const std::strin
             if(sourceProvider){shared=sourceProvider(path,error,admit);if(!shared&&!error.empty())return false;}
             if(!shared&&!readScene(path.c_str(),loaded,error,admit,false,spooledTerrain&&!sourceProvider)){error="FGS3 model "+group.first+": "+error;return false;}
             const WorldScene& model=shared?*shared:loaded;
+#if defined(_M_X64)||defined(__x86_64__)
+            // A fallback reload may have a newer source revision.
+            if(capture&&capture->reason==StaticSelection::Ready)
+                capture->models[modelIndex++].sourceIdentity=model.sourceIdentity;
+#endif
             // A shared model hash can legally appear as terrain and as another
             // category. Keep terrain, WMO and other metadata distinct;
             // one descriptor must not relabel earlier materials.
@@ -1925,7 +1943,15 @@ public:
     }
 };
 
-bool LocalSceneCache::build(const std::vector<std::string>& files,const std::string& directory,const std::string& map,Vec3 low,Vec3 high,BVH& output,std::string& error,const AllocationAdmission& admit,bool fast,const SceneSourceProvider& sourceProvider,const SceneSourceRevision& sourceRevision,bool chunked,const BVH* reuseTexels,const SceneInstanceFilter& keep,const SceneBuildCheck& current){
+bool LocalSceneCache::build(const std::vector<std::string>& files,const std::string& directory,const std::string& map,Vec3 low,Vec3 high,BVH& output,std::string& error,const AllocationAdmission& admit,bool fast,const SceneSourceProvider& sourceProvider,const SceneSourceRevision& sourceRevision,bool chunked,const BVH* reuseTexels,const SceneInstanceFilter& keep,const SceneBuildCheck& current
+#if defined(_M_X64)||defined(__x86_64__)
+                            ,StaticSelection* selection
+#endif
+                            ){
+#if defined(_M_X64)||defined(__x86_64__)
+    StaticSelection pending;
+    if(selection)*selection={};
+#endif
     const auto begin=CacheClock::now();error.clear();
     if(files.size()>64||!finite(low)||!finite(high)||low.x>high.x||low.y>high.y||low.z>high.z){error="Invalid incremental FGS3 region or tile count";return false;}
     try{
@@ -1938,13 +1964,33 @@ bool LocalSceneCache::build(const std::vector<std::string>& files,const std::str
     auto trimCache=[&](){if(accelerate)return;for(auto it=cache.pieces.begin();it!=cache.pieces.end()&&stats.retainedBytes>cache.limits.retainedBytes;){stats.retainedBytes-=pieceBytes(*it->second)+it->first.capacity()+96;it=cache.pieces.erase(it);}};
 
     struct AccelerationUnavailable {};
+#if defined(_M_X64)||defined(__x86_64__)
+    InstanceGroups retainedGroups;
+#endif
     try {
-        InstanceGroups groups;if(!selectInstances(files,low,high,15,groups,error,{},nullptr,current))return false;
+#if defined(_M_X64)||defined(__x86_64__)
+        InstanceGroups localGroups;
+        auto& groups=selection?retainedGroups:localGroups;
+#else
+        InstanceGroups groups;
+#endif
+        if(!selectInstances(files,low,high,15,groups,error,{},nullptr,current))return false;
         if(keep)for(auto group=groups.begin();group!=groups.end();){
             auto& placed=group->second;
             placed.erase(std::remove_if(placed.begin(),placed.end(),[&](const Instance& i){return !keep(i.category,i.low,i.high);}),placed.end());
             group=placed.empty()?groups.erase(group):std::next(group);
         }
+#if defined(_M_X64)||defined(__x86_64__)
+        if(selection){
+            pending.reason=StaticSelection::FastDisabled;
+            if(fast)try{
+                if(admit&&!admit(groups.size()*sizeof(StaticSelection::Model)))throw std::bad_alloc{};
+                pending.models.reserve(groups.size());
+                pending.map=map;pending.low=low;pending.high=high;
+                pending.reason=StaticSelection::Ready;
+            }catch(...){pending.reason=StaticSelection::CaptureFailed;}
+        }
+#endif
         std::set<std::string> wanted;for(const auto& group:groups)for(const auto& instance:group.second)wanted.insert(pieceKey(group.first,instance));
         // Keep only useful pieces. Published flat snapshots independently own
         // their geometry; cache eviction cannot invalidate a GI solve.
@@ -2002,6 +2048,19 @@ bool LocalSceneCache::build(const std::vector<std::string>& files,const std::str
                 if(!sharedSource&&!readScene(path.c_str(),loaded,error,admit,!geometryNeeded&&!sourceProvider,chunked&&!cache.limits.retainedBytes&&!sourceProvider,SceneTexels::All,packSmallTexels)){error="Incremental FGS3 model "+group.first+": "+error;return false;}
                 sourceIdentity=(sharedSource?*sharedSource:loaded).sourceIdentity;++stats.modelReads;
             }
+#if defined(_M_X64)||defined(__x86_64__)
+            if(pending.reason==StaticSelection::Ready)try{
+                if(admit&&!admit(group.second.size()*sizeof(StaticPlacement)))throw std::bad_alloc{};
+                auto& model=pending.models.emplace_back();
+                model.hash=group.first;model.path=path;model.sourceIdentity=sourceIdentity;
+                model.placements.reserve(group.second.size());
+                for(const auto& i:group.second){
+                    auto& p=model.placements.emplace_back();
+                    p.uid=i.uid;p.category=i.category;p.low=i.low;p.high=i.high;p.translation=i.translation;
+                    std::copy_n(i.matrix,p.matrix.size(),p.matrix.begin());
+                }
+            }catch(...){pending={};pending.reason=StaticSelection::CaptureFailed;}
+#endif
             // Pressure candidates have no retained piece/source cache. Share
             // decoded texels before copying placement materials, so duplicates
             // never raise the allocator's address-space high-water mark.
@@ -2194,14 +2253,24 @@ bool LocalSceneCache::build(const std::vector<std::string>& files,const std::str
             stats.fallbackTriangles=output.fallbackTriangleCount();stats.mandatoryTreeBytes=output.ownBytes()-sizeof(BVH)-output.scene().retainedBytes();stats.tlasBytes=stats.mandatoryTreeBytes-output.order_.capacity()*sizeof(uint32_t)-output.pairs_.capacity()*sizeof(BVH::Pair)-output.opaque_.capacity();stats.compatibilityBytes=output.scene().retainedBytes();stats.sharedLiveBytes=cache.budget->used.load(std::memory_order_relaxed);
         }else if(!output.build(std::move(next),error,fast,admit))return false;
         stats.retainedBytes=cache.budget->used.load(std::memory_order_relaxed);if(!accelerate)stats.retainedBytes=cacheBytes();
-        stats.bvhMs=milliseconds(stamp);stats.peakBytes=std::max(stats.peakBytes,stats.retainedBytes+stats.flatBytes+stats.bvhBytes);stats.totalMs=milliseconds(begin);return true;
+        stats.bvhMs=milliseconds(stamp);stats.peakBytes=std::max(stats.peakBytes,stats.retainedBytes+stats.flatBytes+stats.bvhBytes);stats.totalMs=milliseconds(begin);
     }catch(const AccelerationUnavailable&){
         cache.pieces.clear();cache.chunks.clear();stats.retainedBytes=cache.budget->used.load(std::memory_order_relaxed);stats.sharedLiveBytes=stats.retainedBytes;++stats.legacyFallbacks;
-        WorldScene legacy;error.clear();if(!loadInstancedScenes(files,directory,low,high,legacy,error,15,admit,{}, {},nullptr,sourceProvider,false,false,false,current))return false;
+        WorldScene legacy;error.clear();
+#if defined(_M_X64)||defined(__x86_64__)
+        if(!loadInstances(files,directory,low,high,legacy,error,15,admit,{},{},nullptr,sourceProvider,false,false,false,nullptr,current,nullptr,
+                          selection?&retainedGroups:nullptr,&pending))return false;
+#else
+        if(!loadInstancedScenes(files,directory,low,high,legacy,error,15,admit,{},{},nullptr,sourceProvider,false,false,false,current))return false;
+#endif
         const uint64_t triangles=legacy.triangles.size();const uint64_t tree=triangles*sizeof(uint32_t)+(fast?uint64_t(double(triangles)*TraceSahPairsPerTriangle)*sizeof(BVH::Pair):2*(triangles/2+1)*sizeof(BVH::Node));
         if(!allowed(tree)||(fast&&!allowed(BVH::buildScratchBytes(triangles))))return false;
-        if(!output.build(std::move(legacy),error,fast))return false;stats.retainedBytes=stats.sharedLiveBytes=cache.budget->used.load(std::memory_order_relaxed);stats.compatibilityBytes=output.scene().retainedBytes();stats.totalMs=milliseconds(begin);return true;
+        if(!output.build(std::move(legacy),error,fast))return false;stats.retainedBytes=stats.sharedLiveBytes=cache.budget->used.load(std::memory_order_relaxed);stats.compatibilityBytes=output.scene().retainedBytes();stats.totalMs=milliseconds(begin);
     }catch(...){error="Cannot allocate incremental local world region";return false;}
+#if defined(_M_X64)||defined(__x86_64__)
+    if(selection)*selection=std::move(pending);
+#endif
+    return true;
     }catch(...){error="Cannot allocate incremental local world metadata";return false;}
 }
 
