@@ -49,6 +49,7 @@ struct Ticket {
     std::string reason;
     uint32_t blasBuilds=0,blasReuses=0,instances=0;
     bool topBuilt=false,reused=false;
+    uint64_t requestId=0; // Unique even when the published generation is reused.
     explicit operator bool()const{return pending!=nullptr;}
 };
 

@@ -132,5 +132,9 @@ else:
 
 vk_validation.check_logs(logs)
 (out / 'report.txt').write_text(''.join(report), encoding='utf-8')
-(out / 'validation.json').write_text(json.dumps(dict(pass_=True, dalaran=bool(cache)), indent=2) + '\n', encoding='utf-8')
+validated = len(logs) == len(report)
+evidence = dict(pass_=validated and bool(cache), synchronization_validation=validated, dalaran=bool(cache))
+(out / 'validation.json').write_text(json.dumps(evidence, indent=2) + '\n', encoding='utf-8')
+if not evidence['pass_']:
+    print('Incomplete Group 1 evidence: full acceptance requires synchronization validation and Dalaran peak memory.')
 print('STATIC_SCENE_GPU_PASS: incremental BLAS caching, eviction and TLAS ray-query checks passed')

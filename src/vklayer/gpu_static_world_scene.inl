@@ -121,7 +121,8 @@ template<class D> const char* GpuStaticWorldScene<D>::reserve(Slice& out,Kind ki
 template<class D> const char* GpuStaticWorldScene<D>::upload(const Slice& dst,uint8_t*& ptr){
     auto& copy=pending_->uploads.emplace_back();
     copy.destination=&dst;
-    if(auto reason=reserve(copy.source,Kind::Staging,dst.size,4))return reason;
+    const Bytes alignment=dst.page->kind==Kind::Instances?alignof(static_world::Instance):4;
+    if(auto reason=reserve(copy.source,Kind::Staging,dst.size,alignment))return reason;
     ptr=copy.source.mapped();
     return nullptr;
 }
@@ -352,8 +353,6 @@ std::string GpuStaticWorldScene<D>::populate(Generation& gen,const static_world:
     uint8_t* ptr=nullptr;
     if(auto reason=upload(gen.instances,ptr))return reason;
     std::memset(ptr,0,bytes);
-    auto* dstPlacements=reinterpret_cast<Placement*>(ptr);
-    auto* dstInstances=reinterpret_cast<Instance*>(ptr+placementBytes);
     for(uint32_t i=0;i<count;++i){
         const auto& rec=gen.records[i];
         const auto& m=*rec.model;
@@ -370,8 +369,8 @@ std::string GpuStaticWorldScene<D>::populate(Generation& gen,const static_world:
             return "Invalid static placement lookup";
         Instance inst{};
         if(!instanceDescriptor(rec.transform,i,m.bottom.address,inst))return "Invalid static instance descriptor";
-        dstPlacements[i]=lookup;
-        dstInstances[i]=inst;
+        std::memcpy(ptr+i*sizeof(Placement),&lookup,sizeof(lookup));
+        std::memcpy(ptr+placementBytes+i*sizeof(Instance),&inst,sizeof(inst));
     }
     auto& top=gen.top;
     top.build.geometryCount=1;
@@ -407,7 +406,7 @@ static_world::Ticket GpuStaticWorldScene<D>::prepare(const static_world::Request
             ticket.instances=uint32_t(pending_->records.size());
             ticket.topBuilt=!pending_->reused;
             ticket.reused=pending_->reused;
-            if(pending_->reused)--serial_;
+            ticket.requestId=serial_;
             return ticket;
         }
     }catch(const std::bad_alloc&){
@@ -498,7 +497,7 @@ template<class D> const char* GpuStaticWorldScene<D>::record(VkCommandBuffer com
 }
 
 template<class D> bool GpuStaticWorldScene<D>::complete(const Ticket& ticket,VkResult result,bool publish){
-    if(!pending_||ticket.generation!=pending_->view->generation||ticket.pending!=pending_->view.get()||
+    if(!pending_||ticket.requestId!=serial_||ticket.generation!=pending_->view->generation||ticket.pending!=pending_->view.get()||
        result==VK_TIMEOUT||result==VK_NOT_READY)return false;
     auto& gen=*pending_;
     pending_=nullptr;

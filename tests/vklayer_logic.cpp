@@ -5155,6 +5155,8 @@ static void staticMaterialMeans(){
 }
 
 struct StaticDevice:IndexDevice {
+    static inline VkBuffer instanceBuffer{};
+    static inline VkDeviceSize instanceSource=VK_WHOLE_SIZE;
     static inline VkDeviceSize padding=0;
     static VKAPI_ATTR VkResult VKAPI_CALL CreateBuffer(VkDevice,const VkBufferCreateInfo* info,const VkAllocationCallbacks*,VkBuffer* out){
         CHECK(info->size&&info->usage);
@@ -5170,7 +5172,9 @@ struct StaticDevice:IndexDevice {
                                                          VkDependencyFlags,uint32_t,const VkMemoryBarrier*,
                                                          uint32_t,const VkBufferMemoryBarrier*,
                                                          uint32_t,const VkImageMemoryBarrier*){}
-    static VKAPI_ATTR void VKAPI_CALL copyBuffer(VkCommandBuffer,VkBuffer,VkBuffer,uint32_t,const VkBufferCopy*){}
+    static VKAPI_ATTR void VKAPI_CALL copyBuffer(VkCommandBuffer,VkBuffer,VkBuffer dst,uint32_t count,const VkBufferCopy* regions){
+        if(dst==instanceBuffer&&count==1)instanceSource=regions[0].srcOffset;
+    }
     static VKAPI_ATTR VkResult VKAPI_CALL flushRanges(VkDevice,uint32_t,const VkMappedMemoryRange*){return VK_SUCCESS;}
     static VKAPI_ATTR void VKAPI_CALL buildLevels(VkCommandBuffer,uint32_t,const VkAccelerationStructureBuildGeometryInfoKHR*,
                                                   const VkAccelerationStructureBuildRangeInfoKHR* const*){}
@@ -5257,7 +5261,11 @@ static void staticWorldStorage(){
     CHECK(first&&!scene.acquire()&&dev.levels==2&&budget.used<=budget.cap);
     if(!first){std::printf("%s\n",first.reason.c_str());return;}
     CHECK(first.pending->placements.range==64&&first.pending->geometry[0].range);
+    // The two-triangle model stages 164 bytes, leaving the next offset four bytes short of alignment.
+    StaticDevice::instanceBuffer=first.pending->placements.buffer;
+    StaticDevice::instanceSource=VK_WHOLE_SIZE;
     CHECK(!scene.record(cb)&&!scene.complete(first,VK_TIMEOUT)&&!scene.acquire());
+    CHECK(StaticDevice::instanceSource%alignof(sw::Instance)==0);
     CHECK(!scene.drain()&&dev.levels==2);
     CHECK(scene.complete(first,VK_SUCCESS));
     auto held=scene.acquire(first.generation);
@@ -5555,6 +5563,7 @@ static void staticWorldIncremental(){
     auto tReuse=scene.prepare(req);
     CHECK(tReuse&&tReuse.reused&&tReuse.generation==t1.generation&&tReuse.blasBuilds==0&&tReuse.blasReuses==2&&!tReuse.topBuilt);
     CHECK(!scene.record(cb)&&mock.copies.empty()&&mock.builds.empty()&&mock.barriers.empty()&&mock.flushes.empty());
+    CHECK(!scene.complete(t1,VK_SUCCESS));
     CHECK(scene.complete(tReuse,VK_SUCCESS)&&reads==readsBeforeReuse);
 
     // Changed transform on repeated model + new cutout-only model, completed as superseded (publish=false):
