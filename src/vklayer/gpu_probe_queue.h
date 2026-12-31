@@ -240,6 +240,11 @@ public:
                 return false;
             }
         }
+        if(req.inputs.empty()||req.keys.size()!=req.inputs.size()){
+            failBuild();
+            reason="Invalid GPU probe batch request";
+            return false;
+        }
         acceptedCount=dispatch_->prepare(req.shaderCode,req.shaderBytes,*req.lighting,req.inputs,
                                          req.rays,req.angular,req.pipelineCache);
         if(!acceptedCount){
@@ -290,8 +295,10 @@ public:
         ticket_.requestSerial=++requestSerial_;
         ticket_.pass=req.pass;
         ticket_.epochs=req.epochs;
-        ticket_.inputs.assign(req.inputs.begin(),req.inputs.begin()+acceptedCount);
-        ticket_.keys.assign(req.keys.begin(),req.keys.begin()+acceptedCount);
+        req.inputs.resize(acceptedCount);
+        req.keys.resize(acceptedCount);
+        ticket_.inputs=std::move(req.inputs);
+        ticket_.keys=std::move(req.keys);
         ticket_.rays=req.rays;
         ticket_.reach=req.reach;
         ticket_.angular=req.angular;

@@ -96,7 +96,7 @@
     "source_sky_sh": "max RGB channel Euclidean (L2) norm across 4 L1 SH coefficients (unit sky response)",
     "source_secondary_sh": "max RGB channel Euclidean (L2) norm across 4 L1 SH coefficients (unit secondary response)",
     "relit_sh": "max RGB channel Euclidean (L2) norm across 4 L1 SH coefficients (linear relit irradiance)",
-    "aurora_sector_sh": "max over 16 aurora sectors of max RGB channel L2 norm across 4 L1 SH coefficients",
+    "aurora_sector_sh": "max over 32 aurora sectors of max RGB channel L2 norm across 4 L1 SH coefficients",
     "moment1_norm": "max over 6 signed axes of |GPU mean - CPU mean| / maxDistance (dimensionless)",
     "moment2_norm": "max over 6 signed axes of |GPU meanSquare - CPU meanSquare| / maxDistance^2 (dimensionless)"
   },

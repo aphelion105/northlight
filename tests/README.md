@@ -415,7 +415,7 @@ and reports batch timings.
 [test_vklayer_probe_solve_gpu.py](test_vklayer_probe_solve_gpu.py) solves whole probes on a standalone
 Vulkan device. It requires the world cache and synchronization validation. It checks exact probe keys,
 counts, unambiguous validity, CPU transport counters and peak scene plus solver allocations.
-Numerical lighting and moment comparisons await frozen calibration limits.
+It also enforces frozen lighting and moment tolerances from `tests/probe_gi_tolerances.json` across held-out scenes.
 
 [test_vklayer_static_scene_gpu.py](test_vklayer_static_scene_gpu.py) exercises `GpuStaticWorldScene` on a standalone
 ray-query device: incremental BLAS caching across tile edges, eviction under a tight cap, and Dalaran peak memory.
