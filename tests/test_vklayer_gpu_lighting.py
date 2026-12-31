@@ -1190,7 +1190,10 @@ if not os.environ.get(vk_validation.KNOB):   # validation reports the feature th
              test_env={'NORTHLIGHT_TEST_PROBE_RETRY_MS': '30', 'NORTHLIGHT_TEST_EXTRA_FRAME_SLEEP_MS': '15'},
              **dict(lamp_options, directory=no_cache_layer))),
     # The actor scene passes its own Vulkan 1.2 features, so the layer has to extend a copy of them.
-    *[(3, dict(probe_gi=1, test_env={'NORTHLIGHT_VKLAYER_GI_RAY_QUERY': '1', 'NORTHLIGHT_TEST_RAY_QUERY': fixture}, **options))
+    *[(3, dict(probe_gi=1,
+               test_env={'NORTHLIGHT_VKLAYER_GI_RAY_QUERY': '1', 'NORTHLIGHT_TEST_RAY_QUERY': fixture,
+                         'NORTHLIGHT_VKLAYER_GI_MEASURE': '1', 'NORTHLIGHT_TEST_WAIT_LOG': 'complete lighting after'},
+               **dict(options, extra_frames=max(options.get('extra_frames', 0), 120))))
       for fixture in ray_query_fixtures for options in (probe_options, dict(dyn_options, gi_dynamic_probes=1))],
 ])
 
@@ -1229,15 +1232,23 @@ for fixture, static_run, actor_run in zip(ray_query_fixtures, ray_query_runs[::2
     assert reasons[0] == reasons[1] and len(reasons[0]) == 1, (fixture, reasons)
     ray_query_reasons[fixture] = reasons[0][0].strip()
     assert all('LOCALPROBEGI active map=Kalimdor' in log for _, log in (static_run, actor_run)), fixture
-    assert static_run[0] == lit, f'ray query case "{fixture}" changed probe GI'
-    # One triangle index per geometry, and only on a device that can use it.
+    gpu_active = ray_query_reasons[fixture] == 'available' and fixture != 'no-budget'
+    if gpu_active:
+        worst = max(abs(p[i] - q[i]) for row, other in zip(static_run[0], lit) for p, q in zip(row, other) for i in range(3))
+        assert worst <= 1, f'ray query case "{fixture}" differed from CPU probe GI by {worst}'
+    else:
+        assert static_run[0] == lit, f'ray query fallback case "{fixture}" changed probe GI'
+    # One GPU static scene per geometry revision, and only on a device that can use it.
     for _, log in (static_run, actor_run):
-        indexes = re.findall(r'GIRAYINDEX revision=(\d+) (prepared|on the CPU: over the memory budget)', log)
+        indexes = re.findall(r'GIRAYINDEX revision=(\d+) (prepared|on the CPU: Static slice exceeds memory budget)', log)
         assert log.count('GIRAYINDEX') == len(indexes) == (reasons[0][0].strip() == 'available'), (fixture, log[-1500:])
-        assert indexes in ([], [('1', 'on the CPU: over the memory budget' if fixture == 'no-budget' else 'prepared')]), (fixture, indexes)
-        # Probes are offered to the GPU only with an index.
-        batches = re.findall(r'GIRAYBATCH pass=\d+ offered=[1-9]\d* probes=[1-9]\d* supplied=\d+ ', log)
+        assert indexes in ([], [('1', 'on the CPU: Static slice exceeds memory budget' if fixture == 'no-budget' else 'prepared')]), (fixture, indexes)
+        # Probes are offered to the GPU only with a prepared scene, and actual GPU solves complete.
+        batches = re.findall(r'GIRAYBATCH pass=\d+ offered=[1-9]\d* probes=[1-9]\d* supplied=[1-9]\d* ', log)
         assert log.count('GIRAYBATCH') == len(batches) and bool(batches) == (('1', 'prepared') in indexes), (fixture, log[-1500:])
+        if ('1', 'prepared') in indexes:
+            ended = re.search(r'GIRAYTRACE ended builds=([1-9]\d*) submitted=([1-9]\d*) answered=([1-9]\d*)', log)
+            assert ended, (fixture, log[-1500:])
         assert 'GIRAYTRACE off' not in log, (fixture, log[-1500:])
 if ray_query_reasons[''] == 'available':
     assert ray_query_reasons['unsupported'] == 'off: no rayQuery feature', ray_query_reasons

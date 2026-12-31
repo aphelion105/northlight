@@ -182,6 +182,10 @@ public:
         return ticket.pending&&recordView(cmd,*ticket.pending);
     }
     void submitted(VkFence completion){fence=completion;}
+    void discard(){
+        if(fence)return;
+        releaseBuffers();
+    }
     bool decode(std::vector<gpu_probe::Answer>& answers){
         if(!recorded||!fence||dev.WaitForFences(dev.handle,1,&fence,VK_TRUE,0)!=VK_SUCCESS)return false;
         fence={};

@@ -303,7 +303,7 @@ When a settled decision deviates from or extends this plan, append one line — 
   - *Done when* `test_probe_relight_cache` and `test_vklayer_logic` pass
   - *Satisfies* AC-3, AC-4 (part)
   - *Commit* `Admit GPU-solved probes to the relight cache`
-- [ ] **2.4 Switch the worker and device to GPU batches** — step 9
+- [x] **2.4 Switch the worker and device to GPU batches** — step 9
   - *Done when* `test_vklayer_probe_worker` and `test_vklayer_gpu_lighting` pass and real GPU solves are logged
   - *Satisfies* AC-1, AC-3, AC-4, AC-5, AC-7 (part)
   - *Commit* `Switch Vulkan probe GI to whole-probe GPU batches`

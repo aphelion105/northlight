@@ -75,9 +75,9 @@ def check_ray_query_gi(run_parallel):
             assert builds == prepared, (name, ended[0], 'an index was built again')
     for name in ('gpu', 'submit2', 'empty-index'):
         log = logs[name]
-        # The same probe from the hits the solver used, through the upload, to a later frame that draws from it.
-        lit = re.search(r'GIRAYLIT pass=(\d+) probe=\S+ gpuHits=([1-9]\d*) uploaded=(\d+) drawn=(\d+)', log)
-        assert lit, (name, 'no GPU hit reached a frame', log[-2000:])
+        # The same probe from the GPU solve, through the upload, to a later frame that draws from it.
+        lit = re.search(r'GIRAYLIT pass=(\d+) probe=\S+ gpuRays=([1-9]\d*) uploaded=(\d+) drawn=(\d+)', log)
+        assert lit, (name, 'no GPU probe reached a frame', log[-2000:])
         assert int(lit[3]) <= int(lit[4]), lit[0]
         batch = re.search(rf'GIRAYBATCH pass={lit[1]} offered=\d+ probes=\d+ supplied=([1-9]\d*) ', log)
         assert batch, (name, lit[0], log[-2000:])
@@ -86,7 +86,7 @@ def check_ray_query_gi(run_parallel):
     ended = [tuple(map(int, counts)) for counts in re.findall(r'GIRAYTRACE ended builds=(\d+) submitted=(\d+) answered=(\d+)', log)]
     assert 'GIRAYTRACE off' not in log and log.count('GIRAYQUERY available') == 2, log[-2000:]
     assert len(ended) == 2 and all(builds and submitted > 1 and answered for builds, submitted, answered in ended), (ended, log[-2000:])
-    assert len(re.findall(r'GIRAYLIT pass=\d+ probe=\S+ gpuHits=[1-9]', log)) == 2, ('a device never drew from a GPU hit', log[-2000:])
+    assert len(re.findall(r'GIRAYLIT pass=\d+ probe=\S+ gpuRays=[1-9]', log)) == 2, ('a device never drew from a GPU probe', log[-2000:])
     print(f'recreated: {ended}')
     assert 'cancelled' in logs['moving'], logs['moving'][-2000:]
     cpu = runs['cpu'][0]

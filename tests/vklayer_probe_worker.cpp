@@ -3,8 +3,7 @@
 #include <bitset>
 #include "frame_pacing.h"
 #include "probe_gi_state.h"
-#include "probe_index.h"
-#include "probe_batch.h"
+#include "ray_query_device.h"
 #include "regional_fog.h"
 #include <cassert>
 #include <cstdio>
@@ -27,8 +26,6 @@ struct Device {
     PFN_vkDestroyBuffer DestroyBuffer=nullptr;
     PFN_vkFreeMemory FreeMemory=nullptr;
     nlvk::RayQueryDevice rayQuery;
-    struct {bool off()const{return false;}} probeTracer;
-    nlvk::ProbeBatchMailbox<nlvk::ProbeIndex<Device>> probeBatches;
     GI probeGi;
 };
 bool failLight=false;

@@ -486,6 +486,11 @@ template<class D> const char* GpuStaticWorldScene<D>::record(VkCommandBuffer com
 
     pending_->top.build.scratchData.deviceAddress=scratchAddress_;
     VkAccelerationStructureBuildRangeInfoKHR topRange{pending_->top.counts[0],0,0,0};
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+    // Every ray misses, so the picture shows whether the GPU's answers reach it.
+    if(const char* fixture=getenv("NORTHLIGHT_TEST_RAY_QUERY");fixture&&!std::strcmp(fixture,"empty-index"))
+        topRange.primitiveCount=0;
+#endif
     const VkAccelerationStructureBuildRangeInfoKHR* pTopRange=&topRange;
     ray.CmdBuildAccelerationStructuresKHR(commandBuffer,1,&pending_->top.build,&pTopRange);
 

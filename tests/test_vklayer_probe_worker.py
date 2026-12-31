@@ -15,10 +15,10 @@ out = fp.output_dir()
 vk = fp.SRC / 'vklayer'
 source = (vk / 'probe_gi.inl').read_text(encoding='utf-8')
 worker = source[:source.index('void run(Device*')]
-# Without ray queries the solver never prepares a GPU index, so its Vulkan half is not needed.
-start = worker.index('void updateIndex(Worker& w){')
-worker = worker[:start] + 'void updateIndex(Worker&){std::abort();}' + worker[worker.index('\n}\n', start) + 2:]
-worker = worker.replace('#include "probe_first_hit_comp.h"\n', '')
+# Without ray queries the solver never prepares a GPU scene, so its Vulkan half is not needed.
+start = worker.index('template<class Superseded,class Publish>\nvoid dispatchGpuBatch(')
+worker = worker[:start] + 'template<class... Args> void dispatchGpuBatch(Args&&...){}' + worker[worker.index('\n}\n', start) + 2:]
+worker = worker.replace('#include "gpu_probe_solve_comp.h"\n', '')
 worker = worker.replace('    Lighting light;', '    failLightAllocation();\n    Lighting light;')
 worker = worker.replace('    nlvk::ProbeGi::Atlas fallback;', '    CheckedFallback fallback;')
 worker = worker.replace('std::make_shared<BVH>()', 'actorAllocation()')

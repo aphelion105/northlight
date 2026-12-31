@@ -227,7 +227,9 @@
 #include "../world/screen_neutral.h"
 #include "receiver_marks_state.h"
 #include "probe_gi_state.h"
-#include "probe_tracer.h"
+#include "gpu_static_world_scene.h"
+#include "gpu_static_world_scene.inl"
+#include "gpu_probe_queue.h"
 #include "native_shadow_state.h"
 #include "../world/native_shadow_x64.h"
 #include "static_sun_cascades.h"
@@ -637,8 +639,9 @@ struct Device {
     std::atomic<int> localLightsLogKey{-1};
     nlvk::CatalogueLamps catalogueLamps;
     nlvk::PointShadowCubes pointCubes;
-    nlvk::ProbeBatchMailbox<nlvk::ProbeIndex<Device>> probeBatches;   // both before probeGi, whose solver thread uses them
-    nlvk::ProbeTracer<Device> probeTracer;
+    uint64_t deviceGeneration=0;
+    std::unique_ptr<nlvk::GpuStaticWorldScene<Device>> staticScene;   // before probeGi, whose solver thread uses them
+    nlvk::GpuProbeQueue<Device> probeQueue;
     nlvk::ProbeGi probeGi;
     bool staticSunFormat=false;
     std::mutex wakeLock;
@@ -1303,6 +1306,8 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical,const VkDe
     if(raySupport.requested||NorthlightDiagnostics::enabled())
         logf("GIRAYQUERY %s%s%s",dev->rayQuery.ready?"available":"off: ",made.enabled&&rayRefusal?"missing ":"",rayRefusal?rayRefusal:"");
     inst->GetPhysicalDeviceMemoryProperties(physical,&dev->memory);
+    dev->deviceGeneration=deviceEpoch.load(std::memory_order_relaxed)+1;
+    dev->staticScene=std::make_unique<nlvk::GpuStaticWorldScene<Device>>(*dev);
     {std::lock_guard<std::mutex> g(dispatchLock);devices[key(*out)]=dev;}
     deviceEpoch.fetch_add(1,std::memory_order_release);
     initShadowHandoff(dev);
@@ -1442,14 +1447,14 @@ VKAPI_ATTR void VKAPI_CALL GetDeviceQueue(VkDevice device,uint32_t family,uint32
     Device* dev=deviceOf(device);
     dev->GetDeviceQueue(device,family,index,queue);
     overlayQueue(dev,*queue,family);
-    dev->probeTracer.addQueue(dev,*queue,family);
+    dev->probeQueue.addQueue(dev,*queue,family);
     logf("QUEUE %llx family=%u index=%u",hid(*queue),family,index);
 }
 VKAPI_ATTR void VKAPI_CALL GetDeviceQueue2(VkDevice device,const VkDeviceQueueInfo2* info,VkQueue* queue){
     Device* dev=deviceOf(device);
     dev->GetDeviceQueue2(device,info,queue);
     overlayQueue(dev,*queue,info->queueFamilyIndex);
-    if(!info->flags)dev->probeTracer.addQueue(dev,*queue,info->queueFamilyIndex);
+    if(!info->flags)dev->probeQueue.addQueue(dev,*queue,info->queueFamilyIndex);
     logf("QUEUE %llx family=%u index=%u (2)",hid(*queue),info->queueFamilyIndex,info->queueIndex);
 }
 
@@ -8201,7 +8206,7 @@ VKAPI_ATTR VkResult VKAPI_CALL QueueSubmit(VkQueue queue,uint32_t count,const Vk
         tideglassRipplesOnSubmit(dev,hasCommand,result);
         tideglassSkyOnSubmit(dev,hasCommand,result);
         probeAtlasOnSubmit(dev,hasCommand,result);
-        probeTracerOnSubmit(dev,queue,result);
+        probeQueueOnSubmit(dev,queue,result);
         return result;
     };
     return blobSubmit(dev,count,submits,[&]{
@@ -8243,7 +8248,7 @@ VkResult submit2(PFN_vkQueueSubmit2 next,VkQueue queue,uint32_t count,const VkSu
         tideglassRipplesOnSubmit(dev,hasCommand,result);
         tideglassSkyOnSubmit(dev,hasCommand,result);
         probeAtlasOnSubmit(dev,hasCommand,result);
-        probeTracerOnSubmit(dev,queue,result);
+        probeQueueOnSubmit(dev,queue,result);
         return result;
     };
     return blobSubmit(dev,count,submits,[&]{
