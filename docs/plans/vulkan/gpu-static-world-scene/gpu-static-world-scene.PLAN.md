@@ -281,7 +281,7 @@ When a settled decision deviates from or extends this plan, append one line — 
   - *Done when* `test_vklayer_logic` passes the cap, overflow, fragmentation and delayed-release cases
   - *Satisfies* AC-1, AC-2, AC-7 (part)
   - *Commit* `Add bounded GPU storage for the Vulkan static world scene`
-- [ ] **1.4 Build models incrementally and prove it on the GPU** — steps 4–5
+- [x] **1.4 Build models incrementally and prove it on the GPU** — steps 4–5
   - *Done when* `test_vklayer_static_scene_gpu` passes alone with zero validation messages and Dalaran peak memory is under the cap
   - *Satisfies* AC-1, AC-2, AC-7 (part)
   - *Commit* `Build the Vulkan static world scene incrementally`

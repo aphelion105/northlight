@@ -74,7 +74,7 @@ template<class D> const char* Page<D>::allocate(){
 
 namespace nlvk {
 template<class D> void GpuStaticWorldScene<D>::collect(){
-    generations_.remove_if([&](const auto& g){return &g!=pending_&&g.view.use_count()==1;});
+    generations_.remove_if([&](const auto& g){return &g!=pending_&&(g.reused||g.view.use_count()==1);});
     cache_.remove_if([](const auto& m){return !m->ready&&m.use_count()==1;});
     pages_.remove_if([](const auto& p){return p.use_count()==1;});
 }
@@ -157,6 +157,7 @@ template<class D> const char* GpuStaticWorldScene<D>::reserveIndex(Index& index,
     sizes.sType=VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR;
     ray.GetAccelerationStructureBuildSizesKHR(dev_.handle,VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR,&build,index.counts,&sizes);
     if(!sizes.accelerationStructureSize)return "Invalid static index size";
+    index.scratch=sizes.buildScratchSize;
     pending_->scratch=std::max(pending_->scratch,sizes.buildScratchSize);
     if(auto reason=reserve(index.storage,Kind::Index,sizes.accelerationStructureSize,256))return reason;
     VkAccelerationStructureCreateInfoKHR create{};
@@ -182,6 +183,7 @@ template<class D> const char* GpuStaticWorldScene<D>::storeModel(Model& model,co
     model.key=packed.key;
     model.vertices=uint32_t(packed.vertices.size());
     model.triangles=uint32_t(packed.triangles.size());
+    model.materials=uint32_t(packed.materials.size());
     model.solid=packed.solidCount;
     // packModel bounds all three counts to uint32. Align bases to whole
     // records including the separate, tightly packed uint32 index triples.
@@ -239,38 +241,108 @@ std::string GpuStaticWorldScene<D>::populate(Generation& gen,const static_world:
     auto& view=*gen.view;
     view.map=r.map;view.bounds=r.bounds;view.revision=r.revision;
     view.complete=r.complete;view.generation=serial_;
+
+    // Deduplicate placements by (category, UID) and validate transforms before touching GPU state.
+    struct PendingPlacement {
+        size_t modelIndex=0;
+        uint32_t category=0;
+        uint64_t uid=0;
+        VkTransformMatrixKHR transform{};
+    };
+    std::set<std::pair<uint32_t,uint64_t>> seenIdentities;
+    std::vector<PendingPlacement> placements;
+    std::vector<uint8_t> modelUsed(r.selection.models.size(),0);
+    for(size_t mi=0;mi<r.selection.models.size();++mi){
+        const auto& input=r.selection.models[mi];
+        for(const auto& p:input.placements){
+            if(p.category>3)return "Invalid static placement category";
+            if(!seenIdentities.emplace(p.category,p.uid).second)continue;
+            VkTransformMatrixKHR xf{};
+            if(!instanceTransform(p.matrix,p.translation,xf))return "Singular or nonfinite static transform";
+            if(placements.size()>=(1u<<24))return "Invalid static placement count";
+            if(placements.size()>=ray.maxInstance)return "Static instance count exceeds device limit";
+            placements.push_back({mi,p.category,p.uid,xf});
+            modelUsed[mi]=1;
+        }
+    }
+    if(placements.empty())return "Invalid static scene selection";
+    const uint32_t count=uint32_t(placements.size());
+
     // Pin every cache hit before allocating for any miss. An early miss
     // must never evict a later hit from the same selection.
-    uint32_t count=0;
-    for(const auto& input:r.selection.models){
-        if(input.placements.empty()||input.placements.size()>(1u<<24)-count)return "Invalid static placement count";
-        count+=uint32_t(input.placements.size());
-        if(count>ray.maxInstance)return "Static instance count exceeds device limit";
-        ModelKey key{};
-        if(!resolveKey(input,r.sources,key))return "Invalid static source revision";
-        auto& slot=gen.models.emplace_back();
-        for(auto& m:cache_)if(m->key==key){slot=m;break;}
+    std::vector<std::shared_ptr<Model>> slots(r.selection.models.size());
+    std::vector<ModelKey> resolvedKeys(r.selection.models.size());
+    for(size_t i=0;i<r.selection.models.size();++i){
+        if(!modelUsed[i])continue;
+        if(!resolveKey(r.selection.models[i],r.sources,resolvedKeys[i]))return "Invalid static source revision";
+        for(auto& m:cache_)if(m->key==resolvedKeys[i]){slots[i]=m;break;}
     }
-    for(size_t i=0;i<gen.models.size();++i){
-        auto& slot=gen.models[i];
-        if(slot)continue;
+    for(size_t i=0;i<r.selection.models.size();++i){
+        if(!modelUsed[i]||slots[i])continue;
+        // Coalesce identical model keys appearing multiple times in the same selection.
+        for(auto& m:cache_)if(m->key==resolvedKeys[i]){slots[i]=m;break;}
+        if(slots[i])continue;
         PackedModel packed{};
         std::string error;
         if(!packModel(r.selection.models[i],r.sources,packed,error))
             return error.empty()?"Static model packing failed":error;
-        for(auto& m:cache_)if(m->key==packed.key){slot=m;break;}
-        if(slot)continue;
-        slot=std::make_shared<Model>();
-        if(auto reason=storeModel(*slot,packed))return reason;
-        cache_.push_back(slot);
+        for(auto& m:cache_)if(m->key==packed.key){slots[i]=m;break;}
+        if(slots[i])continue;
+        slots[i]=std::make_shared<Model>();
+        if(auto reason=storeModel(*slots[i],packed))return reason;
+        cache_.push_back(slots[i]);
+    }
+
+    // Deduplicate gen.models and build exact placement records.
+    for(auto& s:slots){
+        if(!s)continue;
+        bool present=false;
+        for(const auto& existing:gen.models)if(existing.get()==s.get()){present=true;break;}
+        if(!present)gen.models.push_back(s);
+    }
+    gen.records.reserve(count);
+    for(const auto& p:placements)gen.records.push_back({slots[p.modelIndex],p.category,p.uid,p.transform});
+
+    // Reuse an unchanged published scene with zero allocations or GPU builds.
+    Lease current;
+    {
+        std::lock_guard lock(mutex_);
+        current=published_;
+    }
+    if(current&&current->map==r.map&&current->bounds.low==r.bounds.low&&current->bounds.high==r.bounds.high&&
+       current->revision==r.revision&&current->complete==r.complete){
+        for(const auto& g:generations_){
+            if(&g==&gen||g.reused||g.view!=current||g.records.size()!=gen.records.size())continue;
+            bool same=true;
+            for(size_t i=0;i<gen.records.size();++i){
+                const auto& a=g.records[i];
+                const auto& b=gen.records[i];
+                if(a.model.get()!=b.model.get()||!b.model->ready||a.category!=b.category||a.uid!=b.uid||
+                   std::memcmp(&a.transform,&b.transform,sizeof(VkTransformMatrixKHR))!=0){
+                    same=false;break;
+                }
+            }
+            if(same){
+                gen.reused=true;
+                gen.view=g.view;
+                return {};
+            }
+        }
     }
 
     unsigned pages=0;
     for(auto& m:gen.models){
+        if(!m->ready){
+            gen.builds.push_back(m.get());
+            gen.scratch=std::max(gen.scratch,m->bottom.scratch);
+        }
         auto& p=*m->data.page;
         unsigned i=0;
         while(i<pages&&view.geometry[i].buffer!=p.buffer)++i;
-        if(i==pages)view.geometry[pages++]={p.buffer,0,p.size};
+        if(i==pages){
+            if(pages>=GeometryPages)return "Static geometry page limit reached";
+            view.geometry[pages++]={p.buffer,0,p.size};
+        }
     }
     const Bytes placementBytes=Bytes(count)*sizeof(Placement);
     const Bytes bytes=placementBytes+Bytes(count)*sizeof(Instance);
@@ -280,6 +352,27 @@ std::string GpuStaticWorldScene<D>::populate(Generation& gen,const static_world:
     uint8_t* ptr=nullptr;
     if(auto reason=upload(gen.instances,ptr))return reason;
     std::memset(ptr,0,bytes);
+    auto* dstPlacements=reinterpret_cast<Placement*>(ptr);
+    auto* dstInstances=reinterpret_cast<Instance*>(ptr+placementBytes);
+    for(uint32_t i=0;i<count;++i){
+        const auto& rec=gen.records[i];
+        const auto& m=*rec.model;
+        unsigned pageIndex=0;
+        while(pageIndex<pages&&view.geometry[pageIndex].buffer!=m.data.page->buffer)++pageIndex;
+        if(pageIndex>=pages)return "Missing static geometry page";
+        const Bytes vBase=m.data.offset/sizeof(Vertex);
+        const Bytes mBase=(m.data.offset+m.materialOffset)/sizeof(Material);
+        const Bytes tBase=(m.data.offset+m.indexOffset)/12;
+        if(vBase>UINT32_MAX||mBase>UINT32_MAX||tBase>UINT32_MAX)return "Static placement base overflow";
+        Placement lookup{};
+        if(!placementLookup(m.vertices,m.triangles,m.solid,m.materials,rec.category,
+                            uint32_t(vBase),uint32_t(tBase),uint32_t(mBase),lookup,pageIndex))
+            return "Invalid static placement lookup";
+        Instance inst{};
+        if(!instanceDescriptor(rec.transform,i,m.bottom.address,inst))return "Invalid static instance descriptor";
+        dstPlacements[i]=lookup;
+        dstInstances[i]=inst;
+    }
     auto& top=gen.top;
     top.build.geometryCount=1;
     top.counts[0]=count;
@@ -299,42 +392,132 @@ static_world::Ticket GpuStaticWorldScene<D>::prepare(const static_world::Request
     if(pending_)return {0,nullptr,"Static build already pending"};
     if(serial_==UINT64_MAX)return {0,nullptr,"Static generation exhausted"};
     collect();
-    ++serial_;
+    const uint64_t nextSerial=serial_+1;
+    serial_=nextSerial;
     std::string reason;
     try{
         pending_=&generations_.emplace_back();
         reason=populate(*pending_,request);
-        if(reason.empty())return {serial_,pending_->view.get(),{}};
+        if(reason.empty()){
+            static_world::Ticket ticket{};
+            ticket.generation=pending_->view->generation;
+            ticket.pending=pending_->view.get();
+            ticket.blasBuilds=uint32_t(pending_->builds.size());
+            ticket.blasReuses=uint32_t(pending_->models.size()-pending_->builds.size());
+            ticket.instances=uint32_t(pending_->records.size());
+            ticket.topBuilt=!pending_->reused;
+            ticket.reused=pending_->reused;
+            if(pending_->reused)--serial_;
+            return ticket;
+        }
     }catch(const std::bad_alloc&){
         pending_=nullptr;
+        --serial_;
         collect();
         return {0,nullptr,"Out of memory"};
     }
     pending_=nullptr;
+    --serial_;
     collect();
     return {0,nullptr,std::move(reason)};
 }
 
-// Command emission belongs to the incremental builder. Reservations alone
-// are never usable as a built acceleration structure.
-template<class D> const char* GpuStaticWorldScene<D>::record(VkCommandBuffer){
-    return "Static build recording unavailable";
+template<class D> const char* GpuStaticWorldScene<D>::record(VkCommandBuffer commandBuffer){
+    if(!pending_)return "No pending static build";
+    if(!commandBuffer)return "Missing static build command buffer";
+    if(pending_->recorded)return "Static build already recorded";
+    if(pending_->reused){
+        pending_->recorded=true;
+        return nullptr;
+    }
+    auto& ray=dev_.rayQuery;
+    const Bytes atom=std::max<Bytes>(1,ray.limits.nonCoherentAtomSize);
+    std::vector<VkMappedMemoryRange> flushes;
+    for(const auto& copy:pending_->uploads){
+        if(copy.source.page->coherent)continue;
+        const Bytes start=(copy.source.offset/atom)*atom;
+        Bytes end=0;
+        if(!static_world::alignSize(copy.source.offset+copy.source.size,atom,end))return "Static flush range overflow";
+        VkMappedMemoryRange range{};
+        range.sType=VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE;
+        range.memory=copy.source.page->memory;
+        range.offset=start;
+        range.size=end>=copy.source.page->required?VK_WHOLE_SIZE:(end-start);
+        flushes.push_back(range);
+    }
+    if(!flushes.empty()&&ray.FlushMappedMemoryRanges(dev_.handle,uint32_t(flushes.size()),flushes.data())!=VK_SUCCESS)
+        return "Static staging flush failed";
+
+    for(const auto& copy:pending_->uploads){
+        VkBufferCopy region{copy.source.offset,copy.destination->offset,copy.destination->size};
+        ray.CmdCopyBuffer(commandBuffer,copy.source.page->buffer,copy.destination->page->buffer,1,&region);
+    }
+
+    const auto barrier=[&](VkPipelineStageFlags srcStage,VkAccessFlags srcAccess,
+                           VkPipelineStageFlags dstStage,VkAccessFlags dstAccess){
+        VkMemoryBarrier mb{};
+        mb.sType=VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+        mb.srcAccessMask=srcAccess;
+        mb.dstAccessMask=dstAccess;
+        dev_.CmdPipelineBarrier(commandBuffer,srcStage,dstStage,0,1,&mb,0,nullptr,0,nullptr);
+    };
+
+    if(!pending_->uploads.empty())
+        barrier(VK_PIPELINE_STAGE_TRANSFER_BIT,VK_ACCESS_TRANSFER_WRITE_BIT,
+                VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR|VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR);
+
+    for(size_t i=0;i<pending_->builds.size();++i){
+        if(i>0)
+            barrier(VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR,
+                    VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
+                    VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR|VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR);
+        auto& bottom=pending_->builds[i]->bottom;
+        bottom.build.scratchData.deviceAddress=scratchAddress_;
+        VkAccelerationStructureBuildRangeInfoKHR ranges[2]{};
+        for(uint32_t g=0;g<bottom.build.geometryCount;++g)ranges[g].primitiveCount=bottom.counts[g];
+        const VkAccelerationStructureBuildRangeInfoKHR* pRange=ranges;
+        ray.CmdBuildAccelerationStructuresKHR(commandBuffer,1,&bottom.build,&pRange);
+    }
+
+    if(!pending_->builds.empty())
+        barrier(VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR,
+                VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
+                VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR|VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR);
+
+    pending_->top.build.scratchData.deviceAddress=scratchAddress_;
+    VkAccelerationStructureBuildRangeInfoKHR topRange{pending_->top.counts[0],0,0,0};
+    const VkAccelerationStructureBuildRangeInfoKHR* pTopRange=&topRange;
+    ray.CmdBuildAccelerationStructuresKHR(commandBuffer,1,&pending_->top.build,&pTopRange);
+
+    barrier(VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR,
+            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR);
+
+    pending_->recorded=true;
+    return nullptr;
 }
 
-template<class D> bool GpuStaticWorldScene<D>::complete(const Ticket& ticket,VkResult result){
-    if(!pending_||ticket.generation!=serial_||ticket.pending!=pending_->view.get()||
+template<class D> bool GpuStaticWorldScene<D>::complete(const Ticket& ticket,VkResult result,bool publish){
+    if(!pending_||ticket.generation!=pending_->view->generation||ticket.pending!=pending_->view.get()||
        result==VK_TIMEOUT||result==VK_NOT_READY)return false;
     auto& gen=*pending_;
     pending_=nullptr;
     gen.uploads.clear();
-    const bool publish=result==VK_SUCCESS&&gen.recorded;
-    if(publish){
+    if(gen.reused){
+        const bool ok=result==VK_SUCCESS&&gen.recorded;
+        collect();
+        return ok;
+    }
+    const bool succeeded=result==VK_SUCCESS&&gen.recorded;
+    if(succeeded){
         for(auto& m:gen.models){m->ready=true;m->lastUse=serial_;}
-        std::lock_guard lock(mutex_);
-        published_=gen.view;
+        if(publish){
+            std::lock_guard lock(mutex_);
+            published_=gen.view;
+        }
     }
     collect();
-    return publish;
+    return succeeded&&publish;
 }
 
 template<class D> bool GpuStaticWorldScene<D>::drain(){

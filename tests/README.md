@@ -412,6 +412,9 @@ python scripts/run_tests.py --agent "test_vklayer_gpu*" test_vklayer_dynamic_dep
 ray query on its own device, without the layer or the shared build. It compares every hit with the CPU solver
 and reports batch timings.
 
+[test_vklayer_static_scene_gpu.py](test_vklayer_static_scene_gpu.py) exercises `GpuStaticWorldScene` on a standalone
+ray-query device: incremental BLAS caching across tile edges, eviction under a tight cap, and Dalaran peak memory.
+
 If a separate script is warranted, use the same `shared-build=vklayer_gpu_build.py` tag and requirements
 as its siblings, update discovery and register it in both `gpu_vulkan` and `vklayer` in `tests/suites.json`.
 

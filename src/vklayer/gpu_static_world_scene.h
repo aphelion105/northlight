@@ -5,6 +5,7 @@
 #include <array>
 #include <list>
 #include <mutex>
+#include <set>
 #include <string_view>
 
 namespace nlvk::static_world {
@@ -46,6 +47,8 @@ struct Ticket {
     // Borrowed until completion. For same-command-buffer use only after record().
     const View* pending=nullptr;
     std::string reason;
+    uint32_t blasBuilds=0,blasReuses=0,instances=0;
+    bool topBuilt=false,reused=false;
     explicit operator bool()const{return pending!=nullptr;}
 };
 
@@ -167,6 +170,7 @@ template<class Device> class GpuStaticWorldScene {
         VkAccelerationStructureGeometryKHR geometry[2]{};
         uint32_t counts[2]{};
         VkAccelerationStructureBuildGeometryInfoKHR build{};
+        Bytes scratch=0;
         ~Index(){
             if(handle){
                 auto& d=storage.page->dev;
@@ -178,20 +182,28 @@ template<class Device> class GpuStaticWorldScene {
         static_world::ModelKey key;
         Slice data;
         Index bottom;
-        uint32_t vertices=0,solid=0,triangles=0;
+        uint32_t vertices=0,solid=0,triangles=0,materials=0;
         Bytes materialOffset=0,indexOffset=0;
         uint64_t lastUse=0;
         bool ready=false;
+    };
+    struct InstanceRecord {
+        std::shared_ptr<Model> model;
+        uint32_t category=0;
+        uint64_t uid=0;
+        VkTransformMatrixKHR transform{};
     };
     struct Upload {Slice source;const Slice* destination=nullptr;};
     struct Generation {
         std::shared_ptr<View> view=std::make_shared<View>();
         std::vector<std::shared_ptr<Model>> models;
+        std::vector<Model*> builds;
+        std::vector<InstanceRecord> records;
         Slice instances;
         Index top;
         std::list<Upload> uploads;
         Bytes scratch=0;
-        bool recorded=false;
+        bool recorded=false,reused=false;
     };
 
 public:
@@ -202,7 +214,7 @@ public:
     // including completion after the submission fence and drain after idle.
     template<class Selection> Ticket prepare(const static_world::Request<Selection>& request);
     const char* record(VkCommandBuffer commandBuffer);
-    bool complete(const Ticket& ticket,VkResult result);
+    bool complete(const Ticket& ticket,VkResult result,bool publish=true);
     Lease acquire()const{
         std::lock_guard lock(mutex_);
         return published_;

@@ -5166,11 +5166,22 @@ struct StaticDevice:IndexDevice {
         IndexDevice::GetBufferMemoryRequirements(d,b,out);
         out->size+=padding;
     }
+    static VKAPI_ATTR void VKAPI_CALL CmdPipelineBarrier(VkCommandBuffer,VkPipelineStageFlags,VkPipelineStageFlags,
+                                                         VkDependencyFlags,uint32_t,const VkMemoryBarrier*,
+                                                         uint32_t,const VkBufferMemoryBarrier*,
+                                                         uint32_t,const VkImageMemoryBarrier*){}
+    static VKAPI_ATTR void VKAPI_CALL copyBuffer(VkCommandBuffer,VkBuffer,VkBuffer,uint32_t,const VkBufferCopy*){}
+    static VKAPI_ATTR VkResult VKAPI_CALL flushRanges(VkDevice,uint32_t,const VkMappedMemoryRange*){return VK_SUCCESS;}
+    static VKAPI_ATTR void VKAPI_CALL buildLevels(VkCommandBuffer,uint32_t,const VkAccelerationStructureBuildGeometryInfoKHR*,
+                                                  const VkAccelerationStructureBuildRangeInfoKHR* const*){}
     StaticDevice(){
         memory.memoryHeapCount=1;
         memory.memoryHeaps[0]={64*nlvk::static_world::MiB,VK_MEMORY_HEAP_DEVICE_LOCAL_BIT};
         rayQuery.maxInstance=100;
         rayQuery.maxGeometry=2;
+        rayQuery.CmdCopyBuffer=copyBuffer;
+        rayQuery.FlushMappedMemoryRanges=flushRanges;
+        rayQuery.CmdBuildAccelerationStructuresKHR=buildLevels;
         auto& l=rayQuery.limits;
         l.maxMemoryAllocationCount=32;
         l.maxStorageBufferRange=4*1024*1024;
@@ -5178,34 +5189,16 @@ struct StaticDevice:IndexDevice {
         l.maxDescriptorSetStorageBuffers=l.maxPerStageDescriptorStorageBuffers=l.maxPerStageResources=8;
         l.maxComputeWorkGroupSize[0]=l.maxComputeWorkGroupInvocations=64;
         l.maxComputeWorkGroupCount[0]=512;
+        l.nonCoherentAtomSize=64;
     }
 };
-
-// Simulate a submitted build to exercise ownership independently of GPU commands.
-template<> const char* nlvk::GpuStaticWorldScene<StaticDevice>::record(VkCommandBuffer){
-    CHECK(pending_&&scratchAddress_%128==0);
-    if(!pending_)return "No pending build";
-    for(auto& model:pending_->models){
-        const auto& g=model->bottom.geometry[0].geometry.triangles;
-        CHECK(g.vertexStride==16&&g.indexType==VK_INDEX_TYPE_UINT32&&g.maxVertex==2);
-        CHECK(model->bottom.address&&model->data.offset%96==0);
-        if(model->ready)continue;
-        for(auto& upload:pending_->uploads)if(upload.destination==&model->data){
-            uint32_t words[8]{};
-            std::memcpy(words,upload.source.mapped()+model->indexOffset,sizeof(words));
-            CHECK(words[0]==0&&words[1]==1&&words[2]==2&&words[3]==2&&words[4]==1&&words[5]==0);
-            CHECK(words[6]==1&&words[7]==0);
-        }
-    }
-    pending_->recorded=true;
-    return nullptr;
-}
 
 static void staticWorldStorage(){
     namespace sw=nlvk::static_world;
     using namespace NorthlightGI;
     StaticDevice dev;
     using Scene=nlvk::GpuStaticWorldScene<StaticDevice>;
+    const auto cb=reinterpret_cast<VkCommandBuffer>(uintptr_t(1));
     sw::Budget b(dev.memory,2);
     CHECK(b.cap==8*sw::MiB&&b.charge(b.cap-1)&&b.charge(1));
     CHECK(!b.charge(1)&&b.used==b.cap&&b.peak==b.cap);
@@ -5239,6 +5232,10 @@ static void staticWorldStorage(){
     auto& model=selection.models.emplace_back();
     model.hash=std::string(64,'a');model.path=model.hash+".fgs";
     model.placements.resize(2);
+    for(size_t i=0;i<model.placements.size();++i){
+        model.placements[i].uid=i+1;
+        model.placements[i].matrix={1,0,0, 0,1,0, 0,0,1};
+    }
     unsigned reads=0;
     sw::Sources sources{};
     sources.provider=[&](const std::string&,std::string&,const AllocationAdmission&){++reads;return data;};
@@ -5260,7 +5257,7 @@ static void staticWorldStorage(){
     CHECK(first&&!scene.acquire()&&dev.levels==2&&budget.used<=budget.cap);
     if(!first){std::printf("%s\n",first.reason.c_str());return;}
     CHECK(first.pending->placements.range==64&&first.pending->geometry[0].range);
-    CHECK(!scene.record({})&&!scene.complete(first,VK_TIMEOUT)&&!scene.acquire());
+    CHECK(!scene.record(cb)&&!scene.complete(first,VK_TIMEOUT)&&!scene.acquire());
     CHECK(!scene.drain()&&dev.levels==2);
     CHECK(scene.complete(first,VK_SUCCESS));
     auto held=scene.acquire(first.generation);
@@ -5271,7 +5268,7 @@ static void staticWorldStorage(){
     req.complete=false;
     auto second=scene.prepare(req);
     CHECK(second&&second.generation!=first.generation&&reads==cold&&dev.levels==3);
-    CHECK(!scene.record({})&&scene.complete(second,VK_SUCCESS));
+    CHECK(!scene.record(cb)&&scene.complete(second,VK_SUCCESS));
     CHECK(!scene.acquire("Northrend",bounds)&&!scene.acquire(first.generation));
     CHECK(scene.acquire(second.generation)&&scene.acquire()->revision==7&&dev.levels==3);
     held.reset();
@@ -5293,7 +5290,7 @@ static void staticWorldStorage(){
     auto publish=[&](uint64_t identity){
         data->sourceIdentity=identity;
         auto t=scene.prepare(req);
-        return t&&!scene.record({})&&scene.complete(t,VK_SUCCESS);
+        return t&&!scene.record(cb)&&scene.complete(t,VK_SUCCESS);
     };
     CHECK(publish(10));
     auto oldest=scene.acquire();
@@ -5312,6 +5309,282 @@ static void staticWorldStorage(){
     CHECK(publish(11)&&reads==afterPressure+1);
     oldest.reset();
     CHECK(scene.drain()&&dev.empty()&&!budget.used);
+}
+
+// Independent mock device for step 4 incremental build, barrier, flush and instance layout checks.
+struct StaticSceneMock {
+    struct BarrierRec {VkPipelineStageFlags srcStage,dstStage;VkAccessFlags srcAccess,dstAccess;};
+    struct BuildRec {
+        VkAccelerationStructureTypeKHR type;
+        VkBuildAccelerationStructureFlagsKHR flags;
+        VkAccelerationStructureKHR dst;
+        VkDeviceAddress scratch;
+        uint32_t geometries;
+        uint32_t counts[2];
+        VkGeometryFlagsKHR geoFlags[2];
+    };
+    struct CopyRec {VkBuffer src,dst;VkDeviceSize srcOff,dstOff,size;};
+    struct FlushRec {VkDeviceMemory memory;VkDeviceSize offset,size;};
+    static inline StaticSceneMock* active=nullptr;
+    VkDevice handle=reinterpret_cast<VkDevice>(uintptr_t(0x100));
+    nlvk::RayQueryDevice rayQuery;
+    VkPhysicalDeviceMemoryProperties memory{};
+    uint64_t nextId=1;
+    std::map<VkBuffer,VkDeviceSize> bufSizes;
+    std::map<VkDeviceMemory,std::vector<uint8_t>> memData;
+    std::map<VkBuffer,VkDeviceMemory> bufMem;
+    std::map<VkAccelerationStructureKHR,VkDeviceAddress> asAddrs;
+    std::vector<CopyRec> copies;
+    std::vector<BarrierRec> barriers;
+    std::vector<BuildRec> builds;
+    std::vector<FlushRec> flushes;
+    int liveBuffers=0,liveMemories=0,liveLevels=0;
+
+    static VKAPI_ATTR VkResult VKAPI_CALL CreateBuffer(VkDevice,const VkBufferCreateInfo* info,const VkAllocationCallbacks*,VkBuffer* out){
+        auto& m=*active;
+        *out=reinterpret_cast<VkBuffer>(uintptr_t(m.nextId++));
+        m.bufSizes[*out]=info->size;
+        ++m.liveBuffers;
+        return VK_SUCCESS;
+    }
+    static VKAPI_ATTR void VKAPI_CALL DestroyBuffer(VkDevice,VkBuffer b,const VkAllocationCallbacks*){
+        auto& m=*active;
+        m.bufSizes.erase(b);m.bufMem.erase(b);--m.liveBuffers;
+    }
+    static VKAPI_ATTR void VKAPI_CALL GetBufferMemoryRequirements(VkDevice,VkBuffer b,VkMemoryRequirements* out){
+        *out={active->bufSizes.at(b),256,3};
+    }
+    static VKAPI_ATTR VkResult VKAPI_CALL AllocateMemory(VkDevice,const VkMemoryAllocateInfo* info,const VkAllocationCallbacks*,VkDeviceMemory* out){
+        auto& m=*active;
+        *out=reinterpret_cast<VkDeviceMemory>(uintptr_t(m.nextId++));
+        m.memData[*out].assign(size_t(info->allocationSize),0);
+        ++m.liveMemories;
+        return VK_SUCCESS;
+    }
+    static VKAPI_ATTR void VKAPI_CALL FreeMemory(VkDevice,VkDeviceMemory mem,const VkAllocationCallbacks*){
+        auto& m=*active;
+        m.memData.erase(mem);--m.liveMemories;
+    }
+    static VKAPI_ATTR VkResult VKAPI_CALL BindBufferMemory(VkDevice,VkBuffer b,VkDeviceMemory mem,VkDeviceSize){
+        active->bufMem[b]=mem;return VK_SUCCESS;
+    }
+    static VKAPI_ATTR VkResult VKAPI_CALL MapMemory(VkDevice,VkDeviceMemory mem,VkDeviceSize,VkDeviceSize,VkMemoryMapFlags,void** out){
+        *out=active->memData.at(mem).data();return VK_SUCCESS;
+    }
+    static VKAPI_ATTR void VKAPI_CALL UnmapMemory(VkDevice,VkDeviceMemory){}
+    static VKAPI_ATTR void VKAPI_CALL CmdPipelineBarrier(VkCommandBuffer,VkPipelineStageFlags ss,VkPipelineStageFlags ds,
+                                                         VkDependencyFlags,uint32_t mn,const VkMemoryBarrier* mb,
+                                                         uint32_t,const VkBufferMemoryBarrier*,uint32_t,const VkImageMemoryBarrier*){
+        if(mn&&mb)active->barriers.push_back({ss,ds,mb[0].srcAccessMask,mb[0].dstAccessMask});
+    }
+    static VKAPI_ATTR void VKAPI_CALL copyBuffer(VkCommandBuffer,VkBuffer src,VkBuffer dst,uint32_t n,const VkBufferCopy* r){
+        auto& m=*active;
+        auto& sb=m.memData.at(m.bufMem.at(src));
+        auto& db=m.memData.at(m.bufMem.at(dst));
+        for(uint32_t i=0;i<n;++i){
+            std::memcpy(db.data()+r[i].dstOffset,sb.data()+r[i].srcOffset,size_t(r[i].size));
+            m.copies.push_back({src,dst,r[i].srcOffset,r[i].dstOffset,r[i].size});
+        }
+    }
+    static VKAPI_ATTR VkResult VKAPI_CALL flushRanges(VkDevice,uint32_t n,const VkMappedMemoryRange* r){
+        for(uint32_t i=0;i<n;++i)active->flushes.push_back({r[i].memory,r[i].offset,r[i].size});
+        return VK_SUCCESS;
+    }
+    static VKAPI_ATTR VkResult VKAPI_CALL createAS(VkDevice,const VkAccelerationStructureCreateInfoKHR*,const VkAllocationCallbacks*,VkAccelerationStructureKHR* out){
+        auto& m=*active;
+        *out=reinterpret_cast<VkAccelerationStructureKHR>(uintptr_t(m.nextId++));
+        m.asAddrs[*out]=0x100000+uintptr_t(*out)*0x100;
+        ++m.liveLevels;
+        return VK_SUCCESS;
+    }
+    static VKAPI_ATTR void VKAPI_CALL destroyAS(VkDevice,VkAccelerationStructureKHR h,const VkAllocationCallbacks*){
+        auto& m=*active;
+        m.asAddrs.erase(h);--m.liveLevels;
+    }
+    static VKAPI_ATTR void VKAPI_CALL buildSizes(VkDevice,VkAccelerationStructureBuildTypeKHR,const VkAccelerationStructureBuildGeometryInfoKHR* info,
+                                                 const uint32_t* counts,VkAccelerationStructureBuildSizesInfoKHR* out){
+        VkDeviceSize n=0;
+        for(uint32_t i=0;i<info->geometryCount;++i)n+=counts[i];
+        out->accelerationStructureSize=std::max<VkDeviceSize>(256,n*128);
+        out->buildScratchSize=std::max<VkDeviceSize>(256,n*64);
+    }
+    static VKAPI_ATTR VkDeviceAddress VKAPI_CALL asAddress(VkDevice,const VkAccelerationStructureDeviceAddressInfoKHR* info){
+        return active->asAddrs.at(info->accelerationStructure);
+    }
+    static VKAPI_ATTR VkDeviceAddress VKAPI_CALL bufAddress(VkDevice,const VkBufferDeviceAddressInfo* info){
+        return VkDeviceAddress(uintptr_t(info->buffer))*0x1000000ull;
+    }
+    static VKAPI_ATTR void VKAPI_CALL buildAS(VkCommandBuffer,uint32_t n,const VkAccelerationStructureBuildGeometryInfoKHR* infos,
+                                              const VkAccelerationStructureBuildRangeInfoKHR* const* ranges){
+        for(uint32_t i=0;i<n;++i){
+            BuildRec rec{};
+            rec.type=infos[i].type;rec.flags=infos[i].flags;rec.dst=infos[i].dstAccelerationStructure;
+            rec.scratch=infos[i].scratchData.deviceAddress;rec.geometries=infos[i].geometryCount;
+            for(uint32_t g=0;g<rec.geometries&&g<2;++g){
+                rec.counts[g]=ranges[i][g].primitiveCount;
+                rec.geoFlags[g]=infos[i].pGeometries[g].flags;
+            }
+            active->builds.push_back(rec);
+        }
+    }
+    void clearLog(){copies.clear();barriers.clear();builds.clear();flushes.clear();}
+    explicit StaticSceneMock(bool coherentStaging=true){
+        active=this;
+        memory.memoryHeapCount=1;
+        memory.memoryHeaps[0]={64*nlvk::static_world::MiB,VK_MEMORY_HEAP_DEVICE_LOCAL_BIT};
+        memory.memoryTypeCount=2;
+        memory.memoryTypes[0].propertyFlags=VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+        memory.memoryTypes[1].propertyFlags=VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|(coherentStaging?VK_MEMORY_PROPERTY_HOST_COHERENT_BIT:0);
+        rayQuery.ready=true;
+        rayQuery.maxPrimitives=10000;rayQuery.maxGeometry=2;rayQuery.maxInstance=1024;rayQuery.scratchAlignment=128;
+        rayQuery.CreateAccelerationStructureKHR=createAS;
+        rayQuery.DestroyAccelerationStructureKHR=destroyAS;
+        rayQuery.GetAccelerationStructureBuildSizesKHR=buildSizes;
+        rayQuery.GetAccelerationStructureDeviceAddressKHR=asAddress;
+        rayQuery.CmdBuildAccelerationStructuresKHR=buildAS;
+        rayQuery.GetBufferDeviceAddress=bufAddress;
+        rayQuery.CmdCopyBuffer=copyBuffer;
+        rayQuery.FlushMappedMemoryRanges=flushRanges;
+        auto& l=rayQuery.limits;
+        l.maxMemoryAllocationCount=64;l.maxStorageBufferRange=4*1024*1024;
+        l.maxBoundDescriptorSets=1;
+        l.maxDescriptorSetStorageBuffers=l.maxPerStageDescriptorStorageBuffers=l.maxPerStageResources=8;
+        l.maxComputeWorkGroupSize[0]=l.maxComputeWorkGroupInvocations=64;
+        l.maxComputeWorkGroupCount[0]=512;
+        l.nonCoherentAtomSize=64;
+    }
+};
+
+static void staticWorldIncremental(){
+    namespace sw=nlvk::static_world;
+    using namespace NorthlightGI;
+    const auto cb=reinterpret_cast<VkCommandBuffer>(uintptr_t(0x200));
+    const std::array<float,9> id={1,0,0, 0,1,0, 0,0,1};
+
+    auto makeScene=[](bool solid,bool cutout){
+        auto s=std::make_shared<WorldScene>();
+        s->sourceIdentity=1;
+        s->vertices.push_back({{0,0,0},{0,0,1}});
+        s->vertices.push_back({{1,0,0},{0,0,1}});
+        s->vertices.push_back({{0,1,0},{0,0,1}});
+        s->materials.resize(2);
+        s->materials[1].width=s->materials[1].height=1;
+        s->materials[1].rgba={255,255,255,0}; // Cutout
+        if(solid)s->triangles.push_back({0,1,2,0});
+        if(cutout)s->triangles.push_back({2,1,0,1});
+        return s;
+    };
+    auto mixedModel=makeScene(true,true);
+    auto terrainModel=makeScene(true,false);
+    auto cutoutModel=makeScene(false,true);
+    const std::string hMixed(64,'1'),hTerrain(64,'2'),hCutout(64,'3');
+    std::map<std::string,std::shared_ptr<WorldScene>> store={
+        {hMixed+".fgs",mixedModel},{hTerrain+".fgs",terrainModel},{hCutout+".fgs",cutoutModel}
+    };
+    unsigned reads=0;
+    sw::Sources sources{};
+    sources.provider=[&](const std::string& p,std::string&,const AllocationAdmission&){++reads;return store.at(p);};
+    sources.revision=[&](const std::string& p){return store.at(p)->sourceIdentity;};
+
+    // Non-coherent staging tests atom-aligned flush and full record() barrier ordering.
+    StaticSceneMock mock(false);
+    nlvk::GpuStaticWorldScene<StaticSceneMock> scene(mock);
+    StaticSelection sel{};
+    // Model 1: repeated transformed placements + duplicate (category, uid) that must deduplicate.
+    auto& m1=sel.models.emplace_back();
+    m1.hash=hMixed;m1.path=hMixed+".fgs";
+    m1.placements.push_back({100,1,{},{},{10,20,30},{2,0,0, 0,3,0, 0,0,4}});
+    m1.placements.push_back({100,1,{},{},{99,99,99},id}); // Duplicate (category=1, uid=100) ignored.
+    m1.placements.push_back({101,1,{},{},{-5,6,-7},{0,-1,0, 1,0,0, 0,0,1}});
+    // Duplicate model entry in selection coalesces to the same BLAS.
+    auto& m1dup=sel.models.emplace_back();
+    m1dup.hash=hMixed;m1dup.path=hMixed+".fgs";
+    m1dup.placements.push_back({102,2,{},{},{1,2,3},id});
+    // Terrain model (partial terrain placement).
+    auto& m2=sel.models.emplace_back();
+    m2.hash=hTerrain;m2.path=hTerrain+".fgs";
+    m2.placements.push_back({200,0,{},{},{0,0,0},id});
+
+    // Singular transform must be rejected cleanly before GPU allocations.
+    sel.models[0].placements[0].matrix={1,0,0, 0,0,0, 0,0,1};
+    const sw::Bounds b1{{-100,-100,-50},{100,100,100}};
+    sw::Request<StaticSelection> req{"Northrend",b1,1,sel,true,sources};
+    CHECK(!scene.prepare(req)&&mock.liveBuffers==0&&mock.liveLevels==0);
+    sel.models[0].placements[0].matrix={2,0,0, 0,3,0, 0,0,4};
+
+    auto t1=scene.prepare(req);
+    CHECK(t1&&t1.blasBuilds==2&&t1.blasReuses==0&&t1.instances==4&&t1.topBuilt&&!t1.reused);
+    CHECK(!scene.record(cb));
+    // Verify non-coherent flushes were atom-aligned to 64 bytes.
+    CHECK(!mock.flushes.empty());
+    for(const auto& f:mock.flushes)CHECK(f.offset%64==0&&(f.size==VK_WHOLE_SIZE||f.size%64==0));
+    // Verify 2 BLAS builds (mixed has 2 geometries: opaque + non-opaque; terrain has 1 opaque) + 1 fast-build TLAS.
+    CHECK(mock.builds.size()==3);
+    CHECK(mock.builds[0].type==VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR&&mock.builds[0].geometries==2);
+    CHECK((mock.builds[0].geoFlags[0]&VK_GEOMETRY_OPAQUE_BIT_KHR)!=0&&mock.builds[0].geoFlags[1]==0);
+    CHECK(mock.builds[1].type==VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR&&mock.builds[1].geometries==1);
+    CHECK(mock.builds[2].type==VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR&&
+          (mock.builds[2].flags&VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT_KHR)!=0&&
+          mock.builds[2].counts[0]==4);
+    // Barriers: transfer->build/compute, BLAS0->BLAS1 scratch, BLAS->TLAS, TLAS->compute.
+    CHECK(mock.barriers.size()==4);
+    CHECK(mock.barriers[0].srcStage==VK_PIPELINE_STAGE_TRANSFER_BIT);
+    CHECK(mock.barriers[1].srcStage==VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR&&
+          mock.barriers[1].dstStage==VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR);
+    CHECK(mock.barriers[2].srcStage==VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR&&
+          mock.barriers[2].dstStage==VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR);
+    CHECK(mock.barriers[3].dstStage==VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+    // Verify staged Placement and Instance records copied to device-local buffer.
+    const auto& instBuf=mock.memData.at(mock.bufMem.at(t1.pending->placements.buffer));
+    const auto* pls=reinterpret_cast<const sw::Placement*>(instBuf.data()+t1.pending->placements.offset);
+    const auto* insts=reinterpret_cast<const sw::Instance*>(instBuf.data()+t1.pending->placements.offset+t1.pending->placements.range);
+    CHECK(pls[0].solidCount==1&&pls[0].cutoutCount==1&&pls[0].categoryMask==(1u<<1)&&pls[0].page==0);
+    CHECK(pls[3].solidCount==1&&pls[3].cutoutCount==0&&pls[3].categoryMask==(1u<<0));
+    CHECK(insts[0].instanceCustomIndex==0&&insts[0].transform.matrix[0][0]==2&&insts[0].transform.matrix[0][3]==10&&
+          insts[0].transform.matrix[1][1]==3&&insts[0].transform.matrix[1][3]==20&&insts[0].transform.matrix[2][3]==30);
+    CHECK(insts[1].instanceCustomIndex==1&&insts[1].transform.matrix[0][1]==-1&&insts[1].transform.matrix[1][0]==1&&
+          insts[1].transform.matrix[0][3]==-5);
+    CHECK(insts[2].instanceCustomIndex==2&&insts[2].accelerationStructureReference==insts[0].accelerationStructureReference);
+    CHECK(scene.complete(t1,VK_SUCCESS));
+    auto lease1=scene.acquire(t1.generation);
+    CHECK(lease1&&lease1->generation==t1.generation);
+
+    // Unchanged scene must reuse published generation with zero allocations or GPU commands.
+    mock.clearLog();
+    const unsigned readsBeforeReuse=reads;
+    auto tReuse=scene.prepare(req);
+    CHECK(tReuse&&tReuse.reused&&tReuse.generation==t1.generation&&tReuse.blasBuilds==0&&tReuse.blasReuses==2&&!tReuse.topBuilt);
+    CHECK(!scene.record(cb)&&mock.copies.empty()&&mock.builds.empty()&&mock.barriers.empty()&&mock.flushes.empty());
+    CHECK(scene.complete(tReuse,VK_SUCCESS)&&reads==readsBeforeReuse);
+
+    // Changed transform on repeated model + new cutout-only model, completed as superseded (publish=false):
+    // warms cache for cutoutModel without publishing stale bounds.
+    mock.clearLog();
+    StaticSelection sel2=sel;
+    auto& m3=sel2.models.emplace_back();
+    m3.hash=hCutout;m3.path=hCutout+".fgs";
+    m3.placements.push_back({300,3,{},{},{4,5,6},id});
+    sw::Request<StaticSelection> req2{"Northrend",{{-50,-50,-50},{150,150,100}},2,sel2,true,sources};
+    auto tSup=scene.prepare(req2);
+    CHECK(tSup&&tSup.blasBuilds==1&&tSup.blasReuses==2&&tSup.instances==5&&tSup.topBuilt&&!tSup.reused);
+    CHECK(!scene.record(cb)&&mock.builds.size()==2);
+    CHECK(mock.builds[0].type==VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR&&mock.builds[0].geometries==1&&mock.builds[0].geoFlags[0]==0);
+    // Complete with publish=false (superseded while in flight).
+    CHECK(!scene.complete(tSup,VK_SUCCESS,false));
+    CHECK(scene.acquire()==lease1); // Published scene unchanged.
+
+    // Next build using cutoutModel must reuse the warmed BLAS (0 BLAS builds, only TLAS).
+    mock.clearLog();
+    const unsigned readsBeforeWarm=reads;
+    req2.revision=3;
+    auto tWarm=scene.prepare(req2);
+    CHECK(tWarm&&tWarm.blasBuilds==0&&tWarm.blasReuses==3&&tWarm.topBuilt&&!tWarm.reused);
+    CHECK(!scene.record(cb)&&mock.builds.size()==1&&mock.builds[0].type==VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR);
+    CHECK(scene.complete(tWarm,VK_SUCCESS)&&reads==readsBeforeWarm);
+    CHECK(scene.acquire()->revision==3&&lease1->revision==1);
+
+    lease1.reset();
+    CHECK(scene.drain()&&!mock.liveBuffers&&!mock.liveMemories&&!mock.liveLevels&&!scene.budget().used);
 }
 
 static void staticModelPacking(){
@@ -5406,6 +5679,7 @@ int main(int argc,char** argv){
     staticMaterialMeans();
     staticModelPacking();
     staticWorldStorage();
+    staticWorldIncremental();
     probeIndex();
     probeTracer();
     probeBatchMailbox();
