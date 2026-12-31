@@ -69,6 +69,12 @@ bool dynamicDepthFixture(){
     return enabled&&std::strcmp(enabled,"1")==0;
 }
 
+// Capturing the menu pose requires a known triangle list. Keep the fixture's
+// depth state dynamic without overriding that list with the quad strip.
+bool menuGeometryFixture(){
+    return std::getenv("NORTHLIGHT_TEST_BLOB_DECAL")&&std::getenv("NORTHLIGHT_TEST_BACKDROP_GEOMETRY");
+}
+
 // NORTHLIGHT_TEST_ACTOR_CULL: the side the actor pipeline culls, "front" or "back".
 VkCullModeFlags actorCull(){
     const char* side=std::getenv("NORTHLIGHT_TEST_ACTOR_CULL");
@@ -80,7 +86,7 @@ void setFixtureDepth(VkCommandBuffer cb,VkBool32 write,VkCompareOp compare=VK_CO
     vkCmdSetDepthBias(cb,0,0,0);
     vkCmdSetBlendConstants(cb,constants);
     vkCmdSetCullModeEXT(cb,VK_CULL_MODE_NONE);
-    vkCmdSetPrimitiveTopologyEXT(cb,VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP);
+    if(!menuGeometryFixture())vkCmdSetPrimitiveTopologyEXT(cb,VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP);
     vkCmdSetDepthTestEnableEXT(cb,test);
     vkCmdSetDepthWriteEnableEXT(cb,write);
     vkCmdSetDepthCompareOpEXT(cb,compare);
@@ -526,7 +532,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     const bool spellFogInline=spellFogConsumer&&!std::strcmp(spellFog,"consumer-layer-inline");
     const char* terrainShader=std::getenv("NORTHLIGHT_TEST_TERRAIN_WEATHER");
     const char* blobDecal=std::getenv("NORTHLIGHT_TEST_BLOB_DECAL");
-    const bool menuGeometry=blobDecal&&std::getenv("NORTHLIGHT_TEST_BACKDROP_GEOMETRY");
+    const bool menuGeometry=menuGeometryFixture();
     const char* skyBand=std::getenv("NORTHLIGHT_TEST_SKY_BAND");
     const char* materialShader=terrainShader?terrainShader:std::getenv("NORTHLIGHT_TEST_WMO_CAVITY");
     if(!materialShader)materialShader=blobDecal;
@@ -650,7 +656,8 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
             std::vector<VkDynamicState> states={VK_DYNAMIC_STATE_VIEWPORT,VK_DYNAMIC_STATE_SCISSOR,
                 VK_DYNAMIC_STATE_DEPTH_BIAS,VK_DYNAMIC_STATE_BLEND_CONSTANTS,VK_DYNAMIC_STATE_CULL_MODE_EXT,
                 VK_DYNAMIC_STATE_DEPTH_TEST_ENABLE_EXT,VK_DYNAMIC_STATE_DEPTH_WRITE_ENABLE_EXT,
-                VK_DYNAMIC_STATE_DEPTH_COMPARE_OP_EXT,VK_DYNAMIC_STATE_PRIMITIVE_TOPOLOGY_EXT};
+                VK_DYNAMIC_STATE_DEPTH_COMPARE_OP_EXT};
+            if(!menuGeometry)states.push_back(VK_DYNAMIC_STATE_PRIMITIVE_TOPOLOGY_EXT);
             if(dynamicStencilMasks)states.insert(states.end(),{VK_DYNAMIC_STATE_STENCIL_COMPARE_MASK,VK_DYNAMIC_STATE_STENCIL_WRITE_MASK});
             if(dynamicStencilTest)states.push_back(VK_DYNAMIC_STATE_STENCIL_TEST_ENABLE_EXT);
             auto dynamic=dsi;
