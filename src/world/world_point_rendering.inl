@@ -97,8 +97,51 @@
     struct PointWork {unsigned selected=0,statics=0,terrain=0,live=0,replay=0,replayMerged=0,crossGroupMerged=0,duplicateInstances=0,unions=0,rebuilt=0,pairedFaces=0,restored=0,unboundedRigid=0,unboundedSkinned=0,whiteLightingSkipped=0,paletteDraws=0,palettePackets=0,paletteRegisters=0,paletteRebased=0,paletteSavedRegisters=0,adaptiveHeld=0;uint64_t triangles=0,bridged=0;} pointWork;
     unsigned pointAdaptiveMotionHeld=0,pointAdaptiveMotionPeakAge=0;
     NorthlightPointShadow::ReplayCasters pointReplayCasters;
+#ifdef _WIN32
+    NorthlightPointShadow::RigidClusters pointRigidClusters;
+    bool pointSkinBox(const Replay& p,NorthlightReplayBounds::Bounds& box){
+        // Restrict the optional second projection to expensive packets.
+        // The shared box and the directional detail decision stay unchanged.
+        if(!p.shadowSkinned||!p.pointBounds.valid||p.count<512||memoryPressure||
+           !p.indexed||!p.gpuCached||p.projectionKind!=2||!p.shared||!p.shader||p.type!=D3DPT_TRIANGLELIST||
+           p.vertices!=p.shared->vertexCount||p.count!=p.shared->primitiveCount||
+           pointBoundOperations>=replayBoundsCache.operationLimit())return false;
+        const auto pr=captureShaders.find(p.originalShader);
+        if(pr==captureShaders.end()||pr->second.replacement!=p.shader||!pr->second.program)return false;
+        const auto prepared=replayBoundsMetadata.find(p.originalShader,p.decl);
+        if(!prepared||!replayBoundsCache.pointWorld(*prepared,p.shared,p.constants,context.inverseView,pointBoundOperations,box))return false;
+        // Both boxes enclose the same pose. Retain the tighter end of each
+        // interval and decline the refinement if the proofs disagree.
+        for(unsigned j=0;j<3;++j){
+            box.low[j]=std::max(box.low[j],p.pointBounds.low[j]);
+            box.high[j]=std::min(box.high[j],p.pointBounds.high[j]);
+            if(!(box.low[j]<=box.high[j]))return false;
+        }
+        ++pointCold.weightedBoxes;
+        return true;
+    }
+    void pointPrepareRigidClusters(){
+        if(memoryPressure||!pointRigidClusters.begin(replays.size()))return;
+        for(size_t i=0;i<replays.size();++i){
+            const auto& p=*replays[i];
+            const auto& b=p.pointBounds;
+            if(!b.valid||p.shadowSkinned||!p.shared||!p.gpuCached||!p.indexed||!p.shader||
+               p.type!=D3DPT_TRIANGLELIST||p.projectionKind!=2||p.vertices!=p.shared->vertexCount||
+               p.count!=p.shared->primitiveCount||p.stride[0]!=p.shared->streams[0].stride)continue;
+            // Amortize the extra masks on structures much larger than a held light.
+            if(std::max({b.high[0]-b.low[0],b.high[1]-b.low[1],b.high[2]-b.low[2]})<24.f)continue;
+            // A re-registered shader can have a new slice while an older
+            // capture still owns the former replacement.
+            const auto pr=captureShaders.find(p.originalShader);
+            const D3DVERTEXELEMENT9* layout=nullptr;UINT count=0;
+            if(pr==captureShaders.end()||pr->second.replacement!=p.shader||!pr->second.program||
+               !declarationCache.get(p.decl,layout,count))continue;
+            pointRigidClusters.add(i,p.shared,*pr->second.program,layout,count,p.constants,context.inverseView);
+        }
+    }
+#endif
     struct PointCold {unsigned cubes=0,statics=0,shared=0,shaders=0,terrainMemoHits=0,terrainMemoMisses=0,orderPackets=0,orderEligible=0,contentPasses=0,alphaScopes=0,fixedDraws=0;
-        unsigned replayFaces=0,geometryCalls=0,constantCalls=0,weightedConstantDraws=0;
+        unsigned replayFaces=0,geometryCalls=0,constantCalls=0,weightedConstantDraws=0,weightedBoxes=0;
 #ifdef NORTHLIGHT_REPLAY_STAND
         unsigned indexAdmissionTests=0,indexAdmissionHits=0,rigidPoseMerges=0;
 #endif
@@ -125,6 +168,9 @@
     size_t clearPointKeeps(){
         clearPlacedLampMemos();
         pointOpaqueFaces.clear();
+#ifdef _WIN32
+        pointRigidClusters.release();
+#endif
         size_t mixedBytes=0;
         pointMixedFaces.visitTextures([&](auto*){mixedBytes+=NorthlightPointShadow::CubeFaceBytes;});
         pointMixedFaces.clear();
@@ -165,6 +211,9 @@
         std::vector<unsigned char>().swap(pointEmptyTerrainMasks);
         std::vector<unsigned char>().swap(pointNearbyBatches);pointNearbyReady=false;
         pointReplayCasters.release();pointMeshBounds.release();
+#ifdef _WIN32
+        pointRigidClusters.release();
+#endif
         pointLampSources.clear();
         clearPlacedLampMemos();
         nativeShells.clear();
@@ -575,20 +624,38 @@
             if(pointTimed)pointCold.boundsWait+=candidatesStart-boundsStart;
             if(withReplays){
                 pointOrderReplays();
+#ifdef _WIN32
+                pointPrepareRigidClusters();
+#endif
                 auto lamp=pointLampReplay(light,owned);
                 if(world&&lamp.placed.lampTriangles)world->prepare(replays.size());
                 const bool ordered=pointReplayOrderReady&&pointReplayOrder.size()==replays.size();
-                pointReplayCasters.prepare(replays.size(),[&](size_t n){
+                using Source=NorthlightPointShadow::ReplayCasters::Source;
+                const auto read=[&](size_t n){
                     const size_t i=ordered?pointReplayOrder[n]:n;
                     const auto& replay=*replays[i];
                     const auto& bounds=replay.pointBounds;
-                    return NorthlightPointShadow::ReplayCasters::Source{i,bounds.low,bounds.high,bounds.valid,replay.shadowSkinned};
-                });
+                    return Source{i,bounds.low,bounds.high,bounds.valid,replay.shadowSkinned};
+                };
+#ifdef _WIN32
+                NorthlightReplayBounds::Bounds box;
+                const auto refine=[&](Source original){
+                    if(!pointSkinBox(*replays[original.index],box))return original;
+                    return Source{original.index,box.low,box.high,true,true};
+                };
+#else
+                constexpr auto refine=[](Source original){return original;};
+#endif
+                pointReplayCasters.prepare(replays.size(),read,refine);
                 const auto counts=pointReplayCasters.classify(clip,faces,
 #if defined(NORTHLIGHT_WINDOWS_WORKER_TARGET)
                     world&&world->parallel?&replayJobs_:nullptr,
 #endif
                     [&](size_t i,unsigned mask){
+#ifdef _WIN32
+                        mask=pointRigidClusters.mask(i,clip,mask);
+                        if(!mask){pointCulled+=unsigned(__builtin_popcount(faces));return;}
+#endif
                         if(pointKeepLampReplay(i,light,lamp,lampSplits,world))pointAppendCandidates(pointReplayCandidates,i,mask,faces);
                     });
                 if(world&&!world->builds.empty())pointFinishShellBuilds(*world,lamp.placed,lampSplits);
@@ -990,7 +1057,7 @@
                 logf("POINT_BASE_COPY rendererFrame=%u attempts=%u failures=%u cpuMs=%.3f",rendererFrame,
                     pointBaseCopies.attempts,pointBaseCopies.failures,
                     std::chrono::duration<double,std::milli>(pointBaseCopies.elapsed).count());
-                logf("POINT_ORDER rendererFrame=%u cpuMs=%.3f packets=%u eligible=%u oncePerFrame=1 alphaBarriers=1 fixedDraws=%u alphaScopes=%u",rendererFrame,double(pointCold.order)*scale,pointCold.orderPackets,pointCold.orderEligible,pointCold.fixedDraws,pointCold.alphaScopes);
+                logf("POINT_ORDER rendererFrame=%u cpuMs=%.3f packets=%u eligible=%u oncePerFrame=1 alphaBarriers=1 fixedDraws=%u alphaScopes=%u weightedBoxes=%u",rendererFrame,double(pointCold.order)*scale,pointCold.orderPackets,pointCold.orderEligible,pointCold.fixedDraws,pointCold.alphaScopes,pointCold.weightedBoxes);
                 // A reused cube may leave the bounds job running. Its mutable
                 // counters are readable only after that job has been joined.
                 const auto* stats=replayBoundsWorker.pending()?nullptr:&replayBoundsCache.envelopeStats();

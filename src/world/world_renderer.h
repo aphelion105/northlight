@@ -88,6 +88,9 @@
 #include "world_point_lighting.h"
 #include "point_pipeline_warmup.h"
 #include "point_replay_casters.h"
+#ifdef _WIN32
+#include "point_rigid_clusters.h"
+#endif
 #include "point_replay_indices.h"
 #include "point_transmission_filter.h"
 #include "point_shadow_face_pass.h"

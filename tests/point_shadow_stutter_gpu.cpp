@@ -823,6 +823,98 @@ struct PointTerrainCoverageTest {
   w.replays.clear();
   std::printf("POINT_COLD_COMPLETION_GPU_PASS packets=%u sourceVertices=%u lights=9 faces=6 exact=1 beforeDraws=%u afterDraws=%u unchangedQuality=1\n",coldPackets,sourceVertices,coldBefore,coldAfter);
   }
+#ifdef NORTHLIGHT_POINT_OVERLAP_TEST
+  for(unsigned layout=0;layout<3;++layout){
+   const bool split=layout!=0,wing=layout==2;
+   // The client's rigid DP4 shader rotates a long narrow face into view.
+   // Keep the outside edges and indices fixed. A continuous wall spans
+   // the lamp despite both centroids being distant. Two narrow pillars
+   // leave a hole at the lamp despite having the same overall box.
+   const auto& words=ClientShaders::NoBoneVs3;
+   auto rigid=std::make_shared<NorthlightActorDeformation::Program>();
+   assert(NorthlightActorDeformation::compile(words,std::size(words),*rigid)&&rigid->kernel.rigidMove);
+   auto p=std::make_unique<WorldRenderer::Replay>();
+   must(d->CreateVertexShader(reinterpret_cast<const DWORD*>(words),&p->originalShader));
+   assert(NorthlightShadowShader::patch(words,std::size(words),patched));
+   must(d->CreateVertexShader(reinterpret_cast<const DWORD*>(patched.data()),&p->shader));
+   w.actorPrograms[p->originalShader]=rigid;
+   auto& capture=w.captureShaders[p->originalShader];
+   capture.program=rigid;capture.replacement=p->shader;capture.replacement->AddRef();
+   p->decl=w.shadowPrograms.worldLayout();p->decl->AddRef();
+   NorthlightGI::WorldVertex wall[12]{};
+   for(unsigned i=0;i<8;++i){
+    const float inner=split?78.f:0.f;
+    wall[i].position={i&4?(i&1?80.f:inner):(i&1?-inner:-80.f),i&2?1.f:-1.f,0};
+   }
+   // The distant third surface makes both near pillars occupy one grid
+   // cell. Whole ordered runs still separate them without changing the IB.
+   const unsigned parts=wing?3u:2u,vertices=parts*4;
+   const UINT bytes=UINT(vertices*sizeof(wall[0]));
+   if(wing)for(unsigned i=8;i<12;++i)wall[i].position={i&1?800.f:798.f,i&2?1.f:-1.f,0};
+   std::vector<WORD> wallIndices;
+   for(unsigned part=0;part<parts;++part)for(unsigned j=0;j<(wing?16u:1u);++j)
+    for(unsigned n:{0u,1u,2u,2u,1u,3u})wallIndices.push_back(WORD(part*4+n));
+   const UINT indexBytes=UINT(wallIndices.size()*sizeof(WORD));
+   must(d->CreateVertexBuffer(bytes,0,0,D3DPOOL_MANAGED,&p->stream[0],nullptr));
+   must(p->stream[0]->Lock(0,0,&data,0));std::memcpy(data,wall,bytes);must(p->stream[0]->Unlock());
+   must(d->CreateIndexBuffer(indexBytes,0,D3DFMT_INDEX16,D3DPOOL_MANAGED,&p->index,nullptr));
+   must(p->index->Lock(0,0,&data,0));std::memcpy(data,wallIndices.data(),indexBytes);must(p->index->Unlock());
+   auto source=std::make_shared<NorthlightDrawSnapshot::Mesh>();
+   source->vertexCount=vertices;source->primitiveCount=UINT(wallIndices.size()/3);source->indexed=true;source->topology=D3DPT_TRIANGLELIST;
+   source->indices.assign(std::begin(wallIndices),std::end(wallIndices));
+   source->streams[0].stride=sizeof(wall[0]);source->streams[0].bytes.resize(bytes);
+   std::memcpy(source->streams[0].bytes.data(),wall,bytes);p->shared=source;
+   p->type=D3DPT_TRIANGLELIST;p->indexed=true;p->stride[0]=sizeof(wall[0]);p->vertices=vertices;p->count=source->primitiveCount;p->gpuCached=true;
+   p->projectionKind=2;p->constantUsage.floats={0,256};p->cutoff=-1;
+   auto* rows=replayFixtureFloats(*p);std::fill_n(rows,4*256,0.f);
+   w.replays.push_back(std::move(p));w.replayBoundsCache.clear();w.pointSlot().cacheValid=false;
+   auto render=[&]{
+    w.pointWork={};w.pointSlot().schedule.invalidate();
+    must(d->BeginScene());assert(w.renderPointShadow(light,true,true));must(d->EndScene());drain();
+    return image();
+   };
+   std::vector<float> empty;
+   for(unsigned pose=0;pose<4;++pose){
+    const bool distant=pose==0||pose==3;
+    auto* basis=w.context.inverseView;
+    basis[0]=basis[5]=.6f;basis[1]=pose<2?.8f:-.8f;basis[4]=-basis[1];
+    basis[12]=split?(pose==1?-79.f:pose==2?79.f:0.f):0.f;
+    basis[13]=split?0.f:pose==0?18.f:pose==3?-18.f:0.f;
+    std::memcpy(rows+31*4,basis,12*sizeof(float));rows[135]=pose==2?2.f:1.f;
+    unboundedReference();const auto reference=render();assert(w.pointWork.replay==6);
+    if(!pose)empty=reference;
+    assert((reference==empty)==distant);
+    for(unsigned attempt=0;;++attempt){
+     w.replayBoundsBegin();w.pointCalculateReplayBounds();
+     assert(render()==reference);
+     if(w.pointBoundsValid==1)break;
+     assert(attempt<32);
+    }
+    std::printf("POINT_RIGID_SHADOW split=%u pose=%u distant=%u draws=%u exact=1\n",unsigned(split),pose,unsigned(distant),w.pointWork.replay);
+    std::fflush(stdout);
+    assert(distant?!w.pointWork.replay:w.pointWork.replay>0);
+    if(pose)assert(!w.pointBoundVertices);
+    if(split&&pose==3){
+     auto* saved=capture.replacement;capture.replacement=nullptr;
+     w.replayBoundsBegin();w.pointCalculateReplayBounds();
+     assert(render()==reference&&w.pointWork.replay>0);
+     capture.replacement=saved;
+     w.replayBoundsBegin();w.pointCalculateReplayBounds();
+     assert(render()==reference&&!w.pointWork.replay);
+     w.setMemoryPressure(true,true);
+     // Keep the current frame to distinguish trimming from frame invalidation.
+     assert(w.pointRigidClusters.begin(1));
+     w.setMemoryPressure(false,false);
+    }
+   }
+   capture.replacement->Release();w.captureShaders.erase(w.replays[0]->originalShader);
+   w.actorPrograms.erase(w.replays[0]->originalShader);w.replays.clear();w.replayBoundsCache.clear();
+   for(unsigned i=0;i<16;++i)w.context.inverseView[i]=i%5==0?1.f:0.f;
+   std::puts(wing?"POINT_RIGID_ORDER_PASS poses=4 faces=6 exact=1 emptyDraws=0":
+             split?"POINT_RIGID_CLUSTERS_PASS poses=4 faces=6 exact=1 emptyDraws=0":
+                   "POINT_RIGID_SHADOW_PASS poses=4 faces=6 exact=1 distantDraws=0");
+  }
+#endif
   // The real four-bone client program, at the two live arrival-wave sizes.
   // Compare every cube texel with conservative unbounded rendering, including
   // partial-source and changed-pose/camera controls.
@@ -838,6 +930,93 @@ struct PointTerrainCoverageTest {
   IDirect3DVertexDeclaration9* skinDecl=nullptr;must(d->CreateVertexDeclaration(skinElements,&skinDecl));
   struct SkinVertex {float at[3];BYTE weights[4],bones[4];};static_assert(sizeof(SkinVertex)==20);
 #ifdef NORTHLIGHT_POINT_OVERLAP_TEST
+  {
+   // A narrow animated strip rotates in view space. Its enclosing view box
+   // overlaps the lamp even when every skinned triangle is beyond the range.
+   constexpr unsigned segments=256;
+   std::vector<SkinVertex> strip;
+   std::vector<WORD> indices;
+   for(unsigned i=0;i<=segments;++i){
+    for(unsigned side=0;side<2;++side)strip.push_back({{16.f*i/segments-8.f,side?.25f:-.25f,0},
+        {0,63,127,65},{74,1,2,3}});
+    if(i<segments)for(unsigned j:{0,1,2,2,1,3})indices.push_back(WORD(2*i+j));
+   }
+   auto p=std::make_unique<WorldRenderer::Replay>();
+   auto mesh=std::make_shared<NorthlightDrawSnapshot::Mesh>();
+   mesh->vertexCount=UINT(strip.size());mesh->primitiveCount=UINT(indices.size()/3);
+   mesh->indexed=true;mesh->topology=D3DPT_TRIANGLELIST;mesh->indices.assign(indices.begin(),indices.end());
+   auto& stream=mesh->streams[0];stream.stride=sizeof(SkinVertex);stream.bytes.resize(sizeof(SkinVertex)*strip.size());
+   std::memcpy(stream.bytes.data(),strip.data(),stream.bytes.size());
+   must(d->CreateVertexBuffer(UINT(stream.bytes.size()),0,0,D3DPOOL_MANAGED,&p->stream[0],nullptr));
+   must(p->stream[0]->Lock(0,0,&data,0));std::memcpy(data,stream.bytes.data(),stream.bytes.size());must(p->stream[0]->Unlock());
+   must(d->CreateIndexBuffer(UINT(indices.size()*2),0,D3DFMT_INDEX16,D3DPOOL_MANAGED,&p->index,nullptr));
+   must(p->index->Lock(0,0,&data,0));std::memcpy(data,indices.data(),indices.size()*2);must(p->index->Unlock());
+   p->shared=mesh;p->vertices=mesh->vertexCount;p->count=mesh->primitiveCount;
+   p->type=D3DPT_TRIANGLELIST;p->indexed=true;p->stride[0]=stream.stride;p->gpuCached=p->shadowSkinned=true;
+   p->originalShader=skinOriginal;skinOriginal->AddRef();p->shader=skinShader;skinShader->AddRef();
+   p->decl=skinDecl;skinDecl->AddRef();p->constantUsage=skinUsage;p->projectionKind=2;p->cutoff=-1;
+   auto& capture=w.captureShaders[skinOriginal];
+   capture.program=skinProgram;capture.replacement=skinShader;skinShader->AddRef();
+   auto* rows=replayFixtureFloats(*p);
+   std::fill_n(rows,4*256,0.f);
+   w.replays.push_back(std::move(p));w.replayBoundsCache.clear();w.pointSlot().cacheValid=false;
+   auto render=[&]{
+    w.pointWork={};w.pointSlot().schedule.invalidate();
+    must(d->BeginScene());assert(w.renderPointShadow(light,true,true));must(d->EndScene());drain();
+    return image();
+   };
+   std::vector<float> empty;
+   for(unsigned pose=0;pose<4;++pose){
+    const bool distant=pose==0||pose==3;
+    auto* basis=w.context.inverseView;
+    basis[0]=basis[5]=.6f;basis[1]=pose<2?.8f:-.8f;basis[4]=-basis[1];
+    basis[12]=light.position[0];basis[13]=light.position[1]+(distant?light.attenuationEnd+1.5f:0.f);
+    basis[14]=light.position[2]+2;
+    for(unsigned j:{1u,2u,3u,74u}){
+     auto* bone=rows+4*(31+3*j);
+     std::memcpy(bone,basis,12*sizeof(float));
+     bone[11]=j==74?-50.f:.1f*float(pose*j);
+    }
+    unboundedReference();const auto reference=render();assert(w.pointWork.replay==6);
+    if(!pose)empty=reference;
+    assert((reference==empty)==distant);
+    auto& packet=*w.replays.front();
+    for(unsigned attempt=0;;++attempt){
+     w.replayBoundsBegin();w.pointCalculateReplayBounds();
+     const bool warm=w.pointBoundsValid==1&&w.replayBoundsCache.canCheap()&&!w.pointBoundVertices;
+     const auto oldBoxes=w.pointCold.weightedBoxes;
+     assert(render()==reference);
+     std::printf("POINT_WEIGHTED_PHASE pose=%u attempt=%u warm=%d boxes=%u bound=%d operations=%zu active=%d draws=%u\n",
+         pose,attempt,int(warm),w.pointCold.weightedBoxes-oldBoxes,int(packet.pointBounds.valid),
+         w.pointBoundOperations,int(packet.shadowSkinned),w.pointWork.replay);
+     std::fflush(stdout);
+     if(warm){assert(w.pointCold.weightedBoxes==oldBoxes+1);break;}
+     // finishCold closes the ready bank even when it finishes the source.
+     // Its valid but wider box must still reproduce the unbounded image.
+     if(!w.replayBoundsCache.canCheap()&&w.pointCold.weightedBoxes==oldBoxes&&distant)assert(w.pointWork.replay>0);
+     assert(attempt<32);
+    }
+    std::printf("POINT_WEIGHTED_SHADOW pose=%u distant=%u draws=%u exact=1\n",pose,unsigned(distant),w.pointWork.replay);
+    std::fflush(stdout);
+    assert(distant?!w.pointWork.replay:w.pointWork.replay>0);
+    assert(w.pointBoundOperations<=w.replayBoundsCache.operationLimit());
+    if(pose==3){
+     // Missing shader identity and an exhausted allowance must retain the
+     // wider world box. Neither can publish the last pose's rejection.
+     for(bool full:{false,true}){
+      w.replayBoundsBegin();w.pointCalculateReplayBounds();
+      if(full)w.pointBoundOperations=w.replayBoundsCache.operationLimit();
+      else capture.replacement=nullptr;
+      assert(render()==reference&&w.pointWork.replay>0);
+      capture.replacement=skinShader;
+     }
+    }
+   }
+   capture.replacement->Release();w.captureShaders.erase(skinOriginal);
+   w.replays.clear();w.replayBoundsCache.clear();
+   for(unsigned j=0;j<16;++j)w.context.inverseView[j]=j%5==0?1.f:0.f;
+   std::puts("POINT_WEIGHTED_SHADOW_PASS poses=4 faces=6 exact=1 distantDraws=0");
+  }
   {
    const SkinVertex verts[]={{{-3,-1,0},{0,63,127,65},{0,1,2,3}},{{-1,-1,0},{0,63,127,65},{0,1,2,3}},{{-2,1,0},{0,63,127,65},{0,1,2,3}},
                              {{1,-1,0},{0,63,127,65},{0,1,2,12}},{{3,-1,0},{0,63,127,65},{0,1,2,12}},{{2,1,0},{0,63,127,65},{0,1,2,12}}};
@@ -862,11 +1041,11 @@ struct PointTerrainCoverageTest {
     second.start=3+gap;
     w.replayBoundsBegin();w.pointCalculateReplayBounds();assert(w.pointBoundsValid==2);
     assert(w.replays[0]->boundsWork.weightedPaletteEnd==4&&second.boundsWork.weightedPaletteEnd==13);
-    const auto render=[&]{
+    const auto render=[&](bool merged=true){
      const float poison[12]={};must(d->SetVertexShaderConstantF(31+3*12,poison,3));
      w.pointWork={};w.pointCold={};w.pointIndexedPairDraws=0;w.pointSlot().schedule.invalidate();
      must(d->BeginScene());assert(w.renderPointShadow(light,true,true));must(d->EndScene());drain();
-     assert(w.pointWork.replayMerged&&bool(w.pointIndexedPairDraws)==bool(gap));
+     assert(bool(w.pointWork.replayMerged)==merged&&bool(w.pointIndexedPairDraws)==(merged&&gap));
      return image();
     };
     w.replays[0]->constantUsage.weightedFloats={};const auto expected=render();const auto fullBytes=w.pointCold.constantBytes;
@@ -876,6 +1055,32 @@ struct PointTerrainCoverageTest {
     const auto compactBytes=w.pointCold.constantBytes;
     second.boundsWork.weightedPaletteEnd=0;
     assert(render()==expected&&!w.pointCold.weightedConstantDraws&&w.pointCold.constantBytes==fullBytes);
+    if(gap){
+     // Directional warm-up fills every slot before the first gapped actor pair.
+     auto& cache=w.shadowReplayIndices;
+     cache.clear();
+     const auto pair=[&](UINT first){
+      return cache.get(d,w.replays[0]->shared,first,second.shared,first+3,[](size_t){return true;});
+     };
+     constexpr unsigned warm=NorthlightPointShadow::ReplayIndexBatches::capacity()/8;
+     for(unsigned frame=1;frame<=warm;++frame){
+      cache.begin(frame);
+      for(unsigned i=1;i<=(frame-1)*8;++i)assert(pair(6*i));
+      for(unsigned i=0;i<8;++i)assert(pair(6*((frame-1)*8+i+1)));
+     }
+     for(unsigned frame=warm+1;frame<=warm+2;++frame){
+      cache.begin(frame);
+      assert(render(false)==expected);
+      for(unsigned i=0;i<64;++i)assert(!pair(0));
+     }
+     cache.begin(warm+3);
+     for(unsigned i=0;i<64;++i)pair(0);
+     assert(cache.builds==1&&render()==expected);
+     cache.begin(warm+4);
+     assert(render()==expected&&!cache.builds&&!cache.uploaded());
+     cache.clear();
+     std::puts("POINT_INDEX_PRESSURE_PASS fallback=exact promoted=exact warm=exact faces=6");
+    }
     std::printf("POINT_MERGED_SKIN_GPU_PASS gap=%u fullBytes=%llu compactBytes=%llu exactFaces=6\n",gap,(unsigned long long)fullBytes,(unsigned long long)compactBytes);
    }
    w.replays.clear();w.replayBoundsCache.clear();
@@ -888,6 +1093,13 @@ struct PointTerrainCoverageTest {
                         }){
    constexpr unsigned perSource=33;std::vector<SkinVertex> skinVertices;
    for(unsigned i=0;i<packets;++i)for(unsigned n=0;n<perSource;++n)skinVertices.push_back({{(i?1000.f+float(i):0.f)+(n%3==1?1.f:-1.f),n%3==2?1.f:-1.f,0},{0,63,127,65},{0,1,2,3}});
+#ifdef NORTHLIGHT_POINT_OVERLAP_TEST
+   // Four sparse palette rows now fit in the ordinary cap at 2,048 packets.
+   // Eight live rows still cross that cap and fit the extended allowance.
+   // The added rows have the same transforms, so geometry is unchanged.
+   if(packets==2048)for(unsigned i=0;i<packets;++i)
+    for(unsigned lane=0;lane<4;++lane)skinVertices[i*perSource+1].bones[lane]+=4;
+#endif
    IDirect3DVertexBuffer9* skinVB=nullptr;must(d->CreateVertexBuffer(UINT(skinVertices.size()*sizeof(SkinVertex)),0,0,D3DPOOL_MANAGED,&skinVB,nullptr));must(skinVB->Lock(0,0,&data,0));std::memcpy(data,skinVertices.data(),skinVertices.size()*sizeof(SkinVertex));must(skinVB->Unlock());
    IDirect3DIndexBuffer9* skinIB=nullptr;WORD skinIndices[perSource];for(unsigned i=0;i<perSource;++i)skinIndices[i]=WORD(i);
    must(d->CreateIndexBuffer(sizeof skinIndices,0,D3DFMT_INDEX16,D3DPOOL_MANAGED,&skinIB,nullptr));must(skinIB->Lock(0,0,&data,0));std::memcpy(data,skinIndices,sizeof skinIndices);must(skinIB->Unlock());

@@ -167,6 +167,13 @@ struct SkinEnvelope {
 #endif
         return aligned?evaluateImpl<true>(constants,inverse,output,shouldStop,stopContext):evaluateImpl<false>(constants,inverse,output,shouldStop,stopContext);
     }
+#ifdef _WIN32
+    // A point caster can reuse the aligned evaluator's rounding proof, but
+    // zero-weight-only rows contribute to validation and error, not extrema.
+    bool pointWorld(const float* constants,const float* inverse,Bounds& output)const{
+        return evaluateImpl<true,false,false,true>(constants,inverse,output,nullptr,nullptr);
+    }
+#endif
 #if defined(_WIN32) && defined(__i386__) && defined(NORTHLIGHT_X86_VARIANTS)
     // Material-only aligned evaluation. XYZ are separate double lanes. Keep
     // both summation orders, including +0 and the first endpoint on ties.
@@ -229,11 +236,12 @@ private:
         const float mid=float((lo+hi)*.5);
         return {mid,std::max(double(mid)-lo,hi-double(mid))};
     }
-    template<bool Aligned,bool Export=false,bool Packed=false> bool evaluateImpl(const float* constants,const float* inverse,Bounds& output,bool(*shouldStop)(void*),void* stopContext,ReplayView* replay=nullptr)const{
+    template<bool Aligned,bool Export=false,bool Packed=false,bool Point=false> bool evaluateImpl(const float* constants,const float* inverse,Bounds& output,bool(*shouldStop)(void*),void* stopContext,ReplayView* replay=nullptr)const{
+        static_assert(!Point||(Aligned&&!Export&&!Packed));
         output={};if(!constants||!validBasis(inverse))return false;
 #ifdef NORTHLIGHT_REPLAY_WEIGHT_SUPPORT
-        // Camera support never substitutes for the aligned replay envelope.
-        if(cameraSupport&&(Aligned||!(sumHigh>0)))return false;
+        // The aligned material path must keep every lane, including zero weights.
+        if(cameraSupport&&((Aligned&&!Point)||!(sumHigh>0)))return false;
 #endif
         if(!std::isfinite(sumLow)||!std::isfinite(sumHigh)||sumLow<0||sumHigh<sumLow||sumHigh>16)return false;
         double low[3]={INFINITY,INFINITY,INFINITY},high[3]={-INFINITY,-INFINITY,-INFINITY},magnitude[3]={};
@@ -356,6 +364,9 @@ private:
 #endif
                 for(unsigned n=0;n<usedBones;++n){if(n&&(n&7u)==0&&shouldStop&&shouldStop(stopContext))return false;
                     const auto& bone=bones[order[n]];const float* rows=constants+4*(31+3*order[n]);double coefficient[4]={},rounding=0;
+#ifdef _WIN32
+                    if constexpr(Point)if(bone.validationOnly)continue;
+#endif
                     // View-depth requests use the identity basis. Read its one
                     // contributing row instead of composing all three rows.
                     if(identityAxis){for(unsigned k=0;k<4;++k){coefficient[k]=rows[4*axis+k];rounding+=std::fabs(coefficient[k])*maxPosition[k]*16*std::numeric_limits<double>::epsilon();}}

@@ -31,6 +31,11 @@ public:
     }
 
     template<class Read> void prepare(size_t count,Read read){
+        prepare(count,read,[](Source source){return source;});
+    }
+    // The sample for the group heuristic must never spend the actual
+    // refinement budget. Refine once and copy the result before the next read.
+    template<class Read,class Refine> void prepare(size_t count,Read read,Refine refine){
         if(ready_&&casters_.size()==count)return;
         invalidate();
         casters_.clear();
@@ -42,7 +47,7 @@ public:
             const size_t end=std::min(first+ReplayGroup::Width,count);
             ReplayGroup group;
             for(size_t n=first;n<end;++n){
-                const Source source=read(n);
+                const Source source=refine(read(n));
                 casters_.push_back({FaceClip::PreparedBounds(source.low,source.high,source.valid),
                                     source.index,source.valid,source.skinned});
                 if(grouped)group.include(source.low,source.high,source.valid,n==first);

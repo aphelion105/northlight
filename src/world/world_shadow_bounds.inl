@@ -20,6 +20,9 @@
     void replayBoundsBegin(bool preserveChoice=false){
         pointReplayOrderReady=false;
         pointReplayCasters.invalidate();
+#ifdef _WIN32
+        pointRigidClusters.invalidate();
+#endif
         replayBoundsAbandon(preserveChoice);replayBoundsRuns=0;pointBoundsValid=pointMaterialBoundsUsed=0;pointBoundVertices=pointBoundOperations=0;
     }
     unsigned replayBoundsPointShadowCount()const{
@@ -50,9 +53,9 @@
         }();
         const unsigned lights=replayBoundsPointShadowCount();
         pointBoundsValid=0;
-#if defined(_WIN32) && defined(__i386__)
+#ifdef _WIN32
         // Keep the profile handoff trial's bytewise material comparison intact.
-#ifdef NORTHLIGHT_PROFILE_BUILD
+#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
         if(NorthlightPoseBounds::trial()==NorthlightPoseBounds::PoseTrial::Off)
 #endif
             replayBoundsCache.enableShadowWeightSupport();
