@@ -496,6 +496,12 @@ private:
 };
 
 #if defined(_M_X64)||defined(__x86_64__)
+struct StaticMaterialSummary {
+    Vec3 reflectance,roomDiffuse;
+    bool cutout=false,pointOnly=false;
+};
+bool summarizeStaticMaterial(const WorldMaterial&,StaticMaterialSummary&);
+
 // Full model references, independent of the triangles retained by the CPU crop.
 struct StaticPlacement {
     uint64_t uid=0;

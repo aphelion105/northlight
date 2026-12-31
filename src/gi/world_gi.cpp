@@ -1504,6 +1504,31 @@ template<bool Color> Sample materialSample(const WorldMaterial& material,float u
 }
 }
 
+#if defined(_M_X64)||defined(__x86_64__)
+bool summarizeStaticMaterial(const WorldMaterial& m,StaticMaterialSummary& output){
+    if(m.probeCombiner||!finite(m.albedo)||!finite(m.roomDiffuse)||
+       !std::isfinite(m.alphaCutoff)||m.alphaCutoff<0||m.alphaCutoff>1||
+       m.width>4096||m.height>4096||(!m.width)!=(!m.height)||
+       uint64_t(m.width)*m.height*4!=m.texelBytes())return false;
+    StaticMaterialSummary result{reflectance(m.albedo),m.roomDiffuse,false,m.pointOnly};
+    if(m.width){
+        const auto pixels=m.texels();
+        const auto& linear=srgbTable();
+        double r=0,g=0,b=0;
+        uint32_t passing=0;
+        for(size_t i=0;i<pixels.size();i+=4){
+            if(float(pixels[i+3])/255.f<m.alphaCutoff)continue;
+            r+=linear[pixels[i]];g+=linear[pixels[i+1]];b+=linear[pixels[i+2]];
+            ++passing;
+        }
+        result.reflectance=passing?reflectance(m.albedo*Vec3(float(r/passing),float(g/passing),float(b/passing))):Vec3{};
+        result.cutout=!passing||(m.alphaCutoff>0&&!alphaNeverCut(m));
+    }
+    output=result;
+    return true;
+}
+#endif
+
 template<bool PlaneOnly> void BVH::shadeHit(RayHit& hit,Vec3 origin,Vec3 direction,uint32_t ti,float u,float v,float distance)const{
         const auto&t=scene_.triangles[ti];
         const auto&a=scene_.vertices[t.v0];const auto&b=scene_.vertices[t.v1];const auto&c=scene_.vertices[t.v2];

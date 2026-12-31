@@ -273,7 +273,7 @@ When a settled decision deviates from or extends this plan, append one line — 
   - *Done when* `test_world_material_texels` passes and CPU output is unchanged
   - *Satisfies* AC-1, AC-2 (part)
   - *Commit* `Expose full static model placements to the Vulkan GI worker`
-- [ ] **1.2 Pack shared models and average material colours** — step 2
+- [x] **1.2 Pack shared models and average material colours** — step 2
   - *Done when* `test_vklayer_logic` passes with the new packing cases
   - *Satisfies* AC-1, AC-2 (part)
   - *Commit* `Pack shared static models for the Vulkan GPU scene`

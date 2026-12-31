@@ -6,6 +6,7 @@
 #include "ray_query_device.h"
 #if defined(_M_X64)||defined(__x86_64__)
 #include "probe_tracer.h"   // needs the x64 solver
+#include "gpu_static_world_data.h"
 #endif
 #include "gi_solve_pool.h"
 #include "effect_row_reuse.h"
@@ -5120,6 +5121,116 @@ static void probeBatchSchedule(){
 #endif
 #endif
 
+#if defined(_M_X64)||defined(__x86_64__)
+static void staticMaterialMeans(){
+    using namespace NorthlightGI;
+    StaticMaterialSummary s{};
+    WorldMaterial m;
+    m.albedo={.25f,1,.5f};
+    m.roomDiffuse={2,3,4};
+    CHECK(summarizeStaticMaterial(m,s)&&!s.cutout&&s.reflectance.x==.25f&&s.roomDiffuse.y==3);
+    m.width=2;m.height=1;
+    CHECK(!summarizeStaticMaterial(m,s));
+    m.rgba={0,0,0,255,255,255,255,255};
+    CHECK(summarizeStaticMaterial(m,s)&&!s.cutout);
+    CHECK(s.reflectance.x==.125f&&s.reflectance.y==.5f&&s.reflectance.z==.25f);
+    auto bytes=std::make_shared<std::array<uint8_t,8>>();
+    *bytes={255,255,255,127,128,255,0,128};
+    m.rgba.clear();
+    m.sharedTexels=std::shared_ptr<const uint8_t>(bytes,bytes->data());
+    m.sharedTexelBytes=8;
+    m.alphaCutoff=128.f/255.f;
+    CHECK(summarizeStaticMaterial(m,s)&&s.cutout);
+    CHECK(std::fabs(s.reflectance.x-.053965f)<.00001f&&s.reflectance.y==1&&s.reflectance.z==0);
+    m.alphaCutoff=1;
+    CHECK(summarizeStaticMaterial(m,s)&&s.cutout);
+    CHECK(s.reflectance.x==0&&s.reflectance.y==0&&s.reflectance.z==0);
+    m.sharedTexelBytes=7;
+    CHECK(!summarizeStaticMaterial(m,s));
+}
+
+static void staticModelPacking(){
+    using namespace NorthlightGI;
+    namespace sw=nlvk::static_world;
+    auto scene=std::make_shared<WorldScene>();
+    scene->sourceIdentity=17;
+    scene->vertices.push_back({{1,2,3},{}});
+    scene->vertices.push_back({{2,2,3},{0,0,1}});
+    scene->vertices.push_back({{1,3,3},{0,0,-1}});
+    scene->materials.resize(3);
+    auto& masked=scene->materials[1];
+    masked.width=masked.height=1;masked.rgba={255,255,255,0};
+    scene->materials[2].pointOnly=true;
+    scene->materials[2].roomDiffuse={1,2,3};
+    scene->triangles.push_back({0,1,2,1});
+    scene->triangles.push_back({2,1,0,2});
+    scene->triangles.push_back({0,0,0,0}); // Keep primitive IDs stable even for zero area.
+    StaticSelection::Model model{};
+    model.hash=std::string(64,'a');model.path="cache/"+model.hash+".fgs";
+    model.placements.resize(2);model.placements[1].category=2;
+    model.placements[1].translation={5,6,7};
+    unsigned reads=0;
+    sw::Sources sources{};
+    sources.revision=[](const std::string&){return 17;};
+    sources.provider=[&](const std::string& path,std::string&,const AllocationAdmission& admit){
+        CHECK(path==model.path&&admit);++reads;return scene;
+    };
+    sources.admit=[](uint64_t){return true;};
+    sw::ModelKey key{};
+    CHECK(sw::resolveKey(model,sources,key)&&key.revision==17&&reads==0);
+    sw::PackedModel packed{};
+    std::string error;
+    if(!sw::packModel(model,sources,packed,error)){CHECK(false);return;}
+    CHECK(reads==1&&packed.key==key&&scene.use_count()==1);
+    CHECK(packed.vertices.size()==3&&packed.vertices[0].x==1&&packed.vertices[0].z==3);
+    CHECK(packed.vertices[0].normal==sw::ZeroNormal&&packed.vertices[1].normal==0);
+    CHECK(packed.vertices[2].normal==0x7fff7fffu);
+    CHECK(sw::encodeNormal({-1,0,0})==0x8001u);
+    CHECK(packed.solidCount==2&&packed.triangles.size()==3);
+    CHECK(packed.triangles[0].material==2&&packed.triangles[0].v0==2);
+    CHECK(packed.triangles[1].material==0&&packed.triangles[2].material==1);
+    CHECK(packed.materials[1].flags==sw::Cutout&&packed.materials[2].flags==sw::PointOnly);
+    CHECK(packed.materials[2].room[2]==3&&packed.materials[1].color[0]==0);
+    sw::Placement lookup{};
+    CHECK(sw::placementLookup(packed,model.placements[0].category,4,8,12,lookup));
+    CHECK(lookup.categoryMask==1&&lookup.vertexBase==4&&lookup.materialBase==12);
+    CHECK(sw::placementLookup(packed,model.placements[1].category,4,8,12,lookup));
+    CHECK(lookup.categoryMask==4&&lookup.solidBase==8&&lookup.solidCount==2);
+    CHECK(lookup.cutoutBase==10&&lookup.cutoutCount==1);
+    CHECK(!sw::placementLookup(packed,0,0,UINT32_MAX-1,0,lookup));
+    CHECK(!sw::placementLookup(packed,4,0,0,0,lookup));
+    model.sourceIdentity=18;
+    CHECK(!sw::packModel(model,sources,packed,error)&&reads==1);
+    sources.revision={};
+    CHECK(!sw::packModel(model,sources,packed,error)&&reads==2);
+    model.sourceIdentity=17;
+    sw::ModelKey other{};
+    CHECK(sw::resolveKey(model,sources,other)&&other==key);
+    model.path="other/"+model.hash+".fgs";
+    CHECK(sw::resolveKey(model,sources,other)&&other!=key);
+    sources.admit=[](uint64_t){return false;};
+    CHECK(!sw::packModel(model,sources,packed,error));
+    sources.admit=[](uint64_t){return true;};
+    scene->triangles[0].v0=3;
+    CHECK(!sw::packModel(model,sources,packed,error));
+    scene->triangles[0].v0=0;
+    masked.rgba.clear();
+    CHECK(!sw::packModel(model,sources,packed,error));
+    CHECK(packed.key==key); // Failed packs never publish partial replacements.
+    model.sourceIdentity=0;
+    scene->sourceIdentity=0;
+    masked.rgba={255,255,255,255};
+    CHECK(sw::packModel(model,sources,packed,error)&&packed.key.revision==0);
+    CHECK(sw::placementLookup(packed,0,0,0,0,lookup)&&lookup.solidCount==3&&lookup.cutoutCount==0);
+    masked.rgba[3]=0;
+    for(auto& triangle:scene->triangles)triangle.material=1;
+    CHECK(sw::packModel(model,sources,packed,error));
+    CHECK(sw::placementLookup(packed,0,0,7,0,lookup)&&lookup.solidCount==0&&lookup.cutoutBase==7&&lookup.cutoutCount==3);
+    model.path="cache/"+std::string(64,'b')+".fgs";
+    CHECK(!sw::resolveKey(model,sources,other));
+}
+#endif
+
 int main(int argc,char** argv){
     rayQueryDecision();
     rayQueryQueues();
@@ -5127,6 +5238,8 @@ int main(int argc,char** argv){
     rayQueryCreation();
     rayQueryFunctions();
 #if defined(_M_X64)||defined(__x86_64__)
+    staticMaterialMeans();
+    staticModelPacking();
     probeIndex();
     probeTracer();
     probeBatchMailbox();
