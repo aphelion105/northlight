@@ -445,7 +445,8 @@ Working:
     teardown releases all sets.
     A single graphics queue uses the recorded pass dependencies. With multiple
     graphics queues in one family, reuse requires a completed private timeline
-    point. Changing queues also acquires that point for memory visibility.
+    point, or at least eight temporal submits that all went to one queue.
+    Changing queues also acquires that point for memory visibility.
     A busy slot, a reusable primary or unsupported ordering uses current results.
 - **Rain on the lens.** The current rain intensity feeds the shared droplet
   simulation. Beads coalesce and moving drops leave winding rivulets. Both
@@ -639,6 +640,12 @@ Working:
   camera and tests line of sight to nearby catalogue fires. An exposed fire
   converts snow on the lens to water and reduces frost. If geometry is absent
   for the current region, the weather draw still drives the lens effect.
+- **Local light visibility.** Vulkan checks which fixed lamps can illuminate surfaces visible from
+  the camera in every direction. Confirmed hidden lamps are excluded before applying
+  `LocalLightLimit` (default 128, maximum 256). A lamp's own fixture does not block its light.
+  During transitions, a temporary visibility check preserves nearby lamps and lamps visible
+  through openings. If visibility information is unavailable, lamps remain eligible. Carried
+  lights share the existing limit.
 - **Catalogue lamps in fog.** With `LocalLights` and `WorldFog` on, the layer scatters light from authored catalogue
   emitters (needs both Local lights and Fog, both accepted; `catalogueFog` and `equipmentFog` in `shared_quality.h`). It uses the current exterior imported or regional atmosphere and
   its terrain field. `LocalLightLimit` bounds both the surface and volume (equipment fog keeps a cap of 64)
@@ -1772,6 +1779,14 @@ family that gets no class.
 
 ## Pitfalls already hit
 
+- **All world effects, point lights and shadow debug views vanished with the camera inside a building.**
+  With no terrain chunks visible, the client opens an empty
+  `VK_SUBPASS_CONTENTS_SECONDARY_COMMAND_BUFFERS` render pass on the world framebuffer
+  (`executes == 0`) between two inline world passes. `passEnded` treated `!pass.executes` as an
+  inline pass and rejected the frame with `WORLD_SKIP reason=unverified-inline-pass` (silent after
+  the first 16 logs). Found with a `Ctrl+Shift+F9` command capture; fixed by tracking
+  `OpenPass::secondaryContents` and exempting empty secondary passes in
+  `nlvk::suppressUnverifiedInlinePass`.
 - **No caustics on Stormwind's canal walls.** `build_d3d11_liquids.py` kept only the water of
   indoor WMO groups, so `northlight-liquids-d3d11.bin` knew no canal and `Tideglass caustic
   bounce` found no water nearby. Outdoor groups are included now. An archive built before
@@ -1784,6 +1799,10 @@ family that gets no class.
   microsecond. Group such reads with `readMappedBlocks` (`mapped_blocks.h`) or
   `NorthlightMappedRead::copy`, never per draw or instance, and least of all in a draw
   hook: it holds `objectLock` while the recording threads wait.
+- **GI and temporal history flickered at high frame rates only.** The GPU was two or three frames
+  behind, and each frame dropped data whose GPU work was still pending. On one queue, a later
+  frame may read it as soon as that work is submitted. Wait for completion only before the CPU
+  rewrites it.
 - **GPU pass times fell to 0 at high frame rates.** A frame has up to three timed
   recordings and the GPU can be three frames behind, so `TimerSlots` must cover more
   than four frames. `GpuBudgetMs` reads the same times.

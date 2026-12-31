@@ -164,7 +164,10 @@ static void aoLines(){
     CHECK(nlvk::applyAoLine(s,"fov=500")&&s.fov==160.f);
     CHECK(nlvk::applyAoLine(s,"depthmax=2")&&s.depthMax==1.f);
     CHECK(nlvk::applyAoLine(s,"debug=8")&&s.debug==nlvk::SceneCopyView);
-    CHECK(nlvk::applyAoLine(s,"debug=10")&&s.debug==nlvk::DebugViews&&nlvk::DebugViews==nlvk::ActorMaskView);
+    CHECK(nlvk::applyAoLine(s,"debug=9")&&s.debug==nlvk::ActorMaskView);
+    CHECK(nlvk::applyAoLine(s,"debug=10")&&s.debug==nlvk::ActiveLightsView);
+    CHECK(nlvk::applyAoLine(s,"debug=11")&&s.debug==nlvk::ActiveShadowsView);
+    CHECK(nlvk::applyAoLine(s,"debug=12")&&s.debug==nlvk::DebugViews&&nlvk::DebugViews==nlvk::ActiveShadowsView);
     CHECK(nlvk::stockLiquidSurface(UINT64_C(0x5bb2e262dd748726),UINT64_C(0x484a65c5de9728c7))==nlvk::LiquidSurface::Magma);
     CHECK(nlvk::stockLiquidSurface(UINT64_C(0x5bb2e262dd748726),UINT64_C(0xa93f9a1a58f20e26))==nlvk::LiquidSurface::Unknown);
     // vsLiquidWater:0 to :3, the client picks one by its shadow quality
@@ -514,6 +517,17 @@ static void frameWorldPasses(){
         auto sky=shifted;sky.minDepth=.9990234375f;
         building.beforeDraw(probe,C::FixedFunction,on,sky,{2560,1440},ops.size());
         CHECK(probe.uncertain&&probe.event==nlvk::WorldBoundary::Event::LaterSky);
+        // Empty secondary-contents pass (0 executes, e.g. camera inside a building) between two
+        // inline world passes must not suppress pending world effects as an unverified inline pass.
+        CHECK(!nlvk::suppressUnverifiedInlinePass(true,0,true,false,false,false));
+        CHECK(!nlvk::suppressUnverifiedInlinePass(true,4,true,false,false,false));
+        // Unverified / uncertain / proposed inline passes still suppress.
+        CHECK(nlvk::suppressUnverifiedInlinePass(false,0,true,false,false,false));
+        CHECK(nlvk::suppressUnverifiedInlinePass(false,0,true,true,true,false));
+        CHECK(nlvk::suppressUnverifiedInlinePass(false,0,true,true,false,true));
+        // Verified inline world pass and unrelated non-world inline pass do not suppress.
+        CHECK(!nlvk::suppressUnverifiedInlinePass(false,0,true,true,false,false));
+        CHECK(!nlvk::suppressUnverifiedInlinePass(false,0,false,false,false,false));
         probe.begin(true,true,ops,state,false);
         dynamic.beforeDraw(probe,C::FixedFunction,off,shifted,{2560,1440},ops.size(),Command::Indexed);
         CHECK(!probe.proposed&&probe.uncertain);
@@ -2402,6 +2416,37 @@ static void panelLogic(){
     CHECK(nextDebugView(-3)==0&&nextDebugView(DebugViews+5)==0);
     int view=0;for(int i=0;i<DebugViews+1;++i)view=nextDebugView(view);
     CHECK(view==0);                        // a full cycle returns to the start
+    {
+        NorthlightLocalLights::Light lights[7]{};
+        lights[0].kind=1;lights[0].flags=NorthlightLocalLights::Baked;
+        lights[1].kind=2;lights[1].flags=0;
+        lights[2].kind=3;lights[2].flags=NorthlightLocalLights::CastShadow|NorthlightLocalLights::NightOnly;
+        lights[3].kind=3;lights[3].flags=NorthlightLocalLights::FirePulse;
+        lights[4].kind=2;lights[4].flags=NorthlightLocalLights::CastShadow|NorthlightLocalLights::Attached;
+        lights[5].kind=2;lights[5].flags=NorthlightLocalLights::NativeSceneEmitter;
+        lights[6].kind=2;lights[6].flags=NorthlightLocalLights::Flash;
+        const auto b=classifyActiveLights(lights,7);
+        CHECK(b.total==7&&b.world==1&&b.m2==1&&b.authored==2&&b.attached==1&&b.particle==1&&b.flash==1);
+        CHECK(b.nightOnly==1&&b.pulsing==1&&b.moonwell==0);
+        const auto empty=classifyActiveLights(nullptr,0);
+        CHECK(empty.total==0&&empty.world==0&&empty.m2==0&&empty.authored==0&&empty.attached==0&&empty.particle==0&&empty.flash==0);
+    }
+    {
+        NorthlightLocalLights::Light all[6]{};
+        all[0].kind=1;all[0].flags=NorthlightLocalLights::CastShadow;
+        all[1].kind=2;all[1].flags=NorthlightLocalLights::CastShadow;
+        all[2].kind=3;all[2].flags=NorthlightLocalLights::CastShadow;
+        all[3].kind=2;all[3].flags=NorthlightLocalLights::CastShadow|NorthlightLocalLights::Attached;
+        all[4].kind=1;all[4].flags=NorthlightLocalLights::CastShadow;
+        all[5].kind=1;all[5].flags=0;   // non-shadow light
+        NorthlightLocalLights::Light active[4]={all[0],all[1],all[2],all[3]};
+        const auto s=classifyActiveShadows(true,false,true,true,active,4,all,6,8);
+        CHECK(s.active==5&&s.total==7&&s.sun==1&&s.moon==0);
+        CHECK(s.pointActive==4&&s.pointTotal==5&&s.pointLimit==8);
+        CHECK(s.pointWorld==1&&s.pointM2==1&&s.pointAuthored==1&&s.pointAttached==1);
+        const auto empty=classifyActiveShadows(false,false,false,false,nullptr,0,nullptr,0,0);
+        CHECK(empty.active==0&&empty.total==0&&empty.sun==0&&empty.moon==0&&empty.pointActive==0&&empty.pointTotal==0);
+    }
     CHECK(panelWanted(true,true));
     CHECK(!panelWanted(false,true));       // [Renderer] SettingsOverlay=0: no panel
     CHECK(!panelWanted(true,false));

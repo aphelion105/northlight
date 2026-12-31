@@ -22,11 +22,17 @@ int localReflectedLamp(const NorthlightLocalLightSelection::Selection& lamps,con
     return pick;
 }
 
+struct LocalLightingStats {
+    unsigned batches=0,wide=0,flash=0,glints=0;
+    uint32_t width=0,height=0;
+};
+
 // Draws the batches of `lamps` (already without the shadowed lamp of the interim branch). Null when there is nothing to draw or a
 // target or pass is unavailable; the frame then has no local-lighting buffer (D3D9: debug==0&&localDirectCount).
 const HostTarget* drawLocalLighting(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk::FrameState& state,
                                     const nlvk::AoSettings& settings,const nlvk::SkyFrame& sky,
-                                    const NorthlightLocalLightSelection::Selection& lamps,const WorldLightingFrame& lighting){
+                                    const NorthlightLocalLightSelection::Selection& lamps,const WorldLightingFrame& lighting,
+                                    LocalLightingStats* statsOut=nullptr){
     const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Lights);
     using namespace nlvk::worldlighting::localDirect;
     using Rect=NorthlightLocalLightScissor::Rect;
@@ -119,27 +125,33 @@ const HostTarget* drawLocalLighting(Device* dev,VkCommandBuffer cb,HostFrame& fr
         ++batches;flash+=flashBatch;glints+=lit;first+=N;
     }
     const unsigned present=unsigned(presents.load(std::memory_order_relaxed));
-    const int key=int(lamps.count)|int(batches)<<8|int(wide)<<16;
+    const int key=int(lamps.count)|int(batches)<<9|int(wide)<<17;
     auto& logged=dev->localLightsLogKey;
     const int before=logged.exchange(key);
     if(before<0||(NorthlightDiagnostics::enabled()&&(before!=key||(present&&present%600==0))))
         logf("LOCALLIGHTS active map=%s count=%u batches=%u wide=%u flash=%u glint=%u size=%ux%u",state.map,lamps.count,batches,wide,
              flash,glints,half_w,half_h);
+    if(statsOut)*statsOut={batches,wide,flash,glints,half_w,half_h};
     return local;
 }
 
-#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
 #include "local_lighting_view_frag.h"
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
 #include "local_lighting_magnified_view_frag.h"
-// Fixture-only debug view until step 8 composites the buffer: NORTHLIGHT_TEST_LOCAL_LIGHTING_VIEW=1 replaces the world colour
-// (RGB) with the local-lighting buffer, upscaled.
+#endif
+// Replaces the world colour (RGB) with the local-lighting buffer (or a neutral zero target), upscaled.
 bool drawLocalLightingView(Device* dev,VkCommandBuffer cb,HostFrame& frame,const HostTarget& local,bool magnified=false){
     HostPass pass;
     pass.name="local lighting view";
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
     pass.code=magnified?local_lighting_magnified_view_frag_spv:local_lighting_view_frag_spv;
     pass.bytes=magnified?sizeof local_lighting_magnified_view_frag_spv:sizeof local_lighting_view_frag_spv;
+#else
+    (void)magnified;
+    pass.code=local_lighting_view_frag_spv;
+    pass.bytes=sizeof local_lighting_view_frag_spv;
+#endif
     pass.textures[0]={local.view,true};
     pass.blend.colorWriteMask=VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT;
     return hostDraw(dev,cb,frame,pass,nlvk::Family::Lights);
 }
-#endif

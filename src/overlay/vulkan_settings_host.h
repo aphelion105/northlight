@@ -45,5 +45,7 @@ struct VulkanSettingsHost {
     void (*lightEmitters)(float scale) = nullptr;
     bool hdr10Supported = false;
     bool hdr10Active = false;
+    bool (*debugHudWanted)() = nullptr;
+    void (*debugHud)(float scale) = nullptr;
 };
 } // namespace NorthlightNativeClient

@@ -213,6 +213,18 @@ struct Device : ComputeDriver {
         *value=d->completed;
         return d->failQuery?VK_ERROR_DEVICE_LOST:VK_SUCCESS;
     }
+    unsigned waits=0;
+    bool stuck=false;
+    static VkResult VKAPI_CALL waitTimeline(VkDevice device,const VkSemaphoreWaitInfo* info,uint64_t timeout){
+        auto* d=reinterpret_cast<Device*>(device);
+        assert(info->semaphoreCount==1&&*info->pSemaphores==77&&timeout&&timeout!=UINT64_MAX);
+        ++d->waits;
+        if(d->stuck)return VK_TIMEOUT;
+        d->completed=*info->pValues;
+        return VK_SUCCESS;
+    }
+    PFN_vkWaitSemaphores WaitSemaphores=waitTimeline;
+    PFN_vkWaitSemaphoresKHR WaitSemaphoresKHR=nullptr;
     PFN_vkGetSemaphoreCounterValue GetSemaphoreCounterValue=counter;
     PFN_vkGetSemaphoreCounterValueKHR GetSemaphoreCounterValueKHR=nullptr;
     VkResult CreateSemaphore(VkDevice,const VkSemaphoreCreateInfo* info,const VkAllocationCallbacks*,VkSemaphore* out){
@@ -342,7 +354,7 @@ struct World {
         auto& t=d.host.temporal;
         const bool owner=t.owner.load()==cb;
         const bool signal=owner&&t.multipleQueues;
-        const bool wait=signal&&t.lastQueue&&queue!=t.lastQueue;
+        const bool wait=signal&&t.lastQueue&&queue!=t.lastQueue&&!d.stuck;
         const auto before=t.lastUse;
         const auto prior=t.submitted.light.produced;
         std::vector<Batch> inputs(count);
@@ -629,6 +641,49 @@ void futureSignal(){
     assert(t.owner.load()==b&&!ready.poisoned&&!ready.lightWeight&&w.d.queries);
     w.submit(b,q2);
     assert(t.lastUse==2);
+}
+
+// The client renders on one of its two queues and records the next frame while
+// the GPU still draws the last one.
+void framesInFlight(bool stuck){
+    World w;
+    auto& t=w.d.host.temporal;
+    t.configure(1,2,true);
+    uint64_t serial=0;
+    VkCommandBuffer cb=a;
+    const auto next=[&]()->Record&{cb=cb==a?b:a;return w.draw(cb,++serial);};
+    for(unsigned i=0;i<nlvk::TemporalHistory::SettledSubmits;++i){
+        next();
+        assert(t.owner.load()==cb);
+        w.submit(cb,q1);
+        w.d.completed=t.lastUse;
+    }
+    for(unsigned i=0;i<6;++i){
+        const auto frame=next();
+        if(t.owner.load()!=cb||frame.lightWeight!=.75f||frame.fogWeight!=.85f){
+            std::fprintf(stderr,"Frame %u in flight lost its history: light=%.2f fog=%.2f\n",i,frame.lightWeight,frame.fogWeight);
+            std::exit(1);
+        }
+        assert(!frame.poisoned);
+        w.submit(cb,q1);
+        assert(w.d.completed<t.lastUse&&!w.d.waits);
+    }
+    // a queue change waits once, then pending frames are never trusted again
+    next();
+    assert(t.owner.load()==cb);
+    w.d.stuck=stuck;
+    w.submit(cb,q2);
+    w.d.stuck=false;
+    assert(w.d.waits==1&&t.lastQueue==q2);
+    for(unsigned i=0;i<2*nlvk::TemporalHistory::SettledSubmits;++i){
+        w.d.completed=t.lastUse;
+        next();
+        assert(t.owner.load()==cb);
+        w.submit(cb,q2);
+    }
+    const auto unknown=next();
+    assert(!t.owner.load()&&unknown.light&&!unknown.lightWeight&&!unknown.fog&&w.d.waits==1);
+    w.submit(cb,q2);
 }
 
 void distanceCases(){
@@ -949,6 +1004,8 @@ int main(){
     lampSubmission<VkSubmitInfo>();
     lampSubmission<VkSubmitInfo2>();
     futureSignal();
+    framesInFlight(false);
+    framesInFlight(true);
     distanceCases();
     assert(recreatedTargets());
     mirrorPinResets();

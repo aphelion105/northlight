@@ -896,6 +896,18 @@ assert 'WORLDCOMPOSITE active' in ao_final_log and ao_red > final_red // 2, f'AO
 assert 'LOCALLIGHTS active map=Kalimdor count=1 batches=1 ' in one_log, one_log[-1500:]
 assert sum(px[2] > 4 for row in one for px in row) == red_lit and all(px[0] <= 4 for row in one for px in row), 'limit 1 kept the wrong lamp'
 print(f'local lights: red lamp {red_lit} and blue lamp {blue_lit} pixels in the local-lighting buffer; limit 1 keeps one')
+
+# Active lights debug view (debug=10): shows only active local lights on black (even with AO enabled), and pure black when none are active.
+(active_lit, active_lit_log), (active_none, active_none_log) = run_parallel([
+    (3, dict(catalogue_lamps=1, ao_debug=10, **ao_lamp_options)),
+    (3, dict(catalogue_lamps=0, ao_debug=10, **ao_lamp_options)),
+])
+assert 'LOCALLIGHTS active map=Kalimdor count=2 batches=1 ' in active_lit_log, active_lit_log[-1500:]
+assert 'WORLDCOMPOSITE active' not in active_lit_log and 'CONTACTAO path=matched' not in active_lit_log, active_lit_log[-1500:]
+assert active_lit == lit, 'active lights debug view did not match the local-lighting buffer'
+assert 'LOCALLIGHTS' not in active_none_log and 'WORLDCOMPOSITE active' not in active_none_log, active_none_log[-1500:]
+assert all(px[:3] == (0, 0, 0) for row in active_none for px in row), 'active lights debug view with 0 lights was not black'
+print('active lights debug view (debug=10): matches local-lighting buffer with 2 lights and renders black with 0 lights')
 assert 'cache missing' not in lamp_log and 'cache missing' not in final_log, lamp_log[-1500:]
 assert 'GATE evidence=Shadows accepted=' in no_token_log and 'Local lights' in no_token_log and 'GI' in no_token_log, no_token_log[-800:]
 assert no_token_frame != plain and 'LOCALLIGHTS active' in no_token_log and 'WORLDLIGHTING' in no_token_log, no_token_log[-1500:]

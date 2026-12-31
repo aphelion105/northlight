@@ -1962,6 +1962,14 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
                 vkCmdPushConstants(cb,quadLayout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof mark,&mark);
             }
             vkCmdEndRenderPass(cb);
+            if(std::getenv("NORTHLIGHT_TEST_EMPTY_SECONDARY_PASS")){
+                VkRenderPassBeginInfo emptySecondary=rbi;
+                emptySecondary.renderPass=inlineOverlayPass;
+                emptySecondary.clearValueCount=0;
+                emptySecondary.pClearValues=nullptr;
+                vkCmdBeginRenderPass(cb,&emptySecondary,VK_SUBPASS_CONTENTS_SECONDARY_COMMAND_BUFFERS);
+                vkCmdEndRenderPass(cb);
+            }
         }
         if(depthlessRestore){
             // A depthless bind preserves the depth state for the later overlay draw.

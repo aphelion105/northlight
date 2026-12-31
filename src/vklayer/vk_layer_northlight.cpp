@@ -399,7 +399,7 @@ std::atomic<bool> equipmentFogTraceWanted{false};
     X(DestroySampler) X(DestroyQueryPool) \
     X(CreateQueryPool) X(CmdResetQueryPool) X(GetQueryPoolResults) \
     X(CreateEvent) X(DestroyEvent) X(GetEventStatus) X(ResetEvent) X(CreateSemaphore) X(DestroySemaphore) \
-    X(GetSemaphoreCounterValue) X(GetSemaphoreCounterValueKHR) \
+    X(GetSemaphoreCounterValue) X(GetSemaphoreCounterValueKHR) X(WaitSemaphores) X(WaitSemaphoresKHR) \
     X(CreateFence) X(DestroyFence) X(ResetFences) X(CreateCommandPool) X(InvalidateMappedMemoryRanges)
 
 #include "vklayer_device_state.inl"
@@ -5377,7 +5377,9 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         return;
     }
     const uint32_t w=world.key.w,h=world.key.h;
-    const bool ao=s.strength>0.f||s.debug;
+    const bool activeLightsView=s.debug==nlvk::ActiveLightsView;
+    const bool activeShadowsView=s.debug==nlvk::ActiveShadowsView;
+    const bool ao=!activeLightsView&&!activeShadowsView&&(s.strength>0.f||s.debug);
     LensWeather weather;
     if(!s.debug&&(world.sampledColor||s.sandLens)){
         weather=worldWeather(dev,pass);
@@ -5440,15 +5442,16 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     // that is drawn but not seen").
     const bool outdoorSky=s.masks&&!s.debug&&s.live&&state.camera&&state.sky&&state.outdoorFog&&state.projectionLive&&fullSdr;
     const bool outdoorFog=outdoorSky&&state.hazeInputs;
+    const bool shadowOutdoor=s.masks&&(!s.debug||activeShadowsView)&&s.live&&state.camera&&state.sky&&state.outdoorFog&&state.projectionLive&&fullSdr&&state.hazeInputs;
     // The game's outdoor state is off while the camera is in a liquid, though the sun still shines into it.
     const bool swimmingOutdoors=s.masks&&!s.debug&&s.live&&state.camera&&state.sky&&state.submergedOutdoors&&state.projectionLive&&fullSdr;
     bool nativeOwned=true;
     if(s.staticShadows){const auto native=readNativeShadow();nativeOwned=nlvk::nativeShadowOwned(native);static nlvk::NativeShadowChange nativeChange;if(nativeChange.update(native))logf("STATICSUN native owned=%d readable=%d",int(nativeOwned),int(native.readable));}
     const bool fixedHeat=s.masks&&!s.debug&&s.live&&state.camera&&state.projectionLive&&fullSdr&&!belowSurface&&nearbyFixedHeat(state,s);
     // D3D9's local-lighting buffer (lights-gi plan step 7): no outdoor or underwater condition, only the input guards of outdoorSky.
-    const bool localLighting=s.lights.on&&s.lights.limit&&s.masks&&!s.debug&&s.live&&state.camera&&state.sky&&state.projectionLive&&fullSdr;
+    const bool localLighting=s.lights.on&&s.lights.limit&&s.masks&&(!s.debug||activeLightsView||activeShadowsView)&&s.live&&state.camera&&state.sky&&state.projectionLive&&fullSdr;
     // D3D9's screen-lighting frame (lights-gi plan step 5): no outdoor or underwater condition, only the input guards of outdoorSky.
-    const bool worldLighting=(s.lights.on||s.gi.on)&&s.masks&&!s.debug&&s.live&&state.camera&&state.sky&&state.projectionLive&&fullSdr;
+    const bool worldLighting=(s.lights.on||s.gi.on)&&s.masks&&(!s.debug||activeLightsView||activeShadowsView)&&s.live&&state.camera&&state.sky&&state.projectionLive&&fullSdr;
     // D3D9 has no outdoor, underwater or sky condition on GI: only the input guards of the lighting frame.
     const bool probeGiEnabled=s.gi.on&&s.gi.strength&&s.masks&&!s.debug&&s.live&&state.camera&&state.sky&&state.projectionLive&&fullSdr;
     const bool worldFog=s.worldFog&&outdoorFog;
@@ -5497,7 +5500,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     const bool causticBounce=s.staticShadows&&s.tideglassSurface&&s.water&&s.water->config.surface&&s.water->config.caustics>0&&outdoorFog&&
         !underwater&&submerged.depth<=0.f;
     const auto trackedWeather=s.materials||haze||regional||clouds||causticBounce||liquidSurface||underwater||s.tideglassWetness||catalogueMedium||atmosphere.valid||
-        (s.skyParity&&(worldLighting||(s.staticShadows&&outdoorFog)))?
+        (s.skyParity&&(worldLighting||(s.staticShadows&&shadowOutdoor)))?
         tracked():NorthlightWeather::State{};
     const auto climate=NorthlightWeatherEffects::derive(trackedWeather,1,s.rainFog);
     if(s.skyParity&&!resolveEarly)skyFrame=resolveLayerSkyFrame(dev,state,s,NorthlightWeather::stormWeight(trackedWeather,s.weather));
@@ -5507,7 +5510,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         publishStockMaterials(dev,pass,state,s,skyFrame,localLamps,w,h,
                               s.weather&&outdoorSky?climate.rain:0.f,s.weather?climate.discGain():1.f);
     const bool shadowSourceReady=s.skyParity&&skyFrame.valid?(skyFrame.sourceActive[0]||skyFrame.sourceActive[1]):(state.lightDirection[2]>.15f);
-    const bool staticSun=s.staticShadows&&dev->staticSunFormat&&outdoorFog&&shadowSourceReady&&!underwater&&nativeOwned;
+    const bool staticSun=s.staticShadows&&dev->staticSunFormat&&shadowOutdoor&&shadowSourceReady&&!underwater&&nativeOwned;
     // The scene below the surface takes no sun shadows, but its caustics still end where the sun is blocked.
     const bool causticShadows=underwater&&s.staticShadows&&dev->staticSunFormat&&(outdoorFog||(swimmingOutdoors&&state.hazeInputs))&&shadowSourceReady&&nativeOwned&&
         s.tideglassUnderwater&&submerged.camera!=WaterHostLiquidSlime&&s.water&&s.water->config.caustics>0;
@@ -5567,7 +5570,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     }
     const bool skyLayersWanted=skyLayersRecorded&&(s.foreverCelestial||s.celestialEffects);
     if(!s.haze&&!(s.bloom&&!s.noBloom)&&!s.worldFog&&!s.regionalFog&&!cloudsWanted&&!s.skyClouds&&!s.nightBrightness&&!s.staticShadows&&!s.lights.on&&!s.gi.on&&!ao&&!underwater&&!liquidSurface&&!celestial&&!rain&&!snow&&!sand&&!appearanceWanted&&!skyLayersWanted&&!puddles&&!dev->effectsOff.exchange(true))logf("VULKAN world effects disabled");
-    if(!hdr&&!fixedHeat&&!haze&&!atmosphere.valid&&!regional&&!clouds&&!skyClouds&&!night&&!staticSun&&!worldLighting&&!ao&&!underwater&&!liquidSurface&&!celestial&&!rain&&!snow&&!sand&&!skyLayersWanted&&!puddles&&!(namesRecorded&&(bloom||appearanceWanted))){
+    if(!hdr&&!fixedHeat&&!haze&&!atmosphere.valid&&!regional&&!clouds&&!skyClouds&&!night&&!staticSun&&!worldLighting&&!ao&&!activeLightsView&&!activeShadowsView&&!underwater&&!liquidSurface&&!celestial&&!rain&&!snow&&!sand&&!skyLayersWanted&&!puddles&&!(namesRecorded&&(bloom||appearanceWanted))){
         if(bloom)if(auto* frame=hostOpen(dev,cb,pass)){
             drawContactBloomAlone(dev,cb,*frame,s);
         }
@@ -5756,14 +5759,14 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     }
     // The D3D9 path takes one pre-AO copy (after probe GI) that the bounce kernel and the apply read; full SDR only.
     // Bloom reads the same copy (D3D9's ContactBloom samples the scene the AO pass sees), so it is taken when either runs.
-    const bool copyScene=fullSdr&&(ao||bloom||worldLighting||(!hdrPasses.working&&hdrPasses.opaque))&&s.debug!=nlvk::ActorMaskView;
+    const bool copyScene=fullSdr&&(ao||bloom||worldLighting||(!hdrPasses.working&&hdrPasses.opaque))&&s.debug!=nlvk::ActorMaskView&&!activeLightsView&&!activeShadowsView;
     const HostTarget* preAo=copyScene?hostSceneCopy(dev,cb,*f,nlvk::Family::Other,"pre-ao scene","pre-ao copy",
                                                      hdrPasses.working?hdrPasses.opaque:nullptr):nullptr;
     const HostTarget* aoShadowed=nullptr;
     // With Lights or GI on, WorldComposite replaces the apply's resolve (lights-gi step 8): only the visibility half runs here and
     // the resolve is the fallback when the composite did not run.
     StaticSunApplyWork sunWork;
-    const bool deferResolve=sunMaps&&worldLighting&&(s.lights.on||s.gi.on)&&!r.broken&&!r.missing;
+    const bool deferResolve=sunMaps&&(activeShadowsView||(worldLighting&&(s.lights.on||s.gi.on)))&&!r.broken&&!r.missing;
     bool sunVisible=false;
     bool sunResolved=false;
     const auto sunApplied=[&]{
@@ -5777,11 +5780,13 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     if(deferResolve)sunVisible=drawStaticSunVisibility(dev,cb,*f,state,s,skyFrame,climate,underwaterScale,*water,sunShadows,sunWork);
     else if(sunMaps&&drawStaticSunApply(dev,cb,*f,state,s,skyFrame,climate,underwaterScale,*water,*effect,sunShadows))sunApplied();
     bool localView=false;   // fixture: the local-lighting debug view owns the frame, no composite over it
+    LocalLightingStats localStats;
+    PointShadowStats pointShadowStats;
     if(worldLighting&&!r.broken&&!r.missing&&drawWorldLighting(dev,cb,*f,state,s,sunShadows,
                                                                    probeGiFrame(dev,cb,state,s,float(GetTickCount64()%1000000ull)*.001f),
                                                                    skyFrame,climate,underwaterScale,moonClouds,*water,lighting)){
         record(cb,"NORTHLIGHT_WORLD_LIGHTING_PASS");
-        drawLightHistory(dev,cb,*f,state,s,skyFrame,lighting);
+        if(!activeLightsView&&!activeShadowsView)drawLightHistory(dev,cb,*f,state,s,skyFrame,lighting);
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
         // NORTHLIGHT_TEST_LOCAL_LIGHTING_VIEW=2: the lighting buffer (the raw target), =3 the light history's output, instead of the
         // local-lighting buffer.
@@ -5790,13 +5795,76 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         }
 #endif
         if(localLighting){
-            if((lighting.local=drawLocalLighting(dev,cb,*f,state,s,skyFrame,localLamps,lighting))){
+            if((lighting.local=drawLocalLighting(dev,cb,*f,state,s,skyFrame,localLamps,lighting,&localStats))){
                 record(cb,"NORTHLIGHT_LOCAL_LIGHTING_PASS");
-                if(!r.broken&&!r.missing&&drawPointShadows(dev,cb,*f,pass,state,s,skyFrame,localLamps,lighting,*lighting.local,cpuTimer))record(cb,"NORTHLIGHT_POINT_SHADOW_PASS");
+                if(!r.broken&&!r.missing&&drawPointShadows(dev,cb,*f,pass,state,s,skyFrame,localLamps,lighting,*lighting.local,cpuTimer,&pointShadowStats))record(cb,"NORTHLIGHT_POINT_SHADOW_PASS");
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
                 if(!localView&&getenv("NORTHLIGHT_TEST_LOCAL_LIGHTING_VIEW"))localView=drawLocalLightingView(dev,cb,*f,*lighting.local);
 #endif
             }
+        }
+    }
+    const unsigned activeLightsCount=localLighting&&lighting.local?localLamps.count:0u;
+    const auto lightsBreakdown=activeLightsCount?nlvk::classifyActiveLights(localLamps.sources.data(),activeLightsCount):nlvk::ActiveLightsBreakdown{};
+    layerDiag.activeLightCount.store(activeLightsCount,std::memory_order_relaxed);
+    layerDiag.activeLightLimit.store(s.lights.limit,std::memory_order_relaxed);
+    layerDiag.lightsWorld.store(lightsBreakdown.world,std::memory_order_relaxed);
+    layerDiag.lightsM2.store(lightsBreakdown.m2,std::memory_order_relaxed);
+    layerDiag.lightsAuthored.store(lightsBreakdown.authored,std::memory_order_relaxed);
+    layerDiag.lightsAttached.store(lightsBreakdown.attached,std::memory_order_relaxed);
+    layerDiag.lightsParticle.store(lightsBreakdown.particle,std::memory_order_relaxed);
+    layerDiag.lightsFlash.store(lightsBreakdown.flash,std::memory_order_relaxed);
+    layerDiag.lightsNightOnly.store(lightsBreakdown.nightOnly,std::memory_order_relaxed);
+    layerDiag.lightsPulsing.store(lightsBreakdown.pulsing,std::memory_order_relaxed);
+    layerDiag.lightsMoonwell.store(lightsBreakdown.moonwell,std::memory_order_relaxed);
+    layerDiag.lightsBatches.store(activeLightsCount?localStats.batches:0u,std::memory_order_relaxed);
+    layerDiag.lightsWide.store(activeLightsCount?localStats.wide:0u,std::memory_order_relaxed);
+    layerDiag.lightsFlashBatches.store(activeLightsCount?localStats.flash:0u,std::memory_order_relaxed);
+    layerDiag.lightsTargetW.store(activeLightsCount?localStats.width:0u,std::memory_order_relaxed);
+    layerDiag.lightsTargetH.store(activeLightsCount?localStats.height:0u,std::memory_order_relaxed);
+    const auto shadowsBreakdown=nlvk::classifyActiveShadows(
+        sunMaps&&sunShadows.sources[0].mapsReady,sunMaps&&sunShadows.sources[1].mapsReady,
+        sunShadows.required[0],sunShadows.required[1],
+        pointShadowStats.activeLights.data(),pointShadowStats.activeSlots,
+        localLamps.sources.data(),activeLightsCount,
+        s.lights.pointShadows?s.lights.shadowLimit:0u);
+    layerDiag.activeShadowCount.store(shadowsBreakdown.active,std::memory_order_relaxed);
+    layerDiag.activeShadowTotal.store(shadowsBreakdown.total,std::memory_order_relaxed);
+    layerDiag.shadowsSun.store(shadowsBreakdown.sun,std::memory_order_relaxed);
+    layerDiag.shadowsMoon.store(shadowsBreakdown.moon,std::memory_order_relaxed);
+    layerDiag.shadowsFar.store(sunMaps?sunShadows.stats.farSources:0u,std::memory_order_relaxed);
+    layerDiag.shadowsDetail.store(sunMaps?sunShadows.stats.detailSources:0u,std::memory_order_relaxed);
+    layerDiag.shadowsTerrain.store(sunMaps&&sunShadows.farTerrain?1u:0u,std::memory_order_relaxed);
+    layerDiag.shadowsPoint.store(shadowsBreakdown.pointActive,std::memory_order_relaxed);
+    layerDiag.shadowsPointTotal.store(shadowsBreakdown.pointTotal,std::memory_order_relaxed);
+    layerDiag.shadowsPointLimit.store(shadowsBreakdown.pointLimit,std::memory_order_relaxed);
+    layerDiag.shadowsPointWorld.store(shadowsBreakdown.pointWorld,std::memory_order_relaxed);
+    layerDiag.shadowsPointM2.store(shadowsBreakdown.pointM2,std::memory_order_relaxed);
+    layerDiag.shadowsPointAuthored.store(shadowsBreakdown.pointAuthored,std::memory_order_relaxed);
+    layerDiag.shadowsPointAttached.store(shadowsBreakdown.pointAttached,std::memory_order_relaxed);
+    layerDiag.shadowsStaticPasses.store(sunMaps?sunShadows.stats.cascadesRendered:0u,std::memory_order_relaxed);
+    layerDiag.shadowsStaticReused.store(sunMaps?sunShadows.stats.cascadesReused:0u,std::memory_order_relaxed);
+    layerDiag.shadowsTerrainDraws.store(sunMaps?sunShadows.stats.terrainDraws:0u,std::memory_order_relaxed);
+    layerDiag.shadowsActorDirect.store(sunMaps?sunShadows.stats.actorDirect:0u,std::memory_order_relaxed);
+    layerDiag.shadowsActorIndirect.store(sunMaps?sunShadows.stats.actorIndirect:0u,std::memory_order_relaxed);
+    layerDiag.shadowsActorMaps.store(sunMaps?sunShadows.stats.actorMaps:0u,std::memory_order_relaxed);
+    layerDiag.shadowsPointFaces.store(pointShadowStats.facesDrawn,std::memory_order_relaxed);
+    layerDiag.shadowsPointActorFaces.store(pointShadowStats.actorFaces,std::memory_order_relaxed);
+    layerDiag.shadowsPointResolve.store(pointShadowStats.resolveDraws,std::memory_order_relaxed);
+    layerDiag.shadowsVisW.store(sunShadows.visibility?sunShadows.visibility->w:0u,std::memory_order_relaxed);
+    layerDiag.shadowsVisH.store(sunShadows.visibility?sunShadows.visibility->h:0u,std::memory_order_relaxed);
+    if(activeLightsView){
+        const HostTarget* shown=lighting.local?lighting.local:(lighting.zero?lighting.zero:worldLightingTexel(dev,cb,*f,"active lights zero",0.f));
+        if(shown&&drawLocalLightingView(dev,cb,*f,*shown)){
+            localView=true;
+            record(cb,"NORTHLIGHT_ACTIVE_LIGHTS_VIEW_PASS");
+        }
+    }else if(activeShadowsView){
+        const HostTarget* shown=sunShadows.visibility?sunShadows.visibility:
+            (lighting.local?lighting.local:(lighting.zero?lighting.zero:worldLightingTexel(dev,cb,*f,"active shadows zero",0.f)));
+        if(shown&&drawLocalLightingView(dev,cb,*f,*shown)){
+            localView=true;
+            record(cb,"NORTHLIGHT_ACTIVE_SHADOWS_VIEW_PASS");
         }
     }
     bool composited=false;
@@ -6165,6 +6233,7 @@ void passBegun(Device* dev,VkCommandBuffer cb,const VkRenderPassBeginInfo* b,boo
         std::lock_guard<std::mutex> g(passLock);
         dev->openPasses[cb]=OpenPass{b->renderPass,b->framebuffer,b->renderArea,0,{},legacy,false,blocked,stamp};
         dev->openPasses[cb].inlinePass=legacyBegin&&contents==VK_SUBPASS_CONTENTS_INLINE&&!b->pNext;
+        dev->openPasses[cb].secondaryContents=contents==VK_SUBPASS_CONTENTS_SECONDARY_COMMAND_BUFFERS;
     }
     // An inline world pass draws from its primary: record the spell-fog curve ahead of those draws.
     if(contents==VK_SUBPASS_CONTENTS_INLINE&&!b->pNext&&spellFogEarlyWanted()){
@@ -6691,10 +6760,11 @@ void passEnded(Device* dev,VkCommandBuffer cb){
         std::lock_guard<std::mutex> g(passLock);
         const bool pending=dev->pendingWorld.count(cb)!=0;
         const bool current=pass.executes?((world&&!notWorld)||pending):confirmed&&list->boundary.worldDraws;
-        const auto action=dev->frameWorld.end(key,current||pending,current,!pass.executes,sceneDraws,skyDraws);
+        const auto action=dev->frameWorld.end(key,current||pending,current,!pass.secondaryContents&&!pass.executes,sceneDraws,skyDraws);
         NL_RECORD(cb,"WORLD_COMPARE end old=%d current=%d",int(dev->frameWorld.comparison),int(action));
         if(dev->frameWorld.closed(key)||((current||pending)&&!claimWorld(dev,cb,pass.fb)))return;
-        if(!pass.executes&&(pending||confirmed)&&(!confirmed||list->boundary.uncertain||list->boundary.proposed)){
+        if(nlvk::suppressUnverifiedInlinePass(pass.secondaryContents,pass.executes,pending,confirmed,
+                                              list&&list->boundary.uncertain,list&&list->boundary.proposed)){
             suppressWorld(dev,cb,"unverified-inline-pass");
             return;
         }
@@ -8110,6 +8180,7 @@ VKAPI_ATTR VkResult VKAPI_CALL QueueSubmit(VkQueue queue,uint32_t count,const Vk
         skyReadbacksOnSubmit(dev,queue,hasCommand,result);
         tideglassRipplesOnSubmit(dev,hasCommand,result);
         tideglassSkyOnSubmit(dev,hasCommand,result);
+        probeAtlasOnSubmit(dev,hasCommand,result);
         probeTracerOnSubmit(dev,queue,result);
         return result;
     };
@@ -8151,6 +8222,7 @@ VkResult submit2(PFN_vkQueueSubmit2 next,VkQueue queue,uint32_t count,const VkSu
         skyReadbacksOnSubmit(dev,queue,hasCommand,result);
         tideglassRipplesOnSubmit(dev,hasCommand,result);
         tideglassSkyOnSubmit(dev,hasCommand,result);
+        probeAtlasOnSubmit(dev,hasCommand,result);
         probeTracerOnSubmit(dev,queue,result);
         return result;
     };

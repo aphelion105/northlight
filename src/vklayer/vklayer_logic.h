@@ -18,6 +18,7 @@
 #include "../core/name_blend.h"
 #include "../core/foreground_blend.h"
 #include "../sky/stock_weather_art.h"
+#include "../lights/world_local_lights.h"
 #include "../world/receiver_light_bank.h"
 
 namespace NorthlightCelestialProfiles {struct Table;}
@@ -451,8 +452,62 @@ struct AoSettings {float nearZ=.2f,farZ=2500.f,fov=92.2f,depthMax=.94f,radius=2.
 
 // The highest debug view: 1 the AO term, 2 depth, 3 normals, 4/5 AO texels, 6 the masks, 7 the fog share,
 // 8 the effect host's scene copy check (AO as usual, then the scene copied before it is put back: the frame
-// shows no AO when the copy works), 9 the actor ownership mask.
-constexpr int DebugViews=9,SceneCopyView=8,ActorMaskView=9;
+// shows no AO when the copy works), 9 the actor ownership mask, 10 active local lights only, 11 active shadows.
+constexpr int DebugViews=11,SceneCopyView=8,ActorMaskView=9,ActiveLightsView=10,ActiveShadowsView=11;
+struct ActiveLightsBreakdown {
+    unsigned total=0,world=0,m2=0,authored=0,attached=0,particle=0,flash=0;
+    unsigned nightOnly=0,pulsing=0,moonwell=0;
+};
+inline ActiveLightsBreakdown classifyActiveLights(const NorthlightLocalLights::Light* lights,unsigned count){
+    ActiveLightsBreakdown out;
+    out.total=count;
+    for(unsigned i=0;i<count;++i){
+        const auto& l=lights[i];
+        if(l.flags&NorthlightLocalLights::Attached)++out.attached;
+        else if(l.flags&NorthlightLocalLights::NativeSceneEmitter)++out.particle;
+        else if(l.flags&NorthlightLocalLights::Flash)++out.flash;
+        else if(l.kind==1)++out.world;
+        else if(l.kind==3)++out.authored;
+        else ++out.m2;
+        if(l.flags&NorthlightLocalLights::NightOnly)++out.nightOnly;
+        if(l.flags&(NorthlightLocalLights::FirePulse|NorthlightLocalLights::CandlePulse))++out.pulsing;
+        if(l.flags&NorthlightLocalLights::Moonwell)++out.moonwell;
+    }
+    return out;
+}
+struct ActiveShadowsBreakdown {
+    unsigned active=0,total=0;
+    unsigned sun=0,moon=0;
+    unsigned pointActive=0,pointTotal=0,pointLimit=0;
+    unsigned pointWorld=0,pointM2=0,pointAuthored=0,pointAttached=0;
+};
+inline ActiveShadowsBreakdown classifyActiveShadows(bool sunActive,bool moonActive,
+                                                    bool sunRequired,bool moonRequired,
+                                                    const NorthlightLocalLights::Light* pointActiveLights,unsigned pointActiveCount,
+                                                    const NorthlightLocalLights::Light* allLights,unsigned allLightCount,
+                                                    unsigned pointLimit){
+    ActiveShadowsBreakdown out;
+    out.sun=sunActive?1u:0u;
+    out.moon=moonActive?1u:0u;
+    out.pointActive=pointActiveCount;
+    out.pointLimit=pointLimit;
+    for(unsigned i=0;i<pointActiveCount;++i){
+        const auto& l=pointActiveLights[i];
+        if(l.flags&NorthlightLocalLights::Attached)++out.pointAttached;
+        else if(l.kind==1)++out.pointWorld;
+        else if(l.kind==3)++out.pointAuthored;
+        else ++out.pointM2;
+    }
+    unsigned pointEligible=0;
+    for(unsigned i=0;i<allLightCount;++i){
+        if(allLights[i].flags&NorthlightLocalLights::CastShadow)++pointEligible;
+    }
+    out.pointTotal=std::max(pointEligible,pointActiveCount);
+    out.active=out.sun+out.moon+out.pointActive;
+    const unsigned dirTotal=(sunRequired||sunActive?1u:0u)+(moonRequired||moonActive?1u:0u);
+    out.total=dirTotal+out.pointTotal;
+    return out;
+}
 // Ctrl+Shift+F12: the next debug view, wrapping from the last back to 0 (off); an out-of-range value restarts at 0.
 inline int nextDebugView(int view){return view<0||view>=DebugViews?0:view+1;}
 // The panel session exists only with [Renderer] SettingsOverlay on and a settings service (the window is known by then).
@@ -724,6 +779,15 @@ inline bool isGlowDownsampleBlit(uint32_t worldW,uint32_t worldH,uint32_t dstW,u
     if(dstW>worldW||dstH>worldH)return false;
     return src0x==0&&src0y==0&&src1x==int32_t(worldW)&&src1y==int32_t(worldH)&&
            dst0x==0&&dst0y==0&&dst1x==int32_t(dstW)&&dst1y==int32_t(dstH);
+}
+// An inline-contents pass on or after a pending world must be verified by WorldBoundary.
+// An empty secondary-contents pass (VK_SUBPASS_CONTENTS_SECONDARY_COMMAND_BUFFERS with 0
+// vkCmdExecuteCommands, e.g. camera inside a WMO with no terrain secondaries) cannot draw
+// inline and must not suppress pending world passes.
+inline bool suppressUnverifiedInlinePass(bool secondaryContents,unsigned executes,bool pending,
+                                         bool confirmed,bool uncertain,bool proposed){
+    if(executes||secondaryContents)return false;
+    return (pending||confirmed)&&(!confirmed||uncertain||proposed);
 }
 // Only the current recording may authorize an interruption. Keep the old
 // ordinal predictor isolated so diagnostics can compare timing without acting on it.

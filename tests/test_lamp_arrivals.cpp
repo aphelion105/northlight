@@ -34,9 +34,9 @@ static float dimmest(float degreesPerSecond){
         const float yaw=float(frame)*dt*degreesPerSecond*3.14159265f/180,x=std::cos(yaw),y=std::sin(yaw);
         const float inverseView[16]={y,-x,0,0, 0,0,1,0, x,y,0,0, 0,0,0,1},projection[3]={1,1.78f,1};
         const auto view=NorthlightLocalLightScissor::view(inverseView,projection,.2f,.1f,1280,720);
-        arrivals.begin(view);
+        arrivals.begin(view,dt);
         arrivals.add(lights.data(),lights.size());
-        const auto lamps=tracker.update(lights,inverseView+12,64,dt,frame>0,&view,nullptr,0,arrivals.ids.data(),unsigned(arrivals.ids.size()));
+        const auto lamps=tracker.update(lights,inverseView+12,64,dt,frame>0,&view,nullptr,0,nullptr,0,0,{},arrivals.ids.data(),unsigned(arrivals.ids.size()));
         if(frame<120)continue;
         for(unsigned i=0;i<12;++i)if(NorthlightPointShadow::visible(lights[i],&view)){
             float shown=0;
@@ -46,8 +46,49 @@ static float dimmest(float degreesPerSecond){
     }
     return worst;
 }
+// Share of the lamps on screen that a turn leaves under half the brightness they reach once the camera stops.
+// The town has more lamps in reach than the selection holds, so slots change hands during the turn.
+static float lateShare(float degreesPerSecond){
+    std::vector<NorthlightLocalLights::Light> lights;
+    unsigned seed=7;
+    const auto next=[&](float low,float high){seed=seed*1664525u+1013904223u;return low+(high-low)*float(seed>>16)/65535.f;};
+    for(unsigned i=0;i<800;++i){
+        NorthlightLocalLights::Light l{};
+        l.position[0]=next(-150,150);l.position[1]=next(-150,150);l.position[2]=next(-8,12);
+        l.attenuationStart=1;l.attenuationEnd=next(6,16);l.diffuse[0]=l.diffuse[1]=l.diffuse[2]=1;
+        l.sourceId=i+1;l.kind=3;l.flags=NorthlightLocalLights::CastShadow;
+        lights.push_back(l);
+    }
+    constexpr float dt=1/120.f;
+    struct Lamps {NorthlightLocalLightSelection::Tracker tracker;nlvk::LampArrivals arrivals;} turning;
+    const auto step=[&](Lamps& lamps,const NorthlightLocalLightScissor::View& view,bool continuous){
+        const float eye[3]={};
+        lamps.arrivals.begin(view,dt);
+        lamps.arrivals.add(lights.data(),lights.size());
+        return lamps.tracker.update(lights,eye,64,dt,continuous,&view,nullptr,0,nullptr,0,0,{},lamps.arrivals.ids.data(),unsigned(lamps.arrivals.ids.size()));
+    };
+    unsigned lit=0,late=0;
+    for(int frame=0;frame<600;++frame){
+        const float yaw=float(frame)*dt*degreesPerSecond*3.14159265f/180,x=std::cos(yaw),y=std::sin(yaw);
+        const float inverseView[16]={y,-x,0,0, 0,0,1,0, x,y,0,0, 0,0,0,1},projection[3]={1.1f,1.96f,1};
+        const auto view=NorthlightLocalLightScissor::view(inverseView,projection,.2f,.1f,1280,720);
+        const auto now=step(turning,view,frame>0);
+        if(frame<120||frame%20)continue;
+        auto still=turning;
+        NorthlightLocalLightSelection::Selection settled;
+        for(int i=0;i<120;++i)settled=step(still,view,true);
+        for(unsigned i=0;i<settled.count;++i){
+            const auto& lamp=settled.sources[i];
+            if(lamp.diffuse[0]<.2f||!NorthlightPointShadow::visible(lamp,&view))continue;
+            float shown=0;
+            for(unsigned k=0;k<now.count;++k)if(now.sources[k].sourceId==lamp.sourceId)shown=now.sources[k].diffuse[0];
+            ++lit;late+=shown<.5f*lamp.diffuse[0];
+        }
+    }
+    return float(late)/float(std::max(lit,1u));
+}
 static void check(bool ok,const char* what,float value){
-    std::printf("%s: %.2f\n",what,value);
+    std::printf("%s: %.3f\n",what,value);
     if(!ok){std::printf("FAILED\n");std::exit(1);}
 }
 static bool switchWhileLoading(bool ahead){
@@ -157,14 +198,26 @@ int main(){
         const float shown=dimmest(speed);
         check(shown>.95f,"dimmest near lamp on screen while turning",shown);
     }
+    for(const float speed:{45.f,90.f,180.f,360.f}){
+        const float late=lateShare(speed);
+        check(late<.01f,"share of lamps lit late with every slot in use",late);
+    }
     // A lamp that stays on screen keeps its fade, and the first view has nothing to compare with.
     const auto lights=town();
     const float inverseView[16]={0,-1,0,0, 0,0,1,0, 1,0,0,0, 0,0,0,1},projection[3]={1,1.78f,1};
     const auto view=NorthlightLocalLightScissor::view(inverseView,projection,.2f,.1f,1280,720);
     nlvk::LampArrivals arrivals;
     for(int i=0;i<2;++i){
-        arrivals.begin(view);arrivals.add(lights.data(),lights.size());
+        arrivals.begin(view,1/120.f);arrivals.add(lights.data(),lights.size());
         check(arrivals.ids.empty(),"arrivals of a still camera",float(arrivals.ids.size()));
     }
+    // The radius was in the picture all along, but a wall blocked the lamp.
+    // A newly clear path should light it immediately, like turning into view.
+    const std::vector<uint64_t> blocked={lights[0].sourceId,lights[1].sourceId};
+    const std::vector<uint64_t> remaining={lights[1].sourceId};
+    arrivals.begin(view,1/120.f);
+    arrivals.add(lights.data(),lights.size(),blocked,remaining);
+    check(arrivals.ids.size()==1&&arrivals.ids.front()==blocked.front(),
+          "newly unblocked lamp skips fade",float(arrivals.ids.size()));
     std::puts("lamp arrivals ok");
 }

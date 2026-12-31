@@ -51,7 +51,7 @@ struct Recording {
 struct OpenPass {VkRenderPass rp=VK_NULL_HANDLE;VkFramebuffer fb=VK_NULL_HANDLE;VkRect2D area{};unsigned executes=0;
                 std::vector<VkCommandBuffer> secondaries;bool legacySecondary=false,waterCaptured=false,waterBlocked=false;
                 uint64_t earlySpellStamp=0;bool earlySpellSplit=false,magmaBracket=false,magmaColourBracket=false;
-                bool inlinePass=false;};
+                bool inlinePass=false,secondaryContents=false;};
 struct LiveProjection {
     nlvk::Projection value,logged;
     VkRect2D area{};

@@ -643,6 +643,11 @@ class Impl final : public Overlay {
         }
 #endif
         const bool open=settingsInput&&hook.open.load(std::memory_order_acquire);
+#if defined(NORTHLIGHT_NATIVE_GX) || defined(NORTHLIGHT_OVERLAY_VULKAN)
+        const bool debugHud=!device&&vulkan.debugHud&&vulkan.debugHudWanted&&vulkan.debugHudWanted();
+#else
+        const bool debugHud=false;
+#endif
         bool notice=false;
         if(!open){
             if(panel){
@@ -651,7 +656,7 @@ class Impl final : public Overlay {
                 notice=panel->unsaved();
                 background.store(notice||panel->pending()||panel->hudEnabled());
             }
-            if(!warmup&&!notice&&(!panel||!panel->hudEnabled()))return;
+            if(!warmup&&!debugHud&&!notice&&(!panel||!panel->hudEnabled()))return;
         }
         struct Surface{IDirect3DSurface9* p=nullptr;~Surface(){if(p)p->Release();}} back;
         D3DSURFACE_DESC desc={};
@@ -685,6 +690,9 @@ class Impl final : public Overlay {
         bool keep=true;
         if(open)keep=panel->draw(scale);else if(panel){if(notice)panel->notice(scale);if(panel->hudEnabled())panel->drawHud(scale);}
         if(warmup)drawShaderWarmup(*warmup,scale);
+#if defined(NORTHLIGHT_NATIVE_GX) || defined(NORTHLIGHT_OVERLAY_VULKAN)
+        if(debugHud)vulkan.debugHud(scale);
+#endif
         checkpoint();
         ImGui::Render();
         checkpoint();
@@ -717,7 +725,8 @@ public:
             hook.active.store(true,std::memory_order_release);
         }
         if(vulkanWindow!=window){vulkanWindow=window;setVulkanPerformanceAdapter();}
-        if(!warmup&&!visible())return;
+        const bool debugHud=vulkan.debugHud&&vulkan.debugHudWanted&&vulkan.debugHudWanted();
+        if(!warmup&&!debugHud&&!visible())return;
         try{frame(width,height,warmup);}
         catch(const std::exception& e){fail(e.what());}
         catch(...){fail("unknown exception");}

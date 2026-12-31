@@ -14,11 +14,16 @@
 
 namespace NorthlightQuality {
 enum class Preset { Quality, Balanced, Performance };
+#ifdef NORTHLIGHT_OVERLAY_VULKAN
+inline constexpr unsigned DefaultLocalLights=128,MaxLocalLights=256;
+#else
+inline constexpr unsigned DefaultLocalLights=64,MaxLocalLights=128;
+#endif
 struct Settings {
     Preset preset=Preset::Quality;
     unsigned effects=1,worldShadows=1,worldFog=1,localLights=1;
     unsigned minSkinnedTriangles=0,captureBudgetMiB=32,actorShadowBudgetMiB=0;
-    unsigned farShadowInterval=4,nearShadowInterval=1,localLightLimit=64,pointShadows=1,pointShadowLimit=64,pointShadowRefreshMs=0,shadowDirectionSteps=2048;
+    unsigned farShadowInterval=4,nearShadowInterval=1,localLightLimit=DefaultLocalLights,pointShadows=1,pointShadowLimit=64,pointShadowRefreshMs=0,shadowDirectionSteps=2048;
     // Camera distance to the light's influence sphere, in yards.
     unsigned pointShadowDistance=48;
     unsigned pointShadowAdaptiveRefresh=0;
@@ -189,7 +194,7 @@ inline const Key Keys[]={
     {"ActorShadowBudgetMiB",&Settings::actorShadowBudgetMiB,0,32,{0,16,8}},
     {"FarShadowInterval",&Settings::farShadowInterval,1,16,{4,5,6}},
     {"NearShadowInterval",&Settings::nearShadowInterval,1,16,{1,2,2}},
-    {"LocalLightLimit",&Settings::localLightLimit,0,128,{64,40,24}},
+    {"LocalLightLimit",&Settings::localLightLimit,0,MaxLocalLights,{DefaultLocalLights,40,24}},
     {"PointShadows",&Settings::pointShadows,0,1,{1,1,1}},
     {"PointShadowRefreshMs",&Settings::pointShadowRefreshMs,0,100,{0,33,66}},
     {"ShadowDirectionSteps",&Settings::shadowDirectionSteps,256,2048,{2048,2048,2048}},
@@ -515,7 +520,7 @@ inline bool currentLightLimits(const std::vector<Entry>& entries){unsigned versi
 inline Settings load(std::istream* quality,std::istream* legacy,std::vector<std::string>& problems){
     std::vector<Entry> own;if(quality)own=section(*quality,"Quality",problems);
     Settings s=preset(presetOf(own,problems));
-    const bool oldLimits=!currentLightLimits(own);
+    const bool oldLimits=!own.empty()&&!currentLightLimits(own);
     if(oldLimits){const unsigned defaults[]={48,32,24};s.localLightLimit=defaults[unsigned(s.preset)];}
     if(legacy&&s.preset!=Preset::Quality)problems.push_back(std::string("shadow-experiment.ini not applied: Preset=")+name(s.preset)+" sets these values");
     else if(legacy){auto old=section(*legacy,"ShadowExperiment",problems);

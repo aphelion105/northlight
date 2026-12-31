@@ -29,6 +29,14 @@ assert mixed.count('WORLD_INJECT boundary=ui') == 1, mixed[-1200:]
 for x in (0, 1):
     assert all(abs(a-b) <= 1 for a, b in zip(pixels[0][x], (128, 255, 128, 191))), pixels[0][:2]
 
+# An empty secondary-contents pass (0 executes, e.g. camera inside a WMO) between an inline world
+# pass and the UI/overlay pass must not suppress world effects as an unverified inline pass.
+_, empty_sec_log = run(3, quads=True, ao_strength=0, haze=0,
+                       test_env={'NORTHLIGHT_TEST_WORLD_INLINE': '1',
+                                 'NORTHLIGHT_TEST_EMPTY_SECONDARY_PASS': '1'})
+assert 'WORLD_SKIP' not in empty_sec_log, empty_sec_log[-1200:]
+assert empty_sec_log.count('WORLD_INJECT boundary=ui') == 1, empty_sec_log[-1200:]
+
 # Interrupt before the first client draw without a learned world or a water draw.
 for case in ('discard-alpha', 'discard-load', 'discard-clear', 'discard-store', 'discard-mismatch', 'discard-initial',
              'discard-draw', 'discard-dynamic', 'discard-mask',

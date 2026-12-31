@@ -88,6 +88,47 @@ std::shared_ptr<GI::Snapshot> snapshot(const char* map,bool red){
 }
 }
 
+// The GPU is often a few frames behind. Once the copy is on the queue every
+// later frame may read the atlas, so the light must not drop out until the event signals.
+static void drawsWhileCopyRuns(){
+    Device dev;
+    auto& atlas=dev.probeGi.atlas;
+    auto& pack=dev.probeGi.pack;
+    const auto writer=reinterpret_cast<VkCommandBuffer>(uintptr_t(1));
+    const auto other=reinterpret_cast<VkCommandBuffer>(uintptr_t(2));
+    const auto upload=[&](VkCommandBuffer cb,const auto& s,uint64_t serial){return probeGiUpload(&dev,cb,s,serial,1.f);};
+    const auto finish=[&]{
+        std::unique_lock<std::mutex> lock(pack.mutex);
+        assert(pack.finished.wait_for(lock,std::chrono::seconds(5),[&]{return pack.done;}));
+    };
+    const auto submit=[&](VkCommandBuffer cb,bool oneQueue=true){atlas.onSubmit([cb](auto c){return c==cb;},oneQueue);};
+    const auto a=snapshot("A",true),b=snapshot("B",false),newer=snapshot("A",false);
+    assert(!upload(writer,a,1));
+    finish();
+    assert(upload(writer,a,1)&&atlas.publication.pending);
+    assert(!upload(other,a,1));
+    submit(other);
+    assert(!upload(other,a,1));
+    submit(writer);
+    const auto copies=dev.copies;
+    for(unsigned frame=0;frame<3;++frame)if(!upload(other,newer,2)){
+        std::fprintf(stderr,"GI missing %u frames after its atlas was submitted\n",frame+1);
+        std::exit(1);
+    }
+    assert(!pack.inFlight&&dev.copies==copies);   // the staging buffers are still being read
+    assert(!upload(other,b,2));
+    dev.signaled=dev.next;
+    assert(upload(other,newer,2)&&pack.inFlight);
+    finish();
+    assert(upload(other,newer,2)&&atlas.publication.pending);
+    assert(!upload(writer,newer,2));   // the new copy needs its own submission
+    submit(other,false);
+    assert(!upload(writer,newer,2));   // frames on several queues have no order
+    dev.signaled=dev.next;
+    assert(upload(writer,newer,2));
+    probeGiFree(&dev);
+}
+
 int main(){
     assert(NorthlightGI::configureProbeLayout({2,2,4}));
     Device dev;
@@ -107,6 +148,7 @@ int main(){
     catch(const std::system_error&){assert(false&&"pack launch failure escaped recording");}
     assert(!pack.inFlight&&!pack.queued&&!pack.job.snapshot&&dev.liveEvents.empty());
     failLaunch=false;
+    drawsWhileCopyRuns();
 
     // Drop a complete pack on a map switch. Neither cascade of the returning
     // map may start its fade at the time, or from the colour, of that pack.

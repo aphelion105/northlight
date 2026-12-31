@@ -299,7 +299,8 @@ const HostTarget* drawActorMap(Device* dev,VkCommandBuffer cb,HostFrame& frame,c
 
 void drawSunActors(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPass& world,const nlvk::FrameState& state,
                    const nlvk::AoSettings& settings,unsigned source,SunSourceCascades& cascades,const nlvk::SunCascadeState& sunState,
-                   const nlvk::SunMatrixRows& nearRows,const nlvk::SunMatrixRows* farRows,NorthlightGI::Vec3 direction,StaticSunSource& output,ActorCpuTimer& cpuTimer){
+                   const nlvk::SunMatrixRows& nearRows,const nlvk::SunMatrixRows* farRows,NorthlightGI::Vec3 direction,StaticSunSource& output,ActorCpuTimer& cpuTimer,
+                   StaticSunStats& stats){
     const ActorCpuTimer::Span actorCost(cpuTimer);
     const auto firstRows=[](const nlvk::SunMatrixRows& rows)->const float (&)[3][4]{return reinterpret_cast<const float (&)[3][4]>(rows);};
     // The detail map (ActorShadowDetail=1): D3D9's 1024 map around the raw pivot, leashed, placed with the kept source direction.
@@ -325,7 +326,10 @@ void drawSunActors(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPas
         for(unsigned r=0;r<3;++r){for(unsigned k=0;k<3;++k)rows[r][k]=mapMatrix[4*k+r];rows[r][3]=mapMatrix[12+r];}
         actorMapMatrix(state,rows,nullptr,false,matrix);
         output.detailMap=drawActorMap(dev,cb,frame,world,state,source?"actor moon detail map":"actor detail map",matrix,selection,SplitPass::Detail,draws);
-        if(output.detailMap)record(cb,fmt("NORTHLIGHT_ACTOR_DETAIL_PASS direct=%u indirect=%u",draws.direct,draws.indirect));
+        if(output.detailMap){
+            stats.actorDirect+=draws.direct;stats.actorIndirect+=draws.indirect;++stats.actorMaps;
+            record(cb,fmt("NORTHLIGHT_ACTOR_DETAIL_PASS direct=%u indirect=%u",draws.direct,draws.indirect));
+        }
     }
     actorMapMatrix(state,firstRows(nearRows),nearRows[3],true,matrix);
     const auto nearPass=output.detailMap?SplitPass::Near:SplitPass::Whole;
@@ -335,12 +339,18 @@ void drawSunActors(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPas
     // Recording an indirect op alone cannot prove that the GPU has casters.
     // Use only existing selection reads and keep replaying uncertain batches.
     output.actorCoverage=nearRecorded&&selection.knownCaster&&(output.nearActors||output.detailMap);
-    if(output.nearActors)record(cb,fmt("NORTHLIGHT_ACTOR_SUN_PASS direct=%u indirect=%u",draws.direct,draws.indirect));
+    if(output.nearActors){
+        stats.actorDirect+=draws.direct;stats.actorIndirect+=draws.indirect;++stats.actorMaps;
+        record(cb,fmt("NORTHLIGHT_ACTOR_SUN_PASS direct=%u indirect=%u",draws.direct,draws.indirect));
+    }
     // The far cascade replays every selected caster with its own matrix, so actors beyond the near map still cast.
     if(farRows&&output.farMap){
         actorMapMatrix(state,firstRows(*farRows),(*farRows)[3],true,matrix);
         output.farActors=drawActorMap(dev,cb,frame,world,state,source?"actor moon far map":"actor far map",matrix,selection,SplitPass::Whole,draws,nullptr,&grass);
-        if(output.farActors)record(cb,fmt("NORTHLIGHT_ACTOR_FAR_PASS direct=%u indirect=%u",draws.direct,draws.indirect));
+        if(output.farActors){
+            stats.actorDirect+=draws.direct;stats.actorIndirect+=draws.indirect;++stats.actorMaps;
+            record(cb,fmt("NORTHLIGHT_ACTOR_FAR_PASS direct=%u indirect=%u",draws.direct,draws.indirect));
+        }
     }
     if(!output.detailMap)return;
     // The compiled actor filter reads the map as D3D9's pixel grid does: rows flipped (v = .5 - y/2) and a half texel added.

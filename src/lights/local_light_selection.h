@@ -8,8 +8,14 @@
 
 namespace NorthlightLocalLightSelection {
 // Limit: the default selection (0.3.136..0.3.139). Capacity: the most a user may select
-// (northlight-quality.ini LocalLightLimit up to 128); extra lights only add 8-/4-light batches.
-inline constexpr unsigned Limit=32,Capacity=128,DirectBatchSize=8,FogBatchSize=4;
+// via LocalLightLimit. Extra lights only add 8-/4-light batches.
+#ifdef NORTHLIGHT_OVERLAY_VULKAN
+inline constexpr unsigned Capacity=256;
+#else
+inline constexpr unsigned Capacity=128;
+#endif
+static_assert(Capacity<=256,"selected indices fit in one byte");
+inline constexpr unsigned Limit=32,DirectBatchSize=8,FogBatchSize=4;
 static_assert(Capacity%DirectBatchSize==0&&Capacity%FogBatchSize==0&&Limit<=Capacity,"whole batches");
 // Viewer distance to the influence sphere, not the bulb. Keep nearby energy
 // unchanged; introduce distant lights with a smooth ramp instead of a pop.
@@ -20,7 +26,7 @@ inline float visibilityGain(float reach){
 }
 using Constant=std::array<float,4>;
 // 0.3.197: soft cap, incumbent bias and time-based fades (task 13).
-inline constexpr unsigned Spare=8,Slots=Capacity+Spare;       // 136: whole 8-/4-light batches
+inline constexpr unsigned Spare=8,Slots=Capacity+Spare;       // whole 8-/4-light batches
 static_assert(Slots%DirectBatchSize==0&&Slots%FogBatchSize==0,"whole batches");
 inline constexpr float FadeSeconds=.4f;    // full 0<->1 change
 inline constexpr float StickyBias=4.f;     // world units subtracted from an incumbent's score
@@ -185,6 +191,13 @@ inline bool inView(const NorthlightLocalLightScissor::View& v,const NorthlightLo
     const double px=planes?planes[0]:1/std::fabs(v.projX),py=planes?planes[1]:1/std::fabs(v.projY),nx=planes?planes[2]:1/std::sqrt(1+px*px),ny=planes?planes[3]:1/std::sqrt(1+py*py);
     return (c[0]-px*c[2])*nx<=r&&(-c[0]-px*c[2])*nx<=r&&(c[1]-py*c[2])*ny<=r&&(-c[1]-py*c[2])*ny<=r;
 }
+// Vulkan excludes confirmed hidden lights. An empty list leaves every candidate eligible.
+// Arrivals skip the fade-in, so small view margins keep off-screen lights from taking slots.
+struct Preference {
+    const std::uint64_t* hidden=nullptr;unsigned hiddenCount=0;   // sorted ids
+    float margin=0.f,incumbentMargin=.03f;
+    bool hides(std::uint64_t id)const{return hidden&&std::binary_search(hidden,hidden+hiddenCount,id);}
+};
 // 0.3.197: stateful layer over the same scoring as select(). Under the cap every light's factor is exactly
 // select()'s; over it the factor eases to 0 across the last capBand(limit) ranks (incumbents get StickyBias)
 // and every factor moves at most dt/FadeSeconds per update, keyed by sourceId. Lights that lose a slot stay
@@ -223,7 +236,7 @@ struct Tracker {
         return lo<count&&entries[lo].id==id&&entries[lo].selected;
     }
     unsigned offscreen=0;                               // lights in the last update's candidates ranked off-screen (view given)
-    Selection update(const std::vector<NorthlightLocalLights::Light>& lights,const float* camera,unsigned limit,float dtSeconds,bool continuous,const NorthlightLocalLightScissor::View* view=nullptr,const NorthlightLocalLights::Light* additional=nullptr,unsigned additionalCount=0,const std::uint64_t* immediate=nullptr,unsigned immediateCount=0,uint32_t sourceTime=0,WindowSources windows={}){
+    Selection update(const std::vector<NorthlightLocalLights::Light>& lights,const float* camera,unsigned limit,float dtSeconds,bool continuous,const NorthlightLocalLightScissor::View* view=nullptr,const NorthlightLocalLights::Light* additional=nullptr,unsigned additionalCount=0,const std::uint64_t* immediate=nullptr,unsigned immediateCount=0,uint32_t sourceTime=0,WindowSources windows={},const std::uint64_t* raised=nullptr,unsigned raisedCount=0,const Preference* prefer=nullptr){
         offscreen=0;
         limit=std::min(limit,Capacity);
         if(!limit)reset();
@@ -240,6 +253,7 @@ struct Tracker {
             if(!NorthlightLocalLights::valid(l)||l.attenuationEnd<=.11f)return;
             const float score=std::sqrt(d2)-l.attenuationEnd;if(!(score<VisibilityEnd))return;
             if(n==cap&&!better(Pick{score,score-StickyBias,&l},heap[0]))return; // not even as an incumbent in view
+            if(prefer&&prefer->hides(l.sourceId))return;
             const bool inc=count&&incumbent(l.sourceId);
             float biased=priority(score,l)-(inc?StickyBias:0.f);
             if(view&&view->valid){
@@ -247,7 +261,7 @@ struct Tracker {
                 planes[0]=1/std::fabs(view->projX);planes[1]=1/std::fabs(view->projY);
                 planes[2]=1/std::sqrt(1+planes[0]*planes[0]);planes[3]=1/std::sqrt(1+planes[1]*planes[1]);planesReady=true;
               }
-              if(!inView(*view,l,inc?IncumbentMarginSin:ViewMarginSin,planes)){biased+=OffscreenPenalty;++offscreen;
+              if(!inView(*view,l,prefer?(inc?prefer->incumbentMargin:prefer->margin):inc?IncumbentMarginSin:ViewMarginSin,planes)){biased+=OffscreenPenalty;++offscreen;
                 if(n==cap&&!better(Pick{score,biased,&l},heap[0]))return;}
             }
             const Pick p{score,biased,&l};
@@ -274,6 +288,7 @@ struct Tracker {
         struct Fade {unsigned index;float score,shown;};
         std::array<Fade,Slots> fade;unsigned fades=0;
         const auto leaving=[&](unsigned index){const Entry& e=entries[index];
+            if(prefer&&prefer->hides(e.id))return;
             const float shown=e.shown-step;
             if(!continuous||!(shown>1e-6f)||!windows.factor(e.light))return;
             float d2=0;for(unsigned i=0;i<3;++i){const float d=e.light.position[i]-camera[i];d2+=d*d;}
@@ -288,6 +303,8 @@ struct Tracker {
             // Current particle colour already includes its authored alpha and
             // lifetime. A short burst must not wait through the lamp fade-in.
             if(immediate&&std::find(immediate,immediate+immediateCount,sel[i].id)!=immediate+immediateCount)sel[i].shown=target;
+            // No fade-in for these, but still a fade-out: ranks move a lot in a turn and drops would flicker.
+            if(raised&&sel[i].shown<target&&std::find(raised,raised+raisedCount,sel[i].id)!=raised+raisedCount)sel[i].shown=target;
         }
         while(old<count)leaving(old++);
         if(fades>Spare){ // keep the brightest, then restore id order

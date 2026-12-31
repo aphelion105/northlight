@@ -742,6 +742,24 @@ NorthlightPerformance::Frame gpuBudgetFrame(Device* dev,unsigned budgetMs,bool p
     return sample;
 }
 
+// Point-shadow GPU passes run under Family::Lights; sum their last measured GPU time for the Active shadows HUD.
+float hostPointShadowGpuMs(Device* dev){
+    std::lock_guard<std::mutex> guard(hostLock);
+    const auto& t=dev->host.timer;
+    if(nlvk::freshGpuMs(float(t.lastGpu.totalMs),t.lastGpuTick,GetTickCount64())<0.f)return -1.f;
+    double total=0.0;
+    bool any=false;
+    for(const char* name:{"point shadow faces","point shadow actors","point shadow lighting"}){
+        if(const auto* row=t.lastPasses.find(nlvk::Family::Lights,name)){
+            if(NorthlightPerformance::EffectDetails::valid(row->gpuMs)){
+                total+=row->gpuMs;
+                any=true;
+            }
+        }
+    }
+    return any?float(total):0.f;
+}
+
 // Count elapsed CPU time on the recording/submitting threads. The app's driver
 // submit and capture diagnostics are outside these intervals.
 class EffectCpuScope : public NorthlightPerformance::FamilyCpuClock {
@@ -1482,6 +1500,7 @@ void hostDiscardRecordingsLocked(Device* dev,uint32_t count,const VkCommandBuffe
 template<class Batch,class HasCommand,class Call>
 VkResult hostSubmitHistory(Device* dev,VkQueue queue,uint32_t count,const Batch* batches,
                            const HasCommand& hasCommand,const Call& call){
+    if(const auto owner=dev->host.temporal.owner.load();owner&&hasCommand(owner))dev->host.temporal.settle(dev,queue);
     return dev->host.temporal.submit(hostLock,queue,count,batches,hasCommand,call,
         [dev](uint64_t keep){hostPruneHistoryBanks(dev,keep);},
         [dev](VkCommandBuffer cb){hostDiscardRecordingsLocked(dev,1,&cb);});

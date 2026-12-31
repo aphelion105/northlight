@@ -201,7 +201,8 @@ bool probeGiUpload(Device* dev,VkCommandBuffer cb,const std::shared_ptr<const nl
             if(state==VK_EVENT_SET){published.pending=false;a.traced.uploaded=a.traced.hits!=0;}
             else invalidate();
         }else{
-            if(unsigned(presents.load(std::memory_order_relaxed))-unsigned(published.pendingSince)<=300)return false;
+            if(unsigned(presents.load(std::memory_order_relaxed))-unsigned(published.pendingSince)<=300)
+                return published.submitted&&published.matches(latest->map);
             // A late submission could still read staging and overwrite the old images.
             // A retired signal releases storage only. Always repack from scratch.
             if(a.retired){
@@ -317,7 +318,7 @@ bool probeGiUpload(Device* dev,VkCommandBuffer cb,const std::shared_ptr<const nl
     a.writer=cb;
     if(!job.sameMap)published.map.swap(job.newMap);
     published.serial=job.serial;published.origin=snapshot.origin;
-    published.pending=true;published.pendingSince=presents.load(std::memory_order_relaxed);
+    published.pending=true;published.submitted=false;published.pendingSince=presents.load(std::memory_order_relaxed);
     if(!a.traced.uploaded){a.traced=snapshot.traced;a.traced.serial=job.serial;}
     probeGiArrived(dev->probeGi,snapshot.measure);
     if(job.changeDetail){

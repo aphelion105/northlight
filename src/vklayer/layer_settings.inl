@@ -204,7 +204,7 @@ void applyLayerSettings(nlvk::AoSettings& s) {
     flag("NORTHLIGHT_TEST_CATALOGUE_POINT_SHADOWS", s.lights.pointShadows);
     // The flags above set only the switches; give the tuning the D3D9 Quality values the shared mapping would have set.
     if (s.lights.on || s.catalogueFog || s.equipmentFog || s.lights.pointShadows) {
-        if (!s.lights.limit) s.lights.limit = 64;
+        if (!s.lights.limit) s.lights.limit = NorthlightQuality::DefaultLocalLights;
         if (!s.lights.shadowDistance) s.lights.shadowDistance = 48;
         if (s.lights.pointShadows) {
             if (!s.lights.shadowLimit) s.lights.shadowLimit = 4;
@@ -242,6 +242,22 @@ struct LayerDiag {
     std::atomic<long long> hide{-1};
     std::atomic<int> debugApplied{0}, masksApplied{1};
     std::atomic<long long> hideApplied{0};
+    std::atomic<unsigned> activeLightCount{0}, activeLightLimit{0};
+    std::atomic<unsigned> lightsWorld{0}, lightsM2{0}, lightsAuthored{0};
+    std::atomic<unsigned> lightsAttached{0}, lightsParticle{0}, lightsFlash{0};
+    std::atomic<unsigned> lightsNightOnly{0}, lightsPulsing{0}, lightsMoonwell{0};
+    std::atomic<unsigned> lightsBatches{0}, lightsWide{0}, lightsFlashBatches{0};
+    std::atomic<unsigned> lightsTargetW{0}, lightsTargetH{0};
+    std::atomic<float> lightsGpuMs{-1.f};
+    std::atomic<unsigned> activeShadowCount{0}, activeShadowTotal{0};
+    std::atomic<unsigned> shadowsSun{0}, shadowsMoon{0}, shadowsFar{0}, shadowsDetail{0}, shadowsTerrain{0};
+    std::atomic<unsigned> shadowsPoint{0}, shadowsPointTotal{0}, shadowsPointLimit{0};
+    std::atomic<unsigned> shadowsPointWorld{0}, shadowsPointM2{0}, shadowsPointAuthored{0}, shadowsPointAttached{0};
+    std::atomic<unsigned> shadowsStaticPasses{0}, shadowsStaticReused{0}, shadowsTerrainDraws{0};
+    std::atomic<unsigned> shadowsActorDirect{0}, shadowsActorIndirect{0}, shadowsActorMaps{0};
+    std::atomic<unsigned> shadowsPointFaces{0}, shadowsPointActorFaces{0}, shadowsPointResolve{0};
+    std::atomic<unsigned> shadowsVisW{0}, shadowsVisH{0};
+    std::atomic<float> shadowsDirGpuMs{-1.f}, shadowsPointGpuMs{-1.f};
 };
 LayerDiag layerDiag;
 void layerDiagReset() {
@@ -262,6 +278,7 @@ struct PanelSession {   // trivial: the overlay is deleted by layerPanelGone (sw
     NorthlightOverlay::Overlay* overlay = nullptr;
     HWND hwnd = nullptr;
     bool tried = false;
+    bool loggedOff = false;
     KeyEdge masterKey, debugKey;
 };
 PanelSession panelSession;
@@ -281,7 +298,8 @@ void layerPanelGone(HWND window) {
 void layerDiagnostics(float) {
     static const char* const views[] = {
         "Off", "AO", "Depth", "Normals", "Filtered AO",
-        "Raw AO", "Masks", "Fog share", "Scene copy", "Actor mask"
+        "Raw AO", "Masks", "Fog share", "Scene copy", "Actor mask",
+        "Active lights", "Active shadows"
     };
     static_assert(std::size(views) == size_t(nlvk::DebugViews) + 1, "one name per debug view");
     int view = layerDiag.debugApplied;
@@ -291,7 +309,7 @@ void layerDiagnostics(float) {
         logf("LAYER debug view %d", view);
     }
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
-        ImGui::SetTooltip("Visualize internal Vulkan layer buffers (AO, depth, normals, masks, fog).");
+        ImGui::SetTooltip("Visualize internal Vulkan layer buffers (AO, depth, normals, masks, fog, active lights, active shadows).");
     bool masks = layerDiag.masksApplied != 0;
     if (ImGui::Checkbox("Actor masks", &masks)) {
         layerDiag.masks = masks ? 1 : 0;
@@ -881,6 +899,169 @@ void layerLightEmitters(float scale) {
     ImGui::PopID();
 }
 
+bool layerDebugHudWanted() {
+    const int view = layerDiag.debugApplied.load(std::memory_order_relaxed);
+    return view == nlvk::ActiveLightsView || view == nlvk::ActiveShadowsView;
+}
+
+void drawDebugHudCard(float unit, const char (*lines)[96], const bool* muted, int lineCount, int sepBefore) {
+    const float padX = 12.f * unit, padY = 8.f * unit;
+    const float lineGap = 3.f * unit, sepGap = 6.f * unit;
+    const float lineH = ImGui::GetTextLineHeight();
+    float maxW = 0.f;
+    for (int i = 0; i < lineCount; ++i) maxW = std::max(maxW, ImGui::CalcTextSize(lines[i]).x);
+    const float w = maxW + 2.f * padX;
+    const float h = 2.f * padY + float(lineCount) * lineH + float(lineCount - 1) * lineGap + sepGap;
+    const auto display = ImGui::GetIO().DisplaySize;
+    const float x = std::max(12.f * unit, display.x - w - 16.f * unit), y = 16.f * unit;
+    auto* draw = ImGui::GetForegroundDrawList();
+    const float rounding = ImGui::GetStyle().FrameRounding;
+    const ImVec2 min(x, y), max(x + w, y + h);
+    const ImU32 textCol = ImGui::GetColorU32(ImGuiCol_Text);
+    const ImU32 mutedCol = ImGui::GetColorU32(ImGuiCol_TextDisabled);
+    const ImU32 borderCol = ImGui::GetColorU32(ImGuiCol_Border);
+    draw->AddRectFilled(min, max, ImGui::GetColorU32(ImGuiCol_PopupBg), rounding);
+    draw->AddRect(min, max, borderCol, rounding);
+
+    float curY = y + padY;
+    for (int i = 0; i < lineCount; ++i) {
+        if (i == sepBefore) {
+            const float sepY = curY + sepGap * 0.5f - lineGap * 0.5f;
+            draw->AddLine(ImVec2(x + padX, sepY), ImVec2(x + w - padX, sepY), borderCol, 1.f);
+            curY += sepGap;
+        }
+        draw->AddText(ImVec2(x + padX, curY), muted[i] ? mutedCol : textCol, lines[i]);
+        curY += lineH + lineGap;
+    }
+}
+
+void layerDebugHud(float unit) {
+    const int view = layerDiag.debugApplied.load(std::memory_order_relaxed);
+    if (view == nlvk::ActiveShadowsView) {
+        const unsigned active = layerDiag.activeShadowCount.load(std::memory_order_relaxed);
+        const unsigned total = layerDiag.activeShadowTotal.load(std::memory_order_relaxed);
+        const unsigned sun = layerDiag.shadowsSun.load(std::memory_order_relaxed);
+        const unsigned moon = layerDiag.shadowsMoon.load(std::memory_order_relaxed);
+        const unsigned farSrc = layerDiag.shadowsFar.load(std::memory_order_relaxed);
+        const unsigned detailSrc = layerDiag.shadowsDetail.load(std::memory_order_relaxed);
+        const unsigned terrain = layerDiag.shadowsTerrain.load(std::memory_order_relaxed);
+        const unsigned point = layerDiag.shadowsPoint.load(std::memory_order_relaxed);
+        const unsigned pointLimit = layerDiag.shadowsPointLimit.load(std::memory_order_relaxed);
+        const unsigned pWorld = layerDiag.shadowsPointWorld.load(std::memory_order_relaxed);
+        const unsigned pM2 = layerDiag.shadowsPointM2.load(std::memory_order_relaxed);
+        const unsigned pAuthored = layerDiag.shadowsPointAuthored.load(std::memory_order_relaxed);
+        const unsigned pAttached = layerDiag.shadowsPointAttached.load(std::memory_order_relaxed);
+        const unsigned staticPasses = layerDiag.shadowsStaticPasses.load(std::memory_order_relaxed);
+        const unsigned staticReused = layerDiag.shadowsStaticReused.load(std::memory_order_relaxed);
+        const unsigned terrainDraws = layerDiag.shadowsTerrainDraws.load(std::memory_order_relaxed);
+        const unsigned actorDirect = layerDiag.shadowsActorDirect.load(std::memory_order_relaxed);
+        const unsigned actorIndirect = layerDiag.shadowsActorIndirect.load(std::memory_order_relaxed);
+        const unsigned pointFaces = layerDiag.shadowsPointFaces.load(std::memory_order_relaxed);
+        const unsigned pointActorFaces = layerDiag.shadowsPointActorFaces.load(std::memory_order_relaxed);
+        const unsigned pointResolve = layerDiag.shadowsPointResolve.load(std::memory_order_relaxed);
+        const unsigned visW = layerDiag.shadowsVisW.load(std::memory_order_relaxed);
+        const unsigned visH = layerDiag.shadowsVisH.load(std::memory_order_relaxed);
+        const float dirMs = layerDiag.shadowsDirGpuMs.load(std::memory_order_relaxed);
+        const float pointMs = layerDiag.shadowsPointGpuMs.load(std::memory_order_relaxed);
+
+        char lines[7][96];
+        bool muted[7] = {};
+        int lineCount = 0;
+        std::snprintf(lines[lineCount++], sizeof lines[0], "Active shadows: %u / %u", active, total);
+        std::snprintf(lines[lineCount], sizeof lines[0], "Directional: Sun %u  Moon %u  (Far %u, Detail %u, Terrain %u)",
+                      sun, moon, farSrc, detailSrc, terrain);
+        muted[lineCount++] = true;
+        if (pointLimit)
+            std::snprintf(lines[lineCount], sizeof lines[0], "Point: %u / %u  (World %u, M2 %u, Authored %u, Attached %u)",
+                          point, pointLimit, pWorld, pM2, pAuthored, pAttached);
+        else
+            std::snprintf(lines[lineCount], sizeof lines[0], "Point: %u  (World %u, M2 %u, Authored %u, Attached %u)",
+                          point, pWorld, pM2, pAuthored, pAttached);
+        muted[lineCount++] = true;
+
+        const int sepBefore = lineCount;
+        const unsigned staticBatches = staticPasses + terrainDraws;
+        const unsigned actorBatches = actorDirect + actorIndirect;
+        const unsigned pointBatches = pointFaces + pointActorFaces + pointResolve;
+        const unsigned totalBatches = staticBatches + actorBatches + pointBatches;
+        std::snprintf(lines[lineCount++], sizeof lines[0], "Batches: %u (static %u, actor %u, point %u)",
+                      totalBatches, staticBatches, actorBatches, pointBatches);
+        if (actorIndirect)
+            std::snprintf(lines[lineCount], sizeof lines[0], "Cached %u  |  Actor ind %u  |  Faces %u (+%u actor), resolve %u",
+                          staticReused, actorIndirect, pointFaces, pointActorFaces, pointResolve);
+        else
+            std::snprintf(lines[lineCount], sizeof lines[0], "Cached %u  |  Faces %u (+%u actor), resolve %u",
+                          staticReused, pointFaces, pointActorFaces, pointResolve);
+        muted[lineCount++] = true;
+
+        const bool haveDir = dirMs >= 0.f;
+        const bool havePoint = pointMs >= 0.f;
+        if (haveDir || havePoint) {
+            const float sumMs = (haveDir ? dirMs : 0.f) + (havePoint ? pointMs : 0.f);
+            if (visW && visH)
+                std::snprintf(lines[lineCount], sizeof lines[0], "Shadows GPU: %.2f ms (dir %.2f, point %.2f)  |  %ux%u",
+                              double(sumMs), double(haveDir ? dirMs : 0.f), double(havePoint ? pointMs : 0.f), visW, visH);
+            else
+                std::snprintf(lines[lineCount], sizeof lines[0], "Shadows GPU: %.2f ms (dir %.2f, point %.2f)",
+                              double(sumMs), double(haveDir ? dirMs : 0.f), double(havePoint ? pointMs : 0.f));
+        } else if (visW && visH) {
+            std::snprintf(lines[lineCount], sizeof lines[0], "Shadows GPU: n/a  |  %ux%u", visW, visH);
+        } else {
+            std::snprintf(lines[lineCount], sizeof lines[0], "Shadows GPU: n/a");
+        }
+        muted[lineCount++] = true;
+        drawDebugHudCard(unit, lines, muted, lineCount, sepBefore);
+        return;
+    }
+
+    const unsigned count = layerDiag.activeLightCount.load(std::memory_order_relaxed);
+    const unsigned limit = layerDiag.activeLightLimit.load(std::memory_order_relaxed);
+    const unsigned world = layerDiag.lightsWorld.load(std::memory_order_relaxed);
+    const unsigned m2 = layerDiag.lightsM2.load(std::memory_order_relaxed);
+    const unsigned authored = layerDiag.lightsAuthored.load(std::memory_order_relaxed);
+    const unsigned attached = layerDiag.lightsAttached.load(std::memory_order_relaxed);
+    const unsigned particle = layerDiag.lightsParticle.load(std::memory_order_relaxed);
+    const unsigned flash = layerDiag.lightsFlash.load(std::memory_order_relaxed);
+    const unsigned nightOnly = layerDiag.lightsNightOnly.load(std::memory_order_relaxed);
+    const unsigned pulsing = layerDiag.lightsPulsing.load(std::memory_order_relaxed);
+    const unsigned moonwell = layerDiag.lightsMoonwell.load(std::memory_order_relaxed);
+    const unsigned batches = layerDiag.lightsBatches.load(std::memory_order_relaxed);
+    const unsigned wide = layerDiag.lightsWide.load(std::memory_order_relaxed);
+    const unsigned flashBatches = layerDiag.lightsFlashBatches.load(std::memory_order_relaxed);
+    const unsigned targetW = layerDiag.lightsTargetW.load(std::memory_order_relaxed);
+    const unsigned targetH = layerDiag.lightsTargetH.load(std::memory_order_relaxed);
+    const float gpuMs = layerDiag.lightsGpuMs.load(std::memory_order_relaxed);
+
+    char lines[6][96];
+    bool muted[6] = {};
+    int lineCount = 0;
+    if (limit) std::snprintf(lines[lineCount], sizeof lines[0], "Active lights: %u / %u", count, limit);
+    else std::snprintf(lines[lineCount], sizeof lines[0], "Active lights: %u", count);
+    ++lineCount;
+
+    std::snprintf(lines[lineCount], sizeof lines[0], "World: %u  M2: %u  Authored: %u", world, m2, authored);
+    muted[lineCount++] = true;
+    std::snprintf(lines[lineCount], sizeof lines[0], "Attached: %u  Particle: %u  Flash: %u", attached, particle, flash);
+    muted[lineCount++] = true;
+    if (nightOnly || pulsing || moonwell) {
+        std::snprintf(lines[lineCount], sizeof lines[0], "Flags: Night %u  Pulse %u  Moonwell %u", nightOnly, pulsing, moonwell);
+        muted[lineCount++] = true;
+    }
+    const int sepBefore = lineCount;
+    std::snprintf(lines[lineCount], sizeof lines[0], "Batches: %u (wide %u, flash %u)", batches, wide, flashBatches);
+    ++lineCount;
+    if (gpuMs >= 0.f && targetW && targetH)
+        std::snprintf(lines[lineCount], sizeof lines[0], "Lights GPU: %.2f ms  |  %ux%u", double(gpuMs), targetW, targetH);
+    else if (gpuMs >= 0.f)
+        std::snprintf(lines[lineCount], sizeof lines[0], "Lights GPU: %.2f ms", double(gpuMs));
+    else if (targetW && targetH)
+        std::snprintf(lines[lineCount], sizeof lines[0], "Lights GPU: n/a  |  %ux%u", targetW, targetH);
+    else
+        std::snprintf(lines[lineCount], sizeof lines[0], "Lights GPU: n/a");
+    muted[lineCount++] = true;
+    drawDebugHudCard(unit, lines, muted, lineCount, sepBefore);
+}
+
 // Once per present, before overlayPresent: creates the panel session, polls the hotkeys, feeds the performance monitor.
 // Returns the draw callback when the panel is open (an empty one leaves the present untouched).
 OverlayDrawFn layerPanelFrame(Device* dev, const VkPresentInfoKHR* info, NorthlightPerformance::Frame sample) {
@@ -894,17 +1075,26 @@ OverlayDrawFn layerPanelFrame(Device* dev, const VkPresentInfoKHR* info, Northli
     std::lock_guard<std::mutex> frame(dev->overlay->frameLock);
     auto& p = panelSession;
     const auto* warmup=advanceVulkanWarmup(dev,format);
+    const double rawLightsMs = sample.familyGpuAvailable ? sample.effectsGpuByFamilyMs[unsigned(nlvk::Family::Lights)] : -1.0;
+    layerDiag.lightsGpuMs.store(rawLightsMs >= 0.0 ? float(rawLightsMs) : -1.f, std::memory_order_relaxed);
+    const double rawShadowsMs = sample.familyGpuAvailable ? sample.effectsGpuByFamilyMs[unsigned(nlvk::Family::Shadows)] : -1.0;
+    layerDiag.shadowsDirGpuMs.store(rawShadowsMs >= 0.0 ? float(rawShadowsMs) : -1.f, std::memory_order_relaxed);
+    if (layerDiag.debugApplied.load(std::memory_order_relaxed) == nlvk::ActiveShadowsView)
+        layerDiag.shadowsPointGpuMs.store(hostPointShadowGpuMs(dev), std::memory_order_relaxed);
+    const bool debugHud = layerDebugHudWanted();
     const bool foreground = GetForegroundWindow() == hwnd;
     if (!p.overlay && !p.tried && drawable) {
-        p.tried = true;
-        p.hwnd = hwnd;
         const auto config = NorthlightOverlay::readPanelConfig(settingsRoot() / L"northlight-renderer.ini");
         const bool settingsInput=nlvk::panelWanted(config.enabled, layerSettings.service != nullptr);
-        if (settingsInput||warmup) {
+        if (settingsInput||warmup||debugHud) {
+            p.tried = true;
+            p.hwnd = hwnd;
             auto host = overlayHost(dev);
             host.unavailableReason = "Not active on the Vulkan layer yet.";
             host.diagnostics = &layerDiagnostics;
             host.lightEmitters = &layerLightEmitters;
+            host.debugHudWanted = &layerDebugHudWanted;
+            host.debugHud = &layerDebugHud;
             try {
                 p.overlay = NorthlightOverlay::createVulkan(hwnd, host, config.hotkey, layerSettings.service,
                                                             [](const char* line) { logf("%s", line); }, settingsInput).release();
@@ -917,7 +1107,10 @@ OverlayDrawFn layerPanelFrame(Device* dev, const VkPresentInfoKHR* info, Northli
                                                  reinterpret_cast<LPCWSTR>(&layerPanelGone), &self) != 0;
             }
             logf(p.overlay ? "OVERLAY panel ready" : "OVERLAY panel not created");
-        } else logf("OVERLAY panel off (SettingsOverlay=0 or no settings service)");
+        } else if (!p.loggedOff) {
+            p.loggedOff = true;
+            logf("OVERLAY panel off (SettingsOverlay=0 or no settings service)");
+        }
     }
     const bool modifiers = NorthlightOverlay::chordModifiersDown();
     if (NorthlightOverlay::masterHotkeyPressed(p.overlay, p.masterKey, foreground, modifiers)) {
@@ -945,7 +1138,7 @@ OverlayDrawFn layerPanelFrame(Device* dev, const VkPresentInfoKHR* info, Northli
         sample.sceneHeight = extent.height;
         monitor.publish(owner, now.QuadPart, frequency.QuadPart, foreground, sample);
     }
-    if (p.overlay && p.hwnd == hwnd && (p.overlay->visible()||warmup)){
+    if (p.overlay && p.hwnd == hwnd && (p.overlay->visible()||warmup||debugHud)){
         if(layerSettings.service&&p.overlay->visible()){
             float peak=0.f;
             bool pq=false;
