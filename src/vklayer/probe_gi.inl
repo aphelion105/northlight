@@ -174,7 +174,7 @@ void dispatchGpuBatch(Worker& w,const nlvk::ProbeGi::Request& r,V origin,const s
             if(superseded()){cancelled=true;return;}
             publishPartial();
             if(GetTickCount64()-reclaimStart>=1000){
-                logf("GIRAYINDEX revision=%llu on the CPU: previous GPU probe batch still in flight",(unsigned long long)w.geometryRevision);
+                logf("GIRAYINDEX revision=%llu on the CPU: previous GPU probe solve still in flight",(unsigned long long)w.geometryRevision);
                 w.gpuRefusedRevision=w.geometryRevision;
                 return;
             }
@@ -290,7 +290,7 @@ void dispatchGpuBatch(Worker& w,const nlvk::ProbeGi::Request& r,V origin,const s
         if(GetTickCount64()-waitStart>=1000){
             w.dev->probeQueue.cancel(w.dev,scene);
             counts.discarded+=accepted;
-            logf("GIRAYINDEX revision=%llu on the CPU: GPU probe batch timed out after 1000 ms",(unsigned long long)w.geometryRevision);
+            logf("GIRAYINDEX revision=%llu on the CPU: GPU probe solve timed out after 1000 ms",(unsigned long long)w.geometryRevision);
             w.gpuRefusedRevision=w.geometryRevision;
             return;
         }

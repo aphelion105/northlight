@@ -512,6 +512,99 @@ void synthetic(Gpu& gpu){
     auto back=publish();
     const auto& underside=back[1].response.fixed;
     REQUIRE(underside.valid&&underside.backFaceSamples&&underside.sh[0].x==0,"back face emitted room fill");
+
+    // Transferred edge/reach/ray sweep, coincident ties, and far-from-origin degenerate soup checks.
+    auto checkFinite=[](const gpu_probe::Answer& a){
+        auto ok=[](Vec3 v){return std::isfinite(v.x)&&std::isfinite(v.y)&&std::isfinite(v.z);};
+        for(auto& c:a.response.fixed.sh)REQUIRE(ok(c),"nonfinite fixed sh");
+        for(auto& s:a.response.sources)for(auto& c:s)REQUIRE(ok(c),"nonfinite source sh");
+        for(auto& m:a.response.fixed.moments)REQUIRE(std::isfinite(m.mean)&&std::isfinite(m.meanSquare),"nonfinite moment");
+    };
+    {
+        placement.matrix={1,0,0,0,1,0,0,0,1};
+        ++request.revision;
+        auto ticket=scene.prepare(request);
+        REQUIRE(ticket,"reach sweep prepare");
+        gpu.begin();REQUIRE(!scene.record(gpu.cmd()),"reach sweep record");
+        gpu.submitAsync();gpu.waitFence();REQUIRE(scene.complete(ticket,VK_SUCCESS),"reach sweep publish");
+        auto lease=scene.acquire();
+        std::vector<Input> edgeKeys={{{0,0,-1},71},{{0,0,.001f},71},{{0,0,1},71},{{32,32,4},71},{{100,0,4},71}};
+        for(float reach:{2.f,64.f})for(unsigned r:{6u,32u,64u}){
+            Lighting l{};l.maxDistance=reach;l.maxBounces=1;l.sunIrradiance={1,1,1};
+            auto p=prepareLighting(l);
+            std::vector<bool> expectedValid;
+            for(const auto& k:edgeKeys){
+                ProbeResponse cpu{};
+                expectedValid.push_back(solveProbeResponse(bvh,k.position,p,r,k.seed,cpu).valid);
+            }
+            transportCalls=0;
+            REQUIRE(prepare(solver,p,edgeKeys,r,false)==edgeKeys.size(),"reach/ray sweep prepare");
+            gpu.begin();
+            auto ans=finish(gpu,solver,lease,edgeKeys,r,false);
+            REQUIRE(ans.size()==edgeKeys.size(),"reach/ray sweep count");
+            for(size_t i=0;i<ans.size();++i){
+                REQUIRE(ans[i].response.fixed.valid==expectedValid[i],"reach/ray validity");
+                checkFinite(ans[i]);
+            }
+        }
+    }
+    {
+        // Coincident panels + far-from-origin degenerate/sliver soup must stay finite and valid.
+        auto soup=std::make_shared<WorldScene>();
+        WorldMaterial green{},red{};green.albedo={0,1,0};red.albedo={1,0,0};
+        soup->materials={green,red};
+        const Vec3 base{-8833.f,626.f,94.f};
+        auto addQuad=[&](float z,uint32_t mat){
+            uint32_t n=uint32_t(soup->vertices.size());
+            for(Vec3 v:{Vec3{-2,-2,z},Vec3{2,-2,z},Vec3{2,2,z},Vec3{-2,2,z}})
+                soup->vertices.push_back({base+v,{0,0,-1},0,0});
+            soup->triangles.push_back({n,n+1,n+2,mat});soup->triangles.push_back({n,n+2,n+3,mat});
+        };
+        addQuad(2.f,0);addQuad(2.f,1); // coincident tie panels
+        uint32_t st=7;
+        auto rnd=[&](){st^=st<<13;st^=st>>17;st^=st<<5;return float(st>>8)/16777216.f*2.f-1.f;};
+        for(unsigned i=0;i<512;++i){
+            Vec3 c=base+Vec3(rnd()*25.f,rnd()*25.f,rnd()*25.f+10.f);
+            uint32_t n=uint32_t(soup->vertices.size());
+            if(i%16==0){ // zero-area degenerate triangle
+                soup->vertices.push_back({c,{0,0,1},0,0});
+                soup->vertices.push_back({c,{0,0,1},0,0});
+                soup->vertices.push_back({c+Vec3(1e-6f,0,0),{0,0,1},0,0});
+            }else if(i%8==0){ // sliver triangle
+                soup->vertices.push_back({c,{0,0,1},0,0});
+                soup->vertices.push_back({c+Vec3(4.f,0,0),{0,0,1},0,0});
+                soup->vertices.push_back({c+Vec3(2.f,1e-4f,0),{0,0,1},0,0});
+            }else{
+                for(unsigned k=0;k<3;++k)soup->vertices.push_back({c+Vec3(rnd(),rnd(),rnd()),{0,0,1},.5f,.5f});
+            }
+            soup->triangles.push_back({n,n+1,n+2,i%2});
+        }
+        sw::Sources soupSrc{};
+        soupSrc.provider=[&](const std::string&,std::string&,const AllocationAdmission&){return soup;};
+        soupSrc.revision=[](const std::string&){return 2;};
+        StaticSelection soupSel{};
+        auto& m=soupSel.models.emplace_back();
+        m.hash=std::string(64,'c');m.path=m.hash+".fgs";
+        m.placements.push_back({99,1,{base.x-40,base.y-40,base.z-10},{base.x+40,base.y+40,base.z+50},{},{1,0,0,0,1,0,0,0,1}});
+        sw::Request<StaticSelection> soupReq{"Soup",{{base.x-40,base.y-40,base.z-10},{base.x+40,base.y+40,base.z+50}},
+                                             request.revision+1,soupSel,true,soupSrc};
+        auto t=scene.prepare(soupReq);
+        REQUIRE(t,"soup prepare: %s",t.reason.c_str());
+        gpu.begin();REQUIRE(!scene.record(gpu.cmd()),"soup record");
+        gpu.submitAsync();gpu.waitFence();REQUIRE(scene.complete(t,VK_SUCCESS),"soup publish");
+        std::vector<Input> soupKeys;
+        soupKeys.push_back({base+Vec3(.3f,.2f,0.f),71});
+        for(unsigned i=0;i<63;++i)soupKeys.push_back({base+Vec3(rnd()*15.f,rnd()*15.f,rnd()*15.f),i+1});
+        Lighting l{};l.maxDistance=64;l.maxBounces=1;l.sunIrradiance={1,1,1};
+        auto p=prepareLighting(l);
+        REQUIRE(prepare(solver,p,soupKeys,64,false)==soupKeys.size(),"soup solve prepare");
+        gpu.begin();
+        auto ans=finish(gpu,solver,scene.acquire(),soupKeys,64,false);
+        REQUIRE(ans.size()==soupKeys.size(),"soup solve count");
+        unsigned validSoup=0;
+        for(const auto& a:ans){checkFinite(a);validSoup+=a.response.fixed.valid;}
+        REQUIRE(validSoup>0,"soup had no valid probes");
+    }
 }
 // workload <world-cache> <runs> <rays> <bounces> <name> <map> <x> <y> <z> <step>
 // step 0 records a cold window; otherwise the one `step` yards on from an already solved window.

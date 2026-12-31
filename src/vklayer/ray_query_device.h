@@ -29,7 +29,7 @@ struct RayQuerySupport {
 #endif
 };
 
-// Null when the device can run probe_first_hit.comp, otherwise the first reason it can't.
+// Null when the device can run gpu_probe_solve.comp, otherwise the first reason it can't.
 inline const char* rayQueryRefusal(const RayQuerySupport& s){
     if(!s.requested)return "not requested";
     if(s.instanceApi<VK_API_VERSION_1_2)return "instance is older than Vulkan 1.2";
@@ -41,7 +41,7 @@ inline const char* rayQueryRefusal(const RayQuerySupport& s){
     if(!s.rayQuery)return "no rayQuery feature";
     if(!s.bufferDeviceAddress)return "no bufferDeviceAddress feature";
     if(!s.vertexFormat)return "no 32-bit float triangle vertices";
-    // One instance of an index with two geometries: ordinary triangles and needles.
+    // One BLAS per model with up to two geometries: opaque and cutout triangles.
     if(s.maxGeometry<2||!s.maxInstance||!s.maxPrimitive||!s.stageIndexes||!s.setIndexes||!s.scratchAlignment)
         return "acceleration structure limits are too low";
     if(s.queueFamily==UINT32_MAX)return "no unprotected compute queue requested";

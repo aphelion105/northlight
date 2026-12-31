@@ -312,7 +312,7 @@ When a settled decision deviates from or extends this plan, append one line — 
 
 - *Depends on* Group 2
 
-- [ ] **3.1 Delete the old path and move its useful tests** — step 10
+- [x] **3.1 Delete the old path and move its useful tests** — step 10
   - *Done when* both AC-5 searches are clean, `python scripts/check_layout.py` passes, discovery is regenerated and the updated tests pass
   - *Satisfies* AC-5
   - *Commit* `Remove the Vulkan first-hit probe path`

@@ -5,7 +5,7 @@
 #include "wall_upload_barriers.h"
 #include "ray_query_device.h"
 #if defined(_M_X64)||defined(__x86_64__)
-#include "probe_tracer.h"   // needs the x64 solver
+#include "gpu_probe_queue.h"
 #include "gpu_static_world_data.h"
 #include "gpu_static_world_scene.h"
 #endif
@@ -3466,24 +3466,24 @@ static void probeGiMeasurement(){
     CHECK(bvh.buildActor(nlvk::actorBoxScene({{4,0,-1}}),error,true,nullptr));
     Lighting light;light.sunDirection={0,0,1};light.sunIrradiance={1,1,1};light.skyRadiance={1,1,1};
     const auto prepared=prepareLighting(light);
-    ProbeFirstHitSample sample;sample.timed=true;
+    ProbeSolveSample sample;sample.timed=true;
     {
-        const ProbeFirstHitScope scope(sample);
+        const ProbeSolveScope scope(sample);
         solveProbePrepared(bvh,{0,0,0},prepared,32,1);
     }
-    CHECK(sample.traced&&sample.rays==32);
-    CHECK(probeFirstHitSample==nullptr);
-    ProbeFirstHitSample many;
+    CHECK(sample.traced);
+    CHECK(probeSolveSample==nullptr);
+    ProbeSolveSample many;
     {
-        const ProbeFirstHitScope scope(many);
-        solveProbePrepared(bvh,{0,0,0},prepared,128,1);     // no first-hit preflight above 64 rays
+        const ProbeSolveScope scope(many);
+        solveProbePrepared(bvh,{0,0,0},prepared,128,1);
     }
-    CHECK(many.traced&&many.rays==0&&many.hitNs==0);
-    ProbeFirstHitTotals totals;
-    totals.add(ProbeFirstHitSample{},5);                    // answered by a cache
-    totals.add(sample,7);
-    totals.add(many,3);
-    CHECK(totals.probes[1]==1&&totals.solveNs[1]==7&&totals.probes[0]==1&&totals.solveNs[0]==3&&totals.eligibleRays==32);
+    CHECK(many.traced);
+    ProbeSolveTotals totals;
+    totals.addCpu(ProbeSolveSample{},5);                    // answered by a cache
+    totals.addCpu(sample,7);
+    totals.addCpu(many,3);
+    CHECK(totals.probes[1]==1&&totals.solveNs[1]==7&&totals.probes[0]==1&&totals.solveNs[0]==3);
 #endif
 }
 
@@ -4658,472 +4658,6 @@ struct IndexDevice {
     static bool empty(){return !buffers&&!memories&&!levels;}
 };
 
-static NorthlightGI::BVH indexScene(bool fast,bool needle,float reach=32){
-    NorthlightGI::WorldScene s;
-    s.materials.emplace_back();
-    s.vertices.push_back({{-32,-32,0},{0,0,1},0,0});s.vertices.push_back({{reach,-32,0},{0,0,1},1,0});
-    s.vertices.push_back({{32,32,0},{0,0,1},1,1});s.vertices.push_back({{-32,32,0},{0,0,1},0,1});
-    s.vertices.push_back({{0,-31.9f,0},{0,0,1},0,1});
-    s.triangles.push_back({0,1,2,0});s.triangles.push_back({0,2,3,0});
-    if(needle)s.triangles.push_back({0,1,4,0});
-    NorthlightGI::BVH bvh;std::string error;
-    CHECK(bvh.build(std::move(s),error,fast));
-    return bvh;
-}
-
-static void probeIndex(){
-    constexpr VkDeviceSize plenty=nlvk::ProbeIndexBudget;
-    const auto plain=indexScene(true,false),mixed=indexScene(true,true);
-    {
-        IndexDevice dev;
-        nlvk::ProbeIndexSlot<IndexDevice> slot;
-        CHECK(slot.stale(&dev,1));
-        CHECK(slot.update(&dev,plain,1,plenty)&&slot.index&&!slot.refusal);
-        CHECK(!slot.stale(&dev,1)&&slot.stale(&dev,2));
-        const auto* first=slot.index.get();
-        CHECK(first->bottomBuild.geometryCount==1&&first->bottomRanges[0].primitiveCount==2&&first->topRange.primitiveCount==1);
-        CHECK(first->scene.positions.empty()&&first->scene.alwaysOpaque.size()==1);
-        const int allocated=IndexDevice::allocations;
-        // The same geometry under new lighting.
-        CHECK(!slot.update(&dev,plain,1,plenty)&&slot.index.get()==first&&IndexDevice::allocations==allocated);
-
-        CHECK(slot.update(&dev,mixed,2,plenty)&&slot.index);
-        const auto& index=*slot.index;
-        CHECK(index.bottomBuild.geometryCount==2&&index.bottomRanges[0].primitiveCount==3&&index.bottomRanges[1].primitiveCount==1);
-        CHECK(IndexDevice::buffers==3&&IndexDevice::memories==3&&IndexDevice::levels==2);
-        CHECK(index.memory.input==64+4*36&&index.memory.rays==512*64*32&&index.memory.readback==512*64*8);
-        CHECK(index.memory.total()==index.memory.input+index.memory.index+index.memory.scratch+index.memory.rays+index.memory.readback);
-        const auto* g=index.bottomBuild.pGeometries;
-        CHECK((g[0].flags&VK_GEOMETRY_OPAQUE_BIT_KHR)&&!(g[1].flags&VK_GEOMETRY_OPAQUE_BIT_KHR));
-        CHECK(g[1].geometry.triangles.vertexData.deviceAddress==g[0].geometry.triangles.vertexData.deviceAddress+3*36);
-        CHECK(index.topBuild.pGeometries->geometry.instances.data.deviceAddress+64==g[0].geometry.triangles.vertexData.deviceAddress);
-        CHECK(index.bottomBuild.scratchData.deviceAddress%128==0&&index.bottomBuild.dstAccelerationStructure==index.bottom);
-        VkAccelerationStructureInstanceKHR instance;
-        std::memcpy(&instance,IndexDevice::mapped.data(),sizeof instance);
-        CHECK(instance.accelerationStructureReference==0x5000&&instance.mask==0xff&&instance.transform.matrix[2][2]==1);
-        nlvk::ProbeHitScene expected;
-        CHECK(nlvk::prepareProbeHitScene(mixed,expected));
-        CHECK(!std::memcmp(IndexDevice::mapped.data()+64,expected.positions.data(),3*36));
-        CHECK(!std::memcmp(IndexDevice::mapped.data()+64+3*36,expected.needles.data(),36));
-
-        // Exactly enough memory is accepted, one byte less is not. A refused geometry is not tried again.
-        const VkDeviceSize need=index.memory.total();
-        CHECK(slot.update(&dev,mixed,3,need)&&slot.index);
-        CHECK(slot.update(&dev,mixed,4,need-1)&&!slot.index&&slot.refusal&&IndexDevice::empty());
-        CHECK(!slot.update(&dev,mixed,4,plenty)&&!slot.index);
-        CHECK(slot.update(&dev,mixed,5,plenty)&&slot.index&&!slot.refusal);
-    }
-    CHECK(IndexDevice::empty());
-    const auto refused=[&](IndexDevice& dev,const NorthlightGI::BVH& bvh,const char* reason){
-        nlvk::ProbeIndexSlot<IndexDevice> slot;
-        CHECK(slot.update(&dev,bvh,1,plenty)&&!slot.index&&slot.refusal&&!std::strcmp(slot.refusal,reason));
-        CHECK(IndexDevice::empty());
-    };
-    {
-        IndexDevice dev;
-        refused(dev,indexScene(false,false),"scene can't be searched on the GPU");
-        refused(dev,indexScene(true,false,5000),"scene can't be searched on the GPU");
-        CHECK(!IndexDevice::allocations);
-        // The needle counts twice: it is in both geometries.
-        dev.rayQuery.maxPrimitives=3;
-        refused(dev,mixed,"too many triangles for this device");
-        IndexDevice::scale=plenty/100;
-        refused(dev,plain,"over the memory budget");
-        CHECK(!IndexDevice::allocations);
-    }
-    for(int failing=0;failing<3;++failing){
-        IndexDevice dev;
-        IndexDevice::failAllocation=failing;
-        refused(dev,plain,"allocation failed");
-    }
-    {
-        IndexDevice dev;
-        dev.rayQuery.ready=false;
-        nlvk::ProbeIndexSlot<IndexDevice> slot;
-        CHECK(!slot.stale(&dev,1));
-        CHECK(!slot.update(&dev,plain,1,plenty)&&!slot.index&&!IndexDevice::allocations&&!IndexDevice::buffers);
-    }
-    VkPhysicalDeviceMemoryProperties memory{};
-    CHECK(!nlvk::probeIndexBudget(memory));
-    memory.memoryHeapCount=2;
-    memory.memoryHeaps[0]={VkDeviceSize(64)<<30,0};
-    memory.memoryHeaps[1]={VkDeviceSize(512)<<20,VK_MEMORY_HEAP_DEVICE_LOCAL_BIT};
-    CHECK(nlvk::probeIndexBudget(memory)==VkDeviceSize(64)<<20);
-    memory.memoryHeaps[1].size=VkDeviceSize(8)<<30;
-    CHECK(nlvk::probeIndexBudget(memory)==plenty);
-}
-
-// An IndexDevice that can also take a batch. The test signals the fence and picks what fails.
-struct TraceDevice:IndexDevice {
-    static inline std::map<VkDeviceMemory,std::vector<uint8_t>> storage;
-    static inline std::vector<std::string> calls;
-    static inline int objects=0,failObject=-1,created=0,invalidated=0,idleWaits=0;
-    static inline uint64_t longestWait=0;
-    static inline VkResult fence=VK_TIMEOUT,sent=VK_SUCCESS;
-    static inline void* commandBuffer[1]={};
-    void* dispatch[1]={this};
-    PFN_vkSetDeviceLoaderData setDeviceLoaderData=nullptr;
-
-    static VKAPI_ATTR VkResult VKAPI_CALL AllocateMemory(VkDevice d,const VkMemoryAllocateInfo* info,const VkAllocationCallbacks* a,VkDeviceMemory* out){
-        const VkResult r=IndexDevice::AllocateMemory(d,info,a,out);
-        if(r==VK_SUCCESS)storage[*out].resize(size_t(info->allocationSize));
-        return r;
-    }
-    static VKAPI_ATTR void VKAPI_CALL FreeMemory(VkDevice d,VkDeviceMemory m,const VkAllocationCallbacks* a){storage.erase(m);IndexDevice::FreeMemory(d,m,a);}
-    static VKAPI_ATTR VkResult VKAPI_CALL MapMemory(VkDevice,VkDeviceMemory m,VkDeviceSize,VkDeviceSize,VkMemoryMapFlags,void** out){*out=storage.at(m).data();return VK_SUCCESS;}
-    template<class Handle> static VkResult make(Handle* out){
-        if(created++==failObject)return VK_ERROR_OUT_OF_HOST_MEMORY;
-        ++objects;*out=reinterpret_cast<Handle>(uintptr_t(next()));return VK_SUCCESS;
-    }
-#define FAKE_OBJECT(name,Handle,Info) \
-    static VKAPI_ATTR VkResult VKAPI_CALL Create##name(VkDevice,const Info*,const VkAllocationCallbacks*,Handle* out){return make(out);} \
-    static VKAPI_ATTR void VKAPI_CALL Destroy##name(VkDevice,Handle,const VkAllocationCallbacks*){--objects;}
-    FAKE_OBJECT(DescriptorSetLayout,VkDescriptorSetLayout,VkDescriptorSetLayoutCreateInfo)
-    FAKE_OBJECT(DescriptorPool,VkDescriptorPool,VkDescriptorPoolCreateInfo)
-    FAKE_OBJECT(PipelineLayout,VkPipelineLayout,VkPipelineLayoutCreateInfo)
-    FAKE_OBJECT(ShaderModule,VkShaderModule,VkShaderModuleCreateInfo)
-    FAKE_OBJECT(CommandPool,VkCommandPool,VkCommandPoolCreateInfo)
-    FAKE_OBJECT(Fence,VkFence,VkFenceCreateInfo)
-#undef FAKE_OBJECT
-    static VKAPI_ATTR VkResult VKAPI_CALL CreateComputePipelines(VkDevice,VkPipelineCache,uint32_t,const VkComputePipelineCreateInfo*,const VkAllocationCallbacks*,VkPipeline* out){return make(out);}
-    static VKAPI_ATTR void VKAPI_CALL DestroyPipeline(VkDevice,VkPipeline,const VkAllocationCallbacks*){--objects;}
-    static VKAPI_ATTR VkResult VKAPI_CALL AllocateDescriptorSets(VkDevice,const VkDescriptorSetAllocateInfo*,VkDescriptorSet* out){*out=reinterpret_cast<VkDescriptorSet>(uintptr_t(next()));return VK_SUCCESS;}
-    static VKAPI_ATTR void VKAPI_CALL UpdateDescriptorSets(VkDevice,uint32_t,const VkWriteDescriptorSet*,uint32_t,const VkCopyDescriptorSet*){}
-    static VKAPI_ATTR VkResult VKAPI_CALL AllocateCommandBuffers(VkDevice,const VkCommandBufferAllocateInfo*,VkCommandBuffer* out){*out=reinterpret_cast<VkCommandBuffer>(commandBuffer);return VK_SUCCESS;}
-    static VKAPI_ATTR VkResult VKAPI_CALL BeginCommandBuffer(VkCommandBuffer,const VkCommandBufferBeginInfo*){calls.clear();return VK_SUCCESS;}
-    static VKAPI_ATTR VkResult VKAPI_CALL EndCommandBuffer(VkCommandBuffer){return VK_SUCCESS;}
-    static VKAPI_ATTR void VKAPI_CALL CmdBindPipeline(VkCommandBuffer,VkPipelineBindPoint,VkPipeline){}
-    static VKAPI_ATTR void VKAPI_CALL CmdBindDescriptorSets(VkCommandBuffer,VkPipelineBindPoint,VkPipelineLayout,uint32_t,uint32_t,const VkDescriptorSet*,uint32_t,const uint32_t*){}
-    static VKAPI_ATTR void VKAPI_CALL CmdPushConstants(VkCommandBuffer,VkPipelineLayout,VkShaderStageFlags,uint32_t,uint32_t,const void*){}
-    static VKAPI_ATTR void VKAPI_CALL CmdDispatch(VkCommandBuffer,uint32_t groups,uint32_t,uint32_t){calls.push_back("dispatch "+std::to_string(groups));}
-    static VKAPI_ATTR void VKAPI_CALL CmdPipelineBarrier(VkCommandBuffer,VkPipelineStageFlags,VkPipelineStageFlags,VkDependencyFlags,uint32_t,const VkMemoryBarrier*,uint32_t,
-                                                        const VkBufferMemoryBarrier*,uint32_t,const VkImageMemoryBarrier*){calls.push_back("barrier");}
-    static VKAPI_ATTR void VKAPI_CALL build(VkCommandBuffer,uint32_t,const VkAccelerationStructureBuildGeometryInfoKHR*,const VkAccelerationStructureBuildRangeInfoKHR* const*){calls.push_back("build");}
-    static VKAPI_ATTR VkResult VKAPI_CALL QueueSubmit(VkQueue,uint32_t,const VkSubmitInfo*,VkFence f){CHECK(f);calls.push_back("submit");return sent;}
-    static VKAPI_ATTR VkResult VKAPI_CALL WaitForFences(VkDevice,uint32_t,const VkFence*,VkBool32,uint64_t timeout){
-        longestWait=std::max(longestWait,timeout);
-        return timeout&&fence==VK_TIMEOUT?VK_SUCCESS:fence;
-    }
-    static VKAPI_ATTR VkResult VKAPI_CALL ResetFences(VkDevice,uint32_t,const VkFence*){fence=VK_TIMEOUT;return VK_SUCCESS;}
-    static VKAPI_ATTR VkResult VKAPI_CALL InvalidateMappedMemoryRanges(VkDevice,uint32_t,const VkMappedMemoryRange*){++invalidated;return VK_SUCCESS;}
-    static VKAPI_ATTR VkResult VKAPI_CALL DeviceWaitIdle(VkDevice){++idleWaits;return VK_SUCCESS;}
-
-    TraceDevice(){
-        handle=reinterpret_cast<VkDevice>(dispatch);
-        rayQuery.queueFamily=2;rayQuery.CmdBuildAccelerationStructuresKHR=build;
-        calls.clear();created=invalidated=idleWaits=0;failObject=-1;longestWait=0;fence=VK_TIMEOUT;sent=VK_SUCCESS;commandBuffer[0]=nullptr;
-    }
-    static bool empty(){return IndexDevice::empty()&&!objects&&storage.empty();}
-};
-
-static void probeTracer(){
-    using Tracer=nlvk::ProbeTracer<TraceDevice>;
-    using Calls=std::vector<std::string>;
-    constexpr VkDeviceSize plenty=nlvk::ProbeIndexBudget;
-    const auto plain=indexScene(true,false),mixed=indexScene(true,true);
-    const uint32_t shader[1]={};
-    const auto queueAt=[](uintptr_t id){return reinterpret_cast<VkQueue>(id);};
-    const auto graphics=queueAt(1),second=queueAt(2),foreign=queueAt(3);
-    const Calls first={"build","barrier","build","barrier","dispatch 2","barrier","submit"},again={"dispatch 2","barrier","submit"};
-    struct Rig {
-        TraceDevice dev;Tracer::Mailbox box;Tracer tracer;nlvk::ProbeIndexSlot<TraceDevice> slot;
-        bool offer(){
-            auto batch=std::make_shared<nlvk::ProbeBatch<nlvk::ProbeIndex<TraceDevice>>>();
-            batch->input.resize(65);batch->index=slot.index;
-            return box.offer(std::move(batch));
-        }
-        const char* pump(VkQueue queue){return tracer.pump(&dev,box,queue);}
-    };
-    const auto start=[&](Rig& rig){
-        CHECK(!rig.tracer.usable()&&!rig.pump(graphics));
-        CHECK(!rig.tracer.prepare(&rig.dev,shader,sizeof shader,VK_NULL_HANDLE)&&rig.tracer.usable());
-        CHECK(TraceDevice::commandBuffer[0]==&rig.dev);   // the loader's dispatch pointer
-        rig.tracer.addQueue(&rig.dev,graphics,2);rig.tracer.addQueue(&rig.dev,second,2);rig.tracer.addQueue(&rig.dev,foreign,0);
-        CHECK(rig.slot.update(&rig.dev,plain,1,plenty)&&rig.slot.index);
-    };
-    Tracer::Mailbox::Results results;
-    {
-        Rig rig;start(rig);
-        CHECK(!rig.pump(graphics)&&TraceDevice::calls.empty());
-        CHECK(rig.offer()&&!rig.pump(foreign)&&TraceDevice::calls.empty());
-        CHECK(!rig.pump(graphics)&&TraceDevice::calls==first);
-        // Still running: later submits return at once and leave it alone.
-        CHECK(!rig.pump(graphics)&&TraceDevice::calls==first&&!rig.box.collect(results)&&!rig.box.idle());
-        TraceDevice::fence=VK_SUCCESS;
-        CHECK(!rig.pump(foreign)&&rig.box.collect(results)&&results.size()==65);
-        // The index is built once, and only the queue that built it gets the next batch.
-        CHECK(rig.offer()&&!rig.pump(second)&&TraceDevice::calls==first);
-        CHECK(!rig.pump(graphics)&&TraceDevice::calls==again);
-
-        // The pass ends with its batch on the GPU. New geometry waits for the index, and the answers go nowhere.
-        rig.box.withdraw();
-        CHECK(!rig.slot.update(&rig.dev,mixed,2,plenty)&&!rig.slot.find(2)&&rig.slot.find(1)&&TraceDevice::levels==2);
-        TraceDevice::fence=VK_SUCCESS;
-        CHECK(!rig.pump(graphics)&&rig.box.idle()&&!rig.box.collect(results));
-        CHECK(rig.slot.update(&rig.dev,mixed,2,plenty)&&rig.slot.find(2)&&!rig.slot.find(1)&&TraceDevice::levels==2);
-        CHECK(rig.offer()&&!rig.pump(graphics)&&TraceDevice::calls==first);
-        CHECK(!TraceDevice::longestWait);
-
-        // Teardown with a batch on the GPU: wait first, then free. The solver's own reference is already gone.
-        rig.slot.index.reset();
-        CHECK(TraceDevice::levels==2);
-        const auto counts=rig.tracer.drain(&rig.dev,rig.box);
-        CHECK(counts.builds==2&&counts.submitted==3&&counts.answered==2&&TraceDevice::longestWait==UINT64_MAX&&!TraceDevice::idleWaits);
-        rig.box.withdraw();
-        CHECK(TraceDevice::empty()&&!rig.tracer.usable()&&!rig.pump(graphics));
-    }
-    {
-        // Cached memory that isn't coherent has to be invalidated first.
-        Rig rig;
-        rig.dev.memory.memoryTypeCount=3;
-        rig.dev.memory.memoryTypes[2].propertyFlags=VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
-        TraceDevice::typeBits=7;
-        start(rig);
-        CHECK(rig.offer()&&!rig.pump(graphics));
-        TraceDevice::fence=VK_SUCCESS;
-        CHECK(!rig.pump(graphics)&&rig.box.collect(results)&&TraceDevice::invalidated==1);
-        rig.slot.index.reset();rig.tracer.drain(&rig.dev,rig.box);
-        TraceDevice::typeBits=3;
-    }
-    CHECK(TraceDevice::empty());
-    {
-        // A failed submit gives the batch back empty. Three in a row end it, one that works starts the count again.
-        Rig rig;start(rig);
-        const auto fail=[&]{
-            TraceDevice::sent=VK_ERROR_OUT_OF_DEVICE_MEMORY;
-            CHECK(rig.offer());
-            const char* ended=rig.pump(graphics);
-            CHECK(rig.box.collect(results)&&results.empty()&&!rig.slot.index->built);
-            return ended;
-        };
-        CHECK(!fail()&&!fail());
-        TraceDevice::sent=VK_SUCCESS;
-        CHECK(rig.offer()&&!rig.pump(graphics)&&TraceDevice::calls==first);
-        TraceDevice::fence=VK_SUCCESS;
-        CHECK(!rig.pump(graphics)&&rig.box.collect(results));
-        rig.slot.index->built=false;
-        CHECK(!fail()&&!fail()&&fail()&&!rig.tracer.usable()&&rig.tracer.off());
-        // The GPU never took the last batch, so the index goes with the solver's reference.
-        rig.slot.index.reset();
-        CHECK(!TraceDevice::levels);
-        rig.tracer.drain(&rig.dev,rig.box);
-    }
-    CHECK(TraceDevice::empty());
-    for(const bool onSubmit:{true,false}){
-        // A lost device ends tracing at once, and nothing is freed before the teardown.
-        Rig rig;start(rig);
-        if(onSubmit)TraceDevice::sent=VK_ERROR_DEVICE_LOST;
-        CHECK(rig.offer());
-        const char* ended=rig.pump(graphics);
-        CHECK((ended!=nullptr)==onSubmit);
-        TraceDevice::fence=VK_ERROR_DEVICE_LOST;
-        if(!onSubmit)CHECK(rig.pump(graphics));
-        CHECK(!rig.tracer.usable()&&rig.box.collect(results)&&results.empty());
-        rig.slot.index.reset();
-        CHECK(TraceDevice::levels==2&&!rig.pump(graphics));
-        rig.tracer.drain(&rig.dev,rig.box);
-        CHECK(TraceDevice::empty());
-    }
-    for(int failing=0;failing<7;++failing){
-        TraceDevice dev;Tracer tracer;
-        TraceDevice::failObject=failing;
-        CHECK(tracer.prepare(&dev,shader,sizeof shader,VK_NULL_HANDLE)&&tracer.off()&&!tracer.usable()&&TraceDevice::empty());
-    }
-}
-
-struct BatchIndex {nlvk::ProbeHitScene scene;};
-using BatchMailbox=nlvk::ProbeBatchMailbox<BatchIndex>;
-using BatchSchedule=nlvk::ProbeBatchSchedule<BatchIndex>;
-using BatchInput=std::shared_ptr<const nlvk::ProbeBatch<BatchIndex>>;
-
-static void probeBatchMailbox(){
-    BatchMailbox box;
-    BatchMailbox::Results results;
-    const auto batch=std::make_shared<const nlvk::ProbeBatch<BatchIndex>>();
-    CHECK(box.idle()&&!box.take()&&!box.collect(results));
-    box.finish({{1,1.f}});   // nobody took anything
-    CHECK(box.idle());
-    CHECK(box.offer(batch)&&!box.idle()&&!box.offer(batch)&&!box.collect(results));
-    CHECK(box.take()==batch&&!box.take()&&!box.offer(batch)&&!box.collect(results));
-    box.finish({{1,1.f}});
-    CHECK(!box.idle()&&!box.offer(batch));
-    CHECK(box.collect(results)==batch&&results.size()==1&&box.idle()&&!box.collect(results));
-    // Withdrawn while queued, while the GPU has it and once it is done.
-    CHECK(box.offer(batch));
-    box.withdraw();
-    CHECK(box.idle()&&!box.take());
-    CHECK(box.offer(batch)&&box.take());
-    box.withdraw();
-    CHECK(!box.idle()&&!box.offer(batch));
-    box.finish({{1,1.f}});
-    CHECK(box.idle()&&!box.collect(results));
-    CHECK(box.offer(batch)&&box.take());
-    box.finish({{1,1.f}});
-    CHECK(!box.idle());
-    box.withdraw();
-    CHECK(box.idle()&&!box.collect(results)&&batch.use_count()==1);
-}
-
-#if defined(NORTHLIGHT_WINDOWS_GI_WORKERS)
-// What the shader would answer, or a miss for every ray.
-static BatchMailbox::Results batchAnswers(const NorthlightGI::BVH& bvh,const nlvk::ProbeBatch<BatchIndex>& batch,bool wrong=false){
-    BatchMailbox::Results out;
-    for(const auto& ray:batch.input){
-        const NorthlightGI::Vec3 o{ray.origin[0],ray.origin[1],ray.origin[2]},d{ray.direction[0],ray.direction[1],ray.direction[2]};
-        const auto hit=wrong?NorthlightGI::RayHit{}:bvh.trace(o+batch.index->scene.centre,d,.0005f,ray.reach);
-        out.push_back({hit.hit?hit.triangle:nlvk::ProbeHitMiss,hit.distance});
-    }
-    return out;
-}
-
-static void probeBatchSchedule(){
-    using namespace NorthlightGI;
-    constexpr unsigned Rays=16;
-    const auto bvh=indexScene(true,false);
-    const auto index=std::make_shared<BatchIndex>();
-    CHECK(nlvk::prepareProbeHitScene(bvh,index->scene));
-    Lighting l;
-    l.sunDirection={0,0,1};l.sunIrradiance={1,1,1};l.skyRadiance={.1f,.2f,.3f};
-    const auto light=prepareLighting(l);
-    const float reach=light.values().maxDistance;
-    const Vec3 camera{1,1,9},origin=probeWindowOrigin(camera);
-    const auto order=probeSolveOrder(camera);
-    CHECK(order.size()>2*nlvk::ProbeBatchProbes);
-    const auto keyAt=[&](unsigned at){ProbeGridKey key;CHECK(probeGridKey(probeWindowPosition(origin,order[at]),key));return key;};
-
-    struct Run {std::vector<ProbeAtlasEntry> atlas;BatchSchedule::Counts counts;};
-    // `gpu(cursor)` plays the queue owner before each group.
-    const auto run=[&](BatchMailbox& box,const std::shared_ptr<BatchIndex>& with,SolvePool* pool,uint64_t request,auto gpu){
-        ProbeRelightCache relight;ProbeVisibilityCache visibility;ProbeCache cache;
-        relight.configure(light,Rays);
-        BatchSchedule batches(box,{request,1,bvh,cache,relight,origin,order,Rays,reach});
-        StaticProbeSolve<ProbeRelightCache> solver{relight,visibility,bvh,light,Rays};
-        solver.firstHits=&batches.hits;solver.request=request;solver.geometry=1;
-        CHECK(solveProbePass(pool,cache,origin,order,solver,[&](unsigned cursor){gpu(cursor);if(cursor)batches.advance(cursor,with);return true;},
-                             [](Vec3){CHECK(false);},[](bool,bool){}));
-        return Run{cache.atlas(),batches.counts};
-    };
-    const auto same=[](const Run& a,const Run& b){
-        for(size_t i=0;i<a.atlas.size();++i){
-            const auto& x=a.atlas[i];const auto& y=b.atlas[i];
-            if(x.occupied!=y.occupied||!(x.key==y.key))return false;
-            if(x.occupied&&(x.probe.valid!=y.probe.valid||std::memcmp(x.probe.sh,y.probe.sh,sizeof x.probe.sh)||
-                            std::memcmp(x.probe.moments,y.probe.moments,sizeof x.probe.moments)))return false;
-        }
-        return true;
-    };
-    const auto idle=[](unsigned){};
-    BatchMailbox box;
-    const Run cpu=run(box,nullptr,nullptr,1,idle);
-    CHECK(!cpu.counts.batches&&box.idle());
-
-    SolvePool pool(3,[]{});
-    // Nobody ever takes the batch: each one is dropped when its window has passed.
-    const Run busy=run(box,index,&pool,2,idle);
-    CHECK(busy.counts.batches>1&&!busy.counts.supplied&&same(cpu,busy)&&box.idle());
-    CHECK(index.use_count()==1);
-
-    // Answers arrive some groups after the batch was taken.
-    const auto delayed=[&](unsigned groups,bool wrong,bool fail){
-        return [&,groups,wrong,fail,taken=BatchInput(),at=0u](unsigned cursor)mutable{
-            if(!taken){taken=box.take();at=cursor;}
-            if(taken&&cursor>=at+groups*8){box.finish(fail?BatchMailbox::Results{}:batchAnswers(bvh,*taken,wrong));taken=nullptr;}
-        };
-    };
-    const Run prompt=run(box,index,&pool,3,delayed(0,false,false));
-    const size_t ahead=order.size()-16,tail=ahead%nlvk::ProbeBatchProbes;
-    CHECK(prompt.counts.supplied==ahead-(tail<nlvk::ProbeBatchMinimum?tail:0)&&prompt.counts.probes==prompt.counts.supplied&&!prompt.counts.discarded&&same(cpu,prompt));
-    const Run serial=run(box,index,nullptr,4,delayed(0,false,false));
-    CHECK(serial.counts.supplied==prompt.counts.supplied&&same(cpu,serial));
-    const Run slow=run(box,index,&pool,5,delayed(20,false,false));
-    CHECK(slow.counts.supplied&&slow.counts.supplied<slow.counts.probes&&same(cpu,slow));
-    const Run late=run(box,index,&pool,6,delayed(nlvk::ProbeBatchProbes/8+4,false,false));
-    CHECK(!late.counts.supplied&&late.counts.discarded&&same(cpu,late));
-    box.finish({});   // the GPU may still have the last one
-    CHECK(box.idle());
-    const Run failed=run(box,index,&pool,7,delayed(0,false,true));
-    CHECK(!failed.counts.supplied&&failed.counts.discarded&&same(cpu,failed));
-    // The solver does use what it is given.
-    CHECK(!same(cpu,run(box,index,&pool,8,delayed(0,true,false))));
-    CHECK(box.idle()&&index.use_count()==1);
-
-    // A pass that ends with its batch on the GPU: the next pass runs on the CPU until the slot is back, and never sees the answers.
-    ProbeCache cache;ProbeRelightCache relight;
-    relight.configure(light,Rays);
-    BatchInput old;
-    {
-        BatchSchedule batches(box,{9,1,bvh,cache,relight,origin,order,Rays,reach});
-        batches.advance(8,index);
-        old=box.take();
-        CHECK(old&&old->request==9&&old->geometry==1);
-    }
-    const Run next=run(box,index,&pool,10,[&](unsigned cursor){
-        if(cursor==80)box.finish(batchAnswers(bvh,*old,true));
-        if(cursor<=80)CHECK(!box.take());
-    });
-    CHECK(next.counts.batches&&!next.counts.supplied&&same(cpu,next)&&box.idle());
-
-    // Only probes that still have to be traced, in solve order, from the second group after the cursor.
-    ProbeVisibilityCache visibility;
-    const StaticProbeSolve<ProbeRelightCache> solver{relight,visibility,bvh,light,Rays};
-    cache.put(keyAt(17),Probe{});
-    solver(keyAt(20),probeWindowPosition(origin,order[20]));
-    {
-        BatchSchedule batches(box,{11,1,bvh,cache,relight,origin,order,Rays,reach});
-        batches.advance(8,nullptr);
-        CHECK(box.idle()&&!batches.counts.batches);
-        batches.advance(8,index);
-        const auto batch=box.take();
-        CHECK(batch&&batch->probes.size()<=nlvk::ProbeBatchProbes&&batch->probes.size()+8>nlvk::ProbeBatchProbes);
-        CHECK(batch->input.size()==batch->probes.size()*Rays&&batch->probes.front().at==16);
-        for(size_t i=0;i<batch->probes.size();++i){
-            const auto& probe=batch->probes[i];
-            CHECK(probe.at!=17&&probe.at!=20&&(!i||probe.at>batch->probes[i-1].at)&&probe.seed==probeSeed(keyAt(probe.at)));
-        }
-        const unsigned end=batch->probes.back().at+1;
-        CHECK(end%8==0);
-        box.finish(batchAnswers(bvh,*batch));
-        batches.advance(16,index);
-        CHECK(batches.hits.probes.size()==6&&batches.hits.find(11,1,batch->probes[0].position,batch->probes[0].seed,Rays,reach));
-        // The next batch starts where this one ends, and waits its turn.
-        const auto following=box.take();
-        CHECK(following&&following->probes.front().at==end);
-        box.finish(batchAnswers(bvh,*following));
-        batches.advance(24,index);
-        CHECK(batches.hits.probes.size()==8&&!box.idle());
-        batches.advance(end,index);
-        CHECK(batches.hits.probes.size()==8&&batches.hits.probes[0].seed==following->probes[0].seed);
-    }
-    CHECK(box.idle());
-    // Too few probes left for the GPU to be faster: no index is needed and nothing is offered.
-    {
-        ProbeCache few;
-        const unsigned first=unsigned(order.size())-nlvk::ProbeBatchMinimum;
-        for(unsigned at=0;at<first;++at)few.put(keyAt(at),Probe{});
-        ProbeRelightCache none;
-        none.configure(light,Rays);
-        {
-            BatchSchedule enough(box,{13,1,bvh,few,none,origin,order,Rays,reach});
-            CHECK(enough.wants(8));
-            enough.advance(8,index);
-            const auto batch=box.take();
-            CHECK(batch&&batch->probes.size()==nlvk::ProbeBatchMinimum);
-            box.finish({});
-        }
-        CHECK(box.idle());
-        few.put(keyAt(first),Probe{});
-        BatchSchedule small(box,{14,1,bvh,few,none,origin,order,Rays,reach});
-        CHECK(!small.wants(8));
-        small.advance(8,index);
-        CHECK(!small.counts.batches&&!box.take());
-    }
-    CHECK(box.idle());
-    // Ray counts the solver can't take hits for.
-    BatchSchedule wide(box,{12,1,bvh,cache,relight,origin,order,65,reach});
-    wide.advance(8,index);
-    CHECK(box.idle());
-}
-#endif
 #endif
 
 #if defined(_M_X64)||defined(__x86_64__)
@@ -5596,6 +5130,195 @@ static void staticWorldIncremental(){
     CHECK(scene.drain()&&!mock.liveBuffers&&!mock.liveMemories&&!mock.liveLevels&&!scene.budget().used);
 }
 
+struct ProbeQueueDevice:StaticDevice {
+    static inline unsigned liveObjects=0,submits=0,waits=0,resets=0,idles=0;
+    static inline VkResult submitStatus=VK_SUCCESS,waitStatus=VK_SUCCESS;
+    static inline VkQueue lastSubmittedQueue=VK_NULL_HANDLE;
+    static inline std::vector<std::byte> readbackStorage;
+    static inline VkDeviceMemory readbackMem=VK_NULL_HANDLE;
+    VkResult (*setDeviceLoaderData)(VkDevice,void*)=loaderData;
+
+    static VKAPI_ATTR VkResult VKAPI_CALL loaderData(VkDevice,void*){return VK_SUCCESS;}
+    static VKAPI_ATTR VkResult VKAPI_CALL CreateDescriptorSetLayout(VkDevice,const VkDescriptorSetLayoutCreateInfo*,const VkAllocationCallbacks*,VkDescriptorSetLayout* out){
+        ++liveObjects;*out=reinterpret_cast<VkDescriptorSetLayout>(uintptr_t(liveObjects));return VK_SUCCESS;
+    }
+    static VKAPI_ATTR void VKAPI_CALL DestroyDescriptorSetLayout(VkDevice,VkDescriptorSetLayout h,const VkAllocationCallbacks*){if(h)--liveObjects;}
+    static VKAPI_ATTR VkResult VKAPI_CALL CreateDescriptorPool(VkDevice,const VkDescriptorPoolCreateInfo*,const VkAllocationCallbacks*,VkDescriptorPool* out){
+        ++liveObjects;*out=reinterpret_cast<VkDescriptorPool>(uintptr_t(liveObjects));return VK_SUCCESS;
+    }
+    static VKAPI_ATTR void VKAPI_CALL DestroyDescriptorPool(VkDevice,VkDescriptorPool h,const VkAllocationCallbacks*){if(h)--liveObjects;}
+    static VKAPI_ATTR VkResult VKAPI_CALL AllocateDescriptorSets(VkDevice,const VkDescriptorSetAllocateInfo*,VkDescriptorSet* out){
+        *out=reinterpret_cast<VkDescriptorSet>(uintptr_t(1));return VK_SUCCESS;
+    }
+    static VKAPI_ATTR void VKAPI_CALL UpdateDescriptorSets(VkDevice,uint32_t,const VkWriteDescriptorSet*,uint32_t,const VkCopyDescriptorSet*){}
+    static VKAPI_ATTR VkResult VKAPI_CALL CreatePipelineLayout(VkDevice,const VkPipelineLayoutCreateInfo*,const VkAllocationCallbacks*,VkPipelineLayout* out){
+        ++liveObjects;*out=reinterpret_cast<VkPipelineLayout>(uintptr_t(liveObjects));return VK_SUCCESS;
+    }
+    static VKAPI_ATTR void VKAPI_CALL DestroyPipelineLayout(VkDevice,VkPipelineLayout h,const VkAllocationCallbacks*){if(h)--liveObjects;}
+    static VKAPI_ATTR VkResult VKAPI_CALL CreateShaderModule(VkDevice,const VkShaderModuleCreateInfo*,const VkAllocationCallbacks*,VkShaderModule* out){
+        ++liveObjects;*out=reinterpret_cast<VkShaderModule>(uintptr_t(liveObjects));return VK_SUCCESS;
+    }
+    static VKAPI_ATTR void VKAPI_CALL DestroyShaderModule(VkDevice,VkShaderModule h,const VkAllocationCallbacks*){if(h)--liveObjects;}
+    static VKAPI_ATTR VkResult VKAPI_CALL CreateComputePipelines(VkDevice,VkPipelineCache,uint32_t,const VkComputePipelineCreateInfo*,const VkAllocationCallbacks*,VkPipeline* out){
+        ++liveObjects;*out=reinterpret_cast<VkPipeline>(uintptr_t(liveObjects));return VK_SUCCESS;
+    }
+    static VKAPI_ATTR void VKAPI_CALL DestroyPipeline(VkDevice,VkPipeline h,const VkAllocationCallbacks*){if(h)--liveObjects;}
+    static VKAPI_ATTR VkResult VKAPI_CALL CreateCommandPool(VkDevice,const VkCommandPoolCreateInfo*,const VkAllocationCallbacks*,VkCommandPool* out){
+        ++liveObjects;*out=reinterpret_cast<VkCommandPool>(uintptr_t(liveObjects));return VK_SUCCESS;
+    }
+    static VKAPI_ATTR void VKAPI_CALL DestroyCommandPool(VkDevice,VkCommandPool h,const VkAllocationCallbacks*){if(h)--liveObjects;}
+    static VKAPI_ATTR VkResult VKAPI_CALL AllocateCommandBuffers(VkDevice,const VkCommandBufferAllocateInfo*,VkCommandBuffer* out){
+        *out=reinterpret_cast<VkCommandBuffer>(uintptr_t(1));return VK_SUCCESS;
+    }
+    static VKAPI_ATTR VkResult VKAPI_CALL BeginCommandBuffer(VkCommandBuffer,const VkCommandBufferBeginInfo*){return VK_SUCCESS;}
+    static VKAPI_ATTR VkResult VKAPI_CALL EndCommandBuffer(VkCommandBuffer){return VK_SUCCESS;}
+    static VKAPI_ATTR void VKAPI_CALL CmdBindPipeline(VkCommandBuffer,VkPipelineBindPoint,VkPipeline){}
+    static VKAPI_ATTR void VKAPI_CALL CmdBindDescriptorSets(VkCommandBuffer,VkPipelineBindPoint,VkPipelineLayout,uint32_t,uint32_t,const VkDescriptorSet*,uint32_t,const uint32_t*){}
+    static VKAPI_ATTR void VKAPI_CALL CmdDispatch(VkCommandBuffer,uint32_t,uint32_t,uint32_t){}
+    static VKAPI_ATTR VkResult VKAPI_CALL CreateFence(VkDevice,const VkFenceCreateInfo*,const VkAllocationCallbacks*,VkFence* out){
+        ++liveObjects;*out=reinterpret_cast<VkFence>(uintptr_t(liveObjects));return VK_SUCCESS;
+    }
+    static VKAPI_ATTR void VKAPI_CALL DestroyFence(VkDevice,VkFence h,const VkAllocationCallbacks*){if(h)--liveObjects;}
+    static VKAPI_ATTR VkResult VKAPI_CALL WaitForFences(VkDevice,uint32_t,const VkFence*,VkBool32,uint64_t){++waits;return waitStatus;}
+    static VKAPI_ATTR VkResult VKAPI_CALL ResetFences(VkDevice,uint32_t,const VkFence*){++resets;return VK_SUCCESS;}
+    static VKAPI_ATTR VkResult VKAPI_CALL QueueSubmit(VkQueue q,uint32_t,const VkSubmitInfo*,VkFence){
+        ++submits;lastSubmittedQueue=q;return submitStatus;
+    }
+    static VKAPI_ATTR VkResult VKAPI_CALL DeviceWaitIdle(VkDevice){++idles;return VK_SUCCESS;}
+    static VKAPI_ATTR VkResult VKAPI_CALL InvalidateMappedMemoryRanges(VkDevice,uint32_t,const VkMappedMemoryRange*){return VK_SUCCESS;}
+
+    ProbeQueueDevice(){
+        handle=reinterpret_cast<VkDevice>(uintptr_t(1));
+        liveObjects=submits=waits=resets=idles=0;
+        submitStatus=waitStatus=VK_SUCCESS;
+        lastSubmittedQueue=VK_NULL_HANDLE;
+        rayQuery.queueFamily=0;
+        rayQuery.limits.minStorageBufferOffsetAlignment=16;
+        rayQuery.limits.maxComputeSharedMemorySize=32768;
+    }
+};
+
+static void gpuProbeDispatchAndQueue(){
+    namespace sw=nlvk::static_world;
+    using namespace NorthlightGI;
+    using Scene=nlvk::GpuStaticWorldScene<ProbeQueueDevice>;
+    using Dispatch=nlvk::GpuProbeDispatch<ProbeQueueDevice>;
+    using Queue=nlvk::GpuProbeQueue<ProbeQueueDevice>;
+    constexpr uint32_t kFakeSpv[4]={0x07230203u,0x00010400u,0,1};
+
+    ProbeQueueDevice dev;
+    Lighting light{};light.sunDirection={0,0,1};light.sunIrradiance={1,1,1};light.maxDistance=32.f;
+    const auto prepared=prepareLighting(light);
+    std::vector<nlvk::gpu_probe::Input> probes={
+        {{0,0,1},1},{{4,0,1},2},{{8,0,1},3},{{12,0,1},4}
+    };
+    std::vector<ProbeGridKey> keys={{0,0,0},{1,0,0},{2,0,0},{3,0,0}};
+
+    // 1. Allocation, budget cap, tail reduction and drain in GpuProbeDispatch.
+    {
+        Scene scene(dev);
+        Dispatch dispatch(dev,scene);
+        const VkDeviceSize savedCap=scene.budget().cap;
+        scene.budget().cap=0;
+        CHECK(dispatch.prepare(kFakeSpv,sizeof kFakeSpv,prepared,probes,32,false)==0);
+        scene.budget().cap=savedCap;
+        CHECK(dispatch.prepare(kFakeSpv,sizeof kFakeSpv,prepared,probes,5,false)==0);   // rays < 6 refused
+        const uint32_t fit=dispatch.prepare(kFakeSpv,sizeof kFakeSpv,prepared,probes,32,false);
+        CHECK(fit==4&&scene.budget().used>0);
+        dispatch.discard();
+        CHECK(scene.budget().used==0);
+        // Tight budget reduces batch size to a smaller prefix rather than exceeding cap.
+        const VkDeviceSize step=nlvk::gpu_probe::stride(false);
+        const VkDeviceSize fixed=sizeof(nlvk::gpu_probe::Header);
+        scene.budget().cap=fixed+2*(sizeof(nlvk::gpu_probe::Request)+2*step)+16;
+        const uint32_t reduced=dispatch.prepare(kFakeSpv,sizeof kFakeSpv,prepared,probes,32,false);
+        CHECK(reduced>=1&&reduced<=2&&scene.budget().used<=scene.budget().cap);
+        dispatch.drain();
+        CHECK(scene.budget().used==0);
+    }
+    CHECK(ProbeQueueDevice::liveObjects==0&&IndexDevice::empty());
+
+    // Build a tiny static selection for GpuProbeQueue scheduling/cancellation/failure tests.
+    auto quad=std::make_shared<WorldScene>();
+    quad->materials.emplace_back();
+    quad->vertices={{{-4,-4,0},{0,0,1},0,0},{{4,-4,0},{0,0,1},1,0},{{4,4,0},{0,0,1},1,1}};
+    quad->triangles={{0,1,2,0}};
+    sw::Sources sources{};
+    sources.provider=[&](const std::string&,std::string&,const AllocationAdmission&){return quad;};
+    sources.revision=[](const std::string&){return 1;};
+    StaticSelection sel{};
+    auto& m=sel.models.emplace_back();
+    m.hash=std::string(64,'a');m.path=m.hash+".fgs";
+    m.placements.push_back({1,1,{-4,-4,-1},{4,4,1},{},{1,0,0,0,1,0,0,0,1}});
+
+    const auto makeReq=[&](Scene& scene,uint64_t rev,sw::Ticket& ticket){
+        sw::Request<StaticSelection> sr{"QueueMap",{{-10,-10,-10},{10,10,10}},rev,sel,true,sources};
+        ticket=scene.prepare(sr);
+        CHECK(ticket);
+        Queue::BatchRequest r{};
+        r.deviceGeneration=1;r.map="QueueMap";r.geometryRevision=rev;r.pass=rev;
+        r.lighting=&prepared;r.inputs=probes;r.keys=keys;r.rays=32;r.reach=32.f;
+        r.hasBuild=true;r.sceneTicket=ticket;
+        r.shaderCode=kFakeSpv;r.shaderBytes=sizeof kFakeSpv;
+        return r;
+    };
+
+    // 2. Queue registration, cancellation before claim, cancellation after claim, and shutdown.
+    {
+        Scene scene(dev);
+        Queue queue;
+        const auto q0=reinterpret_cast<VkQueue>(uintptr_t(0x10));
+        const auto q1=reinterpret_cast<VkQueue>(uintptr_t(0x20));
+        CHECK(!queue.usable(&dev));
+        queue.addQueue(&dev,q0,1);                 // wrong queue family ignored
+        CHECK(!queue.usable(&dev));
+        queue.addQueue(&dev,q0,0);
+        CHECK(queue.usable(&dev));
+
+        // Cancel before claim: immediately returns to Idle without submitting or publishing.
+        sw::Ticket t1{};
+        uint32_t accepted=0;std::string err;
+        CHECK(queue.enqueue(&dev,scene,makeReq(scene,1,t1),accepted,err)&&accepted==4);
+        CHECK(queue.state()==Queue::State::Ready);
+        CHECK(queue.cancel(&dev,scene));
+        CHECK(queue.state()==Queue::State::Idle&&!scene.acquire());
+        CHECK(ProbeQueueDevice::submits==0);
+
+        // Submit hook ignores failed game submit and unregistered queue, then claims on q0.
+        sw::Ticket t2{};
+        CHECK(queue.enqueue(&dev,scene,makeReq(scene,2,t2),accepted,err)&&accepted==4);
+        queue.onSubmit(&dev,q0,VK_ERROR_OUT_OF_HOST_MEMORY);
+        queue.onSubmit(&dev,q1,VK_SUCCESS);
+        CHECK(queue.state()==Queue::State::Ready&&ProbeQueueDevice::submits==0);
+        queue.onSubmit(&dev,q0,VK_SUCCESS);
+        CHECK(queue.state()==Queue::State::Pending&&ProbeQueueDevice::submits==1&&ProbeQueueDevice::lastSubmittedQueue==q0);
+
+        // Cancel after claim: detaches ticket, stays alive while fence returns VK_TIMEOUT, then frees on VK_SUCCESS without publishing.
+        CHECK(!queue.cancel(&dev,scene));
+        ProbeQueueDevice::waitStatus=VK_TIMEOUT;
+        CHECK(queue.poll(&dev,scene,100).status==Queue::PollResult::Status::Waiting);
+        ProbeQueueDevice::waitStatus=VK_SUCCESS;
+        CHECK(queue.poll(&dev,scene,200).status==Queue::PollResult::Status::Detached);
+        CHECK(queue.state()==Queue::State::Idle&&!scene.acquire());
+
+        // Submit failure (device lost) permanently faults the queue and refuses further enqueues.
+        sw::Ticket t3{};
+        CHECK(queue.enqueue(&dev,scene,makeReq(scene,3,t3),accepted,err));
+        ProbeQueueDevice::submitStatus=VK_ERROR_DEVICE_LOST;
+        queue.onSubmit(&dev,q0,VK_SUCCESS);
+        CHECK(queue.faulted()&&queue.deviceLost());
+        auto failed=queue.poll(&dev,scene,300);
+        CHECK(failed.status==Queue::PollResult::Status::Failed&&failed.permanentFault);
+        sw::Ticket t4{};
+        CHECK(!queue.enqueue(&dev,scene,makeReq(scene,4,t4),accepted,err));
+
+        const auto totals=queue.drain(&dev,&scene);
+        CHECK(totals.builds==1&&totals.submitted==1&&totals.answered==1&&totals.discarded==1);
+        scene.drain();
+    }
+    CHECK(ProbeQueueDevice::liveObjects==0&&IndexDevice::empty());
+}
+
 static void staticModelPacking(){
     using namespace NorthlightGI;
     namespace sw=nlvk::static_world;
@@ -5761,15 +5484,10 @@ int main(int argc,char** argv){
     staticModelPacking();
     staticWorldStorage();
     staticWorldIncremental();
-    probeIndex();
-    probeTracer();
-    probeBatchMailbox();
+    gpuProbeDispatchAndQueue();
 #endif
-#if defined(NORTHLIGHT_WINDOWS_GI_WORKERS)
-    probeBatchSchedule();
-#if defined(_M_X64)||defined(__x86_64__)
+#if defined(NORTHLIGHT_WINDOWS_GI_WORKERS)&& (defined(_M_X64)||defined(__x86_64__))
     probeSolveCacheAndMeasure();
-#endif
 #endif
     wallBarrierScopes();
     mappedBlocks();

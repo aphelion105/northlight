@@ -410,17 +410,7 @@ public:
         out=relightProbe(completed.response,prepared,angularStorage_?&*completed.angular:nullptr);
         return true;
     }
-#ifdef NORTHLIGHT_PROBE_FIRST_HITS
-    // True when solve() would answer from this cache instead of tracing.
-    bool reusable(ProbeGridKey key,Vec3 position,unsigned rays,uint32_t seed,float maxDistance)const{
-        return !isMiss(key,position,rays,seed,maxDistance);
-    }
-#endif
-    Probe solve(const BVH& bvh,ProbeGridKey key,Vec3 position,const PreparedLighting& prepared,unsigned rays,uint32_t seed
-#ifdef NORTHLIGHT_PROBE_FIRST_HITS
-        ,const ProbeFirstHits* supplied=nullptr
-#endif
-        ){
+    Probe solve(const BVH& bvh,ProbeGridKey key,Vec3 position,const PreparedLighting& prepared,unsigned rays,uint32_t seed){
         uint64_t expectedEpoch=0,expectedGeometryEpoch=0;bool needsAngular=false;
         bool cached=false;
         {std::lock_guard<std::mutex> lock(mutex_);
@@ -429,18 +419,10 @@ public:
          cached=ready_;
          if(cached){expectedEpoch=epoch_;expectedGeometryEpoch=geometryEpoch_;needsAngular=angularStorage_;}
          ++stats_.misses;}
-        if(!cached)return solveProbePrepared(bvh,position,prepared,rays,seed
-#ifdef NORTHLIGHT_PROBE_FIRST_HITS
-            ,nullptr,supplied
-#endif
-            );
+        if(!cached)return solveProbePrepared(bvh,position,prepared,rays,seed);
         ProbeResponse response;std::optional<AngularSkyResponse> angular;
         if(needsAngular)angular.emplace();
-        Probe result=solveProbeResponse(bvh,position,prepared,rays,seed,response,angular?&*angular:nullptr
-#ifdef NORTHLIGHT_PROBE_FIRST_HITS
-            ,supplied
-#endif
-            );
+        Probe result=solveProbeResponse(bvh,position,prepared,rays,seed,response,angular?&*angular:nullptr);
         {std::lock_guard<std::mutex> lock(mutex_);
          storeLocked(key,seed,expectedEpoch,expectedGeometryEpoch,response,angular?&*angular:nullptr);}
         return result;

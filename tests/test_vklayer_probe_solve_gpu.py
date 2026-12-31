@@ -61,7 +61,7 @@ layer.compile_gpu_probe_solve(layer.glslang(None), generated)
 exe = out/'probe-solve-gpu.exe'
 # Instrument the CPU entry points in this fixture only. Leave tracePlane alone.
 source = fp.src('world_gi.cpp').read_text(encoding='utf-8')
-for signature in ('RayHit BVH::trace(', 'bool BVH::surfaceHit(', 'bool BVH::occluded('):
+for signature in ('RayHit BVH::trace(', 'bool BVH::occluded('):
     assert source.count(signature) == 1
     start = source.index('{', source.index(signature)) + 1
     source = source[:start] + '++transportCalls;' + source[start:]

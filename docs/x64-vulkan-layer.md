@@ -164,7 +164,7 @@ proxy, through the same settings service, and no longer from `northlight.debug.i
   `MARKER`, `CAPTURE_AT`, `NEAR`, `FAR`, `FOV`, `DEPTH_MAX`, `AO_DEBUG`, `MASKS`,
   `HIDE`, `LIVE_PROJECTION`, `SCAN_PROJECTION`, `AURORA_CAPTURE`,
   `EQUIPMENT_FOG_TRACE`, `SPELL_FOG_TRACE`, `TIDEGLASS_REFLECTION_VIEW`,
-  `TIDEGLASS_MAGMA_BRACKET`, `WATER_SNAPSHOT`, `NO_BLOOM`, `EFFECT_TIMING_PERIOD`, `GI_MEASURE` (`1` = log static GI first-hit cost and how
+  `TIDEGLASS_MAGMA_BRACKET`, `WATER_SNAPSHOT`, `NO_BLOOM`, `EFFECT_TIMING_PERIOD`, `GI_MEASURE` (`1` = log static GI solve cost and how
   long requested probes take to reach a frame), `GI_RAY_QUERY` (`1` = create the device with ray query support for probe GI when
   the graphics card has it, anything else = CPU only, see [ray-query probe GI](#ray-query-probe-gi); one `GIRAYQUERY` log line per device says whether it's
   available or why not, and one `GIRAYINDEX` line per loaded area gives the memory its triangle index takes or why the area
@@ -742,19 +742,6 @@ $env:NORTHLIGHT_VKLAYER_GI_RAY_QUERY='1'
 With GI on, `northlight.vulkan.log` shows `GIRAYQUERY available` when the card supports it
 and `GIRAYLIT` once its answers light a frame. No `GIRAYQUERY` line, or `off: not requested`,
 means the game didn't get the variable.
-
-A batch holds 392 (`ProbeBatchMinimum`) to 512 probes. With fewer left to trace in
-a pass, they go to the CPU and no index is built. Solve time saved per batch in
-`test_vklayer_probe_first_hit_gpu.py` (RTX 3080, 48 rays, 3 bounces, seven recorded
-places, index already built, negative = slower):
-
-| Probes | 1 solver thread | 4 solver threads |
-| --- | --- | --- |
-| 8 | -62 to 26% | -242 to -27% |
-| 32 | 1 to 24% | -55 to 9% |
-| 128 | 14 to 29% | -7 to 20% |
-| 392 (two places) | 19 to 27% | 16 to 20% |
-| 512 (five places) | 14 to 22% | 9 to 15% |
 
 `scripts/compare_gi_ray_query.py` plays an automated route in alternating ray-query and
 CPU runs. It rejects runs that don't match, and counts a gap only from 2% up and when the

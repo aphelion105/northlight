@@ -13,7 +13,7 @@
 #include "probe_moment_pack.h"
 #include "gi_trig.h"
 #include "mesh_page_key.h"
-#include "probe_first_hit_measure.h"
+#include "probe_solve_measure.h"
 #include "../core/sha256_digest.h" // shared SHA-256 implementation for FGL source identity
 #include <algorithm>
 #include <atomic>
@@ -1632,35 +1632,6 @@ RayHit BVH::traceImpl(Vec3 origin,Vec3 direction,float minT,float maxT,bool norm
     return hit;
 }
 const WorldMaterial& BVH::material(size_t index)const{return materialBank_?materialBank_->values[materialSources_[index]]:scene_.materials[index];}
-#ifdef NORTHLIGHT_PROBE_FIRST_HITS
-bool BVH::traceable(uint32_t triangle)const{
-    const auto& t=scene_.triangles[triangle];
-    const Vec3 a=scene_.vertices[t.v0].position,n=cross(scene_.vertices[t.v1].position-a,scene_.vertices[t.v2].position-a);
-    return dot(n,n)>1e-16f;
-}
-std::vector<uint8_t> BVH::opaqueMaterials()const{
-    std::vector<uint8_t> out(scene_.materials.size());
-    for(size_t i=0;i<out.size();++i)out[i]=alphaNeverCut(material(i));
-    return out;
-}
-// Must stay float for float the same as traceImpl's leaf test.
-bool BVH::surfaceHit(uint32_t triangle,Vec3 origin,Vec3 direction,float minT,float maxT,const std::vector<uint8_t>& alwaysOpaque,RayHit& hit)const{
-    hit={};
-    if(triangle>=scene_.triangles.size())return false;
-    direction=normalized(direction);
-    const auto& t=scene_.triangles[triangle];
-    if(!alwaysOpaque[t.material])return false;
-    const auto& a=scene_.vertices[t.v0];const auto& b=scene_.vertices[t.v1];const auto& c=scene_.vertices[t.v2];
-    Vec3 ab=b.position-a.position,ac=c.position-a.position,h=cross(direction,ac);
-    float determinant=dot(ab,h);if(!(std::fabs(determinant)>=1e-10f))return false;
-    float inv=1.f/determinant;Vec3 s=origin-a.position;float u=dot(s,h)*inv;if(!(u>=0&&u<=1))return false;
-    Vec3 q=cross(s,ab);float v=dot(direction,q)*inv;if(!(v>=0&&u+v<=1))return false;
-    float distance=dot(ac,q)*inv;if(!(distance>=minT&&distance<maxT))return false;
-    hit.hit=true;hit.distance=distance;
-    shadeHit<false>(hit,origin,direction,triangle,u,v,distance);
-    return true;
-}
-#endif
 void BVH::exportRayTree(std::vector<RayNode>& boxes,std::vector<uint32_t>& triangles)const{
     boxes.clear();
     triangles.clear();
@@ -2477,38 +2448,18 @@ Probe accumulateProbe(Vec3 position,const Lighting& l,unsigned rays,uint32_t see
     return out;
 }
 }
-#ifdef NORTHLIGHT_PROBE_FIRST_HITS
-void probeFirstHitDirections(uint32_t seed,unsigned rays,std::array<Vec3,64>& out){
-    static const Lighting unused;
-    accumulateProbe({},unused,std::min(rays,64u),seed,[&](unsigned i,Vec3 direction,RNG&,float& distance,bool& backFace){
-        out[i]=direction;distance=1;backFace=false;return Vec3{};});
-}
-#endif
-Probe solveProbePrepared(const BVH& bvh,Vec3 position,const PreparedLighting& prepared,unsigned rays,uint32_t seed,const BVH* movingGeometry
-#ifdef NORTHLIGHT_PROBE_FIRST_HITS
-    ,const ProbeFirstHits* supplied
-#endif
-    ){
+Probe solveProbePrepared(const BVH& bvh,Vec3 position,const PreparedLighting& prepared,unsigned rays,uint32_t seed,const BVH* movingGeometry){
     if(!prepared.valid()||!finite(position)||rays<6||rays>1048576){Probe out;out.position=position;return out;}
     const Lighting& l=prepared.values();
     const auto clouds=cloudTransmission(l,position);
     std::array<RayHit,64> firstHits;
     const bool preflight=ProbeRejectBeforeTransport&&!movingGeometry&&rays<=firstHits.size();
 #ifdef NORTHLIGHT_PROBE_MEASURE
-    if(!movingGeometry&&probeFirstHitSample)probeFirstHitSample->traced=true;
+    if(!movingGeometry&&probeSolveSample)probeSolveSample->traced=true;
 #endif
     if(preflight){
-#ifdef NORTHLIGHT_PROBE_FIRST_HITS
-        if(supplied&&!supplied->matches(position,seed,rays,l.maxDistance))supplied=nullptr;
-#endif
-#ifdef NORTHLIGHT_PROBE_MEASURE
-        const ProbeFirstHitTimer timer(rays);
-#endif
         const auto geometry=accumulateProbe(position,l,rays,seed,[&](unsigned i,Vec3 direction,RNG&,float& distance,bool& backFace){
             auto& h=firstHits[i];
-#ifdef NORTHLIGHT_PROBE_FIRST_HITS
-            if(supplied&&(supplied->ready>>i&1))h=supplied->hits[i];else
-#endif
             h=bvh.trace(position,direction,.0005f,l.maxDistance);
             distance=h.hit?h.distance:l.maxDistance;backFace=h.hit&&h.backFace;return Vec3{};});
         if(!geometry.valid)return geometry;
@@ -2516,38 +2467,21 @@ Probe solveProbePrepared(const BVH& bvh,Vec3 position,const PreparedLighting& pr
     return accumulateProbe(position,l,rays,seed,[&](unsigned i,Vec3 direction,RNG& rng,float& distance,bool& backFace){
         return transport(bvh,position,direction,l,movingGeometry,rng,distance,backFace,clouds,nullptr,nullptr,nullptr,preflight?&firstHits[i]:nullptr);});
 }
-Probe solveProbeResponse(const BVH& bvh,Vec3 position,const PreparedLighting& prepared,unsigned rays,uint32_t seed,ProbeResponse& response,AngularSkyResponse* angular
-#ifdef NORTHLIGHT_PROBE_FIRST_HITS
-    ,const ProbeFirstHits* supplied
-#endif
-    ){
+Probe solveProbeResponse(const BVH& bvh,Vec3 position,const PreparedLighting& prepared,unsigned rays,uint32_t seed,ProbeResponse& response,AngularSkyResponse* angular){
     response={};
     if(angular)*angular={};
     if(!prepared.valid()||prepared.values().additionalDirections.size()>1||!finite(position)||rays<6||rays>1048576)
-        return solveProbePrepared(bvh,position,prepared,rays,seed,nullptr
-#ifdef NORTHLIGHT_PROBE_FIRST_HITS
-            ,supplied
-#endif
-            );
+        return solveProbePrepared(bvh,position,prepared,rays,seed,nullptr);
     Vec3 fixed[4];const auto& l=prepared.values();
     const auto clouds=cloudTransmission(l,position);
     std::array<RayHit,64> firstHits;
     const bool preflight=ProbeRejectBeforeTransport&&rays<=firstHits.size();
 #ifdef NORTHLIGHT_PROBE_MEASURE
-    if(probeFirstHitSample)probeFirstHitSample->traced=true;
+    if(probeSolveSample)probeSolveSample->traced=true;
 #endif
     if(preflight){
-#ifdef NORTHLIGHT_PROBE_FIRST_HITS
-        if(supplied&&!supplied->matches(position,seed,rays,l.maxDistance))supplied=nullptr;
-#endif
-#ifdef NORTHLIGHT_PROBE_MEASURE
-        const ProbeFirstHitTimer timer(rays);
-#endif
         const auto geometry=accumulateProbe(position,l,rays,seed,[&](unsigned i,Vec3 direction,RNG&,float& distance,bool& backFace){
             auto& h=firstHits[i];
-#ifdef NORTHLIGHT_PROBE_FIRST_HITS
-            if(supplied&&(supplied->ready>>i&1))h=supplied->hits[i];else
-#endif
             h=bvh.trace(position,direction,.0005f,l.maxDistance);
             distance=h.hit?h.distance:l.maxDistance;backFace=h.hit&&h.backFace;return Vec3{};});
         if(!geometry.valid){response.fixed=geometry;return geometry;}

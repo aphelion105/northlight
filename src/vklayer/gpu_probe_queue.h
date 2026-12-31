@@ -223,7 +223,7 @@ public:
         }
         if(state_.load(std::memory_order_acquire)!=State::Idle&&!reclaim(dev,scene,false)){
             failBuild();
-            reason="Previous GPU probe batch still in flight";
+            reason="Previous GPU probe solve still in flight";
             return false;
         }
         if(!ensureCommands(dev)){
@@ -242,7 +242,7 @@ public:
         }
         if(req.inputs.empty()||req.keys.size()!=req.inputs.size()){
             failBuild();
-            reason="Invalid GPU probe batch request";
+            reason="Invalid GPU probe solve request";
             return false;
         }
         acceptedCount=dispatch_->prepare(req.shaderCode,req.shaderBytes,*req.lighting,req.inputs,
@@ -393,7 +393,7 @@ public:
 
     // Worker-only: cancel an active ticket. Reclaims immediately only if proven unsubmitted;
     // otherwise detaches it so resources stay alive until fence completion or teardown.
-    bool cancel(Device* dev,Scene& scene){
+    bool cancel(Device*,Scene& scene){
         State expected=State::Ready;
         if(state_.compare_exchange_strong(expected,State::Discarded,
                                           std::memory_order_acq_rel,std::memory_order_acquire)){

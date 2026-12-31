@@ -408,10 +408,6 @@ python scripts/run_tests.py --agent test_vklayer_gpu_water.py
 python scripts/run_tests.py --agent "test_vklayer_gpu*" test_vklayer_dynamic_depth.py
 ```
 
-[test_vklayer_probe_first_hit_gpu.py](test_vklayer_probe_first_hit_gpu.py) runs the optional indirect lighting
-ray query on its own device, without the layer or the shared build. It compares every hit with the CPU solver
-and reports batch timings.
-
 [test_vklayer_probe_solve_gpu.py](test_vklayer_probe_solve_gpu.py) solves whole probes on a standalone
 Vulkan device. It requires the world cache and synchronization validation. It checks exact probe keys,
 counts, unambiguous validity, CPU transport counters and peak scene plus solver allocations.

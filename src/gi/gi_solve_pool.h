@@ -25,7 +25,6 @@
 #if defined(NORTHLIGHT_WINDOWS_GI_WORKERS)
 #include "probe_local_visibility.h"
 #endif
-#include "probe_first_hit_measure.h"
 #include "probe_solve_measure.h"
 
 namespace NorthlightGI {
@@ -118,34 +117,21 @@ template<class Cache> struct StaticProbeSolve {
     const PreparedLighting& light;
     unsigned rays;
 #ifdef NORTHLIGHT_PROBE_MEASURE
-    ProbeFirstHitTotals* measure=nullptr;
     ProbeSolveTotals* solveMeasure=nullptr;
 #endif
     // Optional immutable batch of pre-solved static probes (e.g. GPU) for misses.
     const CompletedProbeBatch* completed=nullptr;
-#ifdef NORTHLIGHT_PROBE_FIRST_HITS
-    // Optional. Used only when the batch was made for this request and geometry revision.
-    const ProbeFirstHitBatch* firstHits=nullptr;
-    uint64_t request=0,geometry=0;
-#endif
     Probe operator()(ProbeGridKey key,Vec3 p)const{
 #ifdef NORTHLIGHT_PROBE_MEASURE
-        if(measure||solveMeasure){
-            ProbeFirstHitSample firstHitSample;
+        if(solveMeasure){
             ProbeSolveSample solveSample;
-            if(measure)firstHitSample.timed=measure->timing.load(std::memory_order_relaxed);
-            if(solveMeasure)solveSample.timed=solveMeasure->timing.load(std::memory_order_relaxed);
-            const ProbeFirstHitScope firstHitScope(firstHitSample);
+            solveSample.timed=solveMeasure->timing.load(std::memory_order_relaxed);
             const ProbeSolveScope solveScope(solveSample);
             const auto start=probeMeasureNs();
             bool fromGpu=false;
             auto value=solve(key,p,&fromGpu);
             const auto elapsed=probeMeasureNs()-start;
-            if(measure&&!fromGpu)measure->add(firstHitSample,elapsed);
-            if(solveMeasure&&!fromGpu){
-                if(firstHitSample.traced)solveSample.traced=true;
-                solveMeasure->addCpu(solveSample,elapsed);
-            }
+            if(!fromGpu)solveMeasure->addCpu(solveSample,elapsed);
             return value;
         }
 #endif
@@ -172,11 +158,7 @@ template<class Cache> struct StaticProbeSolve {
                 }
             }
         }
-        auto value=relight.solve(bvh,key,p,light,rays,seed
-#ifdef NORTHLIGHT_PROBE_FIRST_HITS
-            ,firstHits?firstHits->find(request,geometry,p,seed,rays,light.values().maxDistance):nullptr
-#endif
-            );
+        auto value=relight.solve(bvh,key,p,light,rays,seed);
         if(value.valid)value.localVisibility=visibility.get(bvh,key,p);
         return value;
     }
