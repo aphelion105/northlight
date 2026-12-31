@@ -469,25 +469,26 @@ HostFrame* hostFrame(Device* dev,const HostWorld& world){
 
 // A named target of the frame, only if it already exists (never creates an uninitialized image). Under hostLock.
 const HostTarget* hostExistingTarget(const HostFrame& f,const char* name,uint32_t w,uint32_t h,VkFormat format){
-    for(const auto& t:f.targets)if(t.second.format==format&&!strcmp(t.first,name))
-        return t.second.view&&t.second.w==w&&t.second.h==h?&t.second:nullptr;
+    for(const auto& t:f.targets)if(t.second.format==format&&t.second.w==w&&t.second.h==h&&!strcmp(t.first,name))
+        return t.second.view?&t.second:nullptr;
     return nullptr;
 }
 
-// A target is identified by its name and format. The same pass may run
-// before and after the HDR boundary, or fall back to SDR. Under hostLock.
+// A target is identified by its name, format and extent. Resizing a live
+// target (e.g. shadow map resolution) appends a new entry while keeping prior
+// views alive for cached framebuffers/descriptor sets until hostFreeFrame. Under hostLock.
 const HostTarget* hostTarget(Device* dev,HostFrame& f,const char* name,uint32_t w,uint32_t h,VkFormat format,
                              VkImageUsageFlags extraUsage=0){
     HostTarget* target=nullptr;
-    for(auto& item:f.targets)if(item.second.format==format&&!strcmp(item.first,name)){target=&item.second;break;}
-    if(target&&target->view)return target->w==w&&target->h==h?target:nullptr;
+    for(auto& item:f.targets)if(item.second.format==format&&item.second.w==w&&item.second.h==h&&!strcmp(item.first,name)){target=&item.second;break;}
+    if(target&&target->view)return target;
     // Several passes may request a failed target. Retry the same empty node once the frame changes.
     const auto now=uint32_t(worldFrame());
     if(!target){
         try{target=&f.targets.emplace_back(name,HostTarget{}).second;}
         catch(const std::bad_alloc&){return nullptr;}
     }else if(target->failedFrame==now)return nullptr;
-    target->format=format;target->failedFrame=now;
+    target->w=w;target->h=h;target->format=format;target->failedFrame=now;
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
     if(const char* refused=std::getenv("NORTHLIGHT_TEST_REFUSE_TARGET");refused&&!strcmp(refused,name)){
         logf("EFFECTHOST target %s refused by the test",name);return nullptr;
@@ -1591,11 +1592,11 @@ void hostDeviceGone(Device* dev){
     for(auto& frame:host.frames)hostFreeFrame(dev,frame.second);
     hostPruneHistoryBanks(dev,0);
     if(host.temporal.timeline)dev->DestroySemaphore(device,host.temporal.timeline,nullptr);
-    for(auto& image:host.sunFar)hostFreeImage(dev,image);
+    for(auto& slot:host.sunFar)for(auto& image:slot)hostFreeImage(dev,image);
     for(auto& grid:host.tideglassRipples.grids)for(auto& image:grid.image)hostFreeImage(dev,image);
     for(auto& image:host.tideglassRipples.marks)hostFreeImage(dev,image);
     hostFreeImage(dev,host.tideglassSky.sky);hostFreeImage(dev,host.tideglassSky.update);
-    for(auto& image:host.sunFarHistory)hostFreeImage(dev,image);
+    for(auto& slot:host.sunFarHistory)for(auto& image:slot)hostFreeImage(dev,image);
     host.magmaPatterns.reset();
     dev->probeGi.stopSolver();
     probeTracerFree(dev);

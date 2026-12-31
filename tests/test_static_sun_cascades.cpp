@@ -157,6 +157,40 @@ int main(){
         nlvk::sunCascadePivot(off,eye,fwd,false,1000,"Azeroth",player);
         CHECK(off.pivotDistance==12.f);
     }
+    {   // Dynamic map resolution: texel size and margin scale with mapSize, and a live resolution change
+        // forces a re-render ("frame") and cancels any in-progress direction crossfade.
+        CHECK(nlvk::sunCascadeMargin(512)==32&&nlvk::sunCascadeMargin(1024)==64&&nlvk::sunCascadeMargin(2048)==128&&nlvk::sunCascadeMargin(4096)==256);
+        nlvk::SunCascadeState s;
+        nlvk::SunCascadeInput in;
+        in.cascade=0;in.center=NorthlightGI::Vec3(10.f,20.f,5.f);in.rawSun=NorthlightGI::Vec3(-.3f,0.f,.954f);
+        in.radius=NorthlightShadowCascades::NearRadius;in.directionSteps=512;in.nearInterval=4;in.mapSize=1024;
+        ++s.passes;
+        const auto first=nlvk::beginSunCascade(s,in,1000);
+        CHECK(first.plan.render&&std::fabs(s.cascade[0].frame.texel-2.f*in.radius/1024.f)<1e-6f);
+        nlvk::finishSunCascade(s,0,first,1000,false);
+        // Same position/direction/resolution reuses the map.
+        ++s.passes;
+        const auto reused=nlvk::beginSunCascade(s,in,1016);
+        CHECK(!reused.plan.render);
+        // Slight direction step starts a crossfade at 1024.
+        in.rawSun=NorthlightGI::Vec3(-.302f,0.f,.954f);
+        ++s.passes;
+        const auto faded=nlvk::beginSunCascade(s,in,1032);
+        CHECK(faded.plan.render&&faded.preserve);
+        CHECK(nlvk::finishSunCascade(s,0,faded,1032,true));
+        CHECK(std::fabs(s.fade[0].previousRadius-in.radius)<1e-5f);
+        // Live resolution switch to 2048 cancels the crossfade and re-renders with halved texel size.
+        in.mapSize=2048;
+        ++s.passes;
+        const auto resized=nlvk::beginSunCascade(s,in,1048);
+        CHECK(resized.plan.render&&!resized.preserve&&std::string(resized.plan.reason)=="frame");
+        CHECK(std::fabs(s.cascade[0].frame.texel-2.f*in.radius/2048.f)<1e-6f);
+        CHECK(!nlvk::finishSunCascade(s,0,resized,1048,false));
+        // Subsequent frame at 2048 reuses the new map.
+        ++s.passes;
+        const auto reused2048=nlvk::beginSunCascade(s,in,1064);
+        CHECK(!reused2048.plan.render);
+    }
     std::printf(failures?"static sun cascades: %d failure(s)\n":"static sun cascades: all checks passed\n",failures);
     return failures?1:0;
 }

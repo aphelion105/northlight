@@ -17,6 +17,7 @@ namespace nlvk {
 using SunMatrixRows=float[4][4];
 // Texels of the 1024 map the eye may drift from a kept map's frame before it is redrawn (D3D9: 128 of a 1280 cache).
 constexpr long SunCascadeMargin=64;
+inline long sunCascadeMargin(uint32_t mapSize){return std::max<long>(1,long(mapSize)/16);}
 // Light-matrix rows in the layer's format: x/extent, y/extent, z/depth span + .5, then the anchor point
 // whose x/y/z coordinates in the frame are the snapped origin (the resolver subtracts it from the world position).
 inline void sunRowsFromFrame(const NorthlightWorldMath::ShadowFrame& f,float extent,SunMatrixRows rows){
@@ -33,12 +34,14 @@ struct SunCascade {
     bool valid=false;                 // a map was rendered with `frame` and is still the one bound
     NorthlightGI::Vec3 direction;
     NorthlightWorldMath::ShadowFrame frame;
+    float radius=0.f;
     NorthlightQuality::ShadowMapReuse reuse;   // matrix = the rendered rows, row-major 4x4
 };
 // The one-second crossfade of a cascade's static occlusion across a direction step (D3D9: NorthlightWorldShadowTransition::Slot).
 struct SunFade {
     NorthlightShadowTransition::Slot slot;
     NorthlightWorldMath::ShadowFrame previous;   // the old map's frame, valid while slot.fading()
+    float previousRadius=0.f;
     float previousMatrix[16]{};
 };
 struct SunCascadeState {
@@ -87,6 +90,7 @@ struct SunCascadeInput {
     unsigned cascade=0;               // 0 near, 1 far
     NorthlightGI::Vec3 center,rawSun;
     float radius=NorthlightShadowCascades::NearRadius;
+    uint32_t mapSize=1024;
     unsigned directionSteps=2048,nearInterval=1,farInterval=1;
     bool actorShadows=false,mapUsable=true,nearRenderedFresh=false,fading=false;
     bool alignFarShadows=false;unsigned presentFrame=0;
@@ -109,10 +113,10 @@ inline SunCascadePlan planSunCascade(SunCascadeState& s,const SunCascadeInput& i
     SunCascadePlan plan;
     auto& c=s.cascade[in.cascade&1];
     plan.direction=in.quantized?in.rawSun:NorthlightWorldMath::quantizeDirection(in.rawSun,float(in.directionSteps));
-    const auto frame=NorthlightWorldMath::shadowFrame(in.center,plan.direction,in.radius);
+    const auto frame=NorthlightWorldMath::shadowFrame(in.center,plan.direction,in.radius,in.mapSize);
     const bool valid=c.valid&&in.mapUsable;
     const auto placement=NorthlightWorldMath::shadowCachePlacement(frame,c.frame,valid,
-        valid&&!sunDirectionChanged(c.direction,plan.direction),SunCascadeMargin);
+        valid&&!sunDirectionChanged(c.direction,plan.direction),sunCascadeMargin(in.mapSize));
     plan.reason=placement.reason;
     NorthlightDirectionalRefresh::Input refresh;
     refresh.farCascade=in.cascade==1;refresh.actorShadows=in.actorShadows;
@@ -131,7 +135,7 @@ inline SunCascadePlan planSunCascade(SunCascadeState& s,const SunCascadeInput& i
     sunRowsFromFrame(frame,in.radius,plan.rows);
     c.reuse.begin(decision.interval);
     c.reuse.commit(decision.interval,s.passes,&plan.rows[0][0]);
-    c.valid=true;c.direction=plan.direction;c.frame=frame;
+    c.valid=true;c.direction=plan.direction;c.frame=frame;c.radius=in.radius;
     return plan;
 }
 // The queue world passes reach. A device image every world pass shares is ordered only by one queue's
@@ -168,9 +172,10 @@ inline SunStep beginSunCascade(SunCascadeState& s,SunCascadeInput in,uint32_t no
     bool cancel=!(c.valid&&in.mapUsable);
     if(!cancel){
         long ox=0,oy=0;float dz=0;
-        const auto basis=NorthlightWorldMath::shadowFrame(in.center,c.direction,in.radius);
+        const auto basis=NorthlightWorldMath::shadowFrame(in.center,c.direction,in.radius,in.mapSize);
+        const long margin=sunCascadeMargin(in.mapSize);
         cancel=sunDirectionJumped(c.direction,desired,.002f)||!NorthlightWorldMath::cacheOffset(basis,c.frame,ox,oy,dz)||
-               std::labs(ox)>SunCascadeMargin||std::labs(oy)>SunCascadeMargin;
+               std::labs(ox)>margin||std::labs(oy)>margin;
         if(!cancel&&in.cascade==1&&!in.fading&&!slot.fading()&&
            NorthlightWorldMath::retainFarDirection(c.direction,in.rawSun,desired,basis.texel))desired=c.direction;
     }
@@ -190,7 +195,8 @@ inline bool finishSunCascade(SunCascadeState& s,unsigned cascade,const SunStep& 
     // Only a changed-direction render with its old map preserved may start a fade; commit() keeps a same-direction redraw from restarting one.
     if(f.slot.commit(sunSlotDirection(step.plan.direction),nowMs,step.preserve&&historyReady)&&f.slot.fading()&&step.preserve){
         f.previous=step.before.frame;
-        NorthlightWorldMath::shadowMatrixFrom(f.previous,f.previous.texel*512.f,f.previousMatrix);
+        f.previousRadius=step.before.radius>0.f?step.before.radius:f.previous.texel*512.f;
+        NorthlightWorldMath::shadowMatrixFrom(f.previous,f.previousRadius,f.previousMatrix);
     }
     return f.slot.fading();
 }

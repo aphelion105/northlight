@@ -116,7 +116,7 @@ int main() {
         CHECK(nlvk::availableLayerSetting(f, fogEvidence));
     }
     const nlvk::Evidence shadows{1u << unsigned(nlvk::Family::Shadows)};
-    for (const char* key : {"ShadowProvider", "SoftShadows", "ShadowDirectionSteps", "StaticCacheSlices", "FarShadowInterval", "NearShadowInterval",
+    for (const char* key : {"ShadowProvider", "WorldShadowResolution", "SoftShadows", "ShadowDirectionSteps", "StaticCacheSlices", "FarShadowInterval", "NearShadowInterval",
                             "ShadowPivotCorrection", "ContactShadows", "ActorShadowDetail", "ActorShadowRadius", "ActorShadowBudgetMiB", "ActorShadowCpuMs",
                             "MinSkinnedTriangles", "BlobShadows", "BlobShadowStrength", "DisableOriginalTerrainShadows", "terrain_radius"}) {
         auto f = field(0, key);

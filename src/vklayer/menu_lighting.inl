@@ -39,21 +39,23 @@ bool shadowMap(Device* dev,VkCommandBuffer cb,HostFrame& f,const Mesh& mesh,cons
     const nlvk::CpuFamilyScope scope(nlvk::Family::Shadows);
     const auto casters=pinMesh(dev,f,mesh);
     if(!casters)return false;
+    const uint32_t mapSize=s.shadow.sunMapSize();
     const HostTarget* target=nullptr;
     {
         const auto& key=f.world.key;
         std::lock_guard<std::mutex> guard(hostLock);
-        target=hostTarget(dev,f,"backdrop shadow",SunMapSize,SunMapSize,VK_FORMAT_R32_SFLOAT);
+        target=hostTarget(dev,f,"backdrop shadow",mapSize,mapSize,VK_FORMAT_R32_SFLOAT);
         sun.normals=hostTarget(dev,f,"world normals",std::max(1u,key.w/2),std::max(1u,key.h/2),VK_FORMAT_R16G16B16A16_SFLOAT);
     }
     if(!target||!sun.normals)return false;
     const auto& d=state.lightDirection;
     const float radius=NorthlightShadowCascades::NearRadius;
-    const auto basis=NorthlightWorldMath::shadowFrame({},{d[0],d[1],d[2]},radius);
+    const auto basis=NorthlightWorldMath::shadowFrame({},{d[0],d[1],d[2]},radius,mapSize);
     SunRasterRows rows;
     nlvk::sunRowsFromFrame(basis,radius,rows);
     if(!rasterStaticSun(dev,cb,f,*casters,*target,rows,"backdrop shadow"))return false;
     auto& src=sun.sources[0];
+    src.mapSize=mapSize;
     NorthlightWorldMath::shadowMatrixFrom(basis,radius,src.nearMatrix);
     std::memcpy(src.nearRows,rows,sizeof src.nearRows);
     std::copy_n(d,3,src.direction);std::copy_n(d,3,src.farDirection);

@@ -97,7 +97,7 @@ bool drawWorldLighting(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlv
     NorthlightEffectRegisters::cameraRows({width,height,projection.px,projection.py,projection.nearZ,
                                           projection.farZ,0.f,settings.depthMax},state.inverseView,rows);
     std::copy_n(state.position,3,rows[6]);rows[6][3]=1.f;
-    rows[2][1]=NorthlightShadowCascades::NearRadius;rows[2][3]=1.f/SunMapSize;
+    rows[2][1]=NorthlightShadowCascades::NearRadius;rows[2][3]=1.f/float(settings.shadow.sunMapSize());
     const float* ambient=skyDual?sky.renderAmbient:state.ambient;
     std::copy_n(ambient,3,rows[18]);
     rows[18][3]=nlvk::resolveTwilightFill(state,settings,sky,climate.ambientLift());

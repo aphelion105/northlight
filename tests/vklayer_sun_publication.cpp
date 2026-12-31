@@ -18,7 +18,10 @@ struct FrameState {
 struct AoSettings {
     bool skyParity=true,staticShadowFar=true,actorShadows=false;
     unsigned staticShadows=100;
-    struct {unsigned pivotCorrection=0,directionSteps=512,nearInterval=8,farInterval=32;} shadow;
+    struct {
+        unsigned pivotCorrection=0,directionSteps=512,nearInterval=8,farInterval=32,resolution=1024;
+        uint32_t sunMapSize()const{return (resolution==512u||resolution==1024u||resolution==2048u||resolution==4096u)?resolution:1024u;}
+    } shadow;
 };
 struct SkyFrame {
     bool valid=false,sourceActive[2]={true,true};
@@ -177,7 +180,7 @@ int main(){
         a.draw(d);CHECK(!a.closeDraws&&!a.farDraws);a.submit(d);
         b.draw(d);CHECK(b.closeDraws==1&&!b.farDraws);b.submit(d);
         b.oneTime=false;b.draw(d);
-        CHECK(b.closeDraws==1&&b.farDraws==2&&b.output.sources[0].farMap!=&d.host.sunFar[0]);
+        CHECK(b.closeDraws==1&&b.farDraws==2&&b.output.sources[0].farMap!=&d.host.sunFar[1][0]);
         b.submit(d);b.oneTime=true;
         b.draw(d);CHECK(!b.closeDraws&&!b.farDraws);b.submit(d);
     }

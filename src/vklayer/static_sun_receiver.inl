@@ -8,7 +8,7 @@ const HostTarget* convertSunMap(Device* dev,VkCommandBuffer cb,HostFrame& frame,
     const HostTarget* converted=into;
     if(!converted){
         std::lock_guard<std::mutex> guard(hostLock);
-        converted=hostTarget(dev,frame,targetName,SunMapSize,SunMapSize,VK_FORMAT_R32_SFLOAT);
+        converted=hostTarget(dev,frame,targetName,map.w,map.h,VK_FORMAT_R32_SFLOAT);
     }
     if(!converted)return nullptr;
     HostPass pass;
@@ -43,7 +43,7 @@ bool drawSunStaticVisibility(Device* dev,VkCommandBuffer cb,HostFrame& frame,con
                                           projection.farZ,0.f,settings.depthMax},state.inverseView,rows);
     // worldPosition() adds the inverse view's translation row: D3D9's light matrices are in absolute world space.
     std::copy_n(state.position,3,rows[6]);rows[6][3]=1.f;
-    rows[2][1]=NorthlightShadowCascades::NearRadius;rows[2][2]=sun.farRadius;rows[2][3]=1.f/SunMapSize;
+    rows[2][1]=NorthlightShadowCascades::NearRadius;rows[2][2]=sun.farRadius;rows[2][3]=1.f/float(sun.mapSize);
     std::memcpy(rows[7],sun.nearMatrix,sizeof sun.nearMatrix);
     // Without a far map the far matrix puts every point beyond the depth range, which the receiver treats as lit.
     if(farMap)std::memcpy(rows[11],sun.farMatrix,sizeof sun.farMatrix);
@@ -93,8 +93,9 @@ bool drawSunStaticVisibility(Device* dev,VkCommandBuffer cb,HostFrame& frame,con
         oldDirection[c]=fade?sun.previousDirection[c]:currentDirection[c];
         if(fade){
             const auto& old=sun.previousFrame[c];
-            NorthlightWorldMath::shadowMatrixFrom(old,old.texel*512.f,previousMatrix[c]);
-            ShadowTransitionMath::reproject(old,currentMatrix[c],old.texel*512.f,reproject);
+            const float oldRadius=sun.previousRadius[c]>0.f?sun.previousRadius[c]:old.texel*(float(sun.mapSize)*.5f);
+            NorthlightWorldMath::shadowMatrixFrom(old,oldRadius,previousMatrix[c]);
+            ShadowTransitionMath::reproject(old,currentMatrix[c],oldRadius,reproject);
             history[c]=sun.history[c];info[c]=sun.fadeWeight[c];
         }else{
             std::memcpy(previousMatrix[c],currentMatrix[c],sizeof previousMatrix[c]);

@@ -237,6 +237,7 @@ inline bool variesByPreset(const NorthlightQuality::Key& k){
 }
 inline constexpr char AoQualityOptions[]="High,Medium,Low";
 inline constexpr char AoMethodOptions[]="SSAO,HDAO,HBAOPlus,GTAO,ASSAO,VBAO";
+inline constexpr char WorldShadowResolutionOptions[]="512,1024,2048,4096";
 // Case-insensitive match against a comma list of options; unknown values (and "~") stay as written so validation still reports them.
 inline std::string canonicalOption(const std::string& value,const std::string& options){
     if(options==AoMethodOptions||options==AoQualityOptions){
@@ -290,6 +291,10 @@ inline std::vector<Field> schema(const Documents& docs,const Documents& initial,
         }
         if(f.key=="CelestialStyle"){f.kind="enum";f.saved=NorthlightQuality::celestialStyleName(saved.quality.celestialStyle);f.active=NorthlightQuality::celestialStyleName(active.quality.celestialStyle);f.factory=f.inherited="Default";f.options="Default,Forever";}
         if(f.key=="AOQuality"){f.kind="enum";f.saved=NorthlightQuality::aoQualityName(saved.quality.aoQuality);f.active=NorthlightQuality::aoQualityName(active.quality.aoQuality);f.factory=NorthlightQuality::aoQualityName(defaults.quality.aoQuality);f.options=AoQualityOptions;}
+        if(f.key=="WorldShadowResolution"){
+            f.kind="enum";f.options=WorldShadowResolutionOptions;
+            f.available=embeddedRenderer;
+        }
         if(f.key=="AOMethod"||f.key=="AOQuality"){
             for(unsigned i=0;i<3;++i)f.presetNames[i]=canonicalOption(std::to_string(k.preset[i]),f.options);
             f.inherited=f.presetNames[unsigned(saved.quality.preset)];
