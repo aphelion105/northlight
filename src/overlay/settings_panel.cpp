@@ -285,6 +285,7 @@ std::string optionLabel(const Field& f,const std::string& value){
         if(f.key=="ReflectionProducer")return Index::reflectionSourceLabel(value);
     }
     if(f.file==D::Quality&&f.key=="AOMethod"&&value=="HBAOPlus")return "HBAO+";
+    if(f.file==D::Quality&&f.key=="WorldShadowResolution")return value+"x"+value;
     if(f.file==D::Quality){
         if(const auto* label=NorthlightSettings::qualityModeLabel(f.key,std::atoi(value.c_str())))return label;
     }

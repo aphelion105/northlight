@@ -26,7 +26,7 @@ inline const std::map<std::string, nlvk::Family>& gated() {
     using F = nlvk::Family;
     static const std::map<std::string, F> keys = {
         {"SkyClouds", F::Sky}, {"SkyCloudCoverage", F::Sky}, {"CelestialEffects", F::Sky}, {"CelestialStyle", F::Sky}, {"AuroraStrength", F::Sky},
-        {"WorldShadows", F::Shadows}, {"ContactShadows", F::Shadows}, {"ShadowStrength", F::Shadows}, {"ShadowSoftness", F::Shadows}, {"ShadowContactRadius", F::Shadows}, {"ActorShadows", F::Shadows}, {"GrassShadows", F::Shadows},
+        {"WorldShadows", F::Shadows}, {"WorldShadowResolution", F::Shadows}, {"ContactShadows", F::Shadows}, {"ShadowStrength", F::Shadows}, {"ShadowSoftness", F::Shadows}, {"ShadowContactRadius", F::Shadows}, {"ActorShadows", F::Shadows}, {"GrassShadows", F::Shadows},
         {"ShadowProvider", F::Shadows}, {"SoftShadows", F::Shadows}, {"ShadowDirectionSteps", F::Shadows}, {"StaticCacheSlices", F::Shadows},
         {"FarShadowInterval", F::Shadows}, {"NearShadowInterval", F::Shadows}, {"ShadowPivotCorrection", F::Shadows}, {"ActorShadowDetail", F::Shadows},
         {"ActorShadowRadius", F::Shadows}, {"ActorShadowBudgetMiB", F::Shadows}, {"ActorShadowCpuMs", F::Shadows}, {"MinSkinnedTriangles", F::Shadows},

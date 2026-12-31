@@ -14,10 +14,10 @@ inline constexpr float ShadowBiasWorld=.0512f;
 // Light-space frame of a cascade: orthonormal basis, texel size and the
 // texel-snapped XY origin plus the unsnapped depth origin along the light.
 struct ShadowFrame {NorthlightGI::Vec3 x,y,z;float texel=0,cx=0,cy=0,cz=0;};
-inline ShadowFrame shadowFrame(NorthlightGI::Vec3 center,NorthlightGI::Vec3 sun,float radius){
+inline ShadowFrame shadowFrame(NorthlightGI::Vec3 center,NorthlightGI::Vec3 sun,float radius,unsigned mapSize=1024){
     using namespace NorthlightGI;ShadowFrame f;
     f.z=normalized(sun);f.x=normalized(cross(std::fabs(f.z.z)>.95f?Vec3(0,1,0):Vec3(0,0,1),f.z));f.y=cross(f.z,f.x);
-    f.texel=2*radius/1024;f.cx=std::floor(dot(center,f.x)/f.texel)*f.texel;f.cy=std::floor(dot(center,f.y)/f.texel)*f.texel;f.cz=dot(center,f.z);
+    f.texel=2*radius/float(mapSize);f.cx=std::floor(dot(center,f.x)/f.texel)*f.texel;f.cy=std::floor(dot(center,f.y)/f.texel)*f.texel;f.cz=dot(center,f.z);
     return f;
 }
 // extent is the half-width covered by the map: radius for the 1024 working

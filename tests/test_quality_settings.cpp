@@ -842,6 +842,12 @@ int main(){
     {const auto tuned=parse("[Quality]\nShadowStrength=180\nShadowSoftness=0\nShadowContactRadius=50\n");
      assert(tuned.shadowStrength==180&&tuned.shadowSoftness==0&&tuned.shadowContactRadius==50);
      assert(d.shadowStrength==125&&d.shadowSoftness==50&&d.shadowContactRadius==100);}
+    {assert(d.worldShadowResolution==1024&&preset(Preset::Balanced).worldShadowResolution==1024&&preset(Preset::Performance).worldShadowResolution==1024);
+     for(unsigned res:{512u,1024u,2048u,4096u})assert(parse(("[Quality]\nWorldShadowResolution="+std::to_string(res)+"\n").c_str()).worldShadowResolution==res);
+     for(const char* bad:{"256","777","1536","8192"}){
+         std::vector<std::string> issues;
+         assert(parse((std::string("[Quality]\nWorldShadowResolution=")+bad+"\n").c_str(),nullptr,issues)==d&&issues.size()==1);
+     }}
     assert(giProbeGrid(parse("[Quality]\nGIDistance=156\n"))==40);
     for(unsigned rings=1;rings<=3;++rings){auto q=parse(("[Quality]\nGIChunkRadius="+std::to_string(rings)+"\n").c_str());assert(giChunkSide(q)==2*rings+1&&giGeometryRadius(q)==288.f*rings);}
     std::printf("quality: %s\n",describe(d).c_str());

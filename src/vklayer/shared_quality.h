@@ -111,6 +111,7 @@ inline void applySharedQuality(AoSettings& s,const NorthlightQuality::Settings& 
         d.cacheSlices=q.staticCacheSlices;
         d.farInterval=q.farShadowInterval;
         d.nearInterval=q.nearShadowInterval;
+        d.resolution=q.worldShadowResolution;
         d.pivotCorrection=q.shadowPivotCorrection!=0;
         d.actorDetail=q.actorShadowDetail!=0;
         d.actorRadius=q.actorShadowRadius;

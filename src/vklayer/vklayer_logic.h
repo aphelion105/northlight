@@ -397,8 +397,9 @@ struct AoSettings {float nearZ=.2f,farZ=2500.f,fov=92.2f,depthMax=.94f,radius=2.
     // behind the Shadows gate.
     struct ShadowSettings {
         bool provider=false,soft=false,pivotCorrection=false,actorDetail=false,blobShadows=false,disableOriginalTerrain=false;
-        unsigned directionSteps=0,cacheSlices=0,farInterval=0,nearInterval=0;
+        unsigned directionSteps=0,cacheSlices=0,farInterval=0,nearInterval=0,resolution=1024;
         unsigned actorRadius=0,actorBudgetMiB=0,actorCpuMs=0,minSkinnedTriangles=0,blobStrength=0;
+        uint32_t sunMapSize()const{return (resolution==512u||resolution==1024u||resolution==2048u||resolution==4096u)?resolution:1024u;}
     } shadow;
     NorthlightHeat::Options shimmer;
     std::shared_ptr<const NorthlightHeat::Models> shimmerModels;

@@ -177,7 +177,8 @@ struct Settings {
     unsigned modelNormalSampleGrid=0;
     unsigned heatShimmerCampfires=1,heatShimmerForges=1,heatShimmerBonfires=1,heatShimmerBurningScenery=1;
     unsigned heatShimmerVolcanic=1,heatShimmerBraziers=1,heatShimmerLava=1;
-    char origin[149]={'d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d'};
+    unsigned worldShadowResolution=1024;
+    char origin[150]={'d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d'};
 };
 struct Key {
     const char* name;unsigned Settings::*field=nullptr;int Settings::*signedField=nullptr;
@@ -338,6 +339,7 @@ inline const Key Keys[]={
     {"HeatShimmerVolcanic",&Settings::heatShimmerVolcanic,0,1,{1,1,0}},
     {"HeatShimmerBraziers",&Settings::heatShimmerBraziers,0,1,{1,1,0}},
     {"HeatShimmerLava",&Settings::heatShimmerLava,0,1,{1,1,0}},
+    {"WorldShadowResolution",&Settings::worldShadowResolution,512,4096,{1024,1024,1024}},
 };
 // Sky replacement is a consumer in its own right. Godrays need the fog medium.
 // Presentation/HDR and the settings overlay remain available like F10.
@@ -457,6 +459,11 @@ inline bool aoQualityNumber(const std::string& text,unsigned& out){
     if(value=="high")out=0;else if(value=="medium")out=1;else if(value=="low")out=2;
     else return number(text,out);return true;
 }
+inline bool worldShadowResolutionNumber(const std::string& text,unsigned& out){
+    unsigned value=0;if(!number(text,value))return false;
+    if(value!=512&&value!=1024&&value!=2048&&value!=4096)return false;
+    out=value;return true;
+}
 // Explicit key values of one INI section, in file order. Unrecognised
 // sections are skipped; comments start with ';' or '#', also after a value.
 struct Entry { std::string key,value;unsigned line=0; };
@@ -491,7 +498,7 @@ inline void apply(const std::vector<Entry>& entries,Settings& s,const char* sour
         if(!match){problems.push_back(where+"unknown key "+e.key+" ignored");continue;}
         int v=0;unsigned u=0;bool valid=false;
         if(match->signedField)valid=signedNumber(e.value,v);
-        else {valid=match->field==&Settings::celestialStyle?celestialStyleNumber(e.value,u):match->field==&Settings::aoMethod?aoNumber(e.value,u):match->field==&Settings::aoQuality?aoQualityNumber(e.value,u):number(e.value,u);v=int(u);}
+        else {valid=match->field==&Settings::celestialStyle?celestialStyleNumber(e.value,u):match->field==&Settings::aoMethod?aoNumber(e.value,u):match->field==&Settings::aoQuality?aoQualityNumber(e.value,u):match->field==&Settings::worldShadowResolution?worldShadowResolutionNumber(e.value,u):number(e.value,u);v=int(u);}
         if(!valid||v<match->low||v>match->high){
             problems.push_back(where+e.key+"="+e.value+" invalid (allowed "+std::to_string(match->low)+".."+std::to_string(match->high)+"); kept "+std::to_string(match->get(s)));continue;}
         match->set(s,match->field==&Settings::skyClouds?0:v);s.origin[index]=origin;

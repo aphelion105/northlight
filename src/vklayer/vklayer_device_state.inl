@@ -460,18 +460,20 @@ struct HostState {
     std::unordered_map<uint64_t,HostHistoryImages> historyBanks;
     uint64_t historyId=0;
     nlvk::TemporalHistory temporal;
-    // The far sun/moon maps and their fade history, one per source for the device (static_sun.inl): per-frame images
-    // change with the client's rotating command buffers, so FarShadowInterval could never reuse them.
-    HostTarget sunFar[2],sunFarHistory[2];
+    // The far sun/moon maps and their fade history, one per source and resolution slot for the device (static_sun.inl):
+    // per-frame images change with the client's rotating command buffers, so FarShadowInterval could never reuse them.
+    static constexpr unsigned SunResolutionSlots=4; // 512, 1024, 2048, 4096
+    HostTarget sunFar[SunResolutionSlots][2],sunFarHistory[SunResolutionSlots][2];
     // Both target addresses and GPU handles can be recycled. Frame identities
     // survive command re-recording and expire with the frame's target list.
     uint64_t nextSunMapOwner=0;
     struct SunMapInputs {
         using Arena=const nlvk::static_mirror::DeviceArena;
         uint64_t owner=0;   // zero identifies the shared device map
+        uint32_t mapSize=0;
         std::weak_ptr<Arena> models,terrain;
-        bool matches(uint64_t frame,const std::shared_ptr<Arena>& m,const std::shared_ptr<Arena>& t={})const{
-            return owner==frame&&!models.owner_before(m)&&!m.owner_before(models)&&
+        bool matches(uint64_t frame,uint32_t size,const std::shared_ptr<Arena>& m,const std::shared_ptr<Arena>& t={})const{
+            return owner==frame&&mapSize==size&&!models.owner_before(m)&&!m.owner_before(models)&&
                    !terrain.owner_before(t)&&!t.owner_before(terrain);
         }
     };
