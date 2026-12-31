@@ -8,7 +8,9 @@ and changes only the presentation CVar in Config.wtf.
 See tests/version_stub_check.cpp."""
 from pathlib import Path
 import codecs
+from contextlib import redirect_stdout
 import hashlib
+import io
 import os
 import shutil
 import subprocess
@@ -154,6 +156,20 @@ with patch.object(package.subprocess, 'run', stage_layer), patch.object(package,
             assert built.read(f'app/{path}') == (fp.REPO / path).read_bytes()
     assert (published / 'northlight' / package.LAYER_FILES[0]).read_bytes() == b'updated layer'
     assert unrelated.read_text(encoding='ascii') == nested_unrelated.read_text(encoding='ascii') == 'keep'
+
+install_out = folder / 'install-out'
+stdout = io.StringIO()
+with patch.object(package.subprocess, 'run', stage_layer), patch.object(package, 'build_stub', return_value=stub), \
+        patch.object(package, 'write_player_archive', side_effect=AssertionError('unexpected archive')), \
+        patch.object(package, 'player_runtime', side_effect=AssertionError('unexpected runtime')), \
+        patch.object(package, 'install') as install_mock, \
+        patch.object(sys, 'argv', [str(package.__file__), '--install', str(client), '--out', str(install_out)]), \
+        redirect_stdout(stdout):
+    package.main()
+assert not (install_out / f'{install_out.name}.zip').exists()
+assert all((install_out / path).is_file() for path in package.PACKAGE_FILES)
+install_mock.assert_called_once_with(install_out, client, cache_only=False)
+assert stdout.getvalue().splitlines() == [str(install_out)]
 foreign = Path(os.environ.get('SystemRoot', r'C:\Windows')) / 'System32' / 'version.dll'
 shutil.copy2(foreign, client / 'version.dll')
 try:
