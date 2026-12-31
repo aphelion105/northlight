@@ -277,7 +277,7 @@ When a settled decision deviates from or extends this plan, append one line — 
   - *Done when* `test_vklayer_logic` passes with the new packing cases
   - *Satisfies* AC-1, AC-2 (part)
   - *Commit* `Pack shared static models for the Vulkan GPU scene`
-- [ ] **1.3 Reserve GPU memory within the cap** — step 3
+- [x] **1.3 Reserve GPU memory within the cap** — step 3
   - *Done when* `test_vklayer_logic` passes the cap, overflow, fragmentation and delayed-release cases
   - *Satisfies* AC-1, AC-2, AC-7 (part)
   - *Commit* `Add bounded GPU storage for the Vulkan static world scene`

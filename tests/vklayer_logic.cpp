@@ -7,6 +7,7 @@
 #if defined(_M_X64)||defined(__x86_64__)
 #include "probe_tracer.h"   // needs the x64 solver
 #include "gpu_static_world_data.h"
+#include "gpu_static_world_scene.h"
 #endif
 #include "gi_solve_pool.h"
 #include "effect_row_reuse.h"
@@ -4585,7 +4586,11 @@ static void rayQueryFunctions(){
     const auto support=rayQueryDevice();
     CHECK(!device.load(support,[&](const char* name)->PFN_vkVoidFunction{names.push_back(name);return &rayQueryStub;}));
     CHECK(device.ready&&device.queueFamily==0&&device.maxPrimitives==support.maxPrimitive&&device.scratchAlignment==128);
+#if defined(_M_X64)||defined(__x86_64__)
+    CHECK(names.size()==8&&device.maxGeometry==support.maxGeometry&&device.maxInstance==support.maxInstance);
+#else
     CHECK(names.size()==6);
+#endif
     for(const auto& absent:names){
         nlvk::RayQueryDevice partial;
         const char* missing=partial.load(support,[&](const char* name)->PFN_vkVoidFunction{return absent==name?nullptr:&rayQueryStub;});
@@ -5149,6 +5154,166 @@ static void staticMaterialMeans(){
     CHECK(!summarizeStaticMaterial(m,s));
 }
 
+struct StaticDevice:IndexDevice {
+    static inline VkDeviceSize padding=0;
+    static VKAPI_ATTR VkResult VKAPI_CALL CreateBuffer(VkDevice,const VkBufferCreateInfo* info,const VkAllocationCallbacks*,VkBuffer* out){
+        CHECK(info->size&&info->usage);
+        ++buffers;bufferBytes.push_back(info->size);
+        *out=reinterpret_cast<VkBuffer>(uintptr_t(bufferBytes.size()));
+        return VK_SUCCESS;
+    }
+    static VKAPI_ATTR void VKAPI_CALL GetBufferMemoryRequirements(VkDevice d,VkBuffer b,VkMemoryRequirements* out){
+        IndexDevice::GetBufferMemoryRequirements(d,b,out);
+        out->size+=padding;
+    }
+    StaticDevice(){
+        memory.memoryHeapCount=1;
+        memory.memoryHeaps[0]={64*nlvk::static_world::MiB,VK_MEMORY_HEAP_DEVICE_LOCAL_BIT};
+        rayQuery.maxInstance=100;
+        rayQuery.maxGeometry=2;
+        auto& l=rayQuery.limits;
+        l.maxMemoryAllocationCount=32;
+        l.maxStorageBufferRange=4*1024*1024;
+        l.maxBoundDescriptorSets=1;
+        l.maxDescriptorSetStorageBuffers=l.maxPerStageDescriptorStorageBuffers=l.maxPerStageResources=8;
+        l.maxComputeWorkGroupSize[0]=l.maxComputeWorkGroupInvocations=64;
+        l.maxComputeWorkGroupCount[0]=512;
+    }
+};
+
+// Simulate a submitted build to exercise ownership independently of GPU commands.
+template<> const char* nlvk::GpuStaticWorldScene<StaticDevice>::record(VkCommandBuffer){
+    CHECK(pending_&&scratchAddress_%128==0);
+    if(!pending_)return "No pending build";
+    for(auto& model:pending_->models){
+        const auto& g=model->bottom.geometry[0].geometry.triangles;
+        CHECK(g.vertexStride==16&&g.indexType==VK_INDEX_TYPE_UINT32&&g.maxVertex==2);
+        CHECK(model->bottom.address&&model->data.offset%96==0);
+        if(model->ready)continue;
+        for(auto& upload:pending_->uploads)if(upload.destination==&model->data){
+            uint32_t words[8]{};
+            std::memcpy(words,upload.source.mapped()+model->indexOffset,sizeof(words));
+            CHECK(words[0]==0&&words[1]==1&&words[2]==2&&words[3]==2&&words[4]==1&&words[5]==0);
+            CHECK(words[6]==1&&words[7]==0);
+        }
+    }
+    pending_->recorded=true;
+    return nullptr;
+}
+
+static void staticWorldStorage(){
+    namespace sw=nlvk::static_world;
+    using namespace NorthlightGI;
+    StaticDevice dev;
+    using Scene=nlvk::GpuStaticWorldScene<StaticDevice>;
+    sw::Budget b(dev.memory,2);
+    CHECK(b.cap==8*sw::MiB&&b.charge(b.cap-1)&&b.charge(1));
+    CHECK(!b.charge(1)&&b.used==b.cap&&b.peak==b.cap);
+    b.release(1);
+    CHECK(!b.charge(UINT64_MAX)&&b.used==b.cap-1);
+    b.release(b.cap-1);
+    CHECK(b.charge(1)&&b.charge(1)&&!b.charge(1));
+    auto large=dev.memory;
+    large.memoryHeaps[0].size=UINT64_MAX;
+    CHECK(sw::Budget(large,1).cap==256*sw::MiB);
+    sw::Bytes offset=0;
+    CHECK(!sw::alignSize(UINT64_MAX,256,offset)&&!sw::alignSize(1,0,offset));
+    sw::Arena arena(1024);
+    CHECK(arena.take(128,256,offset)&&offset==0);
+    CHECK(arena.take(256,256,offset)&&offset==256);
+    CHECK(arena.take(512,256,offset)&&offset==512);
+    arena.release(0);arena.release(512);
+    CHECK(!arena.take(513,1,offset));
+    arena.release(256);
+    CHECK(arena.take(1024,256,offset)&&offset==0);
+
+    Scene scene(dev);
+    auto data=std::make_shared<WorldScene>();
+    data->vertices.push_back({{1,2,3},{}});
+    data->vertices.push_back({{2,2,3},{}});
+    data->vertices.push_back({{1,3,3},{}});
+    data->materials.resize(2);
+    data->triangles.push_back({0,1,2,1});
+    data->triangles.push_back({2,1,0,0});
+    StaticSelection selection{};
+    auto& model=selection.models.emplace_back();
+    model.hash=std::string(64,'a');model.path=model.hash+".fgs";
+    model.placements.resize(2);
+    unsigned reads=0;
+    sw::Sources sources{};
+    sources.provider=[&](const std::string&,std::string&,const AllocationAdmission&){++reads;return data;};
+    sources.revision=[&](const std::string&){return data->sourceIdentity;};
+    data->sourceIdentity=1;
+    const sw::Bounds bounds{{-672,-10,-1},{672,20,100}};
+    sw::Request<StaticSelection> req{"Northrend",bounds,7,selection,true,sources};
+    auto& budget=scene.budget();
+    StaticDevice::padding=budget.cap;
+    CHECK(!scene.prepare(req)&&dev.allocations==0&&budget.used==0);
+    StaticDevice::padding=0;
+    dev.failAllocation=2;
+    CHECK(!scene.prepare(req)&&dev.empty()&&!budget.used);
+    dev.failAllocation=-1;
+    dev.rayQuery.maxInstance=1;
+    CHECK(!scene.prepare(req)&&dev.empty());
+    dev.rayQuery.maxInstance=100;
+    auto first=scene.prepare(req);
+    CHECK(first&&!scene.acquire()&&dev.levels==2&&budget.used<=budget.cap);
+    if(!first){std::printf("%s\n",first.reason.c_str());return;}
+    CHECK(first.pending->placements.range==64&&first.pending->geometry[0].range);
+    CHECK(!scene.record({})&&!scene.complete(first,VK_TIMEOUT)&&!scene.acquire());
+    CHECK(!scene.drain()&&dev.levels==2);
+    CHECK(scene.complete(first,VK_SUCCESS));
+    auto held=scene.acquire(first.generation);
+    CHECK(held&&held->revision==7&&held->top&&scene.acquire("Northrend",bounds)==held);
+    CHECK(!scene.acquire("Other",bounds)&&!scene.acquire("Northrend",{{-673,0,0},{0,0,0}}));
+    CHECK(scene.acquire("Northrend",{{-2,0,0},{2,1,1}})==held);
+    const unsigned cold=reads;
+    req.complete=false;
+    auto second=scene.prepare(req);
+    CHECK(second&&second.generation!=first.generation&&reads==cold&&dev.levels==3);
+    CHECK(!scene.record({})&&scene.complete(second,VK_SUCCESS));
+    CHECK(!scene.acquire("Northrend",bounds)&&!scene.acquire(first.generation));
+    CHECK(scene.acquire(second.generation)&&scene.acquire()->revision==7&&dev.levels==3);
+    held.reset();
+    CHECK(dev.levels==3); // Reader release does no Vulkan work.
+    data->sourceIdentity=2;
+    auto changed=scene.prepare(req);
+    CHECK(changed&&reads==cold+1&&dev.levels==4);
+    CHECK(!scene.complete(changed,VK_ERROR_DEVICE_LOST)&&dev.levels==2&&scene.acquire(second.generation));
+    CHECK(budget.peak<=budget.cap);
+    auto last=scene.acquire();
+    CHECK(!scene.drain()&&dev.levels==2);
+    last.reset();
+    CHECK(scene.drain()&&dev.empty()&&!budget.used&&!budget.allocations);
+
+    // One model per page. Hold the oldest generation while two others
+    // become inactive, then consume the spare budget with a solve buffer.
+    dev.rayQuery.limits.maxStorageBufferRange=192;
+    model.placements.resize(1);
+    auto publish=[&](uint64_t identity){
+        data->sourceIdentity=identity;
+        auto t=scene.prepare(req);
+        return t&&!scene.record({})&&scene.complete(t,VK_SUCCESS);
+    };
+    CHECK(publish(10));
+    auto oldest=scene.acquire();
+    CHECK(publish(11)&&publish(12)&&publish(13));
+    CHECK(dev.levels==6);
+    StaticDevice::padding=16;
+    // The staging buffer fits exactly before driver padding. Reclaim both
+    // inactive pages to pay for padding and the new placement allocation.
+    const auto solve=budget.cap-budget.used-sw::MiB-16;
+    CHECK(budget.charge(solve));
+    CHECK(publish(14));
+    budget.release(solve);
+    StaticDevice::padding=0;
+    const auto afterPressure=reads;
+    CHECK(publish(10)&&reads==afterPressure);
+    CHECK(publish(11)&&reads==afterPressure+1);
+    oldest.reset();
+    CHECK(scene.drain()&&dev.empty()&&!budget.used);
+}
+
 static void staticModelPacking(){
     using namespace NorthlightGI;
     namespace sw=nlvk::static_world;
@@ -5240,6 +5405,7 @@ int main(int argc,char** argv){
 #if defined(_M_X64)||defined(__x86_64__)
     staticMaterialMeans();
     staticModelPacking();
+    staticWorldStorage();
     probeIndex();
     probeTracer();
     probeBatchMailbox();

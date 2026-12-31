@@ -9,6 +9,9 @@ nlvk::RayQuerySupport rayQuerySupport(const Instance& inst,VkPhysicalDevice phys
     VkPhysicalDeviceProperties basic{};
     inst.GetPhysicalDeviceProperties(physical,&basic);
     s.deviceApi=basic.apiVersion;
+#if defined(_M_X64)||defined(__x86_64__)
+    s.limits=basic.limits;
+#endif
     if(s.instanceApi<VK_API_VERSION_1_2||s.deviceApi<VK_API_VERSION_1_2)return s;
 
     const auto enumerate=reinterpret_cast<PFN_vkEnumerateDeviceExtensionProperties>(next(inst.handle,"vkEnumerateDeviceExtensionProperties"));

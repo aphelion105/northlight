@@ -24,6 +24,9 @@ struct RayQuerySupport {
     uint32_t stageIndexes=0,setIndexes=0;   // acceleration structures per stage and per descriptor set
     uint32_t scratchAlignment=0;
     uint32_t queueFamily=UINT32_MAX;
+#if defined(_M_X64)||defined(__x86_64__)
+    VkPhysicalDeviceLimits limits{};
+#endif
 };
 
 // Null when the device can run probe_first_hit.comp, otherwise the first reason it can't.
@@ -201,7 +204,12 @@ inline RayQueryCreate createRayQueryDevice(const VkDeviceCreateInfo& base,const 
     return {create(&base,out),false,first};
 }
 
-#define NL_RAY_QUERY_FUNCS(X) X(CreateAccelerationStructureKHR) X(DestroyAccelerationStructureKHR) \
+#if defined(_M_X64)||defined(__x86_64__)
+#define NL_STATIC_WORLD_FUNCS(X) X(CmdCopyBuffer) X(FlushMappedMemoryRanges)
+#else
+#define NL_STATIC_WORLD_FUNCS(X)
+#endif
+#define NL_RAY_QUERY_FUNCS(X) NL_STATIC_WORLD_FUNCS(X) X(CreateAccelerationStructureKHR) X(DestroyAccelerationStructureKHR) \
     X(GetAccelerationStructureBuildSizesKHR) X(GetAccelerationStructureDeviceAddressKHR) \
     X(CmdBuildAccelerationStructuresKHR) X(GetBufferDeviceAddress)
 
@@ -210,6 +218,10 @@ struct RayQueryDevice {
     bool ready=false;
     uint32_t queueFamily=UINT32_MAX;
     uint64_t maxPrimitives=0;
+#if defined(_M_X64)||defined(__x86_64__)
+    uint64_t maxGeometry=0,maxInstance=0;
+    VkPhysicalDeviceLimits limits{};
+#endif
     uint32_t scratchAlignment=0;
 #define NL_RAY_QUERY_MEMBER(name) PFN_vk##name name=nullptr;
     NL_RAY_QUERY_FUNCS(NL_RAY_QUERY_MEMBER)
@@ -224,6 +236,11 @@ struct RayQueryDevice {
         if(missing){*this={};return missing;}
         queueFamily=support.queueFamily;
         maxPrimitives=support.maxPrimitive;
+#if defined(_M_X64)||defined(__x86_64__)
+        limits=support.limits;
+        maxGeometry=support.maxGeometry;
+        maxInstance=support.maxInstance;
+#endif
         scratchAlignment=support.scratchAlignment;
         ready=true;
         return nullptr;
