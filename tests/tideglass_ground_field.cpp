@@ -40,14 +40,20 @@ std::shared_ptr<const NorthlightGI::BVH> landWithPlatform(){
 
 template<class Tiles> void check(const char *name){
     using Field=GroundField<Tiles>;
+    const auto makeRegion=[]{
+        auto region=std::make_shared<typename Tiles::Region>();
+        auto tile=std::make_shared<typename Tiles::Tile>();
+        region->emplace(32*64+32,tile);
+        return std::pair{region,tile};
+    };
     // A lava pool at z=5 over a bed that climbs out of it.
-    auto cells=std::make_shared<typename Tiles::Region>();
+    auto [cells,bankTile]=makeRegion();
     typename Tiles::Cell bank{};bank.w=4;bank.h=8;bank.n=1;bank.kind=2;bank.mask=UINT32_MAX;bank.surface[0]=5;
     for(unsigned row=0;row<9;++row)for(unsigned column=0;column<9;++column){
         bank.floor[row*17+column]=2.f*column;
         if(row<8&&column<8)bank.floor[row*17+9+column]=2.f*column+1;
     }
-    (*cells)[32*64+32][0].terrain.push_back(bank);
+    (*bankTile)[0].terrain.push_back(bank);
     const typename Tiles::Window window{cells},none{};
     const float camera[]={-16.f,-12.f,8.f};
 
@@ -117,27 +123,27 @@ template<class Tiles> void check(const char *name){
 
     // Only slime that lies on the terrain has a bank.
     assert(!close.slime);
-    auto pools=std::make_shared<typename Tiles::Region>();
+    auto [pools,poolTile]=makeRegion();
     typename Tiles::WmoCell pool{};pool.kind=3;pool.bottom=-10;
     const float corners[4][3]={{-30,-20,5},{-1,-20,5},{-30,-1,5},{-1,-1,5}};
     std::copy_n(&corners[0][0],12,&pool.corners[0][0]);
-    (*pools)[32*64+32][0].indoors.push_back(pool);
+    (*poolTile)[0].indoors.push_back(pool);
     const auto indoor=Field::build(Field::keyAt("shore",camera,typename Tiles::Window{pools},{}),{false,true,true});
     assert(indoor.liquid&&!indoor.ground&&!indoor.slime);
     // A slime pool next to regular water must not light the same dock.
     pool.kind=1;
     for(auto &corner:pool.corners) corner[1]-=22;
-    (*pools)[32*64+32][0].indoors.push_back(pool);
+    (*poolTile)[0].indoors.push_back(pool);
     auto mixed=Field::build(Field::keyAt("shore",camera,typename Tiles::Window{pools},{}),{});
     assert(!mixed.nonWater.empty());
     const float trust=cellAt(mixed.bed,mixed.origin,-16,-26,4,3);
     assert(trust>0 && cellAt(mixed.bed,mixed.origin,-16,-4,4,3)>0);
     GroundMap::FilterCaustics(mixed.bed.data(),mixed.nonWater.data(),GroundMap::kCells*GroundMap::kCells);
     assert(cellAt(mixed.bed,mixed.origin,-16,-26,4,3)==trust && cellAt(mixed.bed,mixed.origin,-16,-4,4,3)==0);
-    (*pools)[32*64+32][0].indoors.erase((*pools)[32*64+32][0].indoors.begin());
+    (*poolTile)[0].indoors.erase((*poolTile)[0].indoors.begin());
     assert(Field::build(Field::keyAt("shore",camera,typename Tiles::Window{pools},{}),{}).nonWater.empty());
-    (*pools)[32*64+32][0].indoors.clear();bank.kind=3;
-    (*pools)[32*64+32][0].terrain.push_back(bank);
+    (*poolTile)[0].indoors.clear();bank.kind=3;
+    (*poolTile)[0].terrain.push_back(bank);
     assert(Field::build(Field::keyAt("shore",camera,typename Tiles::Window{pools},{}),{false,true,true}).slime);
 
     // The fine shore field is independent of the renderer.
@@ -158,11 +164,11 @@ template<class Tiles> void check(const char *name){
         //    overlapping water at z=5 and z=11 in both orders, including tie at wz=8,
         //    plus lava/slime + water in both orders.
         for(const bool swapOrder:{false,true}){
-            auto r=std::make_shared<typename Tiles::Region>();
+            auto [r,tile]=makeRegion();
             auto a=makeFlatCell(1,0,0,4,4,2.f,5.f);
             auto b=makeFlatCell(1,0,0,4,4,2.f,11.f);
-            (*r)[32*64+32][0].terrain.push_back(swapOrder?b:a);
-            (*r)[32*64+32][0].terrain.push_back(swapOrder?a:b);
+            (*tile)[0].terrain.push_back(swapOrder?b:a);
+            (*tile)[0].terrain.push_back(swapOrder?a:b);
             const typename Tiles::Window w{r};
             // Tie at wz=8 (|5-8| == |11-8| == 3): default lookup keeps first layer; conflict is always true.
             bool conflict=false;
@@ -179,11 +185,11 @@ template<class Tiles> void check(const char *name){
         }
         for(const uint8_t otherKind:{uint8_t(2),uint8_t(3)}){
             for(const bool swapOrder:{false,true}){
-                auto r=std::make_shared<typename Tiles::Region>();
+                auto [r,tile]=makeRegion();
                 auto waterCell=makeFlatCell(1,0,0,4,4,2.f,5.f);
                 auto otherCell=makeFlatCell(otherKind,0,0,4,4,2.f,20.f);
-                (*r)[32*64+32][0].terrain.push_back(swapOrder?otherCell:waterCell);
-                (*r)[32*64+32][0].terrain.push_back(swapOrder?waterCell:otherCell);
+                (*tile)[0].terrain.push_back(swapOrder?otherCell:waterCell);
+                (*tile)[0].terrain.push_back(swapOrder?waterCell:otherCell);
                 const typename Tiles::Window w{r};
                 bool conflict=false;
                 const auto def=w.sample(-6.f,-6.f,6.f);
@@ -193,8 +199,8 @@ template<class Tiles> void check(const char *name){
             }
         }
         {
-            auto r=std::make_shared<typename Tiles::Region>();
-            (*r)[32*64+32][0].terrain.push_back(makeFlatCell(1,0,0,4,4,2.f,5.f));
+            auto [r,tile]=makeRegion();
+            (*tile)[0].terrain.push_back(makeFlatCell(1,0,0,4,4,2.f,5.f));
             const typename Tiles::Window w{r};
             bool conflict=true;
             const auto chk=w.sample(-6.f,-6.f,6.f,false,&conflict);
@@ -206,7 +212,7 @@ template<class Tiles> void check(const char *name){
         {
             // Water in u=[0..3] (wy in [0..-12.5]), dry flat shelf at z=5.1 in u=[3..8] (wy in [-12.5..-33.3]).
             // Water bed at z=4.0 for col<3, flat shelf z=5.1 for col>=3.
-            auto r=std::make_shared<typename Tiles::Region>();
+            auto [r,tile]=makeRegion();
             typename Tiles::Cell beach{};
             beach.kind=1;beach.u=0;beach.v=0;beach.w=3;beach.h=8;beach.n=1;
             beach.mask=(uint64_t(1)<<24)-1;
@@ -216,7 +222,7 @@ template<class Tiles> void check(const char *name){
                 beach.floor[row*17+col]=z;
                 if(row<8&&col<8)beach.floor[row*17+9+col]=col<3?4.f:5.1f;
             }
-            (*r)[32*64+32][0].terrain.push_back(beach);
+            (*tile)[0].terrain.push_back(beach);
             const auto data=Field::build(Field::keyAt("beach",camera,typename Tiles::Window{r},{}),{false,true,true,true,true});
             const auto &rgba=data.swash;
             assert(rgba.size()==4*size_t(GroundMap::kCells)*GroundMap::kCells);
@@ -240,13 +246,13 @@ template<class Tiles> void check(const char *name){
 
             // Add a cliff barrier (z=6.0) at col==3 (wy in [-12.5..-16.7]) with low shelf z=5.1 behind it:
             // barrier and shelf behind it must stay invalid.
-            auto rb=std::make_shared<typename Tiles::Region>();
+            auto [rb,barrierTile]=makeRegion();
             auto walled=beach;
             for(unsigned row=0;row<9;++row){
                 walled.floor[row*17+3]=6.f;
                 if(row<8)walled.floor[row*17+9+3]=6.f;
             }
-            (*rb)[32*64+32][0].terrain.push_back(walled);
+            (*barrierTile)[0].terrain.push_back(walled);
             const auto bData=Field::build(Field::keyAt("barrier",camera,typename Tiles::Window{rb},{}),{false,true,true,true,true});
             const auto &bRgba=bData.swash;
             assert(cellAt(bRgba,bData.origin,-16.f,-14.0f,4,2)<0.f);
@@ -256,7 +262,7 @@ template<class Tiles> void check(const char *name){
         // 3. Lava and slime beside water: non-water, mixed boundary, and adjacent dry cells are invalid;
         //    distant ordinary water and its beach remain valid.
         for(const uint8_t hazard:{uint8_t(2),uint8_t(3)}){
-            auto r=std::make_shared<typename Tiles::Region>();
+            auto [r,tile]=makeRegion();
             // Water in v=[0..4] (wx in [0..-16.7]), hazard in v=[4..8] (wx in [-16.7..-33.3]), u=[0..3] (wy in [0..-12.5]).
             auto waterCell=makeFlatCell(1,0,0,3,4,4.f,5.f);
             auto hazardCell=makeFlatCell(hazard,0,4,3,4,4.f,5.f);
@@ -265,8 +271,8 @@ template<class Tiles> void check(const char *name){
                 hazardCell.floor[row*17+col]=5.1f;
                 if(row<8&&col<8){waterCell.floor[row*17+9+col]=5.1f;hazardCell.floor[row*17+9+col]=5.1f;}
             }
-            (*r)[32*64+32][0].terrain.push_back(waterCell);
-            (*r)[32*64+32][0].terrain.push_back(hazardCell);
+            (*tile)[0].terrain.push_back(waterCell);
+            (*tile)[0].terrain.push_back(hazardCell);
             const auto data=Field::build(Field::keyAt("hazard",camera,typename Tiles::Window{r},{}),{false,true,true,true,true});
             const auto &rgba=data.swash;
             // Hazard cell and dry beach beside hazard are invalid.
@@ -280,7 +286,7 @@ template<class Tiles> void check(const char *name){
         // 4. Overlapping water in both layer orders (including tie at key.z*16+8 == 8):
         //    no swash crosses the overlap strip.
         for(const bool swapOrder:{false,true}){
-            auto r=std::make_shared<typename Tiles::Region>();
+            auto [r,tile]=makeRegion();
             // Ordinary water at u=[0..2] (wy in [0..-8.33]), overlapping water strip at u=[2..3] (wy in [-8.33..-12.5]),
             // dry beach at u=[3..8] (wy in [-12.5..-33.3]).
             auto base=makeFlatCell(1,0,0,3,8,4.f,5.f);
@@ -293,8 +299,8 @@ template<class Tiles> void check(const char *name){
                 overlap.floor[row*17+col]=5.1f;
                 if(row<8&&col<8)overlap.floor[row*17+9+col]=5.1f;
             }
-            (*r)[32*64+32][0].terrain.push_back(swapOrder?overlap:base);
-            (*r)[32*64+32][0].terrain.push_back(swapOrder?base:overlap);
+            (*tile)[0].terrain.push_back(swapOrder?overlap:base);
+            (*tile)[0].terrain.push_back(swapOrder?base:overlap);
             const auto data=Field::build(Field::keyAt("overlap",camera,typename Tiles::Window{r},{}),{false,true,true,true,true});
             const auto &rgba=data.swash;
             // Overlap strip itself is invalid, and dry beach across it receives no swash.
@@ -306,7 +312,7 @@ template<class Tiles> void check(const char *name){
 
         // 5. Sloping river: gentle stretch is valid on both sides; steep stretch is invalid on both sides.
         {
-            auto r=std::make_shared<typename Tiles::Region>();
+            auto [r,tile]=makeRegion();
             typename Tiles::Cell river{};
             river.kind=1;river.u=0;river.v=0;river.w=3;river.h=8;river.n=(3+1)*(8+1);
             river.mask=(uint64_t(1)<<24)-1;
@@ -325,7 +331,7 @@ template<class Tiles> void check(const char *name){
                     river.floor[row*17+9+col]=col<3?mid-1.f:mid+0.1f;
                 }
             }
-            (*r)[32*64+32][0].terrain.push_back(river);
+            (*tile)[0].terrain.push_back(river);
             const auto data=Field::build(Field::keyAt("river",camera,typename Tiles::Window{r},{}),{false,true,true,true,true});
             const auto &rgba=data.swash;
             // Gentle stretch (wx=-6): both wet side and dry bank are valid with matching sourceHeight.

@@ -18,6 +18,7 @@ struct ModuleClass {
     nlvk::stock_material::Source material;
     unsigned varyings=0;     // Typed vertex outputs for stock patch stages.
     unsigned diffuseMask=3;  // M2 environment coordinates never supply height.
+    bool actorMultiDraw=false;
 };
 struct PassShape {
     std::vector<VkAttachmentDescription> attachments;
@@ -176,6 +177,7 @@ struct HostTexture {VkImageView view=VK_NULL_HANDLE;bool linear=false;VkImageLay
                     bool operator==(const HostTexture& o)const{return view==o.view&&linear==o.linear&&layout==o.layout&&sampler==o.sampler;}};
 struct HostImmutableTexture {
     bool tried=false,usable=false,resident=false;
+    nlvk::RegionRetry retry;
     HostTarget image;
     std::vector<VkBufferImageCopy> copies;
     VkSampler wrap=VK_NULL_HANDLE;
@@ -257,6 +259,7 @@ struct HostFrame {
     struct ComputeSet {HostTexture t[HostTextures];VkImageView storage;VkDescriptorSet set;VkDescriptorPool pool;};
     std::vector<ComputeSet> computeSets;
     std::vector<std::shared_ptr<const nlvk::static_mirror::DeviceArena>> staticMirrorPins;
+    bool replayableLampWrites=false;
     uint64_t sunMapOwner=0;
     struct LiquidMediaUpload {
         HostImmutableTexture texture;
@@ -363,6 +366,7 @@ struct HostTimer {
 
 struct HostState {
     bool tried=false,ok=false;
+    nlvk::RegionRetry initRetry;
     VkSampler nearest=VK_NULL_HANDLE,linear=VK_NULL_HANDLE;
     VkDescriptorSetLayout setLayout=VK_NULL_HANDLE;
     VkPipelineLayout layout=VK_NULL_HANDLE;
@@ -378,7 +382,6 @@ struct HostState {
         NorthlightFogClouds::Quantiles distribution;
     } noise;
     HostImmutableTexture skyCloudAtlas;
-    nlvk::RegionRetry skyCloudAtlasRetry;
     HostImmutableTexture menuSnowArt,menuRoofArt,menuZeroMask;
     struct SkyCloudVolume {
         using Levels=std::vector<std::vector<uint8_t>>;
@@ -399,11 +402,11 @@ struct HostState {
     std::atomic<bool> magmaQueueSyncUsed{false};
     std::shared_ptr<MagmaPatterns> magmaPatterns;
     struct UnderwaterArchive {
-        bool requested=false;
-        std::future<NorthlightLiquidArchive::LiquidTiles> pending;
+        NorthlightLiquidArchive::OpenRequest opening;
         NorthlightLiquidArchive::LiquidTiles tiles;
         struct Media {
-            std::string map,pendingMap;
+            char map[sizeof(nlvk::FrameState::map)]{};
+            nlvk::RegionRetry retry;
             std::shared_ptr<const NorthlightLiquidArchive::LiquidTiles::Region> source;
             std::shared_ptr<const NorthlightLiquidArchive::LiquidMedia> ready;
             std::future<std::shared_ptr<const NorthlightLiquidArchive::LiquidMedia>> pending;

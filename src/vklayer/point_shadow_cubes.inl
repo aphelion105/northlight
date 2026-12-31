@@ -9,7 +9,31 @@
 
 constexpr VkDeviceSize PointCubeRecord=512,PointCubePixel=256;   // per face: the face matrix at +0, LocalMaterial/LocalSphere at +PointCubePixel
 
-bool pointCubesCreate(Device* dev,unsigned slots){
+// Only the cube's own objects. The host owns shader modules and the static
+// mirror layout. No commands can refer to an incomplete allocation.
+void pointCubesFree(Device* dev){
+    nlvk::PointCubeResources& c=dev->pointCubes;
+    const VkDevice vk=dev->handle;
+    if(c.pipeline)dev->DestroyPipeline(vk,c.pipeline,nullptr);
+    if(c.layout)dev->DestroyPipelineLayout(vk,c.layout,nullptr);
+    if(c.pool)dev->DestroyDescriptorPool(vk,c.pool,nullptr);
+    if(c.setLayout)dev->DestroyDescriptorSetLayout(vk,c.setLayout,nullptr);
+    if(c.sampler)dev->DestroySampler(vk,c.sampler,nullptr);
+    for(auto framebuffer:c.framebuffers)if(framebuffer)dev->DestroyFramebuffer(vk,framebuffer,nullptr);
+    if(c.pass)dev->DestroyRenderPass(vk,c.pass,nullptr);
+    for(auto view:c.faceViews)if(view)dev->DestroyImageView(vk,view,nullptr);
+    for(auto view:c.cubeViews)if(view)dev->DestroyImageView(vk,view,nullptr);
+    if(c.depthView)dev->DestroyImageView(vk,c.depthView,nullptr);
+    if(c.alphaView)dev->DestroyImageView(vk,c.alphaView,nullptr);
+    if(c.alphaUploaded)dev->DestroyEvent(vk,c.alphaUploaded,nullptr);
+    if(c.constants)dev->DestroyBuffer(vk,c.constants,nullptr);
+    for(auto image:{c.colour,c.depth,c.alpha})if(image)dev->DestroyImage(vk,image,nullptr);
+    for(auto memory:{c.colourMemory,c.depthMemory,c.alphaMemory,c.constantsMemory})if(memory)dev->FreeMemory(vk,memory,nullptr);
+    c={};
+    dev->pointCubes.geometry.reset();
+}
+
+bool pointCubesCreate(Device* dev,unsigned slots,HostCreate& make){
     using nlvk::PointShadowCubes;
     auto& c=dev->pointCubes;
     const VkDevice device=dev->handle;
@@ -17,15 +41,16 @@ bool pointCubesCreate(Device* dev,unsigned slots){
         VkImageCreateInfo ic{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
         ic.flags=flags;ic.imageType=VK_IMAGE_TYPE_2D;ic.format=format;ic.extent={size,size,1};ic.mipLevels=1;ic.arrayLayers=layers;
         ic.samples=VK_SAMPLE_COUNT_1_BIT;ic.tiling=VK_IMAGE_TILING_OPTIMAL;ic.usage=usage;ic.initialLayout=VK_IMAGE_LAYOUT_UNDEFINED;
-        if(dev->CreateImage(device,&ic,nullptr,&handle)!=VK_SUCCESS)return false;
+        if(!make(dev->CreateImage,ic,handle))return false;
         VkMemoryRequirements req{};dev->GetImageMemoryRequirements(device,handle,&req);
         VkMemoryAllocateInfo mi{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};mi.allocationSize=req.size;mi.memoryTypeIndex=deviceMemoryType(dev,req.memoryTypeBits);
-        return mi.memoryTypeIndex!=~0u&&dev->AllocateMemory(device,&mi,nullptr,&memory)==VK_SUCCESS&&dev->BindImageMemory(device,handle,memory,0)==VK_SUCCESS;
+        if(mi.memoryTypeIndex==~0u)return make.check(VK_ERROR_FEATURE_NOT_PRESENT);
+        return make(dev->AllocateMemory,mi,memory)&&make.check(dev->BindImageMemory(device,handle,memory,0));
     };
     auto view=[&](VkImageView& out,VkImage handle,VkImageViewType type,VkFormat format,VkImageAspectFlags aspect,uint32_t layer,uint32_t layers){
         VkImageViewCreateInfo vc{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
         vc.image=handle;vc.viewType=type;vc.format=format;vc.subresourceRange={aspect,0,1,layer,layers};
-        return dev->CreateImageView(device,&vc,nullptr,&out)==VK_SUCCESS;
+        return make(dev->CreateImageView,vc,out);
     };
     constexpr auto Colour=VK_FORMAT_R32_SFLOAT;
     if(!image(c.colour,c.colourMemory,Colour,PointShadowCubes::Size,slots*PointShadowCubes::Faces,VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT,
@@ -43,8 +68,7 @@ bool pointCubesCreate(Device* dev,unsigned slots){
     if(!image(c.alpha,c.alphaMemory,VK_FORMAT_R8_UNORM,1,1,0,VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT)||
        !view(c.alphaView,c.alpha,VK_IMAGE_VIEW_TYPE_2D,VK_FORMAT_R8_UNORM,VK_IMAGE_ASPECT_COLOR_BIT,0,1))return false;
     VkEventCreateInfo ev{VK_STRUCTURE_TYPE_EVENT_CREATE_INFO};
-    if(dev->CreateEvent(device,&ev,nullptr,&c.alphaUploaded)!=VK_SUCCESS)return false;
-    for(auto& event:c.facesDrawn)if(dev->CreateEvent(device,&ev,nullptr,&event)!=VK_SUCCESS)return false;
+    if(!make(dev->CreateEvent,ev,c.alphaUploaded))return false;
 
     // One subpass: the face (cleared to 1, left readable) and the shared depth (cleared, discarded).
     const VkAttachmentDescription attachments[2]={
@@ -65,12 +89,12 @@ bool pointCubesCreate(Device* dev,unsigned slots){
          writes|VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT,0}};
     VkRenderPassCreateInfo rc{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
     rc.attachmentCount=2;rc.pAttachments=attachments;rc.subpassCount=1;rc.pSubpasses=&subpass;rc.dependencyCount=2;rc.pDependencies=deps;
-    if(dev->CreateRenderPass(device,&rc,nullptr,&c.pass)!=VK_SUCCESS)return false;
+    if(!make(dev->CreateRenderPass,rc,c.pass))return false;
     for(unsigned i=0;i<slots*PointShadowCubes::Faces;++i){
         const VkImageView views[2]={c.faceViews[i],c.depthView};
         VkFramebufferCreateInfo fc{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
         fc.renderPass=c.pass;fc.attachmentCount=2;fc.pAttachments=views;fc.width=fc.height=PointShadowCubes::Size;fc.layers=1;
-        if(dev->CreateFramebuffer(device,&fc,nullptr,&c.framebuffers[i])!=VK_SUCCESS)return false;
+        if(!make(dev->CreateFramebuffer,fc,c.framebuffers[i]))return false;
     }
 
     // Set 0: LocalAlpha (s0), the caster pixel constants (binding 16) and the face matrix (vertex binding 18), the last two dynamic.
@@ -83,18 +107,19 @@ bool pointCubesCreate(Device* dev,unsigned slots){
     VkDescriptorPoolCreateInfo pc{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};pc.maxSets=1;pc.poolSizeCount=2;pc.pPoolSizes=sizes;
     VkSamplerCreateInfo sc{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
     sc.magFilter=sc.minFilter=VK_FILTER_NEAREST;sc.addressModeU=sc.addressModeV=sc.addressModeW=VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-    if(dev->CreateDescriptorSetLayout(device,&dl,nullptr,&c.setLayout)!=VK_SUCCESS||dev->CreateDescriptorPool(device,&pc,nullptr,&c.pool)!=VK_SUCCESS||
-       dev->CreateSampler(device,&sc,nullptr,&c.sampler)!=VK_SUCCESS)return false;
+    if(!make(dev->CreateDescriptorSetLayout,dl,c.setLayout)||!make(dev->CreateDescriptorPool,pc,c.pool)||
+       !make(dev->CreateSampler,sc,c.sampler))return false;
     VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};ai.descriptorPool=c.pool;ai.descriptorSetCount=1;ai.pSetLayouts=&c.setLayout;
-    if(dev->AllocateDescriptorSets(device,&ai,&c.set)!=VK_SUCCESS)return false;
+    if(!make.check(dev->AllocateDescriptorSets(device,&ai,&c.set)))return false;
 
     VkBufferCreateInfo bc{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
     bc.size=VkDeviceSize(slots)*PointShadowCubes::Faces*PointCubeRecord;bc.usage=VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT;
-    if(dev->CreateBuffer(device,&bc,nullptr,&c.constants)!=VK_SUCCESS)return false;
+    if(!make(dev->CreateBuffer,bc,c.constants))return false;
     VkMemoryRequirements req{};dev->GetBufferMemoryRequirements(device,c.constants,&req);
     VkMemoryAllocateInfo mi{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};mi.allocationSize=req.size;mi.memoryTypeIndex=deviceMemoryType(dev,req.memoryTypeBits);
-    if(mi.memoryTypeIndex==~0u||dev->AllocateMemory(device,&mi,nullptr,&c.constantsMemory)!=VK_SUCCESS||
-       dev->BindBufferMemory(device,c.constants,c.constantsMemory,0)!=VK_SUCCESS)return false;
+    if(mi.memoryTypeIndex==~0u)return make.check(VK_ERROR_FEATURE_NOT_PRESENT);
+    if(!make(dev->AllocateMemory,mi,c.constantsMemory)||
+       !make.check(dev->BindBufferMemory(device,c.constants,c.constantsMemory,0)))return false;
     const VkDescriptorImageInfo alpha{c.sampler,c.alphaView,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
     const VkDescriptorBufferInfo buffer{c.constants,0,64};
     VkWriteDescriptorSet writes2[3]{};
@@ -105,21 +130,18 @@ bool pointCubesCreate(Device* dev,unsigned slots){
     dev->UpdateDescriptorSets(device,3,writes2,0,nullptr);
 
     // Set 1 is the static mirror's caster arena (storage buffer), as in the Native atlas pass.
-    if(!staticMirrorLayout(dev))return false;
+    if(!staticMirrorLayout(dev,make))return false;
     const VkDescriptorSetLayout layouts[]={c.setLayout,dev->host.staticMirror.setLayout};
     VkPipelineLayoutCreateInfo plc{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};plc.setLayoutCount=2;plc.pSetLayouts=layouts;
-    if(dev->CreatePipelineLayout(device,&plc,nullptr,&c.layout)!=VK_SUCCESS)return false;
+    if(!make(dev->CreatePipelineLayout,plc,c.layout))return false;
 
     auto module=[&](const nlvk::WorldLightingShader& shader){
-        auto& cached=dev->host.modules[shader.code];
-        if(!cached){
-            VkShaderModuleCreateInfo ci{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};ci.codeSize=shader.bytes;ci.pCode=shader.code;
-            if(dev->CreateShaderModule(device,&ci,nullptr,&cached)!=VK_SUCCESS)cached=VK_NULL_HANDLE;
-        }
-        return cached;
+        return hostShaderModule(dev,shader.code,shader.bytes,"point shadow",&make.result);
     };
-    const VkShaderModule vs=module(nlvk::localShadowArenaVS()),fs=module(nlvk::localShadowPS());
-    if(!vs||!fs)return false;
+    const VkShaderModule vs=module(nlvk::localShadowArenaVS());
+    if(!vs)return false;
+    const VkShaderModule fs=module(nlvk::localShadowPS());
+    if(!fs)return false;
     const VkPipelineShaderStageCreateInfo stages[2]={
         {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,nullptr,0,VK_SHADER_STAGE_VERTEX_BIT,vs,"main",nullptr},
         {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,nullptr,0,VK_SHADER_STAGE_FRAGMENT_BIT,fs,"main",nullptr}};
@@ -138,22 +160,43 @@ bool pointCubesCreate(Device* dev,unsigned slots){
     VkGraphicsPipelineCreateInfo gp{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
     gp.stageCount=2;gp.pStages=stages;gp.pVertexInputState=&vi;gp.pInputAssemblyState=&ia;gp.pViewportState=&vp;gp.pRasterizationState=&rs;
     gp.pMultisampleState=&ms;gp.pDepthStencilState=&ds;gp.pColorBlendState=&cb;gp.pDynamicState=&dy;gp.layout=c.layout;gp.renderPass=c.pass;
-    if(dev->createNorthlightPipeline(gp,&c.pipeline)!=VK_SUCCESS)return false;
+    VkPipeline pipeline{};
+    if(!make.check(dev->createNorthlightPipeline(gp,&pipeline)))return false;
+    if(!pipeline)return make.check(VK_ERROR_INITIALIZATION_FAILED);
+    c.pipeline=pipeline;
 
     c.slots=slots;
     return true;
 }
 
-// Under hostLock. False: point shadows are unavailable on this device (logged once).
+// Under hostLock. Unsupported formats are permanent. Back off after failed
+// allocations so a memory shortage cannot rebuild hundreds of views per frame.
 bool pointCubesEnsure(Device* dev,unsigned slots){
     auto& c=dev->pointCubes;
-    if(c.tried)return c.ok;
-    c.tried=true;
-    c.ok=slots&&slots<=nlvk::PointShadowCubes::MaxSlots&&dev->staticSunFormat&&dev->depth32Format&&hostInit(dev)&&pointCubesCreate(dev,slots);
-    c.geometry=std::make_shared<nlvk::PointCasterGeometry>();
-    if(!c.ok)logf("POINTSHADOW unavailable: cube image, render pass or pipeline could not be created (slots=%u)",slots);
-    else logf("POINTSHADOW cubes ready slots=%u size=%u",slots,nlvk::PointShadowCubes::Size);
-    return c.ok;
+    if(c.slots)return true;
+    if(c.unsupported||!slots||slots>nlvk::PointShadowCubes::MaxSlots)return false;
+    if(!dev->staticSunFormat||!dev->depth32Format){
+        c.unsupported=true;
+        logf("POINTSHADOW unavailable: unsupported colour or depth format");
+        return false;
+    }
+    if(c.retry.waiting(GetTickCount64())||!hostInit(dev))return false;
+    HostCreate make{dev->handle};
+    try{
+        if(pointCubesCreate(dev,slots,make)){
+            c.geometry=std::make_shared<nlvk::PointCasterGeometry>();
+        }
+    }catch(const std::bad_alloc&){make.result=VK_ERROR_OUT_OF_HOST_MEMORY;}
+    if(c.geometry){
+        c.retry={};
+        logf("POINTSHADOW cubes ready slots=%u size=%u",slots,nlvk::PointShadowCubes::Size);
+        return true;
+    }
+    pointCubesFree(dev);
+    c.unsupported=!hostAllocationFailed(make.result)&&make.result!=VK_PIPELINE_COMPILE_REQUIRED&&make.result!=VK_ERROR_TOO_MANY_OBJECTS;
+    if(!c.retry.delay||c.unsupported)logf("POINTSHADOW unavailable: cube creation failed (slots=%u r=%d retry=%d)",slots,int(make.result),int(!c.unsupported));
+    if(!c.unsupported)c.retry.fail(GetTickCount64());
+    return false;
 }
 
 struct PointCubeWork {
@@ -226,19 +269,43 @@ unsigned drawPointShadows(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
     const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Lights);
     using nlvk::PointShadowCubes;
     const nlvk::PacingScope shadowTime(framePacing,nlvk::FramePacing::PointShadowCpu);
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+    // The offscreen fixture has no Present or settings service.
+    auto config=settings.lights;
+    if(const char* inner=getenv("NORTHLIGHT_TEST_LAMP_INNER_CM"))config.attachedInner=unsigned(std::atoi(inner));
+#else
     const auto& config=settings.lights;
+#endif
     if(!config.pointShadows||!config.shadowLimit||!lamps.count||!lighting.normals||!lighting.baseline||!lighting.zero)return 0;
     auto& c=dev->pointCubes;
+    std::unique_lock<std::mutex> recordingGuard(c.recordingLock,std::try_to_lock);
+    if(!recordingGuard)return 0;
+    auto* recording=temporalRecording(dev,cb,frame,state.serial);
     {
         std::lock_guard<std::mutex> guard(hostLock);
-        if(!pointCubesEnsure(dev,config.shadowLimit))return 0;
-    }
-    if(!c.ok)return 0;
-    for(unsigned i=0;i<c.facesDrawn.size();++i)
-        if(c.keptFaces.recordings[i].waiting&&dev->GetEventStatus(dev->handle,c.facesDrawn[i])==VK_EVENT_SET){
-            dev->ResetEvent(dev->handle,c.facesDrawn[i]);
-            c.keptFaces.executed(i);
+        // A reusable primary can draw a self-contained cube on a single queue.
+        // It must never overwrite a different primary's provisional images.
+        const auto& history=dev->host.temporal;
+        if(!recording&&(!history.supported||history.multipleQueues||history.owner.load()||history.submitting.load()))return 0;
+        // A light-only frame needs no cube array. Preserve catalogue
+        // prefetch and let an existing pool run its normal retirement path.
+        if(!c.slots&&std::none_of(lamps.sources.begin(),lamps.sources.begin()+lamps.count,NorthlightPointShadow::eligible)){
+            const auto& region=dev->catalogueLamps.resident;
+            if(region.map!=state.map||std::none_of(region.lights.begin(),region.lights.end(),NorthlightPointShadow::eligible))return 0;
         }
+        if(!pointCubesEnsure(dev,config.shadowLimit))return 0;
+        if(c.replayable)c.replayable=std::any_of(dev->host.frames.begin(),dev->host.frames.end(),
+            [](const auto& entry){return entry.second.replayableLampWrites;});
+    }
+    // Until every reusable writer is reset, an old draw could be resubmitted
+    // between any two refreshes. Neither read nor publish cached faces then.
+    uint64_t uncached=0;
+    const bool reuse=recording&&!c.replayable;
+    c.keptFaces.begin(reuse?recording->lampRevision:uncached,[&](size_t index){
+        auto& slot=c.perSlot[index];
+        slot.schedule.invalidate();slot.cycle.reset();slot.heldLastTime=false;
+        if(index<c.actorsDrawn.size())c.actorsDrawn[index]=false;
+    });
     const uint32_t now=uint32_t(fixtureClockMs());
     const auto view=catalogueLampView(state,frame.world.key.w,frame.world.key.h);
     if(c.trackerMap!=state.map){
@@ -279,12 +346,16 @@ unsigned drawPointShadows(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
         if(!ready){framePacing.count(Pacing::SlotsWithoutCasters);slot.schedule.invalidate();c.tracker.defer(slotIndex);continue;}
         const bool sameLight=NorthlightPointShadow::sameCube(slot.schedule.light,light);
         const bool sameCasters=slot.scheduledCasters.lock()==casters;
-        // A new crop, source or transmission geometry needs six fresh faces.
-        // Never defer an old shadow or mix a cycle across two caster sets.
-        const bool changed=!NorthlightPointShadow::matchingFaces(sameLight,sameCasters?63u:0u,63,63);
+        const float inner=NorthlightPointShadow::attachedInner(light,config.attachedInner);
+        const float innerSquared=inner>0&&inner<light.attenuationEnd?inner*inner:0.f;
+        // The exclusion radius can change without moving the light or
+        // replacing its crop. Test it before deadlines and partial cycles.
+        const bool changed=!reuse||slot.innerSquared!=innerSquared||
+            !NorthlightPointShadow::matchingFaces(sameLight,sameCasters?63u:0u,63,63);
         if(changed){
             slot.schedule.invalidate();slot.cycle.reset();slot.heldLastTime=false;
-            slot.scheduledCasters=casters;
+            slot.scheduledCasters=casters;slot.innerSquared=innerSquared;
+            c.keptFaces.forget(slotIndex,63);
         }
         if(!slot.schedule.due(now,light,generation,0,false,config.refreshMs)){framePacing.count(Pacing::SlotsNotDue);slot.heldLastTime=false;continue;}
         if(slot.schedule.usable&&slot.schedule.complete){
@@ -298,21 +369,18 @@ unsigned drawPointShadows(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
             if(NorthlightPointShadow::holdDecision(input,budget).hold){framePacing.count(Pacing::SlotsHeld);slot.heldLastTime=true;continue;}
         }
         slot.heldLastTime=false;
-        const bool fresh=changed||!slot.schedule.usable;
+        c.keptFaces.refresh(slotIndex);
         // No cold limit here: a skipped cube leaves its lamp unshadowed, and turning the camera brings in many at once.
         const unsigned weights[6]={};
         const auto choice=NorthlightPointShadow::chooseFaces(slot.schedule,slot.cycle,config.facesPerFrame,weights,changed,casters!=nullptr,now,generation);
         framePacing.count(Pacing::FacesNotScheduled,PointShadowCubes::Faces-nlvk::lamp_actors::faceCount(choice.faces));
         PointCubeWork item{slotIndex,choice.faces,choice.faces,casters,light};
-        const float inner=NorthlightPointShadow::attachedInner(light,config.attachedInner);
         item.sphere[0]=light.attenuationEnd*light.attenuationEnd;item.sphere[1]=1.f/PointShadowCubes::Size;
-        item.sphere[2]=inner>0&&inner<light.attenuationEnd?inner*inner:0.f;item.sphere[3]=NorthlightPointShadow::cubeDepthScale(light.attenuationEnd);
-        if(fresh||!std::equal(slot.sphere.begin(),slot.sphere.end(),item.sphere))c.keptFaces.forget(slotIndex,63);
-        std::copy_n(item.sphere,4,slot.sphere.begin());
+        item.sphere[2]=innerSquared;item.sphere[3]=NorthlightPointShadow::cubeDepthScale(light.attenuationEnd);
         item.redraw&=~unsigned(c.keptFaces.kept[slotIndex]);
         work.push_back(std::move(item));
         const bool finished=choice.cycling?slot.cycle.advance():true;
-        if(finished)slot.schedule.commit(now,light,generation);
+        if(finished)slot.schedule.commit(choice.cycling?slot.cycle.startedAt:now,light,generation);
     }
     loadLampCastersAhead(dev,state,float(config.shadowDistance),config.casterWorkers);
     ++c.frame;
@@ -357,7 +425,6 @@ unsigned drawPointShadows(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
             clears[1].depthStencil={1.f,0};
             const VkViewport viewport{0,float(PointShadowCubes::Size),float(PointShadowCubes::Size),-float(PointShadowCubes::Size),0,1};   // D3D9's y-up clip space
             const VkRect2D bounds{{0,0},{PointShadowCubes::Size,PointShadowCubes::Size}};
-            const unsigned recording=c.keptFaces.begin();
             for(const auto& item:work){
                 for(unsigned face=0;face<PointShadowCubes::Faces;++face){
                     if(!(item.redraw&(1u<<face)))continue;
@@ -378,10 +445,10 @@ unsigned drawPointShadows(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
                 if(!item.redraw)continue;
                 c.keptFaces.drew(item.slot,item.redraw);
                 std::lock_guard<std::mutex> guard(hostLock);
+                if(!recording)c.replayable=frame.replayableLampWrites=true;
                 auto& pins=frame.staticMirrorPins;
                 if(std::find(pins.begin(),pins.end(),item.casters)==pins.end())pins.push_back(item.casters);
             }
-            dev->CmdSetEvent(cb,c.facesDrawn[recording],VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
         }
         framePacing.count(Pacing::SlotsRecorded,unsigned(work.size()));
         framePacing.count(Pacing::FacesRecorded,faces);

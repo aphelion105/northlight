@@ -649,6 +649,18 @@ struct PointTerrainCoverageTest {
      due(exhausted);assert(w.pointSlot().budgetHeld&&!w.pointDraws&&image()==actorImage);
      assert(w.pointSlot().cubeOrigin()[0]==originalLight.position[0]&&w.pointSlot().selected.position[0]==light.position[0]);
      due(exhausted);assert(!w.pointSlot().budgetHeld&&w.pointDraws&&w.pointSlot().cubeOrigin()[0]==light.position[0]);
+     // Distinguish an exhausted grace interval from a large move. Both must
+     // render immediately, but only one has an incompatible light transform.
+     const bool stagger=w.staggerColdCaptures;const auto cpuMs=w.quality.shadowRefreshCpuMs;
+     w.setStaggerColdCaptures(true);w.quality.shadowRefreshCpuMs=3;
+     light.position[1]+=.01f;due(exhausted,80);
+     std::printf("POINT_GRACE_CHECK motion=%s draws=%u\n",w.pointRefreshReason,w.pointDraws);
+     std::fflush(stdout);
+     assert(w.pointDraws&&!std::strcmp(w.pointRefreshReason,"motion-age-limit"));
+     light.position[1]+=.5f;due(exhausted,80);
+     assert(w.pointDraws&&!std::strcmp(w.pointRefreshReason,"light-change"));
+     light.position[1]=originalLight.position[1];due(exhausted,80);
+     w.setStaggerColdCaptures(stagger);w.quality.shadowRefreshCpuMs=cpuMs;
      const auto scissor=w.localScissorView;
      const float distantView[]={1,0,0,0,0,1,0,0,0,0,1,0,0,0,-100,1},projection[]={1,1,1};
      w.localScissorView=NorthlightLocalLightScissor::view(distantView,projection,.1f,.1f,3840,2160);
@@ -905,6 +917,24 @@ struct PointTerrainCoverageTest {
      // Keep the current frame to distinguish trimming from frame invalidation.
      assert(w.pointRigidClusters.begin(1));
      w.setMemoryPressure(false,false);
+     if(wing){
+      // The material box excludes this entire building. No source scan or
+      // world boxes are needed, even if the mesh is new to the cache.
+      w.pointRigidClusters.release();
+      basis[12]=1400.f;
+      w.replayBoundsBegin();w.pointCalculateReplayBounds();
+      assert(w.pointBoundsValid==1&&render()==empty&&!w.pointWork.replay);
+      std::printf("POINT_RIGID_REMOTE scanned=%zu\n",w.pointRigidClusters.scannedIndices());
+      std::fflush(stdout);
+      assert(!w.pointRigidClusters.scannedIndices());
+      basis[12]=0;
+      w.replayBoundsBegin();w.pointCalculateReplayBounds();
+      assert(render()==empty&&!w.pointWork.replay);
+      assert(w.pointRigidClusters.scannedIndices()==wallIndices.size());
+      assert(render()==empty&&!w.pointWork.replay);
+      assert(w.pointRigidClusters.scannedIndices()==wallIndices.size());
+      std::puts("POINT_RIGID_DEMAND_PASS remote=0 nearby=1 faces=6 exact=1");
+     }
     }
    }
    capture.replacement->Release();w.captureShaders.erase(w.replays[0]->originalShader);
@@ -1068,18 +1098,42 @@ struct PointTerrainCoverageTest {
       for(unsigned i=1;i<=(frame-1)*8;++i)assert(pair(6*i));
       for(unsigned i=0;i<8;++i)assert(pair(6*((frame-1)*8+i+1)));
      }
-     for(unsigned frame=warm+1;frame<=warm+2;++frame){
-      cache.begin(frame);
-      assert(render(false)==expected);
-      for(unsigned i=0;i<64;++i)assert(!pair(0));
-     }
-     cache.begin(warm+3);
-     for(unsigned i=0;i<64;++i)pair(0);
-     assert(cache.builds==1&&render()==expected);
-     cache.begin(warm+4);
-     assert(render()==expected&&!cache.builds&&!cache.uploaded());
-     cache.clear();
+     const auto prove=[&](unsigned last){
+      for(unsigned frame=last+1;frame<=last+2;++frame){
+       cache.begin(frame);
+       assert(render(false)==expected);
+       for(unsigned i=0;i<64;++i)assert(!pair(0));
+      }
+      cache.begin(last+3);
+      for(unsigned i=0;i<64;++i)pair(0);
+      assert(cache.builds==1&&render()==expected);
+      cache.begin(last+4);
+      assert(render()==expected&&!cache.builds&&!cache.uploaded());
+      cache.clear();
+     };
+     prove(warm);
      std::puts("POINT_INDEX_PRESSURE_PASS fallback=exact promoted=exact warm=exact faces=6");
+     // Leave four free bytes, with table slots still available.
+     using Mesh=NorthlightDrawSnapshot::Mesh;
+     const auto mesh=[](unsigned count){
+      auto source=std::make_shared<Mesh>();
+      source->vertexCount=3;source->indexed=true;source->primitiveCount=count/3;
+      source->indices.resize(count);
+      for(unsigned i=0;i<count;++i)source->indices[i]=i%3;
+      return std::shared_ptr<const Mesh>(source);
+     };
+     const auto large=mesh(8190),tail=mesh(255);
+     const auto seed=[&](const std::shared_ptr<const Mesh>& m,unsigned i){
+      assert(cache.get(d,m,6*i,m,6*i+3,[](size_t){return true;}));
+     };
+     for(unsigned frame=1;frame<=16;++frame){
+      cache.begin(frame);
+      for(unsigned i=0;i<8;++i)seed(large,(frame-1)*8+i);
+     }
+     cache.begin(17);seed(tail,128);
+     assert(cache.bytes()==4*1024*1024-4);
+     prove(17);
+     std::puts("POINT_INDEX_BYTES_PASS fallback=exact promoted=exact warm=exact faces=6");
     }
     std::printf("POINT_MERGED_SKIN_GPU_PASS gap=%u fullBytes=%llu compactBytes=%llu exactFaces=6\n",gap,(unsigned long long)fullBytes,(unsigned long long)compactBytes);
    }

@@ -41,14 +41,26 @@ assert not (a.reference_point_from and a.benchmark_preparation_from)
 if a.benchmark_preparation_from:
  overlay=out/'preparation-reference';overlay.mkdir()
  before=subprocess.check_output(['git','show',a.benchmark_preparation_from+':src/world/world_point_rendering.inl'],cwd=fp.REPO).decode()
- first=before.index('    void renderPointShadows(');last=before.index('    bool pointSoftShaders()' if '    bool pointSoftShaders()' in before else '    bool renderPointLighting(',first)
+ first=before.index('    void renderPointShadows(')
+ last=before.index('\n    }\n',first)+len('\n    }\n')
  method=before[first:last].replace('void renderPointShadows(', 'void renderPointShadowsReference(',1)
  method=re.sub(r'\b(?:'+'|'.join(target_members)+r')\b',lambda match:target_members[match[0]],method)
+ if '&emptyAuxiliaryTargets' in method:
+  # Adapt the old arguments without sharing a resource check across lamps in the control.
+  args='&emptyAuxiliaryTargets'
+  init='PointSelectionResources prior;'
+  if args+',replacements' in method:
+   args+=',replacements'
+   init+='prior.replacements=replacements;'
+  method=method.replace('unsigned emptyAuxiliaryTargets=0;',init).replace(args,'&prior')
+  method=method.replace('if(!rendered)emptyAuxiliaryTargets=0;',
+                        'prior.shared=PointSelectionResources::Unchecked;\n            if(!rendered)prior.emptyAuxiliaryTargets=0;')
+  assert 'emptyAuxiliaryTargets' not in method.replace('prior.emptyAuxiliaryTargets','')
  point=fp.src('world_point_rendering.inl').read_text();marker='    bool renderPointLighting('
  assert point.count(marker)==1
  for name,data in [('world_renderer.h',fp.src('world_renderer.h').read_text()),('world_point_rendering.inl',point.replace(marker,method+marker))]:
   target=overlay/name;target.write_text(data,encoding='utf-8',newline='\n');inputs[str(target)]=sha(target)
- reference=['-I',overlay,'-DNORTHLIGHT_POINT_PREPARATION_REFERENCE=1']
+ reference+=['-I',overlay,'-DNORTHLIGHT_POINT_PREPARATION_REFERENCE=1']
 if a.reference_point_from:
  overlay=out/'reference';overlay.mkdir()
  for name,path in [('world_renderer.h','src/world/world_renderer.h'),('world_point_rendering.inl','src/world/world_point_rendering.inl')]:
@@ -88,12 +100,13 @@ for i,backend in enumerate(backends):
  assert 'POINT_WHITE_CUBE_GPU_PASS ' in text
  if not a.reference_point_from:
   assert 'SHADOW_REFRESH_GPU_PASS ' in text and 'POINT_MOVING_ADAPTIVE_GPU_PASS ' in text
- if '-DNORTHLIGHT_POINT_OVERLAP_TEST=1' in reference:
   assert text.count('POINT_MERGED_SKIN_GPU_PASS ')==2
   assert 'POINT_INDEX_PRESSURE_PASS fallback=exact promoted=exact warm=exact faces=6' in text
+  assert 'POINT_INDEX_BYTES_PASS fallback=exact promoted=exact warm=exact faces=6' in text
   assert 'POINT_RIGID_SHADOW_PASS poses=4 faces=6 exact=1 distantDraws=0' in text
   assert 'POINT_RIGID_CLUSTERS_PASS poses=4 faces=6 exact=1 emptyDraws=0' in text
   assert 'POINT_RIGID_ORDER_PASS poses=4 faces=6 exact=1 emptyDraws=0' in text
+  assert 'POINT_RIGID_DEMAND_PASS remote=0 nearby=1 faces=6 exact=1' in text
   assert 'POINT_WEIGHTED_SHADOW_PASS poses=4 faces=6 exact=1 distantDraws=0' in text
  assert text.count('POINT_DIRECT_GPU_PASS ')==10
  assert 'POINT_RECYCLE_GPU_PASS ' in text
@@ -119,11 +132,10 @@ for i,backend in enumerate(backends):
    for cached in (0,1):
     values=[float(r['cpuMs']) for r in rows if int(r['cached'])==cached];assert len(values)==6
     empty_terrain.append({'cached':bool(cached),'cpu_ms':statistics.median(values),'lights':14,'batches':12854})
-   if not a.benchmark_preparation_from:
-    rows=[dict(re.findall(r'(\w+)=([^ ]+)',line)) for line in text.splitlines() if line.startswith('POINT_SPARSE_TERRAIN_TIMING ') and 'warm=0 ' in line]
-    for compact in (0,1):
-     values=[float(r['cpuMs']) for r in rows if int(r['compact'])==compact];assert len(values)==6
-     sparse_terrain.append({'compact':bool(compact),'cpu_ms':statistics.median(values),'lights':14,'batches':12854})
+   rows=[dict(re.findall(r'(\w+)=([^ ]+)',line)) for line in text.splitlines() if line.startswith('POINT_SPARSE_TERRAIN_TIMING ') and 'warm=0 ' in line]
+   for compact in (0,1):
+    values=[float(r['cpuMs']) for r in rows if int(r['compact'])==compact];assert len(values)==6
+    sparse_terrain.append({'compact':bool(compact),'cpu_ms':statistics.median(values),'lights':14,'batches':12854})
  terrain=[]
  if not a.reference_point_from or 'geometryOnlyFaces' in point:
   assert 'POINT_TERRAIN_REUSE_PASS ' in text and 'POINT_TERRAIN_ACTORS_PASS ' in text

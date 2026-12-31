@@ -7,9 +7,24 @@
 #include <cstring>
 #include <initializer_list>
 #include <list>
+#include <memory>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
+#include "weather_texture_data.h"
+
+bool failCache=false;
+template<class T> struct CacheAllocator : std::allocator<T> {
+    template<class U> struct rebind {using other=CacheAllocator<U>;};
+    CacheAllocator()=default;
+    template<class U> CacheAllocator(const CacheAllocator<U>&){}
+    T* allocate(size_t n){
+        if(failCache)throw std::bad_alloc();
+        return std::allocator<T>::allocate(n);
+    }
+};
+template<class T> using CacheVector=std::vector<T,CacheAllocator<T>>;
+template<class K,class V> using CacheMap=std::unordered_map<K,V,std::hash<K>,std::equal_to<K>,CacheAllocator<std::pair<const K,V>>>;
 #include "color_outputs_state.inc"
 
 struct Device {
@@ -23,12 +38,15 @@ struct Device {
         std::vector<VkAttachmentDescription> images;
     };
     std::vector<Pass> passes;
-    unsigned pipelines=0,framebuffers=0,modules=1;
+    unsigned pipelines=0,framebuffers=0,modules=1,sets=0,writes=0;
+    VkPhysicalDeviceMemoryProperties memory{};
+    std::vector<unsigned char> upload;
 
     uint64_t serial=100;
     std::unordered_set<uint64_t> live;
     unsigned views=0,buffers=0,images=0;
-    enum Failure {None,Buffer,Image,Memory,View,Stencil,BindBuffer,BindImage,RenderPass,Pipeline} failure=None;
+    VkColorComponentFlags expectedMask=7;
+    enum Failure {None,Buffer,Image,Memory,View,Stencil,BindBuffer,BindImage,RenderPass,Pipeline,Unsupported,Map} failure=None;
     VkResult create(uint64_t* out,Failure step){
         if(failure==step){
             *out=UINT64_MAX; // The output handle is undefined on failure and must never reach destruction.
@@ -58,6 +76,16 @@ struct Device {
     void DestroyImage(VkDevice,VkImage image,const VkAllocationCallbacks*){release(image);}
     void DestroyBuffer(VkDevice,VkBuffer buffer,const VkAllocationCallbacks*){release(buffer);}
     void FreeMemory(VkDevice,VkDeviceMemory memory,const VkAllocationCallbacks*){release(memory);}
+    VkResult MapMemory(VkDevice,VkDeviceMemory handle,VkDeviceSize,VkDeviceSize,VkMemoryMapFlags,void** data){
+        assert(live.count(handle));
+        if(failure==Map)return VK_ERROR_MEMORY_MAP_FAILED;
+        using namespace NorthlightWeatherArt;
+        upload.resize(kFrostWidth*kFrostHeight+kNoiseWidth*kNoiseHeight+kSnowWidth*kSnowHeight);
+        *data=upload.data();
+        return VK_SUCCESS;
+    }
+    void UnmapMemory(VkDevice,VkDeviceMemory handle){assert(live.count(handle));}
+    void UpdateDescriptorSets(VkDevice,uint32_t,const VkWriteDescriptorSet*,uint32_t,const VkCopyDescriptorSet*){++writes;}
 
     VkResult CreateRenderPass(VkDevice,const VkRenderPassCreateInfo* info,const VkAllocationCallbacks*,VkRenderPass* out){
         assert(info->subpassCount==1);
@@ -88,9 +116,10 @@ struct Device {
         const auto& blend=*info.pColorBlendState;
         const auto& slots=passes.at(info.renderPass-1).slots;
         if(failure==Pipeline){*out=UINT64_MAX;return VK_ERROR_OUT_OF_DEVICE_MEMORY;}
+        if(failure==Unsupported){*out=UINT64_MAX;return VK_ERROR_FEATURE_NOT_PRESENT;}
         assert(blend.attachmentCount==slots.size());
         if(slots.empty())assert(info.pDepthStencilState->depthWriteEnable&&info.pDepthStencilState->depthCompareOp==VK_COMPARE_OP_ALWAYS);
-        else assert(blend.pAttachments[0].colorWriteMask==7);
+        else assert(blend.pAttachments[0].colorWriteMask==expectedMask);
         for(unsigned i=1;i<blend.attachmentCount;++i){
             if(!independentBlend)
                 assert(!std::memcmp(blend.pAttachments,blend.pAttachments+i,sizeof(*blend.pAttachments)));
@@ -108,9 +137,112 @@ unsigned long long worldFrame(){return epoch;}
 unsigned long long hid(uint64_t handle){return handle;}
 uint32_t deviceMemoryType(Device*,uint32_t){return 0;}
 bool hostInit(Device*){return true;}
-VkDescriptorSet hostSet(Device*,HostFrame&,const HostTexture (&)[HostTextures],bool){return 1;}
+VkDescriptorSet hostAllocateSet(Device* dev,VkDescriptorSetLayout,VkDescriptorPool& owner){owner=7;return ++dev->sets;}
 constexpr uint32_t depth_restore_frag_spv[]={1};
 #include "color_outputs_host.inc"
+
+void weatherRecovery(){
+    Device dev;
+    auto& host=dev.host;
+    assert(!hostWeatherArt(&dev)&&dev.live.empty()); // No suitable memory type.
+    dev.memory.memoryTypeCount=1;
+    dev.memory.memoryTypes[0].propertyFlags=VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+    for(auto failure:{Device::Buffer,Device::Memory,Device::BindBuffer,Device::Map}){
+        dev.failure=failure;
+        assert(!hostWeatherArt(&dev)&&!host.weatherArt&&!host.weatherArtMemory&&dev.live.empty());
+    }
+    dev.failure=Device::None;
+    assert(hostWeatherArt(&dev)&&hostWeatherArt(&dev)&&dev.buffers==6&&dev.live.size()==2);
+    using namespace NorthlightWeatherArt;
+    const auto* data=dev.upload.data();
+    constexpr size_t ice=kFrostWidth*kFrostHeight,noise=kNoiseWidth*kNoiseHeight,snow=kSnowWidth*kSnowHeight;
+    assert(!std::memcmp(data,kFrostTexels,ice));
+    assert(!std::memcmp(data+ice,kNoiseTexels,noise));
+    assert(!std::memcmp(data+ice+noise,kSnowTexels,snow));
+    dev.DestroyBuffer(dev.handle,host.weatherArt,nullptr);
+    dev.FreeMemory(dev.handle,host.weatherArtMemory,nullptr);
+    assert(dev.live.empty());
+}
+
+bool cacheRecovery(){
+    Device dev;
+    HostFrame frame;
+    HostTexture inputs[HostTextures]{};
+    constexpr VkFormat color=VK_FORMAT_R8G8B8A8_UNORM;
+    constexpr VkFormat formats[3]={color,color,VK_FORMAT_UNDEFINED};
+    constexpr auto layout=VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    constexpr auto load=VK_ATTACHMENT_LOAD_OP_LOAD;
+    constexpr uint32_t shader=3;
+    HostPass p;
+    p.code=&shader;p.bytes=sizeof shader;p.blend.colorWriteMask=7;
+    bool ok=true;
+    const auto fail=[&](auto request,const char* name){
+        failCache=true;
+        try{assert(!request());}
+        catch(const std::bad_alloc&){std::fprintf(stderr,"Cache allocation escaped: %s\n",name);ok=false;}
+        failCache=false;
+    };
+    const auto single=[&]{return hostRenderPass(&dev,color,load,layout,layout);};
+    const auto stencil=[&]{return hostRenderPassStencil(&dev,color,VK_FORMAT_D32_SFLOAT_S8_UINT,layout);};
+    const auto multi=[&]{return hostRenderPassMulti(&dev,formats,2,load,layout);};
+    const auto module=[&]{return hostShaderModule(&dev,p.code,p.bytes,"test");};
+    const auto graphics=[&]{return hostSet(&dev,frame,inputs,false);};
+    const auto compute=[&]{return hostComputeSet(&dev,frame,inputs,9);};
+    fail(single,"colour");fail(stencil,"stencil");fail(multi,"multi");
+    fail(module,"module");fail(graphics,"descriptor");fail(compute,"compute descriptor");
+    const bool untouched=dev.passes.empty()&&dev.modules==1&&!dev.sets&&!dev.writes;
+    const auto pass=single();
+    assert(pass&&stencil()&&multi()&&module());
+    const auto pipeline=[&]{return hostPipeline(&dev,p,pass,color);};
+    fail(pipeline,"pipeline");
+    if(!ok||!untouched||dev.pipelines){
+        std::fprintf(stderr,"Untracked passes=%zu pipelines=%u sets=%u writes=%u\n",
+                     dev.passes.size()-3,dev.pipelines,dev.sets,dev.writes);
+        return false;
+    }
+    assert(pipeline()&&graphics()&&compute());
+    // Growth may fail without losing the entries used by earlier draws.
+    failCache=true;
+    assert(!hostRenderPass(&dev,color,VK_ATTACHMENT_LOAD_OP_CLEAR,layout,layout));
+    inputs[0].view=8;
+    assert(!graphics()&&!compute());
+    inputs[0].view=0;
+    assert(single()==pass&&stencil()&&multi()&&module()&&pipeline()&&graphics()&&compute());
+    failCache=false;
+    return dev.passes.size()==3&&dev.modules==2&&dev.pipelines==1&&dev.sets==2&&dev.writes==2;
+}
+
+void privateLayoutRecovery(){
+    Device dev;
+    dev.expectedMask=VK_COLOR_COMPONENT_R_BIT;
+    constexpr auto format=VK_FORMAT_R32_SFLOAT;
+    constexpr auto layout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    constexpr uint32_t shader=3;
+    HostPass p;
+    p.code=&shader;p.bytes=sizeof shader;p.blend.colorWriteMask=1;p.extraLayout=123;
+    VkResult failure=VK_SUCCESS;
+    const auto request=[&]{return hostRenderPass(&dev,format,VK_ATTACHMENT_LOAD_OP_LOAD,layout,layout,&failure);};
+    failCache=true;
+    assert(!request()&&failure==VK_ERROR_OUT_OF_HOST_MEMORY);
+    failCache=false;
+    dev.failure=Device::RenderPass;
+    failure=VK_SUCCESS;
+    assert(!request()&&failure==VK_ERROR_OUT_OF_HOST_MEMORY);
+    dev.failure=Device::None;
+    const auto pass=request();
+    assert(pass&&dev.host.passes.size()==1);
+    const auto pipeline=[&]{return hostPipeline(&dev,p,pass,format,&failure);};
+    dev.failure=Device::Pipeline;
+    assert(!pipeline()&&failure==VK_ERROR_OUT_OF_DEVICE_MEMORY);
+    dev.failure=Device::Unsupported;
+    assert(!pipeline()&&failure==VK_ERROR_FEATURE_NOT_PRESENT);
+    assert(dev.host.pipelines.empty());
+    // The failed caller released its layout. The driver can recycle its
+    // handle for the next layout, whose pipeline must still be creatable.
+    dev.failure=Device::None;
+    const auto result=pipeline();
+    assert(result&&result==pipeline()&&dev.pipelines==1);
+}
 
 void shorelineRecovery(){
     Device dev;
@@ -224,6 +356,9 @@ void failedOutputs(){
 }
 
 int main(){
+    weatherRecovery();
+    if(!cacheRecovery())return 1;
+    privateLayoutRecovery();
     shorelineRecovery();
     Device dev;
     HostFrame frame;

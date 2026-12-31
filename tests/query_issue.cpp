@@ -29,6 +29,7 @@ void pump(){
 }
 struct NativeQuery:IDirect3DQuery9 {
     std::atomic<DWORD> fail{0};
+    std::atomic<unsigned> malformed{0};
     bool pending=false,paired=true,brokenBegin=false,stale=false;
     unsigned staleReads=0;
     DWORD payload=0;
@@ -47,13 +48,57 @@ struct NativeQuery:IDirect3DQuery9 {
         return D3D_OK;
     }
     HRESULT GetData(void* data,DWORD size,DWORD flags)override{
+        const bool invalid=flags>D3::kGetDataFlush||(size&&(!data||size!=sizeof payload));
+        if(invalid)++malformed;
         if(stale)++staleReads; // The failed Issue left the previous answer intact.
         if(pending&&!stale)return S_FALSE;
-        if(flags>D3::kGetDataFlush||(size&&(!data||size!=sizeof payload)))return D3DERR_INVALIDCALL;
+        if(invalid)return D3DERR_INVALIDCALL;
         if(size)std::memcpy(data,&payload,sizeof payload);
         return D3D_OK;
     }
 };
+
+bool eventPaths(){
+    auto core=std::make_unique<StreamCore>();
+    auto replay=std::make_unique<Replayer>(*core);
+    StreamQuery q(core.get(),D3::kQEvent);
+    NativeQuery native;
+    core->reg.bindInner(&q,&native);
+    native.pending=true;
+    assert(replay->start());
+    auto& stats=core->q.stats;
+    DWORD data=99;
+    assert(q.GetData(nullptr,0,D3::kGetDataFlush)==S_FALSE&&!get(stats.eventWaitTrips));
+    assert(q.Issue(D3::kIssueEnd)==D3D_OK);
+    assert(q.GetData(nullptr,0,0)==S_FALSE);
+    assert(q.Issue(D3::kIssueEnd)==D3D_OK);
+    assert(q.GetData(&data,4,0)==S_FALSE&&data==99&&get(stats.eventPending)==2);
+    // A native driver can report pending before checking the buffer. Forward
+    // malformed requests once with the original flags, never run the wait loop.
+    assert(q.GetData(&data,3,D3::kGetDataFlush)==S_FALSE);
+    assert(q.GetData(nullptr,4,D3::kGetDataFlush)==S_FALSE);
+    assert(q.GetData(&data,4,2)==S_FALSE&&data==99);
+    const unsigned malformed=native.malformed.load();
+    const auto trips=get(stats.eventWaitTrips);
+    assert(q.GetData(&data,0,D3::kGetDataFlush)==S_FALSE&&data==99);
+    assert(get(stats.eventWaitTrips)==trips+1&&get(stats.eventPollCalls)>0);
+    assert(runTask(*core,[&](StreamCore&){native.pending=false;ReplayUploadTestAccess::poll(*replay);}));
+    const auto local=get(stats.eventLocal);
+    for(DWORD flags:{DWORD(0),DWORD(D3::kGetDataFlush)}){
+        data=99;
+        assert(q.GetData(nullptr,0,flags)==D3D_OK);
+        assert(q.GetData(&data,0,flags)==D3D_OK&&data==99);
+        assert(q.GetData(&data,4,flags)==D3D_OK&&data==2);
+    }
+    assert(get(stats.eventLocal)==local+6);
+    assert(q.GetData(&data,3,D3::kGetDataFlush)==D3DERR_INVALIDCALL);
+    assert(q.GetData(nullptr,4,D3::kGetDataFlush)==D3DERR_INVALIDCALL);
+    assert(q.GetData(&data,4,2)==D3DERR_INVALIDCALL);
+    assert(q.GetData(&data,4,0)==D3D_OK&&data==2);
+    replay->stop();
+    std::printf("EVENT: pending malformed calls=%u wait trips=%llu\n",malformed,(unsigned long long)trips);
+    return malformed==3&&!trips&&get(stats.eventWaitTrips)==1&&native.malformed.load()==6;
+}
 
 bool failure(unsigned type,bool pending,bool wrap=false){
     auto core=std::make_unique<StreamCore>();
@@ -212,7 +257,8 @@ bool beginFailure(unsigned type,bool paired){
 }
 
 int main(){
-    bool ok=beginFailure(D3::kQEvent,false);
+    bool ok=eventPaths();
+    ok&=beginFailure(D3::kQEvent,false);
     for(unsigned type:{D3::kQOcclusion,D3::kQDisjoint,13u,14u,15u,16u,17u,18u})ok&=beginFailure(type,true);
     for(unsigned type:{D3::kQEvent,D3::kQOcclusion}){
         ok&=failure(type,false);

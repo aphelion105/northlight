@@ -34,9 +34,13 @@ struct CubeSlot {
     std::array<uint64_t,6> opaqueTokens{},mixedTokens{};
     IDirect3DTexture9 *cacheFace[6]={};
     IDirect3DSurface9 *cacheSurface[6]={};
+    // A bit marks a nonempty static contribution present only in the final
+    // cube. The cube can be sampled but cannot provide a separate static base.
+    unsigned cubeOnlyFaces=0;
     unsigned staticOnlyFaces=0;
     unsigned geometryOnlyFaces=0;uint64_t geometrySerial[6]={},terrainSerial[6]={};
     bool cacheValid=false,ready=false,prewarmed=false;float selectionGain=1;uint64_t cacheSource=0;
+    float cacheInner=0; // Exclusion radius used to rasterize the retained static faces.
     NorthlightLocalShadowSignature::Digest faceContent[6];bool faceKnown[6]={};uint64_t faceSerial[6]={};
     mutable ContentMemo contentMemo;
     TerrainMemo terrainMemo;
@@ -180,7 +184,7 @@ public:
     }
 
     void retain(CubeSlot& slot,unsigned capacity,const std::string* map){
-        bool complete=slot.cacheValid&&map&&slot.map==*map&&slot.cacheSource==slot.selected.sourceId;
+        bool complete=slot.cacheValid&&!slot.cubeOnlyFaces&&map&&slot.map==*map&&slot.cacheSource==slot.selected.sourceId;
         for(unsigned face=0;face<6;++face)
             complete=complete&&(bool(slot.cacheFace[face])==bool(slot.cacheSurface[face]));
         if(!capacity||!complete){slot.reset();return;}

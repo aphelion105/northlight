@@ -5,6 +5,7 @@
 #include "shadow_transition_math.h"
 #include "ProjectCaster.h"
 #include "point_shadow_schedule.h"
+#include "resource_retry.h"
 #include "point_shadow_masks.h"
 #include "d3d11_geometry_jobs.h"
 #include "PointProject.h"
@@ -155,10 +156,14 @@ class StaticShadows {
     ComPtr<ID3D11PixelShader> pointAlpha,pointSolid;
     ComPtr<ID3D11SamplerState> compare;
 
+    NorthlightResourceGrowth cubeGrowth;
     bool ensureCubes(ID3D11Device *d,unsigned count) {
         if (count<=slots.size()) return true;
         unsigned capacity=1;
         while (capacity<count) capacity*=2;
+        return cubeGrowth.grow(capacity,GetTickCount64,[&]{ return createCubes(d,capacity); });
+    }
+    bool createCubes(ID3D11Device *d,unsigned capacity) {
         D3D11_TEXTURE2D_DESC desc{};
         desc.Width=desc.Height=CubeSize; desc.MipLevels=desc.SampleDesc.Count=1;
         desc.ArraySize=6*capacity; desc.Format=DXGI_FORMAT_R16_TYPELESS;

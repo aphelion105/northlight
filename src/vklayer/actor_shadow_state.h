@@ -11,7 +11,7 @@ struct Variant {
     VkPipeline pipeline{};
     VkPipelineLayout layout{};
     VkPipeline indirect{};
-    bool rigid=false;
+    bool rigid=false,multiDraw=false;
     // Depth-only shadow maps (directional and lamp cubes) disable face culling: the same handles when the original culls nothing.
     VkPipeline unculled{},unculledIndirect{};
 };
@@ -35,6 +35,7 @@ struct ActorSelectionDevice {
 struct State {
     ActorSelectionDevice selection;
     bool enabled=false,shadows=false,mirror=false;
+    uint32_t indirectLimit=1;
     VkRenderPass pass{};
     VkRenderPass mirrorPass{};
     VkDescriptorSetLayout constants{};

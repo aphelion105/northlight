@@ -87,7 +87,10 @@ NorthlightLocalLightSelection::Selection catalogueLamps(Device* dev,const nlvk::
         lamps.particles.observeSky(*skyFlash);
         lamps.particles.projectSky(nullptr,state.position); // pollSkyFlash supplied a world direction.
     }
-    if(!equipment)emitterControl.clearCarried();
+    if(!equipment){
+        lamps.equipment.setAttachedShadows(false,lamps.tracker);
+        emitterControl.clearCarried();
+    }
     if(equipment){
         emitterControl.withCarried(overridesFile,[&](auto& carried,const auto& store){
             nlvk::equipment_fog::publish(lamps.equipment,lamps.particles,lamps.tracker,fixed,equipment->banks.data(),equipment->count,

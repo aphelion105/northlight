@@ -61,7 +61,7 @@ for forbidden in ('SetTexture(', 'SetSamplerState(', 'SetPixelShader(', 'SetPixe
 face = read('point_shadow_face_pass.h')
 assert 'check_(device_->SetPixelShader(caster_),"cube PS")' in face
 assert point.index('NorthlightShadowReplay::Pass replayPass(d);') < point.index('NorthlightPointShadow::FacePass facePass(')
-bind = point[point.index('const auto bindWorldGeometry=[&]'):point.index('if(rebuildMask&(1u<<face)){')]
+bind = point[point.index('const auto bindWorldGeometry=[&]'):point.index('if(staticFaces&bit){')]
 assert bind.index('replayPass.invalidateBindings();') < bind.index('facePass.bindWorldGeometry(')
 assert 'return !drawWorldGeometry||bindWorldGeometry();' in point
 union = point[point.index('if(!facePass.resolve('):point.index('facePass.finishFace();')]
@@ -112,9 +112,10 @@ assert world.count('shadowReplayIndices.begin(frames);') == 1
 print('PASS preconditions: replay/local alpha outputs, cutoff encoding, fixed-PS loops, native alpha wrapper wiring, pass states, float-alpha guard wiring')
 
 with tempfile.TemporaryDirectory() as tmp:
-    for source in ('test_replay_draw_state.cpp', 'test_render_state_caches.cpp'):
+    for source in ('test_replay_pose_groups.cpp', 'test_replay_draw_state.cpp', 'test_render_state_caches.cpp'):
+        args = ['--check-only'] if source == 'test_replay_pose_groups.cpp' else []
         for flags in (['-O2'], ['-O1', '-g', '-fsanitize=address,undefined', '-fno-sanitize-recover=all']):
             exe = Path(tmp) / 'test'
             subprocess.run(['clang++', '-std=c++17', '-Wall', '-Wextra', '-Werror', *flags, *fp.test_include_flags(), str(HERE / source), '-o', str(exe)], check=True)
-            out = subprocess.run([str(exe)], check=True, capture_output=True, text=True).stdout
+            out = subprocess.run([str(exe), *args], check=True, stdout=subprocess.PIPE, text=True).stdout
             print(f'{source} {" ".join(flags[:1])}{" asan+ubsan" if len(flags) > 1 else ""}:\n' + out.strip())

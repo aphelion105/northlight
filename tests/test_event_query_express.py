@@ -50,11 +50,12 @@ with tempfile.TemporaryDirectory(prefix='event-boundary-') as directory:
             assert text.count(gates) == 1
             header.write_text(text.replace(gates, 'nullptr,0'))
         elif mode == 'local-pending':
+            # Make a pending FLUSH return locally like a non-flushing probe.
             header = overlay / 'stream_query_proxy.inl'
             text = header.read_text()
-            guard = 'if(!done&&flags==D3::kGetDataFlush){'
+            guard = 'if(!flags){'
             assert text.count(guard) == 1
-            header.write_text(text.replace(guard, 'if(false&&!done&&flags==D3::kGetDataFlush){'))
+            header.write_text(text.replace(guard, 'if(!flags||flags==D3::kGetDataFlush){'))
         elif mode == 'short-deadline':
             header = overlay / 'query_poll.h'
             text = header.read_text()

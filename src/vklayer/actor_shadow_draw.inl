@@ -61,6 +61,7 @@ struct ActorCommand {
     VkPipelineLayout layout{};
     uint32_t split=0; // 1-based index for a mixed indirect op, otherwise zero
     ActorRegion region=ActorRegion::Near;
+    bool multiDraw=false;
     VkPipeline unculled{};
 };
 using GrassCommands=std::vector<ActorCommand>;
@@ -111,6 +112,7 @@ template<class Emit> void visitActorCommands(Device* dev,const OpenPass& world,c
             }
             ActorCommand command{&op,op.instances?variant.pipeline:variant.indirect,variant.layout};
             command.unculled=op.instances?variant.unculled:variant.unculledIndirect;
+            command.multiDraw=variant.multiDraw;
             emit(command,current,variant.rigid);
         }
     }
@@ -204,11 +206,19 @@ ActorProjectionDraws replayActorProjection(Device* dev,VkCommandBuffer cb,HostFr
         // Preserve the original offsets and firstInstance of every sub-draw.
         const auto& in=op.indirect;
         const uint32_t stride=in.stride?in.stride:(in.indexed?20u:16u);
-        for(size_t i=0;i<flags->size();++i){
-            if((*flags)[i]!=want)continue;
-            const VkDeviceSize offset=in.argsOffset+VkDeviceSize(i)*stride;
-            if(in.indexed)dev->CmdDrawIndexedIndirect(cb,in.args,offset,1,stride);
-            else dev->CmdDrawIndirect(cb,in.args,offset,1,stride);
+        const uint32_t limit=command.multiDraw?dev->actorSun.indirectLimit:1u;
+        for(size_t i=0;i<flags->size();){
+            if((*flags)[i]!=want){++i;continue;}
+            const size_t first=i++;
+            while(i<flags->size()&&i-first<limit&&(*flags)[i]==want)++i;
+            const auto count=uint32_t(i-first);
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+            if(std::getenv("NORTHLIGHT_TEST_ACTOR_INDIRECT"))
+                logf("ACTORSHADOW range indexed=%u first=%zu records=%u",unsigned(in.indexed),first,count);
+#endif
+            const VkDeviceSize offset=in.argsOffset+VkDeviceSize(first)*stride;
+            if(in.indexed)dev->CmdDrawIndexedIndirect(cb,in.args,offset,count,stride);
+            else dev->CmdDrawIndirect(cb,in.args,offset,count,stride);
         }
     };
     if(selection&&selection->complete){

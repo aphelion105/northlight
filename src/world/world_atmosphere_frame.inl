@@ -72,11 +72,11 @@
             if(particleLights.hasLights()||particleLights.hasFlash())particleLights.reset();
             equipmentLights.nextFrame();
         }
+        equipmentLights.setAttachedShadows(equipment&&quality.pointShadows&&quality.attachedLightShadows&&!menuDomain,localLightTracker);
         if(equipment||nativeSceneFrame.valid||equipmentLights.count){
             using NorthlightEquipmentLights::SceneSources;
             if(active&&equipmentMap!=active->map){equipmentLights.reset();equipmentMap=active->map;}
             const auto* fixedIndex=active&&currentLights==&active->localLights?active->localLightIndex.get():nullptr;
-            equipmentLights.attachedShadows=equipment&&quality.pointShadows&&quality.attachedLightShadows&&!menuDomain;
             if(currentLights)equipmentLights.observeScene(nativeSceneFrame,visualTime(),*currentLights,context.camera,
                 lightAttachments.claimedNative.data(),lightAttachments.claimedNativeCount,fixedIndex,
                 equipment?SceneSources::All:SceneSources::WorldFixtures);

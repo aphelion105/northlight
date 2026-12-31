@@ -22,28 +22,32 @@ uint32_t deviceMemoryType(Device* dev,uint32_t bits,VkMemoryPropertyFlags requir
     return ~0u;
 }
 
-bool hostCreateRegs(Device* dev,VkBuffer& buffer,VkDeviceMemory& memory){
+bool hostCreateRegs(Device* dev,VkBuffer& buffer,VkDeviceMemory& memory,VkResult* error=nullptr){
     const VkDevice device=dev->handle;
+    const auto fail=[&](VkResult result){if(error)*error=result;return false;};
     VkBufferCreateInfo bc{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
     bc.size=RegsBytes;bc.usage=VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT;
     VkBuffer regs;
-    if(dev->CreateBuffer(device,&bc,nullptr,&regs)!=VK_SUCCESS)return false;
+    VkResult result=dev->CreateBuffer(device,&bc,nullptr,&regs);
+    if(result!=VK_SUCCESS)return fail(result);
     VkMemoryRequirements req{};
     dev->GetBufferMemoryRequirements(device,regs,&req);
     VkMemoryAllocateInfo mi{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};mi.allocationSize=req.size;
     mi.memoryTypeIndex=deviceMemoryType(dev,req.memoryTypeBits);
     VkDeviceMemory allocation;
-    if(mi.memoryTypeIndex==~0u||dev->AllocateMemory(device,&mi,nullptr,&allocation)!=VK_SUCCESS){
-        dev->DestroyBuffer(device,regs,nullptr);return false;
+    result=mi.memoryTypeIndex==~0u?VK_ERROR_FEATURE_NOT_PRESENT:dev->AllocateMemory(device,&mi,nullptr,&allocation);
+    if(result!=VK_SUCCESS){
+        dev->DestroyBuffer(device,regs,nullptr);return fail(result);
     }
-    if(dev->BindBufferMemory(device,regs,allocation,0)!=VK_SUCCESS){
-        dev->DestroyBuffer(device,regs,nullptr);dev->FreeMemory(device,allocation,nullptr);return false;
+    result=dev->BindBufferMemory(device,regs,allocation,0);
+    if(result!=VK_SUCCESS){
+        dev->DestroyBuffer(device,regs,nullptr);dev->FreeMemory(device,allocation,nullptr);return fail(result);
     }
     buffer=regs;memory=allocation;return true;
 }
 
 // Under hostLock.
-bool hostAddPool(Device* dev){
+VkResult hostAddPool(Device* dev){
     uint32_t MaxSets=256;
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
     if(const char* sets=std::getenv("NORTHLIGHT_TEST_HOST_POOL_SETS"))MaxSets=uint32_t(std::atoi(sets));
@@ -54,27 +58,86 @@ bool hostAddPool(Device* dev){
     VkDescriptorPoolCreateInfo pc{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
     pc.flags=VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;pc.maxSets=MaxSets;pc.poolSizeCount=5;pc.pPoolSizes=sizes;
     VkDescriptorPool pool=VK_NULL_HANDLE;
-    if(dev->CreateDescriptorPool(dev->handle,&pc,nullptr,&pool)!=VK_SUCCESS)return false;
-    dev->host.pools.push_back(pool);
-    return true;
+    const auto result=dev->CreateDescriptorPool(dev->handle,&pc,nullptr,&pool);
+    if(result!=VK_SUCCESS)return result;
+    try{dev->host.pools.push_back(pool);}
+    catch(const std::bad_alloc&){
+        dev->DestroyDescriptorPool(dev->handle,pool,nullptr);
+        return VK_ERROR_OUT_OF_HOST_MEMORY;
+    }
+    return VK_SUCCESS;
 }
 // A frame that shadows many lamps needs a set per lamp, and several frames are in flight. Under hostLock.
 VkDescriptorSet hostAllocateSet(Device* dev,VkDescriptorSetLayout layout,VkDescriptorPool& owner){
     constexpr size_t MaxPools=32;
     auto& pools=dev->host.pools;
     VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};ai.descriptorSetCount=1;ai.pSetLayouts=&layout;
-    VkDescriptorSet set=VK_NULL_HANDLE;
-    for(size_t i=0;i<pools.size()||(pools.size()<MaxPools&&hostAddPool(dev));++i){
-        ai.descriptorPool=owner=pools[i];
-        if(dev->AllocateDescriptorSets(dev->handle,&ai,&set)==VK_SUCCESS)return set;
+    const size_t existing=pools.size();
+    for(size_t i=0;i<=existing&&i<MaxPools;++i){
+        if(i==existing&&hostAddPool(dev)!=VK_SUCCESS)break;
+        ai.descriptorPool=pools[i];
+        VkDescriptorSet set=VK_NULL_HANDLE;
+        const auto result=dev->AllocateDescriptorSets(dev->handle,&ai,&set);
+        if(result==VK_SUCCESS){owner=ai.descriptorPool;return set;}
+        // A fresh pool has no users. Repeating the same allocation in
+        // another empty pool would only retain more driver memory.
+        if(i==existing){
+            dev->DestroyDescriptorPool(dev->handle,pools.back(),nullptr);
+            pools.pop_back();
+            break;
+        }
+        if(result!=VK_ERROR_OUT_OF_POOL_MEMORY&&result!=VK_ERROR_FRAGMENTED_POOL)break;
     }
     return VK_NULL_HANDLE;
+}
+
+// A failed allocation says nothing about whether this recipe will work on the next recording.
+bool hostAllocationFailed(VkResult result){
+    return result==VK_ERROR_OUT_OF_DEVICE_MEMORY||result==VK_ERROR_OUT_OF_HOST_MEMORY;
+}
+
+// Make room for one plain cache entry before asking the driver for its
+// handle. A failed allocation leaves all existing entries available.
+template<class Cache> bool hostReserveOne(Cache& entries){
+    if(entries.size()<entries.capacity())return true;
+    try{entries.reserve(2*entries.size()+1);}
+    catch(const std::bad_alloc&){return false;}
+    return true;
+}
+
+// A failed driver call may leave an undefined output. Publish only successful
+// handles so cleanup and retries never see a partially created object.
+struct HostCreate {
+    VkDevice device;
+    VkResult result=VK_SUCCESS;
+    bool check(VkResult value){result=value;return result==VK_SUCCESS;}
+    template<class Create,class Info,class Handle>
+    bool operator()(Create create,const Info& info,Handle& out){
+        Handle handle{};
+        if(!check(create(device,&info,nullptr,&handle)))return false;
+        out=handle;return true;
+    }
+};
+
+void hostFreeCore(Device* dev){
+    auto& s=dev->host;
+    const VkDevice h=dev->handle;
+    if(s.vertex)dev->DestroyShaderModule(h,s.vertex,nullptr);
+    if(s.layout)dev->DestroyPipelineLayout(h,s.layout,nullptr);
+    if(s.setLayout)dev->DestroyDescriptorSetLayout(h,s.setLayout,nullptr);
+    if(s.nearest)dev->DestroySampler(h,s.nearest,nullptr);
+    if(s.linear)dev->DestroySampler(h,s.linear,nullptr);
+    if(s.regs)dev->DestroyBuffer(h,s.regs,nullptr);
+    if(s.regsMemory)dev->FreeMemory(h,s.regsMemory,nullptr);
+    s.vertex={};s.layout={};s.setLayout={};s.nearest={};s.linear={};s.regs={};s.regsMemory={};
+    s.ok=false;
 }
 
 // The shared objects. Under hostLock.
 bool hostInit(Device* dev){
     auto& s=dev->host;
-    if(s.tried)return s.ok;
+    if(s.ok)return true;
+    if(s.tried&&(!s.initRetry.delay||s.initRetry.waiting(GetTickCount64())))return false;
     s.tried=true;
     VkDevice h=dev->handle;
     VkSamplerCreateInfo sc{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
@@ -86,15 +149,21 @@ bool hostInit(Device* dev){
     bindings[HostTextures]={RegsBinding,VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,1,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,nullptr};
     bindings[HostTextures+1]={WeatherArtBinding,VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,1,VK_SHADER_STAGE_FRAGMENT_BIT,nullptr};
     VkDescriptorSetLayoutCreateInfo dl{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};dl.bindingCount=HostTextures+2;dl.pBindings=bindings;
-    if(dev->CreateSampler(h,&sc,nullptr,&s.nearest)!=VK_SUCCESS||dev->CreateSampler(h,&lc,nullptr,&s.linear)!=VK_SUCCESS||
-       dev->CreateDescriptorSetLayout(h,&dl,nullptr,&s.setLayout)!=VK_SUCCESS||!hostAddPool(dev)){
-        logf("EFFECTHOST descriptor objects failed");return false;}
     VkPipelineLayoutCreateInfo plc{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};plc.setLayoutCount=1;plc.pSetLayouts=&s.setLayout;
-    if(dev->CreatePipelineLayout(h,&plc,nullptr,&s.layout)!=VK_SUCCESS){logf("EFFECTHOST pipeline layout failed");return false;}
     VkShaderModuleCreateInfo vm{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};vm.codeSize=sizeof effect_vert_spv;vm.pCode=effect_vert_spv;
-    if(dev->CreateShaderModule(h,&vm,nullptr,&s.vertex)!=VK_SUCCESS){logf("EFFECTHOST vertex module failed");return false;}
-    if(!hostCreateRegs(dev,s.regs,s.regsMemory)){
-        logf("EFFECTHOST regs memory failed");return false;}
+    HostCreate make{h};
+    // Register the pool last. An earlier failure cannot invalidate sets from
+    // other passes or leave an extra pool in the shared list on each retry.
+    if(!make(dev->CreateSampler,sc,s.nearest)||!make(dev->CreateSampler,lc,s.linear)||
+       !make(dev->CreateDescriptorSetLayout,dl,s.setLayout)||!make(dev->CreatePipelineLayout,plc,s.layout)||
+       !make(dev->CreateShaderModule,vm,s.vertex)||!hostCreateRegs(dev,s.regs,s.regsMemory,&make.result)||
+       !make.check(hostAddPool(dev))){
+        hostFreeCore(dev);
+        if(!s.initRetry.delay)logf("EFFECTHOST initialisation failed r=%d",int(make.result));
+        if(hostAllocationFailed(make.result))s.initRetry.fail(GetTickCount64());else s.initRetry={};
+        return false;
+    }
+    s.initRetry={};
     if(s.timestampBits&&s.timestampPeriod>0.f){
         VkQueryPoolCreateInfo qc{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
         qc.queryType=VK_QUERY_TYPE_TIMESTAMP;qc.queryCount=HostTimer::Slots*HostTimer::Stages*2;
@@ -108,14 +177,14 @@ bool hostInit(Device* dev){
     return true;
 }
 
-// A failed allocation says nothing about whether this recipe will work on the next recording.
-bool hostAllocationFailed(VkResult result){
-    return result==VK_ERROR_OUT_OF_DEVICE_MEMORY||result==VK_ERROR_OUT_OF_HOST_MEMORY;
-}
-
 // A single-attachment colour pass. Under hostLock.
-VkRenderPass hostRenderPass(Device* dev,VkFormat format,VkAttachmentLoadOp load,VkImageLayout initial,VkImageLayout final){
+VkRenderPass hostRenderPass(Device* dev,VkFormat format,VkAttachmentLoadOp load,VkImageLayout initial,VkImageLayout final,
+                            VkResult* error=nullptr){
     for(const auto& p:dev->host.passes)if(p.format==format&&p.load==load&&p.initial==initial&&p.final==final)return p.pass;
+    if(!hostReserveOne(dev->host.passes)){
+        if(error)*error=VK_ERROR_OUT_OF_HOST_MEMORY;
+        return VK_NULL_HANDLE;
+    }
     VkAttachmentDescription a{0,format,VK_SAMPLE_COUNT_1_BIT,load,VK_ATTACHMENT_STORE_OP_STORE,
                               VK_ATTACHMENT_LOAD_OP_DONT_CARE,VK_ATTACHMENT_STORE_OP_DONT_CARE,initial,final};
     VkAttachmentReference ref{0,VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
@@ -131,6 +200,7 @@ VkRenderPass hostRenderPass(Device* dev,VkFormat format,VkAttachmentLoadOp load,
     rc.attachmentCount=1;rc.pAttachments=&a;rc.subpassCount=1;rc.pSubpasses=&sp;rc.dependencyCount=2;rc.pDependencies=deps;
     VkRenderPass out=VK_NULL_HANDLE;
     const auto result=dev->CreateRenderPass(dev->handle,&rc,nullptr,&out);
+    if(error&&result!=VK_SUCCESS){*error=result;return VK_NULL_HANDLE;}
     if(hostAllocationFailed(result))return VK_NULL_HANDLE;
     if(result!=VK_SUCCESS)out=VK_NULL_HANDLE;
     dev->host.passes.push_back({format,load,initial,final,out});
@@ -141,6 +211,7 @@ VkRenderPass hostRenderPass(Device* dev,VkFormat format,VkAttachmentLoadOp load,
 // Its depth-stencil stays in DEPTH_STENCIL_READ_ONLY_OPTIMAL, where hostDepthBarrier leaves it. Under hostLock.
 VkRenderPass hostRenderPassStencil(Device* dev,VkFormat color,VkFormat depth,VkImageLayout colorLayout){
     for(const auto& p:dev->host.stencilPasses)if(p.color==color&&p.depth==depth&&p.colorLayout==colorLayout)return p.pass;
+    if(!hostReserveOne(dev->host.stencilPasses))return VK_NULL_HANDLE;
     constexpr auto readOnly=VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
     VkAttachmentDescription a[2]={
         {0,color,VK_SAMPLE_COUNT_1_BIT,VK_ATTACHMENT_LOAD_OP_LOAD,VK_ATTACHMENT_STORE_OP_STORE,VK_ATTACHMENT_LOAD_OP_DONT_CARE,
@@ -175,6 +246,7 @@ VkRenderPass hostRenderPassMulti(Device* dev,const VkFormat (&formats)[3],uint32
     if(!count||count>3||formats[0]==VK_FORMAT_UNDEFINED)return VK_NULL_HANDLE;
     for(const auto& p:dev->host.multiPasses)
         if(p.count==count&&p.worldLayout==worldLayout&&p.load==load&&p.initial==initial&&std::equal(formats,formats+3,p.format))return p.pass;
+    if(!hostReserveOne(dev->host.multiPasses))return VK_NULL_HANDLE;
     VkAttachmentDescription a[3];VkAttachmentReference ref[3];
     uint32_t descCount=0;
     for(uint32_t i=0;i<count;++i){
@@ -210,18 +282,25 @@ VkRenderPass hostRenderPassMulti(Device* dev,const VkFormat (&formats)[3],uint32
     return out;
 }
 
-// The shader module of a SPIR-V array, made on first use and kept by its pointer. Null (and logged) when it cannot be made. Under hostLock.
-VkShaderModule hostShaderModule(Device* dev,const uint32_t* code,size_t bytes,const char* name){
-    auto& shader=dev->host.modules[code];
-    if(!shader){
+// One module per SPIR-V array. A caller with its own retry policy receives
+// the failure reason and handles logging. Under hostLock.
+VkShaderModule hostShaderModule(Device* dev,const uint32_t* code,size_t bytes,const char* name,VkResult* error=nullptr){
+    VkResult result;
+    try{
+        auto& shader=dev->host.modules[code];
+        if(shader)return shader;
         VkShaderModuleCreateInfo ci{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};ci.codeSize=bytes;ci.pCode=code;
-        if(dev->CreateShaderModule(dev->handle,&ci,nullptr,&shader)!=VK_SUCCESS){shader=VK_NULL_HANDLE;logf("EFFECTHOST %s: shader module failed",name);}
-    }
-    return shader;
+        VkShaderModule handle{};
+        result=dev->CreateShaderModule(dev->handle,&ci,nullptr,&handle);
+        if(result==VK_SUCCESS)return shader=handle;
+    }catch(const std::bad_alloc&){result=VK_ERROR_OUT_OF_HOST_MEMORY;}
+    if(error)*error=result;
+    else logf("EFFECTHOST %s: shader module failed r=%d",name,int(result));
+    return VK_NULL_HANDLE;
 }
 
 // Under hostLock.
-VkPipeline hostPipeline(Device* dev,const HostPass& p,VkRenderPass pass,VkFormat format){
+VkPipeline hostPipeline(Device* dev,const HostPass& p,VkRenderPass pass,VkFormat format,VkResult* error=nullptr){
     // Host color passes use one single-sample subpass and differ only in
     // attachment format, load op and layouts. The last two do not affect
     // render-pass compatibility, so the startup pipeline can be reused.
@@ -236,7 +315,7 @@ VkPipeline hostPipeline(Device* dev,const HostPass& p,VkRenderPass pass,VkFormat
         if(e.code==p.code&&e.vertexCode==p.vertexCode&&e.format==format&&e.layout==layout&&!std::memcmp(&e.blend,&p.blend,sizeof p.blend)&&
            e.stencil==p.stencil.on&&(!e.stencil||e.pass==pass)&&e.count==count&&
            std::equal(moreFormat,moreFormat+2,e.moreFormat)&&!std::memcmp(e.moreBlend,p.moreBlend,sizeof p.moreBlend))return e.pipeline;
-    auto module=[&](const uint32_t* code,size_t bytes){return hostShaderModule(dev,code,bytes,p.name);};
+    auto module=[&](const uint32_t* code,size_t bytes){return hostShaderModule(dev,code,bytes,p.name,error);};
     VkShaderModule vs=p.vertexCode?module(p.vertexCode,p.vertexBytes):dev->host.vertex, fs=module(p.code,p.bytes);
     if(!vs||!fs)return VK_NULL_HANDLE;
     VkPipelineShaderStageCreateInfo stages[2]={
@@ -271,6 +350,10 @@ VkPipeline hostPipeline(Device* dev,const HostPass& p,VkRenderPass pass,VkFormat
     gp.stageCount=2;gp.pStages=stages;gp.pVertexInputState=&vi;gp.pInputAssemblyState=&ia;gp.pViewportState=&vp;gp.pRasterizationState=&rs;
     gp.pMultisampleState=&ms;gp.pColorBlendState=&cbs;gp.pDynamicState=&ds;gp.layout=layout;gp.renderPass=pass;gp.subpass=0;
     if(p.stencil.on)gp.pDepthStencilState=&stencil;
+    if(!hostReserveOne(dev->host.pipelines)){
+        if(error)*error=VK_ERROR_OUT_OF_HOST_MEMORY;
+        return VK_NULL_HANDLE;
+    }
     VkPipeline out=VK_NULL_HANDLE;
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
     static std::atomic<bool> refused{false};
@@ -281,6 +364,9 @@ VkPipeline hostPipeline(Device* dev,const HostPass& p,VkRenderPass pass,VkFormat
     const VkResult r=dev->createNorthlightPipeline(gp,&out);
 #endif
     if(r!=VK_SUCCESS){
+        // A caller which owns its layout may destroy it after a failure.
+        // Do not cache a negative result under a recyclable layout handle.
+        if(error){*error=r;return VK_NULL_HANDLE;}
         logf("EFFECTHOST %s: pipeline failed r=%d",p.name,int(r));
         if(hostAllocationFailed(r))return VK_NULL_HANDLE;
         out=VK_NULL_HANDLE;
@@ -404,7 +490,10 @@ const HostTarget* hostTarget(Device* dev,HostFrame& f,const char* name,uint32_t 
         logf("EFFECTHOST target %s refused by the test",name);return nullptr;
     }
 #endif
-    if(!hostImage(dev,w,h,format,*target,VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_SAMPLED_BIT|extraUsage)){
+    const bool depth=format==VK_FORMAT_D32_SFLOAT;
+    const auto attachment=depth?VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT:VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+    if(!hostImage(dev,w,h,format,*target,attachment|VK_IMAGE_USAGE_SAMPLED_BIT|extraUsage,1,
+                  depth?VK_IMAGE_ASPECT_DEPTH_BIT:VK_IMAGE_ASPECT_COLOR_BIT)){
         logf("EFFECTHOST target %s %ux%u format=%d failed",name,w,h,int(format));
         return nullptr;
     }
@@ -459,8 +548,10 @@ bool hostWeatherArt(Device* dev){
     VkMemoryAllocateInfo alloc{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
     alloc.memoryTypeIndex=type;alloc.allocationSize=req.size;
     void* data=nullptr;
-    if(type==~0u||dev->AllocateMemory(dev->handle,&alloc,nullptr,&memory)!=VK_SUCCESS||
-       dev->BindBufferMemory(dev->handle,buffer,memory,0)!=VK_SUCCESS||
+    if(type==~0u||dev->AllocateMemory(dev->handle,&alloc,nullptr,&memory)!=VK_SUCCESS){
+        dev->DestroyBuffer(dev->handle,buffer,nullptr);return false;
+    }
+    if(dev->BindBufferMemory(dev->handle,buffer,memory,0)!=VK_SUCCESS||
        dev->MapMemory(dev->handle,memory,0,VK_WHOLE_SIZE,0,&data)!=VK_SUCCESS){
         dev->DestroyBuffer(dev->handle,buffer,nullptr);dev->FreeMemory(dev->handle,memory,nullptr);return false;
     }
@@ -472,6 +563,7 @@ bool hostWeatherArt(Device* dev){
 
 VkDescriptorSet hostSet(Device* dev,HostFrame& f,const HostTexture (&t)[HostTextures],bool weatherArt){
     for(const auto& e:f.sets)if(e.weatherArt==weatherArt&&std::equal(t,t+HostTextures,e.t))return e.set;
+    if(!hostReserveOne(f.sets))return VK_NULL_HANDLE;
     if(weatherArt&&!hostWeatherArt(dev))return VK_NULL_HANDLE;
     VkDescriptorPool pool=VK_NULL_HANDLE;
     const VkDescriptorSet set=hostAllocateSet(dev,dev->host.setLayout,pool);
@@ -734,10 +826,12 @@ void hostFreeImmutable(Device* dev,HostImmutableTexture& state){
 bool hostAllocateImmutable(Device* dev,HostImmutableTexture& state,const uint8_t* const* levels,uint32_t count,
                            uint32_t w,uint32_t h,uint32_t depth,VkFormat format,uint32_t texelBytes,bool repeat){
     const auto vk=dev->handle;
+    HostCreate make{vk};
+    state.copies.reserve(count);
     if(!hostImage(dev,w,h,format,state.image,VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT,
                   depth,VK_IMAGE_ASPECT_COLOR_BIT,count,count))return false;
     VkEventCreateInfo event{VK_STRUCTURE_TYPE_EVENT_CREATE_INFO};
-    if(dev->CreateEvent(vk,&event,nullptr,&state.uploaded)!=VK_SUCCESS)return false;
+    if(!make(dev->CreateEvent,event,state.uploaded))return false;
     if(repeat||count>1){
         VkSamplerCreateInfo sampler{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
         sampler.minFilter=sampler.magFilter=VK_FILTER_LINEAR;
@@ -745,7 +839,7 @@ bool hostAllocateImmutable(Device* dev,HostImmutableTexture& state,const uint8_t
         sampler.addressModeU=sampler.addressModeV=sampler.addressModeW=mode;
         sampler.mipmapMode=count>1?VK_SAMPLER_MIPMAP_MODE_LINEAR:VK_SAMPLER_MIPMAP_MODE_NEAREST;
         sampler.maxLod=float(count-1);
-        if(dev->CreateSampler(vk,&sampler,nullptr,&state.wrap)!=VK_SUCCESS)return false;
+        if(!make(dev->CreateSampler,sampler,state.wrap))return false;
     }
     VkBufferCreateInfo buffer{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
     buffer.usage=VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
@@ -756,13 +850,13 @@ bool hostAllocateImmutable(Device* dev,HostImmutableTexture& state,const uint8_t
         buffer.size+=VkDeviceSize(copy.imageExtent.width)*copy.imageExtent.height*copy.imageExtent.depth*texelBytes;
         state.copies.push_back(copy);
     }
-    if(dev->CreateBuffer(vk,&buffer,nullptr,&state.staging)!=VK_SUCCESS)return false;
+    if(!make(dev->CreateBuffer,buffer,state.staging))return false;
     VkMemoryRequirements req{};
     dev->GetBufferMemoryRequirements(vk,state.staging,&req);
     VkMemoryAllocateInfo memory{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
     constexpr auto visible=VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
     memory.allocationSize=req.size;memory.memoryTypeIndex=deviceMemoryType(dev,req.memoryTypeBits,visible);
-    if(memory.memoryTypeIndex==~0u||dev->AllocateMemory(vk,&memory,nullptr,&state.memory)!=VK_SUCCESS||
+    if(memory.memoryTypeIndex==~0u||!make(dev->AllocateMemory,memory,state.memory)||
        dev->BindBufferMemory(vk,state.staging,state.memory,0)!=VK_SUCCESS)return false;
     void* data=nullptr;
     if(dev->MapMemory(vk,state.memory,0,buffer.size,0,&data)!=VK_SUCCESS)return false;
@@ -777,12 +871,15 @@ bool hostAllocateImmutable(Device* dev,HostImmutableTexture& state,const uint8_t
 
 bool hostCreateImmutable(Device* dev,HostImmutableTexture& state,const uint8_t* const* levels,uint32_t count,
                          uint32_t w,uint32_t h,uint32_t depth,VkFormat format,uint32_t texelBytes,bool repeat){
-    // Building the copy list can throw after image, event and sampler creation.
+    // Keep the retry clock across cleanup without retaining any failed handles.
     bool allocated=false;
     try {allocated=hostAllocateImmutable(dev,state,levels,count,w,h,depth,format,texelBytes,repeat);}
     catch(const std::exception&){}
-    if(!allocated)hostFreeImmutable(dev,state);
-    else state.usable=true;
+    if(!allocated){
+        auto retry=state.retry;
+        hostFreeImmutable(dev,state);
+        retry.fail(GetTickCount64());state.retry=retry;
+    }else{state.usable=true;state.retry={};}
     state.tried=true;
     return state.usable;
 }
@@ -796,10 +893,10 @@ bool hostCreateImmutableR8(Device* dev,HostImmutableTexture& state,const uint8_t
 // has finished. Under hostLock.
 bool hostUploadImmutable(Device* dev,HostImmutableTexture& state,const void* bytes,uint32_t w,uint32_t h,VkFormat format,uint32_t texelBytes){
     const auto* level=static_cast<const uint8_t*>(bytes);
-    if(!state.tried)return hostCreateImmutable(dev,state,&level,1,w,h,1,format,texelBytes,false);
+    if(!state.usable)return !state.retry.waiting(GetTickCount64())&&hostCreateImmutable(dev,state,&level,1,w,h,1,format,texelBytes,false);
     void* staging=nullptr;
     const auto size=VkDeviceSize(w)*h*texelBytes;
-    if(!state.usable||dev->MapMemory(dev->handle,state.memory,0,size,0,&staging)!=VK_SUCCESS)return false;
+    if(dev->MapMemory(dev->handle,state.memory,0,size,0,&staging)!=VK_SUCCESS)return false;
     std::memcpy(staging,bytes,size_t(size));
     dev->UnmapMemory(dev->handle,state.memory);
     if(dev->ResetEvent(dev->handle,state.uploaded)!=VK_SUCCESS)return false;
@@ -854,12 +951,8 @@ HostTexture hostMoonCloudAtlas(Device* dev,VkCommandBuffer cb){
         std::lock_guard<std::mutex> guard(hostLock);
         constexpr unsigned size=NorthlightMoonClouds::Size;
         if(!atlas.usable){
-            auto& retry=dev->host.skyCloudAtlasRetry;
-            if(retry.waiting(GetTickCount64()))return {};
-            if(!hostCreateImmutableR8(dev,atlas,NorthlightMoonClouds::atlas().data(),size,size,1,true)){
-                retry.fail(GetTickCount64());return {};
-            }
-            retry={};
+            if(atlas.retry.waiting(GetTickCount64())||
+               !hostCreateImmutableR8(dev,atlas,NorthlightMoonClouds::atlas().data(),size,size,1,true))return {};
         }
     }
     return hostImmutableTexture(dev,cb,atlas,nlvk::Family::Sky,"sky cloud atlas upload");
@@ -1136,9 +1229,7 @@ VkPipeline hostComputePipeline(Device* dev,const HostCompute& c){
         catch(const std::bad_alloc&){return VK_NULL_HANDLE;}
         entry=pipes.end()-1;
     }
-    VkShaderModule module{};
-    try{module=hostShaderModule(dev,c.code,c.bytes,c.name);}
-    catch(const std::bad_alloc&){}
+    const VkShaderModule module=hostShaderModule(dev,c.code,c.bytes,c.name);
     if(module){
         VkComputePipelineCreateInfo ci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
         ci.stage={VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,nullptr,0,VK_SHADER_STAGE_COMPUTE_BIT,module,"main",nullptr};
@@ -1156,10 +1247,7 @@ VkPipeline hostComputePipeline(Device* dev,const HostCompute& c){
 // A compute descriptor set of the frame, made on first use. Under hostLock.
 VkDescriptorSet hostComputeSet(Device* dev,HostFrame& f,const HostTexture (&t)[HostTextures],VkImageView storage){
     for(const auto& e:f.computeSets)if(e.storage==storage&&std::equal(t,t+HostTextures,e.t))return e.set;
-    if(f.computeSets.size()==f.computeSets.capacity()){
-        try{f.computeSets.reserve(2*f.computeSets.size()+1);}
-        catch(const std::bad_alloc&){return VK_NULL_HANDLE;}
-    }
+    if(!hostReserveOne(f.computeSets))return VK_NULL_HANDLE;
     VkDescriptorPool pool=VK_NULL_HANDLE;
     const VkDescriptorSet set=hostAllocateSet(dev,dev->host.compute.setLayout,pool);
     if(!set){logf("EFFECTHOST compute descriptor set failed (pool full?)");return VK_NULL_HANDLE;}
@@ -1431,7 +1519,10 @@ unsigned hostForget(Device* dev,VkImageView view,VkImage image,VkCommandBuffer o
 void hostResetStaticMirrorPins(Device* dev,VkCommandBuffer owner){
     if(!dev->host.staticMirror.used.load(std::memory_order_relaxed))return;
     std::lock_guard<std::mutex> g(hostLock);
-    for(auto& [key,frame]:dev->host.frames)if(key.owner==owner)frame.staticMirrorPins.clear();
+    for(auto& [key,frame]:dev->host.frames)if(key.owner==owner){
+        frame.staticMirrorPins.clear();
+        frame.replayableLampWrites=false;
+    }
 }
 
 void hostResetMagmaBake(Device* dev,VkCommandBuffer owner){
@@ -1465,6 +1556,8 @@ HostFrame* hostOpen(Device* dev,VkCommandBuffer cb,const OpenPass& pass,bool own
 void freeShot(Device* dev);
 
 void probeGiFree(Device* dev);   // probe_gi.inl
+void pointCubesFree(Device* dev);   // point_shadow_cubes.inl
+void lampMergeFree(Device* dev);    // lamp_actor_shadow.inl
 void probeTracerFree(Device* dev);
 void hostDeviceGone(Device* dev){
     auto& host=dev->host;
@@ -1491,30 +1584,9 @@ void hostDeviceGone(Device* dev){
         for(auto& load:cubes.ahead)load.resident.reset();
         cubes.aheadRejected.clear();
         cubes.library.clear();
-        const VkDevice vk=dev->handle;
-        for(auto framebuffer:cubes.framebuffers)if(framebuffer)dev->DestroyFramebuffer(vk,framebuffer,nullptr);
-        for(auto framebuffer:cubes.merge.framebuffers)if(framebuffer)dev->DestroyFramebuffer(vk,framebuffer,nullptr);
-        for(auto view:cubes.faceViews)if(view)dev->DestroyImageView(vk,view,nullptr);
-        for(auto view:cubes.cubeViews)if(view)dev->DestroyImageView(vk,view,nullptr);
-        if(cubes.depthView)dev->DestroyImageView(vk,cubes.depthView,nullptr);
-        if(cubes.alphaView)dev->DestroyImageView(vk,cubes.alphaView,nullptr);
-        if(cubes.alphaUploaded)dev->DestroyEvent(vk,cubes.alphaUploaded,nullptr);
-        for(auto event:cubes.facesDrawn)if(event)dev->DestroyEvent(vk,event,nullptr);
-        for(auto image:{cubes.colour,cubes.depth,cubes.alpha})if(image)dev->DestroyImage(vk,image,nullptr);
-        for(auto memory:{cubes.colourMemory,cubes.depthMemory,cubes.alphaMemory,cubes.constantsMemory})if(memory)dev->FreeMemory(vk,memory,nullptr);
-        if(cubes.constants)dev->DestroyBuffer(vk,cubes.constants,nullptr);
-        if(cubes.pipeline)dev->DestroyPipeline(vk,cubes.pipeline,nullptr);
-        if(cubes.layout)dev->DestroyPipelineLayout(vk,cubes.layout,nullptr);
-        if(cubes.pool)dev->DestroyDescriptorPool(vk,cubes.pool,nullptr);
-        if(cubes.setLayout)dev->DestroyDescriptorSetLayout(vk,cubes.setLayout,nullptr);
-        if(cubes.sampler)dev->DestroySampler(vk,cubes.sampler,nullptr);
-        if(cubes.pass)dev->DestroyRenderPass(vk,cubes.pass,nullptr);
-        if(cubes.merge.layout)dev->DestroyPipelineLayout(vk,cubes.merge.layout,nullptr);
-        if(cubes.merge.setLayout)dev->DestroyDescriptorSetLayout(vk,cubes.merge.setLayout,nullptr);
-        cubes.merge={};
-        cubes.alphaUploaded=VK_NULL_HANDLE;cubes.alphaResident=false;
-        cubes.facesDrawn={};cubes.keptFaces={};
-        cubes.tried=false;cubes.ok=false;
+        lampMergeFree(dev);
+        pointCubesFree(dev);
+        cubes.keptFaces={};cubes.replayable=false;
     }
     host.staticMirror.cancel();
     host.staticMirror.active.reset();
@@ -1568,7 +1640,6 @@ void hostDeviceGone(Device* dev){
     for(const auto& entry:dev->modelNormalVertices)dev->DestroyShaderModule(device,entry.second,nullptr);
     for(const auto& entry:dev->modelNormalFragments)dev->DestroyShaderModule(device,entry.second,nullptr);
     for(const auto& entry:dev->cameraFragments)dev->DestroyShaderModule(device,entry.second,nullptr);
-    dev->DestroyShaderModule(device,host.vertex,nullptr);
     dev->DestroyShaderModule(device,dev->maskWaterModule,nullptr);
     for(auto reset:host.timer.reset)if(reset)dev->DestroyEvent(device,reset,nullptr);
     dev->DestroyQueryPool(device,host.timer.pool,nullptr);
@@ -1578,13 +1649,8 @@ void hostDeviceGone(Device* dev){
     dev->DestroyPipelineLayout(device,host.staticMirror.pipelineLayout,nullptr);
     dev->DestroyPipelineLayout(device,host.staticMirror.shipPipelineLayout,nullptr);
     dev->DestroyDescriptorSetLayout(device,host.staticMirror.setLayout,nullptr);
-    dev->DestroyPipelineLayout(device,host.layout,nullptr);
-    dev->DestroyDescriptorSetLayout(device,host.setLayout,nullptr);
-    dev->DestroySampler(device,host.nearest,nullptr);
-    dev->DestroySampler(device,host.linear,nullptr);
+    hostFreeCore(dev);
     dev->DestroyBuffer(device,host.weatherArt,nullptr);dev->FreeMemory(device,host.weatherArtMemory,nullptr);
     if(host.magmaGlowSampler)dev->DestroySampler(device,host.magmaGlowSampler,nullptr);
-    dev->DestroyBuffer(device,host.regs,nullptr);
-    dev->FreeMemory(device,host.regsMemory,nullptr);
     freeShot(dev);
 }

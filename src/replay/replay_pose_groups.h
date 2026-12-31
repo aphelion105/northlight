@@ -97,7 +97,18 @@ public:
                uploadFloats.first+uploadFloats.count>usage.floats.first+usage.floats.count)return false;
             usage.floats=uploadFloats;
         }
-        if(valid_&&group_==p.constantGroup&&sameRange(range_,usage.floats)){++reused;return true;}
+        if(valid_&&group_==p.constantGroup){
+            // A smaller palette from this capture still sees the same rows.
+            // Keep the wider proof until a new projection or external write.
+            if(uploadFloats.count&&range_.first<=uploadFloats.first&&
+               uploadFloats.first+uploadFloats.count<=range_.first+range_.count){
+                const unsigned projection=p.projectionKind==1?4:2;
+                if(!rows||(p.projectionKind!=1&&p.projectionKind!=2)||
+                   uploadFloats.first>projection||uploadFloats.first+uploadFloats.count<projection+4)return false;
+                ++reused;return true;
+            }
+            if(sameRange(range_,usage.floats)){++reused;return true;}
+        }
         if(!NorthlightReplayConstants::updateProjectedConstants(floatBank_,p.constants,usage,p.projectionKind,rows,floats,worldMatrix))return false;
         booleans=boolBank_.update(p.bools,p.constantUsage.booleans);
         integers=intBank_.update(p.ints,p.constantUsage.integers);

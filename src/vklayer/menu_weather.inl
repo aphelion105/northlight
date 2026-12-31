@@ -6,18 +6,21 @@ HostTexture hostMenuSnowArt(Device* dev,VkCommandBuffer cb){
     auto& state=dev->host.menuSnowArt;
     {
         std::lock_guard<std::mutex> g(hostLock);
-        if(!state.tried){
+        if(!state.usable){
+            if(state.retry.waiting(GetTickCount64()))return {};
             using namespace NorthlightWeatherArt;
-            std::vector<const uint8_t*> levels;
+            // A 32-bit extent reaches one in at most 32 mip levels.
+            std::array<const uint8_t*,32> levels;
+            uint32_t count=0;
             const uint8_t* ptr=kSnowTexels;
             uint32_t w=kSnowWidth,h=kSnowHeight;
             for(;;){
-                levels.push_back(ptr);
+                levels[count++]=ptr;
                 if(w==1&&h==1)break;
                 ptr+=size_t(w)*h;w=std::max(1u,w/2);h=std::max(1u,h/2);
             }
             // The immutable texture already owns the clamped trilinear sampler for its mip chain.
-            hostCreateImmutable(dev,state,levels.data(),uint32_t(levels.size()),kSnowWidth,kSnowHeight,1,VK_FORMAT_R8_UNORM,1,false);
+            if(!hostCreateImmutable(dev,state,levels.data(),count,kSnowWidth,kSnowHeight,1,VK_FORMAT_R8_UNORM,1,false))return {};
         }
     }
     return hostImmutableTexture(dev,cb,state,nlvk::Family::ScreenWeather,"menu snow art upload");
@@ -27,9 +30,9 @@ HostTexture hostMenuRoofArt(Device* dev,VkCommandBuffer cb){
     auto& state=dev->host.menuRoofArt;
     {
         std::lock_guard<std::mutex> g(hostLock);
-        if(!state.tried){
+        if(!state.usable){
             static constexpr uint8_t neutral=255;
-            hostCreateImmutableR8(dev,state,&neutral,1,1,1,false);
+            if(state.retry.waiting(GetTickCount64())||!hostCreateImmutableR8(dev,state,&neutral,1,1,1,false))return {};
         }
     }
     return hostImmutableTexture(dev,cb,state,nlvk::Family::ScreenWeather,"menu roof art upload");
@@ -39,10 +42,11 @@ HostTexture hostMenuZeroMask(Device* dev,VkCommandBuffer cb){
     auto& state=dev->host.menuZeroMask;
     {
         std::lock_guard<std::mutex> g(hostLock);
-        if(!state.tried){
+        if(!state.usable){
             static constexpr uint8_t zero[4]={0,0,0,0};
             const uint8_t* level=zero;
-            hostCreateImmutable(dev,state,&level,1,1,1,1,VK_FORMAT_R8G8B8A8_UNORM,4,false);
+            if(state.retry.waiting(GetTickCount64())||
+               !hostCreateImmutable(dev,state,&level,1,1,1,1,VK_FORMAT_R8G8B8A8_UNORM,4,false))return {};
         }
     }
     return hostImmutableTexture(dev,cb,state,nlvk::Family::ScreenWeather,"menu zero mask upload");

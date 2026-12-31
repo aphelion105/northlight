@@ -1785,11 +1785,13 @@ static void lightsGiSettings(){
     // Evidence Lights adds nothing to the accepted Lights: fields at D3D9 Quality values.
     nlvk::applySharedQuality(s,q,w,lightsOnly);
     CHECK(s.lights.on&&s.lights.limit==64&&s.lights.equipment&&s.lights.pointShadows&&s.lights.shadowLimit==64&&s.lights.shadowDistance==48);
-    CHECK(s.lights.facesPerFrame==6&&s.lights.refreshMs==0&&s.lights.refreshCpuMs==3&&s.lights.attachedInner==40&&s.lights.attachedShadows);
-    auto fixturesOnly=q;
-    fixturesOnly.attachedLightShadows=0;
-    nlvk::applySharedQuality(s,fixturesOnly,w,lightsOnly);
-    CHECK(s.lights.pointShadows&&!s.lights.attachedShadows);
+    CHECK(s.lights.facesPerFrame==6&&s.lights.refreshMs==0&&s.lights.refreshCpuMs==3&&s.lights.attachedInner==40&&!s.lights.attachedShadows);
+    auto held=q;
+    held.attachedLightShadows=1;
+    nlvk::applySharedQuality(s,held,w,lightsOnly);
+    CHECK(s.lights.equipment&&s.lights.pointShadows&&s.lights.attachedShadows);
+    nlvk::applySharedQuality(s,q,w,lightsOnly);
+    CHECK(s.lights.equipment&&s.lights.pointShadows&&!s.lights.attachedShadows);
     CHECK(s.gi.on&&s.gi.rays==64);
     CHECK(s.catalogueFog==(q.worldFog!=0)&&s.equipmentFog==(q.worldFog!=0));   // Fog is accepted: lamp fog follows WorldFog
     const Evidence lightsFog{lightsOnly.families|(1u<<unsigned(Family::Fog))};
@@ -1901,6 +1903,24 @@ static void equipmentLights(){
         CHECK(isEquipmentLight(light)&&light.kind==2&&light.position[0]==-3.f&&light.position[2]==5.f);
         CHECK(light.flags==(attached?L::CastShadow|L::Attached:0u));
         CHECK(particles.immediateCount==0);
+    }
+    {
+        // A cap change can leave a lamp and a carried source in the selection's fading tail.
+        // Turning off held shadows must not turn off either direct light or the lamp's shadow.
+        NorthlightLocalLightSelection::Tracker history;
+        auto lamp=particles.output[0];lamp.flags=L::CastShadow;lamp.sourceId=1;lamp.position[0]+=3;
+        const auto before=history.update({lamp},camera,2,.05f,false,nullptr,particles.output.data(),particles.outputCount);
+        CHECK(before.count==2);
+        for(unsigned i=0;i<before.count;++i)CHECK(before.sources[i].flags&L::CastShadow);
+        publish(equipment,particles,history,fixed,&native,1,camera,1060,.01f,false);
+        auto other=lamp;other.sourceId=2;other.position[0]=0;
+        const auto after=history.update({other},camera,1,.01f,true);
+        CHECK(after.count==3&&history.fading==2);
+        for(unsigned i=1;i<after.count;++i){
+            const auto& light=after.sources[i];
+            CHECK(light.diffuse[0]>0.f&&L::valid(light));
+            CHECK(light.flags==(light.sourceId==lamp.sourceId?L::CastShadow:0u));
+        }
     }
     // The light emitters panel lists the light as the game sends it and edits what is drawn.
     NorthlightLightOverrides::CarriedLights carried;

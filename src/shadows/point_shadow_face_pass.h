@@ -92,6 +92,12 @@ public:
 
     bool beginStatic(IDirect3DSurface9* target,bool pair,bool& canPair){
         if(!check_(device_->SetDepthStencilSurface(nullptr),"unbind cube depth"))return false;
+        // A moving light may draw the static geometry straight into the
+        // cube. Preserve that color for the same MIN merge used with MRT.
+        if(target&&target==face_){
+            seeded_=bindCaster(face_,"cube static target",false);
+            return seeded_;
+        }
         if(pair){
             attached_=SUCCEEDED(device_->SetRenderTarget(0,face_))&&
                 SUCCEEDED(device_->SetRenderState(D3DRS_COLORWRITEENABLE1,15))&&

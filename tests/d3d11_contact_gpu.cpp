@@ -876,7 +876,9 @@ static void testWaterGround(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx) {
         bank.floor[row*17+col]=2.f*col;
         if (row<8 && col<8) bank.floor[row*17+9+col]=2.f*col+1;
     }
-    (*cells)[32*64+32][0].terrain.push_back(bank);
+    auto liquidTile=std::make_shared<LiquidTiles::Tile>();
+    (*liquidTile)[0].terrain.push_back(bank);
+    cells->emplace(32*64+32,liquidTile);
     LiquidTiles::Window window{cells};
     const auto wet=window.sample(-16,-4,3,true),dry=window.sample(-16,-24,10);
     check(wet.kind==2 && wet.surface==5 && std::abs(wet.floor-1.92f)<.01f &&

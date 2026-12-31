@@ -77,6 +77,35 @@ static void pairedAndNextFace(){
     assert(f.device.calls==expected);
 }
 
+static void staticInCube(bool staticOnly){
+    Fixture f;
+    auto pass=f.pass();
+    assert(pass.beginFace(f.working,12));
+    assert(pass.beginStatic(f.working,false,f.canPair));
+    assert(pass.seeded()&&!f.device.attached&&f.canPair);
+    f.device.record({StaticDraw});
+    assert(pass.finishStatic());
+    pass.chooseDestination(false,nullptr,staticOnly,f.minBlend);
+    if(!staticOnly){
+        assert(pass.beginDynamic(f.scratch,f.minBlend,[]{assert(false);return false;}));
+        f.device.record({DynamicDraw});
+    }
+    assert(pass.resolve(staticOnly,nullptr,f.scratchTex,f.merge));
+    pass.finishFace();
+    auto expected=prepare();
+    append(expected,{{Depth},{Target,0,1},{Depth,4},{Viewport,256,256},
+        {Op::Clear,D3DCLEAR_ZBUFFER|D3DCLEAR_TARGET,0xffffffff},{Pixel,7},{PixelRows,1,1},{StaticDraw}});
+    if(!staticOnly)append(expected,{{Op::Clear,D3DCLEAR_ZBUFFER,0},
+        {State,D3DRS_SRCBLEND,D3DBLEND_ONE},{State,D3DRS_DESTBLEND,D3DBLEND_ONE},
+        {State,D3DRS_BLENDOP,D3DBLENDOP_MIN},{State,D3DRS_ALPHABLENDENABLE,TRUE},{DynamicDraw},
+        {State,D3DRS_ALPHABLENDENABLE,FALSE},{State,D3DRS_BLENDOP,D3DBLENDOP_ADD}});
+    defaults(expected);
+    assert(f.device.calls==expected);
+    assert(pass.beginFace(f.working,12)&&!pass.seeded());
+    f.device.fault={Target,0,1};
+    assert(!pass.beginStatic(f.working,false,f.canPair)&&!pass.seeded()&&f.failure);
+}
+
 static void copiedAndUnion(bool copyFails,bool staticOnly,bool preclear=false,bool fillFails=false){
     Fixture f;
     NorthlightPointShadow::BaseCopyProfile copies;
@@ -367,6 +396,7 @@ int main(){
     copiedAndUnion(true,false);
     copiedAndUnion(true,true);
     for(bool staticOnly:{false,true}){
+        staticInCube(staticOnly);
         copiedAndUnion(false,staticOnly,true);
         copiedAndUnion(true,staticOnly,true);
         copiedAndUnion(false,staticOnly,true,true);

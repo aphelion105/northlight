@@ -1011,7 +1011,8 @@ walking_options = dict(attached_options, catalogue_point_shadow=None, extra_fram
 ((base, _), (unshadowed, _), (shadowed, ps_log),
  (serial, _), (concurrent, worker_log), (unclipped, full_log),
  (one, one_log), (budget, budget_log), (_, six_log), (_, cycle_log), (incomplete, incomplete_log),
- (held_plain, _), (held_cast, held_log), (held_inner, _), (held_wide, _), (walk_plain, _), (walk_cast, walk_log)) = run_parallel([
+ (held_dark, _), (held_default, held_default_log), (held_plain, held_plain_log), (held_cast, held_log),
+ (held_inner, _), (held_wide, _), (walk_plain, _), (walk_cast, walk_log)) = run_parallel([
     (3, dict(catalogue_lamps=0, **point_shadow_options)),
     (3, dict(catalogue_lamps=1, **point_shadow_options)),
     (3, dict(recreate=True, catalogue_lamps=1, catalogue_point_shadows=1, catalogue_point_shadow='repeat', **point_shadow_options)),
@@ -1023,6 +1024,8 @@ walking_options = dict(attached_options, catalogue_point_shadow=None, extra_fram
     (3, dict(point_shadow_faces_per_frame=6, **cycle_options)),
     (3, dict(point_shadow_faces_per_frame=1, **cycle_options)),
     (3, dict(catalogue_lamps=1, catalogue_point_shadows=1, catalogue_point_shadow='missing', **dict(point_shadow_options, directory=missing_layer))),
+    (3, dict(attached_options, equipment_lights=0)),
+    (3, dict(attached_options)),
     (3, dict(attached_light_shadows=0, **attached_options)),
     (3, dict(attached_light_shadows=1, attached_shadow_inner=0, **attached_options)),
     (3, dict(attached_light_shadows=1, attached_shadow_inner=150, **attached_options)),
@@ -1041,6 +1044,29 @@ assert all(s[i] <= u[i] + 2 for a, orig in zip(shadowed, unshadowed) for s, u in
 shaded = sum(any(s[i] < u[i] - 4 for i in range(3)) for a, orig in zip(shadowed, unshadowed) for s, u in zip(a, orig))
 assert 20 < shaded < W*H//2, shaded
 print(f'point shadow cubes: {shaded} receiver pixels shaded by the red lamp')
+
+def lamp_redraws(text):
+    return [int(n) for n in re.findall(r'POINTSHADOW fixture faces drawn=(\d+) of 6\b', text)]
+
+timed_lamp = dict(cycle_options, fixed_clock=1, point_shadow_refresh_ms=100, point_shadow_adaptive=0, test_env={})
+(retried, retry_log), (cycled, elapsed_log), (reusable, reuse_log) = run_parallel([
+    (3, dict(timed_lamp, catalogue_point_shadow='discard', point_shadow_faces_per_frame=6, extra_frames=1)),
+    (3, dict(timed_lamp, catalogue_point_shadow='wait', point_shadow_faces_per_frame=1, extra_frames=8)),
+    (3, dict(timed_lamp, catalogue_point_shadow='reusable', point_shadow_faces_per_frame=6, extra_frames=2)),
+])
+# The clock stays inside the refresh interval through ten discarded primaries.
+# Each must record a full cube. A successfully submitted cube can then be reused.
+assert lamp_redraws(retry_log) == [6] * 11, lamp_redraws(retry_log)
+assert retried == shadowed, 'discarded lamp recordings changed receiver lighting'
+
+# With 50 ms steps and a 100 ms period, the first cycle starts at 100 and
+# ends at 350. At 400 its oldest face is already due. Static scenery stays hot.
+assert lamp_redraws(elapsed_log) == [6] + [0] * 7, lamp_redraws(elapsed_log)
+assert cycled == shadowed, 'a static cube changed during a face cycle'
+# A reusable primary cannot publish a cube. After its pool is freed, a new
+# one-time primary can publish again and the next frame can use that cube.
+assert lamp_redraws(reuse_log) == [6, 6], lamp_redraws(reuse_log)
+assert reusable == shadowed, 'the reusable primary lost lamp shadows'
 
 for source, triangles in ((30, 4), (40, 2)):
     assert f'caster cache ready map=Kalimdor id={source} triangles={triangles} ' in worker_log, worker_log[-2400:]
@@ -1062,12 +1088,34 @@ assert point_refreshes(cycle_log) == ['slots=1 faces=6 limit=4', 'slots=1 faces=
 assert incomplete == unshadowed and 'POINTSHADOW refresh' not in incomplete_log, 'incomplete geometry reached the point cubes'
 assert 'reason=missing required tiles' in incomplete_log, incomplete_log[-2400:]
 
+assert held_default == held_plain and not point_refreshes(held_default_log), 'Quality shadowed a carried light by default'
+for log in (held_default_log, held_plain_log):
+    assert 'POINTSHADOW cubes ready' not in log and 'POINTSHADOW unavailable' not in log, 'light-only equipment requested a cube array'
+assert 'POINTSHADOW cubes ready slots=4' in held_log
+held_lit = sum(any(px[i] > ref[i] + 4 for i in range(3)) for row, control in zip(held_default, held_dark) for px, ref in zip(row, control))
+assert held_lit > 100, f'Only {held_lit} pixels received the carried light in Quality'
 assert 'POINTSHADOW refresh map=Kalimdor slots=1' in held_log, held_log[-1500:]
 held_shaded = sum(any(px[i] < ref[i] - 4 for i in range(3)) for row, control in zip(held_cast, held_plain) for px, ref in zip(row, control))
 assert held_shaded > 100, f'the attached light cast no shadow: {held_shaded}'
 assert held_inner == held_plain, 'a caster inside AttachedShadowInner still shaded the receiver'
-assert held_wide == held_cast, 'AttachedShadowInner at or past the light range changed the shadow'
-print(f'attached light: {held_shaded} receiver pixels shaded by a caster; the inner sphere removes it')
+assert held_wide == held_cast, 'out-of-range AttachedShadowInner changed the shadow'
+# Change only the inner radius on the final frame. At 50 ms per frame the
+# last full refresh was 50 ms ago. The other cube is mid-cycle.
+radius_edit = dict(attached_options, attached_light_shadows=1, attached_shadow_inner=0, fixed_clock=1,
+                   point_shadow_adaptive=0, test_env={'NORTHLIGHT_TEST_LAST_LAMP_INNER_CM': '150'})
+held_edit, cycling_edit, equivalent_edit = run_parallel([
+    (3, dict(radius_edit, point_shadow_refresh_ms=100, point_shadow_faces_per_frame=6)),
+    (3, dict(radius_edit, point_shadow_refresh_ms=0, point_shadow_faces_per_frame=1)),
+    # Bypass the INI's 200 cm limit to test the caster cutoff itself.
+    # At the native light's maximum range (12 yards), the effective gap stays zero.
+    (3, dict(radius_edit, point_shadow_refresh_ms=100, point_shadow_faces_per_frame=6,
+             test_env={'NORTHLIGHT_TEST_LAST_LAMP_INNER_CM': '1200'})),
+])
+for (pixels, log), label in ((held_edit, 'held'), (cycling_edit, 'cycling')):
+    draws = lamp_redraws(log)
+    assert draws.count(6) == 2 and draws[-1] == 6 and pixels == held_inner, (label, draws, 'stale inner radius')
+assert equivalent_edit[0] == held_cast and lamp_redraws(equivalent_edit[1]) == [6] + [0] * 6, lamp_redraws(equivalent_edit[1])
+print(f'Carried light illuminates {held_lit} pixels by default. Enabling shadows shades {held_shaded} receiver pixels.')
 walk_shaded = sum(any(px[i] < ref[i] - 4 for i in range(3)) for row, control in zip(walk_cast, walk_plain) for px, ref in zip(row, control))
 assert abs(walk_shaded - held_shaded) < held_shaded * .2, (f'a moving light shaded {walk_shaded} pixels, a still one {held_shaded}', walk_log[-1500:])
 print(f'moving attached light: {walk_shaded} receiver pixels shaded')

@@ -1,8 +1,8 @@
 # Northlight performance and correctness review
 
-**29 December 2026 · 31 focused implementation plans · updated 30 December 2026**
+**29 December 2026 · 31 focused implementation plans · updated 31 December 2026**
 
-**Implementation status.** Five passes addressed architecture and failure handling across the [31 workstreams](#plan-register). The register separates implemented fixes and regression coverage from measurements that still require specific scenes or equipment. The [fifth pass](#fifth-implementation-pass-on-frame-ownership-and-failure-recovery) includes offline RTX 4090 results for [GI updates](#probe-publication-and-availability), [Aurora](#aurora-capture-and-integration), [lightning](#d3d11-lightning-readback) and [directional shadows](#shared-directional-resolve-on-geforce-rtx-4090). The compact flash reduction remains opt-in and direct GPU lighting remains a prototype. Gameplay frame times and the crossover for GPU ray tracing remain open.
+**Implementation status.** Seven passes addressed architecture and failure handling across the [31 workstreams](#plan-register). The [seventh pass](#seventh-implementation-pass-on-crowd-shadows) traces the Dalaran workload to particular emitters and separates light from shadow cost. The [sixth pass](#sixth-implementation-pass-on-queries-memory-and-lamp-shadows) covers D3D9 query order, memory recovery and Vulkan resources. The [fifth pass](#fifth-implementation-pass-on-frame-ownership-and-failure-recovery) includes offline RTX 4090 results for [GI updates](#probe-publication-and-availability), [Aurora](#aurora-capture-and-integration), [lightning](#d3d11-lightning-readback) and [directional shadows](#shared-directional-resolve-on-geforce-rtx-4090). The compact flash reduction remains opt-in and direct GPU lighting remains a prototype. The Dalaran figures cover the stationary x86 DXVK case. Moving-camera comparisons and the crossover for GPU ray tracing remain open.
 
 **Scope and baseline.** The original review covered the local `codex/hdr-world-radiance` checkout at `27eb5c184533470bf57417b8535034ad54a11af0` with concurrent HDR, Aurora, benchmark and integration edits. The original source links refer to `1b00bcda`. The implementation was integrated against `092780aa`. The [Tideglass review at 9d613f8](https://github.com/chompDev/northlight/blob/9d613f83556f0912d500d3bcae9d9477af30263e/docs/plans/tideglass-performance-review-20261229.PLAN.md) supplied the review structure. The [Tideglass renderer](../tideglass-performance-review-20261229.PLAN.md) remains a separate workstream. Plan 28 covers the surrounding Northlight contracts.
 
@@ -165,6 +165,251 @@ The [source-linked build](../../native-vulkan.md) compiled the patched Vulkan ef
 
 Remaining limits include live camera changes without new draw evidence, real display transitions and persistent device loss. A D3D9 caller restricted to nonblocking retries can remain busy on a staging-only device. The device tests use offline scenes. They do not measure gameplay FPS.
 
+## Sixth implementation pass on queries, memory and lamp shadows
+
+The reproductions started at `ac26b4a8`. The integrated checks include the C++23 Vulkan build at `487542b7` and the Dalaran shadow changes at `2a7d3409`. These cases measure driver calls, retained objects and refresh eligibility. They do not measure gameplay FPS.
+
+| Route | Observed failure | Change and regression coverage |
+|---|---|---|
+| D3D9 timing | A late 1 ms interval reached the budget after a newer 6 ms interval. If closing the previous interval failed, the next begin could allocate fresh queries on a disabled timer. | [The timer](../../../src/core/gpu_frame_timer.h) advances its reported serial across polls. [Tests](../../../tests/test_gpu_budget.py) retain late data for its own frame, protect newer history entries and verify release and reset. |
+| D3D9 EVENT | Three malformed reads caused two waits and a median of 645 native calls with a pending driver. The exact poll count depends on scheduling. | [The stream](../../../src/stream/stream_query_proxy.inl) forwards each malformed request once with its original flags. [The replay fixture](../../../tests/query_issue.cpp) checks three calls, zero waits, and a real wait for a valid pending FLUSH. Terminal results still belong to one END and device epoch. |
+| D3D9 address space | A healthy sample taken during deferred retirement reopened water and weather surfaces before the batch drained. | [The guard](../../../src/core/memory_guard.h) waits for a new walk started after retirement. [Admission tests](../../../tests/test_surface_memory_admission.py) include tick wrap and a sudden shortage during a demand-only trim. The x86 native view cap still tightens immediately when the largest region falls from 120 to 95 MiB. Its 12-second recovery hold starts after the drain. |
+| D3D9 held lights | Editing `AttachedShadowInner` from 0 to 100 left 109,736 depth samples out of date across six 256×256 faces. A skipped capture published the old cube. | [The cache](../../../src/world/world_point_rendering.inl) records the exclusion radius after drawing. An edit cancels a partial cycle and bypasses the small-motion hold. [Native D3D9 and DXVK checks](../../../tests/point_terrain_coverage_gpu.cpp) require zero differences against a full rebuild of each static and animated reference. Fixed lamps keep their cached faces. |
+| D3D9 shared shadow targets | A failed scratch texture caused 64 creation attempts for 64 lamps and put every lamp on a one-second delay. Checking once per selection still caused eight failures over eight short frames. | The pool tries once per selection and allows one immediate retry on the next selection. A second failure starts the one-second delay for the pool. Native D3D9 and DXVK both recover all 64 lamps on the next pass after a transient fault, make two attempts in the eight-frame case, and retain 63 lamps on failure of one private cube. |
+| Vulkan lamp refresh | With ten discarded primaries and a long refresh interval, only two of eleven required full draws were recorded. A one-face cycle measured its age from the last group. | [The layer](../../../src/vklayer/point_shadow_cubes.inl) publishes lamp updates on accepted submissions. [The GPU test](../../../tests/test_vklayer_gpu_lighting.py) records all eleven draws, then reuses the submitted cube. With 50 ms steps and a 100 ms interval a cycle started at 100 ms and completed at 350 ms is eligible at 400 ms. Its six static faces remain reusable. |
+| Vulkan held lights | Changing `AttachedShadowInner` from 0 to 150 at the last frame left 3,054 receiver pixels different from the reference under a 100 ms deadline and 344 during a one-face cycle. | The effective exclusion radius now participates in the cache key before the refresh decision. Both 320×180 fixtures redraw all six faces on the edit and match the reference exactly. |
+| Vulkan gameplay benchmark | The `Lights` and `Gi` profiles excluded held-light shadows during the period when Quality enabled them. The seventh pass restores the light-only default across these paths. | [Staging](../../../scripts/benchmark_gameplay.py) uses the Quality value. [Tests](../../../tests/test_gameplay_benchmark.py) compare every light and GI override against the shipped template and check that other evidence modes retain their inputs. Re-run older timings with matching flags before comparing costs. |
+| Vulkan creation | A late pipeline failure for 64 lamps retained 848 cube-owned objects in the mock device. The R32F image alone represents 96 MiB of texels. A separate failure binding the effect register buffer retained six objects and disabled all effects. | [Allocation tests](../../../tests/test_vklayer_point_resources.py) inject failures, including invalid driver outputs and an exception registering the descriptor pool. Partial allocations now release their objects immediately. Memory failures retry after 1, 2, 4 and then 8 seconds. Unsupported formats remain disabled. |
+| Vulkan actor shadows | Preparing the merge for 64 lamps created 384 framebuffers before the first actor draw. A failed pipeline left 386 objects allocated. A failed depth target could suppress all later updates. | [The merge](../../../src/vklayer/lamp_actor_shadow.inl) creates a framebuffer on the first use of a face. Failed setup releases partial state and transient failures can retry. [Four-lamp tests](../../../tests/vklayer_lamp_shadow_gpu.py) force a merge pipeline failure and compare the fallback and recovered receiver pixels with the dedicated path. |
+| Vulkan descriptor allocation | One persistent out-of-memory or device-lost result led to 32 allocation attempts and 32 retained pools. A weather upload also tried to free an undefined handle. | Only a fragmented or exhausted pool allows a search for another one. One request may create at most one new pool, which is released immediately on failure. [Cache tests](../../../tests/vklayer_color_outputs.cpp) also force host allocation failure during registration of three render passes, a shader module, a pipeline and descriptor sets. The host now reserves storage first and can retry the same keys. |
+| Vulkan texture uploads | Four failed calls left invalid handles for cleanup. A failed initial allocation blocked the next liquid upload and all three [menu weather textures](../../../src/vklayer/menu_weather.inl). | The [upload path](../../../src/vklayer/effect_host.inl) records only successful handles. Each texture retains its own retry deadline across cleanup. [Fault injection](../../../tests/vklayer_point_resources.cpp) covers all ten dispatch steps, delayed retry, new contents for an existing image and reuse of all three menu textures. |
+| Liquid archive and streaming | A failed background job could disable the archive, one tile window or a Vulkan height grid for the rest of the request. Invalid coordinates left old cells visible. Returning before a queued load was polled discarded the resident window. | D3D9 and Vulkan share [archive opening](../../../src/world/water_liquid_tiles.h) and all three hosts share tile lookup. A [deterministic test](../../../tests/liquid_archive_jobs.cpp) checks launch failures, allocation exceptions, 1/2/4/8 second retries, missing optional files, late completion and map changes. A failed grid refresh preserves the last good grid only on the same map. |
+
+The EVENT comparison used the production queue and replay thread with portable waits and the synthetic driver in `query_issue.cpp` on Windows x64, Zig C++17 `-O2` with assertions. Two A/B/B/A blocks compared `487542b7` with the changed stream headers. Each process discarded five warm-ups and timed 50 triplets. Across 200 observations per version the median for the three malformed calls fell from 32.0300 to 0.0047 ms and p99 from 34.0454 to 0.0157 ms. The valid pending FLUSH control still took a median 16.0103 and 16.0123 ms respectively. These are elapsed times for the boundary case with a driver returning `S_FALSE` before validation.
+
+Before removing the unused queued EVENT poll, both queue counters stayed at zero through immediate polls, reissue while pending, invalid calls, status-only reads, reset and device loss. The active paths are local reads, the bounded pumped wait and an ordered native fallback. The capture log retains both retired fields at zero. No speedup is attributed to removing unreachable code.
+
+The [historical pool comparison](../../../tests/gpu/test_point_shadow_stutter_gpu.py) with `--benchmark-preparation-from 487542b7` imports only the selection method and retains the old per-lamp checks. DXVK 3.2 produced identical pixels with 0, 1, 4, 16 and 64 selected lamps and no warm GPU submissions. The comparison also runs the overlap, sparse terrain and material bounds checks.
+
+[Submission tests](../../../tests/vklayer_temporal_publication.cpp) cover failure, retry and discard for both Vulkan submit APIs. [Face tests](../../../tests/test_lamp_actor_casters.cpp) cover multiple passes in one primary, dropped merges and repeated abandonment. The offscreen RTX 4090 checks compare receiver pixels, including actors leaving the cube and a reusable primary followed by one-time primaries. Live crowd timing, sustained memory pressure, device loss and the Duskwood camera path remain separate measurements.
+
+### Liquid archive opening
+
+The shared reader keeps one contiguous directory and a buffer for map names. The writer emits map, X and Y order. The reader also accepts unsorted archives and rejects duplicate keys, truncated names and trailing bytes before publishing the replacement. The 4,096-entry fixture took three C++ allocations with short names and four at the 63-byte limit. The old tree took 4,098 allocations with short names. A cached miss for a 47-byte name went from 256 allocations in 256 samples to zero.
+
+The Windows comparison opened the same NLLIQ12 archive with 2,751 entries and a 76,398-byte directory. Four A/B/B/A blocks per toolchain compared `487542b7` with the revised reader. Each launch discarded five warm-ups and timed 200 calls to `LiquidTiles::open` on new instances. Each column covers 1,600 warm opens per build with a counter on C++ allocation. A separate game session was active. The measurements exclude tile decoding, drawing and archive destruction.
+
+| Toolchain | Median µs, before → after | p95 µs, before → after | p99 µs, before → after | Median allocations, before → after |
+|---|---:|---:|---:|---:|
+| MSVC x64 /O2 | 1,183.45 → 327.85 | 1,576.4 → 489.9 | 2,316.8 → 748.2 | 2,839 → 5 |
+| Zig C++ x86 -O2 | 1,196.30 → 216.55 | 1,542.3 → 323.9 | 2,035.9 → 470.6 | 3,363 → 4 |
+| Zig C++ x64 -O2 | 1,001.90 → 224.70 | 1,379.9 → 328.0 | 1,965.2 → 465.9 | 2,757 → 4 |
+
+D3D11 retains synchronous archive availability at initialization. D3D9 and Vulkan open the same directory on workers. Measure first usable water separately on a cold game start.
+
+### Liquid tiles across a boundary
+
+The [shared reader](../../../src/world/water_liquid_tiles.h) now reuses the overlap with the resident 3×3 window on the same map and open archive. A one-tile step decodes three tiles, a diagonal step five and a distant move nine. A stationary sample decodes none. Each load opens one stream on the first uncached tile. A short read enters the existing retry path. [Tests](../../../tests/liquid_archive_jobs.cpp) retain an older window through a move, release it and check that departed tiles expire. Reopening the archive starts a fresh window even at the same coordinates.
+
+The comparison isolates overlap reuse from the directory change above. Both versions use the compact directory. The two routes cross between adjacent full windows in the same NLLIQ12 archive. The Azeroth pair (X 26 and 27, Y 25) is near the median of 1,200 pairs by raw size. The Northrend pair (X 18 and 19, Y 16) has the largest raw size. Median decompressed bytes per move fell from 1,417,416 to 471,240 and from 1,442,080 to 473,088 respectively. The 47×47 sample grid matched across all runs.
+
+Four A/B/B/A blocks per route and compiler gave 640 timed steps per version. Each process discarded six warm-ups and timed 80 crossings. Elapsed time includes worker dispatch, decoding and polling until the window became available. Background CPU work varied between blocks.
+
+| Toolchain | Route | Median µs, before → after | p95 µs, before → after | p99 µs, before → after |
+|---|---|---:|---:|---:|
+| MSVC x64 /O2 | Azeroth | 2,525.15 → 977.65 | 2,930.8 → 1,174.3 | 3,181.9 → 1,234.0 |
+| MSVC x64 /O2 | Northrend | 1,427.85 → 445.60 | 1,868.6 → 551.6 | 2,464.6 → 658.3 |
+| Zig C++ x86 -O2 | Azeroth | 2,551.95 → 1,029.75 | 2,941.3 → 1,241.2 | 3,141.5 → 1,346.2 |
+| Zig C++ x86 -O2 | Northrend | 1,724.30 → 528.30 | 1,943.8 → 633.5 | 2,052.5 → 686.4 |
+| Zig C++ x64 -O2 | Azeroth | 2,509.10 → 1,040.25 | 2,985.7 → 1,314.8 | 3,320.3 → 1,438.8 |
+| Zig C++ x64 -O2 | Northrend | 1,534.55 → 514.85 | 2,018.2 → 633.4 | 2,311.5 → 711.3 |
+
+### Dalaran queue and lamp cost
+
+A private x86 DXVK 3.2 run used client 12340, enGB, SDR, 1920×1080, MSAA 1, accelerated mode, all preset effects, no Tideglass and a stationary crowd of 128 equipped actors on a GeForce RTX 4090. At this point Quality included `AttachedLightShadows=1` from `6a156593`. The next pass measures the two settings independently. This diagnostic sample used the first 35-file revision of this pass, with `RenderProfile=1` and concurrent build activity. Use the sample for attribution only.
+
+All 81 Present intervals from 807 through 887 have matching queue and point-pass records. Median EVENT wait was 103.283 ms. The queue held 20,749 commands at the median. Drain took 100.793 ms, handoff 0.004 ms and device replay of the query 2.343 ms. The median point-shadow CPU submission and GPU span were 72.453 and 72.522 ms. Their intervals overlap. Of 4,900 cube records, 4,745 reported a changed light, 87 reached the age limit and 68 were incomplete. Per-frame medians were 61 cubes, 360 rebuilt static faces, 82,628 replay draws and 62,735,772 total caster triangles.
+
+The valid EVENT polling cadence is unchanged. The next comparison holds the source model, camera and roster fixed and varies only the held shadow setting.
+
+## Seventh implementation pass on crowd shadows
+
+### Quality and the in-game switch
+
+[Quality](../../../src/core/quality_settings.h) keeps `EquipmentLights=1` and now starts with `AttachedLightShadows=0`. In **Advanced → Light & shadows → Local light shadows**, enable **Held light shadows** to opt in. An explicit `[Quality]` entry of `AttachedLightShadows=1` still takes effect. No migration rewrites a player's existing file. Sun, moon and ordinary point lights can still cast shadows from equipment geometry. Weapon light can reach through an obstacle when its own shadow is off. Range, colour, power, scene attachments and the other shadow switches remain independent.
+
+[The tracker](../../../src/lights/equipment_lights.h) retains emitter provenance separately from the current permission to build a shadow. Re-evaluating that permission at publication covers missed scene reads. D3D9 and Vulkan clear the shadow bit in the fading selection as soon as the switch turns off. The D3D11 selector rebuilds its list on each call. The [GPU fixture](../../../tests/vklayer_lamp_shadow_gpu.py) compared Vulkan receivers under the default and explicit off settings. Pixels matched exactly. Turning the light off darkened the receiver, and explicit shadows darkened the occluded region. Existing controls for ordinary lamps and caster geometry remain active.
+
+Three short, instrumented Dalaran runs used the same staged x86 build on top of `0a586082`. The two off runs recorded 366 and 367 Present intervals. Each off run recorded three point-pass samples during the window. All six had zero selected cubes and zero caster draws. The tracker still supplied 108 to 125 candidate lights per sample under the default and 106 to 113 under explicit off. All 674 emitter records in those samples had a range of 12 yards. Direct lighting has its own cap of 64. These periodic counters do not cover every frame. World lamps still received updates earlier during loading. Enabling only the held shadow switch yielded 206 intervals with a median of 62 selected lights, 28,656.5 replay draws and 27,246,154 caster triangles. The average cost per updated cube was 889.6 draws and 848,319 triangles. Measurements of actual frame intervals below use separate runs without render profiling.
+
+### Why the crowd amplifies held-light work
+
+In a 166-frame trace before the rigid-bound fixes, the selector made 10,241 decisions. No frame selected the same source ID twice. All the selected records had the held-light flags and a 12-yard radius. At the median there were 45 identified lights on only 13 model instances plus 16 draw-only sources. The trace cannot assign those anonymous sources to a specific item. Multiple lamps of the same colour on a single model had different bone positions. Median distances for the closest repeated pairs were 0.082–0.292 yards. The emitter moved only 0.015 yards at the median. Of 9,835 small movements, 3,795 received a motion hold, 3,790 needed an update after a hold and 1,929 had already reached the 66 ms limit. The [D3D9 refresh log](../../../src/world/world_point_rendering.inl) now distinguishes motion due to age from large displacements. The deadline and the hold policy are unchanged.
+
+The installed enGB model chain contains several added point emitters per item. The 128-actor [fixture](../../../scripts/northrend_fixture_server.py) repeats eight outfits. In one of them the weapon (item 50603) has five sources above the bridge threshold. Two more come from the helm on display 30883. Two patch archives contain the same model but the archive chain resolves a single copy. The renderer fits the native attenuation coefficients, which are independent of the model's nominal range tracks. It does not merge separate bones.
+
+For each of those 10,241 decisions, a horizontal distance check against the 128 fixture spawn points put an average of 81.59 actors inside the 12-yard circle, with a median of 82 and a range of 40 to 124. This estimates overlap in plan view. Height, body extent, pose, face clipping and depth can change actual coverage. No two selected emitters in a frame had identical logged positions. The median number of pairs within 0.1 yards was six. Merging nearby emitters or shrinking their range would change the illumination.
+
+Changing one input at a time in private diagnostic copies gave the following results. This first set used `4c65ba1b` plus the index, palette and rigid box changes. The caster counts include replayed and static triangles, divided by the number of actual cube updates across the run. Selection counts are medians. Wall time varied with simultaneous builds.
+
+| Input | Selected cubes | Triangles per update |
+|---|---:|---:|
+| Original crowd, 1920×1080 | 62 | 961,975 |
+| Same crowd, 1280×720 | 62 | 960,947 |
+| Same gear without weapon enchants | 63 | 960,786 |
+| Replace only item 50603 | 55 | 815,834 |
+| Also replace the outfit on display 30883 | 43 | 669,415 |
+| Remove weapons, leave armour | 41 | 658,131 |
+
+A second set used commit `0a586082`, which already includes the separate skinned page batching work from PR #197. It also included the tighter rigid bounds and cluster tests below. A private instrumentation build switched caster classes for attached lights only. The skinned group includes equipment. The rigid group can include rigid props worn by characters.
+
+| Casters retained | Replay draws per update | Triangles per update |
+|---|---:|---:|
+| All | 896.8 | 853,358 |
+| Skinned replays only | 841.1 | 719,169 |
+| Everything except skinned replays | 58.4 | 136,702 |
+
+Independent runs have different poses and update sets. Removing all non-skinned casters left 94% of replay draws. Limiting the radius to four yards in a separate experiment reduced the cost to 507.5 draws and 394,638 triangles per update at the cost of a shorter reach and changed selection. None of the caster, radius or roster changes are part of the renderer.
+
+### Rigid shadow bounds
+
+A thin 0.2-yard wall grew to 153.8 yards in the test after expanding to camera axes and back. The verified rigid position kernel now composes the inverse view before taking extrema, using the same rounding enclosure as the single-influence path. The resulting box is 0.2032 yards across. Five redundant face draws disappeared from a D3D9 test with an out-of-range wall.
+
+A single box still allows a light between disconnected pieces of a building to see a caster in every direction. For a registered, immutable indexed rigid mesh at least 24 yards across, [the point pass](../../../src/shadows/point_rigid_clusters.h) partitions triangles into up to 64 cells by centroid. Each occupied cell encloses all three vertices of every assigned triangle. If any cell reaches a face, the original geometry is eligible there. The cache holds at most 128 source descriptions with weak ownership. Construction visits at most 32,768 indices and 16,384 vertices per capture. The projected list is capped at 4,096 boxes. A failed proof, missing data or exhausted allowance keeps the wider classification.
+
+[The device test](../../../tests/point_shadow_stutter_gpu.cpp) removed three redundant submissions between distant pillars. A continuous wall crossing the light remained present. With four camera poses, all six depth faces on native D3D9 and DXVK 3.2 matched the unconditional replay. Replacing the registered shader keeps old captured draws on their original path.
+
+### Repeated index batches and pose uploads
+
+A directional pass can touch all 256 entries once before the held lights request the same missing batches on dozens of faces. In the [pressure test](../../../tests/test_replay_gpu_batches.cpp) none of the last 16,384 such requests hit. All 16,384 now hit without a new upload in those eight frames. One isolated burst leaves all 256 entries in place. Two 1,024-byte counter arrays estimate repeated misses. The cache reserves up to eight slots between frames after sustained demand. A collision can affect admission only. A hit still requires the exact ordered key and live mesh owners. The limits remain 256 buffers, 4 MiB resident and eight builds or 256 KiB of uploads per frame.
+
+The 4 MiB limit can also deny a batch with slots still free. Filling 128 entries with 32,760 bytes each left just 1,024 free bytes. None of the last 16,384 requests for other large pairs hit. [Admission](../../../src/shadows/point_replay_indices.h) now plans the required bytes as well as the slots before releasing cold entries. It fits small requests first and retains every extra buffer considered for a request that cannot fit. This restored 16,384 hits with no further uploads over eight frames. In a separate mixed-size test it retained 127 entries instead of 121. Both the 256-entry and 512-entry configurations passed the four CPU test modes including address and undefined behavior checks. These are pressure tests. The Dalaran sample below was limited by entries.
+
+[Device checks](../../../tests/point_shadow_stutter_gpu.cpp) compare all six faces on native D3D9 and DXVK 3.2 before promotion, on promotion and after warm reuse. All texels matched. The following diagnostic runs on `2a7d3409` plus this pass use the Dalaran scene above. Simultaneous builds make the samples suitable for counting work only. Each column gives the median over complete frames, except for the frame counts. Per-cube values divide each frame's total by its own cube count.
+
+| Index admission | Frames | Frames with an upload | Resident buffers | Resident bytes | Point hits | Replay draws per cube | Caster triangles per cube |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Original | 113 | 0 | 256 | 1,898,154 | 6,993 | 1,337.2 | 1,041,538 |
+| Repeat | 105 | 0 | 256 | 1,885,722 | 6,751 | 1,350.8 | 1,044,455 |
+| Experimental cap of 1,024 | 93 | 0 | 534 | 4,194,264 | 14,462 | 1,114.8 | 1,038,567 |
+| Frequency at the original cap | 139 | 0 | 256 | 1,657,482 | 13,718 | 1,132.4 | 1,040,286 |
+
+The higher cap consumed almost the entire byte budget. The selected policy saved 15–16% of replay draws per cube relative to the two controls. Geometry state calls per frame rose from 55,846 and 54,421 to 60,734. Count these calls and measure the complete frame when judging this tradeoff.
+
+A separate [pose test](../../../tests/test_replay_pose_groups.cpp) now keeps the wider uploaded palette while a smaller request fits inside it in the same capture group and projection. A projection change, an external write or a larger range forces preparation. The 1,024 nested requests behind one wide request used to require 997 preparations in total. They now require one. A CPU replay of 87,376 requests modeled two recorded face lists with synthetic palettes and all compatible batches resident. Preparations fell from 84,340 to 76,256. Both versions wrote 8,300,456 registers in 76,256 calls and produced identical requested rows.
+
+### Draws and triangles with held shadows on
+
+The reference already includes the actor page changes in PR #197. Both runs enabled held shadows and agreed on all 149 effective quality values. The IDs of updated lights belonged to equipment. The complete sets of poses and selected lights differ across launches. Counts exclude the cost of the ambient, directional and other effects.
+
+| Diagnostic run | Profiled frames | Mean updates per frame | Replay draws per update | Caster triangles per update | Fully rebuilt cubes |
+|---|---:|---:|---:|---:|---:|
+| `0a586082` | 116 | 62.35 | 964.95 | 1,036,897 | 7,013 |
+| Same base with index, pose and rigid geometry changes | 206 | 32.45 | 889.65 | 848,319 | 6,544 |
+
+This comparison predates the sparse palette adjustment below. Replay draws per update fell by 7.8% and caster triangles by 18.2%. Restricting the comparison to updates that rebuilt all six static faces gave 965.40 → 890.44 draws and 1,037,145 → 848,838 triangles. The runs had 0 versus 5,995 scheduled holds, so comparing only totals per frame would overstate the culling gain. Each per-frame sum reconciled with the point pass. A selected cold source deferred before submission does not count as an update.
+
+### Weighted caster coverage
+
+The [D3D9 shadow evaluator](../../../src/replay/replay_envelopes.inl) visits the occupied entries of a 75-bone palette. Its cost model still charged a scan of all 75 entries plus the row cost for every referenced bone. It now charges the number of lookups the evaluator performs, including the zero-weight indices the shader reads. Both evaluation paths share the calculation. The clock, operation cap, build limits and material policy are unchanged.
+
+The [CPU regression](../../../tests/test_shadow_crowd.cpp) uses 1,722 weighted packets with two sparse palettes and a moving transform. Under the original 262,144-operation limit the old model produced 928 bounds. The revised model produced all 1,722 in 249,492 operations, with byte-identical bounds to the independent requests. With the larger palette on every packet, the cap still stopped the pass at 1,186 valid bounds. The test also checks an allowance one unit short and each verification mode.
+
+In earlier Dalaran runs, disabling held shadows removed the extra allowance for a large set of point lights. Without the sparse accounting fix, 11 warm diagnostic samples with at least 1,700 packets and no new source scans had a median of 147 missing bounds. There were no time-budget refusals in these samples. Of 1,385 frames in dense actor selection windows, 587 switched at least one matched caster between detail levels. A second run with the switch explicitly disabled had 136 missing at the median and 796 switch frames out of 1,355. These are selection events. They do not measure visible flicker.
+
+The follow-up on `4c65ba1b` plus the shared D3D9 changes used the same conditions for warm samples. Default Quality had 10 samples with 1,703–1,723 packets, and explicit off had eight with 1,715–1,722. None of the 18 samples missed a bound or hit the clock limit. The largest operation count was 254,478. Over dense actor windows the two runs had seven switch frames out of 1,247 and 27 out of 1,259. With held shadows explicitly enabled the three warm samples were also complete. The off runs still published moving emitters with the original 12-yard range. The 149 effective settings agreed except for the explicit opt-in.
+
+### Cost of the switch in the crowd fixture
+
+The first uninterrupted block used four 120-second windows on x86 DXVK in Dalaran at 1920 × 1080 with the same 128 actors and the same Quality settings apart from `AttachedLightShadows`. The two configurations used the same renderer, including PR #197 and the rigid culling changes above. This block predates the sparse palette adjustment. The intervals are elapsed time between presents.
+
+| Order | Held shadows | Intervals | p50 ms | p95 ms | p99 ms | Maximum ms |
+|---:|:---:|---:|---:|---:|---:|---:|
+| 1 | On | 2,299 | 49.06 | 91.87 | 106.08 | 139.14 |
+| 2 | Off | 4,560 | 25.34 | 33.13 | 39.80 | 73.80 |
+| 3 | Off | 4,902 | 24.15 | 27.54 | 30.67 | 40.86 |
+| 4 | On | 1,913 | 58.44 | 98.04 | 123.72 | 164.35 |
+
+The two paired median reductions were 23.72 and 34.30 ms. The benefit includes dropping the shadows cast by held lights. It does not isolate a culling change and does not predict the frame rate in other scenes. A subsequent block overlapped another game process and was excluded in full. Concurrent runs below contribute work counts or pixel checks only.
+
+### Repeated static writes by moving lights
+
+In the last 160 profiled frames of the earlier optimized crowd run, 30,114 of 30,468 rebuilt static faces were due to a change in light position. The reference had 57,084 moved faces in 57,606 rebuilds. In these windows, 98% of the cube updates that reached submission rebuilt all six static faces. A single 256 × 256 R32F cube uses 1.5 MiB. A separate static base for all six faces costs another 1.5 MiB per light.
+
+On both D3D9 architectures with paired targets and MIN blending available, a new or moving attached light can draw static geometry directly into its final face when there is no separate texture yet. Dynamic geometry still starts with a cleared depth buffer and blends with the static result. Each nonempty face records whether the only copy of the static contribution is in the cube. That state prevents both the all-white shortcut and reuse of the face as a separate base after retirement. A scheduled hold still uses the complete image. When an unchanged light needs a dynamic refresh, the renderer builds the missing static base for the selected faces. It keeps existing textures through subsequent motion to avoid allocation churn. Static-only faces can still reuse the final image.
+
+The [terrain fixture](../../../tests/point_terrain_coverage_gpu.cpp) initially allocated five static faces for a moving lamp above a square and bound the five extra targets. After the change, no separate face was allocated during four positions either with or without a replay. The full six-face R32F images matched ordinary paired rendering bit for bit on system D3D9 and DXVK. The independent halves test used one static triangle and one animated triangle. It checked the retry after an allocation failure, changing the available blend and target capabilities, a six-step refresh while stopped and the removal of the dynamic triangle. The reference and test lights used the same effective exclusion radius. These checks cover resource use and output. They cannot establish a frame time saving.
+
+An instrumented Dalaran pair measured the resident cube, scratch, depth and static textures at 256 × 256. At 61 selected and ready cubes with three retained static entries, the reference held 384 separate static faces and the direct path held 42. The texel totals were 188.0 and 102.5 MiB. This is a single matched observation. Three of the four reference samples were still filling the pool. Of the six complete candidate samples, five had a different slot count. The totals exclude driver overhead and do not measure total process memory.
+
+### Rotated animated meshes
+
+A narrow strip offered a second control for the excess faces. The animation uses the client's four-weight shader with three moving rows and a fourth, distant zero-weight input. A captured view-space box transformed back to a world-aligned box covered the lamp at two camera angles even though the entire strip lay outside its range. Once warm, the first distant pose still issued three draws for 512 triangles each. The cleared faces and the rendered faces were identical.
+
+The optional [point-light projection](../../../src/replay/replay_skin_envelope.inl) composes the inverse view and the bone rows before taking extrema. It discards zero-weight rows from the extrema after validating all palette inputs. Clipping takes the intersection with the existing conservative box. Only cached D3D9 triangle lists with at least 512 triangles qualify. The work shares the existing operation and preparation limits and runs at most once per packet per captured list. Exhausted budgets and changes in shader identity keep the original box. A source build can close the budget for that frame. The first cold fallback is tested separately from reuse. The directional classifier still sees its original box.
+
+The [GPU test](../../../tests/point_shadow_stutter_gpu.cpp) ran on system D3D9 and DXVK 3.2. The warm far poses issued zero draws. Both near poses issued three draws and matched fully unbounded rendering on all six faces. With no spare preparation budget the cold pose still issued all three conservative draws and also matched. A separate [CPU test](../../../tests/test_shadow_crowd.cpp) checks 256 rotations, translations and changing bone transforms, including non-unit sums and invalid palette rows.
+
+### Matched Dalaran submissions
+
+The local x86 client used DXVK 3.2 at 1920 × 1080 and 1× MSAA, enGB, SDR, the accelerated engine, the same stationary crowd of 128 and world minute 720. The reference and candidate used identical quality files and assets and agreed on all 149 effective settings. This diagnostic explicitly enabled held shadows and set `ShadowRefreshCpuMs=0` to remove budget holds. This override only applies to the comparison. Regular Quality keeps its refresh budget. An external client or other GPU work overlapped some runs. The table reports counters and makes no inference about frame time.
+
+For each base, launch in reference, candidate, candidate, reference order. Check that the sum of the updated lights' draws, triangles and rebuilt faces agrees with the frame counters. Include only frames with complete caster bounds, all sources from equipment, no scheduled holds and no deferred submissions. For each combination of updated lights and rebuilt static faces shared by both arms, take the mean of each counter and weight both sides by the smaller frame count in that combination. Every accepted frame belongs to one combination. Poses and the exact list of moving sources can differ. This table isolates the first set of culling changes, before the second partition below. The replay counter includes both captured characters and rigid props. Total draws add static geometry, terrain, live terrain and union passes.
+
+| Source baseline | Shared groups | Matched weight | Mean updates | Replay draws per frame | Total draws per frame | Caster triangles per frame |
+|---|---:|---:|---:|---:|---:|---:|
+| `4c65ba1b` | 16 | 96 | 62.39 | 84,530 → 65,717 | 90,032 → 71,203 | 65,025,961 → 52,828,204 |
+| `86525b9c` including PRs #197 and #200 | 12 | 32 | 62.41 | 57,228 → 51,288 | 62,797 → 56,780 | 65,019,435 → 52,976,107 |
+
+On the local baseline, replay draws fell 22.26%, total draws 20.91% and triangles 18.76%. Both counters fell in all 16 groups. The average number of captured packets was 1,719.81 versus 1,720.86. Matching on scheduled base rebuilds before the extra stationary refills produced reductions of 22.28% in replays and 18.77% in triangles across 18 groups. Adding the exact packet count to that second match reduced the weight to seven and still gave reductions of 21.12% and 18.46%. The two candidate runs wrote an average of 344 and 342 faces directly and refilled 3.87 and 3.55 faces per frame. The reported pool estimates in their active windows had medians of 101.75 and 105.5 MiB. The baseline did not log a pool sample during those windows.
+
+The newer baseline already batches compatible pages, so the two rows describe separate comparisons. The incremental reduction over that baseline was 10.38% in replays, 9.58% in total shadow draws and 18.52% in triangles. All 12 groups improved. Matching on scheduled rebuilds gave reductions of 10.37% and 18.53% in replays and triangles over 13 groups. The extra packet-count condition left a weight of only two.
+
+### Two checks for large rigid draws
+
+An early experiment recorded the first and last triangle of each occupied cell. On a two-pillar test, trimming the ends of an isolated draw cut four submitted triangles to two in both near poses. All six faces matched on D3D9 and DXVK 3.2. In Dalaran most opportunities disappeared when several packets shared a draw. Across 94 profiled frames only 288 of 946 eligible draws per frame had shorter ranges, saving 24,252 triangles per frame out of more than 50 million. This experiment was dropped.
+
+A separate diagnostic transformed the captured vertices on the CPU for 40 full light updates over two frames. All 1,374 packets per light in the sample had a known transform. Their transformed vertices fit their bounds. For rigid packets with at least 512 triangles, the spatial grid alone admitted about 112,200 triangles per light. Requiring at least one group of 32 consecutive triangles to reach the same face would have admitted about 53,594 in these samples. These estimates precede batching and describe a hypothetical partition.
+
+The [reproduction](../../../tests/test_shadow_crowd.cpp) adds a distant wing to a model with two pillars. Both pillars then fall in the same grid cell, and their combined box contains the light in the open space between them. The updated [rigid classifier](../../../src/shadows/point_rigid_clusters.h) also bounds consecutive triangles while reading the same immutable indices. It merges adjacent runs to fit the spare cells in the original 64-box allocation. Each triangle lies inside both a spatial box and an ordered box. A face must intersect both sets of boxes to keep the packet. Interleaved geometry still benefits from the original grid. The renderer keeps the complete index ranges of the surviving packets, their order, and all existing batch eligibility rules.
+
+The second partition was tested separately on top of `86525b9c`. With 126 matched observations across 17 shared groups, replay submissions were 51,617 → 51,241 and triangles were 52.924 → 52.884 million. The packet count also fell 0.54%, and only nine groups submitted fewer triangles. These runs do not establish an incremental gain from the ordered boxes. The two-pillar test isolates the effect from natural pose variation.
+
+### Spending the rigid mesh budget on nearby geometry
+
+A diagnostic over 56 light updates in two captures found all 128 source slots occupied and 4,095 of 4,096 transformed boxes in use. Three unclassified meshes accounted for about 47,000 triangles per light even though their individual triangle groups missed the light. This exposed two problems. The renderer spent its budget on the whole room before testing any light, and retaining old meshes in the world cache could prevent admission indefinitely.
+
+The [candidate loop](../../../src/world/world_point_rendering.inl) now requests the finer bounds only after the existing broad box reaches a shadow face. The submitting thread records one attempt per packet per capture, including failures. When the source table is full, a mesh unused throughout the preceding and current captures can yield its slot. The [room change test](../../../tests/test_shadow_crowd.cpp) keeps all 128 old meshes alive and 64 active. The new building initially passed all six faces indefinitely. It now rejects all six after one intervening capture and needs no further index scans. The index, vertex and box limits are unchanged.
+
+### Shared D3D9 checks
+
+On x64 the moving-lamp case still allocated five extra textures before the paired target change reached both D3D9 builds. The updated case needed none. On both architectures the native D3D9 and DXVK 3.2 runs matched the reference on all six faces for the rigid pillars, the distant wing and the weighted strip. The moving lamp, first stationary refresh, allocation failure and retry also passed on both implementations. The pressure test exercises the compiled index table capacity, including the 512-entry configuration tested with PR #201.
+
+The follow-up on `4c65ba1b` using the shared implementation had only eight matched observations in six groups. It gave 81,994 → 64,959 replays and 63,823,439 → 52,233,454 triangles. One of the two reference launches yielded no observations passing every condition. Treat this as a check of direction, with the larger comparison above as the primary estimate.
+
+A separate run by the author of PR #201 combined that change with the shared D3D9 patch on `86525b9c` at the regular `ShadowRefreshCpuMs=3` setting. Across 15 matched groups, shadow submissions fell from 62,337 to 54,507 and caster triangles from 64.43 to 51.95 million. **Whole-frame** medians in the 699-frame on/off comparison were 61,781 calls and 54.01 million triangles with held shadows, compared with 7,824 and 2.96 million for equipment light alone. These counters include the rest of the scene. The combined result includes a separate change to skinned page batching.
+
+### Vulkan actor shadow recording
+
+[Placement matching](../../../src/vklayer/lamp_actor_casters.h) reuses the result for consecutive parts with the same root and axes within one lamp. Any change of root recomputes face coverage. A rotation at the same point triggers a new placement check. With 128 bodies, 12 parts per body and 64 placements, comparisons fell from 98,304 to 8,192. All 1,536 masks matched separate single-body evaluations. A placed instance still rejects the entire instanced draw.
+
+The [lamp pass](../../../src/vklayer/lamp_actor_shadow.inl) keeps one scratch mask per participating indirect command for the current recording. Each face starts with an empty command list. A command gets a fresh mask on its first match for that face. With 128 commands over 48 faces and two participating commands, mask allocations fell from 6,144 to two. The [test](../../../tests/vklayer_actor_detail.cpp) alternates two complementary masks with empty faces.
+
+Split [depth passes](../../../src/vklayer/actor_shadow_draw.inl) record contiguous indirect ranges in source order. The application must have enabled `multiDrawIndirect`. The physical device's `maxDrawIndirectCount` caps each range. A vertex module that may use `DrawIndex` retains single draws. The device stores the count limit once. A flag fits in the original 40-byte command on x64. The CPU trace checks both command types, offsets above 4 GiB, padding, gaps, complementary selections, disabled batching and small device limits. A synthetic dense case used 48 API calls for the same 3,072 draw records. These counts describe recording work. The triangle count is unchanged.
+
+### Cube allocations under memory pressure
+
+The stock Vulkan layer could allocate a 64-slot pool when equipment provided light alone. On a fresh device the [instrumented allocation test](../../../tests/vklayer_point_resources.cpp) counted 856 calls and 849 live objects. The 384 R32F faces alone would occupy 96 MiB of texels. [First allocation](../../../src/vklayer/point_shadow_cubes.inl) now waits for an eligible shadow source in the frame or the current map's catalogue. The same test recorded zero calls and zero objects. A later opt-in still created the array. Existing pools keep their normal lifetime. The check leaves catalogue lookahead intact.
+
+In D3D11, forcing a failure on the last depth view during growth from eight to 64 cubes retried the entire allocation on each of eight consecutive frames. [Static](../../../src/d3d11/d3d11_shadows.h) and [actor](../../../src/d3d11/d3d11_actor.h) arrays now use independent clocks with the same [bounded retry policy](../../../src/core/resource_retry.h). A smaller request can proceed immediately. The delay starts at the end of the failed allocation. Losing a wide alpha group leaves the ordinary eight-light groups usable.
+
+| [Test device](../../../tests/d3d11_shadow_growth.cpp), eight frames | Attempts before → after | Creation calls before → after |
+|---|---:|---:|
+| Static cubes | 8 → 1 | 3,088 → 386 |
+| Actor cubes | 8 → 1 | 136 → 17 |
+
+The tests also exercise a 1.5-second failure, successful recovery, working smaller arrays and incomplete allocations. These are counts from injected failures. They measure neither normal frame time nor the driver's internal memory overhead.
+
 ## Where to start
 
 | Symptom | First comparison | Decision |
@@ -186,16 +431,16 @@ The original priority is retained for follow-up work. **First** marks an attribu
 | [02 · Stock Vulkan world recognition, masks and draw replay](northlight-02-vulkan-capture.PLAN.md) | First | Layer | Map and render-area changes retire incompatible cameras and masks. | Check overlapping worlds and camera cuts on the stock client. |
 | [03 · Render targets, temporal history and GPU lifetime](northlight-03-resource-history.PLAN.md) | First | Layer | History, froxel and sun state publish on accepted submits. Reset and failed-submit paths have regression tests. | Trace reuse and memory peaks with several frames in flight. |
 | [04 · Shader warm-up, variants and first-use stalls](northlight-04-pipeline-startup.PLAN.md) | Next | All | Dynamic-depth and shader-registration failures release partial resources and wake waiters. | Time cold driver specialisation and the first visible draw. |
-| [05 · D3D9 command stream, queries and frame latency](northlight-05-d3d9-stream.PLAN.md) | First | 9 | Failed native query issues and terminal results retain their replay epoch. | Measure queue, wake-up and device waits separately. |
+| [05 · D3D9 command stream, queries and frame latency](northlight-05-d3d9-stream.PLAN.md) | First | 9 | Malformed requests make one native call. Dalaran traces separate queue drain, wake-up and device time. | Measure input age and tail latency across queue depths. |
 | [06 · Geometry capture, model normals and crowds](northlight-06-geometry-replay.PLAN.md) | Next | 9 | Actor workers retain their inputs on timeout and fall back inline on allocation failure. | Measure actor snapshot bandwidth and transform reuse in crowds. |
 | [07 · D3D11 draw interception, copies and readback](northlight-07-d3d11-host.PLAN.md) | First | 11 | D3D11 honours view identity, mip range, predicates and deferred readbacks. | Measure readback latency in a live crowd and during streaming. |
 | [08 · Source-linked Vulkan frame and submission ownership](northlight-08-native-vulkan.PLAN.md) | Next | Linked | Linked timing samples retire on effective budget or profile changes. The patched client links. | Trace worker submission and presentation in the linked client. |
-| [09 · World streaming, residency and publication](northlight-09-world-streaming.PLAN.md) | First | 9, shared assets | Retirement capacity is checked before mesh publication work. | Measure first usable geometry during fast travel. |
+| [09 · World streaming, residency and publication](northlight-09-world-streaming.PLAN.md) | First | 9, shared assets | Retirement capacity is checked before mesh publication work. A late liquid window no longer evicts a requested resident one. | Measure first usable geometry during fast travel. |
 | [10 · Probe GI, acceleration structures and atlas updates](northlight-10-probe-gi.PLAN.md) | First | All | Both GI cascades honour geometry and ray changes. The atlas benchmark measures submission and availability. | Measure time to first light and the GPU tracing crossover on new transport. |
 | [11 · Receiver lighting, temporal resolve and native light removal](northlight-11-world-lighting.PLAN.md) | Next | All | Vulkan prepares all receiver draws before it writes a composite. | Measure repeated work and compare baked receiver lighting on each host. |
-| [12 · Sun, moon, actor, contact and blob shadows](northlight-12-directional-shadows.PLAN.md) | First | All | Terrain fallback, empty actor maps, per-source selection and submitted shadow replacement are covered. | Compare live coverage and frame tails at changing reach. |
-| [13 · Catalogue, equipment, windows and particle lights](northlight-13-local-lights.PLAN.md) | Next | All | Catalogue refresh, particle retirement and pending scene changes have regression tests. | Measure dense overlap, missed emitters and window transitions. |
-| [14 · Lamp shadow cubes, held lights and moving casters](northlight-14-point-shadows.PLAN.md) | First | All | Map switches cancel obsolete lamp jobs without a render-thread join. | Measure time to correct shadows and the oldest cube face. |
+| [12 · Sun, moon, actor, contact and blob shadows](northlight-12-directional-shadows.PLAN.md) | First | All | Terrain fallback, empty maps, per-source selection and submitted shadow replacement are covered. The x86 shadow evaluator charges only visited palette entries. | Compare live coverage and frame tails at changing reach. |
+| [13 · Catalogue, equipment, windows and particle lights](northlight-13-local-lights.PLAN.md) | Next | All | Quality keeps equipment lighting without requiring its shadows. Tests cover publication, fading selections and explicit opt-in. | Measure dense overlap, missed emitters and window transitions. |
+| [14 · Lamp shadow cubes, held lights and moving casters](northlight-14-point-shadows.PLAN.md) | First | All | Map switches cancel obsolete jobs. Vulkan publishes on submit and measures age from the first group. D3D9 shares allocation retries. Both invalidate cubes on a changed holder exclusion radius. D3D9 rejects more empty faces and promotes frequently reused index batches. | Measure time to correct shadows and the oldest cube face during camera turns. |
 | [15 · Contact AO, actor correction and colour bounce](northlight-15-ambient-occlusion.PLAN.md) | Next | All | A failed post-lighting copy keeps AO from overwriting the lit scene. | Evaluate invalid neighbours and extra depth fetches. |
 | [16 · Contact, wide and HDR bloom](northlight-16-bloom.PLAN.md) | Next | All | Bloom skips invalid inputs and preserves the direct-sun path. | Compare vertical tap pairing on small HDR emitters. |
 | [17 · Sky, celestial bodies, clouds and horizon](northlight-17-celestial-sky.PLAN.md) | Next | All | Celestial and cloud jobs recover after missing assets and failed uploads. | Check first visible discs and visibility lag under streaming. |

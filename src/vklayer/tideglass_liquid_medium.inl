@@ -13,27 +13,35 @@ std::shared_ptr<const NorthlightLiquidArchive::LiquidMedia> tideglassLiquidMedia
     if(!state.camera||!state.map[0])return {};
     std::lock_guard<std::mutex> guard(hostLock);
     auto& media=dev->host.underwaterArchive.media;
-    if(media.map!=state.map){media.map=state.map;media.ready.reset();media.source.reset();}
+    if(std::strcmp(media.map,state.map)){
+        std::memcpy(media.map,state.map,sizeof media.map);
+        media.ready.reset();media.source.reset();media.retry={};
+    }
     const auto poll=[&]{
-        if(auto* archive=tideglassLiquidArchive(dev)){
-            float submerged=0;
-            archive->sample(state.map,state.position,submerged);
-            if(archive->window.cells&&archive->window.cells!=media.source&&!media.pending.valid()){
-                media.source=archive->window.cells;media.pendingMap=media.map;
-                try {
-                    media.pending=std::async(std::launch::async,[cells=media.source]{
-                        SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_BELOW_NORMAL);
-                        return LiquidMedia::build(*cells);
-                    });
-                } catch(const std::exception&){}
-            }
-        }
-        if(media.pending.valid()&&media.pending.wait_for(std::chrono::seconds(0))==std::future_status::ready){
+        auto* archive=tideglassLiquidArchive(dev);
+        if(!archive)return;
+        float submerged=0;
+        archive->sample(state.map,state.position,submerged);
+        const auto& cells=archive->window.cells;
+        if(media.pending.valid()){
+            if(media.pending.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return;
+            // A same-map move can also replace the window while its grid is built.
+            const bool wanted=cells&&cells==media.source;
             try {
                 auto built=media.pending.get();
-                if(media.pendingMap==media.map)media.ready=std::move(built);
-            } catch(const std::exception&){}
+                if(wanted){media.ready=std::move(built);media.retry={};}
+            } catch(const std::exception&){if(wanted)media.retry.fail(GetTickCount64());}
+            if(!wanted){media.source.reset();media.retry={};}
         }
+        if(!cells)return;
+        if(cells!=media.source){media.source=cells;media.retry={};}
+        else if(!media.retry.delay||media.retry.waiting(GetTickCount64()))return;
+        try {
+            media.pending=std::async(std::launch::async,[cells]{
+                SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_BELOW_NORMAL);
+                return LiquidMedia::build(*cells);
+            });
+        } catch(const std::exception&){media.retry.fail(GetTickCount64());}
     };
     poll();
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE

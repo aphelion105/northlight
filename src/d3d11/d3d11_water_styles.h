@@ -88,7 +88,7 @@ struct WaterStyles {
             for (const auto &[id,tile]:*window.cells) {
                 const int tx=(id%64-west)*128,ty=(id/64-north)*128;
                 if (tx>=side || ty>=side) continue;
-                for (const auto &chunk:tile) for (const auto &c:chunk.terrain) {
+                for (const auto &chunk:*tile) for (const auto &c:chunk.terrain) {
                     if (c.kind!=LiquidTiles::Ocean && c.kind!=LiquidTiles::River) continue;
                     const unsigned kind=c.kind==LiquidTiles::River?2:0;
                     for (int j=0;j<c.h;++j) for (int i=0;i<c.w;++i) {

@@ -77,12 +77,15 @@ public:
             afterPending_=false;d.afterTrim=true;
             fragmentationUnchanged_=largest<=trimLargest_;trimLargest_=largest;trimAvailable_=available;
         }
-        d.fresh=true;
+        // A partially drained batch can still report a shortage. Act on it
+        // immediately, but wait for a post-retirement walk to reopen budgets.
+        const bool critical=available<192*MiB||largest<30*MiB;
+        d.fresh=!retiring_||critical;
         // A map change can hold cache limits down for the entire session.
         // Water and lens passes reuse their targets. Keep the smaller caches
         // while allowing those passes back as soon as the game has headroom.
-        if(available<192*MiB||largest<30*MiB)surfacesSuspended_=true;
-        else if(available>=256*MiB&&largest>=40*MiB)surfacesSuspended_=false;
+        if(critical)surfacesSuspended_=true;
+        else if(d.fresh&&available>=256*MiB&&largest>=40*MiB)surfacesSuspended_=false;
         const bool low=largest<policy_.enterLargest||available<policy_.enterAvailable;
         const bool demanded=available<demand;
         if(demand)lastDemand_=sampleTick;

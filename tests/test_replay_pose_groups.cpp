@@ -162,6 +162,44 @@ static void weightedUploads(){
     assert(pass.prepare(b,rows)&&pass.floats.first==255&&pass.floats.count==1&&pass.desired()[255*4]==2048);
     std::puts("PASS weighted range preserves wider reads after narrowed draws, including the same pose group");
 }
+static void nestedRanges(){
+    Replay a;
+    for(unsigned i=0;i<1024;++i)a.constants[i]=float(i+1);
+    a.constantUsage.weightedFloats={2,39};
+    a.bools[0]=1;a.ints[3]=11;
+    float rows[16]={-5};
+    const auto full=weightedUploadRange(a.constantUsage,75);
+    const auto small=weightedUploadRange(a.constantUsage,6);
+    Pass<int32_t> pass;
+    assert(pass.prepare(a,rows,nullptr,full));
+    for(unsigned n=0;n<1024;++n){
+        const auto part=weightedUploadRange(a.constantUsage,1+n%75);
+        assert(pass.prepare(a,rows,nullptr,part));
+        assert(!pass.floats.count&&!pass.booleans.count&&!pass.integers.count);
+    }
+    std::fprintf(stderr,"POSE_INTERVALS prepared=%zu reused=%zu\n",pass.prepared,pass.reused);
+    assert(pass.prepared==1&&pass.reused==1024);
+    // Narrow requests must cover every projection row, even on a hit.
+    assert(!pass.prepare(a,rows,nullptr,{3,20}));
+    assert(!pass.prepare(a,rows,nullptr,{2,3}));
+    assert(!pass.prepare(a,rows,nullptr,{2,255}));
+    assert(pass.prepare(a,rows)&&pass.floats.first==0&&pass.floats.count==2);
+    assert(pass.prepare(a,rows,nullptr,small)&&pass.reused==1025);
+    ++a.constantGroup;
+    a.constants[255*4]=-42;a.ints[3]=5;a.bools[0]=0;
+    assert(pass.prepare(a,rows,nullptr,small)&&!pass.floats.count);
+    assert(pass.booleans.count&&pass.integers.count);
+    assert(pass.prepare(a,rows,nullptr,full)&&pass.floats.first==255&&pass.floats.count==1);
+    assert(pass.desired()[255*4]==-42);
+    pass.beginProjection();rows[0]=33;
+    assert(pass.prepare(a,rows,nullptr,small)&&pass.floats.first==2&&pass.floats.count==1);
+    float overwrite[16]={};
+    pass.recordFloatPrefix(overwrite,4);
+    assert(pass.prepare(a,rows,nullptr,small)&&pass.floats.first==2&&pass.floats.count==1);
+    pass.reset();
+    assert(pass.prepare(a,rows,nullptr,small)&&pass.floats.count==small.count);
+    std::puts("PASS nested palette reads, invalid projection ranges, changed captures and external writes");
+}
 static void benchmark(unsigned parts){
     std::vector<Replay> draws(1200);
     for(size_t n=0;n<draws.size();++n){auto& p=draws[n];p.constantUsage.booleans={};p.constantUsage.integers={};
@@ -185,4 +223,8 @@ static void benchmark(unsigned parts){
     double old=run(false),now=run(true);
     std::printf("BENCH native helper only %u parts/pose, 1200 draws x 2 cascades x %u frames including grouping: baseline %.3f ms, grouped %.3f ms, %.3fx; prepares/frame 2400 -> %u; extra persistent bytes/draw %zu\n",parts,frames,old,now,old/now,2400/parts,sizeof(unsigned));
 }
-int main(){equality();reference();worldProjection();cubeProjection();weightedUploads();benchmark(8);benchmark(4);benchmark(1);}
+int main(int argc,char** argv){
+    equality();reference();worldProjection();cubeProjection();weightedUploads();nestedRanges();
+    if(argc==2&&!std::strcmp(argv[1],"--check-only"))return 0;
+    benchmark(8);benchmark(4);benchmark(1);
+}

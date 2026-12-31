@@ -1299,6 +1299,12 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical,const VkDe
         dev->actorSun.enabled=(actorSunStartup||actorMirrorStartup)&&p.limits.maxBoundDescriptorSets>=5&&
             (format.optimalTilingFeatures&actorFlags)==actorFlags;
         dev->actorSun.shadows=dev->actorSun.enabled&&actorSunStartup;
+        if(coreFeatures&&coreFeatures->multiDrawIndirect==VK_TRUE)
+            dev->actorSun.indirectLimit=std::max(1u,p.limits.maxDrawIndirectCount);
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+        if(const auto* mode=std::getenv("NORTHLIGHT_TEST_ACTOR_INDIRECT");mode&&!std::strcmp(mode,"single"))
+            dev->actorSun.indirectLimit=1;
+#endif
         formats(physical,VK_FORMAT_B8G8R8A8_UNORM,&format);
         constexpr VkFormatFeatureFlags mirrorFlags=VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT|VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
         dev->actorSun.mirror=dev->actorSun.enabled&&actorMirrorStartup&&
@@ -1536,7 +1542,10 @@ void registerShaderModule(Device* dev,const VkShaderModuleCreateInfo* info,VkSha
         if(!actorCandidate)return;
         if(nlvk::actor_spirv::vertex(code)){
             actorShadowVertex(dev,shader,code);
+            const auto limit=nlvk::actor_shadow_spirv::indirectLimit(code,dev->actorSun.indirectLimit);
             std::lock_guard<std::mutex> g(objectLock);
+            const auto found=dev->moduleClasses.find(shader);
+            if(found!=dev->moduleClasses.end())found->second.actorMultiDraw=limit>1;
             dev->actorVertices.insert(shader);
         }else makeModule(nlvk::actor_spirv::fragment(code),dev->actorFragments);
         const auto normalVs=nlvk::model_normal_spirv::vertex(code);

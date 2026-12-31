@@ -1629,6 +1629,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
 
     VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};bi.flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     if(std::getenv("NORTHLIGHT_TEST_REGIONAL_APPEARANCE_REUSABLE"))bi.flags=0;
+    if(const char* mode=std::getenv("NORTHLIGHT_TEST_CATALOGUE_POINT_SHADOW");mode&&!std::strcmp(mode,"reusable"))bi.flags=0;
     VKCHECK(vkBeginCommandBuffer(cb,&bi));
     if(materialShader)material.upload(cb);
     if(skyQueryPool)vkCmdResetQueryPool(cb,skyQueryPool,0,1);
@@ -2114,7 +2115,27 @@ int main(int argc,char** argv){
     if(dynamicDepth)std::printf("extended dynamic state enabled\n");
     if(const char* mode=std::getenv("NORTHLIGHT_TEST_MAGMA_SHADE_SEQUENCE");mode&&!std::strcmp(mode,"2"))
         if(render(device,family,argv[1],shaders,colorOnly,false))return 1;
+    uint64_t clockOffsetMs=0;
+    const auto advanceClock=[&](uint64_t stepMs){
+        clockOffsetMs+=stepMs;
+        char buf[32];
+        std::snprintf(buf,sizeof buf,"%llu",(unsigned long long)clockOffsetMs);
+        _putenv_s("NORTHLIGHT_TEST_CLOCK_OFFSET_MS",buf);
+    };
+    if(const char* mode=std::getenv("NORTHLIGHT_TEST_CATALOGUE_POINT_SHADOW");mode&&!std::strcmp(mode,"discard")){
+        // Destroy ten recorded primaries without submitting any lamp draw.
+        // Empty submissions advance the fixture frame, not the refresh clock.
+        for(unsigned i=0;i<10;++i){
+            if(render(device,family,argv[1],shaders,colorOnly,false))return 1;
+            VkQueue queue;vkGetDeviceQueue(device,family,0,&queue);
+            VKCHECK(vkQueueSubmit(queue,0,nullptr,VK_NULL_HANDLE));
+        }
+        // Allow a full refresh even on the old path before reading device pixels.
+        advanceClock(200);
+    }
     if(render(device,family,argv[1],shaders,colorOnly))return 1;
+    if(const char* mode=std::getenv("NORTHLIGHT_TEST_CATALOGUE_POINT_SHADOW");mode&&!std::strcmp(mode,"reusable"))
+        _putenv_s("NORTHLIGHT_TEST_CATALOGUE_POINT_SHADOW","wait");
     // The layer's blob filter state is set when a world pass starts recording, after the secondaries are recorded; the client's
     // next frame sees it, so the decal case judges the second frame.
     if((std::getenv("NORTHLIGHT_TEST_BLOB_DECAL")||std::getenv("NORTHLIGHT_TEST_RECEIVER_MARKS"))&&render(device,family,argv[1],shaders,colorOnly))return 1;
@@ -2141,13 +2162,6 @@ int main(int argc,char** argv){
         const auto repeated=std::string(argv[1])+".repeat";
         if(render(device,family,repeated.c_str(),shaders,colorOnly))return 1;
     }
-    uint64_t clockOffsetMs=0;
-    const auto advanceClock=[&](uint64_t stepMs){
-        clockOffsetMs+=stepMs;
-        char buf[32];
-        std::snprintf(buf,sizeof buf,"%llu",(unsigned long long)clockOffsetMs);
-        _putenv_s("NORTHLIGHT_TEST_CLOCK_OFFSET_MS",buf);
-    };
     const auto readLog=[&](std::streamoff from){
         const char* path=std::getenv("NORTHLIGHT_TEST_LOG_PATH");
         std::ifstream file(path?path:"",std::ios::binary);
@@ -2168,8 +2182,13 @@ int main(int argc,char** argv){
             }
         // Time-based trackers (equipment lights fade in over several frames) need a running session.
         const unsigned sleepMs=std::getenv("NORTHLIGHT_TEST_EXTRA_FRAME_SLEEP_MS")?unsigned(std::atoi(std::getenv("NORTHLIGHT_TEST_EXTRA_FRAME_SLEEP_MS"))):0u;
-        for(int frame=0;frame<std::atoi(frames);++frame){
+        const int count=std::atoi(frames);
+        for(int frame=0;frame<count;++frame){
             advanceClock(50);
+            if(frame+1==count){
+                if(const char* inner=std::getenv("NORTHLIGHT_TEST_LAST_LAMP_INNER_CM"))
+                    _putenv_s("NORTHLIGHT_TEST_LAMP_INNER_CM",std::string(inner).c_str());
+            }
             if(sleepMs)Sleep(sleepMs);
             if(render(device,family,argv[1],shaders,colorOnly))return 1;
         }
