@@ -165,6 +165,21 @@ int main(){
     expect(device,{{Stream,Indices,Floats,Bools,Ints,Indexed}});
     assert(device.projectionValue==5);
 
+    // A refused subset must draw only the original consecutive range. A
+    // successful retry can use the whole sparse selection at index zero.
+    device.pageDraw=true;
+    device.fault=PackedIndices;
+    S::IndexOverride subset{device.packedIndex,{0,10,0,20},3};
+    S::Pass gaps(&device);
+    auto sparse=[&]{
+        return gaps.drawSkinPage(packet.decl,packet.shader,vb,packet.index,48,
+            packet.constants,8,{12,7,0,20},&subset);
+    };
+    assert(SUCCEEDED(sparse())&&!subset.buffer&&device.drawStart==12&&device.drawCount==7);
+    device.fault=Alpha;subset.buffer=device.packedIndex;
+    assert(SUCCEEDED(sparse())&&subset.buffer&&device.drawStart==0&&device.drawCount==10);
+    device.pageDraw=false;
+
     device.commands.clear();
     S::Pass diagnostics(&device);
     R::LogicOnly logic;
