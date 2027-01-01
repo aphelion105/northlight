@@ -2701,6 +2701,8 @@ def measure(args, scene, output, client, report):
            if not key.upper().startswith(('DXVK_', 'GX_VULKAN_', 'WOW_DEV_', 'NORTHLIGHT_'))}
     if getattr(args, 'cache_placement', None):
         env['NORTHLIGHT_CACHE_PLACEMENT'] = args.cache_placement
+    if getattr(args, 'shadow_stats', False):
+        env['NORTHLIGHT_SHADOW_STATS'] = '1'
     if getattr(args, 'cpu_simd', None):
         env['NORTHLIGHT_CPU_SIMD'] = args.cpu_simd
     if getattr(args, 'disable_crowd_culling', False):
@@ -3369,6 +3371,7 @@ def attempt(args, scene):
               'camera_route': 'multi-map left-right' if scene == stress_route.SCENE else
                               'left-right' if scene in ROTATING_SCENES else 'stationary',
               'msaa': args.msaa, 'locale': args.locale, 'desktop': args.desktop, 'render_profile_requested': args.render_profile,
+              'shadow_stats_requested': getattr(args, 'shadow_stats', False),
               'dxvk_hdr_requested': getattr(args, 'dxvk_hdr', False),
               'require_hdr': getattr(args, 'require_hdr', False),
               'effects_requested': args.effects,
@@ -3695,6 +3698,8 @@ def main():
                              'the log is kept in the output folder')
     parser.add_argument('--gi-ray-query', choices=('on', 'off'),
                         help='Trace x64-vklayer probe GI with Vulkan ray queries or on the CPU, and log its timing. Requires --effects 1')
+    parser.add_argument('--shadow-stats', action='store_true',
+                        help='Request asynchronous hardware counters for local shadow draws')
     parser.add_argument('--render-profile', action='store_true',
                         help='Enable Northlight per-pass timing for every scene')
     parser.add_argument('--d3d11-direct-composite', action=argparse.BooleanOptionalAction, default=None,

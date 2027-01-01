@@ -407,6 +407,7 @@ unsigned drawPointShadows(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
     unsigned facesDrawnTotal=0;
     if(!work.empty()){
         HostStage timing(dev,cb,"point shadow faces",nlvk::Family::Lights);
+        ShadowStatistics stats(timing,0);
         const bool redraws=std::any_of(work.begin(),work.end(),[](const auto& item){return item.redraw!=0;});
         if(redraws&&!c.alphaResident){
             if(c.alphaUploaded&&dev->GetEventStatus(dev->handle,c.alphaUploaded)==VK_EVENT_SET)c.alphaResident=true;
@@ -457,7 +458,7 @@ unsigned drawPointShadows(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
                     dev->CmdBindDescriptorSets(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,c.layout,0,2,sets,2,offsets);
                     const auto& spans=item.casters->cubeOffsets;
                     const uint32_t first=spans[face],count=spans[face+1]-first;
-                    if(count)dev->CmdDraw(cb,count*3,1,first*3,0);
+                    if(count){dev->CmdDraw(cb,count*3,1,first*3,0);if(stats.record)++stats.record->draws;}
                     dev->CmdEndRenderPass(cb);
                     ++faces;
                 }
@@ -469,6 +470,7 @@ unsigned drawPointShadows(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
                 if(std::find(pins.begin(),pins.end(),item.casters)==pins.end())pins.push_back(item.casters);
             }
         }
+        if(stats.record)stats.record->faces=faces;
         facesDrawnTotal=faces;
         framePacing.count(Pacing::SlotsRecorded,unsigned(work.size()));
         framePacing.count(Pacing::FacesRecorded,faces);

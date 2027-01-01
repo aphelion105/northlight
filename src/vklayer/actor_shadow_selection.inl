@@ -73,6 +73,8 @@ struct ActorCpuTimer {
 struct ActorSelection {
     std::vector<ActorCommand> commands;
     std::vector<std::vector<char>> split;
+    std::vector<uint32_t> lampDraws;
+    std::vector<nlvk::lamp_actors::Group> lampGroups;
     std::deque<ReplayOp> expanded; // direct draw ops expanded from GPU-culled indirect batches
     bool complete=true,hasDetail=false,knownCaster=false;
 };
@@ -88,7 +90,8 @@ struct IndirectRead {
 };
 
 // The draws an indirect actor op will execute. False when any of them cannot be read. Under objectLock.
-bool indirectCommands(Device* dev,const ReplayIndirect& in,std::vector<nlvk::actor_selection::IndirectCommand>& out){
+bool indirectCommands(Device* dev,const ReplayIndirect& in,std::vector<nlvk::actor_selection::IndirectCommand>& out,
+                      std::vector<uint32_t>* snapshot=nullptr){
     uint32_t n;
     if(!readIndirectCount(dev,in,n))return false;
     const uint32_t size=in.indexed?20u:16u,stride=in.stride?in.stride:size;
@@ -100,6 +103,7 @@ bool indirectCommands(Device* dev,const ReplayIndirect& in,std::vector<nlvk::act
     static thread_local std::vector<unsigned char> commands;
     commands.resize(need);
     NorthlightMappedRead::copy(commands.data(),mapped,need);
+    if(snapshot)nlvk::lamp_actors::snapshotDraws(*snapshot,commands.data(),n,stride,size);
     for(uint32_t i=0;i<n;++i)out.push_back(nlvk::actor_selection::indirectCommand(commands.data()+size_t(i)*stride,in.indexed));
     return true;
 }

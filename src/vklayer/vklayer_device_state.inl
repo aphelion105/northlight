@@ -245,6 +245,8 @@ struct HostFrame {
     VkRenderPass sourcePass=VK_NULL_HANDLE;
     HdrWsiTimer* presentationTimer=nullptr;   // only the frame owned by a scRGB swapchain image
     VkDescriptorSet actorSunSet=VK_NULL_HANDLE;
+    VkBuffer lampDraws{};
+    VkDeviceMemory lampDrawMemory{};
     VkDescriptorSet lampMergeSet=VK_NULL_HANDLE;
     VkDescriptorPool lampMergePool=VK_NULL_HANDLE;   // the pool lampMergeSet came from
     VkImageView depth=VK_NULL_HANDLE;   // the world depth's depth aspect, for sampling
@@ -360,6 +362,12 @@ struct HostTimer {
     static constexpr unsigned Slots=nlvk::TimerSlots,Stages=128,LogFrames=3600;
     VkQueryPool pool=VK_NULL_HANDLE;double msPerTick=0;uint64_t mask=~0ull;
     unsigned slot=0,used[Slots]={};bool overflow[Slots]={},open=false;
+    // One static and one actor interval per recording. Statistics follow
+    // the same reset event, ownership and harvest as their timestamps.
+    struct ShadowInterval {int stage=-1;unsigned draws=0,faces=0,groups=0,saved=0;uint64_t tick=0;double recordMs=0;};
+    bool shadowStats=false;
+    VkQueryPool statistics=VK_NULL_HANDLE;
+    ShadowInterval shadow[Slots][2]{};
     nlvk::WorldTimerPrefix prefix;
     VkCommandBuffer owner[Slots]={};
     VkEvent reset[Slots]={};

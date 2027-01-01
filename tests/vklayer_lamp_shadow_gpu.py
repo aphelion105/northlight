@@ -162,6 +162,8 @@ def check_lamp_shadows(run, write_world_geometry, fixture_dir, out, actor_shader
         jobs[('a3_cast', pose)] = actor_call(a3, 1, (-8.7, 3, 24), f'static-sun-actor-indirect-{pose}',
                                              env={'NORTHLIGHT_TEST_ACTOR_INDIRECT': 'ranges'})
         if pose != 'culled':
+            jobs[('a3_ranges', pose)] = actor_call(a3, 1, (-8.7, 3, 24), f'static-sun-actor-indirect-{pose}',
+                                                   env={'NORTHLIGHT_TEST_ACTOR_INDIRECT': 'ranges', 'NORTHLIGHT_LAMP_UNPACKED': '1'})
             jobs[('a3_single', pose)] = actor_call(a3, 1, (-8.7, 3, 24), f'static-sun-actor-indirect-{pose}',
                                                    env={'NORTHLIGHT_TEST_ACTOR_INDIRECT': 'single'})
     for side, dynamic in cull_combos:
@@ -349,7 +351,10 @@ def check_lamp_shadows(run, write_world_geometry, fixture_dir, out, actor_shader
         # Of the batch's four draws, only the one without bones is left out.
         assert re.search(r'POINTSHADOW actors active .* draws=3 ', results[('a3_cast', pose)][1]), (pose, re.findall('POINTSHADOW actors.*', results[('a3_cast', pose)][1]))
         if pose != 'culled':
-            grouped, log = results[('a3_cast', pose)]
+            packed, packed_log = results[('a3_cast', pose)]
+            grouped, log = results[('a3_ranges', pose)]
+            assert re.search(rf'ACTORSHADOW group indexed={int(pose == "indexed")} records=3 saved=1', packed_log), pose
+            assert packed == grouped, f'{pose} packed indirect draws changed lamp shadow pixels'
             singles, single_log = results[('a3_single', pose)]
             pattern = rf'ACTORSHADOW range indexed={int(pose == "indexed")} first=\d+ records=(\d+)'
             lengths = list(map(int, re.findall(pattern, log)))

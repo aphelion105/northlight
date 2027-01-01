@@ -81,10 +81,12 @@
 #include "hdr_vertex_spirv.h"
 #include "terrain_shadow_spirv.h"
 #include "actor_shadow_state.h"
+#include "shadow_counter_options.h"
 #include "detail_shadow_policy.h"
 #include "stock_detail_shadow_frag.h"
 #include "actor_selection.h"
 #include "lamp_actor_casters.h"
+#include "lamp_draw_group.h"
 #include "equipment_fog.h"
 #include "tideglass_actor_mirror_matrix.h"
 #include "spell_fog_admission.h"
@@ -1223,11 +1225,15 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical,const VkDe
         info->pEnabledFeatures&&info->pEnabledFeatures->tessellationShader==VK_TRUE;
     const bool wantGeometryMaterials=wallStartup.strength>0||stockGeometryKinds;
     const bool wantWalls=wantGeometryMaterials&&!tessellation&&supported.tessellationShader;
-    if(wantIndependent||wantGeometry||wantWalls){
+    bool statistics=appFeatures2?appFeatures2->features.pipelineStatisticsQuery==VK_TRUE:
+                                    info->pEnabledFeatures&&info->pEnabledFeatures->pipelineStatisticsQuery;
+    const bool wantStatistics=NorthlightShadowCounters::enabled()&&!statistics&&supported.pipelineStatisticsQuery;
+    if(wantIndependent||wantGeometry||wantWalls||wantStatistics){
         if(!appFeatures2){
             if(info->pEnabledFeatures)patchedFeatures=*info->pEnabledFeatures;
             if(wantIndependent){patchedFeatures.independentBlend=VK_TRUE;independentBlend=true;}
             if(wantGeometry){patchedFeatures.geometryShader=VK_TRUE;geometryShader=true;}
+            if(wantStatistics){patchedFeatures.pipelineStatisticsQuery=VK_TRUE;statistics=true;}
             if(wantWalls){patchedFeatures.tessellationShader=VK_TRUE;tessellation=true;}
             patchedInfo.pEnabledFeatures=&patchedFeatures;
             createInfo=&patchedInfo;
@@ -1238,6 +1244,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical,const VkDe
             if(wantWalls){patchedFeatures2.features.tessellationShader=VK_TRUE;tessellation=true;}
             if(wantIndependent){patchedFeatures2.features.independentBlend=VK_TRUE;independentBlend=true;}
             if(wantGeometry){patchedFeatures2.features.geometryShader=VK_TRUE;geometryShader=true;}
+            if(wantStatistics){patchedFeatures2.features.pipelineStatisticsQuery=VK_TRUE;statistics=true;}
             for(size_t i=0;i<patchedLoaderNodes.size();++i)
                 patchedLoaderNodes[i].pNext=(i+1<patchedLoaderNodes.size())?static_cast<void*>(&patchedLoaderNodes[i+1]):static_cast<void*>(&patchedFeatures2);
             patchedInfo.pNext=patchedLoaderNodes.empty()?static_cast<const void*>(&patchedFeatures2):static_cast<const void*>(patchedLoaderNodes.data());
@@ -1263,6 +1270,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical,const VkDe
     logf("X64 camera layout %s",NorthlightX64World::verifiedImage().vulkanDeviceVtable?"resolved":"unavailable");
     auto* dev=new Device;
     dev->handle=*out;dev->gdpa=nextD;dev->setDeviceLoaderData=setLoaderData;dev->independentBlend=independentBlend;
+    dev->host.timer.shadowStats=statistics&&NorthlightShadowCounters::enabled();
     dev->physical=physical;
     dev->wallTessellation=wantGeometryMaterials&&tessellation;
     if(wallStartup.strength>0)logf("WMO displacement tessellation=%d range=%.1f detail=%.0f",int(tessellation),wallStartup.reach,wallStartup.detail);

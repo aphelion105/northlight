@@ -3,6 +3,7 @@
 #include <vulkan/vulkan_core.h>
 #include "point_shadow_cubes_state.h"
 #include "effect_gpu_costs.h"
+#include "shadow_counter_options.h"
 #include "weather_texture_data.h"
 #include <cassert>
 #include <cstdio>
@@ -33,7 +34,8 @@ constexpr unsigned HostTextures=16,RegsBinding=16,WeatherArtBinding=17,RegsBytes
 constexpr uint32_t effect_vert_spv[]={1};
 struct HostTimer {
     static constexpr unsigned Slots=2,Stages=128;
-    VkQueryPool pool{};
+    VkQueryPool pool{},statistics{};
+    bool shadowStats=false;
     double msPerTick{};
     uint64_t mask{};
 };
@@ -217,6 +219,7 @@ void checkLightingOnly(){
 void releaseHost(Device* dev){
     auto& host=dev->host;
     for(auto pool:host.pools)dev->DestroyDescriptorPool(dev->handle,pool,nullptr);
+    if(host.timer.statistics)dev->DestroyQueryPool(dev->handle,host.timer.statistics,nullptr);
     if(host.timer.pool)dev->DestroyQueryPool(dev->handle,host.timer.pool,nullptr);
     hostFreeCore(dev);
     assert(!dev->invalid&&dev->live.empty());
@@ -229,6 +232,13 @@ bool hostFailure(unsigned fault,bool poolAllocation=false){
     host.pools.fail=poolAllocation;
     dev->CreateShaderModule.shared=false;
     dev->failAt=fault;
+    if(fault==11||fault==12){
+        host.timer.shadowStats=true;
+        assert(hostInit(dev.get())&&host.timer.pool&&host.regs);
+        assert(bool(host.timer.statistics)==(fault==12));
+        releaseHost(dev.get());
+        return true;
+    }
     if(fault==10){
         // Timestamp support is optional. Losing it must not disable rendering.
         assert(hostInit(dev.get())&&!host.timer.pool&&host.regs);
@@ -499,7 +509,7 @@ int main(){
     if(!mergeAllocations())return 1;
     bool hosts=hostFailure(0,true);
     hosts&=textureFailure();
-    for(unsigned i=1;i<=10;++i)hosts&=hostFailure(i);
+    for(unsigned i=1;i<=12;++i)hosts&=hostFailure(i);
     for(auto error:{VK_ERROR_OUT_OF_DEVICE_MEMORY,VK_ERROR_OUT_OF_HOST_MEMORY,VK_ERROR_DEVICE_LOST})
         hosts&=descriptorFailure(error,64,1,1);
     for(auto error:{VK_ERROR_OUT_OF_POOL_MEMORY,VK_ERROR_FRAGMENTED_POOL}){

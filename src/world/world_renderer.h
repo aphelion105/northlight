@@ -257,6 +257,7 @@
 #include "world_shadow_programs.h"
 #include "world_replay_probe_pass.h"
 #include "directional_gpu_pass.h"
+#include "point_shadow_statistics.h"
 
 // Included after SavedState. Worker never accesses D3D or game memory.
 #include "world_publication.h"
@@ -279,6 +280,7 @@ class WorldRenderer : private NorthlightWorldPublication::State {
     IDirect3DDevice9* d;
     const bool boundedSceneEntry;
     NorthlightShadowAlpha::ReplayAlpha shadowReplayAlpha{d};
+    NorthlightPointStatistics pointStatistics{d};
     NorthlightMaterialPixelAudit materialPixelAudit{d};
     std::string root;
     std::shared_ptr<const NorthlightHeat::Models> heatModels;
@@ -1898,6 +1900,7 @@ public:
     // them) is released as before. recover() and the destructor release the mesh as well; the CPU payload is gone by then, so
     // upload() asks the builder for a fresh generation.
     void releaseGPU(bool keepMesh=false){
+        pointStatistics.reset();
         appearance.reset();
         for(unsigned source=0;source<2;++source){nativeSkyVisibility[source].reset();lastNativeSkyReport[source]=-1.f;}
         drop(moonCloudTexture);drop(moonCloudSky);

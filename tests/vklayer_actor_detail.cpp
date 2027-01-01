@@ -2,6 +2,7 @@
 #include "actor_selection.h"
 #include "actor_shadow_spirv.h"
 #include "lamp_actor_casters.h"
+#include "lamp_draw_group.h"
 #include <cstdlib>
 #include <new>
 #include <atomic>
@@ -65,7 +66,7 @@ void operator delete(void* p,size_t)noexcept{std::free(p);}
 static void checkFaceMasks(){
     ReplayOp source;
     std::vector<ActorCommand> commands(128,ActorCommand{&source});
-    std::vector<uint32_t> draws(commands.size(),SubDraws);
+    std::vector<nlvk::lamp_actors::Batch> draws(commands.size(),{SubDraws,0});
     nlvk::lamp_actors::Casters casters;
     nlvk::lamp_actors::Lamp lamp;
     for(size_t i=0;i<commands.size();++i)for(uint32_t sub:{0u,1u,256u}){
@@ -76,7 +77,7 @@ static void checkFaceMasks(){
     LampFaceScratch scratch;
     for(unsigned n=0;n<48;++n){
         const auto face=n%3;
-        const auto& selection=lampFaceSelection(scratch,commands,draws,casters,lamp,face);
+        const auto& selection=lampFaceSelection(scratch,commands,draws,casters,lamp,face,{},1);
         assert(selection.commands.size()==(face==2?0:2));
         for(size_t n=0;n<selection.commands.size();++n){
             const auto& command=selection.commands[n];
@@ -127,7 +128,7 @@ struct VkFramebufferCreateInfo {
     unsigned sType,renderPass=0,attachmentCount=0,width=0,height=0,layers=0;
     const VkImageView* pAttachments=nullptr;
 };
-struct HostTarget {VkImageView view=0;};
+struct HostTarget {VkImageView view=0;unsigned w=SunMapSize,h=SunMapSize;};
 struct HostFrame {
     bool regs=true;
     struct Fb {VkRenderPass pass;std::vector<VkImageView> views;VkFramebuffer fb;};
@@ -168,7 +169,7 @@ bool retry(bool image){
     selection.commands[0].region=ActorRegion::Detail;
     const auto draw=[&]{
         ActorProjectionDraws draws;
-        return drawActorMap(&dev,nullptr,frame,world,{},"actor detail map",matrix,selection,SplitPass::Detail,draws);
+        return drawActorMap(&dev,nullptr,frame,world,{},"actor detail map",SunMapSize,matrix,selection,SplitPass::Detail,draws);
     };
     dev.failImage=image;dev.failFramebuffer=!image;
     assert(!draw()&&!dev.recorded);
@@ -294,7 +295,10 @@ struct IndirectTrace {
         ActorCommand command;
         command.multiDraw=multiDraw;
         auto* dev=this;VkCommandBuffer cb{};
+        ActorProjectionDraws draws;
+        const auto before=calls;
 #include "actor_detail_indirect.inc"
+        assert(draws.calls==calls-before);
     }
 };
 static void checkIndirectShadows(){
