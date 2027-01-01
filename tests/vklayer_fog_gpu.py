@@ -319,7 +319,7 @@ def check_fog_gpu(out, fixture_dir, run, width, height, sky_rows, write_world_ge
         'all': ('level', 1, dict(spell)),
         'additive': ('level', 1, dict(spell, spell_classes=1)),
         'traced': ('level', 1, dict(traced, quality={'Diagnostics': 1, 'RenderProfile': 1})),
-        'untraced': ('level', 1, traced),
+        'untraced': ('level', 1, dict(traced, quality={'Diagnostics': 0, 'RenderProfile': 1})),
     })
     assert _count(results['regional-folded'][0], results['regional-stock'][0]) > 0, 'the regional curve did not dim the spell'
     assert 'SPELLFOG stock additive draw leased' not in results['regional-silent'][1], 'spell fog acted without the evidence'
