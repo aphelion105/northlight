@@ -79,6 +79,59 @@ int main(int argc,char** argv){
         assert(changed.material(1).sharedTexels==result.material(1).sharedTexels);
         model->materials[0].rgba[0]=255;held=std::move(result);
     }
+    // Same size, sampled words and edges. The only differing byte sits
+    // between samples. Overflow candidates and retained data still need
+    // an exact comparison, including the duplicate at the end.
+    {
+        auto similar=std::make_shared<WorldScene>();
+        similar->vertices=model->vertices;
+        for(unsigned i=0;i<13;++i){
+            WorldMaterial m;m.width=m.height=64;m.rgba.assign(64*64*4,255);
+            m.rgba[301]=uint8_t(i==12?9:i);
+            similar->materials.push_back(std::move(m));similar->triangles.push_back({0,1,2,i});
+        }
+        LocalSceneCache cache(LocalSceneCache::Limits{0});
+        auto build=[&](BVH& result,const BVH* prior){
+            auto source=[&](const std::string&,std::string&,const AllocationAdmission&){return similar;};
+            assert(cache.build({path.string()},root.string(),"test",{-8,-8,-8},{8,8,8},
+                result,error,{},false,source,{},true,prior));
+            assert(result.scene().materials.size()==13);
+            for(unsigned i=0;i<13;++i)assert(result.material(i).texels()==similar->materials[i].texels());
+        };
+        BVH original,replacement;
+        build(original,nullptr);
+        assert(original.material(9).texelIdentity()==original.material(12).texelIdentity());
+        similar->materials[9].rgba[301]=99;
+        build(replacement,&original);
+        for(unsigned i=0;i<13;++i){
+            const bool shared=replacement.material(i).texelIdentity()==original.material(i).texelIdentity();
+            assert(shared==(i!=9));
+        }
+        assert(original.material(9).texels()[301]==9);
+    }
+    // The D3D9 pressure loader uses the disk decoder with no source provider.
+    // Every nonempty image must already be interned when build returns.
+    {
+        FILE* file=fopen((root/(std::string(64,'0')+".fgs")).string().c_str(),"wb");assert(file);
+        assert(fwrite("FGS2",1,4,file)==4);word(file,2);word(file,3);word(file,3);word(file,3);
+        for(const auto& v:model->vertices)assert(fwrite(&v,32,1,file)==1);
+        for(const auto& t:model->triangles)assert(fwrite(&t,16,1,file)==1);
+        for(const auto& m:model->materials){
+            for(float c:{1.f,1.f,1.f})scalar(file,c);
+            word(file,m.width);word(file,m.height);scalar(file,0);word(file,uint32_t(m.rgba.size()));
+            assert(fwrite(m.rgba.data(),1,m.rgba.size(),file)==m.rgba.size());
+        }
+        fclose(file);
+        for(bool chunked:{false,true}){
+            LocalSceneCache cache(LocalSceneCache::Limits{0});BVH result;
+            assert(cache.build({path.string()},root.string(),"test",{-8,-8,-8},{8,8,8},
+                result,error,{},true,{},{},chunked));
+            const auto& a=result.material(0);
+            assert(a.texelIdentity()&&a.texelIdentity()==result.material(1).texelIdentity());
+            assert(a.texelIdentity()!=result.material(2).texelIdentity());
+            for(unsigned i=0;i<3;++i)assert(result.material(i).texels()==model->materials[i].texels());
+        }
+    }
     if(sizeof(void*)==4){
         for(auto& material:model->materials){material.width=material.height=64;material.rgba.resize(64*64*4);}
         LocalSceneCache bounded(LocalSceneCache::Limits{0});BVH packed;

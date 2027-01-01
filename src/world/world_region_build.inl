@@ -169,7 +169,8 @@
                     if(localDeferred){resetPreparation();liftEntry("local-geometry",localRequired,localSample.available,localLargest);stallBegin("local-geometry",localSample,localRequired,localLargest);deferBuild("local-geometry-retry",workerMemory(),1000);continue;}
                     result->message=error.empty()?"No cached geometry for "+r.map:error;publishError();continue;
                 }
-                if(coldRecovery&&!restore)replacement->shareMaterialTexels();
+                // The pressure cache builds without a source provider. It has
+                // already interned every image while assembling the region.
 #if defined(_WIN32) && !defined(_WIN64)
                 if(NorthlightDiagnostics::enabled()){
                     const auto w=NorthlightGI::TexelWindow::stats();

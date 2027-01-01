@@ -1851,6 +1851,46 @@ void LocalSceneCache::accountMemory(NorthlightMemoryFootprint::Counter& memory)c
     account(cache.pieces);account(cache.chunks);
 }
 
+// A sample only selects candidates. Verify every byte before sharing storage.
+// Bound the number of linear comparisons for images with identical samples
+// (for example transparent borders) by indexing the overflow on all bytes.
+template<class Owner>
+class TexelCandidates {
+    using Key=NorthlightMeshPageKey::Key;
+    using Table=std::unordered_map<Key,std::vector<Owner>,NorthlightMeshPageKey::KeyHash>;
+    Table samples,overflow;
+    static constexpr size_t Limit=4;
+    static Key sample(const TexelView& pixels){
+        if(pixels.size()<=256)return full(pixels);
+        NorthlightMeshPageKey::Hasher h;
+        const size_t last=pixels.size()-8,step=last/31;
+        for(unsigned i=0;i<31;++i)h.bytes(pixels.data()+step*i,8);
+        h.bytes(pixels.data()+last,8);
+        return h.finish(uint32_t(pixels.size()),0);
+    }
+    static Key full(const TexelView& pixels){
+        return NorthlightMeshPageKey::keyOf(pixels.data(),pixels.size(),nullptr,0);
+    }
+public:
+    bool empty()const{return samples.empty();}
+    void add(const TexelView& pixels,Owner owner){
+        auto& candidates=samples[sample(pixels)];
+        if(candidates.size()<Limit)candidates.push_back(owner);
+        else overflow[full(pixels)].push_back(owner);
+    }
+    template<class Read>
+    const Owner* find(const TexelView& pixels,Read read)const{
+        auto it=samples.find(sample(pixels));
+        if(it==samples.end())return nullptr;
+        for(const auto& owner:it->second)if(read(owner)==pixels)return &owner;
+        if(it->second.size()==Limit&&!overflow.empty()){
+            it=overflow.find(full(pixels));
+            if(it!=overflow.end())for(const auto& owner:it->second)if(read(owner)==pixels)return &owner;
+        }
+        return nullptr;
+    }
+};
+
 // One Windows allocation-granularity unit holds many small immutable images.
 // Alias only committed live texels into a region slab. The temporary source
 // decoder remains free to release an entire model as soon as it is copied.
@@ -1909,22 +1949,21 @@ bool LocalSceneCache::build(const std::vector<std::string>& files,const std::str
 #endif
         // Neighbouring regions retain their own geometry and material metadata,
         // but can share immutable pixels with the still-drawable generation.
-        std::unordered_map<NorthlightMeshPageKey::Key,std::vector<const WorldMaterial*>,NorthlightMeshPageKey::KeyHash> retainedTexels;
+        TexelCandidates<const WorldMaterial*> retainedTexels;
         if(reuseTexels){std::unordered_set<const void*> seen;
             for(size_t i=0;i<reuseTexels->scene().materials.size();++i){const auto& m=reuseTexels->material(i);
                 if(m.texelIdentity()&&seen.insert(m.texelIdentity()).second){const auto pixels=m.texels();
-                    retainedTexels[NorthlightMeshPageKey::keyOf(pixels.data(),pixels.size(),nullptr,0)].push_back(&m);}
+                    retainedTexels.add(pixels,&m);}
             }
         }
         auto retainedMaterial=[&](const WorldMaterial& m)->const WorldMaterial*{
             if(retainedTexels.empty()||!m.texelBytes())return nullptr;const auto pixels=m.texels();
-            auto found=retainedTexels.find(NorthlightMeshPageKey::keyOf(pixels.data(),pixels.size(),nullptr,0));
-            if(found!=retainedTexels.end())for(const auto* previous:found->second)if(previous->texels()==pixels)return previous;
-            return nullptr;
+            auto found=retainedTexels.find(pixels,[](const WorldMaterial* previous){return previous->texels();});
+            return found?*found:nullptr;
         };
         // Repeated WMO groups and fixtures retain distinct material/owner metadata,
         // but byte-identical immutable texels consume the region budget once.
-        std::unordered_map<NorthlightMeshPageKey::Key,std::vector<uint32_t>,NorthlightMeshPageKey::KeyHash> texelOwners;
+        TexelCandidates<uint32_t> texelOwners;
         // Previous build's counts (+1/16) as the one up-front block when the regions overlap (IoU >= 1/2);
         // beyond that, growth is +1/4 rather than +1/2. A denied hint falls back to normal growth, error unset.
         bool hinted=false;
@@ -2036,11 +2075,10 @@ bool LocalSceneCache::build(const std::vector<std::string>& files,const std::str
                     if(remap[original]==UINT32_MAX){
                         const auto& m=materials[original];const auto pixels=m.texels();
                         uint32_t identical=texelRemap[original];
-                        if(identical==UINT32_MAX){
-                            const auto key=NorthlightMeshPageKey::keyOf(pixels.data(),pixels.size(),nullptr,0);
-                            auto& owners=texelOwners[key];
-                            for(auto index:owners)if(next.materials[index].texels()==pixels){identical=index;break;}
-                            if(identical==UINT32_MAX&&!pixels.empty())owners.push_back(uint32_t(next.materials.size()));
+                        if(identical==UINT32_MAX&&!pixels.empty()){
+                            auto owner=texelOwners.find(pixels,[&](uint32_t index){return next.materials[index].texels();});
+                            if(owner)identical=*owner;
+                            else texelOwners.add(pixels,uint32_t(next.materials.size()));
                         }
                         const uint64_t bytes=identical==UINT32_MAX?pixels.size():0;
                         if(next.materials.size()>=65536||textureBytes+bytes>256ull*1024*1024){error="FGS3 local region material limit exceeded: materials="+std::to_string(next.materials.size())+" uniqueTexelBytes="+std::to_string(textureBytes)+" nextBytes="+std::to_string(bytes);return false;}
