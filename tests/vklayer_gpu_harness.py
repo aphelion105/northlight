@@ -38,14 +38,8 @@ if shared := os.environ.get('NORTHLIGHT_TEST_SHARED_BUILD'):
         copy2(source / exe.name, exe)
     shaders.mkdir(parents=True, exist_ok=True)
     for item in (source / shaders.name).iterdir():
-        dst = shaders / item.name
-        if item.suffix == '.spv' and not dst.exists():
-            try:
-                os.link(item, dst)
-            except OSError:
-                copy2(item, dst)
-        elif item.is_file():
-            copy2(item, dst)
+        if item.is_file():
+            copy2(item, shaders / item.name)
 else:
     subprocess.run([sys.executable, str(fp.TESTS / 'vklayer_gpu_build.py')], check=True,
                    env=dict(os.environ, NORTHLIGHT_TEST_OUTPUT_DIR=str(out)))
@@ -370,16 +364,11 @@ def run(mode, quads=False, color_only=False, recreate=False, *, directory=fixtur
 
 
 def manifest_shaders(name, manifest_bytes):
-    """Create a private shader directory sharing the compiled SPIR-V files with a custom manifest.txt."""
+    """Create a private shader directory with copies of the compiled SPIR-V files and a custom manifest.txt."""
     target = out / 'shader-variants' / name
     target.mkdir(parents=True, exist_ok=True)
     for spv in shaders.glob('*.spv'):
-        dst = target / spv.name
-        if not dst.exists():
-            try:
-                os.link(spv, dst)
-            except OSError:
-                copy2(spv, dst)
+        copy2(spv, target / spv.name)
     (target / 'manifest.txt').write_bytes(manifest_bytes)
     return target
 
