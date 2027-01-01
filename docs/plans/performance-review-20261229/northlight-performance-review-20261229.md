@@ -424,10 +424,10 @@ The uninstrumented comparison used four 60-second stationary windows in **main, 
 |---|---:|---:|---:|---:|---:|---:|---:|
 | Main 1 | 2,455 | 40.92 | 23.41 | 30.57 | 35.30 | 44.82 | 2,265 |
 | Branch 1 | 2,638 | 43.97 | 22.33 | 25.48 | 29.36 | 44.70 | 2,549 |
-| Branch 2 | 2,402 | 40.03 | 24.40 | 30.55 | 34.78 | 83.48 | 2,053 |
-| Main 2 | 1,930 | 32.17 | 30.73 | 36.06 | 41.96 | 52.24 | 2,343.5 |
+| Branch 2 (overlap) | 2,402 | 40.03 | 24.40 | 30.55 | 34.78 | 83.48 | 2,053 |
+| Main 2 (overlap) | 1,930 | 32.17 | 30.73 | 36.06 | 41.96 | 52.24 | 2,343.5 |
 
-Across both windows per version, 4,385 main intervals averaged 36.55 FPS and 5,040 branch intervals averaged 42.00 FPS. Pooled p95 was 34.43 → 28.83 ms and p99 was 39.99 → 33.11 ms. The branch also had a single 83.48 ms interval. With two windows per version, different material counts and a large spread between the main runs, this sample cannot establish a repeatable frame-rate improvement.
+A separate game client started at 19:11:54 UTC during setup for the third run. The third and fourth windows therefore serve only as observations under concurrent load. The third window includes one 83.48 ms interval. Excluding those two windows leaves one pair of 5,093 intervals in total. The first pair showed 40.92 → 43.97 FPS and p99 of 35.30 → 29.36 ms. With only one pair and different material counts, a repeatable frame-rate improvement remains unproven.
 
 In four separate instrumented x86 runs, per-shader totals matched device calls and triangles for all 76 sampled frames. The 1,530 measured intervals after the first Present of each run had no draw errors. Per-run medians ranged from 7,394 to 7,684 draws and from 2.62 to 2.92 million triangles. The dynamic scene changed enough to reverse the direction of the difference between pairs. Do not infer frame-wide draw savings from the isolated shadow results below.
 
