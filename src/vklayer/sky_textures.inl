@@ -222,7 +222,10 @@ void skyUpload(Device* dev, VkBuffer source, VkImage image, uint32_t count, cons
             id = NorthlightTextureIdentity::identify(bytes, need, code, width, height, bgra, pitch);
             if(stockMaterialsStartup&&sky&&id.format){
                 const unsigned rows=code==NorthlightTextureIdentity::A8R8G8B8?height:(height+3)/4;
-                leaf=NorthlightTreeCanopy::matches(id.format,width,height,bytes,rows,pitch?pitch:need/rows);
+                // identify just hashed these same logical rows. Canopy samples
+                // use their in-memory byte order, even for an RGBA upload.
+                const auto raw=code==NorthlightTextureIdentity::A8R8G8B8&&!bgra?id.rgba:id.hash;
+                leaf=NorthlightTreeCanopy::matches(id.format,width,height,bytes,rows,pitch?pitch:need/rows,raw);
             }
             // Keep packed bytes only for small textures that could match .fcm sun/moon references.
             if (sky && id.format && need <= 128u * 128u * 4u && r.bufferRowLength == 0)

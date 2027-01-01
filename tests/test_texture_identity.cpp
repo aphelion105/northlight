@@ -73,7 +73,39 @@ static std::uint64_t fnv(const Bytes &v) {
     for (auto b:v) { h^=b; h*=1099511628211ull; }
     return h;
 }
+static void checkCanopyUploads(){
+    namespace Tree=NorthlightTreeCanopy;
+    Bytes payload(64*64,0x5a);
+    int texture=0;
+    const auto upload=[&](unsigned level,bool whole=true){
+        const unsigned edge=64>>level;
+        Tree::upload(&texture,level,DXT5,edge,edge,payload.data(),edge/4,edge*4,whole);
+    };
+    upload(1);upload(0);
+    payload[0]^=1; // Both samples still hit, but the complete hash fails.
+    upload(2);assert(Tree::contains(&texture));
+    upload(0);assert(!Tree::contains(&texture));
+    payload[0]^=1;
+    upload(0);upload(2,false);assert(!Tree::contains(&texture));
+    upload(1);Tree::forget(&texture);assert(!Tree::contains(&texture));
+    payload[0]^=1;upload(1);assert(!Tree::contains(&texture));
+    assert(!Tree::matches(DXT5,32,32,payload.data(),8,127));
+    assert(!Tree::matches(DXT5,32,32,payload.data(),7,128));
+    assert(!Tree::matches(DXT5,32,32,payload.data(),8,128,fnv(Bytes(payload.begin(),payload.begin()+1024))));
+    // The raw mip hash can be shared with another consumer even when
+    // the canonical colour order differs or rows have padding.
+    constexpr unsigned pitch=135;
+    Bytes pixels(15*pitch+128,0xee);
+    for(unsigned y=0;y<16;++y)for(unsigned x=0;x<128;++x)
+        pixels[y*pitch+x]=std::uint8_t(17+(128*y+x)*29);
+    const auto id=identify(pixels.data(),pixels.size(),A8R8G8B8,32,16,false,pitch);
+    assert(id.hash!=id.rgba);
+    assert(Tree::matches(id.format,32,16,pixels.data(),16,pitch));
+    assert(Tree::matches(id.format,32,16,pixels.data(),16,pitch,id.rgba));
+    assert(!Tree::matches(id.format,32,16,pixels.data(),16,pitch,id.hash));
+}
 int main() {
+    checkCanopyUploads();
     sky_identity::checkViews();
     sky_identity::checkPredicatedReads();
     nl11::checkCanopyViews();

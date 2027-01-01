@@ -29,8 +29,14 @@ lookup=planets[planets.index('    int identify('):planets.index('    int draw(')
     for value,kind in ((4,'Water'),(42,'Slime'))),encoding='ascii',newline='\n')
 # Synthetic BC3 blocks. Both fingerprint samples contain eight bytes of 0x5a.
 catalog=['inline constexpr CanopyMip canopyMips[]={']
+canopy=[]
 for w,h in ((64,64),(32,32),(16,16),(1024,16)):
-    catalog.append(f'    {{{fnv(b"Z"*16)}ull,{fnv(b"Z"*(w*h))}ull,0x35545844u,{w},{h}}},')
+    canopy.append((fnv(b"Z"*16),fnv(b"Z"*(w*h)),0x35545844,w,h))
+rgba=bytes((17+i*29)%256 for i in range(32*16*4))
+points=[y*128+128//3 for y in (16//3,32//3)]
+canopy.append((fnv(b''.join(rgba[p:p+8] for p in points)),fnv(rgba),21,32,16))
+for fingerprint,digest,fmt,w,h in sorted(canopy):
+    catalog.append(f'    {{{fingerprint}ull,{digest}ull,{fmt}u,{w},{h}}},')
 (out/'tree_canopy_catalog.h').write_text('\n'.join(catalog+['};','']),encoding='ascii',newline='\n')
 keys=[]
 for fmt in (0x31545844,0x33545844,0x35545844,21):
