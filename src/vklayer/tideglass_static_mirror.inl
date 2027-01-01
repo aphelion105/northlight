@@ -49,10 +49,12 @@ Arena buildStaticMirror(const std::filesystem::path& root,const Request& wanted,
     if(!cache.build(files,NorthlightFiles::pathUtf8(root/"models"),here.map,low,high,tree,error,
                             [&](uint64_t bytes){return bytes<=ResidentBudget&&!cancelled.load(std::memory_order_relaxed);},
                             true,{},{},false,nullptr,
-                            [&](uint32_t category,Vec3 min,Vec3 max){return nlvk::static_mirror::reflects(category,min,max,here.eye,wanted.details);})){
+                            [&](uint32_t category,Vec3 min,Vec3 max){return nlvk::static_mirror::reflects(category,min,max,here.eye,wanted.details);},
+                            [&]{return !cancelled.load(std::memory_order_relaxed);})){
         if(cancelled.load(std::memory_order_relaxed))return {};
         return refuseStaticMirror(here,error);
     }
+    if(cancelled.load(std::memory_order_relaxed))return {};
     auto result=packStaticMirror(here,tree,true,limit);
     result.radius=radius;result.reach=reach;
     return result;

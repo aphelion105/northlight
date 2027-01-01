@@ -262,12 +262,11 @@
             // Once a loader has stopped, a fast return to the same region
             // needs a new build, never a partial result or an allocation retry.
             bool cancelled=false;
-            const NorthlightGI::SceneBuildCheck currentGeometry=[&]{
-                if(cancelled)return false;
+            const auto guard=NorthlightGI::regionCheck(cancelled,[&]{
                 std::lock_guard<std::mutex> lock(mutex);
-                cancelled=!applicableLocked();
-                return !cancelled;
-            };
+                return applicableLocked();
+            });
+            const NorthlightGI::SceneBuildCheck currentGeometry=std::cref(guard);
             NorthlightGeometryMemory::GeometryClaim regionClaim;
             auto deferBuild=[&](const char* stage,NorthlightGeometryMemory::Sample sample,unsigned delay,const NorthlightGeometryMemory::Budget* budget=nullptr){
                 regionClaim.release();

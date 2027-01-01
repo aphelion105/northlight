@@ -52,7 +52,8 @@ struct Worker {
 };
 
 // The .fg3 crop around the request's geometry centre (radius 288*GIChunkRadius, +-320 z). False when the centre tile is missing.
-bool loadGeometry(Worker& w,const nlvk::ProbeGi::Request& request,std::atomic<bool>& stop){
+bool loadGeometry(Worker& w,const nlvk::ProbeGi::Request& request,std::atomic<bool>& stop,
+                  const NorthlightGI::SceneBuildCheck& current){
     using namespace NorthlightGI;
     if(request.backdrop){
         if(!w.haveGeometry||w.geometrySource.backdrop!=request.backdrop||w.geometrySource.map!=request.map){
@@ -85,7 +86,8 @@ bool loadGeometry(Worker& w,const nlvk::ProbeGi::Request& request,std::atomic<bo
     const auto revision=[&](const std::string& path){return w.sources.findIdentity(path);};
     NorthlightJobs::GeometrySahScope lanes(request.geometryBuildLanes);
     if(!centre||!w.cache.build(files,NorthlightFiles::pathUtf8(root/"models"),request.map,low,high,geometry,error,admit,
-                               request.fast,w.sources.provider(),revision)||geometry.scene().triangles.empty())return false;
+                               request.fast,w.sources.provider(),revision,false,nullptr,{},current)||
+       !current()||geometry.scene().triangles.empty())return false;
     // A retry can reuse the new geometry even if preparing its lighting throws.
     // Invalidate the old solve before publishing the replacement crop.
     w.haveGeometry=false;
@@ -138,7 +140,17 @@ bool solve(nlvk::ProbeGi& gi,Worker& w,const nlvk::ProbeGi::Request& r,std::atom
     const auto continueTag=[&](bool cacheKept){tag=nlvk::continueArrival(w.measured.measure,r.measure,r.sameSolve(w.measured),cacheKept);};
     // Keeps the tag for the successor on every exit.
     const auto remember=[&]{if(r.measure.id){w.measured=r;w.measured.measure=tag;w.measuredGeneration=w.generation;}};
-    if(!loadGeometry(w,r,stop)){
+    bool abandoned=false;
+    const auto currentGeometry=regionCheck(abandoned,[&]{
+        std::lock_guard<std::mutex> lock(gi.mutex);
+        return !gi.stopping&&(!gi.pending||gi.request.acceptsGeometry(r));
+    });
+    if(!currentGeometry()||!loadGeometry(w,r,stop,std::cref(currentGeometry))){
+        if(abandoned||stop.load(std::memory_order_relaxed)){
+            ++w.cancellations;
+            continueTag(false);remember();
+            return true; // Consume the successor immediately, without a missing-file retry.
+        }
         if(w.missingMap!=r.map){w.missingMap=r.map;logf("LOCALPROBEGI geometry missing map=%s",r.map.c_str());}
         continueTag(false);remember();
         return false;

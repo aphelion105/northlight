@@ -152,6 +152,17 @@ int main(){
     gi.request=r;gi.pending=true;r.map="A";
     CHECK(probegi::solve(gi,w,r,gi.stopFlag));
     CHECK(gi.serial==serial&&gi.published==b);
+    CHECK(w.geometrySource.map=="B"&&w.missingMap.empty());
+    // Same map, but the latest crop is far beyond the in-flight window.
+    // Do not load it, publish stale geometry, or enter missing-file backoff.
+    gi.request=r;gi.request.geometryCentre.x+=500;
+    const auto revision=w.geometryRevision;
+    CHECK(probegi::solve(gi,w,r,gi.stopFlag));
+    CHECK(w.geometryRevision==revision&&gi.published==b&&w.missingMap.empty());
+    // A small move or an actor-only change keeps the build.
+    gi.request=r;gi.request.geometryCentre.x+=4;gi.request.actorHash=42;
+    CHECK(probegi::solve(gi,w,r,gi.stopFlag));
+    CHECK(w.geometrySource.map=="A"&&w.geometryRevision==revision+1);
     gi.pending=false;
     r.actors={{0,0,1}};r.actorHash=nlvk::actorRootsHash(r.actors);
     solve();

@@ -223,6 +223,15 @@ using SceneInstanceFilter = std::function<bool(uint32_t category,Vec3 low,Vec3 h
 // Optional worker checkpoint between tiles and bounded runs of placements.
 // False abandons this request without replacing the caller's scene.
 using SceneBuildCheck = std::function<bool()>;
+// Single-worker latch. A quick return to the same region cannot revive a
+// partial build or turn its cancellation into a missing-file failure.
+template<class Applicable>
+auto regionCheck(bool& cancelled,Applicable applicable){
+    return [&cancelled,applicable]{
+        if(!cancelled)cancelled=!applicable();
+        return !cancelled;
+    };
+}
 using SceneSourceRevision = std::function<uint64_t(const std::string&)>;
 using SceneSourceProvider = std::function<std::shared_ptr<const WorldScene>(const std::string&,std::string&,const AllocationAdmission&)>;
 // Optional stage-local guard immediately before actual large allocations.

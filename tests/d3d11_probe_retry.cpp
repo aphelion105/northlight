@@ -8,6 +8,7 @@
 #include <memory>
 #include <string>
 #include <vector>
+#include "scene_coverage.h"
 
 namespace NorthlightGI {
 struct Vec3 {
@@ -195,10 +196,24 @@ int main(){
         Fixture f;
         test.delay=true;
         CHECK(!f.get("A")&&!f.get("B")&&test.launches==1);
+        CHECK(f.probes.stop.load());
         test.delay=false;
         test.complete();
         CHECK(!f.get("A")&&test.uploads==0&&test.launches==2);
+        CHECK(!f.probes.stop.load());
         CHECK(f.get("A")&&test.uploads==1);
+    }
+    {
+        Fixture f;
+        test.delay=true;
+        CHECK(!f.get("A")&&!f.get("A",4,std::make_shared<Mesh>()));
+        CHECK(!f.get("A",96)&&!f.probes.stop.load());
+        CHECK(!f.get("A",500)&&f.probes.stop.load());
+        CHECK(!f.get("A",2)&&f.probes.stop.load()&&test.launches==1);
+        test.delay=false;
+        test.complete();
+        CHECK(!f.get("A",2)&&test.uploads==0&&test.launches==2);
+        CHECK(!f.probes.stop.load()&&f.get("A",2)&&test.uploads==1);
     }
     for(auto failure:{Fault::Empty,Fault::Upload}){
         Fixture f;
