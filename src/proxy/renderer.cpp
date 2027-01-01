@@ -4929,6 +4929,9 @@ public:
 #ifndef NORTHLIGHT_REPLAY_STAND
         nativeCaptureDiagnostic=NorthlightNativeCapture::Session::requested();
 #endif
+#ifdef NORTHLIGHT_EXTERNAL_ASSETS
+        for(const auto& shader:NorthlightAssets::Shaders)ext->trackShader(NorthlightAssets::data+shader.offset,shader.vertex);
+#endif
         mirrorState.gate.ownerTid=MirrorGuard::threadId(); /* 0.3.180 (D0): the CreateDevice caller */
 #if defined(_WIN32) && !defined(_WIN64)
         if(NorthlightBackend::isPackagedDxvk(selectedBackend))legacyTarget.configure(p,d);
