@@ -29,6 +29,7 @@ D3D11_FILES = (
     'renderer/extract_signatures.py', 'src/gamedata/auto_bump_identities.h',
     'src/d3d11/d3d11_material_variant.hlsl', 'src/d3d11/d3d11_spell_fog.hlsl',
     'shaders/auto_parallax.hlsl', 'shaders/world_effects_transfer.hlsl', 'shaders/hdr_emission.hlsli',
+    'shaders/aurora_light_transfer.hlsli',
     'src/lights/native_hdr_lighting.h', 'src/lights/native_more_light_shader.h', 'scripts/shaders/translate_d3d11.cpp',
 )
 STATE = 'northlight-d3d11-cache.json'
