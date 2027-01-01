@@ -39,6 +39,14 @@ ACCEPTANCE_WORLD = [
     ('felwood-forest-acc-v3', 'Kalimdor', (5165, -245, 258), 0),
 ]
 
+# An actor walks through these, above the detail and coarse layers.
+DOWNSTREAM_WORLD = [
+    ('dalaran-down', 'Northrend', (5804, 624, 648)),
+    ('ratchet-down', 'Kalimdor', (-945, -3795, 14)),
+    ('felwood-down', 'Kalimdor', (5165, -245, 258)),
+]
+DOWNSTREAM_METRICS = ('corrected_sh', 'patch_sh', 'seam_sh', 'detail_gap_sh', 'coarse_gap_sh')
+
 REQUIRED_CLASSES = ('opaque_untextured', 'textured', 'cutout', 'high_contrast')
 METRIC_NAMES = (
     'fixed_sh', 'source_sun_sh', 'source_sky_sh', 'source_secondary_sh',
@@ -167,6 +175,17 @@ for name, map_name, position, step in ACCEPTANCE_WORLD:
     report.append(result.stdout)
     parity_rows.extend(parse_tagged(result.stdout, 'PARITY_RESULT'))
 
+downstream_rows = []
+stability_rows = []
+for arguments in [('downstream-synthetic', args.rays, args.bounces),
+                  *[('downstream-world', cache, args.rays, args.bounces, name, map_name, *position, 0) for name, map_name, position in DOWNSTREAM_WORLD]]:
+    result = run(*arguments)
+    assert result.returncode == 0 and 'PROBE_SOLVE_GPU_DONE' in result.stdout, f'{arguments} failed ({result.returncode})'
+    report.append(result.stdout)
+    parity_rows.extend(parse_tagged(result.stdout, 'PARITY_RESULT'))
+    downstream_rows.extend(parse_tagged(result.stdout, 'DOWNSTREAM_RESULT'))
+    stability_rows.extend(parse_tagged(result.stdout, 'STABILITY_RESULT'))
+
 assert len(logs) == len(report)
 vk_validation.check_logs(logs)
 
@@ -192,6 +211,24 @@ for row in parity_rows:
             failures.append(f"{ds} ({cls}) {metric}.p95={p95:.6g} > {lim['p95']} (worst={m['worst_pos']} seed={m['worst_seed']})")
         if mx > float(lim['max']):
             failures.append(f"{ds} ({cls}) {metric}.max={mx:.6g} > {lim['max']} (worst={m['worst_pos']} seed={m['worst_seed']})")
+
+assert {row['class'] for row in downstream_rows} == set(REQUIRED_CLASSES), 'a kind of surface never had an actor on it'
+assert len(downstream_rows) == len(REQUIRED_CLASSES) + len(DOWNSTREAM_WORLD)
+for row in downstream_rows:
+    limit = class_limits[row['class']]['relit_sh']
+    for metric in DOWNSTREAM_METRICS:
+        found = row['metrics'][metric]
+        # The detail and coarse layers share too few positions with the static grid for a percentile.
+        for bound in ('max',) if 'gap' in metric else ('p95', 'max'):
+            if not float(found[bound]) <= float(limit[bound]):
+                failures.append(f"{row['dataset']} ({row['class']}) {metric}.{bound}={found[bound]:.6g} > {limit[bound]} (worst={found['worst_pos']})")
+
+assert [row['dataset'] for row in stability_rows] == ['down-opaque']
+for row in stability_rows:
+    limit = float(class_limits['opaque_untextured']['fixed_sh']['max'])
+    assert row['solves'] == 12 * row['probes'] > 0, 'a nudged probe was left out'
+    if not float(row['fixed_sh']['max']) <= limit:
+        failures.append(f"{row['dataset']} nudged fixed_sh.max={row['fixed_sh']['max']:.6g} > {limit} (worst={row['fixed_sh']['worst_pos']})")
 
 missing_classes = set(REQUIRED_CLASSES) - seen_classes
 assert not missing_classes, f'Missing acceptance classes: {sorted(missing_classes)}'

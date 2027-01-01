@@ -11,6 +11,10 @@
 #include "gpu_probe_dispatch.h"
 #include "gpu_probe_queue.h"
 #include "gpu_probe_solve_comp.h"
+#include "probe_cascade.h"
+#include "probe_detail_volume.h"
+#include "probe_request.h"
+#include "world_dynamic_probes.h"
 #include <chrono>
 #include <atomic>
 extern std::atomic<unsigned> transportCalls;
@@ -997,8 +1001,201 @@ std::vector<Input> filterCutoutProbes(const BVH& bvh, std::span<const Input> key
     return out;
 }
 
+float length(Vec3 v) { return std::sqrt(dot(v, v)); }
+
+float decodeHalf(int16_t bits) {
+    const uint16_t h = uint16_t(bits);
+    const int exponent = (h >> 10) & 31, fraction = h & 1023;
+    const float size = exponent ? std::ldexp(float(1024 + fraction), exponent - 25) : std::ldexp(float(fraction), -24);
+    return h & 0x8000 ? -size : size;
+}
+
+struct Gaps {
+    MetricSummary summary;
+    std::vector<double> values;
+    void add(double value, Vec3 position) {
+        REQUIRE(std::isfinite(value), "nonfinite downstream metric");
+        if (values.empty() || value > summary.maxVal) { summary.maxVal = value; summary.worstPos = position; }
+        values.push_back(value);
+    }
+};
+
+// The layers that run on the CPU over a static atlas, once over the CPU's probes, once over the GPU's and once with the two side by side.
+void checkDownstream(const std::string& name, const std::string& cls, const std::string& map, const BVH& bvh,
+                     const PreparedLighting& light, unsigned rays, Vec3 camera, Vec3 feet, float radius,
+                     std::span<const Input> keys, const std::vector<CpuAnswer>& cpu, const std::vector<Answer>& gpu) {
+    using Atlas = std::vector<ProbeAtlasEntry>;
+    auto pool = makeSolvePool(std::min(8u, std::max(1u, std::thread::hardware_concurrency())));
+    Atlas fromCpu, fromGpu, mixed;
+    for (size_t i = 0; i < keys.size(); ++i) {
+        ProbeGridKey key{};
+        REQUIRE(probeGridKey(keys[i].position, key), "probe outside the grid");
+        REQUIRE(cpu[i].hasAngular && gpu[i].angular, "missing angular response");
+        const Probe c = relightProbe(cpu[i].response, light, &cpu[i].angular), g = relightProbe(gpu[i].response, light, &*gpu[i].angular);
+        if (!c.valid || !g.valid) continue;
+        fromCpu.push_back({key, c, true});
+        fromGpu.push_back({key, g, true});
+        mixed.push_back({key, keys[i].position.x < feet.x ? c : g, true});
+    }
+    REQUIRE(!fromCpu.empty(), "%s has no probes both solvers accept", name.c_str());
+
+    const auto never = [] { return false; };
+    unsigned full = 0, fading = 0, corrected = 0, limited = 0;
+    double largest = 0;
+    const auto luma = [](const Probe& p) { return double(p.sh[0].x) + p.sh[0].y + p.sh[0].z; };
+    // An actor enters, walks six yards and leaves again.
+    const auto rootAt = [&](size_t step) { return feet + Vec3(step == 2 ? 6.f : 0.f, 0, 0); };
+    const auto withActor = [&](const Atlas& before, bool count) {
+        DynamicProbeLayer layer;
+        MovingSolveStats stats;
+        std::vector<Atlas> steps;
+        layer.reset(nullptr);
+        for (int step = 0; step < 4; ++step) {
+            const bool present = step == 1 || step == 2;
+            const Vec3 root = rootAt(step);
+            BVH actor; std::string error;
+            if (present) REQUIRE(actor.buildActor(actorBoxScene({root}), error, true, pool.get()), "actor: %s", error.c_str());
+            layer.observe(present ? &actor.scene() : nullptr);
+            MovingProbeGroup moving(bvh, present ? &actor : nullptr, light, rays, 1, stats, pool.get());
+            Atlas after;
+            unsigned reused = 0, computed = 1;
+            for (int pass = 0; computed; ++pass) {
+                REQUIRE(pass < 8, "actor corrections never settled");
+                after = before; computed = 0;
+                REQUIRE(layer.apply(after, std::ref(moving), never, reused, computed), "actor correction cancelled");
+            }
+            const Vec3 low = root - Vec3(.5f, .5f, 0), high = root + Vec3(.5f, .5f, 2);
+            for (size_t i = 0; i < after.size(); ++i) {
+                const Probe &b = before[i].probe, &a = after[i].probe;
+                bool same = a.valid == b.valid;
+                for (int d = 0; d < 6; ++d)
+                    same = same && a.moments[d].mean == b.moments[d].mean && a.moments[d].meanSquare == b.moments[d].meanSquare;
+                REQUIRE(same, "an actor changed the validity or the moments of a static probe");
+                const Vec3 p = b.position;
+                const Vec3 away{std::max({low.x - p.x, 0.f, p.x - high.x}), std::max({low.y - p.y, 0.f, p.y - high.y}),
+                                std::max({low.z - p.z, 0.f, p.z - high.z})};
+                const float distance = length(away);
+                const double change = shChannelL2Max(a.sh, b.sh);
+                if (!present || distance >= 24) { REQUIRE(!change, "a correction without an actor within 24 yards"); continue; }
+                if (luma(b) > 1e-6) REQUIRE(luma(a) >= luma(b) * .75 - 1e-5, "an actor removed more than a quarter of the light");
+                const float t = std::clamp((24 - distance) / 12, 0.f, 1.f), weight = t * t * (3 - 2 * t);
+                if (weight < 1.f / 64) continue;
+                const Probe solved = solveProbePrepared(bvh, p, light, rays, probeSeed(before[i].key), &actor);
+                if (!solved.valid) { REQUIRE(!change, "an invalid correction was applied"); continue; }
+                const double lost = luma(b) - luma(solved);
+                const bool cut = luma(b) > 1e-6 && luma(solved) < luma(b) * .75;
+                Vec3 expected[4];
+                for (int k = 0; k < 4; ++k) {
+                    const Vec3 delta = solved.sh[k] - b.sh[k];
+                    expected[k] = b.sh[k] + delta * (cut ? float(luma(b) * .25 / lost) : 1.f) * weight;
+                }
+                REQUIRE(shChannelL2Max(a.sh, expected) <= 1e-5 * std::max(1., luma(b)), "wrong actor correction %g yards away", distance);
+                if (!count) continue;
+                ++(distance <= 12 ? full : fading);
+                corrected += change > 1e-4;
+                limited += cut;
+                largest = std::max(largest, change);
+            }
+            steps.push_back(std::move(after));
+        }
+        return steps;
+    };
+    const auto cpuSteps = withActor(fromCpu, false), gpuSteps = withActor(fromGpu, true), mixedSteps = withActor(mixed, false);
+    REQUIRE(full && fading && corrected && largest > 1e-3, "%s: no visible correction (full %u, fading %u, corrected %u, largest %g)",
+            name.c_str(), full, fading, corrected, largest);
+
+    // `patch` is what a correction adds only because the two solvers disagree: light that would follow the actor around.
+    Gaps correctedGap, patch, seam, detailGap, coarseGap;
+    std::vector<double> relativePatch;
+    for (size_t step = 0; step < cpuSteps.size(); ++step) for (size_t i = 0; i < fromCpu.size(); ++i) {
+        const Vec3 p = fromCpu[i].probe.position;
+        const auto &c = cpuSteps[step][i].probe, &g = gpuSteps[step][i].probe;
+        correctedGap.add(shChannelL2Max(g.sh, c.sh), p);
+        seam.add(shChannelL2Max(mixedSteps[step][i].probe.sh, c.sh), p);
+        Vec3 cpuAdds[4], gpuAdds[4];
+        for (int k = 0; k < 4; ++k) {
+            cpuAdds[k] = c.sh[k] - fromCpu[i].probe.sh[k];
+            gpuAdds[k] = g.sh[k] - fromGpu[i].probe.sh[k];
+        }
+        if (step != 1 && step != 2) continue;
+        patch.add(shChannelL2Max(gpuAdds, cpuAdds), p);
+        const double base = std::max(luma(fromGpu[i].probe), 1e-3);
+        if (length(p - rootAt(step)) < 12)
+            relativePatch.push_back(((luma(g) - luma(fromGpu[i].probe)) - (luma(c) - luma(fromCpu[i].probe))) / base);
+    }
+    std::sort(relativePatch.begin(), relativePatch.end());
+
+    const auto compareLayer = [&](Gaps& gap, Vec3 p, const Vec3 sh[4]) {
+        for (int k = 0; k < 4; ++k) REQUIRE(finiteVec3(sh[k]), "nonfinite probe in a layer over the static grid");
+        for (size_t i = 0; i < fromCpu.size(); ++i) {
+            const Vec3 d = fromCpu[i].probe.position - p;
+            if (dot(d, d) < 1e-4f)
+                gap.add(std::fabs(shChannelL2Max(fromGpu[i].probe.sh, sh) - shChannelL2Max(fromCpu[i].probe.sh, sh)), p);
+        }
+    };
+    unsigned detailValid = 0, coarseValid = 0;
+    DetailProbeLayer detail;
+    if (const auto bank = detail.refine(camera, 1, map, pool.get(), bvh, light, rays, never, DetailProbeVolume::Count))
+        for (unsigned i = 0; i < DetailProbeVolume::Count; ++i) {
+            const auto key = bank->key(i);
+            const auto* tile = bank->find(key);
+            if (!tile) continue;
+            const auto* row = tile + DetailProbeVolume::Tile * DetailProbeVolume::Width;
+            if (!row[3][0]) continue;
+            ++detailValid;
+            Vec3 sh[4];
+            for (int k = 0; k < 4; ++k) sh[k] = {decodeHalf(row[0][k]), decodeHalf(row[1][k]), decodeHalf(row[2][k])};
+            compareLayer(detailGap, DetailProbeVolume::position(key), sh);
+        }
+    CoarseProbeLayer coarse;
+    coarse.run(camera, camera, radius, bvh, light, rays, 1, map, never, [](const auto&) {}, [] { return uint32_t(GetTickCount()); }, 0, pool.get());
+    REQUIRE(coarse.completeFor(camera) && coarse.atlas(map), "the coarse layer did not finish");
+    for (const auto& entry : *coarse.atlas(map)) {
+        if (!entry.occupied || !entry.probe.valid) continue;
+        ++coarseValid;
+        const auto& key = entry.key;
+        compareLayer(coarseGap, Vec3(float(key.x), float(key.y), float(key.z)) * 32.f, entry.probe.sh);
+    }
+    REQUIRE(coarseValid, "%s: no coarse probes", name.c_str());
+    // Open ground has no detail probes, and a hill can bury the few coarse positions near the actor.
+    if (map == "Downstream")
+        REQUIRE(detailValid && !detailGap.values.empty() && !coarseGap.values.empty(), "%s: a layer shares no probe with the static grid", name.c_str());
+
+    const auto at = [&](double q) { return relativePatch.empty() ? 0. : relativePatch[size_t(q * double(relativePatch.size() - 1))]; };
+    std::printf("DOWNSTREAM_RESULT {\"dataset\":\"%s\",\"class\":\"%s\",\"probes\":%zu,\"full\":%u,\"fading\":%u,\"corrected\":%u,"
+                "\"limited\":%u,\"largest\":%.6g,\"detail_valid\":%u,\"coarse_valid\":%u,\"relative_patch\":[%.4f,%.4f,%.4f],\"metrics\":{",
+                name.c_str(), cls.c_str(), fromCpu.size(), full, fading, corrected, limited, largest, detailValid, coarseValid,
+                at(.05), at(.5), at(.95));
+    for (auto* gap : {&correctedGap, &patch, &seam, &detailGap, &coarseGap}) gap->summary.finish(gap->values);
+    printMetricJson("corrected_sh", correctedGap.summary, true);
+    printMetricJson("patch_sh", patch.summary, true);
+    printMetricJson("seam_sh", seam.summary, true);
+    printMetricJson("detail_gap_sh", detailGap.summary, true);
+    printMetricJson("coarse_gap_sh", coarseGap.summary, false);
+    std::printf("}}\n");
+}
+
+// How far the CPU's own fixed light moves when a probe is nudged: a ray on a geometric edge makes it jump.
+void checkStability(const std::string& name, const BVH& bvh, const PreparedLighting& light, unsigned rays,
+                    std::span<const Input> keys, const std::vector<CpuAnswer>& cpu) {
+    Gaps gap;
+    for (int axis = 0; axis < 3; ++axis) for (float shift : {-3e-5f, -1e-5f, 1e-5f, 3e-5f}) {
+        std::vector<Input> moved(keys.begin(), keys.end());
+        for (auto& key : moved) (axis == 0 ? key.position.x : axis == 1 ? key.position.y : key.position.z) += shift;
+        const auto nudged = solveCpuBatch(bvh, light, moved, rays, false);
+        for (size_t i = 0; i < keys.size(); ++i) {
+            REQUIRE(nudged[i].response.fixed.valid == cpu[i].response.fixed.valid, "%s: a nudge changed a probe's validity", name.c_str());
+            gap.add(shChannelL2Max(nudged[i].response.fixed.sh, cpu[i].response.fixed.sh), keys[i].position);
+        }
+    }
+    gap.summary.finish(gap.values);
+    std::printf("STABILITY_RESULT {\"dataset\":\"%s\",\"probes\":%zu,\"solves\":%zu,", name.c_str(), keys.size(), gap.values.size());
+    printMetricJson("fixed_sh", gap.summary, false);
+    std::printf("}\n");
+}
+
 // worldParity: used by both calibrate-world and accept-world.
-void worldParity(Gpu& gpu, char** argv, bool isCalibration) {
+void worldParity(Gpu& gpu, char** argv, bool isCalibration, bool downstream = false) {
     const std::filesystem::path root = NorthlightFiles::pathFromUtf8(argv[0]);
     const unsigned rays = std::atoi(argv[1]), bounces = std::atoi(argv[2]);
     const std::string name = argv[3], map = argv[4];
@@ -1092,6 +1289,12 @@ void worldParity(Gpu& gpu, char** argv, bool isCalibration) {
             keys = filterCutoutProbes(bvh, keys, 8.f);
             REQUIRE(!keys.empty(), "no cutout probes found in %s", dsName.c_str());
         }
+        Vec3 feet = center;
+        if (downstream) {
+            const auto ground = bvh.trace(center, {0, 0, -1}, .02f, 64.f);
+            if (ground.hit) feet.z -= ground.distance;
+            std::erase_if(keys, [&](const Input& key) { return length(key.position - feet) > 40; });
+        }
         REQUIRE(!keys.empty(), "no probes in %s", dsName.c_str());
 
         size_t placementCount = 0;
@@ -1131,6 +1334,11 @@ void worldParity(Gpu& gpu, char** argv, bool isCalibration) {
         const auto report = compareProbes(keys, cpu, gpuAns, light, true);
         printParityJson("PARITY_RESULT", dsName, cls, map, center, rays, bounces,
                         selection.models.size(), placementCount, gpu.properties(), report);
+        if (downstream) {
+            checkDownstream(dsName, cls, map, bvh, light, rays, center, feet, extent.x, keys, cpu, gpuAns);
+            transportCalls = 0;
+            return;
+        }
 
         if (!isCalibration && !cutoutOnly) {
             auto cutKeys = filterCutoutProbes(bvh, keys, 8.f);
@@ -1175,7 +1383,7 @@ void runSyntheticParity(Gpu& gpu, const std::string& name, const std::string& cl
                         const std::vector<std::shared_ptr<WorldScene>>& models,
                         const StaticSelection& selection, const Lighting& lighting,
                         const std::vector<Input>& keys, unsigned rays,
-                        const StaticSelection* movedSelection = nullptr, const std::string& movedName = "") {
+                        const StaticSelection* movedSelection = nullptr, const std::string& movedName = "", const Vec3* actorFeet = nullptr) {
     auto dev = gpu.makeSceneDevice();
     Scene scene(dev);
     Solver solver(dev, scene);
@@ -1248,6 +1456,11 @@ void runSyntheticParity(Gpu& gpu, const std::string& name, const std::string& cl
         const auto rep = compareProbes(keys, cpu, gpuAns, light, true);
         printParityJson("PARITY_RESULT", ds, cls, sel.map, keys[0].position, rays, lighting.maxBounces,
                         sel.models.size(), plc, gpu.properties(), rep);
+        if (actorFeet) {
+            if (cls == "opaque_untextured") checkStability(ds, bvh, light, rays, keys, cpu);
+            checkDownstream(ds, cls, sel.map, bvh, light, rays, *actorFeet + Vec3(0, 0, 2), *actorFeet, 288, keys, cpu, gpuAns);
+            transportCalls = 0;
+        }
     };
 
     runOne(name, selection, 1, false);
@@ -1489,6 +1702,65 @@ void acceptSynthetic(Gpu& gpu, char** argv) {
                            &sel2, "acc-synthetic-move-shadow-v3-after");
     }
 }
+
+// A hall with one open side, large enough for the actor's full and fading range, in each kind of surface the GPU simplifies.
+void downstreamSynthetic(Gpu& gpu, char** argv) {
+    const unsigned rays = std::atoi(argv[0]), bounces = std::atoi(argv[1]);
+    const auto texture = [](unsigned width, unsigned height, std::initializer_list<std::array<uint8_t, 4>> texels, float cutoff = 0) {
+        WorldMaterial m{};
+        m.albedo = {1, 1, 1}; m.width = width; m.height = height; m.alphaCutoff = cutoff;
+        for (const auto& texel : texels) m.rgba.insert(m.rgba.end(), texel.begin(), texel.end());
+        return m;
+    };
+    WorldMaterial stone{}; stone.albedo = {.5f, .47f, .4f}; stone.alphaCutoff = 0.f;
+    WorldMaterial plaster{}; plaster.albedo = {.62f, .6f, .66f}; plaster.alphaCutoff = 0.f; plaster.roomDiffuse = {.06f, .05f, .04f};
+    const auto checker = texture(2, 2, {{0, 0, 0, 255}, {255, 255, 255, 255}, {255, 255, 255, 255}, {0, 0, 0, 255}});
+    const auto stripes = texture(4, 1, {{0, 0, 0, 255}, {0, 0, 0, 255}, {255, 255, 255, 255}, {255, 255, 255, 255}});
+    const auto brick = texture(2, 2, {{150, 128, 110, 255}, {128, 104, 92, 255}, {138, 120, 100, 255}, {160, 140, 118, 255}});
+    const auto dirt = texture(2, 2, {{110, 100, 74, 255}, {96, 88, 66, 255}, {124, 112, 86, 255}, {104, 90, 70, 255}});
+    const auto leaves = texture(2, 2, {{52, 118, 44, 255}, {52, 118, 44, 0}, {52, 118, 44, 0}, {60, 134, 50, 255}}, .5f);
+    struct Case { const char *name, *cls; WorldMaterial ground, wall; bool foliage; float repeats = 1; };
+    for (const Case& c : {Case{"down-opaque", "opaque_untextured", stone, plaster, false}, Case{"down-textured", "textured", dirt, brick, false},
+                          Case{"down-cutout", "cutout", stone, plaster, true}, Case{"down-high-contrast", "high_contrast", stripes, checker, false, 2.75f}}) {
+        auto s = std::make_shared<WorldScene>(); s->sourceIdentity = 301;
+        s->materials = {c.ground, c.wall, leaves};
+        // Uneven coordinates keep the edges, and the diagonals inside each quad, away from the probe grid.
+        // The floor distance and the 8-yard stripes match the scene that set the high-contrast limits.
+        const Vec3 lo{-44.13f, -43.87f, -1.57f}, hi{43.71f, 44.29f, 22.19f};
+        const float opening = 4.17f;
+        addBoxQuad(*s, {lo.x,lo.y,lo.z}, {hi.x,lo.y,lo.z}, {hi.x,hi.y,lo.z}, {lo.x,hi.y,lo.z}, {0,0,1}, 0, 0, 0, c.repeats, 1);
+        addBoxQuad(*s, {lo.x,lo.y,lo.z}, {hi.x,lo.y,lo.z}, {hi.x,lo.y,hi.z}, {lo.x,lo.y,hi.z}, {0,1,0}, 1);
+        addBoxQuad(*s, {hi.x,lo.y,lo.z}, {hi.x,hi.y,lo.z}, {hi.x,hi.y,hi.z}, {hi.x,lo.y,hi.z}, {-1,0,0}, 1);
+        addBoxQuad(*s, {lo.x,hi.y,lo.z}, {lo.x,lo.y,lo.z}, {lo.x,lo.y,hi.z}, {lo.x,hi.y,hi.z}, {1,0,0}, 1);
+        addBoxQuad(*s, {lo.x,lo.y,hi.z}, {lo.x,opening,hi.z}, {hi.x,opening,hi.z}, {hi.x,lo.y,hi.z}, {0,0,-1}, 1);
+        if (c.foliage) {
+            addBoxQuad(*s, {-20,12,10.5f}, {-20,36,10.5f}, {20,36,10.5f}, {20,12,10.5f}, {0,0,-1}, 2);
+            addBoxQuad(*s, {13,-20,lo.z}, {13,20,lo.z}, {13,20,7}, {13,-20,7}, {-1,0,0}, 2);
+        }
+        StaticSelection sel{};
+        sel.map = "Downstream"; sel.low = {-48,-48,-4}; sel.high = {48,48,26}; sel.reason = StaticSelection::Ready;
+        auto& m = sel.models.emplace_back();
+        m.hash = std::string(64, 'a'); m.path = m.hash + ".fgs"; m.sourceIdentity = 301;
+        m.placements.push_back({1, 2, lo, hi, {}, {1,0,0, 0,1,0, 0,0,1}});
+
+        Lighting lighting{};
+        lighting.sunDirection = normalized({.25f, .5f, .8f}); lighting.sunIrradiance = {2.6f, 2.45f, 2.2f};
+        lighting.skyRadiance = {.27f, .36f, .54f};
+        lighting.additionalDirections.push_back({normalized({-.4f, .6f, .7f}), {.36f, .4f, .52f}});
+        lighting.points.push_back({{6, -14, 5}, {.9f, .75f, .5f}, 1.f, 18.f});
+        lighting.maxDistance = 96.f; lighting.maxBounces = bounces;
+
+        std::vector<Input> keys;
+        for (int x = -5; x <= 5; ++x) for (int y = -5; y <= 5; ++y) for (int z = 0; z <= 2; ++z) {
+            const Vec3 p{float(x * 8), float(y * 8), float(z * 8)};
+            ProbeGridKey key{};
+            REQUIRE(probeGridKey(p, key), "probe outside the grid");
+            keys.push_back({p, probeSeed(key)});
+        }
+        const Vec3 feet{1, -3, lo.z};
+        runSyntheticParity(gpu, c.name, c.cls, {s}, sel, lighting, keys, rays, nullptr, "", &feet);
+    }
+}
 }
 
 int main(int argc,char** argv){
@@ -1500,6 +1772,8 @@ int main(int argc,char** argv){
     else if(argc==4&&!std::strcmp(argv[1],"calibrate-high-contrast"))calibrateHighContrast(gpu,argv+2);
     else if(argc==11&&!std::strcmp(argv[1],"accept-world"))worldParity(gpu,argv+2,false);
     else if(argc==4&&!std::strcmp(argv[1],"accept-synthetic"))acceptSynthetic(gpu,argv+2);
+    else if(argc==4&&!std::strcmp(argv[1],"downstream-synthetic"))downstreamSynthetic(gpu,argv+2);
+    else if(argc==11&&!std::strcmp(argv[1],"downstream-world"))worldParity(gpu,argv+2,false,true);
     else REQUIRE(false,"usage");
     REQUIRE(completions&&!transportCalls.load(),"no GPU completions or CPU fallback");
     std::printf("PROBE_SOLVE_GPU_DONE completions=%u CPU transport=0\n",completions);

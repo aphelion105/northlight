@@ -346,7 +346,7 @@ When a settled decision deviates from or extends this plan, append one line — 
   - *Done when* each injected failure falls back to the CPU with a logged reason, cancellation and teardown cases pass and validation is clean
   - *Satisfies* AC-7
   - *Commit* `Verify Vulkan GPU GI fallback and cancellation`
-- [ ] **4.3 Make the GPU's ray directions precise** — step 12a (aurora, `relative_patch` distance and hall position corrections), step 12b, step 12e (static, actor, detail and coarse checks, mixed CPU/GPU boundary)
+- [x] **4.3 Make the GPU's ray directions precise** — step 12a (aurora, `relative_patch` distance and hall position corrections), step 12b, step 12e (static, actor, detail and coarse checks, mixed CPU/GPU boundary)
   - *Done when* `test_vklayer_probe_solve_gpu` first fails on the `down-high-contrast` moments, then passes with unchanged limits, and CPU solves of `down-opaque` at ±1e-5 and ±3e-5 yards per axis stay within the `opaque_untextured` `fixed_sh` maximum
   - *Satisfies* AC-3, AC-4 (part)
   - *Commit* `Use precise ray directions in the Vulkan GI shader`
