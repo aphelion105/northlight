@@ -30,9 +30,8 @@ bool createResources(UINT w,UINT h,D3DFORMAT fmt,const NorthlightFrameRequiremen
         if(!screenLighting.createTargets(image)||
            !worldNormals.createTarget(image))return false;
         if(needs.shadows&&!fogScreen.createScratch(image))return false;
-        if(!history.createLightTargets(image))return false;
     }
-    if(needs.distance&&!history.createDistance(pixel,image))return false;
+    if(needs.distance&&!history.createTargets(pixel,image,needs.lighting))return false;
     if(needs.probes&&!screenLighting.createGi(pixel))return false;
     if(needs.local&&!localLighting.createDirect(pixel))return false;
     if(needs.fog){

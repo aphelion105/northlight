@@ -26,7 +26,14 @@ class NorthlightSurfaceRenderer {
     NorthlightWeatherMotion::Tracker motion;
     NorthlightWeatherLens::State lensState;
     bool backdrop=false;
-    std::array<NorthlightWeatherLens::Vertex,NorthlightWeatherLens::MaxVertices> lensVertices{};
+    std::array<NorthlightWeatherLens::IndexedQuad,NorthlightWeatherLens::VisibleCapacity> lensQuads;
+    HRESULT drawParticles(const NorthlightWeatherLens::Batch& batch,unsigned height,float aspect){
+        batch.expand(lensQuads,height,aspect);
+        d->SetPixelShader(lensPS);
+        d->SetFVF(D3DFVF_XYZRHW|D3DFVF_TEX4|D3DFVF_TEXCOORDSIZE4(2)|D3DFVF_TEXCOORDSIZE4(3));
+        return d->DrawIndexedPrimitiveUP(D3DPT_TRIANGLELIST,0,4*batch.count,2*batch.count,
+            NorthlightWeatherLens::QuadIndices.data(),D3DFMT_INDEX16,lensQuads.data(),sizeof(NorthlightWeatherLens::Vertex));
+    }
     bool check(HRESULT hr,const char* stage){if(SUCCEEDED(hr))return true;if(!failed)logf("SURFACE disabled: %s hr=0x%08lx (native weather retained)",stage,(unsigned long)hr);failed=true;return false;}
     // The caller restores a whole batch; standalone passes own their snapshot.
     std::optional<SavedState> saveState(const SavedState* enclosing){
@@ -125,14 +132,15 @@ public:
     void lens(IDirect3DSurface9* target,IDirect3DTexture9* scene,IDirect3DSurface9* sceneSurface,UINT w,UINT h,bool snow,double time,float visibility,IDirect3DSurface9* nameDepth,float intensity=1.f,float heat=0.f,float size=1.f,bool rivulets=true,float frostVisibility=0.f,const SavedState* enclosingState=nullptr,BindingAudit audit={}){
         if(lensFailed||!target||!scene||!sceneSurface||target==sceneSurface||!w||!h||(!(visibility>0)&&!(frostVisibility>0)))return;
         lensState.advance(time,intensity,snow,heat,float(w)/float(h),size,rivulets,motion.flow);
-        unsigned vertices=visibility>0?lensState.vertices(lensVertices.data(),h,rivulets):0;
+        NorthlightWeatherLens::Batch batch;
+        if(visibility>0)lensState.particles(rivulets,batch);
         float frost=snow?lensState.frost*std::clamp(frostVisibility,0.f,1.f):0;
         if(frost>0&&!ensureArt(0))frost=0;
-        if(!vertices&&!(frost>0))return;
+        if(!batch.count&&!(frost>0))return;
         auto saved=saveState(enclosingState);if(saved&&!saved->ok)return;state();
         // The earlier world copy is no longer current after world and spell composition.
         // Reuse its texture, copying only on frames that actually draw lens optics.
-        if(vertices&&!lensPS&&FAILED(d->CreatePixelShader(kWeatherLensParticleShader,&lensPS))){lensFailed=true;logf("SURFACE lens shader unavailable");return;}
+        if(batch.count&&!lensPS&&FAILED(d->CreatePixelShader(kWeatherLensParticleShader,&lensPS))){lensFailed=true;logf("SURFACE lens shader unavailable");return;}
         if(FAILED(d->StretchRect(target,nullptr,sceneSurface,nullptr,D3DTEXF_NONE))||FAILED(d->SetRenderTarget(0,target))){lensFailed=true;logf("SURFACE lens scene copy unavailable");return;}
         weatherUsed=true;
         const auto params=NorthlightWeatherLens::Parameters::glass(visibility,float(w)/h,intensity,frost);
@@ -143,9 +151,9 @@ public:
         const D3DVIEWPORT9 viewport={0,0,w,h,0,1};d->SetViewport(&viewport);
         NameMaskCompositeBind protect(d,nameDepth);
         // Keep the snow atlas bound while surviving ice melts into rain.
-        if(vertices && (art[1] || (snow && ensureArt(1))))bindArt(1,2);
-        if(vertices){d->SetPixelShader(lensPS);d->SetFVF(D3DFVF_XYZRHW|D3DFVF_TEX4|D3DFVF_TEXCOORDSIZE4(2)|D3DFVF_TEXCOORDSIZE4(3));
-            const HRESULT hr=d->DrawPrimitiveUP(D3DPT_TRIANGLELIST,vertices/3,lensVertices.data(),sizeof(lensVertices[0]));
+        if(batch.count && (art[1] || (snow && ensureArt(1))))bindArt(1,2);
+        if(batch.count){
+            const HRESULT hr=drawParticles(batch,h,lensState.aspect);
             if(FAILED(hr)){lensFailed=true;logf("SURFACE lens draw unavailable");}
             audit("WeatherLensParticle",art[1]?5u:1u,hr);
         }
@@ -162,7 +170,8 @@ public:
     void sandLens(IDirect3DSurface9* target,UINT w,UINT h,double time,float visibility,IDirect3DSurface9* nameDepth,float intensity=1.f,float size=1.f,const SavedState* enclosingState=nullptr,BindingAudit audit={}){
         if(coatingFailed[1]||!target||!w||!h||!(visibility>0))return;
         sandState.advance(time,intensity,float(w)/h,std::clamp(size,.25f,3.f),motion.flow);
-        const unsigned vertices=sandState.vertices(lensVertices.data(),h);
+        NorthlightWeatherLens::Batch batch;
+        sandState.particles(batch);
         if(!ensureArt(2))return;
         auto saved=saveState(enclosingState);if(saved&&!saved->ok)return;state();
         if(!coatingPS[1]&&FAILED(d->CreatePixelShader(kSandLensShader,&coatingPS[1]))){coatingFailed[1]=true;logf("SURFACE sand shader unavailable");return;}
@@ -176,10 +185,9 @@ public:
         const HRESULT hr=quad(w,h);
         if(FAILED(hr)){coatingFailed[1]=true;logf("SURFACE sand draw unavailable");}
         audit("SandLens",0x10u,hr);
-        if(vertices&&!coatingFailed[1]){
+        if(batch.count&&!coatingFailed[1]){
             if(!lensPS&&FAILED(d->CreatePixelShader(kWeatherLensParticleShader,&lensPS))){coatingFailed[1]=true;return;}
-            d->SetPixelShader(lensPS);d->SetFVF(D3DFVF_XYZRHW|D3DFVF_TEX4|D3DFVF_TEXCOORDSIZE4(2)|D3DFVF_TEXCOORDSIZE4(3));
-            const HRESULT particle=d->DrawPrimitiveUP(D3DPT_TRIANGLELIST,vertices/3,lensVertices.data(),sizeof(lensVertices[0]));
+            const HRESULT particle=drawParticles(batch,h,sandState.aspect);
             if(FAILED(particle)){coatingFailed[1]=true;logf("SURFACE sand lens particles unavailable");}
             audit("WeatherLensParticle",0x15u,particle);
         }

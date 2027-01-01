@@ -140,6 +140,9 @@ inline void checkPredicatedReads() {
             assert(identify(third)==0 && unwatched.cache.empty());
             unwatched.bytes[2]=42;
             assert(identify(third)==1 && unwatched.cache.empty());
+            const auto copies=ctx.copies;
+            for (auto& body:planets.bodies) body.original.front().width=32;
+            assert(identify(third)==-1 && ctx.copies==copies);
         }
     }
 }

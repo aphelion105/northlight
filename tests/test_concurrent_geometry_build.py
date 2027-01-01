@@ -34,6 +34,7 @@ work=work[:begin]+'''            // FIXTURE REGION BUILD
                 std::this_thread::sleep_for(std::chrono::milliseconds(fixtureBuildMs.load()));
                 {std::unique_lock<std::mutex> lock(mutex);
                  fixtureBuildGate.wait(lock,[&]{return !holdBuild||stopping||builderExit;});building=false;}
+                if(waitForSolverExit){std::unique_lock<std::mutex> lock(mutex);buildWake.wait(lock,[&]{return builderExit;});}
                 if(fixtureThrow.exchange(false))throw std::bad_alloc();
                 if(fixtureFail.exchange(false)){result->message="fixture build failure";publishError();continue;}
                 if(!currentGeometry()){++superseded;continue;}
@@ -43,6 +44,8 @@ work=work[:begin]+'''            // FIXTURE REGION BUILD
                 built->plan->retiredRegionRecovery=missingRegion;
                 built->bvh=replacement;built->map=r.map;built->center=r.geometryCenter;built->fog=std::make_shared<NorthlightRegionalFog::Field>();
                 {std::lock_guard<std::mutex> lock(mutex);centers[replacement.get()]=r.geometryCenter;history.push_back(r.geometryCenter);lastBuilt=replacement;++buildsDone;}
+                {std::unique_lock<std::mutex> lock(mutex);
+                 fixtureBuildGate.wait(lock,[&]{return !holdPublication||stopping||builderExit;});}
             }
 '''+work[end:]
 assert work.count('std::thread([&]{')==1 and 'FIXTURE REGION BUILD' in work
@@ -141,7 +144,9 @@ FOG_REGION
 ORPHANED
 WORKER_METHODS
  void workerGiEvent(const char*,const Request&,uint64_t){}
- void workerMeshEvent(const char*,uint64_t,uint64_t,unsigned,DWORD){}
+ void workerMeshEvent(const char* type,uint64_t,uint64_t,unsigned,DWORD){
+  if(!std::strcmp(type,"worker-ready"))++readyBuilds;
+ }
  NorthlightGeometryMemory::StallWatch generationStall;
  bool boundedSceneEntry=false;
 #if defined(NORTHLIGHT_WINDOWS_WORKERS)
@@ -155,7 +160,8 @@ WORKER_METHODS
  std::shared_ptr<const FogRegion> publishedFogRegion;
  // Fixture build controls and observations (guarded by mutex unless atomic).
  std::atomic<unsigned> fixtureBuildMs{60},fixtureDefers{0};std::atomic<bool> fixtureThrow{false},fixtureFail{false};
- std::condition_variable fixtureBuildGate;bool holdBuild=false;
+ std::condition_variable fixtureBuildGate;bool holdBuild=false,holdPublication=false;
+ std::atomic<unsigned> readyBuilds{0};std::atomic<bool> waitForSolverExit{false};
  // Issue #40: maps without world-cache tiles; cacheChecks counts the builder's per-entry probes.
  std::set<std::string> fixtureUncachedMaps;std::atomic<unsigned> cacheChecks{0};
  bool worldCacheHasTiles(const std::string& m){++cacheChecks;std::lock_guard<std::mutex> l(mutex);return !fixtureUncachedMaps.count(m);}
@@ -177,6 +183,7 @@ struct Harness {
    r.reason=f.request.id?2u:1u;r.id=f.request.id+1;r.baseId=r.id;r.queuedAt=GetTickCount();f.request=r;f.pending=true;cameras[r.id]=camera;}
   f.wake.notify_one();}
  void holdBuild(bool hold){{std::lock_guard<std::mutex> lock(f.mutex);f.holdBuild=hold;}f.fixtureBuildGate.notify_one();}
+ void holdPublication(bool hold){{std::lock_guard<std::mutex> lock(f.mutex);f.holdPublication=hold;}f.fixtureBuildGate.notify_one();}
  bool servedWhileBuilding(){return waitFor([&]{auto p=f.published;return f.building&&p&&p->serial&&p->requestId==f.request.id&&!p->partial;},30000);}
  // The WorldRenderer destructor sequence.
  double stop(){const auto t=std::chrono::steady_clock::now();{std::lock_guard<std::mutex> lock(f.mutex);f.stopping=true;}f.wake.notify_one();f.fixtureBuildGate.notify_one();thread.join();
@@ -304,11 +311,24 @@ int main(){
  {// Builder fault: reported through workerFaultCode; shutdown still joins.
   Harness h(1,50,0);h.f.fixtureThrow=true;h.issue({3,5,4});assert(h.waitFor([&]{return h.f.workerFaultCode.load()==1;},10000));
   const double ms=h.stop();std::printf("builder fault: code=1 joined in %.1f ms\n",ms);}
+ // The request can change after the last stage checkpoint. A nearby move
+ // uses the finished build. A teleport must not enqueue the obsolete one.
+ for(float delta:{4.f,500.f}){
+  Harness h(1,0,0);h.holdPublication(true);h.issue({3,5,4});
+  assert(h.waitFor([&]{return h.f.buildsDone==1;},10000));
+  h.issue({3+delta,5,4});
+  assert(h.waitFor([&]{return !h.f.pending&&!h.f.workerBusy;},10000));
+  h.holdPublication(false);
+  assert(h.settled(30000));h.stop();
+  std::fprintf(stderr,"Retarget %.0f units: built=%u ready=%u center=%.0f\n",delta,h.f.buildsDone,h.f.readyBuilds.load(),h.f.published->center.x);
+  assert(h.f.readyBuilds==1&&h.f.buildsDone==(delta>96?2u:1u));
+  assert(h.f.published->center.x==(delta>96?3+delta:3));
+ }
  {// Worker fault while the builder runs: the worker's exit joins the builder, which delivers nothing.
-  Harness h(1,300,0);h.issue({3,5,4});assert(h.settled());h.issue({43,5,4});assert(h.waitFor([&]{return h.f.building;},10000));
+  Harness h(1,300,0);h.issue({3,5,4});assert(h.settled());h.f.waitForSolverExit=true;h.issue({43,5,4});assert(h.waitFor([&]{return h.f.building;},10000));
   h.issue({44,5,4},std::make_shared<NorthlightActorGeometry::ActorJob>());
   assert(h.waitFor([&]{return h.f.workerFaultCode.load()==2;},10000));h.thread.join();
-  assert(h.f.buildsDone==2&&h.f.published->bvh&&h.f.published->bvh!=h.f.lastBuilt.lock()&&!h.f.lastBuilt.lock());std::puts("worker fault during build: builder joined, no delivery");}
+  assert(h.f.buildsStarted==2&&h.f.buildsDone==1&&h.f.readyBuilds==1&&h.f.published->bvh&&h.f.published->bvh==h.f.lastBuilt.lock());std::puts("worker fault during build: builder cancelled, no delivery");}
  {// (a) Map change while a build runs: the builder supersedes it, the worker drops its region
   // and waits; only the new map's region is delivered and settles exactly.
   Harness h(1,300,0);h.issue({3,5,4});assert(h.settled());h.issue({43,5,4});assert(h.waitFor([&]{return h.f.building;},10000));

@@ -1532,7 +1532,7 @@ static void checkStagedGrade(IDirect3DDevice9* d,IDirect3DSurface9* target,IDire
         timeline[i].vibrance=float(i+1)*.18f;
         for(auto& angle:timeline[i].hueShift)angle=3.25f;
     }
-    const auto keys=NorthlightTone::makeBakeKeys(timeline,.83f);
+    auto keys=NorthlightTone::makeBakeKeys(timeline,.83f);
     const NorthlightTone::TimeWeights time{1.f,0.f,0.f};
     auto stage=[&]{return grade.stage(target,hdr.copyShader(),keys,time);};
     auto submit=[&](const NorthlightWorldAppearance::Stage& input,unsigned fail){
@@ -1575,6 +1575,25 @@ static void checkStagedGrade(IDirect3DDevice9* d,IDirect3DSurface9* target,IDire
         assert(submit(input,fail)==(fail==0));
         assert(read()==(fail?ungraded:reference));
     }
+#ifdef NORTHLIGHT_GRADE_BINDING_TEST
+    // Keep references through the transition so pointer reuse cannot mask a re-upload.
+    auto bound=[&](unsigned slot){
+        IDirect3DBaseTexture9* result=nullptr;
+        screenOk(d->GetTexture(slot,&result));assert(result);
+        return result;
+    };
+    auto* day=bound(1);auto* dusk=bound(2);auto* night=bound(3);
+    assert(day!=dusk&&day!=night);
+    keys[1]=keys[0];
+    screenOk(d->StretchRect(hdr.surface(),nullptr,target,nullptr,D3DTEXF_NONE));
+    const auto deadline=GetTickCount64()+15000;
+    while(!submit({},0)){assert(GetTickCount64()<deadline);Sleep(2);}
+    auto* nextDay=bound(1);auto* nextDusk=bound(2);auto* nextNight=bound(3);
+    assert(nextDay==day&&nextDusk==day&&nextNight==night);
+    assert(read()==reference);
+    nextDay->Release();nextDusk->Release();nextNight->Release();
+    day->Release();dusk->Release();night->Release();
+#endif
     // Simulate world resource eviction after selecting the staging surface.
     // The fallback still owns an operable FP16 target until the end of the frame.
     NorthlightWorldAppearance::Stage retained{};

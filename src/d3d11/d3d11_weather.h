@@ -74,7 +74,7 @@ struct Weather {
     }
     NorthlightWeatherMotion::Tracker motion;
     std::unique_ptr<NorthlightWeatherShelter::Worker> shelter;
-    std::array<NorthlightWeatherLens::Vertex,NorthlightWeatherLens::MaxVertices> particles;
+    std::array<NorthlightWeatherLens::Instance,NorthlightWeatherLens::VisibleCapacity> particles;
     Pass beads,frost,dust;
     Pass precipitation[2];
     ComPtr<ID3D11BlendState> blend,premultiplied;
@@ -93,11 +93,9 @@ struct Weather {
         rt.SrcBlendAlpha=D3D11_BLEND_ONE; rt.DestBlendAlpha=D3D11_BLEND_ZERO; rt.BlendOp=rt.BlendOpAlpha=D3D11_BLEND_OP_ADD;
         D3D11_BUFFER_DESC vb{}; vb.ByteWidth=sizeof(particles); vb.BindFlags=D3D11_BIND_VERTEX_BUFFER;
         vb.Usage=D3D11_USAGE_DYNAMIC; vb.CPUAccessFlags=D3D11_CPU_ACCESS_WRITE;
-        D3D11_INPUT_ELEMENT_DESC elements[]={
-            {"TEXCOORD",0,DXGI_FORMAT_R32G32_FLOAT,0,16,D3D11_INPUT_PER_VERTEX_DATA,0},
-            {"TEXCOORD",1,DXGI_FORMAT_R32G32_FLOAT,0,24,D3D11_INPUT_PER_VERTEX_DATA,0},
-            {"TEXCOORD",2,DXGI_FORMAT_R32G32B32A32_FLOAT,0,32,D3D11_INPUT_PER_VERTEX_DATA,0},
-            {"TEXCOORD",3,DXGI_FORMAT_R32G32B32A32_FLOAT,0,48,D3D11_INPUT_PER_VERTEX_DATA,0}};
+        D3D11_INPUT_ELEMENT_DESC elements[6];
+        for (UINT i=0;i<6;++i)
+            elements[i]={"TEXCOORD",i,DXGI_FORMAT_R32G32B32A32_FLOAT,0,16*i,D3D11_INPUT_PER_INSTANCE_DATA,1};
         D3D11_SAMPLER_DESC sampler{};
         sampler.Filter=D3D11_FILTER_MIN_MAG_MIP_LINEAR; sampler.MaxLOD=D3D11_FLOAT32_MAX;
         sampler.ComparisonFunc=D3D11_COMPARISON_NEVER;
@@ -112,7 +110,7 @@ struct Weather {
             beads.create(d,bytes_WeatherLensParticle) && frost.create(d,bytes_FrostVignette) && dust.create(d,bytes_SandLens) &&
             SUCCEEDED(d->CreateBuffer(&vb,nullptr,&vertices)) &&
             SUCCEEDED(d->CreateVertexShader(bytes_LensVS,sizeof bytes_LensVS,nullptr,&vs)) &&
-            SUCCEEDED(d->CreateInputLayout(elements,4,bytes_LensVS,sizeof bytes_LensVS,&layout));
+            SUCCEEDED(d->CreateInputLayout(elements,6,bytes_LensVS,sizeof bytes_LensVS,&layout));
     }
     bool loadArt(ID3D11Device *d,unsigned index) {
         if (art[index]) return true;
@@ -277,16 +275,17 @@ struct Weather {
         const bool snowing=weather.kind==NorthlightWeather::Kind::Snow,sandy=weather.kind==NorthlightWeather::Kind::Sand;
         const unsigned kind=sandy?2:snowing;
         const float aspect=float(t.w)/t.h,amount=weather.blend*(.35f+.65f*weather.intensity);
-        unsigned n=0;
+        NorthlightWeatherLens::Batch batch;
         if (sandy) {
             if (!strength[kind] || !loadArt(dev,NoiseArt)) return false;
             sand.advance(seconds,weather.intensity,aspect,size[kind],motion.flow);
-            n=sand.vertices(particles.data(),t.h);
+            sand.particles(batch);
         } else {
             const bool channels=snowing || rivulets;
             lens.advance(seconds,weather.intensity,snowing,heat,aspect,size[kind],channels,motion.flow);
-            if (strength[kind]) n=lens.vertices(particles.data(),t.h,channels);
+            if (strength[kind]) lens.particles(channels,batch);
         }
+        const unsigned n=batch.count;
         float coating=snowing?lens.frost*std::clamp(frostStrength*amount,0.f,1.f):0;
         if (snowing && n) loadArt(dev,SnowArt);
         if (coating && !loadArt(dev,FrostArt)) coating=0;
@@ -315,6 +314,7 @@ struct Weather {
             dust.draw(ctx,color,t.w,t.h,nullptr,nullptr,nullptr,nullptr,nullptr,nullptr,nullptr,nullptr,art[NoiseArt].Get());
         }
         if (n) {
+            batch.expand(particles,t.h,sandy?sand.aspect:lens.aspect);
             D3D11_MAPPED_SUBRESOURCE mapped{};
             if (SUCCEEDED(ctx->Map(vertices.Get(),0,D3D11_MAP_WRITE_DISCARD,0,&mapped))) {
                 std::memcpy(mapped.pData,particles.data(),n*sizeof(particles[0])); ctx->Unmap(vertices.Get(),0);
@@ -323,10 +323,12 @@ struct Weather {
                 ctx->PSSetShaderResources(beads.scene,1,t.scene.srv.GetAddressOf());
                 ctx->PSSetShaderResources(beads.ambient,1,art[SnowArt].GetAddressOf());
                 ctx->PSSetShaderResources(beads.noise,1,art[NoiseArt].GetAddressOf());
-                ctx->PSSetShader(beads.shader.Get(),nullptr,0); ctx->Draw(n,0);
+                ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+                ctx->PSSetShader(beads.shader.Get(),nullptr,0); ctx->DrawInstanced(4,n,0,0);
             }
         }
         if (coating>0) {
+            ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
             ctx->IASetInputLayout(nullptr); ctx->VSSetShader(renderer.vs.Get(),nullptr,0);
             frost.draw(ctx,color,t.w,t.h,t.scene.srv.Get(),nullptr,art[FrostArt].Get());
         }

@@ -29,10 +29,7 @@
 #include <thread>
 
 namespace StaticShadow {
-// World AABB of every instance-batch a command/slice draws; exact per-pixel
-// partial cache redraws skip only commands whose footprint misses the rect.
-struct CasterBounds {Vec3 low{INFINITY,INFINITY,INFINITY},high{-INFINITY,-INFINITY,-INFINITY};bool bounded=true;
-    void add(Vec3 a,Vec3 b){if(!std::isfinite(a.x)||!std::isfinite(a.y)||!std::isfinite(a.z)||!std::isfinite(b.x)||!std::isfinite(b.y)||!std::isfinite(b.z))bounded=false;low={std::min(low.x,a.x),std::min(low.y,a.y),std::min(low.z,a.z)};high={std::max(high.x,b.x),std::max(high.y,b.y),std::max(high.z,b.z)};}};
+using NorthlightShadowBounds::CasterBounds;
 // Device resources are confined to the render thread. CPU snapshots never own
 // D3D objects; failed staging never overwrites an already drawable resource.
 class GpuCache {
@@ -560,13 +557,8 @@ private:
         const size_t vb=model->vertexCount()*sizeof(Vertex),ib=model->indexCount()*(model->index16?2:4);
         makeRoom(vb+ib);if((sharedBudget_&&!sharedBudget_->available())||!vb||!ib||vb>UINT_MAX||ib>UINT_MAX||!admission(vb+ib))return false;
         auto r=std::make_unique<Resource>();r->model=model;r->vertexCount=UINT(model->vertexCount());r->bytes=vb+ib;r->lastUsed=frame;r->wanted=true;
-        r->boundsValid=!model->batches.empty();
-        r->low={INFINITY,INFINITY,INFINITY};r->high={-INFINITY,-INFINITY,-INFINITY};
-        for(const auto& b:model->batches){
-            if(!std::isfinite(b.low.x)||!std::isfinite(b.low.y)||!std::isfinite(b.low.z)||!std::isfinite(b.high.x)||!std::isfinite(b.high.y)||!std::isfinite(b.high.z)||b.low.x>b.high.x||b.low.y>b.high.y||b.low.z>b.high.z)r->boundsValid=false;
-            r->low={std::min(r->low.x,b.low.x),std::min(r->low.y,b.low.y),std::min(r->low.z,b.low.z)};
-            r->high={std::max(r->high.x,b.high.x),std::max(r->high.y,b.high.y),std::max(r->high.z,b.high.z)};
-        }
+        const auto bounds=NorthlightShadowBounds::batchBounds(model->batches);
+        r->boundsValid=bounds.bounded;r->low=bounds.low;r->high=bounds.high;
         if(FAILED(d->CreateVertexBuffer(UINT(vb),D3DUSAGE_WRITEONLY,0,D3DPOOL_DEFAULT,&r->vb,nullptr))||FAILED(d->CreateIndexBuffer(UINT(ib),D3DUSAGE_WRITEONLY,model->index16?D3DFMT_INDEX16:D3DFMT_INDEX32,D3DPOOL_DEFAULT,&r->ib,nullptr)))return false;
         r->accounted=&geometryBytes_;geometryBytes_+=r->bytes;
         // Add resource before material admission so all allocated bytes count.
@@ -919,16 +911,16 @@ public:
             }
             const UINT instanceByteOffset=instanced?UINT((uploadedCursor+(command.packedFirst-window.first))*sizeof(Instance)):0;
             if(instanced&&!drawMode.apply(d,true,count,instanceByteOffset,instancedVS_,instancedDecl_,instances_,sizeof(Instance))){canInstance_=false;instanced=false;}
-            // Merge only contiguous indices with the identical instance span
-            // and opaque shader. Scissored repairs keep per-batch footprints.
+            // Same instance span, including alpha-tested runs with one
+            // material. Scissored repairs keep per-batch footprints.
             UINT primitives=b.indexCount/3;
-            if(!rects&&opaque&&(pixel==opaqueFastPS_||pixel==opaquePS_)){
+            if(!rects){
+                const bool solid=opaque&&(pixel==opaqueFastPS_||pixel==opaquePS_);
                 while(c+1<plan.commands.size()){
                     const auto& next=plan.commands[c+1];
                     if(next.resource!=&r||next.path!=command.path||next.count!=count||next.data!=command.data)break;
                     const auto& section=m.batches[next.batch];
-                    if(!r.opaque[section.material]||section.firstIndex!=b.firstIndex+primitives*3||
-                       primitives>=maxPrimitives_||section.indexCount/3>maxPrimitives_-primitives)break;
+                    if(!contiguous(b,primitives,section,solid&&r.opaque[section.material],maxPrimitives_))break;
                     primitives+=section.indexCount/3;
                     ++c;++stats_.mergedDraws;
                 }

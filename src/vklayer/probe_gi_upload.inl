@@ -70,9 +70,10 @@ void probeGiPack(nlvk::ProbeGi& gi,nlvk::ProbeGi::Packed& job){
         a.localMirror.reset();a.uploadedCoarse.reset();
     }
     const bool checkLocal=!patch||delta.visibility;
-    const Atlas empty(snapshot.coarse||!checkLocal?0:fine.size());
+    const auto* visibilitySlots=patch?delta.sparseVisibility(fine.size()):nullptr;
+    const Atlas empty(snapshot.coarse||!checkLocal||visibilitySlots?0:fine.size());
     const Atlas& coarse=snapshot.coarse?*snapshot.coarse:empty;
-    if(checkLocal&&!a.localMirror.prepare(fine.size()+coarse.size()))return;
+    if(checkLocal&&!a.localMirror.prepare(fine.size()*GI::Layers))return;
 
     const bool sameCoarse=job.sameMap&&snapshot.coarse&&a.uploadedCoarse.lock()==snapshot.coarse&&
         !a.coarseBlend.currentDirty()&&!a.coarseBlend.previousDirty();
@@ -84,21 +85,32 @@ void probeGiPack(nlvk::ProbeGi& gi,nlvk::ProbeGi::Packed& job){
     const bool history=a.blend.previousDirty()||a.coarseBlend.previousDirty();
     unsigned count=0;
     using Rect=NorthlightProbeUpload::DirtyRect;
-    const auto schedule=[&](GI::Image& image,Rect area,unsigned stride){
+    using Rows=NorthlightProbeUpload::PatchRows;
+    const auto schedule=[&](GI::Image& image,Rect area,unsigned stride,const Rows* rows=nullptr){
         if(!area.right)return;
         job.images[count]=&image;
-        auto& copy=job.copies[count++];
-        copy.bufferOffset=(VkDeviceSize(area.top)*image.width+area.left)*stride;
-        copy.bufferRowLength=image.width;
-        copy.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};
-        copy.imageOffset={int32_t(area.left),int32_t(area.top),0};
-        copy.imageExtent={area.right-area.left,area.bottom-area.top,1};
+        auto& copies=gi.pack.copies[count++];
+        // Keep one command per image. Fold dense or fragmented changes back
+        // into one copy of the bounding rectangle, including untouched gaps.
+        const bool split=rows&&!rows->overflow()&&rows->count>1&&rows->texels*2<=area.texels();
+        copies.count=split?rows->count:1;
+        for(unsigned j=0;j<copies.count;++j){
+            const auto& r=split?rows->row[j]:area;
+            auto& copy=copies.regions[j];
+            copy.bufferOffset=(VkDeviceSize(r.top)*image.width+r.left)*stride;
+            copy.bufferRowLength=image.width;
+            copy.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};
+            copy.imageOffset={int32_t(r.left),int32_t(r.top),0};
+            copy.imageExtent={r.width(),r.bottom-r.top,1};
+        }
     };
     for(unsigned i=0;i<=GI::Channels;++i){
         if(patch&&!NorthlightProbeUpload::needsPatch(i,delta,current,history))continue;
         auto& image=i==GI::Channels?a.previous:a.channel[i];
         const size_t pitch=size_t(image.width)*16;
         Rect area{image.width,image.height,0,0};
+        Rows rows;
+        const unsigned planes=NorthlightProbeUpload::planes(i);
         for(unsigned level=0;level<GI::Layers;++level){
             if(!patch){
                 layers[level].pack(i,image.mapped+level*(image.height/GI::Layers)*pitch,pitch,n,now);
@@ -106,16 +118,19 @@ void probeGiPack(nlvk::ProbeGi& gi,nlvk::ProbeGi::Packed& job){
             }else layers[level].patch(i,level,n,now,delta,[&](unsigned x,unsigned y,const float* value){
                 std::memcpy(image.mapped+y*pitch+x*16,value,16);
                 area.include(x,y);
+                rows.add(x,y,1,planes);
             });
         }
-        schedule(image,area,16);
+        schedule(image,area,16,&rows);
     }
     if(checkLocal){
         Rect area{};
-        if(a.localMirror.changed(fine,coarse))
-            area=a.localMirror.write(a.local.mapped,size_t(a.local.width)*8,n,fine,GI::Layers,coarse);
+        Rows rows;
+        if(visibilitySlots||a.localMirror.changed(fine,coarse))
+            area=a.localMirror.write(a.local.mapped,size_t(a.local.width)*8,n,fine,GI::Layers,coarse,visibilitySlots,
+                                     visibilitySlots?&rows:nullptr);
         if(!patch)area={0,0,a.local.width,a.local.height};
-        schedule(a.local,area,8);
+        schedule(a.local,area,8,&rows);
     }
     if(job.changeDetail){
         std::memcpy(a.detail.mapped,snapshot.detail->pixels.data(),DetailProbeVolume::Bytes);
@@ -309,7 +324,9 @@ bool probeGiUpload(Device* dev,VkCommandBuffer cb,const std::shared_ptr<const nl
     }
     dev->CmdPipelineBarrier(cb,fragment|transfer,transfer,0,0,nullptr,0,nullptr,job.count,barriers);
     for(unsigned i=0;i<job.count;++i){
-        dev->CmdCopyBufferToImage(cb,job.images[i]->staging,job.images[i]->image,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,1,&job.copies[i]);
+        const auto& copies=pack.copies[i];
+        dev->CmdCopyBufferToImage(cb,job.images[i]->staging,job.images[i]->image,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                                 copies.count,copies.regions);
         barriers[i].srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;barriers[i].dstAccessMask=VK_ACCESS_SHADER_READ_BIT;
         barriers[i].oldLayout=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;barriers[i].newLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     }

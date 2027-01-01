@@ -33,7 +33,7 @@ FogCloudZone fogCloudZone(Device* dev,const nlvk::FrameState& state,const Northl
 
 // What the clouds are made of this frame, for the direct view and for their reflection in water.
 struct FogCloudInputs{
-    const NorthlightRegionalFog::Field& terrain;
+    const std::shared_ptr<const NorthlightRegionalFog::Field>& terrain;
     const NorthlightWeatherEffects::Frame& climate;
     const FogCloudZone& zone;
     const nlvk::FogFrame* fog=nullptr;
@@ -45,8 +45,9 @@ bool prepareFogClouds(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::Fr
                       const FogCloudInputs& in,float (&rows)[112][4],HostPass& pass,float& coverage){
     using namespace NorthlightRegionalFog;
     using namespace NorthlightFogClouds;
-    const auto& [terrain,climate,zone,fogFrame,shafts]=in;
-    if(!zone.valid)return false;
+    const auto& [snapshot,climate,zone,fogFrame,shafts]=in;
+    if(!zone.valid||!snapshot)return false;
+    const auto& terrain=*snapshot;
     const float dense=zone.dense,lush=zone.lush;
     Wind wind=zone.wind;
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
@@ -61,7 +62,7 @@ bool prepareFogClouds(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::Fr
     const float night=nightFactor(state.dayFraction),damping=denseZoneDamp(dense);
     const auto cloud=derive(1,unsigned(std::lround(s.fogCloudDensity*damping)),climate.fog,night,wind,state.position,&distribution,lush);
     if(!cloud.active)return false;
-    const auto field=uploadFogTerrain(dev,cb,f,terrain);
+    const auto field=uploadFogTerrain(dev,cb,f,snapshot);
     if(!field)return false;
     const auto& p=state.projection;
     const auto& key=f.world.key;

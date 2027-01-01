@@ -51,6 +51,56 @@ static void writeTransmissionPanel(const std::filesystem::path &root,float x) {
     check(model.good() && tile.good(),"Write point-transmission cache fixture");
 }
 
+static void testDirectionalCasterBounds(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx) {
+    const auto temp=std::filesystem::temp_directory_path()/("nl11-caster-"+std::to_string(GetCurrentProcessId())+"-"+std::to_string(GetTickCount64()));
+    check(std::filesystem::create_directory(temp),"Unique caster fixture");
+    struct TempDirectory {std::filesystem::path path;~TempDirectory(){std::error_code error;std::filesystem::remove_all(path,error);}} cleanup{temp};
+    writeTransmissionPanel(temp,120);
+    StaticShadows shadows(temp.u8string());
+    check(shadows.init(dev),"Directional test resources");
+    StaticShadow::Request request;request.map="Fixture";
+    request.directions[0]=shadows.selectDirection(0,"Fixture",{},{0,0,1},1000);
+    bool ready=false;
+    for(unsigned attempt=0;attempt<500&&!ready;++attempt){
+        ready=shadows.prepare(dev,request);
+        if(!ready)Sleep(5);
+    }
+    check(ready,"Directional panel ready");
+    float rows[256][4]{};
+    const D3D11_QUERY_DESC queryDesc{D3D11_QUERY_PIPELINE_STATISTICS,0};
+    ComPtr<ID3D11Query> query;
+    check(SUCCEEDED(dev->CreateQuery(&queryDesc,&query)),"Create caster query");
+    auto depth=[&](unsigned level){
+        ComPtr<ID3D11Resource> src;shadows.view(level)->GetResource(&src);
+        ComPtr<ID3D11Texture2D> texture;src.As(&texture);
+        D3D11_TEXTURE2D_DESC desc;texture->GetDesc(&desc);
+        desc.Usage=D3D11_USAGE_STAGING;desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;desc.BindFlags=desc.MiscFlags=0;
+        ComPtr<ID3D11Texture2D> stage;check(SUCCEEDED(dev->CreateTexture2D(&desc,nullptr,&stage)),"Cascade readback");
+        ctx->CopyResource(stage.Get(),src.Get());
+        D3D11_MAPPED_SUBRESOURCE read{};
+        check(SUCCEEDED(ctx->Map(stage.Get(),0,D3D11_MAP_READ,0,&read)),"Map cascade");
+        unsigned covered=0;
+        for(UINT y=0;y<desc.Height;++y){
+            const auto* row=reinterpret_cast<const float*>(static_cast<const uint8_t*>(read.pData)+y*read.RowPitch);
+            for(UINT x=0;x<desc.Width;++x)covered+=row[x]<1.f;
+        }
+        ctx->Unmap(stage.Get(),0);return covered;
+    };
+    for(float center:{0.f,120.f}){
+        request.center.x=center;
+        ctx->Begin(query.Get());
+        const bool ok=shadows.renderDirectional(dev,ctx,request,rows);
+        ctx->End(query.Get());
+        check(ok,"Directional cascade update");
+        const auto nearPixels=depth(0),farPixels=depth(1);
+        D3D11_QUERY_DATA_PIPELINE_STATISTICS stats{};
+        check(ctx->GetData(query.Get(),&stats,sizeof stats,0)==S_OK,"Read cascade statistics");
+        printf("Directional center %.0f, %llu input triangles, near %u far %u pixels\n",center,stats.IAPrimitives,nearPixels,farPixels);
+        check((nearPixels!=0)==(center!=0)&&farPixels,"Panel coverage across light-space bounds");
+        check(stats.IAPrimitives==(center==0?2u:4u),"Submit the panel only to intersecting cascades");
+    }
+}
+
 static void testPointTransmission(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx) {
     const auto temp=std::filesystem::temp_directory_path()/("nl11-point-transmission-"+std::to_string(GetCurrentProcessId())+"-"+std::to_string(GetTickCount64()));
     check(std::filesystem::create_directory(temp),"Unique shadow cache directory");

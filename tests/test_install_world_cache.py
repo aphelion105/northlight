@@ -340,6 +340,27 @@ assert percents == sorted(percents) and len(percents) == len(set(percents)) and 
 assert 'Kalimdor: 100% (40/40 tiles)' in lines, lines
 assert sorted(s.record()['part'] for s in ran) == ['1/2', '2/2'] and all(s.proc.returncode == 0 for s in ran)
 assert sorted(f['tile'][0] for f in iwc.scene_failures(parts_dir, ran)['Kalimdor']) == [20, 20]
+
+# Exercise the Windows path on every host. The last line can precede exit, and a
+# failed job must still wake the scheduler and release its memory reservation.
+def check_builder_completion():
+    events = []
+    child = 'import sys, time; print(sys.argv[1], flush=True); time.sleep(.04); sys.exit(int(sys.argv[2]))'
+    specs = [(name, ['-c', child, name, code], parts_dir / (name + '.log'), None, size)
+             for name, code, size in [('large', 7, 3), ('small1', 0, 1), ('small2', 0, 1), ('small3', 0, 1)]]
+    with patch.object(iwc, 'os', object()), patch.object(iwc.time, 'sleep', wraps=iwc.time.sleep) as sleep, \
+            patch.object(iwc, 'emit', side_effect=lambda **event: events.append(event)):
+        steps = iwc.run_parallel(specs, 2, budget=2)
+    assert [(e['event'], e['step']) for e in events[:3]] == [
+        ('low_memory', 'large'), ('start', 'large'), ('end', 'large')]
+    assert len(steps) == len(specs) == sum(e['event'] == 'end' for e in events)
+    assert {s.name: s.record()['exit'] for s in steps} == {'large': 7, 'small1': 0, 'small2': 0, 'small3': 0}
+    assert all(not s.thread.is_alive() and s.log.read_text().splitlines() == [s.name] for s in steps)
+    sleep.assert_not_called()
+
+
+check_builder_completion()
+
 # Instance maps: as many scene processes as the memory budget fits (at least one), at most --jobs and one per map;
 # --parts overrides the budget. They share a fresh claims folder, the maps of all the groups and --keep-models.
 inf = float('inf')

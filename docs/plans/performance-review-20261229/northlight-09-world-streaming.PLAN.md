@@ -2,6 +2,10 @@
 
 **2026-12-29 · Review plan 09 of 31** · [Scope, priorities and measurement protocol](northlight-performance-review-20261229.md)
 
+**[1 January 2027](northlight-performance-review-20261229.md#eighth-implementation-pass-on-rendering-and-streaming) · Implemented.** Shared coverage checks cancel obsolete region loads without publishing partial geometry. Block reads, incremental memory accounting and texture indexing reduce assembly work.
+
+**Open.** Measure the first usable geometry during fast travel, including cold storage and repeated boundary crossings.
+
 Runtime world cache consumption. Trace a region from client position through worker planning and GPU publication. D3D9 provides the detailed budget example. Compare independent Vulkan and D3D11 consumers without coupling their resource owners.
 
 > Before fixing a suspected defect, reproduce it in a failing test. Measure the baseline before optimizing.

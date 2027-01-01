@@ -739,6 +739,7 @@ test_vklayer_gpu_atmosphere.py
 test_vklayer_gpu_lighting.py
 test_vklayer_gpu_water.py
 test_vklayer_grade_requests.py
+test_vklayer_grade_upload.py
 test_vklayer_hdr_publication.py
 test_vklayer_hdr_sky_gpu.py
 test_vklayer_lens_region.py

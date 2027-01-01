@@ -1,11 +1,12 @@
 #pragma once
-#include "grade_lut_worker.h"
+#include "grade_lut_binding.h"
 #include "hdr_compiled_shaders.h"
 #include "world_composite.h"
 
 class NorthlightWorldAppearance {
     NorthlightGradeLut::Worker worker;
-    NorthlightTone::BakeKeys requested{};
+    NorthlightGradeLut::Requests requests;
+    NorthlightTone::BakeKeys uploaded{};
     uint64_t attempted=0;
     std::array<IDirect3DVolumeTexture9*,NorthlightTone::StopCount> tables{};
     IDirect3DPixelShader9* shader=nullptr;
@@ -79,9 +80,9 @@ public:
     Stage stage(IDirect3DSurface9* target,IDirect3DPixelShader9* copy,
                 const NorthlightTone::BakeKeys& keys,const NorthlightTone::TimeWeights& time)const{
         // Warm frames only. Keep the existing worker publication and upload boundary.
-        if(!target||!copy||!surface||target==surface||!shader||keys!=requested||layout.Format!=D3DFMT_A16B16G16R16F||
+        if(!target||!copy||!surface||target==surface||!shader||layout.Format!=D3DFMT_A16B16G16R16F||
            !((tables[0]&&time.day>0)||(tables[1]&&time.dusk>0)||(tables[2]&&time.night>0)))return {};
-        if(!worker.ready(keys))return {};
+        if(!requests.ready(keys))return {};
         D3DSURFACE_DESC desc{};
         if(FAILED(target->GetDesc(&desc))||desc.MultiSampleType!=D3DMULTISAMPLE_NONE||
            desc.Format!=layout.Format||desc.Width!=layout.Width||desc.Height!=layout.Height)return {};
@@ -92,16 +93,21 @@ public:
     template<class State,class Quad>
     bool draw(IDirect3DDevice9* d,IDirect3DSurface9* target,IDirect3DSurface9* nameDepth,
               const NorthlightTone::BakeKeys& keys,const NorthlightTone::TimeWeights& time,bool hdr,State state,Quad quad,const Stage& staged){
-        if(requested!=keys){worker.request(keys);requested=keys;}
-        if(std::none_of(keys.begin(),keys.end(),[](const auto& key){return key.strength!=0;}))return false;
-        const auto result=worker.ready(keys);
+        const auto& result=requests.resolve(worker,keys);
         if(!result)return false;
         if(result->serial!=attempted){
             attempted=result->serial;
             for(unsigned i=0;i<tables.size();++i){
+                if(!result->volumes[i]){release(tables[i]);continue;}
+                const auto binding=NorthlightGradeLut::binding(*result,i,uploaded,tables[i]!=nullptr);
+                if(!binding.upload&&binding.source==i)continue;
                 release(tables[i]);
-                if(result->volumes[i])tables[i]=upload(d,*result->volumes[i]);
+                if(binding.source!=i&&tables[binding.source]){
+                    tables[i]=tables[binding.source];
+                    tables[i]->AddRef();
+                }else tables[i]=upload(d,*result->volumes[i]);
             }
+            uploaded=keys;
         }
         float weights[4]={tables[0]?time.day:0.f,tables[1]?time.dusk:0.f,tables[2]?time.night:0.f,hdr?1.f:0.f};
         if(weights[0]+weights[1]+weights[2]<=0.f)return false;

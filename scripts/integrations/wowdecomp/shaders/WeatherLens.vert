@@ -13,8 +13,11 @@ const vec2 corner[6] = vec2[6](vec2(0, 0), vec2(1, 0), vec2(0, 1), vec2(0, 1), v
 void main() {
     int particle = gl_VertexIndex / 6;
 #ifdef NORTHLIGHT_LAYER_RAIN
-    int row = 11 + particle * 3;
-    vec2 center = regs.c[row].xy;
+    int pairRow = 11 + (particle / 2) * 5;
+    int second = particle & 1;
+    vec4 centers = regs.c[pairRow];
+    vec2 center = second == 0 ? centers.xy : centers.zw;
+    int row = pairRow + second * 2;
     vec4 flow = regs.c[row + 1], shape = regs.c[row + 2];
 #else
     vec2 center = texelFetch(particles, ivec2(0, particle), 0).xy;

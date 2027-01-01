@@ -53,7 +53,7 @@ struct Planets {
         if (desc.Width==desc.Height && desc.ArraySize==1 && desc.Width<=512 && desc.SampleDesc.Count==1) {
             UINT level=0,w=desc.Width;
             while (w>64 && level+1<desc.MipLevels) { ++level; w=std::max(1u,w/2); }
-            NorthlightCelestialDisc::MatchMip m; m.width=m.height=w;
+            NorthlightCelestialDisc::MatchView m{w,w,0,nullptr,0};
             UINT pitch=w*4,rows=w;
             switch (desc.Format) {
             case DXGI_FORMAT_BC1_TYPELESS: case DXGI_FORMAT_BC1_UNORM: m.format=0x31545844; break;
@@ -64,7 +64,10 @@ struct Planets {
             default: m.format=0; break;
             }
             if (m.format>22) { rows=(w+3)/4; pitch=rows*(m.format==0x31545844?8:16); }
-            if (w>=8 && w<=128 && m.format) {
+            bool compatible=false;
+            for (const auto& candidate:bodies) if (candidate.art)
+                for (const auto& ref:candidate.original) if (ref.width==w && ref.height==w) { compatible=true; break; }
+            if (w>=8 && w<=128 && m.format && compatible) {
                 // Map can still succeed when predication skips the copy. Retry this miss later.
                 if (hasPredication(ctx)) return -1;
                 D3D11_TEXTURE2D_DESC staging=desc;
@@ -75,13 +78,12 @@ struct Planets {
                 ctx->CopySubresourceRegion(tmp.Get(),0,0,0,0,tex.Get(),level,nullptr);
                 D3D11_MAPPED_SUBRESOURCE read{};
                 if (FAILED(ctx->Map(tmp.Get(),0,D3D11_MAP_READ,0,&read))) return -1;
-                m.bytes.resize(rows*pitch);
-                for (unsigned y=0;y<rows;++y) std::memcpy(m.bytes.data()+y*pitch,
-                    static_cast<const uint8_t*>(read.pData)+size_t(y)*read.RowPitch,pitch);
-                ctx->Unmap(tmp.Get(),0);
-                if (desc.Format==DXGI_FORMAT_R8G8B8A8_UNORM || desc.Format==DXGI_FORMAT_R8G8B8A8_TYPELESS)
-                    for (size_t j=0;j<m.bytes.size();j+=4) std::swap(m.bytes[j],m.bytes[j+2]);
+                if (!read.pData || read.RowPitch<pitch) { ctx->Unmap(tmp.Get(),0); return -1; }
+                m.bytes=static_cast<const uint8_t*>(read.pData); m.pitch=read.RowPitch;
+                m.size=size_t(rows-1)*read.RowPitch+pitch;
+                m.rgbaOrder=desc.Format==DXGI_FORMAT_R8G8B8A8_UNORM || desc.Format==DXGI_FORMAT_R8G8B8A8_TYPELESS;
                 for (int i=0;i<2;++i) if (bodies[i].art && NorthlightCelestialDisc::matches(m,bodies[i].original)) { body=i; break; }
+                ctx->Unmap(tmp.Get(),0);
             }
         }
         if (versioned || SUCCEEDED(res->SetPrivateData(materialVersion,sizeof version,&version))) {

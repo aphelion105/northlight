@@ -81,7 +81,7 @@ unsigned draw(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::AoSettings
         if(bloom)drawContactBloomAlone(dev,cb,f,s);
         return drawn;
     }
-    const auto* zero=worldLightingTexel(dev,cb,f,"menu empty coverage",0.f);
+    const auto* zero=worldLightingTexel(dev,cb,f,NorthlightScreenNeutral::Zero);
     if(!zero)return drawn;
     const nlvk::SkyFrame sky{};
     const NorthlightWeatherEffects::Frame climate{};
@@ -98,6 +98,7 @@ unsigned draw(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::AoSettings
         drawStaticSunVisibility(dev,cb,f,state,s,sky,climate,1.f,*zero,sun,work);
     if(gi.ready&&pre){
         WorldLightingFrame lighting;
+        lighting.zero=zero;
         if(drawWorldLighting(dev,cb,f,state,s,sun,gi,sky,climate,1.f,clouds,*zero,lighting)&&lighting.probes&&
            drawLightHistory(dev,cb,f,state,s,sky,lighting)&&
            drawWorldComposite(dev,cb,f,lighting,*pre,{},state.fog)){
@@ -110,7 +111,7 @@ unsigned draw(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::AoSettings
     const auto* colour=relit||!pre?(ao||bloom?hostSceneCopy(dev,cb,f,nlvk::Family::AoBloom,"menu lit"):nullptr):pre;
     const auto glow=colour&&bloom?sampleContactBloom(dev,cb,f,*colour,s):BloomSample{};
     const float indirect=drawn&Bounce?0.f:NorthlightEffectRegisters::ContactBounce;
-    if(ao&&pre&&colour&&drawContactAo(cb,dev,f,state,s,*zero,*zero,nullptr,0,indirect,pre,colour))drawn|=Contact;
+    if(ao&&pre&&colour&&drawContactAo(cb,dev,f,state,s,*zero,*zero,nullptr,0,indirect,pre,colour,nullptr,false))drawn|=Contact;
     bool ridge=false;
     if(fog&&drawWorldFog(dev,cb,f,state,s,environment.atmosphere,{*zero,f.depth},*zero,sun,climate,true,
                          environment.celestial,ridge,nullptr,nullptr,nullptr,{1.f,1.f},nullptr,true))drawn|=Fog;

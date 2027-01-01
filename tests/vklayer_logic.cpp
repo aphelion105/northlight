@@ -3306,6 +3306,23 @@ static void skyTextures(){
     const auto b4=classifyUpload(0x2a0190ec0d6587a8ull,21u,64,64);
     CHECK(b4.tag==Tag::ClockGlare&&b4.billboardIndex==4);
 
+    UploadTags uploads;
+    uploads.beginSky(1);
+    uploads.beginEmission(2);
+    CHECK(uploads.finishEmission(2,Tag::SkyLightning)&&uploads.tag()==Tag::SkyLightning);
+    CHECK(uploads.finishSky(1,b1)&&uploads.tag()==Tag::MoonBillboard&&uploads.billboardIdx==1);
+    uploads.beginSky(3); // partial write, no new proof
+    CHECK(uploads.tag()==Tag::SkyLightning&&uploads.billboardIdx==-1);
+    CHECK(!uploads.finishSky(1,b0)&&uploads.tag()==Tag::SkyLightning);
+    uploads.beginEmission(4);
+    CHECK(!uploads.finishEmission(2,Tag::SkyLightning)&&uploads.tag()==Tag::None);
+    uploads.beginSky(5);
+    uploads.beginEmission(5);
+    CHECK(uploads.finishSky(5,b0)&&uploads.finishEmission(5,Tag::SkyLightning));
+    CHECK(uploads.tag()==Tag::SunBillboard&&uploads.billboardIdx==0);
+    uploads.beginEmission(6);
+    CHECK(uploads.tag()==Tag::SunBillboard);
+
     // Catalogued materialRole: Background, Foreground, Native.
     const auto bg=classifyUpload(0xffeae4d955db5822ull,827611204u,4,4,nullptr,0,nullptr,nullptr,nullptr,0,0,0,0,2u);
     CHECK(bg.tag==Tag::SkyBackground&&bg.role==NorthlightSkyComposition::Role::Background);

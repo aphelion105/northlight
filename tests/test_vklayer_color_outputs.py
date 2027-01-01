@@ -45,7 +45,7 @@ host = (vk / 'effect_host.inl').read_text(encoding='utf-8')
     '};',
 ]), encoding='utf-8')
 (out / 'color_outputs_host.inc').write_text('\n'.join([
-    section(host, 'bool hostCreateRegs(', '// Under hostLock.'),
+    section(host, 'uint32_t deviceMemoryType(', '// Under hostLock.'),
     section(host, 'bool hostImage(', '// The world pass'),
     section(host, 'HostFrame* hostFrame(', '// A target of the device'),
     section(host, 'bool hostAllocationFailed(', '// A failed driver call'),

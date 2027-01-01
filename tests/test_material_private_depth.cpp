@@ -11,6 +11,42 @@ struct DepthDevice:MaterialBindingDevice {
     }
 };
 void MaterialCaptureStateTestAccess::privateDepth(){
+ struct ScissorDevice:MaterialBindingDevice {
+  unsigned toggles=0,rectangles=0,failToggle=0;
+  HRESULT STDMETHODCALLTYPE SetRenderState(D3DRENDERSTATETYPE key,DWORD value)override{
+   if(key==D3DRS_SCISSORTESTENABLE&&++toggles==failToggle)return E_FAIL;
+   return MaterialBindingDevice::SetRenderState(key,value);
+  }
+  HRESULT STDMETHODCALLTYPE SetScissorRect(const RECT* rect)override{
+   ++rectangles;
+   return MaterialBindingDevice::SetScissorRect(rect);
+  }
+ };
+ for(bool enabled:{false,true})for(bool clear:{false,true})for(unsigned fault=0;fault<=3;++fault){
+  if(fault&&(!clear||!enabled))continue;
+  ScissorDevice d;
+  d.failToggle=fault<=2?fault:0;
+  const DWORD bit=enabled?TRUE:FALSE;
+  d.state.render[D3DRS_SCISSORTESTENABLE]=bit;
+  const RECT original{2,3,33,45};
+  {
+   NorthlightAutoBump::ReplayState saved(&d,&d.vs,d.state.viewport);
+   saved.scissor=original;saved.scissorEnabled=bit;
+   assert(SUCCEEDED(saved.apply()));
+   d.state.scissor={0,0,64,64}; // A target change resets even a disabled rectangle.
+   if(clear)assert(FAILED(saved.beforeClear())==(fault==1));
+   if(!fault||fault==2){
+    if(clear)assert(!d.state.render[D3DRS_SCISSORTESTENABLE]);
+    assert(FAILED(saved.replayScissor())==(fault==2));
+    if(!fault){
+     assert(d.state.render[D3DRS_SCISSORTESTENABLE]==bit);
+     if(enabled)assert(!std::memcmp(&d.state.scissor,&original,sizeof original));
+    }
+   } // Fault 3 exits between disabling the scissor and drawing.
+  }
+  assert(d.state.render[D3DRS_SCISSORTESTENABLE]==bit&&!std::memcmp(&d.state.scissor,&original,sizeof original));
+  if(!fault)assert(d.toggles==(enabled&&clear?2u:0u)&&d.rectangles==(enabled?2u:1u));
+ }
  for(DWORD op:{DWORD(D3DCMP_LESS),DWORD(D3DCMP_LESSEQUAL),DWORD(D3DCMP_EQUAL),DWORD(D3DCMP_GREATER),DWORD(D3DCMP_GREATEREQUAL),DWORD(D3DCMP_NOTEQUAL),DWORD(D3DCMP_NEVER),DWORD(D3DCMP_ALWAYS)}){
   assert(NorthlightAutoBump::privateDepthSupported(op)==(op==D3DCMP_LESS||op==D3DCMP_LESSEQUAL||op==D3DCMP_EQUAL));
   if(!NorthlightAutoBump::privateDepthSupported(op))continue;

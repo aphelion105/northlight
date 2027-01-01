@@ -2,6 +2,10 @@
 
 **2026-12-29 · Review plan 15 of 31** · [Scope, priorities and measurement protocol](northlight-performance-review-20261229.md)
 
+**[1 January 2027](northlight-performance-review-20261229.md#eighth-implementation-pass-on-rendering-and-streaming) · Implemented.** Eligible neutral views skip contact calculations or allocations. Active filters retain their original taps after mixed timing results.
+
+**Open.** Evaluate invalid neighbours and extra depth fetches on active views.
+
 Contact AO, actor-assisted sampling and screen-space colour bounce. Keep AO-only and RGB-carrying variants distinct across the shared HLSL, stock Vulkan, D3D11 and linked client.
 
 > Before fixing a suspected defect, reproduce it in a failing test. Measure the baseline before optimizing.

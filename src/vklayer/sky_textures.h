@@ -36,6 +36,37 @@ struct Classification {
     NorthlightSkyComposition::Role role = NorthlightSkyComposition::Role::Unknown;
 };
 
+// Uploads of the two mips can finish in either order. Keep only the
+// independent results. A replacement revokes the old proof even on a
+// partial write, and a late read must not undo a later replacement.
+struct UploadTags {
+    std::uint64_t skySerial=0, emissionSerial=0;
+    Tag skyTag=Tag::None, emissionTag=Tag::None;
+    int billboardIdx=-1;
+
+    void beginSky(std::uint64_t serial) {
+        skySerial=serial;
+        skyTag=Tag::None;
+        billboardIdx=-1;
+    }
+    void beginEmission(std::uint64_t serial) {
+        emissionSerial=serial;
+        emissionTag=Tag::None;
+    }
+    bool finishSky(std::uint64_t serial, const Classification& result) {
+        if (serial!=skySerial) return false;
+        skyTag=result.tag;
+        billboardIdx=result.billboardIndex;
+        return true;
+    }
+    bool finishEmission(std::uint64_t serial, Tag result) {
+        if (serial!=emissionSerial) return false;
+        emissionTag=result;
+        return true;
+    }
+    Tag tag() const { return skyTag!=Tag::None ? skyTag : emissionTag; }
+};
+
 // First mip with max(w, h) <= 128, or the last mip (matches D3D9 src/proxy/renderer.cpp:3154-3160).
 inline int pickSkyMip(std::uint32_t width, std::uint32_t height, std::uint32_t mipLevels) {
     if (!width || !height || !mipLevels) return -1;
@@ -90,11 +121,7 @@ inline Classification classifyUpload(
             return out;
         }
         if (rawBytes && rawSize > 0 && ((sunMatch && !sunMatch->empty()) || (moonMatch && !moonMatch->empty()))) {
-            NorthlightCelestialDisc::MatchMip candidate;
-            candidate.width = width;
-            candidate.height = height;
-            candidate.format = formatCode;
-            candidate.bytes.assign(rawBytes, rawBytes + rawSize);
+            const NorthlightCelestialDisc::MatchView candidate{width,height,formatCode,rawBytes,rawSize};
             if (sunMatch && !sunMatch->empty() && NorthlightCelestialDisc::matches(candidate, *sunMatch)) {
                 out.billboardIndex = 0;
                 out.role = NorthlightSkyComposition::Role::Celestial;

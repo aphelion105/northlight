@@ -32,7 +32,7 @@ bool drawWeatherLens(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::Fra
     const float exposure=.35f+.65f*intensity;
     const double now=fixtureClockMs()*.001;
     auto& weather=dev->weatherLens;
-    std::lock_guard<std::mutex> guard(weather.lock);
+    std::unique_lock<std::mutex> guard(weather.lock);
     nlvk::LensEnvironment environment;
     if(state.camera){
         ensureLensWorld(weather);
@@ -73,6 +73,18 @@ bool drawWeatherLens(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::Fra
         if(heat>0&&!weather.heatLogged){logf("SNOWLENS fire heat=%.3f map=%s",heat,state.map);weather.heatLogged=true;}
         lens.advance(now,intensity,snowy,heat,aspect,snowy?settings.snowLensSize:settings.rainLensSize,channels,weather.motion.flow);
     }
+    // Snapshot everything owned by the shared simulation before recording
+    // commands for this frame. In particular no draw callback holds its lock.
+    const float visibility=exposure*(sandy?settings.sandLensStrength:snowy?settings.snowLensStrength:settings.rainLensStrength);
+    const float frost=snowy&&settings.snowFrost?lens.frost*settings.snowFrostStrength*exposure:0.f;
+    const auto params=sandy?sand.parameters(visibility,intensity):
+        NorthlightWeatherLens::Parameters::glass(visibility,aspect,intensity,frost);
+    NorthlightWeatherLens::Batch batch;
+    if(sandy)sand.particles(batch);
+    else if(!snowy||(settings.snowLens&&settings.snowLensStrength>0))lens.particles(channels,batch);
+    bool& logged=sandy?weather.sandLogged:snowy?weather.snowLogged:weather.rainLogged;
+    const bool logLens=!logged,logFrost=frost>0&&!weather.frostLogged;
+    guard.unlock();
     const HostTarget* scene=nullptr;
     auto sampleScene=[&]{
         if(sandy)return true;
@@ -81,10 +93,6 @@ bool drawWeatherLens(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::Fra
     };
     float rows[NorthlightEffectRegisters::Rows][4]{};
     rows[0][1]=1.f/f.world.key.h;
-    const float visibility=exposure*(sandy?settings.sandLensStrength:snowy?settings.snowLensStrength:settings.rainLensStrength);
-    const float frost=snowy&&settings.snowFrost?lens.frost*settings.snowFrostStrength*exposure:0.f;
-    const auto params=sandy?sand.parameters(visibility,intensity):
-        NorthlightWeatherLens::Parameters::glass(visibility,aspect,intensity,frost);
     params.write(rows);
     HostPass p;
     p.rows=rows;p.textures[4]={mask.view};p.blend=hostBlendAlpha();
@@ -105,33 +113,27 @@ bool drawWeatherLens(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::Fra
     p.code=sandy?lens_grit_frag_spv:lens_rain_frag_spv;
     p.bytes=sandy?sizeof lens_grit_frag_spv:sizeof lens_rain_frag_spv;p.weatherArt=true;
     p.vertexCode=WeatherLens_vert_spv;p.vertexBytes=sizeof WeatherLens_vert_spv;
-    unsigned row=11;
-    bool ok=true;
-    auto flush=[&]{
-        p.rowCount=row;p.vertexCount=(row-11)*2;
-        if(ok&&p.vertexCount){
-            ok=sampleScene();
-            if(ok){
-                if(scene)p.textures[0]={scene->view,true};
-                ok=hostDraw(dev,cb,f,p,nlvk::Family::ScreenWeather);drawn|=ok;
-            }
+    constexpr unsigned first=11,capacity=NorthlightWeatherLens::Batch::rowCapacity(NorthlightEffectRegisters::Rows-first);
+    static_assert(capacity>0);
+    if(batch.count&&sampleScene()){
+        if(scene)p.textures[0]={scene->view,true};
+        for(unsigned i=0;i<batch.count;i+=capacity){
+            const auto count=std::min(batch.count-i,capacity);
+            batch.writeRows(rows+first,i,count);
+            p.rowCount=first+batch.rowCount(count);p.vertexCount=count*6;
+            if(!hostDraw(dev,cb,f,p,nlvk::Family::ScreenWeather))break;
+            drawn=true;
         }
-        row=11;
-    };
-    auto append=[&](const NorthlightWeatherLens::Particle& particle){
-        if(!ok||particle.opacity<=0)return;
-        if(row+3>NorthlightEffectRegisters::Rows)flush();
-        if(!ok)return;
-        particle.write(rows+row);row+=3;
-    };
-    if(sandy)sand.particles(append);
-    else if(!snowy||(settings.snowLens&&settings.snowLensStrength>0))lens.particles(channels,append);
-    flush();
-
-    bool& logged=sandy?weather.sandLogged:snowy?weather.snowLogged:weather.rainLogged;
-    if(drawn&&!logged){logf("%s active intensity=%.3f",sandy?"SANDLENS":snowy?"SNOWLENS":"RAINLENS",intensity);logged=true;}
+    }
+    if(drawn&&logLens){
+        std::lock_guard<std::mutex> lock(weather.lock);
+        if(!logged){logf("%s active intensity=%.3f",sandy?"SANDLENS":snowy?"SNOWLENS":"RAINLENS",intensity);logged=true;}
+    }
     if(frost>0&&coating()){
-        if(!weather.frostLogged){logf("FROST active amount=%.3f",frost);weather.frostLogged=true;}
+        if(logFrost){
+            std::lock_guard<std::mutex> lock(weather.lock);
+            if(!weather.frostLogged){logf("FROST active amount=%.3f",frost);weather.frostLogged=true;}
+        }
         drawn=true;
     }
     return drawn;

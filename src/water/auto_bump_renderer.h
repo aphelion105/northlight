@@ -166,7 +166,7 @@ class NorthlightAutoBump {
         IDirect3DIndexBuffer9* indices=nullptr;
         UINT offset=0,stride=0;
         D3DVIEWPORT9 viewport;
-        RECT scissor{};DWORD scissorEnabled=FALSE;
+        RECT scissor{};DWORD scissorEnabled=FALSE;bool scissorSuspended=false;
         // save() fills every consumed lane before apply() can set changed.
         // Range rejection does not need these restore banks initialized.
         float constant[36];unsigned constantBase=20,constantCount=5,normalStage=2,stateCount=14,stateMask=~0u;
@@ -210,6 +210,22 @@ class NorthlightAutoBump {
             if(up){if(FAILED(d->GetStreamSource(0,&stream,&offset,&stride))||FAILED(d->GetIndices(&indices)))return false;userMemory=true;}
             return true;
         }
+        // A target change resets the rectangle, not the enable bit. Only a
+        // full clear needs to suspend an existing clip before the draw.
+        HRESULT beforeClear(){
+            if(!scissorEnabled)return D3D_OK;
+            scissorSuspended=true;
+            return d->SetRenderState(D3DRS_SCISSORTESTENABLE,FALSE);
+        }
+        HRESULT replayScissor(){
+            if(!scissorEnabled)return D3D_OK;
+            HRESULT hr=d->SetScissorRect(&scissor);
+            if(SUCCEEDED(hr)&&scissorSuspended){
+                hr=d->SetRenderState(D3DRS_SCISSORTESTENABLE,scissorEnabled);
+                if(SUCCEEDED(hr))scissorSuspended=false;
+            }
+            return hr;
+        }
         ~ReplayState(){
             NorthlightMaterialProfile::Scope timing(changed?profile:nullptr,NorthlightMaterialProfile::CaptureRestore,0,true);
             if(changed){
@@ -217,7 +233,8 @@ class NorthlightAutoBump {
                 if(sharedTargets){d->SetRenderTarget(2,nullptr);d->SetRenderTarget(3,nullptr);}
                 if(auxiliary)d->SetRenderTarget(1,nullptr);
                 if(depth)d->SetDepthStencilSurface(nullptr);
-                d->SetRenderTarget(0,target);if(depth)d->SetDepthStencilSurface(depth);d->SetViewport(&viewport);d->SetScissorRect(&scissor);d->SetRenderState(D3DRS_SCISSORTESTENABLE,scissorEnabled);
+                d->SetRenderTarget(0,target);if(depth)d->SetDepthStencilSurface(depth);d->SetViewport(&viewport);d->SetScissorRect(&scissor);
+                if(scissorSuspended)d->SetRenderState(D3DRS_SCISSORTESTENABLE,scissorEnabled);
                 d->SetVertexShader(vertex);d->SetPixelShader(pixel);d->SetPixelShaderConstantF(constantBase,constant,constantCount);
                 d->SetTexture(normalStage,texture2);for(unsigned i=0;i<8;++i)if(samplerChanged&(1u<<i))d->SetSamplerState(normalStage,samplerKeys[i],samplerValues[i]);
                 if(composite){d->SetTexture(3,texture3);for(unsigned i=0;i<8;++i)if(samplerChanged3&(1u<<i))d->SetSamplerState(3,samplerKeys[i],samplerValues3[i]);}
@@ -1669,7 +1686,11 @@ public:
         if(canDefer&&!saveReplay())return;
         bool cacheBound=false;
         {P::Scope setup(profile,P::CaptureSetup,0,true);
-        if(!check(saved.apply(),"material private depth compare"))return;d->SetRenderState(D3DRS_SCISSORTESTENABLE,FALSE);d->SetTexture(saved.normalStage,normal.get());
+        if(!check(saved.apply(),"material private depth compare"))return;
+        const DWORD clearFlags=(!cleared?D3DCLEAR_TARGET:0)|(multisampled&&!privateDepthCleared?D3DCLEAR_ZBUFFER:0);
+        if((clearFlags||(needsOcclusion&&occlusionTarget&&!occlusionCleared))&&
+           !check(saved.beforeClear(),"material clear scissor"))return;
+        d->SetTexture(saved.normalStage,normal.get());
         const DWORD normalSampler[]={D3DTEXF_LINEAR,D3DTEXF_LINEAR,D3DTEXF_LINEAR,addressU,addressV,FALSE,0,0};
         for(unsigned i=0;i<8;++i)if(saved.samplerValues[i]!=normalSampler[i]){saved.samplerChanged|=1u<<i;d->SetSamplerState(saved.normalStage,saved.samplerKeys[i],normalSampler[i]);}
         if(normal1){d->SetTexture(3,normal1.get());for(unsigned i=0;i<8;++i)if(saved.samplerValues3[i]!=normalSampler[i]){saved.samplerChanged3|=1u<<i;d->SetSamplerState(3,saved.samplerKeys[i],normalSampler[i]);}}
@@ -1683,12 +1704,11 @@ public:
                 occlusionCleared=true;
             }
             saved.auxiliary=true;if(FAILED(d->SetRenderTarget(1,occlusionTarget))){drop(occlusionTarget);drop(occlusionMap);occlusionUnavailable=true;d->SetRenderTarget(1,nullptr);}}
-        const DWORD clearFlags=(!cleared?D3DCLEAR_TARGET:0)|(multisampled&&!privateDepthCleared?D3DCLEAR_ZBUFFER:0);
         if(clearFlags){if(!check(d->Clear(0,nullptr,clearFlags,0,1,0),"height clear"))return;cleared=true;if(multisampled)privateDepthCleared=true;}
         if(sharing){saved.sharedTargets=true;cacheBound=SUCCEEDED(d->SetRenderTarget(2,sharedPOM.target(0)))&&SUCCEEDED(d->SetRenderTarget(3,material==6?sharedPOM.target(1):nullptr));if(!cacheBound){d->SetRenderTarget(2,nullptr);d->SetRenderTarget(3,nullptr);}}
         if(!check(d->SetViewport(&saved.viewport),"capture viewport"))return;
         bank[15]=saved.auxiliary?occlusionDistance():0.f;
-        if(!check(d->SetScissorRect(&saved.scissor),"capture scissor")||!check(d->SetRenderState(D3DRS_SCISSORTESTENABLE,saved.scissorEnabled),"capture scissor enable"))return;
+        if(!check(saved.replayScissor(),"capture scissor"))return;
         if(!check(d->SetVertexShader(sharing?v->second.shared:v->second.patched),"capture VS")||!check(d->SetPixelShader(model?model->shader:captureShader),"capture PS")||
            !check(d->SetPixelShaderConstantF(saved.constantBase,bank,saved.constantCount),"capture constants"))return;
         }

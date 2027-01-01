@@ -2,6 +2,10 @@
 
 **2026-12-29 · Review plan 10 of 31** · [Scope, priorities and measurement protocol](northlight-performance-review-20261229.md)
 
+**[1 January 2027](northlight-performance-review-20261229.md#eighth-implementation-pass-on-rendering-and-streaming) · Implemented.** Shared sparse comparisons, bounded row uploads and geometry tree splits reduce work. Dense changes and missed publications retain full comparisons.
+
+**Open.** Measure time to first light after travel and the crossover for GPU ray tracing.
+
 Global illumination across all hosts. First protect map and publication identity. Then optimize time from a changed world or light to usable irradiance, including overlap with gameplay.
 
 > Before fixing a suspected defect, reproduce it in a failing test. Measure the baseline before optimizing.

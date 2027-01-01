@@ -26,12 +26,14 @@ assert 'lensState.advance(time,intensity,snow,heat' in s
 replay=r[r.index('    void spellReplay(){'):r.index('    // Frame end (finishFrameImpl')]
 assert replay.index('spell.replay()')<replay.rindex('surfaceWeather();')
 lens=s[s.index('    void lens('):]
-assert lens.index('!(visibility>0)')<lens.index('CreatePixelShader')<lens.index('StretchRect')<lens.index('DrawPrimitiveUP(')
+assert lens.index('!(visibility>0)')<lens.index('CreatePixelShader')<lens.index('StretchRect')<lens.index('drawParticles(')
+assert 'DrawIndexedPrimitiveUP(' in s and 'QuadIndices.data()' in s
 assert 'NameMaskCompositeBind protect(d,nameDepth)' in lens and 'D3DRS_COLORWRITEENABLE,7' in lens
 # The lens now samples the same 4 x 4 clump atlas as outdoor snow.
 assert 'bindArt(1,2)' in lens and 'art[1]?5u:1u' in lens
 d11=(root/'src/d3d11/d3d11_weather.h').read_text(encoding='utf-8')
 assert 'beads.ambient,1,art[SnowArt].GetAddressOf()' in d11
+assert 'D3D11_INPUT_PER_INSTANCE_DATA' in d11 and 'DrawInstanced(4,n,0,0)' in d11
 host=(root/'src/vklayer/effect_host.inl').read_text(encoding='utf-8')
 material=(root/'src/vklayer/lens_material.glsl').read_text(encoding='utf-8')
 assert 'ice+noise+snow' in host and 'data)+ice+noise,kSnowTexels,snow' in host
@@ -41,8 +43,8 @@ assert '1024*576+128*128' in material and 'float snowSample' in material
 vk=(root/'src/vklayer/lens_weather.inl').read_text(encoding='utf-8')
 native=(root/'scripts/integrations/wowdecomp/northlight-x64.patch').read_text(encoding='utf-8')
 for code,advance,draw,option in (
-    (lens,'lensState.advance(time,intensity','lensState.vertices(','rivulets'),
-    (d11,'lens.advance(seconds,weather.intensity','lens.vertices(','channels'),
+    (lens,'lensState.advance(time,intensity','lensState.particles(','rivulets'),
+    (d11,'lens.advance(seconds,weather.intensity','lens.particles(','channels'),
     (vk,'lens.advance(now,intensity','lens.particles(','channels'),
     (native,'lens.advance(now, intensity','lens.particles(','rivulets'),
 ):

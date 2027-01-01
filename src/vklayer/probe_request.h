@@ -3,6 +3,7 @@
 // the request, the actor roots that feed D3D9's DynamicProbeLayer and the box scene built from them.
 
 #include "../gi/world_probe_progress.h"
+#include "../gi/scene_coverage.h"
 #include "../sky/aurora_source.h"
 #include "../sky/moon_cloud_field.h"
 #include "probe_arrival_measure.h"
@@ -77,6 +78,11 @@ struct ProbeRequest {
         return sameLighting(o)&&a.x==b.x&&a.y==b.y&&a.z==b.z;
     }
     bool sameActors(const ProbeRequest& o)const{return actorHash==o.actorHash;}
+    // Lighting, actor roots and probe-window motion do not invalidate disk geometry.
+    bool acceptsGeometry(const ProbeRequest& inFlight)const{
+        return map==inFlight.map&&backdrop==inFlight.backdrop&&fast==inFlight.fast&&radius==inFlight.radius&&
+               (backdrop||NorthlightSceneCoverage::within(inFlight.geometryCentre,geometryCentre));
+    }
     // True when `submitted` already covers this request: same solve, same actors, geometry centre moved less than `geometryReuse`.
     bool redundantAfter(const ProbeRequest& submitted,float geometryReuse)const{
         // A scheduling change needs a worker update even at a stationary camera.

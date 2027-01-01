@@ -58,13 +58,13 @@ const NorthlightOverlay::ShaderWarmupProgress* advanceVulkanWarmup(Device* dev,V
     }else if(dev->startupCompleted<jobs.size()){
         std::lock_guard<std::mutex> guard(hostLock);
         const bool ready=hostInit(dev);
-        const auto deadline=GetTickCount64()+3;
-        do{
-            const auto& job=jobs[dev->startupCompleted++];
+        NorthlightShaderWarmup::advance(dev->startupCompleted,jobs.size(),[&](unsigned index){
+            const auto& job=jobs[index];
             const auto pass=ready?hostRenderPass(dev,job.format,VK_ATTACHMENT_LOAD_OP_DONT_CARE,
                 VK_IMAGE_LAYOUT_UNDEFINED,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL):VK_NULL_HANDLE;
             if(!pass||!hostPipeline(dev,job.pass,pass,job.format))++dev->startupFailed;
-        }while(dev->startupCompleted<jobs.size()&&GetTickCount64()<deadline);
+            return true;
+        });
         if(dev->startupCompleted==jobs.size()){
             saveNorthlightPipelineCache(dev);
             dev->startupFinished=GetTickCount64();

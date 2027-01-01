@@ -19,7 +19,7 @@ static std::shared_ptr<Snapshot> scene(){auto s=std::make_shared<Snapshot>();s->
 static std::shared_ptr<Snapshot> populated(unsigned models=80,unsigned placements=25){
  auto s=scene();for(unsigned m=0;m<models;++m){auto shape=model("model-"+std::to_string(m),4);for(unsigned i=0;i<placements;++i)add(*s,shape,m*1000+i,{float(i%5)*.08f,float(i/5)*.08f,float(m)*.0001f});}return s;
 }
-static void equalRecords(const IDirect3DDevice9& a,const IDirect3DDevice9& b){assert(a.drawnRecords.size()==b.drawnRecords.size());for(size_t i=0;i<a.drawnRecords.size();++i){const auto& x=a.drawnRecords[i];const auto& y=b.drawnRecords[i];assert(x.transform==y.transform&&x.firstIndex==y.firstIndex&&x.pixel==y.pixel);}}
+static void equalRecords(const IDirect3DDevice9& a,const IDirect3DDevice9& b){assert(a.drawnRecords.size()==b.drawnRecords.size());for(size_t i=0;i<a.drawnRecords.size();++i){const auto& x=a.drawnRecords[i];const auto& y=b.drawnRecords[i];assert(x.transform==y.transform&&x.firstIndex==y.firstIndex&&x.pixel==y.pixel&&x.primitives==y.primitives);}}
 int main(){
  GpuCache::Limits limits;limits.uploadMs=1000;limits.uploadBytes=128u<<20;
  size_t records=0;uint64_t incrementalTests=0,fullTests=0;
@@ -49,7 +49,11 @@ int main(){
   warm.reset();assert(FakeResource::alive==0);
  }
  // Matrix-slot replacement and reset must invalidate all old model slices.
- {IDirect3DDevice9 d;d.captureTransforms=true;GpuCache gpu(limits);auto s=populated(2,4);gpu.update(&d,s,1);for(unsigned i=0;i<20;++i){float m[16];std::memcpy(m,identity,sizeof m);m[12]=i*.01f;gpu.signature(m);assert(gpu.draw(&d,m));}gpu.reset();gpu.update(&d,s,2);assert(gpu.draw(&d,identity)&&gpu.stats().instances==32);gpu.reset();assert(FakeResource::alive==0);}
+ {IDirect3DDevice9 d;d.captureTransforms=true;GpuCache gpu(limits);auto s=populated(2,4);gpu.update(&d,s,1);for(unsigned i=0;i<20;++i){float m[16];std::memcpy(m,identity,sizeof m);m[12]=i*.01f;gpu.signature(m);assert(gpu.draw(&d,m));}
+  gpu.reset();gpu.update(&d,s,2);d.drawnRecords.clear();
+  assert(gpu.draw(&d,identity)&&gpu.stats().instances==8&&d.drawnRecords.size()==8);
+  for(const auto& record:d.drawnRecords)assert(record.firstIndex==0&&record.primitives==4);
+  gpu.reset();assert(FakeResource::alive==0);}
  // Native selection-only benchmark. GPU uploads/drawing are excluded; every
  // changed model is still immediately present in the resulting draw plan.
  auto benchmark=[&](bool incremental){auto l=limits;if(!incremental)l.planMetadataBytes=0;IDirect3DDevice9 d;GpuCache gpu(l);auto s=populated(80,25);gpu.update(&d,s,1);gpu.signature(identity);double milliseconds=0;

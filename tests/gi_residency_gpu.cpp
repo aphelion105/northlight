@@ -62,12 +62,11 @@ static void checkAtlasUploads(GPU& gpu,IDirect3DPixelShader9* copy,bool sparse){
         Publication next{map,prior.serial+1,banks[0],published};
         ProbeAtlasDelta delta;
         if(sparse)delta.compare(prior,next);
-#if defined(_WIN32) && !defined(_WIN64)
         if(sparse&&(step==1||step==2||step==4||step==5||step==14||step==16)){
+            assert(delta.sparseVisibility(slots)==&delta.visibilitySlots);
             assert(delta.visibilitySlots.size()==1);
             assert(delta.visibilitySlots[0]==(step==5?2*slots-2:slots-1));
         }
-#endif
         if(sparse&&step==11)assert(delta.baseSerial&&delta.slots[0].empty());
         if(step==7||step==12||step==13)assert(!delta.baseSerial);
         if(step==6){

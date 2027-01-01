@@ -2,6 +2,10 @@
 
 **2026-12-29 · Review plan 18 of 31** · [Scope, priorities and measurement protocol](northlight-performance-review-20261229.md)
 
+**[1 January 2027](northlight-performance-review-20261229.md#eighth-implementation-pass-on-rendering-and-streaming) · Unchanged.** The earlier grid, readback and flash tests still apply. The same-frame dependency remains on paths that select lights on the CPU.
+
+**Open.** Resolve competing lamps, shadows and fog before replacing the synchronous lightning readback.
+
 Aurora art, angular radiance for indirect light and transient lightning. These signals have different latency tolerances. Preserve the authored mask, direction, colour and emitter identity.
 
 > Before fixing a suspected defect, reproduce it in a failing test. Measure the baseline before optimizing.

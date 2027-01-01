@@ -27,7 +27,7 @@ StockAppearanceLook stockAppearanceLook(Device* dev,const nlvk::SkyFrame& sky){
     if(std::none_of(keys.begin(),keys.end(),[](const auto& key){return key.strength!=0;}))return {};
     StockAppearanceLook look;
     look.zone=sky.zone;
-    look.grade=appearance.requests.resolve(appearance.worker,keys,std::chrono::steady_clock::now());
+    look.grade=appearance.requests.resolve(appearance.worker,keys);
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
     const char* hourEnv=getenv("NORTHLIGHT_TEST_REGIONAL_APPEARANCE_HOUR");
     const char* appEnv=getenv("NORTHLIGHT_TEST_REGIONAL_APPEARANCE");
@@ -75,28 +75,38 @@ void uploadStockAppearance(Device* dev,VkCommandBuffer cb,HostFrame::AppearanceU
     constexpr auto area=VkImageSubresourceRange{VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
     constexpr auto transfer=VK_PIPELINE_STAGE_TRANSFER_BIT,fragment=VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
     // Grade data serves regional sky colour and tone mapping. Attribute the upload to Sky.
-    const HostStage timing(dev,cb,"regional appearance LUT upload",nlvk::Family::Sky);
+    std::optional<HostStage> timing;
     VkImageView fallback=VK_NULL_HANDLE;
     for(unsigned i=0;i<upload.images.size();++i){
         if(weights[i]<=0.f)continue;
+        auto& slot=upload.completion[i];
+        const auto binding=NorthlightGradeLut::binding(*look.grade,i,upload.staged,
+            slot.state!=HostFrame::UploadCompletion::Empty,weights);
+        if(binding.source!=i){
+            draw.textures[i+1]=draw.textures[binding.source+1];
+            continue;
+        }
         const auto& volume=*look.grade->volumes[i];
         const auto offset=i*AppearanceLutBytes;
-        if(upload.staged[i]!=volume.key){
+        const auto& image=upload.images[i];
+        draw.textures[i+1]={image.view,true};
+        if(!fallback)fallback=image.view;
+        if(binding.upload){
             std::memcpy(upload.mapped+offset,volume.rgba.data(),size_t(AppearanceLutBytes));
             upload.staged[i]=volume.key;
-        }
-        const auto& image=upload.images[i];
-        VkImageMemoryBarrier barrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,nullptr,0,VK_ACCESS_TRANSFER_WRITE_BIT,
+            slot.restart(dev);
+        }else if(slot.resident(dev))continue;
+        if(!timing)timing.emplace(dev,cb,"regional appearance LUT upload",nlvk::Family::Sky);
+        VkImageMemoryBarrier barrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,nullptr,VK_ACCESS_TRANSFER_WRITE_BIT,VK_ACCESS_TRANSFER_WRITE_BIT,
             VK_IMAGE_LAYOUT_UNDEFINED,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,VK_QUEUE_FAMILY_IGNORED,VK_QUEUE_FAMILY_IGNORED,image.image,area};
-        dev->CmdPipelineBarrier(cb,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,transfer,0,0,nullptr,0,nullptr,1,&barrier);
+        dev->CmdPipelineBarrier(cb,fragment|transfer,transfer,0,0,nullptr,0,nullptr,1,&barrier);
         VkBufferImageCopy copy{};
         copy.bufferOffset=offset;copy.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};copy.imageExtent={cube,cube,cube};
         dev->CmdCopyBufferToImage(cb,upload.buffer,image.image,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,1,&copy);
         barrier.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;barrier.dstAccessMask=VK_ACCESS_SHADER_READ_BIT;
         barrier.oldLayout=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;barrier.newLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         dev->CmdPipelineBarrier(cb,transfer,fragment,0,0,nullptr,0,nullptr,1,&barrier);
-        draw.textures[i+1]={image.view,true};
-        if(!fallback)fallback=image.view;
+        slot.record(dev,cb);
     }
     for(unsigned i=0;i<upload.images.size();++i)if(!draw.textures[i+1].view)draw.textures[i+1]={fallback,true};
 }
@@ -120,7 +130,7 @@ void drawStockRegionalAppearance(Device* dev,VkCommandBuffer cb,const OpenPass& 
             world.key.owner=cb;
             frame=hostFrame(dev,world);
         }
-        if(!frame||!frame->regs)return;
+        if(!frame||!frame->regs||frame->world.key.owner!=cb)return;
         auto& upload=frame->appearance;
         if(!upload.counted){
             constexpr unsigned maxActivePrimaries=8;

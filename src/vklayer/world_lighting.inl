@@ -4,7 +4,7 @@
 
 struct WorldLightingFrame {
     const HostTarget *raw=nullptr,*baseline=nullptr,*prelit=nullptr;
-    const HostTarget *zero=nullptr,*white=nullptr;   // 1x1 neutral inputs
+    const HostTarget *zero=nullptr,*white=nullptr,*ambient=nullptr;   // 1x1 neutral inputs
     const HostTarget* normals=nullptr;
     unsigned roomLightRetention=20;
     // Borrowed from Tideglass for this recording, published as a pair after its draw.
@@ -19,23 +19,42 @@ struct WorldLightingFrame {
     const HostTarget* local=nullptr;                     // CurrentLocalLighting (local_lights.inl), null when no lamp was drawn
 };
 
-// A 1x1 RGBA16F texel cleared to `rgba` this frame. Null when it cannot be made or drawn.
-const HostTarget* worldLightingTexel(Device* dev,VkCommandBuffer cb,HostFrame& frame,const char* name,const float (&rgba)[4]){
-    const HostTarget* texel;
-    {
+// The frame owns both the 1x1 image and its completion event. Discarding
+// an unsubmitted recording leaves the clear pending on the next recording.
+const HostTarget* worldLightingTexel(Device* dev,VkCommandBuffer cb,HostFrame& frame,NorthlightScreenNeutral::Kind kind){
+    using namespace NorthlightScreenNeutral;
+    static constexpr const char* names[Count]={"world lighting zero","world lighting white","world lighting ambient"};
+    const auto owner=frame.world.key.owner;
+    if(owner&&owner!=cb)return nullptr;
+    auto& slot=frame.neutral[kind];
+    const bool track=owner&&!dev->host.temporal.multipleQueues;
+    const HostTarget* texel=track?slot.image:nullptr;
+    if(!texel){
         std::lock_guard<std::mutex> guard(hostLock);
-        texel=hostTarget(dev,frame,name,1,1,VK_FORMAT_R16G16B16A16_SFLOAT);
+        texel=hostTarget(dev,frame,names[kind],1,1,VK_FORMAT_R8G8B8A8_UNORM,VK_IMAGE_USAGE_TRANSFER_DST_BIT);
+        if(!texel)return nullptr;
+        if(track)slot.image=texel;
     }
-    if(!texel)return nullptr;
-    HostPass pass;
-    pass.name="world lighting neutral";pass.code=effect_copy_frag_spv;pass.bytes=sizeof effect_copy_frag_spv;
-    pass.target=texel;pass.clearTarget=true;pass.clearColor={{rgba[0],rgba[1],rgba[2],rgba[3]}};
-    pass.textures[0]={frame.depth,false,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
-    pass.blend.colorWriteMask=0;
-    return hostDraw(dev,cb,frame,pass,nlvk::Family::Other)?texel:nullptr;
-}
-const HostTarget* worldLightingTexel(Device* dev,VkCommandBuffer cb,HostFrame& frame,const char* name,float value){
-    return worldLightingTexel(dev,cb,frame,name,{value,value,value,value});
+    if(track){
+        if(slot.completion.resident(dev))return texel;
+        if(slot.completion.state==HostFrame::UploadCompletion::Empty)slot.completion.restart(dev);
+    }
+    constexpr auto fragment=VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,transfer=VK_PIPELINE_STAGE_TRANSFER_BIT;
+    VkImageMemoryBarrier barrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+    barrier.srcAccessMask=VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_TRANSFER_WRITE_BIT;
+    barrier.dstAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;
+    barrier.oldLayout=VK_IMAGE_LAYOUT_UNDEFINED;barrier.newLayout=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    barrier.srcQueueFamilyIndex=barrier.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
+    barrier.image=texel->image;barrier.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
+    dev->CmdPipelineBarrier(cb,fragment|transfer,transfer,0,0,nullptr,0,nullptr,1,&barrier);
+    const auto color=texels[kind];
+    const VkClearColorValue value{{color.rgb,color.rgb,color.rgb,color.alpha}};
+    dev->CmdClearColorImage(cb,texel->image,barrier.newLayout,&value,1,&barrier.subresourceRange);
+    barrier.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;barrier.dstAccessMask=VK_ACCESS_SHADER_READ_BIT;
+    barrier.oldLayout=barrier.newLayout;barrier.newLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    dev->CmdPipelineBarrier(cb,transfer,fragment,0,0,nullptr,0,nullptr,1,&barrier);
+    if(track)slot.completion.record(dev,cb);
+    return texel;
 }
 
 // The frame's world normals: slice 3's pass when it ran this frame, else the same pass over a fresh scene copy.
@@ -83,8 +102,8 @@ bool drawWorldLighting(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlv
     if(!out.raw||!out.baseline||!out.prelit){
         logf("WORLDLIGHTING targets unavailable %ux%u",half_w,half_h);return false;
     }
-    out.zero=worldLightingTexel(dev,cb,frame,"world lighting zero",0.f);
-    out.white=worldLightingTexel(dev,cb,frame,"world lighting white",1.f);
+    if(!out.zero)out.zero=worldLightingTexel(dev,cb,frame,NorthlightScreenNeutral::Zero);
+    out.white=worldLightingTexel(dev,cb,frame,NorthlightScreenNeutral::White);
     out.normals=worldLightingNormals(dev,cb,frame,state,settings,sun,out);
     if(!out.zero||!out.white||!out.normals)return false;
     const bool skyDual=settings.skyParity&&sky.valid;

@@ -22,6 +22,7 @@ struct Snapshot{
     bool canSkipIntroduction=false;
     // The menu options can also include unavailable saved or active names.
     bool vibrant=false,atmospheric=false;
+    FieldIndex byId=indexFields(fields);
 };
 struct Change{std::string id,value;}; // value: literal, "~" = remove the override (inherit), "@factory"
 struct Status{
@@ -50,6 +51,7 @@ class Service {
     Documents initial;std::string initialRevision;          // creation-time state of the running renderer (restart-only fields compare against it)
     std::string activeRevision;std::shared_ptr<const Config> active;std::shared_ptr<const Update> update;
     std::shared_ptr<const Snapshot> latest;Status last;bool previewing=false,committing=false,restart=false;uint64_t previewSeq=0;
+    std::shared_ptr<const Snapshot> retired;
     std::atomic<bool> introductionDone{false},introductionError{false};
     bool introductionJob=false;
     std::thread worker;
@@ -67,13 +69,16 @@ class Service {
         }
         return fields;
     }
+    void populateFields(Loaded& l){
+        Documents base;
+        {std::lock_guard<std::mutex> lock(mutex);base=initial;}
+        l.presets=NorthlightAppearancePresets::load(directory);
+        l.fields=fieldsOf(l.docs,base,l.runtime,l.profile,l.presets);
+    }
     Loaded load(bool buildFields=true){
-        Loaded l;l.images=store.readLenient(l.problem);l.docs=documents(l.images);l.revision=Store::revision(l.images);Documents base;
-        {std::lock_guard<std::mutex> lock(mutex);l.runtime=*active;base=initial;l.profile=hdrProfile;}
-        if(buildFields){
-            l.presets=NorthlightAppearancePresets::load(directory);
-            l.fields=fieldsOf(l.docs,base,l.runtime,l.profile,l.presets);
-        }
+        Loaded l;l.images=store.readLenient(l.problem);l.docs=documents(l.images);l.revision=Store::revision(l.images);
+        {std::lock_guard<std::mutex> lock(mutex);l.runtime=*active;l.profile=hdrProfile;}
+        if(buildFields)populateFields(l);
         return l;
     }
     static std::string text(const std::vector<Change>& changes){
@@ -99,9 +104,9 @@ class Service {
     void publishSnapshot(const std::string& revision,const std::string& activeRev,std::vector<Field> fields,
                          const NorthlightAppearancePresets::Catalog& presets,bool canSkipIntroduction=false){
         const bool needed=restartNeeded(fields);
-        auto s=std::make_shared<Snapshot>(Snapshot{revision,activeRev,std::move(fields),hdrProfile,presets.errors,
+        std::shared_ptr<const Snapshot> s=std::make_shared<Snapshot>(Snapshot{revision,activeRev,std::move(fields),hdrProfile,presets.errors,
             canSkipIntroduction,presets.find("Vibrant")!=nullptr,presets.find("Atmospheric")!=nullptr});
-        std::lock_guard<std::mutex> lock(mutex);latest=std::move(s);restart=needed;
+        std::lock_guard<std::mutex> lock(mutex);latest.swap(s);restart=needed;
     }
     // The snapshot (read-only view of the current files) is still delivered; saving stays blocked until the user resolves the leftovers.
     static std::string blocked(const std::string& cause){
@@ -120,16 +125,21 @@ class Service {
             auto l=load(false);auto config=configOf(l.docs,legacy,false,l.profile,directory);auto runtime=effective(l.runtime,config);
             publish(std::move(config),l.revision,std::move(runtime),false);s.message="Preview cleared";return s;}
         auto l=load(false);
-        auto cached=snapshot();
-        if(!cached||cached->revision!=l.revision||cached->hdrProfile!=l.profile)l=load();
-        const auto& fields=l.fields.empty()&&cached?cached->fields:l.fields;
+        const auto cached=snapshot();
+        const bool reuse=cached&&cached->revision==l.revision&&cached->hdrProfile==l.profile;
+        if(!reuse)populateFields(l);
+        const auto local=reuse?FieldIndex{}:indexFields(l.fields);
+        const auto& fields=reuse?cached->fields:l.fields;
+        const auto& index=reuse?cached->byId:local;
         std::vector<Change> live;
         for(const auto& change:job.draft){
-            const auto field=std::find_if(fields.begin(),fields.end(),[&](const Field& candidate){return candidate.id()==change.id;});
-            if(field!=fields.end()&&field->apply==ApplyMode::FrameBoundary&&field->available)live.push_back(change);
+            const auto found=index.find(change.id);
+            if(found==index.end())continue;
+            const auto& field=fields[found->second];
+            if(field.apply==ApplyMode::FrameBoundary&&field.available)live.push_back(change);
         }
-        auto next=applyChanges(l.docs,fields,text(live));
-        auto config=configOf(next,legacy,true,l.profile,directory);auto runtime=effective(l.runtime,config);
+        auto next=applyChanges(std::move(l.docs),fields,text(live),&index);
+        auto config=configOf(next,legacy,true,l.profile,directory,reuse?nullptr:&l.presets);auto runtime=effective(l.runtime,config);
         uint64_t seq;{std::lock_guard<std::mutex> lock(mutex);seq=++previewSeq;}
         publish(std::move(config),l.revision+"+preview"+std::to_string(seq),std::move(runtime),true);s.message="Preview applied";return s;
     }
@@ -200,7 +210,7 @@ class Service {
             std::optional<Commit> commit;std::optional<PresetSave> presetSave;std::optional<PresetDelete> presetDelete;
             std::optional<Preview> preview;
             bool profileChanged=false;
-            {std::unique_lock<std::mutex> lock(mutex);wake.wait(lock,[&]{return stopping||introductionJob||commitJob||presetSaveJob||presetDeleteJob||previewJob||snapshotJob||profileJob;});
+            {std::unique_lock<std::mutex> lock(mutex);wake.wait(lock,[&]{return stopping||introductionJob||commitJob||presetSaveJob||presetDeleteJob||previewJob||snapshotJob||profileJob||retired;});
              // The acknowledgement is independent of preview/commit serials.
              // Drain it on shutdown even if the player immediately closes the panel.
              if(introductionJob){
@@ -209,6 +219,13 @@ class Service {
                  continue;
              }
              if(stopping)return;
+             // Destruction of a regional snapshot can free hundreds of
+             // thousands of strings. Keep it outside the lock and job serials.
+             if(retired){
+                 auto previous=std::move(retired);
+                 lock.unlock();
+                 continue;
+             }
              if(commitJob){commit=std::move(commitJob);commitJob.reset();committing=true;}
              else if(presetSaveJob){presetSave=std::move(presetSaveJob);presetSaveJob.reset();committing=true;}
              else if(presetDeleteJob){presetDelete=std::move(presetDeleteJob);presetDeleteJob.reset();committing=true;}
@@ -273,6 +290,13 @@ public:
     // false while any job is queued or running; the overlay retries next frame.
     bool requestSnapshot(){std::lock_guard<std::mutex> lock(mutex);if(busy||snapshotJob||commitJob||presetSaveJob||presetDeleteJob||previewJob||profileJob)return false;snapshotJob=true;wake.notify_one();return true;}
     std::shared_ptr<const Snapshot> snapshot()const{std::lock_guard<std::mutex> lock(mutex);return latest;}
+    // At most one displaced snapshot is queued, even with multiple panels.
+    // If the slot is busy, the caller's reference drops after unlocking.
+    void retireSnapshot(std::shared_ptr<const Snapshot> previous){
+        if(!previous)return;
+        std::lock_guard<std::mutex> lock(mutex);
+        if(!retired){retired=std::move(previous);wake.notify_one();}
+    }
     // Live-only draft, no file writes. Coalesced: a newer draft replaces one that has not started. Only "F" fields take part.
     bool preview(std::vector<Change> draft){
         if(draft.size()>1024)return false;std::lock_guard<std::mutex> lock(mutex);previewJob=Preview{false,std::move(draft)};wake.notify_one();return true;

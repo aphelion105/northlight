@@ -44,7 +44,8 @@ struct ProbeTextures {
     // The single solve future reads these CPU banks. Only its consumer can
     // replace them, after pending.get() has joined the worker.
     void compare(Delta& delta,const std::string& map,const Layers& banks)const{
-        delta.compare(serial,uploadedMap,uploaded[0],&uploaded[1],map,banks[0],&banks[1]);
+        // This atlas has no local visibility texture.
+        delta.compare<false>(serial,uploadedMap,uploaded[0],&uploaded[1],map,banks[0],&banks[1]);
     }
 
     bool upload(ID3D11Device *d,const std::string &map,unsigned n,Layers banks,float seconds,const Delta& delta={}) {
@@ -74,22 +75,16 @@ struct ProbeTextures {
         // A run must stay within a physical row of one z slice. The delta
         // visits slots in ascending order, so all channels share the same runs.
         // Bound each plane to 16 boxes. Beyond that use the full layer.
-        constexpr unsigned MaxRuns=16;
-        struct Rows {unsigned count=0,width[MaxRuns]{};};
-        Rows rows[Levels];
+        NorthlightProbeUpload::PatchRows rows[Levels];
         size_t scratch=patch?0:banks[0].size();
         if(patch)for(unsigned level=0;level<Levels;++level){
-            auto& row=rows[level];
-            unsigned previous=0;
+            auto& runs=rows[level];
             for(unsigned slot:delta.slots[level]){
-                if(!row.count||slot!=previous+1||slot%n==0){
-                    if(++row.count>MaxRuns)break;
-                }
-                const unsigned width=++row.width[row.count-1];
+                runs.add(slot%n,slot/n);
+                if(runs.overflow()){scratch=banks[level].size();break;}
+                const unsigned width=runs.row[runs.count-1].width();
                 if(width>1&&width>scratch)scratch=width;
-                previous=slot;
             }
-            if(row.count>MaxRuns)scratch=banks[level].size();
         }
         // All six moment rows, or the largest complete layer on overflow.
         std::vector<Texel> pixels(scratch*6);
@@ -117,13 +112,13 @@ struct ProbeTextures {
                 auto* texture=reuse?textures[i].Get():fresh[i].Get();
                 const auto size=sizeFor(i);
                 const unsigned height=size.height/Levels;
-                const unsigned planes=i==3?6:i==Channels?3:1;
-                if(patch&&rows[level].count<=MaxRuns){
+                const unsigned planes=NorthlightProbeUpload::planes(i);
+                if(patch&&!rows[level].overflow()){
                     // Layer::patch emits all planes of a slot before the next
                     // slot. Consume each temporary value before it expires.
                     unsigned run=0,offset=0,plane=0;
                     layer.patch(i,level,n,seconds,delta,[&](unsigned x,unsigned y,const float* value){
-                        const unsigned width=rows[level].width[run];
+                        const unsigned width=rows[level].row[run].width();
                         if(width==1)update(texture,{x,y,0,x+1,y+1,1},value,sizeof(Texel));
                         else{
                             Texel* row=pixels.data()+plane*width;

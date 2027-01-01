@@ -564,6 +564,8 @@ float4 aoBlurCoverage(float2 uv,bool water){
 float4 AOBlur(float2 uv:TEXCOORD0):COLOR0{return aoBlurCoverage(uv,true);}
 float4 AOBlurNoWater(float2 uv:TEXCOORD0):COLOR0{return aoBlurCoverage(uv,false);}
 
+float4 finishContact(float2 uv, float4 original, float3 p, float4 ambient);
+
 float4 Composite(float2 uv : TEXCOORD0) : COLOR0
 {
     float4 original = tex2Dlod(Scene, float4(uv, 0, 0));
@@ -614,7 +616,19 @@ float4 Composite(float2 uv : TEXCOORD0) : COLOR0
     ambient = sumWeight > 0.00001 ? ambient / max(sumWeight, 0.00001)
                                  : float4(0, 0, 0, 1);
     }
+    return finishContact(uv, original, p, ambient);
+}
 
+// No ambient producer, or the depth view. Keep the same glow, fog,
+// encoded colour, effect coverage and alpha without reading an AO texture.
+float4 CompositeNeutral(float2 uv : TEXCOORD0) : COLOR0
+{
+    float4 original = tex2Dlod(Scene, float4(uv, 0, 0));
+    return finishContact(uv, original, Position(uv, ReadDepth(uv)), float4(0, 0, 0, 1));
+}
+
+float4 finishContact(float2 uv, float4 original, float3 p, float4 ambient)
+{
     if (Options.z > 1.5)
     {
         float viewDepth = saturate(log2(1.0 + p.z) / log2(1.0 + ImageAndClip.w));

@@ -15,6 +15,8 @@ struct NorthlightDeviceEffectTargets {
     IDirect3DSurface9 *aoSurface = nullptr, *aoRawSurface = nullptr;
     IDirect3DPixelShader9 *aoPS = nullptr, *aoBlurPS = nullptr, *aoBlurNoWaterPS = nullptr, *aoContactBloomPS = nullptr, *aoOnlyPS = nullptr, *contactBloomPS = nullptr, *compositePS = nullptr;
     bool aoBlurNoWaterRefused=false;
+    IDirect3DPixelShader9* compositeNeutralPS=nullptr;
+    bool compositeNeutralRefused=false;
     UINT width = 0, height = 0;
     D3DFORMAT sceneFormat = D3DFMT_UNKNOWN, depthSnapshotFormat = D3DFMT_UNKNOWN;
     bool df24Refused = false; // the device refused a DF24 depth snapshot: INTZ for the session

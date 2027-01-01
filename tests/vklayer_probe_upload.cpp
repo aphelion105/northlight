@@ -26,6 +26,9 @@ struct Device {
     GI probeGi;
     VkDevice handle{};
     std::vector<std::vector<uint8_t>> buffers;
+    std::vector<std::vector<uint8_t>> mirror;
+    unsigned regions=0;
+    size_t bytes=0;
     std::set<VkBuffer> liveBuffers;
     std::set<VkEvent> liveEvents;
     VkEvent next=0,signaled=0;
@@ -50,12 +53,30 @@ struct Device {
     void CmdPipelineBarrier(VkCommandBuffer,VkPipelineStageFlags,VkPipelineStageFlags,VkDependencyFlags,
                             uint32_t,const VkMemoryBarrier*,uint32_t,const VkBufferMemoryBarrier*,
                             uint32_t,const VkImageMemoryBarrier*){}
-    void CmdCopyBufferToImage(VkCommandBuffer,VkBuffer src,VkImage,VkImageLayout,uint32_t,const VkBufferImageCopy*){
+    void CmdCopyBufferToImage(VkCommandBuffer,VkBuffer src,VkImage,VkImageLayout,uint32_t count,const VkBufferImageCopy* copiesIn){
         ++copies;
         if(denyAfterCopy)failAlloc=true;
         const auto& a=probeGi.atlas;
         if(src==a.channel[0].staging)std::memcpy(&red,a.channel[0].mapped,sizeof red);
         if(src==a.channel[1].staging)std::memcpy(&green,a.channel[1].mapped,sizeof green);
+        if(mirror.empty())return;
+        const unsigned stride=src==a.local.staging||src==a.detail.staging?8:16;
+        const auto& source=buffers.at(src-1);
+        auto& target=mirror.at(src-1);
+        for(unsigned i=0;i<count;++i){
+            const auto& copy=copiesIn[i];
+            const auto& extent=copy.imageExtent;
+            const size_t pitch=copy.bufferRowLength*stride,width=extent.width*stride;
+            const size_t start=size_t(copy.imageOffset.y)*pitch+copy.imageOffset.x*stride;
+            assert(copy.imageOffset.x>=0&&copy.imageOffset.y>=0&&copy.imageOffset.x+extent.width<=copy.bufferRowLength);
+            assert(extent.width&&extent.height&&extent.depth==1&&copy.bufferOffset==start);
+            for(unsigned row=0;row<extent.height;++row){
+                const size_t offset=start+row*pitch;
+                assert(offset+width<=target.size());
+                std::memcpy(target.data()+offset,source.data()+offset,width);
+            }
+            ++regions;bytes+=width*extent.height;
+        }
     }
 };
 bool probeGiImage(Device* dev,GI::Image& image,uint32_t width,uint32_t height,VkFormat format,uint32_t stride){
@@ -293,6 +314,74 @@ int main(){
     assert(atlas.detailWindow==volume->window(now)&&!std::memcmp(atlas.detail.mapped,volume->pixels.data(),DetailProbeVolume::Bytes));
     dev.signaled=dev.next;
     assert(upload(detailed,11)&&!pack.inFlight);
+
+    // An isolated visibility change must reach the texture even without a
+    // coarse bank. Both insertion and removal leave the radiance untouched.
+    const auto visible=std::make_shared<GI::Snapshot>(*detailed);
+    auto tile=std::make_shared<ProbeLocalVisibility>();
+    tile->planes[0][0]=0x3c00;
+    visible->atlas[0].probe.localVisibility=tile;
+    const auto visibility=[&](const auto& from,const auto& to,uint64_t serial,uint16_t expected){
+        to->delta.compare(serial-1,from->map,from->atlas,nullptr,to->map,to->atlas,nullptr);
+        assert(to->delta.empty()&&to->delta.sparseVisibility(to->atlas.size()));
+        const auto before=dev.copies;
+        assert(upload(to,serial)&&pack.inFlight);
+        finish();
+        assert(upload(to,serial)&&dev.copies==before+1);
+        ProbeLocalVisibility::Texel first{};
+        std::memcpy(first.data(),atlas.local.mapped,sizeof first);
+        assert(first[0]==expected);
+        dev.signaled=dev.next;
+        assert(upload(to,serial)&&!pack.inFlight);
+    };
+    visibility(detailed,visible,12,0x3c00);
+    const auto removed=std::make_shared<GI::Snapshot>(*detailed);
+    visibility(visible,removed,13,0);
+    // Apply the actual image copies to independent storage, including all
+    // six moment planes, the three history planes and the visibility tiles.
+    dev.mirror=dev.buffers;
+    const auto scattered=std::make_shared<GI::Snapshot>(*removed);
+    const auto last=unsigned(scattered->atlas.size()-1);
+    for(unsigned i:{1u,2u,last}){
+        auto& e=scattered->atlas[i];
+        e.occupied=e.probe.valid=true;
+        e.probe.sh[0]=GI::V{float(i),2,3};
+        e.probe.localVisibility=tile;
+    }
+    const auto transfer=[&](const auto& from,const auto& to,uint64_t serial){
+        to->delta.compare(serial-1,from->map,from->atlas,from->coarse.get(),to->map,to->atlas,to->coarse.get());
+        dev.bytes=dev.regions=0;
+        const auto copies=dev.copies;
+        assert(upload(to,serial)&&pack.inFlight);
+        finish();
+        dev.denyAfterCopy=true;
+        assert(upload(to,serial));
+        failAlloc=false;dev.denyAfterCopy=false;
+        const bool full=!to->delta.matches(serial-1);
+        assert(dev.copies==copies+GI::Channels+2+full&&dev.mirror==dev.buffers);
+        dev.signaled=dev.next;
+        assert(upload(to,serial)&&!pack.inFlight);
+    };
+    transfer(removed,scattered,14);
+    std::fprintf(stderr,"Three probes, %u regions, %zu bytes\n",dev.regions,dev.bytes);
+    constexpr size_t tileBytes=ProbeLocalVisibility::Side*ProbeLocalVisibility::Side*8;
+    assert(dev.bytes==3*(13*16+tileBytes)&&dev.regions==2*(13+1));
+    // More than 16 separate moment rows must still update every changed texel.
+    const auto spread=std::make_shared<GI::Snapshot>(*scattered);
+    for(unsigned i=0;i<16;++i)spread->atlas[4*i]=scattered->atlas[2];
+    transfer(scattered,spread,15);
+    assert(dev.regions<=16*(GI::Channels+2));
+    const auto coarse=std::make_shared<GI::Snapshot>(*spread);
+    coarse->coarse=std::make_shared<GI::Atlas>(coarse->atlas.size());
+    transfer(spread,coarse,16);
+    assert(!coarse->delta.matches(15)&&dev.regions==GI::Channels+3);
+    const auto both=std::make_shared<GI::Snapshot>(*coarse);
+    auto other=std::make_shared<GI::Atlas>(*coarse->coarse);
+    (*other)[last]=spread->atlas[1];
+    both->coarse=other;
+    both->atlas[0]={};
+    transfer(coarse,both,17);
+    assert(dev.bytes==2*(13*16+tileBytes)&&dev.regions==2*(13+1));
     probeGiFree(&dev);
     assert(dev.liveBuffers.empty()&&dev.liveEvents.empty());
     std::puts("PASS asynchronous Vulkan probe atlas publication");

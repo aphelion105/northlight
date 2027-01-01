@@ -2,6 +2,7 @@
 #include "../water/water_mirror_geometry.h"
 #include "../shadows/shadow_cascades.h"
 #include "static_sun_rejection.h"
+#include "static_sun_pages.h"
 #include "vklayer_logic.h"
 #include <algorithm>
 #include <array>
@@ -63,6 +64,7 @@ struct Arena {
     bool overBudget=false,reuseBase=false;
     CubeOffsets cubeOffsets{};
     std::vector<NorthlightGI::WorldPlacementCoverage> placedModels;   // lamp crops only: the M2 models in it
+    std::shared_ptr<const NorthlightShadowBounds::DirectionalPages> sunPages;
 };
 
 struct DeviceArena {
@@ -79,6 +81,7 @@ struct DeviceArena {
     uint32_t faceCount=0;
     CubeOffsets cubeOffsets{};
     std::vector<NorthlightGI::WorldPlacementCoverage> placedModels;
+    std::shared_ptr<const NorthlightShadowBounds::DirectionalPages> sunPages;
 
     ~DeviceArena(){
         if(pool)destroyPool(device,pool,nullptr);

@@ -2,6 +2,10 @@
 
 **2026-12-29 · Review plan 02 of 31** · [Scope, priorities and measurement protocol](northlight-performance-review-20261229.md)
 
+**[1 January 2027](northlight-performance-review-20261229.md#eighth-implementation-pass-on-rendering-and-streaming) · Implemented.** The stock Vulkan layer now stores common vertex bindings, viewports and scissors inside each replay command. Larger payloads retain the owned fallback.
+
+**Open.** Check overlapping worlds, camera cuts and the cost of the remaining state replay.
+
 Stock x64 Vulkan. Preserve one complete world injection across inline and secondary rendering, including sparse views, UI-only tails and the early spell split.
 
 > Before fixing a suspected defect, reproduce it in a failing test. Measure the baseline before optimizing.

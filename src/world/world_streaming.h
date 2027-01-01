@@ -1,5 +1,6 @@
 #pragma once
 #include "world_mesh_plan.h"
+#include "scene_coverage.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -9,10 +10,9 @@ namespace NorthlightWorldStreaming {
 // Start the next bounded build while the current 96-unit coverage still has
 // 64 units of travel left. Coverage and GI solve radii are not enlarged.
 inline constexpr float GeometryRefreshDistance=32.f;
-inline constexpr float GeometryCoverageDistance=96.f;
+inline constexpr float GeometryCoverageDistance=NorthlightSceneCoverage::BuildDistance;
 inline bool within(NorthlightGI::Vec3 center,NorthlightGI::Vec3 camera,double radius){
-    const double x=double(center.x)-camera.x,y=double(center.y)-camera.y,z=double(center.z)-camera.z;
-    return std::isfinite(x)&&std::isfinite(y)&&std::isfinite(z)&&x*x+y*y+z*z<=radius*radius;
+    return NorthlightSceneCoverage::within(center,camera,radius);
 }
 inline bool needsGeometry(const std::string& map,NorthlightGI::Vec3 center,
                           const std::string& currentMap,NorthlightGI::Vec3 camera){

@@ -104,9 +104,18 @@ bool rasterStaticSun(Device* dev,VkCommandBuffer cb,HostFrame& frame,const Devic
     HostPass pass;
     pass.name=name;pass.code=static_sun_map_frag_spv;pass.bytes=sizeof static_sun_map_frag_spv;
     pass.vertexCode=static_sun_map_vert_spv;pass.vertexBytes=sizeof static_sun_map_vert_spv;
-    pass.vertexCount=casters.faceCount*3;pass.target=&target;pass.clearTarget=!keep;pass.loadTarget=keep;   // keep: add to the map an earlier arena drew
+    auto* pages=casters.sunPages.get();
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+    if(getenv("NORTHLIGHT_TEST_FULL_SUN"))pages=nullptr;
+#endif
+    const nlvk::SunPageDraw draw(rows,casters.faceCount,pages);
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+    if(pages)logf("STATICSUN pages total=%u submitted=%u",casters.faceCount,draw.faces);
+#endif
+    // Still clear (or load the previous arena) when all pages were rejected.
+    pass.vertexCount=draw.faces*3;pass.target=&target;pass.clearTarget=!keep;pass.loadTarget=keep;
     pass.extraLayout=dev->host.staticMirror.pipelineLayout;pass.extraSet=casters.set;
-    pass.rows=rows;pass.rowCount=std::size(rows);
+    pass.rows=draw.rows;pass.rowCount=draw.rowCount;
     pass.blend={VK_TRUE,VK_BLEND_FACTOR_ONE,VK_BLEND_FACTOR_ONE,VK_BLEND_OP_MAX,
                 VK_BLEND_FACTOR_ONE,VK_BLEND_FACTOR_ONE,VK_BLEND_OP_MAX,VK_COLOR_COMPONENT_R_BIT};
     return hostDraw(dev,cb,frame,pass,nlvk::Family::Shadows);

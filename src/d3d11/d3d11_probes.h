@@ -5,6 +5,7 @@
 #include "d3d11_probe_atlas.h"
 #include "d3d11_probe_lights.h"
 #include "scene_source_cache.h"
+#include "scene_coverage.h"
 #include "world_dynamic_probes.h"
 #include "quality_settings.h"
 #include "../world/receiver_light_bank.h"
@@ -141,7 +142,8 @@ private:
         }
         NorthlightJobs::GeometrySahScope lanes(budget.geometryBuildLanes);
         if (!cache.build(tiles,NorthlightFiles::pathUtf8(root/"models"),r.map,lo,hi,next,error,
-                        [this](uint64_t){return !stop.load();},fast,provider,revision)) return false;
+            [this](uint64_t){return !stop.load();},fast,provider,revision,false,nullptr,{},
+            [this]{return !stop.load();}) || stop.load()) return false;
         // A throw while replacing the worker's lights or BVH must not leave
         // the prior world's cache hit eligible for a partially replaced scene.
         currentGeometryBuild={};
@@ -264,8 +266,14 @@ public:
         r.aurora=std::move(aurora);
         ULONGLONG now=GetTickCount64();
         const float seconds=secondsAt(now);
-        // A return to A after visiting B cannot revive A's unfinished solve.
-        if (pending.valid() && submitted.map!=map) obsolete=true;
+        // Stop the one in-flight job until it has joined. A return to A after
+        // visiting B cannot revive a partially loaded or solved A. Lighting,
+        // poses and small camera retargets still let a useful crop finish.
+        if (pending.valid() && !obsolete && (submitted.map!=map ||
+            (!submitted.captured && !NorthlightSceneCoverage::within(submitted.eye,r.eye)))) {
+            obsolete=true;
+            stop=true;
+        }
         if (pending.valid() && pending.wait_for(std::chrono::seconds(0))==std::future_status::ready) {
             bool failed=false;
             try {
@@ -300,6 +308,7 @@ public:
                 Request base;
                 if (rebuild) { base=r; base.moving.reset(); }
                 r.points=points;
+                stop=false;
                 pending=std::async(std::launch::async,&Probes::solve,this,r,rebuild);
                 submitted=std::move(r); obsolete=false; retry={};
                 if (rebuild) staticRequest=std::move(base);

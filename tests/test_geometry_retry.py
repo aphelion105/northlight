@@ -14,11 +14,15 @@ import northlight_paths as fp
 p=argparse.ArgumentParser();p.add_argument('--log',type=Path);args=p.parse_args()
 out=fp.output_dir()/'geometry-retry';out.mkdir(parents=True,exist_ok=False)
 header=fp.src('world_build_pipeline.inl');source=Path(__file__).with_suffix('.cpp')
-text=header.read_text();begin=text.index('            NorthlightGeometryMemory::GeometryClaim regionClaim;');end=text.index('            // Issue #40:',begin);body=text[begin:end]
-current='return stopping||builderExit||!request.enabled||!NorthlightWorldStreaming::applicable(r.map,r.geometryCenter,request.map,request.camera);'
+text=header.read_text()
+predicate=text.index('            const auto applicableLocked=')
+begin=text.index('            NorthlightGeometryMemory::GeometryClaim regionClaim;',predicate)
+end=text.index('            // Issue #40:',begin)
+body=text[predicate:text.index('};',predicate)+2]+'\n'+text[begin:end]
+current='return !applicableLocked();'
 old='return stopping||builderExit||!request.enabled||request.id!=r.id;'
 assert body.count(current)==1
-inputs=[header,source,Path(__file__),fp.src('world_streaming.h'),fp.src('geometry_memory.h')]
+inputs=[header,source,Path(__file__),fp.src('world_streaming.h'),fp.src('scene_coverage.h'),fp.src('geometry_memory.h')]
 sha=lambda path:hashlib.sha256(path.read_bytes()).hexdigest()
 before={str(path):sha(path) for path in inputs}
 replay=[]

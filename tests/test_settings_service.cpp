@@ -83,6 +83,29 @@ static void lightLimits(){
 int main(int argc,char** argv){
     lightLimits();
     {
+        // Reusing a formatted column cannot merge close values, the sign
+        // of zero, or a curve with different handles at the same stop.
+        NorthlightCelestialProfiles::Profile p;
+        std::vector<std::string> keys=AppearanceKeys;
+        for(const auto* name:CelestialMaterialKeys)keys.emplace_back(name);
+        for(const auto* body:{"sun_","moon_"})for(const auto* name:CelestialNames)keys.emplace_back(std::string(body)+name);
+        for(const auto& key:keys){
+            ProfileColumn column(key);
+            unsigned n=0;float lo=0,hi=0;
+            auto* values=NorthlightCelestialProfiles::keyTarget(p,key,n,lo,hi);
+            assert(values&&n>0);
+            const auto saved=p;
+            if(n==NorthlightTone::CurveWords)values[0]=1;
+            for(float value:{0.f,-0.f,.0010001f,.0010002f,1.f}){
+                values[n==NorthlightTone::CurveWords?3:n-1]=value;
+                const auto expected=profileValue(p,key);
+                assert(column.value(p)==expected&&column.value(p)==expected);
+            }
+            p=saved;
+            assert(column.value(p)==profileValue(p,key));
+        }
+    }
+    {
         Field field;
         field.section="Quality";
         field.key="Weather";
@@ -490,6 +513,36 @@ int main(int argc,char** argv){
         service.acknowledge(*update);
         assert(service.puddles().strength==0);
     }
+    // Slow snapshot destruction must leave status polling and job submission
+    // available. Only a single extra panel snapshot may wait behind it.
+    {
+        const auto path=root/"retire-panel";
+        std::filesystem::create_directories(path);
+        std::promise<std::thread::id> thread;
+        std::promise<void> release;
+        auto started=thread.get_future();
+        auto resume=release.get_future();
+        Service service(path);
+        const auto before=service.status();
+        service.retireSnapshot(std::shared_ptr<const Snapshot>(new Snapshot{},[&](const Snapshot* old){
+            thread.set_value(std::this_thread::get_id());
+            resume.wait();
+            delete old;
+        }));
+        assert(started.wait_for(std::chrono::seconds(5))==std::future_status::ready);
+        assert(started.get()!=std::this_thread::get_id());
+        auto first=std::make_shared<Snapshot>(),second=std::make_shared<Snapshot>();
+        std::weak_ptr<const Snapshot> queued=first,dropped=second;
+        service.retireSnapshot(std::move(first));
+        service.retireSnapshot(std::move(second));
+        assert(!queued.expired()&&dropped.expired());
+        assert(service.status().serial==before.serial&&service.status().state==before.state);
+        assert(service.requestSnapshot());
+        release.set_value();
+        for(unsigned i=0;i<1500&&service.status().state==Status::State::Busy;++i)
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        assert(service.snapshot()&&queued.expired()&&service.status().serial==before.serial+1);
+    }
     // The source-linked Vulkan renderer owns Tideglass without water-core.dll.
     {
         auto path=root/"hidden-filter";
@@ -503,6 +556,47 @@ int main(int argc,char** argv){
         bool hasPreset=false;
         for(const auto& f:snap->fields){assert(f.key!="Effects");hasPreset|=f.key=="Preset";}
         assert(hasPreset);
+        assert(snap->byId.size()==snap->fields.size());
+        NorthlightSettingsDraft::Draft draft;
+        draft.bind(&snap->fields,&snap->byId);
+        for(const auto& f:snap->fields)assert(draft.lookup(f.id())==&f);
+        assert(!draft.quality("Effects"));
+        draft.set(*draft.quality("Weather"),"0");
+        // A subsequent snapshot can hide even the last field. Do not retain
+        // its edits or consult an earlier index after rebinding.
+        const std::vector<Field> empty;
+        const auto none=indexFields(empty);
+        draft.bind(&empty,&none);
+        assert(!draft.size()&&!draft.quality("Weather"));
+        draft.bind(&snap->fields);
+        assert(draft.quality("Weather"));
+        draft.bind(nullptr);
+        assert(!draft.quality("Weather"));
+    }
+    {
+        const auto path=root/"preview-external";
+        std::filesystem::create_directories(path);
+        const auto file=path/"northlight-quality.ini";
+        writeImage(file,"[Quality]\nPreset=Quality\nWeather=1\n");
+        std::atomic<bool> hidden{false};
+        Service service(path,false,[&](Field& f){f.hidden=hidden.load();return !f.hidden;});
+        auto idle=[&]{
+            for(unsigned i=0;i<1500&&service.status().state==Status::State::Busy;++i)
+                std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            assert(service.status().state==Status::State::Idle);
+        };
+        assert(service.requestSnapshot());idle();
+        const auto snap=service.snapshot();
+        assert(snap&&snap->byId.count("Q\tQuality\tWeather"));
+        assert(service.preview({{"Q\tQuality\tWeather","0"}}));idle();
+        const auto first=service.after("");
+        assert(first&&first->preview&&!first->runtime->quality.weather);
+        hidden=true;
+        writeImage(file,"[Quality]\nPreset=Quality\nWeather=1\nWorldFog=0\n");
+        assert(service.preview({{"Q\tQuality\tWeather","0"}}));idle();
+        const auto second=service.after(first->revision);
+        assert(second&&second->preview&&second->runtime->quality.weather&&!second->runtime->quality.worldFog);
+        assert(second->revision.rfind(snap->revision+"+preview",0)!=0);
     }
     {
         auto path=root/"embedded-water";

@@ -2,6 +2,10 @@
 
 **2026-12-29 · Review plan 03 of 31** · [Scope, priorities and measurement protocol](northlight-performance-review-20261229.md)
 
+**[1 January 2027](northlight-performance-review-20261229.md#eighth-implementation-pass-on-rendering-and-streaming) · Implemented.** A shared write policy defers unused light and fog history allocations on D3D11 and Vulkan. D3D9 retains both slots for direct reads and scratch use.
+
+**Open.** Trace memory peaks and retirement with several frames in flight.
+
 Stock Vulkan effect host and shared temporal consumers. Separate resource allocation, command recording, successful submission and execution. Compare D3D9 and D3D11 by output and reset semantics.
 
 > Before fixing a suspected defect, reproduce it in a failing test. Measure the baseline before optimizing.

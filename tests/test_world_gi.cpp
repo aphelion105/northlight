@@ -323,6 +323,34 @@ static void testInstances(){
     for(const auto& t:loaded.triangles){const auto& m=loaded.materials[t.material];terrainTriangles+=m.terrain;wmoTriangles+=m.wmo;m2Triangles+=!m.terrain&&!m.wmo;assert(!(m.terrain&&m.wmo));}
     assert(wmoTriangles==2&&terrainTriangles==2&&m2Triangles==2);
     assert(loaded.completePlacements.size()==2); // terrain ownership uses existing chunk policy
+    // Cross two block boundaries with colliding low UID words and a short
+    // final block. A bad record is rejected even when no categories are wanted.
+    auto writeBatch=[&](unsigned bad){
+        FILE* f=std::fopen(tile.c_str(),"wb");assert(f);
+        std::fwrite("FGS3",1,4,f);u32(f,3);u32(f,65);
+        for(unsigned i=0;i<65;++i){
+            uint8_t hash[32]={};std::fwrite(hash,1,32,f);
+            u32(f,i%32);u32(f,0x80000000u+i/32);u32(f,i==64&&bad==1?4:1);
+            vec(f,{8,19,30});vec(f,{12,21,30});
+            for(unsigned k=0;k<9;++k){
+                if(i==32&&k==7&&bad==2)u32(f,0x7fc00000);
+                else f32(f,k%4==0?1.f:0.f);
+            }
+            f32(f,10);f32(f,20);if(i==31&&bad==3)u32(f,0x7f800000);else f32(f,30);
+        }
+        std::fclose(f);
+    };
+    writeBatch(0);
+    assert(loadInstancedScenes({tile,tile},root.string(),{7,18,29},{13,22,31},loaded,error));
+    assert(loaded.completePlacements.size()==65&&loaded.triangles.size()==130);
+    for(unsigned i=0;i<65;++i)
+        assert(loaded.completePlacements[i].uid==((uint64_t(0x80000000u+i/32)<<32)|(i%32)));
+    for(unsigned bad:{1u,2u,3u}){
+        writeBatch(bad);
+        assert(!loadInstancedScenes({tile},root.string(),{7,18,29},{13,22,31},loaded,error,0));
+        assert(error==(bad==1?"Invalid FGS3 instance header":bad==2?"Invalid FGS3 transform":"Invalid FGS3 instance bounds"));
+        assert(loaded.completePlacements.size()==65&&loaded.triangles.size()==130);
+    }
     WorldScene partial=s;quad(partial,{20,20,0},{21,20,0},{21,21,0},{20,21,0},0);writeScene(model.c_str(),partial);
     writeTile(false);assert(loadInstancedScenes({tile},root.string(),{7,18,29},{13,22,31},loaded,error));
     assert(loaded.triangles.size()==2&&loaded.completePlacements.empty()); // inaccurate descriptor cannot prove a cropped model complete

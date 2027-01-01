@@ -157,11 +157,7 @@ public:
         // A missing distant bank is already empty on a matching base. Only
         // materialize it if the full packer or the visibility mirror needs it.
         const bool checkVisibility=!patch||delta->visibility;
-        const std::vector<unsigned>* visibilitySlots=nullptr;
-#if defined(_WIN32) && !defined(_WIN64)
-        if(patch&&delta->visibility&&!delta->visibilitySlots.empty()&&delta->visibilitySlots.size()<=fine.size()/4)
-            visibilitySlots=&delta->visibilitySlots;
-#endif
+        const auto* visibilitySlots=patch?delta->sparseVisibility(fine.size()):nullptr;
         const Atlas empty(coarseBank||!checkVisibility||visibilitySlots?0:fine.size());
         const auto& coarse=coarseBank?*coarseBank:empty;
         if(checkVisibility&&!uploadVisibility(n,fine,coarse,visibilitySlots,check,countBytes?&work.channelBytes[6]:nullptr))return false;

@@ -2,6 +2,10 @@
 
 **2026-12-29 · Review plan 08 of 31** · [Scope, priorities and measurement protocol](northlight-performance-review-20261229.md)
 
+**[1 January 2027](northlight-performance-review-20261229.md#eighth-implementation-pass-on-rendering-and-streaming) · Partial.** The linked Vulkan integration uses the shared wide bloom and compact lens data. Its submission policy is unchanged.
+
+**Open.** Trace worker submission, presentation and frame ownership in the linked client.
+
 Source-linked x64 Vulkan client. References point into the tracked integration patch, including added lines. Keep this route independent of the loader layer. Use linked D3D9Ex only to check shared client scheduling.
 
 > Before fixing a suspected defect, reproduce it in a failing test. Measure the baseline before optimizing.

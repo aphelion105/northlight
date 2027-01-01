@@ -48,6 +48,7 @@
 #include "vulkan_hdr_status.h"
 #include "settings_overlay.h"
 #include "shader_warmup_overlay.h"
+#include "shader_warmup_batch.h"
 #include "vulkan_panel_session.h"
 #include "build_identity.h"
 #ifdef NORTHLIGHT_NATIVE_GX
@@ -4102,14 +4103,8 @@ private:
     // Does a pixel sampler hold the texture `key`? Exact: the state cache's known stages are compared in place (owner-thread read, like spellRenderState; no guard, no call per
     // stage), and a stage it does not know is asked of the device as before.
     bool spellSamples(void* key){
-        unsigned unknown=0xFFFFu;
-        if(mirrorState.active()){
-            unknown=0;
-            for(unsigned stage=0;stage<DeviceMirror::Textures&&stage<16;++stage){
-                if(mirrorState.textureKnown[stage]){if(static_cast<void*>(mirrorState.textures[stage])==key)return true;}
-                else unknown|=1u<<stage;
-            }
-        }
+        unsigned unknown;
+        if(mirrorState.heldTextureStages(key,unknown))return true;
         for(DWORD stage=0;unknown>>stage;++stage){
             if(!(unknown>>stage&1))continue;
             IDirect3DBaseTexture9* t=nullptr;
@@ -4934,6 +4929,9 @@ public:
 #ifndef NORTHLIGHT_REPLAY_STAND
         nativeCaptureDiagnostic=NorthlightNativeCapture::Session::requested();
 #endif
+#ifdef NORTHLIGHT_EXTERNAL_ASSETS
+        for(const auto& shader:NorthlightAssets::Shaders)ext->trackShader(NorthlightAssets::data+shader.offset,shader.vertex);
+#endif
         mirrorState.gate.ownerTid=MirrorGuard::threadId(); /* 0.3.180 (D0): the CreateDevice caller */
 #if defined(_WIN32) && !defined(_WIN64)
         if(NorthlightBackend::isPackagedDxvk(selectedBackend))legacyTarget.configure(p,d);
@@ -5196,6 +5194,7 @@ public:
         world->setNativeSamplerStateSource(static_cast<IDirect3DDevice9*>(ext),[](void* context,DWORD stage,unsigned mask,DWORD* out){return static_cast<ExtensionDevice*>(static_cast<IDirect3DDevice9*>(context))->knownSamplerStates(stage,mask,out);});
         world->setConstantEpochSource({&mirrorState.constantEpoch,&mirrorState}); /* 0.3.180 (C1): read in place under the draw's gate */
         char skyRoot[MAX_PATH*3];WideCharToMultiByte(CP_UTF8,0,rootPath,-1,skyRoot,sizeof skyRoot,nullptr,nullptr);celestialDiscs=std::make_unique<NorthlightCelestialDiscRenderer>(ext,std::string(skyRoot)+"world-cache/celestial");celestialDiscs->setTerrainSource([this]{return world->celestialTerrainGeneration();},[this](unsigned body,const float* matrix,const auto& begin){return world->drawCelestialTerrain(body,matrix,begin);},[this](unsigned body){world->noteCelestialTerrainReuse(body);});celestialDiscs->setIdentityMap([this](std::uintptr_t exposed){return mirrorResources.rawOf(exposed,!mirrorState.enabled);});celestialDiscs->setHdrSkyCapture([this]()->IDirect3DSurface9*{return hdrSkyDraw()?hdrSkyTarget():nullptr;});shadowBlobs=std::make_unique<NorthlightShadowBlobFilter>(ext,world->blobShadowStrength());shadowBlobs->setTexturePeek([](void* e,DWORD stage,IDirect3DBaseTexture9*& out){return static_cast<ExtensionDevice*>(e)->peekTexture(stage,out);},ext); /* 0.3.196 (task 12): borrowed stage-0 identity */water=std::make_unique<NorthlightWaterRenderer>(ext);water->setDistanceBackend(native||presentation.dxvk,!presentation.dxvk); logf("D3D9 device wrapped. Ctrl+Shift+F4 UI capture; F7 fog; F8 GI; F9 shadows; F10 all effects; F12 world debug (shadows/GI/volume/normals/SSAO, all with Ctrl+Shift); Ctrl+Alt+Shift+F12 GPU capture; Ctrl+Shift+F11 settings. Components start ON; GI cache stays warm.");
+        water->setTextureSource(mirrorState);
         if(native)world->setNativeShadowBufferReuse();
         if(sizeof(void*)==4&&native&&!useWineVirtualMemoryBias()){
             world->setNativeCompositeDistance();
@@ -5564,22 +5563,20 @@ public:
     }
     void advanceShaderWarmup(){
 #ifdef NORTHLIGHT_EXTERNAL_ASSETS
-        const auto now=GetTickCount64();
         if(!shaderWarmupStarted){
-            shaderWarmupStarted=now; // Give the loading card one Present before submitting work.
+            shaderWarmupStarted=GetTickCount64(); // Give the loading card one Present before submitting work.
             return;
         }
-        const auto deadline=now+3;
-        do{
-            const auto& shader=NorthlightAssets::Shaders[shaderWarmupCompleted];
+        NorthlightShaderWarmup::advance(shaderWarmupCompleted,ShaderObjectCount,[&](unsigned index){
+            const auto& shader=NorthlightAssets::Shaders[index];
             const HRESULT hr=ext->warmShader(reinterpret_cast<const DWORD*>(NorthlightAssets::data+shader.offset),shader.vertex);
-            if(hr==D3DERR_DEVICELOST)return;
-            ++shaderWarmupCompleted;
+            if(hr==D3DERR_DEVICELOST)return false;
             if(FAILED(hr)){
                 ++shaderWarmupFailed;
                 logf("SHADER_WARMUP create failed shader=%s status=0x%08lx",shader.name,(unsigned long)hr);
             }
-        }while(shaderWarmupCompleted<ShaderObjectCount&&GetTickCount64()<deadline);
+            return true;
+        });
         if(shaderWarmupCompleted==ShaderObjectCount){
             shaderWarmupEnabled=false;
             shaderWarmupFinished=GetTickCount64();

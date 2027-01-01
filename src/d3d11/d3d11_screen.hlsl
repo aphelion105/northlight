@@ -42,8 +42,16 @@ struct LensVertex {
 struct LensOutput {
     LensVertex particle; float4 position:SV_Position;
 };
-LensOutput LensVS(LensVertex vertex) {
-    LensOutput v; v.position=float4(vertex.uv*float2(2,-2)+float2(-1,1),0,1); v.particle=vertex; return v;
+// One strip per particle. Keep CPU corner arithmetic identical to D3D9
+// and load the material once per instance in the input assembler.
+LensOutput LensVS(float4 a:TEXCOORD0,float4 b:TEXCOORD1,float4 c:TEXCOORD2,float4 d:TEXCOORD3,
+                  float4 flow:TEXCOORD4,float4 state:TEXCOORD5,uint id:SV_VertexID) {
+    float4 corner=id<2?(id==0?a:b):(id==2?c:d);
+    LensOutput v;
+    v.position=float4(corner.xy*float2(2,-2)+float2(-1,1),0,1);
+    v.particle.uv=corner.xy; v.particle.delta=corner.zw;
+    v.particle.flow=flow; v.particle.state=state;
+    return v;
 }
 Texture2DMS<float> LiquidCoverage : register(t3);
 Texture2DMS<float> OpaqueCoverage : register(t4);

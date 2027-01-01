@@ -2,6 +2,10 @@
 
 **2026-12-29 · Review plan 16 of 31** · [Scope, priorities and measurement protocol](northlight-performance-review-20261229.md)
 
+**[1 January 2027](northlight-performance-review-20261229.md#eighth-implementation-pass-on-rendering-and-streaming) · Implemented.** The shared vertical wide bloom filter pairs neighbouring taps. The phase, constant-input and radius checks cover the sampled HDR cases.
+
+**Open.** Check moving subpixel highlights and frame cost across resolutions and drivers.
+
 Compact and wide bloom, SDR contact composition and linear HDR. Preserve highlight extraction, temporal stability, local luminance and independent interface brightness.
 
 > Before fixing a suspected defect, reproduce it in a failing test. Measure the baseline before optimizing.

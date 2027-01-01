@@ -1446,7 +1446,35 @@ const HostTarget* hostSceneCopy(Device* dev,VkCommandBuffer cb,HostFrame& f,nlvk
 }
 
 // ---- freeing ----
+// Re-recording an owning primary requires its previous execution to have
+// finished. Only a GPU signal for the current payload proves residency.
+void HostFrame::UploadCompletion::restart(Device* dev){
+    state=Untracked;
+    if(uploaded){
+        if(dev->ResetEvent(dev->handle,uploaded)==VK_SUCCESS)state=Pending;
+    }else{
+        const VkEventCreateInfo info{VK_STRUCTURE_TYPE_EVENT_CREATE_INFO};
+        if(dev->CreateEvent(dev->handle,&info,nullptr,&uploaded)==VK_SUCCESS)state=Pending;
+        else uploaded=VK_NULL_HANDLE;
+    }
+}
+
+bool HostFrame::UploadCompletion::resident(Device* dev){
+    if(state==Pending&&dev->GetEventStatus(dev->handle,uploaded)==VK_EVENT_SET)state=Resident;
+    return state==Resident;
+}
+
+void HostFrame::UploadCompletion::record(Device* dev,VkCommandBuffer cb) const{
+    if(state==Pending)dev->CmdSetEvent(cb,uploaded,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
+}
+
+void HostFrame::UploadCompletion::destroy(Device* dev){
+    if(uploaded)dev->DestroyEvent(dev->handle,uploaded,nullptr);
+    *this={};
+}
+
 void freeStockAppearanceUpload(Device* dev,HostFrame::AppearanceUpload& upload){
+    for(auto& slot:upload.completion)slot.destroy(dev);
     if(upload.mapped)dev->UnmapMemory(dev->handle,upload.memory);
     if(upload.buffer)dev->DestroyBuffer(dev->handle,upload.buffer,nullptr);
     if(upload.memory)dev->FreeMemory(dev->handle,upload.memory,nullptr);
@@ -1510,10 +1538,12 @@ void hostFreeFrame(Device* dev,HostFrame& f){
     if(f.magmaGlowColourMips)dev->DestroyImageView(dev->handle,f.magmaGlowColourMips,nullptr);
     hostFreeImage(dev,f.magmaGlowColours);
     for(auto& t:f.targets)hostFreeImage(dev,t.second);
+    for(auto& slot:f.neutral)slot.completion.destroy(dev);
     freeStockAppearanceUpload(dev,f.appearance);
     hostFreeImmutable(dev,f.liquidMedia.texture);
     hostFreeImmutable(dev,f.tideglassGround.bed);hostFreeImmutable(dev,f.tideglassGround.shore);
     hostFreeImmutable(dev,f.tideglassFarGround.bed);
+    f.terrain.completion.destroy(dev);
     hostFreeImage(dev,f.terrain.image);
     dev->DestroyBuffer(dev->handle,f.terrain.buffer,nullptr);
     dev->FreeMemory(dev->handle,f.terrain.memory,nullptr);

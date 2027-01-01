@@ -2,6 +2,10 @@
 
 **2026-12-29 · Review plan 12 of 31** · [Scope, priorities and measurement protocol](northlight-performance-review-20261229.md)
 
+**[1 January 2027](northlight-performance-review-20261229.md#eighth-implementation-pass-on-rendering-and-streaming) · Implemented.** Static sun and moon casters now use conservative bounds. D3D9 and D3D11 join compatible contiguous runs. Vulkan skips invisible pages within one draw.
+
+**Open.** Compare coverage and long frames while changing reach and moving the camera.
+
 Directional cascades, terrain, grass, dynamic character detail, screen contact and native round shadows. Validate each producer independently, then measure their interactions as the active source changes.
 
 > Before fixing a suspected defect, reproduce it in a failing test. Measure the baseline before optimizing.

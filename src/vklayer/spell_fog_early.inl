@@ -100,7 +100,7 @@ bool recordEarlySpellFog(Device* dev,VkCommandBuffer cb,const OpenPass& pass,VkR
         hostBeginFrame(dev,cb);
     }
     bool published=false;
-    const auto field=terrain?uploadFogTerrain(dev,cb,*frame,*terrain):VK_NULL_HANDLE;
+    const auto field=terrain?uploadFogTerrain(dev,cb,*frame,terrain):VK_NULL_HANDLE;
     if(wantsNoise&&fixture)noise=hostAtmosphereNoise(dev,cb);
     if((!terrain||field)&&(!wantsNoise||noise.view)){
         float rows[112][4]{};

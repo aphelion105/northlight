@@ -11,6 +11,7 @@
 #include <d3d9.h>
 #include <unordered_map>
 #include <wrl/client.h>
+#include "shader_warmup_objects.h"
 #include "forwarders.h"
 #endif
 #include <array>
@@ -190,6 +191,19 @@ struct DeviceMirror {
     // nothing else mutated the mirror during its own backend call (re-entry).
     std::uint64_t mutations=0;
     bool active()const{return enabled&&!recording&&!rawDepth;}
+    // Same evidence as GetTexture's fast path, borrowed under the caller's
+    // draw guard. Unknown stages still need a checked read on the device.
+    unsigned heldTextureStages(const void* texture,unsigned& unknown)const{
+        static_assert(Textures==16);
+        unknown=0xffffu;
+        if(!kMirrorBorrowedPeek||!heldByThisThread()||!active())return 0;
+        unsigned bound=0;
+        for(unsigned i=0;i<Textures;++i)if(textureKnown[i]){
+            unknown&=~(1u<<i);
+            if(textures[i]==texture)bound|=1u<<i;
+        }
+        return bound;
+    }
     // A material miss is final only if the current scene target cannot
     // trigger a cache resize. Borrow the identity for this held read only.
     IDirect3DBaseTexture9* heldSceneDiffuse(IDirect3DSurface9* scene,UINT width,UINT height)const{
@@ -872,32 +886,24 @@ public:
 class ExtensionDevice final : public MirrorDevice {
     LONG refs=1;
 #ifndef NORTHLIGHT_DEVICE_MIRROR_TEST_API
-    std::mutex warmShaderLock;
-    std::unordered_map<const DWORD*,Microsoft::WRL::ComPtr<IDirect3DVertexShader9>> warmVertexShaders;
-    std::unordered_map<const DWORD*,Microsoft::WRL::ComPtr<IDirect3DPixelShader9>> warmPixelShaders;
+    NorthlightShaderWarmup::Objects<IDirect3DVertexShader9> warmVertexShaders;
+    NorthlightShaderWarmup::Objects<IDirect3DPixelShader9> warmPixelShaders;
 public:
+    void trackShader(const void* code,bool vertex){
+        if(vertex)warmVertexShaders.track(code);
+        else warmPixelShaders.track(code);
+    }
     HRESULT warmShader(const DWORD* code,bool vertex){
-        std::lock_guard<std::mutex> lock(warmShaderLock);
-        if(vertex)return real->CreateVertexShader(code,warmVertexShaders[code].ReleaseAndGetAddressOf());
-        return real->CreatePixelShader(code,warmPixelShaders[code].ReleaseAndGetAddressOf());
+        if(vertex)return warmVertexShaders.warm(code,[&](auto out){return real->CreateVertexShader(code,out);});
+        return warmPixelShaders.warm(code,[&](auto out){return real->CreatePixelShader(code,out);});
     }
     HRESULT STDMETHODCALLTYPE CreateVertexShader(const DWORD* code,IDirect3DVertexShader9** out) override {
         indexedBarrier();
-        {
-            std::lock_guard<std::mutex> lock(warmShaderLock);
-            const auto shader=warmVertexShaders.find(code);
-            if(out&&shader!=warmVertexShaders.end()&&shader->second)return shader->second.CopyTo(out);
-        }
-        return real->CreateVertexShader(code,out);
+        return warmVertexShaders.request(code,out,[&](auto target){return real->CreateVertexShader(code,target);});
     }
     HRESULT STDMETHODCALLTYPE CreatePixelShader(const DWORD* code,IDirect3DPixelShader9** out) override {
         indexedBarrier();
-        {
-            std::lock_guard<std::mutex> lock(warmShaderLock);
-            const auto shader=warmPixelShaders.find(code);
-            if(out&&shader!=warmPixelShaders.end()&&shader->second)return shader->second.CopyTo(out);
-        }
-        return real->CreatePixelShader(code,out);
+        return warmPixelShaders.request(code,out,[&](auto target){return real->CreatePixelShader(code,target);});
     }
 #endif
 public:

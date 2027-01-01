@@ -2,6 +2,10 @@
 
 **2026-12-29 · Review plan 07 of 31** · [Scope, priorities and measurement protocol](northlight-performance-review-20261229.md)
 
+**[1 January 2027](northlight-performance-review-20261229.md#eighth-implementation-pass-on-rendering-and-streaming) · Implemented.** Single-sample D3D11 shares one opaque input between contact lighting, raw water and quest-marker restoration. Multisample reads retain their own paths.
+
+**Open.** Measure live crowd and streaming readback latency.
+
 x64 D3D11 ReShade add-on. Verify view identity and native state restoration before reducing copies. Include the immediate context, MSAA, world-to-UI boundary and capture failures.
 
 > Before fixing a suspected defect, reproduce it in a failing test. Measure the baseline before optimizing.

@@ -2,6 +2,10 @@
 
 **2026-12-29 · Review plan 17 of 31** · [Scope, priorities and measurement protocol](northlight-performance-review-20261229.md)
 
+**[1 January 2027](northlight-performance-review-20261229.md#eighth-implementation-pass-on-rendering-and-streaming) · Implemented.** D3D11 and Vulkan compare celestial disc mip data in place. Vulkan retains classification results. D3D9 keeps native handle identity.
+
+**Open.** Check first visible discs and visibility lag under streaming.
+
 Default and Forever sky, regional palette, discs, planets and stars, glare, veil, procedural and native clouds, their shadows and distant WDL terrain. Keep source direction, artistic sky and receiver lighting separately observable.
 
 > Before fixing a suspected defect, reproduce it in a failing test. Measure the baseline before optimizing.

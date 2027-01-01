@@ -10,6 +10,7 @@ using namespace std::chrono_literals;
 struct ControlledWorker {
     Keys wanted{};
     unsigned calls=0;
+    mutable unsigned polls=0;
     bool failStart=false,failBake=false;
     std::shared_ptr<Result> completed;
     uint64_t request(const Keys& keys){
@@ -18,6 +19,7 @@ struct ControlledWorker {
     }
     bool failed(const Keys& keys,std::array<char,80>&)const{return failBake&&wanted==keys;}
     std::shared_ptr<const Result> ready(const Keys& keys)const{
+        ++polls;
         return completed&&completed->keys==keys?completed:nullptr;
     }
     void finish(const Keys& keys){
@@ -27,7 +29,7 @@ struct ControlledWorker {
 
 int main(){
     ControlledWorker worker;
-    StockGradeRequests requests;
+    NorthlightGradeLut::Requests requests;
     auto now=Clock::time_point{};
     const auto request=[&](const Keys& keys){return requests.resolve(worker,keys,now);};
     Keys a{},b{},c{};
@@ -39,6 +41,9 @@ int main(){
     assert(!request(c)&&worker.calls==3);
     worker.finish(c);
     assert(request(c)==worker.completed&&worker.calls==3);
+    const auto polls=worker.polls;
+    for(unsigned i=0;i<100;++i)assert(request(c)==worker.completed);
+    assert(worker.polls==polls); // Immutable completion stays available without the worker mutex.
 
     worker.failStart=true;
     assert(!request(a));
@@ -75,7 +80,7 @@ int main(){
 
     // Exercise the real asynchronous worker too. A short burst must converge
     // on A even if the first A bake finishes while B or C is being requested.
-    StockGradeRequests burst;
+    NorthlightGradeLut::Requests burst;
     NorthlightGradeLut::Worker real;
     for(const auto& keys:{a,b,c,a}){
         auto result=burst.resolve(real,keys,now);

@@ -39,5 +39,5 @@ subject = subject.replace('std::string map;', 'MapName map;')
 (out / 'probe_retry_subject.inc').write_text(subject, encoding='utf-8')
 exe = out / ('probe-retry' + ('.exe' if sys.platform == 'win32' else ''))
 fp.build_fixture([str(fp.zig()), 'c++', '-std=c++17', '-O0', '-Wall', '-Werror', '-UNDEBUG',
-                  '-I', out, fp.TESTS / 'd3d11_probe_retry.cpp', '-o', exe])
+                  '-I', out, '-I', fp.SRC / 'gi', fp.TESTS / 'd3d11_probe_retry.cpp', '-o', exe])
 subprocess.run([str(exe)], check=True, timeout=15)

@@ -5,6 +5,7 @@
         if(surface)surface->reset();if(autoBump)autoBump->reset(nullptr,preserveCaptureSources);if(modelNormals)modelNormals->reset(preserveCaptureSources);
         if(aoActorMask)aoActorMask->reset();aoActorFrame=~0u;aoActorOn=false;
         drop(aoActorPreparePS);drop(aoActorPS);drop(aoActorAlphaPS);aoActorShaderFailed=false;
+        drop(compositeNeutralPS);compositeNeutralRefused=false;
         rainMrtUnbind();stateBlocks.clear();clearFrame();maskFormatFor=nullptr;maskFormatValue=0;maskStencil=false;maskDsId=nullptr; /* 0.3.212 (task 32): the depth may change with the device */
         sceneSurface.reset(); drop(aoSurface); drop(aoRawSurface); scene.reset(); drop(depthTex); drop(ao); drop(aoRaw);drop(rainMaskMS);drop(rainMaskSurface);drop(rainMask);drop(rainDepth);releaseRainColor();rainMaskFailed=false; /* 0.3.202 (rain) */
         drop(aoPS); drop(aoBlurPS); drop(aoBlurNoWaterPS);aoBlurNoWaterRefused=false;drop(aoContactBloomPS); drop(aoOnlyPS); drop(contactBloomPS); drop(compositePS);drop(rainMrtPS);drop(rainScrubPS);drop(rainColorPS);drop(rainForegroundPS); width = height = 0;

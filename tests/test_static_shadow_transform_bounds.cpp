@@ -59,6 +59,20 @@ static std::shared_ptr<Snapshot> witness(){
 }
 
 int main(){
+    {
+        float frame[16]={};
+        frame[0]=frame[5]=frame[10]=frame[15]=1;
+        const Vec3 atEdge{-1.0005f,0,0};
+        assert(NorthlightShadowBounds::directionalClipRejectAffine(atEdge,atEdge,frame));
+        assert(!NorthlightShadowBounds::directionalClipRejectAffine(atEdge,atEdge,frame,1.f/1024));
+        const Vec3 upstream{0,0,-2};
+        assert(!NorthlightShadowBounds::directionalClipRejectAffine(upstream,upstream,frame,1.f/1024));
+        std::vector<Batch> sections{{0,3,0,atEdge,atEdge},{3,3,0,upstream,upstream}};
+        const auto bounds=NorthlightShadowBounds::batchBounds(sections);
+        assert(bounds.bounded&&bounds.low.x==atEdge.x&&bounds.low.z==upstream.z);
+        sections.front().low.x=NAN;
+        assert(!NorthlightShadowBounds::batchBounds(sections).bounded);
+    }
     auto scene=witness();const auto& placement=scene->placements.front();const auto& batch=scene->models.begin()->second->batches.front();
     Vec3 oldLow,oldHigh;oldBounds(placement,batch.low,batch.high,oldLow,oldHigh);
     assert(oldLow.x==.03125f); // Actual first/third vertices have world x == 0.

@@ -1,4 +1,5 @@
 #include "d3d11_contact.h"
+#include "d3d11_appearance.h"
 #include "d3d11_heat_pass.h"
 #include "d3d11_constant_ring.h"
 #include "effect_registers.h"
@@ -45,6 +46,34 @@ static void check(bool valid,const char *message) { if (!valid) throw std::runti
 #include "d3d11_direct_flash.inl"
 #include "d3d11_probe_updates.inl"
 #include "d3d11_native_shadow_case.inl"
+static void testGradeReuse(ID3D11Device1 *dev,ID3D11DeviceContext1 *) {
+    NorthlightCelestialProfiles::Table table;
+    Appearance grade({},&table);
+    NorthlightCelestialProfiles::Profile profile{};
+    profile.toneStrength=.83f;
+    for (unsigned i=0;i<3;++i) profile.grade[i].vibrance=float(i+1)*.18f;
+    float weights[4]{};
+    auto prepare=[&] {
+        const auto limit=GetTickCount64()+15000;
+        while (!grade.prepare(dev,profile,{.5f,.5f,0.f},weights)) {
+            check(GetTickCount64()<limit,"Timed out waiting for a changed grade");
+            Sleep(1);
+        }
+        check(weights[0]==.5f && weights[1]==.5f && weights[2]==0.f,"Clock weights stay independent");
+    };
+    prepare();
+    const auto day=grade.volumes[0],dusk=grade.volumes[1],night=grade.volumes[2];
+    check(day && dusk && night && day.Get()!=dusk.Get(),"Distinct grade volumes");
+    profile.grade[1]=profile.grade[0];
+    prepare();
+    check(grade.volumes[0].Get()==day.Get() && grade.volumes[1].Get()==day.Get() && grade.volumes[2].Get()==night.Get(),
+          "Equal grade stops share a view and preserve the other stops");
+    profile.grade[0].vibrance=.94f;
+    prepare();
+    check(grade.volumes[0].Get()!=day.Get() && grade.volumes[1].Get()==day.Get() && grade.volumes[2].Get()==night.Get(),
+          "Editing one stop preserves both other views");
+}
+
 static void testConstantRing(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx) {
     D3D11_BUFFER_DESC small{}; small.BindFlags=D3D11_BIND_CONSTANT_BUFFER; small.ByteWidth=256*16;
     ComPtr<ID3D11Buffer> constants;
@@ -241,7 +270,26 @@ static void testContactColorChain(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,U
         check(legacy==render(true,world,grade,witness,after),"Color chain differs at native sample level");
         return legacy;
     };
+    // AO off must preserve every sample without allocating either half-size
+    // target. Refuse the new shader and compare against the original clear.
+    fixture.screen[1][2]=0;
+    fixture.screen[2][0]=NorthlightEffectRegisters::ContactBloom;
+    const auto neutral=compare(false,false);
+    check(contact.compositeNeutral.shader && contact.compositeNeutral.ambient<0 &&
+          !contact.targets.raw.texture && !contact.targets.blurred.texture,"Neutral contact target demand");
+    contact.compositeNeutral=Pass{};
+    contact.neutralUnavailable=true;
+    check(neutral==compare(false,false) && contact.targets.blurred.texture,"Neutral contact fallback parity");
+    contact.neutralUnavailable=false;
+    fixture.screen[1][2]=.4f;
+    fixture.screen[2][0]=0;
     const auto contactOnly=compare(false,false);
+    fixture.screen[1][2]=0;
+    fixture.screen[2][0]=NorthlightEffectRegisters::ContactBloom;
+    check(neutral==compare(false,false),"Neutral contact after a filtered frame");
+    fixture.screen[1][2]=.4f;
+    fixture.screen[2][0]=0;
+    check(contactOnly==compare(false,false),"Re-enabled contact after a neutral frame");
     const auto worldOnly=compare(true,false);
     const auto graded=compare(true,true);
     check(contactOnly!=worldOnly,"World haze must visibly affect the fixture");
@@ -536,6 +584,7 @@ static void testFogHistory(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact 
     ctx->PSSetSamplers(1,1,contact.point.GetAddressOf());
     ctx->PSSetSamplers(9,1,contact.point.GetAddressOf());
     bool comparedFilter=false;
+    unsigned historyFrames=0;
     auto draw=[&](const char *scene,float deviceDepth,bool seed,bool reuse,float red,float alpha,bool asymmetric=false) {
         Pixels values;
         constexpr float priorColumns[]={.4f,.6f,.85f};
@@ -550,6 +599,10 @@ static void testFogHistory(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact 
         const auto &resolved=history.resolve(dev,ctx,contact.fogTemporal,contact.constants.Get(),contact.point.Get(),
                                              contact.linear.Get(),fog,depth.srv.Get(),3,3,rows,scene,false);
         check((&resolved!=&fog)==reuse,"Fog history admission");
+        ++historyFrames;
+        const auto &prior=history.frames[history.next];
+        check(bool(prior.fog.texture)==(historyFrames>1) && bool(prior.distance.texture)==(historyFrames>1),
+              "Allocate each fog history slot on its first write");
         history.endFrame();
         const auto historyPixels=readback(resolved);
         const float r=XMConvertHalfToFloat(historyPixels[4][0]),a=XMConvertHalfToFloat(historyPixels[4][3]);
@@ -1650,7 +1703,7 @@ static void testWaterAtmosphereOwner(ID3D11Device1 *dev,ID3D11DeviceContext1 *ct
     check(water.init(dev,"") && renderer.targets.prepare(dev,desc,fmt,depthDesc) &&
           water.targets.prepare(dev,renderer.targets) && renderer.froxels.prepare(dev,n,n,256),
           "Water atmosphere compose targets");
-    auto &source=renderer.targets.preFogWater;
+    auto &source=renderer.targets.originalSamples;
     if (!source.srv) check(source.create(dev,n,n,fmt,fmt,{1,0},false),"Opaque refraction scene");
     const float scene[]={.2f,.25f,.3f,.6f};
     ctx->ClearRenderTargetView(f.scene.rtv.Get(),scene);
@@ -2813,8 +2866,10 @@ int wmain(int argc,wchar_t **argv) try {
     run(testActorPacketRanges);
     run(testActorPenumbra,contact);
     run(testStaticCutouts,contact);
+    run(testDirectionalCasterBounds);
     run(testPointTransmission);
     run(testConstantRing);
+    run(testGradeReuse);
     run(testNativeLights);
     run(testParticleReadbacks);
     run(testMovingParticleLights,contact);

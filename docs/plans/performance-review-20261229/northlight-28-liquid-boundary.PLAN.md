@@ -2,6 +2,10 @@
 
 **2026-12-29 · Review plan 28 of 31** · [Scope, priorities and measurement protocol](northlight-performance-review-20261229.md)
 
+**[1 January 2027](northlight-performance-review-20261229.md#eighth-implementation-pass-on-rendering-and-streaming) · Partial.** The D3D9 mask and distance checks reuse known sampler bindings. Unknown stages and invalidated bindings retain device queries.
+
+**Open.** Verify liquid transitions and shimmer costs independently of Tideglass shoreline changes.
+
 Northlight-owned liquid detection, coverage, captured scene boundaries, heat over fire and lava, and interaction with the optional water renderer. The linked Tideglass plan owns water shading, reflections and its internal streaming.
 
 > Before fixing a suspected defect, reproduce it in a failing test. Measure the baseline before optimizing.

@@ -32,18 +32,22 @@ inline const std::vector<std::string>& keys(){
     return value;
 }
 inline bool visualKey(const std::string& key){const auto& all=keys();return std::find(all.begin(),all.end(),key)!=all.end();}
-inline bool hasDirectValue(const Table& table,const std::string& section,const std::string& key){
-    if(section=="default")return table.explicitFallbackKeys.count(key)!=0;
+inline const std::set<std::string>& directKeys(const Table& table,const std::string& section){
+    static const std::set<std::string> empty;
+    if(section=="default")return table.explicitFallbackKeys;
     if(section.size()>8&&section.compare(section.size()-8,8,":default")==0){
         const auto map=section.substr(0,section.size()-8);const auto at=table.explicitMapFallbackKeys.find(map);
-        return at!=table.explicitMapFallbackKeys.end()&&at->second.count(key);
+        return at!=table.explicitMapFallbackKeys.end()?at->second:empty;
     }
-    const auto colon=section.find(':');if(colon==section.npos)return false;
+    const auto colon=section.find(':');if(colon==section.npos)return empty;
     const auto map=section.substr(0,colon);auto id=section.substr(colon+1);const auto slash=id.find('/');if(slash!=id.npos)id=id.substr(slash+1);
     if(id.size()>7&&id.compare(id.size()-7,7,"@inside")==0)id.resize(id.size()-7);
-    if(id.empty()||id.find_first_not_of("0123456789")!=id.npos)return false;
+    if(id.empty()||id.find_first_not_of("0123456789")!=id.npos)return empty;
     const auto zone=uint32_t(std::stoul(id));const auto at=table.explicitKeys.find({map,zone});
-    return at!=table.explicitKeys.end()&&at->second.count(key);
+    return at!=table.explicitKeys.end()?at->second:empty;
+}
+inline bool hasDirectValue(const Table& table,const std::string& section,const std::string& key){
+    return directKeys(table,section).count(key)!=0;
 }
 
 struct Entry {std::string name;Table table;};

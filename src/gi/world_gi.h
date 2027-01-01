@@ -194,32 +194,54 @@ struct WorldScene {
         memory.vector(Metadata,completePlacements);for(const auto& p:completePlacements)memory.string(p.modelKey);
         memory.vector(Metadata,sourcePieces);for(const auto& p:sourcePieces){memory.string(p.placement.modelKey);memory.vector(Metadata,p.materialMap);}
     }
-    size_t retainedBytes()const {
+    // One cursor per append-only assembly. Nested allocations of previously
+    // counted elements must stay immutable. Vector capacities can still grow.
+    struct AppendFootprint {
+        size_t materials=0,placements=0,sources=0,bytes=0;
+    };
+    size_t measureAppendOnly(AppendFootprint& cursor)const {
         size_t n=sizeof(*this)+vertices.capacity()*sizeof(WorldVertex)+vertices.overhead()+triangles.capacity()*sizeof(WorldTriangle)+triangles.overhead()+materials.capacity()*sizeof(WorldMaterial)+completePlacements.capacity()*sizeof(WorldPlacementCoverage);
-        for(size_t i=0;i<materials.size();++i){
+        n+=secondUv.capacity()*sizeof(secondUv[0])+mirrorVertexLight.capacity()*sizeof(uint32_t);
+        n+=sourcePieces.capacity()*sizeof(SourcePieceRange);
+        for(size_t i=cursor.materials;i<materials.size();++i){
             const auto& m=materials[i];const auto* storage=m.texelStorage();
             bool seen=false;
             if(storage)for(size_t j=0;j<i;++j)if(materials[j].texelStorage()==storage){seen=true;break;}
-            if(!seen)n+=m.texelStorageCapacity()+(storage?64:0);
+            if(!seen)cursor.bytes+=m.texelStorageCapacity()+(storage?64:0);
+            if(m.probeCombiner){
+                cursor.bytes+=sizeof(ProbeMaterialCombiner)+64;
+                const auto& second=m.probeCombiner->second;
+                if(second.pixels)cursor.bytes+=second.texels().size()+64;
+            }
         }
-        n+=secondUv.capacity()*sizeof(secondUv[0]);
-        n+=mirrorVertexLight.capacity()*sizeof(uint32_t);
-        for(const auto& m:materials)if(m.probeCombiner){
-            n+=sizeof(ProbeMaterialCombiner)+64;
-            const auto& second=m.probeCombiner->second;
-            if(second.pixels)n+=second.texels().size()+64;
+        for(size_t i=cursor.placements;i<completePlacements.size();++i)
+            cursor.bytes+=completePlacements[i].modelKey.capacity();
+        for(size_t i=cursor.sources;i<sourcePieces.size();++i){
+            const auto& p=sourcePieces[i];
+            cursor.bytes+=p.placement.modelKey.capacity()+p.materialMap.capacity()*sizeof(uint32_t);
         }
-        for(const auto& p:completePlacements)n+=p.modelKey.capacity();
-        n+=sourcePieces.capacity()*sizeof(SourcePieceRange);
-        for(const auto& p:sourcePieces)n+=p.placement.modelKey.capacity()+p.materialMap.capacity()*sizeof(uint32_t);
-        return n;
+        cursor.materials=materials.size();cursor.placements=completePlacements.size();cursor.sources=sourcePieces.size();
+        return n+cursor.bytes;
     }
+    size_t retainedBytes()const {AppendFootprint cursor;return measureAppendOnly(cursor);}
 };
 
 // FGS2 little-endian binary produced by world_scene_builder.py. Failure leaves
 // output unchanged. Limits prevent corrupt counts from requesting unbounded RAM.
 using AllocationAdmission = std::function<bool(uint64_t)>;
 using SceneInstanceFilter = std::function<bool(uint32_t category,Vec3 low,Vec3 high)>;
+// Optional worker checkpoint between tiles and bounded runs of placements.
+// False abandons this request without replacing the caller's scene.
+using SceneBuildCheck = std::function<bool()>;
+// Single-worker latch. A quick return to the same region cannot revive a
+// partial build or turn its cancellation into a missing-file failure.
+template<class Applicable>
+auto regionCheck(bool& cancelled,Applicable applicable){
+    return [&cancelled,applicable]{
+        if(!cancelled)cancelled=!applicable();
+        return !cancelled;
+    };
+}
 using SceneSourceRevision = std::function<uint64_t(const std::string&)>;
 using SceneSourceProvider = std::function<std::shared_ptr<const WorldScene>(const std::string&,std::string&,const AllocationAdmission&)>;
 // Optional stage-local guard immediately before actual large allocations.
@@ -271,7 +293,8 @@ bool loadInstancedScenes(const std::vector<std::string>& tileFiles,
                          const std::function<bool(Vec3,Vec3)>& terrainChunkFilter = {},
                          SceneSizeHint* sizeHint = nullptr,
                          const SceneSourceProvider& sourceProvider = {},
-                         bool terrainChunkProvenance = false, bool chunkedTerrain = false, bool spooledTerrain = false);
+                         bool terrainChunkProvenance = false, bool chunkedTerrain = false, bool spooledTerrain = false,
+                         const SceneBuildCheck& current = {});
 // A depth-only consumer can project each accepted material to a compact
 // side buffer while its source model is alive. Output materials retain
 // metadata only. The caller publishes the side buffer only on success.
@@ -282,7 +305,8 @@ bool loadDepthCasters(const std::vector<std::string>& tiles, const std::string& 
                       const std::function<bool(Vec3,Vec3)>& instanceFilter = {},
                       const std::function<bool(Vec3,Vec3)>& terrainChunkFilter = {});
 bool loadPointTransmission(const std::vector<std::string>& tiles,const std::string& models,Vec3 low,Vec3 high,
-                           WorldScene& output,std::string& error,const AllocationAdmission& admission,PointTransmissionBudget& budget);
+                           WorldScene& output,std::string& error,const AllocationAdmission& admission,PointTransmissionBudget& budget,
+                           const SceneBuildCheck& current = {});
 
 // Counts actual live optional acceleration storage, including published regions
 // after a cache reset. A refused reservation selects the legacy full-scene path.
@@ -499,7 +523,7 @@ public:
                const std::string& map,Vec3 low,Vec3 high,BVH& output,
                std::string& error,const AllocationAdmission& admit={},bool fast=true,
                const SceneSourceProvider& sourceProvider={},const SceneSourceRevision& sourceRevision={},bool chunked=false,const BVH* reuseTexels=nullptr,
-               const SceneInstanceFilter& keep={});
+               const SceneInstanceFilter& keep={},const SceneBuildCheck& current={});
     void reset();
     const Stats& stats() const;
 private:

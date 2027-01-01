@@ -20,9 +20,15 @@ float4 HdrBloomWideHorizontal(float2 uv:TEXCOORD0):COLOR0 {
 float4 wideBloomVertical(sampler2D source,float2 uv) {
     float4 sum=0;float norm=0;
     float center=uv.y/HdrParams.y,origin=floor(center)+.5;
-    [loop]for(int i=-16;i<=16;++i){
-        float weight=max(HdrParams.w-abs(origin+i-center),0);
-        sum+=tex2Dlod(source,float4(uv.x,(origin+i)*HdrParams.y,0,0))*weight;
+    // The reduction ratio never exceeds 16. The more distant end
+    // of the 33-position tent is zero even for an odd source height.
+    float first=origin+(center>origin?-15.0:-16.0);
+    [loop]for(int i=0;i<16;++i){
+        float row=first+2*i;
+        float2 tap=max(HdrParams.w-abs(float2(row,row+1)-center),0);
+        float weight=tap.x+tap.y;
+        float y=row+tap.y/max(weight,.0000001);
+        sum+=tex2Dlod(source,float4(uv.x,y*HdrParams.y,0,0))*weight;
         norm+=weight;
     }
     return sum/max(norm,.0001);

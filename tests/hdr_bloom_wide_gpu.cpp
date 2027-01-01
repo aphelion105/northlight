@@ -51,7 +51,7 @@ int main(int argc,char** argv){
             for(unsigned i=0;i<count-1;++i){
                 ok(NorthlightHdr::quadState(d,surface[i],widths[i],heights[i]));ok(d->SetTexture(0,i?rt[i-1]:source));ok(d->SetPixelShader(shader[i==2?5:(wide?2:0)+i]));
                 float p[]={wide?1.f/w:2.f/w,wide?1.f/h:1.f/bh,float(w)/bw,float(h)/bh};if(i==2&&count==4){p[0]=1.f/bw;p[1]=1.f/bh;}ok(d->SetPixelShaderConstantF(2,p,1));
-                if(i&&(!wide||i>=2)){ok(d->SetSamplerState(0,D3DSAMP_MINFILTER,D3DTEXF_LINEAR));ok(d->SetSamplerState(0,D3DSAMP_MAGFILTER,D3DTEXF_LINEAR));}
+                if(i){ok(d->SetSamplerState(0,D3DSAMP_MINFILTER,D3DTEXF_LINEAR));ok(d->SetSamplerState(0,D3DSAMP_MAGFILTER,D3DTEXF_LINEAR));}
                 ok(NorthlightHdr::drawQuad(d,widths[i],heights[i]));
             }
             present(surface[count-1],rt[count-2],wide&&halo);
@@ -68,7 +68,9 @@ int main(int argc,char** argv){
             for(unsigned i=0;i<count;++i){ok(d->CreateTexture(widths[i],heights[i],1,D3DUSAGE_RENDERTARGET,D3DFMT_A16B16G16R16F,D3DPOOL_DEFAULT,textures+i,nullptr));ok(textures[i]->GetSurfaceLevel(0,targets+i));}
             const float params[]={1.f/w,1.f/h,float(w)/bw,float(h)/bh},vertical[]={1.f/w,1.f/h,float(pw),float(h)/bh};
             ok(d->BeginScene());ok(NorthlightHdr::quadState(d,targets[0],pw,h,3));ok(d->SetRenderTarget(1,targets[1]));ok(d->SetRenderState(D3DRS_COLORWRITEENABLE1,15));ok(d->SetTexture(0,source));ok(d->SetPixelShader(pairShaders[0]));ok(d->SetPixelShaderConstantF(2,params,1));ok(NorthlightHdr::drawQuad(d,pw,h));ok(d->SetRenderTarget(1,nullptr));
-            ok(NorthlightHdr::quadState(d,targets[2],bw,bh,3));ok(d->SetTexture(0,textures[0]));ok(d->SetTexture(1,textures[1]));ok(d->SetPixelShader(pairShaders[1]));ok(d->SetPixelShaderConstantF(2,vertical,1));ok(NorthlightHdr::drawQuad(d,bw,bh));d->SetTexture(1,nullptr);
+            ok(NorthlightHdr::quadState(d,targets[2],bw,bh,3));
+            for(unsigned slot:{0u,1u})for(auto filter:{D3DSAMP_MINFILTER,D3DSAMP_MAGFILTER})ok(d->SetSamplerState(slot,filter,D3DTEXF_LINEAR));
+            ok(d->SetTexture(0,textures[0]));ok(d->SetTexture(1,textures[1]));ok(d->SetPixelShader(pairShaders[1]));ok(d->SetPixelShaderConstantF(2,vertical,1));ok(NorthlightHdr::drawQuad(d,bw,bh));d->SetTexture(1,nullptr);
             if(halo){const float hp[]={1.f/bw,1.f/bh,0,0};ok(NorthlightHdr::quadState(d,targets[3],bw,bh,3));ok(d->SetTexture(0,textures[2]));ok(d->SetPixelShader(shader[5]));ok(d->SetSamplerState(0,D3DSAMP_MINFILTER,D3DTEXF_LINEAR));ok(d->SetSamplerState(0,D3DSAMP_MAGFILTER,D3DTEXF_LINEAR));ok(d->SetPixelShaderConstantF(2,hp,1));ok(NorthlightHdr::drawQuad(d,bw,bh));}
             present(targets[last],textures[last-1],halo);
             ok(d->EndScene());ok(d->GetRenderTargetData(targets[last],staging));D3DLOCKED_RECT lock{};ok(staging->LockRect(&lock,nullptr,D3DLOCK_READONLY));std::vector<float> result(w*h*4);

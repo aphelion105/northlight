@@ -17,8 +17,11 @@
 #include <unordered_map>
 #include <vector>
 #include "region_retry.h"
+#include "screen_neutral.h"
 #include "probe_gi_state.h"
 #include "temporal_history.h"
+#include "temporal_write_targets.h"
+#include "replay_command.h"
 #include "lamp_kept_faces.h"
 
 struct RecordingState {
@@ -105,7 +108,7 @@ struct HostPass {
 HostTarget raw{0,0,2,32,24},zero{0,0,3,1,1},volume{0,0,4,32,24};
 struct WorldLightingFrame {
     const HostTarget *raw=&::raw,*zero=&::zero,*baseline=&::raw,*normals=&::raw,*bottom=nullptr;
-    const HostTarget *light=nullptr,*distance=nullptr;
+    const HostTarget *light=nullptr,*distance=nullptr,*ambient=nullptr;
     bool shadowed=false;
     float rows[166][4]{};
     HostTexture receiverDepth(const HostFrame& f)const{return {bottom?bottom->view:f.depth};}
@@ -253,7 +256,10 @@ const HostTarget* hostTarget(Device* d,HostFrame& f,const char* name,uint32_t w,
     if(!t.view&&!hostImage(d,w,h,format,t))return nullptr;
     return &t;
 }
-const HostTarget* worldLightingTexel(Device*,VkCommandBuffer,HostFrame&,const char*,const float (&)[4]){return &zero;}
+const HostTarget* worldLightingTexel(Device*,VkCommandBuffer,HostFrame&,NorthlightScreenNeutral::Kind kind){
+    assert(kind==NorthlightScreenNeutral::Ambient);
+    return &zero;
+}
 const HostTarget* hostSceneCopy(Device*,VkCommandBuffer,HostFrame&,nlvk::Family,const char*,const char*){return &raw;}
 bool hostDraw(Device* d,VkCommandBuffer cb,HostFrame&,const HostPass& pass,nlvk::Family){
     auto& r=d->records[cb];
@@ -340,7 +346,7 @@ struct World {
             WorldLightingFrame lighting;
             lighting.shadowed=shadowed;
             if(wet)lighting.bottom=&volume;
-            assert(drawLightHistory(&d,cb,f,state,settings,{},lighting)&&lighting.light&&lighting.distance);
+            assert(drawLightHistory(&d,cb,f,state,settings,{},lighting)&&lighting.light&&lighting.distance&&lighting.ambient==&zero);
         }
         drawFogTemporal(&d,cb,f,FogHistoryKind::Regional,state,settings,volume,false);
         return d.records[cb];
@@ -686,6 +692,42 @@ void framesInFlight(bool stuck){
     w.submit(cb,q2);
 }
 
+void deferredTargets(){
+    World w;
+    const auto first=w.draw(a,1,false);
+    auto& bank=*w.fa.history;
+    assert(!first.poisoned&&first.fog&&w.d.imageCalls==2);
+    assert(!bank.light[0].view&&!bank.light[1].view&&bank.distance[0].view&&!bank.distance[1].view);
+    const auto prior=bank.distance[0].view;
+    w.submit(a);
+    auto second=w.draw(b,2,false);
+    assert(!second.poisoned&&second.fogWeight==.85f&&w.d.imageCalls==4);
+    w.submit(b);
+    // Lighting starts after fog. Keep the existing distance image even
+    // when the first light allocation fails.
+    auto history=w.d.host.temporal.submitted.light;
+    w.d.failImageAt=5;
+    assert(!historyWriteTargets(&w.d,bank,history,bank.light,true));
+    assert(bank.distance[0].view==prior&&!bank.light[0].view&&!w.d.released);
+    const auto lit=w.draw(a,3);
+    assert(!lit.lightWeight&&lit.fogWeight==.85f&&!lit.poisoned&&w.d.imageCalls==6);
+    w.submit(a);
+    const auto next=w.draw(b,4);
+    assert(next.lightWeight==.75f&&next.fogWeight==.85f&&!next.poisoned&&w.d.imageCalls==7);
+    w.submit(b);
+
+    World retry;
+    HostHistoryImages fresh{};
+    fresh.id=1;fresh.w=raw.w;fresh.h=raw.h;
+    nlvk::TemporalHistory::Light state{};
+    retry.d.failImageAt=2;
+    assert(!historyWriteTargets(&retry.d,fresh,state,fresh.light,true));
+    assert(!fresh.light[0].view&&!fresh.distance[0].view&&retry.d.released==1);
+    assert(historyWriteTargets(&retry.d,fresh,state,fresh.light,true));
+    assert(fresh.light[0].view&&fresh.distance[0].view&&!fresh.light[1].view&&!fresh.distance[1].view);
+    hostFreeImage(&retry.d,fresh.light[0]);hostFreeImage(&retry.d,fresh.distance[0]);
+}
+
 void distanceCases(){
     World w;
     w.draw(a,1);
@@ -954,7 +996,7 @@ void replaceIdleBank(){
     assert(!w.d.released&&w.d.host.historyBanks.size()==2);
     w.submit<Batch>(b);
     // The new framebuffer can remain live indefinitely.
-    assert(w.d.released==6&&w.d.host.historyBanks.size()==1);
+    assert(w.d.released==3&&w.d.host.historyBanks.size()==1); // Only the first write to the old extent.
     const auto next=w.draw(b,3);
     assert(next.lightWeight&&next.fogWeight&&!next.poisoned);
     w.submit<Batch>(b);
@@ -978,10 +1020,82 @@ bool alternatingSizes(){
     const auto allocated=w.d.nextView-100;
     assert(w.d.host.historyBanks.size()==2&&!w.d.released);
     std::fprintf(stderr,"History images for two live extents in 200 passes: %llu\n",(unsigned long long)allocated);
-    return allocated==12;
+    return allocated==6; // Every switch resets acceptance. Neither extent reads its other slot.
+}
+
+static void commandPayloads(){
+    struct Sink {
+        unsigned calls=0;
+        void CmdBindDescriptorSets(VkCommandBuffer,VkPipelineBindPoint point,VkPipelineLayout layout,
+            uint32_t first,uint32_t count,const VkDescriptorSet* sets,uint32_t n,const uint32_t* offsets){
+            assert(point==VK_PIPELINE_BIND_POINT_GRAPHICS&&layout==5&&first==1&&count==2&&sets[1]==19);
+            assert(n==1&&offsets[0]==32);++calls;
+        }
+        void CmdPushConstants(VkCommandBuffer,VkPipelineLayout layout,VkShaderStageFlags stages,
+                              uint32_t off,uint32_t size,const void* bytes){
+            assert(layout==1&&stages==2&&!off&&size==128&&static_cast<const unsigned char*>(bytes)[127]==17);
+            ++calls;
+        }
+        void CmdBindVertexBuffers(VkCommandBuffer,uint32_t first,uint32_t n,const VkBuffer* b,const VkDeviceSize* o){
+            assert(first==3&&n==2&&b[0]==71&&b[1]==72&&o[0]==32&&o[1]==64);++calls;
+        }
+        void (*CmdBindVertexBuffers2)(VkCommandBuffer,uint32_t,uint32_t,const VkBuffer*,const VkDeviceSize*,
+                                      const VkDeviceSize*,const VkDeviceSize*)=nullptr;
+        decltype(CmdBindVertexBuffers2) CmdBindVertexBuffers2EXT=nullptr;
+        void CmdSetScissor(VkCommandBuffer,uint32_t first,uint32_t n,const VkRect2D* sc){
+            assert(n==1&&first==2&&sc->extent.height==42);++calls;
+        }
+        void CmdSetViewport(VkCommandBuffer,uint32_t first,uint32_t n,const VkViewport* vp){
+            assert(n==1&&first==1&&vp->height==-7);++calls;
+        }
+    } sink;
+    using Cmd=nlvk::ReplayCommand<Sink>;
+    std::vector<Cmd> saved;
+    Cmd run;
+    assert(!run);
+    {
+        VkBuffer buffers[]={71,72};
+        VkDeviceSize offsets[]={32,64},sizes[]={101,102},strides[]={11,12};
+        VkDescriptorSet sets[]={18,19};
+        uint32_t dynamic=32;
+        unsigned char constants[128]{};constants[127]=17;
+        assert(Cmd::bindSets(run,VK_PIPELINE_BIND_POINT_GRAPHICS,5,1,2,sets,1,&dynamic));
+        saved.push_back(run);
+        assert(Cmd::pushConstants(run,1,2,0,sizeof constants,constants));
+        saved.push_back(run);
+        assert(!Cmd::pushConstants(run,1,2,0,129,constants));
+        assert(!Cmd::bindVertices(run,0,Cmd::MaxVertices+1,buffers,offsets));
+        assert(Cmd::bindVertices(run,3,2,buffers,offsets));
+        saved.push_back(run);
+        for(unsigned i=0;i<4;++i){
+            assert(Cmd::bindVertices(run,i,2,buffers,offsets,true,i&1?sizes:nullptr,i&2?strides:nullptr));
+            saved.push_back(run);
+        }
+        buffers[0]=offsets[1]=sizes[1]=strides[0]=dynamic=sets[1]=constants[127]=0;
+        saved.emplace_back(Cmd::Viewport{1,{0,0,12,-7,0,1}});
+        saved.emplace_back(Cmd::Scissor{2,{{0,0},{22,42}}});
+        saved.emplace_back([owned=std::vector<int>{7,8}](Sink* s,VkCommandBuffer){assert(owned[1]==8);++s->calls;});
+    }
+    static unsigned extended;
+    const auto submit=+[](VkCommandBuffer,uint32_t first,uint32_t n,const VkBuffer* b,const VkDeviceSize* o,
+                          const VkDeviceSize* sizes,const VkDeviceSize* strides){
+        assert(n==2&&b[0]==71&&o[1]==64);
+        assert((first&1)?sizes&&sizes[1]==102:!sizes);
+        assert((first&2)?strides&&strides[0]==11:!strides);
+        ++extended;
+    };
+    const auto copy=saved;
+    saved.clear();
+    for(unsigned i=0;i<2;++i){
+        sink.CmdBindVertexBuffers2=i?submit:nullptr;
+        sink.CmdBindVertexBuffers2EXT=i?nullptr:submit;
+        for(const auto& item:copy){assert(item);item(&sink,nullptr);}
+    }
+    assert(extended==8&&sink.calls==12);
 }
 
 int main(){
+    commandPayloads();
     World normal;
     auto first=normal.draw(a,1);
     assert(!first.poisoned&&!first.lightWeight&&!first.fogWeight&&first.distancePasses==1);
@@ -1006,6 +1120,7 @@ int main(){
     futureSignal();
     framesInFlight(false);
     framesInFlight(true);
+    deferredTargets();
     distanceCases();
     assert(recreatedTargets());
     mirrorPinResets();

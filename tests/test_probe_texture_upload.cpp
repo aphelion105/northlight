@@ -74,6 +74,15 @@ static void checkPatches(){
   const bool patch=delta.matches(step);
   assert(patch==(step>0&&step<8)&&!delta.matches(step+1));
   if(step==4||step==7)assert(delta.empty()&&delta.visibility==(step==4));
+        if(step>=4&&step<=6){
+            const auto* dirty=delta.sparseVisibility(slots);
+            assert(dirty&&dirty->size()==1&&dirty->front()==2*slots-1);
+        }else assert(!delta.sparseVisibility(slots));
+        ProbeAtlasDelta radiance;
+        radiance.compare<false>(step,"A",before[0],&before[1],"A",banks[0],&banks[1]);
+        assert(!radiance.visibility&&radiance.visibilitySlots.empty());
+        assert(radiance.baseSerial==delta.baseSerial&&radiance.keys==delta.keys);
+        for(unsigned level=0;level<2;++level)assert(radiance.slots[level]==delta.slots[level]);
   const float now=10.f+step*.05f;
   bool current=false,previousDirty=false;
   for(unsigned level=0;level<2;++level){
@@ -113,7 +122,20 @@ static void checkPatches(){
    layer.complete();before[level]=std::move(banks[level]);
   }
  }
- // The linked Vulkan client packs the same RGB rows into three strided planes.
+    // At most a quarter of one layer is stored as a sparse visibility list.
+    Bank a(slots),b;
+    for(auto& e:a)e.occupied=e.probe.valid=true;
+    b=a;
+    auto tile=std::make_shared<ProbeLocalVisibility>();
+    ProbeAtlasDelta visibility;
+    for(unsigned i=0;i<slots;++i){
+        b[i].probe.localVisibility=tile;
+        visibility.compare(4,"A",a,nullptr,"A",b,nullptr);
+        assert(visibility.matches(4)&&visibility.visibility&&visibility.empty());
+        assert(bool(visibility.sparseVisibility(slots))==(i<slots/4));
+        assert(visibility.visibilitySlots.size()==std::min(i+1,slots/4+1));
+    }
+    // The linked Vulkan client packs the same RGB rows into three strided planes.
  NorthlightProbeTexels::Texel compact[6]{};
  NorthlightProbeTexels::planes(compact+1,2,before[0][0].probe);
  assert(compact[1][1]==4&&compact[3][1]==2&&compact[5][1]==3);

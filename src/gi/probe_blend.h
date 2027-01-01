@@ -4,7 +4,7 @@
 #include <cstring>
 #include <string>
 #include <vector>
-#if defined(__SSE2__)
+#if defined(__SSE2__) || defined(_M_X64)
 #include <emmintrin.h>
 #endif
 
@@ -17,7 +17,7 @@ inline constexpr float BlendSeconds=.3f; // shaders/world_effects.hlsl probeIrra
 inline constexpr float None=-1000.f;     // blend start meaning "no blend": saturate((now-None)/BlendSeconds)==1
 // Fixed 48-byte SH equality, including the exact bit patterns of NaNs and signed zeros.
 inline bool sameCoefficients(const void* a,const void* b){
-#if defined(__SSE2__)
+#if defined(__SSE2__) || defined(_M_X64)
     const auto* x=static_cast<const char*>(a);const auto* y=static_cast<const char*>(b);
     const __m128i a0=_mm_cmpeq_epi8(_mm_loadu_si128(reinterpret_cast<const __m128i*>(x)),_mm_loadu_si128(reinterpret_cast<const __m128i*>(y)));
     const __m128i a1=_mm_cmpeq_epi8(_mm_loadu_si128(reinterpret_cast<const __m128i*>(x+16)),_mm_loadu_si128(reinterpret_cast<const __m128i*>(y+16)));

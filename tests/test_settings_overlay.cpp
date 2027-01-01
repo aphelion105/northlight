@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 #include "overlay_input.h"
+#include "shader_warmup_batch.h"
 #include "qa_scene_capture.h"
 #include "settings_index_catalog.h"
 #include "settings_draft.h"
@@ -506,7 +507,34 @@ static void disableOriginalTerrainShadows(){
         const auto config=configOf(edited,"");CHECK(liveQualityUpdate(active.quality,config.quality).disableOriginalTerrainShadows==std::stoul(value));
     }
 }
+struct WarmupClock {
+    inline static std::chrono::microseconds time{};
+    static auto now(){return time;}
+};
+static void checkWarmupProgress(){
+    unsigned completed=0,attempts=0;
+    const auto run=[&](unsigned cost,bool success=true){
+        NorthlightShaderWarmup::advance<WarmupClock>(completed,7,[&](unsigned index){
+            CHECK(index==completed);
+            ++attempts;
+            WarmupClock::time+=std::chrono::microseconds(cost);
+            return success;
+        });
+    };
+    run(1500);
+    CHECK(completed==2&&attempts==2); // Exact deadline.
+    run(5000);
+    CHECK(completed==3&&attempts==3); // Never starve a slow driver call.
+    run(1,false);
+    CHECK(completed==3&&attempts==4); // Retry the same D3D9 job after device loss.
+    run(1499);
+    CHECK(completed==6&&attempts==7);
+    run(1);
+    run(1);
+    CHECK(completed==7&&attempts==8);
+}
 int main(){
+    checkWarmupProgress();
     {using namespace NorthlightQaScene;
      History history;unsigned first=0;std::uint64_t duration=0;
      requestSave();CHECK(state.load()==State::Disabled);

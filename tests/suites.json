@@ -457,6 +457,7 @@
       "test_liquid_archive_jobs.py",
       "test_vklayer_fog_barriers.py",
       "test_vklayer_grade_requests.py",
+      "test_vklayer_grade_upload.py",
       "test_vklayer_region_refresh.py",
       "test_vklayer_sky_readbacks.py",
       "test_vklayer_menu_geometry.py",

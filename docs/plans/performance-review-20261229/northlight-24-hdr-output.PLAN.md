@@ -2,6 +2,10 @@
 
 **2026-12-29 · Review plan 24 of 31** · [Scope, priorities and measurement protocol](northlight-performance-review-20261229.md)
 
+**[1 January 2027](northlight-performance-review-20261229.md#eighth-implementation-pass-on-rendering-and-streaming) · Unchanged.** HDR rendering remains in the regression checks. No change was made to presentation or display configuration.
+
+**Open.** Test physical display transitions, exposure and persistent device loss.
+
 D3D9 native and translated presentation, D3D11 scRGB, experimental stock Vulkan HDR and source-linked output. Distinguish world radiance, input transfer, exposure, bloom, UI and transport capabilities per host.
 
 > Before fixing a suspected defect, reproduce it in a failing test. Measure the baseline before optimizing.

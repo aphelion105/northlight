@@ -73,7 +73,72 @@ static std::uint64_t fnv(const Bytes &v) {
     for (auto b:v) { h^=b; h*=1099511628211ull; }
     return h;
 }
+static void checkCanopyUploads(){
+    namespace Tree=NorthlightTreeCanopy;
+    Bytes payload(64*64,0x5a);
+    int texture=0;
+    const auto upload=[&](unsigned level,bool whole=true){
+        const unsigned edge=64>>level;
+        Tree::upload(&texture,level,DXT5,edge,edge,payload.data(),edge/4,edge*4,whole);
+    };
+    upload(1);upload(0);
+    payload[0]^=1; // Both samples still hit, but the complete hash fails.
+    upload(2);assert(Tree::contains(&texture));
+    upload(0);assert(!Tree::contains(&texture));
+    payload[0]^=1;
+    upload(0);upload(2,false);assert(!Tree::contains(&texture));
+    upload(1);Tree::forget(&texture);assert(!Tree::contains(&texture));
+    payload[0]^=1;upload(1);assert(!Tree::contains(&texture));
+    assert(!Tree::matches(DXT5,32,32,payload.data(),8,127));
+    assert(!Tree::matches(DXT5,32,32,payload.data(),7,128));
+    assert(!Tree::matches(DXT5,32,32,payload.data(),8,128,fnv(Bytes(payload.begin(),payload.begin()+1024))));
+    // The raw mip hash can be shared with another consumer even when
+    // the canonical colour order differs or rows have padding.
+    constexpr unsigned pitch=135;
+    Bytes pixels(15*pitch+128,0xee);
+    for(unsigned y=0;y<16;++y)for(unsigned x=0;x<128;++x)
+        pixels[y*pitch+x]=std::uint8_t(17+(128*y+x)*29);
+    const auto id=identify(pixels.data(),pixels.size(),A8R8G8B8,32,16,false,pitch);
+    assert(id.hash!=id.rgba);
+    assert(Tree::matches(id.format,32,16,pixels.data(),16,pitch));
+    assert(Tree::matches(id.format,32,16,pixels.data(),16,pitch,id.rgba));
+    assert(!Tree::matches(id.format,32,16,pixels.data(),16,pitch,id.hash));
+}
+static void checkDiscViews() {
+    using namespace NorthlightCelestialDisc;
+    std::uint32_t seed=841;
+    for (unsigned format:{21u,22u,0x31545844u,0x33545844u,0x35545844u}) {
+        NorthlightActorTexture::Format fmt;
+        assert(matchFormat(format,fmt));
+        for (unsigned w:{1u,3u,4u,13u,32u,127u,128u}) {
+            const unsigned h=1+w*13%128;
+            const auto rows=NorthlightActorTexture::rowCount(h,fmt);
+            const auto tight=NorthlightActorTexture::rowBytes(w,fmt),pitch=tight+11;
+            MatchMip source{w,h,format,Bytes(rows*tight),{}};
+            for (auto& b:source.bytes) b=std::uint8_t((seed=1664525u*seed+1013904223u)>>24);
+            assert(decodeMip(source));
+            Bytes data((rows-1)*pitch+tight,0xaa);
+            for (unsigned i=0;i<rows;++i) std::memcpy(data.data()+i*pitch,source.bytes.data()+i*tight,tight);
+            MatchView view{w,h,format,data.data(),data.size(),pitch};
+            assert(matches(view,{source}));
+            MatchMip pixels{w,h,21,{},source.rgba};
+            assert(matches(view,{pixels}));
+            pixels.rgba.back()^=1;
+            assert(!matches(view,{pixels}));
+            --view.size;
+            assert(!matches(view,{source}));
+            ++view.size;
+            view.pitch=tight-1;
+            assert(!matches(view,{source}));
+            MatchView rgba{w,h,21,source.rgba.data(),source.rgba.size(),w*4,true};
+            assert(matches(rgba,{source}));
+            assert(!matches(rgba,{pixels}));
+        }
+    }
+}
 int main() {
+    checkDiscViews();
+    checkCanopyUploads();
     sky_identity::checkViews();
     sky_identity::checkPredicatedReads();
     nl11::checkCanopyViews();

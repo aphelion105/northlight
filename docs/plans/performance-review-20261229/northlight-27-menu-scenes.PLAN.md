@@ -2,6 +2,10 @@
 
 **2026-12-29 · Review plan 27 of 31** · [Scope, priorities and measurement protocol](northlight-performance-review-20261229.md)
 
+**[1 January 2027](northlight-performance-review-20261229.md#eighth-implementation-pass-on-rendering-and-streaming) · Partial.** Menu views share the neutral lighting path. The earlier capture and shelter ownership rules remain in force.
+
+**Open.** Measure idle work and verify shelter against real backdrops.
+
 Login and character selection on recognized backdrops. Measure the path to the first interactive menu separately from in-world frame time. Enable tests only for features actually provided on each route.
 
 > Before fixing a suspected defect, reproduce it in a failing test. Measure the baseline before optimizing.

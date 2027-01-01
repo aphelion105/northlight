@@ -255,7 +255,18 @@
             };
             // Geometry validity is spatial, independent of the latest GI
             // request ID. A camera retarget must not discard a usable build.
-            auto currentGeometry=[&](){std::lock_guard<std::mutex> lock(mutex);return !stopping&&request.enabled&&NorthlightWorldStreaming::applicable(r.map,r.geometryCenter,request.map,request.camera);};
+            const auto applicableLocked=[&]{
+                return !stopping&&!builderExit&&request.enabled&&!request.menu&&
+                    NorthlightWorldStreaming::applicable(r.map,r.geometryCenter,request.map,request.camera);
+            };
+            // Once a loader has stopped, a fast return to the same region
+            // needs a new build, never a partial result or an allocation retry.
+            bool cancelled=false;
+            const auto guard=NorthlightGI::regionCheck(cancelled,[&]{
+                std::lock_guard<std::mutex> lock(mutex);
+                return applicableLocked();
+            });
+            const NorthlightGI::SceneBuildCheck currentGeometry=std::cref(guard);
             NorthlightGeometryMemory::GeometryClaim regionClaim;
             auto deferBuild=[&](const char* stage,NorthlightGeometryMemory::Sample sample,unsigned delay,const NorthlightGeometryMemory::Budget* budget=nullptr){
                 regionClaim.release();
@@ -266,9 +277,9 @@
                 // state. Stop or a spatially invalid request still wakes now.
                 bool abandoned=false;
                 {std::unique_lock<std::mutex> lock(mutex);retry=true;
-                 buildWake.wait_for(lock,std::chrono::milliseconds(delay),[&]{return stopping||builderExit||!request.enabled||!NorthlightWorldStreaming::applicable(r.map,r.geometryCenter,request.map,request.camera);});
+                 buildWake.wait_for(lock,std::chrono::milliseconds(delay),[&]{return !applicableLocked();});
                  // The request moved on and this region no longer applies: the stalled build is dropped.
-                 abandoned=stopping||builderExit||!request.enabled||!NorthlightWorldStreaming::applicable(r.map,r.geometryCenter,request.map,request.camera);}
+                 abandoned=!applicableLocked();}
                 if(abandoned)abandonGeometry();
             };
             // Issue #40: a map without world-cache tiles (dungeons, raids, battlegrounds) is checked
@@ -299,8 +310,8 @@
             geometryBuildEstimateMs.store((3*geometryBuildEstimateMs.load(std::memory_order_relaxed)+unsigned(std::min<DWORD>(built->ms,4000)))/4,std::memory_order_relaxed);
             // Replaces an unadopted older build; it satisfies every earlier worker request.
             // The replaced build (tens of MB) is freed after unlocking, never under the mutex.
-            {std::lock_guard<std::mutex> lock(mutex);if(stopping||builderExit)return;
-             if(!request.enabled){++superseded;continue;}
+            {std::unique_lock<std::mutex> lock(mutex);if(stopping||builderExit)return;
+             if(!applicableLocked()){lock.unlock();++superseded;abandonGeometry();continue;}
              entryMesh=built->plan->refineAfterCommit;
              std::swap(builtGeometry,built);geometryWanted=false;if(restore&&payloadRebuildSource==restore)payloadRebuildSource.reset();
              workerMeshEvent("worker-ready",r.id,0,r.reason,builtGeometry->ms);

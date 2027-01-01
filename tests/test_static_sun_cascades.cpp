@@ -1,6 +1,7 @@
 // Native model test of src/vklayer/static_sun_cascades.h: sub-step direction changes reuse the kept map,
 // FarShadowInterval renders the far map once per interval, travel and direction steps force a render.
 #include "static_sun_cascades.h"
+#include "static_sun_pages.h"
 #include "terrain_shadow_reach.h"
 #include <sstream>
 #include <cstdio>
@@ -8,12 +9,73 @@
 static int failures=0;
 #define CHECK(cond) do{if(!(cond)){std::printf("FAIL %s:%d %s\n",__FILE__,__LINE__,#cond);++failures;}}while(0)
 using namespace NorthlightGI;
+static void checkSunPages(){
+    using NorthlightShadowBounds::DirectionalPages;
+    using nlvk::SunPageDraw;
+    const float matrix[4][4]={{1,0,0,0},{0,1,0,0},{0,0,1,.5f},{12000,-7000,140,0}};
+    // At the clip plane, outside X, behind the receiver and upstream.
+    WorldScene scene;
+    for(auto p:{Vec3{12001,-7000,140},Vec3{12003,-7000,140},Vec3{12000,-7000,139},Vec3{12000,-7000,141}})
+        scene.vertices.push_back({p,{},0,0});
+    constexpr unsigned page=128,limit=SunPageDraw::Limit;
+    std::vector<uint32_t> visible;
+    for(unsigned i=0;i<limit;++i){
+        const unsigned size=(i+1==limit)?3:page;
+        const bool kept=i%7==1||i%11==0||i+1==limit;
+        for(unsigned j=0;j<size;++j){
+            // The final corner alone can keep its entire page.
+            const unsigned v=kept&&j+1==size?(i%2?0:3):(i%2?1:2);
+            if(kept)visible.push_back(uint32_t(scene.triangles.size()));
+            scene.triangles.push_back({i%2?1u:2u,v,v,0});
+        }
+    }
+    const auto pages=DirectionalPages::build(scene,limit);
+    CHECK(pages&&pages->boxes.size()==limit&&pages->shift==7);
+    if(!pages)return;
+    const auto count=uint32_t(scene.triangles.size());
+    const SunPageDraw draw(matrix,count,pages.get());
+    CHECK(draw.faces==visible.size()&&draw.rowCount<=SunPageDraw::Rows&&draw.rows[3][3]==7.f);
+    bool exact=true;
+    for(unsigned i=0;i<draw.faces&&i<visible.size();++i){
+        const unsigned index=i/page;
+        CHECK(4+index/8<draw.rowCount);
+        const auto pair=unsigned(draw.rows[4+index/8][(index/2)%4]);
+        const auto skip=(pair>>((index%2)*12))&4095;
+        exact&=i+skip*page==visible[i];
+    }
+    CHECK(exact);
+    CHECK(SunPageDraw(matrix,count,nullptr).faces==count);
+    CHECK(SunPageDraw(matrix,count-1,pages.get()).faces==count-1);
+    float invalid[4][4];std::memcpy(invalid,matrix,sizeof invalid);
+    invalid[1][1]=NAN;
+    CHECK(SunPageDraw(invalid,count,pages.get()).faces==count);
+    scene.triangles.resize(limit*page+1);
+    const auto grown=DirectionalPages::build(scene,limit);
+    CHECK(grown&&grown->shift==8&&grown->boxes.size()==limit/2+1);
+    scene.triangles.resize(page*2);
+    for(auto& t:scene.triangles)t={1,1,1,0};
+    auto empty=DirectionalPages::build(scene,limit);
+    CHECK(SunPageDraw(matrix,page*2,empty.get()).faces==0);
+    scene.triangles[0].v0=0;
+    auto prefix=DirectionalPages::build(scene,limit);
+    const SunPageDraw first(matrix,page*2,prefix.get());
+    CHECK(first.faces==page&&first.rowCount==4&&first.rows[3][3]==0);
+    scene.vertices[0].position.x=NAN;
+    auto bad=DirectionalPages::build(scene,limit);
+    CHECK(bad&&!bad->boxes[0].bounded&&SunPageDraw(matrix,page*2,bad.get()).faces==page);
+    scene.triangles[0].v0=999;
+    CHECK(!DirectionalPages::build(scene,limit));
+    scene.triangles[0].v0=1;
+    scene.triangles.resize(page-1);
+    CHECK(!DirectionalPages::build(scene,limit));
+}
 static nlvk::SunCascadeInput input(unsigned cascade,Vec3 sun,unsigned nearInterval,unsigned farInterval,Vec3 centre=Vec3(100,200,10)){
     nlvk::SunCascadeInput in;in.cascade=cascade;in.center=centre;in.rawSun=sun;
     in.radius=cascade?NorthlightShadowCascades::FarRadius:NorthlightShadowCascades::NearRadius;
     in.nearInterval=nearInterval;in.farInterval=farInterval;return in;
 }
 int main(){
+    checkSunPages();
     const Vec3 sun=normalized(Vec3(.3f,.4f,.8f));
     {   // rows follow the frame: the anchor sits on the snapped origin along each axis
         nlvk::SunCascadeState s;++s.passes;

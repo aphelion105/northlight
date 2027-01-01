@@ -2,6 +2,10 @@
 
 **2026-12-29 · Review plan 25 of 31** · [Scope, priorities and measurement protocol](northlight-performance-review-20261229.md)
 
+**[1 January 2027](northlight-performance-review-20261229.md#eighth-implementation-pass-on-rendering-and-streaming) · Implemented.** The shared grading policy reuses published curves by full key and retries failed requests. Vulkan verifies upload completion and ownership.
+
+**Open.** Measure upload traffic and the first corrected frame at zone boundaries.
+
 Day, dusk and night grading, appearance presets, packed colour volumes and per-frame application. Keep artistic grading separate from display transfer and exposure in [HDR composition, exposure, UI and presentation](northlight-24-hdr-output.PLAN.md).
 
 > Before fixing a suspected defect, reproduce it in a failing test. Measure the baseline before optimizing.
