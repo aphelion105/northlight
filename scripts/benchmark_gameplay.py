@@ -51,6 +51,8 @@ SCENES = {
     stress_route.SCENE: (fixture.RATCHET_PAN, stress_route.COUNT),
 }
 ROTATING_SCENES = frozenset({'ratchet', 'valgarde'})
+FLYING_WORLDS = frozenset((fixture.HARBOUR, fixture.MAGMA, fixture.AURORA, fixture.SEWERS, fixture.CANOPY, fixture.FELWOOD,
+                           fixture.UNDERCITY, fixture.GRIZZLY_TRANSMISSION))
 CASES = {
     'stock-x86': ('Wow.exe', '', 'GxWindowClassD3d'),
     'stock-x64': ('WowClient64.exe', '-d3d9', 'GxWindowClassD3d'),
@@ -76,12 +78,16 @@ NORTHLIGHT_D3D9_CASES = PROXY_CASES | {'native-d3d9ex', 'native-d3d9ex-hdr'}
 PRESENT_TRACE_CASES = frozenset({'x64-d3d11', 'x64-vklayer', 'native-vulkan', 'native-vulkan-hdr'})
 PRESENT_CASES = NORTHLIGHT_D3D9_CASES | PRESENT_TRACE_CASES
 GAME_SCREENSHOT_CASES = frozenset({'x86-dxvk', 'x86-native', 'x64-dxvk', 'stock-vulkan', 'x64-vklayer', 'native-vulkan'})
+WALK_KEYS = {'forward': 0x57, 'turn-left': 0x41, 'turn-right': 0x44}   # W, A and D in the client's default bindings
+WALK_MOVING_FLAGS = 0x100F   # forward, backward, strafe left, strafe right and falling
+WALK_SETTLE_NS = 1_000_000_000
+WALK_MOVE_GAP_NS = 1_500_000_000   # a moving client reports every half second
 ADDON = 'NorthlightGameplayBenchmark'
 EXPLORE_OPTIONS = frozenset((
     'explore', 'case', 'scene', 'spawn', 'spawn_map', 'client', 'data', 'point_transmission_cache', 'locale', 'runtime', 'backend', 'dxvk_hdr', 'dxvk2',
     'dxvk_adapter', 'vulkan_shaders', 'graphics', 'output', 'resolution', 'msaa', 'desktop', 'timeout', 'keep_client',
     'rain', 'snow', 'sand', 'weather', 'world_minute', 'effects', 'horizon_haze', 'stock_spell_fog', 'evidence_family',
-    'shared_settings', 'reflection_distance', 'engine_mode', 'cpu_simd', 'cache_placement'))
+    'shared_settings', 'reflection_distance', 'engine_mode', 'cpu_simd', 'cache_placement', 'gi_ray_query', 'walk_route'))
 FIXTURES = Path(__file__).with_name('fixtures') / 'gameplay-benchmark'
 RUNTIME_FILES = ('northlight-assets.bin', 'northlight-quality.ini', 'celestial-profiles.ini',
                  'shadow-range-profiles.ini', 'water-core.dll', 'water.ini', 'water-host.ini')
@@ -2623,8 +2629,167 @@ def server_mode(args):
     return ['--photo-mode', '--photo-crowd'] if getattr(args, 'explore', False) else ['--gameplay-benchmark']
 
 
-def explore_client(process, server, server_log, window_class, timeout):
-    """Log in, then leave the client to the player until they close it."""
+def load_walk_route(path):
+    """Read and check a walk route. Event and checkpoint times count from the end of the warmup."""
+    data = path.read_bytes()
+    route = json.loads(data)
+    fields = ('scene', 'map', 'spawn', 'warmup_seconds', 'events', 'checkpoints')
+    if not isinstance(route, dict) or set(route) != set(fields):
+        raise ValueError('expected exactly the fields ' + ', '.join(fields))
+    world = SCENES.get(route['scene'], (None,))[0] if isinstance(route['scene'], str) else None
+    if world is None or route['scene'] == stress_route.SCENE or world in FLYING_WORLDS:
+        raise ValueError('the scene must be a walking scene')
+    fixture.parse_spawn_map(route['map'])
+    route['spawn'] = fixture.parse_spawn(route['spawn'])
+
+    def seconds(value):
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
+            raise ValueError(f'{value!r} is not a time in seconds')
+        return value
+
+    seconds(route['warmup_seconds'])
+    held, last = set(), 0
+    for event in route['events']:
+        if not isinstance(event, dict) or set(event) != {'seconds', 'key', 'action'}:
+            raise ValueError('each event needs seconds, key and action')
+        if seconds(event['seconds']) < last:
+            raise ValueError('the events must be in time order')
+        last, key = event['seconds'], event['key']
+        if key not in WALK_KEYS or event['action'] not in ('down', 'up') or (event['action'] == 'up') != (key in held):
+            raise ValueError(f"unexpected {key} {event['action']} at {last:g} seconds")
+        held ^= {key}
+    if held or not last:
+        raise ValueError('the events must press and release every key')
+    marks = [seconds(mark) for mark in route['checkpoints']]
+    if not marks or marks != sorted(set(marks)) or marks[0] == 0 or marks[-1] >= last:
+        raise ValueError('the checkpoints must be in time order and inside the walk')
+    return {**route, 'file': path.name, 'sha256': live.digest(path)}
+
+
+def post_walk_key(hwnd, name, action):
+    user = ctypes.windll.user32
+    key = WALK_KEYS[name]
+    down = action == 'down'
+    state = (1 if down else 0xc0000001) | user.MapVirtualKeyW(key, 0) << 16
+    if not user.PostMessageW(hwnd, 0x0100 if down else 0x0101, key, state):   # WM_KEYDOWN, WM_KEYUP
+        raise ValueError('The game window did not accept a key')
+
+
+def foreground_window():
+    user = ctypes.windll.user32
+    user.GetForegroundWindow.restype = wintypes.HWND
+    return user.GetForegroundWindow()
+
+
+def walk_clock():
+    """One moment on the clocks of the layer log (local time) and the server log."""
+    now = datetime.now()
+    return {'log_time': now.strftime('%H:%M:%S.') + f'{now.microsecond // 1000:03d}', 'tick_ns': fixture.benchmark_clock_ns()}
+
+
+def walk_client(process, server, hwnd, route, walk):
+    """Play the route's keys into the client window. `walk` keeps what happened, also when the walk stops early."""
+    walk.update(status='INTERRUPTED', events=[])
+    held = set()
+
+    def wait_until(tick_ns):
+        while True:
+            if process.poll() is not None:
+                raise ValueError('the client closed')
+            if server.poll() is not None:
+                raise ValueError('the loopback fixture stopped')
+            if not hwnd or foreground_window() != hwnd:
+                raise ValueError('the game window lost focus')
+            remaining = tick_ns - fixture.benchmark_clock_ns()
+            if remaining <= 0:
+                return
+            time.sleep(min(remaining / 1e9, .02))
+
+    try:
+        wait_until(fixture.benchmark_clock_ns() + int(route['warmup_seconds'] * 1e9))
+        walk['start'] = walk_clock()
+        start = walk['start']['tick_ns']
+        for event in route['events']:
+            wait_until(start + int(event['seconds'] * 1e9))
+            post_walk_key(hwnd, event['key'], event['action'])
+            (held.add if event['action'] == 'down' else held.discard)(event['key'])
+            walk['events'].append({**event, 'actual_seconds': round((fixture.benchmark_clock_ns() - start) / 1e9, 6)})
+        walk['end'] = walk_clock()
+        # The server still has to log where the player stopped.
+        wait_until(walk['end']['tick_ns'] + WALK_SETTLE_NS)
+        walk['status'] = 'COMPLETE'
+    except (ValueError, KeyboardInterrupt) as error:
+        walk['reason'] = str(error) or 'stopped from the terminal'
+        raise ValueError(f"The walk was interrupted: {walk['reason']}") from error
+    finally:
+        for key in held:
+            try:
+                post_walk_key(hwnd, key, 'up')
+            except ValueError:
+                pass
+
+
+def walk_position(moves, tick_ns):
+    """Where the server log puts the player at a moment, or None when it cannot tell."""
+    before = next((move for move in reversed(moves) if move['tick_ns'] <= tick_ns), None)
+    if before is None or not before['moving']:
+        return before and {key: before[key] for key in ('position', 'facing')}
+    after = next((move for move in moves if move['tick_ns'] > tick_ns), None)
+    if after is None or after['tick_ns'] - before['tick_ns'] > WALK_MOVE_GAP_NS:
+        return None
+    share = (tick_ns - before['tick_ns']) / (after['tick_ns'] - before['tick_ns'])
+    return {'position': [round(a + (b - a) * share, 3) for a, b in zip(before['position'], after['position'])],
+            'facing': before['facing']}
+
+
+def walk_moves(lines):
+    moves = []
+    for line in lines:
+        if match := re.match(r'PLAYER_SPAWN map=(\d+) position=\(([^)]+)\)', line):
+            *position, facing = map(float, match[2].split(','))
+            moves = [{'tick_ns': 0, 'map': int(match[1]), 'position': position, 'facing': facing, 'moving': False}]
+        elif match := re.match(r'PLAYER_MOVE tick_ns=(\d+) map=(\d+) position=(\S+) facing=(\S+) flags=(\w+) ', line):
+            moves.append({'tick_ns': int(match[1]), 'map': int(match[2]), 'position': [float(value) for value in match[3].split(',')],
+                          'facing': float(match[4]), 'moving': bool(int(match[5], 16) & WALK_MOVING_FLAGS)})
+    return moves
+
+
+def write_walk_manifest(args, output, report):
+    """Save walk-manifest.json beside the copied logs. Raises when a finished walk is missing what a comparison needs."""
+    route, walk = args.walk_route, report.get('walk') or {'status': 'FAILED', 'reason': report.get('error', 'the walk never started')}
+    device = next((match for line in live.log_lines(output / 'northlight.vulkan.log') if (match := re.search(
+        r'DEVICE \w+ gpu="([^"]*)" vendor=(\w+) device=(\w+) driver=(\w+)', line))), None)
+    manifest = {**walk, 'scene': report['scene'], 'route': route, 'route_sha256': route['sha256'],
+                'build_id': (report.get('runtime_sha256') or {}).get('northlight/northlight.vulkan.dll'),
+                'hardware': dict(zip(('gpu', 'vendor', 'device'), device.groups())) if device else None,
+                'driver': device[4] if device else None,
+                'weather': tideglass_receipt.weather(args), 'gi_ray_query': getattr(args, 'gi_ray_query', None),
+                **{key: report.get(key) for key in ('run_id', 'case', 'resolution', 'msaa', 'locale', 'desktop', 'effects_requested',
+                                                    'evidence_family', 'world_minute', 'client_sha256', 'runtime_sha256',
+                                                    'graphics_sha256', 'settings')}}
+    moves = walk_moves(live.log_lines(output / 'server.log'))
+    if start := walk.get('start'):
+        marks = [('start', 0), *((f'{mark:g}', mark) for mark in route['checkpoints'])]
+        ticks = [(name, start['tick_ns'] + int(mark * 1e9)) for name, mark in marks]
+        if 'end' in walk:
+            ticks.append(('end', walk['end']['tick_ns'] + WALK_SETTLE_NS))
+        manifest['positions'] = [{'checkpoint': name, 'tick_ns': tick, **(walk_position(moves, tick) or {'position': None, 'facing': None})}
+                                 for name, tick in ticks]
+    if walk['status'] == 'COMPLETE':
+        missing = [name for name in ('build_id', 'hardware', 'driver') if not manifest[name]]
+        missing += [f"position at {row['checkpoint']}" for row in manifest['positions'] if row['position'] is None]
+        if not any(move['moving'] and move['tick_ns'] >= start['tick_ns'] for move in moves):
+            missing.append('player movement')
+        if missing:
+            manifest.update(status='FAILED', reason='not recorded: ' + ', '.join(missing))
+    live.write_json(output / 'walk-manifest.json', manifest)
+    report['walk'] = {'status': manifest['status'], 'manifest': 'walk-manifest.json'}
+    if manifest['status'] != 'COMPLETE':
+        raise ValueError(f"The walk cannot be compared: {manifest['reason']}")
+
+
+def explore_client(process, server, server_log, window_class, timeout, *, route=None, walk=None):
+    """Log in, then play the route, or leave the client to the player until they close it."""
     start = time.monotonic()
     actions, focused, spawned = {}, False, False
     while process.poll() is None:
@@ -2637,6 +2802,12 @@ def explore_client(process, server, server_log, window_class, timeout):
         events = live.log_lines(server_log)
         if any(line.startswith('PLAYER_SPAWN ') for line in events):
             spawned = True
+            if route:
+                print(f"WALKING: leave the game window in front for {route['warmup_seconds'] + route['events'][-1]['seconds']:g} seconds.",
+                      flush=True)
+                hwnd = next(iter(live.process_windows(process.pid, window_class)), None)
+                walk_client(process, server, hwnd, route, walk)
+                return
             print('EXPLORING: enter .photo help in Say chat for travel, weather, time and flight. Close the game to finish.',
                   flush=True)
             continue
@@ -2675,8 +2846,7 @@ def measure(args, scene, output, client, report):
         command += ['--flying', '--stress-roster', str(catalog_path), '--stress-laps', str(args.stress_laps)]
         report['stress_roster_sha256'] = live.digest(catalog_path)
     mesh_travel = getattr(args, 'mesh_travel', False)
-    if mesh_travel or world in (fixture.HARBOUR, fixture.MAGMA, fixture.AURORA, fixture.SEWERS, fixture.CANOPY,
-                               fixture.FELWOOD, fixture.UNDERCITY, fixture.GRIZZLY_TRANSMISSION):
+    if mesh_travel or world in FLYING_WORLDS:
         command.append('--flying')
     if mesh_travel:
         travel_signal = (output / 'mesh-travel.request').resolve()
@@ -2912,7 +3082,9 @@ def measure(args, scene, output, client, report):
         cleanup.callback(live.close_client, process)
         if getattr(args, 'explore', False):
             try:
-                explore_client(process, server, server_log, window_class, args.timeout)
+                route = getattr(args, 'walk_route', None)
+                walk = report.setdefault('walk', {}) if route else None
+                explore_client(process, server, server_log, window_class, args.timeout, route=route, walk=walk)
             except KeyboardInterrupt:
                 print('Closing the game.', flush=True)
             return
@@ -3399,6 +3571,11 @@ def attempt(args, scene):
             shutil.copyfile(client / 'northlight/shot.bmp', output / 'world.bmp')
         if not args.keep_client:
             live.discard_work(report, output, ('client',))
+    if getattr(args, 'walk_route', None):
+        try:
+            write_walk_manifest(args, output, report)
+        except (OSError, ValueError) as error:
+            report.setdefault('error', str(error))
     if scene == stress_route.SCENE and 'error' in report and 'stress_route' not in report:
         try:
             catalog = output / 'stress-roster.json'
@@ -3614,6 +3791,9 @@ def main():
                              '(default: private, or foreground with --explore)')
     parser.add_argument('--explore', action='store_true',
                         help='Open one scene to walk around in until you close the game, without measuring it')
+    parser.add_argument('--walk-route', type=Path, metavar='JSON',
+                        help='With --explore on x64-vklayer, walk the timed route in this file from its own spawn, '
+                             'save walk-manifest.json and close the game')
     parser.add_argument('--timeout', type=int, help='Maximum client time per scene (default 180s, one stress lap 240s, two laps 420s)')
     parser.add_argument('--profile-updates', action='store_true', help='Record DX9 geometry and GI update events')
     m2 = parser.add_mutually_exclusive_group()
@@ -3785,6 +3965,18 @@ def main():
     parser.add_argument('--stress-require-recovery', action='store_true',
                         help='Require GI and shadow recovery, Ratchet water draws on x86 SDR D3D9, and actor casters in crowd128')
     args = parser.parse_args()
+    if args.walk_route:
+        if not args.explore or args.case != 'x64-vklayer':
+            parser.error('--walk-route requires --explore and the x64-vklayer case')
+        if args.spawn is not None or args.spawn_map is not None:
+            parser.error('--walk-route sets the spawn itself. Remove --spawn and --spawn-map')
+        try:
+            args.walk_route = load_walk_route(args.walk_route)
+        except (OSError, ValueError, TypeError) as error:
+            parser.error(f'--walk-route: {error}')
+        if list(args.scene) != [args.walk_route['scene']]:
+            parser.error(f"--walk-route needs --scene {args.walk_route['scene']}")
+        args.spawn, args.spawn_map = args.walk_route['spawn'], args.walk_route['map']
     if args.spawn is not None:
         try:
             args.spawn = fixture.parse_spawn(args.spawn)

@@ -383,7 +383,7 @@ When a settled decision deviates from or extends this plan, append one line — 
   - *Done when* `test_northrend_fixture` passes, including malformed packets
   - *Satisfies* AC-8 (tooling)
   - *Commit* `Log player movement in the Northrend fixture server`
-- [ ] **5.4 Automate the two-minute walk** — step 13 (`--gi-ray-query` with `--explore`, `--walk-route`, route file, manifest), after 5.3
+- [x] **5.4 Automate the two-minute walk** — step 13 (`--gi-ray-query` with `--explore`, `--walk-route`, route file, manifest), after 5.3
   - *Done when* `test_gameplay_benchmark` passes
   - *Satisfies* AC-8 (tooling)
   - *Commit* `Add a timed walk route to the gameplay benchmark`

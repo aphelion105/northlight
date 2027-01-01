@@ -1,0 +1,13 @@
+{
+  "scene": "ratchet",
+  "map": "Kalimdor",
+  "spawn": [-1176.0, -3448.0, 93.5, 1.1868],
+  "warmup_seconds": 45,
+  "events": [
+    {"seconds": 0, "key": "forward", "action": "down"},
+    {"seconds": 100, "key": "turn-left", "action": "down"},
+    {"seconds": 100.2, "key": "turn-left", "action": "up"},
+    {"seconds": 120, "key": "forward", "action": "up"}
+  ],
+  "checkpoints": [30, 60, 90, 110]
+}
