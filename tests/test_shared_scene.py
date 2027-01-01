@@ -48,8 +48,53 @@ static void checkMaterialBankAdmission(const fs::path& root){
         sceneEqual(reference.scene(),selected.scene());compareRays(reference,selected,{0,0,0},500);
     }
 }
+static void checkSupersededScene(const fs::path& root){
+    const auto models=(root/"models").string();
+    const auto first=(root/"tile.fg3").string();
+    const Vec3 lo{-288,-288,-320},hi{288,288,320};
+    std::string error;WorldScene source,original,flat;
+    assert(loadScene((root/"models"/(std::string(64,'0')+".fgs")).string().c_str(),source,error));
+    assert(loadInstancedScenes({first},models,lo,hi,original,error));
+    assert(loadInstancedScenes({first},models,lo,hi,flat,error));
+    // The second tile is intentionally absent. Cancellation must win before I/O.
+    unsigned polls=0;
+    const std::vector<std::string> files{first,first+".absent"};
+    PointTransmissionBudget budget;
+    assert(!loadPointTransmission(files,models,lo,hi,flat,error,{},budget,[&]{return ++polls==1;}));
+    assert(polls==2&&error=="World region superseded"&&!budget.systemRefused&&!budget.lastQuotaRefusal);
+    sceneEqual(original,flat);
+    std::ifstream input(first,std::ios::binary);
+    std::vector<char> tile((std::istreambuf_iterator<char>(input)),{});
+    for(unsigned i=0;i<20;++i)tile.at(12+116*i)=char(i+1);
+    const auto path=root/"groups.fg3";
+    {std::ofstream file(path,std::ios::binary);file.write(tile.data(),tile.size());}
+    unsigned reads=0;
+    SceneSourceProvider acquire=[&](const std::string& name,std::string&,const AllocationAdmission&){
+        ++reads;auto model=std::make_shared<WorldScene>(source);
+        model->sourceIdentity=std::stoul(fs::path(name).stem().string().substr(0,2),nullptr,16);
+        return model;
+    };
+    auto active=[&]{return reads==0;};
+    assert(!loadInstancedScenes({path.string()},models,lo,hi,flat,error,15,{},{},{},nullptr,acquire,false,false,false,active));
+    assert(reads&&reads<20&&error=="World region superseded");
+    sceneEqual(original,flat);
+    const auto flatReads=reads;
+    assert(loadInstancedScenes({path.string()},models,lo,hi,flat,error,15,{},{},{},nullptr,acquire));
+    assert(reads==flatReads+20);
+    LocalSceneCache cache;BVH region;
+    assert(cache.build({first},models,"one",lo,hi,region,error));
+    reads=0;
+    assert(!cache.build({path.string()},models,"two",lo,hi,region,error,{},true,acquire,{},false,nullptr,{},active));
+    assert(reads&&reads<20&&error=="World region superseded"&&!cache.stats().legacyFallbacks);
+    sceneEqual(original,region.scene());
+    const auto localReads=reads;
+    assert(cache.build({path.string()},models,"two",lo,hi,region,error,{},true,acquire,{},false,nullptr,{},[]{return true;}));
+    sceneEqual(flat,region.scene());
+    std::printf("Cancelled region model reads flat=%u local=%u complete=20 recovered=exact\n",flatReads,localReads);
+}
 int main(int argc,char** argv){std::setvbuf(stdout,nullptr,_IONBF,0);
  auto root=fs::temp_directory_path()/("fr-shared-scene-"+std::to_string(Clock::now().time_since_epoch().count()));fixtures(root);
+ checkSupersededScene(root);
  std::map<std::string,std::shared_ptr<const WorldScene>> sources;uint64_t revision=1;unsigned providerCalls=0;revisionProvider=[&](const std::string&){return revision;};
  provider=[&](const std::string& path,std::string& error,const AllocationAdmission& admit)->std::shared_ptr<const WorldScene>{++providerCalls;auto found=sources.find(path);if(found!=sources.end())return found->second;auto source=std::make_shared<WorldScene>();if(!loadScene(path.c_str(),*source,error,admit))return {};source->sourceIdentity=revision;sources[path]=source;return source;};
  std::vector<std::string> files={(root/"tile.fg3").string()};LocalSceneCache cache({16u*1024u*1024u});

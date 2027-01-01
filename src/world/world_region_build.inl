@@ -135,7 +135,7 @@
                     if(giGeometryRadius<requestedRadius&&NorthlightDiagnostics::enabled())
                         logf("WORLD compact geometry buildId=%llu availableMiB=%llu radius=%.0f requested=%.0f",
                              (unsigned long long)r.id,(unsigned long long)(available>>20),giGeometryRadius,requestedRadius);
-                    return !tiles.empty()&&(coldRecovery?pressureGeometry:localGeometry).build(tiles,root+"world-cache/models",r.map,center-V(giGeometryRadius,giGeometryRadius,320),center+V(giGeometryRadius,giGeometryRadius,320),*replacement,error,localAdmission,quality.giFastBVH!=0,coldRecovery?NorthlightGI::SceneSourceProvider{}:sceneSource,coldRecovery?NorthlightGI::SceneSourceRevision{}:sceneRevision,chunkedLocal,texelReuse.get());};
+                    return !tiles.empty()&&(coldRecovery?pressureGeometry:localGeometry).build(tiles,root+"world-cache/models",r.map,center-V(giGeometryRadius,giGeometryRadius,320),center+V(giGeometryRadius,giGeometryRadius,320),*replacement,error,localAdmission,quality.giFastBVH!=0,coldRecovery?NorthlightGI::SceneSourceProvider{}:sceneSource,coldRecovery?NorthlightGI::SceneSourceRevision{}:sceneRevision,chunkedLocal,texelReuse.get(),{},currentGeometry);};
                 bool localBuilt=restore||buildLocal();
                 if(nearFirst&&localBuilt&&!replacement->triangleCount()&&giGeometryRadius<requestedRadius){
                     // Offshore cameras can have no geometry in the first crop.
@@ -157,6 +157,7 @@
                         localBuilt=buildLocal();noteLocalAllocationFailure();
                     }
                 }
+                if(cancelled){++superseded;abandonGeometry();continue;}
                 if(localBuilt)localDeferred=false;
 #if defined(_WIN32) && !defined(_WIN64)
                 if((nativeColdBuild||compactReplacement)&&NorthlightDiagnostics::enabled())
@@ -280,7 +281,8 @@
                 }
                 NorthlightGI::WorldScene shadowTerrain;
                 { uint32_t reachBits;std::memcpy(&reachBits,&reach,sizeof reachBits);terrainSizeHint.key=reachBits; } // same map (reset above) and same reach only
-                const bool terrainLoaded=NorthlightGI::loadInstancedScenes(shadowTiles,root+"world-cache/models",V(center.x-reach,center.y-reach,-100000),V(center.x+reach,center.y+reach,center.z+reach),shadowTerrain,error,1,terrainAdmission,terrainFilter,terrainChunkFilter,&terrainSizeHint,spoolTerrain?NorthlightGI::SceneSourceProvider{}:sceneSource,true,chunkedLocal||spoolTerrain,spoolTerrain);
+                const bool terrainLoaded=NorthlightGI::loadInstancedScenes(shadowTiles,root+"world-cache/models",V(center.x-reach,center.y-reach,-100000),V(center.x+reach,center.y+reach,center.z+reach),shadowTerrain,error,1,terrainAdmission,terrainFilter,terrainChunkFilter,&terrainSizeHint,spoolTerrain?NorthlightGI::SceneSourceProvider{}:sceneSource,true,chunkedLocal||spoolTerrain,spoolTerrain,currentGeometry);
+                if(!currentGeometry()){++superseded;abandonGeometry();continue;}
                 if(terrainLoaded)terrainDeferred=false; // Optional reserve/provenance refusals preserve all accepted geometry.
                 const float shadowGround=terrainLoaded?NorthlightFlightShadow::ground(shadowTerrain,center):std::numeric_limits<float>::quiet_NaN();
                 if(!nearFirst&&!compactReplacement&&!flightReach&&std::isfinite(shadowGround)&&center.z-shadowGround>128){
@@ -303,7 +305,8 @@
                     };
                     const bool pointLoaded=pointTiles.empty()||NorthlightGI::loadPointTransmission(pointTiles,root+"world-cache/lights/point-transmission/models",
                         center-V(NorthlightShadowTerrain::LocalHorizontal,NorthlightShadowTerrain::LocalHorizontal,NorthlightShadowTerrain::LocalVertical),
-                        center+V(NorthlightShadowTerrain::LocalHorizontal,NorthlightShadowTerrain::LocalHorizontal,NorthlightShadowTerrain::LocalVertical),pointTransmission,error,pointAdmission,pointBudget);
+                        center+V(NorthlightShadowTerrain::LocalHorizontal,NorthlightShadowTerrain::LocalHorizontal,NorthlightShadowTerrain::LocalVertical),pointTransmission,error,pointAdmission,pointBudget,currentGeometry);
+                    if(!currentGeometry()){++superseded;abandonGeometry();continue;}
                     pointBudgetExceeded=!pointLoaded&&!pointBudget.systemRefused&&pointBudget.lastQuotaRefusal;
                     if(NorthlightDiagnostics::enabled())logf("POINT_TRANSMISSION worker tiles=%zu triangles=%zu retainedKiB=%zu peakChargedKiB=%llu refusedBytes=%llu systemRefused=%u loaded=%u",
                         pointTiles.size(),pointTransmission.triangles.size(),pointTransmission.retainedBytes()/1024,(unsigned long long)(pointBudget.peak/1024),(unsigned long long)pointBudget.refusedBytes,unsigned(pointBudget.systemRefused),unsigned(pointLoaded));
@@ -326,6 +329,7 @@
                     ?NorthlightShadowTerrain::buildConsuming(replacement->scene(),shadowTerrain,center,*plan,error,terrainAdmission,reach,shadowOptions,replacement.get(),spoolTerrain,giGeometryRadius)
                     :NorthlightShadowTerrain::build(replacement->scene(),shadowTerrain,center,*plan,error,terrainAdmission,reach,shadowOptions,true,replacement.get(),&meshPreparation,&pointTransmission,spoolTerrain,giGeometryRadius));
                 if(!shadowPlanBuilt&&!pointTransmission.triangles.empty()){
+                    if(!currentGeometry()){++superseded;abandonGeometry();continue;}
                     if(NorthlightDiagnostics::enabled())logf("POINT_TRANSMISSION assembly refused; retaining base geometry: %s",error.c_str());
                     pointTransmission=NorthlightGI::WorldScene{};terrainDeferred=false;error.clear();
                     shadowPlanBuilt=NorthlightShadowTerrain::build(replacement->scene(),shadowTerrain,center,*plan,error,terrainAdmission,reach,shadowOptions,true,replacement.get(),&meshPreparation,nullptr,spoolTerrain,giGeometryRadius);
@@ -404,6 +408,7 @@
                 }
                 NorthlightWorldMeshPages::ElisionStats elided;
                 profileMemory("after-pages",plan.get(),nullptr,pages.get());
+                if(!currentGeometry()){++superseded;abandonGeometry();continue;}
                 for(const auto& page:pages->pages)if(page.elided){++elided.pages;elided.bytes+=uint64_t(page.key.vertexBytes)+page.key.indexBytes;}
                 if(!NorthlightWorldMeshPages::seal(*plan,pages,error,terrainAdmission)){
                     if(error=="paged ownership temporary storage failed"){
@@ -424,6 +429,7 @@
                 if(NorthlightDiagnostics::enabled())logf("WORLD mesh pages=%zu batches=%zu originalBatches=%zu vertexMiB=%.2f indexMiB=%.2f maxResourceKiB=512 elidedPages=%zu elidedMiB=%.2f",pages->pages.size(),pages->batches.size(),plan->batches.size(),double(pages->vertexBytes)/1048576,double(pages->indexBytes)/1048576,elided.pages,double(elided.bytes)/1048576);
                 memory=workerMemory();if(NorthlightDiagnostics::enabled())logGeometryMemory("after-plan",memory,generations.live(),workerMemoryExact);
                 profileMemory("after-seal",plan.get());
+                if(!currentGeometry()){++superseded;abandonGeometry();continue;}
                 const double pagesMs=phaseElapsed();
                 // Worker-side owner map for the render-thread commit. Failure
                 // only falls back to the 0.3.136 render-thread construction.

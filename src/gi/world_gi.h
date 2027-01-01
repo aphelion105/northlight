@@ -220,6 +220,9 @@ struct WorldScene {
 // output unchanged. Limits prevent corrupt counts from requesting unbounded RAM.
 using AllocationAdmission = std::function<bool(uint64_t)>;
 using SceneInstanceFilter = std::function<bool(uint32_t category,Vec3 low,Vec3 high)>;
+// Optional worker checkpoint between tiles and bounded runs of placements.
+// False abandons this request without replacing the caller's scene.
+using SceneBuildCheck = std::function<bool()>;
 using SceneSourceRevision = std::function<uint64_t(const std::string&)>;
 using SceneSourceProvider = std::function<std::shared_ptr<const WorldScene>(const std::string&,std::string&,const AllocationAdmission&)>;
 // Optional stage-local guard immediately before actual large allocations.
@@ -271,7 +274,8 @@ bool loadInstancedScenes(const std::vector<std::string>& tileFiles,
                          const std::function<bool(Vec3,Vec3)>& terrainChunkFilter = {},
                          SceneSizeHint* sizeHint = nullptr,
                          const SceneSourceProvider& sourceProvider = {},
-                         bool terrainChunkProvenance = false, bool chunkedTerrain = false, bool spooledTerrain = false);
+                         bool terrainChunkProvenance = false, bool chunkedTerrain = false, bool spooledTerrain = false,
+                         const SceneBuildCheck& current = {});
 // A depth-only consumer can project each accepted material to a compact
 // side buffer while its source model is alive. Output materials retain
 // metadata only. The caller publishes the side buffer only on success.
@@ -282,7 +286,8 @@ bool loadDepthCasters(const std::vector<std::string>& tiles, const std::string& 
                       const std::function<bool(Vec3,Vec3)>& instanceFilter = {},
                       const std::function<bool(Vec3,Vec3)>& terrainChunkFilter = {});
 bool loadPointTransmission(const std::vector<std::string>& tiles,const std::string& models,Vec3 low,Vec3 high,
-                           WorldScene& output,std::string& error,const AllocationAdmission& admission,PointTransmissionBudget& budget);
+                           WorldScene& output,std::string& error,const AllocationAdmission& admission,PointTransmissionBudget& budget,
+                           const SceneBuildCheck& current = {});
 
 // Counts actual live optional acceleration storage, including published regions
 // after a cache reset. A refused reservation selects the legacy full-scene path.
@@ -499,7 +504,7 @@ public:
                const std::string& map,Vec3 low,Vec3 high,BVH& output,
                std::string& error,const AllocationAdmission& admit={},bool fast=true,
                const SceneSourceProvider& sourceProvider={},const SceneSourceRevision& sourceRevision={},bool chunked=false,const BVH* reuseTexels=nullptr,
-               const SceneInstanceFilter& keep={});
+               const SceneInstanceFilter& keep={},const SceneBuildCheck& current={});
     void reset();
     const Stats& stats() const;
 private:
