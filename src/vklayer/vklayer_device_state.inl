@@ -252,15 +252,27 @@ struct HostFrame {
     VkBuffer regs=VK_NULL_HANDLE;
     VkDeviceMemory regsMemory=VK_NULL_HANDLE;
     std::list<std::pair<const char*,HostTarget>> targets;   // a list: hostTarget hands out pointers
+    // The image and completion event are private to a single primary.
+    struct UploadCompletion {
+        enum State {Empty,Pending,Resident,Untracked} state=Empty;
+        VkEvent uploaded=VK_NULL_HANDLE;
+        void restart(Device*);
+        bool resident(Device*);
+        void record(Device*,VkCommandBuffer) const;
+        void destroy(Device*);
+    };
     struct TerrainUpload {
         bool tried=false;
         HostTarget image;
         VkBuffer buffer=VK_NULL_HANDLE;
         VkDeviceMemory memory=VK_NULL_HANDLE;
+        std::weak_ptr<const NorthlightRegionalFog::Field> field;
+        UploadCompletion completion;
     } terrain;
     struct AppearanceUpload {
         bool counted=false;
         std::array<HostTarget,NorthlightTone::StopCount> images{};
+        std::array<UploadCompletion,NorthlightTone::StopCount> completion{};
         NorthlightTone::BakeKeys staged{};
         VkBuffer buffer=VK_NULL_HANDLE;
         VkDeviceMemory memory=VK_NULL_HANDLE;

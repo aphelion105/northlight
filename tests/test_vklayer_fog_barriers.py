@@ -21,6 +21,7 @@ state = fp.src('vklayer_device_state.inl').read_text(encoding='utf-8')
 vk = fp.src('vk_layer_northlight.cpp').read_text(encoding='utf-8')
 out = fp.output_dir()
 (out / 'fog_texture_state.inc').write_text(section(state, 'struct HostImmutableTexture {', 'struct HostKey {'), encoding='utf-8')
+(out / 'fog_terrain_state.inc').write_text(section(state, '    struct UploadCompletion {', '    struct AppearanceUpload {'), encoding='utf-8')
 (out / 'fog_noise_state.inc').write_text(section(state, '    struct NoiseVolume {', '    HostImmutableTexture menuSnowArt'), encoding='utf-8')
 # Stub Vulkan allocations and worker scheduling, but keep the production lifecycle and barriers.
 paths = [
@@ -28,6 +29,7 @@ paths = [
     section(host, 'bool hostCreateImmutable(', '// New contents for a texture'),
     section(host, 'VkPipelineStageFlags hostFogReaders(', '// ---- recording ----').replace('std::async(', 'launch('),
     section(host, 'struct HostRowScope {', '// Records a prepared pass'),
+    section(host, 'void HostFrame::UploadCompletion::restart(', 'void freeStockAppearanceUpload('),
     section(vk, 'VkImageView uploadFogTerrain(', 'std::shared_ptr<const NorthlightRegionalFog::Field> fogTerrain('),
     '''void configure(Device* dev,const VkDeviceCreateInfo* info,const VkQueueFamilyProperties* family,
                       uint32_t families,VkFormatProperties format){''',

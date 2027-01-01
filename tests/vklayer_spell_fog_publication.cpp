@@ -126,7 +126,7 @@ const int* fogTerrain(Device*,const nlvk::FrameState&,bool){static int terrain;r
 float fogVolumeNoiseWeight(float (*)[4]){return 0;}
 HostFrame* hostFrame(Device*,const HostWorld&){static HostFrame f;return &f;}
 void hostBeginFrame(Device*,VkCommandBuffer){}
-VkImageView uploadFogTerrain(Device* dev,VkCommandBuffer,HostFrame&,int){return dev->fault==Fault::Upload?0:4;}
+VkImageView uploadFogTerrain(Device* dev,VkCommandBuffer,HostFrame&,const int*){return dev->fault==Fault::Upload?0:4;}
 HostTexture hostAtmosphereNoise(Device*,VkCommandBuffer){return {};}
 void regionalFogRows(...){}
 void fogVolumeCamera(...){}

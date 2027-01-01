@@ -54,7 +54,6 @@ Quantiles quantiles(const uint8_t* pixels){return {pixels[0]};}
 }
 std::mutex hostLock;
 template<class... Args> void logf(const char*,Args...){}
-struct Image {VkImage image=1;VkImageView view=2;};
 struct HostTarget {VkImage image=0;VkImageView view=0;};
 #include "fog_texture_state.inc"
 struct HostState {
@@ -63,8 +62,10 @@ struct HostState {
 #include "fog_noise_state.inc"
 };
 struct HostTexture {VkImageView view{};bool linear{};VkImageLayout layout{};VkSampler sampler{};};
+struct Device;
 struct HostFrame {
-    struct TerrainUpload {bool tried=true;Image image;VkBuffer buffer=5;} terrain;
+    struct {struct {VkCommandBuffer owner{};} key;} world;
+#include "fog_terrain_state.inc"
     VkBuffer regs=6;
 };
 struct HostPass {const float (*rows)[4];unsigned rowCount;};
@@ -78,13 +79,19 @@ struct Device {
     void FreeMemory(VkDevice,VkDeviceMemory,const void*){--live;}
     struct {uint32_t family=0;} hdrWsi;
     VkPipelineStageFlags before=0,after=0;
-    VkResult GetEventStatus(VkDevice,VkEvent){return VK_EVENT_RESET;}
-    void CmdSetEvent(VkCommandBuffer,VkEvent,VkPipelineStageFlags){}
-    void CmdUpdateBuffer(VkCommandBuffer,VkBuffer,VkDeviceSize,VkDeviceSize,const void*){}
-    void CmdCopyBufferToImage(VkCommandBuffer,VkBuffer,VkImage,VkImageLayout,uint32_t,const VkBufferImageCopy*){}
+    unsigned updates=0,copies=0,barriers=0;
+    bool submitted=false,recorded=false;
+    VkResult CreateEvent(VkDevice,const VkEventCreateInfo*,const void*,VkEvent* event){*event=7;++live;return VK_SUCCESS;}
+    VkResult ResetEvent(VkDevice,VkEvent event){assert(event==7);submitted=false;return VK_SUCCESS;}
+    VkResult GetEventStatus(VkDevice,VkEvent event){return event==7&&submitted?VK_EVENT_SET:VK_EVENT_RESET;}
+    void CmdSetEvent(VkCommandBuffer,VkEvent event,VkPipelineStageFlags){if(event==7)recorded=true;}
+    void submit(){submitted|=recorded;recorded=false;}
+    void CmdUpdateBuffer(VkCommandBuffer,VkBuffer,VkDeviceSize,VkDeviceSize,const void*){++updates;}
+    void CmdCopyBufferToImage(VkCommandBuffer,VkBuffer,VkImage,VkImageLayout,uint32_t,const VkBufferImageCopy*){++copies;}
     void CmdPipelineBarrier(VkCommandBuffer,VkPipelineStageFlags src,VkPipelineStageFlags dst,VkDependencyFlags,
                             uint32_t,const VkMemoryBarrier* memory,uint32_t,const VkBufferMemoryBarrier*,
                             uint32_t,const VkImageMemoryBarrier* image){
+        ++barriers;
         if(image){
             if(image->dstAccessMask==VK_ACCESS_TRANSFER_WRITE_BIT)before=src;
             if(image->dstAccessMask==VK_ACCESS_SHADER_READ_BIT)after=dst;
@@ -138,12 +145,40 @@ bool check(bool compute,bool storage,bool extraGraphics=false){
     VkPipelineStageFlags readers=fragment;
     if(enabled)readers|=VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
     HostFrame frame;
+    frame.terrain.tried=true;frame.terrain.image={1,2};frame.terrain.buffer=5;
+    auto ground=std::make_shared<const NorthlightRegionalFog::Field>();
     for(unsigned i=0;i<2;++i){
-        uploadFogTerrain(&dev,nullptr,frame,{});
+        uploadFogTerrain(&dev,nullptr,frame,ground);
         expect("terrain",readers|transfer,readers);
         hostAtmosphereNoise(&dev,nullptr);
         expect("noise",readers|transfer,readers);
     }
+    auto cb=reinterpret_cast<VkCommandBuffer>(&frame);
+    frame.world.key.owner=cb;
+    const auto publish=[&](bool transferNeeded){
+        const auto updates=dev.updates,copies=dev.copies,barriers=dev.barriers;
+        const auto view=uploadFogTerrain(&dev,cb,frame,ground);
+        assert(view==frame.terrain.image.view&&view);
+        assert(dev.updates-updates==unsigned(transferNeeded));
+        assert(dev.copies-copies==unsigned(transferNeeded));
+        assert(dev.barriers-barriers==3*unsigned(transferNeeded));
+        if(transferNeeded)expect("owned terrain",readers|transfer,readers);
+    };
+    publish(true);
+    dev.recorded=false; // Reset the primary without submitting.
+    publish(true);
+    dev.submit();
+    publish(false);
+    assert(!uploadFogTerrain(&dev,nullptr,frame,ground));
+    assert(!uploadFogTerrain(&dev,cb,frame,{}));
+    publish(false);
+    ground=std::make_shared<const NorthlightRegionalFog::Field>();
+    publish(true);
+    dev.recorded=false;
+    publish(true);
+    dev.submit();
+    publish(false);
+    frame.terrain.completion.destroy(&dev);
     hostMoonCloudAtlas(&dev,nullptr);
     expect("sky",fragment|transfer,fragment);
     float rows[1][4]{};

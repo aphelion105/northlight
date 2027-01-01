@@ -4541,7 +4541,10 @@ bool createFogTerrainUpload(Device* dev,HostFrame::TerrainUpload& upload,VkDevic
            hostImage(dev,n,n,VK_FORMAT_R32G32B32A32_SFLOAT,upload.image,VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT);
 }
 
-VkImageView uploadFogTerrain(Device* dev,VkCommandBuffer cb,HostFrame& f,const NorthlightRegionalFog::Field& field){
+VkImageView uploadFogTerrain(Device* dev,VkCommandBuffer cb,HostFrame& f,
+                             const std::shared_ptr<const NorthlightRegionalFog::Field>& snapshot){
+    if(!snapshot||(f.world.key.owner&&f.world.key.owner!=cb))return VK_NULL_HANDLE;
+    const auto& field=*snapshot;
     auto& upload=f.terrain;
     constexpr auto n=NorthlightRegionalFog::N;
     const VkDeviceSize bytes=sizeof field.texels;
@@ -4553,6 +4556,15 @@ VkImageView uploadFogTerrain(Device* dev,VkCommandBuffer cb,HostFrame& f,const N
             if(!createFogTerrainUpload(dev,upload,bytes))logf("WORLDFOG terrain upload allocation failed");
         }
         if(!upload.image.view)return VK_NULL_HANDLE;
+    }
+    // Non-owned frames can be referenced by unrelated recordings. Keep
+    // their embedded snapshots independent and never publish a shared hit.
+    const bool owned=cb&&f.world.key.owner==cb;
+    if(owned){
+        if(upload.field.lock()!=snapshot){
+            upload.field=snapshot;
+            upload.completion.restart(dev);
+        }else if(upload.completion.resident(dev))return upload.image.view;
     }
     HostStage timing(dev,cb,"atmosphere terrain upload",nlvk::Family::Fog);
     constexpr auto transfer=VK_PIPELINE_STAGE_TRANSFER_BIT;
@@ -4575,6 +4587,7 @@ VkImageView uploadFogTerrain(Device* dev,VkCommandBuffer cb,HostFrame& f,const N
     image.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;image.dstAccessMask=VK_ACCESS_SHADER_READ_BIT;
     image.oldLayout=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;image.newLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     dev->CmdPipelineBarrier(cb,transfer,readers,0,0,nullptr,0,nullptr,1,&image);
+    if(owned)upload.completion.record(dev,cb);
     return upload.image.view;
 }
 
@@ -4832,7 +4845,7 @@ bool drawWorldFog(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::FrameS
             std::any_of(bank[9],bank[9]+3,[](float weight){return weight>0.f;})&&bindFogCascades(pass,rows,sun0);
     }
     const auto terrain=!backdrop&&s.fogTerrain?fogTerrain(dev,state):nullptr;
-    const VkImageView field=terrain?uploadFogTerrain(dev,cb,f,*terrain):VK_NULL_HANDLE;
+    const VkImageView field=uploadFogTerrain(dev,cb,f,terrain);
     if(field){
         fogVolumeTerrain(*terrain,state,bank,rows);
         pass.code=AtmosphereVolumeTerrain_frag_spv;pass.bytes=sizeof AtmosphereVolumeTerrain_frag_spv;
@@ -4924,14 +4937,14 @@ bool drawNightBrightness(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk:
 #include "aurora_radiance.inl"
 
 bool drawRegionalFog(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::FrameState& state,const nlvk::AoSettings& s,
-                     const NorthlightRegionalFog::Field& terrain,const NorthlightWeatherEffects::Frame& climate,
+                     const std::shared_ptr<const NorthlightRegionalFog::Field>& terrain,const NorthlightWeatherEffects::Frame& climate,
                      const FogReceivers& receivers,const HostTarget& effect,NorthlightSpellFog::March* lampMedium,
                      const nlvk::FogFrame* fog=nullptr,const FogShaftInputs* shafts=nullptr){
     const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Fog);
     const uint32_t w=f.world.key.w,h=f.world.key.h;
     float rows[112][4]{};
     const bool medium=fog&&fog->valid;
-    const auto air=regionalFogRows(w,h,state,s,terrain,climate,fog,rows);
+    const auto air=regionalFogRows(w,h,state,s,*terrain,climate,fog,rows);
     rows[19][2]=NorthlightAtmosphere::scatterCeiling(hostFloatScene(f));
     const HostTarget* volume;
     {
@@ -5671,7 +5684,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         auto mirrorShafts=shafts;
         mirrorShafts.sun=&unshadowed;
         std::optional<FogCloudInputs> mirrorClouds;
-        if(clouds)mirrorClouds.emplace(FogCloudInputs{*local,climate,fogCloudFrame,fog,fog?&mirrorShafts:nullptr});
+        if(clouds)mirrorClouds.emplace(FogCloudInputs{local,climate,fogCloudFrame,fog,fog?&mirrorShafts:nullptr});
         if(r.broken||r.missing)rejectSurface(6,fmt("effect mask incomplete (%u missing, %u unsupported)",r.missing,r.broken).c_str());
         else{
             unsigned waterDraws=0,magmaDraws=0;
@@ -5982,7 +5995,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         if(climate.any()&&!dev->rainFogActive.exchange(true))logf("RAINFOG active map=%s factor=%.3f",state.map,climate.fog);
         record(cb,"NORTHLIGHT_HORIZON_HAZE_PASS");
     }
-    if(regional&&!r.broken&&!r.missing&&drawRegionalFog(dev,cb,*f,state,s,*local,climate,receivers,*effect,
+    if(regional&&!r.broken&&!r.missing&&drawRegionalFog(dev,cb,*f,state,s,local,climate,receivers,*effect,
                                                       localFog?&lampMedium:nullptr,fog,fog?&shafts:nullptr)){
         if(localFog)lampField=local;
         if(!dev->regionalFogActive.exchange(true))logf("REGIONALFOG active map=%s cells=%u",state.map,local->groundCells);
@@ -5990,7 +6003,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         record(cb,"NORTHLIGHT_REGIONAL_FOG_PASS");
     }
     if(clouds&&!r.broken&&!r.missing&&drawFogClouds(dev,cb,*f,state,s,
-                                                   FogCloudInputs{*local,climate,fogCloudFrame,fog,fog?&shafts:nullptr},receivers,*effect))
+                                                   FogCloudInputs{local,climate,fogCloudFrame,fog,fog?&shafts:nullptr},receivers,*effect))
         record(cb,"NORTHLIGHT_FOG_CLOUDS_PASS");
     if(lampField){
         auto fogLights=s.catalogueFog?selectedLamps:NorthlightLocalLightSelection::Selection{};
