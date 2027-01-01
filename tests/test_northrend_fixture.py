@@ -2,7 +2,8 @@
 # northlight-test:
 """Protect the loopback fixture's packet layout and warm baseline admission."""
 from argparse import Namespace
-from io import BytesIO
+from contextlib import redirect_stdout
+from io import BytesIO, StringIO
 import json
 import math
 import struct
@@ -211,6 +212,71 @@ def crowd_login():
     assert updates == [server.player_create(server.spawn_for(server.RATCHET_PAN)),
                        *server.crowd_packets(server.scene_roster(server.RATCHET_PAN))]
     assert sum(packet[2:4] == struct.pack('<H', 0x390) for packet in packets) == 1
+
+
+def movement_packets():
+    spot = (-948.5, -3749.25, 6.125, 1.5)
+
+    def movement(flags=0, extra=0, tail=b'', position=spot, guid=1):
+        return (server.packed_guid(guid) + struct.pack('<IHI4f', flags, extra, 1234, *position) +
+                tail + struct.pack('<I', 0))
+
+    pitch = struct.pack('<f', .5)
+    transport = server.packed_guid(0x1FC0000000000102) + struct.pack('<4fIb', 1, 2, 3, 4, 5, -1)
+    valid = {
+        'standing': (0, movement()),
+        'forward': (1, movement(1)),
+        'swimming': (0x200000, movement(0x200000, tail=pitch)),
+        'flying': (server.FLIGHT_FLAGS, movement(server.FLIGHT_FLAGS, tail=pitch)),
+        'extra pitch': (0, movement(extra=0x20, tail=pitch)),
+        'falling': (0x1001, movement(0x1001) + bytes(16)),
+        'spline': (0x4000000, movement(0x4000000) + bytes(4)),
+        'transport': (0x200, movement(0x200, tail=transport)),
+        'interpolated transport': (0x200, movement(0x200, 0x400, transport + bytes(4))),
+        'everything': (0x4201200, movement(0x4201200, 0x400, transport + bytes(4) + pitch) + bytes(20)),
+    }
+    for name, (flags, body) in valid.items():
+        assert server.parse_movement(body) == (flags, 1234, spot), name
+        for size in range(len(body)):
+            assert server.parse_movement(body[:size]) is None, (name, size)
+        assert server.parse_movement(body + b'\0') is None, name
+    assert server.parse_movement(movement(guid=2)) is None
+    for index in range(4):
+        for value in (math.nan, math.inf, -math.inf):
+            position = (*spot[:index], value, *spot[index + 1:])
+            assert server.parse_movement(movement(position=position)) is None
+
+    log = server.MovementLog()
+    assert [log.due(ms * 1_000_000, flags) for ms, flags in
+            ((0, 1), (249, 1), (250, 1), (251, 0), (252, 0), (501, 0))] == [True, False, True, True, False, True]
+    log = server.MovementLog()
+    assert sum(log.due(ms * 1_000_000, ms) for ms in range(1000)) == server.MOVE_LOG_PER_SECOND
+    assert log.due(1_000_000_000, 1000)
+
+    key = bytes(range(40))
+    proof = server.hash_bytes(server.ACCOUNT, bytes(4), bytes(4), bytes(4), key)
+    auth = struct.pack('<II', server.BUILD, 0) + server.ACCOUNT + b'\0' + bytes(28) + proof
+
+    def request(opcode, body=b''):
+        return struct.pack('>H', len(body) + 4) + struct.pack('<I', opcode) + body
+
+    sock = Mock()
+    sock.makefile.return_value = BytesIO(
+        request(0x1ED, auth) + request(0x0B5, movement(1)) + request(0x03D, struct.pack('<Q', 1)) +
+        request(0x0B5, movement(1)) + request(0x0EE, movement(1)) + request(0x0EE, b'\x01') +
+        request(0x0B7, movement()) + request(0x037))
+    output = StringIO()
+    with patch.object(server.secrets, 'token_bytes', side_effect=bytes), \
+         patch.object(server, 'cipher', return_value=lambda data: data), \
+         patch.object(server, 'benchmark_clock_ns', side_effect=(10, 20, 30, 40)), redirect_stdout(output):
+        server.world(sock, {'key': key}, 'solo', spawn=spot, spawn_map=server.parse_spawn_map('1'))
+    lines = output.getvalue().splitlines()
+    place = 'map=1 position=-948.500,-3749.250,6.125 facing=1.5000'
+    assert [line for line in lines if line.startswith('PLAYER_MOVE')] == [
+        f'PLAYER_MOVE tick_ns=10 {place} flags=00000001 opcode=0b5',
+        'PLAYER_MOVE_MALFORMED tick_ns=30 opcode=0ee size=1',
+        f'PLAYER_MOVE tick_ns=40 {place} flags=00000000 opcode=0b7']
+    assert lines[-1] == 'CHAR_LIST'
 
 
 def photo_crowd_login():
@@ -1327,6 +1393,7 @@ if __name__ == '__main__':
     packets()
     crowd_packets()
     crowd_login()
+    movement_packets()
     photo_crowd_login()
     clock()
     intervals()

@@ -379,7 +379,7 @@ When a settled decision deviates from or extends this plan, append one line — 
   - *Done when* `test_vklayer_probe_worker` and `test_vklayer_logic` pass and a GPU run logs placement capture, material conversion and command recording per revision
   - *Satisfies* AC-8 (tooling)
   - *Commit* `Log complete GPU scene preparation time`
-- [ ] **5.3 Log player positions in the fixture server** — step 13 (movement packets)
+- [x] **5.3 Log player positions in the fixture server** — step 13 (movement packets)
   - *Done when* `test_northrend_fixture` passes, including malformed packets
   - *Satisfies* AC-8 (tooling)
   - *Commit* `Log player movement in the Northrend fixture server`

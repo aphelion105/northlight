@@ -4,6 +4,7 @@ Packet layouts and SRP parameters follow the 3.3.5 branch of TrinityCore.
 The fixed test credentials are local to this fixture. No world DB is needed.
 """
 import argparse
+from collections import deque
 import ctypes
 from hashlib import sha1, sha256
 import hmac
@@ -124,6 +125,17 @@ DEFAULT_CROWD_SIZE = 128
 M2_STRESS_SIZE = 512
 CROWD_BATCH_SIZE = 32
 FLIGHT_FLAGS = 0x03000400  # Can fly, flying and gravity disabled.
+MOVE_ON_TRANSPORT = 0x200
+MOVE_FALLING = 0x1000
+MOVE_PITCHED = 0x02200000  # Swimming or flying.
+MOVE_SPLINE_ELEVATION = 0x04000000
+MOVE_EXTRA_PITCHED = 0x20
+MOVE_EXTRA_INTERPOLATED = 0x400
+# Client packets holding a packed GUID and a movement status: start, stop, jump, turn, pitch, walk mode,
+# land, swim, facing, heartbeat, fly and ascend or descend.
+MOVEMENT_OPCODES = frozenset((*range(0x0B5, 0x0C4), 0x0C9, 0x0CA, 0x0CB, 0x0DA, 0x0DB, 0x0EE, 0x346, 0x359, 0x35A, 0x3A7))
+MOVE_LOG_INTERVAL_NS = 250_000_000
+MOVE_LOG_PER_SECOND = 8
 
 # Race, sex, native display, class, clothed CreatureDisplayInfo, main hand,
 # off hand, permanent enchant. The native MPQs supply each armored model,
@@ -536,6 +548,49 @@ def teleport_packet(position, move_time, sequence, *, flying=False):
     return packed_guid(1) + struct.pack('<I', sequence) + status + struct.pack('<I', 0)
 
 
+def parse_movement(body):
+    """Return (flags, client milliseconds, (x, y, z, orientation)), or None unless the local player's packet is well formed."""
+    guid = packed_guid(1)
+    offset = len(guid)
+    if body[:offset] != guid:
+        return None
+    try:
+        flags, extra, move_time, *position = struct.unpack_from('<IHI4f', body, offset)
+        offset += 26
+        if flags & MOVE_ON_TRANSPORT:
+            # Packed GUID, position, time and seat.
+            offset += 1 + bin(body[offset]).count('1') + 21 + (4 if extra & MOVE_EXTRA_INTERPOLATED else 0)
+        if flags & MOVE_PITCHED or extra & MOVE_EXTRA_PITCHED:
+            offset += 4
+        offset += 4  # Fall time.
+    except (struct.error, IndexError):
+        return None
+    if flags & MOVE_FALLING:
+        offset += 16
+    if flags & MOVE_SPLINE_ELEVATION:
+        offset += 4
+    if offset != len(body) or not all(map(math.isfinite, position)):
+        return None
+    return flags, move_time, tuple(position)
+
+
+class MovementLog:
+    """Limits logged movement, letting a change of movement flags skip the interval but not the limit per second."""
+    def __init__(self):
+        self.ticks = deque(maxlen=MOVE_LOG_PER_SECOND)
+        self.flags = None
+
+    def due(self, tick_ns, flags):
+        if self.ticks:
+            if flags == self.flags and tick_ns - self.ticks[-1] < MOVE_LOG_INTERVAL_NS:
+                return False
+            if len(self.ticks) == MOVE_LOG_PER_SECOND and tick_ns - self.ticks[0] < 1_000_000_000:
+                return False
+        self.ticks.append(tick_ns)
+        self.flags = flags
+        return True
+
+
 def turn_packet(spawn, move_time, *, flying=False):
     position = (*spawn[:3], (spawn[3] + math.pi / 3) % math.tau)
     return teleport_packet(position, move_time, 1, flying=flying)
@@ -616,6 +671,7 @@ def world(sock, session, scene, crowd_size=DEFAULT_CROWD_SIZE, return_to_menu=No
         route_sequence = 1
         benchmark_requested = benchmark_armed = False
         visual_due = []
+        movement_log = MovementLog()
 
         weather_kind = precipitation or 'clear'
         weather_state = PHOTO_WEATHER[weather_kind]
@@ -879,6 +935,16 @@ def world(sock, session, scene, crowd_size=DEFAULT_CROWD_SIZE, return_to_menu=No
                             send(0x183, struct.pack('<QB', guid, quests[guid]))
                             print(f'QUEST_GIVER_STATUS guid={guid} status={quests[guid]}', flush=True)
                         arm_benchmark()
+            elif opcode in MOVEMENT_OPCODES and in_world:
+                tick = benchmark_clock_ns()
+                movement = parse_movement(body)
+                if movement_log.due(tick, movement and movement[0]):
+                    if movement is None:
+                        print(f'PLAYER_MOVE_MALFORMED tick_ns={tick} opcode={opcode:03x} size={len(body)}', flush=True)
+                    else:
+                        flags, _, (x, y, z, facing) = movement
+                        print(f'PLAYER_MOVE tick_ns={tick} map={map_id} position={x:.3f},{y:.3f},{z:.3f} '
+                              f'facing={facing:.4f} flags={flags:08x} opcode={opcode:03x}', flush=True)
             elif opcode == 0x04B and in_world:
                 end_world()
                 in_world = False
