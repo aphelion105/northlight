@@ -140,7 +140,8 @@ checks['actor targets follow optional shader admission and release through their
     and 'releaseShadowMapsOnReset();' in w and 'actorMaps.reset();\n        screenFallbacks.releaseShadow();' in geometry
     and 'drop(tileScratch_.texture);drop(tileScratch_.surface);' in owner
     and 'drop(visibility_.texture);drop(visibility_.surface);' in owner
-    and 'solid(d,white_,0xffffffffu,' in fp.src('world_screen_fallbacks.h').read_text()
+    and 'solid(d,white_,White,' in fp.src('world_screen_fallbacks.h').read_text()
+    and 'NorthlightScreenNeutral::texels[kind].argb()' in fp.src('world_screen_fallbacks.h').read_text()
     and 'nearShadow[s].invalidate();actorValid[s]=false;' in w)
 # Hysteresis hold and the near-first bounds order: wired once, gated diagnostics, shown on the actor map log line.
 hold=fp.src('actor_side_hold.h').read_text();job=fp.src('replay_bounds_job.h').read_text();near=fp.src('replay_bounds_near.h').read_text();point=fp.src('world_shadow_bounds.inl').read_text()

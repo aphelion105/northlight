@@ -10,4 +10,5 @@ struct Texel {
     constexpr uint32_t argb()const{return (alpha?0xff000000u:0)|(rgb?0x00ffffffu:0);}
 };
 inline constexpr Texel texels[Count]={{0,0},{1,1},{0,1}};
+static_assert(texels[Zero].argb()==0&&texels[White].argb()==0xffffffffu&&texels[Ambient].argb()==0xff000000u);
 }

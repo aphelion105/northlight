@@ -203,7 +203,8 @@ checks['world: composited cleared at entry, set right after the WorldComposite q
     and 'ok=check(quad(),"world composite");' in compositor
     and render_fn.index('composite.draw(')<render_fn.index('if(!composition.ok)return false;')<render_fn.index('composited=true;')
     and 'CreateTexture(1,1,1,0,D3DFMT_A8R8G8B8,D3DPOOL_MANAGED,&texture,nullptr)' in fp.src('world_screen_fallbacks.h').read_text()
-    and 'solid(d,ao_,0xff000000u,' in fp.src('world_screen_fallbacks.h').read_text()
+    and 'solid(d,ao_,Ambient,' in fp.src('world_screen_fallbacks.h').read_text()
+    and 'NorthlightScreenNeutral::texels[kind].argb()' in fp.src('world_screen_fallbacks.h').read_text()
     and 'releaseScreenFallbacks();' in wr and 'screenFallbacks.releaseScreen();' in fp.src('world_screen_resources.inl').read_text()
     and 'releaseScreen(){drop(ao_);' in fp.src('world_screen_fallbacks.h').read_text())
 checks['diagnostic capture: the folded scene dump is labelled pre-AO'] = 'foldScene?"pre-AO (folded AO/bloom)":"post-AO composite"' in wr

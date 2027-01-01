@@ -82,7 +82,6 @@ const HostTarget* hostTarget(Device* dev,HostFrame&,const char* name,uint32_t w,
 
 static void lightingTexels(){
     using namespace NorthlightScreenNeutral;
-    static_assert(texels[Zero].argb()==0&&texels[White].argb()==0xffffffff&&texels[Ambient].argb()==0xff000000);
     Device d;
     HostFrame frame;
     const auto cb=reinterpret_cast<VkCommandBuffer>(uintptr_t(1));
