@@ -227,6 +227,12 @@ inline bool intersectsSphereAABB(const NorthlightLocalLights::Light& l,const flo
     return squared<=double(l.attenuationEnd)*l.attenuationEnd;
 }
 inline constexpr unsigned MaxLights=128;
+// Held emitters move with a pose and can invalidate six faces every frame.
+// The cap is inside the total budget. Remaining slots still admit fixed lamps.
+inline constexpr unsigned HeldLimit=24;
+inline bool heldEmitter(const NorthlightLocalLights::Light& l){
+    return (l.flags&NorthlightLocalLights::Attached)!=0;
+}
 struct Picks {std::array<int,MaxLights> index{};unsigned count=0;};
 // Reserve all matching cubes before assigning misses. A newly selected light
 // must never evict a valid cube needed by a lower-ranked pick this frame.
@@ -269,15 +275,18 @@ inline bool visible(const NorthlightLocalLights::Light& l,const NorthlightLocalL
 inline Picks selectMany(const NorthlightLocalLights::Light* lights,size_t count,const float* camera,unsigned limit,
                         const std::array<uint64_t,MaxLights>& previous={},float maxCameraDistance=48,bool firstOnly=false,
                         const NorthlightLocalLightScissor::View* view=nullptr,
-                        const NorthlightLocalLightScissor::Rect* projected=nullptr){
+                        const NorthlightLocalLightScissor::Rect* projected=nullptr,unsigned heldLimit=MaxLights){
     Picks out;limit=std::min(limit,MaxLights);std::array<double,MaxLights> scores{};
     if(!limit||!lights||!camera||!std::isfinite(maxCameraDistance)||maxCameraDistance<=0)return out;
     for(int i=0;i<3;++i)if(!std::isfinite(camera[i]))return out;
     auto historyEnd=previous.end();std::array<uint64_t,MaxLights> history;
     if(!firstOnly){while(historyEnd!=previous.begin()&&historyEnd[-1]==0)--historyEnd;
         if(historyEnd-previous.begin()>8){std::copy(previous.begin(),historyEnd,history.begin());std::sort(history.begin(),history.begin()+(historyEnd-previous.begin()));}}
+    unsigned held=0;
     for(size_t i=0;i<count;++i){
         const auto& l=lights[i];if(!eligible(l))continue;
+        const bool attached=heldEmitter(l);
+        if(attached&&!heldLimit)continue;
         if(!NorthlightLocalLights::valid(l)||l.attenuationEnd<=.11f)continue;
         double distance2=0;for(int k=0;k<3;++k){double d=l.position[k]-camera[k];distance2+=d*d;}
         // The shadow budget covers receivers near the camera, including wide lights
@@ -300,8 +309,21 @@ inline Picks selectMany(const NorthlightLocalLights::Light* lights,size_t count,
         while(at<end){const unsigned mid=at+(end-at)/2;
             if(scores[mid]>score||(scores[mid]==score&&lights[out.index[mid]].sourceId<l.sourceId))at=mid+1;else end=mid;}
         if(at>=limit)continue;
-        for(unsigned j=std::min(out.count,limit-1);j>at;--j){out.index[j]=out.index[j-1];scores[j]=scores[j-1];}
-        out.index[at]=int(i);scores[at]=score;out.count=std::min(out.count+1,limit);
+        // Keep the best held lights even when a brighter one arrives late.
+        // Replacing a held light must never displace a lower ranked lamp.
+        if(attached&&held==heldLimit){
+            unsigned endHeld=out.count;
+            while(endHeld>at&&!heldEmitter(lights[out.index[endHeld-1]]))--endHeld;
+            if(endHeld==at)continue;
+            end=endHeld-1;
+        }else{
+            end=std::min(out.count,limit-1);
+            if(out.count==limit)held-=heldEmitter(lights[out.index[end]]);
+            held+=attached;
+            if(out.count<limit)++out.count;
+        }
+        for(unsigned j=end;j>at;--j){out.index[j]=out.index[j-1];scores[j]=scores[j-1];}
+        out.index[at]=int(i);scores[at]=score;
         // Capture prediction consumes existence only; it never uses a ranked list.
         if(firstOnly)return out;
     }
@@ -341,14 +363,14 @@ struct SelectionTracker {
     void defer(unsigned slot){if(!entries[slot].hidden)entries[slot].gain=0;}
     std::array<Slot,MaxLights> update(const NorthlightLocalLights::Light* lights,size_t count,const float* camera,
                                     unsigned limit,uint32_t now,const NorthlightLocalLightScissor::View* view=nullptr,float maxCameraDistance=48,
-                                    const NorthlightLocalLightScissor::Rect* projected=nullptr){
+                                    const NorthlightLocalLightScissor::Rect* projected=nullptr,unsigned heldLimit=MaxLights){
         limit=std::min(limit,MaxLights);
         const float step=initialized?std::min(uint32_t(now-updatedAt),100u)/FadeMs:1.f;
         updatedAt=now;initialized=true;
         if(!limit){entries={};last.clear();return {};}
         std::array<uint64_t,MaxLights> previous{};unsigned n=0;
         for(const auto& e:entries)if(e.occupied)previous[n++]=e.id;
-        const auto picks=selectMany(lights,count,camera,limit,previous,maxCameraDistance,false,view,projected);
+        const auto picks=selectMany(lights,count,camera,limit,previous,maxCameraDistance,false,view,projected,heldLimit);
         std::array<uint64_t,MaxLights> desired;
         if(picks.count>8){for(unsigned i=0;i<picks.count;++i)desired[i]=lights[picks.index[i]].sourceId;std::sort(desired.begin(),desired.begin()+picks.count);}
 #if defined(_WIN32) && defined(__i386__)
@@ -380,26 +402,37 @@ struct SelectionTracker {
             if(!wanted[slot]&&e.gain<=0){e={};continue;}
             out[slot]={index,e.gain};++resident;
         }
-        // A live limit reduction takes effect immediately; retain desired sources first.
-        for(unsigned slot=MaxLights;resident>limit&&slot;){--slot;if(entries[slot].occupied&&!wanted[slot]){
-            entries[slot]={};out[slot]={};--resident;}}
+        // Fading and hidden cubes consume the same slots as visible ones.
+        const auto attached=[&](unsigned slot){return heldEmitter(lights[out[slot].index]);};
+        unsigned held=0;
+        for(unsigned slot=0;slot<MaxLights;++slot)if(entries[slot].occupied)held+=attached(slot);
+        const auto evict=[&](unsigned slot){
+            held-=attached(slot);entries[slot]={};out[slot]={};--resident;
+        };
+        for(unsigned slot=MaxLights;slot&&held>heldLimit;){
+            --slot;if(entries[slot].occupied&&!wanted[slot]&&attached(slot))evict(slot);
+        }
+        for(unsigned slot=MaxLights;slot&&resident>limit;){
+            --slot;if(entries[slot].occupied&&!wanted[slot])evict(slot);
+        }
         for(unsigned i=0;i<picks.count;++i){const int index=picks.index[i];
 #if defined(_WIN32) && defined(__i386__)
             if(projected&&unsigned(index)<MaxLights&&retainedIndex[index])continue;
 #endif
             bool retained=false;for(const auto& e:entries)if(e.occupied&&e.id==lights[index].sourceId){retained=true;break;}
             if(retained)continue;
-            if(resident>=limit){   // a visible pick outranks the longest-hidden held source
+            const bool needsHeld=heldEmitter(lights[index])&&held>=heldLimit;
+            if(resident>=limit||needsHeld){
                 unsigned oldest=MaxLights;
-                for(unsigned slot=0;slot<MaxLights;++slot)if(entries[slot].occupied&&entries[slot].hidden&&
+                for(unsigned slot=0;slot<MaxLights;++slot)if(entries[slot].occupied&&entries[slot].hidden&&(!needsHeld||attached(slot))&&
                     (oldest==MaxLights||now-entries[slot].hiddenAt>now-entries[oldest].hiddenAt))oldest=slot;
-                if(oldest==MaxLights)break;
-                entries[oldest]={};out[oldest]={};--resident;
+                if(oldest==MaxLights)continue;
+                evict(oldest);
             }
             unsigned slot=0;while(entries[slot].occupied)++slot;
             const float target=distanceFade(lights[index],camera,maxCameraDistance);
             const float gain=wasOnScreen(lights[index].sourceId)?std::min(step,target):target;
-            entries[slot]={lights[index].sourceId,gain,true};out[slot]={index,gain};++resident;
+            entries[slot]={lights[index].sourceId,gain,true};out[slot]={index,gain};++resident;held+=attached(slot);
         }
         if(lights)last.assign(lights,lights+count);else last.clear();
         lastView=view?*view:NorthlightLocalLightScissor::View{};
