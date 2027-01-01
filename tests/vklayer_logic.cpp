@@ -60,13 +60,18 @@
 #include "tideglass_static_mirror_state.h"
 #include "static_mirror_pair_tree.h"
 #include "tideglass_ships_state.h"
+#include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <cstring>
+#include <functional>
 #include <initializer_list>
 #include <map>
+#include <mutex>
 #include <random>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <tuple>
 #include <vector>
@@ -5140,66 +5145,147 @@ static void staticWorldIncremental(){
 
 struct ProbeQueueDevice:StaticDevice {
     static inline unsigned liveObjects=0,submits=0,waits=0,resets=0,idles=0;
-    static inline VkResult submitStatus=VK_SUCCESS,waitStatus=VK_SUCCESS;
+    static inline VkResult submitStatus=VK_SUCCESS;
+    static inline std::atomic<VkResult> waitStatus{VK_SUCCESS};
+    static inline std::string_view failCall;             // the function that fails, by name
+    static inline std::function<void()> duringSubmit;    // runs inside QueueSubmit
+    static inline std::atomic<bool> outstanding{false};  // submitted work no fence or idle wait has confirmed
+    static inline bool freedEarly=false;                 // something was destroyed while work was outstanding
+    static inline std::vector<VkAccelerationStructureKHR> freedLevels;
+    static inline float light=0;                         // what every answer holds, 0 leaves the readback empty
     static inline VkQueue lastSubmittedQueue=VK_NULL_HANDLE;
-    static inline std::vector<std::byte> readbackStorage;
-    static inline VkDeviceMemory readbackMem=VK_NULL_HANDLE;
+    static inline std::map<VkDeviceMemory,std::vector<std::byte>> storage;
+    static inline std::map<VkBuffer,VkDeviceMemory> bound;
+    static inline VkBuffer requests=VK_NULL_HANDLE,readback=VK_NULL_HANDLE;
     VkResult (*setDeviceLoaderData)(VkDevice,void*)=loaderData;
 
-    static VKAPI_ATTR VkResult VKAPI_CALL loaderData(VkDevice,void*){return VK_SUCCESS;}
+    static VkResult attempt(std::string_view call){return call==failCall?VK_ERROR_OUT_OF_HOST_MEMORY:VK_SUCCESS;}
+    static void freeing(){freedEarly|=outstanding.load();}
+    template<class Queue> static std::mutex& registration(Queue& queue){return queue.queueMutex_;}
+    static VKAPI_ATTR VkResult VKAPI_CALL loaderData(VkDevice,void*){return attempt("loaderData");}
+    static VKAPI_ATTR VkResult VKAPI_CALL CreateBuffer(VkDevice d,const VkBufferCreateInfo* info,const VkAllocationCallbacks* a,VkBuffer* out){
+        const auto result=attempt("CreateBuffer");
+        return result==VK_SUCCESS?StaticDevice::CreateBuffer(d,info,a,out):result;
+    }
+    static VKAPI_ATTR void VKAPI_CALL DestroyBuffer(VkDevice d,VkBuffer b,const VkAllocationCallbacks* a){
+        freeing();bound.erase(b);StaticDevice::DestroyBuffer(d,b,a);
+    }
+    static VKAPI_ATTR VkResult VKAPI_CALL AllocateMemory(VkDevice d,const VkMemoryAllocateInfo* info,const VkAllocationCallbacks* a,VkDeviceMemory* out){
+        auto result=attempt("AllocateMemory");
+        if(result==VK_SUCCESS)result=StaticDevice::AllocateMemory(d,info,a,out);
+        if(result==VK_SUCCESS)storage[*out].resize(size_t(info->allocationSize));
+        return result;
+    }
+    static VKAPI_ATTR void VKAPI_CALL FreeMemory(VkDevice d,VkDeviceMemory m,const VkAllocationCallbacks* a){
+        freeing();storage.erase(m);StaticDevice::FreeMemory(d,m,a);
+    }
+    static VKAPI_ATTR VkResult VKAPI_CALL BindBufferMemory(VkDevice,VkBuffer b,VkDeviceMemory m,VkDeviceSize){
+        const auto result=attempt("BindBufferMemory");
+        if(result==VK_SUCCESS)bound[b]=m;
+        return result;
+    }
+    static VKAPI_ATTR VkResult VKAPI_CALL MapMemory(VkDevice,VkDeviceMemory m,VkDeviceSize,VkDeviceSize,VkMemoryMapFlags,void** out){
+        *out=storage.at(m).data();return attempt("MapMemory");
+    }
+    static VKAPI_ATTR void VKAPI_CALL freeLevel(VkDevice d,VkAccelerationStructureKHR h,const VkAllocationCallbacks* a){
+        freeing();freedLevels.push_back(h);destroyLevel(d,h,a);
+    }
+    static VKAPI_ATTR void VKAPI_CALL copyRecorded(VkCommandBuffer cb,VkBuffer src,VkBuffer dst,uint32_t count,const VkBufferCopy* regions){
+        readback=dst;copyBuffer(cb,src,dst,count,regions);
+    }
+    // Answer every probe with the same light in all coefficients.
+    static void solve(){
+        namespace gp=nlvk::gpu_probe;
+        if(!light||!bound.count(requests)||!bound.count(readback))return;
+        const auto* in=storage.at(bound.at(requests)).data();
+        auto& out=storage.at(bound.at(readback));
+        gp::Header h{};std::memcpy(&h,in,sizeof h);
+        in+=sizeof h+h.points*sizeof(gp::Point);
+        const size_t step=gp::stride(h.sectors!=0);
+        for(size_t at=0;at+step<=out.size();at+=step,in+=sizeof(gp::Request)){
+            gp::Request request{};std::memcpy(&request,in,sizeof request);
+            gp::Result result{};
+            result.key=request.key;result.samples=h.rays;result.valid=1;result.sectors=h.sectors;
+            for(auto& m:result.moments)m={h.upReach.w,h.upReach.w*h.upReach.w,0,0};
+            for(auto& c:result.coefficients)c={light,light,light,0};
+            std::memcpy(out.data()+at,&result,sizeof result);
+        }
+    }
     static VKAPI_ATTR VkResult VKAPI_CALL CreateDescriptorSetLayout(VkDevice,const VkDescriptorSetLayoutCreateInfo*,const VkAllocationCallbacks*,VkDescriptorSetLayout* out){
+        if(const auto failed=attempt("CreateDescriptorSetLayout");failed!=VK_SUCCESS)return failed;
         ++liveObjects;*out=reinterpret_cast<VkDescriptorSetLayout>(uintptr_t(liveObjects));return VK_SUCCESS;
     }
-    static VKAPI_ATTR void VKAPI_CALL DestroyDescriptorSetLayout(VkDevice,VkDescriptorSetLayout h,const VkAllocationCallbacks*){if(h)--liveObjects;}
+    static VKAPI_ATTR void VKAPI_CALL DestroyDescriptorSetLayout(VkDevice,VkDescriptorSetLayout h,const VkAllocationCallbacks*){if(h){freeing();--liveObjects;}}
     static VKAPI_ATTR VkResult VKAPI_CALL CreateDescriptorPool(VkDevice,const VkDescriptorPoolCreateInfo*,const VkAllocationCallbacks*,VkDescriptorPool* out){
+        if(const auto failed=attempt("CreateDescriptorPool");failed!=VK_SUCCESS)return failed;
         ++liveObjects;*out=reinterpret_cast<VkDescriptorPool>(uintptr_t(liveObjects));return VK_SUCCESS;
     }
-    static VKAPI_ATTR void VKAPI_CALL DestroyDescriptorPool(VkDevice,VkDescriptorPool h,const VkAllocationCallbacks*){if(h)--liveObjects;}
+    static VKAPI_ATTR void VKAPI_CALL DestroyDescriptorPool(VkDevice,VkDescriptorPool h,const VkAllocationCallbacks*){if(h){freeing();--liveObjects;}}
     static VKAPI_ATTR VkResult VKAPI_CALL AllocateDescriptorSets(VkDevice,const VkDescriptorSetAllocateInfo*,VkDescriptorSet* out){
-        *out=reinterpret_cast<VkDescriptorSet>(uintptr_t(1));return VK_SUCCESS;
+        *out=reinterpret_cast<VkDescriptorSet>(uintptr_t(1));return attempt("AllocateDescriptorSets");
     }
-    static VKAPI_ATTR void VKAPI_CALL UpdateDescriptorSets(VkDevice,uint32_t,const VkWriteDescriptorSet*,uint32_t,const VkCopyDescriptorSet*){}
+    static VKAPI_ATTR void VKAPI_CALL UpdateDescriptorSets(VkDevice,uint32_t count,const VkWriteDescriptorSet* writes,uint32_t,const VkCopyDescriptorSet*){
+        for(uint32_t i=0;i<count;++i)if(writes[i].dstBinding==6)requests=writes[i].pBufferInfo->buffer;
+    }
     static VKAPI_ATTR VkResult VKAPI_CALL CreatePipelineLayout(VkDevice,const VkPipelineLayoutCreateInfo*,const VkAllocationCallbacks*,VkPipelineLayout* out){
+        if(const auto failed=attempt("CreatePipelineLayout");failed!=VK_SUCCESS)return failed;
         ++liveObjects;*out=reinterpret_cast<VkPipelineLayout>(uintptr_t(liveObjects));return VK_SUCCESS;
     }
-    static VKAPI_ATTR void VKAPI_CALL DestroyPipelineLayout(VkDevice,VkPipelineLayout h,const VkAllocationCallbacks*){if(h)--liveObjects;}
+    static VKAPI_ATTR void VKAPI_CALL DestroyPipelineLayout(VkDevice,VkPipelineLayout h,const VkAllocationCallbacks*){if(h){freeing();--liveObjects;}}
     static VKAPI_ATTR VkResult VKAPI_CALL CreateShaderModule(VkDevice,const VkShaderModuleCreateInfo*,const VkAllocationCallbacks*,VkShaderModule* out){
+        if(const auto failed=attempt("CreateShaderModule");failed!=VK_SUCCESS)return failed;
         ++liveObjects;*out=reinterpret_cast<VkShaderModule>(uintptr_t(liveObjects));return VK_SUCCESS;
     }
-    static VKAPI_ATTR void VKAPI_CALL DestroyShaderModule(VkDevice,VkShaderModule h,const VkAllocationCallbacks*){if(h)--liveObjects;}
+    static VKAPI_ATTR void VKAPI_CALL DestroyShaderModule(VkDevice,VkShaderModule h,const VkAllocationCallbacks*){if(h){freeing();--liveObjects;}}
     static VKAPI_ATTR VkResult VKAPI_CALL CreateComputePipelines(VkDevice,VkPipelineCache,uint32_t,const VkComputePipelineCreateInfo*,const VkAllocationCallbacks*,VkPipeline* out){
+        *out=VK_NULL_HANDLE;
+        if(const auto failed=attempt("CreateComputePipelines");failed!=VK_SUCCESS)return failed;
         ++liveObjects;*out=reinterpret_cast<VkPipeline>(uintptr_t(liveObjects));return VK_SUCCESS;
     }
-    static VKAPI_ATTR void VKAPI_CALL DestroyPipeline(VkDevice,VkPipeline h,const VkAllocationCallbacks*){if(h)--liveObjects;}
+    static VKAPI_ATTR void VKAPI_CALL DestroyPipeline(VkDevice,VkPipeline h,const VkAllocationCallbacks*){if(h){freeing();--liveObjects;}}
     static VKAPI_ATTR VkResult VKAPI_CALL CreateCommandPool(VkDevice,const VkCommandPoolCreateInfo*,const VkAllocationCallbacks*,VkCommandPool* out){
+        if(const auto failed=attempt("CreateCommandPool");failed!=VK_SUCCESS)return failed;
         ++liveObjects;*out=reinterpret_cast<VkCommandPool>(uintptr_t(liveObjects));return VK_SUCCESS;
     }
-    static VKAPI_ATTR void VKAPI_CALL DestroyCommandPool(VkDevice,VkCommandPool h,const VkAllocationCallbacks*){if(h)--liveObjects;}
+    static VKAPI_ATTR void VKAPI_CALL DestroyCommandPool(VkDevice,VkCommandPool h,const VkAllocationCallbacks*){if(h){freeing();--liveObjects;}}
     static VKAPI_ATTR VkResult VKAPI_CALL AllocateCommandBuffers(VkDevice,const VkCommandBufferAllocateInfo*,VkCommandBuffer* out){
-        *out=reinterpret_cast<VkCommandBuffer>(uintptr_t(1));return VK_SUCCESS;
+        *out=reinterpret_cast<VkCommandBuffer>(uintptr_t(1));return attempt("AllocateCommandBuffers");
     }
-    static VKAPI_ATTR VkResult VKAPI_CALL BeginCommandBuffer(VkCommandBuffer,const VkCommandBufferBeginInfo*){return VK_SUCCESS;}
-    static VKAPI_ATTR VkResult VKAPI_CALL EndCommandBuffer(VkCommandBuffer){return VK_SUCCESS;}
+    static VKAPI_ATTR VkResult VKAPI_CALL BeginCommandBuffer(VkCommandBuffer,const VkCommandBufferBeginInfo*){return attempt("BeginCommandBuffer");}
+    static VKAPI_ATTR VkResult VKAPI_CALL EndCommandBuffer(VkCommandBuffer){return attempt("EndCommandBuffer");}
     static VKAPI_ATTR void VKAPI_CALL CmdBindPipeline(VkCommandBuffer,VkPipelineBindPoint,VkPipeline){}
     static VKAPI_ATTR void VKAPI_CALL CmdBindDescriptorSets(VkCommandBuffer,VkPipelineBindPoint,VkPipelineLayout,uint32_t,uint32_t,const VkDescriptorSet*,uint32_t,const uint32_t*){}
     static VKAPI_ATTR void VKAPI_CALL CmdDispatch(VkCommandBuffer,uint32_t,uint32_t,uint32_t){}
     static VKAPI_ATTR VkResult VKAPI_CALL CreateFence(VkDevice,const VkFenceCreateInfo*,const VkAllocationCallbacks*,VkFence* out){
+        if(const auto failed=attempt("CreateFence");failed!=VK_SUCCESS)return failed;
         ++liveObjects;*out=reinterpret_cast<VkFence>(uintptr_t(liveObjects));return VK_SUCCESS;
     }
-    static VKAPI_ATTR void VKAPI_CALL DestroyFence(VkDevice,VkFence h,const VkAllocationCallbacks*){if(h)--liveObjects;}
-    static VKAPI_ATTR VkResult VKAPI_CALL WaitForFences(VkDevice,uint32_t,const VkFence*,VkBool32,uint64_t){++waits;return waitStatus;}
+    static VKAPI_ATTR void VKAPI_CALL DestroyFence(VkDevice,VkFence h,const VkAllocationCallbacks*){if(h){freeing();--liveObjects;}}
+    static VKAPI_ATTR VkResult VKAPI_CALL WaitForFences(VkDevice,uint32_t,const VkFence*,VkBool32,uint64_t){
+        ++waits;
+        const VkResult result=waitStatus;
+        if(result==VK_SUCCESS||result==VK_ERROR_DEVICE_LOST)outstanding=false;
+        return result;
+    }
     static VKAPI_ATTR VkResult VKAPI_CALL ResetFences(VkDevice,uint32_t,const VkFence*){++resets;return VK_SUCCESS;}
     static VKAPI_ATTR VkResult VKAPI_CALL QueueSubmit(VkQueue q,uint32_t,const VkSubmitInfo*,VkFence){
-        ++submits;lastSubmittedQueue=q;return submitStatus;
+        ++submits;lastSubmittedQueue=q;
+        if(duringSubmit)duringSubmit();
+        if(submitStatus==VK_SUCCESS){outstanding=true;solve();}
+        return submitStatus;
     }
-    static VKAPI_ATTR VkResult VKAPI_CALL DeviceWaitIdle(VkDevice){++idles;return VK_SUCCESS;}
-    static VKAPI_ATTR VkResult VKAPI_CALL InvalidateMappedMemoryRanges(VkDevice,uint32_t,const VkMappedMemoryRange*){return VK_SUCCESS;}
+    static VKAPI_ATTR VkResult VKAPI_CALL DeviceWaitIdle(VkDevice){++idles;outstanding=false;return VK_SUCCESS;}
+    static VKAPI_ATTR VkResult VKAPI_CALL InvalidateMappedMemoryRanges(VkDevice,uint32_t,const VkMappedMemoryRange*){return attempt("InvalidateMappedMemoryRanges");}
 
     ProbeQueueDevice(){
         handle=reinterpret_cast<VkDevice>(uintptr_t(1));
         liveObjects=submits=waits=resets=idles=0;
         submitStatus=waitStatus=VK_SUCCESS;
+        failCall={};duringSubmit={};freedLevels.clear();outstanding=freedEarly=false;light=0;
+        requests=readback=VK_NULL_HANDLE;
         lastSubmittedQueue=VK_NULL_HANDLE;
+        rayQuery.DestroyAccelerationStructureKHR=freeLevel;
+        rayQuery.CmdCopyBuffer=copyRecorded;
         rayQuery.queueFamily=0;
         rayQuery.limits.minStorageBufferOffsetAlignment=16;
         rayQuery.limits.maxComputeSharedMemorySize=32768;
@@ -5323,6 +5409,180 @@ static void gpuProbeDispatchAndQueue(){
         const auto totals=queue.drain(&dev,&scene);
         CHECK(totals.builds==1&&totals.submitted==1&&totals.answered==1&&totals.discarded==1);
         scene.drain();
+    }
+    CHECK(ProbeQueueDevice::liveObjects==0&&IndexDevice::empty());
+
+    using Status=Queue::PollResult::Status;
+    const auto q0=reinterpret_cast<VkQueue>(uintptr_t(0x10));
+    const auto q1=reinterpret_cast<VkQueue>(uintptr_t(0x20));
+
+    // 3. Every setup call that can fail. Nothing is submitted, leaked or left pending.
+    struct SetupFailure {const char* call;bool permanent;};
+    for(const auto& failure:{SetupFailure{"CreateCommandPool",true},{"AllocateCommandBuffers",true},{"loaderData",true},{"CreateFence",true},
+                             {"BeginCommandBuffer",true},{"EndCommandBuffer",true},
+                             {"CreateDescriptorSetLayout",false},{"CreateDescriptorPool",false},{"AllocateDescriptorSets",false},
+                             {"CreatePipelineLayout",false},{"CreateShaderModule",false},{"CreateComputePipelines",false},
+                             {"CreateBuffer",false},{"AllocateMemory",false},{"BindBufferMemory",false},{"MapMemory",false}}){
+        ProbeQueueDevice broken;
+        Scene scene(broken);
+        Queue queue;
+        queue.addQueue(&broken,q0,0);
+        sw::Ticket ticket{};
+        uint32_t accepted=0;std::string err;
+        auto request=makeReq(scene,1,ticket);
+        ProbeQueueDevice::failCall=failure.call;
+        const bool queued=queue.enqueue(&broken,scene,std::move(request),accepted,err);
+        ProbeQueueDevice::failCall={};
+        if(queued||err.empty()||queue.faulted()!=failure.permanent){std::printf("setup failure: %s\n",failure.call);CHECK(false);}
+        CHECK(queue.state()==Queue::State::Idle&&!scene.acquire());
+        queue.onSubmit(&broken,q0,VK_SUCCESS);
+        CHECK(!ProbeQueueDevice::submits);
+        if(!failure.permanent){   // a later scene gets another chance
+            CHECK(queue.enqueue(&broken,scene,makeReq(scene,2,ticket),accepted,err)&&accepted==4);
+            CHECK(queue.cancel(&broken,scene));
+        }
+        queue.drain(&broken,&scene);
+        CHECK(scene.drain()&&!scene.budget().used);
+        CHECK(ProbeQueueDevice::liveObjects==0&&IndexDevice::empty());
+    }
+
+    // 4. Failures after the hook claimed the batch. Only confirmed or idle work is freed.
+    enum class After {Submit,SubmitLost,Fence,FenceLost,Invalidate,Empty};
+    for(const auto after:{After::Submit,After::SubmitLost,After::Fence,After::FenceLost,After::Invalidate,After::Empty}){
+        ProbeQueueDevice broken;
+        if(after==After::Invalidate)broken.memory.memoryTypes[1].propertyFlags=VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT;
+        ProbeQueueDevice::light=after==After::Empty?0.f:7.f;
+        Scene scene(broken);
+        Queue queue;
+        queue.addQueue(&broken,q0,0);
+        sw::Ticket ticket{};
+        uint32_t accepted=0;std::string err;
+        CHECK(queue.enqueue(&broken,scene,makeReq(scene,1,ticket),accepted,err));
+        if(after==After::Submit)ProbeQueueDevice::submitStatus=VK_ERROR_OUT_OF_DEVICE_MEMORY;
+        if(after==After::SubmitLost)ProbeQueueDevice::submitStatus=VK_ERROR_DEVICE_LOST;
+        if(after==After::Fence)ProbeQueueDevice::waitStatus=VK_ERROR_UNKNOWN;
+        if(after==After::FenceLost)ProbeQueueDevice::waitStatus=VK_ERROR_DEVICE_LOST;
+        if(after==After::Invalidate)ProbeQueueDevice::failCall="InvalidateMappedMemoryRanges";
+        queue.onSubmit(&broken,q0,VK_SUCCESS);
+        CHECK(!ProbeQueueDevice::waits&&!ProbeQueueDevice::idles);   // the game's thread never waits
+        const auto result=queue.poll(&broken,scene,100);
+        const bool permanent=after!=After::Invalidate&&after!=After::Empty;
+        CHECK(result.status==Status::Failed&&!result.reason.empty()&&result.answers.empty());
+        CHECK(result.permanentFault==permanent&&queue.faulted()==permanent&&!scene.acquire());
+        CHECK(queue.deviceLost()==(after==After::SubmitLost||after==After::FenceLost));
+        ProbeQueueDevice::failCall={};
+        if(!permanent){
+            ProbeQueueDevice::light=7;
+            CHECK(queue.enqueue(&broken,scene,makeReq(scene,2,ticket),accepted,err));
+            queue.onSubmit(&broken,q0,VK_SUCCESS);
+            const auto good=queue.poll(&broken,scene,200);
+            CHECK(good.status==Status::Ready&&good.answers.size()==4&&good.answers[3].response.fixed.sh[0].x==7);
+            CHECK(scene.acquire()&&scene.acquire()->revision==2);
+        }
+        queue.drain(&broken,&scene);
+        CHECK(ProbeQueueDevice::idles==unsigned(after==After::Submit||after==After::Fence));
+        CHECK(scene.drain()&&!scene.budget().used&&!ProbeQueueDevice::freedEarly);
+        CHECK(ProbeQueueDevice::liveObjects==0&&IndexDevice::empty());
+    }
+
+    // 5. A batch that outlives its pass: cancelled after its fence, replaced while pending, then stopped with work outstanding.
+    {
+        ProbeQueueDevice slow;
+        ProbeQueueDevice::light=7;
+        Scene scene(slow);
+        Queue queue;
+        queue.addQueue(&slow,q0,0);
+        sw::Ticket ticket{};
+        uint32_t accepted=0;std::string err;
+        CHECK(queue.enqueue(&slow,scene,makeReq(scene,1,ticket),accepted,err));
+        queue.onSubmit(&slow,q0,VK_SUCCESS);
+        CHECK(!queue.cancel(&slow,scene));   // the fence has signalled but nobody polled it yet
+        const auto late=queue.poll(&slow,scene,100);
+        CHECK(late.status==Status::Detached&&late.answers.empty()&&!scene.acquire());
+
+        // The completed build stays cached, so the next scene reuses its model.
+        CHECK(queue.enqueue(&slow,scene,makeReq(scene,2,ticket),accepted,err)&&ticket.blasBuilds==0&&ticket.blasReuses==1);
+        queue.onSubmit(&slow,q0,VK_SUCCESS);
+        CHECK(queue.poll(&slow,scene,200).status==Status::Ready);
+        auto lease=scene.acquire();
+        CHECK(lease&&lease->revision==2);
+
+        // A batch reading the published scene is still out while that scene is replaced.
+        Queue::BatchRequest reading{};
+        reading.map="QueueMap";reading.geometryRevision=2;reading.lighting=&prepared;
+        reading.inputs=probes;reading.keys=keys;reading.rays=32;reading.reach=32.f;
+        reading.sceneLease=lease;reading.shaderCode=kFakeSpv;reading.shaderBytes=sizeof kFakeSpv;
+        CHECK(queue.enqueue(&slow,scene,std::move(reading),accepted,err));
+        ProbeQueueDevice::waitStatus=VK_TIMEOUT;
+        queue.onSubmit(&slow,q0,VK_SUCCESS);
+        CHECK(!queue.cancel(&slow,scene)&&!queue.reclaim(&slow,scene,false));
+        const auto oldTop=lease->top;
+        const auto oldTopFreed=[&]{
+            const auto& freed=ProbeQueueDevice::freedLevels;
+            return std::find(freed.begin(),freed.end(),oldTop)!=freed.end();
+        };
+        lease.reset();
+        sel.models[0].placements[0].translation={1,0,0};
+        auto replacement=makeReq(scene,3,ticket);
+        CHECK(!scene.record(reinterpret_cast<VkCommandBuffer>(uintptr_t(1)))&&scene.complete(ticket,VK_SUCCESS));
+        CHECK(scene.acquire()->revision==3&&!oldTopFreed());
+        // Nothing else can be queued until the old batch is done, and the refused scene is released.
+        CHECK(!queue.enqueue(&slow,scene,makeReq(scene,4,ticket),accepted,err)&&err=="Previous GPU probe solve still in flight");
+        CHECK(!oldTopFreed());
+        sel.models[0].placements[0].translation={};
+
+        const auto before=ProbeQueueDevice::waits;
+        ProbeQueueDevice::waitStatus=VK_SUCCESS;
+        const auto totals=queue.drain(&slow,&scene);
+        CHECK(ProbeQueueDevice::waits==before+1);
+        CHECK(totals.submitted==3&&totals.answered==3&&totals.discarded==2);
+        queue.onSubmit(&slow,q0,VK_SUCCESS);
+        CHECK(ProbeQueueDevice::submits==3);   // the hook ignores a closed queue
+        CHECK(scene.drain()&&oldTopFreed()&&!scene.budget().used);
+    }
+    CHECK(ProbeQueueDevice::liveObjects==0&&IndexDevice::empty());
+
+    {
+        ProbeQueueDevice stopped;
+        Scene scene(stopped);
+        Queue queue;
+        queue.addQueue(&stopped,q0,0);
+        sw::Ticket ticket{};
+        uint32_t accepted=0;std::string err;
+        CHECK(queue.enqueue(&stopped,scene,makeReq(scene,1,ticket),accepted,err));
+        queue.onSubmit(&stopped,q0,VK_SUCCESS);
+        CHECK(ProbeQueueDevice::outstanding&&!ProbeQueueDevice::waits);
+        queue.drain(&stopped,&scene);
+        CHECK(scene.drain()&&!ProbeQueueDevice::freedEarly&&ProbeQueueDevice::waits&&!ProbeQueueDevice::outstanding);
+    }
+    CHECK(ProbeQueueDevice::liveObjects==0&&IndexDevice::empty());
+
+    // 6. The hook gives up instead of waiting for the registration lock, and one device's failure stays its own.
+    {
+        ProbeQueueDevice first,second;
+        Scene firstScene(first),secondScene(second);
+        Queue firstQueue,secondQueue;
+        firstQueue.addQueue(&first,q0,0);secondQueue.addQueue(&second,q1,0);
+        sw::Ticket ticket{};
+        uint32_t accepted=0;std::string err;
+        ProbeQueueDevice::light=7;
+        CHECK(firstQueue.enqueue(&first,firstScene,makeReq(firstScene,1,ticket),accepted,err));
+        {
+            std::lock_guard<std::mutex> held(ProbeQueueDevice::registration(firstQueue));
+            std::thread([&]{firstQueue.onSubmit(&first,q0,VK_SUCCESS);}).join();
+            CHECK(firstQueue.state()==Queue::State::Ready&&!ProbeQueueDevice::submits);
+        }
+        CHECK(secondQueue.enqueue(&second,secondScene,makeReq(secondScene,1,ticket),accepted,err));
+        ProbeQueueDevice::submitStatus=VK_ERROR_OUT_OF_DEVICE_MEMORY;
+        firstQueue.onSubmit(&first,q0,VK_SUCCESS);
+        ProbeQueueDevice::submitStatus=VK_SUCCESS;
+        secondQueue.onSubmit(&second,q0,VK_SUCCESS);   // the other device's queue
+        CHECK(secondQueue.state()==Queue::State::Ready);
+        secondQueue.onSubmit(&second,q1,VK_SUCCESS);
+        CHECK(firstQueue.poll(&first,firstScene,1).status==Status::Failed&&!firstQueue.usable(&first)&&!firstScene.acquire());
+        CHECK(secondQueue.poll(&second,secondScene,1).status==Status::Ready&&secondQueue.usable(&second)&&secondScene.acquire());
+        firstQueue.drain(&first,&firstScene);secondQueue.drain(&second,&secondScene);
+        CHECK(firstScene.drain()&&secondScene.drain());
     }
     CHECK(ProbeQueueDevice::liveObjects==0&&IndexDevice::empty());
 }

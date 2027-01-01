@@ -145,6 +145,10 @@ result = run('synthetic')
 assert result.returncode == 0 and 'PROBE_SOLVE_GPU_DONE' in result.stdout, f'synthetic scenes failed ({result.returncode})'
 report.append(result.stdout)
 
+result = run('queue')
+assert result.returncode == 0 and 'PROBE_SOLVE_GPU_DONE' in result.stdout, f'queue lifetime failed ({result.returncode})'
+report.append(result.stdout)
+
 for name, map_name, position, step in WORKLOADS if cache else []:
     result = run('workload', cache, args.runs, args.rays, args.bounces, name, map_name, *position, step)
     assert result.returncode == 0 and 'PROBE_SOLVE_GPU_DONE' in result.stdout, f'{name} failed ({result.returncode})'

@@ -20,6 +20,7 @@ namespace nlvk {
 // decodes and destroys; submit hooks only atomically claim a ready ticket and
 // append its prepared command buffer on a registered unprotected compute queue.
 template<class Device> class GpuProbeQueue {
+    friend Device;   // lets the test device hold queueMutex_
 public:
     using Scene=GpuStaticWorldScene<Device>;
     using Lease=typename Scene::Lease;
@@ -81,6 +82,8 @@ public:
     bool hasQueue()const{return hasQueue_.load(std::memory_order_acquire);}
     bool faulted()const{return faulted_.load(std::memory_order_acquire);}
     bool closed()const{return closed_.load(std::memory_order_acquire);}
+    // Why the queue faulted, for the log. Null until then.
+    const char* faultReason()const{return faultReason_.load(std::memory_order_acquire);}
     bool deviceLost()const{return deviceLost_.load(std::memory_order_acquire);}
     State state()const{return state_.load(std::memory_order_acquire);}
 
@@ -98,7 +101,7 @@ public:
     void onSubmit(Device* dev,VkQueue queue,VkResult gameSubmitResult){
         if(gameSubmitResult!=VK_SUCCESS||!dev||!queue)return;
         if(closed_.load(std::memory_order_acquire)||faulted_.load(std::memory_order_acquire))return;
-        if(state_.load(std::memory_order_acquire)!=State::Ready)return;
+        if(state_.load(std::memory_order_acquire)!=State::Ready||probeFault("stalled-submit"))return;
 
         struct ActiveGuard {
             std::atomic<uint32_t>& count;
@@ -126,7 +129,7 @@ public:
         info.sType=VK_STRUCTURE_TYPE_SUBMIT_INFO;
         info.commandBufferCount=1;
         info.pCommandBuffers=&cmd_;
-        const VkResult sr=dev->QueueSubmit(queue,1,&info,fence_);
+        const VkResult sr=probeFault("submit")?VK_ERROR_OUT_OF_DEVICE_MEMORY:dev->QueueSubmit(queue,1,&info,fence_);
         submitResult_=sr;
         if(sr==VK_SUCCESS){
             if(!locked){
@@ -139,7 +142,7 @@ public:
             state_.store(State::Pending,std::memory_order_release);
         }else{
             if(sr==VK_ERROR_DEVICE_LOST)deviceLost_.store(true,std::memory_order_release);
-            faulted_.store(true,std::memory_order_release);
+            fault(sr==VK_ERROR_DEVICE_LOST?"Device lost during probe QueueSubmit":"Probe QueueSubmit failed");
             state_.store(State::Discarded,std::memory_order_release);
         }
         wake_.notify_one();
@@ -168,7 +171,7 @@ public:
                 continue;
             }
             if(s==State::Pending){
-                const VkResult wr=dev->WaitForFences(dev->handle,1,&fence_,VK_TRUE,block?UINT64_MAX:0);
+                const VkResult wr=block?dev->WaitForFences(dev->handle,1,&fence_,VK_TRUE,UINT64_MAX):fenceStatus(dev);
                 if(wr==VK_TIMEOUT)return false;
                 if(wr==VK_SUCCESS){
                     dev->ResetFences(dev->handle,1,&fence_);
@@ -180,7 +183,7 @@ public:
                     state_.store(State::Idle,std::memory_order_release);
                     return true;
                 }
-                faulted_.store(true,std::memory_order_release);
+                fault(wr==VK_ERROR_DEVICE_LOST?"Device lost while waiting for probe fence":"Probe fence wait failed");
                 if(wr==VK_ERROR_DEVICE_LOST){
                     deviceLost_.store(true,std::memory_order_release);
                     if(ticket_.hasBuild)scene.complete(ticket_.sceneTicket,VK_ERROR_DEVICE_LOST,false);
@@ -193,7 +196,6 @@ public:
                 return false;
             }
             if(s==State::Discarded){
-                faulted_.store(true,std::memory_order_release);
                 if(submitResult_==VK_ERROR_DEVICE_LOST){
                     deviceLost_.store(true,std::memory_order_release);
                     if(ticket_.hasBuild)scene.complete(ticket_.sceneTicket,VK_ERROR_DEVICE_LOST,false);
@@ -228,8 +230,8 @@ public:
         }
         if(!ensureCommands(dev)){
             failBuild();
-            faulted_.store(true,std::memory_order_release);
-            reason="Failed to create probe command resources";
+            fault("Failed to create probe command resources");
+            reason=faultReason();
             return false;
         }
         if(!dispatch_){
@@ -258,8 +260,8 @@ public:
         if(dev->BeginCommandBuffer(cmd_,&begin)!=VK_SUCCESS){
             dispatch_->discard();
             failBuild();
-            faulted_.store(true,std::memory_order_release);
-            reason="BeginCommandBuffer failed";
+            fault("BeginCommandBuffer failed");
+            reason=faultReason();
             return false;
         }
         if(req.hasBuild){
@@ -282,8 +284,8 @@ public:
         if(dev->EndCommandBuffer(cmd_)!=VK_SUCCESS){
             dispatch_->discard();
             failBuild();
-            faulted_.store(true,std::memory_order_release);
-            reason="EndCommandBuffer failed";
+            fault("EndCommandBuffer failed");
+            reason=faultReason();
             return false;
         }
 
@@ -322,7 +324,7 @@ public:
         }
         if(s==State::Discarded){
             out.status=PollResult::Status::Failed;
-            out.reason=submitResult_==VK_ERROR_DEVICE_LOST?"Device lost during probe QueueSubmit":"Probe QueueSubmit failed";
+            out.reason=faultReason();
             out.permanentFault=true;
             reclaim(dev,scene,false);
             return out;
@@ -331,7 +333,7 @@ public:
             out.status=PollResult::Status::Detached;
             return out;
         }
-        const VkResult wr=dev->WaitForFences(dev->handle,1,&fence_,VK_TRUE,0);
+        const VkResult wr=fenceStatus(dev);
         if(wr==VK_TIMEOUT){
             out.status=PollResult::Status::Waiting;
             return out;
@@ -374,19 +376,18 @@ public:
             }
             return out;
         }
-        faulted_.store(true,std::memory_order_release);
+        fault(wr==VK_ERROR_DEVICE_LOST?"Device lost while waiting for probe fence":"Probe fence wait failed");
         out.status=PollResult::Status::Failed;
+        out.reason=faultReason();
         out.permanentFault=true;
         if(wr==VK_ERROR_DEVICE_LOST){
             deviceLost_.store(true,std::memory_order_release);
-            out.reason="Device lost while waiting for probe fence";
             if(ticket_.hasBuild)scene.complete(ticket_.sceneTicket,VK_ERROR_DEVICE_LOST,false);
             if(dispatch_)dispatch_->discard();
             ticket_={};
             state_.store(State::Idle,std::memory_order_release);
         }else{
             uncertain_=true;
-            out.reason="Probe fence wait failed";
         }
         return out;
     }
@@ -476,9 +477,21 @@ private:
         bool detached=false;
     };
 
+    VkResult fenceStatus(Device* dev){
+        if(probeFault("pending-fence"))return VK_TIMEOUT;
+        if(probeFault("fence-error"))return VK_ERROR_OUT_OF_HOST_MEMORY;
+        return dev->WaitForFences(dev->handle,1,&fence_,VK_TRUE,0);
+    }
+
+    void fault(const char* reason){
+        const char* none=nullptr;
+        faultReason_.compare_exchange_strong(none,reason,std::memory_order_release,std::memory_order_relaxed);
+        faulted_.store(true,std::memory_order_release);
+    }
+
     bool ensureCommands(Device* dev){
         if(pool_&&cmd_&&fence_)return true;
-        if(!dev||!dev->handle||!dev->rayQuery.supportsProbeSolve())return false;
+        if(!dev||!dev->handle||!dev->rayQuery.supportsProbeSolve()||probeFault("setup"))return false;
         const VkDevice vk=dev->handle;
         VkCommandPoolCreateInfo poolInfo{};
         poolInfo.sType=VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
@@ -529,6 +542,7 @@ private:
     std::atomic<State> state_{State::Idle};
     std::atomic<bool> closed_{false};
     std::atomic<bool> faulted_{false};
+    std::atomic<const char*> faultReason_{nullptr};
     std::atomic<bool> deviceLost_{false};
     std::atomic<uint32_t> activeSubmits_{0};
     VkResult submitResult_=VK_SUCCESS;

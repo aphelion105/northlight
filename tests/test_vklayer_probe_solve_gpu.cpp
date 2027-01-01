@@ -9,6 +9,7 @@
 #include "catalogue_bounce.h"
 #include "gi_solve_pool.h"
 #include "gpu_probe_dispatch.h"
+#include "gpu_probe_queue.h"
 #include "gpu_probe_solve_comp.h"
 #include <chrono>
 #include <atomic>
@@ -71,7 +72,10 @@ struct SceneDevice {
     HOOK(DestroyPipelineLayout) HOOK(DestroyDescriptorPool) HOOK(DestroyDescriptorSetLayout)
     HOOK(InvalidateMappedMemoryRanges) HOOK(UpdateDescriptorSets) HOOK(CmdBindPipeline)
     HOOK(CmdBindDescriptorSets) HOOK(CmdDispatch)
+    HOOK(CreateCommandPool) HOOK(DestroyCommandPool) HOOK(AllocateCommandBuffers) HOOK(BeginCommandBuffer)
+    HOOK(EndCommandBuffer) HOOK(CreateFence) HOOK(DestroyFence) HOOK(ResetFences) HOOK(QueueSubmit)
 #undef HOOK
+    VkResult (*setDeviceLoaderData)(VkDevice, void*) = [](VkDevice, void*) { return VK_SUCCESS; };
 
     static VKAPI_ATTR VkResult VKAPI_CALL CreateBuffer(VkDevice d, const VkBufferCreateInfo* i, const VkAllocationCallbacks* a, VkBuffer* o) {
         const VkResult r = vkCreateBuffer(d, i, a, o);
@@ -207,6 +211,7 @@ public:
 
     VkCommandBuffer cmd() const { return cmd_; }
     VkFence fence() const { return fence_; }
+    VkQueue queue() const { return queue_; }
     const VkPhysicalDeviceProperties& properties() const { return basicProps_; }
 private:
     VkInstance instance_ = VK_NULL_HANDLE;
@@ -608,6 +613,73 @@ void synthetic(Gpu& gpu){
 }
 // workload <world-cache> <runs> <rays> <bounces> <name> <map> <x> <y> <z> <step>
 // step 0 records a cold window; otherwise the one `step` yards on from an already solved window.
+// Cancel a batch the GPU is working on, reuse its models, then tear everything down with another one still out.
+void queueLifetime(Gpu& gpu){
+    using Queue=GpuProbeQueue<SceneDevice>;
+    auto dev=gpu.makeSceneDevice();
+    {
+        Scene scene(dev);
+        Queue queue;
+        queue.addQueue(&dev,gpu.queue(),dev.rayQuery.queueFamily);
+        auto floor=makeQuadModel(-100,-100,100,100,0);
+        sw::Sources sources{};
+        sources.provider=[&](const std::string&,std::string&,const AllocationAdmission&){return floor;};
+        sources.revision=[](const std::string&){return 1;};
+        StaticSelection selection{};
+        auto& model=selection.models.emplace_back();
+        model.hash=std::string(64,'a');model.path=model.hash+".fgs";
+        model.placements.push_back({1,1,{-100,-100,-1},{100,100,1},{},{1,0,0,0,1,0,0,0,1}});
+        Lighting light{};
+        light.maxDistance=32;
+        const auto prepared=prepareLighting(light);
+        const auto request=[&](uint64_t revision){
+            Queue::BatchRequest r{};
+            r.map="Fixture";r.geometryRevision=revision;r.lighting=&prepared;r.rays=64;r.reach=32;
+            for(int i=0;i<512;++i){
+                r.inputs.push_back({{float(i%32),float(i/32),1},unsigned(i+1)});
+                r.keys.push_back({i%32,i/32,0});
+            }
+            r.shaderCode=gpu_probe_solve_comp_spv;r.shaderBytes=sizeof gpu_probe_solve_comp_spv;
+            return r;
+        };
+        const auto enqueue=[&](Queue::BatchRequest r){
+            uint32_t accepted=0;
+            std::string reason;
+            REQUIRE(queue.enqueue(&dev,scene,std::move(r),accepted,reason)&&accepted==512,"enqueue: %s",reason.c_str());
+            queue.onSubmit(&dev,gpu.queue(),VK_SUCCESS);
+            REQUIRE(queue.state()==Queue::State::Pending,"batch not submitted");
+        };
+        const auto build=[&](uint64_t revision){
+            auto r=request(revision);
+            r.hasBuild=true;
+            r.sceneTicket=scene.prepare(sw::Request<StaticSelection>{"Fixture",{{-10,-10,-10},{10,10,10}},revision,selection,true,sources});
+            REQUIRE(r.sceneTicket,"fixture prepare: %s",r.sceneTicket.reason.c_str());
+            return r;
+        };
+        enqueue(build(1));
+        REQUIRE(!queue.cancel(&dev,scene),"submitted batch freed at once");
+        REQUIRE(queue.reclaim(&dev,scene,true)&&!scene.acquire(),"cancelled scene published");
+
+        auto next=build(2);
+        REQUIRE(next.sceneTicket.blasBuilds==0&&next.sceneTicket.blasReuses==1,"finished model built again");
+        enqueue(std::move(next));
+        Queue::PollResult result;
+        while((result=queue.poll(&dev,scene,0)).status==Queue::PollResult::Status::Waiting)queue.waitBriefly(std::chrono::milliseconds(1));
+        REQUIRE(result.status==Queue::PollResult::Status::Ready&&result.answers.size()==512&&result.answers[0].response.fixed.valid,
+                "batch after a cancelled one: %s",result.reason.c_str());
+        completions+=unsigned(result.answers.size());
+
+        auto last=request(2);
+        last.sceneLease=scene.acquire();
+        REQUIRE(last.sceneLease&&last.sceneLease->revision==2,"scene not published");
+        enqueue(std::move(last));
+        const auto counts=queue.drain(&dev,&scene);
+        REQUIRE(counts.builds==2&&counts.submitted==3&&counts.answered==3&&counts.discarded==1,"batch counts");
+        REQUIRE(scene.drain()&&!scene.budget().used,"scene still holds memory");
+    }
+    REQUIRE(!gCounters.liveBuffers&&!gCounters.liveMemories&&!gCounters.liveLevels,"leaked GPU objects");
+}
+
 void workload(Gpu& gpu,char** argv){
     const std::filesystem::path root=NorthlightFiles::pathFromUtf8(argv[0]);
     const unsigned runs=std::atoi(argv[1]),rays=std::atoi(argv[2]),bounces=std::atoi(argv[3]);
@@ -1422,6 +1494,7 @@ void acceptSynthetic(Gpu& gpu, char** argv) {
 int main(int argc,char** argv){
     Gpu gpu;
     if(argc==2&&!std::strcmp(argv[1],"synthetic"))synthetic(gpu);
+    else if(argc==2&&!std::strcmp(argv[1],"queue"))queueLifetime(gpu);
     else if(argc==12&&!std::strcmp(argv[1],"workload"))workload(gpu,argv+2);
     else if(argc==11&&!std::strcmp(argv[1],"calibrate-world"))worldParity(gpu,argv+2,true);
     else if(argc==4&&!std::strcmp(argv[1],"calibrate-high-contrast"))calibrateHighContrast(gpu,argv+2);

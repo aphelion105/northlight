@@ -31,6 +31,7 @@ struct Worker {
     bool haveGeometry=false;
     uint64_t geometryRevision=0;   // counts the geometries installed, 0 before the first
     uint64_t gpuRefusedRevision=0; // GPU refusal scoped to this geometry revision
+    bool gpuFaultLogged=false;     // the device's GPU solves ended for good
     uint64_t gpuBatchSerial=0;     // unique batch id for GPU solve measurements
     uint64_t staticPasses=0;       // names the pass a batch of GPU probes belongs to
     std::string missingMap;   // the map whose missing geometry was logged (once per map)
@@ -115,9 +116,21 @@ void dispatchGpuBatch(Worker& w,const nlvk::ProbeGi::Request& r,V origin,const s
                       Superseded&& superseded,Publish&& publishPartial,NorthlightGI::CompletedProbeBatch& completedBatch,
                       std::vector<nlvk::ProbeGi::TracedProbe>& traced,GpuBatchCounts& counts,bool& cancelled,std::atomic<bool>& stop){
     using namespace NorthlightGI;
-    if(r.backdrop||!r.fast||!w.dev||!w.dev->staticScene||!w.dev->rayQuery.supportsProbeSolve())return;
-    if(w.dev->probeQueue.faulted()||w.dev->probeQueue.closed())return;
+    if(r.backdrop||!w.dev||!w.dev->staticScene||!w.dev->rayQuery.supportsProbeSolve())return;
+    if(w.dev->probeQueue.closed())return;
+    const auto logFault=[&]{
+        if(!w.gpuFaultLogged)logf("GIRAYTRACE off: revision=%llu %s",(unsigned long long)w.geometryRevision,w.dev->probeQueue.faultReason());
+        w.gpuFaultLogged=true;
+    };
+    // A batch can also fail after its pass was cancelled, so the next pass reports it.
+    if(w.dev->probeQueue.faulted()){logFault();return;}
     if(w.gpuRefusedRevision==w.geometryRevision)return;
+    if(!r.fast){
+        // The older tree misses surfaces the GPU finds, so its probes would not match the other probe layers.
+        logf("GIRAYINDEX revision=%llu on the CPU: GIFastBVH=0",(unsigned long long)w.geometryRevision);
+        w.gpuRefusedRevision=w.geometryRevision;
+        return;
+    }
     const float reach=w.prepared.values().maxDistance;
 
     bool groupNeedsGpu=false;
@@ -172,6 +185,7 @@ void dispatchGpuBatch(Worker& w,const nlvk::ProbeGi::Request& r,V origin,const s
         const uint64_t reclaimStart=GetTickCount64();
         while(!w.dev->probeQueue.reclaim(w.dev,scene,false)){
             if(superseded()){cancelled=true;return;}
+            if(w.dev->probeQueue.faulted())break;
             publishPartial();
             if(GetTickCount64()-reclaimStart>=1000){
                 logf("GIRAYINDEX revision=%llu on the CPU: previous GPU probe solve still in flight",(unsigned long long)w.geometryRevision);
@@ -180,7 +194,7 @@ void dispatchGpuBatch(Worker& w,const nlvk::ProbeGi::Request& r,V origin,const s
             }
             w.dev->probeQueue.waitBriefly(std::chrono::milliseconds(2));
         }
-        if(w.dev->probeQueue.faulted())return;
+        if(w.dev->probeQueue.faulted()){logFault();return;}
     }
 
     nlvk::static_world::Ticket sceneTicket{};
@@ -238,7 +252,7 @@ void dispatchGpuBatch(Worker& w,const nlvk::ProbeGi::Request& r,V origin,const s
     uint32_t accepted=0;
     std::string enqueueErr;
     if(!w.dev->probeQueue.enqueue(w.dev,scene,std::move(req),accepted,enqueueErr)){
-        if(w.dev->probeQueue.faulted())logf("GIRAYTRACE off: %s",enqueueErr.c_str());
+        if(w.dev->probeQueue.faulted())logFault();
         else logf("GIRAYINDEX revision=%llu on the CPU: %s",(unsigned long long)w.geometryRevision,enqueueErr.c_str());
         w.gpuRefusedRevision=w.geometryRevision;
         return;
@@ -278,7 +292,7 @@ void dispatchGpuBatch(Worker& w,const nlvk::ProbeGi::Request& r,V origin,const s
         }
         if(res.status==Status::Failed){
             counts.discarded+=accepted;
-            if(res.permanentFault)logf("GIRAYTRACE off: revision=%llu %s",(unsigned long long)w.geometryRevision,res.reason.c_str());
+            if(res.permanentFault)logFault();
             else logf("GIRAYINDEX revision=%llu on the CPU: %s",(unsigned long long)w.geometryRevision,res.reason.c_str());
             w.gpuRefusedRevision=w.geometryRevision;
             return;

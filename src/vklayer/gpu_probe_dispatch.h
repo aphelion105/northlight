@@ -2,8 +2,20 @@
 #if defined(_M_X64)||defined(__x86_64__)
 #include "gpu_probe_layout.h"
 #include "gpu_static_world_scene.h"
+#include <cstdlib>
+#include <cstring>
 
 namespace nlvk {
+// GPU tests pick a failure by name. It replaces the Vulkan call, so validation stays clean.
+inline bool probeFault([[maybe_unused]]const char* name){
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+    const char* fixture=std::getenv("NORTHLIGHT_TEST_RAY_QUERY");
+    return fixture&&!std::strcmp(fixture,name);
+#else
+    return false;
+#endif
+}
+
 // One worker, one outstanding command buffer. The queue owner supplies its fence
 // after successful submit and keeps the fence and any pending scene ticket alive.
 template<class Device> class GpuProbeDispatch {
@@ -29,6 +41,7 @@ template<class Device> class GpuProbeDispatch {
             mapped=nullptr;buffer={};memory={};charge=size=0;
         }
         bool allocate(Bytes bytes,VkBufferUsageFlags usage,bool host){
+            if(probeFault("allocation"))return false;
             VkBufferCreateInfo info{};
             info.sType=VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;info.size=bytes;info.usage=usage;
             if(dev.CreateBuffer(dev.handle,&info,nullptr,&buffer)!=VK_SUCCESS)return false;
@@ -191,7 +204,8 @@ public:
         fence={};
         auto range=readback.range();
         bool ok=false;
-        if(readback.coherent||dev.InvalidateMappedMemoryRanges(dev.handle,1,&range)==VK_SUCCESS){
+        if(!probeFault("invalidate")&&(readback.coherent||dev.InvalidateMappedMemoryRanges(dev.handle,1,&range)==VK_SUCCESS)){
+            if(probeFault("corrupt"))std::memset(readback.mapped,0xff,size_t(readback.size));
             try{
                 ok=gpu_probe::decode({static_cast<const std::byte*>(readback.mapped),size_t(readback.size)},
                                      keys,header,serial,answers);
