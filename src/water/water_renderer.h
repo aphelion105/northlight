@@ -23,6 +23,12 @@
 #include "diagnostics_switch.h"
 class NorthlightWaterRenderer {
     IDirect3DDevice9* d;
+    const void* textureSource=nullptr;
+    unsigned (*textureStages)(const void*,const void*,unsigned&)=nullptr;
+    unsigned sampledStages(IDirect3DBaseTexture9* texture,unsigned& unknown)const{
+        unknown=0xffffu;
+        return textureStages?textureStages(textureSource,texture,unknown):0;
+    }
     const NorthlightWaterShaderIdentity* identities;std::size_t identityCount;
     NorthlightStateBlockPool stateBlocks;
     unsigned targetCount=4;
@@ -80,6 +86,12 @@ public:
     explicit NorthlightWaterRenderer(IDirect3DDevice9* device,const NorthlightWaterShaderIdentity* table=kWaterShaderIdentities,std::size_t tableCount=std::size(kWaterShaderIdentities),bool mrt=true)
         :d(device),identities(table),identityCount(tableCount),stateBlocks(device),compact(device),mrtVariants(mrt){}
     ~NorthlightWaterRenderer(){reset();drop(resolvePS);for(auto& p:vertex)drop(p.second);for(auto& p:pixel)drop(p.second);for(auto& p:pixelMrt){drop(p.second.shader);drop(p.second.coverage);}}
+    template<class Source> void setTextureSource(const Source& source){
+        textureSource=&source;
+        textureStages=[](const void* ctx,const void* texture,unsigned& unknown){
+            return static_cast<const Source*>(ctx)->heldTextureStages(texture,unknown);
+        };
+    }
     void setDistanceBackend(bool enabled,bool singleSampleOnly=false){compactBackend=enabled;singleSampleMrtOnly=singleSampleOnly;}
     void setDistanceCaps(bool single,bool ms,bool directCoverage=false){compactSingle=single;compactMS=ms;directSingleCoverage=directCoverage;}
     NorthlightWaterRenderer(const NorthlightWaterRenderer&)=delete;
@@ -243,12 +255,16 @@ public:
         // Restores put the mask back, so a hit keeps scanning every draw.
         if(maskMayBeBound){
             ++maskScans;save.mask=mask;
+            unsigned unknown;
+            const auto bound=sampledStages(mask,unknown);
             for(unsigned i=0;i<16;++i){
-                IDirect3DBaseTexture9* texture=nullptr;
-                const HRESULT hr=d->GetTexture(i,&texture);
-                const bool bound=texture==mask;drop(texture);
-                if(FAILED(hr)){++readFailures;return;}
-                if(!bound)continue;
+                if(unknown&(1u<<i)){
+                    IDirect3DBaseTexture9* texture=nullptr;
+                    const HRESULT hr=d->GetTexture(i,&texture);
+                    const bool hit=texture==mask;drop(texture);
+                    if(FAILED(hr)){++readFailures;return;}
+                    if(!hit)continue;
+                }else if(!(bound&(1u<<i)))continue;
                 save.maskStages|=1u<<i;
                 if(FAILED(d->SetTexture(i,nullptr)))return;
             }
@@ -402,7 +418,9 @@ public:
     }
 private:
     bool distanceIsSampled()const{
-        for(unsigned i=0;i<16;++i){
+        unsigned unknown;
+        if(sampledStages(compact.result(),unknown))return true;
+        for(unsigned i=0;i<16;++i)if(unknown&(1u<<i)){
             IDirect3DBaseTexture9* texture=nullptr;
             const HRESULT hr=d->GetTexture(i,&texture);
             const bool conflict=FAILED(hr)||texture==compact.result();

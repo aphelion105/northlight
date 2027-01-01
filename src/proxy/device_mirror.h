@@ -190,6 +190,19 @@ struct DeviceMirror {
     // nothing else mutated the mirror during its own backend call (re-entry).
     std::uint64_t mutations=0;
     bool active()const{return enabled&&!recording&&!rawDepth;}
+    // Same evidence as GetTexture's fast path, borrowed under the caller's
+    // draw guard. Unknown stages still need a checked read on the device.
+    unsigned heldTextureStages(const void* texture,unsigned& unknown)const{
+        static_assert(Textures==16);
+        unknown=0xffffu;
+        if(!kMirrorBorrowedPeek||!heldByThisThread()||!active())return 0;
+        unsigned bound=0;
+        for(unsigned i=0;i<Textures;++i)if(textureKnown[i]){
+            unknown&=~(1u<<i);
+            if(textures[i]==texture)bound|=1u<<i;
+        }
+        return bound;
+    }
     // A material miss is final only if the current scene target cannot
     // trigger a cache resize. Borrow the identity for this held read only.
     IDirect3DBaseTexture9* heldSceneDiffuse(IDirect3DSurface9* scene,UINT width,UINT height)const{

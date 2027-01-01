@@ -297,12 +297,13 @@ static void compare(const std::vector<Step>& steps,unsigned getFail,unsigned fai
     Run a,bRun;
     for(Run* r:{&a,&bRun}){r->b.getFail=getFail;r->b.failStage=failStage;}
     {legacy::NorthlightWaterRenderer oldWater(a.ext);NorthlightWaterRenderer newWater(bRun.ext,kTestIdentities,std::size(kTestIdentities),false);
+        newWater.setTextureSource(bRun.m);
     oldWater.registerVertex(a.vs[0],kVertexHash);oldWater.registerPixel(a.ps[0],kPixelHash);
     newWater.registerVertex(bRun.vs[0],kVertexHash,kWaterTestOriginalVS,std::size(kWaterTestOriginalVS));newWater.registerPixel(bRun.ps[0],kPixelHash,kWaterTestOriginalPS,std::size(kWaterTestOriginalPS));
     assert(a.b.snapshot()==bRun.b.snapshot());
     for(const auto& step:steps){
         const size_t eventsBefore=a.b.events.size();
-        execute<NorthlightWaterRenderer,false>(bRun,newWater,step);
+        {MirrorGuard guard(bRun.m.gate);execute<NorthlightWaterRenderer,false>(bRun,newWater,step);}
         if(step.failAt&&bRun.b.detachFailed){
             // The legacy pass would clear or draw with a binding still in
             // place. Verify rejection, then compare the retry as usual.
@@ -422,12 +423,51 @@ struct MrtRun {
     size_t events(long long kind)const{size_t n=0;for(auto& e:run.b.events)n+=e[0]==kind;return n;}
 };
 static bool has(const std::vector<std::string>& trace,const std::string& name){for(auto& t:trace)if(t==name)return true;return false;}
+// Count mirror calls as well as native calls. A cache hit previously
+// took a recursive guard and a COM reference for each bound stage.
+static void samplerWork(){
+    MrtRun m;m.game();auto& run=m.run;
+    Step step{Op::Capture};step.kind=1;
+    const auto draw=[&]{
+        const auto before=run.m.answered+run.m.forwarded;
+        capture<NorthlightWaterRenderer,false>(run,m.water,step);
+        return run.m.answered+run.m.forwarded-before;
+    };
+    MirrorGuard guard(run.m.gate);
+    draw();
+    auto* mask=m.water.maskTextureForDepth(0,1);assert(mask);
+    run.game.SetTexture(2,mask);run.game.SetTexture(11,mask);
+    const auto snapshot=run.b.snapshot();
+    for(unsigned n=0;n<DeviceMirror::TrustAfter;++n)draw();
+    const auto full=draw();
+    m.water.setTextureSource(run.m);
+    const auto warm=draw();
+    assert(warm+16==full);
+    run.m.textureKnown[7]=false;
+    assert(draw()==warm+1);
+    unsigned unknown;
+    const auto leaked=(1u<<2)|(1u<<11);
+    assert(run.m.heldTextureStages(mask,unknown)==leaked&&!unknown);
+    run.m.recording=true;
+    assert(!run.m.heldTextureStages(mask,unknown)&&unknown==0xffffu);
+    run.m.recording=false;
+    ++run.m.rawDepth;
+    assert(!run.m.heldTextureStages(mask,unknown)&&unknown==0xffffu);
+    --run.m.rawDepth;
+    run.m.invalidate();
+    assert(!run.m.heldTextureStages(mask,unknown)&&unknown==0xffffu);
+    assert(draw()==full);
+    assert(run.b.snapshot()==snapshot&&!run.b.aliases&&!run.ext->audit());
+    std::puts("Water mask texture reads per draw: 16 untracked, 1 unknown, 0 warm");
+}
+
 // A rejected detach must not clear a native colour target or draw into a
 // sampled mask. Exercise partial progress and the next indexed UP draw.
 static void maskDetachFailures(){
     bool safe=true;
     for(unsigned failAt:{0u,1u,3u,6u}){
         MrtRun m;m.game();auto& run=m.run;
+        m.water.setTextureSource(run.m);MirrorGuard guard(run.m.gate);
         Step step{Op::Capture};step.kind=3;
         capture<NorthlightWaterRenderer,false>(run,m.water,step);
         auto* mask=m.water.maskTextureForDepth(0,1);assert(mask);
@@ -672,6 +712,7 @@ int main(){
     water.registerVertex(run.vs[1],kVertexHash,kWaterTestOriginalPS,std::size(kWaterTestOriginalPS));
     assert(!water.hasVertex(run.vs[1])&&water.hasVertex(run.vs[0])&&water.usable());}
     directed();
+    samplerWork();
     maskDetachFailures();
     maskTargetCounts();
     compactDetachFailures();
