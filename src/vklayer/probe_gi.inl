@@ -208,6 +208,8 @@ void dispatchGpuBatch(Worker& w,const nlvk::ProbeGi::Request& r,V origin,const s
         if(w.dev->probeQueue.faulted()){logFault();return;}
     }
 
+    typename nlvk::GpuProbeQueue<Device>::BatchRequest req{};
+    req.map=r.map;
     nlvk::static_world::Ticket sceneTicket{};
     if(!havePublished){
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
@@ -241,9 +243,7 @@ void dispatchGpuBatch(Worker& w,const nlvk::ProbeGi::Request& r,V origin,const s
              (unsigned long long)w.geometryRevision,sceneTicket.blasBuilds,sceneTicket.blasReuses,sceneTicket.instances,totalMb,prepMs);
     }
 
-    typename nlvk::GpuProbeQueue<Device>::BatchRequest req{};
     req.deviceGeneration=w.dev->deviceGeneration;
-    req.map=r.map;
     req.geometryRevision=w.geometryRevision;
     req.pass=w.staticPasses;
     req.epochs=w.relight.epochs();
@@ -254,7 +254,7 @@ void dispatchGpuBatch(Worker& w,const nlvk::ProbeGi::Request& r,V origin,const s
     req.reach=reach;
     req.angular=w.prepared.values().aurora!=nullptr;
     req.hasBuild=!havePublished;
-    req.sceneTicket=sceneTicket;
+    req.sceneTicket=std::move(sceneTicket);
     req.sceneLease=std::move(lease);
     req.shaderCode=gpu_probe_solve_comp_spv;
     req.shaderBytes=sizeof gpu_probe_solve_comp_spv;

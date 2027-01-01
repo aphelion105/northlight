@@ -166,7 +166,7 @@ proxy, through the same settings service, and no longer from `northlight.debug.i
   `EQUIPMENT_FOG_TRACE`, `SPELL_FOG_TRACE`, `TIDEGLASS_REFLECTION_VIEW`,
   `TIDEGLASS_MAGMA_BRACKET`, `WATER_SNAPSHOT`, `NO_BLOOM`, `EFFECT_TIMING_PERIOD`, `GI_MEASURE` (`1` = log static GI solve cost and how
   long requested probes take to reach a frame), `GI_RAY_QUERY` (`1` = create the device with ray query support for probe GI when
-  the graphics card has it, anything else = CPU only, see [ray-query probe GI](#ray-query-probe-gi); one `GIRAYQUERY` log line per device says whether it's
+  the graphics card has it, `0` = CPU only, other values use the saved setting, see [ray-query probe GI](#ray-query-probe-gi); one `GIRAYQUERY` log line per device says whether it's
   available or why not, and one `GIRAYINDEX` line per loaded area gives the memory its triangle index takes or why the area
   stays on the CPU. Each static pass that offered probes to the graphics card logs one `GIRAYBATCH` line with how many it
   offered and how many answers it used. `GIRAYLIT` marks the first frame lit by a probe that used such an answer, and
@@ -729,8 +729,9 @@ diagnostics only (see "Settings").
 With `NORTHLIGHT_VKLAYER_GI_RAY_QUERY=1` the graphics card solves static GI probes
 in a Vulkan compute shader using hardware ray queries. The CPU handles the initial
 eight probes before a region's GPU scene is ready, dynamic/detail/coarse layers,
-and any fallback when the GPU cannot solve a batch. It stays opt-in: unset the
-variable, or set it to `0`, to force the CPU.
+and any fallback when the GPU cannot solve a batch. To force the CPU, set the
+variable to `0`. If unset or invalid, the layer uses **Hardware ray-traced GI**
+(`GIRayQuery` in `northlight-quality.ini`, off by default). Restart after changing it.
 
 The layer reads the variable when the game creates its Vulkan device, so set it before
 launch, in the game folder:
@@ -741,12 +742,13 @@ $env:NORTHLIGHT_VKLAYER_GI_RAY_QUERY='1'
 ```
 
 With GI on, `northlight.vulkan.log` shows `GIRAYQUERY available` when the card supports it
-and `GIRAYLIT` once its answers light a frame. No `GIRAYQUERY` line, or `off: not requested`,
-means the game didn't get the variable.
+and `GIRAYLIT` once its answers light a frame. The message `off: not requested`
+means the saved setting and launch override resolved to CPU mode.
 
 `scripts/compare_gi_ray_query.py` plays an automated route in alternating ray-query and
 CPU runs. It rejects runs that don't match, and counts a gap only from 2% up and when the
-two modes' ranges don't overlap. Medians of three runs per mode (RTX 3080, 1920x1080, with
+two modes' ranges don't overlap. These historical results cover the previous first-hit implementation,
+not the current solver. Medians of three runs per mode (RTX 3080, 1920x1080, with
 `Diagnostics=1`):
 
 | | Ray query | CPU |

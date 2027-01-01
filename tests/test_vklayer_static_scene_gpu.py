@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# northlight-test: requires=windows-exe,zig,vulkan,ray-query timing prebuild slow
+# northlight-test: requires=windows-exe,zig,vulkan,ray-query,world-cache-northrend timing prebuild slow
 """Hardware verification of GpuStaticWorldScene: incremental BLAS caching, TLAS reuse, eviction and Dalaran peak memory."""
 import json
 import os
@@ -106,6 +106,8 @@ fp.build_only_done()
 
 env = {k: v for k, v in os.environ.items() if k not in ('VK_INSTANCE_LAYERS', 'VK_LOADER_LAYERS_ENABLE')}
 env['VK_LOADER_LAYERS_DISABLE'] = '~implicit~'   # overlays and ReShade stay out
+if not os.environ.get(vk_validation.KNOB):
+    os.environ[vk_validation.KNOB] = str((out / 'validation').resolve())
 logs = []
 
 
@@ -122,7 +124,7 @@ result = run('synthetic', scratch)
 assert result.returncode == 0 and 'STATIC_SCENE_GPU_DONE' in result.stdout, f'synthetic static scene failed ({result.returncode})'
 report.append(result.stdout)
 
-cache = fp.world_cache(required=False)
+cache = fp.world_cache(required=False, map_name='Northrend')
 if cache:
     result = run('dalaran', cache)
     assert result.returncode == 0 and 'STATIC_SCENE_GPU_DONE' in result.stdout, f'dalaran peak check failed ({result.returncode})'
@@ -136,5 +138,5 @@ validated = len(logs) == len(report)
 evidence = dict(pass_=validated and bool(cache), synchronization_validation=validated, dalaran=bool(cache))
 (out / 'validation.json').write_text(json.dumps(evidence, indent=2) + '\n', encoding='utf-8')
 if not evidence['pass_']:
-    print('Incomplete Group 1 evidence: full acceptance requires synchronization validation and Dalaran peak memory.')
+    raise SystemExit('Incomplete Group 1 evidence: full acceptance requires synchronization validation and Dalaran peak memory.')
 print('STATIC_SCENE_GPU_PASS: incremental BLAS caching, eviction and TLAS ray-query checks passed')

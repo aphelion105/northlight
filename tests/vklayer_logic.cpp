@@ -5199,6 +5199,7 @@ struct ProbeQueueDevice:StaticDevice {
         freeing();freedLevels.push_back(h);destroyLevel(d,h,a);
     }
     static VKAPI_ATTR void VKAPI_CALL copyRecorded(VkCommandBuffer cb,VkBuffer src,VkBuffer dst,uint32_t count,const VkBufferCopy* regions){
+        if(failCall=="SceneRecordAllocation")throw std::bad_alloc{};
         readback=dst;copyBuffer(cb,src,dst,count,regions);
     }
     // Answer every probe with the same light in all coefficients.
@@ -5394,6 +5395,9 @@ static void gpuProbeDispatchAndQueue(){
         CHECK(queue.state()==Queue::State::Ready&&ProbeQueueDevice::submits==0);
         queue.onSubmit(&dev,q0,VK_SUCCESS);
         CHECK(queue.state()==Queue::State::Pending&&ProbeQueueDevice::submits==1&&ProbeQueueDevice::lastSubmittedQueue==q0);
+        const auto beforeWait=std::chrono::steady_clock::now();
+        queue.waitBriefly(std::chrono::milliseconds(5));
+        CHECK(std::chrono::steady_clock::now()-beforeWait>=std::chrono::milliseconds(4));
 
         // Cancel after claim: detaches ticket, stays alive while fence returns VK_TIMEOUT, then frees on VK_SUCCESS without publishing.
         CHECK(!queue.cancel(&dev,scene));
@@ -5427,7 +5431,7 @@ static void gpuProbeDispatchAndQueue(){
     // 3. Every setup call that can fail. Nothing is submitted, leaked or left pending.
     struct SetupFailure {const char* call;bool permanent;};
     for(const auto& failure:{SetupFailure{"CreateCommandPool",true},{"AllocateCommandBuffers",true},{"loaderData",true},{"CreateFence",true},
-                             {"BeginCommandBuffer",true},{"EndCommandBuffer",true},
+                             {"BeginCommandBuffer",true},{"EndCommandBuffer",true},{"SceneRecordAllocation",false},
                              {"CreateDescriptorSetLayout",false},{"CreateDescriptorPool",false},{"AllocateDescriptorSets",false},
                              {"CreatePipelineLayout",false},{"CreateShaderModule",false},{"CreateComputePipelines",false},
                              {"CreateBuffer",false},{"AllocateMemory",false},{"BindBufferMemory",false},{"MapMemory",false}}){
@@ -5439,7 +5443,9 @@ static void gpuProbeDispatchAndQueue(){
         uint32_t accepted=0;std::string err;
         auto request=makeReq(scene,1,ticket);
         ProbeQueueDevice::failCall=failure.call;
-        const bool queued=queue.enqueue(&broken,scene,std::move(request),accepted,err);
+        bool queued=false;
+        try{queued=queue.enqueue(&broken,scene,std::move(request),accepted,err);}
+        catch(const std::bad_alloc&){CHECK(false);}
         ProbeQueueDevice::failCall={};
         if(queued||err.empty()||queue.faulted()!=failure.permanent){std::printf("setup failure: %s\n",failure.call);CHECK(false);}
         CHECK(queue.state()==Queue::State::Idle&&!scene.acquire());
@@ -5512,6 +5518,7 @@ static void gpuProbeDispatchAndQueue(){
         CHECK(queue.enqueue(&slow,scene,makeReq(scene,2,ticket),accepted,err)&&ticket.blasBuilds==0&&ticket.blasReuses==1);
         queue.onSubmit(&slow,q0,VK_SUCCESS);
         CHECK(queue.poll(&slow,scene,200).status==Status::Ready);
+        CHECK(ProbeQueueDevice::waits==2); // One completion check per batch, including the cancelled one.
         auto lease=scene.acquire();
         CHECK(lease&&lease->revision==2);
 

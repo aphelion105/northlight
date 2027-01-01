@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# northlight-test: requires=windows-exe,zig,vulkan,ray-query timing prebuild slow
+# northlight-test: requires=windows-exe,zig,vulkan,ray-query,world-cache,world-cache-kalimdor,world-cache-northrend timing prebuild slow
 """Direct GPU probe solves, calibration, and held-out tolerance acceptance."""
 import argparse
 import json

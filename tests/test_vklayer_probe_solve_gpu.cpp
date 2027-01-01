@@ -1155,9 +1155,10 @@ void checkDownstream(const std::string& name, const std::string& cls, const std:
         if (step != 1 && step != 2) continue;
         patch.add(shChannelL2Max(gpuAdds, cpuAdds), p);
         const double base = std::max(luma(fromGpu[i].probe), 1e-3);
-        if (length(p - rootAt(step)) < 12)
+        if (length(p - rootAt(step)) <= 12)
             relativePatch.push_back(((luma(g) - luma(fromGpu[i].probe)) - (luma(c) - luma(fromCpu[i].probe))) / base);
     }
+    REQUIRE(!relativePatch.empty(), "%s: no comparable probes within 12 yards of the actor", name.c_str());
     std::sort(relativePatch.begin(), relativePatch.end());
 
     const auto compareLayer = [&](Gaps& gap, Vec3 p, const Vec3 sh[4]) {
@@ -1196,9 +1197,9 @@ void checkDownstream(const std::string& name, const std::string& cls, const std:
     if (map == "Downstream")
         REQUIRE(detailValid && !detailGap.values.empty() && !coarseGap.values.empty(), "%s: a layer shares no probe with the static grid", name.c_str());
 
-    const auto at = [&](double q) { return relativePatch.empty() ? 0. : relativePatch[size_t(q * double(relativePatch.size() - 1))]; };
+    const auto at = [&](double q) { return relativePatch[size_t(q * double(relativePatch.size() - 1))]; };
     std::printf("DOWNSTREAM_RESULT {\"dataset\":\"%s\",\"class\":\"%s\",\"probes\":%zu,\"full\":%u,\"fading\":%u,\"corrected\":%u,"
-                "\"limited\":%u,\"largest\":%.6g,\"detail_valid\":%u,\"coarse_valid\":%u,\"relative_patch\":[%.4f,%.4f,%.4f],\"metrics\":{",
+                "\"limited\":%u,\"largest\":%.6g,\"detail_valid\":%u,\"coarse_valid\":%u,\"relative_patch\":[%.17g,%.17g,%.17g],\"metrics\":{",
                 name.c_str(), cls.c_str(), fromCpu.size(), full, fading, corrected, limited, largest, detailValid, coarseValid,
                 at(.05), at(.5), at(.95));
     for (auto* gap : {&correctedGap, &patch, &seam, &detailGap, &coarseGap}) gap->summary.finish(gap->values);

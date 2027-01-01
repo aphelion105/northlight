@@ -202,6 +202,11 @@ public:
     bool decode(std::vector<gpu_probe::Answer>& answers){
         if(!recorded||!fence||dev.WaitForFences(dev.handle,1,&fence,VK_TRUE,0)!=VK_SUCCESS)return false;
         fence={};
+        return decodeCompleted(answers);
+    }
+    // The queue already checked its own fence and retains ownership until reset.
+    bool decodeCompleted(std::vector<gpu_probe::Answer>& answers){
+        if(!recorded||fence)return false;
         auto range=readback.range();
         bool ok=false;
         if(!probeFault("invalidate")&&(readback.coherent||dev.InvalidateMappedMemoryRanges(dev.handle,1,&range)==VK_SUCCESS)){

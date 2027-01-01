@@ -265,7 +265,10 @@ public:
             return false;
         }
         if(req.hasBuild){
-            if(const char* err=scene.record(cmd_)){
+            const char* err=nullptr;
+            try{err=scene.record(cmd_);}
+            catch(const std::bad_alloc&){err="Out of memory recording static scene";}
+            if(err){
                 dev->EndCommandBuffer(cmd_);
                 dispatch_->discard();
                 failBuild();
@@ -305,7 +308,7 @@ public:
         ticket_.reach=req.reach;
         ticket_.angular=req.angular;
         ticket_.hasBuild=req.hasBuild;
-        ticket_.sceneTicket=req.sceneTicket;
+        ticket_.sceneTicket=std::move(req.sceneTicket);
         ticket_.sceneLease=std::move(req.sceneLease);
         ticket_.startNs=req.startNs;
         ticket_.detached=false;
@@ -351,9 +354,8 @@ public:
                 out.status=PollResult::Status::Detached;
                 return out;
             }
-            dispatch_->submitted(fence_);
             std::vector<gpu_probe::Answer> answers;
-            const bool decoded=dispatch_->decode(answers);
+            const bool decoded=dispatch_->decodeCompleted(answers);
             dev->ResetFences(dev->handle,1,&fence_);
             if(ticket_.hasBuild)scene.complete(ticket_.sceneTicket,VK_SUCCESS,decoded);
             out.keys=std::move(ticket_.keys);
@@ -410,9 +412,10 @@ public:
 
     void waitBriefly(std::chrono::milliseconds timeout){
         std::unique_lock<std::mutex> lk(wakeMutex_);
+        const auto initial=state_.load(std::memory_order_acquire);
         wake_.wait_for(lk,timeout,[&]{
             return closed_.load(std::memory_order_acquire)||
-                   state_.load(std::memory_order_acquire)!=State::Ready;
+                   state_.load(std::memory_order_acquire)!=initial;
         });
     }
 
