@@ -187,6 +187,43 @@ struct Session {
     bool complete()const{return device.probeGi.published&&device.probeGi.published->complete;}
 };
 
+void loginBackdrop(GI::Request r){
+    using namespace NorthlightGI;
+    r.map="login";
+    // The entire floor samples the red texel. Averaging the texture would turn it purple.
+    const auto floor=[](bool simplified){
+        WorldScene scene;
+        scene.vertices.push_back({{-160,-160,-2},{0,0,1},.25f,.5f});
+        scene.vertices.push_back({{160,-160,-2},{0,0,1},.25f,.5f});
+        scene.vertices.push_back({{0,160,-2},{0,0,1},.25f,.5f});
+        scene.triangles.push_back({0,1,2,0});
+        WorldMaterial material;
+        material.width=2;material.height=1;
+        material.rgba={255,0,0,255,0,0,255,255};
+        scene.materials.push_back(material);
+        if(simplified)CHECK(simplifyStaticMaterial(material,scene.materials.front()));
+        auto geometry=std::make_shared<BVH>();
+        std::string error;
+        CHECK(geometry->build(std::move(scene),error));
+        return geometry;
+    };
+    GI::Atlas textured;
+    {
+        Session cpu(false);
+        r.backdrop=floor(false);
+        CHECK(cpu.solve(r)&&cpu.complete());
+        textured=cpu.atlas();
+        r.backdrop=floor(true);
+        CHECK(cpu.solve(r)&&cpu.complete()&&!sameProbes(cpu.atlas(),textured));
+    }
+    Session session;
+    CHECK(r.fast&&session.device.rayQuery.supportsProbeSolve());
+    r.backdrop=floor(false);
+    CHECK(session.solve(r)&&session.complete()&&sameProbes(session.atlas(),textured));
+    CHECK(!has("GIRAYINDEX")&&!session.device.staticScene->budget().used);
+    CHECK(!session.worker.gpuBatchSerial&&!ProbeQueueDevice::submits);
+}
+
 void gpuFailures(const GI::Request& r){
     GI::Atlas cpu;
     {
@@ -331,6 +368,7 @@ int main(){
 #if defined(_M_X64)||defined(__x86_64__)
     // The CPU takes the eight nearest probes, the GPU gets the other 56.
     assert(NorthlightGI::configureProbeLayout({4,4,6}));
+    loginBackdrop(r);
     gpuFailures(r);
     assert(NorthlightGI::configureProbeLayout({2,2,4}));
 #endif

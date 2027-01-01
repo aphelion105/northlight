@@ -585,7 +585,7 @@ void testTileEdgeReuse(Gpu& gpu, const std::filesystem::path& scratch) {
         BVH bvh;
         StaticSelection sel;
         std::string err;
-        REQUIRE(local.build(tiles, scratch.string(), "TestMap", low, high, bvh, err, {}, true, provider, revFn, false, nullptr, {}, &sel),
+        REQUIRE(local.build(tiles, scratch.string(), "TestMap", low, high, bvh, err, {}, true, provider, revFn, false, nullptr, {}, {}, &sel),
                 "LocalSceneCache::build: %s", err.c_str());
         REQUIRE(sel.reason == StaticSelection::Ready, "selection not ready");
         return sel;
@@ -815,7 +815,7 @@ void testDalaranPeak(Gpu& gpu, const std::filesystem::path& root) {
         StaticSelection sel;
         std::string err;
         REQUIRE(local.build(files, NorthlightFiles::pathUtf8(root / "models"), map, low, high, bvh, err,
-                            gpuSources.admit, true, gpuSources.provider, gpuSources.revision, false, nullptr, {}, &sel),
+                            gpuSources.admit, true, gpuSources.provider, gpuSources.revision, false, nullptr, {}, {}, &sel),
                 "Dalaran LocalSceneCache::build: %s", err.c_str());
         REQUIRE(sel.reason == StaticSelection::Ready, "Dalaran selection not ready");
         const sw::Bounds bounds{{low.x, low.y, low.z}, {high.x, high.y, high.z}};

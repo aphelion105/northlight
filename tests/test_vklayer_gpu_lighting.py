@@ -1271,6 +1271,60 @@ for index, (_, log) in enumerate(ray_query_setting_runs):
     found = [reason.strip() for reason in re.findall(r'GIRAYQUERY (.+)', log)]
     assert found == [expected], (saved, override, found)
 print(f'GIRayQuery setting and launch override: {len(ray_query_settings)} combinations, with and without features the game asks for')
+
+
+def check_foliage_actor():
+    directory, cache = private_layer('probe-foliage-actor')
+    # Keep the tile bounds around the hall, then supply a two-material model.
+    write_world_geometry([(-60, -60, -20), (60, 60, 30), (0, 0, 0)], [(0, 1, 2, 0)], cache_root=cache)
+
+    def horizontal(z):
+        return [(-60, -60, z), (60, -60, z), (60, 60, z), (-60, 60, z)]
+
+    wall = [(-60, -60, -20), (-60, 60, -20), (-60, 60, 30), (-60, -60, 30)]
+    quads = [(horizontal(-20), (0, 0, 1), 0), (wall, (1, 0, 0), 0),
+             (horizontal(8), (0, 0, -1), 1), (horizontal(14), (0, 0, -1), 1)]
+    vertices, faces = bytearray(), bytearray()
+    for i, (corners, normal, material) in enumerate(quads):
+        for point, uv in zip(corners, [(0, 0), (8, 0), (8, 8), (0, 8)]):
+            vertices.extend(struct.pack('<8f', *point, *normal, *uv))
+        base = 4 * i
+        faces.extend(struct.pack('<8I', base, base+1, base+2, material, base, base+2, base+3, material))
+    model = struct.pack('<4s4I', b'FGS2', 2, 4 * len(quads), 2 * len(quads), 2) + vertices + faces
+    model += struct.pack('<3fIIfI', .5, .5, .45, 0, 0, 0, 0)
+    leaves = bytes((52, 118, 44, 255)) * 2 + bytes((52, 118, 44, 0)) * 2
+    model += struct.pack('<3fIIfI', 1, 1, 1, 4, 1, .5, len(leaves)) + leaves
+    (cache / 'models' / ('0' * 64 + '.fgs')).write_bytes(model)
+
+    options = dict(directory=directory, haze_scene='static-sun-actor-indirect-indexed', ao_strength=0,
+                   haze=0, static_shadows=0, catalogue_lamps=0, probe_gi=1, probe_gi_strength=100,
+                   gi_rays=64, gi_bounces=3, extra_frames=300)
+    roots = ('0,0,22', '-8,3,24')
+    cases = [(root, gpu, dynamic) for root in roots for gpu in (0, 1) for dynamic in (0, 1)]
+    jobs = [(3, dict(options, gi_dynamic_probes=dynamic, test_env=dict(
+        NORTHLIGHT_VKLAYER_GI_MEASURE='1', NORTHLIGHT_TEST_WAIT_LOG='complete lighting after',
+        NORTHLIGHT_TEST_EQUIPMENT_FOG_BANK='indirect', NORTHLIGHT_VKLAYER_GI_RAY_QUERY=str(gpu),
+        NORTHLIGHT_TEST_PROBE_GROUP_MS='1', NORTHLIGHT_TEST_ACTOR_ROOT=root))) for root, gpu, dynamic in cases]
+    frames = {}
+    for key, (frame, log) in zip(cases, run_parallel(jobs)):
+        assert 'complete lighting after' in log, (key, log[-1500:])
+        if key[1]:
+            assert re.search(r'GIRAYTRACE ended builds=\d+ submitted=\d+ answered=[1-9]', log), (key, log[-1500:])
+        frames[key] = frame
+    # Compare the signed actor corrections, allowing the base lighting itself to differ.
+    for root in roots:
+        rows = zip(frames[root, 0, 0], frames[root, 0, 1], frames[root, 1, 0], frames[root, 1, 1])
+        errors = [sum(abs((gpu_on[c] - gpu_off[c]) - (cpu_on[c] - cpu_off[c])) for c in range(3))
+                  for row in rows for cpu_off, cpu_on, gpu_off, gpu_on in zip(*row)]
+        assert len(errors) == W * H
+        print(f'foliage actor {root}: maximum mean channel error {max(errors)/3:.3f}/255')
+        assert max(errors) <= 6, (root, sum(e > 6 for e in errors), 'pixels exceed 2/255')
+
+
+if ray_query_reasons[''] == 'available':
+    check_foliage_actor()
+else:
+    print('no ray query support: foliage actor comparison pending')
 check_ray_query_gi(run_parallel)
 
 # Lights-gi step 16 (AC-6): with both gates off the output equals the build from before the Lights/Gi split.

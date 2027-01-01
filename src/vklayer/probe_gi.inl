@@ -91,9 +91,17 @@ bool loadGeometry(Worker& w,const nlvk::ProbeGi::Request& request,std::atomic<bo
     const auto admit=[&](uint64_t bytes){return !stop.load(std::memory_order_relaxed)&&bytes<=96u*1024u*1024u;};
     const auto revision=[&](const std::string& path){return w.sources.findIdentity(path);};
     NorthlightJobs::GeometrySahScope lanes(request.geometryBuildLanes);
+#if defined(_M_X64)||defined(__x86_64__)
+    // Choose once per crop so a later GPU refusal cannot change surfaces mid-solve.
+    const bool simplified=request.fast&&w.dev&&w.dev->staticScene&&w.dev->rayQuery.supportsProbeSolve()&&
+                          !w.dev->probeQueue.closed()&&!w.dev->probeQueue.faulted();
+#endif
     if(!centre||!w.cache.build(files,NorthlightFiles::pathUtf8(root/"models"),request.map,low,high,geometry,error,admit,
-                               request.fast,w.sources.provider(),revision,false,nullptr,{},current,&selection)||
-       !current()||geometry.scene().triangles.empty())return false;
+                               request.fast,w.sources.provider(),revision,false,nullptr,{},current
+#if defined(_M_X64)||defined(__x86_64__)
+                               ,&selection,simplified
+#endif
+                               )||!current()||geometry.scene().triangles.empty())return false;
     // A retry can reuse the new geometry even if preparing its lighting throws.
     // Invalidate the old solve before publishing the replacement crop.
     w.haveGeometry=false;

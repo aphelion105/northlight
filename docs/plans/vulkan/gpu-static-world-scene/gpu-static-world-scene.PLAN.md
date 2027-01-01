@@ -354,7 +354,7 @@ When a settled decision deviates from or extends this plan, append one line — 
   - *Done when* the ±0.01 `relative_patch` check fails before the change and passes after it, and `test_world_material_texels`, the near-exact check and the D3D9 and D3D11 tests that use `src/gi` pass
   - *Satisfies* AC-3, AC-4 (part)
   - *Commit* `Add simplified GI surfaces that match the GPU solver`
-- [ ] **4.5 Use simplified surfaces beside the GPU solver** — step 12a (foliage image check), step 12c (`loadGeometry`), step 12e (captured login backdrop)
+- [x] **4.5 Use simplified surfaces beside the GPU solver** — step 12a (foliage image check), step 12c (`loadGeometry`), step 12e (captured login backdrop)
   - *Done when* the image check in `test_vklayer_gpu_lighting` fails before the change and stays within 2 of 255 levels after it, and `test_vklayer_probe_worker` passes with the login backdrop case
   - *Satisfies* AC-4 (part)
   - *Commit* `Match CPU GI surfaces to the Vulkan GPU solver`

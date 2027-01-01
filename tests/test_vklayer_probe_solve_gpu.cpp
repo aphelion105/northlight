@@ -706,7 +706,7 @@ void workload(Gpu& gpu,char** argv){
     StaticSelection selection;BVH bvh;std::string error;
     REQUIRE(cache.build(files,NorthlightFiles::pathUtf8(root/"models"),map,low,high,bvh,error,
                         [](uint64_t bytes){return bytes<=96u*1024u*1024u;},true,sources.provider(),
-                        [&](const std::string& path){return sources.findIdentity(path);},false,nullptr,{},&selection),"%s",error.c_str());
+                        [&](const std::string& path){return sources.findIdentity(path);},false,nullptr,{},{},&selection),"%s",error.c_str());
 
     Lighting lighting;
     lighting.sunDirection={.35f,-.4f,.85f};lighting.sunIrradiance={3.f,2.8f,2.5f};
@@ -766,7 +766,7 @@ void workload(Gpu& gpu,char** argv){
         }
         BVH second;
         REQUIRE(cache.build(files,NorthlightFiles::pathUtf8(root/"models"),map,lo,hi,second,error,
-                            provider.admit,true,provider.provider,provider.revision,false,nullptr,{},&selection),
+                            provider.admit,true,provider.provider,provider.revision,false,nullptr,{},{},&selection),
                 "Dalaran move: %s",error.c_str());
         req.bounds={{lo.x,lo.y,lo.z},{hi.x,hi.y,hi.z}};
         ++req.revision;
@@ -1303,7 +1303,7 @@ void worldParity(Gpu& gpu, char** argv, bool isCalibration, bool downstream = fa
         const auto buildCrop = [&](BVH& crop, bool simplified) {
             std::string error;
             REQUIRE(cache.build(files, NorthlightFiles::pathUtf8(root / "models"), map, low, high, crop, error,
-                                provider.admit, true, provider.provider, provider.revision, false, nullptr, {}, &selection, simplified),
+                                provider.admit, true, provider.provider, provider.revision, false, nullptr, {}, {}, &selection, simplified),
                     "%s: %s", dsName.c_str(), error.c_str());
         };
         buildCrop(bvh, nearExact);
