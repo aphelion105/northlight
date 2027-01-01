@@ -84,6 +84,7 @@ static void testQuestMarkers(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contac
     check(SUCCEEDED(dev->CreateTexture3D(&gradeDesc,&gradeData,&grade)) &&
           SUCCEEDED(dev->CreateShaderResourceView(grade.Get(),nullptr,&lut[0])),"Quest-marker grade control");
     auto *mask=owners.view(f.scene.rtv.Get(),f.depth.Get());
+    const auto originalCutout=f.pixel(4,32);
     check(mask && renderer.render(dev,ctx,f.scene.rtv.Get(),f.depth.Get(),f.screen,f.world,lut,gradeWeight,nullptr,nullptr,nullptr,
           nullptr,nullptr,nullptr,nullptr,nullptr,nullptr,nullptr,mask),"Quest-marker world composite");
     const auto protectedPixel=f.pixel(16,32),overdraw=f.pixel(32,32),cutout=f.pixel(4,32);
@@ -95,5 +96,26 @@ static void testQuestMarkers(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contac
                 samples,protectedPixel[0],overdraw[0],cutout[0],static_cast<unsigned long long>(visible));
     check(visible==16*64*samples && protectedPixel==native && std::abs(overdraw[0]-191)<=1 && std::abs(cutout[0]-191)<=1,
           "Quest pixels retain native samples after composition, while cutout and equal-depth overwrite get world lighting");
+    check(renderer.targets.originalSamples.srv.Get()!=nullptr,"Retain native samples for quest markers at every sample count");
+    ctx->CopyResource(f.scene.texture.Get(),renderer.targets.originalSamples.texture.Get());
+    check(f.pixel(16,32)==native && f.pixel(4,32)==originalCutout,"Original opaque scene survives the mutable grade snapshot");
+
+    Texture field;
+    constexpr auto fmt=DXGI_FORMAT_R32G32B32A32_FLOAT;
+    check(field.create(dev,1,1,fmt,fmt,{1,0},true),"Quest and refraction field");
+    const float ground[]={0,.1f,0,32};ctx->ClearRenderTargetView(field.rtv.Get(),ground);
+    f.world[15][2]=12;f.world[27][0]=1;
+    f.world[31][0]=f.world[31][1]=-256;f.world[31][2]=1.f/(64*8);
+    f.world[21][0]=1;f.world[21][3]=128;f.world[52][0]=1;f.world[58][0]=.5f;f.world[58][1]=1;
+    renderer.waterFogRequested=true;
+    check(renderer.render(dev,ctx,f.scene.rtv.Get(),f.depth.Get(),f.screen,f.world,lut,gradeWeight,nullptr,nullptr,nullptr,
+          field.srv.Get(),nullptr,nullptr,nullptr,nullptr,nullptr,nullptr,mask) && renderer.waterFogScene,
+          "Water and quest restoration both receive the native scene");
+    check(f.pixel(16,32)==native && f.pixel(4,32)==cutout,"Quest restoration preserves the marker with water fog active");
+    check(renderer.questPending && ctx->GetData(renderer.questQuery.Get(),&visible,sizeof visible,0)==S_OK &&
+          visible==16*64*samples,"Refraction leaves quest coverage unchanged");
+    renderer.questPending=false;
+    ctx->CopyResource(f.scene.texture.Get(),renderer.targets.originalSamples.texture.Get());
+    check(f.pixel(16,32)==native && f.pixel(4,32)==originalCutout,"Refraction keeps the ungraded opaque scene");
     ctx->ClearState();
 }

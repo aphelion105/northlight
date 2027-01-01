@@ -64,7 +64,7 @@ static void testShoreline(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &
             Targets host;
             LiquidTargets batch;
             batch.format=rgb;batch.samples={samples,0};batch.before=scene;
-            auto &original=samples>1?host.originalSamples:host.preFogWater;
+            auto &original=host.originalSamples;
             check(original.create(dev,1,1,rgb,rgb,{samples,0},true) &&
                   (samples==1 || host.processed.create(dev,1,1,rgb,rgb,{1,0},true)),"Shoreline host fog targets");
             const float fog[]={.25f,.75f,.75f,.6f};

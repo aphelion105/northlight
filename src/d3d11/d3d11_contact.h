@@ -313,7 +313,7 @@ struct Targets {
         default: return false;
         }
     }
-    Texture scene, depth, resolved, raw, blurred, normals, fog,originalSamples,processed,questOriginal,preFogWater;
+    Texture scene, depth, resolved, raw, blurred, normals, fog,originalSamples,processed;
     FogHistory fogHistory;
     UINT w=0,h=0;
     DXGI_FORMAT colorFormat{},depthFormat{};
@@ -593,6 +593,22 @@ struct Contact {
         const bool directColor=msaa&&reuseMSAAColor&&targets.scene.rtv;
         Texture* processed=&targets.processed;
         auto *output=msaa?processed->rtv.Get():rtv;
+        // At 1x the AO input is already the opaque scene needed by both
+        // refraction and quest restoration. Keep it separate from later
+        // mutable snapshots only when a consumer needs the original.
+        Texture* initialColor=&targets.scene;
+        const auto retainOriginal=[&]() -> ID3D11ShaderResourceView* {
+            auto &original=targets.originalSamples;
+            if (!msaa) {
+                if (!original.srv) {
+                    Texture next;
+                    if (!next.create(dev,cd.Width,cd.Height,view.Format,view.Format,{1,0},false)) return nullptr;
+                    original=std::move(next);
+                }
+                initialColor=&original;
+            }
+            return original.srv.Get();
+        };
         const auto snapshot=[&](bool initial=false) {
             ctx->OMSetRenderTargets(0,nullptr,nullptr);
             ID3D11ShaderResourceView *empty[8]{};
@@ -601,7 +617,8 @@ struct Contact {
                 ctx->CopyResource(targets.originalSamples.texture.Get(),ct.Get());
                 ctx->ResolveSubresource(targets.scene.texture.Get(),0,ct.Get(),0,view.Format);
             } else {
-                ctx->CopyResource(targets.scene.texture.Get(),msaa?processed->texture.Get():ct.Get());
+                auto *destination=initial?initialColor:&targets.scene;
+                ctx->CopyResource(destination->texture.Get(),msaa?processed->texture.Get():ct.Get());
                 if (!initial) ++intermediateColorCopies;
             }
         };
@@ -609,32 +626,19 @@ struct Contact {
             processed=processed==&targets.scene?&targets.processed:&targets.scene;
             output=processed->rtv.Get();
         };
-        snapshot(true);
-        if (world && field && (retainWater || (msaa && celestialFog && celestialFog->froxels))) {
-            if (msaa) waterFogScene=true; // originalSamples holds the native opaque scene.
-            else if (retainWater) {
-                auto &copy=targets.preFogWater;
-                if (copy.srv || copy.create(dev,cd.Width,cd.Height,view.Format,view.Format,{1,0},false)) {
-                    ctx->CopyResource(copy.texture.Get(),ct.Get());
-                    waterFogScene=true;
-                }
-            }
-        }
+        if (world && field && (retainWater || (msaa && celestialFog && celestialFog->froxels)))
+            waterFogScene=retainOriginal()!=nullptr;
         ID3D11ShaderResourceView *questSource=nullptr;
         if (prelit && world && world[195][3]>.5f) {
-            if (!questRestore) dev->CreatePixelShader(bytes_QuestMarkerRestore,sizeof bytes_QuestMarkerRestore,nullptr,&questRestore);
             if (msaa) {
                 if (!questRestoreMS) dev->CreatePixelShader(bytes_QuestMarkerRestoreMS,sizeof bytes_QuestMarkerRestoreMS,nullptr,&questRestoreMS);
-                if (questRestoreMS) questSource=targets.originalSamples.srv.Get();
-            } else if (questRestore) {
-                auto &copy=targets.questOriginal;
-                if (!copy.srv) copy.create(dev,cd.Width,cd.Height,view.Format,view.Format,{1,0},false);
-                if (copy.srv) {
-                    ctx->CopyResource(copy.texture.Get(),ct.Get());
-                    questSource=copy.srv.Get();
-                }
+                if (questRestoreMS) questSource=retainOriginal();
+            } else {
+                if (!questRestore) dev->CreatePixelShader(bytes_QuestMarkerRestore,sizeof bytes_QuestMarkerRestore,nullptr,&questRestore);
+                if (questRestore) questSource=retainOriginal();
             }
         }
+        snapshot(true);
         ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         ctx->VSSetShader(vs.Get(),nullptr,0);
         auto *z=targets.depth.srv.Get();
@@ -655,7 +659,7 @@ struct Contact {
         if (rows[1][2]>0 || rows[1][3]>0) {
             const bool indirect=rows[1][3]>0;
             timing.next(CostFamily::AoBloom,indirect?"Contact AO and bounce":"Contact AO");
-            (indirect?bounce:ao).draw(ctx,targets.raw.rtv.Get(),hw,hh,targets.scene.srv.Get(),z,nullptr);
+            (indirect?bounce:ao).draw(ctx,targets.raw.rtv.Get(),hw,hh,initialColor->srv.Get(),z,nullptr);
             if (indirect && method) {
                 ctx->OMSetBlendState(writeAlpha.Get(),nullptr,~0u);
                 ao.draw(ctx,targets.raw.rtv.Get(),hw,hh,nullptr,z,nullptr);
@@ -668,7 +672,7 @@ struct Contact {
             ctx->ClearRenderTargetView(targets.blurred.rtv.Get(),neutral);
         }
         timing.next(CostFamily::AoBloom,"AO and bloom composite");
-        composite.draw(ctx,output,w,h,targets.scene.srv.Get(),z,targets.blurred.srv.Get());
+        composite.draw(ctx,output,w,h,initialColor->srv.Get(),z,targets.blurred.srv.Get());
         const bool night=world && (world[19][0]>0 || world[19][1]>0 || world[19][2]>0);
         const bool specular=world && actors && actors->receiverNormals && (world[199][3]>0 || world[200][3]>0 || world[204][0]>0);
         const bool dualSurface=world && actors && world[205][0]>0;

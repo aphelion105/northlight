@@ -54,7 +54,7 @@ struct LiquidTargets {
     // in before for exposed sand. The MSAA world composite has finished using processed.
     ID3D11ShaderResourceView *refractionSource(ID3D11DeviceContext *ctx,const Targets &world,bool hostFog) const {
         if (!hostFog) return before.srv.Get();
-        if (samples.Count==1) return world.preFogWater.srv.Get();
+        if (samples.Count==1) return world.originalSamples.srv.Get();
         ctx->ResolveSubresource(world.processed.texture.Get(),0,world.originalSamples.texture.Get(),0,format);
         return world.processed.srv.Get();
     }

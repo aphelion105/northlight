@@ -1650,7 +1650,7 @@ static void testWaterAtmosphereOwner(ID3D11Device1 *dev,ID3D11DeviceContext1 *ct
     check(water.init(dev,"") && renderer.targets.prepare(dev,desc,fmt,depthDesc) &&
           water.targets.prepare(dev,renderer.targets) && renderer.froxels.prepare(dev,n,n,256),
           "Water atmosphere compose targets");
-    auto &source=renderer.targets.preFogWater;
+    auto &source=renderer.targets.originalSamples;
     if (!source.srv) check(source.create(dev,n,n,fmt,fmt,{1,0},false),"Opaque refraction scene");
     const float scene[]={.2f,.25f,.3f,.6f};
     ctx->ClearRenderTargetView(f.scene.rtv.Get(),scene);
