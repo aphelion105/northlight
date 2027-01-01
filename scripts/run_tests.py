@@ -757,7 +757,7 @@ def run_tests(argv, cleanup):
     # A fixture can start a compiler per source. Split capacity among
     # concurrent scripts, keeping small builds parallel on busy hosts.
     concurrent = max(1, min(jobs, len(pool)))
-    compile_jobs = max(1, (os.cpu_count() or 2) // concurrent)
+    compile_jobs = max(2, (os.cpu_count() or 2) // concurrent)
     build_seconds = {}
     if not args.agent or args.heartbeat:
         threading.Thread(target=heartbeat, daemon=True).start()
