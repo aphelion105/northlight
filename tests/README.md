@@ -413,11 +413,16 @@ python scripts/run_tests.py --agent "test_vklayer_gpu*" test_vklayer_dynamic_dep
 Vulkan device. It requires the world cache and synchronization validation. It checks exact probe keys,
 counts, unambiguous validity, CPU transport counters and peak scene plus solver allocations.
 It also enforces frozen lighting and moment tolerances from `tests/probe_gi_tolerances.json` across held-out scenes.
+Never raise these limits to make a run pass.
 Its near-exact check gives the CPU solver the GPU's simplified surfaces, and an actor's effect on GPU-solved probes
 must stay within 1% of its effect on CPU-solved ones.
 
 [test_vklayer_static_scene_gpu.py](test_vklayer_static_scene_gpu.py) exercises `GpuStaticWorldScene` on a standalone
 ray-query device: incremental BLAS caching across tile edges, eviction under a tight cap, and Dalaran peak memory.
+
+[test_vklayer_probe_worker.py](test_vklayer_probe_worker.py) checks when the solver thread uses the GPU and when it
+falls back to the CPU, on a mock device. The foliage case in [test_vklayer_gpu_lighting.py](test_vklayer_gpu_lighting.py)
+compares an actor's effect on rendered frames between GPU and CPU probes, within 2 of 255 levels per pixel.
 
 If a separate script is warranted, use the same `shared-build=vklayer_gpu_build.py` tag and requirements
 as its siblings, update discovery and register it in both `gpu_vulkan` and `vklayer` in `tests/suites.json`.

@@ -79,7 +79,8 @@ Menus without a world capture use the UI transfer throughout.
 
 The layer takes its feature settings from the same files as the x64 D3D9
 proxy, through the same settings service, and no longer from `northlight.debug.ini` or
-`NORTHLIGHT_VKLAYER_*` variables.
+`NORTHLIGHT_VKLAYER_*` variables. Only `GIRayQuery` has a
+[launch override](#ray-query-probe-gi).
 
 - **Shared files.** `northlight-quality.ini`, `northlight-renderer.ini`,
   `water.ini` and the other shared files are read from the folder of the host
@@ -99,7 +100,7 @@ proxy, through the same settings service, and no longer from `northlight.debug.i
 - **When changes apply.** The layer reads the files once at start. Changes made
   in the in-game panel apply live, except the keys the schema lists as
   restart-only (`liveQuality` in `src/settings/settings_schema.h`, for example
-  `GIRays`, `GIThreads` and `SpellLayer`), and the keys the layer reads once at
+  `GIRays`, `GIRayQuery`, `GIThreads` and `SpellLayer`), and the keys the layer reads once at
   startup (for example `AutoCavity`, `ActorShadows` and the terrain-weather part
   of `Weather`, see their feature bullets); these apply at the next start. Edits to the ini files while the game runs apply at
   the next start.
@@ -165,10 +166,10 @@ proxy, through the same settings service, and no longer from `northlight.debug.i
   `HIDE`, `LIVE_PROJECTION`, `SCAN_PROJECTION`, `AURORA_CAPTURE`,
   `EQUIPMENT_FOG_TRACE`, `SPELL_FOG_TRACE`, `TIDEGLASS_REFLECTION_VIEW`,
   `TIDEGLASS_MAGMA_BRACKET`, `WATER_SNAPSHOT`, `NO_BLOOM`, `EFFECT_TIMING_PERIOD`, `GI_MEASURE` (`1` = log static GI solve cost and how
-  long requested probes take to reach a frame), `GI_RAY_QUERY` (`1` = create the device with ray query support for probe GI when
-  the graphics card has it, `0` = CPU only, other values use the saved setting, see [ray-query probe GI](#ray-query-probe-gi); one `GIRAYQUERY` log line per device says whether it's
-  available or why not, and one `GIRAYINDEX` line per loaded area gives the memory its triangle index takes or why the area
-  stays on the CPU. Each static pass that offered probes to the graphics card logs one `GIRAYBATCH` line with how many it
+  long requested probes take to reach a frame), `GI_RAY_QUERY` (`1` = solve static probes on the
+  graphics card when it supports ray queries, `0` = CPU only, other values use the saved setting, see [ray-query probe GI](#ray-query-probe-gi); one `GIRAYQUERY` log line per device says whether it's
+  available or why not, and one `GIRAYINDEX` line per prepared area gives the models built and reused, the placements, the GPU scene's memory
+  and the preparation times, or why the area stays on the CPU. Each static pass that offered probes to the graphics card logs one `GIRAYBATCH` line with how many it
   offered and how many answers it used. `GIRAYLIT` marks the first frame lit by a probe that used such an answer, and
   `GIRAYTRACE` says why tracing stopped, or at shutdown how many batches were traced) and `EVIDENCE`.
   `NORTHLIGHT_VKLAYER_GPU_FIXTURE` and `NORTHLIGHT_VKLAYER_POINT_ATLAS` are
@@ -726,28 +727,15 @@ diagnostics only (see "Settings").
 
 ## Ray-query probe GI
 
-With `NORTHLIGHT_VKLAYER_GI_RAY_QUERY=1` the graphics card solves static GI probes
-in a Vulkan compute shader using hardware ray queries. The CPU handles the initial
-eight probes before a region's GPU scene is ready, dynamic/detail/coarse layers,
-and any fallback when the GPU cannot solve a batch. To force the CPU, set the
-variable to `0`. If unset or invalid, the layer uses **Hardware ray-traced GI**
-(`GIRayQuery` in `northlight-quality.ini`, off by default). Restart after changing it.
+**Hardware ray-traced GI** (`GIRayQuery` in `northlight-quality.ini`, off by default) lets
+the graphics card solve static GI probes with Vulkan ray queries. A compute shader calculates
+the whole probe: direct light, shadows and every bounce. Turn the setting on in the settings
+panel (Ctrl+Shift+F11) or the file, then restart the game.
 
-With `GIFastBVH=0` or no registered compute queue when an area loads, the CPU
-keeps texture sampling and cutout shadows for the surfaces it finds.
-
-When GPU solving is available as an area loads, both solvers simplify supported
-materials so lighting stays consistent where their results meet. They use an
-average color and skip shadows from cutout surfaces such as leaves. These
-simplifications still apply when the scene exceeds the GPU memory budget and
-the CPU solves every probe. Unsupported materials, such as some that combine
-multiple textures, can also force CPU fallback and keep their original shading.
-
-To restore full texture detail and leaf shadows, turn off **Hardware ray-traced GI**,
-remove any launch override that enables it, and restart the game.
-
-The layer reads the variable when the game creates its Vulkan device, so set it before
-launch, in the game folder:
+`NORTHLIGHT_VKLAYER_GI_RAY_QUERY` overrides the saved setting for one launch: `1` turns
+ray queries on and `0` keeps every probe on the CPU. With any other value, or none, the layer
+uses the saved setting. It reads the variable when it loads, so set it before launch, in the
+game folder:
 
 ```powershell
 $env:NORTHLIGHT_VKLAYER_GI_RAY_QUERY='1'
@@ -758,11 +746,60 @@ With GI on, `northlight.vulkan.log` shows `GIRAYQUERY available` when the card s
 and `GIRAYLIT` once its answers light a frame. The message `off: not requested`
 means the saved setting and launch override resolved to CPU mode.
 
+The GPU scene stores each model once, however many times the area places it. When the player
+moves, the layer builds only the models it has not stored yet and reuses the rest.
+
+The CPU still solves:
+
+- the first eight probes of an area whose GPU scene is not ready
+- the dynamic, detail and coarse layers, and captured login scenes
+- the visibility checks between probes and nearby surfaces
+- every probe the graphics card cannot solve, and all probes with `GIFastBVH=0`
+
+### Simplified surfaces
+
+The GPU solver gives each material one average colour and ignores cutout surfaces such as
+leaves, so they cast no shadow in GI. Forests therefore look brighter than with the setting
+off. When GPU solving is available as an area loads, the CPU uses the same simplified surfaces
+there, so lighting stays consistent where their results meet. Captured login scenes keep full
+textures, as do areas loaded with `GIFastBVH=0` or without a registered compute queue.
+
+The CPU also keeps the simplified surfaces when the graphics card then refuses the area, for
+example because the scene exceeds the memory limit. If the log shows `GIRAYINDEX ... on the CPU`
+for every area, turn the setting off: it costs texture detail and leaf shadows and gains
+nothing. Unsupported materials, such as some that combine multiple textures, can also cause
+a refusal and keep their original shading.
+
+To restore full texture detail and leaf shadows, turn off **Hardware ray-traced GI**,
+remove any launch override that enables it, and restart the game.
+
+### Accuracy limits
+
+`tests/probe_gi_tolerances.json` holds the largest accepted differences between GPU and CPU
+probes. They were measured on an RTX 3080 and frozen before the final test scenes ran.
+
+- Against a CPU solve with full textures, each kind of scene has its own limits. Those for
+  textured and cutout scenes are wide, because the GPU simplifies those surfaces.
+- Against a CPU solve with the same simplified surfaces, at most 5% of a scene's probes may
+  differ by more than 1%. The median difference may be at most 0.1%, and at most 0.5% of
+  probes may be valid in only one solver.
+
+### Measurements
+
 `scripts/compare_gi_ray_query.py` plays an automated route in alternating ray-query and
 CPU runs. It rejects runs that don't match, and counts a gap only from 2% up and when the
-two modes' ranges don't overlap. These historical results cover the previous first-hit implementation,
-not the current solver. Medians of three runs per mode (RTX 3080, 1920x1080, with
-`Diagnostics=1`):
+two modes' ranges don't overlap. It can also compare two builds from saved runs:
+
+- `--compare-only --baseline <folder>` compares the automated route.
+- `--walk-compare --baseline <folder>` compares how long the solver thread prepares each
+  geometry update on timed walks. Record each walk with:
+
+  ```powershell
+  python scripts/benchmark_gameplay.py --explore --case x64-vklayer --effects 1 --gi-ray-query on --scene ratchet --walk-route scripts/fixtures/gameplay-benchmark/gi-walk-route.json --runtime <unpacked-runtime> --output <new-folder>
+  ```
+
+These historical results cover the previous first-hit implementation, not the current solver.
+Medians of three runs per mode (RTX 3080, 1920x1080, with `Diagnostics=1`):
 
 | | Ray query | CPU |
 | --- | --- | --- |
@@ -776,8 +813,11 @@ not the current solver. Medians of three runs per mode (RTX 3080, 1920x1080, wit
 Why it isn't automatic:
 
 - No AMD card has been measured.
-- The route teleports between stops and never walks, so it prepares only about 11 indexes.
-  A two-minute played session prepared 69, each taking the solver thread 16 to 94 ms.
+- The current solver has not been compared with the previous one yet, neither on the automated
+  route nor on walks. Walking matters because the previous one prepared 69 indexes in a two-minute
+  played session, each taking the solver thread 16 to 94 ms, but only about 11 on the route.
+
+### CPU fallback
 
 The CPU takes over, with the reason in the log, when:
 

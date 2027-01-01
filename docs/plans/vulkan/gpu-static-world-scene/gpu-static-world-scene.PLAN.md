@@ -396,7 +396,7 @@ When a settled decision deviates from or extends this plan, append one line — 
 
 - *Depends on* Groups 4 and 5
 
-- [ ] **6.1 Update the guide and changelog** — step 14 (all text that needs no measurements)
+- [x] **6.1 Update the guide and changelog** — step 14 (all text that needs no measurements)
   - *Done when* the guide, changelog, parity page and `tests/README.md` describe the delivered behaviour and `test_quality_docs` and `test_vklayer_parity_inventory` pass
   - *Satisfies* AC-6 (documentation)
   - *Commit* `Document hardware ray-traced GI`
