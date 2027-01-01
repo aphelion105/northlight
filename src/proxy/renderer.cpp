@@ -48,6 +48,7 @@
 #include "vulkan_hdr_status.h"
 #include "settings_overlay.h"
 #include "shader_warmup_overlay.h"
+#include "shader_warmup_batch.h"
 #include "vulkan_panel_session.h"
 #include "build_identity.h"
 #ifdef NORTHLIGHT_NATIVE_GX
@@ -5559,22 +5560,20 @@ public:
     }
     void advanceShaderWarmup(){
 #ifdef NORTHLIGHT_EXTERNAL_ASSETS
-        const auto now=GetTickCount64();
         if(!shaderWarmupStarted){
-            shaderWarmupStarted=now; // Give the loading card one Present before submitting work.
+            shaderWarmupStarted=GetTickCount64(); // Give the loading card one Present before submitting work.
             return;
         }
-        const auto deadline=now+3;
-        do{
-            const auto& shader=NorthlightAssets::Shaders[shaderWarmupCompleted];
+        NorthlightShaderWarmup::advance(shaderWarmupCompleted,ShaderObjectCount,[&](unsigned index){
+            const auto& shader=NorthlightAssets::Shaders[index];
             const HRESULT hr=ext->warmShader(reinterpret_cast<const DWORD*>(NorthlightAssets::data+shader.offset),shader.vertex);
-            if(hr==D3DERR_DEVICELOST)return;
-            ++shaderWarmupCompleted;
+            if(hr==D3DERR_DEVICELOST)return false;
             if(FAILED(hr)){
                 ++shaderWarmupFailed;
                 logf("SHADER_WARMUP create failed shader=%s status=0x%08lx",shader.name,(unsigned long)hr);
             }
-        }while(shaderWarmupCompleted<ShaderObjectCount&&GetTickCount64()<deadline);
+            return true;
+        });
         if(shaderWarmupCompleted==ShaderObjectCount){
             shaderWarmupEnabled=false;
             shaderWarmupFinished=GetTickCount64();

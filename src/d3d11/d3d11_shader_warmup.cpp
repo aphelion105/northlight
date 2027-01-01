@@ -1,4 +1,5 @@
 #include "d3d11_shader_warmup.h"
+#include "shader_warmup_batch.h"
 #include <cstdio>
 #include <iterator>
 #include <type_traits>
@@ -21,9 +22,8 @@ bool ShaderWarmup::visible()const{
 void ShaderWarmup::advance(ID3D11Device* device){
     if(completed==total())return;
     if(!started){started=true;return;} // Present the loading card first.
-    const auto deadline=GetTickCount64()+3;
-    do{
-        const auto& shader=Shaders[completed++];
+    NorthlightShaderWarmup::advance(completed,total(),[&](unsigned index){
+        const auto& shader=Shaders[index];
         // D3D11 shader objects are device-specific. Recreate them from the
         // current build's DXBC, including all offline feature variants.
         const auto create=[&](auto function, auto* type){
@@ -47,7 +47,8 @@ void ShaderWarmup::advance(ID3D11Device* device){
             char msg[168];std::snprintf(msg,sizeof msg,"Northlight D3D11 shader warm-up failed: %s (0x%08lx)",shader.name,(unsigned long)hr);
             reshade::log::message(reshade::log::level::warning,msg);
         }
-    }while(completed<total()&&GetTickCount64()<deadline);
+        return true;
+    });
     if(completed==total()){
         finished=GetTickCount64();
         char msg[128];std::snprintf(msg,sizeof msg,"Northlight D3D11 shader warm-up passed=%u total=%u failed=%u",completed-failed,completed,failed);
