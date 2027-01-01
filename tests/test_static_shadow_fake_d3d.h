@@ -76,3 +76,34 @@ struct IDirect3DDevice9 {
  if(captureTransforms){if(frequencies[0]&D3DSTREAMSOURCE_INDEXEDDATA){const unsigned count=frequencies[0]&~D3DSTREAMSOURCE_INDEXEDDATA;for(unsigned i=0;i<count;++i){std::array<float,12> t;const size_t offset=streamOffsets[1]+i*streamStrides[1];if(!streams[1]||offset+48>streams[1]->bytes.size())return -1;std::memcpy(t.data(),streams[1]->bytes.data()+offset,48);drawnTransforms.push_back(t);drawnRecords.push_back({t,firstIndex,pixelKind,streams[0],currentIndices,primitives,scissorTest,scissor});}}else {drawnTransforms.push_back(constantTransform);drawnRecords.push_back({constantTransform,firstIndex,pixelKind,streams[0],currentIndices,primitives,scissorTest,scissor});}}
  ++draws;++pixelDraws[pixelKind];return 0;}
 };
+
+// For fixtures with exactly one triangle per batch, shared instance data can
+// combine adjacent batches of the same material into a draw. Expand the physical
+// commands in batch order first, then instance order. Neither a missing
+// instance nor an unrelated join may be hidden by sorting the results.
+inline size_t expandTriangleRuns(IDirect3DDevice9& device,const std::vector<unsigned>& counts,uint64_t merged,size_t& cutouts,unsigned maxPrimitives){
+ const auto& records=device.drawnRecords;
+ size_t cursor=0,expanded=0;
+ std::vector<IDirect3DDevice9::DrawRecord> logical;
+ for(unsigned count:counts){
+  assert(count&&cursor+count<=records.size());
+  const auto& first=records[cursor];
+  assert(first.primitives&&first.primitives<=maxPrimitives);
+  if(first.primitives>1){
+   assert(!first.scissorTest);
+   if(first.pixel==kStaticCasterPSShader[0]||first.pixel==kStaticCasterFastPSShader[0])++cutouts;
+   else assert(first.pixel==kStaticCasterOpaquePSShader[0]||first.pixel==kStaticCasterOpaqueFastPSShader[0]);
+   expanded+=first.primitives-1;
+  }
+  for(unsigned p=0;p<first.primitives;++p)for(unsigned j=0;j<count;++j){
+   auto row=records[cursor+j];
+   assert(row.vertices==first.vertices&&row.indices==first.indices);
+   assert(row.firstIndex==first.firstIndex&&row.primitives==first.primitives&&row.pixel==first.pixel);
+   row.firstIndex+=p*3;row.primitives=1;logical.push_back(row);
+  }
+  cursor+=count;
+ }
+ assert(cursor==records.size()&&expanded==merged);
+ device.drawnRecords.swap(logical);
+ return expanded;
+}

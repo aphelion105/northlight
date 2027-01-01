@@ -6,6 +6,24 @@
 #include <vector>
 
 namespace NorthlightShadowBounds {
+// A batch group may be rejected only when every contributing box is known.
+struct CasterBounds {
+    NorthlightGI::Vec3 low{INFINITY,INFINITY,INFINITY},high{-INFINITY,-INFINITY,-INFINITY};
+    bool bounded=true;
+    void add(NorthlightGI::Vec3 a,NorthlightGI::Vec3 b){
+        if(!std::isfinite(a.x)||!std::isfinite(a.y)||!std::isfinite(a.z)||
+           !std::isfinite(b.x)||!std::isfinite(b.y)||!std::isfinite(b.z)||
+           a.x>b.x||a.y>b.y||a.z>b.z)bounded=false;
+        low={std::min(low.x,a.x),std::min(low.y,a.y),std::min(low.z,a.z)};
+        high={std::max(high.x,b.x),std::max(high.y,b.y),std::max(high.z,b.z)};
+    }
+};
+template<class Batches> CasterBounds batchBounds(const Batches& batches){
+    CasterBounds box;box.bounded=!batches.empty();
+    for(const auto& b:batches)box.add(b.low,b.high);
+    return box;
+}
+
 // Conservative culling for the renderer's affine world->light clip matrices:
 // row-vector convention, X/Y in [-1,1], Z in [0,1], W identically one.
 // Never camera-frustum cull shadow casters: offscreen geometry still casts light.
@@ -138,7 +156,8 @@ inline void dirtyRects(const std::vector<TexelRect>& footprints,long size,long t
 inline bool directionalClipReject(NorthlightGI::Vec3 low,NorthlightGI::Vec3 high,const float* matrix){
     return clipReject(low,high,matrix,1e-4f,true);
 }
-inline bool directionalClipRejectAffine(NorthlightGI::Vec3 low,NorthlightGI::Vec3 high,const float* matrix){
-    return clipRejectAffine(low,high,matrix,1e-4f,true);
+inline bool directionalClipRejectAffine(NorthlightGI::Vec3 low,NorthlightGI::Vec3 high,const float* matrix,
+                                        float rasterMargin=0.f){
+    return clipRejectAffine(low,high,matrix,1e-4f+rasterMargin,true);
 }
 } // namespace NorthlightShadowBounds

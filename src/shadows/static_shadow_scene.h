@@ -19,6 +19,14 @@ using NorthlightGI::Vec3;
 struct Vertex { float x=0,y=0,z=0,u=0,v=0; };
 static_assert(sizeof(Vertex)==20,"Compact shadow vertex ABI");
 struct Batch { uint32_t firstIndex=0,indexCount=0,material=0; Vec3 low,high; };
+// The caller keeps the mesh, transform, shader path and scissor fixed.
+// Only a guaranteed solid shader can ignore a change of material.
+inline bool contiguous(const Batch& first,uint32_t primitives,const Batch& next,bool bothSolid,
+                       uint32_t limit=UINT32_MAX){
+    return (bothSolid||next.material==first.material)&&first.indexCount%3==0&&next.indexCount%3==0&&
+           uint64_t(first.firstIndex)+uint64_t(primitives)*3==next.firstIndex&&
+           primitives<limit&&next.indexCount/3<=limit-primitives;
+}
 struct Model {
     std::string key;
     uint64_t contentRevision=0;

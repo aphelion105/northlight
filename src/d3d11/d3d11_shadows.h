@@ -1,5 +1,6 @@
 #pragma once
 #include "static_shadow_scene.h"
+#include "shadow_bounds.h"
 #include "world_math.h"
 #include "shadow_transition.h"
 #include "shadow_transition_math.h"
@@ -17,6 +18,7 @@
 
 namespace nl11 {
 class StaticShadows {
+    static constexpr UINT CascadeSize=1024;
     struct Material {
         ComPtr<ID3D11ShaderResourceView> alpha;
         ComPtr<ID3D11SamplerState> sampler;
@@ -25,6 +27,7 @@ class StaticShadows {
     struct Mesh {
         ComPtr<ID3D11Buffer> vertices,indices;
         std::vector<Material> materials;
+        NorthlightShadowBounds::CasterBounds bounds;
         uint64_t revision=0;
     };
     struct DepthTarget {
@@ -105,6 +108,7 @@ class StaticShadows {
                 FAILED(d->CreateShaderResourceView(texture.Get(),nullptr,&out.alpha)) ||
                 FAILED(d->CreateSamplerState(&samp,&out.sampler))) return false;
         }
+        next.bounds=NorthlightShadowBounds::batchBounds(model.batches);
         next.revision=model.contentRevision;
         mesh=std::move(next);
         return true;
@@ -230,6 +234,12 @@ class StaticShadows {
                     const std::vector<uint8_t> *masks=nullptr,unsigned face=0,uint64_t source=0) {
         UINT stride=sizeof(StaticShadow::Vertex),offset=0;
         const auto owners=snapshot.lampOwners.find(source);
+        // Point faces supply their own masks and perspective projections.
+        float projection[16];
+        if (!masks) std::memcpy(projection,values,sizeof projection);
+        const bool directional=!masks && NorthlightShadowBounds::affineLightMatrix(projection);
+        const Material *boundAlpha=nullptr;
+        ID3D11PixelShader *boundShader=nullptr;
         unsigned submitted=0;
         for (const auto &group:snapshot.placementGroups) {
             const auto &model=*snapshot.models.at(group.first);
@@ -237,28 +247,56 @@ class StaticShadows {
             bool bound=false;
             for (auto index:group.second) {
                 if (masks && index<masks->size() && !((*masks)[index]&(1u<<face))) continue;
-                if (!bound) {
-                    ctx->IASetVertexBuffers(0,1,mesh.vertices.GetAddressOf(),&stride,&offset);
-                    ctx->IASetIndexBuffer(mesh.indices.Get(),model.index16?DXGI_FORMAT_R16_UINT:DXGI_FORMAT_R32_UINT,0);
-                    bound=true;
-                }
                 const auto &placement=snapshot.placements[index];
-                for (int j=0;j<3;++j) std::memcpy(values[4+j],placement.matrix+3*j,12);
-                values[4][3]=placement.translation.x; values[5][3]=placement.translation.y; values[6][3]=placement.translation.z;
-                ctx->UpdateSubresource(transform.Get(),0,nullptr,values,0,0);
+                if (directional && mesh.bounds.bounded) {
+                    Vec3 lo,hi;
+                    StaticShadow::transformBounds(placement,mesh.bounds.low,mesh.bounds.high,lo,hi);
+                    // ProjectCaster offsets XY by half a texel for integer sample centres.
+                    if (NorthlightShadowBounds::directionalClipRejectAffine(lo,hi,projection,1.f/CascadeSize)) continue;
+                }
+                const StaticShadow::Batch *first=nullptr;
+                UINT triangles=0;
+                const auto submit=[&]{
+                    const auto &m=mesh.materials[first->material];
+                    if (m.alpha && (!directional || boundAlpha!=&m)) {
+                        float params[4]={0,0,0,m.cutoff}; ctx->UpdateSubresource(material.Get(),0,nullptr,params,0,0);
+                        ctx->PSSetSamplers(0,1,m.sampler.GetAddressOf());
+                        ctx->PSSetShaderResources(0,1,m.alpha.GetAddressOf());
+                        boundAlpha=&m;
+                    }
+                    auto *shader=m.alpha?alphaShader:solidShader;
+                    if (!submitted || !directional || shader!=boundShader) {
+                        ctx->PSSetShader(shader,nullptr,0);
+                        boundShader=shader;
+                    }
+                    ctx->DrawIndexed(triangles*3,first->firstIndex,0);
+                    ++submitted;
+                };
                 for (const auto &batch:model.batches) {
                     if (owners.contains({index,batch.material})) continue;
                     const auto &m=mesh.materials[batch.material];
                     if (!m.alpha && m.cutoff>1) continue;
-                    if (m.alpha) {
-                        float params[4]={0,0,0,m.cutoff}; ctx->UpdateSubresource(material.Get(),0,nullptr,params,0,0);
-                        ctx->PSSetSamplers(0,1,m.sampler.GetAddressOf());
-                        ctx->PSSetShaderResources(0,1,m.alpha.GetAddressOf());
+                    if (first) {
+                        const bool solid=!m.alpha && !mesh.materials[first->material].alpha;
+                        if (directional && StaticShadow::contiguous(*first,triangles,batch,solid)) {
+                            triangles+=batch.indexCount/3;
+                            continue;
+                        }
+                        submit();
+                    } else {
+                        if (!bound) {
+                            ctx->IASetVertexBuffers(0,1,mesh.vertices.GetAddressOf(),&stride,&offset);
+                            ctx->IASetIndexBuffer(mesh.indices.Get(),model.index16?DXGI_FORMAT_R16_UINT:DXGI_FORMAT_R32_UINT,0);
+                            bound=true;
+                        }
+                        for (int j=0;j<3;++j) std::memcpy(values[4+j],placement.matrix+3*j,12);
+                        values[4][3]=placement.translation.x; values[5][3]=placement.translation.y; values[6][3]=placement.translation.z;
+                        ctx->UpdateSubresource(transform.Get(),0,nullptr,values,0,0);
                     }
-                    ctx->PSSetShader(m.alpha?alphaShader:solidShader,nullptr,0);
-                    ctx->DrawIndexed(batch.indexCount,batch.firstIndex,0);
-                    ++submitted;
+                    first=&batch;
+                    triangles=batch.indexCount/3;
                 }
+                if (first) submit();
             }
         }
         return submitted;
@@ -269,7 +307,7 @@ public:
         return lastScene && lastScene->map==scene ? lastScene.get() : nullptr;
     }
     static bool createCascade(ID3D11Device *d,DepthTarget &cascade) {
-        D3D11_TEXTURE2D_DESC desc{}; desc.Width=desc.Height=1024;
+        D3D11_TEXTURE2D_DESC desc{}; desc.Width=desc.Height=CascadeSize;
         desc.MipLevels=desc.ArraySize=desc.SampleDesc.Count=1; desc.Format=DXGI_FORMAT_R32_TYPELESS;
         desc.BindFlags=D3D11_BIND_DEPTH_STENCIL|D3D11_BIND_SHADER_RESOURCE;
         D3D11_DEPTH_STENCIL_VIEW_DESC dv{}; dv.Format=DXGI_FORMAT_D32_FLOAT; dv.ViewDimension=D3D11_DSV_DIMENSION_TEXTURE2D;
@@ -425,8 +463,10 @@ public:
         }
         const auto frame=NorthlightWorldMath::shadowFrame(center,direction,radius);
         float values[8][4]{};
-        NorthlightWorldMath::shadowMatrixFrom(frame,radius,values[0]);
-        std::memcpy(matrix,values,64);
+        float projection[16];
+        NorthlightWorldMath::shadowMatrixFrom(frame,radius,projection);
+        std::memcpy(values,projection,sizeof projection);
+        std::memcpy(matrix,projection,sizeof projection);
         if (cascade.revision==snapshot.geometryRevision && !std::memcmp(cascade.matrix,values,64)) return true;
         const Direction selected{direction.x,direction.y,direction.z};
         const bool changed=cascade.direction!=selected;
@@ -443,7 +483,7 @@ public:
                 cascade.previousDirection=cascade.direction;saved=true;
             } else cascade.previousDirection={};
         }
-        D3D11_VIEWPORT viewport{0,0,1024,1024,0,1};
+        D3D11_VIEWPORT viewport{0,0,CascadeSize,CascadeSize,0,1};
         ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         ctx->IASetInputLayout(layout.Get()); ctx->VSSetShader(vs.Get(),nullptr,0);
         ctx->VSSetConstantBuffers(0,1,transform.GetAddressOf()); ctx->PSSetConstantBuffers(0,1,material.GetAddressOf());

@@ -40,7 +40,11 @@ int main(){
  // Reject an entire off-light model placement before visiting its 100 parts.
  // Placement metadata boxes are intentionally absent; actual batch bounds win.
  {IDirect3DDevice9 d;GpuCache::Limits l;l.uploadMs=1000;GpuCache gpu(l);auto s=scene();auto m=model("parts",100);for(unsigned i=0;i<500;++i)add(*s,m,i,{i?50.f:0.f,0,0});gpu.update(&d,s,1);
-  gpu.signature(identity);assert(gpu.stats().placementTests==500&&gpu.stats().batchTests==100);assert(gpu.draw(&d,identity)&&gpu.stats().instances==100);assert(gpu.stats().planBuilds==1&&d.indexBindings==1&&d.materialConstants==1&&d.textureBindings==1);gpu.reset();assert(FakeResource::alive==0);
+  gpu.signature(identity);assert(gpu.stats().placementTests==500&&gpu.stats().batchTests==100);
+  d.captureTransforms=true;
+  assert(gpu.draw(&d,identity)&&gpu.stats().instances==1&&gpu.stats().mergedDraws==99);
+  assert(d.drawnRecords.size()==1&&d.drawnRecords[0].firstIndex==0&&d.drawnRecords[0].primitives==100);
+  assert(gpu.stats().planBuilds==1&&d.indexBindings==1&&d.materialConstants==1&&d.textureBindings==1);gpu.reset();assert(FakeResource::alive==0);
  }
  // Analytic bounds must never reject anything the old eight-corner path kept.
  unsigned comparisons=0;
@@ -59,7 +63,11 @@ int main(){
   for(unsigned i=0;i<100;++i){add(*s,m,i,center+Vec3(random(-600,600),random(-600,600),random(-100,100)));for(float& c:s->placements.back().matrix)c=random(-3,3);}
   float matrix[16];float e=(trial%3==0?2:trial%3==1?5:15)*.01745329252f;
   NorthlightWorldMath::shadowMatrix(center,{std::cos(e),0,std::sin(e)},trial%2?48:192,matrix);
+  std::vector<unsigned> counts;d.instanceCounts=&counts;
   gpu.update(&d,s,1);gpu.signature(matrix);assert(gpu.draw(&d,matrix));
+  d.instanceCounts=nullptr;
+  size_t cutouts=0;
+  expandTriangleRuns(d,counts,gpu.stats().mergedDraws,cutouts,20);
   std::vector<IDirect3DDevice9::DrawRecord> expected;
   for(const auto& batch:m->batches)for(unsigned path=0;path<2;++path)for(const auto& p:s->placements){Vec3 lo,hi;transformBounds(p,batch.low,batch.high,lo,hi);
    if(ReferenceShadowBounds::directionalClipReject(lo,hi,matrix)||unsigned(NorthlightShadowBounds::depthFullyInside(lo,hi,matrix))!=path)continue;

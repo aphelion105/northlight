@@ -53,6 +53,21 @@ static NorthlightGI::WorldScene fixture(bool wide){
     return s;
 }
 int main(int argc,char** argv){
+    {
+        Batch first{12,6,1,{},{}},next{18,3,1,{},{}};
+        assert(contiguous(first,2,next,false,3));
+        assert(!contiguous(first,2,next,false,2));
+        next.indexCount=4;
+        assert(!contiguous(first,2,next,false));
+        next.indexCount=3;
+        next.material=2;
+        assert(!contiguous(first,2,next,false));
+        assert(contiguous(first,2,next,true));
+        next.firstIndex+=3;
+        assert(!contiguous(first,2,next,true));
+        first.firstIndex=UINT32_MAX-5;next.firstIndex=0;
+        assert(!contiguous(first,2,next,true));
+    }
     assert(argc>=2);const std::filesystem::path root=argv[1];std::filesystem::create_directories(root);
 #ifdef NORTHLIGHT_BUILDING_PAGES
     {

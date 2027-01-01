@@ -2861,6 +2861,7 @@ int wmain(int argc,wchar_t **argv) try {
     run(testActorPacketRanges);
     run(testActorPenumbra,contact);
     run(testStaticCutouts,contact);
+    run(testDirectionalCasterBounds);
     run(testPointTransmission);
     run(testConstantRing);
     run(testGradeReuse);
