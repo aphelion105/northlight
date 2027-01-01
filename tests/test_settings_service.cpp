@@ -513,6 +513,36 @@ int main(int argc,char** argv){
         service.acknowledge(*update);
         assert(service.puddles().strength==0);
     }
+    // Slow snapshot destruction must leave status polling and job submission
+    // available. Only a single extra panel snapshot may wait behind it.
+    {
+        const auto path=root/"retire-panel";
+        std::filesystem::create_directories(path);
+        std::promise<std::thread::id> thread;
+        std::promise<void> release;
+        auto started=thread.get_future();
+        auto resume=release.get_future();
+        Service service(path);
+        const auto before=service.status();
+        service.retireSnapshot(std::shared_ptr<const Snapshot>(new Snapshot{},[&](const Snapshot* old){
+            thread.set_value(std::this_thread::get_id());
+            resume.wait();
+            delete old;
+        }));
+        assert(started.wait_for(std::chrono::seconds(5))==std::future_status::ready);
+        assert(started.get()!=std::this_thread::get_id());
+        auto first=std::make_shared<Snapshot>(),second=std::make_shared<Snapshot>();
+        std::weak_ptr<const Snapshot> queued=first,dropped=second;
+        service.retireSnapshot(std::move(first));
+        service.retireSnapshot(std::move(second));
+        assert(!queued.expired()&&dropped.expired());
+        assert(service.status().serial==before.serial&&service.status().state==before.state);
+        assert(service.requestSnapshot());
+        release.set_value();
+        for(unsigned i=0;i<1500&&service.status().state==Status::State::Busy;++i)
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        assert(service.snapshot()&&queued.expired()&&service.status().serial==before.serial+1);
+    }
     // The source-linked Vulkan renderer owns Tideglass without water-core.dll.
     {
         auto path=root/"hidden-filter";

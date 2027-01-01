@@ -11,6 +11,8 @@
 #include <map>
 #include <set>
 #include <string>
+#include <string_view>
+#include <unordered_map>
 #include <vector>
 #include "imgui.h"
 #include "imgui_internal.h"
@@ -359,7 +361,6 @@ struct SettingsPanel::State : Index::PanelUI {
     std::string appearancePresetToDelete,savedLook;
     std::string region="default",note;                 // region: the selected key in the shared picker
     struct RegionChoice { std::string key,appearance,shadow,slime,label,group,search; };
-    const NorthlightSettings::Snapshot* regionChoicesSnapshot=nullptr;
     std::vector<RegionChoice> regionChoices;
     std::array<char,128> regionFilter{};
     int regionMap=0,editTime=0;
@@ -381,8 +382,9 @@ struct SettingsPanel::State : Index::PanelUI {
     bool curveDragged=false;
     double nextCurvePreview=0;
     bool compareRequested=false,comparing=false;
-    mutable const NorthlightSettings::Snapshot* pageFieldsSnapshot=nullptr;
-    mutable std::array<std::vector<const Field*>,std::size_t(Page::Count)> pageFieldCache;
+    std::array<std::vector<const Field*>,NorthlightSettings::FileCount> availableFields;
+    std::array<std::vector<const Field*>,std::size_t(Page::Count)> pageFieldCache;
+    std::set<std::string> appearanceSections,shadowSections;
     std::vector<Index::Mask> fieldPages;
     std::vector<std::size_t> restartFields;
     unsigned savedOverrides=0;
@@ -413,6 +415,7 @@ struct SettingsPanel::State : Index::PanelUI {
             // Search is populated lazily. Several commits may replace a snapshot
             // between searches and the allocator can reuse its address.
             searchEntries.clear();searchResults.clear();searchDirty=true;
+            auto displaced=std::move(snapshot);
             snapshot=latest;draft.bind(&snapshot->fields,&snapshot->byId);
             // Preset filenames can differ in case from the built-in button labels.
             if(const auto* palette=draft.field(D::Celestial,"Appearance","Palette"))
@@ -421,6 +424,7 @@ struct SettingsPanel::State : Index::PanelUI {
             if(moved){for(const auto& change:restore)if(const auto* field=draft.lookup(change.first))draft.set(*field,change.second);wantPreview=true;}
             if(awaitingSnapshot){draft.clear();live.clear();awaitingSnapshot=false;}
             refreshRegionChoices();
+            service->retireSnapshot(std::move(displaced));
         }
         status=service->status();
         if(saving&&status.serial>commitSerial&&status.state!=NorthlightSettings::Status::State::Busy){
@@ -493,11 +497,7 @@ struct SettingsPanel::State : Index::PanelUI {
         else{note="The settings service is busy; try again in a moment.";}
     }
     void revert(){draft.clear();live.clear();wantPreview=false;wantClear=true;note.clear();savedLook.clear();}
-    std::vector<const Field*> fields(unsigned file,const std::string* section=nullptr)const{
-        std::vector<const Field*> out;if(!snapshot)return out;
-        for(const auto& f:snapshot->fields)if(f.file==file&&f.available&&(!section||f.section==*section))out.push_back(&f);
-        return out;
-    }
+    const std::vector<const Field*>& fields(unsigned file)const{return availableFields[file];}
 
     // ---- Rows ----
     void marker(const Field& f){
@@ -854,12 +854,6 @@ struct SettingsPanel::State : Index::PanelUI {
                 if((f->key=="ReflectionDistance"||f->key=="ShortReflectionDistance")&&f!=distance)continue;
                 add(f);
             }
-        }else if(p==Page::Atmosphere||p==Page::Grading){
-            for(const auto* f:fields(D::Celestial)){
-                if(f->section=="Appearance")continue;
-                const bool grade=f->key=="tone_curve_strength"||NorthlightTone::gradeBindings().count(f->key);
-                if(grade==(p==Page::Grading))add(f);
-            }
         }else if(p==Page::Renderer){
             for(const auto* f:fields(D::Renderer))if(f->key!="EngineMode")add(f);
             for(const auto* f:unsortedQuality())add(f);
@@ -867,16 +861,34 @@ struct SettingsPanel::State : Index::PanelUI {
         return out;
     }
     const std::vector<const Field*>& pageFields(Page p)const{
-        if(pageFieldsSnapshot!=snapshot.get()){
-            for(const auto& info:Pages)pageFieldCache[unsigned(info.page)]=buildPageFields(info.page);
-            pageFieldsSnapshot=snapshot.get();
-        }
         return pageFieldCache[unsigned(p)];
     }
     // A snapshot can have tens of thousands of regional fields. Only edited,
     // restart-only and pinned entries are consulted while drawing the index.
     void indexSections(){
         const auto& fields=snapshot->fields;
+        // The panel receives immutable snapshots. Keep the original file order
+        // and include unavailable regions in the picker just as before.
+        for(auto& list:availableFields)list.clear();
+        appearanceSections.clear();shadowSections.clear();
+        const Field* previous=nullptr;
+        for(const auto& f:fields){
+            if(!previous||previous->file!=f.file||previous->section!=f.section){
+                if(f.file==D::Celestial)appearanceSections.insert(f.section);
+                if(f.file==D::ShadowRange)shadowSections.insert(f.section);
+            }
+            if(f.available)availableFields[f.file].push_back(&f);
+            previous=&f;
+        }
+        for(const auto& info:Pages)pageFieldCache[unsigned(info.page)]=buildPageFields(info.page);
+        std::unordered_map<std::string_view,Page> pages;
+        for(const auto* f:availableFields[D::Celestial]){
+            if(f->section=="Appearance")continue;
+            auto [page,first]=pages.try_emplace(f->key,Page::Atmosphere);
+            if(first&&(f->key=="tone_curve_strength"||NorthlightTone::gradeBindings().count(f->key)))
+                page->second=Page::Grading;
+            pageFieldCache[unsigned(page->second)].push_back(f);
+        }
         fieldPages.assign(fields.size(),0);
         basicFields.assign(fields.size(),false);
         skyByRegion.clear();
@@ -886,12 +898,15 @@ struct SettingsPanel::State : Index::PanelUI {
             const auto mask=Index::bit(item.page);
             if(!entries.empty())visible|=mask;
             // A regional key may have hundreds of instances. Classify it once.
-            std::map<std::string,bool> levels;
+            std::unordered_map<std::string_view,bool> levels;
+            std::vector<const Field*>* sky=nullptr;
             for(const auto* f:entries){
                 const auto i=f-fields.data();
                 fieldPages[i]=mask;
-                if(item.page==Page::Atmosphere&&f->file==D::Celestial)
-                    skyByRegion[f->section].push_back(f);
+                if(item.page==Page::Atmosphere&&f->file==D::Celestial){
+                    if(!sky||sky->back()->section!=f->section)sky=&skyByRegion[f->section];
+                    sky->push_back(f);
+                }
                 auto [it,first]=levels.try_emplace(f->key,false);
                 if(first)it->second=Index::basicField(item.page,f->key);
                 basicFields[i]=it->second;
@@ -1598,28 +1613,17 @@ struct SettingsPanel::State : Index::PanelUI {
     void jumpTo(const char* action){
         if(searchScroll&&searchAction&&!std::strcmp(action,searchAction)){ImGui::ScrollToItem(ImGuiScrollFlags_KeepVisibleCenterY);searchScroll=false;}
     }
-    std::vector<std::string> sections(unsigned file)const{
-        std::vector<std::string> out;if(!snapshot)return out;
-        for(const auto& f:snapshot->fields)if(f.file==file&&std::find(out.begin(),out.end(),f.section)==out.end())out.push_back(f.section);
-        std::sort(out.begin(),out.end(),[](const std::string& a,const std::string& b){
-            if(a=="default"||b=="default")return a=="default"&&b!="default";
-            return regionLabel(a)<regionLabel(b);});
-        return out;
-    }
     void refreshRegionChoices(){
-        if(!snapshot||regionChoicesSnapshot==snapshot.get())return;
         regionChoices.clear();
         std::map<std::string,RegionChoice> choices;
-        const auto appearance=sections(D::Celestial);
-        const std::set<std::string> appearanceKeys(appearance.begin(),appearance.end());
         std::set<std::string> linkedSlimeAreas;
-        for(const auto& section:sections(D::ShadowRange))choices[section].shadow=section;
-        for(const auto& section:appearance){
+        for(const auto& section:shadowSections)choices[section].shadow=section;
+        for(const auto& section:appearanceSections){
             if(section=="Appearance")continue;
             auto key=section;
             if(section.size()>7&&section.compare(section.size()-7,7,"@inside")==0){
                 const auto area=section.substr(0,section.size()-7);
-                if(choices.count(area)&&!appearanceKeys.count(area))key=area;
+                if(choices.count(area)&&!appearanceSections.count(area))key=area;
             }
             auto& choice=choices[key];
             choice.appearance=section;
@@ -1646,7 +1650,6 @@ struct SettingsPanel::State : Index::PanelUI {
         };
         std::sort(regionChoices.begin(),regionChoices.end(),inGroupOrder);
         if(!choices.count(region))region="default";
-        regionChoicesSnapshot=snapshot.get();
     }
     const RegionChoice* selectedRegion()const{
         const auto choice=std::find_if(regionChoices.begin(),regionChoices.end(),[&](const auto& item){return item.key==region;});
