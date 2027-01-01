@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cerrno>
 #include <cmath>
+#include <cstring>
 #include <iomanip>
 #include <limits>
 #include <unordered_map>
@@ -165,7 +166,11 @@ inline const std::vector<std::string> AppearanceKeys=NorthlightAppearancePresets
 inline const std::array<const char*,13> CelestialNames={"disc","disc_size","disc_gain","light","light_mix","light_strength","fog_gain","fog_height_scale","horizon_haze","glow_strength","glow","glow_mix","fog_density"};
 inline constexpr const char* CelestialMaterialKeys[]={"sun_surface_specular","sun_wet_stone_specular","sun_terrain_ice",
     "sun_terrain_snow","moon_terrain_specular","local_surface_specular","sun_foliage_transmission","moon_foliage_transmission"};
-inline std::string profileValue(NorthlightCelestialProfiles::Profile p,const std::string& key){unsigned n=0;float lo=0,hi=0;auto* v=NorthlightCelestialProfiles::keyTarget(p,key,n,lo,hi);if(n==NorthlightTone::CurveWords)return NorthlightTone::curveText(v);std::string s;for(unsigned i=0;i<n;++i)s+=(i?",":"")+number(v[i]);return s;}
+inline std::string profileValue(NorthlightCelestialProfiles::Profile p,const std::string& key){
+    unsigned n=0;float lo=0,hi=0;
+    auto* v=NorthlightCelestialProfiles::keyTarget(p,key,n,lo,hi);
+    return NorthlightCelestialProfiles::valueText(v,n);
+}
 inline const NorthlightCelestialProfiles::Profile& profile(const NorthlightCelestialProfiles::Table& t,const std::string& s){if(lower(s)=="default")return t.fallback;
     if(s.size()>8&&s.compare(s.size()-8,8,":default")==0){const auto map=s.substr(0,s.size()-8);const auto i=t.mapFallbacks.find(map);return i==t.mapFallbacks.end()?t.fallback:i->second;}
     auto slash=s.find('/');
@@ -267,6 +272,32 @@ inline std::string nativeGraphicsApi(const Values& values){
     const auto value=canonicalOption(explicitValue(values,"Renderer","NativeGraphicsApi"),NativeGraphicsApis);
     return value=="vulkan"||value=="d3d9ex"||value=="d3d9"?value:"auto";
 }
+
+// A snapshot can cover hundreds of zones. Resolve the slider metadata
+// once per key and reuse only exact values within this snapshot.
+struct ProfileColumn {
+    std::string key,kind,low,high;
+    bool visual;
+    std::array<float,NorthlightTone::CurveWords> previous{};
+    std::string formatted;
+    explicit ProfileColumn(const std::string& name):key(name),visual(NorthlightAppearancePresets::visualKey(name)){
+        NorthlightCelestialProfiles::Profile dummy;
+        unsigned n=0;float lo=0,hi=0;
+        NorthlightCelestialProfiles::keyTarget(dummy,key,n,lo,hi);
+        kind=n==3?"rgb":n==NorthlightTone::CurveWords?"curve":"slider";
+        low=number(lo);high=number(hi);
+    }
+    const std::string& value(NorthlightCelestialProfiles::Profile p){
+        unsigned n=0;float lo=0,hi=0;
+        const auto* v=NorthlightCelestialProfiles::keyTarget(p,key,n,lo,hi);
+        if(!v||n>previous.size())throw std::logic_error("Invalid settings column for "+key);
+        if(formatted.empty()||std::memcmp(v,previous.data(),sizeof(float)*n)){
+            std::copy_n(v,n,previous.data());
+            formatted=NorthlightCelestialProfiles::valueText(v,n);
+        }
+        return formatted;
+    }
+};
 
 inline std::vector<Field> schema(const Documents& docs,const Documents& initial,const Config& active,const std::string& legacy,const std::string& backendOptions="native,dxvk,dxvk2,legacy",const std::string& hdrProfile="",bool waterInstalled=false,bool embeddedRenderer=false,const std::filesystem::path& directory={},bool waterPuddles=false,
                                  const NorthlightAppearancePresets::Catalog* catalog=nullptr,bool extendedWaterControls=false){
@@ -390,10 +421,11 @@ inline std::vector<Field> schema(const Documents& docs,const Documents& initial,
             collect(active.celestial);
             if(presets)for(const auto& preset:presets->entries)collect(preset.table);
         }
-        std::vector<std::string> keys;
+        std::vector<ProfileColumn> keys;
         if(file==2){
-            keys=AppearanceKeys;
-            keys.insert(keys.end(),std::begin(CelestialMaterialKeys),std::end(CelestialMaterialKeys));
+            keys.reserve(AppearanceKeys.size()+std::size(CelestialMaterialKeys)+2*CelestialNames.size());
+            for(const auto& name:AppearanceKeys)keys.emplace_back(name);
+            for(const auto* name:CelestialMaterialKeys)keys.emplace_back(name);
             for(auto body:{"sun_","moon_"})for(auto name:CelestialNames)keys.emplace_back(std::string(body)+name);
             // Size the dominant zone table once, allowing for the region and
             // liquid controls that follow. Avoid doubling a near-full snapshot.
@@ -406,21 +438,39 @@ inline std::vector<Field> schema(const Documents& docs,const Documents& initial,
         }
         for(const auto& section:sections){
             if(file==2&&section!="Appearance"){
-                for(const auto& key:keys){Field f;f.file=2;f.section=section;f.key=key;f.apply=ApplyMode::FrameBoundary;unsigned n=0;float lo=0,hi=0;NorthlightCelestialProfiles::Profile dummy;
-                NorthlightCelestialProfiles::keyTarget(dummy,f.key,n,lo,hi);f.kind=n==3?"rgb":n==NorthlightTone::CurveWords?"curve":"slider";f.low=number(lo);f.high=number(hi);f.step="0.01";
-                f.saved=profileValue(profile(saved.celestial,section),f.key);f.active=profileValue(profile(active.celestial,section),f.key);f.factory=profileValue(profile(defaults.celestial,section),f.key);
-                f.inherited=profileValue(section=="default"?profile(saved.celestial,"default"):profile(saved.celestial,parentSection(section)),f.key);add(f);
-                if(NorthlightAppearancePresets::visualKey(f.key)){
-                    out.back().paletteValues["Default"]={profileValue(profile(defaults.celestial,section),f.key),NorthlightAppearancePresets::hasDirectValue(defaults.celestial,section,f.key)};
-                    if(presets)for(const auto& item:presets->entries)if(lower(item.name)!="default")
-                        out.back().paletteValues[item.name]={profileValue(profile(item.table,section),f.key),NorthlightAppearancePresets::hasDirectValue(item.table,section,f.key)};
-                    if(out.back().overrideValue!="~"&&NorthlightAppearancePresets::hasDirectValue(localCelestial,section,f.key)&&
-                       NorthlightAppearancePresets::hasDirectValue(defaults.celestial,section,f.key)&&
-                       NorthlightAppearancePresets::sameValue(profile(localCelestial,section),profile(defaults.celestial,section),f.key)){
-                        out.back().overrideValue="~";out.back().origin="inherited";
+                const auto& savedZone=profile(saved.celestial,section);
+                const auto& activeZone=profile(active.celestial,section);
+                const auto& factoryZone=profile(defaults.celestial,section);
+                const auto& inherited=section=="default"?savedZone:profile(saved.celestial,parentSection(section));
+                const auto& local=profile(localCelestial,section);
+                const auto& localKeys=NorthlightAppearancePresets::directKeys(localCelestial,section);
+                const auto& factoryKeys=NorthlightAppearancePresets::directKeys(defaults.celestial,section);
+                struct Palette {
+                    const std::string& name;
+                    const NorthlightCelestialProfiles::Profile& zone;
+                    const std::set<std::string>& direct;
+                };
+                std::vector<Palette> palettes;
+                if(presets)for(const auto& item:presets->entries)if(lower(item.name)!="default")
+                    palettes.push_back({item.name,profile(item.table,section),NorthlightAppearancePresets::directKeys(item.table,section)});
+                for(auto& column:keys){
+                    Field field;field.file=2;field.section=section;field.key=column.key;field.apply=ApplyMode::FrameBoundary;
+                    field.kind=column.kind;field.low=column.low;field.high=column.high;field.step="0.01";
+                    field.saved=column.value(savedZone);field.active=column.value(activeZone);
+                    field.factory=column.value(factoryZone);field.inherited=column.value(inherited);
+                    add(std::move(field));
+                    if(!column.visual)continue;
+                    auto& f=out.back();
+                    const bool direct=factoryKeys.count(f.key)!=0;
+                    f.paletteValues["Default"]={f.factory,direct};
+                    for(const auto& item:palettes)
+                        f.paletteValues[item.name]={column.value(item.zone),item.direct.count(f.key)!=0};
+                    if(f.overrideValue!="~"&&localKeys.count(f.key)&&direct&&
+                       NorthlightAppearancePresets::sameValue(local,factoryZone,f.key)){
+                        f.overrideValue="~";f.origin="inherited";
                     }
                 }
-            }}else{Field f;f.file=3;f.section=section;f.key="terrain_radius";f.low=number(NorthlightRegionalShadow::DefaultRadius);f.high=number(NorthlightRegionalShadow::MaximumRadius);
+            }else{Field f;f.file=3;f.section=section;f.key="terrain_radius";f.low=number(NorthlightRegionalShadow::DefaultRadius);f.high=number(NorthlightRegionalShadow::MaximumRadius);
                 auto value=[&](const Values& v){auto s=explicitValue(v,section,f.key);if(s=="~"&&section!="default")s=explicitValue(v,"default",f.key);return s=="~"?f.low:s;};f.saved=value(savedValues[3]);f.active=value(initialValues[3]);f.factory=value(factoryValues[3]);const auto base=explicitValue(savedValues[3],"default",f.key);f.inherited=section=="default"||base=="~"?f.low:base;add(f);}
         }
     }

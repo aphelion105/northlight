@@ -83,6 +83,29 @@ static void lightLimits(){
 int main(int argc,char** argv){
     lightLimits();
     {
+        // Reusing a formatted column cannot merge close values, the sign
+        // of zero, or a curve with different handles at the same stop.
+        NorthlightCelestialProfiles::Profile p;
+        std::vector<std::string> keys=AppearanceKeys;
+        for(const auto* name:CelestialMaterialKeys)keys.emplace_back(name);
+        for(const auto* body:{"sun_","moon_"})for(const auto* name:CelestialNames)keys.emplace_back(std::string(body)+name);
+        for(const auto& key:keys){
+            ProfileColumn column(key);
+            unsigned n=0;float lo=0,hi=0;
+            auto* values=NorthlightCelestialProfiles::keyTarget(p,key,n,lo,hi);
+            assert(values&&n>0);
+            const auto saved=p;
+            if(n==NorthlightTone::CurveWords)values[0]=1;
+            for(float value:{0.f,-0.f,.0010001f,.0010002f,1.f}){
+                values[n==NorthlightTone::CurveWords?3:n-1]=value;
+                const auto expected=profileValue(p,key);
+                assert(column.value(p)==expected&&column.value(p)==expected);
+            }
+            p=saved;
+            assert(column.value(p)==profileValue(p,key));
+        }
+    }
+    {
         Field field;
         field.section="Quality";
         field.key="Weather";
