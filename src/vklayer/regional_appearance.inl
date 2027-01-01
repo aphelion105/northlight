@@ -27,7 +27,7 @@ StockAppearanceLook stockAppearanceLook(Device* dev,const nlvk::SkyFrame& sky){
     if(std::none_of(keys.begin(),keys.end(),[](const auto& key){return key.strength!=0;}))return {};
     StockAppearanceLook look;
     look.zone=sky.zone;
-    look.grade=appearance.requests.resolve(appearance.worker,keys,std::chrono::steady_clock::now());
+    look.grade=appearance.requests.resolve(appearance.worker,keys);
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
     const char* hourEnv=getenv("NORTHLIGHT_TEST_REGIONAL_APPEARANCE_HOUR");
     const char* appEnv=getenv("NORTHLIGHT_TEST_REGIONAL_APPEARANCE");
@@ -79,13 +79,19 @@ void uploadStockAppearance(Device* dev,VkCommandBuffer cb,HostFrame::AppearanceU
     VkImageView fallback=VK_NULL_HANDLE;
     for(unsigned i=0;i<upload.images.size();++i){
         if(weights[i]<=0.f)continue;
+        auto& slot=upload.completion[i];
+        const auto binding=NorthlightGradeLut::binding(*look.grade,i,upload.staged,
+            slot.state!=HostFrame::UploadCompletion::Empty,weights);
+        if(binding.source!=i){
+            draw.textures[i+1]=draw.textures[binding.source+1];
+            continue;
+        }
         const auto& volume=*look.grade->volumes[i];
         const auto offset=i*AppearanceLutBytes;
         const auto& image=upload.images[i];
         draw.textures[i+1]={image.view,true};
         if(!fallback)fallback=image.view;
-        auto& slot=upload.completion[i];
-        if(slot.state==HostFrame::UploadCompletion::Empty||upload.staged[i]!=volume.key){
+        if(binding.upload){
             std::memcpy(upload.mapped+offset,volume.rgba.data(),size_t(AppearanceLutBytes));
             upload.staged[i]=volume.key;
             slot.restart(dev);

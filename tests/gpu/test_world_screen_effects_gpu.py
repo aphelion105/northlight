@@ -97,6 +97,10 @@ try:
     staged_grade=machine==0x14c and 'NorthlightWorldAppearance::Stage stageGrade(' in selected_text
     if staged_grade:
         includes+=['-DNORTHLIGHT_STAGED_GRADE_TEST=1']
+        binding=sourceRoot/fp.src('grade_lut_binding.h').relative_to(fp.REPO)
+        if not baseline or binding.is_file():
+            includes+=['-DNORTHLIGHT_GRADE_BINDING_TEST=1']
+            inputs[str(binding)]=sha(binding)
         for name in ('world_appearance.h','hdr_frame.h','grade_lut_worker.h'):
             item=sourceRoot/fp.src(name).relative_to(fp.REPO)
             inputs[str(item)]=sha(item)

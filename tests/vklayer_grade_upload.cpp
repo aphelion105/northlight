@@ -1,7 +1,7 @@
 // Record the actual Vulkan grade path. Recording alone must never validate an image.
 #define VK_USE_64_BIT_PTR_DEFINES 0
 #include <vulkan/vulkan_core.h>
-#include "grade_lut_worker.h"
+#include "grade_lut_binding.h"
 #include <cassert>
 #include <cstring>
 #include <optional>
@@ -90,8 +90,9 @@ int main(){
         uploadStockAppearance(&device,{},upload,look,draw,weights);
         assert(device.copies-before==expected);
         assert(device.barriers==2*device.copies);
-        assert(draw.textures[1].view==5&&draw.textures[2].view==(blend?6u:5u)&&draw.textures[3].view==5);
-        for(unsigned i=0;i<(blend?2u:1u);++i)
+        const bool distinct=blend&&grades->volumes[1]->key!=grades->volumes[0]->key;
+        assert(draw.textures[1].view==5&&draw.textures[2].view==(distinct?6u:5u)&&draw.textures[3].view==5);
+        for(unsigned i=0;i<(distinct?2u:1u);++i)
             assert(!std::memcmp(upload.mapped+i*AppearanceLutBytes,grades->volumes[i]->rgba.data(),AppearanceLutBytes));
     };
     record(2);
@@ -103,6 +104,11 @@ int main(){
     const auto stages=device.stages;
     for(unsigned i=0;i<100;++i)record(0,i%2);
     assert(device.checks==checks&&device.stages==stages);
+    // Two clock weights with identical colour curves need only one physical cube.
+    set(1,51);
+    record(0);
+    set(1,63);
+    record(0); // Aliasing must not invalidate a previously resident dusk cube.
     set(0,51); // A different payload object with the same full bake key.
     set(1,69);
     record(0,false);

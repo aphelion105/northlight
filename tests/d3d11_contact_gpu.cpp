@@ -1,4 +1,5 @@
 #include "d3d11_contact.h"
+#include "d3d11_appearance.h"
 #include "d3d11_heat_pass.h"
 #include "d3d11_constant_ring.h"
 #include "effect_registers.h"
@@ -45,6 +46,34 @@ static void check(bool valid,const char *message) { if (!valid) throw std::runti
 #include "d3d11_direct_flash.inl"
 #include "d3d11_probe_updates.inl"
 #include "d3d11_native_shadow_case.inl"
+static void testGradeReuse(ID3D11Device1 *dev,ID3D11DeviceContext1 *) {
+    NorthlightCelestialProfiles::Table table;
+    Appearance grade({},&table);
+    NorthlightCelestialProfiles::Profile profile{};
+    profile.toneStrength=.83f;
+    for (unsigned i=0;i<3;++i) profile.grade[i].vibrance=float(i+1)*.18f;
+    float weights[4]{};
+    auto prepare=[&] {
+        const auto limit=GetTickCount64()+15000;
+        while (!grade.prepare(dev,profile,{.5f,.5f,0.f},weights)) {
+            check(GetTickCount64()<limit,"Timed out waiting for a changed grade");
+            Sleep(1);
+        }
+        check(weights[0]==.5f && weights[1]==.5f && weights[2]==0.f,"Clock weights stay independent");
+    };
+    prepare();
+    const auto day=grade.volumes[0],dusk=grade.volumes[1],night=grade.volumes[2];
+    check(day && dusk && night && day.Get()!=dusk.Get(),"Distinct grade volumes");
+    profile.grade[1]=profile.grade[0];
+    prepare();
+    check(grade.volumes[0].Get()==day.Get() && grade.volumes[1].Get()==day.Get() && grade.volumes[2].Get()==night.Get(),
+          "Equal grade stops share a view and preserve the other stops");
+    profile.grade[0].vibrance=.94f;
+    prepare();
+    check(grade.volumes[0].Get()!=day.Get() && grade.volumes[1].Get()==day.Get() && grade.volumes[2].Get()==night.Get(),
+          "Editing one stop preserves both other views");
+}
+
 static void testConstantRing(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx) {
     D3D11_BUFFER_DESC small{}; small.BindFlags=D3D11_BIND_CONSTANT_BUFFER; small.ByteWidth=256*16;
     ComPtr<ID3D11Buffer> constants;
@@ -2815,6 +2844,7 @@ int wmain(int argc,wchar_t **argv) try {
     run(testStaticCutouts,contact);
     run(testPointTransmission);
     run(testConstantRing);
+    run(testGradeReuse);
     run(testNativeLights);
     run(testParticleReadbacks);
     run(testMovingParticleLights,contact);
