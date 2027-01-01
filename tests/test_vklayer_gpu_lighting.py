@@ -1254,6 +1254,9 @@ for fixture, static_run, actor_run in zip(ray_query_fixtures, ray_query_runs[::2
         batches = re.findall(r'GIRAYBATCH pass=\d+ offered=[1-9]\d* probes=[1-9]\d* supplied=[1-9]\d* ', log)
         assert log.count('GIRAYBATCH') == len(batches) and bool(batches) == (('1', 'prepared') in indexes), (fixture, log[-1500:])
         if ('1', 'prepared') in indexes:
+            times = re.search(r'GIRAYINDEX revision=1 prepared .* in [\d.]+ ms capture=([\d.]+) convert=([\d.]+) record=([\d.]+) ms', log)
+            assert times and float(times[1]) > 0 and float(times[3]) > 0, (fixture, log[-1500:])
+            print(times[0])
             ended = re.search(r'GIRAYTRACE ended builds=([1-9]\d*) submitted=([1-9]\d*) answered=([1-9]\d*)', log)
             assert ended, (fixture, log[-1500:])
         assert 'GIRAYTRACE off' not in log, (fixture, log[-1500:])

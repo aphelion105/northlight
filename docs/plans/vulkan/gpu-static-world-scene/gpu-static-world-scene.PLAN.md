@@ -375,7 +375,7 @@ When a settled decision deviates from or extends this plan, append one line — 
   - *Done when* `test_compare_gi_ray_query` passes with the cross-build cases
   - *Satisfies* AC-8 (tooling)
   - *Commit* `Compare Vulkan GI runs across builds`
-- [ ] **5.2 Log the full preparation time per geometry update** — step 13 (timers in `src/vklayer` and `src/gi`)
+- [x] **5.2 Log the full preparation time per geometry update** — step 13 (timers in `src/vklayer` and `src/gi`)
   - *Done when* `test_vklayer_probe_worker` and `test_vklayer_logic` pass and a GPU run logs placement capture, material conversion and command recording per revision
   - *Satisfies* AC-8 (tooling)
   - *Commit* `Log complete GPU scene preparation time`

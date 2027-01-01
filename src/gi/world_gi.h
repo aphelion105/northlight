@@ -503,6 +503,10 @@ public:
         uint64_t blasBuilds=0,blasReuses=0,blasTrianglesBuilt=0,blasTrianglesReused=0,tlasPieces=0,legacyFallbacks=0;
         uint64_t sharedLiveBytes=0,compatibilityBytes=0,tlasBytes=0,fallbackTriangles=0,mandatoryTreeBytes=0;
         uint64_t chunkBuilds=0,chunkReuses=0,chunkTrianglesBuilt=0,chunkTrianglesReused=0;
+#if defined(_M_X64)||defined(__x86_64__)
+        // Spent only for the GPU scene, already part of totalMs.
+        double captureMs=0,convertMs=0;
+#endif
     };
     LocalSceneCache();
     explicit LocalSceneCache(Limits);

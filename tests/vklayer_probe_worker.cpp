@@ -253,6 +253,40 @@ void equalSceneRevisions(GI::Request r){
     CHECK(session.solve(r)&&session.complete()&&gpuLit(session.atlas())==64);
 }
 
+void preparationTimes(GI::Request r){
+    Session session;
+    auto& w=session.worker;
+    const auto prepared=[]{
+        std::vector<std::string> lines;
+        for(const auto& line:logged)if(line.find(" prepared built=")!=std::string::npos)lines.push_back(line);
+        return lines;
+    };
+    w.captureMs=w.convertMs=-1;
+    CHECK(probegi::loadGeometry(w,r,session.device.probeGi.stopFlag)&&w.captureMs>=0&&w.convertMs>=0);
+    w.captureMs=12.5;w.convertMs=3.25;
+    CHECK(session.solve(r)&&session.complete());
+    auto lines=prepared();
+    CHECK(lines.size()==1&&lines[0].find("GIRAYINDEX revision=1 prepared built=1 reused=0 instances=1 total=")==0);
+    CHECK(lines.size()==1&&lines[0].find(" ms capture=12.500 convert=3.250 record=")!=std::string::npos);
+    CHECK(!w.captureMs&&!w.convertMs);
+
+    // More probes on the published scene prepare nothing.
+    r.rays*=2;
+    CHECK(session.solve(r)&&session.complete()&&prepared().size()==1);
+
+    // Another requester takes the scene over, so the same crop is prepared again.
+    probegi::Worker other;
+    other.dev=&session.device;other.cacheRoot="world-cache";
+    auto shifted=r;
+    shifted.geometryCentre.z+=16;
+    CHECK(session.solve(shifted,other)&&prepared().size()==2);
+    r.rays*=2;
+    CHECK(session.solve(r)&&session.complete());
+    lines=prepared();
+    CHECK(lines.size()==3&&lines[2].find("GIRAYINDEX revision=1 prepared built=0 reused=1 ")==0);
+    CHECK(lines.size()==3&&lines[2].find(" ms capture=0.000 convert=0.000 record=")!=std::string::npos);
+}
+
 void gpuFailures(const GI::Request& r){
     GI::Atlas cpu;
     {
@@ -289,6 +323,7 @@ void gpuFailures(const GI::Request& r){
         failure.inject(session);
         CHECK(session.solve(r)&&session.complete());
         CHECK(has(failure.reason)&&ProbeQueueDevice::submits==failure.submits);
+        CHECK(has(" prepared built=")==(failure.submits||has("timed out")));
         CHECK(sameProbes(session.atlas(),cpu));
         if(errors!=before){
             std::fprintf(stderr,"expected: %s\n",failure.reason);
@@ -399,6 +434,7 @@ int main(){
     assert(NorthlightGI::configureProbeLayout({4,4,6}));
     loginBackdrop(r);
     equalSceneRevisions(r);
+    preparationTimes(r);
     gpuFailures(r);
     assert(NorthlightGI::configureProbeLayout({2,2,4}));
 #endif

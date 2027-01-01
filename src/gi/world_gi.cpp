@@ -298,10 +298,12 @@ std::pair<int,int> terrainChunk(Vec3 a,Vec3 b,Vec3 c){
     return {int(x),int(y)};
 }
 struct TerrainRun {int x=-1,y=-1;uint32_t first=0,count=0;uint64_t membership[2]={};bool complete=false;NorthlightMeshPageKey::Hasher hash;};
+using CacheClock=std::chrono::steady_clock;
+double milliseconds(CacheClock::time_point a){return std::chrono::duration<double,std::milli>(CacheClock::now()-a).count();}
 #if defined(_M_X64)||defined(__x86_64__)
 // Simplified materials per source model. Averaged once, then reused until the source changes.
 struct SimplifiedModels {
-    struct Model {uint64_t sourceIdentity=0;std::vector<WorldMaterial> values;std::vector<uint8_t> state;};
+    struct Model {uint64_t sourceIdentity=0;std::vector<WorldMaterial> values;std::vector<uint8_t> state;double convertMs=0;};
     enum : uint8_t {Unread,Simplified,Refused};
     std::map<std::string,Model> models;
     Model& model(const std::string& hash,uint64_t sourceIdentity,size_t count){
@@ -311,7 +313,11 @@ struct SimplifiedModels {
         return m;
     }
     static const WorldMaterial& material(Model& m,uint32_t index,const WorldMaterial& source){
-        if(m.state[index]==Unread)m.state[index]=simplifyStaticMaterial(source,m.values[index])?Simplified:Refused;
+        if(m.state[index]==Unread){
+            const auto start=CacheClock::now();
+            m.state[index]=simplifyStaticMaterial(source,m.values[index])?Simplified:Refused;
+            m.convertMs+=milliseconds(start);
+        }
         return m.state[index]==Simplified?m.values[index]:source;
     }
 };
@@ -1884,8 +1890,6 @@ std::string pieceKey(const std::string& model,const Instance& instance){
     std::string key=model;key.append(reinterpret_cast<const char*>(&instance.category),sizeof(instance.category));key.append(reinterpret_cast<const char*>(&instance.uid),sizeof(instance.uid));key.append(reinterpret_cast<const char*>(instance.matrix),sizeof(instance.matrix));key.append(reinterpret_cast<const char*>(&instance.translation),sizeof(instance.translation));return key;
 }
 uint64_t sceneBytes(const WorldScene& s){return s.retainedBytes()-sizeof(s); }
-using CacheClock=std::chrono::steady_clock;
-double milliseconds(CacheClock::time_point a){return std::chrono::duration<double,std::milli>(CacheClock::now()-a).count();}
 }
 
 struct LocalSceneCache::Impl {
@@ -2044,6 +2048,7 @@ bool LocalSceneCache::build(const std::vector<std::string>& files,const std::str
         }
 #if defined(_M_X64)||defined(__x86_64__)
         if(selection){
+            const auto captureStart=CacheClock::now();
             pending.reason=StaticSelection::FastDisabled;
             if(fast)try{
                 if(admit&&!admit(groups.size()*sizeof(StaticSelection::Model)))throw std::bad_alloc{};
@@ -2051,6 +2056,7 @@ bool LocalSceneCache::build(const std::vector<std::string>& files,const std::str
                 pending.map=map;pending.low=low;pending.high=high;
                 pending.reason=StaticSelection::Ready;
             }catch(...){pending.reason=StaticSelection::CaptureFailed;}
+            stats.captureMs+=milliseconds(captureStart);
         }
 #endif
         std::set<std::string> wanted;for(const auto& group:groups)for(const auto& instance:group.second)wanted.insert(pieceKey(group.first,instance));
@@ -2114,6 +2120,7 @@ bool LocalSceneCache::build(const std::vector<std::string>& files,const std::str
                 sourceIdentity=(sharedSource?*sharedSource:loaded).sourceIdentity;++stats.modelReads;
             }
 #if defined(_M_X64)||defined(__x86_64__)
+            const auto captureStart=CacheClock::now();
             if(pending.reason==StaticSelection::Ready)try{
                 if(admit&&!admit(group.second.size()*sizeof(StaticPlacement)))throw std::bad_alloc{};
                 auto& model=pending.models.emplace_back();
@@ -2125,6 +2132,7 @@ bool LocalSceneCache::build(const std::vector<std::string>& files,const std::str
                     std::copy_n(i.matrix,p.matrix.size(),p.matrix.begin());
                 }
             }catch(...){pending={};pending.reason=StaticSelection::CaptureFailed;}
+            if(selection)stats.captureMs+=milliseconds(captureStart);
 #endif
             // Pressure candidates have no retained piece/source cache. Share
             // decoded texels before copying placement materials, so duplicates
@@ -2350,6 +2358,7 @@ bool LocalSceneCache::build(const std::vector<std::string>& files,const std::str
         if(!output.build(std::move(legacy),error,fast))return false;stats.retainedBytes=stats.sharedLiveBytes=cache.budget->used.load(std::memory_order_relaxed);stats.compatibilityBytes=output.scene().retainedBytes();stats.totalMs=milliseconds(begin);
     }catch(...){error="Cannot allocate incremental local world region";return false;}
 #if defined(_M_X64)||defined(__x86_64__)
+    for(auto& model:cache.simplifiedModels.models)stats.convertMs+=std::exchange(model.second.convertMs,0.);
     if(selection)*selection=std::move(pending);
 #endif
     return true;

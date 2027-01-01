@@ -189,9 +189,11 @@ static void checkSimplified(const std::filesystem::path& root){
         LocalSceneCache cache;BVH crop;
         build(cache,crop,1,fast,0);reduced(crop,.5f);           // cold
         reads=0;build(cache,crop,1,fast,0);reduced(crop,.5f);   // warm
+        assert(!cache.stats().convertMs);
         if(fast)assert(!reads&&cache.stats().pieceReuses==2);
         build(cache,crop,1,fast,.5f);reduced(crop,.5f);         // moved
         build(cache,crop,0,fast,.5f);original(crop);
+        assert(!cache.stats().convertMs);
         assert(!cache.stats().pieceReuses);
         build(cache,crop,1,fast,.5f);reduced(crop,.5f);
         assert(!cache.stats().pieceReuses);
@@ -206,6 +208,19 @@ static void checkSimplified(const std::filesystem::path& root){
         ++model->sourceIdentity;
         build(cache,crop,1,true,0);reduced(crop,1);
         model->materials[0].rgba=kept;++model->sourceIdentity;
+    }
+    // A texture big enough that averaging it takes measurable time.
+    {
+        LocalSceneCache cache;BVH crop;
+        const auto kept=model->materials[0];
+        auto& large=model->materials[0];large.width=large.height=256;large.rgba.assign(256*256*4,255);++model->sourceIdentity;
+        build(cache,crop,1,true,0);reduced(crop,1);
+        assert(cache.stats().captureMs>0&&cache.stats().convertMs>0);
+        build(cache,crop,1,true,0);
+        assert(cache.stats().captureMs>0&&!cache.stats().convertMs);
+        build(cache,crop,-1,true,0);
+        assert(!cache.stats().captureMs&&!cache.stats().convertMs);
+        model->materials[0]=kept;++model->sourceIdentity;
     }
     // The flat fallback that follows a refused region index.
     {

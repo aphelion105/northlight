@@ -213,8 +213,11 @@ public:
 
     // Worker-only: prepare and record a batch (optionally preceded by a scene build)
     // and publish it as Ready for the submit hook to claim.
-    bool enqueue(Device* dev,Scene& scene,BatchRequest&& req,uint32_t& acceptedCount,std::string& reason){
+    // buildRecordMs is the CPU time it took to record the scene build, 0 without one.
+    bool enqueue(Device* dev,Scene& scene,BatchRequest&& req,uint32_t& acceptedCount,std::string& reason,
+                 double* buildRecordMs=nullptr){
         acceptedCount=0;
+        if(buildRecordMs)*buildRecordMs=0;
         const auto failBuild=[&]{
             if(req.hasBuild)scene.complete(req.sceneTicket,VK_ERROR_UNKNOWN,false);
         };
@@ -266,8 +269,11 @@ public:
         }
         if(req.hasBuild){
             const char* err=nullptr;
+            const auto recordStart=std::chrono::steady_clock::now();
             try{err=scene.record(cmd_);}
             catch(const std::bad_alloc&){err="Out of memory recording static scene";}
+            if(buildRecordMs)
+                *buildRecordMs=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-recordStart).count();
             if(err){
                 dev->EndCommandBuffer(cmd_);
                 dispatch_->discard();

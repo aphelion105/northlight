@@ -5508,7 +5508,8 @@ static void gpuProbeDispatchAndQueue(){
         queue.addQueue(&slow,q0,0);
         sw::Ticket ticket{};
         uint32_t accepted=0;std::string err;
-        CHECK(queue.enqueue(&slow,scene,makeReq(scene,1,ticket),accepted,err));
+        double recordMs=0;
+        CHECK(queue.enqueue(&slow,scene,makeReq(scene,1,ticket),accepted,err,&recordMs)&&recordMs>0);
         queue.onSubmit(&slow,q0,VK_SUCCESS);
         CHECK(!queue.cancel(&slow,scene));   // the fence has signalled but nobody polled it yet
         const auto late=queue.poll(&slow,scene,100);
@@ -5527,7 +5528,7 @@ static void gpuProbeDispatchAndQueue(){
         reading.map="QueueMap";reading.geometryRevision=2;reading.lighting=&prepared;
         reading.inputs=probes;reading.keys=keys;reading.rays=32;reading.reach=32.f;
         reading.sceneLease=lease;reading.shaderCode=kFakeSpv;reading.shaderBytes=sizeof kFakeSpv;
-        CHECK(queue.enqueue(&slow,scene,std::move(reading),accepted,err));
+        CHECK(queue.enqueue(&slow,scene,std::move(reading),accepted,err,&recordMs)&&!recordMs);
         ProbeQueueDevice::waitStatus=VK_TIMEOUT;
         queue.onSubmit(&slow,q0,VK_SUCCESS);
         CHECK(!queue.cancel(&slow,scene)&&!queue.reclaim(&slow,scene,false));

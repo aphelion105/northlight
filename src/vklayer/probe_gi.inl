@@ -30,6 +30,7 @@ struct Worker {
     nlvk::ProbeGi::Request geometrySource;
     bool haveGeometry=false;
     uint64_t geometryRevision=0;   // counts the geometries installed, 0 before the first
+    double captureMs=0,convertMs=0; // this crop's work for the GPU scene, zero once logged
     uint64_t gpuSceneGeneration=0; // device-wide identity of the scene prepared for this crop
     uint64_t gpuRefusedRevision=0; // GPU refusal scoped to this geometry revision
     bool gpuFaultLogged=false;     // the device's GPU solves ended for good
@@ -115,6 +116,10 @@ bool loadGeometry(Worker& w,const nlvk::ProbeGi::Request& request,std::atomic<bo
     ++w.geometryRevision;
     selection.revision=w.geometryRevision;
     w.selection=std::move(selection);
+#if defined(_M_X64)||defined(__x86_64__)
+    w.captureMs=w.cache.stats().captureMs;
+    w.convertMs=w.cache.stats().convertMs;
+#endif
     w.haveGeometry=true;
     return true;
 }
@@ -211,6 +216,7 @@ void dispatchGpuBatch(Worker& w,const nlvk::ProbeGi::Request& r,V origin,const s
     typename nlvk::GpuProbeQueue<Device>::BatchRequest req{};
     req.map=r.map;
     nlvk::static_world::Ticket sceneTicket{};
+    double prepMs=0,totalMb=0;
     if(!havePublished){
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
         if(const char* fixture=getenv("NORTHLIGHT_TEST_RAY_QUERY");fixture&&!std::strcmp(fixture,"no-budget"))
@@ -231,17 +237,16 @@ void dispatchGpuBatch(Worker& w,const nlvk::ProbeGi::Request& r,V origin,const s
         };
         const auto start=nlvk::FramePacing::nowNs();
         sceneTicket=scene.prepare(sceneReq);
-        const double prepMs=double(nlvk::FramePacing::nowNs()-start)/1e6;
+        prepMs=double(nlvk::FramePacing::nowNs()-start)/1e6;
         if(!sceneTicket){
             logf("GIRAYINDEX revision=%llu on the CPU: %s",(unsigned long long)w.geometryRevision,sceneTicket.reason.c_str());
             w.gpuRefusedRevision=w.geometryRevision;
             return;
         }
         w.gpuSceneGeneration=sceneTicket.generation;
-        const double totalMb=double(scene.budget().used)/1048576.;
-        logf("GIRAYINDEX revision=%llu prepared built=%u reused=%u instances=%u total=%.1f MB in %.1f ms",
-             (unsigned long long)w.geometryRevision,sceneTicket.blasBuilds,sceneTicket.blasReuses,sceneTicket.instances,totalMb,prepMs);
+        totalMb=double(scene.budget().used)/1048576.;
     }
+    const uint32_t built=sceneTicket.blasBuilds,reused=sceneTicket.blasReuses,instances=sceneTicket.instances;
 
     req.deviceGeneration=w.dev->deviceGeneration;
     req.geometryRevision=w.geometryRevision;
@@ -263,11 +268,18 @@ void dispatchGpuBatch(Worker& w,const nlvk::ProbeGi::Request& r,V origin,const s
 
     uint32_t accepted=0;
     std::string enqueueErr;
-    if(!w.dev->probeQueue.enqueue(w.dev,scene,std::move(req),accepted,enqueueErr)){
+    double recordMs=0;
+    if(!w.dev->probeQueue.enqueue(w.dev,scene,std::move(req),accepted,enqueueErr,&recordMs)){
         if(w.dev->probeQueue.faulted())logFault();
         else logf("GIRAYINDEX revision=%llu on the CPU: %s",(unsigned long long)w.geometryRevision,enqueueErr.c_str());
         w.gpuRefusedRevision=w.geometryRevision;
         return;
+    }
+    if(!havePublished){
+        // A revision can be prepared more than once, so its crop's share goes into the first line only.
+        logf("GIRAYINDEX revision=%llu prepared built=%u reused=%u instances=%u total=%.1f MB in %.1f ms capture=%.3f convert=%.3f record=%.3f ms",
+             (unsigned long long)w.geometryRevision,built,reused,instances,totalMb,prepMs,w.captureMs,w.convertMs,recordMs);
+        w.captureMs=w.convertMs=0;
     }
     ++counts.offered;
     counts.probes+=accepted;
