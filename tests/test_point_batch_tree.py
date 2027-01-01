@@ -1,4 +1,4 @@
-# northlight-test: requires=zig,windows-exe timing
+# northlight-test: requires=zig,windows-exe timing prebuild
 """Point-shadow broad phase versus the full conservative face classifier."""
 from pathlib import Path
 import subprocess
@@ -12,11 +12,8 @@ out.mkdir(parents=True, exist_ok=True)
 exe = out / 'point-batch-tree.exe'
 command = [fp.zig(), 'c++', '-target', 'x86-windows-gnu', '-std=c++17', '-O2', '-UNDEBUG',
            *fp.test_include_flags(), fp.TESTS / 'point_batch_tree.cpp', '-o', exe]
-run = subprocess.run(list(map(str, command)), env=fp.zig_env(), capture_output=True, text=True)
-(out / 'compile.log').write_text(run.stdout + run.stderr)
-if run.returncode:
-    print(run.stdout + run.stderr)
-run.check_returncode()
+fp.build_fixture(command, log=out / 'compile.log', timeout=300)
+fp.build_only_done()
 run = subprocess.run([str(exe)], capture_output=True, text=True, timeout=120)
 (out / 'validation.log').write_text(run.stdout + run.stderr)
 print(run.stdout + run.stderr)

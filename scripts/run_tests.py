@@ -109,17 +109,24 @@ def verify_report(path):
 
 
 live = set()   # test processes currently running, so an interrupt can stop their trees
+live_lock = threading.Lock()
 
 
 def kill_tree(process):
     if os.name == 'nt':
-        subprocess.run(['taskkill', '/PID', str(process.pid), '/T', '/F'], capture_output=True)
+        try:
+            subprocess.run(['taskkill', '/PID', str(process.pid), '/T', '/F'], capture_output=True, timeout=15)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
     else:
         try:
             os.killpg(process.pid, signal.SIGKILL)
         except ProcessLookupError:
             pass
-    process.kill()
+    try:
+        process.kill()
+    except ProcessLookupError:
+        pass
 
 
 def execute(command, *, timeout, **kwargs):
@@ -129,14 +136,20 @@ def execute(command, *, timeout, **kwargs):
     """
     group = {'creationflags': subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == 'nt' else {'start_new_session': True}
     with subprocess.Popen(command, **group, **kwargs) as process:
-        live.add(process)
+        with live_lock:
+            live.add(process)
         try:
             returncode = process.wait(timeout=timeout)
         except BaseException:
             kill_tree(process)
+            try:
+                process.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                pass
             raise
         finally:
-            live.discard(process)
+            with live_lock:
+                live.discard(process)
     return subprocess.CompletedProcess(command, returncode)
 
 
@@ -393,6 +406,7 @@ def main(argv=None):
 
 def run_tests(argv, cleanup):
     started = time.perf_counter()
+    known_fail.clear()
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('patterns', nargs='*', help='test names or fnmatch patterns (default: regression tests)')
     ap.add_argument('-j', '--jobs', type=int, help='parallel tests (default max(4, cpus/2)); -j 1 runs everything serially; timing tests always run alone')
@@ -510,7 +524,7 @@ def run_tests(argv, cleanup):
     if fixture_cache is not None and args.strict:
         fixture_cache = out_root / 'fixture-cache'   # a gate is a cold build
         cleanup.callback(shutil.rmtree, fixture_cache, ignore_errors=True)
-    elif fixture_cache is not None:
+    elif fixture_cache is not None and any(r in ('zig', 'cxx') for t in tests for r in info[t][0]):
         done = step('Pruning the fixture cache')
         with contextlib.suppress(OSError):
             fp.prune_fixture_cache()
@@ -543,6 +557,7 @@ def run_tests(argv, cleanup):
         print(f'Checking requirements: {", ".join(wanted)}', flush=True)
     with cf.ThreadPoolExecutor(max_workers=max(1, len(wanted))) as ex:
         probes = dict(zip(wanted, ex.map(safe_probe, wanted)))
+    verified_zig = str(fp.zig(required=False)) if ('zig' in probes and not probes['zig'] and fp.zig(required=False)) else None
     plan, results = [], {}
     for t in tests:
         requires, flags = info[t]
@@ -603,6 +618,9 @@ def run_tests(argv, cleanup):
         folder = out_root / '.build' / t.stem if build_only else out_root / t.stem
         env = dict(os.environ, NORTHLIGHT_TEST_OUTPUT_DIR=str(folder), PYTHONIOENCODING='utf-8',
                    NORTHLIGHT_TEST_INVENTORY=str(inventory))
+        if verified_zig:
+            env['NORTHLIGHT_ZIG'] = verified_zig
+            env['NORTHLIGHT_ZIG_VERIFIED'] = fp.ZIG_VERSION
         # Pin the cache for children even when a test changes NORTHLIGHT_OUT.
         env['NORTHLIGHT_FIXTURE_CACHE'] = str(fixture_cache) if fixture_cache is not None else '0'
         env.pop('NORTHLIGHT_TEST_CACHE_INPUTS', None)
@@ -739,7 +757,7 @@ def run_tests(argv, cleanup):
     # A fixture can start a compiler per source. Split capacity among
     # concurrent scripts, keeping small builds parallel on busy hosts.
     concurrent = max(1, min(jobs, len(pool)))
-    compile_jobs = max(2, (os.cpu_count() or 2) // concurrent)
+    compile_jobs = max(1, (os.cpu_count() or 2) // concurrent)
     build_seconds = {}
     if not args.agent or args.heartbeat:
         threading.Thread(target=heartbeat, daemon=True).start()
@@ -761,7 +779,9 @@ def run_tests(argv, cleanup):
                 record_result(name, res)   # a failed build ends that test: no serial run
         except KeyboardInterrupt:
             ex.shutdown(wait=False, cancel_futures=True)
-            for process in list(live):
+            with live_lock:
+                processes = list(live)
+            for process in processes:
                 kill_tree(process)
             raise
     serial_started = time.perf_counter()

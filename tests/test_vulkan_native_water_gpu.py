@@ -36,7 +36,7 @@ vertex = shore_dir / 'shore.vert'
 vertex.write_text((fp.SRC / 'vklayer/effect.vert').read_text().replace(
     'layout(location = 0) out vec2 effectUV;', 'vec2 effectUV;'), encoding='utf-8')
 subprocess.run([*compiler, vertex, '-o', shore_dir / 'hdr_fullscreen.vert.spv'], check=True)
-subprocess.run(scene_command(fp, layer.headers(None), exe), env=fp.zig_env(), check=True)
+fp.build_fixture(scene_command(fp, layer.headers(None), exe))
 
 # Looking straight down. With a 1..256 clip range, the surface is about two yards
 # away and the bottom about eight. Only the bottom is behind a caster five yards down.

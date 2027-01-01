@@ -1,4 +1,5 @@
 """Run both CPU height ownership checks once per runner invocation."""
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -23,10 +24,9 @@ def source_hashes():
 
 
 def build_cpu(out, inputs):
-    prefix = (fp.TESTS / 'displacement_state_reuse.cpp').read_text().split('struct DisplacementStateTestAccess {')[0]
-    (out / 'height_ownership_fixture.h').write_text(prefix)
-    runs = []
-    for mode in ('O2', 'O0'):
+    prefix = (fp.TESTS / 'displacement_state_reuse.cpp').read_text(encoding='utf-8').split('struct DisplacementStateTestAccess {')[0]
+    (out / 'height_ownership_fixture.h').write_text(prefix, encoding='utf-8')
+    def run_mode(mode):
         exe = out / f'height-{mode}.exe'
         fp.build_fixture([
             str(fp.zig()), 'c++', '-target', fp.zig_target(), '-' + mode, '-UNDEBUG', '-std=c++17',
@@ -34,11 +34,14 @@ def build_cpu(out, inputs):
             str(fp.TESTS / 'height_gpu_ownership.cpp'), '-luser32', '-luuid', '-o', str(exe),
         ], log=out / f'{mode}-build.log', timeout=300)
         result = subprocess.run([str(exe)], text=True, capture_output=True, timeout=120)
-        (out / f'{mode}.log').write_text(result.stdout + result.stderr)
-        print(result.stdout + result.stderr, flush=True)
+        (out / f'{mode}.log').write_text(result.stdout + result.stderr, encoding='utf-8')
         result.check_returncode()
         assert 'HEIGHT_OWNERSHIP_PASS' in result.stdout, mode
-        runs.append({'mode': mode, 'output': result.stdout})
+        return {'mode': mode, 'output': result.stdout}
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        runs = list(pool.map(run_mode, ('O2', 'O0')))
+    for r in runs:
+        print(r['output'], flush=True)
     assert inputs == source_hashes(), 'Inputs changed during CPU checks'
     return runs
 
@@ -50,7 +53,7 @@ def prepare_cpu(out):
     if not shared:
         return inputs, build_cpu(out, inputs), optimized
     directory = Path(shared)
-    receipt = json.loads((directory / 'cpu.json').read_text())
+    receipt = json.loads((directory / 'cpu.json').read_text(encoding='utf-8'))
     assert receipt['inputs'] == inputs and receipt['target'] == fp.zig_target(), 'CPU inputs changed'
     runs = receipt['runs']
     assert [r['mode'] for r in runs] == ['O2', 'O0']
@@ -68,4 +71,4 @@ if __name__ == '__main__':
     inputs = source_hashes()
     runs = build_cpu(out, inputs)
     (out / 'cpu.json').write_text(json.dumps(dict(inputs=inputs, runs=runs, target=fp.zig_target(),
-                                                sha256=sha(out / 'height-O2.exe'))))
+                                                sha256=sha(out / 'height-O2.exe'))), encoding='utf-8')

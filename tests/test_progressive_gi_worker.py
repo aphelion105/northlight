@@ -227,23 +227,34 @@ int main(){
 }
 '''.replace('SNAPSHOT',snapshot).replace('PUBLISH_METHOD',publish).replace('BODY',body)
 report={'status':'pass','game_launched':False,'render_device_created':False,'scope':'actual production solve/publication tail; deterministic request/clock fixture; geometry and actor loaders not executed','runs':[],'sha256':{n:hashlib.sha256(fp.tracked(n).read_bytes()).hexdigest() for n in ['world_renderer.h','world_build_pipeline.inl','world_publication.h','probe_atlas_delta.h','probe_atlas_patch.h','probe_texels.h','probe_texture_upload.h','probe_blend.h','probe_activation.h','test_probe_texture_upload.cpp','world_probe_progress.h','world_dynamic_probes.h','moving_probe_group.h','gi_solve_pool.h','world_probe_cache.h','world_gi.h','world_gi.cpp','test_progressive_gi_worker.py','test_world_probe_progress.cpp']}}
-path=fp.output_dir();(path/'worker.cpp').write_text(fixture)
-for target in ['worker','helpers','activation','packing','no-final-fallback','clear-after-final','drop-visibility']:
+from concurrent.futures import ThreadPoolExecutor
+path=fp.output_dir();path.mkdir(parents=True,exist_ok=True);(path/'worker.cpp').write_text(fixture)
+windows=sys.platform=='win32'
+def run_target(target):
  negative=target in ('no-final-fallback','clear-after-final','drop-visibility')
  if negative:
   if target=='drop-visibility':broken=fixture.replace('dynamicProbes.reset(actors?&actors->scene():nullptr);','for(auto& entry:displayFallback)entry.probe.localVisibility.reset();dynamicProbes.reset(actors?&actors->scene():nullptr);')
   else:broken=fixture.replace('NorthlightGI::retainProbeDisplayFallback(result->atlas,displayFallback);','') if target=='no-final-fallback' else fixture.replace('commitResult();publicationCadence.published(GetTickCount());','commitResult();displayFallback.clear();publicationCadence.published(GetTickCount());')
-  assert broken!=fixture;(path/'negative.cpp').write_text(broken)
- cpp=path/'worker.cpp' if target=='worker' else HERE/({'activation':'test_probe_activation.cpp','packing':'test_probe_texture_upload.cpp'}.get(target,'test_world_probe_progress.cpp'))
- if negative:cpp=path/'negative.cpp'
- windows=sys.platform=='win32'
- for mode,flags in ([('O2',['-O2'])] if negative or windows else [('O2',['-O2']),('asan-ubsan',['-O1','-g','-fsanitize=address,undefined','-fno-omit-frame-pointer'])]):
-  exe=path/('test.exe' if windows else 'test')
+  assert broken!=fixture;cpp=path/f'negative-{target}.cpp';cpp.write_text(broken)
+ else:
+  cpp=path/'worker.cpp' if target=='worker' else HERE/({'activation':'test_probe_activation.cpp','packing':'test_probe_texture_upload.cpp'}.get(target,'test_world_probe_progress.cpp'))
+ out_runs=[]
+ modes=[('O0',['-O0'])] if negative else ([('O2',['-O2'])] if windows else [('O2',['-O2']),('asan-ubsan',['-O1','-g','-fsanitize=address,undefined','-fno-omit-frame-pointer'])])
+ for mode,flags in modes:
+  exe=path/(f'{target}-{mode}.exe' if windows else f'{target}-{mode}')
   compiler=[str(fp.zig()),'c++','-target','x86-windows-gnu'] if windows else ['clang++']
   command=[*compiler,'-std=c++17','-UNDEBUG',*flags,*fp.test_include_flags(),str(cpp),str(fp.src('world_gi.cpp')),'-o',str(exe)]
-  subprocess.run(command,check=True,env=fp.zig_env())
+  if windows:
+   fp.build_fixture(command)
+  else:
+   subprocess.run(command,check=True,env=fp.zig_env())
   result=subprocess.run([str(exe)],capture_output=True,text=True,cwd=path)
   if negative:assert result.returncode and ('GI_VISIBILITY_LOST' if target=='drop-visibility' else 'GI_FINAL_COVERAGE_LOST') in result.stderr
   else:result.check_returncode()
-  print(target,mode,result.stdout.strip());report['runs'].append({'target':target,'mode':mode,'stdout':result.stdout,'command':command})
+  print(target,mode,result.stdout.strip(),flush=True);out_runs.append({'target':target,'mode':mode,'stdout':result.stdout,'command':command})
+ return out_runs
+targets=['worker','helpers','activation','packing','no-final-fallback','clear-after-final','drop-visibility']
+with ThreadPoolExecutor(max_workers=min(4,len(targets))) as pool:
+ for rows in pool.map(run_target,targets):
+  report['runs'].extend(rows)
 (fp.output_dir()/'progressive-gi-validation.json').write_text(json.dumps(report,indent=2)+'\n')
