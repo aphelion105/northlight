@@ -10,6 +10,17 @@ layout(location = 1) flat out uint material;
 
 void main() {
     uint face = arena.words[1] + uint(gl_VertexIndex / 3) * 4u;
+#ifndef NORTHLIGHT_VKLAYER_POINT_ATLAS
+    // SunPageDraw leaves the arena untouched. Each pair encodes how many
+    // complete pages to skip before those two pages in the compact draw.
+    uint shift = uint(regs.c[3].w);
+    if (shift != 0u) {
+        uint page = uint(gl_VertexIndex / 3) >> shift;
+        uint pair = uint(regs.c[4u + page / 8u][(page / 2u) & 3u]);
+        uint skip = (pair >> ((page & 1u) * 12u)) & 4095u;
+        face += (skip << shift) * 4u;
+    }
+#endif
     // A mirror also contains a vertex normal. Depth-only arenas omit it.
     uint stride = arena.words[7] == 4u ? 5u : 8u;
     uint vertex = arena.words[2] + arena.words[face + uint(gl_VertexIndex % 3)] * stride;

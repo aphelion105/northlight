@@ -423,6 +423,26 @@ far_sun_layer, far_sun_cache = private_layer('sun-far')
 write_world_geometry([(138, -20, 0), (138, 20, 0), (138, 20, 28), (138, -20, 28)], faces, cutout=True, cache_root=far_sun_cache)
 far_options = dict(shadow_options, directory=far_sun_layer, haze_scene='static-sun-far')
 
+# Cutouts on two disjoint visible pages, including a partial final page.
+# Removing their neighbours must not change the vertex or material identity.
+paged_layer, paged_cache = private_layer('sun-pages')
+wall = [(24, -4, 0), (24, 4, 0), (24, 4, 12), (24, -4, 12)]
+outer = [(100, 145, 0), (100, 146, 0), (100, 146, 1), (100, 145, 1)]
+hidden = [(4, 5, 6, 0), (4, 6, 7, 0)] * 64
+triangles = hidden + [faces[0]] * 128 + hidden + [faces[1]]
+write_world_geometry(wall + outer, triangles, cutout=True, cache_root=paged_cache)
+paged_options = dict(shadow_options, directory=paged_layer, static_shadow_far=0, static_shadows=125)
+full_map, _ = run(3, **paged_options, test_env={'NORTHLIGHT_TEST_FULL_SUN': '1'})
+page_map, page_log = run(3, **paged_options)
+unshadowed, _ = run(3, **dict(paged_options, static_shadows=0))
+assert 'STATICSUN pages total=385 submitted=129' in page_log, page_log[-1600:]
+assert full_map == page_map and page_map != unshadowed, 'paged cutout differs or has no effect'
+empty_layer, empty_cache = private_layer('sun-empty-pages')
+write_world_geometry(outer, faces * 128, cache_root=empty_cache)
+empty_map, empty_log = run(3, **dict(paged_options, directory=empty_layer))
+assert 'STATICSUN pages total=256 submitted=0' in empty_log, empty_log[-1600:]
+assert empty_map == unshadowed, 'the clear must survive a fully rejected draw'
+
 terrain_model_layer, terrain_model_cache = private_layer('sun-terrain-model')
 write_world_geometry(near_quad, faces, cache_root=terrain_model_cache)
 write_world_geometry(far_quad, both_sides, tile='30_32', category=2, scene_hash='1' * 64, cache_root=terrain_model_cache)

@@ -145,6 +145,7 @@ std::shared_ptr<const DeviceArena> uploadStaticMirror(Device* dev,const Arena& s
     std::memcpy(&header,source.words.data(),sizeof header);
     result->faceCount=header.faceCount;
     result->cubeOffsets=source.cubeOffsets;
+    result->sunPages=source.sunPages;
     result->placedModels=source.placedModels;
     // Point cubes also pin uploads when sun shadows and reflections are off.
     dev->host.staticMirror.used.store(true,std::memory_order_relaxed);

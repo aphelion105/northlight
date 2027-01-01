@@ -44,9 +44,22 @@ Arena packRasterCasters(const Location& here,const NorthlightGI::WorldScene& sce
             for(auto index:(*lists)[f])append(scene.triangles[index]);
             result.cubeOffsets[f+1]=result.cubeOffsets[f]+uint32_t((*lists)[f].size());
         }
+    }else if(const auto* data=scene.triangles.data();data&&!scene.triangles.spooled()){
+        const auto bytes=triangles*sizeof(WorldTriangle);
+        words.resize(head.faces+bytes/4);
+        std::memcpy(words.data()+head.faces,data,bytes);
     }else for(const auto& face:scene.triangles)append(face);
     head.vertices=uint32_t(words.size());
-    for(const auto& v:scene.vertices)append(RasterCasterVertex{v.position,v.u,v.v});
+    if(const auto* src=scene.vertices.data();!lists&&src&&!scene.vertices.spooled()){
+        constexpr auto stride=sizeof(RasterCasterVertex)/4;
+        const auto count=scene.vertices.size();
+        words.resize(head.vertices+count*stride);
+        auto* dst=words.data()+head.vertices;
+        for(size_t i=0;i<count;++i,dst+=stride){
+            const RasterCasterVertex v{src[i].position,src[i].u,src[i].v};
+            std::memcpy(dst,&v,sizeof v);
+        }
+    }else for(const auto& v:scene.vertices)append(RasterCasterVertex{v.position,v.u,v.v});
     head.materials=uint32_t(words.size());
     if(atlas){
         for(size_t i=0;i<scene.materials.size();++i){
@@ -60,6 +73,7 @@ Arena packRasterCasters(const Location& here,const NorthlightGI::WorldScene& sce
     }
     head.faceCount=uint32_t(triangles);head.version=4;
     std::memcpy(words.data(),&head,sizeof head);
+    if(!lists)result.sunPages=NorthlightShadowBounds::DirectionalPages::build(scene,nlvk::SunPageDraw::Limit);
     return result;
 }
 
