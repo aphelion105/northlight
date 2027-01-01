@@ -119,29 +119,6 @@ void skyFreeVisReadback(Device* dev, SkyVisReadback& slot) {
     slot = {};
 }
 
-// Re-classifies a tracked SkyImage after either target mip uploads. The caller holds `objects` on objectLock; the match
-// against the sun and moon art decodes the texture, so it runs without the lock.
-void skyReclassify(Device* dev, VkImage image, std::unique_lock<std::mutex>& objects) {
-    auto& images = dev->skyTextures.images;
-    auto found = images.find(image);
-    if (found == images.end()) return;
-    skyEnsureAssetsLocked(dev);
-    const SkyTrackedImage img = found->second;
-    objects.unlock();
-    const auto c = nlvk::skytex::classifyUpload(
-        img.skyHash, img.skyFormat, img.skyWidth, img.skyHeight,
-        img.skyBytes ? img.skyBytes->data() : nullptr, img.skyBytes ? img.skyBytes->size() : 0,
-        &dev->skyTextures.sunMatch, &dev->skyTextures.moonMatch,
-        &dev->skyTextures.emissionCatalog,
-        img.emissionHash, img.emissionFormat, img.emissionWidth, img.emissionHeight, 0u);
-    objects.lock();
-    found = images.find(image);
-    // An upload of the other mip can finish first; its own call then classifies both.
-    if (found == images.end() || found->second.skyHash != img.skyHash || found->second.emissionHash != img.emissionHash) return;
-    found->second.tag = c.tag;
-    found->second.billboardIdx = c.billboardIndex;
-}
-
 } // namespace
 
 // CreateImage hook: records both target mip levels (skyMip <= 128 and emissionMip <= 32).
@@ -184,40 +161,47 @@ void skyUpload(Device* dev, VkBuffer source, VkImage image, uint32_t count, cons
     if (!skyFamilyOn() && !lightsFamilyOn() && !stockMaterialsStartup) return;
     std::unique_lock<std::mutex> objects(objectLock);
     auto& images = dev->skyTextures.images;
-    bool updated = false;
     for (uint32_t i = 0; i < count; ++i) {
         const auto& r = regions[i];
-        // An unreadable or partial replacement revokes the previous emitter identity.
-        auto prior=images.find(image);
-        if (prior==images.end()) return;
-        if (prior->second.canopy && (!r.imageSubresource.mipLevel || int(r.imageSubresource.mipLevel)==prior->second.skyLevel)) {
-            prior->second.canopy=false;
+        auto found=images.find(image);
+        if (found==images.end()) return;
+        auto& img=found->second;
+        const int mip=int(r.imageSubresource.mipLevel);
+        if (img.canopy && (!mip || mip==img.skyLevel)) {
+            img.canopy=false;
             dev->skyTextures.canopySet=VK_NULL_HANDLE;
         }
-        if (int(r.imageSubresource.mipLevel)==prior->second.emissionLevel) {
-            prior->second.questArt=false;
-            prior->second.emissionHash=0;
-            prior->second.emissionFormat=0;
-            updated=true;
-        }
-        if (r.imageSubresource.baseArrayLayer || r.imageOffset.x || r.imageOffset.y || r.imageOffset.z ||
-            r.imageExtent.depth != 1)
-            continue;
-        auto found = images.find(image);
-        if (found == images.end()) return;
-        const auto& img = found->second;
-        const int mip = int(r.imageSubresource.mipLevel);
-        const uint32_t width = r.imageExtent.width, height = r.imageExtent.height;
-        const bool sky = mip == img.skyLevel && width == img.skyWidth && height == img.skyHeight;
-        const bool emission = mip == img.emissionLevel && width == img.emissionWidth && height == img.emissionHeight;
+        const bool sky=mip==img.skyLevel, emission=mip==img.emissionLevel;
         if (!sky && !emission) continue;
+        const uint64_t serial=++dev->skyTextures.uploadSerial;
+        if (sky) {
+            img.beginSky(serial);
+            img.skyHash=0;
+            img.skyFormat=0;
+            dev->skyTextures.starSet=VK_NULL_HANDLE;
+        }
+        if (emission) {
+            img.beginEmission(serial);
+            img.questArt=false;
+            img.emissionHash=0;
+            img.emissionFormat=0;
+        }
+        const uint32_t width=r.imageExtent.width, height=r.imageExtent.height;
+        if (r.imageSubresource.baseArrayLayer || r.imageOffset.x || r.imageOffset.y || r.imageOffset.z ||
+            r.imageExtent.depth!=1 || width!=(sky?img.skyWidth:img.emissionWidth) ||
+            height!=(sky?img.skyHeight:img.emissionHeight)) continue;
         const unsigned code = img.code;
         const bool bgra = img.bgra;
         const size_t need = nlvk::weathertex::levelBytes(code, width, height, r.bufferRowLength);
         const size_t pitch = nlvk::weathertex::rowPitch(code, r.bufferRowLength);
         NorthlightTextureIdentity::Identity id;
         bool leaf=false;
-        std::shared_ptr<const std::vector<uint8_t>> packed;
+        // Assets are immutable once loaded. Resolve both identities while
+        // readUpload owns the bytes and has temporarily released objectLock.
+        skyEnsureAssetsLocked(dev);
+        const auto& assets=dev->skyTextures;
+        nlvk::skytex::Classification primary;
+        auto fallback=nlvk::skytex::Tag::None;
         const bool read = readUpload(objects, dev, source, r.bufferOffset, need, [&](const unsigned char* bytes) {
             id = NorthlightTextureIdentity::identify(bytes, need, code, width, height, bgra, pitch);
             if(stockMaterialsStartup&&sky&&id.format){
@@ -227,21 +211,25 @@ void skyUpload(Device* dev, VkBuffer source, VkImage image, uint32_t count, cons
                 const auto raw=code==NorthlightTextureIdentity::A8R8G8B8&&!bgra?id.rgba:id.hash;
                 leaf=NorthlightTreeCanopy::matches(id.format,width,height,bytes,rows,pitch?pitch:need/rows,raw);
             }
-            // Keep packed bytes only for small textures that could match .fcm sun/moon references.
-            if (sky && id.format && need <= 128u * 128u * 4u && r.bufferRowLength == 0)
-                packed = std::make_shared<const std::vector<uint8_t>>(bytes, bytes + need);
+            if (sky && id.format) {
+                const bool packed=!r.bufferRowLength && need<=128u*128u*4u;
+                primary=nlvk::skytex::classifyUpload(id.hash,id.format,width,height,
+                    packed?bytes:nullptr,need,&assets.sunMatch,&assets.moonMatch);
+            }
+            if (emission && id.format)
+                fallback=nlvk::skytex::classifyUpload(0,0,0,0,nullptr,0,nullptr,nullptr,
+                    &assets.emissionCatalog,id.hash,id.format,width,height).tag;
         });
         if (!read || !id.format) continue;
         found = images.find(image);
         if (found == images.end()) return;
-        if (sky) {
+        if (sky && found->second.finishSky(serial,primary)) {
             dev->skyTextures.starSet = VK_NULL_HANDLE;
             if(leaf){found->second.canopy=true;dev->skyTextures.canopySet=VK_NULL_HANDLE;}
             found->second.skyHash = id.hash;
             found->second.skyFormat = id.format;
-            found->second.skyBytes = std::move(packed);
         }
-        if (emission) {
+        if (emission && found->second.finishEmission(serial,fallback)) {
             if(stockMaterialsStartup&&id.hash){
                 for(const auto& proof:NorthlightQuestMarker::proofs)if(NorthlightQuestMarker::texture(proof,id)){
                     found->second.questArt=true;
@@ -252,9 +240,7 @@ void skyUpload(Device* dev, VkBuffer source, VkImage image, uint32_t count, cons
             found->second.emissionHash = id.hash;
             found->second.emissionFormat = id.format;
         }
-        updated = true;
     }
-    if (updated) skyReclassify(dev, image, objects);
 }
 
 // CreateGraphicsPipelines hook: records blend/writeMask/topology and builds skyLayers replay variants
@@ -474,7 +460,7 @@ SkyDrawAction skyDrawAction(Device* dev, VkCommandBuffer cb, VkPipeline effect, 
         auto role = NorthlightSkyComposition::Role::Unknown;
         if (img.billboardIdx < 0 && img.skyHash && img.skyFormat && prims > 0)
             role = NorthlightSkyComposition::materialRole(img.skyHash, img.skyFormat, img.skyWidth, img.skyHeight, prims);
-        const bool tagged = role != NorthlightSkyComposition::Role::Unknown || img.tag != nlvk::skytex::Tag::None;
+        const bool tagged = role != NorthlightSkyComposition::Role::Unknown || img.tag() != nlvk::skytex::Tag::None;
         if (pick.offer(img.billboardIdx >= 0, tagged)) {
             billboardIdx = img.billboardIdx;
             catalogRole = role;
@@ -489,7 +475,7 @@ SkyDrawAction skyDrawAction(Device* dev, VkCommandBuffer cb, VkPipeline effect, 
         recordHit(dev, placed, b.sets, firstInstance, inspect);
 
     // 1. Sky-band additive lightning flash capture (capped at 4 draws/frame).
-    if (hitImg && hitImg->tag == nlvk::skytex::Tag::SkyLightning &&
+    if (hitImg && hitImg->tag() == nlvk::skytex::Tag::SkyLightning &&
         pipe.blendEnable && pipe.colorBlendOp == VK_BLEND_OP_ADD &&
         pipe.dstColor == VK_BLEND_FACTOR_ONE && pipe.replayable && pipe.dynamicViewportScissor) {
         return l->skyFlashDraws < 4u ? SkyDrawAction::RecordFlash : SkyDrawAction::None;
@@ -499,10 +485,10 @@ SkyDrawAction skyDrawAction(Device* dev, VkCommandBuffer cb, VkPipeline effect, 
     using Role = NorthlightSkyComposition::Role;
     Role role = catalogRole;
     if (role == Role::Unknown && hitImg) {
-        if (hitImg->tag == nlvk::skytex::Tag::SkyNative) role = Role::Native;
-        else if (hitImg->tag == nlvk::skytex::Tag::SkyBackground) role = Role::Background;
-        else if (hitImg->tag == nlvk::skytex::Tag::SkyForeground) role = Role::Foreground;
-        else if (hitImg->tag == nlvk::skytex::Tag::ClockGlare) role = Role::Celestial;
+        if (hitImg->tag() == nlvk::skytex::Tag::SkyNative) role = Role::Native;
+        else if (hitImg->tag() == nlvk::skytex::Tag::SkyBackground) role = Role::Background;
+        else if (hitImg->tag() == nlvk::skytex::Tag::SkyForeground) role = Role::Foreground;
+        else if (hitImg->tag() == nlvk::skytex::Tag::ClockGlare) role = Role::Celestial;
     }
     // A later pass cannot restore a discarded draw. Keep the art and prevent a
     // second disc, glare or opaque dome from being composited over it.

@@ -585,7 +585,7 @@ struct HostState {
 };
 
 // Sky-band texture tracking, skyLayers replay variants, and async nativeSkyVisibility readback (sky_textures.inl).
-struct SkyTrackedImage {
+struct SkyTrackedImage : nlvk::skytex::UploadTags {
     unsigned code=0;
     bool bgra=true;
     bool canopy=false,questArt=false;
@@ -593,9 +593,6 @@ struct SkyTrackedImage {
     uint32_t skyWidth=0,skyHeight=0,emissionWidth=0,emissionHeight=0;
     uint64_t skyHash=0,emissionHash=0;
     unsigned skyFormat=0,emissionFormat=0;
-    std::shared_ptr<const std::vector<uint8_t>> skyBytes;
-    nlvk::skytex::Tag tag=nlvk::skytex::Tag::None;
-    int billboardIdx=-1;
 };
 struct SkyPipelineInfo {
     bool blendEnable=false;
@@ -635,6 +632,7 @@ struct LiquidTexturesState {
     std::atomic<unsigned> fel{0};
 };
 struct SkyTexturesState {
+    uint64_t uploadSerial=0; // objectLock, unique across image handle reuse
     bool assetsLoaded=false;
     std::vector<NorthlightCelestialDisc::MatchMip> sunMatch,moonMatch;
     NorthlightEmission::Catalog emissionCatalog;

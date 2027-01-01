@@ -104,7 +104,40 @@ static void checkCanopyUploads(){
     assert(Tree::matches(id.format,32,16,pixels.data(),16,pitch,id.rgba));
     assert(!Tree::matches(id.format,32,16,pixels.data(),16,pitch,id.hash));
 }
+static void checkDiscViews() {
+    using namespace NorthlightCelestialDisc;
+    std::uint32_t seed=841;
+    for (unsigned format:{21u,22u,0x31545844u,0x33545844u,0x35545844u}) {
+        NorthlightActorTexture::Format fmt;
+        assert(matchFormat(format,fmt));
+        for (unsigned w:{1u,3u,4u,13u,32u,127u,128u}) {
+            const unsigned h=1+w*13%128;
+            const auto rows=NorthlightActorTexture::rowCount(h,fmt);
+            const auto tight=NorthlightActorTexture::rowBytes(w,fmt),pitch=tight+11;
+            MatchMip source{w,h,format,Bytes(rows*tight),{}};
+            for (auto& b:source.bytes) b=std::uint8_t((seed=1664525u*seed+1013904223u)>>24);
+            assert(decodeMip(source));
+            Bytes data((rows-1)*pitch+tight,0xaa);
+            for (unsigned i=0;i<rows;++i) std::memcpy(data.data()+i*pitch,source.bytes.data()+i*tight,tight);
+            MatchView view{w,h,format,data.data(),data.size(),pitch};
+            assert(matches(view,{source}));
+            MatchMip pixels{w,h,21,{},source.rgba};
+            assert(matches(view,{pixels}));
+            pixels.rgba.back()^=1;
+            assert(!matches(view,{pixels}));
+            --view.size;
+            assert(!matches(view,{source}));
+            ++view.size;
+            view.pitch=tight-1;
+            assert(!matches(view,{source}));
+            MatchView rgba{w,h,21,source.rgba.data(),source.rgba.size(),w*4,true};
+            assert(matches(rgba,{source}));
+            assert(!matches(rgba,{pixels}));
+        }
+    }
+}
 int main() {
+    checkDiscViews();
     checkCanopyUploads();
     sky_identity::checkViews();
     sky_identity::checkPredicatedReads();

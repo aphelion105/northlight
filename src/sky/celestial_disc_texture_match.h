@@ -4,13 +4,22 @@
 #include <fstream>
 namespace NorthlightCelestialDisc {
 struct MatchMip {unsigned width=0,height=0,format=0;std::vector<std::uint8_t> bytes,rgba;};
+inline bool matchFormat(unsigned format,NorthlightActorTexture::Format& fmt){
+    using F=NorthlightActorTexture::Format;
+    switch(format){
+    case 21:fmt=F::BGRA8;break;
+    case 22:fmt=F::BGRX8;break;
+    case 0x31545844:fmt=F::BC1;break;
+    case 0x33545844:fmt=F::BC2;break;
+    case 0x35545844:fmt=F::BC3;break;
+    default:return false;
+    }
+    return true;
+}
 inline bool decodeMip(MatchMip& mip){
-    using F=NorthlightActorTexture::Format;F fmt;unsigned pitch=0;
-    switch(mip.format){case 21:fmt=F::BGRA8;pitch=mip.width*4;break;case 22:fmt=F::BGRX8;pitch=mip.width*4;break;
-    case 0x31545844:fmt=F::BC1;pitch=((mip.width+3)/4)*8;break;
-    case 0x33545844:fmt=F::BC2;pitch=((mip.width+3)/4)*16;break;
-    case 0x35545844:fmt=F::BC3;pitch=((mip.width+3)/4)*16;break;default:return false;}
-    return NorthlightActorTexture::decode(mip.bytes.data(),mip.bytes.size(),mip.width,mip.height,pitch,fmt,mip.rgba);
+    NorthlightActorTexture::Format fmt;
+    return matchFormat(mip.format,fmt)&&NorthlightActorTexture::decode(mip.bytes.data(),mip.bytes.size(),mip.width,mip.height,
+        NorthlightActorTexture::rowBytes(mip.width,fmt),fmt,mip.rgba);
 }
 inline bool loadMatch(const std::string& path,std::vector<MatchMip>& out){
     std::ifstream f(NorthlightFiles::pathFromUtf8(path),std::ios::binary|std::ios::ate);if(!f||f.tellg()>200000)return false;f.seekg(0);
@@ -25,12 +34,69 @@ inline bool loadMatch(const std::string& path,std::vector<MatchMip>& out){
     }
     if(f.peek()!=std::char_traits<char>::eof())return false;out=std::move(candidate);return true;
 }
-inline bool matches(MatchMip& candidate,const std::vector<MatchMip>& reference){
-    for(const auto& r:reference)if(candidate.width==r.width&&candidate.height==r.height){
-        if(candidate.format==r.format&&candidate.bytes==r.bytes)return true;
-        if(candidate.rgba.empty()&&!decodeMip(candidate))return false;
-        if(candidate.rgba==r.rgba)return true;
+// Borrowed for the duration of a mapped read or upload callback. Neither
+// the view nor the candidate's decoded pixels survive the comparison.
+struct MatchView {
+    unsigned width,height,format;
+    const std::uint8_t* bytes;
+    std::size_t size,pitch=0;
+    bool rgbaOrder=false;
+};
+template<NorthlightActorTexture::Format F>
+inline bool sameBlocks(const MatchView& view,const std::uint8_t* rgba){
+    constexpr unsigned stride=F==NorthlightActorTexture::Format::BC1?8:16;
+    for(unsigned y=0;y<view.height;y+=4)for(unsigned x=0;x<view.width;x+=4){
+        const auto* block=view.bytes+(y/4)*view.pitch+(x/4)*stride;
+        bool same=true;
+        NorthlightActorTexture::decodeCompressed<F>(block,std::min(4u,view.width-x),std::min(4u,view.height-y),
+            view.pitch,[&](unsigned dx,unsigned dy,const auto& value){
+                if(std::memcmp(rgba+4*((y+dy)*view.width+x+dx),value.data(),4))same=false;
+            });
+        if(!same)return false;
+    }
+    return true;
+}
+inline bool samePixels(const MatchView& view,const std::uint8_t* other,bool swap,bool opaque){
+    for(unsigned y=0;y<view.height;++y){
+        const auto* row=view.bytes+y*view.pitch;
+        for(unsigned x=0;x<view.width;++x,row+=4,other+=4){
+            if(row[swap?2:0]!=other[0]||row[1]!=other[1]||row[swap?0:2]!=other[2]||
+               (opaque?255:row[3])!=other[3])return false;
+        }
+    }
+    return true;
+}
+inline bool matches(MatchView view,const std::vector<MatchMip>& reference){
+    using F=NorthlightActorTexture::Format;
+    F fmt;
+    if(!view.bytes||!view.width||!view.height||view.width>128||view.height>128||!matchFormat(view.format,fmt))return false;
+    const auto packed=NorthlightActorTexture::rowBytes(view.width,fmt);
+    const auto rows=NorthlightActorTexture::rowCount(view.height,fmt);
+    if(!view.pitch)view.pitch=packed;
+    if(view.pitch<packed||view.size<packed||rows-1>(view.size-packed)/view.pitch)return false;
+    if(view.rgbaOrder&&fmt!=F::BGRA8)return false;
+    for(const auto& r:reference)if(view.width==r.width&&view.height==r.height){
+        if(view.format==r.format&&r.bytes.size()==rows*packed){
+            if(view.rgbaOrder){
+                if(samePixels(view,r.bytes.data(),true,false))return true;
+            }else{
+                unsigned y=0;
+                while(y<rows&&!std::memcmp(view.bytes+y*view.pitch,r.bytes.data()+y*packed,packed))++y;
+                if(y==rows)return true;
+            }
+        }
+        // Different block encodings can produce identical pixels. Decode
+        // only as far as the first differing block and verify every hit.
+        if(r.rgba.size()!=view.width*view.height*4)continue;
+        const auto* pixels=r.rgba.data();
+        if(fmt==F::BC1?sameBlocks<F::BC1>(view,pixels):
+           fmt==F::BC2?sameBlocks<F::BC2>(view,pixels):
+           fmt==F::BC3?sameBlocks<F::BC3>(view,pixels):
+           samePixels(view,pixels,!view.rgbaOrder,fmt==F::BGRX8))return true;
     }
     return false;
+}
+inline bool matches(const MatchMip& mip,const std::vector<MatchMip>& reference){
+    return matches(MatchView{mip.width,mip.height,mip.format,mip.bytes.data(),mip.bytes.size()},reference);
 }
 } // namespace NorthlightCelestialDisc
