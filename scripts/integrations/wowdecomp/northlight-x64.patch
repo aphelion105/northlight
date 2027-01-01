@@ -11113,10 +11113,10 @@ index c2e877f..bea9fca 100644
      g_theGxDevicePtr->XformSetProjection(projection);
      g_theGxDevicePtr->XformSetView(view);
 diff --git a/WoW/Source/WorldClient/CMakeLists.txt b/WoW/Source/WorldClient/CMakeLists.txt
-index e92fb9f..6ef710f 100644
+index e92fb9f..50ad104 100644
 --- a/WoW/Source/WorldClient/CMakeLists.txt
 +++ b/WoW/Source/WorldClient/CMakeLists.txt
-@@ -13,3 +13,198 @@ target_link_libraries(WorldClient
+@@ -13,3 +13,205 @@ target_link_libraries(WorldClient
      PRIVATE
          Extension
  )
@@ -11175,7 +11175,7 @@ index e92fb9f..6ef710f 100644
 +    set(NORTHLIGHT_BUILD_EFFECTS "${NORTHLIGHT_SOURCE_DIR}/scripts/integrations/wowdecomp/build_vulkan_effects.py")
 +    set(NORTHLIGHT_EFFECTS_INC "${CMAKE_CURRENT_BINARY_DIR}/NorthlightVulkanShaders.inc")
 +    file(GLOB NORTHLIGHT_EFFECT_INPUTS CONFIGURE_DEPENDS
-+        "${NORTHLIGHT_BYTECODE}/AO.bin" "${NORTHLIGHT_BYTECODE}/AOBlurNoWater.bin"
++        "${NORTHLIGHT_BYTECODE}/AO.bin" "${NORTHLIGHT_BYTECODE}/AOOnly.bin" "${NORTHLIGHT_BYTECODE}/AOBlurNoWater.bin"
 +        "${NORTHLIGHT_BYTECODE}/AOActorPrepare.bin" "${NORTHLIGHT_BYTECODE}/HBAOActorOnly.bin"
 +        "${NORTHLIGHT_BYTECODE}/GTAOActorOnly.bin"
 +        "${NORTHLIGHT_BYTECODE}/HDAOOnly*.bin" "${NORTHLIGHT_BYTECODE}/HBAOPlusOnly*.bin"
@@ -11213,6 +11213,7 @@ index e92fb9f..6ef710f 100644
 +            "${NORTHLIGHT_SOURCE_DIR}/shaders/celestial-disc-shader-build.json"
 +            "${NORTHLIGHT_SOURCE_DIR}/scripts/integrations/wowdecomp/shaders/HdrContactComposite.glsl"
 +            "${NORTHLIGHT_SOURCE_DIR}/scripts/integrations/wowdecomp/shaders/HdrLegacyEmission.frag"
++            "${NORTHLIGHT_SOURCE_DIR}/scripts/integrations/wowdecomp/shaders/HdrLegacyOpaque.frag"
 +            "${NORTHLIGHT_SOURCE_DIR}/scripts/integrations/wowdecomp/shaders/HdrInterfaceTransmission.frag"
 +            "${NORTHLIGHT_SOURCE_DIR}/scripts/integrations/wowdecomp/shaders/HdrInterfaceComposite.frag" "${NORTHLIGHT_SOURCE_DIR}/shaders/hdr_interface_transfer.glsl" "${NORTHLIGHT_SOURCE_DIR}/scripts/integrations/wowdecomp/shaders/HdrLegacyTranslucency.frag"
 +            "${NORTHLIGHT_SOURCE_DIR}/scripts/integrations/wowdecomp/shaders/RegionalAppearance.frag"
@@ -11237,6 +11238,7 @@ index e92fb9f..6ef710f 100644
 +            "${NORTHLIGHT_SOURCE_DIR}/scripts/integrations/wowdecomp/shaders/NameMaskDebug.frag"
 +            "${NORTHLIGHT_SOURCE_DIR}/scripts/integrations/wowdecomp/shaders/ProbeIrradiance.frag"
 +            "${NORTHLIGHT_SOURCE_DIR}/scripts/integrations/wowdecomp/shaders/ProbeIrradianceBasis.glsl"
++            "${NORTHLIGHT_SOURCE_DIR}/scripts/integrations/wowdecomp/shaders/ProbeLightingCoefficients.glsl"
 +            "${NORTHLIGHT_SOURCE_DIR}/scripts/integrations/wowdecomp/shaders/ProbeComposite.frag"
 +            "${NORTHLIGHT_SOURCE_DIR}/scripts/integrations/wowdecomp/shaders/OpaqueSurface.glsl"
 +            "${NORTHLIGHT_SOURCE_DIR}/scripts/integrations/wowdecomp/shaders/SurfaceWeather.glsl"
@@ -11260,9 +11262,14 @@ index e92fb9f..6ef710f 100644
 +            "${NORTHLIGHT_TIDEGLASS_SHADER_DIR}/generated/ps_underwater.h"
 +            "${NORTHLIGHT_TIDEGLASS_SHADER_DIR}/generated/ps_underwater_shared.h"
 +            "${NORTHLIGHT_TIDEGLASS_SHADER_DIR}/generated/ps_underwater_foam.h"
++            "${NORTHLIGHT_TIDEGLASS_SHADER_DIR}/generated/ps_underwater_scene.h"
 +            "${NORTHLIGHT_TIDEGLASS_SHADER_DIR}/generated/ps_underwater_scenery.h"
 +            "${NORTHLIGHT_TIDEGLASS_SHADER_DIR}/generated/ps_water.h"
 +            "${NORTHLIGHT_TIDEGLASS_SHADER_DIR}/generated/ps_surface_detail.h"
++            "${NORTHLIGHT_TIDEGLASS_SHADER_DIR}/generated/ps_puddle.h"
++            "${NORTHLIGHT_TIDEGLASS_SHADER_DIR}/generated/ps_fxaa.h"
++            "${NORTHLIGHT_TIDEGLASS_SHADER_DIR}/generated/ps_fill_pull.h"
++            "${NORTHLIGHT_TIDEGLASS_SHADER_DIR}/generated/ps_fill_push.h"
 +            "${NORTHLIGHT_TIDEGLASS_SHADER_DIR}/generated/ps_reflection_scenery.h"
 +            "${NORTHLIGHT_TIDEGLASS_SHADER_DIR}/generated/ps_slime_reflection.h"
 +            "${NORTHLIGHT_SOURCE_DIR}/scripts/integrations/wowdecomp/shaders/TideglassMirrorPlane.frag"
