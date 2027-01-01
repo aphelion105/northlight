@@ -3,7 +3,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
-#if defined(__i386__) && defined(__SSE2__)
+#if defined(__SSE2__) || defined(_M_X64)
 #include <xmmintrin.h>
 #endif
 #include "weather_lens_clock.h"
@@ -301,15 +301,21 @@ struct State {
         if(f.kind==Part::WaterHead)f.receiver=liquid&&headHit?receiver:Capacity;
         return true;
     }
-    void merge(bool rivulets=true){
+    template<bool Grouped=true> void merge(bool rivulets=true){
         if(count<2){if(count)drops[0].primeVisual();return;}
         // Pairwise work is bounded by the 192-bead limit.
         std::array<float,Capacity> radii,tails,bends,axisX,axisY;
         auto measure=[&](unsigned i){const auto& p=drops[i];radii[i]=p.radius();
             if(!rivulets){tails[i]=0;return;}
+            // Inactive beads cannot collect. Pure ice and a water bead
+            // without a channel have no trail, even when moving.
+            if(p.dryAge>=0||p.age<Drop::impactPeak||p.water==0||(p.snow==0&&p.runLength==0)){
+                tails[i]=axisX[i]=axisY[i]=bends[i]=0;
+                return;
+            }
             const float speed=std::sqrt(p.vx*p.vx+p.vy*p.vy);tails[i]=p.tailForSpeed(speed);bends[i]=p.bend(tails[i]);
             axisX[i]=speed>1e-6f?p.vx/speed:0;axisY[i]=speed>1e-6f?p.vy/speed:1;};
-#if defined(__i386__) && defined(__SSE2__)
+#if defined(__SSE2__) || defined(_M_X64)
         // A swept head can hit anywhere between the last two positions.
         // Include the complete channel, its bend and the bead radius in
         // both axial and lateral directions, even for a diagonal tail.
@@ -334,8 +340,8 @@ struct State {
 #endif
         for(unsigned i=0;i<count;++i){
             drops[i].primeVisual();measure(i);
-#if defined(__i386__) && defined(__SSE2__)
-            bounds(i);
+#if defined(__SSE2__) || defined(_M_X64)
+            if constexpr(Grouped)bounds(i);
 #endif
         }
         auto inTrail=[&](unsigned head,unsigned bead){
@@ -352,14 +358,23 @@ struct State {
             return std::abs(cross-bends[head]*(wave-a.channel(start)))<width+radii[bead];
         };
         for(unsigned i=0;i<count;++i)for(unsigned j=i+1;j<count;){
-#if defined(__i386__) && defined(__SSE2__)
-            // Skip disjoint groups without changing the order of contacts.
-            while(j+4<=count&&!overlaps(i,j))j+=4;
-            if(j==count)break;
+            if(drops[i].dryAge>=0||drops[i].age<Drop::impactPeak)break;
+#if defined(__SSE2__) || defined(_M_X64)
+            if constexpr(Grouped){
+                // Skip only the disjoint prefix. A merge can change both
+                // boxes and swap the last drop into j before the next test.
+                static constexpr unsigned char first[]={4,0,1,0,2,0,1,0,3,0,1,0,2,0,1,0};
+                while(j+4<=count){
+                    const auto mask=overlaps(i,j);
+                    if(mask){j+=first[mask];break;}
+                    j+=4;
+                }
+                if(j==count)break;
+            }
 #endif
             auto& a=drops[i];auto& b=drops[j];
             // Do not swallow a fresh impact before its contact patch opens.
-            if(a.dryAge>=0||b.dryAge>=0||a.age<Drop::impactPeak||b.age<Drop::impactPeak){++j;continue;}
+            if(b.dryAge>=0||b.age<Drop::impactPeak){++j;continue;}
             const float dx=a.previousX-b.previousX,dy=a.previousY-b.previousY,r=radii[i]+radii[j];
             const float vx=a.x-b.x-dx,vy=a.y-b.y-dy;
             const float endX=dx+vx,endY=dy+vy;
@@ -430,9 +445,11 @@ struct State {
             measure(i);
             moveReceiver(j,i);removeDrop(j);radii[j]=radii[count];tails[j]=tails[count];
             if(rivulets){bends[j]=bends[count];axisX[j]=axisX[count];axisY[j]=axisY[count];}++merges;
-#if defined(__i386__) && defined(__SSE2__)
-            bounds(i);
-            if(j<count)bounds(j);
+#if defined(__SSE2__) || defined(_M_X64)
+            if constexpr(Grouped){
+                bounds(i);
+                if(j<count)bounds(j);
+            }
 #endif
         }
     }
@@ -506,7 +523,7 @@ struct State {
             const float waterSpeed=mobile*(.065f+std::min(.19f,midRadius*8.f))*(.8f+.4f*p.seed);
             const float looseIce=fraction*std::clamp(1.45f-2.25f*p.seed,0.f,1.f);
             const float drift=.025f*looseIce+waterSpeed*(1-fraction);
-            const float gust=1+.22f*std::sin(float(before+motion*.5f)*.47f+p.seed*2);
+            const float gust=drift==0?1.f:1+.22f*std::sin(float(before+motion*.5f)*.47f+p.seed*2);
             float dx=forces.x,dy=forces.y;
             if(fraction<1.f){
                 forces.rainAt(p.x,p.y,aspect,dx,dy);
@@ -520,7 +537,7 @@ struct State {
             const float response=speedGain>0?slip/speedGain:0.f;
             const float target=drift*dy*gust+response*cameraY;
             const float targetX=drift*dx*gust+response*cameraX
-                +std::sin(float(clock.elapsed)*1.3f+p.seed*19.f)*.009f*looseIce;
+                +(looseIce==0?0.f:std::sin(float(clock.elapsed)*1.3f+p.seed*19.f)*.009f*looseIce);
             const float oldVx=p.vx,oldVy=p.vy;
             p.previousX=p.x;p.previousY=p.y;
             const bool joined=p.joins>0 && fraction==0;

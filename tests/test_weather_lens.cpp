@@ -4,6 +4,7 @@
 #include <cassert>
 #include <chrono>
 #include <cstdio>
+#include <cstring>
 
 using namespace NorthlightWeatherLens;
 static Drop drop(float x,float y,bool snow=false){Drop p;p.x=p.previousX=x;p.y=p.previousY=y;(snow?p.snow:p.water)=.0001f;p.age=1;p.life=100;p.seed=.1234f;return p;}
@@ -236,6 +237,43 @@ static void groupedContacts(){
     }
 }
 
+// Compare the exact merger order, including last-bead swaps and channels
+// left by receding snow. Both D3D quads and Vulkan rows come from Particle.
+static void checkContactOrder(){
+    unsigned merges=0;
+    for(unsigned trial=0;trial<512;++trial){
+        State s;
+        s.random^=trial*33941u;
+        s.aspect=trial%3==0?.45f:trial%3==1?1.7778f:3.5f;
+        const unsigned n=trial%7==0?Capacity:2+trial%(Capacity-1);
+        for(unsigned i=0;i<n;++i){
+            s.spawn(s.noise()<.27f,true,{},1);
+            auto& p=s.drops[i];
+            p.vx=.8f*(s.noise()-.5f);p.vy=.8f*(s.noise()-.5f);
+            const float dt=.15f*s.noise();
+            p.previousX=p.x-p.vx*dt;p.previousY=p.y-p.vy*dt;
+            if(i%11==1)p.age=.001f;
+            if(i%19==2&&p.runLength>0)p.dryAge=.05f;
+            if(i%13==3&&p.snow>0){p.water=p.snow*.5f;p.snow-=p.water;p.joins=2;}
+        }
+        State reference=s;
+        for(bool trails:{true,false,true}){
+            s.merge(trails);reference.merge<false>(trails);
+            assert(s.count==reference.count&&s.merges==reference.merges&&s.fadeCount==reference.fadeCount);
+            assert(!std::memcmp(s.drops.data(),reference.drops.data(),s.count*sizeof(Drop)));
+            std::array<Particle,VisibleCapacity> expected{};
+            unsigned count=0,read=0;
+            reference.particles(trails,[&](const Particle& p){assert(count<expected.size());expected[count++]=p;});
+            s.particles(trails,[&](const Particle& p){
+                assert(read<count&&!std::memcmp(&p,&expected[read],sizeof p));++read;
+            });
+            assert(read==count);
+        }
+        merges+=s.merges;
+    }
+    assert(merges>1000);
+}
+
 static void stormTransitions(){
     // The lens pass does not run during a dry interval. A later storm must
     // start with its own precipitation, including the first visible frame.
@@ -261,6 +299,7 @@ static void stormTransitions(){
 int main(){
     stormTransitions();
     groupedContacts();
+    checkContactOrder();
     wetRunoff();
     cameraResponse();
     rainImpacts();
