@@ -121,8 +121,12 @@ def run_actor(exe,backend,settings,case,mode,out,character_source,allow_running_
     for name in ('character.bin','character-vs.bin','character.json'):
         if (out/name).resolve()!=(character_source/name).resolve():shutil.copyfile(character_source/name,out/name)
     command=[str(exe),str(backend),str(settings)+os.sep,str(case.resolve()),mode,str(out)]
-    result=subprocess.run(command,capture_output=True,text=True,cwd=out,timeout=180,
-        env={**os.environ,'DXVK_LOG_PATH':str(out),'DISABLE_VULKAN_OBS_CAPTURE':'1'})
+    env={**os.environ,'DXVK_LOG_PATH':str(out),'DISABLE_VULKAN_OBS_CAPTURE':'1'}
+    if (case/'native-lamp.bin').is_file():
+        # Compare presets with the same caster bounds. A time slice can expire
+        # on the first cold replay and leave the lamp shell in only that cube.
+        env.update(NORTHLIGHT_FRAME_PARITY_CLOCK='60',NORTHLIGHT_FRAME_PARITY_SHADOW_BOUNDS='1')
+    result=subprocess.run(command,capture_output=True,text=True,cwd=out,timeout=180,env=env)
     (out/'gpu.log').write_text(result.stdout+result.stderr);print(result.stdout+result.stderr,flush=True);assert result.returncode==0
     return {'backend':str(backend),'backend_sha256':hashlib.sha256(backend.read_bytes()).hexdigest(),'case':str(case),'mode':mode,'exit_code':result.returncode,
         'soft_consumer_verified':'soft' in mode or 'floor' in mode,'sunlit':'day' in mode,'legacy_sun_gate':'legacy' in mode,

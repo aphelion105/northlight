@@ -2,9 +2,9 @@
 
 **2026-12-29 · Review plan 14 of 31** · [Scope, priorities and measurement protocol](northlight-performance-review-20261229.md)
 
-**[1 January 2027](northlight-performance-review-20261229.md#eighth-implementation-pass-on-rendering-and-streaming) · Unchanged.** The baseline includes the previous held-light culling and batching work. The new directional tests keep the point atlas as a control.
+**[1 January 2027](northlight-performance-review-20261229.md#eighth-implementation-pass-on-rendering-and-streaming) · Measured.** A Dalaran lamppost replay under load had no valid model bounds for two cube updates. The third update could check which triangles belonged to the lamp itself. Depth changed on five faces at the same light position and radius. The preset test now uses a fixed amount of work for native lamp bounds, requires valid bounds on every pass and compares all six faces exactly. The live renderer keeps its time budget.
 
-**Open.** Measure shadow age and time to the first correct cube during camera turns.
+**Open.** Measure time to the first correct cube during camera turns and check whether late model bounds cause visible self-shadowing in live play.
 
 Point and held-light shadow caches. Separate static scenery, dynamic actor merges and receiver subtraction from ordinary local lighting. Count freshness per cube face.
 

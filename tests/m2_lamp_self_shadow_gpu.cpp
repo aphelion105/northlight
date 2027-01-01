@@ -282,6 +282,7 @@ struct PointTerrainCoverageTest{
         NorthlightQuality::localShadowLimit(w.quality),w.visualTime(),&w.localScissorView,float(w.quality.pointShadowDistance));
     assert(picks[0].index==0&&picks[0].gain==1.f);
     const auto faces=cube(w,lights.sources[0],true);
+   assert(w.replays.size()==1&&w.replays.front()->pointBounds.valid);
     if(reference.empty())reference=faces;
     else assert(faces==reference);
   }
