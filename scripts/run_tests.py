@@ -7,6 +7,7 @@
     python3 scripts/run_tests.py --require client    # a missing client FAILs instead of SKIPping
     python3 scripts/run_tests.py --record 0.3.158    # reports go to renderer/records/validation-0.3.158
     python3 scripts/run_tests.py --agent             # compact output for AI agents (non-passing tests and summary)
+    python3 scripts/run_tests.py --cleanup           # delete transient test artifacts, keeping results, logs, and reusable caches
 
 Each test declares what it needs on one line near the top:
     # northlight-test: requires=client,cxx timing slow
@@ -51,6 +52,24 @@ known_fail = {}   # test name -> reason, from 'known-fail=<reason>'
 DISCOVERY = fp.TESTS / 'discovery.txt'
 SUITES = fp.TESTS / 'suites.json'
 KEEP_RUNS = 8
+RUN_ID_RE = re.compile(r'[0-9]{8}-[0-9]{6}-[0-9a-f]{8}')
+RUN_OUTCOME_NAMES = frozenset({'results.json', 'results.tsv', 'logs'})
+DIRECT_TEST_ARTIFACT_DIRS = (
+    'fog-optimization-proofs',
+    'frame-logging-batch',
+    'shared-scene-chunks',
+    'shared-scene-memory',
+    'shared-scene-tests',
+    'terrain-indices',
+    'terrain-retention-budget',
+    'terrain-rotation-cache',
+    'terrain-source-indices',
+    'tmp',
+)
+DIRECT_TEST_TEMP_PREFIXES = (
+    'atmospheric-fog-',
+    'forever-atmosphere-',
+)
 
 
 def suites():
@@ -383,7 +402,7 @@ def prune_test_runs(current):
     """Keep the newest completed automatic runs for this checkout, even with a shared output root."""
     completed = []
     for folder in current.parent.iterdir():
-        if not re.fullmatch(r'[0-9]{8}-[0-9]{6}-[0-9a-f]{8}', folder.name):
+        if not RUN_ID_RE.fullmatch(folder.name):
             continue
         report = folder / 'results.json'
         try:
@@ -397,6 +416,75 @@ def prune_test_runs(current):
     for _, folder in sorted(completed, reverse=True)[KEEP_RUNS:]:
         if folder != current:
             shutil.rmtree(folder, ignore_errors=True)
+
+
+def _path_size(path):
+    try:
+        if path.is_symlink():
+            return 0
+        if path.is_file():
+            return path.stat().st_size
+        if path.is_dir():
+            return sum(f.stat().st_size for f in path.rglob('*') if f.is_file() and not f.is_symlink())
+    except OSError:
+        return 0
+    return 0
+
+
+def _remove_path(path):
+    if path.is_symlink() or not path.exists():
+        return 0, False
+    size = _path_size(path)
+    if path.is_dir():
+        shutil.rmtree(path, ignore_errors=True)
+    else:
+        with contextlib.suppress(OSError):
+            path.unlink(missing_ok=True)
+    return (size, True) if not path.exists() else (0, False)
+
+
+def cleanup_test_artifacts():
+    """Remove transient test artifacts and incomplete runs without deleting results, logs, or reusable caches."""
+    removed = 0
+    freed = 0
+
+    def drop(path):
+        nonlocal removed, freed
+        size, ok = _remove_path(path)
+        if ok:
+            removed += 1
+            freed += size
+
+    out_dir = fp.out()
+    test_output = out_dir / 'test-output'
+    if test_output.is_dir() and not test_output.is_symlink():
+        for folder in list(test_output.iterdir()):
+            if folder.is_symlink() or not folder.is_dir():
+                continue
+            has_outcome = (folder / 'results.json').exists() or (folder / 'results.tsv').exists()
+            if has_outcome:
+                for child in list(folder.iterdir()):
+                    if child.name not in RUN_OUTCOME_NAMES:
+                        drop(child)
+            elif RUN_ID_RE.fullmatch(folder.name):
+                drop(folder)
+
+    fixture_cache = fp.fixture_cache_dir()
+    if fixture_cache is not None and fixture_cache.is_dir() and not fixture_cache.is_symlink():
+        for entry in list(fixture_cache.iterdir()):
+            if entry.is_dir() and not entry.is_symlink() and entry.name.startswith(('.tmp-', '.link-')):
+                drop(entry)
+
+    if out_dir.is_dir() and not out_dir.is_symlink():
+        for name in DIRECT_TEST_ARTIFACT_DIRS:
+            candidate = out_dir / name
+            if candidate.is_dir() and not candidate.is_symlink():
+                drop(candidate)
+        for entry in list(out_dir.iterdir()):
+            if entry.is_dir() and not entry.is_symlink() and entry.name.startswith(DIRECT_TEST_TEMP_PREFIXES):
+                drop(entry)
+
+    return removed, freed
 
 
 def main(argv=None):
@@ -427,7 +515,13 @@ def run_tests(argv, cleanup):
     ap.add_argument('--agent', action='store_true', help='compact output for AI agents: suppress progress noise, print only non-passing tests and summary')
     ap.add_argument('--heartbeat', action='store_true', help='show progress once a minute even in --agent mode')
     ap.add_argument('--update-discovery', action='store_true', help=f'rewrite {DISCOVERY.relative_to(fp.REPO)}')
+    ap.add_argument('--cleanup', action='store_true',
+                    help='delete transient test artifacts and incomplete runs, keeping results, logs, and reusable caches')
     args = ap.parse_args(argv)
+    if args.cleanup and (args.patterns or args.suite or args.include_experiments or args.list or args.strict
+                         or args.output or args.record or args.discard_passed or args.no_result_cache
+                         or args.verify_report or args.update_discovery):
+        ap.error('--cleanup is a separate maintenance operation.')
     if args.suite and args.patterns:
         ap.error('Choose a suite or test patterns, not both.')
     if args.verify_report and (args.include_experiments or args.suite or args.patterns or args.list or args.update_discovery or args.output or args.record or args.discard_passed):
@@ -442,6 +536,14 @@ def run_tests(argv, cleanup):
         ap.error('--jobs and --timeout must be positive.')
     if args.record and not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*', args.record):
         ap.error('--record must be a version name, not a path.')
+    if args.cleanup:
+        removed, freed = cleanup_test_artifacts()
+        if removed:
+            noun = 'item' if removed == 1 else 'items'
+            print(f'Cleaned up {removed} {noun} ({freed / (1024 * 1024):.1f} MiB); kept test results, logs, and reusable caches.')
+        else:
+            print('Nothing to clean up; kept test results, logs, and reusable caches.')
+        return 0
 
     quiet = bool(args.list or args.verify_report or args.update_discovery or args.agent)   # suppress setup step chatter
 

@@ -989,12 +989,17 @@ when the DLL is disabled, missing or incompatible. The verified vendored export 
 python3 scripts/affected_tests.py --run          # only the tests your change affects
 python3 scripts/run_tests.py test_replay_*       # by name pattern
 python3 scripts/run_tests.py --agent             # compact output for AI agents (non-passing tests and summary)
+python3 scripts/run_tests.py --cleanup           # delete transient test artifacts, keeping results, logs, and reusable caches
 python3 scripts/run_tests.py                     # full test inventory; inspect skips and requirements
 ```
 
 Reports go to `<NORTHLIGHT_OUT>/test-output/<run>/<test>/`. The runner keeps the last eight
 completed automatic runs per checkout. Use `--discard-passed` for routine checks to keep
-reports, logs and failure artifacts while clearing passing tests' fixtures. Use
+reports, logs and failure artifacts while clearing passing tests' fixtures. Use `--cleanup`
+as a standalone maintenance command to remove transient per-run fixtures/scratch files,
+incomplete automatic runs, orphaned fixture-cache scratch dirs and direct `out/` test-artifact
+folders while preserving `results.json`, `results.tsv`, `logs/`, `--record` archives and
+reusable caches. Use
 `--output <new-directory>` to keep a run outside automatic cleanup.
 `--record <version>` instead keeps that same structure under `renderer/records/validation-<version>/<run>/` (ignored by git; no test reads from it). The test
 tags (`requires=`, `slow`, `timing`, `manual`, `known-fail=`), the skip rules, `tests/discovery.txt`
@@ -1277,7 +1282,9 @@ Every supplied pattern must match; a typo cannot silently narrow coverage.
 Use `--output out/verification/<new-name>` to choose a run directory. Existing
 directories are refused, including empty ones, so previous evidence cannot be
 overwritten. `--update-discovery` updates the test inventory and exits without
-running tests. Add a new test to the appropriate named suite when it protects
+running tests. `--cleanup` deletes transient test artifacts and incomplete runs
+without removing results, logs, `--record` archives or reusable caches, and exits
+without running tests. Add a new test to the appropriate named suite when it protects
 that suite's contract.
 
 GPU and timing tests run serially after other tests. Independent external
