@@ -18,12 +18,12 @@ stub=stub[:first]+'#include <windows.h>\nconstexpr HRESULT D3D_OK=0,D3DERR_INVAL
 fixture,sources,count=shared_gpu_models(out)
 source=fp.TESTS/'test_canonical_gpu_scene.cpp';inputs={str(q):sha(q) for q in [Path(__file__),source,fp.TESTS/'test_shared_gpu_residency.cpp',headers/'scene_native_store.h']}
 env=fp.zig_env()
-for key,name in [('TEMP','temp'),('TMP','temp'),('ZIG_LOCAL_CACHE_DIR','zig-local'),('ZIG_GLOBAL_CACHE_DIR','zig-global')]:
+for key,name in [('TEMP','temp'),('TMP','temp'),('ZIG_LOCAL_CACHE_DIR','zig-local')]:
  (out/name).mkdir(exist_ok=True);env[key]=str(out/name)
 runs=[];optimized=None
 for label,flags in [('O2',['-O2']),('ASan-UBSan',['-O2','-g','-fsanitize=address,undefined','-fno-sanitize-recover=all'])]:
  exe=out/(label+'.exe');command=[str(fp.zig()),'c++','-target','x86-windows-gnu','-std=c++17','-UNDEBUG','-Wall','-Wextra','-Werror',*flags,'-I',str(out),'-I',str(headers),*fp.test_include_flags(),str(source),'-o',str(exe)]
- subprocess.run(command,env=env,check=True)
+ fp.build_fixture(command,env=env,timeout=300)
  result=subprocess.run([str(exe),str(fixture)],env=env,text=True,capture_output=True,timeout=180);(out/(label+'.log')).write_text(result.stdout+result.stderr)
  print(result.stdout+result.stderr,flush=True);result.check_returncode();assert 'CANONICAL_SCENE_EXACT_PASS overlap=100' in result.stdout
  runs.append({'label':label,'command':command,'output':result.stdout})

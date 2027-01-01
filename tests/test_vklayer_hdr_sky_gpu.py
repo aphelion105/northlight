@@ -68,28 +68,58 @@ aurora = programs('ribbon', 'f76d4dc0ce4be64a5d4a103b7e58ad11', '104f8e57582256f
                   'Diffuse_T1_T2:10', 'Combiners_Mod_Mod2x:0',
                   'ecc21f1d303ef38abd000d946466699d92e56bc9fd045e50a4cf84452c61fd8f',
                   '63058149c229a238830d57d2a0cc1d05adb30d2f86fbf3cac013741ba8f1f1db')
+from vklayer_gpu_harness import run_parallel
 layer, _ = private_layer('hdr-sky')
-(layer.parent / 'northlight-renderer.ini').write_text(
+hdr_ini = (
     '[Renderer]\nHDRPipelineVersion=2\nExperimentalHDR=1\nHDRExposureMode=Manual\nHDRExposure=-2\n'
-    'HDRBloomStrength=0\nHDRPaperWhite=80\nHDRLegacyExpansion=0\nHDRDeband=0\n', encoding='ascii')
+    'HDRBloomStrength=0\nHDRPaperWhite=80\nHDRLegacyExpansion=0\nHDRDeband=0\n'
+)
+calls = []
+keys = []
 for mode in ('fade', 'add', 'aurora'):
     is_ribbon = mode == 'aurora'
-    options = dict(directory=layer, haze_scene='catalogue-lamps', ao_strength=0, haze=0, static_shadows=0,
-                   catalogue_lamps=0, extra_frames=1, fixed_clock=1, shaders_dir=aurora if is_ribbon else stars)
+    base_options = dict(directory=layer, haze_scene='catalogue-lamps', ao_strength=0, haze=0, static_shadows=0,
+                        catalogue_lamps=0, extra_frames=1, fixed_clock=1, shaders_dir=aurora if is_ribbon else stars)
     params = dict(NORTHLIGHT_VKLAYER_EVIDENCE='0', NORTHLIGHT_TEST_HDR_LIGHTING='1',
                   NORTHLIGHT_TEST_HDR_SKY=mode, NORTHLIGHT_TEST_HDR_SKY_ART=ribbon if is_ribbon else star,
                   NORTHLIGHT_TEST_HDR_SKY_MASK=mask)
-    reference, _ = run(3, test_env=dict(params, NORTHLIGHT_TEST_SKY_UNLISTED='1'), **options)
-    frame, log = run(3, test_env=params, **options)
+    variants = [
+        ('reference', dict(params, NORTHLIGHT_TEST_SKY_UNLISTED='1')),
+        ('frame', params),
+        ('separate', dict(params, NORTHLIGHT_TEST_SKY_DIRECT='1')),
+        ('bound', dict(params, NORTHLIGHT_TEST_SKY_DIRECT='1', NORTHLIGHT_TEST_SKY_BOUND='1')),
+        ('masked', dict(params, NORTHLIGHT_TEST_SKY_KILL='1')),
+        ('native_masked', dict(params, NORTHLIGHT_TEST_SKY_KILL='1', NORTHLIGHT_TEST_SKY_UNLISTED='1')),
+    ]
+    if mode == 'fade':
+        dynamic = dict(params, NORTHLIGHT_TEST_DYNAMIC_DEPTH='1')
+        variants += [
+            ('dyn_indirect', dynamic),
+            ('dyn_direct', dict(dynamic, NORTHLIGHT_TEST_SKY_DIRECT='1')),
+            ('stack_cloud_lit', dict(params, NORTHLIGHT_TEST_SKY_STACK='cloud')),
+            ('stack_cloud_base', dict(params, NORTHLIGHT_TEST_SKY_STACK='cloud', NORTHLIGHT_TEST_SKY_UNLISTED='1')),
+            ('stack_star_lit', dict(params, NORTHLIGHT_TEST_SKY_STACK='star')),
+            ('stack_star_base', dict(params, NORTHLIGHT_TEST_SKY_STACK='star', NORTHLIGHT_TEST_SKY_UNLISTED='1')),
+        ]
+    for label, env in variants:
+        sroot = out / f'hdr-sky-{mode}-{label}'
+        sroot.mkdir(parents=True, exist_ok=True)
+        (sroot / 'northlight-renderer.ini').write_text(hdr_ini, encoding='ascii')
+        keys.append((mode, label))
+        calls.append((3, dict(base_options, settings_root=sroot, test_env=env)))
+results = dict(zip(keys, run_parallel(calls)))
+for mode in ('fade', 'add', 'aurora'):
+    reference, _ = results[(mode, 'reference')]
+    frame, log = results[(mode, 'frame')]
     assert 'HDR fixture linearLighting=0 output=1' in log, log[-1000:]
     assert 'HDR sky emission draws=' in log, log[-1000:]
-    separate, direct_log = run(3, test_env=dict(params, NORTHLIGHT_TEST_SKY_DIRECT='1'), **options)
+    separate, direct_log = results[(mode, 'separate')]
     assert 'HDR sky emission draws=' in direct_log, direct_log[-1000:]
     if separate != frame:
         changed = [(x, y, p, q) for y, (a, b) in enumerate(zip(separate, frame))
                    for x, (p, q) in enumerate(zip(a, b)) if p != q]
         raise AssertionError(f'{mode} direct and indirect differ at {len(changed)} pixels, first {changed[0]}')
-    bound, _ = run(3, test_env=dict(params, NORTHLIGHT_TEST_SKY_DIRECT='1', NORTHLIGHT_TEST_SKY_BOUND='1'), **options)
+    bound, _ = results[(mode, 'bound')]
     assert bound == frame, f'{mode} differs between bound and indexed samplers'
     assert frame[SKY_ROWS:] == reference[SKY_ROWS:], 'excess must not cross the depth silhouette'
     assert all(a[W//2:] == b[W//2:] for a, b in zip(frame, reference)), 'other record in indirect batch changed'
@@ -98,22 +128,19 @@ for mode in ('fade', 'add', 'aurora'):
     print(f'{mode} HDR emitter pixels {hot}, reference {reference[10][10]}, emitted {frame[10][10]}')
     assert hot >= W * SKY_ROWS // 4, (mode, hot, log[-1000:])
     if mode == 'fade':
-        dynamic = dict(params, NORTHLIGHT_TEST_DYNAMIC_DEPTH='1')
-        for draw in (dynamic, dict(dynamic, NORTHLIGHT_TEST_SKY_DIRECT='1')):
-            baked, baked_log = run(3, test_env=draw, **options)
+        for label in ('dyn_indirect', 'dyn_direct'):
+            baked, baked_log = results[(mode, label)]
             assert 'key=1/0/op3/' in baked_log and 'HDR sky emission draws=' in baked_log, baked_log[-1800:]
             assert baked == frame, 'dynamic depth state changed stellar emission'
         for front in ('cloud', 'star'):
-            stacked = dict(params, NORTHLIGHT_TEST_SKY_STACK=front)
-            lit, _ = run(3, test_env=stacked, **options)
-            base, _ = run(3, test_env=dict(stacked, NORTHLIGHT_TEST_SKY_UNLISTED='1'), **options)
+            lit, _ = results[(mode, f'stack_{front}_lit')]
+            base, _ = results[(mode, f'stack_{front}_base')]
             if front == 'cloud':
                 assert lit == base, 'an opaque foreground cloud leaked hidden starlight'
             else:
                 assert lit[10][10][0] > base[10][10][0] + 3, 'a background cloud obscured a nearer star'
-    rejected = dict(params, NORTHLIGHT_TEST_SKY_KILL='1')
-    masked, _ = run(3, test_env=rejected, **options)
-    native_masked, _ = run(3, test_env=dict(rejected, NORTHLIGHT_TEST_SKY_UNLISTED='1'), **options)
+    masked, _ = results[(mode, 'masked')]
+    native_masked, _ = results[(mode, 'native_masked')]
     assert masked == native_masked and masked != frame, 'a discarded fragment emitted light'
 
 vk_validation.check_logs(validation_logs)

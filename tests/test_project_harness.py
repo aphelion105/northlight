@@ -1541,7 +1541,8 @@ class FixtureBuild(unittest.TestCase):
             if '-c' in command:
                 both_running.wait()
             return real(command, **kwargs)
-        with mock.patch.object(fp.subprocess, 'run', meeting):
+        with mock.patch.dict(os.environ, {'NORTHLIGHT_TEST_COMPILE_JOBS': '2'}), \
+                mock.patch.object(fp.subprocess, 'run', meeting):
             exe, compiles = self.build()
         self.assertEqual(len(compiles), 2)
         self.assertEqual(exe.read_text().count('|'), 1)   # the link still gets both objects

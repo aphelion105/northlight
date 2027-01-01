@@ -32,8 +32,20 @@ if shared := os.environ.get('NORTHLIGHT_TEST_SHARED_BUILD'):
     source = Path(shared)
     for directory in (layer_dir, fixture_dir):
         stage_layer(source / directory.name, directory)
-    copy2(source / exe.name, exe)
-    shutil.copytree(source / shaders.name, shaders, dirs_exist_ok=True)
+    try:
+        os.link(source / exe.name, exe)
+    except OSError:
+        copy2(source / exe.name, exe)
+    shaders.mkdir(parents=True, exist_ok=True)
+    for item in (source / shaders.name).iterdir():
+        dst = shaders / item.name
+        if item.suffix == '.spv' and not dst.exists():
+            try:
+                os.link(item, dst)
+            except OSError:
+                copy2(item, dst)
+        elif item.is_file():
+            copy2(item, dst)
 else:
     subprocess.run([sys.executable, str(fp.TESTS / 'vklayer_gpu_build.py')], check=True,
                    env=dict(os.environ, NORTHLIGHT_TEST_OUTPUT_DIR=str(out)))
@@ -187,11 +199,21 @@ def write_quality_ini(root, keys):
     (root / 'northlight-quality.ini').write_text('\n'.join(lines) + '\n', encoding='ascii')
 
 
+import atexit
 sun_frames = {}   # the extra frames of the last run(sun_step=...), by file suffix
 _run_seq = 0
 _run_lock = threading.Lock()
-_run_pool = ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 4))
+_run_pool = None
 validation_logs = []
+
+
+def _get_run_pool():
+    global _run_pool
+    with _run_lock:
+        if _run_pool is None:
+            _run_pool = ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 4))
+            atexit.register(_run_pool.shutdown, wait=False)
+        return _run_pool
 
 
 def run(mode, quads=False, color_only=False, recreate=False, *, directory=fixture_dir, settings_root=None, shaders_dir=None, sun_frames_out=None, stencil_out=None, attachment_only_view=False, haze_scene=None, reuse_world=None, world_secondaries=None, world_inline=False, bloom_scene=False, overlay_draw=False, ao_groove=False, frost_warmup=False, actor_scene=False, water_scene=None, water_view=None, underwater_medium=None, spell_fog=None, spell_fog_layer=False, actor_mirror=False, hdr_presentation=None, receiver_plane=False, actor_occlusion=None, catalogue_point_shadow=False, world_ready=None, name_mask=False, quality=None, write_quality=True, sun_step=None, actor_distance=None, sun_direction=None, sky_band=None, sun_hash=None, extra_frames=None, test_env=None, _isolated=False, **settings):
@@ -230,7 +252,7 @@ def run(mode, quads=False, color_only=False, recreate=False, *, directory=fixtur
     settings.setdefault('fogclouds', 0)
     for key in ('equipment_fog_hash', 'equipment_fog_bank', 'regional_appearance_hour', 'regional_appearance_reusable',
                 'spell_fog_blend', 'skycloud_source', 'magma_shade_sequence', 'spell_fog_curve', 'light_history_jump',
-            'local_lighting_view', 'receiver_marks', 'receiver_fixture', 'receiver_keep_marks', 'extra_frames', 'fixed_clock', 'day_fraction', 'rain',
+            'local_lighting_view', 'receiver_marks', 'receiver_fixture', 'receiver_keep_marks', 'fixed_clock', 'day_fraction', 'rain',
             'sky_twilight_overlap', 'sky_flash_hash', 'aurora_gi'):
         if key in settings:
             env[f'NORTHLIGHT_TEST_{key.upper()}'] = str(settings.pop(key))
@@ -354,14 +376,23 @@ def manifest_shaders(name, manifest_bytes):
     for spv in shaders.glob('*.spv'):
         dst = target / spv.name
         if not dst.exists():
-            copy2(spv, dst)
+            try:
+                os.link(spv, dst)
+            except OSError:
+                copy2(spv, dst)
     (target / 'manifest.txt').write_bytes(manifest_bytes)
     return target
 
 
 def private_layer(name, *, source_dir=fixture_dir):
     """Create a private copy of the fixture layer with its own world-cache directory."""
-    target = out / name / 'northlight'
+    base = out / name
+    if os.name == 'nt' and len(str(base / 'world-cache' / 'models' / ('0' * 64 + '.fgs'))) >= 250:
+        import tempfile
+        short_parent = Path(os.environ['LOCALAPPDATA']) / 'Temp' if 'LOCALAPPDATA' in os.environ else None
+        base = Path(tempfile.mkdtemp(prefix='nl-pl-', dir=str(short_parent) if short_parent and short_parent.is_dir() else None))
+        atexit.register(shutil.rmtree, base, ignore_errors=True)
+    target = base / 'northlight'
     stage_layer(source_dir, target)
     return target, target.parent / 'world-cache'
 
@@ -374,16 +405,16 @@ def run_parallel(calls):
             return fn(*args, _isolated=True, **kwargs)
         mode, kwargs = item
         return run(mode, _isolated=True, **kwargs)
-    return list(_run_pool.map(invoke, calls))
+    return list(_get_run_pool().map(invoke, calls))
 
 
 BLACK = (0, 0, 0, 255)
 WHITE, MAGENTA = (255, 255, 255, 255), (255, 0, 255, 255)
 
-def check_menu_weather_restore(test_env={}):
+def check_menu_weather_restore(test_env=None):
     # Menu weather runs right after the backdrop's inline pass; the UI pass that follows draws with the state bound before it.
     menu = dict(quads=True, world_inline=True, extra_frames=1, ao_strength=0, haze=0, quality={'Weather': 1},
-                test_env=dict(test_env, NORTHLIGHT_TEST_MENU_BACKDROP='ui_dwarf', NORTHLIGHT_TEST_MENU_CLIMATE='snow'))
+                test_env=dict(test_env or {}, NORTHLIGHT_TEST_MENU_BACKDROP='ui_dwarf', NORTHLIGHT_TEST_MENU_CLIMATE='snow'))
     plain, _ = run(0, **menu)
     pixels, log = run(3, **menu)
     assert 'MENUWEATHER active scene=Menu:ui_dwarf kind=snow' in log, log[-2500:]

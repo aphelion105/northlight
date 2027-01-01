@@ -68,6 +68,7 @@
 #ifdef NORTHLIGHT_NATIVE_GX
 #include "native_client.h"
 #include "native_vulkan_timing.h"
+#include "shadow_counter_options.h"
 #endif
 #include "native_device_caps.h"
 #include "upload_lock.h"
@@ -7705,7 +7706,7 @@ struct VulkanSettingsSession {
     bool profile=false;
     bool memMap=false;
     std::uint64_t presentSerial=0;
-    std::uint64_t profileSerial=0;
+    std::uint64_t profileSerial=0,shadowSerial=0;
     std::uint64_t nextMemMap=0;
     std::unique_ptr<NorthlightMemoryDiagnostics::Sampler> memMapWorker;
 };
@@ -8018,13 +8019,20 @@ void stopVulkanSettings() noexcept{
 bool vulkanWantsRenderProfile() noexcept{return vulkanSettings.profile;}
 
 bool vulkanWantsEffectsTiming() noexcept{
-    return vulkanWantsRenderProfile()||NorthlightPerformance::store().active();
+    return vulkanWantsRenderProfile()||NorthlightPerformance::store().active()||NorthlightShadowCounters::enabled();
 }
 
 void vulkanPresented(void* window,unsigned width,unsigned height,bool eligible,
                      const VulkanEffectsTiming& effects,double presentCpuMs,std::int64_t presentQpc) noexcept{
     auto& session=vulkanSettings;
     static const auto frequency=[] { LARGE_INTEGER value{}; QueryPerformanceFrequency(&value); return value.QuadPart; }();
+    if(eligible&&NorthlightShadowCounters::enabled()&&effects.serial&&session.shadowSerial!=effects.serial){
+        session.shadowSerial=effects.serial;
+        const auto& stage=effects.stages[unsigned(VulkanEffectStage::LocalShadows)];
+        if(stage.intervals&&effects.gpuMs>=0.0)
+            logf("SHADOW_GPU backend=EmbeddedVulkan pass=point serial=%llu intervals=%u ms=%.5f",
+                 (unsigned long long)effects.serial,unsigned(stage.intervals),stage.gpuMs);
+    }
     if(eligible&&(session.diagnostics||session.memMap)){
         const auto present=++session.presentSerial;
         if(session.diagnostics&&(present==1||present%NorthlightRenderThreadProbe::SamplePeriod==0))

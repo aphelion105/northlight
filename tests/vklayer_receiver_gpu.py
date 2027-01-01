@@ -120,3 +120,4 @@ def check_receiver_marks(run, manifest, original, options, W, H):
         refused_marks = marks(log)
         assert sum(f'fallback={reason}' in m for m in refused_marks) == 1, (fixture, refused_marks)
         assert not any('composite' in m for m in refused_marks), (fixture, refused_marks)
+        assert not differing(refused, ordinary), (fixture, len(differing(refused, ordinary)))

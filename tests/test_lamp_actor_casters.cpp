@@ -1,4 +1,5 @@
 #include "lamp_actor_casters.h"
+#include "lamp_draw_group.h"
 #include "lamp_kept_faces.h"
 #include <cassert>
 #include <cstdio>
@@ -318,4 +319,50 @@ static void keptFaces(){
     }
 }
 
-int main(){keptFaces();boxes();reaching();radius();carriers();unreachable();budget();projection();std::puts("PASS lamp actor casters: reach, placed models, radius, carriers, lamp range, face budget, projection, boxes, kept faces");}
+static void drawGroups(){
+    for(const bool indexed:{true,false}){
+        const unsigned width=indexed?5:4;
+        // Padded stride, nonzero base, vertex offsets and instance IDs.
+        const uint32_t src[5][6]={{300,2,12,~4u,78},{300,1,14,9,83},{42,3,7,5,170},{3,6,33,8,2},{162,2,0,81,4}};
+        std::vector<uint32_t> words{9},dest{77};
+        snapshotDraws(words,reinterpret_cast<const unsigned char*>(src),5,sizeof src[0],width*4);
+        assert(words.size()==1+5*width);
+        for(unsigned bits=0;bits<32;++bits){
+            std::vector<uint32_t> selected;
+            std::vector<uint32_t> expected{77};
+            unsigned runs=0,count=0;
+            for(unsigned i=0;i<5;++i){
+                if(!((bits>>i)&1))continue;
+                if(!i||!((bits>>(i-1))&1))++runs;
+                selected.push_back(i);
+                ++count;
+                expected.insert(expected.end(),src[i],src[i]+width);
+            }
+            dest.resize(1);
+            const auto group=groupDraws(selected,indexed,5,words,{5,1},dest);
+            if(runs<2)assert(!group.count&&dest.size()==1);
+            else assert(group.count==count&&group.offset==4&&group.saved==runs-1&&dest==expected);
+        }
+        const std::vector<uint32_t> selected{0,2,4};
+        dest.clear();
+        assert(!groupDraws(selected,indexed,2,words,{5,1},dest).count);
+        assert(!groupDraws(selected,indexed,5,words,{5,2},dest).count);
+        assert(!groupDraws(selected,indexed,5,words,{5,SIZE_MAX},dest).count);
+        assert(dest.empty());
+        assert(!groupDraws(selected,indexed,5,words,{5,1},dest,1).count);
+        assert(!groupDraws(selected,indexed,5,words,{5,1},dest,UploadBytes).count);
+        const auto base=uint32_t(UploadBytes-3*width*4);
+        assert(groupDraws(selected,indexed,5,words,{5,1},dest,base).offset==base);
+        assert(!groupDraws(selected,indexed,5,words,{5,1},dest,base).count);
+        dest.clear();
+        dest.resize(UploadBytes/4-3*width);
+        assert(groupDraws(selected,indexed,3,words,{5,1},dest).count==3);
+        assert(dest.size()*4==UploadBytes);
+        assert(!groupDraws(selected,indexed,3,words,{5,1},dest).count);
+        assert(dest.size()*4==UploadBytes);
+        dest.clear();
+        snapshotDraws(dest,reinterpret_cast<const unsigned char*>(words.data()+1),5,width*4,width*4);
+        assert(std::equal(dest.begin(),dest.end(),words.begin()+1,words.end()));
+    }
+}
+int main(){drawGroups();keptFaces();boxes();reaching();radius();carriers();unreachable();budget();projection();std::puts("PASS lamp actor casters: reach, placed models, radius, carriers, lamp range, face budget, projection, boxes, kept faces");}

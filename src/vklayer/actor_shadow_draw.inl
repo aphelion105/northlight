@@ -61,7 +61,7 @@ struct ActorCommand {
     VkPipelineLayout layout{};
     uint32_t split=0; // 1-based index for a mixed indirect op, otherwise zero
     ActorRegion region=ActorRegion::Near;
-    bool multiDraw=false;
+    bool multiDraw=false,grouped=false; // grouped uses split to index lampGroups
     VkPipeline unculled{};
 };
 using GrassCommands=std::vector<ActorCommand>;
@@ -152,7 +152,7 @@ GrassCommands selectGrassCasters(Device* dev,const OpenPass& world,const nlvk::F
     return commands;
 }catch(const std::bad_alloc&){return {};}
 
-struct ActorProjectionDraws {unsigned direct=0,indirect=0;};
+struct ActorProjectionDraws {unsigned direct=0,indirect=0,calls=0,groups=0,saved=0;};
 // Which sub-draws of a split indirect op a pass replays: Whole ignores the split, Near the sub-draws the detail map does not take.
 enum class SplitPass {Whole,Near,Detail};
 ActorProjectionDraws replayActorProjection(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPass& world,
@@ -187,7 +187,7 @@ ActorProjectionDraws replayActorProjection(Device* dev,VkCommandBuffer cb,HostFr
         if(command.region==ActorRegion::Dropped)return;
         const std::vector<char>* flags=nullptr;
         if(splitPass!=SplitPass::Whole&&op.kind!=ReplayOp::Grass){
-            if(command.split)flags=&selection->split[command.split-1];
+            if(command.split){if(!command.grouped)flags=&selection->split[command.split-1];}
             else if((command.region==ActorRegion::Detail)!=(splitPass==SplitPass::Detail))return;
         }
         const char want=splitPass==SplitPass::Detail;
@@ -202,7 +202,18 @@ ActorProjectionDraws replayActorProjection(Device* dev,VkCommandBuffer cb,HostFr
             dev->CmdSetScissor(cb,0,1,&scissor);
             if(!colour)dev->CmdSetDepthBias(cb,0.f,0.f,NorthlightActorShadowMap::slopeBias(splitPass==SplitPass::Detail));
         }
-        if(!flags){op.run(dev,cb);return;}
+        if(command.grouped){
+            const auto& group=selection->lampGroups[command.split-1];
+            ++draws.calls;++draws.groups;draws.saved+=group.saved;
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+            if(std::getenv("NORTHLIGHT_TEST_ACTOR_INDIRECT"))
+                logf("ACTORSHADOW group indexed=%u records=%u saved=%u",unsigned(op.indirect.indexed),group.count,group.saved);
+#endif
+            if(op.indirect.indexed)dev->CmdDrawIndexedIndirect(cb,frame.lampDraws,group.offset,group.count,20);
+            else dev->CmdDrawIndirect(cb,frame.lampDraws,group.offset,group.count,16);
+            return;
+        }
+        if(!flags){++draws.calls;op.run(dev,cb);return;}
         // Preserve the original offsets and firstInstance of every sub-draw.
         const auto& in=op.indirect;
         const uint32_t stride=in.stride?in.stride:(in.indexed?20u:16u);
@@ -211,6 +222,7 @@ ActorProjectionDraws replayActorProjection(Device* dev,VkCommandBuffer cb,HostFr
             if((*flags)[i]!=want){++i;continue;}
             const size_t first=i++;
             while(i<flags->size()&&i-first<limit&&(*flags)[i]==want)++i;
+            ++draws.calls;
             const auto count=uint32_t(i-first);
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
             if(std::getenv("NORTHLIGHT_TEST_ACTOR_INDIRECT"))

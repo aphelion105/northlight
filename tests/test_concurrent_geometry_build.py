@@ -475,15 +475,22 @@ report={'status':'pass','game_launched':False,'platform':sys.platform,'sanitizer
 modes=([('O2',['-O2']),('debug',['-O0','-g'])] if windows else
        [('O2',['-O2']),('asan-ubsan',['-O1','-g','-fsanitize=address,undefined','-fno-sanitize-recover=all','-fno-omit-frame-pointer']),('tsan',['-O1','-g','-fsanitize=thread'])])
 compiler=[str(fp.zig()),'c++','-target','x86-windows-gnu'] if windows else ['clang++']
-with tempfile.TemporaryDirectory(prefix='northlight-concurrent-geometry-') as tmp:
-    path=Path(tmp);(path/'test.cpp').write_text(fixture)
-    for mode,flags in modes:
-        exe=path/(mode+'.exe' if windows else mode)
-        command=[*compiler,'-std=c++17','-pthread',*flags,'-UNDEBUG',*fp.test_include_flags(),str(path/'test.cpp'),str(fp.src('world_gi.cpp')),str(fp.src('world_mesh_plan.cpp')),'-o',str(exe)]
-        subprocess.run(command,env=fp.zig_env() if windows else None,check=True)
-        result=subprocess.run([str(exe)],capture_output=True,text=True,timeout=1800)
-        print(mode,result.stdout.strip(),result.stderr.strip(),flush=True);result.check_returncode()
-        assert 'WARNING: ThreadSanitizer' not in result.stderr
-        report['runs'].append({'mode':mode,'stdout':result.stdout,'stderr':result.stderr})
+from concurrent.futures import ThreadPoolExecutor
 out=fp.output_dir();out.mkdir(parents=True,exist_ok=True)
+path=out/'concurrent-geometry';path.mkdir(parents=True,exist_ok=True)
+(path/'test.cpp').write_text(fixture)
+def run_mode(spec):
+    mode,flags=spec
+    exe=path/(mode+'.exe' if windows else mode)
+    command=[*compiler,'-std=c++17','-pthread',*flags,'-UNDEBUG',*fp.test_include_flags(),str(path/'test.cpp'),str(fp.src('world_gi.cpp')),str(fp.src('world_mesh_plan.cpp')),'-o',str(exe)]
+    if windows:
+        fp.build_fixture(command)
+    else:
+        subprocess.run(command,check=True)
+    result=subprocess.run([str(exe)],capture_output=True,text=True,timeout=1800)
+    print(mode,result.stdout.strip(),result.stderr.strip(),flush=True);result.check_returncode()
+    assert 'WARNING: ThreadSanitizer' not in result.stderr
+    return {'mode':mode,'stdout':result.stdout,'stderr':result.stderr}
+with ThreadPoolExecutor(max_workers=len(modes)) as pool:
+    report['runs'].extend(pool.map(run_mode,modes))
 (out/'concurrent-geometry-build.json').write_text(json.dumps(report,indent=2)+'\n')

@@ -18,11 +18,12 @@ def write_lamps(cache, lamps):
         struct.pack('<8fQII', *position, *colour, 1, end, source, 3, CAST_SHADOW) for position, colour, end, source in lamps))
 
 
+from vklayer_gpu_harness import manifest_shaders, private_layer as _harness_private_layer, run_parallel
+
+
 def private_layer(out, fixture_dir, name):
     """A copy of the fixture layer with its own world cache."""
-    layer = out / name / 'northlight'
-    stage_layer(fixture_dir, layer)
-    return layer, layer.parent / 'world-cache'
+    return _harness_private_layer(name, source_dir=fixture_dir)
 
 
 def write_tiles(cache, write_world_geometry, vertices, faces=FACES, **options):
@@ -33,9 +34,6 @@ def write_tiles(cache, write_world_geometry, vertices, faces=FACES, **options):
 
 def darker(image, reference, limit=4):
     return sum(any(px[i] < ref[i] - limit for i in range(3)) for row, control in zip(image, reference) for px, ref in zip(row, control))
-
-
-from vklayer_gpu_harness import manifest_shaders, run_parallel
 
 
 def check_lamp_shadows(run, write_world_geometry, fixture_dir, out, actor_shader):
@@ -162,6 +160,8 @@ def check_lamp_shadows(run, write_world_geometry, fixture_dir, out, actor_shader
         jobs[('a3_cast', pose)] = actor_call(a3, 1, (-8.7, 3, 24), f'static-sun-actor-indirect-{pose}',
                                              env={'NORTHLIGHT_TEST_ACTOR_INDIRECT': 'ranges'})
         if pose != 'culled':
+            jobs[('a3_ranges', pose)] = actor_call(a3, 1, (-8.7, 3, 24), f'static-sun-actor-indirect-{pose}',
+                                                   env={'NORTHLIGHT_TEST_ACTOR_INDIRECT': 'ranges', 'NORTHLIGHT_LAMP_UNPACKED': '1'})
             jobs[('a3_single', pose)] = actor_call(a3, 1, (-8.7, 3, 24), f'static-sun-actor-indirect-{pose}',
                                                    env={'NORTHLIGHT_TEST_ACTOR_INDIRECT': 'single'})
     for side, dynamic in cull_combos:
@@ -349,7 +349,10 @@ def check_lamp_shadows(run, write_world_geometry, fixture_dir, out, actor_shader
         # Of the batch's four draws, only the one without bones is left out.
         assert re.search(r'POINTSHADOW actors active .* draws=3 ', results[('a3_cast', pose)][1]), (pose, re.findall('POINTSHADOW actors.*', results[('a3_cast', pose)][1]))
         if pose != 'culled':
-            grouped, log = results[('a3_cast', pose)]
+            packed, packed_log = results[('a3_cast', pose)]
+            grouped, log = results[('a3_ranges', pose)]
+            assert re.search(rf'ACTORSHADOW group indexed={int(pose == "indexed")} records=3 saved=1', packed_log), pose
+            assert packed == grouped, f'{pose} packed indirect draws changed lamp shadow pixels'
             singles, single_log = results[('a3_single', pose)]
             pattern = rf'ACTORSHADOW range indexed={int(pose == "indexed")} first=\d+ records=(\d+)'
             lengths = list(map(int, re.findall(pattern, log)))

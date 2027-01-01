@@ -1,4 +1,5 @@
 """Flatten selected implementation units for fixtures that extract C++ scopes."""
+from functools import lru_cache
 import re
 
 
@@ -13,15 +14,24 @@ UNITS = {
 }
 
 
-def source_text(path, encoding='utf-8'):
+@lru_cache(maxsize=64)
+def _source_text_cached(path, encoding, mtime_ns, size):
     def expand(match):
         name = match[1]
         return source_text(path.with_name(name), encoding) if name in UNITS else match[0]
 
     content = path.read_text(encoding=encoding)
     if path.name in UNITS:
-        content = content.removeprefix('#pragma once\n')
-    return re.sub(r'^#include "([^"\n]+)"$', expand, content, flags=re.M)
+        if content.startswith('#pragma once\r\n'):
+            content = content[len('#pragma once\r\n'):]
+        else:
+            content = content.removeprefix('#pragma once\n')
+    return re.sub(r'^#include "([^"\r\n]+)"\r?$', expand, content, flags=re.M)
+
+
+def source_text(path, encoding='utf-8'):
+    st = path.stat()
+    return _source_text_cached(path, encoding, st.st_mtime_ns, st.st_size)
 
 
 def world_render_path(world):
