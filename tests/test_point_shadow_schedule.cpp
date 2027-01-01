@@ -193,6 +193,34 @@ int main(){
      assert(!open.exhausted()&&spent.exhausted());
      RefreshSchedule prior;prior.commit(100,light,7);
      auto input=[&]{HoldInput in;in.previous=&prior;in.now=140;in.refreshMs=0;in.replayCount=1000;in.frame=5;in.slot=0;in.screenArea=250;in.fullArea=1000;return in;};
+     {
+      auto gear=light;gear.flags|=NorthlightLocalLights::Attached;
+      gear.sourceId=0xfec0000000000001ull;
+      RefreshSchedule map;map.commit(100,gear,7);
+      auto in=input();in.previous=&map;
+      auto update=[&]{return heldUpdate(in,gear,7,false,3);};
+      for(unsigned frame=1;frame<=5;++frame){
+          in.frame=frame;unsigned draws=0;
+          for(in.slot=0;in.slot<24;++in.slot)draws+=update()==HeldUpdate::Refresh;
+          assert(draws==4||draws==5);
+      }
+      in.frame=1;in.slot=0;
+      assert(update()==HeldUpdate::Reuse);
+      in.now=166;assert(update()==HeldUpdate::Refresh);
+      map.updatedAt=0xfffffff0u;in.now=25;assert(update()==HeldUpdate::Reuse);
+      assert(heldUpdate(in,gear,7,true,3)==HeldUpdate::Refresh);
+      assert(heldUpdate(in,gear,8,false,3)==HeldUpdate::Refresh);
+      assert(heldUpdate(in,gear,7,false,0)==HeldUpdate::Default);
+      in.lightChanged=true;assert(update()==HeldUpdate::Refresh);
+      in.smallMotion=true;gear.position[1]+=.02f;assert(update()==HeldUpdate::Reuse);
+      gear.position[1]+=.03f;assert(update()==HeldUpdate::Refresh);
+      gear=map.light;++gear.sourceId;assert(update()==HeldUpdate::Refresh);
+      gear=map.light;++gear.attenuationEnd;assert(update()==HeldUpdate::Refresh);
+      gear=map.light;map.stale();assert(update()==HeldUpdate::Refresh);
+      in.replayCount=255;assert(update()==HeldUpdate::Default);
+      in.replayCount=256;in.refreshMs=66;assert(update()==HeldUpdate::Default);
+      in.refreshMs=0;gear=light;assert(update()==HeldUpdate::Default);
+     }
      // period: 33 ms from 256 replays, else the configured interval; age is now-updatedAt.
      {auto in=input();assert(holdDecision(in,open).period==33&&holdDecision(in,open).age==40);
       in.replayCount=255;assert(holdDecision(in,open).period==0);in.refreshMs=50;assert(holdDecision(in,open).period==50);

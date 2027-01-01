@@ -20,6 +20,31 @@ inline bool spreadRefresh(unsigned cpuBudgetMs,unsigned replays,uint64_t triangl
     return replays>=2048u||triangles>=4000000ull;
 }
 struct Hold {bool hold=false,adaptive=false,adaptiveMotion=false;uint32_t age=0,period=0;};
+enum class HeldUpdate { Default, Refresh, Reuse };
+// Rotate whole maps by stable slot in large crowds. The host checks content,
+// resources and six-face mode before entering this path. A deadline or a pose
+// change overrides both the phase and the usual one-frame budget extension.
+inline HeldUpdate heldUpdate(const HoldInput& in,const NorthlightLocalLights::Light& light,
+                             uint64_t generation,bool terrainChanged,unsigned budgetMs){
+    if(!heldEmitter(light)||!budgetMs||!in.frame||in.replayCount<256||in.refreshMs>33)
+        return HeldUpdate::Default;
+    const auto* previous=in.previous;
+    if(!previous||!previous->complete||!previous->usable||terrainChanged||previous->generation!=generation||
+       !light.sourceId||!heldEmitter(previous->light)||previous->light.sourceId!=light.sourceId||
+       previous->light.kind!=light.kind||previous->light.attenuationEnd!=light.attenuationEnd||
+       (in.lightChanged&&!in.smallMotion))return HeldUpdate::Refresh;
+    // At 256 texels per face, bound the shift to half a far-plane texel
+    // and at most four hundredths of a yard. Compare to the last draw
+    // so successive small steps accumulate while a cube is held.
+    const float limit=std::min(.04f,light.attenuationEnd/256.f);
+    float shift=0;
+    for(unsigned i=0;i<3;++i){
+        const float delta=light.position[i]-previous->light.position[i];
+        shift+=delta*delta;
+    }
+    if(!(shift<=limit*limit)||in.now-previous->updatedAt>=66u)return HeldUpdate::Refresh;
+    return (in.frame%5u+in.slot%5u)%5u?HeldUpdate::Reuse:HeldUpdate::Refresh;
+}
 // A due, complete, compatible cube may keep its previous faces for one more frame.
 // The caller decides eligibility (D3D9 resources, replays, faces per frame) first.
 inline Hold holdDecision(const HoldInput& in,const NorthlightShadowRefreshBudget& budget){

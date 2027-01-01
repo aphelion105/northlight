@@ -4207,6 +4207,15 @@ public:
                 const auto* f=context.inverseView+8;
                 const float dot=f[0]*previousCaptureForward[0]+f[1]*previousCaptureForward[1]+f[2]*previousCaptureForward[2];
                 if(std::isfinite(dot)&&dot<.7071068f){
+                    // A moving held light invalidates its old cube even on a
+                    // camera cut. Without fresh actors the correction would
+                    // disappear until the next capture, then fade back in.
+                    if(pointHasHeldLights&&quality.attachedLightShadows&&quality.equipmentLights&&
+                       quality.actorShadows&&NorthlightQuality::localShadowWork(quality)){
+                        captureMode=CaptureFresh;
+                        captureDemand=false;
+                        return false;
+                    }
                     // Keep the existing shadow maps for the camera cut. The next frame
                     // captures the new casters. Materials and receiver normals run now.
                     captureMode=CaptureSkipped;

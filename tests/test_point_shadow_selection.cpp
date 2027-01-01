@@ -45,6 +45,41 @@ int main(){
     for(unsigned i=0;i<16;i+=5)inverse[i]=1;
     auto view=NorthlightLocalLightScissor::view(inverse,projection,.1f,.1f,512,512);assert(view.valid);
     {
+        std::vector<Light> lights;
+        // Last arrivals displace lower-ranked held lights, never the dim lamp.
+        lights.push_back(lamp(100,10,.01f));
+        for(unsigned i=0;i<40;++i){
+            auto gear=lamp(0xfec0000000000001ull+i,10,float(i+1)/40);
+            gear.kind=2;
+            gear.flags|=NorthlightLocalLights::Attached;
+            lights.push_back(gear);
+        }
+        const auto all=selectMany(lights.data(),lights.size(),camera,64);
+        assert(all.count==41);
+        const auto capped=selectMany(lights.data(),lights.size(),camera,64,{},48,false,&view,nullptr,HeldLimit);
+        assert(capped.count==25&&capped.index[24]==0);
+        for(int i=0;i<24;++i)assert(capped.index[i]==40-i);
+        SelectionTracker tracker;
+        auto update=[&](unsigned now,unsigned limit){
+            auto slots=tracker.update(lights.data(),lights.size(),camera,limit,now,&view,48,nullptr,HeldLimit);
+            unsigned held=0,total=0;
+            for(const auto& s:slots)if(s.index>=0){
+                ++total;
+                held+=heldEmitter(lights[s.index]);
+            }
+            assert(total<=limit&&held<=24);
+            return total;
+        };
+        assert(update(100,64)==25);
+        // Fading and off-screen sources still occupy slots while replacements arrive.
+        for(int i=1;i<=16;++i)lights[i].diffuse[0]=4;
+        assert(update(116,64)==25);
+        for(int i=25;i<=40;++i)lights[i].position[0]=100;
+        for(unsigned now=132;now<=520;now+=16)update(now,64);
+        assert(update(536,64)==25);
+        assert(update(552,8)==8);
+    }
+    {
         namespace S=NorthlightLocalLightScissor;
         SelectionTracker reference,reused;
         for(unsigned frame=0;frame<128;++frame){
