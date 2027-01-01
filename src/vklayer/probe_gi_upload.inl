@@ -70,9 +70,10 @@ void probeGiPack(nlvk::ProbeGi& gi,nlvk::ProbeGi::Packed& job){
         a.localMirror.reset();a.uploadedCoarse.reset();
     }
     const bool checkLocal=!patch||delta.visibility;
-    const Atlas empty(snapshot.coarse||!checkLocal?0:fine.size());
+    const auto* visibilitySlots=patch?delta.sparseVisibility(fine.size()):nullptr;
+    const Atlas empty(snapshot.coarse||!checkLocal||visibilitySlots?0:fine.size());
     const Atlas& coarse=snapshot.coarse?*snapshot.coarse:empty;
-    if(checkLocal&&!a.localMirror.prepare(fine.size()+coarse.size()))return;
+    if(checkLocal&&!a.localMirror.prepare(fine.size()*GI::Layers))return;
 
     const bool sameCoarse=job.sameMap&&snapshot.coarse&&a.uploadedCoarse.lock()==snapshot.coarse&&
         !a.coarseBlend.currentDirty()&&!a.coarseBlend.previousDirty();
@@ -112,8 +113,8 @@ void probeGiPack(nlvk::ProbeGi& gi,nlvk::ProbeGi::Packed& job){
     }
     if(checkLocal){
         Rect area{};
-        if(a.localMirror.changed(fine,coarse))
-            area=a.localMirror.write(a.local.mapped,size_t(a.local.width)*8,n,fine,GI::Layers,coarse);
+        if(visibilitySlots||a.localMirror.changed(fine,coarse))
+            area=a.localMirror.write(a.local.mapped,size_t(a.local.width)*8,n,fine,GI::Layers,coarse,visibilitySlots);
         if(!patch)area={0,0,a.local.width,a.local.height};
         schedule(a.local,area,8);
     }

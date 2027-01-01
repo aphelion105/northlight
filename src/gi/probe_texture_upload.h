@@ -75,7 +75,7 @@ public:
                 for(unsigned col=0;col<Side;++col)texels[col]=p?p->texel(row*Side+col):missing;
                 auto* target=pixels+(y+row)*pitch+x*sizeof(missing);
                 // A fresh object can still contain the same packed planes.
-#if defined(_WIN32) && !defined(_WIN64) && defined(__SSE2__)
+#if defined(__SSE2__) || defined(_M_X64)
                 // Two overlapping 48-byte comparisons cover the complete
                 // nine-texel row without reading into the following tile.
                 static_assert(sizeof(texels)==72&&sizeof(Tile::Texel)==8);

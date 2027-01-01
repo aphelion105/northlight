@@ -44,7 +44,8 @@ struct ProbeTextures {
     // The single solve future reads these CPU banks. Only its consumer can
     // replace them, after pending.get() has joined the worker.
     void compare(Delta& delta,const std::string& map,const Layers& banks)const{
-        delta.compare(serial,uploadedMap,uploaded[0],&uploaded[1],map,banks[0],&banks[1]);
+        // This atlas has no local visibility texture.
+        delta.compare<false>(serial,uploadedMap,uploaded[0],&uploaded[1],map,banks[0],&banks[1]);
     }
 
     bool upload(ID3D11Device *d,const std::string &map,unsigned n,Layers banks,float seconds,const Delta& delta={}) {

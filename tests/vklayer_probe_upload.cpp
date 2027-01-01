@@ -293,6 +293,29 @@ int main(){
     assert(atlas.detailWindow==volume->window(now)&&!std::memcmp(atlas.detail.mapped,volume->pixels.data(),DetailProbeVolume::Bytes));
     dev.signaled=dev.next;
     assert(upload(detailed,11)&&!pack.inFlight);
+
+    // An isolated visibility change must reach the texture even without a
+    // coarse bank. Both insertion and removal leave the radiance untouched.
+    const auto visible=std::make_shared<GI::Snapshot>(*detailed);
+    auto tile=std::make_shared<ProbeLocalVisibility>();
+    tile->planes[0][0]=0x3c00;
+    visible->atlas[0].probe.localVisibility=tile;
+    const auto visibility=[&](const auto& from,const auto& to,uint64_t serial,uint16_t expected){
+        to->delta.compare(serial-1,from->map,from->atlas,nullptr,to->map,to->atlas,nullptr);
+        assert(to->delta.empty()&&to->delta.sparseVisibility(to->atlas.size()));
+        const auto before=dev.copies;
+        assert(upload(to,serial)&&pack.inFlight);
+        finish();
+        assert(upload(to,serial)&&dev.copies==before+1);
+        ProbeLocalVisibility::Texel first{};
+        std::memcpy(first.data(),atlas.local.mapped,sizeof first);
+        assert(first[0]==expected);
+        dev.signaled=dev.next;
+        assert(upload(to,serial)&&!pack.inFlight);
+    };
+    visibility(detailed,visible,12,0x3c00);
+    const auto removed=std::make_shared<GI::Snapshot>(*detailed);
+    visibility(visible,removed,13,0);
     probeGiFree(&dev);
     assert(dev.liveBuffers.empty()&&dev.liveEvents.empty());
     std::puts("PASS asynchronous Vulkan probe atlas publication");
