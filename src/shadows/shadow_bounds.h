@@ -4,6 +4,9 @@
 #include <cmath>
 #include <limits>
 #include <vector>
+#if defined(__SSE2__) || defined(_M_X64)
+#include <emmintrin.h>
+#endif
 
 namespace NorthlightShadowBounds {
 // A batch group may be rejected only when every contributing box is known.
@@ -39,22 +42,43 @@ inline bool clipRejectAffine(NorthlightGI::Vec3 low,NorthlightGI::Vec3 high,
                              const float* matrix,float epsilon=1e-4f,bool retainUpstream=false) {
     if(!std::isfinite(epsilon)||epsilon<0)return false;
     const float lo[]={low.x,low.y,low.z},hi[]={high.x,high.y,high.z};
-    double extent[3];
-    for(unsigned axis=0;axis<3;++axis){
-        if(!std::isfinite(lo[axis])||!std::isfinite(hi[axis])||lo[axis]>hi[axis])return false;
-        extent[axis]=std::max(std::fabs(double(lo[axis])),std::fabs(double(hi[axis])));
+    constexpr double roundoff=8.0*std::numeric_limits<float>::epsilon();
+#if defined(__SSE2__) || defined(_M_X64)
+    // Project both lateral axes at once. Preserve the scalar accumulation
+    // order per axis. The products of two floats are exact in double, so
+    // max(abs(a),abs(b)) is the original extent times abs(coefficient).
+    const auto xy=[](const float* p){return _mm_set_pd(p[1],p[0]);};
+    const auto absolute=[](__m128d v){return _mm_andnot_pd(_mm_set1_pd(-0.),v);};
+    __m128d left=xy(matrix+12),right=left,extent=absolute(left);
+    for(unsigned row=0;row<3;++row){
+        if(!std::isfinite(lo[row])||!std::isfinite(hi[row])||lo[row]>hi[row])return false;
+        const auto m=xy(matrix+row*4);
+        const auto a=_mm_mul_pd(_mm_set1_pd(lo[row]),m),b=_mm_mul_pd(_mm_set1_pd(hi[row]),m);
+        left=_mm_add_pd(left,_mm_min_pd(a,b));
+        right=_mm_add_pd(right,_mm_max_pd(a,b));
+        extent=_mm_add_pd(extent,_mm_max_pd(absolute(a),absolute(b)));
     }
-    for(unsigned axis=0;axis<3;++axis) {
+    const auto pad=_mm_add_pd(_mm_set1_pd(epsilon),_mm_mul_pd(extent,_mm_set1_pd(roundoff)));
+    const auto below=_mm_cmplt_pd(_mm_add_pd(right,pad),_mm_set1_pd(-1));
+    const auto above=_mm_cmpgt_pd(_mm_sub_pd(left,pad),_mm_set1_pd(1));
+    if(_mm_movemask_pd(_mm_or_pd(below,above)))return true;
+    constexpr unsigned firstAxis=2;
+#else
+    for(unsigned row=0;row<3;++row)
+        if(!std::isfinite(lo[row])||!std::isfinite(hi[row])||lo[row]>hi[row])return false;
+    constexpr unsigned firstAxis=0;
+#endif
+    for(unsigned axis=firstAxis;axis<3;++axis) {
         double lower=matrix[12+axis],upper=lower,magnitude=std::fabs(lower);
         for(unsigned row=0;row<3;++row){
             const double a=double(lo[row])*matrix[row*4+axis],b=double(hi[row])*matrix[row*4+axis];
             lower+=std::min(a,b);upper+=std::max(a,b);
-            magnitude+=extent[row]*std::fabs(double(matrix[row*4+axis]));
+            magnitude+=std::max(std::fabs(a),std::fabs(b));
         }
         // Interval extrema replace eight corner projections. The maximum
         // magnitude bounds EVERY corner's old roundoff expansion (including
         // world-coordinate cancellation), so this can only retain more casters.
-        const double margin=double(epsilon)+magnitude*(8.0*std::numeric_limits<float>::epsilon());
+        const double margin=double(epsilon)+magnitude*roundoff;
         const double minimum=lower-margin,maximum=upper+margin;
         // A separating light plane is sufficient. Do not project the other
         // axes once this box is proven outside; invalid boxes were checked above.
