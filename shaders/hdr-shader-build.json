@@ -3,7 +3,7 @@
   "transfer_sha256": "568023960ee8cde643798f14f07c133817d442dd2b16d86ce2de00b91931c3db",
   "emission_sha256": "b4b1a856192d628589f176614cd8cedb9fdc3a191906d8f9913806071a7e4c76",
   "output_sha256": "462927d056ecaf03b702fc421c4d9573a2756b4b2b72e8300f46536f430d1623",
-  "wide_bloom_sha256": "97a47014f5a38e74756b845e616a1f195b3618c1579ca97743409a36f6f6c582",
+  "wide_bloom_sha256": "453de550033134da1d916b79aca2ffb45a6d875f58c12befe663d43fc26921e6",
   "compiler": "Microsoft d3dcompiler_47 10.0.26100.9457 IEEE strict",
   "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
   "game_launched": false,
@@ -603,26 +603,26 @@
       "bytes": 812
     },
     "HdrBloomWideVertical": {
-      "static_instruction_slots": 29,
+      "static_instruction_slots": 39,
       "temporary_registers": 5,
       "samplers": [
         0
       ],
       "instructions": {
-        "rcp": 2,
-        "mul": 5,
+        "rcp": 3,
+        "mul": 7,
         "frc": 1,
-        "add": 9,
-        "mov": 3,
+        "add": 15,
+        "cmp": 3,
+        "mov": 2,
         "rep": 1,
         "max": 1,
         "texldl": 1,
-        "endrep": 1,
-        "cmp": 1
+        "endrep": 1
       },
       "target": "ps_3_0",
-      "sha256": "2f16b05209a2c1410ba84fdc42831d1e55c631a6a3b7fdee1ec035138500e498",
-      "bytes": 644
+      "sha256": "114559a6076b9637882cb51c6a71573343dfcbb5b468afd3092999a36abc1822",
+      "bytes": 836
     },
     "HdrBloomWidePairHorizontal": {
       "static_instruction_slots": 53,
@@ -649,7 +649,7 @@
       "bytes": 1044
     },
     "HdrBloomWidePairVertical": {
-      "static_instruction_slots": 73,
+      "static_instruction_slots": 93,
       "temporary_registers": 5,
       "samplers": [
         0,
@@ -657,22 +657,22 @@
       ],
       "instructions": {
         "frc": 4,
-        "add": 22,
-        "mul": 12,
-        "rcp": 5,
+        "add": 34,
+        "mul": 16,
+        "rcp": 7,
         "if": 1,
-        "mov": 7,
+        "cmp": 6,
+        "mov": 5,
         "rep": 2,
         "max": 2,
         "texldl": 2,
         "endrep": 2,
-        "cmp": 2,
         "else": 1,
         "endif": 1
       },
       "target": "ps_3_0",
-      "sha256": "999b888f75f48658a61186eda57b31af330256cf6d25fdaf3ed56f2084b45982",
-      "bytes": 1260
+      "sha256": "2c687e2a5f343691d8cbdd63e0ccfb44af9f76a93acb759666d9a38479a94290",
+      "bytes": 1596
     },
     "HdrBloomWideResolve": {
       "static_instruction_slots": 39,

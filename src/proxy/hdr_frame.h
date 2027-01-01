@@ -309,10 +309,15 @@ public:
             hr=pass(device,wideTargets[0].surface,wideHorizontal,hw,height,linear.texture,nullptr,nullptr,parameters,prepared,wideCompanion.surface);
             if(part)part(profile,"WideHorizontal");
             const float vertical[]={parameters[0],parameters[1],widePaired?float(hw):parameters[2],parameters[3]};
-            if(SUCCEEDED(hr))hr=pass(device,wideTargets[1].surface,wideVertical,bw,bh,wideTargets[0].texture,wideCompanion.texture,nullptr,vertical,true);
+            if(SUCCEEDED(hr)&&widePaired)hr=device->SetSamplerState(1,D3DSAMP_MINFILTER,D3DTEXF_LINEAR);
+            if(SUCCEEDED(hr)&&widePaired)hr=device->SetSamplerState(1,D3DSAMP_MAGFILTER,D3DTEXF_LINEAR);
+            if(SUCCEEDED(hr))hr=pass(device,wideTargets[1].surface,wideVertical,bw,bh,wideTargets[0].texture,wideCompanion.texture,nullptr,vertical,true,nullptr,true);
+            if(widePaired){
+                device->SetSamplerState(1,D3DSAMP_MINFILTER,D3DTEXF_POINT);
+                device->SetSamplerState(1,D3DSAMP_MAGFILTER,D3DTEXF_POINT);
+            }
             if(part)part(profile,"WideVertical");
             layout.resolve(parameters);
-            device->SetSamplerState(0,D3DSAMP_MINFILTER,D3DTEXF_LINEAR);device->SetSamplerState(0,D3DSAMP_MAGFILTER,D3DTEXF_LINEAR);
             if(SUCCEEDED(hr))hr=pass(device,wideTargets[2].surface,wideResolve,bw,bh,wideTargets[1].texture,nullptr,nullptr,parameters,true);
             device->SetSamplerState(0,D3DSAMP_MINFILTER,D3DTEXF_POINT);device->SetSamplerState(0,D3DSAMP_MAGFILTER,D3DTEXF_POINT);
             if(part)part(profile,"WideResolve");

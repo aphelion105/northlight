@@ -23719,7 +23719,7 @@ index 0000000..4ce0840
 +}
 diff --git a/WoW/Source/WorldClient/Northlight/VulkanHdr.cpp b/WoW/Source/WorldClient/Northlight/VulkanHdr.cpp
 new file mode 100644
-index 0000000..4b916aa
+index 0000000..440527f
 --- /dev/null
 +++ b/WoW/Source/WorldClient/Northlight/VulkanHdr.cpp
 @@ -0,0 +1,518 @@
@@ -24025,7 +24025,7 @@ index 0000000..4b916aa
 +            Ensure(device, state.wide[2], width, height)) {
 +            layout.reduction(regs[2], state.width, state.height);
 +            if (Draw(device, state.wide[0], WideHorizontal, regs, {{ {state.linear} }}) &&
-+                Draw(device, state.wide[1], WideVertical, regs, {{ {state.wide[0]} }})) {
++                Draw(device, state.wide[1], WideVertical, regs, {{ {state.wide[0], nullptr, true} }})) {
 +                layout.resolve(regs[2]);
 +                if (Draw(device, state.wide[2], WideResolve, regs, {{ {state.wide[1], nullptr, true} }})) {
 +                    halo = layout;

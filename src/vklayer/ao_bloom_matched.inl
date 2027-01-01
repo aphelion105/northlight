@@ -37,7 +37,7 @@ BloomSample sampleWideBloom(Device* dev,VkCommandBuffer cb,HostFrame& frame,cons
     pass.textures[6]={scene.view};
     if(!matchedPass(pass,"wide bloom horizontal",nlvk::matchedHdrBloomWideHorizontal(),horizontal)||
        !hostDraw(dev,cb,frame,pass,nlvk::Family::AoBloom))return {};
-    pass.textures[6]={horizontal->view};
+    pass.textures[6]={horizontal->view,true};
     if(!matchedPass(pass,"wide bloom vertical",nlvk::matchedHdrBloomWideVertical(),vertical)||
        !hostDraw(dev,cb,frame,pass,nlvk::Family::AoBloom))return {};
     layout.resolve(rows[2]);
