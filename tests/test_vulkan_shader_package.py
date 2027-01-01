@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """A native Vulkan runtime package must carry the variants the settings panel requires."""
 
+import ast
+from fnmatch import fnmatchcase
 import importlib.util
 from pathlib import Path
 import re
@@ -99,6 +101,28 @@ assert "std::copy(sun.begin(), sun.end(), rows[107]);" in engine_patch
 assert "primaryMoon ? moonNdotL : sunNdotL" in shadow_shader
 
 effects = (integration / "build_vulkan_effects.py").read_text(encoding="utf-8")
+
+# A clean build can succeed even when a shader edit leaves NorthlightVulkanShaders.inc stale.
+# Match both explicit filenames and pass names used to construct shader paths.
+generator = ast.parse(effects)
+literals = {node.value for node in ast.walk(generator) if isinstance(node, ast.Constant) and isinstance(node.value, str)}
+cmake = engine_patch.split("file(GLOB NORTHLIGHT_TIDEGLASS_OPTIONAL", 1)[1].split("VERBATIM)", 1)[0]
+patterns = re.findall(r'"(\$\{NORTHLIGHT_[A-Z_]+\}/[^"]+)"', cmake)
+required = set()
+for folder, prefix in (
+    (integration / "shaders", "${NORTHLIGHT_SOURCE_DIR}/scripts/integrations/wowdecomp/shaders"),
+    (fp.REPO / "tideglass/generated", "${NORTHLIGHT_TIDEGLASS_SHADER_DIR}/generated"),
+):
+    for path in folder.iterdir():
+        if path.is_file() and (path.name in literals or path.stem in literals):
+            required.add(f"{prefix}/{path.name}")
+for node in generator.body:
+    if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name):
+        if node.targets[0].id in ("EFFECTS", "ACTOR_AO", "WORLD_NORMALS", "HDR"):
+            required.update("${NORTHLIGHT_BYTECODE}/" + name + ".bin" for name in ast.literal_eval(node.value))
+missing = sorted(path for path in required if not any(fnmatchcase(path, pattern) for pattern in patterns))
+assert not missing, f"Native Vulkan shader dependencies missing from CMake: {missing}"
+
 # Linked AO uses the method's one-based setting for the zero-based table.
 # A missing row silently falls back to SSAO even when the setting is valid.
 ambient = engine_patch.split("constexpr Module ambientMethods[][3] = {", 1)[1].split("};", 1)[0]
