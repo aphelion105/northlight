@@ -454,6 +454,7 @@ struct WallStartup {
 WallStartup wallStartup;
 bool stockMaterialsStartup=false;
 unsigned stockGeometryKinds=0;
+bool rayQueryStartup=false;
 
 // Device-owned images outlive the recording that produced them, including
 // command-buffer resets between submission and presentation.
@@ -1251,7 +1252,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical,const VkDe
             createInfo=&patchedInfo;
         }
     }
-    const nlvk::RayQuerySupport raySupport=rayQuerySupport(*inst,physical,*createInfo,nextI);
+    const nlvk::RayQuerySupport raySupport=rayQuerySupport(*inst,physical,*createInfo,nextI,rayQueryStartup);
     nlvk::RayQueryRequest rayRequest;
     const char* rayRefusal=nlvk::rayQueryRefusal(raySupport);
     if(!rayRefusal)rayRefusal=rayRequest.extend(*createInfo);
@@ -8509,6 +8510,7 @@ NL_EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkNegotiateLoaderLayerInterfaceVersion(
         clientThread=NorthlightTideglassX64::currentThreadBlock();
         layerDir=moduleDir();
         layerSettingsStartup();
+        rayQueryStartup=nlvk::rayQueryRequested(getenv("NORTHLIGHT_VKLAYER_GI_RAY_QUERY"),layerSettings.quality.giRayQuery!=0);
         readAoSettings(aoSettings);
         localAoSettings=aoSettings;
         TerrainWeatherOptions startupWeather=layerTerrainWeather();

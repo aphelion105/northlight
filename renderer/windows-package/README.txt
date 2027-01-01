@@ -209,6 +209,7 @@ Individual settings (Quality / Balanced / Performance):
   GIDynamicProbes       1 / 0 / 0      characters' effect on indirect light
   GIThreads             1 / 1 / 1      computation threads (raise only if you have enough cores)
   GIFastBVH             1 / 1 / 1      new fast ray tracing (0 = the 0.3.137 version)
+  GIRayQuery            0 / 0 / 0      hardware ray-traced indirect light for static scenery (x64 Vulkan layer only; needs a card with Vulkan ray queries and GIFastBVH=1; restart)
   GIStrength            120 / 120 / 120   indirect light influence (0..240; 120 = full ambient replacement)
   GIPrelitMix            100 / 100 / 100   GI blend with authored building illumination (0..100 percent), live
   GIRoomLightRetention   20 / 20 / 20     minimum baked room light at full GI occlusion and blend (0..100 percent), live

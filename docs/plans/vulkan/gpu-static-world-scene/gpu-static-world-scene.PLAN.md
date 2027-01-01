@@ -321,7 +321,7 @@ When a settled decision deviates from or extends this plan, append one line — 
 
 - *Depends on* Group 3
 
-- [ ] **4.1 Add the `GIRayQuery` setting** — step 11
+- [x] **4.1 Add the `GIRayQuery` setting** — step 11
   - *Done when* the seven test selectors listed in step 11 pass
   - *Satisfies* AC-6 (automated part)
   - *Commit* `Add hardware ray-traced GI setting for the Vulkan layer`

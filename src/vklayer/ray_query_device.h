@@ -29,6 +29,13 @@ struct RayQuerySupport {
 #endif
 };
 
+// NORTHLIGHT_VKLAYER_GI_RAY_QUERY: exactly "1" or "0" wins over the saved GIRayQuery setting.
+inline bool rayQueryRequested(const char* environment,bool saved){
+    if(environment&&!std::strcmp(environment,"1"))return true;
+    if(environment&&!std::strcmp(environment,"0"))return false;
+    return saved;
+}
+
 // Null when the device can run gpu_probe_solve.comp, otherwise the first reason it can't.
 inline const char* rayQueryRefusal(const RayQuerySupport& s){
     if(!s.requested)return "not requested";

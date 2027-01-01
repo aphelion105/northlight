@@ -4373,6 +4373,14 @@ static nlvk::RayQuerySupport rayQueryDevice(){
     return s;
 }
 
+static void rayQueryOverride(){
+    for(bool saved:{false,true}){
+        CHECK(nlvk::rayQueryRequested("1",saved)&&!nlvk::rayQueryRequested("0",saved));
+        for(const char* unset:{static_cast<const char*>(nullptr),"","2","01","10"," 1","1 ","true","off","-1"})
+            CHECK(nlvk::rayQueryRequested(unset,saved)==saved);
+    }
+}
+
 static void rayQueryDecision(){
     CHECK(!nlvk::rayQueryRefusal(rayQueryDevice()));
     CHECK(nlvk::rayQueryRefusal({}));
@@ -5474,6 +5482,7 @@ static void probeSolveCacheAndMeasure(){
 #endif
 
 int main(int argc,char** argv){
+    rayQueryOverride();
     rayQueryDecision();
     rayQueryQueues();
     rayQueryRequest();

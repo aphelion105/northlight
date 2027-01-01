@@ -54,7 +54,7 @@ inline const std::map<std::string,const char*> Labels={
     {"ModelNormalSampleGrid","Skip unused model-normal pixels"},
     {"PointShadowLimit","Maximum shadowed lights"},{"PointShadowDistance","Shadow distance (yd)"},{"PointShadows","Local light shadows"},{"PointShadowRefreshMs","Shadow update interval (ms)"},{"PointShadowFacesPerFrame","Faces updated per light"},{"PointShadowAdaptiveRefresh","Adaptive lamp shadow updates"},{"AttachedLightShadows","Held light shadows"},{"AttachedShadowInner","Held light caster gap (cyd)"},{"BlobShadows","Round ground shadows"},{"ShadowProvider","Directional shadow renderer"},{"DisableOriginalTerrainShadows","Disable original terrain shadows"},{"BlobShadowStrength","Round shadow strength (%)"},
     {"FarShadowInterval","Distant shadow interval (frames)"},{"NearShadowInterval","Near environment shadow interval (frames)"},{"StaticCacheSlices","Static cache update slices"},{"ShadowDirectionSteps","Shadow direction precision"},{"ShadowPivotCorrection","Correct shadow pivot"},
-    {"GIDistance","GI distance (yards)"},{"GIChunkRadius","GI geometry chunk radius"},{"GIProbeAhead","GI look-ahead (yards)"},{"GIRays","GI rays per probe"},{"GIBounces","GI light bounces"},{"GIThreads","GI solver threads"},{"GIFastBVH","Fast geometry tracing"},{"GIProbeMoveStep","GI update movement step"},{"GIDynamicProbes","Dynamic GI probes"},
+    {"GIDistance","GI distance (yards)"},{"GIChunkRadius","GI geometry chunk radius"},{"GIProbeAhead","GI look-ahead (yards)"},{"GIRays","GI rays per probe"},{"GIBounces","GI light bounces"},{"GIThreads","GI solver threads"},{"GIFastBVH","Fast geometry tracing"},{"GIRayQuery","Hardware ray-traced GI"},{"GIProbeMoveStep","GI update movement step"},{"GIDynamicProbes","Dynamic GI probes"},
     {"SpellLayer","Separate spell effects"},{"SpellLayerClasses","Spell blend types"},{"SpellFog","Fog on spell effects"},{"NameMask","Protect unit names"},{"DepthFuncAware","Respect draw depth tests"},{"terrain_radius","Terrain shadow reach (yards)"},
     {"QaSceneCapture","Record QA scene (15 seconds)"},{"Diagnostics","Diagnostic logging"},{"RenderProfile","Render profiling"},{"DiagReplayProbe","Shadow replay probe"},{"ShadowFateDiagnostics","Shadow lifetime diagnostics"},{"SpellTrace","Spell trace frames"},{"NameMaskDebug","Show name protection mask"},{"MemMap","Address space diagnostics"},
     {"HeatShimmerCampfires","Campfires"},
@@ -72,7 +72,7 @@ struct Section { const char* id; std::vector<Group> groups; };
 inline const std::vector<Section> QualitySections={
     {"lighting",{
         {"gi","Global illumination","GI","GIStrength",
-            "GIBrightness GIPrelitMix GIRoomLightRetention GIBounces GIPreserveRigidRoomLight GIDistance GIChunkRadius GIRays GIProbeMoveStep GIDynamicProbes GIThreads GIFastBVH GIProbeAhead"},
+            "GIBrightness GIPrelitMix GIRoomLightRetention GIBounces GIPreserveRigidRoomLight GIDistance GIChunkRadius GIRays GIProbeMoveStep GIDynamicProbes GIThreads GIFastBVH GIRayQuery GIProbeAhead"},
         {"ao","Ambient occlusion","ContactAO","AOStrength","AOMethod AOQuality AORadius"},
         {"local","Environment and local lights",nullptr,"NightBrightness LocalLights","LocalLightLimit EquipmentLights"},
         {"filter","World shadows","WorldShadows","WorldShadowResolution SoftShadows ShadowStrength ShadowSoftness ContactShadows",
@@ -313,6 +313,7 @@ inline const std::map<std::string,std::vector<const char*>> Help={
     {"GIDynamicProbes",{"Lets captured characters and other animated geometry affect indirect lighting. Turning it off reduces capture and lighting work; direct character shadows have a separate switch."}},
     {"GIThreads",{"CPU threads available to the background lighting solver. More threads can update lighting sooner, but compete with the game for CPU time. The solver also limits itself to available cores."}},
     {"GIFastBVH",{"Uses the faster geometry traversal path for indirect lighting rays. Leave enabled for normal play; disable to compare against the older tracing path when troubleshooting."}},
+    {"GIRayQuery",{"Use Vulkan hardware ray tracing to calculate indirect lighting for static scenery. Requires a restart."}},
     {"GIChunkRadius",{"Geometry tile rings loaded for GI: 1 = 3 x 3 tiles (9), 2 = 5 x 5 (25), 3 = 7 x 7 (49). More tiles let distant probes trace real walls and blockers, at a higher background CPU and memory cost. Save and restart to apply."}},
     {"GIDistance",{"Size of the area covered by indirect lighting around the camera. A larger distance covers more scenery, but needs more memory and background CPU work and takes longer to populate."}},
     {"GIProbeAhead",{"Shifts the indirect lighting grid toward the camera's horizontal viewing direction. Helps prepare lighting ahead of you without enlarging the grid. 0 keeps it centered on the camera."}},

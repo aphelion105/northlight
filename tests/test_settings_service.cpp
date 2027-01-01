@@ -598,6 +598,54 @@ int main(int argc,char** argv){
         assert(second&&second->preview&&second->runtime->quality.weather&&!second->runtime->quality.worldFog);
         assert(second->revision.rfind(snap->revision+"+preview",0)!=0);
     }
+    for(const bool embedded:{false,true})for(const bool drawDistance:{false,true}){
+        auto path=root/("ray-query-proxy-"+std::to_string(embedded)+std::to_string(drawDistance));
+        std::filesystem::create_directories(path);
+        writeImage(path/"northlight-quality.ini","[Quality]\nGIRayQuery=1\n");
+        const auto service=acquire(path,false,embedded,drawDistance);
+        assert(service->requestSnapshot());
+        for(unsigned i=0;i<1500&&!service->snapshot();++i)std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        const auto snap=service->snapshot();
+        assert(snap);
+        const auto available=[&](const char* key){
+            const auto found=std::find_if(snap->fields.begin(),snap->fields.end(),[&](const Field& f){return f.key==key;});
+            assert(found!=snap->fields.end());
+            return found->available;
+        };
+        assert(!available("GIRayQuery")&&available("GIFastBVH")&&available(NativeFarClipOverride)==drawDistance);
+    }
+    {
+        auto path=root/"ray-query-layer";
+        std::filesystem::create_directories(path);
+        writeImage(path/"northlight-quality.ini","[Quality]\nPreset=Quality\n");
+        Service service(path,true,[](Field& f){return f.key=="GIRayQuery";},WaterSettings::Embedded,true,true);
+        const auto settle=[&]{
+            for(unsigned i=0;i<1500&&service.status().state==Status::State::Busy;++i)std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            assert(service.status().state!=Status::State::Busy);
+        };
+        const auto rayQuery=[&]{
+            const auto fields=service.snapshot()->fields;
+            const auto found=std::find_if(fields.begin(),fields.end(),[](const Field& f){return f.key=="GIRayQuery";});
+            assert(found!=fields.end()&&found->available&&found->kind=="check"&&found->apply==ApplyMode::Restart);
+            return *found;
+        };
+        assert(service.requestSnapshot());settle();
+        const auto before=rayQuery();
+        assert(before.saved=="0"&&before.active=="0"&&!service.status().restartRequired);
+        const auto startup=service.revision();
+        assert(service.commit(service.snapshot()->revision,{{before.id(),"1"}}));settle();
+        assert(service.status().state==Status::State::Saved&&service.status().restartRequired);
+        const auto pending=rayQuery();
+        assert(pending.saved=="1"&&pending.active=="0");
+        const auto update=service.after(startup);
+        assert(update&&update->config.quality.giRayQuery==1&&update->runtime->quality.giRayQuery==0);
+        Service restarted(path,true,[](Field& f){return f.key=="GIRayQuery";},WaterSettings::Embedded,true,true);
+        assert(restarted.requestSnapshot());
+        for(unsigned i=0;i<1500&&(!restarted.snapshot()||restarted.status().state==Status::State::Busy);++i)std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        const auto fields=restarted.snapshot()->fields;
+        const auto found=std::find_if(fields.begin(),fields.end(),[](const Field& f){return f.key=="GIRayQuery";});
+        assert(found!=fields.end()&&found->saved=="1"&&found->active=="1"&&!restarted.status().restartRequired);
+    }
     {
         auto path=root/"embedded-water";
         std::filesystem::create_directories(path);
@@ -653,7 +701,7 @@ int main(int argc,char** argv){
             });
             assert(found!=snap->fields.end()&&found->kind==expected.kind&&found->apply==expected.apply);
             const bool supported=expected.section!="RegionalSlime"&&expected.key!="ReflectionDistance"&&
-                expected.key!="ReflectionSceneryDetails"&&expected.key!="ColdLampBounds"&&expected.key!="ModelNormalSampleGrid"&&expected.key!="QaSceneCapture"&&
+                expected.key!="ReflectionSceneryDetails"&&expected.key!="ColdLampBounds"&&expected.key!="ModelNormalSampleGrid"&&expected.key!="GIRayQuery"&&expected.key!="QaSceneCapture"&&
                 expected.key!="SkyClouds"&&expected.key!="WorldShadowResolution";
             if(found->available!=supported)std::cerr<<"Unexpected Vulkan setting availability for "<<expected.id()<<"\n";
             assert(found->available==supported);

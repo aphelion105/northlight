@@ -1174,6 +1174,8 @@ dyn_options = dict(directory=probe_lamp_layer, haze_scene='static-sun-actor', ao
 ray_query_fixtures = ['', 'unsupported', 'missing-function', 'no-budget']
 if not os.environ.get(vk_validation.KNOB):   # validation reports the feature this one asks for on purpose
     ray_query_fixtures.append('refused')
+# Saved GIRayQuery, launch override, and whether the device is asked for ray queries.
+ray_query_settings = [(1, None, True), (1, '0', False), (1, 'true', True), (0, '1', True), (0, 'true', False), (0, None, False)]
 
 ((clear, clear_log), (lit, probe_log), (off, off_log), (strong, _),
  (direct_only, _), (point_bounce, point_log),
@@ -1195,7 +1197,12 @@ if not os.environ.get(vk_validation.KNOB):   # validation reports the feature th
                          'NORTHLIGHT_VKLAYER_GI_MEASURE': '1', 'NORTHLIGHT_TEST_WAIT_LOG': 'complete lighting after'},
                **dict(options, extra_frames=max(options.get('extra_frames', 0), 120))))
       for fixture in ray_query_fixtures for options in (probe_options, dict(dyn_options, gi_dynamic_probes=1))],
+    *[(3, dict(probe_gi=1, quality={'GIRayQuery': saved},
+               test_env={} if override is None else {'NORTHLIGHT_VKLAYER_GI_RAY_QUERY': override}, **options))
+      for saved, override, _ in ray_query_settings for options in (probe_options, dict(dyn_options, gi_dynamic_probes=1))],
 ])
+ray_query_setting_runs = ray_query_runs[2 * len(ray_query_fixtures):]
+ray_query_runs = ray_query_runs[:2 * len(ray_query_fixtures)]
 
 assert 'LOCALPROBEGI active' not in clear_log
 assert re.search(r'LOCALPROBEGI active map=Kalimdor n=\d+ valid=[1-9]\d* ', probe_log), probe_log[-2000:]
@@ -1258,6 +1265,12 @@ if ray_query_reasons[''] == 'available':
 else:
     assert all(reason.startswith('off: ') for reason in ray_query_reasons.values()), ray_query_reasons
 print(f'optional ray queries: {ray_query_reasons}; probe GI is the same in each')
+for index, (_, log) in enumerate(ray_query_setting_runs):
+    saved, override, requested = ray_query_settings[index // 2]
+    expected = ray_query_reasons[''] if requested else 'off: not requested'
+    found = [reason.strip() for reason in re.findall(r'GIRAYQUERY (.+)', log)]
+    assert found == [expected], (saved, override, found)
+print(f'GIRayQuery setting and launch override: {len(ray_query_settings)} combinations, with and without features the game asks for')
 check_ray_query_gi(run_parallel)
 
 # Lights-gi step 16 (AC-6): with both gates off the output equals the build from before the Lights/Gi split.

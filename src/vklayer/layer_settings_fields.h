@@ -44,7 +44,7 @@ inline const std::map<std::string, nlvk::Family>& gated() {
         {"PointShadowRefreshMs", F::Lights}, {"PointShadowFacesPerFrame", F::Lights}, {"PointShadowAdaptiveRefresh", F::Lights},
         {"ShadowRefreshCpuMs", F::Lights},
         {"RainDropSize", F::ScreenWeather}, {"SnowFlakeSize", F::ScreenWeather},
-        {"GI", F::Gi}, {"GIStrength", F::Gi}, {"GIRays", F::Gi}, {"GIBounces", F::Gi}, {"GIFastBVH", F::Gi}, {"GIBrightness", F::Gi},
+        {"GI", F::Gi}, {"GIStrength", F::Gi}, {"GIRays", F::Gi}, {"GIBounces", F::Gi}, {"GIFastBVH", F::Gi}, {"GIRayQuery", F::Gi}, {"GIBrightness", F::Gi},
         {"GIChunkRadius", F::Gi}, {"GIDistance", F::Gi}, {"GIDynamicProbes", F::Gi}, {"GIPrelitMix", F::Gi}, {"GIRoomLightRetention", F::Gi}, {"GIPreserveRigidRoomLight", F::Gi},
         {"GIProbeAhead", F::Gi}, {"GIProbeMoveStep", F::Gi}, {"GIThreads", F::Gi},
         {"AutoBumpStrength", F::Materials}, {"AutoBumpDistance", F::Materials},

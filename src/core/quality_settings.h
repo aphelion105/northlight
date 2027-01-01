@@ -35,7 +35,7 @@ struct Settings {
     // Where each value in Keys order came from: 'd' code default (Quality), 'p' Balanced/Performance
     // preset, 'l' legacy shadow-experiment.ini, 'f' northlight-quality.ini key. Not part of ==.
     // 0.3.138 GI: worker probe solve (rays, bounces, request step), actor/dynamic probes, solver threads.
-    unsigned gi=1,giRays=64,giBounces=3,giProbeMoveStep=8,giDynamicProbes=1,giThreads=1,giFastBVH=1;
+    unsigned gi=1,giRays=64,giBounces=3,giProbeMoveStep=8,giDynamicProbes=1,giThreads=1,giFastBVH=1,giRayQuery=0;
     // 60 retains the legacy half blend; 120 replaces native ambient, 240 doubles the correction.
     unsigned giStrength=120,giPrelitMix=100,auroraStrength=100;
     unsigned giPreserveRigidRoomLight=1,giRoomLightRetention=20;
@@ -178,7 +178,7 @@ struct Settings {
     unsigned heatShimmerCampfires=1,heatShimmerForges=1,heatShimmerBonfires=1,heatShimmerBurningScenery=1;
     unsigned heatShimmerVolcanic=1,heatShimmerBraziers=1,heatShimmerLava=1;
     unsigned worldShadowResolution=1024;
-    char origin[150]={'d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d'};
+    char origin[151]={'d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d'};
 };
 struct Key {
     const char* name;unsigned Settings::*field=nullptr;int Settings::*signedField=nullptr;
@@ -340,6 +340,7 @@ inline const Key Keys[]={
     {"HeatShimmerBraziers",&Settings::heatShimmerBraziers,0,1,{1,1,0}},
     {"HeatShimmerLava",&Settings::heatShimmerLava,0,1,{1,1,0}},
     {"WorldShadowResolution",&Settings::worldShadowResolution,512,4096,{1024,1024,1024}},
+    {"GIRayQuery",&Settings::giRayQuery,0,1,{0,0,0}},
 };
 // Sky replacement is a consumer in its own right. Godrays need the fog medium.
 // Presentation/HDR and the settings overlay remain available like F10.
