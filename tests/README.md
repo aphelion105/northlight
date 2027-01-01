@@ -107,11 +107,16 @@ python3 scripts/run_tests.py --require client    # a missing client FAILs instea
 python3 scripts/run_tests.py --agent             # compact output for AI agents (non-passing tests and summary)
 python3 scripts/run_tests.py --agent --heartbeat # progress on stderr once a minute, compact summary on stdout
 python3 scripts/run_tests.py --record 0.3.158    # unique runs under renderer/records/validation-0.3.158/
+python3 scripts/run_tests.py --cleanup           # delete transient test artifacts, keeping results, logs, and reusable caches
 ```
 
 Reports go to `out/test-output/<run>/<test>/` (logs in `out/test-output/<run>/logs/`).
 The runner keeps the eight most recent completed automatic runs for this checkout.
 It skips unfinished runs, older reports without ownership metadata and direct script output.
+Use `--cleanup` (standalone; exits without running tests) to remove per-run fixture and scratch
+directories, incomplete automatic runs without `results.json`/`results.tsv`, orphaned
+`.tmp-*`/`.link-*` scratch dirs in `out/fixture-cache/`, and direct `out/` test-artifact folders
+while preserving `results.json`, `results.tsv`, `logs/`, `--record` archives, and reusable caches.
 Use `--output <new-directory>` or `--record <version>` to retain evidence indefinitely.
 For routine checks, `--discard-passed` removes passing tests' fixture directories after execution
 and keeps logs, reports and failure artifacts. It also works with `--output` and is
