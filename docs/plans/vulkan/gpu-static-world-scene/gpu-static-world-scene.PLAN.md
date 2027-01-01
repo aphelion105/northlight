@@ -371,7 +371,7 @@ When a settled decision deviates from or extends this plan, append one line — 
 
 - *Depends on* Group 4
 
-- [ ] **5.1 Compare saved runs of two builds** — step 13 (`--baseline`)
+- [x] **5.1 Compare saved runs of two builds** — step 13 (`--baseline`)
   - *Done when* `test_compare_gi_ray_query` passes with the cross-build cases
   - *Satisfies* AC-8 (tooling)
   - *Commit* `Compare Vulkan GI runs across builds`

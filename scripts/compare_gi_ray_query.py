@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare probe GI with Vulkan ray queries and on the CPU over the automated stress route."""
+"""Compare probe GI with Vulkan ray queries and on the CPU, or between two builds, over the automated stress route."""
 import argparse
 from dataclasses import dataclass
 import json
@@ -19,6 +19,9 @@ INPUTS = ('resolution', 'msaa', 'locale', 'desktop', 'client_sha256', 'runtime_s
           'stress_roster_sha256', 'runtime')
 STOP_FIELDS = ('checkpoint', 'map', 'weather', 'intensity', 'world_minute', 'actors', 'roster_sha256')
 MODES = {'on': 'ray query', 'off': 'CPU'}
+LAYER = 'northlight/northlight.vulkan.dll'
+QUALITY = 'northlight-quality.ini'
+BUILD_VERDICTS = ('complete lighting median ms', 'frame p50 ms', 'frame p95 ms', 'frame p99 ms')
 
 
 @dataclass
@@ -41,10 +44,11 @@ def arrivals(run, stage):
 
 def passes(run):
     """Traced probes, pass milliseconds and solve milliseconds of every static pass that traced something."""
-    pattern = (r'LOCALPROBEGI measure .* traced=(\d+) .* pass=([\d.]+)ms timed probes=(\d+) solve=([\d.]+)ms .*'
-               r'control probes=(\d+) solve=([\d.]+)ms')
-    return [(int(traced), float(ms), int(timed) * float(timed_ms) + int(control) * float(control_ms))
-            for traced, ms, timed, timed_ms, control, control_ms in re.findall(pattern, run.log) if int(traced)]
+    # Builds that solve whole probes on the GPU log that time apart. Older ones have it in the solve time already.
+    pattern = (r'LOCALPROBEGI measure .* traced=(\d+) .*?(?:gpuBatches=\d+ gpu=([\d.]+)ms )?pass=([\d.]+)ms '
+               r'timed probes=(\d+) solve=([\d.]+)ms .*control probes=(\d+) solve=([\d.]+)ms')
+    return [(int(traced), float(ms), int(timed) * float(timed_ms) + int(control) * float(control_ms) + float(gpu or 0))
+            for traced, gpu, ms, timed, timed_ms, control, control_ms in re.findall(pattern, run.log) if int(traced)]
 
 
 def per_probe(run, column):
@@ -143,6 +147,75 @@ def problems(runs):
     return found
 
 
+def hardware(run):
+    return sorted(set(re.findall(r'DEVICE \w+ (gpu="[^"]*" vendor=\w+ device=\w+ driver=\w+)', run.log)))
+
+
+def solves_whole_probes(run):
+    return 'gpuBatches=' in run.log
+
+
+def quality_values(section):
+    """Setting names in any case. A build without GIRayQuery behaves as if it were off."""
+    return {'girayquery': '0', **{key.lower(): value for key, value in section.items()}}
+
+
+def build_identity(run):
+    """Like identity(), without what always differs between two builds."""
+    inputs = identity(run)
+    del inputs['runtime_sha256']
+    settings = inputs['settings']
+    overrides = settings.get('overrides') or {}
+    inputs['settings'] = {**settings, 'files': {name: digest for name, digest in settings['files'].items() if name != QUALITY},
+                          'quality': quality_values(settings['quality']),
+                          'overrides': {**overrides, 'quality': quality_values(overrides.get('quality') or {})}}
+    return {**inputs, 'hardware': hardware(run)}
+
+
+def build_run_problems(run):
+    """What makes a ray-query run unusable for comparing builds, beyond what run_problems() checks."""
+    settings = run.result.get('settings') or {}
+    if not settings.get('files') or not settings.get('quality'):
+        yield 'the quality settings were not recorded'
+    if not (run.result.get('runtime_sha256') or {}).get(LAYER):
+        yield 'the build of the Vulkan layer was not recorded'
+    if not hardware(run):
+        yield 'the log names no graphics card and driver'
+    for reason in dict.fromkeys(re.findall(r'GIRAYINDEX revision=\d+ on the CPU: .*|GIRAYTRACE off: .*', run.log)):
+        yield f'the CPU took over: {reason}'
+    ended = set(re.findall(r'LOCALPROBEGI arrival request=(\d+) (?:complete lighting|superseded)', run.log))
+    for request in re.findall(r'LOCALPROBEGI arrival request=(\d+) first lighting', run.log):
+        if request not in ended:
+            yield f'the lighting of request {request} never completed'
+    if solves_whole_probes(run) and not sum(map(int, re.findall(r'LOCALPROBEGI measure .* gpuProbes=(\d+)', run.log))):
+        yield 'no GPU probe was measured'
+
+
+def build_problems(candidate, baseline):
+    """Every reason the ray-query runs of two builds cannot be compared, or an empty list."""
+    builds = {'candidate': candidate, 'baseline': baseline}
+    found = [f'{name} {problem}' for name, runs in builds.items() for problem in problems(runs)]
+    new, old = ([run for run in runs if run.mode == 'on'] for runs in builds.values())
+    found += [f'{name} {run.name}: {problem}' for name, runs in (('candidate', new), ('baseline', old))
+              for run in runs for problem in build_run_problems(run)]
+    if len(new) != len(old):
+        found.append(f'both builds need the same number of ray-query runs, found {len(new)} and {len(old)}')
+    if found:
+        return found
+    if new[0].result['runtime_sha256'][LAYER] == old[0].result['runtime_sha256'][LAYER]:
+        return ['both folders hold runs of the same build']
+    if solves_whole_probes(old[0]) and not solves_whole_probes(new[0]):
+        return ['the candidate has the older log format, so the two folders look swapped']
+    for first, second in zip(new, old):
+        names = f'candidate {first.name} and baseline {second.name}'
+        expected = build_identity(second)
+        found += [f'{names}: {key} differs' for key, value in build_identity(first).items() if value != expected[key]]
+        seconds = route_seconds(first), route_seconds(second)
+        if abs(seconds[0] - seconds[1]) > ROUTE_TOLERANCE * seconds[1]:
+            found.append(f'{names}: the route took {seconds[0]:.1f} seconds and {seconds[1]:.1f}')
+    return found
+
+
 def verdict(ray, cpu):
     """Call a difference real only when the two ranges do not overlap and the medians are at least 2% apart."""
     if abs(median(ray) - median(cpu)) < SMALLEST_DIFFERENCE * median(cpu):
@@ -157,6 +230,11 @@ def supports_automatic(rows):
             not any(row['verdict'] == 'slower' for name, row in rows.items() if 'lighting' in name or 'frame' in name))
 
 
+def build_accepted(rows):
+    return (rows['complete lighting median ms']['verdict'] == 'faster' and
+            not any(rows[name]['verdict'] == 'slower' for name in BUILD_VERDICTS))
+
+
 def load(folder):
     runs = []
     for path in sorted(folder.glob('[0-9]*-o*'), key=lambda path: int(path.name.split('-')[0])):
@@ -168,13 +246,21 @@ def load(folder):
     return runs
 
 
+def print_problems(found):
+    print('FAIL: the runs do not match, so they are not compared')
+    for problem in found:
+        print(f'  {problem}')
+
+
+def cells(*columns):
+    return ''.join(f'{f"{median(values):.3f} ({min(values):.3f}-{max(values):.3f})":>26}' for values in columns)
+
+
 def compare(folder):
     runs = load(folder)
     report = {'runs': [run.name for run in runs], 'problems': problems(runs)}
     if report['problems']:
-        print('FAIL: the runs do not match, so they are not compared')
-        for problem in report['problems']:
-            print(f'  {problem}')
+        print_problems(report['problems'])
     else:
         rows = report['metrics'] = {}
         print(f'PASS: {len(runs)} matched runs')
@@ -182,13 +268,36 @@ def compare(folder):
         for name, measure in METRICS.items():
             ray, cpu = ([measure(run) for run in runs if run.mode == mode] for mode in ('on', 'off'))
             rows[name] = {'ray_query': ray, 'cpu': cpu, 'verdict': verdict(ray, cpu)}
-            cells = ''.join(f'{f"{median(values):.3f} ({min(values):.3f}-{max(values):.3f})":>26}' for values in (ray, cpu))
-            print(f'{name:30}{cells}  {rows[name]["verdict"]}')
+            print(f'{name:30}{cells(ray, cpu)}  {rows[name]["verdict"]}')
         report['supports_automatic'] = supports_automatic(rows)
         print('These runs support automatic ray queries on this GPU and route' if report['supports_automatic'] else
               'These runs do not support automatic ray queries: keep them opt-in')
     (folder / 'comparison.json').write_text(json.dumps(report, indent=2) + '\n', encoding='utf-8')
     return int(bool(report['problems']))
+
+
+def compare_builds(folder, baseline):
+    builds = {'candidate': load(folder), 'baseline': load(baseline)}
+    report = {name: [run.name for run in runs if run.mode == 'on'] for name, runs in builds.items()}
+    report['problems'] = build_problems(*builds.values())
+    report['accepted'] = False
+    if report['problems']:
+        print_problems(report['problems'])
+    else:
+        rows = report['metrics'] = {}
+        print(f'PASS: {len(report["candidate"])} matched ray-query runs per build')
+        print(f'{"":30}{"candidate":>26}{"baseline":>26}  candidate is')
+        for name in (*BUILD_VERDICTS, *(name for name in METRICS if name not in BUILD_VERDICTS)):
+            new, old = ([METRICS[name](run) for run in runs if run.mode == 'on'] for runs in builds.values())
+            rows[name] = {'candidate': new, 'baseline': old}
+            if name in BUILD_VERDICTS:
+                rows[name]['verdict'] = verdict(new, old)
+            print(f'{name:30}{cells(new, old)}  {rows[name].get("verdict", "(not judged)")}')
+        report['accepted'] = build_accepted(rows)
+        print('PASS: complete lighting is faster and no frame time is slower' if report['accepted'] else
+              'FAIL: the candidate needs faster complete lighting and no slower frame time')
+    (folder / 'baseline-comparison.json').write_text(json.dumps(report, indent=2) + '\n', encoding='utf-8')
+    return int(not report['accepted'])
 
 
 def measure(args):
@@ -209,12 +318,21 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('output', type=Path, help='New folder for the runs, on the same drive as the client')
     parser.add_argument('--compare-only', action='store_true', help='Compare the runs already saved in the folder')
+    parser.add_argument('--baseline', type=Path, metavar='FOLDER',
+                        help='With --compare-only: compare the ray-query runs with those of another build saved in FOLDER')
     parser.add_argument('--pairs', type=int, default=MINIMUM_PER_MODE, help='Ray-query and CPU pairs, about 6 minutes each (default: 3)')
     parser.add_argument('--client', type=Path, default=os.environ.get('NORTHLIGHT_CLIENT'), help='Client folder (default: NORTHLIGHT_CLIENT)')
     parser.add_argument('--runtime', type=Path, help='Unpacked Vulkan layer package')
     parser.add_argument('--private-adapter-probe', type=Path, help='x64 DXVK d3d9.dll for clients that find no display on the hidden desktop')
     parser.add_argument('--resolution', default='1920x1080')
     args = parser.parse_args()
+    if args.baseline:
+        if not args.compare_only:
+            parser.error('--baseline needs --compare-only')
+        for folder in (args.output, args.baseline):
+            if not folder.is_dir():
+                parser.error(f'{folder} is not a folder with saved runs')
+        return compare_builds(args.output, args.baseline)
     if not args.compare_only:
         if args.pairs < MINIMUM_PER_MODE:
             parser.error(f'--pairs must be at least {MINIMUM_PER_MODE} to show the variation between runs')
