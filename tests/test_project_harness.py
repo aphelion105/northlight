@@ -841,6 +841,107 @@ class ProjectHarness(unittest.TestCase):
         self.assertTrue((self.output / 'logs/test_sample.log').exists())
         self.assertEqual(self.report()['counts']['PASS'], 1)
 
+    def test_cleanup_removes_transient_artifacts_and_preserves_outcomes_and_reusable_caches(self):
+        out_dir = fp.out()
+        runs = out_dir / 'test-output'
+        completed = runs / '20260101-000000-00000001'
+        (completed / 'logs').mkdir(parents=True)
+        (completed / 'logs/test_sample.log').write_text('log')
+        (completed / 'results.json').write_text('{"status": "PASS"}\n')
+        (completed / 'results.tsv').write_text('test_sample\tPASS\t0.1\t\n')
+        (completed / 'test_sample').mkdir()
+        (completed / 'test_sample/frame.png').write_bytes(b'1234')
+        (completed / '.build/test_timing').mkdir(parents=True)
+        (completed / '.work-abc').mkdir()
+        (completed / 'fixture-cache/entry').mkdir(parents=True)
+        (completed / '.input-files.json').write_text('{}')
+
+        crashed = runs / '20260101-000000-00000002'
+        (crashed / 'test_sample').mkdir(parents=True)
+        (crashed / 'test_sample/partial.bin').write_bytes(b'5678')
+
+        manual = runs / 'manual-notes'
+        manual.mkdir(parents=True)
+        (manual / 'note.txt').write_text('keep')
+
+        cache = out_dir / 'fixture-cache'
+        (cache / '0123456789abcdef0123456789abcdef').mkdir(parents=True)
+        (cache / '0123456789abcdef0123456789abcdef/o.obj').write_bytes(b'obj')
+        (cache / '.tmp-orphan').mkdir()
+        (cache / '.link-orphan').mkdir()
+
+        (out_dir / 'test-durations.json').write_text('{"test_sample.py": 1.0}\n')
+        (out_dir / 'test-result-cache').mkdir(parents=True)
+        (out_dir / 'test-result-cache/test_sample.py.sha256').write_text('abc\n')
+        (out_dir / 'client-shaders').mkdir(parents=True)
+        (out_dir / 'client-shaders/actor_four_bone_vs3.bin').write_bytes(b'vs')
+        (out_dir / 'requirements').mkdir(parents=True)
+        (out_dir / 'requirements/libcxx-probe').write_bytes(b'probe')
+        (out_dir / 'packages').mkdir(parents=True)
+        (out_dir / 'packages/packages.json').write_text('{}')
+        (out_dir / 'x64-proxy').mkdir(parents=True)
+        (out_dir / 'x64-proxy/d3d9.dll').write_bytes(b'dll')
+
+        (out_dir / 'terrain-indices').mkdir(parents=True)
+        (out_dir / 'terrain-indices/mesh.bin').write_bytes(b'mesh')
+        (out_dir / 'tmp').mkdir(parents=True)
+        (out_dir / 'tmp/scratch.tmp').write_bytes(b'tmp')
+        (out_dir / 'forever-atmosphere-xyz').mkdir(parents=True)
+        (out_dir / 'forever-atmosphere-xyz/scene.bin').write_bytes(b'scene')
+
+        record = fp.RECORDS / 'validation-sample' / '20260101-000000-00000003'
+        (record / 'test_sample').mkdir(parents=True)
+        (record / 'results.json').write_text('{"status": "PASS"}\n')
+        (record / 'test_sample/evidence.png').write_bytes(b'png')
+
+        with mock.patch.dict(os.environ, {'NORTHLIGHT_FIXTURE_CACHE': str(cache)}):
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                self.assertEqual(runner.main(['--cleanup']), 0)
+            self.assertIn('Cleaned up', buf.getvalue())
+            self.run.assert_not_called()
+
+            # Kept: outcome files, logs, manual dir, records, reusable caches, build outputs.
+            self.assertTrue((completed / 'results.json').is_file())
+            self.assertTrue((completed / 'results.tsv').is_file())
+            self.assertTrue((completed / 'logs/test_sample.log').is_file())
+            self.assertTrue((manual / 'note.txt').is_file())
+            self.assertTrue((record / 'results.json').is_file())
+            self.assertTrue((record / 'test_sample/evidence.png').is_file())
+            self.assertTrue((cache / '0123456789abcdef0123456789abcdef/o.obj').is_file())
+            self.assertTrue((out_dir / 'test-durations.json').is_file())
+            self.assertTrue((out_dir / 'test-result-cache/test_sample.py.sha256').is_file())
+            self.assertTrue((out_dir / 'client-shaders/actor_four_bone_vs3.bin').is_file())
+            self.assertTrue((out_dir / 'requirements/libcxx-probe').is_file())
+            self.assertTrue((out_dir / 'packages/packages.json').is_file())
+            self.assertTrue((out_dir / 'x64-proxy/d3d9.dll').is_file())
+
+            # Removed: transient run artifacts, crashed run, orphaned cache scratch, direct out/ test dirs.
+            self.assertFalse((completed / 'test_sample').exists())
+            self.assertFalse((completed / '.build').exists())
+            self.assertFalse((completed / '.work-abc').exists())
+            self.assertFalse((completed / 'fixture-cache').exists())
+            self.assertFalse((completed / '.input-files.json').exists())
+            self.assertFalse(crashed.exists())
+            self.assertFalse((cache / '.tmp-orphan').exists())
+            self.assertFalse((cache / '.link-orphan').exists())
+            self.assertFalse((out_dir / 'terrain-indices').exists())
+            self.assertFalse((out_dir / 'tmp').exists())
+            self.assertFalse((out_dir / 'forever-atmosphere-xyz').exists())
+
+            # Second run is a no-op.
+            buf2 = io.StringIO()
+            with contextlib.redirect_stdout(buf2):
+                self.assertEqual(runner.main(['--cleanup']), 0)
+            self.assertIn('Nothing to clean up', buf2.getvalue())
+
+    def test_cleanup_rejects_run_options(self):
+        for argv in (['--cleanup', 'test_sample'], ['--cleanup', '--discard-passed'], ['--cleanup', '--record', 'v1']):
+            with self.assertRaises(SystemExit) as error, contextlib.redirect_stderr(io.StringIO()):
+                runner.main(argv)
+            self.assertEqual(error.exception.code, 2)
+        self.run.assert_not_called()
+
     def test_art_layer_result_key_tracks_archive_bytes_and_optional_inputs(self):
         repo = Path(__file__).resolve().parents[1]
         script = self.tests / 'test_art_layer.py'

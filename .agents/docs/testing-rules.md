@@ -20,6 +20,7 @@ Routine: `python scripts/run_tests.py --agent --discard-passed <pattern|--suite 
 - `--include-experiments`: include `experiment` tests in default run.
 - `-j N`: parallel jobs (default `max(4, cpus/2)`; `-j 1` serial; `timing` tests always run alone last).
 - `--output <new-dir>` / `--record <VER>`: keep artifacts indefinitely (`--record` forbids `--discard-passed` and `--output`).
+- `--cleanup`: standalone maintenance command (exits without running tests) that deletes transient per-run fixture/scratch dirs, incomplete automatic runs, orphaned `fixture-cache` scratch dirs, and direct `out/` test-artifact folders while preserving `results.json`, `results.tsv`, `logs/`, `--record` archives, and reusable caches.
 
 ### Execution & Failures
 - Do not edit files during a run: inputs are hashed before and after; drift marks the run `STALE` (exit 1) and skips caching.
