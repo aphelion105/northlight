@@ -15,6 +15,8 @@ start = layer.index('    const float ms=float(t.pendingGpu.totalMs);')
 layer_budget = layer[start:layer.index('    NorthlightPerformance::Frame sample;', start)]
 harvest = layer[layer.index('bool hostHarvest('):layer.index('void hostStageWindowPresent(')]
 recording = layer[layer.index('void hostBeginFrame('):layer.index('// Times work the host does not draw itself')]
+timer = fp.src('vklayer_device_state.inl').read_text()
+shadow_fields = timer[timer.index('    struct ShadowInterval {'):timer.index('    nlvk::WorldTimerPrefix prefix;')]
 source = r'''
 #include <algorithm>
 #include <atomic>
@@ -83,6 +85,7 @@ void checkCoverage(){
 }
 // Exercise the real slot acquisition, recording and delayed harvest paths.
 using VkCommandBuffer=unsigned;
+using VkQueryPool=unsigned;
 using VkResult=int;
 enum {VK_NULL_HANDLE=0,VK_SUCCESS=0,VK_EVENT_RESET,VK_EVENT_SET,VK_NOT_READY,
       VK_STRUCTURE_TYPE_EVENT_CREATE_INFO,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
@@ -93,6 +96,7 @@ struct HostTimer:Timer {
     static constexpr unsigned Slots=3,Stages=2;
     unsigned slot=0,pool=1,used[Slots]{},owner[Slots]{},reset[Slots]{},frames=0;
     bool open=false,overflow[Slots]{};
+''' + shadow_fields + r'''
     nlvk::WorldTimerPrefix prefix;
     nlvk::GpuStageWindow stageWindow;
     nlvk::GpuStageWindow::Tag tags[Slots]{};
@@ -114,6 +118,9 @@ struct Device {
     void CmdResetQueryPool(unsigned,unsigned,unsigned,unsigned){}
     void CmdSetEvent(unsigned,unsigned,unsigned){}
     void CmdWriteTimestamp(unsigned,unsigned,unsigned,unsigned){}
+    int GetQueryPoolResults(unsigned,unsigned,unsigned,unsigned,size_t,unsigned long long*,size_t,unsigned){
+        assert(false && "This fixture has no statistics pool");return VK_NOT_READY;
+    }
     int GetQueryPoolResults(unsigned,unsigned,unsigned,unsigned count,size_t,uint64_t (*q)[2],size_t,unsigned){
         for(unsigned i=0;i<count;++i){q[i][0]=i;q[i][1]=1;}
         return VK_SUCCESS;
