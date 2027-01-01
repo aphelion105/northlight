@@ -15,7 +15,7 @@ from pathlib import Path
 import re,sys
 HERE=Path(__file__).resolve().parent
 FILES=['renderer.cpp','world_renderer.h','world_atmosphere_frame.inl','world_frame_constants.inl','world_shadow_experiment.inl','world_point_rendering.inl','world_shadow_bounds.inl','celestial_disc_renderer.h',
-       'shadow_blob_filter.h','water_renderer.h','gpu_profile.h','gpu_frame_timer.h','world_diagnostics.h','world_replay_probe.inl','world_replay_upload.inl','world_rigid_memory.inl']
+       'shadow_blob_filter.h','water_renderer.h','gpu_profile.h','gpu_frame_timer.h','world_diagnostics.h','world_replay_probe.inl','world_replay_upload.inl','world_rigid_memory.inl','point_shadow_statistics.h']
 # 0.3.149: profiling()/profileSampled() = RenderProfile, which requires Diagnostics=1 (NorthlightQuality::renderProfile).
 GATES=('NorthlightDiagnostics::enabled()','diagnostics()','sampled()','captureSampled','if(diagnostics)','shadowFate.active()','sampledFrame','profiling()','profileSampled()','if(lightingClock)','profile->recording()','materialProfile->recording()','if(profileThisBuild)','if(resetProfile)')
 # Only the positive guards count. The outer Vulkan eligibility condition
@@ -349,6 +349,18 @@ for f in FILES:
         if any(g in c for c in conditions(s,m.start()) for g in GATES) or indirect_gate(f,s,m.start(),fmt):
             gated.append((where,fmt));continue
         label=next((v for k,v in KEEP.items() if fmt.startswith(k)),None)
+        # Shadow statistics are an independent, explicit benchmark request.
+        # Verify the opt-in at each site instead of allowing an entire prefix.
+        if f=='renderer.cpp' and fmt.startswith('SHADOW_GPU backend=EmbeddedVulkan pass=point '):
+            assert any('if(eligible&&NorthlightShadowCounters::enabled()&&effects.serial&&' in c
+                       for c in conditions(s,m.start()))
+            label='requested embedded Vulkan local shadow timer'
+        if f=='point_shadow_statistics.h' and fmt.startswith('SHADOW_GPU backend=D3D9 '):
+            begin=s.index('bool start(IDirect3DDevice9* device){')
+            assert begin<m.start()<s.index('public:',begin)
+            assert s[begin:m.start()].split('{',1)[1].lstrip().startswith(
+                'if(!NorthlightShadowCounters::enabled()||disabled)return false;')
+            label='requested D3D9 local shadow counters'
         if f=='world_renderer.h' and fmt.startswith('logf(format,args...);});'):
             begin=s.index('    bool ensureCloudNoise(){')
             end=s.index('    unsigned localDirectCount=',begin)

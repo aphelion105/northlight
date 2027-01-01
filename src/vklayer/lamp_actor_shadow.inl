@@ -5,8 +5,8 @@
 // `commands` is the whole journal, with every GPU-culled op replaced by its direct draws, which `direct` keeps.
 // Only draws with readable roots become casters. Takes objectLock.
 nlvk::lamp_actors::Casters lampActorCasters(Device* dev,const OpenPass& world,const nlvk::FrameState& state,const nlvk::AoSettings& settings,
-                                            std::vector<ActorCommand>& commands,std::vector<uint32_t>& subDraws,std::deque<ReplayOp>& direct,uint32_t& culledItems,
-                                            nlvk::PacingSteps& steps,const std::vector<PointCubeWork>& cubes){
+                                            std::vector<ActorCommand>& commands,std::vector<nlvk::lamp_actors::Batch>& subDraws,std::deque<ReplayOp>& direct,uint32_t& culledItems,
+                                            nlvk::PacingSteps& steps,const std::vector<PointCubeWork>& cubes,std::vector<uint32_t>* records){
     namespace A=nlvk::actor_selection;
     nlvk::lamp_actors::Casters out;
     float radius=0;
@@ -58,7 +58,7 @@ nlvk::lamp_actors::Casters lampActorCasters(Device* dev,const OpenPass& world,co
         const auto addDirect=[&](const ActorCommand& command){
             const auto& op=*command.op;
             commands.push_back(command);
-            subDraws.push_back(0);
+            subDraws.emplace_back();
             const auto set=actorRows(dev,op);
             if(set.records&&set.rows)want(commands.size()-1,0,set,op.actor.instance,op.instances);
         };
@@ -97,7 +97,7 @@ nlvk::lamp_actors::Casters lampActorCasters(Device* dev,const OpenPass& world,co
         }
         size_t nextCulled=0,nextBox=0;
         for(const auto& [command,rigid]:visited){
-            if(!command.op||command.op->kind!=ReplayOp::Actor){commands.push_back(command);subDraws.push_back(0);continue;}
+            if(!command.op||command.op->kind!=ReplayOp::Actor){commands.push_back(command);subDraws.emplace_back();continue;}
             const auto& op=*command.op;
             if(op.instances){
                 const uint64_t triangles=uint64_t(op.primitives)*op.instances;
@@ -120,9 +120,11 @@ nlvk::lamp_actors::Casters lampActorCasters(Device* dev,const OpenPass& world,co
                 continue;
             }
             const auto set=actorRows(dev,op);
-            if(!op.indirect.args||!set.records||!set.rows||!indirectCommands(dev,op.indirect,indirect))continue;
+            auto* snapshot=command.multiDraw?records:nullptr;
+            const auto first=snapshot?snapshot->size():0;
+            if(!op.indirect.args||!set.records||!set.rows||!indirectCommands(dev,op.indirect,indirect,snapshot))continue;
             commands.push_back(command);
-            subDraws.push_back(uint32_t(indirect.size()));
+            subDraws.push_back({uint32_t(indirect.size()),first});
             for(uint32_t i=0;i<indirect.size();++i)
                 if(const auto& sub=indirect[i];sub.instances>=1&&sub.instances<=64)want(commands.size()-1,i,set,sub.firstInstance,sub.instances);
         }
@@ -155,38 +157,49 @@ nlvk::lamp_actors::Casters lampActorCasters(Device* dev,const OpenPass& world,co
 // Keep one mask per participating indirect command for this recording only.
 struct LampFaceScratch {
     ActorSelection selection;
-    std::vector<uint32_t> slots;
+    std::vector<uint32_t> slots,selected,upload;
+    uint32_t base=0;
 };
 const ActorSelection& lampFaceSelection(LampFaceScratch& scratch,const std::vector<ActorCommand>& commands,
-        const std::vector<uint32_t>& subDraws,const nlvk::lamp_actors::Casters& casters,const nlvk::lamp_actors::Lamp& lamp,unsigned face){
+        const std::vector<nlvk::lamp_actors::Batch>& subDraws,const nlvk::lamp_actors::Casters& casters,const nlvk::lamp_actors::Lamp& lamp,
+        unsigned face,const std::vector<uint32_t>& records,uint32_t limit){
     auto& out=scratch.selection;
-    out.commands.clear();
+    out.commands.clear();scratch.upload.clear();out.lampGroups.clear();
     size_t next=0,kept=0;
     for(size_t i=0;i<commands.size();++i){
         if(!commands[i].op)out.commands.resize(kept);
         if(!commands[i].op||commands[i].op->kind!=ReplayOp::Actor){out.commands.push_back(commands[i]);continue;}
-        bool any=false;
-        uint32_t split=0;
-        for(;next<casters.draws.size()&&casters.draws[next].command==i;++next){
-            if(!((lamp.masks[next]>>face)&1u))continue;
-            any=true;
-            if(!subDraws[i])continue;
-            if(!split){
-                if(scratch.slots.empty())scratch.slots.resize(commands.size());
-                if(!scratch.slots[i]){
-                    out.split.emplace_back();
-                    scratch.slots[i]=uint32_t(out.split.size());
-                }
-                split=scratch.slots[i];
-                out.split[split-1].assign(subDraws[i],0);
-            }
-            out.split[split-1][casters.draws[next].sub]=1;
-        }
-        if(!any)continue;
+        auto& selected=scratch.selected;
+        selected.clear();
+        for(;next<casters.draws.size()&&casters.draws[next].command==i;++next)
+            if((lamp.masks[next]>>face)&1u)selected.push_back(casters.draws[next].sub);
+        if(selected.empty())continue;
         out.commands.push_back(commands[i]);
-        out.commands.back().region=ActorRegion::Detail;
-        out.commands.back().split=split;
         kept=out.commands.size();
+        auto& cmd=out.commands.back();
+        cmd.region=ActorRegion::Detail;
+        const auto batch=subDraws[i];
+        if(!batch.count)continue;
+        // The indices are already in source order. Gather directly from
+        // them, without allocating or scanning a mask on the grouped path.
+        // Only shaders that cannot observe DrawIndex allow multiDraw.
+        if(cmd.multiDraw&&limit>1){
+            auto group=nlvk::lamp_actors::groupDraws(selected,cmd.op->indirect.indexed,limit,records,batch,scratch.upload,scratch.base);
+            if(group.count){
+                out.lampGroups.push_back(group);
+                cmd.grouped=true;cmd.split=uint32_t(out.lampGroups.size());
+                continue;
+            }
+        }
+        if(scratch.slots.empty())scratch.slots.resize(commands.size());
+        if(!scratch.slots[i]){
+            out.split.emplace_back();
+            scratch.slots[i]=uint32_t(out.split.size());
+        }
+        cmd.split=scratch.slots[i];
+        auto& mask=out.split[cmd.split-1];
+        mask.assign(batch.count,0);
+        for(auto sub:selected)mask[sub]=1;
     }
     out.commands.resize(kept);
     return out;
@@ -347,10 +360,18 @@ unsigned drawLampActors(Device* dev,VkCommandBuffer cb,HostFrame& frame,const Op
     }
 #endif
     std::vector<ActorCommand> commands;
-    std::vector<uint32_t> subDraws;
+    std::vector<nlvk::lamp_actors::Batch> subDraws;
     std::deque<ReplayOp> direct;
     uint32_t culledItems=0;
-    auto casters=lampActorCasters(dev,world,state,settings,commands,subDraws,direct,culledItems,steps,cubes);
+    auto* journal=replayListOf(cb);
+    static const bool unpacked=std::getenv("NORTHLIGHT_LAMP_UNPACKED")!=nullptr;
+    // A HostFrame keyed by this command buffer cannot be reused until
+    // recording begins again. The journal cursor protects earlier faces
+    // and earlier world passes in this same recording.
+    const bool pack=!unpacked&&frame.world.key.owner==cb&&journal&&journal->oneTime&&
+        !journal->simultaneousUse&&dev->actorSun.indirectLimit>1;
+    std::vector<uint32_t> records;
+    auto casters=lampActorCasters(dev,world,state,settings,commands,subDraws,direct,culledItems,steps,cubes,pack?&records:nullptr);
     nlvk::lamp_actors::dropUnreachable(casters,cubes);
     size_t placementTests=0;
     std::vector<nlvk::lamp_actors::Lamp> lamps;
@@ -385,8 +406,13 @@ unsigned drawLampActors(Device* dev,VkCommandBuffer cb,HostFrame& frame,const Op
         framebuffer=hostFramebuffer(dev,frame,dev->actorSun.pass,{depth->view},PointShadowCubes::Size,PointShadowCubes::Size);
         if(!framebuffer||!actorReplaySet(dev,frame))return 0;
         mergeSet=lampMergeSet(dev,frame,depth->view);
+        if(!records.empty()&&!frame.lampUploadTried){
+            frame.lampUploadTried=true;
+            hostCreateRegs(dev,frame.lampDraws,frame.lampDrawMemory,nullptr,nlvk::lamp_actors::UploadBytes,&frame.lampMapped);
+        }
     }
     HostStage timing(dev,cb,"point shadow actors",nlvk::Family::Lights);
+    ShadowStatistics stats(timing,1);
     constexpr float size=float(PointShadowCubes::Size);
     const VkViewport viewport{0,size,size,-size,0,1};   // y up, like the static face passes
     unsigned faces=0,dedicated=0;
@@ -399,12 +425,23 @@ unsigned drawLampActors(Device* dev,VkCommandBuffer cb,HostFrame& frame,const Op
             if(!(lamp.faces&(1u<<face)))continue;
             float matrix[4][4];
             if(!nlvk::lamp_actors::faceFromClip(state,relative,light.attenuationEnd,face,PointShadowCubes::Size,matrix))continue;
-            const auto& selection=lampFaceSelection(scratch,commands,subDraws,casters,lamp,face);
+            const bool grouped=frame.lampDraws&&!records.empty();
+            if(grouped)scratch.base=journal->lampBytes;
+            const auto& selection=lampFaceSelection(scratch,commands,subDraws,casters,lamp,face,records,
+                grouped?dev->actorSun.indirectLimit:1u);
+            // Queue submission makes these coherent writes visible. Copy
+            // once per face and never touch submitted bytes again.
+            if(!scratch.upload.empty()){
+                const auto bytes=uint32_t(scratch.upload.size()*4);
+                std::memcpy(static_cast<char*>(frame.lampMapped)+scratch.base,scratch.upload.data(),bytes);
+                journal->lampBytes+=bytes;
+            }
             const auto draws=replayActorProjection(dev,cb,frame,world,state,dev->actorSun.variants,dev->actorSun.pass,framebuffer,
                                                    PointShadowCubes::Size,PointShadowCubes::Size,matrix,false,nullptr,nlvk::Family::Lights,
                                                    &viewport,&selection,SplitPass::Detail,
                                                    lamp.slot<useGrass.size()&&useGrass[lamp.slot]?&grass:nullptr);
             if(!draws.direct&&!draws.indirect)continue;
+            if(stats.record){stats.record->draws+=draws.calls;stats.record->groups+=draws.groups;stats.record->saved+=draws.saved;}
             const unsigned index=lamp.slot*PointShadowCubes::Faces+face;
             c.keptFaces.forget(lamp.slot,1u<<face);
             if(mergeSet&&lampMergeFramebuffer(dev,index)){
@@ -432,6 +469,7 @@ unsigned drawLampActors(Device* dev,VkCommandBuffer cb,HostFrame& frame,const Op
             ++faces;
         }
     }
+    if(stats.record)stats.record->faces=faces;
     if(faces&&!c.actorsLogged.exchange(true))
         logf("POINTSHADOW actors active map=%s lamps=%zu faces=%u draws=%zu culled=%zu of %u items merge=%s",state.map,lamps.size(),faces,casters.draws.size(),direct.size(),culledItems,
              dedicated==faces?"dedicated":dedicated?"mixed":"host");

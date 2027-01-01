@@ -132,6 +132,7 @@ struct ReplayList {
     bool stencilPipelineKnown=false;
     bool active=false,broken=false;std::vector<ReplayOp> ops;
     bool oneTime=false;
+    uint32_t lampBytes=0; // append-only within one recording, including multiple world passes
     unsigned actorDraws=0,grassDraws=0,terrainDraws=0,nameDraws=0,skyLayerDraws=0,skyFlashDraws=0,felDraws=0,sceneDraws=0;   // sceneDraws: nlvk::sceneDrawClass
     unsigned hdrDraws=0,hdrLightDraws=0,skyEmitterDraws=0,particleLightDraws=0;
     bool actorCaptured=false,terrainCaptured=false;
@@ -245,6 +246,10 @@ struct HostFrame {
     VkRenderPass sourcePass=VK_NULL_HANDLE;
     HdrWsiTimer* presentationTimer=nullptr;   // only the frame owned by a scRGB swapchain image
     VkDescriptorSet actorSunSet=VK_NULL_HANDLE;
+    VkBuffer lampDraws{};
+    VkDeviceMemory lampDrawMemory{};
+    void* lampMapped=nullptr;
+    bool lampUploadTried=false;
     VkDescriptorSet lampMergeSet=VK_NULL_HANDLE;
     VkDescriptorPool lampMergePool=VK_NULL_HANDLE;   // the pool lampMergeSet came from
     VkImageView depth=VK_NULL_HANDLE;   // the world depth's depth aspect, for sampling
@@ -360,6 +365,12 @@ struct HostTimer {
     static constexpr unsigned Slots=nlvk::TimerSlots,Stages=128,LogFrames=3600;
     VkQueryPool pool=VK_NULL_HANDLE;double msPerTick=0;uint64_t mask=~0ull;
     unsigned slot=0,used[Slots]={};bool overflow[Slots]={},open=false;
+    // One static and one actor interval per recording. Statistics follow
+    // the same reset event, ownership and harvest as their timestamps.
+    struct ShadowInterval {int stage=-1;unsigned draws=0,faces=0,groups=0,saved=0;uint64_t tick=0;double recordMs=0;};
+    bool shadowStats=false;
+    VkQueryPool statistics=VK_NULL_HANDLE;
+    ShadowInterval shadow[Slots][2]{};
     nlvk::WorldTimerPrefix prefix;
     VkCommandBuffer owner[Slots]={};
     VkEvent reset[Slots]={};

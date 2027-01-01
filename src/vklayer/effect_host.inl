@@ -22,24 +22,29 @@ uint32_t deviceMemoryType(Device* dev,uint32_t bits,VkMemoryPropertyFlags requir
     return ~0u;
 }
 
-bool hostCreateRegs(Device* dev,VkBuffer& buffer,VkDeviceMemory& memory,VkResult* error=nullptr){
+bool hostCreateRegs(Device* dev,VkBuffer& buffer,VkDeviceMemory& memory,VkResult* error=nullptr,
+                    VkDeviceSize bytes=RegsBytes,void** mapped=nullptr){
     const VkDevice device=dev->handle;
     const auto fail=[&](VkResult result){if(error)*error=result;return false;};
     VkBufferCreateInfo bc{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-    bc.size=RegsBytes;bc.usage=VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+    bc.size=bytes;
+    bc.usage=mapped?VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT:(VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT);
     VkBuffer regs;
     VkResult result=dev->CreateBuffer(device,&bc,nullptr,&regs);
     if(result!=VK_SUCCESS)return fail(result);
     VkMemoryRequirements req{};
     dev->GetBufferMemoryRequirements(device,regs,&req);
     VkMemoryAllocateInfo mi{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};mi.allocationSize=req.size;
-    mi.memoryTypeIndex=deviceMemoryType(dev,req.memoryTypeBits);
+    constexpr VkMemoryPropertyFlags coherent=VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+    mi.memoryTypeIndex=deviceMemoryType(dev,req.memoryTypeBits,VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT|(mapped?coherent:0));
+    if(mapped&&mi.memoryTypeIndex==~0u)mi.memoryTypeIndex=deviceMemoryType(dev,req.memoryTypeBits,coherent);
     VkDeviceMemory allocation;
     result=mi.memoryTypeIndex==~0u?VK_ERROR_FEATURE_NOT_PRESENT:dev->AllocateMemory(device,&mi,nullptr,&allocation);
     if(result!=VK_SUCCESS){
         dev->DestroyBuffer(device,regs,nullptr);return fail(result);
     }
     result=dev->BindBufferMemory(device,regs,allocation,0);
+    if(result==VK_SUCCESS&&mapped)result=dev->MapMemory(device,allocation,0,bytes,0,mapped);
     if(result!=VK_SUCCESS){
         dev->DestroyBuffer(device,regs,nullptr);dev->FreeMemory(device,allocation,nullptr);return fail(result);
     }
@@ -168,6 +173,15 @@ bool hostInit(Device* dev){
         VkQueryPoolCreateInfo qc{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
         qc.queryType=VK_QUERY_TYPE_TIMESTAMP;qc.queryCount=HostTimer::Slots*HostTimer::Stages*2;
         if(dev->CreateQueryPool(h,&qc,nullptr,&s.timer.pool)!=VK_SUCCESS)s.timer.pool=VK_NULL_HANDLE;
+        if(s.timer.pool&&s.timer.shadowStats){
+            qc.queryType=VK_QUERY_TYPE_PIPELINE_STATISTICS;qc.queryCount=HostTimer::Slots*2;
+            qc.pipelineStatistics=VK_QUERY_PIPELINE_STATISTIC_INPUT_ASSEMBLY_PRIMITIVES_BIT|
+                VK_QUERY_PIPELINE_STATISTIC_VERTEX_SHADER_INVOCATIONS_BIT|VK_QUERY_PIPELINE_STATISTIC_GEOMETRY_SHADER_INVOCATIONS_BIT|
+                VK_QUERY_PIPELINE_STATISTIC_GEOMETRY_SHADER_PRIMITIVES_BIT|VK_QUERY_PIPELINE_STATISTIC_CLIPPING_INVOCATIONS_BIT|
+                VK_QUERY_PIPELINE_STATISTIC_CLIPPING_PRIMITIVES_BIT|VK_QUERY_PIPELINE_STATISTIC_FRAGMENT_SHADER_INVOCATIONS_BIT;
+            if(dev->CreateQueryPool(h,&qc,nullptr,&s.timer.statistics)!=VK_SUCCESS)s.timer.statistics=VK_NULL_HANDLE;
+        }
+        if(NorthlightShadowCounters::enabled())logf("SHADOW_GPU backend=Vulkan statistics=%s",s.timer.statistics?"enabled":"unavailable");
         s.timer.msPerTick=double(s.timestampPeriod)*1e-6;
         s.timer.mask=s.timestampBits>=64?~0ull:((1ull<<s.timestampBits)-1);
     }
@@ -620,6 +634,18 @@ bool hostHarvest(Device* dev,unsigned slot,bool last=false){
     if(r!=VK_SUCCESS&&r!=VK_NOT_READY)return false;
     if(nlvk::timerSlot(true,r==VK_SUCCESS,!t.owner[slot],last)==nlvk::TimerSlot::Busy)return false;
     t.pendingGpu.partial|=t.overflow[slot]||r==VK_NOT_READY;
+    if(t.statistics)for(unsigned pass=0;pass<2;++pass){
+        const auto& rec=t.shadow[slot][pass];
+        if(rec.stage<0||unsigned(rec.stage)>=t.used[slot])continue;
+        const auto* stamp=q+rec.stage*2;
+        unsigned long long data[7]={};
+        if(!stamp[0][1]||!stamp[1][1]||
+           dev->GetQueryPoolResults(dev->handle,t.statistics,2*slot+pass,1,sizeof data,data,sizeof data,VK_QUERY_RESULT_64_BIT)!=VK_SUCCESS)continue;
+        const double ms=double((stamp[1][0]-stamp[0][0])&t.mask)*t.msPerTick;
+        logf("SHADOW_GPU backend=Vulkan pass=%s tick=%llu draws=%u faces=%u groups=%u saved=%u recordMs=%.5f ia=%llu vs=%llu gs=%llu emitted=%llu clipIn=%llu clipOut=%llu ps=%llu ms=%.5f",
+             pass?"actors":"static",(unsigned long long)rec.tick,rec.draws,rec.faces,rec.groups,rec.saved,rec.recordMs,
+             data[0],data[1],data[2],data[3],data[4],data[5],data[6],ms);
+    }
     const bool tracked=t.tags[slot].recording!=0;
     if(tracked)stages.reserve(t.used[slot]);
     for(unsigned i=0;i<t.used[slot];++i){
@@ -787,6 +813,10 @@ void hostBeginFrame(Device* dev,VkCommandBuffer cb,bool snapshot=false){
     t.owner[t.slot]=cb;
     t.tags[t.slot]=t.stageWindow.begin();
     dev->CmdResetQueryPool(cb,t.pool,t.slot*HostTimer::Stages*2,HostTimer::Stages*2);
+    if(t.statistics){
+        t.shadow[t.slot][0]={};t.shadow[t.slot][1]={};
+        dev->CmdResetQueryPool(cb,t.statistics,t.slot*2,2);
+    }
     dev->CmdSetEvent(cb,reset,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
     t.used[t.slot]=0;t.overflow[t.slot]=false;t.open=true;
     if(++t.frames>=hostTimingPeriod())hostLogTiming(dev,"periodic");
@@ -833,6 +863,35 @@ struct HostStage {   // no name: the caller's stage times it
         q=hostStageBegin(d,c,name,family);
     }
     ~HostStage(){hostStageEnd(dev,cb,q);}
+};
+
+struct ShadowStatistics {
+    Device* dev;VkCommandBuffer cb;VkQueryPool pool{};uint32_t index=0;
+    HostTimer::ShadowInterval* record=nullptr;
+    std::chrono::steady_clock::time_point started{};
+    ShadowStatistics(const HostStage& stage,unsigned pass):dev(stage.dev),cb(stage.cb){
+        if(!NorthlightShadowCounters::enabled()||stage.q<0)return;
+        // Don't nest a statistics query inside a client query. Only time
+        // primary one-time recordings, never reusable command buffers.
+        const auto* list=replayListOf(cb);
+        if(!list||list->activeQueries||!list->oneTime||list->simultaneousUse)return;
+        std::lock_guard<std::mutex> g(hostLock);
+        auto& t=dev->host.timer;
+        const unsigned slot=unsigned(stage.q)/2/HostTimer::Stages;
+        auto& interval=t.shadow[slot][pass];
+        if(!t.statistics||t.owner[slot]!=cb||interval.stage>=0)return;
+        record=&interval;
+        record->stage=int(unsigned(stage.q)/2%HostTimer::Stages);
+        record->tick=GetTickCount64();
+        started=std::chrono::steady_clock::now();
+        pool=t.statistics;index=slot*2+pass;
+        dev->CmdBeginQuery(cb,pool,index,0);
+    }
+    ~ShadowStatistics(){
+        if(!pool)return;
+        dev->CmdEndQuery(cb,pool,index);
+        record->recordMs=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-started).count();
+    }
 };
 
 void hostFreeImmutable(Device* dev,HostImmutableTexture& state){
@@ -1442,6 +1501,9 @@ void hostFreeFrame(Device* dev,HostFrame& f){
     for(const auto& s:f.sets)if(s.set)dev->FreeDescriptorSets(dev->handle,s.pool,1,&s.set);
     for(const auto& s:f.computeSets)if(s.set)dev->FreeDescriptorSets(dev->handle,s.pool,1,&s.set);
     for(const auto& e:f.framebuffers)if(e.fb)dev->DestroyFramebuffer(dev->handle,e.fb,nullptr);
+    if(f.lampDraws)dev->UnmapMemory(dev->handle,f.lampDrawMemory);
+    if(f.lampDraws)dev->DestroyBuffer(dev->handle,f.lampDraws,nullptr);
+    if(f.lampDrawMemory)dev->FreeMemory(dev->handle,f.lampDrawMemory,nullptr);
     hostReleaseHistoryBank(dev,f);
     if(f.magmaGlowMips)dev->DestroyImageView(dev->handle,f.magmaGlowMips,nullptr);
     hostFreeImage(dev,f.magmaGlowHalo);
@@ -1666,6 +1728,7 @@ void hostDeviceGone(Device* dev){
     for(const auto& entry:dev->cameraFragments)dev->DestroyShaderModule(device,entry.second,nullptr);
     dev->DestroyShaderModule(device,dev->maskWaterModule,nullptr);
     for(auto reset:host.timer.reset)if(reset)dev->DestroyEvent(device,reset,nullptr);
+    if(host.timer.statistics)dev->DestroyQueryPool(device,host.timer.statistics,nullptr);
     dev->DestroyQueryPool(device,host.timer.pool,nullptr);
     for(auto& slot:host.hiddenWater.slots)if(slot.reset)dev->DestroyEvent(device,slot.reset,nullptr);
     if(host.hiddenWater.pool)dev->DestroyQueryPool(device,host.hiddenWater.pool,nullptr);

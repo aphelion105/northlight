@@ -14,6 +14,7 @@
 #include "actor_shadow_map.h"
 #include "actor_shadow_bias.h"
 #include "point_shadow_schedule.h"
+#include "d3d11_shadow_statistics.h"
 #include "resource_retry.h"
 #include "static_shadow_scene.h"
 #include "shadow_pivot.h"
@@ -212,6 +213,7 @@ struct ActorCasters {
     std::array<NorthlightLocalLights::Light,NorthlightPointShadow::MaxLights> capturedLights;
     unsigned cubeCount=0,pointRefreshMs=0,pointBudgetMs=0;
     NorthlightPointShadow::HeldCubeBatch batchCubes;
+    ShadowStatistics pointStats;
     std::string cubeMap;
     uint64_t cubeRevision=0;
     // The full array is bound for compact draws. Individual DSVs clear
@@ -377,6 +379,7 @@ struct ActorCasters {
             ctx->ClearDepthStencilView(caster.map.depth.Get(),D3D11_CLEAR_DEPTH,1,0);
             caster.active=true;
         }
+        pointStats.startFrame();
         cubeCount=batchCubes.count=0;
         if (!pointProject || !picks.count) { batchCubes.reset(); return; }
         // Only the world composite reads these cubes. The sampler uses
@@ -562,12 +565,14 @@ struct ActorCasters {
             ctx->GSSetShader(compact?alphaPoint.Get():pointProject.Get(),nullptr,0);
             const auto &views=compact?alphaGroups:groups;
             const unsigned width=compact?AlphaGroupSize:GroupSize;
+            auto *query=pointStats.begin(ctx);
             for (unsigned base=0;base<batchCubes.count;base+=width) {
                 const auto &g=views[base/width];
                 ctx->GSSetConstantBuffers(1,1,g.constants.GetAddressOf());
                 ctx->OMSetRenderTargets(0,nullptr,batchCubes.count<cubeCount?arrayDepth.Get():g.depth.Get());
                 draw.submit(ctx);
             }
+            if (query) ctx->End(query);
         }
         return true;
     }
