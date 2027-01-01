@@ -1744,5 +1744,13 @@
         "max": 1.3e-05
       }
     }
+  },
+  "near_exact": {
+    "about": "CPU and GPU over the same simplified surfaces, per scene. Percentiles and maxima are printed, not limited.",
+    "different_relative_light": 0.01,
+    "different_moment1_norm": 0.001,
+    "different_fraction": 0.05,
+    "median_relative_light": 0.001,
+    "validity_mismatch_fraction": 0.005
   }
 }

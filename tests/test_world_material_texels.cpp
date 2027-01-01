@@ -1,5 +1,6 @@
 #include "world_gi.h"
 #include <cassert>
+#include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <set>
@@ -110,6 +111,117 @@ static void checkCrop(const std::filesystem::path& root){
 #endif
 }
 
+// Textured, cutout, all-passing cutout and untextured quads, each under its own ray.
+static void checkSimplified(const std::filesystem::path& root){
+    std::vector<std::string> files;
+    for(unsigned tile=0;tile<2;++tile){
+        files.push_back((root/("surface"+std::to_string(tile)+".fg3")).string());
+        FILE* f=fopen(files.back().c_str(),"wb");assert(f);
+        assert(fwrite("FGS3",1,4,f)==4);word(f,3);word(f,1);
+        unsigned char key[32]={};key[31]=9;assert(fwrite(key,1,32,f)==32);
+        word(f,tile+1);word(f,0);word(f,2);
+        for(float v:{-2.f,-2.f,-1.f,14.f,2.f,1.f,1.f,0.f,0.f,0.f,1.f,0.f,0.f,0.f,1.f,0.f,tile*8.f,0.f})scalar(f,v);
+        fclose(f);
+    }
+    auto model=std::make_shared<WorldScene>();model->sourceIdentity=77;
+    const auto add=[&](std::vector<uint8_t> texels,float cutoff){
+        const float x=4.f*model->materials.size();const auto v=uint32_t(model->vertices.size());
+        model->vertices.push_back({{x-1,-1,0},{0,0,1},0,0});model->vertices.push_back({{x+1,-1,0},{0,0,1},1,0});model->vertices.push_back({{x,1,0},{0,0,1},.5f,1});
+        model->triangles.push_back({v,v+1,v+2,uint32_t(model->materials.size())});
+        WorldMaterial m;m.albedo={.5f,.25f,1};m.roomDiffuse={.1f,.2f,.3f};m.alphaCutoff=cutoff;m.addressU=2;m.lampLocalId=uint32_t(model->materials.size()==3?5:0);
+        m.width=texels.empty()?0:2;m.height=texels.empty()?0:1;m.rgba=std::move(texels);model->materials.push_back(std::move(m));
+    };
+    add({0,0,0,255,255,255,255,255},0);
+    add({200,200,200,255,200,200,200,0},.5f);
+    add({255,0,0,255,255,0,0,255},.5f);
+    add({},.5f);
+    unsigned reads=0;
+    SceneSourceProvider provider=[&](const std::string&,std::string&,const AllocationAdmission&){++reads;return model;};
+    SceneSourceRevision revision=[&](const std::string&){return model->sourceIdentity;};
+    const auto build=[&](LocalSceneCache& cache,BVH& crop,int simplified,bool fast,float shift,const AllocationAdmission& admit={}){
+        std::string error;
+#if defined(_M_X64)||defined(__x86_64__)
+        StaticSelection selection;
+        const bool ok=simplified<0?cache.build(files,root.string(),"map",{-3+shift,-3,-3},{15+shift,12,3},crop,error,admit,fast,provider,revision)
+            :cache.build(files,root.string(),"map",{-3+shift,-3,-3},{15+shift,12,3},crop,error,admit,fast,provider,revision,false,nullptr,{},{},&selection,simplified!=0);
+        if(simplified>=0)assert(selection.reason==(fast?StaticSelection::Ready:StaticSelection::FastDisabled));
+#else
+        assert(simplified<0);
+        const bool ok=cache.build(files,root.string(),"map",{-3+shift,-3,-3},{15+shift,12,3},crop,error,admit,fast,provider,revision);
+#endif
+        if(!ok)std::fprintf(stderr,"%s\n",error.c_str());
+        assert(ok);
+    };
+    const auto original=[&](const BVH& crop){
+        assert(crop.triangleCount()==8);
+        for(const auto& t:crop.scene().triangles){
+            const float x=crop.scene().vertices[t.v2].position.x;const auto& a=crop.material(t.material);const auto& b=model->materials[size_t(x/4+.5f)];
+            assert(a.texels()==b.texels()&&a.width==b.width&&a.height==b.height&&a.alphaCutoff==b.alphaCutoff&&a.addressU==b.addressU);
+            assert(a.albedo.x==b.albedo.x&&a.albedo.y==b.albedo.y&&a.albedo.z==b.albedo.z&&a.roomDiffuse.y==b.roomDiffuse.y&&a.lampLocalId==b.lampLocalId);
+        }
+        assert(crop.trace({3.6f,-.9f,1},{0,0,-1},0,4).hit); // the opaque half of the cutout
+    };
+    for(bool fast:{true,false}){
+        LocalSceneCache cache;BVH crop;
+        build(cache,crop,-1,fast,0);original(crop);build(cache,crop,-1,fast,0);original(crop);
+    }
+#if defined(_M_X64)||defined(__x86_64__)
+    const auto same=[](float a,float b){return std::fabs(a-b)<1e-6f;};
+    const auto reduced=[&](const BVH& crop,float whiteMean){
+        assert(crop.triangleCount()==8);
+        for(const auto& t:crop.scene().triangles){
+            const auto source=size_t(crop.scene().vertices[t.v2].position.x/4+.5f);const auto& m=crop.material(t.material);
+            assert(m.roomDiffuse.x==.1f&&m.roomDiffuse.z==.3f&&m.addressU==2&&m.wmo&&!m.terrain&&m.lampLocalId==(source==3?5u:0u));
+            assert(source==1?m.texelBytes()==4:!m.texelBytes()&&!m.width&&!m.height);
+        }
+        for(float y:{0.f,8.f}){
+            for(float x:{-.4f,.4f})for(const Vec3 down:{Vec3(0,0,-1),Vec3(0,0,1)}){
+                const Vec3 from{0,0,-down.z};
+                const auto hit=[&](float at){return crop.trace(from+Vec3(at+x,y-.5f,0),down,0,4);};
+                auto h=hit(0);assert(h.hit&&same(h.albedo.x,.5f*whiteMean)&&same(h.albedo.y,.25f*whiteMean)&&same(h.albedo.z,whiteMean));
+                assert(!hit(4).hit&&!crop.occluded(from+Vec3(4+x,y-.5f,0),down,4));
+                h=hit(8);assert(h.hit&&same(h.albedo.x,.5f)&&!h.albedo.y&&!h.albedo.z);
+                h=hit(12);assert(h.hit&&same(h.albedo.x,.5f)&&same(h.albedo.y,.25f)&&same(h.albedo.z,1));
+            }
+        }
+    };
+    for(bool fast:{true,false}){
+        LocalSceneCache cache;BVH crop;
+        build(cache,crop,1,fast,0);reduced(crop,.5f);           // cold
+        reads=0;build(cache,crop,1,fast,0);reduced(crop,.5f);   // warm
+        if(fast)assert(!reads&&cache.stats().pieceReuses==2);
+        build(cache,crop,1,fast,.5f);reduced(crop,.5f);         // moved
+        build(cache,crop,0,fast,.5f);original(crop);
+        assert(!cache.stats().pieceReuses);
+        build(cache,crop,1,fast,.5f);reduced(crop,.5f);
+        assert(!cache.stats().pieceReuses);
+    }
+    // The means survive a move that rebuilds every cut piece, until the source changes.
+    {
+        LocalSceneCache cache(LocalSceneCache::Limits{0});BVH crop;
+        build(cache,crop,1,true,0);reduced(crop,.5f);
+        const auto kept=model->materials[0].rgba;
+        model->materials[0].rgba.assign(8,255);
+        build(cache,crop,1,true,.5f);reduced(crop,.5f);
+        ++model->sourceIdentity;
+        build(cache,crop,1,true,0);reduced(crop,1);
+        model->materials[0].rgba=kept;++model->sourceIdentity;
+    }
+    // The flat fallback that follows a refused region index.
+    {
+        LocalSceneCache cache;BVH crop;build(cache,crop,1,true,0);
+        const auto metadata=cache.stats().tlasPieces*(2*40+64+4);bool denied=false;
+        build(cache,crop,1,true,0,[&](uint64_t bytes){if(!denied&&bytes==metadata){denied=true;return false;}return true;});
+        assert(denied&&cache.stats().legacyFallbacks==1);reduced(crop,.5f);
+    }
+    WorldMaterial refused=model->materials[0],output;output.width=7;refused.width=3;
+    assert(!simplifyStaticMaterial(refused,output)&&output.width==7);
+    assert(simplifyStaticMaterial(model->materials[1],output)&&!output.terrain);
+    StaticMaterialSummary again;assert(summarizeStaticMaterial(output,again)&&again.cutout);
+    std::puts("PASS simplified surfaces: cold, warm, moved, switched and fallback builds");
+#endif
+}
+
 int main(int argc,char** argv){
     checkGrowingScene();
     assert(argc==2);const std::filesystem::path root=argv[1];
@@ -122,6 +234,7 @@ int main(int argc,char** argv){
         for(float v:{-2.f,-2.f,-2.f,2.f,2.f,2.f,1.f,0.f,0.f,0.f,1.f,0.f,0.f,0.f,1.f,0.f,0.f,0.f})scalar(f,v);
     }fclose(f);
     checkCrop(root);
+    checkSimplified(root);
     auto model=std::make_shared<WorldScene>();
     model->vertices={{{-1,-1,0},{0,0,1},0,0},{{1,-1,0},{0,0,1},1,0},{{0,1,0},{0,0,1},.5f,1}};
     // Two identical lamps and one different image. Ownership and metadata must

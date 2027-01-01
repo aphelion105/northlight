@@ -915,6 +915,41 @@ void printParityJson(const char* tag, const std::string& dataset, const std::str
     std::printf("}}\n");
 }
 
+// Both solvers on the same simplified surfaces. Only rays on a triangle edge should still differ.
+void printNearExact(const std::string& dataset, const std::string& cls, std::span<const Input> keys,
+                    const std::vector<CpuAnswer>& cpu, const std::vector<Answer>& gpu, const PreparedLighting& light) {
+    REQUIRE(!keys.empty() && cpu.size() == keys.size() && gpu.size() == keys.size(), "empty or mismatched comparison");
+    const double reach = double(light.values().maxDistance), lightLimit = .01, momentLimit = .001;
+    std::vector<double> relative;
+    size_t different = 0, mismatched = 0;
+    double largest = 0, largestMoment = 0;
+    Vec3 worst{};
+    for (size_t i = 0; i < keys.size(); ++i) {
+        const auto &c = cpu[i].response.fixed, &g = gpu[i].response.fixed;
+        if (c.valid != g.valid) { ++mismatched; continue; }
+        if (!c.valid) continue;
+        REQUIRE(cpu[i].hasAngular && gpu[i].angular, "missing angular response");
+        const Probe cRelit = relightProbe(cpu[i].response, light, &cpu[i].angular), gRelit = relightProbe(gpu[i].response, light, &*gpu[i].angular);
+        const double lit = double(cRelit.sh[0].x) + cRelit.sh[0].y + cRelit.sh[0].z;
+        const double error = shChannelL2Max(gRelit.sh, cRelit.sh) / std::max(lit, 1e-3);
+        double moment = 0;
+        for (int d = 0; d < 6; ++d) moment = std::max(moment, std::abs(double(g.moments[d].mean) - double(c.moments[d].mean)) / reach);
+        REQUIRE(std::isfinite(error) && std::isfinite(moment), "nonfinite near-exact metric");
+        if (relative.empty() || error > largest) { largest = error; worst = keys[i].position; }
+        relative.push_back(error);
+        largestMoment = std::max(largestMoment, moment);
+        different += error > lightLimit || moment > momentLimit;
+    }
+    REQUIRE(!relative.empty(), "no jointly valid probes to compare");
+    std::sort(relative.begin(), relative.end());
+    const auto at = [&](double q) { return relative[size_t(q * double(relative.size() - 1))]; };
+    std::printf("NEAR_EXACT_RESULT {\"dataset\":\"%s\",\"class\":\"%s\",\"total\":%zu,\"joint_valid\":%zu,\"different\":%zu,"
+                "\"different_fraction\":%.6g,\"median\":%.6g,\"validity_mismatch_fraction\":%.6g,"
+                "\"light_limit\":%g,\"moment_limit\":%g,\"p95\":%.6g,\"max\":%.6g,\"max_moment1\":%.6g,\"worst_pos\":[%.3f,%.3f,%.3f]}\n",
+                dataset.c_str(), cls.c_str(), keys.size(), relative.size(), different, double(different) / double(relative.size()),
+                at(.5), double(mismatched) / double(keys.size()), lightLimit, momentLimit, at(.95), relative.back(), largestMoment, worst.x, worst.y, worst.z);
+}
+
 std::shared_ptr<const NorthlightAuroraSource::Snapshot> makeAurora(uint64_t rev, float phase) {
     auto snap = std::make_shared<NorthlightAuroraSource::Snapshot>();
     snap->revision = rev;
@@ -1194,8 +1229,8 @@ void checkStability(const std::string& name, const BVH& bvh, const PreparedLight
     std::printf("}\n");
 }
 
-// worldParity: used by both calibrate-world and accept-world.
-void worldParity(Gpu& gpu, char** argv, bool isCalibration, bool downstream = false) {
+// worldParity: used by calibrate-world, accept-world, downstream-world and near-exact-world.
+void worldParity(Gpu& gpu, char** argv, bool isCalibration, bool downstream = false, bool nearExact = false) {
     const std::filesystem::path root = NorthlightFiles::pathFromUtf8(argv[0]);
     const unsigned rays = std::atoi(argv[1]), bounces = std::atoi(argv[2]);
     const std::string name = argv[3], map = argv[4];
@@ -1264,10 +1299,14 @@ void worldParity(Gpu& gpu, char** argv, bool isCalibration, bool downstream = fa
     auto runAt = [&](const std::string& dsName, Vec3 center, bool checkReuse, bool checkRepeatability) {
         const Vec3 low = center - extent, high = center + extent;
         auto files = collectTiles(low, high);
-        StaticSelection selection; BVH bvh; std::string error;
-        REQUIRE(cache.build(files, NorthlightFiles::pathUtf8(root / "models"), map, low, high, bvh, error,
-                            provider.admit, true, provider.provider, provider.revision, false, nullptr, {}, &selection),
-                "%s: %s", dsName.c_str(), error.c_str());
+        StaticSelection selection; BVH bvh;
+        const auto buildCrop = [&](BVH& crop, bool simplified) {
+            std::string error;
+            REQUIRE(cache.build(files, NorthlightFiles::pathUtf8(root / "models"), map, low, high, crop, error,
+                                provider.admit, true, provider.provider, provider.revision, false, nullptr, {}, &selection, simplified),
+                    "%s: %s", dsName.c_str(), error.c_str());
+        };
+        buildCrop(bvh, nearExact);
 
         Lighting lighting;
         lighting.sunDirection = {.35f, -.4f, .85f};
@@ -1330,12 +1369,26 @@ void worldParity(Gpu& gpu, char** argv, bool isCalibration, bool downstream = fa
                             selection.models.size(), placementCount, gpu.properties(), rep);
         }
 
+        if (nearExact) {
+            printNearExact(dsName, "textured", keys, cpu, gpuAns, light);
+            std::vector<Input> cutKeys; std::vector<CpuAnswer> cutCpu; std::vector<Answer> cutGpu;
+            for (const auto& key : filterCutoutProbes(bvh, keys, 8.f)) {
+                const auto i = size_t(std::find_if(keys.begin(), keys.end(), [&](const Input& k) {
+                    return k.position.x == key.position.x && k.position.y == key.position.y && k.position.z == key.position.z; }) - keys.begin());
+                cutKeys.push_back(key); cutCpu.push_back(cpu[i]); cutGpu.push_back(std::move(gpuAns[i]));
+            }
+            if (!cutKeys.empty()) printNearExact(dsName + "-cutout", "cutout", cutKeys, cutCpu, cutGpu, light);
+            return;
+        }
+
         const std::string cls = stripOpaque ? "opaque_untextured" : (cutoutOnly ? "cutout" : "textured");
         const auto report = compareProbes(keys, cpu, gpuAns, light, true);
         printParityJson("PARITY_RESULT", dsName, cls, map, center, rays, bounces,
                         selection.models.size(), placementCount, gpu.properties(), report);
         if (downstream) {
-            checkDownstream(dsName, cls, map, bvh, light, rays, center, feet, extent.x, keys, cpu, gpuAns);
+            BVH simple;
+            buildCrop(simple, true);
+            checkDownstream(dsName, cls, map, simple, light, rays, center, feet, extent.x, keys, solveCpuBatch(simple, light, keys, rays, true), gpuAns);
             transportCalls = 0;
             return;
         }
@@ -1399,7 +1452,7 @@ void runSyntheticParity(Gpu& gpu, const std::string& name, const std::string& cl
     const auto light = prepareLighting(lighting);
     REQUIRE(light.valid(), "synthetic lighting");
 
-    auto buildCpu = [&](const StaticSelection& sel) {
+    auto buildCpu = [&](const StaticSelection& sel, bool simplified) {
         WorldScene merged;
         for (const auto& m : sel.models) {
             const auto& src = *models[size_t(m.hash.front() - 'a')];
@@ -1423,7 +1476,10 @@ void runSyntheticParity(Gpu& gpu, const std::string& name, const std::string& cl
                            adj[2] * v.normal.x + adj[5] * v.normal.y + adj[8] * v.normal.z};
                     merged.vertices.push_back({p, normalized(n), v.u, v.v});
                 }
-                for (const auto& mt : src.materials) merged.materials.push_back(mt);
+                for (const auto& mt : src.materials) {
+                    merged.materials.push_back(mt);
+                    if (simplified) REQUIRE(simplifyStaticMaterial(mt, merged.materials.back()), "material not simplified");
+                }
                 for (size_t i = 0; i < src.triangles.size(); ++i) {
                     const auto& t = src.triangles[i];
                     merged.triangles.push_back({vBase + t.v0, vBase + t.v1, vBase + t.v2, mBase + t.material});
@@ -1436,7 +1492,7 @@ void runSyntheticParity(Gpu& gpu, const std::string& name, const std::string& cl
     };
 
     auto runOne = [&](const std::string& ds, const StaticSelection& sel, uint64_t rev, bool expectZeroBlas) {
-        BVH bvh = buildCpu(sel);
+        BVH bvh = buildCpu(sel, false);
         auto cpu = solveCpuBatch(bvh, light, keys, rays, true);
         REQUIRE(transportCalls.load() > 0, "synth CPU reference did not trace");
         transportCalls = 0;
@@ -1456,11 +1512,14 @@ void runSyntheticParity(Gpu& gpu, const std::string& name, const std::string& cl
         const auto rep = compareProbes(keys, cpu, gpuAns, light, true);
         printParityJson("PARITY_RESULT", ds, cls, sel.map, keys[0].position, rays, lighting.maxBounces,
                         sel.models.size(), plc, gpu.properties(), rep);
+        const BVH simple = buildCpu(sel, true);
+        const auto simpleCpu = solveCpuBatch(simple, light, keys, rays, true);
+        if (cls != "opaque_untextured") printNearExact(ds, cls, keys, simpleCpu, gpuAns, light);
         if (actorFeet) {
             if (cls == "opaque_untextured") checkStability(ds, bvh, light, rays, keys, cpu);
-            checkDownstream(ds, cls, sel.map, bvh, light, rays, *actorFeet + Vec3(0, 0, 2), *actorFeet, 288, keys, cpu, gpuAns);
-            transportCalls = 0;
+            checkDownstream(ds, cls, sel.map, simple, light, rays, *actorFeet + Vec3(0, 0, 2), *actorFeet, 288, keys, simpleCpu, gpuAns);
         }
+        transportCalls = 0;
     };
 
     runOne(name, selection, 1, false);
@@ -1774,6 +1833,7 @@ int main(int argc,char** argv){
     else if(argc==4&&!std::strcmp(argv[1],"accept-synthetic"))acceptSynthetic(gpu,argv+2);
     else if(argc==4&&!std::strcmp(argv[1],"downstream-synthetic"))downstreamSynthetic(gpu,argv+2);
     else if(argc==11&&!std::strcmp(argv[1],"downstream-world"))worldParity(gpu,argv+2,false,true);
+    else if(argc==11&&!std::strcmp(argv[1],"near-exact-world"))worldParity(gpu,argv+2,false,false,true);
     else REQUIRE(false,"usage");
     REQUIRE(completions&&!transportCalls.load(),"no GPU completions or CPU fallback");
     std::printf("PROBE_SOLVE_GPU_DONE completions=%u CPU transport=0\n",completions);

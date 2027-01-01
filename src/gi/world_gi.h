@@ -460,6 +460,9 @@ struct StaticMaterialSummary {
     bool cutout=false,pointOnly=false;
 };
 bool summarizeStaticMaterial(const WorldMaterial&,StaticMaterialSummary&);
+// What the GPU probe solver sees: cutouts never get hit, the rest is one mean colour.
+// Returns false and leaves output alone if the material can't be summarized.
+bool simplifyStaticMaterial(const WorldMaterial&,WorldMaterial& output);
 
 // Full model references, independent of the triangles retained by the CPU crop.
 struct StaticPlacement {
@@ -512,7 +515,7 @@ public:
                const SceneSourceProvider& sourceProvider={},const SceneSourceRevision& sourceRevision={},bool chunked=false,const BVH* reuseTexels=nullptr,
                const SceneInstanceFilter& keep={},const SceneBuildCheck& current={}
 #if defined(_M_X64)||defined(__x86_64__)
-               ,StaticSelection* selection=nullptr
+               ,StaticSelection* selection=nullptr,bool simplified=false
 #endif
                );
     void reset();

@@ -45,7 +45,16 @@ DOWNSTREAM_WORLD = [
     ('ratchet-down', 'Kalimdor', (-945, -3795, 14)),
     ('felwood-down', 'Kalimdor', (5165, -245, 258)),
 ]
+# Both solvers on the same simplified surfaces. Keep the second list to places no other check uses.
+NEAR_EXACT_CALIBRATION = [(f'{name}-near', map_name, position) for name, map_name, position, _ in CALIBRATION_WORLD]
+NEAR_EXACT_WORLD = [
+    ('ironforge-near', 'Azeroth', (-4918, -941, 501)),
+    ('booty-bay-near', 'Azeroth', (-14297, 530, 9)),
+    ('astranaar-near', 'Kalimdor', (2745, -378, 108)),
+    ('amberpine-near', 'Northrend', (3426, -2780, 202)),
+]
 DOWNSTREAM_METRICS = ('corrected_sh', 'patch_sh', 'seam_sh', 'detail_gap_sh', 'coarse_gap_sh')
+RELATIVE_PATCH_LIMIT = .01  # of the GPU probe's light, within 12 yards of the actor
 
 REQUIRED_CLASSES = ('opaque_untextured', 'textured', 'cutout', 'high_contrast')
 METRIC_NAMES = (
@@ -148,6 +157,18 @@ class_limits = tolerances.get('classes', {})
 for cls in REQUIRED_CLASSES:
     assert cls in class_limits, f'Missing tolerance class: {cls}'
 
+near_exact = tolerances['near_exact']
+
+
+def near_exact_failures(rows):
+    for row in rows:
+        assert (row['light_limit'], row['moment_limit']) == (near_exact['different_relative_light'], near_exact['different_moment1_norm'])
+    return [f"{row['dataset']} ({row['class']}) {metric}={row[metric]} > {near_exact[limit]} (worst={row['worst_pos']})"
+            for row in rows for metric, limit in (('different_fraction', 'different_fraction'), ('median', 'median_relative_light'),
+                                                  ('validity_mismatch_fraction', 'validity_mismatch_fraction'))
+            if not float(row[metric]) <= float(near_exact[limit])]
+
+
 report = []
 result = run('synthetic')
 assert result.returncode == 0 and 'PROBE_SOLVE_GPU_DONE' in result.stdout, f'synthetic scenes failed ({result.returncode})'
@@ -163,11 +184,29 @@ for name, map_name, position, step in WORKLOADS if cache else []:
     report.append(result.stdout)
 assert cache, 'Recorded probe workloads require the world cache'
 
+near_exact_rows = []
+for arguments in [('calibrate-high-contrast', args.rays, args.bounces),
+                  *[('near-exact-world', cache, args.rays, args.bounces, name, map_name, *position, 0) for name, map_name, position in NEAR_EXACT_CALIBRATION]]:
+    result = run(*arguments)
+    assert result.returncode == 0 and 'PROBE_SOLVE_GPU_DONE' in result.stdout, f'{arguments} failed ({result.returncode})'
+    report.append(result.stdout)
+    near_exact_rows.extend(parse_tagged(result.stdout, 'NEAR_EXACT_RESULT'))
+# stop here on a miss, before looking at the held-out places
+missed = near_exact_failures(near_exact_rows)
+assert not missed, 'Near-exact calibration failures:\n' + '\n'.join(missed)
+
+for name, map_name, position in NEAR_EXACT_WORLD:
+    result = run('near-exact-world', cache, args.rays, args.bounces, name, map_name, *position, 0)
+    assert result.returncode == 0 and 'PROBE_SOLVE_GPU_DONE' in result.stdout, f'{name} failed ({result.returncode})'
+    report.append(result.stdout)
+    near_exact_rows.extend(parse_tagged(result.stdout, 'NEAR_EXACT_RESULT'))
+
 parity_rows = []
 result = run('accept-synthetic', args.rays, args.bounces)
 assert result.returncode == 0 and 'PROBE_SOLVE_GPU_DONE' in result.stdout, f'accept-synthetic failed ({result.returncode})'
 report.append(result.stdout)
 parity_rows.extend(parse_tagged(result.stdout, 'PARITY_RESULT'))
+near_exact_rows.extend(parse_tagged(result.stdout, 'NEAR_EXACT_RESULT'))
 
 for name, map_name, position, step in ACCEPTANCE_WORLD:
     result = run('accept-world', cache, args.rays, args.bounces, name, map_name, *position, step)
@@ -183,6 +222,7 @@ for arguments in [('downstream-synthetic', args.rays, args.bounces),
     assert result.returncode == 0 and 'PROBE_SOLVE_GPU_DONE' in result.stdout, f'{arguments} failed ({result.returncode})'
     report.append(result.stdout)
     parity_rows.extend(parse_tagged(result.stdout, 'PARITY_RESULT'))
+    near_exact_rows.extend(parse_tagged(result.stdout, 'NEAR_EXACT_RESULT'))
     downstream_rows.extend(parse_tagged(result.stdout, 'DOWNSTREAM_RESULT'))
     stability_rows.extend(parse_tagged(result.stdout, 'STABILITY_RESULT'))
 
@@ -190,7 +230,8 @@ assert len(logs) == len(report)
 vk_validation.check_logs(logs)
 
 seen_classes = set()
-failures = []
+failures = near_exact_failures(near_exact_rows)
+assert {row['class'] for row in near_exact_rows} == set(REQUIRED_CLASSES) - {'opaque_untextured'}, 'a kind of surface has no near-exact check'
 for row in parity_rows:
     ds = row['dataset']
     cls = row['class']
@@ -216,6 +257,9 @@ assert {row['class'] for row in downstream_rows} == set(REQUIRED_CLASSES), 'a ki
 assert len(downstream_rows) == len(REQUIRED_CLASSES) + len(DOWNSTREAM_WORLD)
 for row in downstream_rows:
     limit = class_limits[row['class']]['relit_sh']
+    for percentile, value in zip(('p5', 'median', 'p95'), row['relative_patch'], strict=True):
+        if not abs(float(value)) <= RELATIVE_PATCH_LIMIT:
+            failures.append(f"{row['dataset']} ({row['class']}) relative_patch.{percentile}={value} outside +-{RELATIVE_PATCH_LIMIT}")
     for metric in DOWNSTREAM_METRICS:
         found = row['metrics'][metric]
         # The detail and coarse layers share too few positions with the static grid for a percentile.
