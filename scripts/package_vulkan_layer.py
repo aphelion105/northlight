@@ -16,7 +16,7 @@ shortcut) runs Northlight. Cache tools use the package work directory. No regist
 Removing version.dll (or setting NORTHLIGHT_DISABLE=1) turns it off.
 
     python scripts/package_vulkan_layer.py                     build <out>/vklayer-package and its zip inside it
-    python scripts/package_vulkan_layer.py --install DIR       also install into the client folder DIR
+    python scripts/package_vulkan_layer.py --install DIR       build <out>/vklayer-package (without its zip) and install into DIR
     python scripts/package_vulkan_layer.py --install DIR --package EXTRACTED_DIR
     python scripts/package_vulkan_layer.py --uninstall DIR     remove it from the client folder DIR
 
@@ -243,11 +243,11 @@ def check_package_output(folder, archive_name=None, *, allow_unrelated=False, ar
         raise SystemExit(f'{folder} is not a Northlight package folder.')
 
 
-def build(out):
-    """Build privately, then replace Northlight's package files and ZIP in the output folder."""
+def build(out, *, create_archive=True):
+    """Build privately, then replace Northlight's package files (and optional ZIP) in the output folder."""
     out = out.parent.resolve() / out.name
     out.parent.mkdir(parents=True, exist_ok=True)
-    archive = out / f'{out.name}.zip'
+    archive = out / f'{out.name}.zip' if create_archive else None
     check_package_output(out, allow_unrelated=True)
     with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
         stage = Path(tmp)
@@ -262,16 +262,23 @@ def build(out):
             shutil.copy2(compiled / name, layer / name)
         (layer / 'northlight.debug.ini').write_bytes(DEFAULT_INI.encode('ascii'))
         shutil.copy2(northlight_paths.REPO / 'licenses' / 'miniz.txt', layer / MINIZ_NOTICE)
-        staged_zip = stage / archive.name
-        members = write_player_archive(package, staged_zip)
+        staged_zip = None
+        members = None
+        if archive is not None:
+            staged_zip = stage / archive.name
+            members = write_player_archive(package, staged_zip)
 
         publish = out.with_name(out.name + '.publishing')
         publish.mkdir()
         backups = []
         try:
-            check_package_output(out, archive.name, allow_unrelated=True, archive_members=members)
-            destinations = [out / path for path in PACKAGE_FILES] + [archive]
-            sources = [package / path for path in PACKAGE_FILES] + [staged_zip]
+            check_package_output(out, archive.name if archive is not None else None,
+                                 allow_unrelated=True, archive_members=members)
+            destinations = [out / path for path in PACKAGE_FILES]
+            sources = [package / path for path in PACKAGE_FILES]
+            if archive is not None:
+                destinations.append(archive)
+                sources.append(staged_zip)
             with ExitStack() as rollback:
                 if not out.exists():
                     out.mkdir()
@@ -458,8 +465,8 @@ def main():
         uninstall(client_dir(args.uninstall))
         return
     package = args.out or northlight_paths.out() / 'vklayer-package'
-    archive = build(package)
-    print(f'{package}\n{archive}')
+    archive = build(package, create_archive=args.install is None)
+    print(f'{package}\n{archive}' if archive is not None else package)
     if args.install is not None:
         install(package, client_dir(args.install), cache_only=args.cache_only)
 

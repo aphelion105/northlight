@@ -2,6 +2,7 @@
 #include "d3d11_surface_specular.hlsl"
 cbuffer NorthlightLamps : register(b1) {
     float4 LampPosition[128]; float4 LampColour[128]; int4 LampCubes[32]; int4 ActorLampCubes[32];
+    float4 FogExtinctionRows[32]; float4 LampShadowOrigin[128];
 };
 TextureCubeArray<float> LampShadow : register(t17);
 TextureCubeArray<float> ActorLampShadow : register(t18);
@@ -315,9 +316,11 @@ float4 HorizonComposite(float2 uv : TEXCOORD0) : SV_Target {
             int actorCube=ActorLampCubes[uint(i)>>2][uint(i)&3];
             float pointVisibility=1;
             if ((cube>0 || actorCube>0) && (attenuation>0 || reflects)) {
-                float distance=1/inv;
+                float4 origin=LampShadowOrigin[i];
+                float3 ray=origin.w>0 ? position-origin.xyz : -delta;
+                float distance=origin.w>0 ? length(ray) : 1/inv;
                 if (distance>.1 && distance<LampPosition[i].w)
-                    pointVisibility=localVisibilityInRange(int2(cube,actorCube),LampPosition[i].w,-delta,normal.xyz,distance,softShadowFilter());
+                    pointVisibility=localVisibilityInRange(int2(cube,actorCube),LampPosition[i].w,ray,normal.xyz,distance,softShadowFilter());
             }
             float lampScale=LampColour[i].w<0?1:1-LocalLightInfo.z*lampExposure;
             incident+=LampColour[i].rgb*(attenuation*pointVisibility*lampScale);

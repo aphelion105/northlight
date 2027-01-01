@@ -2149,9 +2149,9 @@ def backend_evidence(args, output, scene=None):
                     not 0 < int(manifest[3]) <= int(manifest[2])):
                 raise ValueError('The layer did not identify shaders from the selected client manifest')
             wsi = next((match for line in reversed(layer) if (match := re.search(
-                r'WSI first present swapchain=([\da-f]+) frame=(\d+) format=(\d+) colorSpace=(\d+) scrgb=([01]) result=(-?\d+)$', line))), None)
+                r'WSI first present swapchain=([\da-f]+) frame=(\d+) format=(\d+) colorSpace=(\d+) scrgb=([01]) result=(-?\d+)(?: hdr10=[01])?$', line))), None)
             advertised = next((match for line in reversed(layer) if (match := re.search(
-                r'WSI surface formats count=(\d+) appColorSpaceExt=([01]) scrgbAdvertised=([01])$', line))), None)
+                r'WSI surface formats count=(\d+) appColorSpaceExt=([01]) scrgbAdvertised=([01])(?: hdr10Advertised=[01])?$', line))), None)
             if wsi:
                 result['layer_wsi_present'] = dict(swapchain=wsi[1], frame=int(wsi[2]), format=int(wsi[3]),
                                                    color_space=int(wsi[4]), scrgb=bool(int(wsi[5])), result=int(wsi[6]))

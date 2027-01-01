@@ -302,6 +302,13 @@ struct WorldScreenEffectsTest {
     w.replays.clear();w.captureMode=WorldRenderer::CaptureUndecided;
     w.previousCaptureView=true;w.previousCaptureForward[2]=-1;
     w.lastCaptureSkipped=false;w.lastRenderDebug=0;
+    // The previous view saw moving emitters. A cut must still capture the
+    // current pose even when the directional maps could survive the jump.
+    const auto saved=w.quality;
+    w.pointHasHeldLights=true;
+    w.quality.attachedLightShadows=w.quality.pointShadows=w.quality.localLights=1;
+    assert(!w.modelCaptureSkipped()&&w.captureMode==WorldRenderer::CaptureFresh);
+    w.quality=saved;w.pointHasHeldLights=false;w.captureMode=WorldRenderer::CaptureUndecided;
     if(step%2){w.context.camera[0]=w.context.inverseView[12]=50.f;w.context.view[12]=-50.f;}
     assert(w.modelCaptureSkipped());
     draw();

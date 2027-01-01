@@ -80,6 +80,10 @@ void ActorAlphaProject(triangle ModelVertex v[3],inout TriangleStream<AlphaVerte
 void ActorAlphaFine(triangle ModelVertex v[3],inout TriangleStream<AlphaVertex> result) { alphaDirectional(v,true,result); }
 
 struct CubeLight { float4 lamp, lower, upper, corners[16]; };
+// A packed refresh may target non-contiguous cubes in the full DSV.
+uint cubeSlice(float slot,uint index,uint face) {
+    return (slot>0 ? uint(slot)-1 : index)*6+face;
+}
 uint actorFaces(float4 world[3],CubeLight source) {
     float4 lamp=source.lamp;
     float3 a=world[0].xyz-lamp.xyz,b=world[1].xyz-lamp.xyz,c=world[2].xyz-lamp.xyz;
@@ -148,7 +152,7 @@ void ActorPointProject(triangle ModelVertex vertices[3],uint index:SV_GSInstance
         if (!actorFace(world,lamp,face,clipPosition)) continue;
         [unroll] for (uint i=0;i<3;++i) {
             CubeVertex v;
-            v.position=clipPosition[i]; v.slice=index*6+face;
+            v.position=clipPosition[i]; v.slice=cubeSlice(lamps[index].corners[0].w,index,face);
             v.colors=vertices[i].colors; v.texcoords=vertices[i].texcoords;
             v.fog=vertices[i].fog; v.clip0=vertices[i].clip0;
             v.clip1=casterClip(vertices[i].clip1,world[i].xyz-lamp.xyz,lamps[index].upper.w);
@@ -184,7 +188,7 @@ void ActorAlphaPoint(triangle ModelVertex vertices[3],uint group:SV_GSInstanceID
             if (!actorFace(world,lamp,face,clipPosition)) continue;
             [unroll] for (uint i=0;i<3;++i) {
                 AlphaCube v;
-            v.position=clipPosition[i]; v.slice=index*6+face;
+                v.position=clipPosition[i]; v.slice=cubeSlice(cluster[index].corners[0].w,index,face);
             v.alpha=vertices[i].colors[0].w; v.clip0=vertices[i].clip0;
             v.clip1=casterClip(vertices[i].clip1,world[i].xyz-lamp.xyz,cluster[index].upper.w);
                 output.Append(v);

@@ -276,7 +276,8 @@
         std::array<NorthlightPointShadow::SelectionTracker::Slot,NorthlightPointShadow::MaxLights> picks{};
         const bool enabled=active&&sourceMap==active->map&&!pointSelection.initialized&&!memoryPressure&&effects.shadows&&quality.pointShadows&&quality.localLights&&quality.localLightLimit;
         if(enabled){auto preview=pointSelection;if(pointSelectionMap!=active->map)preview.reset();
-            picks=preview.update(lights.sources.data(),lights.count,context.camera,NorthlightQuality::localShadowLimit(quality),visualTime(),&localScissorView,float(quality.pointShadowDistance));}
+            picks=preview.update(lights.sources.data(),lights.count,context.camera,NorthlightQuality::localShadowLimit(quality),visualTime(),
+                &localScissorView,float(quality.pointShadowDistance),nullptr,NorthlightPointShadow::HeldLimit);}
         unsigned wanted=0;
         for(unsigned i=0;i<pointTargets.slots().size();++i){auto& p=pointTargets.slots()[i];const auto& pick=picks[i];wanted+=pick.index>=0;
             if(p.prewarmed&&(pick.index<0||p.map!=active->map||p.selected.sourceId!=lights.sources[pick.index].sourceId))p.reset();}
@@ -551,7 +552,15 @@
             }
         };
         const bool liveChanged=pointSlot().completeTerrainRevision!=liveTerrainRevision;
-        const bool preclassify=compareLocal&&liveChanged;
+        const bool smallMotion=lightChanged&&!innerChanged&&pointSlot().cacheValid&&pointSlot().cacheSource==light.sourceId&&
+            NorthlightPointShadow::smallNativeCubeMotion(previous.light,light);
+        // A camera turn republishes the terrain list even when the light still
+        // sees the same six sets of live casters. Prove membership at the new
+        // origin before allowing a hold. Static caches still key on exact pose.
+        const bool compareHeld=smallMotion&&NorthlightPointShadow::heldEmitter(light)&&previous.complete&&
+            pointSlot().fullTerrainProof&&quality.pointShadowFacesPerFrame==6&&withReplays&&pointReplayCount>=256&&
+            quality.shadowRefreshCpuMs&&quality.pointShadowRefreshMs<=33;
+        const bool preclassify=(compareLocal||compareHeld)&&liveChanged;
         unsigned liveMatch=liveChanged?0:63;
         if(preclassify){
             if(!project(63))return pointCheck(E_FAIL,"cube projection");
@@ -578,8 +587,6 @@
             pointSlot().schedule.commit(updateAt,pointSlot().selected,meshGeneration);
             pointRefreshReason="geometry-reuse";pointFacesReused=6;pointSlot().ready=true;++pointReuses;return true;
         }
-        const bool smallMotion=lightChanged&&!innerChanged&&pointSlot().cacheValid&&pointSlot().cacheSource==light.sourceId&&
-            NorthlightPointShadow::smallNativeCubeMotion(previous.light,light);
         const bool compatibleCube=(!rebuild&&!lightChanged)||smallMotion;
         const char* required=!budget?"no-budget":!withReplays||replays.empty()?"no-replays":
             !previous.complete?"incomplete":innerChanged?"inner-change":!compatibleCube?(lightChanged?"light-change":"static-rebuild"):
@@ -595,19 +602,25 @@
             in.smallMotion=smallMotion;in.lightChanged=lightChanged;in.adaptiveRefresh=quality.pointShadowAdaptiveRefresh;
             in.adaptiveMotionEnabled=pointAdaptiveMotionEnabled();
             const auto hold=NorthlightPointShadow::holdDecision(in,*budget);
+            using NorthlightPointShadow::HeldUpdate;
+            const auto gear=NorthlightPointShadow::heldUpdate(in,light,meshGeneration,liveMatch!=63,quality.shadowRefreshCpuMs);
             bool defer=hold.hold;
-            if(!defer && staggerColdCaptures)
+            if(gear!=HeldUpdate::Default)defer=gear==HeldUpdate::Reuse;
+            else if(!defer && staggerColdCaptures)
                 defer=NorthlightPointShadow::spreadRefresh(quality.shadowRefreshCpuMs,pointWork.replay,
                     pointWork.triangles,previouslyHeld,lightChanged,hold.age,hold.period);
-            pointRefreshReason=defer?(!hold.hold?"spread-hold":hold.adaptive?"adaptive-hold":"schedule-hold"):
+            pointRefreshReason=gear==HeldUpdate::Reuse?"gear-hold":gear==HeldUpdate::Refresh?"gear-due":
+                defer?(!hold.hold?"spread-hold":hold.adaptive?"adaptive-hold":"schedule-hold"):
                 !staggerColdCaptures?"spread-disabled":!quality.shadowRefreshCpuMs?"budget-disabled":
                 previouslyHeld?"prior-hold":hold.age>=hold.period+33u?(smallMotion?"motion-age-limit":"age-limit"):
                 smallMotion?"motion-due":"within-budget";
             if(defer){
                 pointSlot().budgetHeld=true;
                 pointSlot().ready=true;
-                pointWork.adaptiveHeld+=hold.adaptive;
-                if(hold.adaptiveMotion){++pointAdaptiveMotionHeld;pointAdaptiveMotionPeakAge=std::max(pointAdaptiveMotionPeakAge,unsigned(hold.age));}
+                if(gear==HeldUpdate::Default){
+                    pointWork.adaptiveHeld+=hold.adaptive;
+                    if(hold.adaptiveMotion){++pointAdaptiveMotionHeld;pointAdaptiveMotionPeakAge=std::max(pointAdaptiveMotionPeakAge,unsigned(hold.age));}
+                }
                 ++pointReuses;
                 return true;
             }
@@ -982,7 +995,8 @@
         // Only the joined atmosphere pass owns projections in this exact slot order.
         if(&lights==&atmosphere.lights&&atmosphere.projected)projected=atmosphere.lampRects;
 #endif
-        const auto picks=pointSelection.update(lights.sources.data(),lights.count,context.camera,NorthlightQuality::localShadowLimit(quality),visualTime(),&localScissorView,float(quality.pointShadowDistance),projected);
+        const auto picks=pointSelection.update(lights.sources.data(),lights.count,context.camera,NorthlightQuality::localShadowLimit(quality),visualTime(),
+            &localScissorView,float(quality.pointShadowDistance),projected,NorthlightPointShadow::HeldLimit);
         unsigned selected=0,totalDraws=0,totalCulled=0;const unsigned updatesBefore=pointUpdates,reusesBefore=pointReuses;
         unsigned wanted=0;pointHasHeldLights=false;
         for(const auto& pick:picks)if(pick.index>=0){
