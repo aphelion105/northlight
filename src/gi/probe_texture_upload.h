@@ -20,9 +20,30 @@ inline Texel key(const NorthlightGI::ProbeAtlasEntry& entry,float activation){
 
 struct DirtyRect {
     unsigned left=0,top=0,right=0,bottom=0;
+    unsigned width()const{return right-left;}
+    unsigned texels()const{return width()*(bottom-top);}
     void include(unsigned x,unsigned y,unsigned side=1){
         left=std::min(left,x);top=std::min(top,y);
         right=std::max(right,x+side);bottom=std::max(bottom,y+side);
+    }
+};
+
+// Bound the number of transfers even for a scattered solver publication.
+// Layer::patch interleaves up to six planes of one slot before the next.
+struct PatchRows {
+    static constexpr unsigned Limit=16;
+    DirtyRect row[Limit]{};
+    unsigned count=0,texels=0;
+
+    bool overflow()const{return count>Limit;}
+    void add(unsigned x,unsigned y,unsigned side=1,unsigned planes=1){
+        if(overflow())return;
+        texels+=side*side;
+        for(unsigned i=count;i&&count-i<planes;--i){
+            auto& r=row[i-1];
+            if(r.top==y&&r.right==x){r.right+=side;return;}
+        }
+        if(++count<=Limit)row[count-1]={x,y,x+side,y+side};
     }
 };
 
@@ -54,7 +75,7 @@ public:
         return false;
     }
     Dirty write(void* bits,size_t pitch,unsigned n,const Atlas& primary,unsigned layers=1,const Atlas& secondary={},
-                const std::vector<unsigned>* changedSlots=nullptr){
+                const std::vector<unsigned>* changedSlots=nullptr,PatchRows* rows=nullptr){
         const auto layout=NorthlightGI::LocalProbeVisibility::atlas(n,layers);
         Dirty dirty{layout.width,layout.height,0,0};
         constexpr Tile::Texel missing={0,0,0,Tile::Missing};
@@ -87,7 +108,10 @@ public:
                 std::memcpy(target,texels.data(),sizeof(texels));
                 tileChanged=true;
             }
-            if(tileChanged)dirty.include(x,y,Side);
+            if(tileChanged){
+                dirty.include(x,y,Side);
+                if(rows&&ready_)rows->add(x,y,Side);
+            }
             identities_[i]=next;
         };
         if(ready_&&changedSlots){

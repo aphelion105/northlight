@@ -129,7 +129,6 @@ struct ProbeGi {
         unsigned count=0;
         bool changeDetail=false;
         Image* images[Channels+3]{};
-        VkBufferImageCopy copies[Channels+3]{};
     };
     struct Pack {
         std::mutex mutex;
@@ -138,6 +137,12 @@ struct ProbeGi {
         bool stopping=false,queued=false,done=false;
         bool inFlight=false;   // render thread only
         Packed job,result;
+        // Same single writer and handoff as staging. Keep the region storage
+        // off the render stack and out of the per-frame Packed moves.
+        struct Transfers {
+            unsigned count=0;
+            VkBufferImageCopy regions[NorthlightProbeUpload::PatchRows::Limit]{};
+        } copies[Channels+3];
     } pack;
 
     // The solver owns Vulkan objects, so it has to end before the device does.

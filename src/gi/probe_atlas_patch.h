@@ -4,6 +4,10 @@
 #include "probe_texture_upload.h"
 
 namespace NorthlightProbeUpload {
+inline unsigned planes(unsigned channel){
+    return channel==3?6:channel==NorthlightGI::ProbeAtlasChannels?3:1;
+}
+
 // Select the same texels for managed locks, D3D11 boxes and Vulkan staging.
 // The host proves the publication serial and owns the resources and fences.
 struct Layer {
