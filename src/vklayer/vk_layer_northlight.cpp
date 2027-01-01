@@ -5946,7 +5946,8 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     const bool aoReady=s.debug||(!sunResolved&&!composited)||aoShadowed;
     const HostTarget& aoWater=shore&&shore->aoCoverage?*shore->aoCoverage:*water;
     const HostTarget* aoDepth=shore?shore->aoDepth:nullptr;
-    if(ao&&aoReady&&drawContactAo(cb,dev,*f,state,s,aoWater,*effect,actor,actorDraws,indirect,preAo,aoShadowed,aoDepth)){
+    const bool aoWaterDrawn=r.water||r.broken||r.missing||(shore&&shore->aoCoverage);
+    if(ao&&aoReady&&drawContactAo(cb,dev,*f,state,s,aoWater,*effect,actor,actorDraws,indirect,preAo,aoShadowed,aoDepth,aoWaterDrawn)){
         if(markers.fetch_add(1)==0)logf("CONTACTAO first injection after world pass rp=%llx fb=%llx executes=%u",hid(pass.rp),hid(pass.fb),pass.executes);
         record(cb,"NORTHLIGHT_CONTACT_AO_PASS");
     }

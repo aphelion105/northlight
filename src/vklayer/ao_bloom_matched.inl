@@ -116,7 +116,8 @@ void drawContactBloomAlone(Device* dev,VkCommandBuffer cb,HostFrame& frame,const
 // Without the pre-AO copy (not a full SDR frame) there is no AO.
 bool drawContactAo(VkCommandBuffer cb,Device* dev,HostFrame& f,const nlvk::FrameState& state,nlvk::AoSettings s,
                    const HostTarget& water,const HostTarget& effect,const HostTarget* actorMask,unsigned actorDraws,
-                   float indirect,const HostTarget* pre,const HostTarget* composite=nullptr,const HostTarget* depthOverride=nullptr){
+                   float indirect,const HostTarget* pre,const HostTarget* composite=nullptr,const HostTarget* depthOverride=nullptr,
+                   bool waterDrawn=true){
     const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::AoBloom);
     if(s.debug==nlvk::ActorMaskView){
         if(!actorMask)return false;
@@ -127,14 +128,17 @@ bool drawContactAo(VkCommandBuffer cb,Device* dev,HostFrame& f,const nlvk::Frame
     }
     if(!pre)return false;
     const auto w=f.world.key.w,h=f.world.key.h;
-    const HostTarget *raw,*blur;
-    {
+    using NorthlightEffectRegisters::ContactInput;
+    const auto input=NorthlightEffectRegisters::contactInput(s.strength>0.f||indirect>0.f,s.debug);
+    const HostTarget *raw=nullptr,*blur=nullptr;
+    if(input!=ContactInput::Neutral){
         std::lock_guard<std::mutex> g(hostLock);
         const uint32_t halfW=std::max(1u,w/2),halfH=std::max(1u,h/2);
         raw=hostTarget(dev,f,"matched ao raw",halfW,halfH,VK_FORMAT_R16G16B16A16_SFLOAT);
-        blur=hostTarget(dev,f,"matched ao filtered",halfW,halfH,VK_FORMAT_R16G16B16A16_SFLOAT);
+        if(input==ContactInput::Filtered)
+            blur=hostTarget(dev,f,"matched ao filtered",halfW,halfH,VK_FORMAT_R16G16B16A16_SFLOAT);
+        if(!raw||(input==ContactInput::Filtered&&!blur))return false;
     }
-    if(!raw||!blur)return false;
     const bool sceneCheck=s.debug==nlvk::SceneCopyView;
     if(sceneCheck)s.debug=0;
     const Projection proj=s.live&&state.projectionLive?state.projection:nlvk::fallbackProjection(s.fov,float(w)/float(h),s.nearZ,s.farZ);
@@ -147,6 +151,15 @@ bool drawContactAo(VkCommandBuffer cb,Device* dev,HostFrame& f,const nlvk::Frame
                    depthOverride?VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
     p.textures[3]={water.view};p.textures[4]={effect.view};p.textures[6]={pre->view,true};
     auto ambient=[&](const HostTarget* t){p.textures[1]={t->view,false};p.textures[2]={t->view,true};};
+    const auto rgb=VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT;
+    if(input==ContactInput::Neutral){
+        // DebugView declares the AO sampler even in its depth-derived views.
+        ambient(pre);
+        if(composite)p.textures[6]={composite->view,true};
+        p.blend.colorWriteMask=rgb;
+        const auto apply=s.debug>=3&&s.debug<=7?nlvk::matchedDebugView():nlvk::matchedCompositeNeutral();
+        return matchedPass(p,"ao composite",apply,nullptr)&&hostDraw(dev,cb,f,p,nlvk::Family::AoBloom);
+    }
 
     // (1) Actor correction: the actor kernel replaces the method kernel when its preparation succeeded.
     bool actorApplied=false;
@@ -179,12 +192,15 @@ bool drawContactAo(VkCommandBuffer cb,Device* dev,HostFrame& f,const nlvk::Frame
     }
     // (3) Cross-bilateral filter; water is masked out when the masks run.
     ambient(raw);
-    ok=ok&&matchedPass(p,"ao filter",s.masks?nlvk::matchedAoBlur():nlvk::matchedAoBlurNoWater(),blur)&&hostDraw(dev,cb,f,p,nlvk::Family::AoBloom);
+    if(blur){
+        const bool masked=s.masks&&(waterDrawn||depthOverride);
+        ok=ok&&matchedPass(p,"ao filter",masked?nlvk::matchedAoBlur():nlvk::matchedAoBlurNoWater(),blur)&&hostDraw(dev,cb,f,p,nlvk::Family::AoBloom);
+        ambient(blur);
+    }
     // (4) Replace RGB using the latest lighting copy when the world changed after pre-AO.
     // Views 4 and 5 show the filtered and the raw AO texels; 3-7 replace Composite with DebugView.
-    ambient(s.debug==5?raw:blur);
     if(composite)p.textures[6]={composite->view,true};
-    p.blend.colorWriteMask=VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT;
+    p.blend.colorWriteMask=rgb;
     const auto apply=s.debug>=3&&s.debug<=7?nlvk::matchedDebugView():
                      depthOverride?nlvk::matchedShoreComposite():nlvk::matchedComposite();
     ok=ok&&matchedPass(p,"ao composite",apply,nullptr)&&hostDraw(dev,cb,f,p,nlvk::Family::AoBloom);

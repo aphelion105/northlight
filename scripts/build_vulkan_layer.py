@@ -581,7 +581,7 @@ def compile_matched_ao_bloom(tool, generated, shared_source, actor_text, methods
     vbao_kernels = shader_sources.VBAO_ONLY_ENTRIES
     for kernel in vbao_kernels:
         build(kernel, vbao_source, kernel)
-    for entry in ('AO', 'AOBlur', 'AOBlurNoWater', 'ContactBloom'):
+    for entry in ('AO', 'AOBlur', 'AOBlurNoWater', 'ContactBloom', 'CompositeNeutral'):
         build(entry, source, entry)
     binary = replace_once(source, AO_FULL_WATER, f'{AO_WATER_SAMPLE} > .5', 'binary water predicate')
     build('Composite', binary, 'Composite')
@@ -679,6 +679,7 @@ float4 DebugView(float2 uv : TEXCOORD0) : COLOR0
         'inline MatchedShader matchedAoBlurNoWater() { return {matched_AOBlurNoWater_spv, sizeof matched_AOBlurNoWater_spv}; }',
         'inline MatchedShader matchedDebugView() { return {matched_DebugView_spv, sizeof matched_DebugView_spv}; }',
         'inline MatchedShader matchedComposite() { return {matched_Composite_spv, sizeof matched_Composite_spv}; }',
+        'inline MatchedShader matchedCompositeNeutral() { return {matched_CompositeNeutral_spv, sizeof matched_CompositeNeutral_spv}; }',
         'inline MatchedShader matchedShoreComposite() { return {matched_ShoreComposite_spv, sizeof matched_ShoreComposite_spv}; }',
         'inline MatchedShader matchedContactBloom() { return {matched_ContactBloom_spv, sizeof matched_ContactBloom_spv}; }',
         *(f'inline MatchedShader matched{n}() {{ return {{matched_{n}_spv, sizeof matched_{n}_spv}}; }}' for n in wide_entries),

@@ -132,8 +132,10 @@ endforeach()
 file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/d3d11_ao_variants.h" CONTENT "${ao_methods}")
 file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/d3d11_ao_dispatch.inl" CONTENT "${ao_dispatch}")
 shader(AOBlurNoWater ps_5_0 ../../shaders/effects.hlsl)
-shader(Composite ps_5_0 d3d11_contact_composite.hlsl "${shader_root}/effects.hlsl"
-    "${shader_root}/world_effects_transfer.hlsl" "${shader_root}/hdr_contact_transfer.hlsli")
+foreach(entry Composite CompositeNeutral)
+  shader(${entry} ps_5_0 d3d11_contact_composite.hlsl "${shader_root}/effects.hlsl"
+      "${shader_root}/world_effects_transfer.hlsl" "${shader_root}/hdr_contact_transfer.hlsli")
+endforeach()
 shader(HorizonComposite ps_5_0 d3d11_world.hlsl "${sm5}/sources.stamp" "${CMAKE_CURRENT_SOURCE_DIR}/d3d11_surface_specular.hlsl" "${CMAKE_CURRENT_SOURCE_DIR}/d3d11_dual_surface.hlsl")
 shader(WorldNormalsNoDistance ps_5_0 d3d11_normals.hlsl "${sm5}/sources.stamp")
 shader(AutoNormal ps_5_0 d3d11_normal_map.hlsl "${sm5}/sources.stamp")

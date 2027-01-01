@@ -327,14 +327,20 @@ assert all(p == WHITE for row in matched_mask_pixels for p in row), 'the quads o
 assert 'scene copy back ' in matched_copy_log, matched_copy_log[-800:]
 assert all(p == WHITE for row in matched_copy_pixels for p in row), 'the matched scene copy did not restore the frame'
 
-# Debug views 1-7 run on the matched path: no failed pass, and each shows something other than the plain scene.
+# Depth, normal, mask and fog views must survive without an AO target.
+# The raw view must survive without a filtered image.
+refused = {v: 'matched ao raw' for v in (2, 3, 6, 7)}
+refused[5] = 'matched ao filtered'
 debug_views = {}
 for view, (pixels, log) in zip(
         range(1, 8),
         run_parallel([(3, dict(ao_strength=200, ao_debug=v, haze=0,
+                               test_env={'NORTHLIGHT_TEST_REFUSE_TARGET': refused[v]} if v in refused else {},
                                **(dict(ao_groove=True) if v in (1, 4, 5) else dict(quads=True, live_projection=0))))
                       for v in range(1, 8)])):
     assert 'CONTACTAO a pass could not be recorded' not in log, (view, log[-1200:])
+    if view in refused:
+        assert f'target {refused[view]} refused' not in log, (view, log[-1200:])
     assert any(p != WHITE for row in pixels for p in row), f'debug view {view} left the plain scene'
     debug_views[view] = pixels
 assert len({str(v) for v in debug_views.values()}) == 7, 'two AO debug views drew the same image'

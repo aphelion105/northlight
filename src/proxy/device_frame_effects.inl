@@ -384,8 +384,18 @@
             bindLegacyFog();
             ext->SetTexture(0,scene.get()); ext->SetTexture(1,depthTex); ext->SetTexture(2,ambient);
         };
+        // A folded SDR frame still needs the weighted bloom in ambient.rgb.
+        // HDR has its own decoder and the diagnostic passes retain their inputs.
+        const bool neutralLegacy=!linearHdr&&!fold&&!ssaoView&&!gpuDiagnosticFrame&&!frameParity.pending()&&
+            NorthlightEffectRegisters::contactInput(contactAO,debugMode)==NorthlightEffectRegisters::ContactInput::Neutral;
+        if(neutralLegacy&&!compositeNeutralPS&&!compositeNeutralRefused&&
+           FAILED(ext->CreatePixelShader(kCompositeNeutralShader,&compositeNeutralPS))){
+            drop(compositeNeutralPS);compositeNeutralRefused=true;
+        }
+        const bool skipAmbient=neutralLegacy&&compositeNeutralPS;
         auto renderContact=[&]{
             bindEffects(nullptr);
+            if(skipAmbient)return true;
             return NorthlightContactAO::render<CpuScope>(ext,gpuProfile.get(),effectsBuckets,
                 {scene.get(),ao,aoRaw,waterMask,aoSurface,aoRawSurface},
                 {aoPS,aoOnlyPS,ssaoView?aoPS:aoContactBloomPS,contactBloomPS,aoBlurPS,aoBlurNoWaterPS},
@@ -456,6 +466,7 @@
         auto legacyComposite=[&]{
             if (error(ext->SetRenderTarget(0,outputTarget),"composition render target")) return false;
             if(linearHdr){if(error(hdrFrame.bindLegacyComposite(ext,scene.get(),depthTex,ao,worldMinDepth,worldMaxDepth,nearZ,farZ),"HDR fallback composite"))return false;}
+            else if(skipAmbient)ext->SetPixelShader(compositeNeutralPS);
             else{ext->SetTexture(2,ao); ext->SetPixelShader(compositePS);}
             NorthlightEffectCoverage::Capture::bind(ext,coverage,effectCoverage.hasEmission());
             {NameMaskCompositeBind mask(ext,maskOn?worldDepth:nullptr); /* 0.3.212 (task 32): the same bind as WorldComposite */

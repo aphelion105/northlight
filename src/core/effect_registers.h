@@ -16,6 +16,16 @@ constexpr float contactRadius(unsigned hundredths) { return .01f * hundredths; }
 constexpr float ContactBounce = .12f;
 constexpr float ContactBloom = .08f;
 
+// Only the two AO inspection views consume the intermediate images directly.
+// The depth, normals, mask and fog views derive their results from the scene.
+enum class ContactInput { Neutral, Raw, Filtered };
+constexpr ContactInput contactInput(bool enabled,unsigned view) {
+    if (view==5) return ContactInput::Raw;
+    if (view==4 || view==8) return ContactInput::Filtered;
+    if (!enabled || view==2 || view==3 || view==6 || view==7) return ContactInput::Neutral;
+    return ContactInput::Filtered;
+}
+
 // Contact passes (AO, its blur and composite, bloom):
 constexpr unsigned ImageAndClip = 0;   // 1/width, 1/height, near, far
 constexpr unsigned Lighting = 1;       // projection x and y scales, AO strength, indirect bounce

@@ -30,6 +30,7 @@ def main():
     names.update(entry for entry, _, _ in assao_entries)
     names.update(entry for entry, _, _ in only_entries)
     names.update(WATER_DISTANCE_ENTRIES)
+    names.add("CompositeNeutral")
     names.update(VBAO_ENTRIES)
     if selected and not set(selected) <= names: raise SystemExit("Unknown shader entry")
     previous = json.loads((fp.SHADERS / "shader-build.json").read_text()) if selected else None
@@ -61,6 +62,7 @@ def main():
                                   ("HDAOContactBloomMedium", "kHdaoContactBloomMediumShader", "ps_3_0"), ("HBAOPlusContactBloomMedium", "kHbaoPlusContactBloomMediumShader", "ps_3_0"), ("GTAOContactBloomMedium", "kGtaoContactBloomMediumShader", "ps_3_0"),
                                   ("HDAOContactBloomLow", "kHdaoContactBloomLowShader", "ps_3_0"), ("HBAOPlusContactBloomLow", "kHbaoPlusContactBloomLowShader", "ps_3_0"), ("GTAOContactBloomLow", "kGtaoContactBloomLowShader", "ps_3_0"),
                                   ("AOBlur", "kAoBlurShader", "ps_3_0"), ("AOBlurNoWater", "kAoBlurNoWaterShader", "ps_3_0"), ("Composite", "kCompositeShader", "ps_3_0"),
+                                   ("CompositeNeutral", "kCompositeNeutralShader", "ps_3_0"),
                                   ("AOActorPrepare", "kAoActorPrepareShader", "ps_3_0"), ("HBAOActorContactBloom", "kHbaoActorContactBloomShader", "ps_3_0"), ("GTAOActorContactBloom", "kGtaoActorContactBloomShader", "ps_3_0"),
                                   ("HBAOActorOnly", "kHbaoActorOnlyShader", "ps_3_0"), ("GTAOActorOnly", "kGtaoActorOnlyShader", "ps_3_0"),
                                   ("RainMaskMRT", "kRainMaskMrtShader", "ps_2_0"), ("RainColorMRT", "kRainColorMrtShader", "ps_2_0"),

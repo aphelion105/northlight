@@ -103,7 +103,7 @@ def main():
     with (out/'gpu.log').open('w') as log:
         subprocess.run([str(exe), str(args.compiled.resolve()), str(backend), str(cases)], cwd=out, stdout=log, stderr=log, check=True, timeout=180)
     report = dict(backend=str(backend), backend_sha256=hashlib.sha256(backend.read_bytes()).hexdigest(), game_launched=False, cases=[])
-    report['bytecode_sha256'] = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in args.compiled.glob('*.bin') if 'AO' in p.name or p.stem in ('Composite', 'WorldComposite')}
+    report['bytecode_sha256'] = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in args.compiled.glob('*.bin') if 'AO' in p.name or p.stem in ('Composite', 'CompositeNeutral', 'WorldComposite')}
     errors = []
     gallery = []
     for s in scenes:

@@ -111,7 +111,7 @@ unsigned draw(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::AoSettings
     const auto* colour=relit||!pre?(ao||bloom?hostSceneCopy(dev,cb,f,nlvk::Family::AoBloom,"menu lit"):nullptr):pre;
     const auto glow=colour&&bloom?sampleContactBloom(dev,cb,f,*colour,s):BloomSample{};
     const float indirect=drawn&Bounce?0.f:NorthlightEffectRegisters::ContactBounce;
-    if(ao&&pre&&colour&&drawContactAo(cb,dev,f,state,s,*zero,*zero,nullptr,0,indirect,pre,colour))drawn|=Contact;
+    if(ao&&pre&&colour&&drawContactAo(cb,dev,f,state,s,*zero,*zero,nullptr,0,indirect,pre,colour,nullptr,false))drawn|=Contact;
     bool ridge=false;
     if(fog&&drawWorldFog(dev,cb,f,state,s,environment.atmosphere,{*zero,f.depth},*zero,sun,climate,true,
                          environment.celestial,ridge,nullptr,nullptr,nullptr,{1.f,1.f},nullptr,true))drawn|=Fog;

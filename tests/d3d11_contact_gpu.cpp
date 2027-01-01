@@ -270,7 +270,26 @@ static void testContactColorChain(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,U
         check(legacy==render(true,world,grade,witness,after),"Color chain differs at native sample level");
         return legacy;
     };
+    // AO off must preserve every sample without allocating either half-size
+    // target. Refuse the new shader and compare against the original clear.
+    fixture.screen[1][2]=0;
+    fixture.screen[2][0]=NorthlightEffectRegisters::ContactBloom;
+    const auto neutral=compare(false,false);
+    check(contact.compositeNeutral.shader && contact.compositeNeutral.ambient<0 &&
+          !contact.targets.raw.texture && !contact.targets.blurred.texture,"Neutral contact target demand");
+    contact.compositeNeutral=Pass{};
+    contact.neutralUnavailable=true;
+    check(neutral==compare(false,false) && contact.targets.blurred.texture,"Neutral contact fallback parity");
+    contact.neutralUnavailable=false;
+    fixture.screen[1][2]=.4f;
+    fixture.screen[2][0]=0;
     const auto contactOnly=compare(false,false);
+    fixture.screen[1][2]=0;
+    fixture.screen[2][0]=NorthlightEffectRegisters::ContactBloom;
+    check(neutral==compare(false,false),"Neutral contact after a filtered frame");
+    fixture.screen[1][2]=.4f;
+    fixture.screen[2][0]=0;
+    check(contactOnly==compare(false,false),"Re-enabled contact after a neutral frame");
     const auto worldOnly=compare(true,false);
     const auto graded=compare(true,true);
     check(contactOnly!=worldOnly,"World haze must visibly affect the fixture");

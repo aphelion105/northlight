@@ -14,6 +14,15 @@ struct Target {
         ok(d->CreateOffscreenPlainSurface(w,h,D3DFMT_A16B16G16R16F,D3DPOOL_SYSTEMMEM,&staging,nullptr));
     }
     ~Target(){staging->Release();surface->Release();texture->Release();}
+    std::vector<uint16_t> readback(IDirect3DDevice9* d){
+        ok(d->GetRenderTargetData(surface,staging));
+        D3DLOCKED_RECT lock{};ok(staging->LockRect(&lock,nullptr,D3DLOCK_READONLY));
+        std::vector<uint16_t> bits(width*height*4);
+        for(unsigned y=0;y<height;++y)
+            std::memcpy(&bits[y*width*4],static_cast<const char*>(lock.pBits)+y*lock.Pitch,width*8);
+        ok(staging->UnlockRect());
+        return bits;
+    }
     void draw(IDirect3DDevice9* d,IDirect3DPixelShader9* shader){
         ok(d->SetRenderTarget(0,surface));D3DVIEWPORT9 vp={0,0,width,height,0,1};ok(d->SetViewport(&vp));
         const Vertex quad[]={{-.5f,-.5f,0,1,0,0},{width-.5f,-.5f,0,1,1,0},{-.5f,height-.5f,0,1,0,1},{width-.5f,height-.5f,0,1,1,1}};
@@ -42,6 +51,7 @@ int main(int argc,char** argv){
     for(unsigned s=0;s<16;++s){for(auto state:{D3DSAMP_MINFILTER,D3DSAMP_MAGFILTER})ok(d->SetSamplerState(s,state,s==0||s==10?D3DTEXF_LINEAR:D3DTEXF_POINT));ok(d->SetSamplerState(s,D3DSAMP_MIPFILTER,D3DTEXF_NONE));ok(d->SetSamplerState(s,D3DSAMP_ADDRESSU,D3DTADDRESS_CLAMP));ok(d->SetSamplerState(s,D3DSAMP_ADDRESSV,D3DTADDRESS_CLAMP));}
     auto shader=[&](std::string name){auto code=read(compiled+name+".bin");IDirect3DPixelShader9* s=nullptr;ok(d->CreatePixelShader(reinterpret_cast<const DWORD*>(code.data()),&s));return s;};
     auto blur=shader("AOBlur"),legacy=shader("Composite"),world=shader("WorldComposite");
+    auto withoutAO=shader("CompositeNeutral");
     const char* methods[]={"AO","HDAO","HBAOPlus","GTAO","ASSAO"};const char* qualities[]={"","Medium","Low"};
     IDirect3DPixelShader9* kernels[5][3]{};for(unsigned m=0;m<5;++m)for(unsigned q=0;q<3;++q)kernels[m][q]=shader(std::string(methods[m])+"Only"+(m?qualities[q]:""));
     auto constant=[&](float r,float g,float b,float a){Image im{1,1,D3DFMT_A32B32G32R32F,16,std::vector<unsigned char>(16)};const float v[]={r,g,b,a};std::memcpy(im.pixels.data(),v,16);return texture(d,im);};
@@ -58,6 +68,24 @@ int main(int argc,char** argv){
         }
         auto depth=texture(d,depthImage),distance=texture(d,distanceImage),mask=constant(1,1,0,0);
         Target raw(d,AW,AH),filtered(d,AW,AH),full(d,W,H);
+        for(unsigned view:{0u,1u,2u}){
+            float c[80][4]={{1.f/W,1.f/H,nearZ,farZ},{sx,sy,0,.12f},{.08f,radius,float(view),0},{0,1/part,part,0},{float(water)}};
+            c[5][0]=.2f;c[5][2]=1;c[5][3]=.6f;
+            c[6][0]=.8f;c[6][1]=.4f;c[6][2]=.2f;
+            c[79][0]=1;
+            ok(d->SetPixelShaderConstantF(0,c[0],80));
+            ok(d->SetTexture(0,scene));ok(d->SetTexture(1,depth));ok(d->SetTexture(2,neutral));
+            ok(d->SetTexture(3,mask));ok(d->SetTexture(7,scene));
+            full.draw(d,legacy);
+            const auto prior=full.readback(d);
+            ok(d->SetTexture(2,nullptr));ok(d->SetTexture(3,nullptr));
+            full.draw(d,withoutAO);
+            const auto next=full.readback(d);
+            for(size_t i=0;i<next.size();++i){
+                assert(std::isfinite(half(next[i]))&&std::isfinite(half(prior[i])));
+                assert(std::abs(int(next[i])-int(prior[i]))<=(i%4==3?0:1));
+            }
+        }
         for(unsigned m=0;m<5;++m)for(unsigned q=0;q<3;++q){
             const std::string name=prefix+"."+methods[m]+(q?qualities[q]:"High");
             float c[80][4]{};c[0][0]=1.f/W;c[0][1]=1.f/H;c[0][2]=nearZ;c[0][3]=farZ;c[1][0]=sx;c[1][1]=sy;c[1][2]=strength;c[2][1]=radius;c[3][1]=1/part;c[3][2]=part;c[4][0]=float(water);
@@ -74,5 +102,6 @@ int main(int argc,char** argv){
         for(unsigned s=0;s<16;++s)ok(d->SetTexture(s,nullptr));depth->Release();distance->Release();mask->Release();
     }
     assert(cases.eof()&&count);std::printf("AO_PIPELINE_GPU_PASS cases=%u stages=4 game_launched=false\n",count);
+    withoutAO->Release();
     d->SetPixelShader(nullptr);for(auto& method:kernels)for(auto s:method)s->Release();blur->Release();legacy->Release();world->Release();scene->Release();zero->Release();neutral->Release();d->Release();api->Release();FreeLibrary(module);DestroyWindow(window);UnregisterClassW(wc.lpszClassName,wc.hInstance);
 }

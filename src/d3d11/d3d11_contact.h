@@ -17,6 +17,9 @@
 #include "d3d11_ao_variants.h"
 #include "AOBlurNoWater.h"
 #include "Composite.h"
+#include "CompositeNeutral.h"
+#include "effect_registers.h"
+#include "screen_neutral.h"
 #include "HorizonComposite.h"
 #include "ActorShadow.h"
 #include "ActorShadowUniform.h"
@@ -320,6 +323,15 @@ struct Targets {
     DXGI_SAMPLE_DESC samples{};
     bool sceneTargetAttempted=false;
 
+    bool halfTarget(ID3D11Device* d,Texture& texture){
+        if(texture.rtv)return true;
+        Texture next;
+        constexpr auto format=DXGI_FORMAT_R16G16B16A16_FLOAT;
+        if(!next.create(d,std::max(1u,w/2),std::max(1u,h/2),format,format,{1,0},true))return false;
+        texture=std::move(next);
+        return true;
+    }
+
     bool prepare(ID3D11Device *d, const D3D11_TEXTURE2D_DESC &color,
                  DXGI_FORMAT rtvFormat, const D3D11_TEXTURE2D_DESC &z,bool reuseMSAAColor=false) {
         if (color.Width!=z.Width || color.Height!=z.Height ||
@@ -338,8 +350,6 @@ struct Targets {
         DXGI_FORMAT storage,view;
         if (!depthFormats(z.Format,storage,view)) return false;
         Targets next;
-        const UINT halfW=std::max(1u,z.Width/2),halfH=std::max(1u,z.Height/2);
-        constexpr auto ambient=DXGI_FORMAT_R16G16B16A16_FLOAT;
         next.sceneTargetAttempted=reuseMSAAColor && z.SampleDesc.Count>1;
         if (next.sceneTargetAttempted &&
             !next.scene.create(d,z.Width,z.Height,rtvFormat,rtvFormat,{1,0},true)) next.scene=Texture{};
@@ -347,9 +357,7 @@ struct Targets {
             !next.depth.create(d,z.Width,z.Height,storage,view,z.SampleDesc,false) ||
             (z.SampleDesc.Count>1 && !next.resolved.create(d,z.Width,z.Height,DXGI_FORMAT_R32_FLOAT,DXGI_FORMAT_R32_FLOAT,{1,0},true)) ||
             (z.SampleDesc.Count>1 && (!next.originalSamples.create(d,z.Width,z.Height,rtvFormat,rtvFormat,z.SampleDesc,false) ||
-                                      !next.processed.create(d,z.Width,z.Height,rtvFormat,rtvFormat,{1,0},true))) ||
-            !next.raw.create(d,halfW,halfH,ambient,ambient,{1,0},true) ||
-            !next.blurred.create(d,halfW,halfH,ambient,ambient,{1,0},true)) return false;
+                                      !next.processed.create(d,z.Width,z.Height,rtvFormat,rtvFormat,{1,0},true)))) return false;
         next.w=z.Width; next.h=z.Height; next.colorFormat=rtvFormat; next.depthFormat=z.Format;
         next.samples=z.SampleDesc;
         *this=std::move(next);
@@ -404,6 +412,8 @@ struct Contact {
     ComPtr<ID3D11SamplerState> point,linear,wrap;
     ComPtr<ID3D11Buffer> constants,lamps;
     Pass ao,bounce,blur,composite,horizon,appearance,normals,fog,fogAmbient,actorShadow,actorUniform;
+    Pass compositeNeutral;
+    bool neutralUnavailable=false;
     ComPtr<ID3D11BlendState> writeAlpha,cloudBlend,bankBlend,lampFogBlend;
     Pass cloudSky,banks,banksAmbient,fogActor,banksActor;
     Pass authoredFog,authoredFogActor,authoredFogQuiet,authoredFogActorQuiet;
@@ -585,6 +595,17 @@ struct Contact {
         ct->GetDesc(&cd); dt->GetDesc(&zd);
         D3D11_RENDER_TARGET_VIEW_DESC view{}; rtv->GetDesc(&view);
         if (!targets.prepare(dev,cd,view.Format,zd,reuseMSAAColor)) return false;
+        const bool ambient=rows[1][2]>0 || rows[1][3]>0;
+        const bool neutral=NorthlightEffectRegisters::contactInput(ambient,rows[2][2]>1.5f?2u:0u)==
+                           NorthlightEffectRegisters::ContactInput::Neutral;
+        if (neutral && !compositeNeutral.shader && !neutralUnavailable) {
+            Pass next;
+            if (next.create(dev,bytes_CompositeNeutral)) compositeNeutral=std::move(next);
+            else neutralUnavailable=true;
+        }
+        const bool skipAmbient=neutral && compositeNeutral.shader;
+        if (!skipAmbient && ((ambient && !targets.halfTarget(dev,targets.raw)) ||
+                             !targets.halfTarget(dev,targets.blurred))) return false;
         ComPtr<ID3DDeviceContextState> saved;
         ctx->SwapDeviceContextState(state.Get(),&saved);
         ctx->ClearState();
@@ -656,7 +677,7 @@ struct Contact {
         ID3D11SamplerState *samplers[]={linear.Get(),point.Get(),point.Get(),point.Get()};
         ctx->PSSetSamplers(0,4,samplers);
         const UINT w=cd.Width,h=cd.Height,hw=std::max(1u,w/2),hh=std::max(1u,h/2);
-        if (rows[1][2]>0 || rows[1][3]>0) {
+        if (!skipAmbient && ambient) {
             const bool indirect=rows[1][3]>0;
             timing.next(CostFamily::AoBloom,indirect?"Contact AO and bounce":"Contact AO");
             (indirect?bounce:ao).draw(ctx,targets.raw.rtv.Get(),hw,hh,initialColor->srv.Get(),z,nullptr);
@@ -667,12 +688,14 @@ struct Contact {
             }
             timing.next(CostFamily::AoBloom,"AO bilateral blur");
             blur.draw(ctx,targets.blurred.rtv.Get(),hw,hh,targets.raw.srv.Get(),z,targets.raw.srv.Get());
-        } else {
-            const float neutral[]={0,0,0,1};
-            ctx->ClearRenderTargetView(targets.blurred.rtv.Get(),neutral);
+        } else if (!skipAmbient) {
+            constexpr auto identity=NorthlightScreenNeutral::texels[NorthlightScreenNeutral::Ambient];
+            const float clear[]={identity.rgb,identity.rgb,identity.rgb,identity.alpha};
+            ctx->ClearRenderTargetView(targets.blurred.rtv.Get(),clear);
         }
         timing.next(CostFamily::AoBloom,"AO and bloom composite");
-        composite.draw(ctx,output,w,h,initialColor->srv.Get(),z,targets.blurred.srv.Get());
+        (skipAmbient?compositeNeutral:composite).draw(ctx,output,w,h,initialColor->srv.Get(),z,
+                                                     skipAmbient?nullptr:targets.blurred.srv.Get());
         const bool night=world && (world[19][0]>0 || world[19][1]>0 || world[19][2]>0);
         const bool specular=world && actors && actors->receiverNormals && (world[199][3]>0 || world[200][3]>0 || world[204][0]>0);
         const bool dualSurface=world && actors && world[205][0]>0;
@@ -896,7 +919,7 @@ struct Contact {
                             witnessFogHistory?fogHistoryWitness.Get():nullptr);
                     fogHistoryReused=fogInput!=&targets.fog;
                     const bool fixedDirections=fogHorizontal.shader && fogVertical.shader;
-                    if (fogHistoryMap && (fixedDirections || fogSpatial.shader)) {
+                    if (fogHistoryMap && (fixedDirections || fogSpatial.shader) && targets.halfTarget(dev,targets.blurred)) {
                         // Water replays the spatial filters against its own receiver depth.
                         if (!fixedDirections) std::memcpy(fogRows,world,sizeof fogRows);
                         const Texture *input=fogInput;

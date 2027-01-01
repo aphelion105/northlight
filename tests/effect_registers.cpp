@@ -21,6 +21,17 @@
 static int failures=0;
 #define CHECK(cond) do{if(!(cond)){std::printf("FAIL %s:%d %s\n",__FILE__,__LINE__,#cond);++failures;}}while(0)
 namespace R=NorthlightEffectRegisters;
+static_assert(R::contactInput(false,0)==R::ContactInput::Neutral);
+static_assert(R::contactInput(true,0)==R::ContactInput::Filtered);
+static_assert(R::contactInput(true,1)==R::ContactInput::Filtered);
+static_assert(R::contactInput(true,2)==R::ContactInput::Neutral);
+static_assert(R::contactInput(true,3)==R::ContactInput::Neutral);
+static_assert(R::contactInput(false,4)==R::ContactInput::Filtered);
+static_assert(R::contactInput(false,5)==R::ContactInput::Raw);
+static_assert(R::contactInput(true,6)==R::ContactInput::Neutral);
+static_assert(R::contactInput(true,7)==R::ContactInput::Neutral);
+static_assert(R::contactInput(true,8)==R::ContactInput::Filtered);
+static_assert(R::contactInput(false,8)==R::ContactInput::Filtered);
 
 // The source-linked build before the move (row-vector D3D projection p, its viewport depth range).
 static bool oldProjection(const float p[16],unsigned width,unsigned height,float minZ,float maxZ,float strength,float radius,float (*c)[4]){
