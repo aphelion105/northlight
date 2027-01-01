@@ -22,6 +22,7 @@ struct Snapshot{
     bool canSkipIntroduction=false;
     // The menu options can also include unavailable saved or active names.
     bool vibrant=false,atmospheric=false;
+    FieldIndex byId=indexFields(fields);
 };
 struct Change{std::string id,value;}; // value: literal, "~" = remove the override (inherit), "@factory"
 struct Status{
@@ -67,13 +68,16 @@ class Service {
         }
         return fields;
     }
+    void populateFields(Loaded& l){
+        Documents base;
+        {std::lock_guard<std::mutex> lock(mutex);base=initial;}
+        l.presets=NorthlightAppearancePresets::load(directory);
+        l.fields=fieldsOf(l.docs,base,l.runtime,l.profile,l.presets);
+    }
     Loaded load(bool buildFields=true){
-        Loaded l;l.images=store.readLenient(l.problem);l.docs=documents(l.images);l.revision=Store::revision(l.images);Documents base;
-        {std::lock_guard<std::mutex> lock(mutex);l.runtime=*active;base=initial;l.profile=hdrProfile;}
-        if(buildFields){
-            l.presets=NorthlightAppearancePresets::load(directory);
-            l.fields=fieldsOf(l.docs,base,l.runtime,l.profile,l.presets);
-        }
+        Loaded l;l.images=store.readLenient(l.problem);l.docs=documents(l.images);l.revision=Store::revision(l.images);
+        {std::lock_guard<std::mutex> lock(mutex);l.runtime=*active;l.profile=hdrProfile;}
+        if(buildFields)populateFields(l);
         return l;
     }
     static std::string text(const std::vector<Change>& changes){
@@ -120,16 +124,21 @@ class Service {
             auto l=load(false);auto config=configOf(l.docs,legacy,false,l.profile,directory);auto runtime=effective(l.runtime,config);
             publish(std::move(config),l.revision,std::move(runtime),false);s.message="Preview cleared";return s;}
         auto l=load(false);
-        auto cached=snapshot();
-        if(!cached||cached->revision!=l.revision||cached->hdrProfile!=l.profile)l=load();
-        const auto& fields=l.fields.empty()&&cached?cached->fields:l.fields;
+        const auto cached=snapshot();
+        const bool reuse=cached&&cached->revision==l.revision&&cached->hdrProfile==l.profile;
+        if(!reuse)populateFields(l);
+        const auto local=reuse?FieldIndex{}:indexFields(l.fields);
+        const auto& fields=reuse?cached->fields:l.fields;
+        const auto& index=reuse?cached->byId:local;
         std::vector<Change> live;
         for(const auto& change:job.draft){
-            const auto field=std::find_if(fields.begin(),fields.end(),[&](const Field& candidate){return candidate.id()==change.id;});
-            if(field!=fields.end()&&field->apply==ApplyMode::FrameBoundary&&field->available)live.push_back(change);
+            const auto found=index.find(change.id);
+            if(found==index.end())continue;
+            const auto& field=fields[found->second];
+            if(field.apply==ApplyMode::FrameBoundary&&field.available)live.push_back(change);
         }
-        auto next=applyChanges(l.docs,fields,text(live));
-        auto config=configOf(next,legacy,true,l.profile,directory);auto runtime=effective(l.runtime,config);
+        auto next=applyChanges(std::move(l.docs),fields,text(live),&index);
+        auto config=configOf(next,legacy,true,l.profile,directory,reuse?nullptr:&l.presets);auto runtime=effective(l.runtime,config);
         uint64_t seq;{std::lock_guard<std::mutex> lock(mutex);seq=++previewSeq;}
         publish(std::move(config),l.revision+"+preview"+std::to_string(seq),std::move(runtime),true);s.message="Preview applied";return s;
     }

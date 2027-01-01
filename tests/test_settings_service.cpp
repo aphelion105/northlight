@@ -503,6 +503,47 @@ int main(int argc,char** argv){
         bool hasPreset=false;
         for(const auto& f:snap->fields){assert(f.key!="Effects");hasPreset|=f.key=="Preset";}
         assert(hasPreset);
+        assert(snap->byId.size()==snap->fields.size());
+        NorthlightSettingsDraft::Draft draft;
+        draft.bind(&snap->fields,&snap->byId);
+        for(const auto& f:snap->fields)assert(draft.lookup(f.id())==&f);
+        assert(!draft.quality("Effects"));
+        draft.set(*draft.quality("Weather"),"0");
+        // A subsequent snapshot can hide even the last field. Do not retain
+        // its edits or consult an earlier index after rebinding.
+        const std::vector<Field> empty;
+        const auto none=indexFields(empty);
+        draft.bind(&empty,&none);
+        assert(!draft.size()&&!draft.quality("Weather"));
+        draft.bind(&snap->fields);
+        assert(draft.quality("Weather"));
+        draft.bind(nullptr);
+        assert(!draft.quality("Weather"));
+    }
+    {
+        const auto path=root/"preview-external";
+        std::filesystem::create_directories(path);
+        const auto file=path/"northlight-quality.ini";
+        writeImage(file,"[Quality]\nPreset=Quality\nWeather=1\n");
+        std::atomic<bool> hidden{false};
+        Service service(path,false,[&](Field& f){f.hidden=hidden.load();return !f.hidden;});
+        auto idle=[&]{
+            for(unsigned i=0;i<1500&&service.status().state==Status::State::Busy;++i)
+                std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            assert(service.status().state==Status::State::Idle);
+        };
+        assert(service.requestSnapshot());idle();
+        const auto snap=service.snapshot();
+        assert(snap&&snap->byId.count("Q\tQuality\tWeather"));
+        assert(service.preview({{"Q\tQuality\tWeather","0"}}));idle();
+        const auto first=service.after("");
+        assert(first&&first->preview&&!first->runtime->quality.weather);
+        hidden=true;
+        writeImage(file,"[Quality]\nPreset=Quality\nWeather=1\nWorldFog=0\n");
+        assert(service.preview({{"Q\tQuality\tWeather","0"}}));idle();
+        const auto second=service.after(first->revision);
+        assert(second&&second->preview&&second->runtime->quality.weather&&!second->runtime->quality.worldFog);
+        assert(second->revision.rfind(snap->revision+"+preview",0)!=0);
     }
     {
         auto path=root/"embedded-water";

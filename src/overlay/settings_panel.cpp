@@ -413,12 +413,12 @@ struct SettingsPanel::State : Index::PanelUI {
             // Search is populated lazily. Several commits may replace a snapshot
             // between searches and the allocator can reuse its address.
             searchEntries.clear();searchResults.clear();searchDirty=true;
-            snapshot=latest;draft.bind(&snapshot->fields);
+            snapshot=latest;draft.bind(&snapshot->fields,&snapshot->byId);
             // Preset filenames can differ in case from the built-in button labels.
             if(const auto* palette=draft.field(D::Celestial,"Appearance","Palette"))
                 introductionPalette=NorthlightSettings::canonicalOption(palette->saved,"Default,Vibrant,Atmospheric");
             indexSections();
-            if(moved){for(const auto& change:restore)for(const auto& field:snapshot->fields)if(field.id()==change.first){draft.set(field,change.second);break;}wantPreview=true;}
+            if(moved){for(const auto& change:restore)if(const auto* field=draft.lookup(change.first))draft.set(*field,change.second);wantPreview=true;}
             if(awaitingSnapshot){draft.clear();live.clear();awaitingSnapshot=false;}
             refreshRegionChoices();
         }

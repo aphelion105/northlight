@@ -41,16 +41,18 @@ inline bool presetValued(const Field& f){return f.file==Quality&&f.key!="Preset"
 using NorthlightSettings::WaterTiers;
 class Draft {
     const std::vector<Field>* fields=nullptr;
-    std::map<std::string,std::size_t> byId;
+    NorthlightSettings::FieldIndex local;
+    const NorthlightSettings::FieldIndex* shared=nullptr;
+    const auto& ids()const{return shared?*shared:local;}
     std::map<std::string,std::string> values;
     const Field* preset=nullptr;
     const Field* palette=nullptr;
     const Field* find(unsigned file,const std::string& section,const std::string& key)const{
-        auto i=byId.find(std::string(1,NorthlightSettings::FileIds[file])+"\t"+section+"\t"+key);return i==byId.end()?nullptr:&(*fields)[i->second];
+        return lookup(std::string(1,NorthlightSettings::FileIds[file])+"\t"+section+"\t"+key);
     }
     std::string resolve(const Field& f,bool useDraft,unsigned depth)const{
         std::string v=f.overrideValue;
-        if(useDraft){auto d=values.find(f.id());if(d!=values.end())v=d->second;}
+        if(useDraft&&!values.empty()){auto d=values.find(f.id());if(d!=values.end())v=d->second;}
         if(v=="@factory")v=f.factoryOverride;
         if(v!="~")return v;
         if(depth>4)return f.inherited;
@@ -86,17 +88,17 @@ class Draft {
     }
 public:
     // Adopts new fields; draft entries whose field no longer exists are dropped.
-    void bind(const std::vector<Field>* next){
-        fields=next;byId.clear();preset=nullptr;palette=nullptr;
+    void bind(const std::vector<Field>* next,const NorthlightSettings::FieldIndex* index=nullptr){
+        fields=next;shared=next?index:nullptr;local.clear();preset=nullptr;palette=nullptr;
         if(!fields){values.clear();return;}
-        for(std::size_t i=0;i<fields->size();++i){byId[(*fields)[i].id()]=i;}
+        if(!shared)local=NorthlightSettings::indexFields(*fields);
         preset=find(Quality,"Quality","Preset");
         palette=find(Celestial,"Appearance","Palette");
-        for(auto i=values.begin();i!=values.end();)i=byId.count(i->first)?std::next(i):values.erase(i);
+        for(auto i=values.begin();i!=values.end();)i=ids().count(i->first)?std::next(i):values.erase(i);
     }
     const Field* field(unsigned file,const std::string& section,const std::string& key)const{return find(file,section,key);}
     const Field* lookup(const std::string& id)const{
-        const auto i=byId.find(id);return i==byId.end()?nullptr:&(*fields)[i->second];
+        const auto i=ids().find(id);return i==ids().end()?nullptr:&(*fields)[i->second];
     }
     void discard(const Field& f){values.erase(f.id());}
     const Field* quality(const std::string& key)const{return find(Quality,"Quality",key);}
@@ -127,10 +129,10 @@ public:
         return value;
     }
     std::string saved(const Field& f)const{return resolve(f,false,0);}
-    bool edited(const Field& f)const{return values.count(f.id())!=0;}
+    bool edited(const Field& f)const{return !values.empty()&&values.count(f.id())!=0;}
     // Indices belong to the current snapshot. bind() removes stale edits.
     template<class Visit> void forEachEdit(Visit visit)const{
-        for(const auto& edit:values)visit(byId.at(edit.first));
+        for(const auto& edit:values)visit(ids().at(edit.first));
     }
     // The field writes its own value (not inherited) once the draft is saved.
     bool overrides(const Field& f)const{

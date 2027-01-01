@@ -4,6 +4,7 @@
 #include <cmath>
 #include <iomanip>
 #include <limits>
+#include <unordered_map>
 #include "settings_documents.h"
 #include "quality_settings.h"
 #include "celestial_profiles.h"
@@ -184,6 +185,15 @@ struct Field {
     std::array<std::string,3> presetNames{}; // Named enum defaults, independent of the list of choices.
     std::string id()const{return std::string(1,FileIds[file])+"\t"+section+"\t"+key;}
 };
+// Positions survive moving the snapshot from the worker to the UI. Rebuild
+// after backend filtering, which can hide fields or change their order.
+using FieldIndex=std::unordered_map<std::string,std::size_t>;
+inline FieldIndex indexFields(const std::vector<Field>& fields){
+    FieldIndex ids;
+    ids.reserve(fields.size());
+    for(std::size_t i=0;i<fields.size();++i)ids[fields[i].id()]=i;
+    return ids;
+}
 struct WaterControl { const char* key; float fallback,low,high,step; };
 inline constexpr WaterControl WaterControls[]={
     {"WaveStrength",1,0,4,.05f},{"WaveSpeed",1,0,10,.05f},
@@ -510,13 +520,18 @@ inline void validateValue(const Field& f,const std::string& value){
     auto n=std::stoull(value);if(f.key==NativeFarClipOverride&&n%DrawDistanceStep)throw std::runtime_error("Invalid draw distance increment");
     if(n<std::stoull(f.low)||n>std::stoull(f.high))throw std::runtime_error("Value outside allowed range for "+f.key);
 }
-inline Documents applyChanges(Documents docs,const std::vector<Field>& fields,const std::string& changes){
-    if(changes.size()>131072)throw std::runtime_error("Settings request exceeds 128 KiB");std::map<std::string,const Field*> known;for(const auto& f:fields)known[f.id()]=&f;
+inline Documents applyChanges(Documents docs,const std::vector<Field>& fields,const std::string& changes,const FieldIndex* index=nullptr){
+    if(changes.size()>131072)throw std::runtime_error("Settings request exceeds 128 KiB");
+    const auto local=index?FieldIndex{}:indexFields(fields);
+    const auto& known=index?*index:local;
     upgradeLightLimits(docs[0]);
     Values::mapped_type water; // requested [Water] edits
     std::set<std::string> changed;std::istringstream in(changes);std::string line;unsigned count=0;
     while(std::getline(in,line)){if(line.empty())continue;if(++count>1024)throw std::runtime_error("Too many settings changes");auto at=line.rfind('\t');if(at==line.npos)throw std::runtime_error("Malformed settings change");
-        auto id=line.substr(0,at),value=line.substr(at+1);if(!known.count(id)||!changed.insert(id).second)throw std::runtime_error("Unknown or duplicate setting");const auto& f=*known.at(id);
+        auto id=line.substr(0,at),value=line.substr(at+1);
+        const auto found=known.find(id);
+        if(found==known.end()||!changed.insert(id).second)throw std::runtime_error("Unknown or duplicate setting");
+        const auto& f=fields[found->second];
         if(!f.available)throw std::runtime_error(f.key+" is not supported by this renderer build");
         if(value=="@factory")value=f.factoryOverride;validateValue(f,value);
         if(f.file==2&&f.section=="default"&&value!="~"&&!docs[2].values().count("default"))
@@ -549,7 +564,7 @@ inline Documents applyChanges(Documents docs,const std::vector<Field>& fields,co
     else if(const auto edit=water.find("ShortReflectionDistance");edit!=water.end()&&edit->second!="~"){
         // Readers of ReflectionDistance ignore the old switch when both keys are set.
         const auto distance=known.find(std::string(1,FileIds[WaterFile])+"\tWater\tReflectionDistance");
-        if(distance!=known.end()&&distance->second->available)
+        if(distance!=known.end()&&fields[distance->second].available)
             docs[WaterFile].set("Water","ReflectionDistance",&edit->second);
     }
     // A player who explicitly enables scenery can also restore it on older INIs
