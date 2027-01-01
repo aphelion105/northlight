@@ -1900,6 +1900,7 @@ bool LocalSceneCache::build(const std::vector<std::string>& files,const std::str
         stats.retainedBytes=cacheBytes();trimCache();
         WorldScene next;if(chunked){next.vertices.chunks(&admit);next.triangles.chunks(&admit);}std::vector<BVH::PieceReference> references;if(sourceProvider){if(!allowed(uint64_t(wanted.size())*sizeof(SourcePieceRange)))return false;next.sourcePieces.reserve(wanted.size());}if(accelerate){if(!allowed(uint64_t(wanted.size())*sizeof(BVH::PieceReference)))return false;references.reserve(wanted.size());}
         uint64_t textureBytes=0;
+        WorldScene::AppendFootprint footprint;
         constexpr bool packSmallTexels=sizeof(void*)==4;
         SmallMaterialTexels smallTexels;
 #if defined(_WIN32) && !defined(_WIN64)
@@ -2113,7 +2114,8 @@ bool LocalSceneCache::build(const std::vector<std::string>& files,const std::str
             // Working-set estimate excludes old published generations and
             // allocator/transient vector-growth overhead. Admission observes
             // actual process memory independently before every large reserve.
-            stats.peakBytes=std::max(stats.peakBytes,stats.retainedBytes+sceneBytes(next)+decodedBytes+largestPiece);
+            const uint64_t assembled=next.measureAppendOnly(footprint)-sizeof(next);
+            stats.peakBytes=std::max(stats.peakBytes,stats.retainedBytes+assembled+decodedBytes+largestPiece);
         }
         cache.sized=true;cache.sizedVertices=next.vertices.size();cache.sizedTriangles=next.triangles.size();cache.sizedLow=low;cache.sizedHigh=high;
         // Cold city builds can leave ~38 MiB of vector growth slack in the

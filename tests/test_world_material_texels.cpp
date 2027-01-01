@@ -6,7 +6,36 @@
 using namespace NorthlightGI;
 static void word(FILE* f,uint32_t v){assert(fwrite(&v,4,1,f)==1);}
 static void scalar(FILE* f,float v){assert(fwrite(&v,4,1,f)==1);}
+static void checkGrowingScene(){
+    WorldScene s;
+    WorldScene::AppendFootprint cursor;
+    auto storage=std::make_shared<uint8_t>(12);
+    auto combiner=std::make_shared<ProbeMaterialCombiner>();
+    combiner->second.pixels=storage;
+    assert(s.measureAppendOnly(cursor)==s.retainedBytes());
+    for(unsigned i=0;i<137;++i){
+        WorldMaterial m;
+        if(i%3==0)m.rgba.reserve(i+3);
+        else{m.sharedTexels=storage;m.sharedTexelBytes=1;}
+        if(i%7==0)m.probeCombiner=combiner;
+        s.materials.push_back(std::move(m));
+        if(i%2==0)s.completePlacements.emplace_back().modelKey=std::string(64,'x');
+        if(i%3==0){
+            auto& p=s.sourcePieces.emplace_back();
+            p.placement.modelKey=std::string(64,'y');p.materialMap.resize(i);
+        }
+        s.vertices.push_back({});s.triangles.push_back({});
+        const auto expected=s.retainedBytes();
+        assert(s.measureAppendOnly(cursor)==expected);
+        assert(s.measureAppendOnly(cursor)==expected);
+        assert(cursor.materials==i+1);
+    }
+    // Growth without new elements still changes the top-level capacities.
+    s.materials.reserve(1024);s.vertices.reserve(1024);s.sourcePieces.reserve(512);
+    assert(s.measureAppendOnly(cursor)==s.retainedBytes());
+}
 int main(int argc,char** argv){
+    checkGrowingScene();
     assert(argc==2);const std::filesystem::path root=argv[1];
     std::filesystem::create_directories(root);const auto path=root/"lamps.fg3";
     FILE* f=fopen(path.string().c_str(),"wb");assert(f);

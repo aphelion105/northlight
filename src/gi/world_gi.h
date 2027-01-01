@@ -194,26 +194,36 @@ struct WorldScene {
         memory.vector(Metadata,completePlacements);for(const auto& p:completePlacements)memory.string(p.modelKey);
         memory.vector(Metadata,sourcePieces);for(const auto& p:sourcePieces){memory.string(p.placement.modelKey);memory.vector(Metadata,p.materialMap);}
     }
-    size_t retainedBytes()const {
+    // One cursor per append-only assembly. Nested allocations of previously
+    // counted elements must stay immutable. Vector capacities can still grow.
+    struct AppendFootprint {
+        size_t materials=0,placements=0,sources=0,bytes=0;
+    };
+    size_t measureAppendOnly(AppendFootprint& cursor)const {
         size_t n=sizeof(*this)+vertices.capacity()*sizeof(WorldVertex)+vertices.overhead()+triangles.capacity()*sizeof(WorldTriangle)+triangles.overhead()+materials.capacity()*sizeof(WorldMaterial)+completePlacements.capacity()*sizeof(WorldPlacementCoverage);
-        for(size_t i=0;i<materials.size();++i){
+        n+=secondUv.capacity()*sizeof(secondUv[0])+mirrorVertexLight.capacity()*sizeof(uint32_t);
+        n+=sourcePieces.capacity()*sizeof(SourcePieceRange);
+        for(size_t i=cursor.materials;i<materials.size();++i){
             const auto& m=materials[i];const auto* storage=m.texelStorage();
             bool seen=false;
             if(storage)for(size_t j=0;j<i;++j)if(materials[j].texelStorage()==storage){seen=true;break;}
-            if(!seen)n+=m.texelStorageCapacity()+(storage?64:0);
+            if(!seen)cursor.bytes+=m.texelStorageCapacity()+(storage?64:0);
+            if(m.probeCombiner){
+                cursor.bytes+=sizeof(ProbeMaterialCombiner)+64;
+                const auto& second=m.probeCombiner->second;
+                if(second.pixels)cursor.bytes+=second.texels().size()+64;
+            }
         }
-        n+=secondUv.capacity()*sizeof(secondUv[0]);
-        n+=mirrorVertexLight.capacity()*sizeof(uint32_t);
-        for(const auto& m:materials)if(m.probeCombiner){
-            n+=sizeof(ProbeMaterialCombiner)+64;
-            const auto& second=m.probeCombiner->second;
-            if(second.pixels)n+=second.texels().size()+64;
+        for(size_t i=cursor.placements;i<completePlacements.size();++i)
+            cursor.bytes+=completePlacements[i].modelKey.capacity();
+        for(size_t i=cursor.sources;i<sourcePieces.size();++i){
+            const auto& p=sourcePieces[i];
+            cursor.bytes+=p.placement.modelKey.capacity()+p.materialMap.capacity()*sizeof(uint32_t);
         }
-        for(const auto& p:completePlacements)n+=p.modelKey.capacity();
-        n+=sourcePieces.capacity()*sizeof(SourcePieceRange);
-        for(const auto& p:sourcePieces)n+=p.placement.modelKey.capacity()+p.materialMap.capacity()*sizeof(uint32_t);
-        return n;
+        cursor.materials=materials.size();cursor.placements=completePlacements.size();cursor.sources=sourcePieces.size();
+        return n+cursor.bytes;
     }
+    size_t retainedBytes()const {AppendFootprint cursor;return measureAppendOnly(cursor);}
 };
 
 // FGS2 little-endian binary produced by world_scene_builder.py. Failure leaves
