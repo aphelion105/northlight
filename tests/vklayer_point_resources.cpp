@@ -225,6 +225,26 @@ void releaseHost(Device* dev){
     assert(!dev->invalid&&dev->live.empty());
 }
 
+// Fail buffer creation, allocation, binding and mapping in turn. None
+// may publish a handle or leave resources behind on the range fallback.
+void checkLampUpload(){
+    for(unsigned fault=0;fault<=4;++fault){
+        auto dev=std::make_unique<Device>();
+        dev->failAt=fault;
+        VkBuffer buffer{};VkDeviceMemory memory{};
+        void* mapped=nullptr;
+        const bool ok=hostCreateRegs(dev.get(),buffer,memory,nullptr,64,&mapped);
+        assert(ok==!fault);
+        if(ok){
+            assert(buffer&&memory&&mapped==dev->mapped.data());
+            dev->UnmapMemory(dev->handle,memory);
+            dev->DestroyBuffer(dev->handle,buffer,nullptr);
+            dev->FreeMemory(dev->handle,memory,nullptr);
+        }else assert(!buffer&&!memory);
+        assert(!dev->invalid&&dev->live.empty());
+    }
+}
+
 bool hostFailure(unsigned fault,bool poolAllocation=false){
     auto dev=std::make_unique<Device>();
     auto& host=dev->host;
@@ -507,6 +527,7 @@ bool retry(){
 int main(){
     checkLightingOnly();
     if(!mergeAllocations())return 1;
+    checkLampUpload();
     bool hosts=hostFailure(0,true);
     hosts&=textureFailure();
     for(unsigned i=1;i<=12;++i)hosts&=hostFailure(i);

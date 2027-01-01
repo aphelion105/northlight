@@ -349,6 +349,12 @@ static void drawGroups(){
         assert(!groupDraws(selected,indexed,5,words,{5,2},dest).count);
         assert(!groupDraws(selected,indexed,5,words,{5,SIZE_MAX},dest).count);
         assert(dest.empty());
+        assert(!groupDraws(selected,indexed,5,words,{5,1},dest,1).count);
+        assert(!groupDraws(selected,indexed,5,words,{5,1},dest,UploadBytes).count);
+        const auto base=uint32_t(UploadBytes-3*width*4);
+        assert(groupDraws(selected,indexed,5,words,{5,1},dest,base).offset==base);
+        assert(!groupDraws(selected,indexed,5,words,{5,1},dest,base).count);
+        dest.clear();
         dest.resize(UploadBytes/4-3*width);
         assert(groupDraws(selected,indexed,3,words,{5,1},dest).count==3);
         assert(dest.size()*4==UploadBytes);

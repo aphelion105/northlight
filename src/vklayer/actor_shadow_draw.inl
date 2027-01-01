@@ -167,7 +167,7 @@ ActorProjectionDraws replayActorProjection(Device* dev,VkCommandBuffer cb,HostFr
     std::memcpy(constants+4,state.projectionRows,sizeof state.projectionRows);
     HostPass rows{};
     rows.rows=constants;rows.rowCount=8;
-    hostRecordRows(dev,cb,frame,rows,selection?&selection->lampDraws:nullptr);
+    hostRecordRows(dev,cb,frame,rows);
 
     HostStage stage(dev,cb,name,family);
     VkClearValue clears[2]{};clears[0].depthStencil={1.f,0};

@@ -73,7 +73,6 @@ struct ActorCpuTimer {
 struct ActorSelection {
     std::vector<ActorCommand> commands;
     std::vector<std::vector<char>> split;
-    std::vector<uint32_t> lampDraws;
     std::vector<nlvk::lamp_actors::Group> lampGroups;
     std::deque<ReplayOp> expanded; // direct draw ops expanded from GPU-culled indirect batches
     bool complete=true,hasDetail=false,knownCaster=false;

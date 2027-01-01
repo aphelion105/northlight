@@ -2822,7 +2822,7 @@ void replayBegin(Device* dev,VkCommandBuffer cb,const VkCommandBufferBeginInfo* 
     auto& l=dev->replayLists[cb];
     if(!l)l=std::make_unique<ReplayList>();
     replayCb=cb;replayCached=l.get();replayEpoch=deviceEpoch.load(std::memory_order_acquire);
-    l->ops.clear();l->broken=false;
+    l->ops.clear();l->broken=false;l->lampBytes=0;
     l->primaryJournal=!(info->flags&VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT);
     l->primaryBroken=l->primaryStateLost=false;l->primaryState.clear();
     l->stencilFreePass=VK_NULL_HANDLE;l->stencilPipelineKnown=false;

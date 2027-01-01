@@ -132,6 +132,7 @@ struct ReplayList {
     bool stencilPipelineKnown=false;
     bool active=false,broken=false;std::vector<ReplayOp> ops;
     bool oneTime=false;
+    uint32_t lampBytes=0; // append-only within one recording, including multiple world passes
     unsigned actorDraws=0,grassDraws=0,terrainDraws=0,nameDraws=0,skyLayerDraws=0,skyFlashDraws=0,felDraws=0,sceneDraws=0;   // sceneDraws: nlvk::sceneDrawClass
     unsigned hdrDraws=0,hdrLightDraws=0,skyEmitterDraws=0,particleLightDraws=0;
     bool actorCaptured=false,terrainCaptured=false;
@@ -247,6 +248,8 @@ struct HostFrame {
     VkDescriptorSet actorSunSet=VK_NULL_HANDLE;
     VkBuffer lampDraws{};
     VkDeviceMemory lampDrawMemory{};
+    void* lampMapped=nullptr;
+    bool lampUploadTried=false;
     VkDescriptorSet lampMergeSet=VK_NULL_HANDLE;
     VkDescriptorPool lampMergePool=VK_NULL_HANDLE;   // the pool lampMergeSet came from
     VkImageView depth=VK_NULL_HANDLE;   // the world depth's depth aspect, for sampling

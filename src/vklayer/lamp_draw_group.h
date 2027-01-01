@@ -5,9 +5,9 @@
 #include <vector>
 
 namespace nlvk::lamp_actors {
-// A face uses one vkCmdUpdateBuffer. Any record beyond the upload or
-// device limit stays in its original buffer and uses the old ranges.
-constexpr size_t UploadBytes=65536;
+// One coherent buffer per owning frame. Fall back to the original
+// ranges for any batch that would exceed the recording or device limit.
+constexpr size_t UploadBytes=256*1024;
 struct Group {uint32_t offset=0,count=0,saved=0;};
 
 // Called only for a host-readable indirect upload, after validating its
@@ -25,12 +25,13 @@ inline void snapshotDraws(std::vector<uint32_t>& out,const unsigned char* data,u
 // benefit. Contiguous ranges already use one draw without an upload.
 struct Batch {uint32_t count=0;size_t first=0;};
 inline Group groupDraws(const std::vector<uint32_t>& selected,bool indexed,uint32_t limit,
-                        const std::vector<uint32_t>& source,Batch batch,std::vector<uint32_t>& dest){
+                        const std::vector<uint32_t>& source,Batch batch,std::vector<uint32_t>& dest,uint32_t base=0){
     const size_t count=selected.size();
     if(count<2||count>limit||selected.back()-selected.front()==count-1)return {};
     const unsigned width=indexed?5:4;
     if(batch.first>source.size()||batch.count>(source.size()-batch.first)/width||
-       dest.size()>UploadBytes/4||count>(UploadBytes/4-dest.size())/width)return {};
+       base>UploadBytes||base%4||dest.size()>(UploadBytes-base)/4||
+       count>((UploadBytes-base)/4-dest.size())/width)return {};
     const auto start=dest.size();
     dest.resize(start+count*width);
     auto* out=dest.data()+start;
@@ -44,6 +45,6 @@ inline Group groupDraws(const std::vector<uint32_t>& selected,bool indexed,uint3
         else std::memcpy(out,src,16);
         out+=width;
     }
-    return {uint32_t(start*4),uint32_t(count),saved};
+    return {base+uint32_t(start*4),uint32_t(count),saved};
 }
 }

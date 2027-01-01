@@ -23,24 +23,28 @@ uint32_t deviceMemoryType(Device* dev,uint32_t bits,VkMemoryPropertyFlags requir
 }
 
 bool hostCreateRegs(Device* dev,VkBuffer& buffer,VkDeviceMemory& memory,VkResult* error=nullptr,
-                    VkDeviceSize bytes=RegsBytes,VkBufferUsageFlags usage=VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT){
+                    VkDeviceSize bytes=RegsBytes,void** mapped=nullptr){
     const VkDevice device=dev->handle;
     const auto fail=[&](VkResult result){if(error)*error=result;return false;};
     VkBufferCreateInfo bc{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-    bc.size=bytes;bc.usage=usage|VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+    bc.size=bytes;
+    bc.usage=mapped?VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT:(VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT);
     VkBuffer regs;
     VkResult result=dev->CreateBuffer(device,&bc,nullptr,&regs);
     if(result!=VK_SUCCESS)return fail(result);
     VkMemoryRequirements req{};
     dev->GetBufferMemoryRequirements(device,regs,&req);
     VkMemoryAllocateInfo mi{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};mi.allocationSize=req.size;
-    mi.memoryTypeIndex=deviceMemoryType(dev,req.memoryTypeBits);
+    constexpr VkMemoryPropertyFlags coherent=VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+    mi.memoryTypeIndex=deviceMemoryType(dev,req.memoryTypeBits,VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT|(mapped?coherent:0));
+    if(mapped&&mi.memoryTypeIndex==~0u)mi.memoryTypeIndex=deviceMemoryType(dev,req.memoryTypeBits,coherent);
     VkDeviceMemory allocation;
     result=mi.memoryTypeIndex==~0u?VK_ERROR_FEATURE_NOT_PRESENT:dev->AllocateMemory(device,&mi,nullptr,&allocation);
     if(result!=VK_SUCCESS){
         dev->DestroyBuffer(device,regs,nullptr);return fail(result);
     }
     result=dev->BindBufferMemory(device,regs,allocation,0);
+    if(result==VK_SUCCESS&&mapped)result=dev->MapMemory(device,allocation,0,bytes,0,mapped);
     if(result!=VK_SUCCESS){
         dev->DestroyBuffer(device,regs,nullptr);dev->FreeMemory(device,allocation,nullptr);return fail(result);
     }
@@ -1183,26 +1187,20 @@ struct HostRowScope {
     }
 };
 
-void hostRecordRows(Device* dev,VkCommandBuffer cb,const HostFrame& f,const HostPass& p,
-                    const std::vector<uint32_t>* commands=nullptr){
-    const bool indirect=commands&&!commands->empty();
+void hostRecordRows(Device* dev,VkCommandBuffer cb,const HostFrame& f,const HostPass& p){
     if(p.rows&&p.rowCount){
         const auto regs=f.regs?f.regs:dev->host.regs;
         const auto count=std::min(p.rowCount,NorthlightEffectRegisters::Rows);
         if(auto* scope=HostRowScope::active;scope&&scope->command==cb){
             if(scope->buffer!=regs){scope->upload.reset();scope->buffer=regs;}
-            if(scope->upload.reuse(p.rows,count)&&!indirect)return;
+            if(scope->upload.reuse(p.rows,count))return;
         }
-        // Upload the face's draw arguments with its matrix. Both buffers
-        // are reused by the next face, so protect reads in both stages.
-        VkAccessFlags reads=VK_ACCESS_UNIFORM_READ_BIT;
-        VkPipelineStageFlags readers=VK_PIPELINE_STAGE_VERTEX_SHADER_BIT|hostFogReaders(dev);
-        if(indirect){reads|=VK_ACCESS_INDIRECT_COMMAND_READ_BIT;readers|=VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT;}
-        VkMemoryBarrier before{VK_STRUCTURE_TYPE_MEMORY_BARRIER,nullptr,reads,VK_ACCESS_TRANSFER_WRITE_BIT};
+        // Earlier passes' reads finish before the rows change; the new rows are visible to this pass.
+        VkMemoryBarrier before{VK_STRUCTURE_TYPE_MEMORY_BARRIER,nullptr,VK_ACCESS_UNIFORM_READ_BIT,VK_ACCESS_TRANSFER_WRITE_BIT};
+        const auto readers=VK_PIPELINE_STAGE_VERTEX_SHADER_BIT|hostFogReaders(dev);
         dev->CmdPipelineBarrier(cb,readers,VK_PIPELINE_STAGE_TRANSFER_BIT,0,1,&before,0,nullptr,0,nullptr);
         dev->CmdUpdateBuffer(cb,regs,0,VkDeviceSize(count)*16,p.rows);
-        if(indirect)dev->CmdUpdateBuffer(cb,f.lampDraws,0,commands->size()*4,commands->data());
-        VkMemoryBarrier after{VK_STRUCTURE_TYPE_MEMORY_BARRIER,nullptr,VK_ACCESS_TRANSFER_WRITE_BIT,reads};
+        VkMemoryBarrier after{VK_STRUCTURE_TYPE_MEMORY_BARRIER,nullptr,VK_ACCESS_TRANSFER_WRITE_BIT,VK_ACCESS_UNIFORM_READ_BIT};
         dev->CmdPipelineBarrier(cb,VK_PIPELINE_STAGE_TRANSFER_BIT,readers,0,1,&after,0,nullptr,0,nullptr);
     }
 }
@@ -1503,6 +1501,7 @@ void hostFreeFrame(Device* dev,HostFrame& f){
     for(const auto& s:f.sets)if(s.set)dev->FreeDescriptorSets(dev->handle,s.pool,1,&s.set);
     for(const auto& s:f.computeSets)if(s.set)dev->FreeDescriptorSets(dev->handle,s.pool,1,&s.set);
     for(const auto& e:f.framebuffers)if(e.fb)dev->DestroyFramebuffer(dev->handle,e.fb,nullptr);
+    if(f.lampDraws)dev->UnmapMemory(dev->handle,f.lampDrawMemory);
     if(f.lampDraws)dev->DestroyBuffer(dev->handle,f.lampDraws,nullptr);
     if(f.lampDrawMemory)dev->FreeMemory(dev->handle,f.lampDrawMemory,nullptr);
     hostReleaseHistoryBank(dev,f);

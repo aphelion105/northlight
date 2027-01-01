@@ -157,13 +157,14 @@ nlvk::lamp_actors::Casters lampActorCasters(Device* dev,const OpenPass& world,co
 // Keep one mask per participating indirect command for this recording only.
 struct LampFaceScratch {
     ActorSelection selection;
-    std::vector<uint32_t> slots,selected;
+    std::vector<uint32_t> slots,selected,upload;
+    uint32_t base=0;
 };
 const ActorSelection& lampFaceSelection(LampFaceScratch& scratch,const std::vector<ActorCommand>& commands,
         const std::vector<nlvk::lamp_actors::Batch>& subDraws,const nlvk::lamp_actors::Casters& casters,const nlvk::lamp_actors::Lamp& lamp,
         unsigned face,const std::vector<uint32_t>& records,uint32_t limit){
     auto& out=scratch.selection;
-    out.commands.clear();out.lampDraws.clear();out.lampGroups.clear();
+    out.commands.clear();scratch.upload.clear();out.lampGroups.clear();
     size_t next=0,kept=0;
     for(size_t i=0;i<commands.size();++i){
         if(!commands[i].op)out.commands.resize(kept);
@@ -183,7 +184,7 @@ const ActorSelection& lampFaceSelection(LampFaceScratch& scratch,const std::vect
         // them, without allocating or scanning a mask on the grouped path.
         // Only shaders that cannot observe DrawIndex allow multiDraw.
         if(cmd.multiDraw&&limit>1){
-            auto group=nlvk::lamp_actors::groupDraws(selected,cmd.op->indirect.indexed,limit,records,batch,out.lampDraws);
+            auto group=nlvk::lamp_actors::groupDraws(selected,cmd.op->indirect.indexed,limit,records,batch,scratch.upload,scratch.base);
             if(group.count){
                 out.lampGroups.push_back(group);
                 cmd.grouped=true;cmd.split=uint32_t(out.lampGroups.size());
@@ -362,9 +363,13 @@ unsigned drawLampActors(Device* dev,VkCommandBuffer cb,HostFrame& frame,const Op
     std::vector<nlvk::lamp_actors::Batch> subDraws;
     std::deque<ReplayOp> direct;
     uint32_t culledItems=0;
-    const auto* journal=replayListOf(cb);
+    auto* journal=replayListOf(cb);
     static const bool unpacked=std::getenv("NORTHLIGHT_LAMP_UNPACKED")!=nullptr;
-    const bool pack=!unpacked&&journal&&journal->oneTime&&!journal->simultaneousUse&&dev->actorSun.indirectLimit>1;
+    // A HostFrame keyed by this command buffer cannot be reused until
+    // recording begins again. The journal cursor protects earlier faces
+    // and earlier world passes in this same recording.
+    const bool pack=!unpacked&&frame.world.key.owner==cb&&journal&&journal->oneTime&&
+        !journal->simultaneousUse&&dev->actorSun.indirectLimit>1;
     std::vector<uint32_t> records;
     auto casters=lampActorCasters(dev,world,state,settings,commands,subDraws,direct,culledItems,steps,cubes,pack?&records:nullptr);
     nlvk::lamp_actors::dropUnreachable(casters,cubes);
@@ -401,8 +406,10 @@ unsigned drawLampActors(Device* dev,VkCommandBuffer cb,HostFrame& frame,const Op
         framebuffer=hostFramebuffer(dev,frame,dev->actorSun.pass,{depth->view},PointShadowCubes::Size,PointShadowCubes::Size);
         if(!framebuffer||!actorReplaySet(dev,frame))return 0;
         mergeSet=lampMergeSet(dev,frame,depth->view);
-        if(!records.empty()&&!frame.lampDraws)
-            hostCreateRegs(dev,frame.lampDraws,frame.lampDrawMemory,nullptr,nlvk::lamp_actors::UploadBytes,VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT);
+        if(!records.empty()&&!frame.lampUploadTried){
+            frame.lampUploadTried=true;
+            hostCreateRegs(dev,frame.lampDraws,frame.lampDrawMemory,nullptr,nlvk::lamp_actors::UploadBytes,&frame.lampMapped);
+        }
     }
     HostStage timing(dev,cb,"point shadow actors",nlvk::Family::Lights);
     ShadowStatistics stats(timing,1);
@@ -418,8 +425,17 @@ unsigned drawLampActors(Device* dev,VkCommandBuffer cb,HostFrame& frame,const Op
             if(!(lamp.faces&(1u<<face)))continue;
             float matrix[4][4];
             if(!nlvk::lamp_actors::faceFromClip(state,relative,light.attenuationEnd,face,PointShadowCubes::Size,matrix))continue;
+            const bool grouped=frame.lampDraws&&!records.empty();
+            if(grouped)scratch.base=journal->lampBytes;
             const auto& selection=lampFaceSelection(scratch,commands,subDraws,casters,lamp,face,records,
-                frame.lampDraws&&!records.empty()?dev->actorSun.indirectLimit:1u);
+                grouped?dev->actorSun.indirectLimit:1u);
+            // Queue submission makes these coherent writes visible. Copy
+            // once per face and never touch submitted bytes again.
+            if(!scratch.upload.empty()){
+                const auto bytes=uint32_t(scratch.upload.size()*4);
+                std::memcpy(static_cast<char*>(frame.lampMapped)+scratch.base,scratch.upload.data(),bytes);
+                journal->lampBytes+=bytes;
+            }
             const auto draws=replayActorProjection(dev,cb,frame,world,state,dev->actorSun.variants,dev->actorSun.pass,framebuffer,
                                                    PointShadowCubes::Size,PointShadowCubes::Size,matrix,false,nullptr,nlvk::Family::Lights,
                                                    &viewport,&selection,SplitPass::Detail,
