@@ -21,8 +21,9 @@ SOURCE_SUFFIXES = {'.cpp', '.h', '.inl', '.vert', '.frag', '.comp'}
 OTHER_FILES = ['scripts/benchmark_gameplay.py', 'scripts/launch_vulkan_layer.ps1', 'scripts/package_vulkan_layer.py',
                'scripts/build_vulkan_layer.py', 'tests/vklayer_gpu_build.py', 'tests/vklayer_gpu_harness.py',
                'tests/test_vklayer_dynamic_depth.py', 'tests/test_vklayer_gpu.py', 'tests/test_vklayer_gpu_atmosphere.py',
-               'tests/test_vklayer_gpu_lighting.py', 'tests/test_vklayer_gpu_water.py', 'tests/vklayer_gpu.cpp',
-               'tests/vklayer_gpu_fixture.h', 'tests/vklayer_fog_gpu.py', 'tests/vklayer_sky_gpu.py', 'tests/vklayer_terrain_weather_gpu.py',
+               'tests/test_vklayer_gpu_lighting.py', 'tests/test_vklayer_gpu_water.py', 'tests/test_vklayer_hdr_sky_gpu.py',
+               'tests/vklayer_gpu.cpp', 'tests/vklayer_gpu_fixture.h', 'tests/vklayer_fog_gpu.py', 'tests/vklayer_sky_gpu.py',
+               'tests/vklayer_receiver_gpu.py', 'tests/vklayer_terrain_weather_gpu.py',
                'tests/vklayer_wmo_gpu.py', 'tests/vklayer_water_split_gpu.py', 'tests/vklayer_rain_gpu.py', 'tests/test_gameplay_benchmark.py']
 
 

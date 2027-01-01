@@ -60,6 +60,20 @@ def material_scene(out, exe, runtime, *, validation_logs):
                glow=None, equipment=True, blades=None, cast=False, marker=None):
         root = folder / name
         root.mkdir(exist_ok=True)
+        short_tmp = None
+        if os.name == 'nt' and blades and len(str(root / 'world-cache' / 'models' / ('0' * 64 + '.fgs'))) >= 250:
+            short_parent = Path(os.environ['LOCALAPPDATA']) / 'Temp' if 'LOCALAPPDATA' in os.environ else None
+            short_tmp = TemporaryDirectory(prefix='nl-g-', dir=str(short_parent) if short_parent and short_parent.is_dir() else None)
+            root = Path(short_tmp.name)
+        try:
+            return _render_in(root, folder, name, mode, evidence=evidence, camera=camera, reusable=reusable,
+                              glow=glow, equipment=equipment, blades=blades, cast=cast, marker=marker)
+        finally:
+            if short_tmp is not None:
+                short_tmp.cleanup()
+
+    def _render_in(root, folder, name, mode, *, evidence='Materials', camera='static-sun', reusable=False,
+                   glow=None, equipment=True, blades=None, cast=False, marker=None):
         image = root / 'surface.bgra'
         log = root / 'surface.log'
         env = {k: v for k, v in os.environ.items()

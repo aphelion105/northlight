@@ -169,6 +169,11 @@ def zig(required=True):
     """zig 0.15.2: NORTHLIGHT_ZIG, northlight.local.ini, tools/zig-*/zig, then PATH."""
     global _zig
     if _zig is None:
+        verified = os.environ.get('NORTHLIGHT_ZIG_VERIFIED')
+        preset = os.environ.get('NORTHLIGHT_ZIG')
+        if verified == ZIG_VERSION and preset and Path(preset).is_file():
+            _zig = Path(preset)
+            return _zig
         candidates = [_path('zig')] if setting('zig') else [
             *sorted(tools().glob('zig-*/zig*')), *([Path(shutil.which('zig'))] if shutil.which('zig') else [])]
         found = []
@@ -627,10 +632,14 @@ class _Build:
         # size and timestamps, including on coarse-grained filesystems.
         path = Path(path)
         stat = path.stat()
-        stamp = (str(path), stat.st_mtime_ns, stat.st_size)
-        if stamp not in self._hashes:
-            self._hashes[stamp] = hashlib.sha256(path.read_bytes()).hexdigest()
-        return self._hashes[stamp]
+        stamp = (os.path.normcase(str(path)), stat.st_mtime_ns, stat.st_size)
+        with self._lock:
+            cached = self._hashes.get(stamp)
+        if cached is None:
+            cached = hashlib.sha256(path.read_bytes()).hexdigest()
+            with self._lock:
+                self._hashes[stamp] = cached
+        return cached
 
     def count(self, hit):
         with self._lock:
@@ -689,7 +698,7 @@ def _publish_entry(scratch, entry, patience=10):
 
 
 def _cache_key(build, source, flags):
-    name = _normalize(str(source))
+    name = os.path.normcase(_normalize(str(source)))
     # Many fixtures generate unrelated "oracle.cpp" files. Keep each variant
     # available to its serial measurement even if another prebuild ran later.
     identity = [ZIG_VERSION, flags, name]
@@ -722,7 +731,7 @@ def _fixture_lock(cache, key, *, wait=True):
                 yield False
                 return
             try:
-                if time.time() - lock.stat().st_mtime > 1800:   # left by a builder that died
+                if time.time() - lock.stat().st_mtime > 300:    # left by a builder that died
                     lock.unlink()
             except OSError:
                 pass

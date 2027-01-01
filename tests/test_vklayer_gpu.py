@@ -38,15 +38,20 @@ assert 'WORLD_SKIP' not in empty_sec_log, empty_sec_log[-1200:]
 assert empty_sec_log.count('WORLD_INJECT boundary=ui') == 1, empty_sec_log[-1200:]
 
 # Interrupt before the first client draw without a learned world or a water draw.
-for case in ('discard-alpha', 'discard-load', 'discard-clear', 'discard-store', 'discard-mismatch', 'discard-initial',
-             'discard-draw', 'discard-dynamic', 'discard-mask',
-             'color', 'bias', 'blend-constants', 'depth', 'secondary', 'partial', 'extension', 'missing', 'layout',
-             'dependency', 'color-load', 'depth-load', 'stencil-load', 'conditional', 'feedback'):
+restart_cases = ('discard-alpha', 'discard-load', 'discard-clear', 'discard-store', 'discard-mismatch', 'discard-initial',
+                 'discard-draw', 'discard-dynamic', 'discard-mask',
+                 'color', 'bias', 'blend-constants', 'depth', 'secondary', 'partial', 'extension', 'missing', 'layout',
+                 'dependency', 'color-load', 'depth-load', 'stencil-load', 'conditional', 'feedback')
+restart_calls = []
+restart_views = []
+for case in restart_cases:
     view = 'color' if case in ('bias', 'discard-alpha', 'discard-clear', 'discard-load') else case if case in ('color', 'depth') else None
     env = {'NORTHLIGHT_TEST_RESTART': case, 'NORTHLIGHT_TEST_WORLD_DIRECT': '1'}
     if case == 'discard-dynamic':
         env['NORTHLIGHT_TEST_DYNAMIC_DEPTH'] = '1'
-    pixels, log = run(3, quads=True, water_snapshot=0, tideglass_surface=0, water_view=view, test_env=env)
+    restart_views.append(view)
+    restart_calls.append((3, dict(quads=True, water_snapshot=0, tideglass_surface=0, water_view=view, test_env=env)))
+for case, view, (pixels, log) in zip(restart_cases, restart_views, run_parallel(restart_calls)):
     if case == 'blend-constants':
         assert 'RESTART_TEST reason=blend-constants missing=0x10' in log, log[-800:]
     if case in ('discard-clear', 'discard-draw', 'discard-mismatch'):
@@ -111,12 +116,12 @@ assert all(p == WHITE for row in pixels for p in row), 'the overlay selftest cha
 fresh_root = out / 'fresh-settings-root'
 if fresh_root.exists():
     shutil.rmtree(fresh_root)
-_, log = run(1, directory=fixture_dir, settings_root=fresh_root, write_quality=False)
+fresh_pixels, log = run(1, directory=fixture_dir, settings_root=fresh_root, write_quality=False)
 assert 'SETTINGS created northlight-quality.ini' in log and 'SETTINGS created northlight-renderer.ini' in log, log[-800:]
 assert (fresh_root / 'northlight-quality.ini').read_text(encoding='ascii').count('Preset=Quality') == 1
 assert (fresh_root / 'northlight-renderer.ini').is_file()
 assert 'GATE evidence=none accepted=AO and bloom, Sky, haze, celestial and colour, Fog and atmosphere, Directional shadows' in log, log[-800:]
-assert pixels[47][47] == WHITE and pixels[100][208] == WHITE and pixels[10][300] == WHITE
+assert fresh_pixels[47][47] == WHITE and fresh_pixels[100][208] == WHITE and fresh_pixels[10][300] == WHITE
 
 # Diagnostics=0 leaves the per-object, repeated trace and timing lines out of the log. Startup, settings and one-off lines stay.
 TRACES = ('PIPELINE ', 'PIPELINE_LAYOUT ', 'RENDER_PASS ', 'FRAMEBUFFER ', 'IMAGE ', 'EFFECTS gpu ms ', 'PACING ')
@@ -425,8 +430,37 @@ check_menu_weather_restore()
 
 # Bright-pixel spill from bloom alone on a target with non-opaque alpha.
 bloom_options = dict(bloom_scene=True, ao_strength=0, haze=0, rain_lens=0, masks=0)
-dry_frame, dry_log = run(3, **bloom_options)
-bloom_frame, bloom_log = run(3, bloom=1, **bloom_options)
+wide_specs = []
+for strength in (2, 0):
+    for ao in (0, 100):
+        for bloom_on in (0, 1):
+            wroot = out / f'wide-bloom-s{strength}-ao{ao}-b{bloom_on}'
+            wroot.mkdir(exist_ok=True)
+            (wroot / 'northlight-renderer.ini').write_text(
+                f'[Renderer]\nHDRPipelineVersion=2\nHDRWideBloom=1\nHDRBloomStrength={strength}\n', encoding='ascii')
+            wide_specs.append((strength, ao, bloom_on, wroot))
+off_specs = (dict(bloom=1, no_bloom=1), dict(bloom=None, quality={'Effects': 0}))
+with_ao = dict(bloom_options, ao_strength=100)
+name_options = dict(bloom_scene=True, name_mask=True, quads=True, ao_strength=0, haze=0, rain_lens=0)
+bloom_batch = run_parallel([
+    (3, dict(bloom_options)),
+    (3, dict(bloom=1, **bloom_options)),
+    *((3, dict(bloom_options, ao_strength=ao, settings_root=wroot, **({'bloom': 1} if bloom_on else {})))
+      for _, ao, bloom_on, wroot in wide_specs),
+    *((3, dict(off, **bloom_options)) for off in off_specs),
+    (3, dict(with_ao)),
+    (3, dict(bloom=1, **with_ao)),
+    (3, dict(quality={'NameMask': 1}, **name_options)),
+    (3, dict(bloom=1, quality={'NameMask': 1}, **name_options)),
+    (3, dict(bloom=1, quality={'NameMask': 0}, **name_options)),
+    (3, dict(bloom=1, quality={'NameMask': 1, 'NameMaskDebug': 1}, **name_options)),
+])
+(dry_frame, dry_log), (bloom_frame, bloom_log) = bloom_batch[0], bloom_batch[1]
+wide_results = bloom_batch[2:2 + len(wide_specs)]
+off_results = bloom_batch[2 + len(wide_specs):2 + len(wide_specs) + len(off_specs)]
+(ao_dry_frame, _), (ao_bloom_frame, ao_bloom_log) = bloom_batch[-6], bloom_batch[-5]
+(dry_names, dry_names_log), (masked, masked_log), (unmasked, unmasked_log), (debug, debug_log) = bloom_batch[-4:]
+
 assert 'CONTACTBLOOM active' in bloom_log and 'CONTACTBLOOM active' not in dry_log, (bloom_log[-1200:])
 assert 'CONTACTBLOOM active path=matched' in bloom_log, bloom_log[-1200:]
 assert bloom_frame[88][109][0] > dry_frame[88][109][0] + 1, ('bright emitter did not spill')
@@ -439,66 +473,49 @@ assert all(after[3] == before[3] == 96
 assert 'ao masks' not in bloom_log, ('bloom alone must not allocate or render depth masks')
 # The stock client uses the shared wide kernel with SDR highlights. Drive
 # both the single-copy and post-AO paths through the real renderer settings.
-wide_root = out / 'wide-bloom'
-wide_root.mkdir(exist_ok=True)
-for strength in (2, 0):
-    (wide_root / 'northlight-renderer.ini').write_text(
-        f'[Renderer]\nHDRPipelineVersion=2\nHDRWideBloom=1\nHDRBloomStrength={strength}\n', encoding='ascii')
-    for ao in (0, 100):
-        options_wide = dict(bloom_options, ao_strength=ao, settings_root=wide_root)
-        base, _ = run(3, **options_wide)
-        wide, wide_log = run(3, bloom=1, **options_wide)
-        if not strength:
-            assert wide == base and 'CONTACTBLOOM active' not in wide_log
-            continue
-        assert 'CONTACTBLOOM active path=matched wide=1' in wide_log, wide_log[-1200:]
-        assert wide[88][103][0] > base[88][103][0], 'wide halo missing beyond the compact footprint'
-        assert wide[88][120] == base[88][120] and wide[88][216] == base[88][216]
-        assert all(a[3] == b[3] for row_a, row_b in zip(wide, base) for a, b in zip(row_a, row_b))
+for idx in range(0, len(wide_specs), 2):
+    strength, ao, _, _ = wide_specs[idx]
+    base, _ = wide_results[idx]
+    wide, wide_log = wide_results[idx + 1]
+    if not strength:
+        assert wide == base and 'CONTACTBLOOM active' not in wide_log
+        continue
+    assert 'CONTACTBLOOM active path=matched wide=1' in wide_log, wide_log[-1200:]
+    assert wide[88][103][0] > base[88][103][0], 'wide halo missing beyond the compact footprint'
+    assert wide[88][120] == base[88][120] and wide[88][216] == base[88][216]
+    assert all(a[3] == b[3] for row_a, row_b in zip(wide, base) for a, b in zip(row_a, row_b))
 
 # NoBloom and Effects=0 each switch it off: no log line, the dry frame.
-for off in (dict(bloom=1, no_bloom=1), dict(bloom=None, quality={'Effects': 0})):
-    off_frame, off_log = run(3, **off, **bloom_options)
+for off, (off_frame, off_log) in zip(off_specs, off_results):
     assert 'CONTACTBLOOM' not in off_log, (off, off_log[-1200:])
     assert off_frame == dry_frame, (off, 'bloom halo present')
 
 
-def luma(pixel):
+def weighted_luma(pixel):
     return 0.0722 * pixel[0] + 0.7152 * pixel[1] + 0.2126 * pixel[2]
 
 
 # The matched path's halo: at least +4 in luma within 4 px of the bright emitter, which starts at x=112 on row 88.
-matched = dict(bloom_options)
-dry_frame, _ = run(3, **matched)
-bloom_frame, _ = run(3, bloom=1, **matched)
-halo = max(luma(bloom_frame[88][x]) - luma(dry_frame[88][x]) for x in range(108, 112))
+halo = max(weighted_luma(bloom_frame[88][x]) - weighted_luma(dry_frame[88][x]) for x in range(108, 112))
 assert halo >= 4, f'matched bloom halo {halo:.1f} < 4 in luma within 4 px'
 # With AO on, the matched bloom samples the pre-AO scene copy and composites after AO (bloom #2): the halo and
 # its far-field limit hold there too.
-with_ao = dict(matched, ao_strength=100)
-dry_frame, _ = run(3, **with_ao)
-bloom_frame, bloom_log = run(3, bloom=1, **with_ao)
-assert 'CONTACTBLOOM active path=matched' in bloom_log and 'CONTACTAO' in bloom_log, bloom_log[-1200:]
-halo = max(luma(bloom_frame[88][x]) - luma(dry_frame[88][x]) for x in range(108, 112))
+assert 'CONTACTBLOOM active path=matched' in ao_bloom_log and 'CONTACTAO' in ao_bloom_log, ao_bloom_log[-1200:]
+halo = max(weighted_luma(ao_bloom_frame[88][x]) - weighted_luma(ao_dry_frame[88][x]) for x in range(108, 112))
 assert halo >= 4, f'matched bloom with AO: halo {halo:.1f} < 4 in luma within 4 px'
-assert bloom_frame[20] == dry_frame[20], 'matched bloom with AO reached distant background'
+assert ao_bloom_frame[20] == ao_dry_frame[20], 'matched bloom with AO reached distant background'
 
 # World names (AoBloom name mask): a dark, depth-writing, alpha-blended fixed-function quad over pixels 96..120 x 72..104,
 # right beside the bright emitter (x 112..128 of the bloom scene). Names keep the game's colour: AO, bloom and the
 # other layer effects skip them.
-name_options = dict(bloom_scene=True, name_mask=True, quads=True, ao_strength=0, haze=0, rain_lens=0)
 name_region = [(x, y) for y in range(76, 100) for x in range(98, 118)]
-dry_names, dry_log = run(3, quality={'NameMask': 1}, **name_options)
-assert 'CONTACTBLOOM' not in dry_log and 'NAMEMASK active' not in dry_log, dry_log[-1200:]
-masked, masked_log = run(3, bloom=1, quality={'NameMask': 1}, **name_options)
+assert 'CONTACTBLOOM' not in dry_names_log and 'NAMEMASK active' not in dry_names_log, dry_names_log[-1200:]
 assert 'CONTACTBLOOM active path=matched' in masked_log and 'NAMEMASK active path=matched' in masked_log, masked_log[-1500:]
 assert all(masked[y][x] == dry_names[y][x] for x, y in name_region), 'NameMask=1 let bloom change the name pixels'
-unmasked, unmasked_log = run(3, bloom=1, quality={'NameMask': 0}, **name_options)
 assert 'NAMEMASK active' not in unmasked_log, unmasked_log[-1500:]
-halo = max(luma(unmasked[88][x]) - luma(dry_names[88][x]) for x in range(112, 118))
+halo = max(weighted_luma(unmasked[88][x]) - weighted_luma(dry_names[88][x]) for x in range(112, 118))
 assert halo >= 1, f'NameMask=0 left the name pixels without bloom (halo {halo:.1f})'
 assert unmasked[88][140] == masked[88][140], 'NameMask changed pixels outside the name'
-debug, debug_log = run(3, bloom=1, quality={'NameMask': 1, 'NameMaskDebug': 1}, **name_options)
 b, g, r, _ = debug[88][108]
 assert r > g + 40 and b > g + 40, f'NameMaskDebug did not tint the name magenta: {(b, g, r)}'
 assert debug[20] == masked[20], 'NameMaskDebug changed pixels outside the name'
