@@ -7,15 +7,18 @@
 #include <atomic>
 #include <cassert>
 #include <cstdio>
+#include <cstring>
 #include <mutex>
 #include <unordered_map>
+#include "replay_mapped_read.h"
 #include "projection_device.inc"
 using nlvk::Projection;
 
 struct Journal {
     bool active=true,broken=false;
     HazeDraw models[4]{};
-    unsigned modelCount=0;
+    DrawBatch modelBatches[4]{};
+    unsigned modelCount=0,modelBatchCount=0;
 };
 struct Device {
     nlvk::FrameState frameState;
@@ -31,9 +34,23 @@ struct Device {
     std::unordered_map<VkCommandBuffer,Journal*> replayLists;
     unsigned char records[160*5]{};
     float registers[64*5][4]{};
+    struct {std::vector<VkDescriptorSet> cullSets;} pointCubes;
+    VkDrawIndexedIndirectCommand commands[4]{};
+    uint32_t counts[4]{};
+    uint32_t cullItems[4][16]{};
 };
-const unsigned char* bufferBytes(Device* dev,VkBuffer b,VkDeviceSize at,size_t){
-    return (b==1?dev->records:reinterpret_cast<const unsigned char*>(dev->registers))+at;
+const unsigned char* bufferBytes(Device* dev,VkBuffer b,VkDeviceSize at,size_t size){
+    const auto inside=[&](const auto& data)->const unsigned char*{
+        return at<=sizeof data&&size<=sizeof data-at?reinterpret_cast<const unsigned char*>(&data)+at:nullptr;
+    };
+    switch(b){
+        case 1:return inside(dev->records);
+        case 2:return inside(dev->registers);
+        case 3:return inside(dev->commands);
+        case 4:return inside(dev->counts);
+        case 5:return inside(dev->cullItems);
+        default:return nullptr;
+    }
 }
 namespace nlvk {
 const char* currentMap="Azeroth";
@@ -133,6 +150,28 @@ int main(){
     absent(frame(),"old map resurrected");
     for(unsigned i=0;i<32;++i)noteDraw(&d,2);
     check(frame().projectionLive,"full ring after transfer");
+    // Away from buildings and characters the client draws every model from batches, most of them culled on the GPU.
+    const auto batched=[&](const ReplayIndirect& call){
+        d.hazeHold={};
+        journal.modelBatchCount=1;journal.modelBatches[0]={1,call};
+        const auto state=frame();
+        journal.modelBatchCount=0;
+        return state;
+    };
+    const uint32_t stride=sizeof(VkDrawIndexedIndirectCommand);
+    d.commands[1]={4,1,0,0,2};
+    fresh(batched({3,VK_NULL_HANDLE,stride,0,1,stride,true}),1.5f,"batch written by the client");
+    d.counts[1]=1;
+    fresh(batched({3,4,stride,4,1,stride,true}),1.5f,"batch with a written count");
+    d.commands[1]={};d.counts[1]=0;
+    d.sets[2]={{0,VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,5,0,sizeof d.cullItems},
+               {1,VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,3,0,sizeof d.commands},
+               {2,VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,4,0,sizeof d.counts}};
+    const ReplayIndirect culled{3,4,stride,4,1,stride,true};
+    check(!batched(culled).hazeInputs,"culled batch without draws");
+    const uint32_t item[]={4,1,0,0,2,1,1};   // indices, instances, first index, vertex offset, instance, command, count slot
+    std::memcpy(&d.cullItems[2][8],item,sizeof item);
+    fresh(batched(culled),1.5f,"batch culled on the GPU");
     std::printf("Projection history failures: %u\n",failed);
     return failed?1:0;
 }

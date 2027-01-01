@@ -2837,7 +2837,7 @@ void replayBegin(Device* dev,VkCommandBuffer cb,const VkCommandBufferBeginInfo* 
     l->conditionalRendering=l->transformFeedback=false;
     l->activeQueries=0;l->dynamicTopology=VK_PRIMITIVE_TOPOLOGY_MAX_ENUM;
     l->aurora={};
-    l->set3=VK_NULL_HANDLE;l->modelCount=l->buildingCount=l->buildingBatchCount=0;l->rainPrimitives=l->snowPrimitives=l->sandPrimitives=0;
+    l->set3=VK_NULL_HANDLE;l->modelCount=l->modelBatchCount=l->buildingCount=l->buildingBatchCount=0;l->rainPrimitives=l->snowPrimitives=l->sandPrimitives=0;
     l->active=(info->flags&VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT)&&info->pInheritanceInfo;
     const auto* inherited=l->active?info->pInheritanceInfo:nullptr;
     const bool legacy=inherited&&inherited->renderPass&&!inherited->pNext&&inherited->subpass==0;
@@ -2862,66 +2862,84 @@ bool readHazeCandidate(Device* dev,const OpenPass& pass,nlvk::HazeInputs& found,
     bool hasFog=false;
     unsigned cameraCandidates=0;
     std::scoped_lock guard(replayLock,objectLock);
-    for(VkCommandBuffer cb:pass.secondaries){
-        const auto it=dev->replayLists.find(cb);
-        if(it==dev->replayLists.end()||!it->second->active||it->second->broken)continue;
-        const auto& list=*it->second;
-        for(unsigned n=0;n<std::min(list.modelCount,4u);++n){
-            if(camera&&!camera->valid&&cameraCandidates++==16){
-                camera=nullptr;
-                if(hasFog)return true;
-            }
-            const HazeDraw& draw=list.models[(list.modelCount-1-n)%4];
-            const auto set=dev->sets.find(draw.set);
-            if(set==dev->sets.end())continue;
-            const SetBinding *records=nullptr,*rows=nullptr;
-            for(const auto& b:set->second){
-                if(b.type!=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER)continue;
-                if(b.binding==0)records=&b;
-                if(b.binding==1)rows=&b;
-            }
-            if(!records||!rows)continue;
-            auto bytes=[&](const SetBinding& b,VkDeviceSize at,VkDeviceSize size){
-                if(at>b.range||size>b.range-at||at>UINT64_MAX-b.offset)return static_cast<const unsigned char*>(nullptr);
-                return bufferBytes(dev,b.buffer,b.offset+at,size);
-            };
-            const auto* record=bytes(*records,VkDeviceSize(draw.instance)*160+152,4);
-            if(!record)continue;
-            uint32_t block;std::memcpy(&block,record,sizeof block);
-            if(!block)continue;
-            const auto row=[&](uint32_t index,size_t size){return bytes(*rows,(VkDeviceSize(block)+index)*16,size);};
-            const auto* matrix=row(ProjectionRow,64);
-            if(!matrix)continue;
-            float projection[16];
-            std::memcpy(projection,matrix,sizeof projection);
-            nlvk::Projection p;
-            if(!projectionAt(projection,p))continue;
-            if(camera&&!camera->valid){
-                if(const auto* view=row(ProjectionRow-2,sizeof camera->rows)){
-                    std::memcpy(camera->rows,view,sizeof camera->rows);
-                    if(nlvk::drawRowsHoldCamera(camera->rows,p)){
-                        camera->projection=p;
-                        camera->valid=true;
-                    }
-                }
-            }
-            if(!hasFog){
-                const auto* ramp=row(FogRampRow,16);
-                const auto* colour=row(FogColourRow,16);
-                if(ramp&&colour){
-                    float fog[4],rgb[4];
-                    std::memcpy(fog,ramp,sizeof fog);std::memcpy(rgb,colour,sizeof rgb);
-                    nlvk::Fog f;
-                    if(nlvk::fogFromRows(fog,rgb,f)&&f.on&&f.y>0){
-                        found.projection=p;found.fog=f;
-                        std::memcpy(found.rows,projection,sizeof projection);
-                        hasFog=true;
-                    }
-                }
-            }
-            if(hasFog&&(!camera||camera->valid))return true;
+    // Returns false once nothing is left to find.
+    const auto read=[&](VkDescriptorSet handle,uint32_t instance){
+        if(camera&&!camera->valid&&cameraCandidates++==16){
+            camera=nullptr;
+            if(hasFog)return false;
         }
-    }
+        const auto set=dev->sets.find(handle);
+        if(set==dev->sets.end())return true;
+        const SetBinding *records=nullptr,*rows=nullptr;
+        for(const auto& b:set->second){
+            if(b.type!=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER)continue;
+            if(b.binding==0)records=&b;
+            if(b.binding==1)rows=&b;
+        }
+        if(!records||!rows)return true;
+        auto bytes=[&](const SetBinding& b,VkDeviceSize at,VkDeviceSize size){
+            if(at>b.range||size>b.range-at||at>UINT64_MAX-b.offset)return static_cast<const unsigned char*>(nullptr);
+            return bufferBytes(dev,b.buffer,b.offset+at,size);
+        };
+        const auto* record=bytes(*records,VkDeviceSize(instance)*160+152,4);
+        if(!record)return true;
+        uint32_t block;std::memcpy(&block,record,sizeof block);
+        if(!block)return true;
+        const auto row=[&](uint32_t index,size_t size){return bytes(*rows,(VkDeviceSize(block)+index)*16,size);};
+        const auto* matrix=row(ProjectionRow,64);
+        if(!matrix)return true;
+        float projection[16];
+        std::memcpy(projection,matrix,sizeof projection);
+        nlvk::Projection p;
+        if(!projectionAt(projection,p))return true;
+        if(camera&&!camera->valid){
+            if(const auto* view=row(ProjectionRow-2,sizeof camera->rows)){
+                std::memcpy(camera->rows,view,sizeof camera->rows);
+                if(nlvk::drawRowsHoldCamera(camera->rows,p)){
+                    camera->projection=p;
+                    camera->valid=true;
+                }
+            }
+        }
+        if(!hasFog){
+            const auto* ramp=row(FogRampRow,16);
+            const auto* colour=row(FogColourRow,16);
+            if(ramp&&colour){
+                float fog[4],rgb[4];
+                std::memcpy(fog,ramp,sizeof fog);std::memcpy(rgb,colour,sizeof rgb);
+                nlvk::Fog f;
+                if(nlvk::fogFromRows(fog,rgb,f)&&f.on&&f.y>0){
+                    found.projection=p;found.fog=f;
+                    std::memcpy(found.rows,projection,sizeof projection);
+                    hasFog=true;
+                }
+            }
+        }
+        return !hasFog||(camera&&!camera->valid);
+    };
+    const auto lists=[&](auto&& each){
+        for(VkCommandBuffer cb:pass.secondaries){
+            const auto it=dev->replayLists.find(cb);
+            if(it!=dev->replayLists.end()&&it->second->active&&!it->second->broken&&!each(*it->second))return false;
+        }
+        return true;
+    };
+    const bool open=lists([&](const auto& list){
+        for(unsigned n=0;n<std::min(list.modelCount,4u);++n){
+            const HazeDraw& draw=list.models[(list.modelCount-1-n)%4];
+            if(!read(draw.set,draw.instance))return false;
+        }
+        return true;
+    });
+    if(!open||hasFog)return hasFog;
+    // With no building or character in view the client may draw every model from batches.
+    FirstBatchDraws batches;
+    const bool more=lists([&](const auto& list){
+        for(unsigned n=0;n<std::min(list.modelBatchCount,4u);++n)
+            if(!batches.add(dev,list.modelBatches[(list.modelBatchCount-1-n)%4],read))return false;
+        return true;
+    });
+    if(more)batches.addCulled(dev,read);
     return hasFog;
 }
 // The world x view rows of recent building draws in this pass.
@@ -2945,32 +2963,16 @@ unsigned readBuildingRows(Device* dev,const OpenPass& pass,nlvk::BuildingRows (&
         const auto* matrix=actorBinding(dev,*rows,(VkDeviceSize(blocks[1])+BuildingRow)*16,sizeof out[0]);
         if(matrix)std::memcpy(&out[count++],matrix,sizeof out[0]);
     };
-    constexpr uint32_t BatchDraws=2;
-    std::vector<CulledDraws> culled;
-    std::vector<VkDescriptorSet> culledSets;
+    FirstBatchDraws batches;
+    const auto addBatched=[&](VkDescriptorSet set,uint32_t instance){add(set,instance);return count<std::size(out);};
     for(VkCommandBuffer cb:pass.secondaries){
         const auto it=dev->replayLists.find(cb);
         if(it==dev->replayLists.end()||!it->second->active||it->second->broken)continue;
         const auto& list=*it->second;
         for(unsigned n=0;n<std::min(list.buildingCount,4u);++n)add(list.buildings[n].set,list.buildings[n].instance);
-        for(unsigned n=0;n<list.buildingBatchCount;++n){
-            const auto& [set,call]=list.buildingBatches[n];
-            if(culledOnGpu(dev,call)){culled.push_back({&call,BatchDraws});culledSets.push_back(set);continue;}
-            uint32_t written;
-            if(!readIndirectCount(dev,call,written))continue;
-            for(uint32_t i=0;i<std::min(written,BatchDraws);++i){
-                VkDrawIndexedIndirectCommand draw;
-                const auto* bytes=bufferBytes(dev,call.args,call.argsOffset+VkDeviceSize(i)*call.stride,sizeof draw);
-                if(!bytes)break;
-                std::memcpy(&draw,bytes,sizeof draw);
-                if(draw.indexCount&&draw.instanceCount)add(set,draw.firstInstance);
-            }
-        }
+        for(unsigned n=0;n<list.buildingBatchCount;++n)batches.add(dev,list.buildingBatches[n],addBatched);
     }
-    for(size_t i=0;i<culled.size()&&count<std::size(out);++i){
-        if(!culled[i].searched)readCulledDraws(dev,culled,i);
-        for(const auto& draw:culled[i].draws)add(culledSets[i],draw.firstInstance);
-    }
+    if(count<std::size(out))batches.addCulled(dev,addBatched);
     return count;
 }
 void useHazeInputs(nlvk::FrameState& state,const nlvk::HazeInputs& in){
@@ -6280,7 +6282,7 @@ void passBegun(Device* dev,VkCommandBuffer cb,const VkRenderPassBeginInfo* b,boo
         std::lock_guard<std::mutex> g(replayLock);
         auto& l=dev->replayLists[cb];
         if(!l)l=std::make_unique<ReplayList>();
-        l->ops=l->primaryState;l->broken=!l->primaryJournal||l->primaryBroken;l->primaryStateLost=false;l->actorDraws=0;l->grassDraws=0;l->terrainDraws=0;l->actorCaptured=actorReplayWanted.load(std::memory_order_relaxed);l->terrainCaptured=terrainReplayWanted.load(std::memory_order_relaxed);l->skyLayerDraws=0;l->felDraws=0;l->receiverDraws=0;l->sceneDraws=l->surfaceDraws=l->hdrDraws=l->hdrLightDraws=0;l->skyFlashDraws=l->particleLightDraws=l->skyEmitterDraws=0;l->nativeCelestial=l->skyPreserveNative=l->skyDomeSeen=l->skyForegroundSeen=false;l->dynamicTopology=VK_PRIMITIVE_TOPOLOGY_MAX_ENUM;l->modelCount=l->buildingCount=l->buildingBatchCount=0;
+        l->ops=l->primaryState;l->broken=!l->primaryJournal||l->primaryBroken;l->primaryStateLost=false;l->actorDraws=0;l->grassDraws=0;l->terrainDraws=0;l->actorCaptured=actorReplayWanted.load(std::memory_order_relaxed);l->terrainCaptured=terrainReplayWanted.load(std::memory_order_relaxed);l->skyLayerDraws=0;l->felDraws=0;l->receiverDraws=0;l->sceneDraws=l->surfaceDraws=l->hdrDraws=l->hdrLightDraws=0;l->skyFlashDraws=l->particleLightDraws=l->skyEmitterDraws=0;l->nativeCelestial=l->skyPreserveNative=l->skyDomeSeen=l->skyForegroundSeen=false;l->dynamicTopology=VK_PRIMITIVE_TOPOLOGY_MAX_ENUM;l->modelCount=l->modelBatchCount=l->buildingCount=l->buildingBatchCount=0;
         l->rainPrimitives=l->snowPrimitives=l->sandPrimitives=0;l->aurora={};l->viewport={};l->waterDraw=l->waterViewportChanged=l->waterUnsupported=false;
         l->directWater=contents==VK_SUBPASS_CONTENTS_INLINE&&!b->pNext&&!blocked&&dev->waterSceneDevice&&waterJournalWanted.load(std::memory_order_relaxed);
         l->inheritedPass=b->renderPass;l->inheritedFramebuffer=b->framebuffer;
@@ -7458,10 +7460,13 @@ VKAPI_ATTR void VKAPI_CALL CmdDrawIndexed(VkCommandBuffer cb,uint32_t n,uint32_t
         }
     }else skipBoundaryDraw(cb,n&&inst);
 }
-// The first batches are enough: a placed building in any of them gives the camera away.
-void noteBuildingBatch(VkCommandBuffer cb,nlvk::DrawClass cls,const ReplayIndirect& call){
-    if(!call.max||cls!=nlvk::DrawClass::Wmo||boundCb!=cb)return;
-    if(auto* l=replayOf(cb);l&&l->set3&&l->buildingBatchCount<std::size(l->buildingBatches))l->buildingBatches[l->buildingBatchCount++]={l->set3,call};
+// The first building batches are enough: a placed building in any of them gives the camera away.
+void noteBatch(VkCommandBuffer cb,nlvk::DrawClass cls,const ReplayIndirect& call){
+    if(!call.max||boundCb!=cb||(!boundFogSource&&cls!=nlvk::DrawClass::Wmo))return;
+    auto* l=replayOf(cb);
+    if(!l||!l->set3)return;
+    if(boundFogSource)l->modelBatches[l->modelBatchCount++%std::size(l->modelBatches)]={l->set3,call};
+    else if(l->buildingBatchCount<std::size(l->buildingBatches))l->buildingBatches[l->buildingBatchCount++]={l->set3,call};
 }
 VKAPI_ATTR void VKAPI_CALL CmdDrawIndirect(VkCommandBuffer cb,VkBuffer b,VkDeviceSize o,uint32_t n,uint32_t s){
     auto* dev=deviceOf(cb);
@@ -7487,7 +7492,7 @@ VKAPI_ATTR void VKAPI_CALL CmdDrawIndexedIndirect(VkCommandBuffer cb,VkBuffer b,
             [=](Device* d,VkCommandBuffer c){d->CmdDrawIndexedIndirect(c,b,o,n,s);}))return;
         drawStockEffects(dev,cb,cls,[&]{dev->CmdDrawIndexedIndirect(cb,b,o,n,s);});
         const auto draw=[=](Device* d,VkCommandBuffer c){d->CmdDrawIndexedIndirect(c,b,o,n,s);};
-        noteBuildingBatch(cb,cls,{b,VK_NULL_HANDLE,o,0,n,s,true});
+        noteBatch(cb,cls,{b,VK_NULL_HANDLE,o,0,n,s,true});
         replayDraw(cb,cls,draw);
         if(n)replayActorDraw(cb,0,0,0,ReplayIndirect{b,VK_NULL_HANDLE,o,0,n,s,true},draw);
         if(n)replayTerrainDraw(cb,cls,draw);
@@ -7504,7 +7509,7 @@ VKAPI_ATTR void VKAPI_CALL CmdDrawIndexedIndirectCount(VkCommandBuffer cb,VkBuff
     if(keep){
         const auto draw=[=](Device* d,VkCommandBuffer c){d->CmdDrawIndexedIndirectCount(c,b,o,cbuf,co,max,s);};
         if(cls==nlvk::DrawClass::Model&&max&&questMarkerDraw(dev,cb,{},{b,cbuf,o,co,max,s,true},draw))return;
-        noteBuildingBatch(cb,cls,{b,cbuf,o,co,max,s,true});
+        noteBatch(cb,cls,{b,cbuf,o,co,max,s,true});
         drawStockEffects(dev,cb,cls,[&]{auroraIndirectCount(dev,cb,cls,{b,cbuf,o,co,max,s},draw);},"indirect",0,cls==nlvk::DrawClass::Terrain&&max);
         if(max)replayTerrainDraw(cb,cls,draw);
     }else skipBoundaryDraw(cb,max);
@@ -7519,7 +7524,7 @@ VKAPI_ATTR void VKAPI_CALL CmdDrawIndexedIndirectCountKHR(VkCommandBuffer cb,VkB
     if(keep){
         const auto draw=[=](Device* d,VkCommandBuffer c){d->CmdDrawIndexedIndirectCountKHR(c,b,o,cbuf,co,max,s);};
         if(cls==nlvk::DrawClass::Model&&max&&questMarkerDraw(dev,cb,{},{b,cbuf,o,co,max,s,true},draw))return;
-        noteBuildingBatch(cb,cls,{b,cbuf,o,co,max,s,true});
+        noteBatch(cb,cls,{b,cbuf,o,co,max,s,true});
         drawStockEffects(dev,cb,cls,[&]{auroraIndirectCount(dev,cb,cls,{b,cbuf,o,co,max,s,VK_NULL_HANDLE,true},draw);},"indirect",0,cls==nlvk::DrawClass::Terrain&&max);
         if(max)replayTerrainDraw(cb,cls,draw);
     }else skipBoundaryDraw(cb,max);

@@ -64,7 +64,7 @@ struct FrameStats {unsigned long long stack=0,basis=0,failed=0,sky=0,drawAge[5]=
 struct HazeDraw {VkDescriptorSet set{};uint32_t instance=0;};
 // An indirect actor draw's command source: the host reads its draws to split them between the near and detail maps.
 struct ReplayIndirect {VkBuffer args=VK_NULL_HANDLE,count=VK_NULL_HANDLE;VkDeviceSize argsOffset=0,countOffset=0;uint32_t max=0,stride=0;bool indexed=false;};
-struct BuildingBatch {VkDescriptorSet set{};ReplayIndirect call;};
+struct DrawBatch {VkDescriptorSet set{};ReplayIndirect call;};
 using ReplayRun=nlvk::ReplayCommand<Device>;
 struct ReplayOp {
     enum Kind:uint8_t {State,Pipeline,Draw,Actor,SceneDraw,Receiver,SkyEmission,Terrain,Grass} kind;
@@ -114,7 +114,7 @@ struct ReplayList {
     unsigned activeQueries=0;
     bool simultaneousUse=false,conditionalRendering=false,transformFeedback=false;
     VkPrimitiveTopology dynamicTopology=VK_PRIMITIVE_TOPOLOGY_MAX_ENUM;
-    VkDescriptorSet set3{};HazeDraw models[4]{},buildings[4]{};BuildingBatch buildingBatches[4]{};unsigned modelCount=0,buildingCount=0,buildingBatchCount=0,rainPrimitives=0,snowPrimitives=0,sandPrimitives=0;
+    VkDescriptorSet set3{};HazeDraw models[4]{},buildings[4]{};DrawBatch buildingBatches[4]{},modelBatches[4]{};unsigned modelCount=0,modelBatchCount=0,buildingCount=0,buildingBatchCount=0,rainPrimitives=0,snowPrimitives=0,sandPrimitives=0;
     nlvk::LiquidOrder liquidOrder=nlvk::LiquidOrder::Unclassified;
     size_t firstLiquid=0;
     VkViewport viewport{},waterViewport{};

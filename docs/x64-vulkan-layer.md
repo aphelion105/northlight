@@ -1814,6 +1814,12 @@ family that gets no class.
   water, even though its scene copy succeeded. Look for passes that drew water but
   got no effects. Two water passes in one frame share the first copy: a second one
   already holds the first water and hides it.
+- **Fog, haze, shadows or Tideglass vanished at some camera angles.** Two causes:
+  - Where no model is drawn singly, `readHazeCandidate` found no fog or projection
+    rows. It must fall back to model batches, GPU-culled ones included.
+  - Where the client draws the world into the primary, the terrain shadow variant
+    voided the unused-stencil proof, so the water copy was refused as
+    `stencil-store`. The proof must accept that variant in every command buffer.
 - **Torches carried by NPCs lit the ground only now and then.** The layer finds them only
   in the constants of nearby model draws, so skipping a kind of draw loses the light.
   Read inline and secondary world passes, direct and indirect (GPU-culled) draws, and

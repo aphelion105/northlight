@@ -72,6 +72,15 @@ _, variant_log = run(3, water_scene='mixed-discard', water_snapshot=1, ao_streng
                      test_env={'NORTHLIGHT_TEST_LIVE_VARIANT': '1'})
 assert 'WATERSCENE captured prefix=mixed-secondary' in variant_log, 'terrain variant lost stencil proof'
 
+# The client draws the whole world pass into the primary in some views.
+direct_variant = dict(water_scene='discard', ao_strength=0, haze=0, reuse_world='submitted', disable_terrain_shadows=1,
+                      test_env={'NORTHLIGHT_TEST_WORLD_DIRECT': '1', 'NORTHLIGHT_TEST_LIVE_VARIANT': '1'})
+direct_stock, _ = run(3, water_snapshot=0, **direct_variant)
+direct_split, direct_log = run(3, water_snapshot=1, **direct_variant)
+assert 'WATERSCENE captured prefix=direct-draws' in direct_log, 'terrain variant in the primary lost stencil proof'
+assert 'TERRAINSHADOW hidden=1' in direct_log
+assert direct_split == direct_stock, 'the water copy changed the native world'
+
 _water_batch = run_parallel([
     *[item for scene in _snapshot_scenes for item in (
         _water_snapshot_call(scene, False),

@@ -200,9 +200,8 @@ bool splitWaterScene(Device* dev,VkCommandBuffer cb,const OpenPass& pass,uint32_
 
 bool stencilDisabled(const ReplayList& list,const DynamicDepthBinding& binding){
     if(!list.stencilPipelineKnown||!binding.game||!binding.live)return false;
-    // bindDynamicDepth receives only the original or terrainShadowBound's shader-only
-    // variant. Secondary water replay preserves that bind and its depth/stencil state.
-    if(binding.live!=binding.game&&!list.waterJournal)return false;
+    // binding.live may be terrainShadowBound's variant. It only swaps the fragment shader, so the game pipeline's
+    // stencil state still holds, and every restart binds the live pipeline again.
     const auto state=list.boundaryPipeline.resolve(binding.values);
     return (state.valid&nlvk::StencilTest)&&!state.stencilTest;
 }
