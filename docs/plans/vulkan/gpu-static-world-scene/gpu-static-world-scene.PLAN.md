@@ -387,7 +387,7 @@ When a settled decision deviates from or extends this plan, append one line — 
   - *Done when* `test_gameplay_benchmark` passes
   - *Satisfies* AC-8 (tooling)
   - *Commit* `Add a timed walk route to the gameplay benchmark`
-- [ ] **5.5 Compare matched walks** — step 13 (`--walk-compare`), after 5.2 and 5.4
+- [x] **5.5 Compare matched walks** — step 13 (`--walk-compare`), after 5.2 and 5.4
   - *Done when* `test_compare_gi_ray_query` passes with the walk cases
   - *Satisfies* AC-8 (tooling)
   - *Commit* `Compare preparation time on matched GI walks`

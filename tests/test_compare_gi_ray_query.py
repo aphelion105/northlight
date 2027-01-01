@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # northlight-test:
-"""Check that ray-query and CPU route runs are compared only when they match."""
+"""Check that route runs and timed walks are compared only when they match."""
 from contextlib import redirect_stderr, redirect_stdout
 from copy import deepcopy
 from io import StringIO
@@ -363,6 +363,239 @@ class CompareBuildsTests(unittest.TestCase):
                     compare.main()
                 self.assertEqual(stopped.exception.code, 2)
             self.assertIn('--baseline needs --compare-only', errors.getvalue())
+
+
+WALK_START = 9 * 3600 + 45
+CHECKPOINTS = (('start', 0), ('30', 30), ('60', 60), ('end', 121))
+
+
+def prepared(revision, ms, *extra):
+    """The line of the old build, or of the new one when its capture, conversion and recording times are given."""
+    if extra:
+        return (f'GIRAYINDEX revision={revision} prepared built=3 reused=40 instances=90 total=80.0 MB in {ms:.1f} ms '
+                'capture={:.3f} convert={:.3f} record={:.3f} ms'.format(*extra))
+    return (f'GIRAYINDEX revision={revision} prepared triangles=900 input=1.0 index=2.0 scratch=3.0 total=6.0 MB '
+            f'in {ms:.1f} ms')
+
+
+def solved(revision):
+    return [f'GIRAYBATCH pass={revision} offered=1 probes=512 supplied=512 discarded=0',
+            f'LOCALPROBEGI measure request={revision} arrival={revision} static pass done new=520 traced=520 relit=0 pass=12.8ms '
+            f'cancellations=0 geometryReplacements={revision - 1}']
+
+
+def walk_text(*events, start=WALK_START):
+    """A layer log. Each event is seconds from the start of the walk and its lines."""
+    lines = ['GIRAYQUERY available']
+    timed = [(-45, line) for line in lines] + [(at, line) for at, text in events for line in ([text] if isinstance(text, str) else text)]
+    timed.append((125, 'GIRAYTRACE ended builds=4 submitted=4 answered=4'))
+    text = ''
+    for at, line in timed:
+        ms = round((start + at) * 1000) % 86_400_000
+        text += f'{ms // 3_600_000:02}:{ms // 60_000 % 60:02}:{ms // 1000 % 60:02}.{ms % 1000:03} [ 1234] {line}\n'
+    return text
+
+
+class CompareWalksTests(unittest.TestCase):
+    def walk(self, name, build, log, **quality):
+        events = [{'seconds': 0, 'key': 'forward', 'action': 'down'}, {'seconds': 120, 'key': 'forward', 'action': 'up'}]
+        settings = build_result(build, **quality)['settings']
+        manifest = {'status': 'COMPLETE', 'scene': 'ratchet', 'route': {'events': events}, 'route_sha256': 'r', 'build_id': build,
+                    'events': [{**event, 'actual_seconds': event['seconds'] + .01} for event in events],
+                    'start': {'log_time': '09:00:45.000', 'tick_ns': 10**9}, 'end': {'log_time': '09:02:45.000', 'tick_ns': 121 * 10**9},
+                    'positions': [{'checkpoint': mark, 'tick_ns': 0, 'position': [7. * at, 0., 93.], 'facing': 3.14}
+                                  for mark, at in CHECKPOINTS],
+                    'case': 'x64-vklayer', 'resolution': '1920x1080', 'hardware': {'gpu': 'Test GPU'}, 'driver': '94c50000',
+                    'weather': 'clear', 'gi_ray_query': 'on', 'client_sha256': {'installed': 'a'},
+                    'runtime_sha256': {compare.LAYER: build}, 'settings': settings}
+        return compare.Run(name, 'on', manifest, log, '')
+
+    def setUp(self):
+        # Per update 10, 20 and 30 ms on the new build and 20, 40 and 60 ms on the old one.
+        new = walk_text((-20, prepared(1, 900., 1, 1, 1)), (-19, solved(1)),
+                        *((at, [prepared(at, at - 3., 1, 1.5, .5), *solved(at)]) for at in (10, 20, 30)))
+        old = walk_text((-20, prepared(1, 900.)), (-19, solved(1)), *((at, [prepared(at, at * 2.), *solved(at)]) for at in (10, 20, 30)))
+        self.candidate = [self.walk(f'{index}-new', 'new', new, GIRayQuery='0') for index in (2, 4, 10)]
+        self.baseline = [self.walk(f'{index}-old', 'old', old) for index in (1, 3, 9)]
+
+    def rejected(self, *words):
+        found = compare.walk_build_problems(self.candidate, self.baseline)
+        self.assertTrue(any(all(word in problem for word in words) for problem in found), (words, found))
+
+    def each(self, runs, change):
+        for run in runs:
+            change(run)
+
+    def edit_log(self, runs, old, new):
+        for run in runs:
+            self.assertIn(old, run.log)
+            run.log = run.log.replace(old, new)
+
+    def test_matched_walks_are_accepted(self):
+        self.assertEqual(compare.walk_build_problems(self.candidate, self.baseline), [])
+
+    def test_every_part_of_the_preparation_counts(self):
+        self.assertEqual(compare.preparations(self.candidate[0]), {10: 10., 20: 20., 30: 30.})
+        self.assertEqual(compare.preparations(self.baseline[0]), {10: 20., 20: 40., 30: 60.})
+
+    def test_split_preparations_add_up_and_the_warmup_does_not_count(self):
+        run = self.candidate[0]
+        run.log = walk_text((-.001, prepared(2, 50., 0, 0, 0)), (0, prepared(3, 1., 2, 3, 4)), (1, prepared(3, 5., 0, 0, 1)),
+                            (2, prepared(2, 7., 0, 0, 1)), (120, prepared(4, 8., 0, 0, 1)), (120.001, prepared(5, 9., 0, 0, 1)))
+        self.assertEqual(compare.preparations(run), {3: 16., 4: 9.})
+
+    def test_a_walk_past_midnight_keeps_its_window(self):
+        run = self.candidate[0]
+        run.result['start']['log_time'] = '23:59:00.000'
+        run.log = walk_text((-5, prepared(1, 50., 0, 0, 0)), (30, prepared(2, 5., 0, 0, 0)), (90, prepared(3, 6., 0, 0, 0)),
+                            start=86400 - 60)
+        self.assertEqual(compare.preparations(run), {2: 5., 3: 6.})
+
+    def test_interrupted_or_missing_walks_are_rejected(self):
+        self.candidate[1].result.update(status='INTERRUPTED', reason='the game window lost focus')
+        self.rejected('candidate 4-new', 'lost focus')
+        self.setUp()
+        self.baseline[2].result = {}
+        self.rejected('baseline 9-old', 'no walk-manifest.json')
+        self.setUp()
+        self.baseline[0].log = ''
+        self.rejected('baseline 1-old', 'log is missing or empty')
+
+    def test_too_few_or_uneven_walks_are_rejected(self):
+        self.candidate.pop()
+        self.rejected('at least 3', '2 and 3')
+        self.baseline.pop()
+        self.rejected('at least 3', '2 and 2')
+
+    def test_missing_measurements_are_rejected(self):
+        for name, old, new, word in (
+                ('candidate', ' capture=1.000 convert=1.500 record=0.500 ms', '', 'incomplete'),
+                ('baseline', ' in 40.0 ms', '', 'incomplete'),
+                ('candidate', 'GIRAYINDEX revision=20 prepared', 'other', 'revision 20 got GPU results'),
+                ('baseline', 'GIRAYINDEX revision=20 prepared', 'other', 'revision 20 got GPU results'),
+                ('candidate', 'geometryReplacements=29', '', 'does not name'),
+                ('candidate', 'supplied=512', 'supplied=0', 'no GPU result'),
+                ('candidate', 'answered=4', 'answered=3', 'unanswered'),
+                ('baseline', 'GIRAYQUERY available', 'GIRAYQUERY off: not requested', 'not available')):
+            with self.subTest(name=name, old=old):
+                self.setUp()
+                run = getattr(self, name)[0]
+                self.edit_log([run], old, new)
+                self.rejected(f'{name} {run.name}', word)
+        self.setUp()
+        self.candidate[0].log = walk_text((-20, prepared(1, 9., 1, 1, 1)), (-19, solved(1)))
+        self.rejected('candidate 2-new', 'no geometry update')
+
+    def test_a_fallback_is_rejected(self):
+        for line in ('GIRAYINDEX revision=20 on the CPU: over budget', 'GIRAYTRACE off: revision=3 submit failed'):
+            for name in ('candidate', 'baseline'):
+                with self.subTest(line=line, name=name):
+                    self.setUp()
+                    getattr(self, name)[1].log += f'09:01:00.000 [ 1234] {line}\n'
+                    self.rejected(name, line)
+
+    def test_swapped_or_equal_builds_are_rejected(self):
+        self.candidate, self.baseline = self.baseline, self.candidate
+        self.rejected('swapped')
+        self.baseline = self.candidate
+        self.rejected('same build')
+        self.setUp()
+        self.candidate[1].result['runtime_sha256'] = {compare.LAYER: 'other'}
+        self.rejected('candidate 4-new', 'runtime_sha256')
+
+    def test_different_inputs_are_rejected(self):
+        for key, value in (('scene', 'crowd8'), ('route_sha256', 'x'), ('resolution', '1280x720'), ('weather', 'rain'), ('driver', 'x'),
+                           ('hardware', {'gpu': 'Other'}), ('client_sha256', {'installed': 'x'})):
+            with self.subTest(key=key):
+                self.setUp()
+                self.each(self.candidate, lambda run: run.result.update({key: value}))
+                self.rejected('candidate and baseline', key)
+                self.setUp()
+                self.baseline[2].result[key] = value
+                self.rejected('baseline 9-old', key)
+        self.setUp()
+        self.candidate[0].result['gi_ray_query'] = 'off'
+        self.rejected('candidate 2-new', 'ray query')
+
+    def test_only_the_setting_values_have_to_match_across_builds(self):
+        for section, key, value in (('quality', 'GIRays', '128'), ('quality', 'GIRayQuery', '1'), ('files', 'water.ini', 'x')):
+            with self.subTest(section=section, key=key):
+                self.setUp()
+                self.each(self.candidate, lambda run: run.result['settings'][section].update({key: value}))
+                self.rejected('candidate and baseline', 'settings')
+        self.setUp()
+        self.baseline[0].result['settings'].pop('quality')
+        self.rejected('baseline 1-old', 'quality settings')
+
+    def test_different_timing_is_rejected(self):
+        self.candidate[0].result['events'][1]['actual_seconds'] = 120.3
+        self.rejected('candidate 2-new', 'forward up', '120.30')
+        self.setUp()
+        self.candidate[0].result['events'].pop()
+        self.rejected('candidate 2-new', 'not every key')
+        self.setUp()
+        self.baseline[0].result['end']['tick_ns'] += 10**9
+        self.rejected('baseline 1-old', '121.00 seconds')
+
+    def test_positions_may_differ_only_a_little(self):
+        place = self.candidate[1].result['positions']
+        place[2]['position'][1] = 16.
+        place[2]['facing'] = -3.14   # the same way as 3.14, one turn apart
+        self.assertEqual(compare.walk_build_problems(self.candidate, self.baseline), [])
+        place[2]['position'][1] = 16.1
+        self.rejected('candidate 4-new and baseline 3-old', 'positions at 60', '16.1 yards')
+        place[2]['facing'] = 2.9
+        self.rejected('candidate 4-new and baseline 3-old', 'facings at 60')
+        place.pop()
+        self.rejected('candidate 4-new and baseline 3-old', 'checkpoints')
+
+    def saved_comparison(self):
+        with TemporaryDirectory() as temporary, redirect_stdout(StringIO()) as output:
+            folders = Path(temporary) / 'new', Path(temporary) / 'old'
+            for folder, runs in zip(folders, (self.candidate, self.baseline)):
+                for run in runs:
+                    target = folder / run.name / 'x64-vklayer/ratchet'
+                    target.mkdir(parents=True)
+                    (target / 'walk-manifest.json').write_text(json.dumps(run.result), encoding='utf-8')
+                    (target / 'northlight.vulkan.log').write_text(run.log, encoding='utf-8')
+            with mock.patch.object(sys, 'argv', ['compare', str(folders[0]), '--walk-compare', '--baseline', str(folders[1])]):
+                code = compare.main()
+            self.assertEqual([path for path in folders[1].iterdir() if path.is_file()], [])
+            return code, json.loads((folders[0] / 'walk-comparison.json').read_text(encoding='utf-8')), output.getvalue()
+
+    def test_a_lower_median_is_accepted(self):
+        code, report, output = self.saved_comparison()
+        self.assertEqual((code, report['problems'], report['accepted']), (0, [], True))
+        self.assertEqual(report['candidate'], ['2-new', '4-new', '10-new'])
+        self.assertEqual(report['total']['candidate'], {'updates': 9, 'median_ms': 20., 'p90_ms': 30., 'min_ms': 10., 'max_ms': 30.})
+        self.assertEqual([walk['median_ms'] for walk in report['walks']['baseline']], [40.] * 3)
+        self.assertEqual(report['walks']['candidate'][2]['revisions'], {'10': 10., '20': 20., '30': 30.})
+        self.assertIn('slightly favours the baseline', report['note'])
+        self.assertIn(report['note'], output)
+
+    def test_an_equal_or_higher_median_is_not_accepted(self):
+        for ms, accepted in (('36.9', True), ('37.0', False), ('37.1', False)):
+            with self.subTest(ms=ms):
+                self.setUp()
+                self.edit_log(self.candidate, 'in 17.0 ms', f'in {ms} ms')
+                self.edit_log(self.candidate, 'in 27.0 ms', 'in 90.0 ms')
+                code, report, _ = self.saved_comparison()
+                self.assertEqual((code, report['problems'], report['accepted']), (int(not accepted), [], accepted))
+
+    def test_unmatched_walks_are_not_compared(self):
+        self.candidate[0].result['status'] = 'FAILED'
+        code, report, _ = self.saved_comparison()
+        self.assertEqual((code, report['accepted']), (1, False))
+        self.assertTrue(report['problems'])
+        self.assertNotIn('total', report)
+
+    def test_walk_compare_needs_a_baseline_only(self):
+        with TemporaryDirectory() as temporary, redirect_stderr(StringIO()) as errors:
+            for arguments in (['--walk-compare'], ['--walk-compare', '--compare-only', '--baseline', temporary]):
+                with mock.patch.object(sys, 'argv', ['compare', temporary, *arguments]), self.assertRaises(SystemExit) as stopped:
+                    compare.main()
+                self.assertEqual(stopped.exception.code, 2)
+            self.assertIn('--walk-compare needs --baseline', errors.getvalue())
 
 
 if __name__ == '__main__':
