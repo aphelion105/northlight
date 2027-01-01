@@ -1160,7 +1160,7 @@ static void testActorLighting(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Conta
               SUCCEEDED(dev->CreatePixelShader(code->GetBufferPointer(),code->GetBufferSize(),nullptr,&alpha)) &&
               SUCCEEDED(dev->CreateBuffer(&cb,nullptr,&threshold)),"Reference alpha-only depth program");
         auto depthImages=[&](bool compact,bool enabled,const StaticShadow::Snapshot *scene=nullptr,UINT count=6,
-                             ActorCasters *local=nullptr) {
+                             ActorCasters *local=nullptr,uint32_t tick=0) {
             auto &target=local?*local:casters;
             ctx->ClearState();
             D3D11_VIEWPORT vp{0,0,64,64,0,1}; ctx->RSSetViewports(1,&vp);
@@ -1179,8 +1179,10 @@ static void testActorLighting(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Conta
             call.observe=[](void *p,ID3D11DeviceContext *,const DrawCall &) { ++*static_cast<unsigned *>(p); };
             {
                 ActorCasters::Batch batch(state);
-                check(target.capture(batch,call,"fixture",sun,many,selected,true,nullptr,nullptr,scene) && batch.alphaBound==compact &&
-                      target.cubeCount==lightCount && calls==(compact?2u:5u)+(local?0u:2u),"Full and compact shadow draw counts");
+                if (tick) target.begin(ctx,f.world,"fixture",sun,many,selected,f.world[6],nullptr,nullptr,scene,tick);
+                const unsigned expected=tick==116?(compact?1u:2u):(compact?2u:5u);
+                check(target.capture(batch,call,"fixture",sun,many,selected,!tick,nullptr,nullptr,scene) && batch.alphaBound==compact &&
+                      target.cubeCount==lightCount && calls==expected+(local?0u:2u),"Full and compact shadow draw counts");
             }
             ComPtr<ID3D11PixelShader> restored;ctx->PSGetShader(&restored,nullptr,nullptr);
             check(restored==alpha,"Shadow pass restores the original material");
@@ -1242,6 +1244,26 @@ static void testActorLighting(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Conta
               "Identical actor shadow cubes without directional shadows");
         casters.attachedShadowInner=0;
         held=lampBefore;
+        // Update non-contiguous slices across both shader group boundaries.
+        // On the second frame only refreshed faces should have alpha holes.
+        local.attachedShadowInner=0;
+        local.pointBudgetMs=3;
+        for (unsigned i=0;i<24;++i) {
+            many[i].flags|=NorthlightLocalLights::Attached;
+            many[i].sourceId=0xfec0000000000000ull+i;
+        }
+        for (bool compact:{false,true}) {
+            local.batchCubes={};
+            depthImages(compact,false,nullptr,6,&local,100);
+            const auto sparse=depthImages(compact,true,nullptr,6,&local,116);
+            check(local.batchCubes.count==16,"Five held and eleven fixed cube updates");
+            for (unsigned i=0;i<lightCount;++i) {
+                const auto &reference=(i>=24 || i%5==3)?clipped:full;
+                check(std::equal(sparse.begin()+i*faceBytes,sparse.begin()+(i+1)*faceBytes,reference.begin()+i*faceBytes),
+                      "Packed actor draw preserves untouched depth and addresses the correct cube");
+            }
+        }
+        for (unsigned i=0;i<24;++i) { many[i].flags=lamp.flags;many[i].sourceId=lamp.sourceId; }
         many[owner].sourceId=41;
         many[owner+1].sourceId=42; // Neighbouring lamp. Other IDs stay unproven.
         StaticShadow::Snapshot scene;
@@ -1318,7 +1340,7 @@ static void testActorLighting(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Conta
         auto *nearMap=casters.combine(ctx,renderer.vs.Get(),clearMap.srv.Get());
         ctx->ClearState();
         ActorLighting actors{casters.fineMap.view.Get(),casters.tiles.srv.Get(),casters.cubes.Get(),local?nullptr:&casters.visibility};
-        casters.bindPoints(&lamp,picks,lamps.actorCube);
+        casters.bindPoints(&lamp,picks,lamps.actorCube,lamps.shadowOrigin);
         f.world[72][0]=f.world[17][3]=local?0.f:1.f; std::fill_n(f.world[17],3,local?0.f:1.f);
         f.world[52][0]=f.world[52][1]=local?1.f:0.f;
         check(renderer.render(dev,ctx,f.scene.rtv.Get(),f.depth.Get(),f.screen,f.world,nullptr,nullptr,

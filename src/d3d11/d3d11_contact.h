@@ -62,6 +62,7 @@ struct LampConstants {
     float position[128][4]{},colour[128][4]{};
     int cube[128]{},actorCube[128]{};
     float fogExtinction[128]{};
+    float shadowOrigin[128][4]{};
 };
 
 struct Texture {

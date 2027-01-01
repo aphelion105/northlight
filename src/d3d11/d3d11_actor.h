@@ -210,7 +210,34 @@ struct ActorCasters {
     std::vector<CubeGroup> groups,alphaGroups;
     ComPtr<ID3D11ShaderResourceView> cubes;
     std::array<NorthlightLocalLights::Light,NorthlightPointShadow::MaxLights> capturedLights;
-    unsigned cubeCount=0;
+    unsigned cubeCount=0,pointRefreshMs=0,pointBudgetMs=0;
+    NorthlightPointShadow::HeldCubeBatch batchCubes;
+    std::string cubeMap;
+    uint64_t cubeRevision=0;
+    // The full array is bound for compact draws. Individual DSVs clear
+    // just the refreshed slices so a neighbour's cached depth survives.
+    ComPtr<ID3D11DepthStencilView> arrayDepth;
+    std::array<ComPtr<ID3D11DepthStencilView>,NorthlightPointShadow::MaxLights> cubeDepth;
+    bool sliceViews(ID3D11DeviceContext *ctx) {
+        ComPtr<ID3D11Resource> resource;
+        ComPtr<ID3D11Device> device;
+        D3D11_DEPTH_STENCIL_VIEW_DESC desc{};
+        desc.Format=DXGI_FORMAT_D16_UNORM;
+        desc.ViewDimension=D3D11_DSV_DIMENSION_TEXTURE2DARRAY;
+        const auto create=[&](unsigned first,unsigned count,ComPtr<ID3D11DepthStencilView> &view) {
+            if (view) return true;
+            if (!resource) { cubes->GetResource(&resource);ctx->GetDevice(&device); }
+            desc.Texture2DArray.FirstArraySlice=first*6;
+            desc.Texture2DArray.ArraySize=count*6;
+            return SUCCEEDED(device->CreateDepthStencilView(resource.Get(),&desc,&view));
+        };
+        if (!create(0,unsigned(groups.size())*GroupSize,arrayDepth)) return false;
+        for (unsigned i=0;i<batchCubes.count;++i) {
+            const unsigned slot=batchCubes.physical[batchCubes.draw[i]];
+            if (!create(slot,1,cubeDepth[slot])) return false;
+        }
+        return true;
+    }
     static bool initMap(ID3D11Device *d,Map &map) {
         D3D11_TEXTURE2D_DESC desc{};
         desc.Width=desc.Height=1024; desc.MipLevels=desc.ArraySize=desc.SampleDesc.Count=1;
@@ -290,7 +317,8 @@ struct ActorCasters {
     }
     void begin(ID3D11DeviceContext *ctx,float (*rows)[4],const char *map,const float *direction,
                const NorthlightLocalLights::Light *lights,const NorthlightPointShadow::Picks &picks,const float *cascadeCenter,
-               const CelestialFogLighting *fog,float (*fineOutput)[4],const StaticShadow::Snapshot *scene=nullptr) {
+               const CelestialFogLighting *fog,float (*fineOutput)[4],const StaticShadow::Snapshot *scene=nullptr,
+               uint32_t now=GetTickCount()) {
         using NorthlightGI::Vec3;
         const Vec3 eye{rows[6][0],rows[6][1],rows[6][2]},sun{direction[0],direction[1],direction[2]};
         float transform[14][4]{};
@@ -349,8 +377,8 @@ struct ActorCasters {
             ctx->ClearDepthStencilView(caster.map.depth.Get(),D3D11_CLEAR_DEPTH,1,0);
             caster.active=true;
         }
-        cubeCount=0;
-        if (!pointProject || !picks.count) return;
+        cubeCount=batchCubes.count=0;
+        if (!pointProject || !picks.count) { batchCubes.reset(); return; }
         // Only the world composite reads these cubes. The sampler uses
         // the same camera rows and only samples inside the light sphere.
         // Keep the full set on an unknown camera or a menu projection.
@@ -364,27 +392,57 @@ struct ActorCasters {
             float reach=radius+light.attenuationEnd;
             if (!radius || NorthlightGI::dot(offset,offset)<=reach*reach) capturedLights[cubeCount++]=light;
         }
-        if (!ensureGroups(ctx,cubeCount)) { cubeCount=0; return; }
-        for (unsigned base=0;base<cubeCount;base+=AlphaGroupSize) {
+        const auto capacity=groups.size();
+        if (!ensureGroups(ctx,cubeCount)) { cubeCount=0; batchCubes.reset(); return; }
+        if (capacity!=groups.size()) {
+            arrayDepth.Reset();
+            for (auto &view:cubeDepth) view.Reset();
+            batchCubes.reset();
+        }
+        const uint64_t revision=scene?scene->geometryRevision:0;
+        if (!map || cubeMap!=map || cubeRevision!=revision) {
+            batchCubes.reset();
+            cubeMap=map?map:"";cubeRevision=revision;
+        }
+        batchCubes.prepare(capturedLights.data(),cubeCount,now,pointRefreshMs,cascadeCenter?pointBudgetMs:0);
+        if (batchCubes.count<cubeCount && batchCubes.count && !sliceViews(ctx))
+            batchCubes.contiguous(cubeCount);
+        const bool packed=batchCubes.count<cubeCount;
+        for (unsigned base=0;base<batchCubes.count;base+=AlphaGroupSize) {
             CubeLight lamps[AlphaGroupSize]{};
-            const auto count=std::min(AlphaGroupSize,cubeCount-base);
+            const auto count=std::min(AlphaGroupSize,batchCubes.count-base);
             for (unsigned j=0;j<count;++j) {
-                lamps[j].set(capturedLights[base+j],scene,attachedShadowInner);
+                const auto pick=batchCubes.draw[base+j];
+                lamps[j].set(capturedLights[pick],scene,attachedShadowInner);
+                if (packed) {
+                    const unsigned slot=batchCubes.physical[pick];
+                    // Glass corners use xyz only. Zero w keeps group-local indexing.
+                    lamps[j].corners[0][3]=float(slot+1);
+                    ctx->ClearDepthStencilView(cubeDepth[slot].Get(),D3D11_CLEAR_DEPTH,1,0);
+                }
             }
             if (!alphaGroups.empty())
                 ctx->UpdateSubresource(alphaGroups[base/AlphaGroupSize].constants.Get(),0,nullptr,lamps,0,0);
             for (unsigned j=0;j<count;j+=GroupSize) {
                 const auto &g=groups[(base+j)/GroupSize];
                 ctx->UpdateSubresource(g.constants.Get(),0,nullptr,&lamps[j],0,0);
-                ctx->ClearDepthStencilView(g.depth.Get(),D3D11_CLEAR_DEPTH,1,0);
+                if (!packed) ctx->ClearDepthStencilView(g.depth.Get(),D3D11_CLEAR_DEPTH,1,0);
             }
         }
     }
-    void bindPoints(const NorthlightLocalLights::Light *lights,const NorthlightPointShadow::Picks &picks,int (&slots)[128]) const {
+    void bindPoints(const NorthlightLocalLights::Light *lights,const NorthlightPointShadow::Picks &picks,
+                    int (&slots)[128],float (&origin)[128][4]) const {
         for (unsigned i=0;i<picks.count;++i) {
             const auto index=picks.index[i];
             for (unsigned j=0;j<cubeCount;++j) if (NorthlightPointShadow::sameCube(lights[index],capturedLights[j])) {
-                slots[index]=j+1; break;
+                const unsigned slot=batchCubes.physical[j];
+                slots[index]=slot+1;
+                const auto &published=batchCubes.history[slot].light;
+                if (batchCubes.count<cubeCount && !NorthlightPointShadow::sameCube(lights[index],published)) {
+                    std::copy_n(published.position,3,origin[index]);
+                    origin[index][3]=1;
+                }
+                break;
             }
         }
     }
@@ -499,14 +557,15 @@ struct ActorCasters {
                 draw.submit(ctx);
             }
         }
-        if (cubeCount) {
+        if (batchCubes.count) {
             viewport.Width=viewport.Height=CubeSize; ctx->RSSetViewports(1,&viewport);
             ctx->GSSetShader(compact?alphaPoint.Get():pointProject.Get(),nullptr,0);
             const auto &views=compact?alphaGroups:groups;
             const unsigned width=compact?AlphaGroupSize:GroupSize;
-            for (unsigned base=0;base<cubeCount;base+=width) {
+            for (unsigned base=0;base<batchCubes.count;base+=width) {
                 const auto &g=views[base/width];
-                ctx->GSSetConstantBuffers(1,1,g.constants.GetAddressOf()); ctx->OMSetRenderTargets(0,nullptr,g.depth.Get());
+                ctx->GSSetConstantBuffers(1,1,g.constants.GetAddressOf());
+                ctx->OMSetRenderTargets(0,nullptr,batchCubes.count<cubeCount?arrayDepth.Get():g.depth.Get());
                 draw.submit(ctx);
             }
         }
