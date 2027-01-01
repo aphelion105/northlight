@@ -12,6 +12,7 @@
 #include <unordered_set>
 #include <vector>
 #include "weather_texture_data.h"
+#include "screen_neutral.h"
 
 bool failCache=false;
 template<class T> struct CacheAllocator : std::allocator<T> {
@@ -25,6 +26,7 @@ template<class T> struct CacheAllocator : std::allocator<T> {
 };
 template<class T> using CacheVector=std::vector<T,CacheAllocator<T>>;
 template<class K,class V> using CacheMap=std::unordered_map<K,V,std::hash<K>,std::equal_to<K>,CacheAllocator<std::pair<const K,V>>>;
+struct Device;
 #include "color_outputs_state.inc"
 
 struct Device {
@@ -40,6 +42,10 @@ struct Device {
     std::vector<Pass> passes;
     unsigned pipelines=0,framebuffers=0,modules=1,sets=0,writes=0;
     VkPhysicalDeviceMemoryProperties memory{};
+    Device(){
+        memory.memoryTypeCount=1;
+        memory.memoryTypes[0].propertyFlags=VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+    }
     std::vector<unsigned char> upload;
 
     uint64_t serial=100;
@@ -135,7 +141,6 @@ constexpr VkDeviceSize RegsBytes=4096;
 unsigned long long epoch=0;
 unsigned long long worldFrame(){return epoch;}
 unsigned long long hid(uint64_t handle){return handle;}
-uint32_t deviceMemoryType(Device*,uint32_t){return 0;}
 bool hostInit(Device*){return true;}
 VkDescriptorSet hostAllocateSet(Device* dev,VkDescriptorSetLayout,VkDescriptorPool& owner){owner=7;return ++dev->sets;}
 constexpr uint32_t depth_restore_frag_spv[]={1};
@@ -145,7 +150,6 @@ void weatherRecovery(){
     Device dev;
     auto& host=dev.host;
     assert(!hostWeatherArt(&dev)&&dev.live.empty()); // No suitable memory type.
-    dev.memory.memoryTypeCount=1;
     dev.memory.memoryTypes[0].propertyFlags=VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
     for(auto failure:{Device::Buffer,Device::Memory,Device::BindBuffer,Device::Map}){
         dev.failure=failure;
@@ -310,7 +314,11 @@ bool resourceRecovery(){
     const auto* plain=hostFrame(&dev,world);
     const auto* snapshot=hostFrame(&dev,owned);
     const auto* target=request(hdr);
-    assert(!hostTarget(&dev,frame,"scene",32,16,sdr));
+    // Resizing creates another entry. In-flight draws still own the original view.
+    assert(!hostExistingTarget(frame,"scene",32,16,sdr));
+    const auto* small=hostTarget(&dev,frame,"scene",32,16,sdr);
+    assert(small&&small!=stable&&small->view&&small->view!=view);
+    assert(hostExistingTarget(frame,"scene",32,16,sdr)==small);
     assert(request(sdr)==stable&&stable->view==view&&dev.live.count(view));
     std::fprintf(stderr,"Host retry depth %d regs %d colour %d partials released %d\n",
                  plain!=nullptr,snapshot!=nullptr,target!=nullptr,int(released));
@@ -320,8 +328,9 @@ bool resourceRecovery(){
     const auto handles=dev.live;
     ++epoch;
     assert(hostFrame(&dev,world)==plain&&hostFrame(&dev,owned)==snapshot&&dev.host.frames.size()==2);
-    assert(request(hdr)==target&&request(sdr)==stable&&frame.targets.size()==2);
-    return dev.live==handles&&dev.buffers==2&&dev.images==3&&dev.views==7;
+    assert(request(hdr)==target&&request(sdr)==stable&&frame.targets.size()==3);
+    assert(hostTarget(&dev,frame,"scene",32,16,sdr)==small);
+    return dev.live==handles&&dev.buffers==2&&dev.images==4&&dev.views==8;
 }
 
 void failedOutputs(){
