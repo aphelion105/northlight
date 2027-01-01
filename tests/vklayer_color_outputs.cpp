@@ -316,9 +316,9 @@ bool resourceRecovery(){
     const auto* target=request(hdr);
     // Resizing creates another entry. In-flight draws still own the original view.
     assert(!hostExistingTarget(frame,"scene",32,16,sdr));
-    const auto* small=hostTarget(&dev,frame,"scene",32,16,sdr);
-    assert(small&&small!=stable&&small->view&&small->view!=view);
-    assert(hostExistingTarget(frame,"scene",32,16,sdr)==small);
+    const auto* resized=hostTarget(&dev,frame,"scene",32,16,sdr);
+    assert(resized&&resized!=stable&&resized->view&&resized->view!=view&&resized->w==32&&resized->h==16);
+    assert(hostExistingTarget(frame,"scene",32,16,sdr)==resized);
     assert(request(sdr)==stable&&stable->view==view&&dev.live.count(view));
     std::fprintf(stderr,"Host retry depth %d regs %d colour %d partials released %d\n",
                  plain!=nullptr,snapshot!=nullptr,target!=nullptr,int(released));
@@ -329,7 +329,7 @@ bool resourceRecovery(){
     ++epoch;
     assert(hostFrame(&dev,world)==plain&&hostFrame(&dev,owned)==snapshot&&dev.host.frames.size()==2);
     assert(request(hdr)==target&&request(sdr)==stable&&frame.targets.size()==3);
-    assert(hostTarget(&dev,frame,"scene",32,16,sdr)==small);
+    assert(hostTarget(&dev,frame,"scene",32,16,sdr)==resized);
     return dev.live==handles&&dev.buffers==2&&dev.images==4&&dev.views==8;
 }
 
