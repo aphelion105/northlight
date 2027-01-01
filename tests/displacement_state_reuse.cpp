@@ -496,6 +496,23 @@ void DisplacementStateTestAccess::poseHandoff(const char* path,const std::vector
         auto local=g.cachedBounds(source.mesh);
         assert(local!=g.bounds.end()&&local->second.skin&&!local->second.object.valid&&g.objectBoundsVertices==scanned);
         assert(g.resolveObjectBounds(local->second,*source.mesh,0)&&g.objectBoundsVertices==scanned+96);
+        // An R0 material may share a mesh with a different program whose
+        // cached envelope cannot be evaluated under this material's id.
+        const bool kernel=m.view.kernel.skin;
+        m.view.kernel.skin=false;
+        g.poseVerticesThisFrame=8192;
+        assert(m.localSkinBuilt&&g.envelopeBuildContinued&&!g.poseEnvelopes.canReady());
+        const auto early=g.earlyPoseBudgetRejects;
+        const auto previous=g.boundsHits;
+        const auto shared=source.mesh;
+        ++m.id;m.localSkinBuilt=false;
+        assert(!g.prepare(&device.vs,4,1,args,nullptr,&source,48,&source));
+        assert(g.earlyPoseBudgetRejects==early+1&&g.boundsHits==previous);
+        assert(source.mesh==shared&&source.bank.bank&&g.poseVerticesThisFrame==8192);
+        --m.id;m.localSkinBuilt=true;
+        assert(!g.prepare(&device.vs,4,1,args,nullptr,&source,48,&source));
+        assert(g.earlyPoseBudgetRejects==early+1&&g.boundsHits==previous+1);
+        m.view.kernel.skin=kernel;
         m.envelopeSkin=m.localSkinBuilt=false;source.clear();g.reset();g.endFrame();
     }
     for(unsigned frame=0;frame<30&&!source.pose.bounds.valid;++frame){g.endFrame();assert(!g.prepare(&device.vs,4,1,args,nullptr,&source));}

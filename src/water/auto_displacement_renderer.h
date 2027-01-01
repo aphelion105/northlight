@@ -1199,9 +1199,12 @@ public:
         // The range proofs and the current-draw snapshot handoff are complete.
         // With the shared pose budget exhausted, this model can only reach the
         // vertex fallback. Avoid aliasing and geometry-cache probes if even
-        // that fallback must refuse the section. Keep local skin envelopes
-        // and the first request that advances pending shared builds eligible.
-        if(domain==4&&shader->second.skinned&&modelPoseOverBudget(source->vertexCount,exactSkin)){
+        // that fallback must refuse the section. R0 also charges the first
+        // local build. A cached skin from another program cannot match its
+        // id. Keep existing local skins, uncharged builds and the first
+        // request that advances pending shared builds eligible.
+        const bool canUseLocal=exactSkin&&(shader->second.view.kernel.skin||shader->second.localSkinBuilt);
+        if(domain==4&&shader->second.skinned&&modelPoseOverBudget(source->vertexCount,canUseLocal)){
             ++sharedPoseBudgetSkips;++earlyPoseBudgetRejects;
             ++poseBudgetRejected;if(profile)profile->count(P::PoseBudget);
             return false;
