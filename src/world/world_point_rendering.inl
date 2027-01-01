@@ -985,6 +985,7 @@
         const auto hitsBefore=shadowReplayIndices.hits,buildsBefore=shadowReplayIndices.builds;
         const auto uploadsBefore=shadowReplayIndices.uploaded();
         if(!active)return;
+        NorthlightPointStatistics::Interval sample(pointStatistics,d,pointWork.triangles);
         if(pointReplayReuse)pointAdmission.begin(context.inverseView);
         NorthlightShadowRefreshBudget refreshBudget(quality.shadowRefreshCpuMs,directionalTime);
         unsigned held=0,movingHeld=0,coldCubes=0;

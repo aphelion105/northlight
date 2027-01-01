@@ -111,7 +111,7 @@ class GameplayBenchmarkTests(unittest.TestCase):
     def test_receipt_and_client_environment_agree_on_the_evidence(self):
         for family, expected in (('none', None), ('Tideglass', 'Tideglass'), ('1', '1')):
             with (self.subTest(family=family), TemporaryDirectory(dir=bench.live.fp.output_dir()) as temporary,
-                  patch.dict(bench.os.environ, {'NORTHLIGHT_VKLAYER_EVIDENCE': '1'}),
+                  patch.dict(bench.os.environ, {'NORTHLIGHT_VKLAYER_EVIDENCE': '1', 'NORTHLIGHT_SHADOW_STATS': '1'}),
                   patch.object(bench, 'stage'), patch.object(bench, 'write_runtime'), patch.object(bench.live, 'discard_work'),
                   patch.object(bench.live, 'digest', return_value='0' * 64),
                   patch.object(bench.live, 'graphics_profile', side_effect=ValueError('stop before launch')) as profile,
@@ -128,12 +128,15 @@ class GameplayBenchmarkTests(unittest.TestCase):
                 def stage(_, scene, client, report):
                     report['runtime_sha256'] = {}
                 bench.stage.side_effect = stage
+                args.shadow_stats = family == 'Tideglass'
                 report = bench.attempt(args, 'ratchet')
                 self.assertEqual(report['error'], 'stop before launch')
                 self.assertEqual(report['evidence_family'], expected)
                 self.assertEqual(json.loads((root / 'run/x64-vklayer/ratchet/result.json').read_text())['evidence_family'], expected)
                 env, = (call.args[0] for call in environment.call_args_list)
                 self.assertEqual(env.get('NORTHLIGHT_VKLAYER_EVIDENCE'), expected)
+                self.assertEqual(report['shadow_stats_requested'], args.shadow_stats)
+                self.assertEqual(env.get('NORTHLIGHT_SHADOW_STATS'), '1' if args.shadow_stats else None)
                 self.assertIn('SET extShadowQuality "0"', profile.call_args.args[0])
                 self.assertNotIn('SET extShadowQuality "5"', profile.call_args.args[0])
 

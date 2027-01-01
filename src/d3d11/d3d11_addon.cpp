@@ -182,6 +182,7 @@ struct __declspec(uuid("4f69c4e8-a53e-4e31-b66c-fb59bc3893eb")) Device {
     std::unique_ptr<Appearance> appearance;
     std::unique_ptr<StaticShadows> shadows;
     std::unique_ptr<ActorCasters> actors;
+    nl11::ShadowStatistics staticPointStats;
     std::unique_ptr<ActorCasters> twilightActors[2];
     bool attemptedTwilightActors[2]{},reportedTwilightActors=false;
     std::unique_ptr<ActorGeometry> actorGeometry;
@@ -1713,6 +1714,9 @@ void apply(Device &s,bool waterFollows=false) {
     bool shadow=false;
     unsigned pointCount=0,transmissionDraws=0;
     ActorLighting actorLighting;
+    const auto reportStats=[](const char *line){log::message(log::level::info,line);};
+    if (s.actors) s.actors->pointStats.finish(s.context.Get(),"actors",reportStats);
+    s.staticPointStats.finish(s.context.Get(),"static",reportStats);
     if (frame.actorDraws && s.actors->cubeCount) {
         s.actors->bindPoints(frame.pointLights.data(),frame.pointPicks,frame.lamps.actorCube,frame.lamps.shadowOrigin);
         actorLighting.cubes=s.actors->cubes.Get();
@@ -1805,7 +1809,10 @@ void apply(Device &s,bool waterFollows=false) {
                 const auto *origin=frame.lamps.shadowOrigin[index];
                 if (origin[3]) std::copy_n(origin,3,shadowLights[index].position);
             }
+            s.staticPointStats.startFrame();
+            auto *query=s.staticPointStats.begin(s.context.Get());
             pointCount=s.shadows->renderPoints(s.device.Get(),s.context.Get(),shadowLights.data(),frame.pointPicks,frame.lamps.cube,request,transmissionDraws);
+            if (query) s.context->End(query);
         }
         s.context->ClearState(); s.context->SwapDeviceContextState(previous.Get(),nullptr);
         if (shadow) {
