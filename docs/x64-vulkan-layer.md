@@ -770,11 +770,12 @@ The CPU takes over, with the reason in the log, when:
 
 - `GIRAYQUERY off`: Vulkan 1.2, an extension, a feature, a limit or a compute queue
   is missing, or the driver refused the extended device.
-- `GIRAYINDEX ... on the CPU`: the area can't be searched on the card, has too many
-  triangles, needs more than 256 MiB or an eighth of video memory, or memory for the
-  index could not be allocated.
-- `GIRAYTRACE off`: setup, a fence or readback failed, the device was lost, or three
-  submits in a row failed. This lasts until the device is recreated.
+- `GIRAYINDEX ... on the CPU`: `GIFastBVH=0`, static geometry is unavailable, the
+  scene exceeds the 256 MiB / one-eighth video memory cap or fails to allocate,
+  readback/decode fails, or a batch times out or waits on an in-flight solve. The CPU
+  handles that geometry revision and retries on the next one.
+- `GIRAYTRACE off`: command setup, recording, a queue submit or a fence wait failed,
+  or the device was lost. This lasts until the device is recreated.
 
 ## Crowds and texture uploads
 
