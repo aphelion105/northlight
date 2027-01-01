@@ -221,6 +221,61 @@ int main(){
       in.replayCount=256;in.refreshMs=66;assert(update()==HeldUpdate::Default);
       in.refreshMs=0;gear=light;assert(update()==HeldUpdate::Default);
      }
+     // Grouped and indirect hosts have no one-draw-per-caster replay count.
+     // Physical slots must survive a reorder, a new arrival and packing
+     // across the 8-wide and 32-wide material paths.
+     {
+      std::array<NorthlightLocalLights::Light,MaxLights> lamps{};
+      for(unsigned i=0;i<lamps.size();++i){
+          lamps[i]=light;
+          lamps[i].sourceId=0xfec0000000000001ull+i;
+          if(i<HeldLimit)lamps[i].flags|=NorthlightLocalLights::Attached;
+      }
+      HeldCubeBatch plan;
+      auto prepare=[&](unsigned time,unsigned count=37,unsigned budget=3){
+          plan.prepare(lamps.data(),count,time,0,budget);
+          std::array<bool,MaxLights> used{},drawn{};
+          for(unsigned i=0;i<plan.count;++i){
+              assert(plan.draw[i]<count&&!drawn[plan.draw[i]]);
+              drawn[plan.draw[i]]=true;
+          }
+          for(unsigned i=0;i<count;++i){
+              const unsigned slot=plan.physical[i];
+              assert(slot<count&&!used[slot]);used[slot]=true;
+              const auto& old=plan.history[slot];
+              if(!drawn[i]){
+                  assert(heldEmitter(lamps[i])&&old.complete&&old.usable&&old.light.sourceId==lamps[i].sourceId);
+                  assert(time-old.updatedAt<66);
+              }else if(old.usable)assert(sameCube(lamps[i],old.light)&&old.updatedAt==time);
+          }
+          return plan.count;
+      };
+      assert(prepare(100)==37);
+      std::swap(lamps[0],lamps[20]);
+      lamps[0].position[1]+=.02f;
+      assert(prepare(116)==18);
+      assert(plan.physical[0]==20&&plan.history[20].updatedAt==100);
+      assert(plan.history[20].light.position[1]!=lamps[0].position[1]);
+      lamps[0].position[1]+=.03f;
+      lamps[2].sourceId+=1000;
+      prepare(132);
+      assert(plan.history[plan.physical[0]].updatedAt==132);
+      assert(plan.history[plan.physical[2]].updatedAt==132);
+      assert(prepare(198)==37); // every deadline expired
+      plan.reset();assert(prepare(200)==37);
+      assert(prepare(201,7)==7);
+      assert(prepare(202,24)==24);
+      plan.contiguous(24); // failure to allocate individual clear views
+      for(unsigned i=0;i<24;++i)assert(plan.physical[i]==i&&!plan.history[i].usable);
+      assert(prepare(203,24)==24);
+      assert(prepare(204,24,0)==24);
+      assert(prepare(205,0)==0);
+      std::mt19937 shuffleSeed(101);
+      for(unsigned i=0;i<100;++i){
+          std::shuffle(lamps.begin(),lamps.end(),shuffleSeed);
+          prepare(208+i*8,1+i%48);
+      }
+     }
      // period: 33 ms from 256 replays, else the configured interval; age is now-updatedAt.
      {auto in=input();assert(holdDecision(in,open).period==33&&holdDecision(in,open).age==40);
       in.replayCount=255;assert(holdDecision(in,open).period==0);in.refreshMs=50;assert(holdDecision(in,open).period==50);

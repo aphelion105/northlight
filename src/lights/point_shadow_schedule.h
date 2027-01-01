@@ -24,9 +24,9 @@ enum class HeldUpdate { Default, Refresh, Reuse };
 // Rotate whole maps by stable slot in large crowds. The host checks content,
 // resources and six-face mode before entering this path. A deadline or a pose
 // change overrides both the phase and the usual one-frame budget extension.
-inline HeldUpdate heldUpdate(const HoldInput& in,const NorthlightLocalLights::Light& light,
-                             uint64_t generation,bool terrainChanged,unsigned budgetMs){
-    if(!heldEmitter(light)||!budgetMs||!in.frame||in.replayCount<256||in.refreshMs>33)
+inline HeldUpdate heldMapUpdate(const HoldInput& in,const NorthlightLocalLights::Light& light,
+                                uint64_t generation,bool terrainChanged,unsigned budgetMs,bool crowded){
+    if(!heldEmitter(light)||!budgetMs||!in.frame||!crowded||in.refreshMs>33)
         return HeldUpdate::Default;
     const auto* previous=in.previous;
     if(!previous||!previous->complete||!previous->usable||terrainChanged||previous->generation!=generation||
@@ -45,6 +45,64 @@ inline HeldUpdate heldUpdate(const HoldInput& in,const NorthlightLocalLights::Li
     if(!(shift<=limit*limit)||in.now-previous->updatedAt>=66u)return HeldUpdate::Refresh;
     return (in.frame%5u+in.slot%5u)%5u?HeldUpdate::Reuse:HeldUpdate::Refresh;
 }
+inline HeldUpdate heldUpdate(const HoldInput& in,const NorthlightLocalLights::Light& light,
+                             uint64_t generation,bool terrainChanged,unsigned budgetMs){
+    return heldMapUpdate(in,light,generation,terrainChanged,budgetMs,in.replayCount>=256);
+}
+// A grouped or indirect draw can cover many actors. Use the number of
+// attached shadow requests instead of a D3D9 replay count on these hosts.
+inline constexpr unsigned HeldCrowd=8;
+inline HeldUpdate groupedHeldUpdate(const RefreshSchedule& previous,const NorthlightLocalLights::Light& light,
+                                    uint32_t now,uint32_t frame,unsigned slot,unsigned attached,
+                                    unsigned refreshMs,unsigned budgetMs){
+    HoldInput in;
+    in.previous=&previous;in.now=now;in.frame=frame;in.slot=slot;in.refreshMs=refreshMs;
+    in.lightChanged=!sameCube(previous.light,light);
+    in.smallMotion=in.lightChanged&&smallNativeCubeMotion(previous.light,light)&&
+        !((previous.light.flags|light.flags)&NorthlightLocalLights::GlassEmitter);
+    return heldMapUpdate(in,light,previous.generation,false,budgetMs,attached>=HeldCrowd);
+}
+// Pack only the updates into draw batches, retaining the physical slice
+// of every reused cube even if the selection order changed this frame.
+struct HeldCubeBatch {
+    std::array<RefreshSchedule,MaxLights> history{};
+    std::array<unsigned,MaxLights> physical{},draw{};
+    unsigned count=0;
+    uint32_t frame=0;
+    void reset(){for(auto& old:history)old.invalidate();}
+    void contiguous(unsigned size){
+        count=size;
+        for(unsigned i=0;i<size;++i)physical[i]=draw[i]=i;
+        reset();
+    }
+    void prepare(const NorthlightLocalLights::Light* lights,unsigned size,uint32_t now,
+                 unsigned refreshMs,unsigned budgetMs){
+        ++frame;
+        unsigned attached=0;
+        if(budgetMs&&refreshMs<=33)for(unsigned i=0;i<size;++i)attached+=heldEmitter(lights[i]);
+        if(attached<HeldCrowd){contiguous(size);return;}
+        const auto bindings=bindCubes(size,size,[&](unsigned i,unsigned slot){
+            return heldEmitter(lights[i])&&history[slot].complete&&
+                   lights[i].sourceId==history[slot].light.sourceId;
+        });
+        count=0;
+        for(unsigned i=0;i<size;++i){
+            const auto slot=physical[i]=bindings.slot[i];
+            auto& previous=history[slot];
+            if(bindings.hit[i]&&groupedHeldUpdate(previous,lights[i],now,frame,slot,attached,
+                                                   refreshMs,budgetMs)==HeldUpdate::Reuse)continue;
+            draw[count++]=i;
+        }
+        // A full refresh can use the original contiguous views, also after
+        // a view allocation failure. No indirection survives this path.
+        if(count==size)for(unsigned i=0;i<size;++i)physical[i]=i;
+        for(unsigned i=0;i<count;++i){
+            const unsigned index=draw[i];
+            history[physical[index]].commit(now,lights[index],0);
+        }
+        for(unsigned i=size;i<MaxLights;++i)history[i].invalidate();
+    }
+};
 // A due, complete, compatible cube may keep its previous faces for one more frame.
 // The caller decides eligibility (D3D9 resources, replays, faces per frame) first.
 inline Hold holdDecision(const HoldInput& in,const NorthlightShadowRefreshBudget& budget){

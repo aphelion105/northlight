@@ -223,7 +223,7 @@ struct Tracker {
     struct Entry {
         Native source;std::uint64_t id=0;std::uint32_t seen=0;float gain=0;std::uint64_t nativeId=0;std::uint32_t flags=0,fixtureTag=0;std::array<float,3> emitterOffset{};
         // Draw capture can advance a held item's pose before the next selection.
-        std::array<float,3> publishedPosition{};bool published=false;
+        std::array<float,3> publishedPosition{};bool published=false,pendingDraw=false;
     };
     std::array<Entry,Capacity> entries{};unsigned count=0,banks=0,backgroundBanks=0,bankDuplicates=0,observed=0,duplicates=0,dropped=0;std::uint64_t serial=0;std::uint32_t updated=0;
     struct Bank {std::array<std::array<float,9>,4> sources{};unsigned count=0;};
@@ -403,6 +403,7 @@ struct Tracker {
             if(indexed)bins.erase(at,entries[at].source.position);
             entries[at].source=n;entries[at].seen=now;if(nativeId){entries[at].nativeId=nativeId;entries[at].flags=flags;entries[at].fixtureTag=fixtureTag;}}
         if(indexed)bins.insert(at,n.position);
+        entries[at].pendingDraw=!nativeId;
         return &entries[at];
     }
     void observeScene(const NorthlightNativeLights::Snapshot& scene,std::uint32_t now,const std::vector<NorthlightLocalLights::Light>& fixed,const float* camera,const uint64_t* claimed=nullptr,unsigned claimedCount=0,const StaticLightIndex* fixedIndex=nullptr,SceneSources sources=SceneSources::All){
@@ -469,10 +470,17 @@ struct Tracker {
         for(unsigned i=0;i<count;++i)if((0xfec0000000000000ull|entries[i].id)==source&&entries[i].fixtureTag&&entries[i].flags==NorthlightLocalLights::CastShadow)return &entries[i];
         return nullptr;
     }
-    void publish(std::uint32_t now,const std::vector<NorthlightLocalLights::Light>* fixed=nullptr,const StaticLightIndex* fixedIndex=nullptr){
+    void publish(std::uint32_t now,const std::vector<NorthlightLocalLights::Light>* fixed=nullptr,
+                 const StaticLightIndex* fixedIndex=nullptr,bool previousDraws=false){
         bins.ready=false;
         const float dt=updated?std::min(float(std::uint32_t(now-updated))*.001f,.1f):0;updated=now;outputCount=suppressedCount=0;
-        for(unsigned i=0;i<count;){auto& e=entries[i];const auto age=std::uint32_t(now-e.seen);const float target=age<FreshMilliseconds?1.f:std::clamp((LifeSeconds-float(age)*.001f)/(LifeSeconds-FreshMilliseconds*.001f),0.f,1.f);
+        for(unsigned i=0;i<count;){auto& e=entries[i];const auto age=std::uint32_t(now-e.seen);
+            // Some hosts publish before model draws. A long render must not
+            // fade a bank before its first publication. Consume it once,
+            // without moving its timestamp or reviving it after a pause.
+            const bool fresh=previousDraws&&e.pendingDraw&&!e.nativeId&&age<500u;
+            e.pendingDraw=false;
+            const float target=fresh||age<FreshMilliseconds?1.f:std::clamp((LifeSeconds-float(age)*.001f)/(LifeSeconds-FreshMilliseconds*.001f),0.f,1.f);
             // Scene publication can add a static lamp after this entry was
             // observed. Drop it now, including the local selection's old tail.
             if(fixed&&staticDuplicate(e.source,*fixed,fixedIndex)){suppressed[suppressedCount++]=0xfec0000000000000ull|e.id;++duplicates;entries[i]=entries[--count];continue;}

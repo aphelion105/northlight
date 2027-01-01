@@ -324,7 +324,9 @@ unsigned drawPointShadows(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
         c.library.clear();
     }else c.jobs.collect();
     const auto picks=c.tracker.update(lamps.sources.data(),lamps.count,state.position,std::min(config.shadowLimit,c.slots),now,&view,
-                                      float(config.shadowDistance));
+                                      float(config.shadowDistance),nullptr,NorthlightPointShadow::HeldLimit);
+    unsigned attached=0;
+    for(const auto& pick:picks)if(pick.index>=0&&NorthlightPointShadow::heldEmitter(lamps.sources[pick.index]))++attached;
     using Pacing=nlvk::FramePacing;
     framePacing.count(Pacing::ShadowPasses);
     std::vector<PointCubeWork> work;
@@ -358,13 +360,23 @@ unsigned drawPointShadows(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
         // replacing its crop. Test it before deadlines and partial cycles.
         const bool changed=!reuse||slot.innerSquared!=innerSquared||
             !NorthlightPointShadow::matchingFaces(sameLight,sameCasters?63u:0u,63,63);
+        // Only a published, complete cube of the same crop can follow a
+        // small pose change. Never preserve a replayable or partial write.
+        using NorthlightPointShadow::HeldUpdate;
+        auto gear=HeldUpdate::Default;
+        if(held&&reuse&&sameCasters&&slot.innerSquared==innerSquared&&config.facesPerFrame==PointShadowCubes::Faces)
+            gear=NorthlightPointShadow::groupedHeldUpdate(slot.schedule,light,now,c.frame,slotIndex,attached,
+                                                          config.refreshMs,config.refreshCpuMs);
+        if(gear==HeldUpdate::Reuse){
+            framePacing.count(Pacing::SlotsHeld);slot.heldLastTime=true;continue;
+        }
         if(changed){
             slot.schedule.invalidate();slot.cycle.reset();slot.heldLastTime=false;
             slot.scheduledCasters=casters;slot.innerSquared=innerSquared;
             c.keptFaces.forget(slotIndex,63);
         }
         if(!slot.schedule.due(now,light,generation,0,false,config.refreshMs)){framePacing.count(Pacing::SlotsNotDue);slot.heldLastTime=false;continue;}
-        if(slot.schedule.usable&&slot.schedule.complete){
+        if(gear==HeldUpdate::Default&&slot.schedule.usable&&slot.schedule.complete){
             NorthlightPointShadow::HoldInput input;
             input.previous=&slot.schedule;input.now=now;input.refreshMs=config.refreshMs;input.frame=c.frame;input.slot=slotIndex;
             input.previouslyHeld=slot.heldLastTime;input.lightChanged=changed;
@@ -493,7 +505,9 @@ unsigned drawPointShadows(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
         NorthlightPointShadow::receiverRows(rows,light,colour.data(),PointShadowCubes::Size);
         rows[10][0]=gain;rows[10][1]=sunlitCut;rows[10][2]=lighting.rows[20][2];rows[10][3]=0.f;
         rows[11][0]=state.lightDirection[0];rows[11][1]=state.lightDirection[1];rows[11][2]=state.lightDirection[2];
-        // The cube is drawn about this light's position (no motion of a cached cube): zero offset.
+        // c13 translates the receiver ray into the published cube's frame.
+        // Direct lighting and the scissor still follow the live emitter.
+        for(unsigned axis=0;axis<3;++axis)rows[13][axis]=slot.schedule.light.position[axis]-light.position[axis];
         HostPass pass;
         const auto shader=soft?nlvk::localLightingPcss():nlvk::localLighting();
         pass.name="local lighting shadow";pass.code=shader.code;pass.bytes=shader.bytes;

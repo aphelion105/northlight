@@ -623,6 +623,9 @@ void loadSwapchain(api::swapchain *chain,const SettingsOverlay *panel) {
         if (s->shadows && appearanceQuality.actorShadows && (directional || s->pointLimit)) {
             s->actors=std::make_unique<ActorCasters>();
             s->actors->attachedShadowInner=appearanceQuality.attachedShadowInner;
+            s->actors->pointRefreshMs=appearanceQuality.pointShadowRefreshMs;
+            if (appearanceQuality.pointShadowFacesPerFrame==6)
+                s->actors->pointBudgetMs=appearanceQuality.shadowRefreshCpuMs;
             s->actors->radius=float(appearanceQuality.actorShadowRadius);
             if (!s->actors->init(d,appearanceQuality.actorShadowDetail!=0,s->pointLimit!=0,directional)) s->actors.reset();
         }
@@ -1088,7 +1091,8 @@ void selectWorldLights(Device &s,bool includeSky) {
     const float night=NorthlightRegionalFog::nightFactor(frame.sky.dayFraction);
     auto sources=resident.lamps;
     if (s.equipmentLights) {
-        if (!includeSky) s.nativeLights.tracker.publish(GetTickCount(),&resident.lamps);
+        if (!includeSky) s.nativeLights.tracker.publish(GetTickCount(),&resident.lamps,nullptr,
+                                                        s.nativeLights.tracker.attachedShadows);
         const auto &native=s.nativeLights.tracker;
         if (s.particleLights) {
             auto &capture=*s.particleLights;
@@ -1118,7 +1122,8 @@ void selectWorldLights(Device &s,bool includeSky) {
     std::memcpy(frame.lamps.colour,picked.color.data(),picked.count*16);
     std::copy_n(picked.sources.begin(),picked.count,frame.pointLights.begin());
     if (s.pointLimit) {
-        frame.pointPicks=NorthlightPointShadow::selectMany(frame.pointLights.data(),picked.count,eye,s.pointLimit,{},s.pointDistance);
+        frame.pointPicks=NorthlightPointShadow::selectMany(frame.pointLights.data(),picked.count,eye,s.pointLimit,{},s.pointDistance,
+            false,nullptr,nullptr,NorthlightPointShadow::HeldLimit);
         for (unsigned i=0;i<picked.count;++i) if (frame.pointLights[i].flags&NorthlightLocalLights::Flash) {
             const auto first=frame.pointPicks.index.begin(),end=first+frame.pointPicks.count;
             auto slot=std::find(first,end,int(i));
@@ -1153,6 +1158,7 @@ struct ScreenLamps {
             std::copy_n(frame.lamps.colour[i],4,lamps.colour[written]);
             lamps.cube[written]=frame.lamps.cube[i];
             lamps.actorCube[written]=frame.lamps.actorCube[i];
+            std::copy_n(frame.lamps.shadowOrigin[i],4,lamps.shadowOrigin[written]);
             lamps.fogExtinction[written]=frame.lamps.fogExtinction[i];
             if (float(i+1)==c[204][0]) reflection=written+1;
             ++written;
@@ -1707,6 +1713,10 @@ void apply(Device &s,bool waterFollows=false) {
     bool shadow=false;
     unsigned pointCount=0,transmissionDraws=0;
     ActorLighting actorLighting;
+    if (frame.actorDraws && s.actors->cubeCount) {
+        s.actors->bindPoints(frame.pointLights.data(),frame.pointPicks,frame.lamps.actorCube,frame.lamps.shadowOrigin);
+        actorLighting.cubes=s.actors->cubes.Get();
+    }
     ID3D11ShaderResourceView *nearMap=nullptr;
     const bool useDirectional=s.shadowStrength>0 &&
         (frame.dualSurface || light.direct[0]>0 || light.direct[1]>0 || light.direct[2]>0);
@@ -1787,7 +1797,15 @@ void apply(Device &s,bool waterFollows=false) {
         if (geometryReady && frame.pointPicks.count) {
             FamilyPass pointTiming(s.contact.costs.get(),CostFamily::Lights,"Lamp shadow cubes");
             s.context->ClearState();
-            pointCount=s.shadows->renderPoints(s.device.Get(),s.context.Get(),frame.pointLights.data(),frame.pointPicks,frame.lamps.cube,request,transmissionDraws);
+            // Static and animated depth share a ray. Preserve the current
+            // lamp position for direct lighting, fog and native receivers.
+            auto shadowLights=frame.pointLights;
+            for (unsigned i=0;i<frame.pointPicks.count;++i) {
+                const auto index=frame.pointPicks.index[i];
+                const auto *origin=frame.lamps.shadowOrigin[index];
+                if (origin[3]) std::copy_n(origin,3,shadowLights[index].position);
+            }
+            pointCount=s.shadows->renderPoints(s.device.Get(),s.context.Get(),shadowLights.data(),frame.pointPicks,frame.lamps.cube,request,transmissionDraws);
         }
         s.context->ClearState(); s.context->SwapDeviceContextState(previous.Get(),nullptr);
         if (shadow) {
@@ -1813,10 +1831,6 @@ void apply(Device &s,bool waterFollows=false) {
         }
     }
     frame.world[72][0]=actorLighting.visibility?1.f:0.f;
-    if (frame.actorDraws && s.actors->cubeCount) {
-        s.actors->bindPoints(frame.pointLights.data(),frame.pointPicks,frame.lamps.actorCube);
-        actorLighting.cubes=s.actors->cubes.Get();
-    }
     if (frame.authoredFog.valid) {
         if (!shadow || !s.godrays) std::fill_n(frame.world[125],3,0.f);
         if (!probes) {
@@ -2829,7 +2843,7 @@ bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
             ++frame.actorDraws;
             if (grassCaster) {
                 if (s->shadowStrength>0) frame.grassDirectionalDraws+=1+unsigned(s->actors->fineActive);
-                frame.grassPointDraws+=(s->actors->cubeCount+ActorCasters::GroupSize-1)/ActorCasters::GroupSize;
+                frame.grassPointDraws+=(s->actors->batchCubes.count+ActorCasters::GroupSize-1)/ActorCasters::GroupSize;
             }
             if (frame.dualSurface) for (unsigned body=0;body<2;++body) {
                 const auto *direction=frame.world[206+body];

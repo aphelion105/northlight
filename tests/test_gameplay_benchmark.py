@@ -1259,12 +1259,15 @@ class GameplayBenchmarkTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'scRGB present'):
                 bench.backend_evidence(args, root)
             with log.open('a', encoding='utf-8') as stream:
-                stream.write('WSI first present swapchain=3abcd frame=2 format=97 colorSpace=1000104002 scrgb=1 result=0\n')
+                stream.write('WSI surface formats count=9 appColorSpaceExt=1 scrgbAdvertised=1 hdr10Advertised=1\n'
+                             'WSI first present swapchain=3abcd frame=2 format=97 colorSpace=1000104002 scrgb=1 result=0 hdr10=0\n')
             with self.assertRaisesRegex(ValueError, 'FP16 world'):
                 bench.backend_evidence(args, root)
             with log.open('a', encoding='utf-8') as stream:
                 stream.write('HDR stock world 1280x720 linearLighting=1 storage=fp16\n')
-            self.assertTrue(bench.backend_evidence(args, root)['hdr_scene_fp16'])
+            info = bench.backend_evidence(args, root)
+            self.assertTrue(info['hdr_scene_fp16'])
+            self.assertEqual(info['layer_wsi_formats']['count'], 9)
             args.require_hdr = False
             args.water_snapshot = True
             with self.assertRaisesRegex(ValueError, 'pre-water color and depth snapshot'):

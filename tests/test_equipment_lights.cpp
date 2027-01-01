@@ -228,6 +228,21 @@ int main(){
     t.observe(n,1000,none);t.observe(n,1000,none);assert(t.count==1);t.publish(1000);t.publish(1050);assert(t.outputCount==1&&t.output[0].diffuse[2]>0);
     const auto id=t.output[0].sourceId;n.position[0]+=.1f;n.color[2]=.6f;n.color[1]=.3f;n.color[0]=.15f;t.observe(n,1060,none);t.publish(1060);assert(t.count==1&&t.output[0].sourceId==id);
     t.publish(1160);t.publish(1260);t.publish(1360);assert(!t.count&&!t.outputCount); // No permanent lights after model/visibility disappears.
+    {
+        Tracker delayed;
+        delayed.publish(1000);
+        delayed.observe(n,1010,none);
+        delayed.publish(1290,nullptr,nullptr,true);
+        assert(delayed.outputCount==1&&delayed.entries[0].gain==1&&delayed.entries[0].seen==1010);
+        delayed.publish(1410,nullptr,nullptr,true);
+        assert(!delayed.outputCount&&!delayed.count);
+        delayed.observe(n,1450,none);
+        delayed.publish(1950,nullptr,nullptr,true);
+        assert(!delayed.outputCount&&!delayed.count);
+        delayed.observe(n,2010,none);
+        delayed.publish(2300);
+        assert(!delayed.outputCount&&!delayed.count);
+    }
     t.reset();t.observe(n,0xfffffff0u,none);t.publish(0xfffffff0u);t.publish(0x20u);assert(t.count==1);t.publish(0x200u);t.publish(0x300u);assert(!t.count); // DWORD wrap.
     for(unsigned i=0;i<Capacity+4;++i){n.position[0]=float(i*2);t.observe(n,2000,none);}assert(t.count==Capacity&&t.dropped==4);
     t.reset();t.observe(n,3000,{light(n,2,1)});assert(!t.count&&t.duplicates==1);
