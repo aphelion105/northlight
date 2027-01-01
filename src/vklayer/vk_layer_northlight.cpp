@@ -2858,13 +2858,15 @@ void replayBegin(Device* dev,VkCommandBuffer cb,const VkCommandBufferBeginInfo* 
 
 // Colour, fog and projection must describe the same opaque model in this world pass.
 // The AO fallback can retain its previous values when these inputs are unavailable.
+int dgHaze[10]{};float dgRamp[4]{};
 bool readHazeCandidate(Device* dev,const OpenPass& pass,nlvk::HazeInputs& found,OpaqueDrawCamera* camera){
     bool hasFog=false;
+    std::fill(std::begin(dgHaze),std::end(dgHaze),0);
     unsigned cameraCandidates=0;
     std::scoped_lock guard(replayLock,objectLock);
     for(VkCommandBuffer cb:pass.secondaries){
         const auto it=dev->replayLists.find(cb);
-        if(it==dev->replayLists.end()||!it->second->active||it->second->broken)continue;
+        dgHaze[0]++;if(it==dev->replayLists.end()||!it->second->active||it->second->broken){dgHaze[1]++;continue;}dgHaze[2]+=int(it->second->modelCount);
         const auto& list=*it->second;
         for(unsigned n=0;n<std::min(list.modelCount,4u);++n){
             if(camera&&!camera->valid&&cameraCandidates++==16){
@@ -2873,29 +2875,29 @@ bool readHazeCandidate(Device* dev,const OpenPass& pass,nlvk::HazeInputs& found,
             }
             const HazeDraw& draw=list.models[(list.modelCount-1-n)%4];
             const auto set=dev->sets.find(draw.set);
-            if(set==dev->sets.end())continue;
+            if(set==dev->sets.end()){dgHaze[3]++;continue;}
             const SetBinding *records=nullptr,*rows=nullptr;
             for(const auto& b:set->second){
                 if(b.type!=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER)continue;
                 if(b.binding==0)records=&b;
                 if(b.binding==1)rows=&b;
             }
-            if(!records||!rows)continue;
+            if(!records||!rows){dgHaze[4]++;continue;}
             auto bytes=[&](const SetBinding& b,VkDeviceSize at,VkDeviceSize size){
                 if(at>b.range||size>b.range-at||at>UINT64_MAX-b.offset)return static_cast<const unsigned char*>(nullptr);
                 return bufferBytes(dev,b.buffer,b.offset+at,size);
             };
             const auto* record=bytes(*records,VkDeviceSize(draw.instance)*160+152,4);
-            if(!record)continue;
+            if(!record){dgHaze[5]++;continue;}
             uint32_t block;std::memcpy(&block,record,sizeof block);
-            if(!block)continue;
+            if(!block){dgHaze[6]++;continue;}
             const auto row=[&](uint32_t index,size_t size){return bytes(*rows,(VkDeviceSize(block)+index)*16,size);};
             const auto* matrix=row(ProjectionRow,64);
-            if(!matrix)continue;
+            if(!matrix){dgHaze[7]++;continue;}
             float projection[16];
             std::memcpy(projection,matrix,sizeof projection);
             nlvk::Projection p;
-            if(!projectionAt(projection,p))continue;
+            if(!projectionAt(projection,p)){dgHaze[8]++;continue;}
             if(camera&&!camera->valid){
                 if(const auto* view=row(ProjectionRow-2,sizeof camera->rows)){
                     std::memcpy(camera->rows,view,sizeof camera->rows);
@@ -2916,7 +2918,7 @@ bool readHazeCandidate(Device* dev,const OpenPass& pass,nlvk::HazeInputs& found,
                         found.projection=p;found.fog=f;
                         std::memcpy(found.rows,projection,sizeof projection);
                         hasFog=true;
-                    }
+                    }else{dgHaze[9]++;std::memcpy(dgRamp,fog,sizeof dgRamp);}
                 }
             }
             if(hasFog&&(!camera||camera->valid))return true;
@@ -5424,7 +5426,14 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     const float rain=s.rainLens&&s.rainLensStrength>0?lens.rain:0;
     const float snow=((s.snowLens&&s.snowLensStrength>0)||(s.snowFrost&&s.snowFrostStrength>0))?lens.snow:0;
     const float sand=s.sandLens&&s.sandLensStrength>0?lens.sand:0;
+    int dgReject=-1,dgDraws=-1,dgHidden=-1,dgUnder=int(bool(underwater));
+    struct DgWater{int &rj,&dr,&hd,&un;~DgWater(){
+        static std::string last;static unsigned at=0;const unsigned now=unsigned(presents.load());
+        const auto key=fmt("WATER reject=%d seen=%d hidden=%d under=%d",rj,dr<0?-1:int(dr>0),hd,un);
+        if(key!=last||now-at>=600){last=key;at=now;logf("FXDIAG %s draws=%d",key.c_str(),dr);}
+    }} dgWater{dgReject,dgDraws,dgHidden,dgUnder};
     auto rejectSurface=[&](unsigned reason,const char* why){
+        dgReject=int(reason);
         static std::atomic<unsigned> observed[2]{};
         if(!(observed[underwater].fetch_or(1u<<reason,std::memory_order_relaxed)&(1u<<reason)))
             logf(underwater?"TIDEGLASS underwater keeps the basic view: %s":"TIDEGLASS surface skipped: %s",why);
@@ -5503,6 +5512,14 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     const bool expansionVolume=resolveEarly&&atmosphere.valid;
     const bool regional=regionalWanted&&local,clouds=cloudsWanted&&local&&!expansionVolume;
     const bool catalogueMedium=s.catalogueFog&&s.lights.limit&&(atmosphere.valid||regional);
+    {
+        static std::string last;static unsigned at=0;const unsigned now=unsigned(presents.load());
+        const auto key=fmt("GATE haze=%d clouds=%d local=%d outdoor=%d camera=%d sky=%d proj=%d sdr=%d live=%d captured=%d blocked=%d",int(state.hazeInputs),int(clouds),int(local!=nullptr),int(state.outdoorFog),
+            int(state.camera),int(state.sky),int(state.projectionLive),int(fullSdr),int(s.live),int(pass.waterCaptured),int(pass.waterBlocked));
+        if(key!=last||now-at>=300){last=key;at=now;const auto& d=dgHaze;
+            logf("FXDIAG %s | lists=%d bad=%d models=%d noset=%d norows=%d norec=%d noblock=%d nomatrix=%d badproj=%d nofog=%d ramp=%g,%g,%g,%g eye=%.1f,%.1f,%.1f",key.c_str(),d[0],d[1],d[2],d[3],d[4],d[5],d[6],d[7],d[8],d[9],
+                 dgRamp[0],dgRamp[1],dgRamp[2],dgRamp[3],state.position[0],state.position[1],state.position[2]);}
+    }
     // Read equipment and completed emitter captures before entering the selection lock.
     EquipmentRead equipmentRead;
     const bool equipmentLights=localLighting&&s.lights.equipment;
@@ -5705,6 +5722,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
                 magma=drawExactDepthMask(dev,cb,*f,pass,pass.magmaBracket?ReplayMask::MagmaProjected:ReplayMask::Magma,false,magmaDraws);
             // The query does not count magma, so a frame with magma is always drawn.
             const bool hidden=visible&&waterHidden(dev,state.map,waterDraws,waterQuery)&&!magmaDraws;
+            dgDraws=int(waterDraws);dgHidden=int(hidden);
             if(!visible)rejectSurface(7,"liquid pipeline or exact-depth replay unavailable");
             else if(!hidden){
                 const auto* foreground=r.effect&&(s.tideglassSurface||s.tideglassSlime)?tideglassForeground(dev,cb,*f,pass,*effect):nullptr;
@@ -5808,7 +5826,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     LocalLightingStats localStats;
     PointShadowStats pointShadowStats;
     if(worldLighting&&!r.broken&&!r.missing&&drawWorldLighting(dev,cb,*f,state,s,sunShadows,
-                                                                   probeGiFrame(dev,cb,state,s,float(GetTickCount64()%1000000ull)*.001f),
+                                                                   probeGiFrame(dev,cb,state,s,probeGiSeconds()),
                                                                    skyFrame,climate,underwaterScale,moonClouds,*water,lighting)){
         record(cb,"NORTHLIGHT_WORLD_LIGHTING_PASS");
         if(!activeLightsView&&!activeShadowsView)drawLightHistory(dev,cb,*f,state,s,skyFrame,lighting);

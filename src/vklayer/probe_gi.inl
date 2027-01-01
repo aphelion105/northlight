@@ -727,6 +727,11 @@ struct ProbeGiFrame {
     float n=0,spacing=8.f,columns=0,width=1,height=1;
 };
 
+float probeGiSeconds(){
+    static const uint64_t start=GetTickCount64();
+    return nlvk::probeSeconds(GetTickCount64(),start);
+}
+
 ProbeGiFrame probeGiFrame(Device* dev,VkCommandBuffer cb,const nlvk::FrameState& state,const nlvk::AoSettings& settings,float now){
     const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Gi);
     ProbeGiFrame frame;

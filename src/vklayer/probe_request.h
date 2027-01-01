@@ -17,6 +17,9 @@
 namespace nlvk {
 using ProbeVec=NorthlightGI::Vec3;
 
+// Never wrap this: resident probes keep their fade start, so a step back hides them until the clock catches up.
+inline float probeSeconds(uint64_t nowMs,uint64_t startMs){return float(double(nowMs-startMs)*.001);}
+
 // `centre` is the probe window's centre (GIProbeAhead applied), `geometryCentre` the geometry crop's. `actors` are the actor roots
 // (quantizeActorRoots output); `actorHash` is 0 when there are none.
 struct ProbeRequest {

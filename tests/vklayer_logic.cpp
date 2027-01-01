@@ -2486,6 +2486,14 @@ static void nativeShadow(){
     CHECK(c.update({true,true,2}));
 }
 // GIProbeAhead: D3D9 passes projection[2] (its row element [11], +-1) to probeCentre; the layer's rows are the transpose.
+static void probeClockKeepsRunning(){
+    constexpr uint64_t Start=5000,Day=24ull*3600*1000;
+    // A resident probe keeps its first upload time, so any step back hides it again.
+    for(const uint64_t uptime:{1000000ull,2000000ull,uint64_t(Day),3*uint64_t(Day)}){
+        const float born=nlvk::probeSeconds(Start+uptime-1000,Start),later=nlvk::probeSeconds(Start+uptime+1000,Start);
+        CHECK(nearly(later-born,2.f,.04f));
+    }
+}
 static void probeAheadHandedness(){
     float inverseView[16]={};inverseView[8]=.6f;inverseView[9]=.8f;   // the forward axis
     for(const float sign:{1.f,-1.f}){
@@ -5784,6 +5792,7 @@ int main(int argc,char** argv){
     stockQuestMarkers();
     stockMaterialShaders();
     modelNormalSpirv();
+    probeClockKeepsRunning();
     probeAheadHandedness();
     dynamicProbeRoots();
     probeGiMeasurement();
