@@ -350,7 +350,7 @@ When a settled decision deviates from or extends this plan, append one line — 
   - *Done when* `test_vklayer_probe_solve_gpu` first fails on the `down-high-contrast` moments, then passes with unchanged limits, and CPU solves of `down-opaque` at ±1e-5 and ±3e-5 yards per axis stay within the `opaque_untextured` `fixed_sh` maximum
   - *Satisfies* AC-3, AC-4 (part)
   - *Commit* `Use precise ray directions in the Vulkan GI shader`
-- [ ] **4.4 Add simplified surfaces for CPU solves, off by default** — step 12a (`relative_patch` limit), step 12c (`LocalSceneCache::build` flag, conversion function, near-exact check)
+- [x] **4.4 Add simplified surfaces for CPU solves, off by default** — step 12a (`relative_patch` limit), step 12c (`LocalSceneCache::build` flag, conversion function, near-exact check)
   - *Done when* the ±0.01 `relative_patch` check fails before the change and passes after it, and `test_world_material_texels`, the near-exact check and the D3D9 and D3D11 tests that use `src/gi` pass
   - *Satisfies* AC-3, AC-4 (part)
   - *Commit* `Add simplified GI surfaces that match the GPU solver`
