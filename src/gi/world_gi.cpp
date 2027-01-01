@@ -831,19 +831,32 @@ uint32_t BVH::sahSplit(uint32_t start,uint32_t count,const BuildBox& box,BuildBo
         }else for(uint32_t i=start;i<start+count;++i){
             const uint32_t index=order_[i];const auto triangle=triangleBox(index,cached);const Vec3 lo=triangle.low,hi=triangle.high;
             const Vec3 center=triangleCenter(index);
-            for(unsigned i=0;i<axisCount;++i){const unsigned ax=activeAxes[i];Bin& e=bins[ax][bin(center,ax)];e.low=minimum(e.low,lo);e.high=maximum(e.high,hi);++e.count;}
+            const auto add=[&](unsigned ax){
+                Bin& e=bins[ax][bin(center,ax)];
+                e.low=minimum(e.low,lo);e.high=maximum(e.high,hi);++e.count;
+            };
+            if(axisCount==3){add(0);add(1);add(2);}
+            else for(unsigned i=0;i<axisCount;++i)add(activeAxes[i]);
         }
         // Cost in triangle tests: one two-box pair test plus area-weighted children.
         const float parent=std::max(area(box.low,box.high),1e-20f);
         for(unsigned ax=0;ax<3;++ax)if(scale[ax]>0&&(allAxes||ax==widest)){
+            // Empty bins repeat the same split. Preserve the first boundary
+            // after each occupied bin and the original order of equal costs.
+            unsigned live[B],used=0;
+            for(unsigned k=0;k<B;++k){live[used]=k;used+=unsigned(bins[ax][k].count!=0);}
             float rightArea[B];unsigned rightCount[B];Vec3 lo={inf,inf,inf},hi={-inf,-inf,-inf};unsigned n=0;
-            for(unsigned k=B-1;k>0;--k){lo=minimum(lo,bins[ax][k].low);hi=maximum(hi,bins[ax][k].high);n+=bins[ax][k].count;rightCount[k]=n;rightArea[k]=n?area(lo,hi):0;}
+            for(unsigned j=used;j>1;--j){
+                const auto& e=bins[ax][live[j-1]];
+                lo=minimum(lo,e.low);hi=maximum(hi,e.high);n+=e.count;
+                rightCount[j-1]=n;rightArea[j-1]=area(lo,hi);
+            }
             lo={inf,inf,inf};hi={-inf,-inf,-inf};n=0;
-            for(unsigned k=1;k<B;++k){
-                lo=minimum(lo,bins[ax][k-1].low);hi=maximum(hi,bins[ax][k-1].high);n+=bins[ax][k-1].count;
-                if(!n||!rightCount[k])continue;
-                float cost=TraceSahPairCost+(area(lo,hi)*float(n)+rightArea[k]*float(rightCount[k]))/parent;
-                if(cost<bestCost){bestCost=cost;bestAxis=ax;bestSplit=k;}
+            for(unsigned j=1;j<used;++j){
+                const auto& e=bins[ax][live[j-1]];
+                lo=minimum(lo,e.low);hi=maximum(hi,e.high);n+=e.count;
+                float cost=TraceSahPairCost+(area(lo,hi)*float(n)+rightArea[j]*float(rightCount[j]))/parent;
+                if(cost<bestCost){bestCost=cost;bestAxis=ax;bestSplit=live[j-1]+1;}
             }
         }
     }
