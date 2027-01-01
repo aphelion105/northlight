@@ -135,7 +135,7 @@ constexpr VkDeviceSize RegsBytes=4096;
 unsigned long long epoch=0;
 unsigned long long worldFrame(){return epoch;}
 unsigned long long hid(uint64_t handle){return handle;}
-uint32_t deviceMemoryType(Device*,uint32_t){return 0;}
+uint32_t deviceMemoryType(Device*,uint32_t,VkMemoryPropertyFlags=0){return 0;}
 bool hostInit(Device*){return true;}
 VkDescriptorSet hostAllocateSet(Device* dev,VkDescriptorSetLayout,VkDescriptorPool& owner){owner=7;return ++dev->sets;}
 constexpr uint32_t depth_restore_frag_spv[]={1};
@@ -310,7 +310,8 @@ bool resourceRecovery(){
     const auto* plain=hostFrame(&dev,world);
     const auto* snapshot=hostFrame(&dev,owned);
     const auto* target=request(hdr);
-    assert(!hostTarget(&dev,frame,"scene",32,16,sdr));
+    const auto* resized=hostTarget(&dev,frame,"scene",32,16,sdr);
+    assert(resized&&resized!=stable&&resized->view&&resized->view!=view&&resized->w==32&&resized->h==16);
     assert(request(sdr)==stable&&stable->view==view&&dev.live.count(view));
     std::fprintf(stderr,"Host retry depth %d regs %d colour %d partials released %d\n",
                  plain!=nullptr,snapshot!=nullptr,target!=nullptr,int(released));
@@ -320,8 +321,9 @@ bool resourceRecovery(){
     const auto handles=dev.live;
     ++epoch;
     assert(hostFrame(&dev,world)==plain&&hostFrame(&dev,owned)==snapshot&&dev.host.frames.size()==2);
-    assert(request(hdr)==target&&request(sdr)==stable&&frame.targets.size()==2);
-    return dev.live==handles&&dev.buffers==2&&dev.images==3&&dev.views==7;
+    assert(request(hdr)==target&&request(sdr)==stable&&frame.targets.size()==3);
+    assert(hostTarget(&dev,frame,"scene",32,16,sdr)==resized);
+    return dev.live==handles&&dev.buffers==2&&dev.images==4&&dev.views==8;
 }
 
 void failedOutputs(){
