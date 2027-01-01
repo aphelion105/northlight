@@ -14,7 +14,7 @@
 // Bounded lens-space water/snow masses. No heap, GPU history or game particles.
 namespace NorthlightWeatherLens {
 constexpr unsigned Capacity=192;
-constexpr unsigned MergeCapacity=56,VisibleCapacity=224,MaxVertices=VisibleCapacity*6;
+constexpr unsigned MergeCapacity=56,MaxVertices=VisibleCapacity*6;
 struct Drop {
     float x=0,y=0,water=0,snow=0,vx=0,vy=0,age=0,life=8,seed=0,previousX=0,previousY=0,runLength=0;
     // A drying stroke no longer collects beads. Reuse its merge count slot.

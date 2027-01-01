@@ -296,7 +296,66 @@ static void stormTransitions(){
     assert(std::abs(mass(thaw)-original)<1e-9);
 }
 
+static void checkLensGeometry(){
+    constexpr unsigned height=1080;
+    constexpr float aspect=16.f/9;
+    Batch batch;
+    batch(Particle{});
+    assert(!batch.count);
+    for(unsigned i=0;i<VisibleCapacity;++i){
+        const float f=float(i)/VisibleCapacity;
+        batch(Particle{f*aspect,1.f-f,.001f+f*.02f,f*.15f,.01f-f*.02f,(i&1)?f:-2.f,
+                       i?.5f:.00001f,f,f*2,8.f*f-4});
+    }
+    assert(batch.count==VisibleCapacity);
+    std::array<IndexedQuad,VisibleCapacity> quads;
+    std::array<Instance,VisibleCapacity> instances;
+    batch.expand(quads,height,aspect);
+    batch.expand(instances,height,aspect);
+    // Independent six-vertex reference, including half-pixel and trail direction.
+    constexpr unsigned xBit[]={0,1,0,0,1,1},yBit[]={0,0,1,1,0,1};
+    for(unsigned i=0;i<batch.count;++i){
+        const auto& p=batch.items[i];
+        const auto& instance=instances[i];
+        const float ux=std::sin(p.angle),uy=std::cos(p.angle);
+        const float e=p.ice>.002f?p.radius*1.7f+1.f/height:p.radius*1.15f,w=e+std::abs(p.bend);
+        for(unsigned j=0;j<6;++j){
+            const float across=xBit[j]?w:-w,along=yBit[j]?e:-p.tail-e;
+            const float dx=across*uy+along*ux,dy=along*uy-across*ux;
+            const Vertex expected{(p.x+dx)*height-.5f,(p.y+dy)*height-.5f,0,1,(p.x+dx)/aspect,p.y+dy,
+                                  dx,dy,p.radius,p.tail,p.bend,p.ice,p.opacity,p.seed,p.shape,p.angle};
+            const unsigned k=QuadIndices[i*6+j];
+            assert(k/4==i&&k%4==xBit[j]+2*yBit[j]);
+            assert(!std::memcmp(&quads[i].corners[k%4],&expected,sizeof(Vertex)));
+            assert(!std::memcmp(&instance.corners[k%4],&expected.u,sizeof(Instance::Corner)));
+            assert(!std::memcmp(instance.flow,&expected.radius,sizeof(instance.flow)));
+            assert(!std::memcmp(instance.state,&expected.opacity,sizeof(instance.state)));
+        }
+    }
+    // Uniform batches, including the last odd particle, must fit in c11..c255.
+    constexpr unsigned limit=Batch::rowCapacity(256-11);
+    static_assert(limit==98);
+    for(unsigned n=1;n<=batch.count;++n){
+        for(unsigned first=0;first<n;first+=limit){
+            float rows[257][4]{};
+            const auto used=std::min(n-first,limit),end=11+Batch::rowCount(used);
+            assert(end<=256);
+            rows[end][0]=-3;
+            batch.writeRows(rows+11,first,used);
+            assert(rows[end][0]==-3);
+            for(unsigned i=0;i<used;++i){
+                float ref[3][4];
+                batch.items[first+i].write(ref);
+                const unsigned pair=11+5*(i/2),offset=2*(i&1);
+                assert(!std::memcmp(rows[pair]+offset,ref[0],2*sizeof(float)));
+                assert(!std::memcmp(rows[pair+1+offset],ref[1],2*sizeof(ref[1])));
+            }
+        }
+    }
+}
+
 int main(){
+    checkLensGeometry();
     stormTransitions();
     groupedContacts();
     checkContactOrder();
