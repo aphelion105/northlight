@@ -284,6 +284,10 @@ struct HostFrame {
         unsigned char* mapped=nullptr;
     } appearance;
     struct Fb {VkRenderPass pass;std::vector<VkImageView> views;VkFramebuffer fb;};
+    struct NeutralImage {
+        const HostTarget* image=nullptr;   // Stable entry in targets until hostFreeFrame.
+        UploadCompletion completion;
+    } neutral[NorthlightScreenNeutral::Count];
     std::vector<Fb> framebuffers;
     struct Set {HostTexture t[HostTextures];VkDescriptorSet set;VkDescriptorPool pool;bool weatherArt;};
     std::vector<Set> sets;

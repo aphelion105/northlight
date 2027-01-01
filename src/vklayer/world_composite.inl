@@ -12,7 +12,7 @@ bool drawWorldComposite(Device* dev,VkCommandBuffer cb,HostFrame& frame,const Wo
     namespace slot=nlvk::worldlighting::composite;
     if(!lighting.light||!lighting.distance||!lighting.baseline||!lighting.prelit||!lighting.zero)return false;
     // AmbientOcclusion: AO in .a, pre-weighted bloom in .rgb; (0,0,0,1) is D3D9's neutral (world_effects_geometry.hlsl:36).
-    const HostTarget* ao=worldLightingTexel(dev,cb,frame,"world composite ao",{0.f,0.f,0.f,1.f});
+    const HostTarget* ao=lighting.ambient;
     if(!ao)return false;
 
     // The lighting pass's rows (camera, ambient, shadow tuning, GridInfo) with the composite's neutral constants on top.

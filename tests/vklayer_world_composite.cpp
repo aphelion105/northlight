@@ -52,10 +52,6 @@ struct Device {
 std::mutex hostLock;
 void logf(const char*,...){}
 bool hostFloatScene(const HostFrame&){return false;}
-const HostTarget* worldLightingTexel(Device*,VkCommandBuffer,HostFrame&,const char*,const float (&)[4]){
-    static HostTarget neutral{0,0,3,1,1};
-    return &neutral;
-}
 
 struct HostStage {
     Device* dev;
@@ -105,7 +101,7 @@ bool check(Mode mode,unsigned levels,unsigned fail=0,bool stencil=true){
     if(!stencil)frame.depthStencil=0;
     HostTarget image{0,0,6,64,32},base{0,0,7,64,32},target{0,0,8,64,32};
     WorldLightingFrame lighting;
-    lighting.light=lighting.distance=lighting.baseline=lighting.prelit=lighting.zero=&image;
+    lighting.light=lighting.distance=lighting.baseline=lighting.prelit=lighting.zero=lighting.ambient=&image;
     lighting.roomLightRetention=43;
     const bool ok=drawWorldComposite(&dev,VK_NULL_HANDLE,frame,lighting,image,{levels,true},{},nullptr,
                                      mode==HdrSeeded?&base:nullptr,mode==Sdr?nullptr:&target);

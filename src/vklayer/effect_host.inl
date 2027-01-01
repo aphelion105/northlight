@@ -1538,6 +1538,7 @@ void hostFreeFrame(Device* dev,HostFrame& f){
     if(f.magmaGlowColourMips)dev->DestroyImageView(dev->handle,f.magmaGlowColourMips,nullptr);
     hostFreeImage(dev,f.magmaGlowColours);
     for(auto& t:f.targets)hostFreeImage(dev,t.second);
+    for(auto& slot:f.neutral)slot.completion.destroy(dev);
     freeStockAppearanceUpload(dev,f.appearance);
     hostFreeImmutable(dev,f.liquidMedia.texture);
     hostFreeImmutable(dev,f.tideglassGround.bed);hostFreeImmutable(dev,f.tideglassGround.shore);

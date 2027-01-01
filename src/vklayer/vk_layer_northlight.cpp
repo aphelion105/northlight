@@ -221,6 +221,7 @@
 #include "../lights/particle_screen_samples.h"
 #include "point_shadow_cubes_state.h"
 #include "../world/composite_distance.h"
+#include "../world/screen_neutral.h"
 #include "receiver_marks_state.h"
 #include "probe_gi_state.h"
 #include "probe_tracer.h"
@@ -5877,14 +5878,14 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     layerDiag.shadowsVisW.store(sunShadows.visibility?sunShadows.visibility->w:0u,std::memory_order_relaxed);
     layerDiag.shadowsVisH.store(sunShadows.visibility?sunShadows.visibility->h:0u,std::memory_order_relaxed);
     if(activeLightsView){
-        const HostTarget* shown=lighting.local?lighting.local:(lighting.zero?lighting.zero:worldLightingTexel(dev,cb,*f,"active lights zero",0.f));
+        const HostTarget* shown=lighting.local?lighting.local:(lighting.zero?lighting.zero:worldLightingTexel(dev,cb,*f,NorthlightScreenNeutral::Zero));
         if(shown&&drawLocalLightingView(dev,cb,*f,*shown)){
             localView=true;
             record(cb,"NORTHLIGHT_ACTIVE_LIGHTS_VIEW_PASS");
         }
     }else if(activeShadowsView){
         const HostTarget* shown=sunShadows.visibility?sunShadows.visibility:
-            (lighting.local?lighting.local:(lighting.zero?lighting.zero:worldLightingTexel(dev,cb,*f,"active shadows zero",0.f)));
+            (lighting.local?lighting.local:(lighting.zero?lighting.zero:worldLightingTexel(dev,cb,*f,NorthlightScreenNeutral::Zero)));
         if(shown&&drawLocalLightingView(dev,cb,*f,*shown)){
             localView=true;
             record(cb,"NORTHLIGHT_ACTIVE_SHADOWS_VIEW_PASS");

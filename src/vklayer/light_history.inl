@@ -78,7 +78,7 @@ bool drawLightHistory(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk
     // normalsProduceDistance = lightingNeeded && applyDirectionalShadows && c30.y>0 (world_renderer.h:4632).
     const bool distanceFromNormals=lighting.shadowed&&(!skyDual||drawnSum>.001f);
 
-    const auto* ao=worldLightingTexel(dev,cb,frame,"light history ao",{0.f,0.f,0.f,1.f});   // neutral AmbientOcclusion
+    const auto* ao=lighting.ambient=worldLightingTexel(dev,cb,frame,NorthlightScreenNeutral::Ambient);
     if(!ao)return history.valid=false;
     const HostTarget* smooth=nullptr;
     const HostTarget* scene=nullptr;

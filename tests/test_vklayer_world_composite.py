@@ -24,7 +24,7 @@ out = fp.output_dir()
     section('vklayer_device_state.inl', 'struct HostPass {', 'struct HostCompute {'),
     section('effect_host.inl', 'struct HostDrawState {', '// Resolves every resource'),
     'struct HostFrame { VkImageView depth=1,depthStencil=2; };',
-    section('world_lighting.inl', 'struct WorldLightingFrame {', '// A 1x1 RGBA16F texel'),
+    section('world_lighting.inl', 'struct WorldLightingFrame {', 'const HostTarget* worldLightingTexel('),
     section('receiver_marks_state.h', 'constexpr unsigned ReceiverUnlit'),
 ]), encoding='utf-8')
 exe = out / ('world-composite' + ('.exe' if sys.platform == 'win32' else ''))

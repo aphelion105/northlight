@@ -17,6 +17,7 @@
 #include <unordered_map>
 #include <vector>
 #include "region_retry.h"
+#include "screen_neutral.h"
 #include "probe_gi_state.h"
 #include "temporal_history.h"
 #include "lamp_kept_faces.h"
@@ -105,7 +106,7 @@ struct HostPass {
 HostTarget raw{0,0,2,32,24},zero{0,0,3,1,1},volume{0,0,4,32,24};
 struct WorldLightingFrame {
     const HostTarget *raw=&::raw,*zero=&::zero,*baseline=&::raw,*normals=&::raw,*bottom=nullptr;
-    const HostTarget *light=nullptr,*distance=nullptr;
+    const HostTarget *light=nullptr,*distance=nullptr,*ambient=nullptr;
     bool shadowed=false;
     float rows[166][4]{};
     HostTexture receiverDepth(const HostFrame& f)const{return {bottom?bottom->view:f.depth};}
@@ -253,7 +254,10 @@ const HostTarget* hostTarget(Device* d,HostFrame& f,const char* name,uint32_t w,
     if(!t.view&&!hostImage(d,w,h,format,t))return nullptr;
     return &t;
 }
-const HostTarget* worldLightingTexel(Device*,VkCommandBuffer,HostFrame&,const char*,const float (&)[4]){return &zero;}
+const HostTarget* worldLightingTexel(Device*,VkCommandBuffer,HostFrame&,NorthlightScreenNeutral::Kind kind){
+    assert(kind==NorthlightScreenNeutral::Ambient);
+    return &zero;
+}
 const HostTarget* hostSceneCopy(Device*,VkCommandBuffer,HostFrame&,nlvk::Family,const char*,const char*){return &raw;}
 bool hostDraw(Device* d,VkCommandBuffer cb,HostFrame&,const HostPass& pass,nlvk::Family){
     auto& r=d->records[cb];
@@ -340,7 +344,7 @@ struct World {
             WorldLightingFrame lighting;
             lighting.shadowed=shadowed;
             if(wet)lighting.bottom=&volume;
-            assert(drawLightHistory(&d,cb,f,state,settings,{},lighting)&&lighting.light&&lighting.distance);
+            assert(drawLightHistory(&d,cb,f,state,settings,{},lighting)&&lighting.light&&lighting.distance&&lighting.ambient==&zero);
         }
         drawFogTemporal(&d,cb,f,FogHistoryKind::Regional,state,settings,volume,false);
         return d.records[cb];

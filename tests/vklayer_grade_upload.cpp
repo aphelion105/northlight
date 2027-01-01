@@ -2,6 +2,8 @@
 #define VK_USE_64_BIT_PTR_DEFINES 0
 #include <vulkan/vulkan_core.h>
 #include "grade_lut_binding.h"
+#include "screen_neutral.h"
+#include <mutex>
 #include <cassert>
 #include <cstring>
 #include <optional>
@@ -10,6 +12,9 @@
 namespace nlvk {enum class Family {Sky};}
 struct Device {
     VkDevice handle{};
+    struct {struct {bool multipleQueues=false;} temporal;} host;
+    HostTarget images[NorthlightScreenNeutral::Count]{};
+    unsigned clears=0,lookups=0;
     struct {unsigned uploads=0;} appearance;
     unsigned creates=0,destroys=0,copies=0,barriers=0,checks=0,stages=0;
     bool failCreate=false,failReset=false;
@@ -50,6 +55,13 @@ struct Device {
         assert(copy->imageExtent.width==32&&copy->imageExtent.height==32&&copy->imageExtent.depth==32);
         ++copies;
     }
+    void CmdClearColorImage(VkCommandBuffer,VkImage image,VkImageLayout layout,const VkClearColorValue* color,
+                            unsigned count,const VkImageSubresourceRange* range){
+        assert(layout==VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL&&count==1&&range->levelCount==1&&range->layerCount==1);
+        assert(image>=1&&image<=3);
+        for(unsigned i=0;i<4;++i)assert(color->float32[i]==float(image==2||(image==3&&i==3)));
+        ++clears;
+    }
     void UnmapMemory(VkDevice,VkDeviceMemory){}
     void DestroyBuffer(VkDevice,VkBuffer,const void*){}
     void FreeMemory(VkDevice,VkDeviceMemory,const void*){}
@@ -57,9 +69,52 @@ struct Device {
 struct HostPass {HostTexture textures[4]{};};
 struct HostStage {HostStage(Device* dev,VkCommandBuffer,const char*,nlvk::Family){++dev->stages;}};
 void hostFreeImage(Device*,HostTarget&){}
+std::mutex hostLock;
+const HostTarget* hostTarget(Device* dev,HostFrame&,const char* name,uint32_t w,uint32_t h,VkFormat format,VkImageUsageFlags flags){
+    assert(w==1&&h==1&&format==VK_FORMAT_R8G8B8A8_UNORM&&flags==VK_IMAGE_USAGE_TRANSFER_DST_BIT);
+    unsigned i=!std::strcmp(name,"world lighting zero")?0:!std::strcmp(name,"world lighting white")?1:2;
+    auto& image=dev->images[i];
+    ++dev->lookups;
+    image.image=i+1;
+    return &image;
+}
 #include "grade_upload_code.inc"
 
+static void lightingTexels(){
+    using namespace NorthlightScreenNeutral;
+    static_assert(texels[Zero].argb()==0&&texels[White].argb()==0xffffffff&&texels[Ambient].argb()==0xff000000);
+    Device d;
+    HostFrame frame;
+    const auto cb=reinterpret_cast<VkCommandBuffer>(uintptr_t(1));
+    frame.world.key.owner=cb;
+    const auto use=[&]{
+        for(auto kind:{Zero,White,Ambient})
+            assert(worldLightingTexel(&d,cb,frame,kind)==&d.images[kind]);
+    };
+    use();
+    d.recorded.clear();
+    use();
+    assert(d.clears==6&&d.creates==3);
+    d.submit();
+    use();
+    const auto checks=d.checks;
+    for(unsigned i=0;i<100;++i)use();
+    assert(d.clears==6&&d.checks==checks&&d.barriers==12&&d.lookups==3);
+    assert(!worldLightingTexel(&d,reinterpret_cast<VkCommandBuffer>(uintptr_t(2)),frame,Zero));
+    for(auto& slot:frame.neutral)slot.completion.destroy(&d);
+    frame.world.key.owner={};
+    use();
+    frame.world.key.owner=cb;
+    d.host.temporal.multipleQueues=true;
+    use();
+    d.host.temporal.multipleQueues=false;
+    d.failCreate=true;
+    use();use();
+    assert(d.creates==d.destroys&&d.recorded.empty()&&d.clears==18&&d.barriers==36);
+}
+
 int main(){
+    lightingTexels();
     using namespace NorthlightGradeLut;
     static_assert(AppearanceLutBytes==262144);
     Device device;

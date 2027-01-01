@@ -81,7 +81,7 @@ unsigned draw(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::AoSettings
         if(bloom)drawContactBloomAlone(dev,cb,f,s);
         return drawn;
     }
-    const auto* zero=worldLightingTexel(dev,cb,f,"menu empty coverage",0.f);
+    const auto* zero=worldLightingTexel(dev,cb,f,NorthlightScreenNeutral::Zero);
     if(!zero)return drawn;
     const nlvk::SkyFrame sky{};
     const NorthlightWeatherEffects::Frame climate{};
@@ -98,6 +98,7 @@ unsigned draw(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::AoSettings
         drawStaticSunVisibility(dev,cb,f,state,s,sky,climate,1.f,*zero,sun,work);
     if(gi.ready&&pre){
         WorldLightingFrame lighting;
+        lighting.zero=zero;
         if(drawWorldLighting(dev,cb,f,state,s,sun,gi,sky,climate,1.f,clouds,*zero,lighting)&&lighting.probes&&
            drawLightHistory(dev,cb,f,state,s,sky,lighting)&&
            drawWorldComposite(dev,cb,f,lighting,*pre,{},state.fog)){

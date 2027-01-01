@@ -1,6 +1,7 @@
 #pragma once
 #include <d3d9.h>
 #include "dither_noise.h"
+#include "screen_neutral.h"
 
 // Managed textures shared by screen and shadow passes when a producer has no image.
 class NorthlightWorldScreenFallbacks {
@@ -11,7 +12,7 @@ class NorthlightWorldScreenFallbacks {
     }
 
     template<class Check>
-    static bool solid(IDirect3DDevice9* d,IDirect3DTexture9*& texture,DWORD color,
+    static bool solid(IDirect3DDevice9* d,IDirect3DTexture9*& texture,NorthlightScreenNeutral::Kind kind,
                       const char* action,const char* lockAction,const Check& check){
         if(texture)return true;
         if(!check(d->CreateTexture(1,1,1,0,D3DFMT_A8R8G8B8,D3DPOOL_MANAGED,&texture,nullptr),action)){
@@ -21,8 +22,8 @@ class NorthlightWorldScreenFallbacks {
         if(!check(texture->LockRect(0,&lock,nullptr,0),lockAction)){
             drop(texture);return false;
         }
-        *static_cast<DWORD*>(lock.pBits)=color;
-        texture->UnlockRect(0);
+        *static_cast<DWORD*>(lock.pBits)=NorthlightScreenNeutral::texels[kind].argb();
+        if(!check(texture->UnlockRect(0),lockAction)){drop(texture);return false;}
         return true;
     }
 
@@ -56,9 +57,10 @@ public:
     void releaseShadow(){drop(white_);}
 
     template<class Check> bool create(IDirect3DDevice9* d,const Check& check){
-        if(!solid(d,ao_,0xff000000u,"neutral AO texture","neutral AO lock",check)||
-           !solid(d,white_,0xffffffffu,"neutral shadow texture","neutral shadow lock",check))return false;
-        solid(d,zero_,0,nullptr,nullptr,[](HRESULT result,const char*){return SUCCEEDED(result);});
+        using namespace NorthlightScreenNeutral;
+        if(!solid(d,ao_,Ambient,"neutral AO texture","neutral AO lock",check)||
+           !solid(d,white_,White,"neutral shadow texture","neutral shadow lock",check))return false;
+        solid(d,zero_,Zero,nullptr,nullptr,[](HRESULT result,const char*){return SUCCEEDED(result);});
         createDither(d);
         return true;
     }
