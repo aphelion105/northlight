@@ -100,7 +100,12 @@ logs = []
 def run(*arguments):
     result = subprocess.run([str(exe), *map(str, arguments)], env=vk_validation.from_knob(dict(env), logs=logs),
                             capture_output=True, text=True, timeout=1800)
-    print(result.stdout+result.stderr, end='', flush=True)
+    # Keep the full input lists in the JSON report without flooding test logs.
+    for line in result.stdout.splitlines():
+        if line.startswith(('PARITY_RESULT ', 'REPEATABILITY_RESULT ')) and ',"model_hashes":' in line:
+            line = line.split(',"model_hashes":', 1)[0] + '}'
+        print(line)
+    print(result.stderr, end='', flush=True)
     return result
 
 
@@ -109,7 +114,15 @@ def parse_tagged(stdout, tag):
     prefix = tag + ' '
     for line in stdout.splitlines():
         if line.startswith(prefix):
-            rows.append(json.loads(line[len(prefix):]))
+            row = json.loads(line[len(prefix):])
+            if args.calibrate and tag in ('PARITY_RESULT', 'REPEATABILITY_RESULT'):
+                identities = row.get('model_hashes', [])
+                assert len(identities) == row['models'] and all(identities), f"{row['dataset']}: missing model identities"
+                assert len(row.get('seeds', [])) == row['total'], f"{row['dataset']}: missing probe seeds"
+                for metric in row['metrics'].values():
+                    if metric['max'] > 0:
+                        assert row['seeds'][metric['worst_index']] == metric['worst_seed'], row['dataset']
+            rows.append(row)
     return rows
 
 

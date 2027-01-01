@@ -174,7 +174,7 @@ public:
                 const VkResult wr=block?dev->WaitForFences(dev->handle,1,&fence_,VK_TRUE,UINT64_MAX):fenceStatus(dev);
                 if(wr==VK_TIMEOUT)return false;
                 if(wr==VK_SUCCESS){
-                    dev->ResetFences(dev->handle,1,&fence_);
+                    resetCompletedFence(dev);
                     if(ticket_.hasBuild)scene.complete(ticket_.sceneTicket,VK_SUCCESS,false);
                     answeredCount_.fetch_add(1,std::memory_order_relaxed);
                     discardedCount_.fetch_add(1,std::memory_order_relaxed);
@@ -229,6 +229,12 @@ public:
         if(state_.load(std::memory_order_acquire)!=State::Idle&&!reclaim(dev,scene,false)){
             failBuild();
             reason="Previous GPU probe solve still in flight";
+            return false;
+        }
+        // Reclaiming a detached batch can fault the queue during fence reset.
+        if(faulted()){
+            failBuild();
+            reason=faultReason();
             return false;
         }
         if(!ensureCommands(dev)){
@@ -350,19 +356,23 @@ public:
         if(wr==VK_SUCCESS){
             state_.store(State::Completed,std::memory_order_release);
             answeredCount_.fetch_add(1,std::memory_order_relaxed);
-            if(ticket_.detached){
-                dev->ResetFences(dev->handle,1,&fence_);
+            const bool reset=resetCompletedFence(dev);
+            if(ticket_.detached||!reset){
+                const bool detached=ticket_.detached;
                 if(ticket_.hasBuild)scene.complete(ticket_.sceneTicket,VK_SUCCESS,false);
                 discardedCount_.fetch_add(1,std::memory_order_relaxed);
                 if(dispatch_)dispatch_->discard();
                 ticket_={};
                 state_.store(State::Idle,std::memory_order_release);
-                out.status=PollResult::Status::Detached;
+                out.status=detached?PollResult::Status::Detached:PollResult::Status::Failed;
+                if(!detached){
+                    out.permanentFault=true;
+                    out.reason=faultReason();
+                }
                 return out;
             }
             std::vector<gpu_probe::Answer> answers;
             const bool decoded=dispatch_->decodeCompleted(answers);
-            dev->ResetFences(dev->handle,1,&fence_);
             if(ticket_.hasBuild)scene.complete(ticket_.sceneTicket,VK_SUCCESS,decoded);
             out.keys=std::move(ticket_.keys);
             out.epochs=ticket_.epochs;
@@ -490,6 +500,12 @@ private:
         if(probeFault("pending-fence"))return VK_TIMEOUT;
         if(probeFault("fence-error"))return VK_ERROR_OUT_OF_HOST_MEMORY;
         return dev->WaitForFences(dev->handle,1,&fence_,VK_TRUE,0);
+    }
+
+    bool resetCompletedFence(Device* dev){
+        if(dev->ResetFences(dev->handle,1,&fence_)==VK_SUCCESS)return true;
+        fault("Probe fence reset failed");
+        return false;
     }
 
     void fault(const char* reason){

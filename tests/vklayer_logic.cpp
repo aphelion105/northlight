@@ -4382,6 +4382,12 @@ static nlvk::RayQuerySupport rayQueryDevice(){
     s.accelerationStructure=s.rayQuery=s.bufferDeviceAddress=s.vertexFormat=true;
     s.maxGeometry=s.maxInstance=(1u<<24)-1;s.maxPrimitive=(1u<<29)-1;
     s.stageIndexes=s.setIndexes=16;s.scratchAlignment=128;
+#if defined(_M_X64)||defined(__x86_64__)
+    s.limits.maxPerStageDescriptorStorageBuffers=s.limits.maxDescriptorSetStorageBuffers=7;
+    s.limits.maxPerStageResources=8;
+    s.limits.maxComputeWorkGroupInvocations=s.limits.maxComputeWorkGroupSize[0]=64;
+    s.limits.maxComputeSharedMemorySize=16384;
+#endif
     s.queueFamily=0;
     return s;
 }
@@ -4417,6 +4423,12 @@ static void rayQueryDecision(){
     void (*const limits[])(S&)={[](S& s){s.maxInstance=0;},[](S& s){s.maxPrimitive=0;},[](S& s){s.stageIndexes=0;},
         [](S& s){s.setIndexes=0;},[](S& s){s.scratchAlignment=0;}};
     for(auto* limit:limits){S s=rayQueryDevice();limit(s);CHECK(nlvk::rayQueryRefusal(s));}
+#if defined(_M_X64)||defined(__x86_64__)
+    S limited=rayQueryDevice();
+    limited.limits.maxPerStageDescriptorStorageBuffers=6;
+    const auto reason=nlvk::rayQueryRefusal(limited);
+    CHECK(reason&&std::string_view(reason).find("probe")!=std::string_view::npos);
+#endif
 }
 
 static void rayQueryQueues(){
@@ -4872,6 +4884,26 @@ static void staticWorldStorage(){
     CHECK(publish(11)&&reads==afterPressure+1);
     oldest.reset();
     CHECK(scene.drain()&&dev.empty()&&!budget.used);
+
+    // Three readers and the current scene occupy all four geometry pages.
+    // Retiring the obsolete crop must let a disjoint replacement use its page.
+    std::vector<decltype(scene.acquire())> readers;
+    for(unsigned i=0;i<3;++i){
+        CHECK(publish(20+i));
+        readers.push_back(scene.acquire());
+    }
+    CHECK(publish(23));
+    auto current=scene.acquire();
+    const auto generation=current->generation;
+    scene.retire(readers.front()->generation);
+    CHECK(scene.acquire()==current);
+    scene.retire(generation);
+    CHECK(!scene.acquire()&&!publish(24));
+    current.reset();
+    CHECK(publish(24));
+    CHECK(dev.levels==8);
+    readers.clear();
+    CHECK(scene.drain()&&dev.empty()&&!budget.used);
 }
 
 // Independent mock device for step 4 incremental build, barrier, flush and instance layout checks.
@@ -5276,7 +5308,7 @@ struct ProbeQueueDevice:StaticDevice {
         if(result==VK_SUCCESS||result==VK_ERROR_DEVICE_LOST)outstanding=false;
         return result;
     }
-    static VKAPI_ATTR VkResult VKAPI_CALL ResetFences(VkDevice,uint32_t,const VkFence*){++resets;return VK_SUCCESS;}
+    static VKAPI_ATTR VkResult VKAPI_CALL ResetFences(VkDevice,uint32_t,const VkFence*){++resets;return attempt("ResetFences");}
     static VKAPI_ATTR VkResult VKAPI_CALL QueueSubmit(VkQueue q,uint32_t,const VkSubmitInfo*,VkFence){
         ++submits;lastSubmittedQueue=q;
         if(duringSubmit)duringSubmit();
@@ -5499,6 +5531,62 @@ static void gpuProbeDispatchAndQueue(){
         CHECK(ProbeQueueDevice::liveObjects==0&&IndexDevice::empty());
     }
 
+    // A failed reset must never let a second batch reuse a signaled fence.
+    enum class ResetPath {Active,Detached,Reclaim};
+    for(const auto path:{ResetPath::Active,ResetPath::Detached,ResetPath::Reclaim}){
+        ProbeQueueDevice broken;
+        ProbeQueueDevice::light=7;
+        Scene scene(broken);
+        Queue queue;
+        queue.addQueue(&broken,q0,0);
+        sw::Ticket ticket{};
+        uint32_t accepted=0;std::string err;
+        CHECK(queue.enqueue(&broken,scene,makeReq(scene,1,ticket),accepted,err));
+        queue.onSubmit(&broken,q0,VK_SUCCESS);
+        if(path!=ResetPath::Active)CHECK(!queue.cancel(&broken,scene));
+        ProbeQueueDevice::failCall="ResetFences";
+        if(path==ResetPath::Reclaim){
+            CHECK(queue.reclaim(&broken,scene));
+        }else{
+            const auto result=queue.poll(&broken,scene,100);
+            if(path==ResetPath::Active){
+                CHECK(result.status==Status::Failed&&result.permanentFault&&!result.reason.empty()&&result.answers.empty());
+            }else CHECK(result.status==Status::Detached);
+        }
+        CHECK(queue.faulted()&&!queue.usable(&broken)&&!scene.acquire());
+        CHECK(!queue.enqueue(&broken,scene,makeReq(scene,2,ticket),accepted,err));
+        queue.drain(&broken,&scene);
+        CHECK(scene.drain()&&!scene.budget().used&&!ProbeQueueDevice::freedEarly);
+        CHECK(ProbeQueueDevice::liveObjects==0&&IndexDevice::empty());
+    }
+
+    // enqueue itself can reclaim a detached batch after its initial usability check.
+    {
+        ProbeQueueDevice broken;
+        ProbeQueueDevice::light=7;
+        Scene scene(broken);
+        Queue queue;
+        queue.addQueue(&broken,q0,0);
+        sw::Ticket ticket{};
+        uint32_t accepted=0;std::string err;
+        CHECK(queue.enqueue(&broken,scene,makeReq(scene,1,ticket),accepted,err));
+        queue.onSubmit(&broken,q0,VK_SUCCESS);
+        CHECK(queue.poll(&broken,scene,100).status==Status::Ready);
+        Queue::BatchRequest reading{};
+        reading.map="QueueMap";reading.geometryRevision=1;reading.lighting=&prepared;
+        reading.inputs=probes;reading.keys=keys;reading.rays=32;reading.reach=32.f;
+        reading.sceneLease=scene.acquire();reading.shaderCode=kFakeSpv;reading.shaderBytes=sizeof kFakeSpv;
+        CHECK(queue.enqueue(&broken,scene,std::move(reading),accepted,err));
+        queue.onSubmit(&broken,q0,VK_SUCCESS);
+        CHECK(!queue.cancel(&broken,scene));
+        ProbeQueueDevice::failCall="ResetFences";
+        CHECK(!queue.enqueue(&broken,scene,makeReq(scene,2,ticket),accepted,err));
+        CHECK(queue.faulted()&&err=="Probe fence reset failed"&&!accepted&&queue.state()==Queue::State::Idle);
+        queue.drain(&broken,&scene);
+        CHECK(scene.drain()&&!scene.budget().used&&!ProbeQueueDevice::freedEarly);
+        CHECK(ProbeQueueDevice::liveObjects==0&&IndexDevice::empty());
+    }
+
     // 5. A batch that outlives its pass: cancelled after its fence, replaced while pending, then stopped with work outstanding.
     {
         ProbeQueueDevice slow;
@@ -5508,8 +5596,15 @@ static void gpuProbeDispatchAndQueue(){
         queue.addQueue(&slow,q0,0);
         sw::Ticket ticket{};
         uint32_t accepted=0;std::string err;
+        // Make the mock recording span a clock tick even on fast hosts.
+        slow.rayQuery.CmdCopyBuffer=[](VkCommandBuffer cb,VkBuffer src,VkBuffer dst,uint32_t count,const VkBufferCopy* regions){
+            const auto start=std::chrono::steady_clock::now();
+            ProbeQueueDevice::copyRecorded(cb,src,dst,count,regions);
+            while(std::chrono::steady_clock::now()==start)std::this_thread::yield();
+        };
         double recordMs=0;
         CHECK(queue.enqueue(&slow,scene,makeReq(scene,1,ticket),accepted,err,&recordMs)&&recordMs>0);
+        slow.rayQuery.CmdCopyBuffer=ProbeQueueDevice::copyRecorded;
         queue.onSubmit(&slow,q0,VK_SUCCESS);
         CHECK(!queue.cancel(&slow,scene));   // the fence has signalled but nobody polled it yet
         const auto late=queue.poll(&slow,scene,100);

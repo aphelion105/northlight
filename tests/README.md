@@ -242,6 +242,7 @@ A test declares what it needs on one line within its first 30 lines:
 | `requires=zig`, `wine`, `stormlib` | toolchain pieces (see the Machine configuration section of the top README.md) |
 | `requires=stormlib-src` | the pinned StormLib source tree in `tools/StormLib-master` (`scripts/build_stormlib.py`) |
 | `requires=world-cache` | the client's world cache, `<client>/world-cache` (`scripts/install_world_cache.py`) |
+| `requires=world-cache-northrend`, `requires=world-cache-kalimdor` | the named map in the world cache. With `--require world-cache`, a selected test fails if any map it requires is missing. |
 | `requires=reshade-sdk` | ReShade SDK headers (`RESHADE_INCLUDE`, default `.local/reshade-sdk-6.8.0/include`) |
 | `requires=patch-d-lamps` | a client whose lamp models carry native M2 lights (patch-D.mpq; stock lacks them): point `NORTHLIGHT_CLIENT` at one |
 | `requires=dll` | a built `renderer/frd9.dll` (build first) |

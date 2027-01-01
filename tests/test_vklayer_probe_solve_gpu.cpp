@@ -894,14 +894,15 @@ void printMetricJson(const char* name, const MetricSummary& m, bool comma) {
 }
 
 void printParityJson(const char* tag, const std::string& dataset, const std::string& cls, const std::string& map,
-                     Vec3 pos, unsigned rays, unsigned bounces, size_t models, size_t placements,
+                     Vec3 pos, unsigned rays, unsigned bounces, const StaticSelection& selection, size_t placements,
+                     std::span<const Input> keys,
                      const VkPhysicalDeviceProperties& props, const ParityReport& r) {
     std::printf("%s {\"dataset\":\"%s\",\"class\":\"%s\",\"map\":\"%s\",\"pos\":[%.3f,%.3f,%.3f],"
                 "\"rays\":%u,\"bounces\":%u,\"models\":%zu,\"placements\":%zu,"
                 "\"device\":\"%s\",\"vendor_id\":%u,\"device_id\":%u,\"driver_version\":%u,\"api_version\":%u,"
                 "\"total\":%zu,\"joint_valid\":%zu,\"valid_mismatch\":%zu,\"validity_mismatch_fraction\":%.9g,\"metrics\":{",
                 tag, dataset.c_str(), cls.c_str(), map.c_str(), pos.x, pos.y, pos.z,
-                rays, bounces, models, placements,
+                rays, bounces, selection.models.size(), placements,
                 props.deviceName, props.vendorID, props.deviceID, props.driverVersion, props.apiVersion,
                 r.total, r.jointValid, r.validMismatch, r.validityMismatchFraction);
     printMetricJson("fixed_sh", r.fixedSh, true);
@@ -912,7 +913,13 @@ void printParityJson(const char* tag, const std::string& dataset, const std::str
     printMetricJson("aurora_sector_sh", r.auroraSh, true);
     printMetricJson("moment1_norm", r.moment1, true);
     printMetricJson("moment2_norm", r.moment2, false);
-    std::printf("}}\n");
+    std::printf("},\"model_hashes\":[");
+    for (size_t i = 0; i < selection.models.size(); ++i)
+        std::printf("%s\"%s\"", i ? "," : "", selection.models[i].hash.c_str());
+    std::printf("],\"seeds\":[");
+    for (size_t i = 0; i < keys.size(); ++i)
+        std::printf("%s%u", i ? "," : "", keys[i].seed);
+    std::printf("]}\n");
 }
 
 // Both solvers on the same simplified surfaces. Only rays on a triangle edge should still differ.
@@ -1367,7 +1374,7 @@ void worldParity(Gpu& gpu, char** argv, bool isCalibration, bool downstream = fa
             }
             const auto rep = compareProbes(keys, asCpu, gpuAns2, light, true);
             printParityJson("REPEATABILITY_RESULT", dsName + "-repeat", "repeatability", map, center, rays, bounces,
-                            selection.models.size(), placementCount, gpu.properties(), rep);
+                            selection, placementCount, keys, gpu.properties(), rep);
         }
 
         if (nearExact) {
@@ -1385,7 +1392,7 @@ void worldParity(Gpu& gpu, char** argv, bool isCalibration, bool downstream = fa
         const std::string cls = stripOpaque ? "opaque_untextured" : (cutoutOnly ? "cutout" : "textured");
         const auto report = compareProbes(keys, cpu, gpuAns, light, true);
         printParityJson("PARITY_RESULT", dsName, cls, map, center, rays, bounces,
-                        selection.models.size(), placementCount, gpu.properties(), report);
+                        selection, placementCount, keys, gpu.properties(), report);
         if (downstream) {
             BVH simple;
             buildCrop(simple, true);
@@ -1410,7 +1417,7 @@ void worldParity(Gpu& gpu, char** argv, bool isCalibration, bool downstream = fa
                 if (cCut.size() == cutKeys.size()) {
                     const auto cutReport = compareProbes(cutKeys, cCut, gCut, light, true);
                     printParityJson("PARITY_RESULT", dsName + "-cutout", "cutout", map, center, rays, bounces,
-                                    selection.models.size(), placementCount, gpu.properties(), cutReport);
+                                    selection, placementCount, cutKeys, gpu.properties(), cutReport);
                 }
             }
         }
@@ -1512,7 +1519,7 @@ void runSyntheticParity(Gpu& gpu, const std::string& name, const std::string& cl
         for (const auto& m : sel.models) plc += m.placements.size();
         const auto rep = compareProbes(keys, cpu, gpuAns, light, true);
         printParityJson("PARITY_RESULT", ds, cls, sel.map, keys[0].position, rays, lighting.maxBounces,
-                        sel.models.size(), plc, gpu.properties(), rep);
+                        sel, plc, keys, gpu.properties(), rep);
         const BVH simple = buildCpu(sel, true);
         const auto simpleCpu = solveCpuBatch(simple, light, keys, rays, true);
         if (cls != "opaque_untextured") printNearExact(ds, cls, keys, simpleCpu, gpuAns, light);

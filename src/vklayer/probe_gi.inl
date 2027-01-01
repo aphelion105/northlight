@@ -61,13 +61,18 @@ struct Worker {
 bool loadGeometry(Worker& w,const nlvk::ProbeGi::Request& request,std::atomic<bool>& stop,
                   const NorthlightGI::SceneBuildCheck& current){
     using namespace NorthlightGI;
+    const auto retireScene=[&]{
+        if(w.gpuSceneGeneration&&w.dev&&w.dev->staticScene)
+            w.dev->staticScene->retire(w.gpuSceneGeneration);
+        w.gpuSceneGeneration=0;
+    };
     if(request.backdrop){
         if(!w.haveGeometry||w.geometrySource.backdrop!=request.backdrop||w.geometrySource.map!=request.map){
             w.haveGeometry=false;
             w.preparedRays=0;
             w.relight.reset();w.visibility.reset();
             w.selection={};
-            w.gpuSceneGeneration=0;
+            retireScene();
             w.geometrySource=request;
             w.haveGeometry=true;
         }
@@ -96,8 +101,9 @@ bool loadGeometry(Worker& w,const nlvk::ProbeGi::Request& request,std::atomic<bo
     NorthlightJobs::GeometrySahScope lanes(request.geometryBuildLanes);
 #if defined(_M_X64)||defined(__x86_64__)
     // Choose once per crop so a later GPU refusal cannot change surfaces mid-solve.
-    const bool simplified=request.fast&&w.dev&&w.dev->staticScene&&w.dev->rayQuery.supportsProbeSolve()&&
-                          !w.dev->probeQueue.closed()&&!w.dev->probeQueue.faulted();
+    const bool capable=request.fast&&w.dev&&w.dev->staticScene&&w.dev->rayQuery.supportsProbeSolve()&&
+                       !w.dev->probeQueue.closed()&&!w.dev->probeQueue.faulted();
+    const bool simplified=capable&&w.dev->probeQueue.hasQueue();
 #endif
     if(!centre||!w.cache.build(files,NorthlightFiles::pathUtf8(root/"models"),request.map,low,high,geometry,error,admit,
                                request.fast,w.sources.provider(),revision,false,nullptr,{},current
@@ -108,7 +114,7 @@ bool loadGeometry(Worker& w,const nlvk::ProbeGi::Request& request,std::atomic<bo
     // A retry can reuse the new geometry even if preparing its lighting throws.
     // Invalidate the old solve before publishing the replacement crop.
     w.haveGeometry=false;
-    w.gpuSceneGeneration=0;
+    retireScene();
     w.preparedRays=0;
     w.relight.reset();w.visibility.reset();
     w.geometrySource=request;
@@ -119,6 +125,10 @@ bool loadGeometry(Worker& w,const nlvk::ProbeGi::Request& request,std::atomic<bo
 #if defined(_M_X64)||defined(__x86_64__)
     w.captureMs=w.cache.stats().captureMs;
     w.convertMs=w.cache.stats().convertMs;
+    if(capable&&!simplified){
+        w.gpuRefusedRevision=w.geometryRevision;
+        logf("GIRAYINDEX revision=%llu on the CPU: no compute queue registered",(unsigned long long)w.geometryRevision);
+    }
 #endif
     w.haveGeometry=true;
     return true;

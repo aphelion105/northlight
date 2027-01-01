@@ -228,6 +228,12 @@ public:
         auto v=acquire();
         return v&&v->complete&&v->map==map&&v->bounds.covers(bounds)?v:Lease{};
     }
+    // Drop only this requester's obsolete publication. Existing leases keep
+    // the generation alive until the worker collects it on the next prepare.
+    void retire(uint64_t generation){
+        std::lock_guard lock(mutex_);
+        if(published_&&published_->generation==generation)published_.reset();
+    }
     bool drain();
 
 private:

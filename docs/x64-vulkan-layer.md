@@ -733,6 +733,19 @@ and any fallback when the GPU cannot solve a batch. To force the CPU, set the
 variable to `0`. If unset or invalid, the layer uses **Hardware ray-traced GI**
 (`GIRayQuery` in `northlight-quality.ini`, off by default). Restart after changing it.
 
+With `GIFastBVH=0` or no registered compute queue when an area loads, the CPU
+keeps texture sampling and cutout shadows for the surfaces it finds.
+
+When GPU solving is available as an area loads, both solvers simplify supported
+materials so lighting stays consistent where their results meet. They use an
+average color and skip shadows from cutout surfaces such as leaves. These
+simplifications still apply when the scene exceeds the GPU memory budget and
+the CPU solves every probe. Unsupported materials, such as some that combine
+multiple textures, can also force CPU fallback and keep their original shading.
+
+To restore full texture detail and leaf shadows, turn off **Hardware ray-traced GI**,
+remove any launch override that enables it, and restart the game.
+
 The layer reads the variable when the game creates its Vulkan device, so set it before
 launch, in the game folder:
 

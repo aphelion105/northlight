@@ -147,10 +147,10 @@ struct Session {
     Device device;
     probegi::Worker worker;
     std::function<void()> whenReady;   // replaces the submit hook
-    explicit Session(bool rays=true):device(rays){
+    explicit Session(bool rays=true,bool registerQueue=true):device(rays){
         logged.clear();
         worker.dev=&device;worker.cacheRoot="world-cache";
-        device.probeQueue.addQueue(&device,GameQueue,0);
+        if(registerQueue)device.probeQueue.addQueue(&device,GameQueue,0);
         ProbeQueueDevice::light=GpuLight;
     }
     ~Session(){
@@ -300,6 +300,18 @@ void gpuFailures(const GI::Request& r){
         CHECK(session.solve(r)&&session.complete()&&ProbeQueueDevice::submits==1);
         CHECK(gpuLit(session.atlas())&&!sameProbes(session.atlas(),cpu)&&has("supplied=56 discarded=0"));
     }
+    {
+        Session session(true,false);
+        CHECK(session.solve(r)&&session.complete()&&sameProbes(session.atlas(),cpu));
+        CHECK(has("GIRAYINDEX revision=1 on the CPU: no compute queue registered"));
+        session.device.probeQueue.addQueue(&session.device,GameQueue,0);
+        auto retry=r;
+        retry.rays*=2;
+        CHECK(session.solve(retry)&&session.complete()&&!ProbeQueueDevice::submits);
+        retry.geometryCentre.z+=64;
+        retry.rays=r.rays;
+        CHECK(session.solve(retry)&&session.complete()&&ProbeQueueDevice::submits);
+    }
     struct Failure {const char* reason;unsigned submits;std::function<void(Session&)> inject;};
     const Failure failures[]={
         {"GIRAYINDEX revision=1 on the CPU: Static slice exceeds memory budget",0,[](Session& s){s.device.staticScene->budget().cap=0;}},
@@ -310,6 +322,7 @@ void gpuFailures(const GI::Request& r){
         {"GIRAYINDEX revision=1 on the CPU: GPU probe solve timed out after 1000 ms",0,[](Session& s){s.whenReady=[]{};}},
         {"GIRAYINDEX revision=1 on the CPU: GPU probe solve timed out after 1000 ms",1,[](Session&){ProbeQueueDevice::waitStatus=VK_TIMEOUT;}},
         {"GIRAYTRACE off: revision=1 Probe fence wait failed",1,[](Session&){ProbeQueueDevice::waitStatus=VK_ERROR_UNKNOWN;}},
+        {"GIRAYTRACE off: revision=1 Probe fence reset failed",1,[](Session&){ProbeQueueDevice::failCall="ResetFences";}},
         {"GIRAYTRACE off: revision=1 Device lost while waiting for probe fence",1,[](Session&){ProbeQueueDevice::waitStatus=VK_ERROR_DEVICE_LOST;}},
         {"GIRAYINDEX revision=1 on the CPU: GPU probe decode failed",1,[](Session& s){
             s.device.memory.memoryTypes[1].propertyFlags=VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT;

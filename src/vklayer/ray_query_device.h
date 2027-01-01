@@ -36,6 +36,14 @@ inline bool rayQueryRequested(const char* environment,bool saved){
     return saved;
 }
 
+#if defined(_M_X64)||defined(__x86_64__)
+inline bool probeSolveLimitsMet(const VkPhysicalDeviceLimits& limits){
+    return limits.maxPerStageDescriptorStorageBuffers>=7&&limits.maxDescriptorSetStorageBuffers>=7&&
+           limits.maxPerStageResources>=8&&limits.maxComputeWorkGroupInvocations>=64&&
+           limits.maxComputeWorkGroupSize[0]>=64&&limits.maxComputeSharedMemorySize>=16384;
+}
+#endif
+
 // Null when the device can run gpu_probe_solve.comp, otherwise the first reason it can't.
 inline const char* rayQueryRefusal(const RayQuerySupport& s){
     if(!s.requested)return "not requested";
@@ -52,6 +60,9 @@ inline const char* rayQueryRefusal(const RayQuerySupport& s){
     if(s.maxGeometry<2||!s.maxInstance||!s.maxPrimitive||!s.stageIndexes||!s.setIndexes||!s.scratchAlignment)
         return "acceleration structure limits are too low";
     if(s.queueFamily==UINT32_MAX)return "no unprotected compute queue requested";
+#if defined(_M_X64)||defined(__x86_64__)
+    if(!probeSolveLimitsMet(s.limits))return "probe shader storage or compute limits are too low";
+#endif
     return nullptr;
 }
 
@@ -229,9 +240,7 @@ struct RayQueryDevice {
     uint64_t maxGeometry=0,maxInstance=0;
     VkPhysicalDeviceLimits limits{};
     bool supportsProbeSolve()const{
-        return ready&&limits.maxPerStageDescriptorStorageBuffers>=7&&limits.maxDescriptorSetStorageBuffers>=7&&
-               limits.maxPerStageResources>=8&&limits.maxComputeWorkGroupInvocations>=64&&
-               limits.maxComputeWorkGroupSize[0]>=64&&limits.maxComputeSharedMemorySize>=16384;
+        return ready&&probeSolveLimitsMet(limits);
     }
 #endif
     uint32_t scratchAlignment=0;
