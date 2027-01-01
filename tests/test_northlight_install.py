@@ -410,12 +410,13 @@ class WindowsPreflight(Preflight):
 
 class StandaloneX64(Base):
     platform = 'windows'
+    AMD64_PE = (b'MZ' + bytes(58) + (64).to_bytes(4, 'little') +
+                b'PE\x00\x00\x64\x86' + bytes(18) + b'\x0b\x02')
 
     def prepare_backend(self, backend):
         import install_x64_backend as x64
         game, payload = x64.BACKENDS[backend]
-        (self.client / game).write_bytes(b'MZ' + bytes(58) + (64).to_bytes(4, 'little') +
-                                         b'PE\x00\x00\x64\x86' + bytes(18) + b'\x0b\x02')
+        (self.client / game).write_bytes(self.AMD64_PE)
         inst = self.installer(yes=True)
         names = [payload, *('app/' + path for path in INSTALL.APPEARANCE_FILES.values())]
         if backend == 'd3d11':
@@ -472,6 +473,28 @@ class StandaloneX64(Base):
         self.assertEqual((self.client / 'northlight-quality.ini').read_bytes(), b'user settings')
         self.assertFalse((self.client / 'version.dll').exists())
         self.assertFalse((self.client / 'northlight-native.lib').exists())
+
+    def test_d3d11_package_can_prepare_cache_headers(self):
+        import package_x64_backend as package
+        from scripts.shaders import d3d11_cache_compiler
+
+        translator = self.base / 'translate_d3d11.exe'
+        translator.write_bytes(self.AMD64_PE)
+        with patch.object(package.build_packages, 'windows_cache_runtime', return_value={}):
+            files = package.installer_files('d3d11', b'new', translator=translator)
+        hashes = json.loads(files['BUILD-INFO.json'])['sha256']
+        for name, data in files.items():
+            if name.endswith(('.hlsl', '.hlsli')):
+                self.assertEqual(hashes[name], sha(data))
+                path = self.pkg_root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(data)
+
+        # Resolve includes only from the installer, even when the checkout has more shaders.
+        app = self.pkg_root / 'app'
+        with patch.multiple(fp, SRC=app / 'src', SHADERS=app / 'shaders'):
+            d3d11_cache_compiler.prepare_headers(self.base)
+        self.assertNotIn(b'../../shaders/', (self.base / 'd3d11_spell_fog.hlsl').read_bytes())
 
     def test_d3d11_rebuild_is_atomic_verified_and_idempotent(self):
         x64, inst, payload = self.prepare_backend('d3d11')
