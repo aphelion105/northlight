@@ -82,6 +82,15 @@ static Vec3 reflectance(Vec3 a) {return {clamp01(a.x),clamp01(a.y),clamp01(a.z)}
 static Vec3 nonnegative(Vec3 a) {return {std::max(0.f,a.x),std::max(0.f,a.y),std::max(0.f,a.z)};}
 
 namespace {
+struct LittleWord {
+    uint8_t bytes[4];
+    uint32_t value()const{
+        return uint32_t(bytes[0])|(uint32_t(bytes[1])<<8)|(uint32_t(bytes[2])<<16)|(uint32_t(bytes[3])<<24);
+    }
+    float number()const{
+        const auto bits=value();float v;std::memcpy(&v,&bits,sizeof v);return v;
+    }
+};
 struct Reader {
     FILE* file=nullptr;
     uint64_t remaining=0;
@@ -95,10 +104,9 @@ struct Reader {
         remaining-=n; return true;
     }
     bool u32(uint32_t& v) {
-        uint8_t b[4]; if(!bytes(b,4))return false;
-        v=uint32_t(b[0])|(uint32_t(b[1])<<8)|(uint32_t(b[2])<<16)|(uint32_t(b[3])<<24);return true;
+        LittleWord word;if(!bytes(&word,sizeof word))return false;
+        v=word.value();return true;
     }
-    bool u64(uint64_t& v) {uint32_t a,b;if(!u32(a)||!u32(b))return false;v=uint64_t(a)|(uint64_t(b)<<32);return true;}
     bool f32(float& v) {uint32_t u; if(!u32(u))return false; std::memcpy(&v,&u,4);return std::isfinite(v);}
     bool vec(Vec3& v){return f32(v.x)&&f32(v.y)&&f32(v.z);}
 };
@@ -378,6 +386,20 @@ bool appendInstance(const WorldScene& model,const Instance& instance,Vec3 low,Ve
 
 namespace {
 using InstanceGroups=std::map<std::string,std::vector<Instance>>;
+// FGS3 is packed little endian. Decode from bytes so no native Vec3 or
+// uint64_t alignment, padding or host byte order reaches the file format.
+struct TileRecord {
+    struct Vector {
+        LittleWord x,y,z;
+        Vec3 value()const{return {x.number(),y.number(),z.number()};}
+    };
+    uint8_t hash[32];
+    LittleWord uidLow,uidHigh,category;
+    Vector low,high;
+    LittleWord matrix[9];
+    Vector translation;
+};
+static_assert(sizeof(TileRecord)==116&&std::is_trivially_copyable<TileRecord>::value);
 bool checkRegion(const SceneBuildCheck& current,std::string& error){
     if(!current||current())return true;
     error="World region superseded";return false;
@@ -399,19 +421,34 @@ bool selectInstances(const std::vector<std::string>& files,Vec3 low,Vec3 high,ui
             long length=std::ftell(r.file);
             if(length<12||length>128L*1024L*1024L||std::fseek(r.file,0,SEEK_SET)!=0){error="Invalid FGS3 file size";return false;}
             r.remaining=uint64_t(length);char magic[4];uint32_t version=0,count=0;
-            if(!r.bytes(magic,4)||std::memcmp(magic,"FGS3",4)||!r.u32(version)||version!=3||!r.u32(count)||count>1000000||uint64_t(count)*116!=r.remaining){
+            if(!r.bytes(magic,4)||std::memcmp(magic,"FGS3",4)||!r.u32(version)||version!=3||!r.u32(count)||count>1000000||uint64_t(count)*sizeof(TileRecord)!=r.remaining){
                 error="Invalid FGS3 header/count";return false;
             }
+            std::array<TileRecord,32> records;
             for(uint32_t i=0;i<count;++i){
-                uint8_t hash[32];uint64_t uid;uint32_t category;Instance instance;
-                if(!r.bytes(hash,32)||!r.u64(uid)||!r.u32(category)||category>3||!r.vec(instance.low)||!r.vec(instance.high)){
+                const auto slot=i%records.size();
+                if(!slot){
+                    if(i&&i%4096==0&&!checkRegion(current,error))return false;
+                    const auto n=std::min<size_t>(records.size(),count-i);
+                    if(!r.bytes(records.data(),n*sizeof(TileRecord))){error="Invalid FGS3 instance header";return false;}
+                }
+                const auto& record=records[slot];
+                const auto& hash=record.hash;
+                const auto uid=record.uidLow.value()|(uint64_t(record.uidHigh.value())<<32);
+                const auto category=record.category.value();
+                Instance instance;instance.low=record.low.value();instance.high=record.high.value();
+                if(category>3||!finite(instance.low)||!finite(instance.high)){
                     error="Invalid FGS3 instance header";return false;
                 }
                 instance.uid=uid;instance.category=category;
                 instance.terrain=category==0;
                 instance.wmo=category==2;
-                for(auto& v:instance.matrix)if(!r.f32(v)){error="Invalid FGS3 transform";return false;}
-                if(!r.vec(instance.translation)||instance.low.x>instance.high.x||instance.low.y>instance.high.y||instance.low.z>instance.high.z){error="Invalid FGS3 instance bounds";return false;}
+                for(unsigned j=0;j<9;++j){
+                    instance.matrix[j]=record.matrix[j].number();
+                    if(!std::isfinite(instance.matrix[j])){error="Invalid FGS3 transform";return false;}
+                }
+                instance.translation=record.translation.value();
+                if(!finite(instance.translation)||instance.low.x>instance.high.x||instance.low.y>instance.high.y||instance.low.z>instance.high.z){error="Invalid FGS3 instance bounds";return false;}
                 if(!(categoryMask&(1u<<category))||!boundsOverlap(instance.low,instance.high,low,high))continue;
                 if(instanceFilter&&!instanceFilter(instance.low,instance.high))continue;
                 if(!seen.emplace(category,uid).second)continue;
