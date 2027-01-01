@@ -21,6 +21,7 @@
 #include "probe_gi_state.h"
 #include "temporal_history.h"
 #include "temporal_write_targets.h"
+#include "replay_command.h"
 #include "lamp_kept_faces.h"
 
 struct RecordingState {
@@ -1022,7 +1023,79 @@ bool alternatingSizes(){
     return allocated==6; // Every switch resets acceptance. Neither extent reads its other slot.
 }
 
+static void commandPayloads(){
+    struct Sink {
+        unsigned calls=0;
+        void CmdBindDescriptorSets(VkCommandBuffer,VkPipelineBindPoint point,VkPipelineLayout layout,
+            uint32_t first,uint32_t count,const VkDescriptorSet* sets,uint32_t n,const uint32_t* offsets){
+            assert(point==VK_PIPELINE_BIND_POINT_GRAPHICS&&layout==5&&first==1&&count==2&&sets[1]==19);
+            assert(n==1&&offsets[0]==32);++calls;
+        }
+        void CmdPushConstants(VkCommandBuffer,VkPipelineLayout layout,VkShaderStageFlags stages,
+                              uint32_t off,uint32_t size,const void* bytes){
+            assert(layout==1&&stages==2&&!off&&size==128&&static_cast<const unsigned char*>(bytes)[127]==17);
+            ++calls;
+        }
+        void CmdBindVertexBuffers(VkCommandBuffer,uint32_t first,uint32_t n,const VkBuffer* b,const VkDeviceSize* o){
+            assert(first==3&&n==2&&b[0]==71&&b[1]==72&&o[0]==32&&o[1]==64);++calls;
+        }
+        void (*CmdBindVertexBuffers2)(VkCommandBuffer,uint32_t,uint32_t,const VkBuffer*,const VkDeviceSize*,
+                                      const VkDeviceSize*,const VkDeviceSize*)=nullptr;
+        decltype(CmdBindVertexBuffers2) CmdBindVertexBuffers2EXT=nullptr;
+        void CmdSetScissor(VkCommandBuffer,uint32_t first,uint32_t n,const VkRect2D* sc){
+            assert(n==1&&first==2&&sc->extent.height==42);++calls;
+        }
+        void CmdSetViewport(VkCommandBuffer,uint32_t first,uint32_t n,const VkViewport* vp){
+            assert(n==1&&first==1&&vp->height==-7);++calls;
+        }
+    } sink;
+    using Cmd=nlvk::ReplayCommand<Sink>;
+    std::vector<Cmd> saved;
+    Cmd run;
+    assert(!run);
+    {
+        VkBuffer buffers[]={71,72};
+        VkDeviceSize offsets[]={32,64},sizes[]={101,102},strides[]={11,12};
+        VkDescriptorSet sets[]={18,19};
+        uint32_t dynamic=32;
+        unsigned char constants[128]{};constants[127]=17;
+        assert(Cmd::bindSets(run,VK_PIPELINE_BIND_POINT_GRAPHICS,5,1,2,sets,1,&dynamic));
+        saved.push_back(run);
+        assert(Cmd::pushConstants(run,1,2,0,sizeof constants,constants));
+        saved.push_back(run);
+        assert(!Cmd::pushConstants(run,1,2,0,129,constants));
+        assert(!Cmd::bindVertices(run,0,Cmd::MaxVertices+1,buffers,offsets));
+        assert(Cmd::bindVertices(run,3,2,buffers,offsets));
+        saved.push_back(run);
+        for(unsigned i=0;i<4;++i){
+            assert(Cmd::bindVertices(run,i,2,buffers,offsets,true,i&1?sizes:nullptr,i&2?strides:nullptr));
+            saved.push_back(run);
+        }
+        buffers[0]=offsets[1]=sizes[1]=strides[0]=dynamic=sets[1]=constants[127]=0;
+        saved.emplace_back(Cmd::Viewport{1,{0,0,12,-7,0,1}});
+        saved.emplace_back(Cmd::Scissor{2,{{0,0},{22,42}}});
+        saved.emplace_back([owned=std::vector<int>{7,8}](Sink* s,VkCommandBuffer){assert(owned[1]==8);++s->calls;});
+    }
+    static unsigned extended;
+    const auto submit=+[](VkCommandBuffer,uint32_t first,uint32_t n,const VkBuffer* b,const VkDeviceSize* o,
+                          const VkDeviceSize* sizes,const VkDeviceSize* strides){
+        assert(n==2&&b[0]==71&&o[1]==64);
+        assert((first&1)?sizes&&sizes[1]==102:!sizes);
+        assert((first&2)?strides&&strides[0]==11:!strides);
+        ++extended;
+    };
+    const auto copy=saved;
+    saved.clear();
+    for(unsigned i=0;i<2;++i){
+        sink.CmdBindVertexBuffers2=i?submit:nullptr;
+        sink.CmdBindVertexBuffers2EXT=i?nullptr:submit;
+        for(const auto& item:copy){assert(item);item(&sink,nullptr);}
+    }
+    assert(extended==8&&sink.calls==12);
+}
+
 int main(){
+    commandPayloads();
     World normal;
     auto first=normal.draw(a,1);
     assert(!first.poisoned&&!first.lightWeight&&!first.fogWeight&&first.distancePasses==1);

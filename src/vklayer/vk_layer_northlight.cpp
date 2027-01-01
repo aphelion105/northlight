@@ -98,6 +98,7 @@
 #include "stock_scene_view.h"
 #include <bitset>
 #include "temporal_history.h"
+#include "replay_command.h"
 #include "temporal_write_targets.h"
 #include "AuroraStock_frag.h"
 #include "AuroraScreen_frag.h"
@@ -728,14 +729,6 @@ struct Device {
     std::unordered_map<int,VkPipeline> depthRestorePipelines;
     VkShaderModule maskWaterModule=VK_NULL_HANDLE;
 };
-
-void ReplayRun::operator()(Device* d,VkCommandBuffer c) const {
-    switch(tag){
-    case Tag::Sets:d->CmdBindDescriptorSets(c,sets.point,sets.layout,sets.first,sets.setCount,sets.sets,sets.offsetCount,sets.offsets);break;
-    case Tag::Push:d->CmdPushConstants(c,push.layout,push.stages,push.offset,push.size,push.bytes);break;
-    case Tag::Call:call(d,c);break;
-    }
-}
 
 std::atomic<uint64_t> deviceEpoch{1};  // invalidate worker-thread replay pointers on device teardown
 std::mutex dispatchLock;
@@ -6196,8 +6189,8 @@ bool restartStateReady(Device* dev,VkCommandBuffer cb,const ReplayList& list,boo
         }else if(op.kind==ReplayOp::State){
             if(!op.run)return check.reject("state-command");
             available|=op.restartState;
-            if(op.run.tag==ReplayRun::Tag::Sets){
-                const auto& sets=op.run.sets;
+            if(const auto* values=op.run.sets()){
+                const auto& sets=*values;
                 if(sets.point!=VK_PIPELINE_BIND_POINT_GRAPHICS)continue;
                 const uint32_t compat=compatiblePrefix(sets.layout);
                 if(compat<layout->second.setCount)supplied.sets&=compat?((1u<<compat)-1u):0u;
@@ -6208,8 +6201,8 @@ bool restartStateReady(Device* dev,VkCommandBuffer cb,const ReplayList& list,boo
                     if(!sets.sets[i])return check.reject("null-descriptor");
                     supplied.sets|=1u<<idx;
                 }
-            }else if(op.run.tag==ReplayRun::Tag::Push){
-                const auto& push=op.run.push;
+            }else if(const auto* values=op.run.push()){
+                const auto& push=*values;
                 for(uint32_t j=push.offset/4;j<(push.offset+push.size)/4&&j<std::size(supplied.push);++j){
                     if(push.layout==need.layout)supplied.push[j]|=push.stages;
                     else supplied.push[j]&=~push.stages;
@@ -7868,11 +7861,13 @@ VKAPI_ATTR void VKAPI_CALL CmdSetViewport(VkCommandBuffer cb,uint32_t first,uint
     if(first==0&&n)if(auto* replay=replayOf(cb))replay->aurora.viewport=v[0];
     if(n)NL_RECORD(cb,"VIEWPORT %.0f,%.0f %.0fx%.0f depth=%.2f..%.2f",v[0].x,v[0].y,v[0].width,v[0].height,v[0].minDepth,v[0].maxDepth);
     if(waterSnapshotEnabled&&first==0&&n)if(auto* replay=replayOf(cb))replay->viewport=v[0];
-    replayState(cb,[first,list=std::vector<VkViewport>(v,v+n)](Device* d,VkCommandBuffer c){d->CmdSetViewport(c,first,uint32_t(list.size()),list.data());},!first&&n?restart::Viewport:0);
+    if(n==1)replayState(cb,ReplayRun::Viewport{first,*v},!first?restart::Viewport:0);
+    else replayState(cb,[first,list=std::vector<VkViewport>(v,v+n)](Device* d,VkCommandBuffer c){d->CmdSetViewport(c,first,uint32_t(list.size()),list.data());},!first&&n?restart::Viewport:0);
     deviceOf(cb)->CmdSetViewport(cb,first,n,v);
 }
 VKAPI_ATTR void VKAPI_CALL CmdSetScissor(VkCommandBuffer cb,uint32_t first,uint32_t n,const VkRect2D* r){
-    replayState(cb,[first,list=std::vector<VkRect2D>(r,r+n)](Device* d,VkCommandBuffer c){d->CmdSetScissor(c,first,uint32_t(list.size()),list.data());},!first&&n?restart::Scissor:0);
+    if(n==1)replayState(cb,ReplayRun::Scissor{first,*r},!first?restart::Scissor:0);
+    else replayState(cb,[first,list=std::vector<VkRect2D>(r,r+n)](Device* d,VkCommandBuffer c){d->CmdSetScissor(c,first,uint32_t(list.size()),list.data());},!first&&n?restart::Scissor:0);
     deviceOf(cb)->CmdSetScissor(cb,first,n,r);
 }
 
@@ -7881,7 +7876,9 @@ VKAPI_ATTR void VKAPI_CALL CmdBindVertexBuffers(VkCommandBuffer cb,uint32_t firs
     lightprobe::vertex(cb,first,n,b,o);
     menugeom::vertex(cb,first,n,b,o);
     if(!first&&n){auto& input=splashBinding(cb);input.buffer=b[0];input.offset=o[0];}
-    replayState(cb,[first,bs=std::vector<VkBuffer>(b,b+n),os=std::vector<VkDeviceSize>(o,o+n)](Device* d,VkCommandBuffer c){
+    ReplayRun run;
+    if(ReplayRun::bindVertices(run,first,n,b,o))replayState(cb,std::move(run),restart::vertices(first,n));
+    else replayState(cb,[first,bs=std::vector<VkBuffer>(b,b+n),os=std::vector<VkDeviceSize>(o,o+n)](Device* d,VkCommandBuffer c){
         d->CmdBindVertexBuffers(c,first,uint32_t(bs.size()),bs.data(),os.data());},restart::vertices(first,n));
     deviceOf(cb)->CmdBindVertexBuffers(cb,first,n,b,o);
 }
@@ -7889,7 +7886,9 @@ void replayVertexBuffers2(VkCommandBuffer cb,uint32_t first,uint32_t n,const VkB
     lightprobe::vertex(cb,first,n,b,o);
     menugeom::vertex(cb,first,n,b,o);
     if(!first&&n){auto& input=splashBinding(cb);input.buffer=b[0];input.offset=o[0];}
-    replayState(cb,[first,bs=std::vector<VkBuffer>(b,b+n),os=std::vector<VkDeviceSize>(o,o+n),
+    ReplayRun run;
+    if(ReplayRun::bindVertices(run,first,n,b,o,true,sizes,strides))replayState(cb,std::move(run),restart::vertices(first,n));
+    else replayState(cb,[first,bs=std::vector<VkBuffer>(b,b+n),os=std::vector<VkDeviceSize>(o,o+n),
                     ss=sizes?std::vector<VkDeviceSize>(sizes,sizes+n):std::vector<VkDeviceSize>(),
                     st=strides?std::vector<VkDeviceSize>(strides,strides+n):std::vector<VkDeviceSize>()](Device* d,VkCommandBuffer c){
         // The command buffer was recorded through one of the two names; the device has that one.
