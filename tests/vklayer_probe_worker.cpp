@@ -161,7 +161,8 @@ struct Session {
         CHECK(device.staticScene->drain()&&!device.staticScene->budget().used);
         CHECK(!ProbeQueueDevice::liveObjects&&IndexDevice::empty()&&!ProbeQueueDevice::freedEarly);
     }
-    bool solve(const GI::Request& r){
+    bool solve(const GI::Request& r){return solve(r,worker);}
+    bool solve(const GI::Request& r,probegi::Worker& requester){
         current=&device.probeGi;
         std::atomic<bool> done{false};
         std::thread game([&]{
@@ -173,7 +174,7 @@ struct Session {
                 std::this_thread::sleep_for(std::chrono::microseconds(100));
             }
         });
-        const bool solved=probegi::solve(device.probeGi,worker,r,device.probeGi.stopFlag);
+        const bool solved=probegi::solve(device.probeGi,requester,r,device.probeGi.stopFlag);
         done=true;game.join();
         return solved;
     }
@@ -222,6 +223,34 @@ void loginBackdrop(GI::Request r){
     CHECK(session.solve(r)&&session.complete()&&sameProbes(session.atlas(),textured));
     CHECK(!has("GIRAYINDEX")&&!session.device.staticScene->budget().used);
     CHECK(!session.worker.gpuBatchSerial&&!ProbeQueueDevice::submits);
+}
+
+void equalSceneRevisions(GI::Request r){
+    Session session;
+    auto& scene=*session.device.staticScene;
+    CHECK(session.solve(r)&&session.complete()&&gpuLit(session.atlas())==56);
+    const auto first=scene.acquire();
+    if(!first){CHECK(first);return;}
+
+    // Another worker on the same device starts at revision one with different bounds.
+    probegi::Worker other;
+    other.dev=&session.device;other.cacheRoot="world-cache";
+    auto shifted=r;
+    shifted.geometryCentre.z+=16;
+    CHECK(session.solve(shifted,other)&&session.complete());
+    CHECK(other.geometryRevision==session.worker.geometryRevision);
+    const auto second=scene.acquire();
+    if(!second){CHECK(second);return;}
+    CHECK(second->generation!=first->generation&&second->bounds.low!=first->bounds.low);
+    CHECK(gpuLit(session.atlas())==56);
+
+    // Force fresh probes without replacing the first worker's crop.
+    r.rays*=2;
+    CHECK(session.solve(r)&&session.complete()&&gpuLit(session.atlas())==56);
+    const auto restored=scene.acquire();
+    CHECK(restored&&restored->generation!=second->generation&&restored->bounds.low==first->bounds.low);
+    r.rays*=2;
+    CHECK(session.solve(r)&&session.complete()&&gpuLit(session.atlas())==64);
 }
 
 void gpuFailures(const GI::Request& r){
@@ -369,6 +398,7 @@ int main(){
     // The CPU takes the eight nearest probes, the GPU gets the other 56.
     assert(NorthlightGI::configureProbeLayout({4,4,6}));
     loginBackdrop(r);
+    equalSceneRevisions(r);
     gpuFailures(r);
     assert(NorthlightGI::configureProbeLayout({2,2,4}));
 #endif

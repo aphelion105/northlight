@@ -30,6 +30,7 @@ struct Worker {
     nlvk::ProbeGi::Request geometrySource;
     bool haveGeometry=false;
     uint64_t geometryRevision=0;   // counts the geometries installed, 0 before the first
+    uint64_t gpuSceneGeneration=0; // device-wide identity of the scene prepared for this crop
     uint64_t gpuRefusedRevision=0; // GPU refusal scoped to this geometry revision
     bool gpuFaultLogged=false;     // the device's GPU solves ended for good
     uint64_t gpuBatchSerial=0;     // unique batch id for GPU solve measurements
@@ -65,6 +66,7 @@ bool loadGeometry(Worker& w,const nlvk::ProbeGi::Request& request,std::atomic<bo
             w.preparedRays=0;
             w.relight.reset();w.visibility.reset();
             w.selection={};
+            w.gpuSceneGeneration=0;
             w.geometrySource=request;
             w.haveGeometry=true;
         }
@@ -105,6 +107,7 @@ bool loadGeometry(Worker& w,const nlvk::ProbeGi::Request& request,std::atomic<bo
     // A retry can reuse the new geometry even if preparing its lighting throws.
     // Invalidate the old solve before publishing the replacement crop.
     w.haveGeometry=false;
+    w.gpuSceneGeneration=0;
     w.preparedRays=0;
     w.relight.reset();w.visibility.reset();
     w.geometrySource=request;
@@ -155,9 +158,9 @@ void dispatchGpuBatch(Worker& w,const nlvk::ProbeGi::Request& r,V origin,const s
     if(!groupNeedsGpu)return;
 
     auto& scene=*w.dev->staticScene;
-    auto lease=scene.acquire();
-    const bool havePublished=lease&&lease->complete&&lease->map==r.map&&lease->revision==w.geometryRevision;
-    // When no published scene matches the current revision, solve the nearest group of 8 on the CPU first.
+    auto lease=scene.acquire(w.gpuSceneGeneration);
+    const bool havePublished=bool(lease);
+    // Until this crop's scene is published, solve the nearest group of 8 on the CPU first.
     if(cursor==0&&!havePublished)return;
     if(!w.dev->probeQueue.hasQueue())return;
 
@@ -232,6 +235,7 @@ void dispatchGpuBatch(Worker& w,const nlvk::ProbeGi::Request& r,V origin,const s
             w.gpuRefusedRevision=w.geometryRevision;
             return;
         }
+        w.gpuSceneGeneration=sceneTicket.generation;
         const double totalMb=double(scene.budget().used)/1048576.;
         logf("GIRAYINDEX revision=%llu prepared built=%u reused=%u instances=%u total=%.1f MB in %.1f ms",
              (unsigned long long)w.geometryRevision,sceneTicket.blasBuilds,sceneTicket.blasReuses,sceneTicket.instances,totalMb,prepMs);

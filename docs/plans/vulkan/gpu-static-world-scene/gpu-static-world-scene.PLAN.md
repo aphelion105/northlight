@@ -358,7 +358,7 @@ When a settled decision deviates from or extends this plan, append one line — 
   - *Done when* the image check in `test_vklayer_gpu_lighting` fails before the change and stays within 2 of 255 levels after it, and `test_vklayer_probe_worker` passes with the login backdrop case
   - *Satisfies* AC-4 (part)
   - *Commit* `Match CPU GI surfaces to the Vulkan GPU solver`
-- [ ] **4.6 Look up the GPU scene by its generation** — step 12d
+- [x] **4.6 Look up the GPU scene by its generation** — step 12d
   - *Done when* `test_vklayer_probe_worker` passes with two requesters that have equal revisions
   - *Satisfies* AC-1, AC-3 (part)
   - *Commit* `Select the Vulkan GI scene by generation`
