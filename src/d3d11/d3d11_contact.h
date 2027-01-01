@@ -19,6 +19,7 @@
 #include "Composite.h"
 #include "CompositeNeutral.h"
 #include "effect_registers.h"
+#include "temporal_write_targets.h"
 #include "screen_neutral.h"
 #include "HorizonComposite.h"
 #include "ActorShadow.h"
@@ -214,15 +215,14 @@ struct FogHistory {
                            bool movingBanks,ID3D11PixelShader *witnessShader=nullptr) {
         if (!pass.shader || pass.scene<0 || pass.depth<0 || pass.previousFog<0 || pass.previousDistance<0 ||
             !scene || !*scene || written) return fog;
-        if (!frames[0].fog.srv) {
-            Frame created[2];
-            for (auto &frame:created) {
-                constexpr auto rgba=DXGI_FORMAT_R16G16B16A16_FLOAT,scalar=DXGI_FORMAT_R32_FLOAT;
-                if (!frame.fog.create(dev,w,h,rgba,rgba,{1,0},true) ||
-                    !frame.distance.create(dev,w,h,scalar,scalar,{1,0},true)) return fog;
-            }
-            for (unsigned i=0;i<2;++i) frames[i]=std::move(created[i]);
-        }
+        auto &target=frames[next];
+        using NorthlightTemporalTargets::Plane;
+        if (!NorthlightTemporalTargets::ensure(&target.fog,&target.distance,
+                [](const Texture& t){return t.srv && t.rtv;},
+                [&](Texture& t,Plane p){
+                    const auto fmt=p==Plane::Color?DXGI_FORMAT_R16G16B16A16_FLOAT:DXGI_FORMAT_R32_FLOAT;
+                    return t.create(dev,w,h,fmt,fmt,{1,0},true);
+                },[](Texture& t){t={};})) return fog;
         if (pollWitness(ctx,witness.Get(),pending,changedPixels)) reportedAt=submittedAt;
         float travel=0,turn=0;
         for (unsigned i=0;i<3;++i) {
@@ -238,7 +238,6 @@ struct FogHistory {
         std::memcpy(rows[53],view,sizeof view);
         rows[64][1]=reuse?(movingBanks?.5f:.85f):0.f;
         ctx->UpdateSubresource(constants,0,nullptr,rows,0,0);
-        auto &target=frames[next];
         const auto &prior=frames[next^1];
         ID3D11RenderTargetView *outputs[]={target.fog.rtv.Get(),target.distance.rtv.Get()};
         ctx->OMSetRenderTargets(2,outputs,nullptr);

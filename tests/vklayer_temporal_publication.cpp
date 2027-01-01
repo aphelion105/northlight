@@ -20,6 +20,7 @@
 #include "screen_neutral.h"
 #include "probe_gi_state.h"
 #include "temporal_history.h"
+#include "temporal_write_targets.h"
 #include "lamp_kept_faces.h"
 
 struct RecordingState {
@@ -690,6 +691,42 @@ void framesInFlight(bool stuck){
     w.submit(cb,q2);
 }
 
+void deferredTargets(){
+    World w;
+    const auto first=w.draw(a,1,false);
+    auto& bank=*w.fa.history;
+    assert(!first.poisoned&&first.fog&&w.d.imageCalls==2);
+    assert(!bank.light[0].view&&!bank.light[1].view&&bank.distance[0].view&&!bank.distance[1].view);
+    const auto prior=bank.distance[0].view;
+    w.submit(a);
+    auto second=w.draw(b,2,false);
+    assert(!second.poisoned&&second.fogWeight==.85f&&w.d.imageCalls==4);
+    w.submit(b);
+    // Lighting starts after fog. Keep the existing distance image even
+    // when the first light allocation fails.
+    auto history=w.d.host.temporal.submitted.light;
+    w.d.failImageAt=5;
+    assert(!historyWriteTargets(&w.d,bank,history,bank.light,true));
+    assert(bank.distance[0].view==prior&&!bank.light[0].view&&!w.d.released);
+    const auto lit=w.draw(a,3);
+    assert(!lit.lightWeight&&lit.fogWeight==.85f&&!lit.poisoned&&w.d.imageCalls==6);
+    w.submit(a);
+    const auto next=w.draw(b,4);
+    assert(next.lightWeight==.75f&&next.fogWeight==.85f&&!next.poisoned&&w.d.imageCalls==7);
+    w.submit(b);
+
+    World retry;
+    HostHistoryImages fresh{};
+    fresh.id=1;fresh.w=raw.w;fresh.h=raw.h;
+    nlvk::TemporalHistory::Light state{};
+    retry.d.failImageAt=2;
+    assert(!historyWriteTargets(&retry.d,fresh,state,fresh.light,true));
+    assert(!fresh.light[0].view&&!fresh.distance[0].view&&retry.d.released==1);
+    assert(historyWriteTargets(&retry.d,fresh,state,fresh.light,true));
+    assert(fresh.light[0].view&&fresh.distance[0].view&&!fresh.light[1].view&&!fresh.distance[1].view);
+    hostFreeImage(&retry.d,fresh.light[0]);hostFreeImage(&retry.d,fresh.distance[0]);
+}
+
 void distanceCases(){
     World w;
     w.draw(a,1);
@@ -958,7 +995,7 @@ void replaceIdleBank(){
     assert(!w.d.released&&w.d.host.historyBanks.size()==2);
     w.submit<Batch>(b);
     // The new framebuffer can remain live indefinitely.
-    assert(w.d.released==6&&w.d.host.historyBanks.size()==1);
+    assert(w.d.released==3&&w.d.host.historyBanks.size()==1); // Only the first write to the old extent.
     const auto next=w.draw(b,3);
     assert(next.lightWeight&&next.fogWeight&&!next.poisoned);
     w.submit<Batch>(b);
@@ -982,7 +1019,7 @@ bool alternatingSizes(){
     const auto allocated=w.d.nextView-100;
     assert(w.d.host.historyBanks.size()==2&&!w.d.released);
     std::fprintf(stderr,"History images for two live extents in 200 passes: %llu\n",(unsigned long long)allocated);
-    return allocated==12;
+    return allocated==6; // Every switch resets acceptance. Neither extent reads its other slot.
 }
 
 int main(){
@@ -1010,6 +1047,7 @@ int main(){
     futureSignal();
     framesInFlight(false);
     framesInFlight(true);
+    deferredTargets();
     distanceCases();
     assert(recreatedTargets());
     mirrorPinResets();

@@ -27,23 +27,24 @@ nlvk::TemporalHistory::Snapshot* temporalRecording(Device* dev,VkCommandBuffer c
 }
 
 // A bank has an allocation serial since the driver may recycle view handles.
-bool lightHistorySlots(Device* dev,HostHistoryImages& images,nlvk::TemporalHistory::Light& history){
-    if(!images.light[0].view){
-        std::lock_guard<std::mutex> guard(hostLock);
-        bool made=true;
-        for(auto& image:images.light)made=made&&hostImage(dev,images.w,images.h,VK_FORMAT_R16G16B16A16_SFLOAT,image);
-        for(auto& image:images.distance)made=made&&hostImage(dev,images.w,images.h,VK_FORMAT_R32_SFLOAT,image);
-        if(!made){
-            for(auto& image:images.light)hostFreeImage(dev,image);
-            for(auto& image:images.distance)hostFreeImage(dev,image);
-            logf("LIGHTHISTORY targets unavailable %ux%u",images.w,images.h);return false;
-        }
-    }
+// Reset the write index before looking up an image in a different bank.
+template<class History>
+bool historyWriteTargets(Device* dev,HostHistoryImages& images,History& history,HostTarget* colors,bool distance){
     if(history.bank!=images.id){
         history={};
         history.bank=images.id;
     }
-    return true;
+    auto* color=colors?&colors[history.next]:nullptr;
+    auto* depth=distance?&images.distance[history.next]:nullptr;
+    if((!color||color->view)&&(!depth||depth->view))return true;
+    std::lock_guard<std::mutex> guard(hostLock);
+    using NorthlightTemporalTargets::Plane;
+    return NorthlightTemporalTargets::ensure(color,depth,
+        [](const HostTarget& t){return t.view!=VK_NULL_HANDLE;},
+        [&](HostTarget& t,Plane p){
+            const auto format=p==Plane::Color?VK_FORMAT_R16G16B16A16_SFLOAT:VK_FORMAT_R32_SFLOAT;
+            return hostImage(dev,images.w,images.h,format,t);
+        },[&](HostTarget& t){hostFreeImage(dev,t);});
 }
 
 // Distance, RemovalSmooth and TemporalLight over the lighting buffer drawn this frame; publishes the slot on success and exposes
@@ -54,7 +55,8 @@ bool drawLightHistory(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk
     auto* recording=temporalRecording(dev,cb,frame,state.serial);
     const uint32_t half_w=lighting.raw->w,half_h=lighting.raw->h;
     auto* images=recording?hostHistoryBank(dev,frame,half_w,half_h):nullptr;
-    if(recording&&(!images||!lightHistorySlots(dev,*images,recording->light))){
+    if(recording&&(!images||!historyWriteTargets(dev,*images,recording->light,images->light,true))){
+        if(images)logf("LIGHTHISTORY targets unavailable %ux%u",images->w,images->h);
         frame.skippedHistoryFrame=state.serial;
         recording=nullptr;
     }

@@ -584,6 +584,7 @@ static void testFogHistory(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact 
     ctx->PSSetSamplers(1,1,contact.point.GetAddressOf());
     ctx->PSSetSamplers(9,1,contact.point.GetAddressOf());
     bool comparedFilter=false;
+    unsigned historyFrames=0;
     auto draw=[&](const char *scene,float deviceDepth,bool seed,bool reuse,float red,float alpha,bool asymmetric=false) {
         Pixels values;
         constexpr float priorColumns[]={.4f,.6f,.85f};
@@ -598,6 +599,10 @@ static void testFogHistory(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact 
         const auto &resolved=history.resolve(dev,ctx,contact.fogTemporal,contact.constants.Get(),contact.point.Get(),
                                              contact.linear.Get(),fog,depth.srv.Get(),3,3,rows,scene,false);
         check((&resolved!=&fog)==reuse,"Fog history admission");
+        ++historyFrames;
+        const auto &prior=history.frames[history.next];
+        check(bool(prior.fog.texture)==(historyFrames>1) && bool(prior.distance.texture)==(historyFrames>1),
+              "Allocate each fog history slot on its first write");
         history.endFrame();
         const auto historyPixels=readback(resolved);
         const float r=XMConvertHalfToFloat(historyPixels[4][0]),a=XMConvertHalfToFloat(historyPixels[4][3]);

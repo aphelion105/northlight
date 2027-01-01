@@ -1,6 +1,7 @@
 #pragma once
 #include "gpu_profile.h"
 #include "screen_quad.h"
+#include "temporal_write_targets.h"
 #include "world_compiled_shaders.h"
 #include "world_gi.h"
 #include <cstring>
@@ -44,13 +45,15 @@ public:
         return (!directionalShadows||pixel(kRemovalSmoothShader,removalShader_,"removal smoothing shader"))&&
                pixel(kTemporalLightShader,lightingShader_,"temporal light shader");
     }
-    template<class Image> bool createLightTargets(const Image& image){
-        for(auto& slot:slots_)if(!image(D3DFMT_A16B16G16R16F,slot.light.texture,slot.light.surface))return false;
-        return true;
-    }
-    template<class Pixel,class Image> bool createDistance(const Pixel& pixel,const Image& image){
+    template<class Pixel,class Image> bool createTargets(const Pixel& pixel,const Image& image,bool lighting){
         if(!pixel(kWorldDistanceShader,distanceShader_,"world distance shader"))return false;
-        for(auto& slot:slots_)if(!image(D3DFMT_R32F,slot.distance.texture,slot.distance.surface))return false;
+        // D3D9 binds both slots and can borrow the prior light for local
+        // lighting after resolve. Fog alone needs only the distances.
+        using namespace NorthlightTemporalTargets;
+        for(auto& slot:slots_)if(!ensure(lighting?&slot.light:nullptr,&slot.distance,
+            [](const Target& t){return t.texture&&t.surface;},
+            [&](Target& t,Plane p){return image(p==Plane::Color?D3DFMT_A16B16G16R16F:D3DFMT_R32F,t.texture,t.surface);},
+            [](Target& t){drop(t.surface);drop(t.texture);}))return false;
         return true;
     }
     void permitZeroWeight(bool enabled){

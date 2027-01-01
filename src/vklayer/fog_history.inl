@@ -31,7 +31,10 @@ FogDistance fogDistanceHistory(Device* dev,VkCommandBuffer cb,HostFrame& f,const
         // replace a live lighting image to satisfy an incompatible pass.
         if(history.bank!=images.id||latest.bottom)return {};
     }else{
-        if(!lightHistorySlots(dev,images,history))return {};
+        if(!historyWriteTargets(dev,images,history,nullptr,true)){
+            logf("FOGTEMPORAL distance unavailable %ux%u",images.w,images.h);
+            return {};
+        }
         float rows[65][4]{};
         fogCameraRows(f,state,s,rows);
         HostPass pass;
@@ -46,25 +49,6 @@ FogDistance fogDistanceHistory(Device* dev,VkCommandBuffer cb,HostFrame& f,const
     FogDistance out{&images.distance[1-history.next]};
     if(history.distance[history.next].precedes(state.serial,false))out.previous=&images.distance[history.next];
     return out;
-}
-
-// Makes the two history slots at the volume's size (a new size drops the history). False when they cannot be made.
-bool fogHistorySlots(Device* dev,HostHistoryImages& images,FogHistoryKind kind,nlvk::TemporalHistory::Fog& history){
-    auto& slots=images.fog[unsigned(kind)];
-    if(!slots[0].view){
-        std::lock_guard<std::mutex> guard(hostLock);
-        bool made=true;
-        for(auto& image:slots)made=made&&hostImage(dev,images.w,images.h,VK_FORMAT_R16G16B16A16_SFLOAT,image);
-        if(!made){
-            for(auto& image:slots)hostFreeImage(dev,image);
-            logf("FOGTEMPORAL targets unavailable %ux%u",images.w,images.h);return false;
-        }
-    }
-    if(history.bank!=images.id){
-        history={};
-        history.bank=images.id;
-    }
-    return true;
 }
 
 // Accumulates `volume` (the raw half-resolution fog) and returns the target holding the result, which the blur or the composite
@@ -83,7 +67,10 @@ const HostTarget* drawFogTemporal(Device* dev,VkCommandBuffer cb,HostFrame& f,Fo
     const unsigned budget=gpuBudgetLevel.load(std::memory_order_relaxed);
     const auto distance=fogDistanceHistory(dev,cb,f,state,s,*images,recording->light);
     if(!distance.current){history.valid=false;return nullptr;}
-    if(!fogHistorySlots(dev,*images,kind,history)){history.valid=false;return nullptr;}
+    if(!historyWriteTargets(dev,*images,history,images->fog[unsigned(kind)],false)){
+        logf("FOGTEMPORAL targets unavailable %ux%u",images->w,images->h);
+        history.valid=false;return nullptr;
+    }
     const bool accepted=nlvk::fogHistoryAccepts(history.valid,history.frame,frame,true,!std::strcmp(history.map,state.map),
                                                 history.budget==budget,false,distance.previous!=nullptr);
     if(history.valid&&history.frame+1==frame&&!distance.previous){

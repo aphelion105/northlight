@@ -98,6 +98,7 @@
 #include "stock_scene_view.h"
 #include <bitset>
 #include "temporal_history.h"
+#include "temporal_write_targets.h"
 #include "AuroraStock_frag.h"
 #include "AuroraScreen_frag.h"
 #include "AuroraScreenRepaired_frag.h"
