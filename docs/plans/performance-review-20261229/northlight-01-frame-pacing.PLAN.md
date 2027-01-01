@@ -2,6 +2,10 @@
 
 **2026-12-29 · Review plan 01 of 31** · [Scope, priorities and measurement protocol](northlight-performance-review-20261229.md)
 
+**[1 January 2027](northlight-performance-review-20261229.md#eighth-implementation-pass-on-rendering-and-streaming) · Measured.** Matched Dalaran Present intervals to physical draw counts in separate diagnostic runs. Shader totals reconciled with the device counters.
+
+**Open.** Attribute long frames during travel and camera turns. Measure profiler overhead on each host.
+
 All five paths. Establish which processor or queue delays a completed frame before allocating work to an effect. Track the age of the image and of asynchronously produced data independently.
 
 > Before fixing a suspected defect, reproduce it in a failing test. Measure the baseline before optimizing.

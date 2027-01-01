@@ -2,6 +2,10 @@
 
 **2026-12-29 · Review plan 05 of 31** · [Scope, priorities and measurement protocol](northlight-performance-review-20261229.md)
 
+**[1 January 2027](northlight-performance-review-20261229.md#eighth-implementation-pass-on-rendering-and-streaming) · Measured.** The x86 trace separates the wait for replay to drain from the wake-up and replay costs. Queue depth and query ordering stayed unchanged.
+
+**Open.** Measure input age and tail latency across queue depths.
+
 D3D9 x86 and x64, native drivers and DXVK. Locate latency between the game producer and actual GPU completion. Keep command order, message dispatch and query semantics observable.
 
 > Before fixing a suspected defect, reproduce it in a failing test. Measure the baseline before optimizing.

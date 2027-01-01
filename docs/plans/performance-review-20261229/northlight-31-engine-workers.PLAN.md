@@ -2,6 +2,10 @@
 
 **2026-12-29 · Review plan 31 of 31** · [Scope, priorities and measurement protocol](northlight-performance-review-20261229.md)
 
+**[1 January 2027](northlight-performance-review-20261229.md#eighth-implementation-pass-on-rendering-and-streaming) · Unchanged.** The accelerated x86 path is the Dalaran test configuration. The native worker schedule was held fixed.
+
+**Open.** Measure native callback imbalance independently of renderer replay.
+
 Original x86 Windows client, supported accelerated mode only. Separate client animation and model work from D3D9 command replay. Preserve the standard path and explicit diagnostic overrides.
 
 > Before fixing a suspected defect, reproduce it in a failing test. Measure the baseline before optimizing.

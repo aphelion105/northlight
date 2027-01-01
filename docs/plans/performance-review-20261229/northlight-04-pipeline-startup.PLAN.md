@@ -2,6 +2,10 @@
 
 **2026-12-29 · Review plan 04 of 31** · [Scope, priorities and measurement protocol](northlight-performance-review-20261229.md)
 
+**[1 January 2027](northlight-performance-review-20261229.md#eighth-implementation-pass-on-rendering-and-streaming) · Implemented.** The backends check the warm-up budget between driver calls. D3D9 also reuses immutable shaders created on demand.
+
+**Open.** Measure cold driver specialisation, first visible use and cache writes. A single driver call can still exceed the budget.
+
 Startup and first-use work on all renderers. Distinguish shader compilation at build time, runtime object creation, specialization against client state and first successful draw.
 
 > Before fixing a suspected defect, reproduce it in a failing test. Measure the baseline before optimizing.

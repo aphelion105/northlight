@@ -2,6 +2,10 @@
 
 **2026-12-29 · Review plan 23 of 31** · [Scope, priorities and measurement protocol](northlight-performance-review-20261229.md)
 
+**[1 January 2027](northlight-performance-review-20261229.md#eighth-implementation-pass-on-rendering-and-streaming) · Implemented.** The shared canopy matcher rejects incompatible mip layouts early and still verifies matching pixels. Vulkan reuses the upload identity.
+
+**Open.** Check foliage and weather transitions on each supported draw path.
+
 Canopy and crown lighting, grass, terrain rain sheen, snow and ice response, plus directional and lamp highlights on solid receivers. Keep supported player paths separate from stock Vulkan preview variants.
 
 > Before fixing a suspected defect, reproduce it in a failing test. Measure the baseline before optimizing.

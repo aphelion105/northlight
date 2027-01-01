@@ -2,6 +2,10 @@
 
 **2026-12-29 · Review plan 11 of 31** · [Scope, priorities and measurement protocol](northlight-performance-review-20261229.md)
 
+**[1 January 2027](northlight-performance-review-20261229.md#eighth-implementation-pass-on-rendering-and-streaming) · Implemented.** D3D9 and Vulkan share neutral lighting values. Vulkan reuses confirmed clears on the same owner and retries incomplete work.
+
+**Open.** Compare baked receiver lighting and repeated resolve costs on each host.
+
 World-space receiver reconstruction, room lighting, native contribution removal and temporal accumulation. The GI solver belongs to [Probe GI, acceleration structures and atlas updates](northlight-10-probe-gi.PLAN.md). This plan starts when the lighting inputs reach the screen.
 
 > Before fixing a suspected defect, reproduce it in a failing test. Measure the baseline before optimizing.

@@ -2,6 +2,10 @@
 
 **2026-12-29 · Review plan 29 of 31** · [Scope, priorities and measurement protocol](northlight-performance-review-20261229.md)
 
+**[1 January 2027](northlight-performance-review-20261229.md#eighth-implementation-pass-on-rendering-and-streaming) · Implemented.** The Windows installer wakes when a cache worker closes its output. The POSIX scheduler retains its existing process accounting.
+
+**Open.** Measure complete archive throughput and the slowest jobs under memory limits.
+
 Offline installer and data generation. Time from selected client archives to usable, verified runtime inputs. Keep these wall-clock measurements separate from shader compilation and in-game streaming.
 
 > Before fixing a suspected defect, reproduce it in a failing test. Measure the baseline before optimizing.

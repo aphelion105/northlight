@@ -2,6 +2,10 @@
 
 **2026-12-29 · Review plan 20 of 31** · [Scope, priorities and measurement protocol](northlight-performance-review-20261229.md)
 
+**[1 January 2027](northlight-performance-review-20261229.md#eighth-implementation-pass-on-rendering-and-streaming) · Partial.** D3D9 reuses known sampler identities during spell feedback checks. Unobserved stages still query the device.
+
+**Open.** Measure split cost and fallback duration with overlapping spells.
+
 Transparent spell and particle rendering, fog evaluation, names, nameplates and quest markers. Preserve ordering, additive versus alpha blending and the world-to-interface boundary.
 
 > Before fixing a suspected defect, reproduce it in a failing test. Measure the baseline before optimizing.

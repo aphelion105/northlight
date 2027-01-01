@@ -2,6 +2,10 @@
 
 **2026-12-29 · Review plan 19 of 31** · [Scope, priorities and measurement protocol](northlight-performance-review-20261229.md)
 
+**[1 January 2027](northlight-performance-review-20261229.md#eighth-implementation-pass-on-rendering-and-streaming) · Implemented.** Vulkan reuses a completed terrain field on the same owner. Fog-only history can allocate independently of light history.
+
+**Open.** Measure volume integration and temporal stability in motion.
+
 Imported and regional atmosphere, terrain fields, volumetric scattering, sun and moon shafts, low banks, lamp fog and haze handoff. Preserve optical depth, transparent coverage and underwater boundaries.
 
 > Before fixing a suspected defect, reproduce it in a failing test. Measure the baseline before optimizing.

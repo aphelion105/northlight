@@ -2,6 +2,10 @@
 
 **2026-12-29 · Review plan 22 of 31** · [Scope, priorities and measurement protocol](northlight-performance-review-20261229.md)
 
+**[1 January 2027](northlight-performance-review-20261229.md#eighth-implementation-pass-on-rendering-and-streaming) · Implemented.** Both D3D9 targets skip exhausted displacement searches when no local skin is valid and avoid redundant scissor writes during material capture.
+
+**Open.** Quantify successful synchronous transfers and the reuse crossover.
+
 Terrain, WMO walls, grass and M2 relief. Separate texture identity and map generation from geometry subdivision, material capture and shader sampling. Stock Vulkan preview coverage differs from the other routes.
 
 > Before fixing a suspected defect, reproduce it in a failing test. Measure the baseline before optimizing.

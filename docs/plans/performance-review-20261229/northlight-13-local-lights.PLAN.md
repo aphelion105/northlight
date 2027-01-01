@@ -2,6 +2,10 @@
 
 **2026-12-29 · Review plan 13 of 31** · [Scope, priorities and measurement protocol](northlight-performance-review-20261229.md)
 
+**[1 January 2027](northlight-performance-review-20261229.md#eighth-implementation-pass-on-rendering-and-streaming) · Unchanged.** Quality keeps equipment lighting with optional shadows. This pass leaves LocalLightLimit and emitter ranking to the separate selection work.
+
+**Open.** Measure overlapping lights, off-screen influence, missing emitters and window transitions.
+
 Static catalogue emitters, windows at night, held and equipment lights, particles, local glints and shared fog inputs. Track identity before ranking, batching or shadow selection.
 
 > Before fixing a suspected defect, reproduce it in a failing test. Measure the baseline before optimizing.

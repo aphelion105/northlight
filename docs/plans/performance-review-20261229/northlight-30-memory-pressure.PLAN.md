@@ -2,6 +2,10 @@
 
 **2026-12-29 · Review plan 30 of 31** · [Scope, priorities and measurement protocol](northlight-performance-review-20261229.md)
 
+**[1 January 2027](northlight-performance-review-20261229.md#eighth-implementation-pass-on-rendering-and-streaming) · Implemented.** Shared scene assembly counts appended storage once and verifies candidate texture matches byte for byte. D3D9 avoids a redundant pass over pressure-loaded textures.
+
+**Open.** Measure x86 rebuild stalls and allocation peaks under sustained pressure.
+
 D3D9 memory admission and especially the 32-bit client. Keep virtual address space, committed CPU storage, GPU allocation and active versus retired ownership separate. Vulkan image lifetime belongs to [Render targets, temporal history and GPU lifetime](northlight-03-resource-history.PLAN.md).
 
 > Before fixing a suspected defect, reproduce it in a failing test. Measure the baseline before optimizing.

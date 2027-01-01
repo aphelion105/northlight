@@ -2,6 +2,10 @@
 
 **2026-12-29 · Review plan 21 of 31** · [Scope, priorities and measurement protocol](northlight-performance-review-20261229.md)
 
+**[1 January 2027](northlight-performance-review-20261229.md#eighth-implementation-pass-on-rendering-and-streaming) · Implemented.** Shared lens simulation skips idle motion and preserves contact order. Smaller batches use indexed, instanced or packed geometry on each backend.
+
+**Open.** Measure shelter transitions and lens overdraw in motion.
+
 Rain, snow, sand, droplets, rivulets, frost, wind and camera motion. Separate weather detection and roof exposure from simulation and display. Menu-specific scene ownership is covered in [Character selection, backdrop lighting and weather](northlight-27-menu-scenes.PLAN.md).
 
 > Before fixing a suspected defect, reproduce it in a failing test. Measure the baseline before optimizing.

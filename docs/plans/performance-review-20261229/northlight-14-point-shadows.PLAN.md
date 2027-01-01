@@ -2,6 +2,10 @@
 
 **2026-12-29 · Review plan 14 of 31** · [Scope, priorities and measurement protocol](northlight-performance-review-20261229.md)
 
+**[1 January 2027](northlight-performance-review-20261229.md#eighth-implementation-pass-on-rendering-and-streaming) · Unchanged.** The baseline includes the previous held-light culling and batching work. The new directional tests keep the point atlas as a control.
+
+**Open.** Measure shadow age and time to the first correct cube during camera turns.
+
 Point and held-light shadow caches. Separate static scenery, dynamic actor merges and receiver subtraction from ordinary local lighting. Count freshness per cube face.
 
 > Before fixing a suspected defect, reproduce it in a failing test. Measure the baseline before optimizing.
