@@ -68,6 +68,7 @@ import argparse
 import hashlib
 import json
 import os
+import queue
 import re
 import shutil
 import struct
@@ -704,7 +705,7 @@ class Step:
     """One builder process: its output lines become progress events, its log goes to <staging>/logs. The parts of
     one map (part '2/4') share one progress count: tile events and percentages are the map's, not the part's."""
 
-    def __init__(self, name, args, log, map_name=None, part=None):
+    def __init__(self, name, args, log, map_name=None, part=None, *, completed=None):
         self.name, self.map, self.log, self.part = name, map_name, log, part
         self.started = time.time()
         self.progress = progress.setdefault(map_name or name, {'done': 0, 'total': 0, 'shown': 0, 'parts': {},
@@ -712,9 +713,20 @@ class Step:
         self.done = self.total = 0
         self.proc = subprocess.Popen([sys.executable, '-I', '-B', '-X', 'utf8', *map(str, args)], stdout=subprocess.PIPE,
                                      stderr=subprocess.STDOUT, encoding='utf-8', errors='replace', bufsize=1)
-        self.thread = threading.Thread(target=self.pump, daemon=True)
+        self.thread = threading.Thread(target=self.collect, args=(completed,), daemon=True)
         self.thread.start()
         self.peak_rss = None
+
+    def collect(self, completed):
+        # Drain the pipe before waiting. On POSIX only the scheduler may reap
+        # the child, since wait4 also supplies its peak memory usage.
+        try:
+            with self.proc.stdout:
+                self.pump()
+        finally:
+            if completed is not None:
+                self.proc.wait()
+                completed.put(self.proc.pid)
 
     def pump(self):
         with open(self.log, 'a', encoding='utf-8') as log:
@@ -778,6 +790,7 @@ def run_parallel(specs, jobs, budget=float('inf')):
     """specs: [(name, args, log, map, memory bytes[, part])], largest first; at most `jobs` processes at once and,
     past the first, only as many as fit into `budget` bytes. Returns the finished Steps."""
     pending, running, finished = list(specs), {}, []
+    completed = None if hasattr(os, 'wait4') else queue.SimpleQueue()
     progress.clear()
     while pending or running:
         while (i := admit([s[4] for s in pending], sum(s.memory for s in running.values()), len(running),
@@ -789,23 +802,31 @@ def run_parallel(specs, jobs, budget=float('inf')):
                 emit(event='low_memory', step=name, **where, needs_gb=round(memory / (1 << 30), 1),
                      available_gb=round(budget / (1 << 30), 1))
             emit(event='start', step=name, **where)
-            step = Step(name, args, log, map_name, part)
+            step = Step(name, args, log, map_name, part, completed=completed)
             step.memory = memory
             running[step.proc.pid] = step
-        if hasattr(os, 'wait4'):
+        if completed is None:
             pid, status, usage = os.wait4(-1, 0)   # our only children are these steps
             step = running.pop(pid, None)
             if step is None:
                 continue
             step.finish(status, usage)
+            done = [step]
         else:
-            while not (done := [s for s in running.values() if s.proc.poll() is not None]):
-                time.sleep(0.5)
-            step = running.pop(done[0].proc.pid)
-            step.finish()
-        emit(event='end', step=step.name, map=step.map, **({'part': step.part} if step.part else {}),
-             exit=step.proc.returncode, seconds=step.seconds, peak_rss_mb=step.record()['peak_rss_mb'])
-        finished.append(step)
+            # A bounded wait keeps Ctrl+C responsive on Windows. Release all
+            # completed reservations before admitting the next large job.
+            try:
+                done = [running.pop(completed.get(timeout=0.5))]
+            except queue.Empty:
+                continue
+            while not completed.empty():
+                done.append(running.pop(completed.get_nowait()))
+            for step in done:
+                step.finish()
+        for step in done:
+            emit(event='end', step=step.name, map=step.map, **({'part': step.part} if step.part else {}),
+                 exit=step.proc.returncode, seconds=step.seconds, peak_rss_mb=step.record()['peak_rss_mb'])
+            finished.append(step)
     return finished
 
 
