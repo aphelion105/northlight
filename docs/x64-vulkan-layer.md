@@ -832,7 +832,29 @@ The 90th percentile lighting times are descriptive. The changes were
 measured together, so these runs cannot separate their contributions.
 
 Ray queries remain opt-in. Median frame time was 0.112 ms slower than CPU
-mode. Walks and AMD hardware still need evaluation.
+mode. AMD hardware still needs evaluation.
+
+#### Timed walks
+
+Time the solver thread spends preparing each geometry update, without GPU execution, on three
+matched two-minute walks per build from Ratchet. "Previous" is the first-hit implementation
+(`00214e24`), "current" is `ae51d3cf`. Every walk had 25 updates. Times are in ms:
+
+| Walk | Previous, median | Previous, 90th percentile | Current, median | Current, 90th percentile |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 16.90 | 19.90 | 11.23 | 16.91 |
+| 2 | 17.70 | 21.40 | 10.72 | 16.38 |
+| 3 | 17.90 | 20.70 | 10.59 | 16.10 |
+| All | 17.50 | 21.40 | 10.74 | 17.15 |
+
+The current build passes: its median preparation time is 39% lower. Its slowest update took
+32.2 ms against 31.2 ms. The previous build does not log the time it takes to record its build
+commands, so the comparison slightly favours it. No walk fell back to the CPU.
+
+Setup: RTX 3080, driver 621.01, 1920x1080, no MSAA, `Effects=1`, `Diagnostics=1`, ray queries
+forced on, visible desktop, builds alternating. Validation was off for timing. Layer DLL SHA-256
+prefixes: previous `4b016e8966fd`, current `34b59009138c`. These walks measure preparation time
+only. They do not compare image quality or frame times.
 
 #### Historical first-hit comparison
 

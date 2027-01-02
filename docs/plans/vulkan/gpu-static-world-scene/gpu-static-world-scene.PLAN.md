@@ -404,7 +404,7 @@ When a settled decision deviates from or extends this plan, append one line — 
   - *Done when* `python scripts/check_layout.py`, both AC-5 searches and the strict `vklayer` suite pass and `docs/x64-vulkan-layer.md` has all three teleport comparisons
   - *Satisfies* AC-1, AC-5, AC-6, AC-8 (teleport part)
   - *Commit* `Record Vulkan GPU GI teleport results`
-- [ ] **6.3 Run the walk benchmark** — step 14 (trial walk, at least three matched pairs and their results)
+- [x] **6.3 Run the walk benchmark** — step 14 (trial walk, at least three matched pairs and their results)
   - *Done when* `docs/x64-vulkan-layer.md` has the walk results; manual criteria stay unticked and are reported as pending
   - *Satisfies* AC-8 (walking part)
   - *Commit* `Record Vulkan GPU GI walking results`
