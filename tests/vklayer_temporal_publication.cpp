@@ -77,7 +77,7 @@ std::mutex hostLock;
 uint64_t clockMs=100;
 #define GetTickCount64 fixtureTickCount
 uint64_t fixtureTickCount(){return clockMs;}
-uint32_t effect_copy_frag_spv[1]{};
+uint32_t effect_copy_frag_spv[1]{},world_normals_frag_spv[1]{};
 struct HostKey {
     uint32_t w=64,h=48;
     VkCommandBuffer owner{};
@@ -105,7 +105,8 @@ struct HostPass {
     struct {int colorWriteMask;} blend{};
     HostTexture textures[16]{};
 };
-HostTarget raw{0,0,2,32,24},zero{0,0,3,1,1},volume{0,0,4,32,24};
+HostTarget raw{0,0,2,32,24},zero{0,0,3,1,1},volume{0,0,4,32,24},actorNormals{0,0,5,64,48};
+struct StaticSunFrame {const HostTarget *normals=nullptr,*modelNormals=nullptr;bool normalsDrawn=false;};
 struct WorldLightingFrame {
     const HostTarget *raw=&::raw,*zero=&::zero,*baseline=&::raw,*normals=&::raw,*bottom=nullptr;
     const HostTarget *light=nullptr,*distance=nullptr,*ambient=nullptr;
@@ -121,6 +122,8 @@ struct Record {
     VkImageView atlas=0,readHistory=0,prefixInput=0;
     float lightWeight=0,fogWeight=0,previousView=0;
     VkImageView light=0,depth=0,fog=0;
+    bool modelNormals=false;
+    VkImageView normalDepth=0,normalModel=0;
 };
 struct ComputeDriver {
     VkPipelineCache northlightPipelineCache{};
@@ -277,6 +280,9 @@ bool hostDraw(Device* d,VkCommandBuffer cb,HostFrame&,const HostPass& pass,nlvk:
         r.previousView=pass.rows[53][0];
         r.light=pass.target->view;
         if(pass.more[0]){++r.distancePasses;r.depth=pass.more[0]->view;}
+    }else if(!std::strcmp(pass.name,"world normals")){
+        r.modelNormals=pass.rows[79][0]>.5f;
+        r.normalDepth=pass.textures[1].view;r.normalModel=pass.textures[13].view;
     }else if(!std::strcmp(pass.name,"fog temporal")){
         r.fogWeight=pass.rows[64][1];
         r.fog=pass.target->view;
@@ -289,6 +295,7 @@ bool hostDraw(Device* d,VkCommandBuffer cb,HostFrame&,const HostPass& pass,nlvk:
 }
 #include "light_history.inl"
 #include "fog_history.inl"
+#include "lighting_normals.inc"
 
 const auto a=reinterpret_cast<VkCommandBuffer>(uintptr_t(16)),b=reinterpret_cast<VkCommandBuffer>(uintptr_t(32));
 const auto q1=reinterpret_cast<VkQueue>(uintptr_t(3)),q2=reinterpret_cast<VkQueue>(uintptr_t(4));
@@ -728,6 +735,23 @@ void deferredTargets(){
     hostFreeImage(&retry.d,fresh.light[0]);hostFreeImage(&retry.d,fresh.distance[0]);
 }
 
+void waterNormals(){
+    World w;
+    w.resize(w.fa);
+    StaticSunFrame sun;
+    sun.modelNormals=&actorNormals;
+    WorldLightingFrame lighting;
+    for(const auto* bottom:{static_cast<const HostTarget*>(nullptr),static_cast<const HostTarget*>(&volume)}){
+        lighting.bottom=bottom;
+        assert(worldLightingNormals(&w.d,a,w.fa,w.state,w.settings,sun,lighting));
+        const auto& drawn=w.d.records[a];
+        assert(drawn.normalDepth==lighting.receiverDepth(w.fa).view);
+        assert(drawn.modelNormals&&drawn.normalModel==actorNormals.view);
+    }
+    sun.modelNormals=nullptr;
+    assert(worldLightingNormals(&w.d,a,w.fa,w.state,w.settings,sun,lighting)&&!w.d.records[a].modelNormals);
+}
+
 void distanceCases(){
     World w;
     w.draw(a,1);
@@ -745,10 +769,10 @@ void distanceCases(){
     assert(!back.lightWeight&&back.fogWeight==.85f&&back.distancePasses==1&&!back.poisoned);
     w.submit(a);
     const auto wet=w.draw(b,4,true,true,true);
-    assert(!wet.lightWeight&&!wet.fog&&!wet.poisoned);
+    assert(wet.lightWeight==.75f&&!wet.fog&&!wet.poisoned);
     w.submit(b);
     const auto dry=w.draw(a,5);
-    assert(!dry.lightWeight&&!dry.fogWeight&&!dry.poisoned);
+    assert(dry.lightWeight==.75f&&!dry.fogWeight&&!dry.poisoned);
     w.submit(a);
     ++raw.w;++volume.w;
     w.resize(w.fb);
@@ -1121,6 +1145,7 @@ int main(){
     framesInFlight(false);
     framesInFlight(true);
     deferredTargets();
+    waterNormals();
     distanceCases();
     assert(recreatedTargets());
     mirrorPinResets();

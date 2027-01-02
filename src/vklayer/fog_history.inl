@@ -47,7 +47,7 @@ FogDistance fogDistanceHistory(Device* dev,VkCommandBuffer cb,HostFrame& f,const
         history.valid=false;   // a lighting frame after this one starts its own history over
     }
     FogDistance out{&images.distance[1-history.next]};
-    if(history.distance[history.next].precedes(state.serial,false))out.previous=&images.distance[history.next];
+    if(const auto& last=history.distance[history.next];!last.bottom&&last.precedes(state.serial))out.previous=&images.distance[history.next];
     return out;
 }
 

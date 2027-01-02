@@ -69,7 +69,7 @@ bool drawLightHistory(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk
     if(const char* jump=getenv("NORTHLIGHT_TEST_LIGHT_HISTORY_JUMP");jump&&history.produced==3)camera[0]+=float(std::atof(jump));
 #endif
     const unsigned pending=history.next,previous=1-pending;
-    const bool accepted=history.distance[previous].precedes(state.serial,lighting.bottom!=nullptr)&&
+    const bool accepted=history.distance[previous].precedes(state.serial)&&
         history.contactShadows==settings.contactShadows&&
         nlvk::lightHistoryAccepts(history.valid,true,true,!std::strcmp(history.map,state.map),
                                   history.camera,camera,settings.debug);

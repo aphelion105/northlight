@@ -15,6 +15,10 @@ Keep published anchors intact. The 0.4.1 commit history is a one-time snapshot. 
 
 <a name="unreleased"></a>
 
+## Unreleased
+
+- `[F]` Trees no longer flicker when you turn the camera near water. `Vulkan layer`
+
 ## Northlight Plus 0.4.2 pre-release
 
 December 31, 2026 · [Downloads and upgrade steps](release%20notes/release-0.4.2.md) · [Renderer support](effect-parity.md) · [Compare with 0.4.1](https://github.com/aphelion105/northlight/compare/v0.4.1...v0.4.2)

@@ -1951,6 +1951,10 @@ family that gets no class.
   behind, and each frame dropped data whose GPU work was still pending. On one queue, a later
   frame may read it as soon as that work is submitted. Wait for completion only before the CPU
   rewrites it.
+- **Trees flickered while the camera turned near a shore.** Each time water entered or left
+  the view, light history restarted for the whole screen and characters lost their model
+  normals. Keep both: the shaders already reject them per pixel where depth disagrees. Many
+  `LIGHTHISTORY reset` lines in the log point to this kind of flicker.
 - **GPU pass times fell to 0 at high frame rates.** A frame has up to three timed
   recordings and the GPU can be three frames behind, so `TimerSlots` must cover more
   than four frames. `GpuBudgetMs` reads the same times.

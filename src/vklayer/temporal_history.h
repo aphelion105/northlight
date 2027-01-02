@@ -17,7 +17,7 @@ struct TemporalHistory {
     struct Distance {
         uint64_t frame=0;
         bool bottom=false;
-        bool precedes(uint64_t next,bool wet)const{return frame&&frame+1==next&&bottom==wet;}
+        bool precedes(uint64_t next)const{return frame&&frame+1==next;}
     };
     struct Light {
         uint64_t bank=0;

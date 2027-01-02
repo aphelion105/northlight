@@ -74,7 +74,7 @@ const HostTarget* worldLightingNormals(Device* dev,VkCommandBuffer cb,HostFrame&
     NorthlightEffectRegisters::cameraRows({width,height,projection.px,projection.py,projection.nearZ,
                                           projection.farZ,0.f,settings.depthMax},state.inverseView,rows);
     std::copy_n(state.position,3,rows[6]);
-    const HostTarget* model=lighting.bottom?nullptr:sun.modelNormals;
+    const HostTarget* model=sun.modelNormals;
     rows[79][0]=model?1.f:0.f;
     HostPass pass;
     pass.name="world normals";pass.code=world_normals_frag_spv;pass.bytes=sizeof world_normals_frag_spv;

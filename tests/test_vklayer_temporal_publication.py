@@ -52,6 +52,8 @@ subject = '\n'.join([
     section('vk_layer_northlight.cpp', 'VKAPI_ATTR VkResult VKAPI_CALL EndCommandBuffer(VkCommandBuffer cb){',
             'std::string passBegin('),
 ]), encoding='utf-8')
+(out / 'lighting_normals.inc').write_text(
+    section('world_lighting.inl', 'const HostTarget* worldLightingNormals(', '// Draws raw, baseline and prelit.'), encoding='utf-8')
 exe = out / ('temporal-publication' + ('.exe' if sys.platform == 'win32' else ''))
 fp.build_fixture([str(fp.zig()), 'c++', '-std=c++17', '-O0', '-Wall', '-Werror', '-UNDEBUG',
                   '-I', out, '-I', fp.SRC / 'vklayer', '-I', layer.headers(None), *fp.test_include_flags(),
