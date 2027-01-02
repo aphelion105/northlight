@@ -78,7 +78,8 @@ NORTHLIGHT_D3D9_CASES = PROXY_CASES | {'native-d3d9ex', 'native-d3d9ex-hdr'}
 PRESENT_TRACE_CASES = frozenset({'x64-d3d11', 'x64-vklayer', 'native-vulkan', 'native-vulkan-hdr'})
 PRESENT_CASES = NORTHLIGHT_D3D9_CASES | PRESENT_TRACE_CASES
 GAME_SCREENSHOT_CASES = frozenset({'x86-dxvk', 'x86-native', 'x64-dxvk', 'stock-vulkan', 'x64-vklayer', 'native-vulkan'})
-WALK_KEYS = {'forward': 0x57, 'turn-left': 0x41, 'turn-right': 0x44}   # W, A and D in the client's default bindings
+WALK_KEYS = {'forward': 0x57, 'turn-left': 0x41, 'turn-right': 0x44}   # W, A and D, bound in WALK_BINDINGS
+WALK_BINDINGS = b'BINDINGMODE 0\r\nbind W MOVEFORWARD\r\nbind A TURNLEFT\r\nbind D TURNRIGHT\r\n'
 WALK_MOVING_FLAGS = 0x100F   # forward, backward, strafe left, strafe right and falling
 WALK_SETTLE_NS = 1_000_000_000
 WALK_MOVE_GAP_NS = 1_500_000_000   # a moving client reports every half second
@@ -3057,6 +3058,10 @@ def measure(args, scene, output, client, report):
         config_path.parent.mkdir()
         launch_config = live.runtime_client_config(config.encode('utf-8'), endpoint)
         config_path.write_bytes(launch_config)
+        if getattr(args, 'walk_route', None):
+            bindings = config_path.parent / 'Account' / fixture.ACCOUNT.decode('ascii') / 'bindings-cache.wtf'
+            bindings.parent.mkdir(parents=True)
+            bindings.write_bytes(WALK_BINDINGS)
         (output / 'launch-Config.wtf').write_bytes(launch_config)
         (client / live.realmlist_path(args.locale)).write_text(live.realmlist_config(endpoint), encoding='ascii')
 

@@ -290,22 +290,31 @@ def photo_crowd_login():
     def say(text):
         return request(0x095, struct.pack('<II', 1, 0) + text + b'\0')
 
-    def updates(**options):
+    def replies(opcode, requests, **options):
         sock = Mock()
-        sock.makefile.return_value = BytesIO(
-            request(0x1ED, auth) + request(0x03D, struct.pack('<Q', 1)) +
-            say(b'.photo go valgarde') + request(0x0DC) + say(b'.photo go ratchet') + request(0x0DC))
+        sock.makefile.return_value = BytesIO(request(0x1ED, auth) + requests)
         with patch.object(server.secrets, 'token_bytes', side_effect=bytes), \
              patch.object(server, 'cipher', return_value=lambda data: data), patch.object(server.time, 'sleep'):
-            server.world(sock, {'key': key}, server.RATCHET_PAN, photo_mode=True, **options)
+            server.world(sock, {'key': key}, server.RATCHET_PAN, **options)
         packets = [call.args[0] for call in sock.sendall.call_args_list]
-        return [packet[4:] for packet in packets if packet[2:4] == struct.pack('<H', 0x0A9)]
+        return [packet[4:] for packet in packets if packet[2:4] == struct.pack('<H', opcode)]
+
+    def updates(**options):
+        return replies(0x0A9, request(0x03D, struct.pack('<Q', 1)) + say(b'.photo go valgarde') + request(0x0DC) +
+                       say(b'.photo go ratchet') + request(0x0DC), photo_mode=True, **options)
 
     home = server.player_create(server.spawn_for(server.RATCHET_PAN))
     away = server.player_create(server.VALGARDE_SPAWN)
     crowd = server.crowd_packets(server.scene_roster(server.RATCHET_PAN))
     assert updates() == [home, away, home]
     assert updates(photo_crowd=True) == [home, *crowd, away, home, *crowd]
+
+    # The client binds no keys until the server has told it which account data is stored.
+    login = request(0x4FF) + request(0x03D, struct.pack('<Q', 1))
+    with patch.object(server.time, 'time', return_value=1000.5):
+        assert replies(0x209, login, photo_mode=True) == [
+            struct.pack('<IBI', 1000, 1, 0x15) + bytes(12), struct.pack('<IBI', 1000, 1, 0xEA) + bytes(20)]
+        assert replies(0x209, login) == []
 
 
 def clock():

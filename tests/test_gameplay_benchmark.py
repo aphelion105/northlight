@@ -3211,6 +3211,16 @@ class StressRouteTests(unittest.TestCase):
                     self.assertEqual((report['status'], manifest['status']), ('FAIL', 'FAILED'))
                     self.assertIn(missing, manifest['reason'])
 
+    @unittest.skipUnless(sys.platform == 'win32', 'Windows process flags required')
+    def test_walk_client_starts_with_the_movement_keys_bound(self):
+        with TemporaryDirectory(dir=bench.live.fp.output_dir()) as temporary:
+            root = Path(temporary) / 'walk'
+            self.walk_attempt(root)
+            bindings = {path.parent.relative_to(path.parents[2]).as_posix(): path.read_bytes()
+                        for path in root.rglob('bindings-cache.wtf')}
+            self.assertEqual(bindings, {'Account/NORTHLIGHT': b'BINDINGMODE 0\r\nbind W MOVEFORWARD\r\nbind A TURNLEFT\r\n'
+                                                              b'bind D TURNRIGHT\r\n'})
+
     def test_walk_position_reads_between_moves_and_refuses_gaps(self):
         moves = bench.walk_moves([
             'PLAYER_SPAWN map=1 position=(1.0, 2.0, 3.0, 0.5)',

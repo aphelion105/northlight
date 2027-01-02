@@ -451,6 +451,11 @@ def gameplay_message(body):
     return None
 
 
+def account_data_times(mask):
+    """Nothing is stored on the server, so the client uses its own files. It applies no key bindings before this arrives."""
+    return struct.pack('<IBI', int(time.time()), 1, mask) + bytes(4 * mask.bit_count())
+
+
 def character_list(spawn=SPAWN, *, map_id=MAP, zone=ZONE, race=1):
     appearance = bytes([race, 1, 0, 0, 0, 0, 0, 0, 80])
     position = struct.pack('<II3f', zone, map_id, *spawn[:3])
@@ -827,8 +832,12 @@ def world(sock, session, scene, crowd_size=DEFAULT_CROWD_SIZE, return_to_menu=No
             if opcode == 0x037:
                 send(0x03B, character_list(spawn, map_id=map_id, zone=zone, race=menu_race))
                 print('CHAR_LIST', flush=True)
+            elif opcode == 0x4FF and photo_mode:
+                send(0x209, account_data_times(0x15))
             elif opcode == 0x03D and body == struct.pack('<Q', 1) and not in_world:
                 send(0x236, struct.pack('<I4f', map_id, *spawn))
+                if photo_mode:
+                    send(0x209, account_data_times(0xEA))
                 send(0x042, login_clock(world_minute))
                 send(0x12A, bytes(5))  # Initial spell and cooldown counts.
                 send(0x0A9, player_create(spawn, flying=flying))
