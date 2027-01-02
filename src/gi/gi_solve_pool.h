@@ -144,7 +144,7 @@ template<class Cache> struct StaticProbeSolve {
     Probe solve(ProbeGridKey key,Vec3 p,bool* fromGpu=nullptr)const{
         if(fromGpu)*fromGpu=false;
         const uint32_t seed=probeSeed(key);
-        if(completed){
+        if constexpr(std::is_same_v<Cache,ProbeRelightCache>)if(completed){
             if(const auto* ready=completed->find(key,p,rays,seed,light.values().maxDistance)){
                 Probe value;bool cacheHit=false;
                 if(relight.admit(*ready,light,value,&cacheHit)){
@@ -167,6 +167,13 @@ template<class Cache> struct StaticProbeSolve {
 #endif
                         value.localVisibility=visibility.get(bvh,key,p);
                     }
+                    return value;
+                }
+            }
+            if(const auto* preserved=completed->findPreserved(key,p,rays,seed,light.values().maxDistance)){
+                Probe value;
+                if(relight.consumePreserved(*preserved,light,value)){
+                    if(value.valid)value.localVisibility=visibility.get(bvh,key,p);
                     return value;
                 }
             }

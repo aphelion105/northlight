@@ -219,6 +219,18 @@ struct CompletedProbe {
     std::optional<AngularSkyResponse> angular;
 };
 
+struct PreservedProbeHit {
+    unsigned cursor=0;
+    ProbeGridKey key{};
+    Vec3 position{};
+    uint32_t seed=0;
+    unsigned rays=0;
+    float reach=0;
+    ProbeRelightEpochs epochs{};
+    Probe probe{};
+    bool invalidGeometry=false;
+};
+
 // Immutable lookup of pre-solved static probes for one batch, safe to share across SolvePool threads.
 class CompletedProbeBatch {
     struct Hash {
@@ -226,13 +238,21 @@ class CompletedProbeBatch {
     };
     std::vector<CompletedProbe> probes_;
     std::unordered_map<ProbeGridKey,size_t,Hash> index_;
+    std::vector<PreservedProbeHit> preserved_;
+    std::unordered_map<ProbeGridKey,size_t,Hash> preservedIndex_;
     uint64_t batchId_=0,elapsedNs_=0;
 public:
+    static constexpr size_t MaxPreservedBytes=256u*1024u;
     CompletedProbeBatch()=default;
-    explicit CompletedProbeBatch(std::vector<CompletedProbe> probes,uint64_t batchId=0,uint64_t elapsedNs=0)
-        :probes_(std::move(probes)),batchId_(batchId),elapsedNs_(elapsedNs){
+    explicit CompletedProbeBatch(std::vector<CompletedProbe> probes,uint64_t batchId=0,uint64_t elapsedNs=0,
+                                 std::vector<PreservedProbeHit> preserved={})
+        :probes_(std::move(probes)),preserved_(std::move(preserved)),batchId_(batchId),elapsedNs_(elapsedNs){
         index_.reserve(probes_.size());
         for(size_t i=0;i<probes_.size();++i)index_.emplace(probes_[i].key,i);
+        if(!preserved_.empty()){
+            preservedIndex_.reserve(preserved_.size());
+            for(size_t i=0;i<preserved_.size();++i)preservedIndex_.emplace(preserved_[i].key,i);
+        }
     }
     const CompletedProbe* find(ProbeGridKey key,Vec3 position,unsigned rays,uint32_t seed,float reach)const{
         const auto it=index_.find(key);
@@ -242,8 +262,19 @@ public:
            p.position.x!=position.x||p.position.y!=position.y||p.position.z!=position.z)return nullptr;
         return &p;
     }
+    const PreservedProbeHit* findPreserved(ProbeGridKey key,Vec3 position,unsigned rays,uint32_t seed,float reach)const{
+        if(preservedIndex_.empty())return nullptr;
+        const auto it=preservedIndex_.find(key);
+        if(it==preservedIndex_.end())return nullptr;
+        const auto& p=preserved_[it->second];
+        if(!(p.key==key)||p.seed!=seed||p.rays!=rays||p.reach!=reach||
+           p.position.x!=position.x||p.position.y!=position.y||p.position.z!=position.z)return nullptr;
+        return &p;
+    }
     size_t size()const{return probes_.size();}
     bool empty()const{return probes_.empty();}
+    size_t preservedCount()const{return preserved_.size();}
+    size_t preservedBytes()const{return preserved_.capacity()*sizeof(PreservedProbeHit);}
     uint64_t batchId()const{return batchId_;}
     uint64_t elapsedNs()const{return elapsedNs_;}
 };
@@ -386,6 +417,51 @@ public:
         std::lock_guard<std::mutex> lock(mutex_);
         size_t slot=0;
         return checkHitLocked(key,position,rays,seed,reach,slot)==HitKind::None;
+    }
+    size_t slotCount()const{
+        std::lock_guard<std::mutex> lock(mutex_);
+        return ready_?entries_.size():0;
+    }
+    size_t slotFor(ProbeGridKey key)const{
+        std::lock_guard<std::mutex> lock(mutex_);
+        return (!ready_||entries_.empty())?0:slotIndex(key);
+    }
+    // Snapshot a currently cached hit under the lock without changing counters,
+    // so a conflicting batch admission cannot force a redundant CPU trace.
+    bool capturePreserved(ProbeGridKey key,Vec3 position,const PreparedLighting& prepared,unsigned rays,
+                          uint32_t seed,ProbeRelightEpochs expectedEpochs,Probe& out,bool& invalidGeometry)const{
+        if(!prepared.valid()||!rays||!expectedEpochs.valid())return false;
+        std::lock_guard<std::mutex> lock(mutex_);
+        if(!ready_||entries_.empty())return false;
+        if(epoch_!=expectedEpochs.epoch||geometryEpoch_!=expectedEpochs.geometryEpoch||angularStorage_!=expectedEpochs.angular)return false;
+        if(rays_!=rays||shape_.maxDistance!=prepared.values().maxDistance)return false;
+        if(angularStorage_&&angular_.size()!=entries_.size())return false;
+        size_t slot=0;
+        const auto kind=checkHitLocked(key,position,rays,seed,prepared.values().maxDistance,slot);
+        if(kind==HitKind::Valid){
+            out=relightProbe(entries_[slot].response,prepared,angularStorage_?&angular_[slot]:nullptr);
+            invalidGeometry=false;
+            return true;
+        }
+        if(kind==HitKind::InvalidGeometry){
+            out=entries_[slot].response.fixed;
+            invalidGeometry=true;
+            return true;
+        }
+        return false;
+    }
+    // Consume a previously captured hit after validating epochs and configuration.
+    bool consumePreserved(const PreservedProbeHit& preserved,const PreparedLighting& prepared,Probe& out){
+        if(!prepared.valid()||!preserved.rays||!preserved.epochs.valid())return false;
+        if(prepared.values().maxDistance!=preserved.reach)return false;
+        std::lock_guard<std::mutex> lock(mutex_);
+        if(!ready_||entries_.empty())return false;
+        if(epoch_!=preserved.epochs.epoch||geometryEpoch_!=preserved.epochs.geometryEpoch||angularStorage_!=preserved.epochs.angular)return false;
+        if(rays_!=preserved.rays||shape_.maxDistance!=preserved.reach)return false;
+        ++stats_.hits;
+        if(preserved.invalidGeometry)++stats_.invalidHits;
+        out=preserved.probe;
+        return true;
     }
     // Admit a pre-solved static probe response for the captured epochs.
     // Returns false when stale, trimmed, disabled, mismatched or missing required angular data.

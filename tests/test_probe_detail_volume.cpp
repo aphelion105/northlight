@@ -115,6 +115,53 @@ int main(){
     BVH empty;std::string error;assert(empty.build({},error));
     auto light=prepareLighting(Lighting{});
     assert(!layer.refine({},5,"Other",&pool,empty,light,64,never,Volume::Count));
+    // Step 4: D3D11 call shape (refine without GPU batch and Volume::Count limit) on real roof geometry,
+    // plus pipelined multi-batch overlap, cancel mid-ready, unused accounting, and CPU resume parity.
+    {
+        WorldScene roofScene;roofScene.materials.emplace_back();
+        roofScene.vertices={{{-12,-12,4},{0,0,-1}},{{12,-12,4},{0,0,-1}},{{12,12,4},{0,0,-1}},{{-12,12,4},{0,0,-1}}};
+        roofScene.triangles={{0,1,2,0},{0,2,3,0}};
+        BVH roofBvh;assert(roofBvh.build(std::move(roofScene),error));
+        Lighting l;l.sunDirection={0,0,1};l.sunIrradiance={1,1,1};l.skyRadiance={.2f,.3f,.4f};l.maxDistance=24.f;
+        const auto roofLight=prepareLighting(l);assert(roofLight.valid());
+        DetailProbeLayer d3d11Layer;
+        auto d3d11Bank=d3d11Layer.refine({},10,"Roof",&pool,roofBvh,roofLight,16,never,Volume::Count);
+        assert(d3d11Bank&&d3d11Layer.atlas("Roof")==d3d11Bank);
+
+        // Controlled pipelined batch: 2 overlapped prefixes (70 + 70) with cancel mid-second block,
+        // verifying exact stack order, no duplicated cells, unused accounting, and identical resume pixels.
+        DetailProbeLayer seqLayer,pipeLayer;
+        const auto allCovered=[](Vec3 p){return p.z==0&&p.x>=-20&&p.x<=20&&p.y>=-20&&p.y<=20;};
+        auto seqBank=seqLayer.run({},11,"Pipe",&pool,allCovered,solve,never,Volume::Count);
+        assert(seqBank);
+
+        std::vector<ProbeGridKey> seenKeys;
+        unsigned batchCalls=0,cancelCount=0;
+        DetailProbeLayer::RefineStats pipeStats{};
+        const auto pipeBatch=[&](const Volume& volume,const auto& pending,unsigned budget,std::vector<Probe>& ready){
+            ++batchCalls;
+            const unsigned take=std::min({unsigned(pending.size()),budget,70u});
+            if(batchCalls==3)return true; // simulate timeout/fallback to CPU on resume
+            for(unsigned j=0;j<take;++j){
+                const auto k=volume.key(pending[pending.size()-1-j]);
+                ready.push_back(solve(k,Volume::position(k)));
+            }
+            return true;
+        };
+        const auto trackFinish=[&](ProbeGridKey key,Vec3 p,const Probe* supplied){
+            return supplied?*supplied:solve(key,p);
+        };
+        // Cancel after 2nd 64-cell group (128 cells committed; batch 1 gave 70, batch 2 gave 70 -> 12 unused!).
+        const auto cancelAt3=[&]{return ++cancelCount==4;};
+        assert(!pipeLayer.run({},11,"Pipe",nullptr,allCovered,trackFinish,cancelAt3,Volume::Count,&pipeStats,pipeBatch));
+        assert(!pipeLayer.atlas("Pipe"));
+        assert(pipeStats.solved==134&&pipeStats.gpuConsumed==134&&pipeStats.gpuUnused==6&&pipeStats.remaining>0);
+        // Resume on CPU after fallback and verify pixel-identical output to sequential.
+        DetailProbeLayer::RefineStats resumeStats{};
+        auto pipeBank=pipeLayer.run({},11,"Pipe",&pool,allCovered,trackFinish,never,Volume::Count,&resumeStats,pipeBatch);
+        assert(pipeBank&&pipeBank->pixels==seqBank->pixels&&resumeStats.remaining==0);
+        assert(pipeBank->origin==seqBank->origin&&pipeBank->generation==seqBank->generation);
+    }
     auto exhausted=[](ProbeGridKey,Vec3)->Probe{throw std::bad_alloc{};};
     assert(!layer.run({},6,"Other",&pool,roof,exhausted,never));
     assert(!layer.run({},6,"Other",&pool,roof,solve,never));

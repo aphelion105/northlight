@@ -388,6 +388,8 @@ public:
             out.submitWaitNs=ticket_.submitNs>=ticket_.enqueueNs?(ticket_.submitNs-ticket_.enqueueNs):0;
             out.gpuWaitNs=ticket_.submitNs&&fenceNs>=ticket_.submitNs?(fenceNs-ticket_.submitNs):0;
             out.decodeNs=decodeEndNs>=fenceNs?(decodeEndNs-fenceNs):0;
+            recordWait(submitWait_,out.submitWaitNs);
+            recordWait(gpuWait_,out.gpuWaitNs);
             ticket_={};
             if(decoded){
                 out.answers=std::move(answers);
@@ -493,7 +495,36 @@ public:
                 discardedCount_.load(std::memory_order_relaxed)};
     }
 
+    struct WaitStats {
+        uint64_t count=0,sumNs=0,maxNs=0;
+        std::array<uint32_t,6> buckets{}; // <1ms, 1-2ms, 2-5ms, 5-10ms, 10-20ms, >=20ms
+        double avgMs()const{return count?(double(sumNs)/double(count)/1e6):0.0;}
+        double maxMs()const{return double(maxNs)/1e6;}
+    };
+    struct QueueStats {
+        uint32_t fetchedQueues=0,submitted=0,answered=0,discarded=0;
+        WaitStats submitWait{},gpuWait{};
+    };
+    QueueStats queueStats(){
+        QueueStats s{};
+        {std::lock_guard<std::mutex> ql(queueMutex_);s.fetchedQueues=uint32_t(queues_.size());}
+        s.submitted=submittedCount_.load(std::memory_order_relaxed);
+        s.answered=answeredCount_.load(std::memory_order_relaxed);
+        s.discarded=discardedCount_.load(std::memory_order_relaxed);
+        s.submitWait=submitWait_;
+        s.gpuWait=gpuWait_;
+        return s;
+    }
+
 private:
+    static void recordWait(WaitStats& w,uint64_t ns){
+        ++w.count;
+        w.sumNs+=ns;
+        if(ns>w.maxNs)w.maxNs=ns;
+        const uint64_t ms=ns/1000000ull;
+        const size_t b=ms<1?0:ms<2?1:ms<5?2:ms<10?3:ms<20?4:5;
+        ++w.buckets[b];
+    }
     struct Ticket {
         uint64_t deviceGeneration=0;
         std::string map;
@@ -611,6 +642,8 @@ private:
     std::atomic<uint32_t> submittedCount_{0};
     std::atomic<uint32_t> answeredCount_{0};
     std::atomic<uint32_t> discardedCount_{0};
+    WaitStats submitWait_{};
+    WaitStats gpuWait_{};
 };
 
 }

@@ -1343,7 +1343,8 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical,const VkDe
             graphicsCompute=(family[f].queueFlags&VK_QUEUE_COMPUTE_BIT)!=0;
             if(!info->pQueueCreateInfos[i].flags)dev->hdrWsi.family=f;
         }
-        logf("  queue family=%u count=%u timestamp bits=%u",f,info->pQueueCreateInfos[i].queueCount,f<families?family[f].timestampValidBits:0u);
+        logf("  queue family=%u count=%u flags=0x%x timestamp bits=%u",f,info->pQueueCreateInfos[i].queueCount,
+             f<families?family[f].queueFlags:0u,f<families?family[f].timestampValidBits:0u);
     }
     dev->host.temporal.configure(graphicsFamilies,graphicsQueues,timeline);
     const VkDeviceSize spellAlign=std::max<VkDeviceSize>(SpellFogConsumerState::SlotBytes,p.limits.minStorageBufferOffsetAlignment);

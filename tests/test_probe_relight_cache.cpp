@@ -319,6 +319,160 @@ static void checkCompletedProbeBatchAndPool(){
     }
     std::puts("PASS completed probe solves: serial and 4-thread pool, partial fallback and trim during flight");
 }
+
+static void checkAuroraBatchCollision(){
+    using namespace NorthlightGI;
+    const auto savedLayout=probeLayout();
+    assert(configureProbeLayout(probeLayoutFor(24)));
+    struct RestoreLayout { ProbeLayout l; ~RestoreLayout(){configureProbeLayout(l);} } restore{savedLayout};
+    WorldScene s;s.materials.emplace_back();
+    s.vertices={{{-64,-64,0},{0,0,1}},{{64,-64,0},{0,0,1}},{{64,64,0},{0,0,1}},{{-64,64,0},{0,0,1}}};
+    s.triangles={{0,1,2,0},{0,2,3,0}};
+    BVH floor;std::string error;assert(floor.build(std::move(s),error));
+
+    Lighting l;l.sunDirection={0,0,1};l.sunIrradiance={1.2f,1.0f,.8f};l.skyRadiance={.2f,.3f,.4f};l.maxDistance=32.f;
+    auto aurora=std::make_shared<NorthlightAuroraSource::Snapshot>();
+    aurora->complete=true;aurora->revision=1;aurora->selection=2;
+    for(unsigned i=0;i<NorthlightAuroraSource::SectorCount;++i){
+        aurora->radiance[i][0]=.15f;aurora->radiance[i][1]=.45f;aurora->radiance[i][2]=.25f;
+    }
+    l.aurora=aurora;
+    const auto light=prepareLighting(l);assert(light.valid());
+    const unsigned rays=16;
+    const Vec3 origin{0,0,8};
+    const auto fullOrder=probeSolveOrder(origin);
+
+    // Find two distinct keys in fullOrder that collide in the aurora-sized ProbeRelightCache.
+    ProbeRelightCache probeSlots;
+    probeSlots.configure(light,rays);
+    const Vec3 pMiss=probeWindowPosition(origin,fullOrder[0]);
+    ProbeGridKey kMiss;assert(probeGridKey(pMiss,kMiss));
+    unsigned hitIdx=0;
+    ProbeGridKey kHit{};Vec3 pHit{};
+    for(unsigned i=1;i<fullOrder.size();++i){
+        const Vec3 p=probeWindowPosition(origin,fullOrder[i]);
+        ProbeGridKey k;if(!probeGridKey(p,k)||k==kMiss)continue;
+        probeSlots.solve(floor,k,p,light,rays,probeSeed(k));
+        assert(!probeSlots.isMiss(k,p,rays,probeSeed(k),l.maxDistance));
+        probeSlots.solve(floor,kMiss,pMiss,light,rays,probeSeed(kMiss));
+        if(probeSlots.isMiss(k,p,rays,probeSeed(k),l.maxDistance)){
+            hitIdx=fullOrder[i];kHit=k;pHit=p;break;
+        }
+    }
+    assert(hitIdx!=0);
+
+    // Order: kMiss at cursor 0 (admitted from GPU batch), kHit at cursor 1 (already cached hit).
+    std::vector<unsigned> order={fullOrder[0],hitIdx};
+    // CPU reference output.
+    const Probe refMiss=solveProbePrepared(floor,pMiss,light,rays,probeSeed(kMiss));
+    const Probe refHit=solveProbePrepared(floor,pHit,light,rays,probeSeed(kHit));
+
+    // With Step 3 hit preservation, capturing kHit before kMiss admission avoids the extra CPU trace.
+    {
+        ProbeRelightCache relight;ProbeVisibilityCache vis;ProbeCache probes;
+        relight.configure(light,rays);
+        // Pre-populate kHit as a valid relight cache hit.
+        relight.solve(floor,kHit,pHit,light,rays,probeSeed(kHit));
+        assert(!relight.isMiss(kHit,pHit,rays,probeSeed(kHit),l.maxDistance));
+        assert(relight.isMiss(kMiss,pMiss,rays,probeSeed(kMiss),l.maxDistance));
+        assert(relight.slotFor(kMiss)==relight.slotFor(kHit));
+        assert(relight.stats().bytes<=ProbeRelightCache::BudgetBytes);
+
+        const auto epochs=relight.epochs();assert(epochs.valid()&&epochs.angular);
+        CompletedProbe cp{};
+        cp.key=kMiss;cp.position=pMiss;cp.seed=probeSeed(kMiss);cp.rays=rays;cp.reach=l.maxDistance;cp.epochs=epochs;
+        cp.angular.emplace();
+        solveProbeResponse(floor,pMiss,light,rays,cp.seed,cp.response,&*cp.angular);
+
+        // Capture threatened kHit before admitting kMiss.
+        PreservedProbeHit preserved{};
+        preserved.cursor=1;preserved.key=kHit;preserved.position=pHit;preserved.seed=probeSeed(kHit);
+        preserved.rays=rays;preserved.reach=l.maxDistance;preserved.epochs=epochs;
+        assert(relight.capturePreserved(kHit,pHit,light,rays,preserved.seed,epochs,preserved.probe,preserved.invalidGeometry));
+        assert(!preserved.invalidGeometry);
+
+        const CompletedProbeBatch batch({cp},201,100000,{preserved});
+        assert(batch.preservedCount()==1&&batch.preservedBytes()>0&&batch.preservedBytes()<=CompletedProbeBatch::MaxPreservedBytes);
+
+        StaticProbeSolve<ProbeRelightCache> solver{relight,vis,floor,light,rays};
+        solver.completed=&batch;
+        const auto statsBefore=relight.stats();
+        cpuResponseCalls=0;
+        assert(solveProbePass(nullptr,probes,origin,order,solver,[](unsigned){return true;},
+                              [](Vec3){assert(false);},[](bool,bool){}));
+        assert(cpuResponseCalls==0);
+        assert(relight.stats().hits==statsBefore.hits+1&&relight.stats().misses==statsBefore.misses+1);
+        assert(relight.stats().bytes<=ProbeRelightCache::BudgetBytes);
+        Probe gotMiss,gotHit;
+        assert(probes.get(kMiss,gotMiss)&&probes.get(kHit,gotHit));
+        for(unsigned j=0;j<4;++j){
+            const Vec3 dm=gotMiss.sh[j]-refMiss.sh[j],dh=gotHit.sh[j]-refHit.sh[j];
+            assert(dot(dm,dm)<1e-8f&&dot(dh,dh)<1e-8f);
+        }
+
+        // Stale epoch rejects preserved hit and falls back to CPU trace.
+        Probe staleOut{};
+        auto stalePreserved=preserved;stalePreserved.epochs.epoch+=1;
+        assert(!relight.consumePreserved(stalePreserved,light,staleOut));
+        auto wrongAngular=preserved;wrongAngular.epochs.angular=false;
+        assert(!relight.consumePreserved(wrongAngular,light,staleOut));
+        auto wrongRays=preserved;wrongRays.rays=rays+8;
+        assert(!relight.consumePreserved(wrongRays,light,staleOut));
+        auto wrongReach=preserved;wrongReach.reach=l.maxDistance+4.f;
+        assert(!relight.consumePreserved(wrongReach,light,staleOut));
+        // Duplicate key in order does not double-count or fail.
+        std::vector<unsigned> dupOrder={fullOrder[0],hitIdx,hitIdx};
+        ProbeCache dupProbes;
+        cpuResponseCalls=0;
+        assert(solveProbePass(nullptr,dupProbes,origin,dupOrder,solver,[](unsigned){return true;},
+                              [](Vec3){assert(false);},[](bool,bool){}));
+        assert(cpuResponseCalls==0);
+    }
+
+    // Control: non-aurora (no angular storage) has full 4096 slots, so no collision occurs.
+    {
+        auto noAurora=l;noAurora.aurora.reset();
+        const auto plainLight=prepareLighting(noAurora);
+        ProbeRelightCache relight;ProbeVisibilityCache vis;ProbeCache probes;
+        relight.configure(plainLight,rays);
+        relight.solve(floor,kHit,pHit,plainLight,rays,probeSeed(kHit));
+        const auto epochs=relight.epochs();assert(epochs.valid()&&!epochs.angular);
+        CompletedProbe cp{};
+        cp.key=kMiss;cp.position=pMiss;cp.seed=probeSeed(kMiss);cp.rays=rays;cp.reach=noAurora.maxDistance;cp.epochs=epochs;
+        solveProbeResponse(floor,pMiss,plainLight,rays,cp.seed,cp.response,nullptr);
+        const CompletedProbeBatch batch({cp},202,100000);
+        StaticProbeSolve<ProbeRelightCache> solver{relight,vis,floor,plainLight,rays};
+        solver.completed=&batch;
+        const auto statsBefore=relight.stats();
+        cpuResponseCalls=0;
+        assert(solveProbePass(nullptr,probes,origin,order,solver,[](unsigned){return true;},
+                              [](Vec3){assert(false);},[](bool,bool){}));
+        assert(cpuResponseCalls==0);
+        assert(relight.stats().hits==statsBefore.hits+1&&relight.stats().misses==statsBefore.misses+1);
+    }
+
+    // Control: duplicate keys, cancellation, stale epochs, different seed/position/reach/rays.
+    {
+        ProbeRelightCache relight;ProbeVisibilityCache vis;ProbeCache probes;
+        relight.configure(light,rays);
+        relight.solve(floor,kHit,pHit,light,rays,probeSeed(kHit));
+        const auto epochs=relight.epochs();
+        CompletedProbe badEpoch{};
+        badEpoch.key=kMiss;badEpoch.position=pMiss;badEpoch.seed=probeSeed(kMiss);badEpoch.rays=rays;badEpoch.reach=l.maxDistance;
+        badEpoch.epochs={epochs.epoch+1,epochs.geometryEpoch,true,true};badEpoch.angular.emplace();
+        solveProbeResponse(floor,pMiss,light,rays,badEpoch.seed,badEpoch.response,&*badEpoch.angular);
+        Probe out{};
+        assert(!relight.admit(badEpoch,light,out));
+
+        auto badRays=badEpoch;badRays.epochs=epochs;badRays.rays=rays+8;
+        assert(!relight.admit(badRays,light,out));
+        auto badReach=badEpoch;badReach.epochs=epochs;badReach.reach=l.maxDistance+4.f;
+        assert(!relight.admit(badReach,light,out));
+        auto badPos=badEpoch;badPos.epochs=epochs;badPos.position.x+=1.f;
+        assert(!relight.admit(badPos,light,out));
+    }
+    std::puts("PASS aurora batch collision reproduction and controls");
+}
 #endif
 #include "world_dynamic_probes.h"
 #include <cassert>
@@ -592,6 +746,7 @@ int main(){
     }
 #if defined(NORTHLIGHT_WINDOWS_GI_WORKERS)
     checkCompletedProbeBatchAndPool();
+    checkAuroraBatchCollision();
 #endif
     std::puts("PASS relight cache: release frees the slots, plain solves meanwhile, configure allocates again");
 }

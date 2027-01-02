@@ -73,7 +73,8 @@ class DetailProbeLayer {
 public:
     struct RefineStats {
         unsigned checks=0,reused=0,solved=0,remaining=0;
-        double beginMs=0;
+        unsigned gpuConsumed=0,gpuUnused=0;
+        double beginMs=0,visibilityMs=0;
     };
 private:
     using Volume=DetailProbeVolume;
@@ -153,14 +154,22 @@ public:
                 }();
                 building_->write(i,displayed_?displayed_->find(key):nullptr,&probe);
             };
+            const auto workStart=stats?std::chrono::steady_clock::now():std::chrono::steady_clock::time_point{};
             if(pool)pool->run(count,work);
             else for(unsigned j=0;j<count;++j)work(j);
-            if(!ready.empty())next+=count;
+            if(stats)stats->visibilityMs+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-workStart).count();
+            if(!ready.empty()){
+                next+=count;
+                if(stats)stats->gpuConsumed+=count;
+            }
             if(stats)stats->solved+=count;
             pending_.resize(pending_.size()-count);budget-=count;
             if(pending_.empty())displayed_=std::move(building_);
         }
-        if(stats)stats->remaining=unsigned(pending_.size());
+        if(stats){
+            if(next<ready.size())stats->gpuUnused+=unsigned(ready.size()-next);
+            stats->remaining=unsigned(pending_.size());
+        }
         return displayed_;
     }catch(const std::bad_alloc&){
         // This optional window must not stop the regular GI worker on x86.

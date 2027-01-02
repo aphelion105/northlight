@@ -270,9 +270,10 @@ void preparationTimes(GI::Request r){
     CHECK(lines.size()==1&&lines[0].find("GIRAYINDEX revision=1 prepared built=1 reused=0 instances=1 total=")==0);
     CHECK(lines.size()==1&&lines[0].find(" ms capture=12.500 convert=3.250 record=")!=std::string::npos);
     CHECK(!w.captureMs&&!w.convertMs);
-    CHECK(has("GIPREP revision=1 pass=1 ")&&has(" blas=")&&has(" tlas="));
+    CHECK(has("GIPREP revision=1 pass=1 ")&&has(" resolve=")&&has(" scan=")&&has(" load=")&&has(" blas=")&&has(" tlas="));
+    CHECK(has("GIRAYQUEUE pass=1 fetched=")&&has(" submitBuckets=")&&has(" gpuBuckets="));
     CHECK(has("GICACHE request=71 arrival=71 pass=1 angular=0 initialCpu=8 ")&&has(" tailCpu=0 lostHits=0 "));
-    CHECK(has("GIACTOR pass=1 applied=1 ")&&has("GIDETAIL pass=1 checks=4000 "));
+    CHECK(has("GIACTOR pass=1 applied=1 ")&&has("GIDETAIL pass=1 checks=4000 ")&&has(" accepted=")&&has(" timeout=none"));
 
     // More probes on the published scene prepare nothing.
     r.rays*=2;

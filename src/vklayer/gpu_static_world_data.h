@@ -132,11 +132,12 @@ inline bool resolveKey(const NorthlightGI::StaticSelection::Model& model,const S
 }
 
 inline bool packModel(const NorthlightGI::StaticSelection::Model& model,const Sources& sources,
-                      PackedModel& output,std::string& error)try{
+                      PackedModel& output,std::string& error,double* loadMs=nullptr)try{
     using namespace NorthlightGI;
     error.clear();
     PackedModel next{};
     if(!resolveKey(model,sources,next.key)){error="Invalid static model key or conflicting revision";return false;}
+    const auto loadStart=loadMs?std::chrono::steady_clock::now():std::chrono::steady_clock::time_point{};
     WorldScene loaded;
     std::shared_ptr<const WorldScene> shared;
     if(sources.provider){
@@ -144,6 +145,7 @@ inline bool packModel(const NorthlightGI::StaticSelection::Model& model,const So
         if(!error.empty())return false;
     }
     if(!shared&&!loadScene(model.path.c_str(),loaded,error,sources.admit))return false;
+    if(loadMs)*loadMs+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-loadStart).count();
     const auto& scene=shared?*shared:loaded;
     if(scene.sourceIdentity){
         if(next.key.revision&&next.key.revision!=scene.sourceIdentity){error="Static model changed during packing";return false;}

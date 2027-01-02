@@ -176,4 +176,112 @@ int main(){
         }
         std::puts("PASS parallel moving probe groups match serial atlas, replay counters, record bytes and cancellation");
     }
+    // Step 1: sparse chosen candidates, mixed matching/stale records, duplicate keys,
+    // generation changes, 8-candidate cancellation, 128-solve & 512-candidate limits,
+    // dispatch job counting, and D3D11 default-argument call shape.
+    {
+        SolvePool pool(2,{});
+        BVH bvh=build(world(r));Lighting l;l.maxBounces=2;const auto light=prepareLighting(l);
+        // Build a large atlas (>512 probes within actor range) so we hit the 512 candidate ceiling and 128 solve budget.
+        std::vector<ProbeAtlasEntry> denseAtlas;
+        for(int z=0;z<6;++z)for(int y=-5;y<=5;++y)for(int x=-5;x<=5;++x){
+            ProbeGridKey key{x,y,z};Vec3 p{float(x*4),float(y*4),float(z*4+2)};
+            Probe pr=solveProbePrepared(bvh,p,light,16,probeSeed(key));
+            denseAtlas.push_back({key,pr,true});
+        }
+        assert(denseAtlas.size()>DynamicCandidateCeiling);
+
+        WorldScene actorPose0=actors(r,16);
+        WorldScene actorPose1=actorPose0;
+        for(auto& v:actorPose1.vertices)v.position.x+=2.5f;
+        const BVH moving0=build(actorPose0),moving1=build(actorPose1);
+
+        DynamicProbeLayer serial,grouped;
+        serial.reset(&actorPose0);grouped.reset(&actorPose0);
+
+        // Pass 1: D3D11 call shape (default budget & stats), 512 candidates, 128 solves.
+        {
+            auto a=denseAtlas,b=denseAtlas;
+            MovingSolveStats sa,sb;
+            unsigned ra=0,ca=0,rb=0,cb=0;
+            const auto solveS=[&](ProbeGridKey key,Vec3 p,StaticPathRecord* rec){
+                return rec?solveProbeMoving(bvh,p,light,16,probeSeed(key),moving0,*rec,1,&sa)
+                          :solveProbePrepared(bvh,p,light,16,probeSeed(key),&moving0);
+            };
+            MovingProbeGroup jobs(bvh,&moving0,light,16,1,sb,&pool);
+            assert(serial.apply(a,solveS,[]{return false;},ra,ca));
+            assert(grouped.apply(b,std::ref(jobs),[]{return false;},rb,cb)); // D3D11 call shape
+            assert(ra==rb&&ca==cb&&ca==DynamicSolveBudget);
+            assert(jobs.dispatches()>0&&jobs.dispatchedJobs()>=DynamicSolveBudget/2);
+            assert(sa.recorded==sb.recorded&&sa.replayed==sb.replayed&&sa.retraced==sb.retraced);
+            assert(serial.retained()==grouped.retained()&&serial.pathRecords()==grouped.pathRecords()&&serial.pathBytes()==grouped.pathBytes());
+            assert(jobs.dispatches()>0&&jobs.dispatchedJobs()>=jobs.dispatches()*2);
+            for(size_t i=0;i<a.size();++i){
+                assert(a[i].occupied==b[i].occupied&&a[i].key==b[i].key);
+                same(a[i].probe,b[i].probe);assert(a[i].probe.localVisibility==b[i].probe.localVisibility);
+            }
+        }
+        // Pass 2: sparse chosen candidates + mixed matching & stale records (generation 2, pose 1).
+        // Some probes were recorded in generation 1 (now stale), others are new.
+        {
+            serial.observe(&actorPose1);grouped.observe(&actorPose1);
+            auto a=denseAtlas,b=denseAtlas;
+            MovingSolveStats sa,sb;
+            unsigned ra=0,ca=0,rb=0,cb=0;
+            const auto solveS=[&](ProbeGridKey key,Vec3 p,StaticPathRecord* rec){
+                return rec?solveProbeMoving(bvh,p,light,16,probeSeed(key),moving1,*rec,2,&sa)
+                          :solveProbePrepared(bvh,p,light,16,probeSeed(key),&moving1);
+            };
+            MovingProbeGroup jobs(bvh,&moving1,light,16,2,sb,&pool);
+            assert(serial.apply(a,solveS,[]{return false;},ra,ca));
+            assert(grouped.apply(b,std::ref(jobs),[]{return false;},rb,cb));
+            assert(ra==rb&&ca==cb&&ca==DynamicSolveBudget);
+            assert(jobs.dispatches()>0&&jobs.dispatchedJobs()>=DynamicSolveBudget/2);
+            assert(sa.recorded==sb.recorded&&sa.replayed==sb.replayed&&sa.retraced==sb.retraced);
+            assert(serial.retained()==grouped.retained()&&serial.pathRecords()==grouped.pathRecords()&&serial.pathBytes()==grouped.pathBytes());
+            for(size_t i=0;i<a.size();++i){
+                assert(a[i].occupied==b[i].occupied&&a[i].key==b[i].key);
+                same(a[i].probe,b[i].probe);
+            }
+        }
+        // Pass 3: duplicate keys in atlas + cancellation at 8-candidate boundary.
+        {
+            std::vector<ProbeAtlasEntry> dupAtlas(denseAtlas.begin(),denseAtlas.begin()+32);
+            dupAtlas.push_back(dupAtlas[0]); // duplicate key
+            dupAtlas.push_back(dupAtlas[1]); // duplicate key
+            DynamicProbeLayer sDup,gDup;
+            sDup.reset(&actorPose1);gDup.reset(&actorPose1);
+            auto a=dupAtlas,b=dupAtlas;
+            MovingSolveStats sa,sb;
+            unsigned ra=0,ca=0,rb=0,cb=0;
+            const auto solveS=[&](ProbeGridKey key,Vec3 p,StaticPathRecord* rec){
+                return rec?solveProbeMoving(bvh,p,light,16,probeSeed(key),moving1,*rec,3,&sa)
+                          :solveProbePrepared(bvh,p,light,16,probeSeed(key),&moving1);
+            };
+            MovingProbeGroup jobs(bvh,&moving1,light,16,3,sb,&pool);
+            assert(sDup.apply(a,solveS,[]{return false;},ra,ca));
+            assert(gDup.apply(b,std::ref(jobs),[]{return false;},rb,cb));
+            assert(ra==rb&&ca==cb);
+            assert(sa.recorded==sb.recorded&&sa.replayed==sb.replayed&&sa.retraced==sb.retraced);
+            for(size_t i=0;i<a.size();++i){
+                assert(a[i].occupied==b[i].occupied&&a[i].key==b[i].key);
+                same(a[i].probe,b[i].probe);
+            }
+            // Cancel on 2nd 8-candidate boundary (after 8 candidates visited).
+            sDup.observe(&actorPose0);gDup.observe(&actorPose0);
+            auto ac=denseAtlas,bc=denseAtlas;
+            unsigned va=0,vb=0;ra=ca=rb=cb=0;sa={};sb={};
+            MovingProbeGroup jobsCancel(bvh,&moving0,light,16,4,sb,&pool);
+            const auto solveC=[&](ProbeGridKey key,Vec3 p,StaticPathRecord* rec){
+                return rec?solveProbeMoving(bvh,p,light,16,probeSeed(key),moving0,*rec,4,&sa)
+                          :solveProbePrepared(bvh,p,light,16,probeSeed(key),&moving0);
+            };
+            assert(!sDup.apply(ac,solveC,[&]{return ++va==2;},ra,ca));
+            assert(!gDup.apply(bc,std::ref(jobsCancel),[&]{return ++vb==2;},rb,cb));
+            assert(va==vb&&ra==rb&&ca==cb);
+            assert(sa.recorded==sb.recorded&&sa.replayed==sb.replayed&&sa.retraced==sb.retraced);
+            assert(sDup.pathRecords()==gDup.pathRecords()&&sDup.pathBytes()==gDup.pathBytes());
+        }
+        std::puts("PASS Step 1 actor scheduling: 512 ceiling, 128 budget, sparse/stale/duplicate/cancel and D3D11 call shape");
+    }
 }

@@ -38,7 +38,7 @@ struct View {
 struct PrepareTimes {
     using Clock=std::chrono::steady_clock;
     Clock::time_point last{};
-    double placements=0,lookup=0,pack=0,reserve=0,copy=0,bottom=0,instances=0,top=0;
+    double placements=0,lookup=0,resolve=0,scan=0,load=0,pack=0,reserve=0,copy=0,bottom=0,instances=0,top=0;
     void lap(double& ms){
         const auto now=Clock::now();
         ms+=std::chrono::duration<double,std::milli>(now-last).count();

@@ -280,29 +280,40 @@ std::string GpuStaticWorldScene<D>::populate(Generation& gen,const static_world:
     for(size_t i=0;i<r.selection.models.size();++i){
         if(!modelUsed[i])continue;
         if(!resolveKey(r.selection.models[i],r.sources,resolvedKeys[i]))return "Invalid static source revision";
+        if(times)times->lap(times->resolve);
         for(auto& m:cache_)if(m->key==resolvedKeys[i]){slots[i]=m;break;}
+        if(times)times->lap(times->scan);
     }
     for(size_t i=0;i<r.selection.models.size();++i){
         if(!modelUsed[i]||slots[i])continue;
         // Coalesce identical model keys appearing multiple times in the same selection.
         for(auto& m:cache_)if(m->key==resolvedKeys[i]){slots[i]=m;break;}
+        if(times)times->lap(times->scan);
         if(slots[i])continue;
-        if(times)times->lap(times->lookup);
         PackedModel packed{};
         std::string error;
-        if(!packModel(r.selection.models[i],r.sources,packed,error))
+        double loadMs=0;
+        if(!packModel(r.selection.models[i],r.sources,packed,error,times?&loadMs:nullptr))
             return error.empty()?"Static model packing failed":error;
-        if(times)times->lap(times->pack);
+        if(times){
+            double totalPack=0;
+            times->lap(totalPack);
+            times->load+=loadMs;
+            times->pack+=std::max(0.0,totalPack-loadMs);
+        }
         for(auto& m:cache_)if(m->key==packed.key){slots[i]=m;break;}
+        if(times)times->lap(times->scan);
         if(slots[i])continue;
         slots[i]=std::make_shared<Model>();
-        if(times)times->lap(times->lookup);
         if(auto reason=storeModel(*slots[i],packed,times))return reason;
         if(times)times->lap(times->bottom);
         cache_.push_back(slots[i]);
     }
 
-    if(times)times->lap(times->lookup);
+    if(times){
+        times->lap(times->scan);
+        times->lookup=times->resolve+times->scan;
+    }
     // Deduplicate gen.models and build exact placement records.
     for(auto& s:slots){
         if(!s)continue;
