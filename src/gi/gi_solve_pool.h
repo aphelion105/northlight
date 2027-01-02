@@ -25,7 +25,7 @@
 #if defined(NORTHLIGHT_WINDOWS_GI_WORKERS)
 #include "probe_local_visibility.h"
 #endif
-#include "probe_first_hit_measure.h"
+#include "probe_solve_measure.h"
 
 namespace NorthlightGI {
 class SolvePool {
@@ -117,32 +117,68 @@ template<class Cache> struct StaticProbeSolve {
     const PreparedLighting& light;
     unsigned rays;
 #ifdef NORTHLIGHT_PROBE_MEASURE
-    ProbeFirstHitTotals* measure=nullptr;
+    ProbeSolveTotals* solveMeasure=nullptr;
 #endif
-#ifdef NORTHLIGHT_PROBE_FIRST_HITS
-    // Optional. Used only when the batch was made for this request and geometry revision.
-    const ProbeFirstHitBatch* firstHits=nullptr;
-    uint64_t request=0,geometry=0;
-#endif
+    // Optional immutable batch of pre-solved static probes (e.g. GPU) for misses.
+    const CompletedProbeBatch* completed=nullptr;
     Probe operator()(ProbeGridKey key,Vec3 p)const{
 #ifdef NORTHLIGHT_PROBE_MEASURE
-        if(measure){
-            ProbeFirstHitSample sample;sample.timed=measure->timing.load(std::memory_order_relaxed);
-            const ProbeFirstHitScope scope(sample);
+        if(solveMeasure){
+            ProbeSolveSample solveSample;
+            solveSample.timed=solveMeasure->timing.load(std::memory_order_relaxed);
+            const ProbeSolveScope solveScope(solveSample);
             const auto start=probeMeasureNs();
-            auto value=solve(key,p);
-            measure->add(sample,probeMeasureNs()-start);
+            bool fromGpu=false;
+            auto value=solve(key,p,&fromGpu);
+            const auto elapsed=probeMeasureNs()-start;
+            if(!fromGpu){
+                solveMeasure->addCpu(solveSample,elapsed);
+                if(solveMeasure->detailed&&solveSample.traced)
+                    solveMeasure->batch.trace(probeAtlasIndex(key),elapsed);
+            }
             return value;
         }
 #endif
         return solve(key,p);
     }
-    Probe solve(ProbeGridKey key,Vec3 p)const{
-        auto value=relight.solve(bvh,key,p,light,rays,probeSeed(key)
-#ifdef NORTHLIGHT_PROBE_FIRST_HITS
-            ,firstHits?firstHits->find(request,geometry,p,probeSeed(key),rays,light.values().maxDistance):nullptr
+    Probe solve(ProbeGridKey key,Vec3 p,bool* fromGpu=nullptr)const{
+        if(fromGpu)*fromGpu=false;
+        const uint32_t seed=probeSeed(key);
+        if constexpr(std::is_same_v<Cache,ProbeRelightCache>)if(completed){
+            if(const auto* ready=completed->find(key,p,rays,seed,light.values().maxDistance)){
+                Probe value;bool cacheHit=false;
+                if(relight.admit(*ready,light,value,&cacheHit)){
+                    if(!cacheHit){
+                        if(fromGpu)*fromGpu=true;
+#ifdef NORTHLIGHT_PROBE_MEASURE
+                        if(solveMeasure){
+                            solveMeasure->addGpuProbe();
+                            solveMeasure->addGpuBatchOnce(completed->batchId(),completed->elapsedNs());
+                        }
 #endif
-            );
+                    }
+                    if(value.valid){
+#ifdef NORTHLIGHT_PROBE_MEASURE
+                        if(solveMeasure&&solveMeasure->detailed&&!cacheHit){
+                            const auto visStart=probeMeasureNs();
+                            value.localVisibility=visibility.get(bvh,key,p);
+                            solveMeasure->addGpuVis(probeMeasureNs()-visStart);
+                        }else
+#endif
+                        value.localVisibility=visibility.get(bvh,key,p);
+                    }
+                    return value;
+                }
+            }
+            if(const auto* preserved=completed->findPreserved(key,p,rays,seed,light.values().maxDistance)){
+                Probe value;
+                if(relight.consumePreserved(*preserved,light,value)){
+                    if(value.valid)value.localVisibility=visibility.get(bvh,key,p);
+                    return value;
+                }
+            }
+        }
+        auto value=relight.solve(bvh,key,p,light,rays,seed);
         if(value.valid)value.localVisibility=visibility.get(bvh,key,p);
         return value;
     }

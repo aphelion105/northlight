@@ -1,0 +1,1756 @@
+{
+  "schema_version": 1,
+  "frozen_before_held_out": true,
+  "build": {
+    "git_head": "e9f9a9a2643f3db0f683930169910043654bd76c",
+    "rays": 48,
+    "bounces": 3
+  },
+  "hardware": {
+    "device": "NVIDIA GeForce RTX 3080",
+    "vendor_id": 4318,
+    "device_id": 8710,
+    "driver_version": 2604679168,
+    "api_version": 4211045
+  },
+  "lighting": {
+    "world_calibration": {
+      "sun_direction": [
+        0.35,
+        -0.4,
+        0.85
+      ],
+      "sun_irradiance": [
+        3.0,
+        2.8,
+        2.5
+      ],
+      "sky_radiance": [
+        0.3,
+        0.4,
+        0.6
+      ],
+      "secondary_direction": [
+        -0.55,
+        0.6,
+        0.58
+      ],
+      "secondary_irradiance": [
+        0.45,
+        0.5,
+        0.7
+      ],
+      "aurora_revision": 1,
+      "aurora_phase": 0.3,
+      "local_lights": "world_cache/lights within BounceRadius"
+    },
+    "high_contrast_calibration": {
+      "sun_direction": [
+        0.4,
+        -0.3,
+        0.86
+      ],
+      "sun_irradiance": [
+        2.8,
+        2.6,
+        2.4
+      ],
+      "sky_radiance": [
+        0.3,
+        0.4,
+        0.6
+      ],
+      "secondary_direction": [
+        -0.5,
+        0.6,
+        0.6
+      ],
+      "secondary_irradiance": [
+        0.45,
+        0.5,
+        0.7
+      ],
+      "point_light": {
+        "pos": [
+          -6,
+          6,
+          5
+        ],
+        "color": [
+          1.2,
+          0.8,
+          0.4
+        ],
+        "radius": 1.0,
+        "range": 18.0
+      },
+      "aurora_revision": 1,
+      "aurora_phase": 0.5,
+      "max_distance": 64.0
+    }
+  },
+  "units": {
+    "validity_mismatch_fraction": "fraction of total probes in [0, 1] where CPU valid != GPU valid",
+    "fixed_sh": "max RGB channel Euclidean (L2) norm across 4 L1 SH coefficients (linear irradiance)",
+    "source_sun_sh": "max RGB channel Euclidean (L2) norm across 4 L1 SH coefficients (unit sun response)",
+    "source_sky_sh": "max RGB channel Euclidean (L2) norm across 4 L1 SH coefficients (unit sky response)",
+    "source_secondary_sh": "max RGB channel Euclidean (L2) norm across 4 L1 SH coefficients (unit secondary response)",
+    "relit_sh": "max RGB channel Euclidean (L2) norm across 4 L1 SH coefficients (linear relit irradiance)",
+    "aurora_sector_sh": "max over 32 aurora sectors of max RGB channel L2 norm across 4 L1 SH coefficients",
+    "moment1_norm": "max over 6 signed axes of |GPU mean - CPU mean| / maxDistance (dimensionless)",
+    "moment2_norm": "max over 6 signed axes of |GPU meanSquare - CPU meanSquare| / maxDistance^2 (dimensionless)"
+  },
+  "headroom_factors": {
+    "opaque_untextured": {
+      "validity_mismatch_fraction": 1.0,
+      "metrics": 1.0,
+      "rationale": "exact transport, no approximation headroom"
+    },
+    "textured": {
+      "validity_mismatch_fraction": 1.5,
+      "metrics": 1.5,
+      "rationale": "scene-to-scene mean-reflectance variance"
+    },
+    "cutout": {
+      "validity_mismatch_fraction": 1.5,
+      "validity_mismatch_fraction_cap": 0.99,
+      "metrics": 2.0,
+      "rationale": "biome cutout-density variance (1.5x capped below 1.0 for validity mismatch, 2.0x for lighting/moments)"
+    },
+    "high_contrast": {
+      "validity_mismatch_fraction": 2.0,
+      "metrics": 2.0,
+      "rationale": "albedo-contrast and geometry variance"
+    }
+  },
+  "repeatability_floor": {
+    "datasets": [
+      "stormwind-cal-opaque-repeat"
+    ],
+    "measured": {
+      "validity_mismatch_fraction": 0.0,
+      "fixed_sh": {
+        "p95": 0.0,
+        "max": 0.0
+      },
+      "source_sun_sh": {
+        "p95": 0.0,
+        "max": 0.0
+      },
+      "source_sky_sh": {
+        "p95": 0.0,
+        "max": 0.0
+      },
+      "source_secondary_sh": {
+        "p95": 0.0,
+        "max": 0.0
+      },
+      "relit_sh": {
+        "p95": 0.0,
+        "max": 0.0
+      },
+      "aurora_sector_sh": {
+        "p95": 0.0,
+        "max": 0.0
+      },
+      "moment1_norm": {
+        "p95": 0.0,
+        "max": 0.0
+      },
+      "moment2_norm": {
+        "p95": 0.0,
+        "max": 0.0
+      }
+    },
+    "float32_rounding_floor": 1e-05,
+    "revision_reason": "Float32 GPU transport/moment accumulation vs float64 CPU moment accumulation has a ~4-6e-6 rounding noise band while GPU-vs-GPU repeatability is 0; floored continuous floating-point lighting and moment ceilings at 1e-5 and rotated all held-out acceptance fixtures to fresh v3 inputs."
+  },
+  "calibration_dataset_ids": {
+    "opaque_untextured": [
+      "stormwind-cal-opaque",
+      "goldshire-cal-opaque",
+      "darkshire-cal-opaque"
+    ],
+    "textured": [
+      "stormwind-cal-textured",
+      "stormwind-keep-cal-textured",
+      "goldshire-cal-textured",
+      "darkshire-cal-textured"
+    ],
+    "cutout": [
+      "stormwind-cal-cutout",
+      "stormwind-keep-cal-cutout",
+      "goldshire-cal-cutout",
+      "darkshire-cal-cutout"
+    ],
+    "high_contrast": [
+      "cal-high-contrast"
+    ]
+  },
+  "calibration_datasets": [
+    {
+      "dataset": "stormwind-cal-opaque",
+      "class": "opaque_untextured",
+      "map": "Azeroth",
+      "pos": [
+        -8833.0,
+        626.0,
+        94.0
+      ],
+      "models": 268,
+      "placements": 3754,
+      "total": 2744,
+      "joint_valid": 1147,
+      "valid_mismatch": 0,
+      "validity_mismatch_fraction": 0,
+      "metrics": {
+        "fixed_sh": {
+          "p95": 9.1206332e-06,
+          "max": 0.00224955218,
+          "worst_index": 146,
+          "worst_seed": 1774861553,
+          "worst_pos": [
+            -8832.0,
+            600.0,
+            96.0
+          ]
+        },
+        "source_sun_sh": {
+          "p95": 0.000288009957,
+          "max": 0.0114647336,
+          "worst_index": 118,
+          "worst_seed": 3850586917,
+          "worst_pos": [
+            -8848.0,
+            632.0,
+            112.0
+          ]
+        },
+        "source_sky_sh": {
+          "p95": 0.00372424836,
+          "max": 0.0468790919,
+          "worst_index": 1563,
+          "worst_seed": 1946082713,
+          "worst_pos": [
+            -8808.0,
+            576.0,
+            80.0
+          ]
+        },
+        "source_secondary_sh": {
+          "p95": 0.000126480368,
+          "max": 0.00640545863,
+          "worst_index": 2320,
+          "worst_seed": 4241593728,
+          "worst_pos": [
+            -8888.0,
+            600.0,
+            128.0
+          ]
+        },
+        "relit_sh": {
+          "p95": 0.00318003926,
+          "max": 0.042298112,
+          "worst_index": 2504,
+          "worst_seed": 3956629580,
+          "worst_pos": [
+            -8872.0,
+            664.0,
+            144.0
+          ]
+        },
+        "aurora_sector_sh": {
+          "p95": 0.00686356752,
+          "max": 0.0859843761,
+          "worst_index": 2427,
+          "worst_seed": 3982556243,
+          "worst_pos": [
+            -8880.0,
+            648.0,
+            144.0
+          ]
+        },
+        "moment1_norm": {
+          "p95": 4.17232513e-06,
+          "max": 0.0202689506,
+          "worst_index": 792,
+          "worst_seed": 123823888,
+          "worst_pos": [
+            -8792.0,
+            616.0,
+            112.0
+          ]
+        },
+        "moment2_norm": {
+          "p95": 4.41074371e-06,
+          "max": 0.0202705599,
+          "worst_index": 792,
+          "worst_seed": 123823888,
+          "worst_pos": [
+            -8792.0,
+            616.0,
+            112.0
+          ]
+        }
+      }
+    },
+    {
+      "dataset": "stormwind-cal-textured",
+      "class": "textured",
+      "map": "Azeroth",
+      "pos": [
+        -8833.0,
+        626.0,
+        94.0
+      ],
+      "models": 268,
+      "placements": 3754,
+      "total": 2744,
+      "joint_valid": 1150,
+      "valid_mismatch": 12,
+      "validity_mismatch_fraction": 0.00437317784,
+      "metrics": {
+        "fixed_sh": {
+          "p95": 0.0136359139,
+          "max": 0.730722657,
+          "worst_index": 2242,
+          "worst_seed": 3436362988,
+          "worst_pos": [
+            -8880.0,
+            672.0,
+            112.0
+          ]
+        },
+        "source_sun_sh": {
+          "p95": 0.0480968227,
+          "max": 0.113324582,
+          "worst_index": 1224,
+          "worst_seed": 159201889,
+          "worst_pos": [
+            -8784.0,
+            608.0,
+            104.0
+          ]
+        },
+        "source_sky_sh": {
+          "p95": 0.323688137,
+          "max": 1.1994214,
+          "worst_index": 26,
+          "worst_seed": 331623959,
+          "worst_pos": [
+            -8824.0,
+            632.0,
+            104.0
+          ]
+        },
+        "source_secondary_sh": {
+          "p95": 0.0469970592,
+          "max": 0.31083887,
+          "worst_index": 198,
+          "worst_seed": 155754399,
+          "worst_pos": [
+            -8808.0,
+            616.0,
+            104.0
+          ]
+        },
+        "relit_sh": {
+          "p95": 0.322584743,
+          "max": 0.975033223,
+          "worst_index": 26,
+          "worst_seed": 331623959,
+          "worst_pos": [
+            -8824.0,
+            632.0,
+            104.0
+          ]
+        },
+        "aurora_sector_sh": {
+          "p95": 0.154372857,
+          "max": 0.285602677,
+          "worst_index": 2729,
+          "worst_seed": 3523476183,
+          "worst_pos": [
+            -8880.0,
+            680.0,
+            144.0
+          ]
+        },
+        "moment1_norm": {
+          "p95": 0.181747779,
+          "max": 0.989560679,
+          "worst_index": 136,
+          "worst_seed": 308746937,
+          "worst_pos": [
+            -8816.0,
+            632.0,
+            112.0
+          ]
+        },
+        "moment2_norm": {
+          "p95": 0.210035145,
+          "max": 0.999576348,
+          "worst_index": 136,
+          "worst_seed": 308746937,
+          "worst_pos": [
+            -8816.0,
+            632.0,
+            112.0
+          ]
+        }
+      }
+    },
+    {
+      "dataset": "stormwind-cal-cutout",
+      "class": "cutout",
+      "map": "Azeroth",
+      "pos": [
+        -8833.0,
+        626.0,
+        94.0
+      ],
+      "models": 268,
+      "placements": 3754,
+      "total": 393,
+      "joint_valid": 218,
+      "valid_mismatch": 10,
+      "validity_mismatch_fraction": 0.0254452926,
+      "metrics": {
+        "fixed_sh": {
+          "p95": 0.0815630402,
+          "max": 0.730722657,
+          "worst_index": 374,
+          "worst_seed": 3436362988,
+          "worst_pos": [
+            -8880.0,
+            672.0,
+            112.0
+          ]
+        },
+        "source_sun_sh": {
+          "p95": 0.0603219095,
+          "max": 0.0869289168,
+          "worst_index": 256,
+          "worst_seed": 2219861699,
+          "worst_pos": [
+            -8880.0,
+            600.0,
+            96.0
+          ]
+        },
+        "source_sky_sh": {
+          "p95": 0.599114976,
+          "max": 1.1994214,
+          "worst_index": 12,
+          "worst_seed": 331623959,
+          "worst_pos": [
+            -8824.0,
+            632.0,
+            104.0
+          ]
+        },
+        "source_secondary_sh": {
+          "p95": 0.058053097,
+          "max": 0.125086294,
+          "worst_index": 90,
+          "worst_seed": 3933367086,
+          "worst_pos": [
+            -8840.0,
+            592.0,
+            104.0
+          ]
+        },
+        "relit_sh": {
+          "p95": 0.535172193,
+          "max": 0.975033223,
+          "worst_index": 12,
+          "worst_seed": 331623959,
+          "worst_pos": [
+            -8824.0,
+            632.0,
+            104.0
+          ]
+        },
+        "aurora_sector_sh": {
+          "p95": 0.164021141,
+          "max": 0.190003377,
+          "worst_index": 218,
+          "worst_seed": 96920644,
+          "worst_pos": [
+            -8784.0,
+            632.0,
+            104.0
+          ]
+        },
+        "moment1_norm": {
+          "p95": 0.398118578,
+          "max": 0.989560679,
+          "worst_index": 42,
+          "worst_seed": 308746937,
+          "worst_pos": [
+            -8816.0,
+            632.0,
+            112.0
+          ]
+        },
+        "moment2_norm": {
+          "p95": 0.370652676,
+          "max": 0.999576348,
+          "worst_index": 42,
+          "worst_seed": 308746937,
+          "worst_pos": [
+            -8816.0,
+            632.0,
+            112.0
+          ]
+        }
+      }
+    },
+    {
+      "dataset": "stormwind-keep-cal-textured",
+      "class": "textured",
+      "map": "Azeroth",
+      "pos": [
+        -8455.0,
+        349.5,
+        124.0
+      ],
+      "models": 149,
+      "placements": 1635,
+      "total": 2744,
+      "joint_valid": 555,
+      "valid_mismatch": 1,
+      "validity_mismatch_fraction": 0.000364431487,
+      "metrics": {
+        "fixed_sh": {
+          "p95": 0.695735226,
+          "max": 1.19094403,
+          "worst_index": 461,
+          "worst_seed": 2803435770,
+          "worst_pos": [
+            -8480.0,
+            376.0,
+            136.0
+          ]
+        },
+        "source_sun_sh": {
+          "p95": 0.0134612296,
+          "max": 0.329809119,
+          "worst_index": 2215,
+          "worst_seed": 2192091061,
+          "worst_pos": [
+            -8448.0,
+            392.0,
+            176.0
+          ]
+        },
+        "source_sky_sh": {
+          "p95": 0.252742735,
+          "max": 0.812919465,
+          "worst_index": 2521,
+          "worst_seed": 2664056317,
+          "worst_pos": [
+            -8472.0,
+            400.0,
+            176.0
+          ]
+        },
+        "source_secondary_sh": {
+          "p95": 0.0669372494,
+          "max": 0.291749616,
+          "worst_index": 2521,
+          "worst_seed": 2664056317,
+          "worst_pos": [
+            -8472.0,
+            400.0,
+            176.0
+          ]
+        },
+        "relit_sh": {
+          "p95": 0.752994333,
+          "max": 1.19094403,
+          "worst_index": 461,
+          "worst_seed": 2803435770,
+          "worst_pos": [
+            -8480.0,
+            376.0,
+            136.0
+          ]
+        },
+        "aurora_sector_sh": {
+          "p95": 0.106179226,
+          "max": 0.275446617,
+          "worst_index": 2319,
+          "worst_seed": 4275365631,
+          "worst_pos": [
+            -8496.0,
+            328.0,
+            176.0
+          ]
+        },
+        "moment1_norm": {
+          "p95": 3.26447189e-05,
+          "max": 0.247957647,
+          "worst_index": 2597,
+          "worst_seed": 3789410688,
+          "worst_pos": [
+            -8400.0,
+            304.0,
+            96.0
+          ]
+        },
+        "moment2_norm": {
+          "p95": 8.7916851e-06,
+          "max": 0.32461895,
+          "worst_index": 2597,
+          "worst_seed": 3789410688,
+          "worst_pos": [
+            -8400.0,
+            304.0,
+            96.0
+          ]
+        }
+      }
+    },
+    {
+      "dataset": "stormwind-keep-cal-cutout",
+      "class": "cutout",
+      "map": "Azeroth",
+      "pos": [
+        -8455.0,
+        349.5,
+        124.0
+      ],
+      "models": 149,
+      "placements": 1635,
+      "total": 170,
+      "joint_valid": 95,
+      "valid_mismatch": 0,
+      "validity_mismatch_fraction": 0,
+      "metrics": {
+        "fixed_sh": {
+          "p95": 0.865818763,
+          "max": 1.19094403,
+          "worst_index": 69,
+          "worst_seed": 2803435770,
+          "worst_pos": [
+            -8480.0,
+            376.0,
+            136.0
+          ]
+        },
+        "source_sun_sh": {
+          "p95": 0,
+          "max": 0,
+          "worst_index": 0,
+          "worst_seed": 3033525360,
+          "worst_pos": [
+            -8456.0,
+            352.0,
+            136.0
+          ]
+        },
+        "source_sky_sh": {
+          "p95": 0,
+          "max": 0.00174034279,
+          "worst_index": 90,
+          "worst_seed": 3178743884,
+          "worst_pos": [
+            -8480.0,
+            384.0,
+            128.0
+          ]
+        },
+        "source_secondary_sh": {
+          "p95": 0,
+          "max": 0,
+          "worst_index": 0,
+          "worst_seed": 3033525360,
+          "worst_pos": [
+            -8456.0,
+            352.0,
+            136.0
+          ]
+        },
+        "relit_sh": {
+          "p95": 0.865818763,
+          "max": 1.19094403,
+          "worst_index": 69,
+          "worst_seed": 2803435770,
+          "worst_pos": [
+            -8480.0,
+            376.0,
+            136.0
+          ]
+        },
+        "aurora_sector_sh": {
+          "p95": 0,
+          "max": 0.00174034279,
+          "worst_index": 90,
+          "worst_seed": 3178743884,
+          "worst_pos": [
+            -8480.0,
+            384.0,
+            128.0
+          ]
+        },
+        "moment1_norm": {
+          "p95": 0.0103394929,
+          "max": 0.116914673,
+          "worst_index": 103,
+          "worst_seed": 2470146948,
+          "worst_pos": [
+            -8416.0,
+            328.0,
+            136.0
+          ]
+        },
+        "moment2_norm": {
+          "p95": 0.00219302811,
+          "max": 0.0193528524,
+          "worst_index": 103,
+          "worst_seed": 2470146948,
+          "worst_pos": [
+            -8416.0,
+            328.0,
+            136.0
+          ]
+        }
+      }
+    },
+    {
+      "dataset": "goldshire-cal-opaque",
+      "class": "opaque_untextured",
+      "map": "Azeroth",
+      "pos": [
+        -9464.0,
+        62.0,
+        56.0
+      ],
+      "models": 176,
+      "placements": 2164,
+      "total": 2744,
+      "joint_valid": 1071,
+      "valid_mismatch": 0,
+      "validity_mismatch_fraction": 0,
+      "metrics": {
+        "fixed_sh": {
+          "p95": 2.429015e-10,
+          "max": 0.000122730783,
+          "worst_index": 830,
+          "worst_seed": 2378021563,
+          "worst_pos": [
+            -9464.0,
+            16.0,
+            64.0
+          ]
+        },
+        "source_sun_sh": {
+          "p95": 8.789498e-06,
+          "max": 0.00737957834,
+          "worst_index": 1434,
+          "worst_seed": 2630859742,
+          "worst_pos": [
+            -9464.0,
+            16.0,
+            88.0
+          ]
+        },
+        "source_sky_sh": {
+          "p95": 1.43285726e-06,
+          "max": 0.0244285921,
+          "worst_index": 1372,
+          "worst_seed": 3953868319,
+          "worst_pos": [
+            -9416.0,
+            40.0,
+            72.0
+          ]
+        },
+        "source_secondary_sh": {
+          "p95": 2.95098818e-06,
+          "max": 0.00389440586,
+          "worst_index": 1067,
+          "worst_seed": 3817012841,
+          "worst_pos": [
+            -9416.0,
+            48.0,
+            64.0
+          ]
+        },
+        "relit_sh": {
+          "p95": 0.000118391792,
+          "max": 0.0206626681,
+          "worst_index": 1434,
+          "worst_seed": 2630859742,
+          "worst_pos": [
+            -9464.0,
+            16.0,
+            88.0
+          ]
+        },
+        "aurora_sector_sh": {
+          "p95": 8.61956024e-07,
+          "max": 0.024640381,
+          "worst_index": 766,
+          "worst_seed": 2354500057,
+          "worst_pos": [
+            -9448.0,
+            48.0,
+            96.0
+          ]
+        },
+        "moment1_norm": {
+          "p95": 4.41074371e-06,
+          "max": 0.0796571076,
+          "worst_index": 1434,
+          "worst_seed": 2630859742,
+          "worst_pos": [
+            -9464.0,
+            16.0,
+            88.0
+          ]
+        },
+        "moment2_norm": {
+          "p95": 3.81469727e-06,
+          "max": 0.0986520052,
+          "worst_index": 1434,
+          "worst_seed": 2630859742,
+          "worst_pos": [
+            -9464.0,
+            16.0,
+            88.0
+          ]
+        }
+      }
+    },
+    {
+      "dataset": "goldshire-cal-textured",
+      "class": "textured",
+      "map": "Azeroth",
+      "pos": [
+        -9464.0,
+        62.0,
+        56.0
+      ],
+      "models": 176,
+      "placements": 2164,
+      "total": 2744,
+      "joint_valid": 1118,
+      "valid_mismatch": 232,
+      "validity_mismatch_fraction": 0.084548105,
+      "metrics": {
+        "fixed_sh": {
+          "p95": 4.3476698e-05,
+          "max": 0.378169884,
+          "worst_index": 830,
+          "worst_seed": 2378021563,
+          "worst_pos": [
+            -9464.0,
+            16.0,
+            64.0
+          ]
+        },
+        "source_sun_sh": {
+          "p95": 0.0804297313,
+          "max": 0.323119268,
+          "worst_index": 1490,
+          "worst_seed": 2169309034,
+          "worst_pos": [
+            -9456.0,
+            8.0,
+            72.0
+          ]
+        },
+        "source_sky_sh": {
+          "p95": 1.86701138,
+          "max": 2.26007864,
+          "worst_index": 2569,
+          "worst_seed": 4102031568,
+          "worst_pos": [
+            -9408.0,
+            16.0,
+            80.0
+          ]
+        },
+        "source_secondary_sh": {
+          "p95": 0.0697448866,
+          "max": 0.195570463,
+          "worst_index": 256,
+          "worst_seed": 3059966967,
+          "worst_pos": [
+            -9480.0,
+            40.0,
+            72.0
+          ]
+        },
+        "relit_sh": {
+          "p95": 1.48303949,
+          "max": 1.82973179,
+          "worst_index": 2569,
+          "worst_seed": 4102031568,
+          "worst_pos": [
+            -9408.0,
+            16.0,
+            80.0
+          ]
+        },
+        "aurora_sector_sh": {
+          "p95": 0.290547232,
+          "max": 0.33984224,
+          "worst_index": 84,
+          "worst_seed": 2183051496,
+          "worst_pos": [
+            -9464.0,
+            48.0,
+            72.0
+          ]
+        },
+        "moment1_norm": {
+          "p95": 0.960743938,
+          "max": 0.999773697,
+          "worst_index": 2677,
+          "worst_seed": 3274604665,
+          "worst_pos": [
+            -9496.0,
+            112.0,
+            112.0
+          ]
+        },
+        "moment2_norm": {
+          "p95": 0.993337634,
+          "max": 0.999992797,
+          "worst_index": 2112,
+          "worst_seed": 2757426060,
+          "worst_pos": [
+            -9504.0,
+            96.0,
+            96.0
+          ]
+        }
+      }
+    },
+    {
+      "dataset": "goldshire-cal-cutout",
+      "class": "cutout",
+      "map": "Azeroth",
+      "pos": [
+        -9464.0,
+        62.0,
+        56.0
+      ],
+      "models": 176,
+      "placements": 2164,
+      "total": 663,
+      "joint_valid": 370,
+      "valid_mismatch": 183,
+      "validity_mismatch_fraction": 0.2760181,
+      "metrics": {
+        "fixed_sh": {
+          "p95": 0.003797945,
+          "max": 0.378169884,
+          "worst_index": 218,
+          "worst_seed": 2378021563,
+          "worst_pos": [
+            -9464.0,
+            16.0,
+            64.0
+          ]
+        },
+        "source_sun_sh": {
+          "p95": 0.0843233917,
+          "max": 0.323119268,
+          "worst_index": 352,
+          "worst_seed": 2169309034,
+          "worst_pos": [
+            -9456.0,
+            8.0,
+            72.0
+          ]
+        },
+        "source_sky_sh": {
+          "p95": 2.03267266,
+          "max": 2.26007864,
+          "worst_index": 615,
+          "worst_seed": 4102031568,
+          "worst_pos": [
+            -9408.0,
+            16.0,
+            80.0
+          ]
+        },
+        "source_secondary_sh": {
+          "p95": 0.0766594845,
+          "max": 0.195570463,
+          "worst_index": 72,
+          "worst_seed": 3059966967,
+          "worst_pos": [
+            -9480.0,
+            40.0,
+            72.0
+          ]
+        },
+        "relit_sh": {
+          "p95": 1.63718324,
+          "max": 1.82973179,
+          "worst_index": 615,
+          "worst_seed": 4102031568,
+          "worst_pos": [
+            -9408.0,
+            16.0,
+            80.0
+          ]
+        },
+        "aurora_sector_sh": {
+          "p95": 0.29484619,
+          "max": 0.332700422,
+          "worst_index": 315,
+          "worst_seed": 3045102967,
+          "worst_pos": [
+            -9488.0,
+            16.0,
+            72.0
+          ]
+        },
+        "moment1_norm": {
+          "p95": 0.993865071,
+          "max": 0.999773697,
+          "worst_index": 647,
+          "worst_seed": 3274604665,
+          "worst_pos": [
+            -9496.0,
+            112.0,
+            112.0
+          ]
+        },
+        "moment2_norm": {
+          "p95": 0.999788561,
+          "max": 0.999992797,
+          "worst_index": 501,
+          "worst_seed": 2757426060,
+          "worst_pos": [
+            -9504.0,
+            96.0,
+            96.0
+          ]
+        }
+      }
+    },
+    {
+      "dataset": "darkshire-cal-opaque",
+      "class": "opaque_untextured",
+      "map": "Azeroth",
+      "pos": [
+        -10560.0,
+        -1170.0,
+        28.0
+      ],
+      "models": 230,
+      "placements": 2727,
+      "total": 2744,
+      "joint_valid": 1171,
+      "valid_mismatch": 0,
+      "validity_mismatch_fraction": 0,
+      "metrics": {
+        "fixed_sh": {
+          "p95": 3.53446101e-07,
+          "max": 0.00138880182,
+          "worst_index": 1114,
+          "worst_seed": 763486954,
+          "worst_pos": [
+            -10512.0,
+            -1152.0,
+            32.0
+          ]
+        },
+        "source_sun_sh": {
+          "p95": 1.75086775e-05,
+          "max": 0.00340790854,
+          "worst_index": 333,
+          "worst_seed": 78760884,
+          "worst_pos": [
+            -10576.0,
+            -1200.0,
+            32.0
+          ]
+        },
+        "source_sky_sh": {
+          "p95": 1.63167715e-06,
+          "max": 0.147704633,
+          "worst_index": 2096,
+          "worst_seed": 1205172233,
+          "worst_pos": [
+            -10592.0,
+            -1120.0,
+            56.0
+          ]
+        },
+        "source_secondary_sh": {
+          "p95": 1.30933847e-05,
+          "max": 0.0091149789,
+          "worst_index": 13,
+          "worst_seed": 101161813,
+          "worst_pos": [
+            -10560.0,
+            -1160.0,
+            32.0
+          ]
+        },
+        "relit_sh": {
+          "p95": 0.00012446863,
+          "max": 0.122431237,
+          "worst_index": 2735,
+          "worst_seed": 432285561,
+          "worst_pos": [
+            -10512.0,
+            -1224.0,
+            80.0
+          ]
+        },
+        "aurora_sector_sh": {
+          "p95": 0.000118447932,
+          "max": 0.147704494,
+          "worst_index": 2096,
+          "worst_seed": 1205172233,
+          "worst_pos": [
+            -10592.0,
+            -1120.0,
+            56.0
+          ]
+        },
+        "moment1_norm": {
+          "p95": 4.64916229e-06,
+          "max": 0.0448099971,
+          "worst_index": 2096,
+          "worst_seed": 1205172233,
+          "worst_pos": [
+            -10592.0,
+            -1120.0,
+            56.0
+          ]
+        },
+        "moment2_norm": {
+          "p95": 3.87430191e-06,
+          "max": 0.0468862057,
+          "worst_index": 2096,
+          "worst_seed": 1205172233,
+          "worst_pos": [
+            -10592.0,
+            -1120.0,
+            56.0
+          ]
+        }
+      }
+    },
+    {
+      "dataset": "darkshire-cal-textured",
+      "class": "textured",
+      "map": "Azeroth",
+      "pos": [
+        -10560.0,
+        -1170.0,
+        28.0
+      ],
+      "models": 230,
+      "placements": 2727,
+      "total": 2744,
+      "joint_valid": 1208,
+      "valid_mismatch": 94,
+      "validity_mismatch_fraction": 0.0342565598,
+      "metrics": {
+        "fixed_sh": {
+          "p95": 0.00871431245,
+          "max": 0.279684344,
+          "worst_index": 612,
+          "worst_seed": 60987081,
+          "worst_pos": [
+            -10560.0,
+            -1128.0,
+            32.0
+          ]
+        },
+        "source_sun_sh": {
+          "p95": 0.041307297,
+          "max": 0.113949776,
+          "worst_index": 1191,
+          "worst_seed": 413056738,
+          "worst_pos": [
+            -10544.0,
+            -1120.0,
+            32.0
+          ]
+        },
+        "source_sky_sh": {
+          "p95": 1.28990666,
+          "max": 2.12439724,
+          "worst_index": 2486,
+          "worst_seed": 598011912,
+          "worst_pos": [
+            -10504.0,
+            -1216.0,
+            40.0
+          ]
+        },
+        "source_secondary_sh": {
+          "p95": 0.0390781035,
+          "max": 0.170866857,
+          "worst_index": 647,
+          "worst_seed": 1996792261,
+          "worst_pos": [
+            -10600.0,
+            -1160.0,
+            40.0
+          ]
+        },
+        "relit_sh": {
+          "p95": 1.03935183,
+          "max": 1.70072184,
+          "worst_index": 2486,
+          "worst_seed": 598011912,
+          "worst_pos": [
+            -10504.0,
+            -1216.0,
+            40.0
+          ]
+        },
+        "aurora_sector_sh": {
+          "p95": 0.286562699,
+          "max": 0.304509661,
+          "worst_index": 1087,
+          "worst_seed": 526256232,
+          "worst_pos": [
+            -10528.0,
+            -1136.0,
+            48.0
+          ]
+        },
+        "moment1_norm": {
+          "p95": 0.721765458,
+          "max": 0.999442043,
+          "worst_index": 2486,
+          "worst_seed": 598011912,
+          "worst_pos": [
+            -10504.0,
+            -1216.0,
+            40.0
+          ]
+        },
+        "moment2_norm": {
+          "p95": 0.700586766,
+          "max": 0.999983351,
+          "worst_index": 2486,
+          "worst_seed": 598011912,
+          "worst_pos": [
+            -10504.0,
+            -1216.0,
+            40.0
+          ]
+        }
+      }
+    },
+    {
+      "dataset": "darkshire-cal-cutout",
+      "class": "cutout",
+      "map": "Azeroth",
+      "pos": [
+        -10560.0,
+        -1170.0,
+        28.0
+      ],
+      "models": 230,
+      "placements": 2727,
+      "total": 654,
+      "joint_valid": 374,
+      "valid_mismatch": 89,
+      "validity_mismatch_fraction": 0.136085627,
+      "metrics": {
+        "fixed_sh": {
+          "p95": 0.0515983499,
+          "max": 0.279684344,
+          "worst_index": 188,
+          "worst_seed": 60987081,
+          "worst_pos": [
+            -10560.0,
+            -1128.0,
+            32.0
+          ]
+        },
+        "source_sun_sh": {
+          "p95": 0.0469578567,
+          "max": 0.113949776,
+          "worst_index": 360,
+          "worst_seed": 413056738,
+          "worst_pos": [
+            -10544.0,
+            -1120.0,
+            32.0
+          ]
+        },
+        "source_sky_sh": {
+          "p95": 1.58388502,
+          "max": 2.12439724,
+          "worst_index": 610,
+          "worst_seed": 598011912,
+          "worst_pos": [
+            -10504.0,
+            -1216.0,
+            40.0
+          ]
+        },
+        "source_secondary_sh": {
+          "p95": 0.0459297592,
+          "max": 0.170866857,
+          "worst_index": 202,
+          "worst_seed": 1996792261,
+          "worst_pos": [
+            -10600.0,
+            -1160.0,
+            40.0
+          ]
+        },
+        "relit_sh": {
+          "p95": 1.27004571,
+          "max": 1.70072184,
+          "worst_index": 610,
+          "worst_seed": 598011912,
+          "worst_pos": [
+            -10504.0,
+            -1216.0,
+            40.0
+          ]
+        },
+        "aurora_sector_sh": {
+          "p95": 0.287771794,
+          "max": 0.304509661,
+          "worst_index": 332,
+          "worst_seed": 526256232,
+          "worst_pos": [
+            -10528.0,
+            -1136.0,
+            48.0
+          ]
+        },
+        "moment1_norm": {
+          "p95": 0.965234123,
+          "max": 0.999442043,
+          "worst_index": 610,
+          "worst_seed": 598011912,
+          "worst_pos": [
+            -10504.0,
+            -1216.0,
+            40.0
+          ]
+        },
+        "moment2_norm": {
+          "p95": 0.995440444,
+          "max": 0.999983351,
+          "worst_index": 610,
+          "worst_seed": 598011912,
+          "worst_pos": [
+            -10504.0,
+            -1216.0,
+            40.0
+          ]
+        }
+      }
+    },
+    {
+      "dataset": "cal-high-contrast",
+      "class": "high_contrast",
+      "map": "CalHighContrast",
+      "pos": [
+        -14.0,
+        -14.0,
+        1.5
+      ],
+      "models": 1,
+      "placements": 1,
+      "total": 48,
+      "joint_valid": 48,
+      "valid_mismatch": 0,
+      "validity_mismatch_fraction": 0,
+      "metrics": {
+        "fixed_sh": {
+          "p95": 0.106797536,
+          "max": 0.156388037,
+          "worst_index": 18,
+          "worst_seed": 119,
+          "worst_pos": [
+            -5.0,
+            5.0,
+            1.5
+          ]
+        },
+        "source_sun_sh": {
+          "p95": 0.15978694,
+          "max": 0.162716743,
+          "worst_index": 42,
+          "worst_seed": 143,
+          "worst_pos": [
+            14.0,
+            5.0,
+            1.5
+          ]
+        },
+        "source_sky_sh": {
+          "p95": 0.845084898,
+          "max": 1.03215334,
+          "worst_index": 45,
+          "worst_seed": 146,
+          "worst_pos": [
+            14.0,
+            14.0,
+            1.5
+          ]
+        },
+        "source_secondary_sh": {
+          "p95": 0.173462607,
+          "max": 0.249351865,
+          "worst_index": 45,
+          "worst_seed": 146,
+          "worst_pos": [
+            14.0,
+            14.0,
+            1.5
+          ]
+        },
+        "relit_sh": {
+          "p95": 1.17554559,
+          "max": 1.35403069,
+          "worst_index": 45,
+          "worst_seed": 146,
+          "worst_pos": [
+            14.0,
+            14.0,
+            1.5
+          ]
+        },
+        "aurora_sector_sh": {
+          "p95": 0.324843002,
+          "max": 0.336737153,
+          "worst_index": 42,
+          "worst_seed": 143,
+          "worst_pos": [
+            14.0,
+            5.0,
+            1.5
+          ]
+        },
+        "moment1_norm": {
+          "p95": 4.41074371e-06,
+          "max": 4.88758087e-06,
+          "worst_index": 43,
+          "worst_seed": 144,
+          "worst_pos": [
+            14.0,
+            5.0,
+            4.5
+          ]
+        },
+        "moment2_norm": {
+          "p95": 5.66244125e-06,
+          "max": 6.07967377e-06,
+          "worst_index": 43,
+          "worst_seed": 144,
+          "worst_pos": [
+            14.0,
+            5.0,
+            4.5
+          ]
+        }
+      }
+    }
+  ],
+  "raw_calibration_maxima": {
+    "opaque_untextured": {
+      "validity_mismatch_fraction": 0.0,
+      "fixed_sh": {
+        "p95": 9.1206332e-06,
+        "max": 0.00224955218
+      },
+      "source_sun_sh": {
+        "p95": 0.000288009957,
+        "max": 0.0114647336
+      },
+      "source_sky_sh": {
+        "p95": 0.00372424836,
+        "max": 0.147704633
+      },
+      "source_secondary_sh": {
+        "p95": 0.000126480368,
+        "max": 0.0091149789
+      },
+      "relit_sh": {
+        "p95": 0.00318003926,
+        "max": 0.122431237
+      },
+      "aurora_sector_sh": {
+        "p95": 0.00686356752,
+        "max": 0.147704494
+      },
+      "moment1_norm": {
+        "p95": 4.64916229e-06,
+        "max": 0.0796571076
+      },
+      "moment2_norm": {
+        "p95": 4.41074371e-06,
+        "max": 0.0986520052
+      }
+    },
+    "textured": {
+      "validity_mismatch_fraction": 0.084548105,
+      "fixed_sh": {
+        "p95": 0.695735226,
+        "max": 1.19094403
+      },
+      "source_sun_sh": {
+        "p95": 0.0804297313,
+        "max": 0.329809119
+      },
+      "source_sky_sh": {
+        "p95": 1.86701138,
+        "max": 2.26007864
+      },
+      "source_secondary_sh": {
+        "p95": 0.0697448866,
+        "max": 0.31083887
+      },
+      "relit_sh": {
+        "p95": 1.48303949,
+        "max": 1.82973179
+      },
+      "aurora_sector_sh": {
+        "p95": 0.290547232,
+        "max": 0.33984224
+      },
+      "moment1_norm": {
+        "p95": 0.960743938,
+        "max": 0.999773697
+      },
+      "moment2_norm": {
+        "p95": 0.993337634,
+        "max": 0.999992797
+      }
+    },
+    "cutout": {
+      "validity_mismatch_fraction": 0.2760181,
+      "fixed_sh": {
+        "p95": 0.865818763,
+        "max": 1.19094403
+      },
+      "source_sun_sh": {
+        "p95": 0.0843233917,
+        "max": 0.323119268
+      },
+      "source_sky_sh": {
+        "p95": 2.03267266,
+        "max": 2.26007864
+      },
+      "source_secondary_sh": {
+        "p95": 0.0766594845,
+        "max": 0.195570463
+      },
+      "relit_sh": {
+        "p95": 1.63718324,
+        "max": 1.82973179
+      },
+      "aurora_sector_sh": {
+        "p95": 0.29484619,
+        "max": 0.332700422
+      },
+      "moment1_norm": {
+        "p95": 0.993865071,
+        "max": 0.999773697
+      },
+      "moment2_norm": {
+        "p95": 0.999788561,
+        "max": 0.999992797
+      }
+    },
+    "high_contrast": {
+      "validity_mismatch_fraction": 0.0,
+      "fixed_sh": {
+        "p95": 0.106797536,
+        "max": 0.156388037
+      },
+      "source_sun_sh": {
+        "p95": 0.15978694,
+        "max": 0.162716743
+      },
+      "source_sky_sh": {
+        "p95": 0.845084898,
+        "max": 1.03215334
+      },
+      "source_secondary_sh": {
+        "p95": 0.173462607,
+        "max": 0.249351865
+      },
+      "relit_sh": {
+        "p95": 1.17554559,
+        "max": 1.35403069
+      },
+      "aurora_sector_sh": {
+        "p95": 0.324843002,
+        "max": 0.336737153
+      },
+      "moment1_norm": {
+        "p95": 4.41074371e-06,
+        "max": 4.88758087e-06
+      },
+      "moment2_norm": {
+        "p95": 5.66244125e-06,
+        "max": 6.07967377e-06
+      }
+    }
+  },
+  "classes": {
+    "opaque_untextured": {
+      "validity_mismatch_fraction": 0.0,
+      "fixed_sh": {
+        "p95": 1.1e-05,
+        "max": 0.0023
+      },
+      "source_sun_sh": {
+        "p95": 0.00029,
+        "max": 0.012
+      },
+      "source_sky_sh": {
+        "p95": 0.0038,
+        "max": 0.15
+      },
+      "source_secondary_sh": {
+        "p95": 0.00013,
+        "max": 0.0092
+      },
+      "relit_sh": {
+        "p95": 0.0032,
+        "max": 0.13
+      },
+      "aurora_sector_sh": {
+        "p95": 0.0069,
+        "max": 0.15
+      },
+      "moment1_norm": {
+        "p95": 1.1e-05,
+        "max": 0.08
+      },
+      "moment2_norm": {
+        "p95": 1.1e-05,
+        "max": 0.099
+      }
+    },
+    "textured": {
+      "validity_mismatch_fraction": 0.13,
+      "fixed_sh": {
+        "p95": 1.1,
+        "max": 1.8
+      },
+      "source_sun_sh": {
+        "p95": 0.13,
+        "max": 0.5
+      },
+      "source_sky_sh": {
+        "p95": 2.9,
+        "max": 3.4
+      },
+      "source_secondary_sh": {
+        "p95": 0.11,
+        "max": 0.47
+      },
+      "relit_sh": {
+        "p95": 2.3,
+        "max": 2.8
+      },
+      "aurora_sector_sh": {
+        "p95": 0.44,
+        "max": 0.51
+      },
+      "moment1_norm": {
+        "p95": 1.5,
+        "max": 1.5
+      },
+      "moment2_norm": {
+        "p95": 1.5,
+        "max": 1.5
+      }
+    },
+    "cutout": {
+      "validity_mismatch_fraction": 0.42,
+      "fixed_sh": {
+        "p95": 1.8,
+        "max": 2.4
+      },
+      "source_sun_sh": {
+        "p95": 0.17,
+        "max": 0.65
+      },
+      "source_sky_sh": {
+        "p95": 4.1,
+        "max": 4.6
+      },
+      "source_secondary_sh": {
+        "p95": 0.16,
+        "max": 0.4
+      },
+      "relit_sh": {
+        "p95": 3.3,
+        "max": 3.7
+      },
+      "aurora_sector_sh": {
+        "p95": 0.59,
+        "max": 0.67
+      },
+      "moment1_norm": {
+        "p95": 2.0,
+        "max": 2.0
+      },
+      "moment2_norm": {
+        "p95": 2.0,
+        "max": 2.0
+      }
+    },
+    "high_contrast": {
+      "validity_mismatch_fraction": 0.0,
+      "fixed_sh": {
+        "p95": 0.22,
+        "max": 0.32
+      },
+      "source_sun_sh": {
+        "p95": 0.32,
+        "max": 0.33
+      },
+      "source_sky_sh": {
+        "p95": 1.7,
+        "max": 2.1
+      },
+      "source_secondary_sh": {
+        "p95": 0.35,
+        "max": 0.5
+      },
+      "relit_sh": {
+        "p95": 2.4,
+        "max": 2.8
+      },
+      "aurora_sector_sh": {
+        "p95": 0.65,
+        "max": 0.68
+      },
+      "moment1_norm": {
+        "p95": 1.1e-05,
+        "max": 1.1e-05
+      },
+      "moment2_norm": {
+        "p95": 1.2e-05,
+        "max": 1.3e-05
+      }
+    }
+  },
+  "near_exact": {
+    "about": "CPU and GPU over the same simplified surfaces, per scene. Percentiles and maxima are printed, not limited.",
+    "different_relative_light": 0.01,
+    "different_moment1_norm": 0.001,
+    "different_fraction": 0.05,
+    "median_relative_light": 0.001,
+    "validity_mismatch_fraction": 0.005
+  }
+}

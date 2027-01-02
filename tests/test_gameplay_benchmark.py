@@ -24,6 +24,8 @@ import northrend_fixture_server as fixture
 import compare_vulkan_haze as haze_parity
 import tideglass_receipt
 
+WALK_ROUTE = bench.FIXTURES / 'gi-walk-route.json'
+
 
 def events(scene):
     world, count = bench.SCENES[scene]
@@ -2968,6 +2970,32 @@ class StressRouteTests(unittest.TestCase):
                     self.assertEqual(code, 2)
                     self.assertIn(message, error)
 
+            code, args, error = run('ray-query', '--explore', '--scene', 'crowd8', '--effects', '1', '--gi-ray-query', 'on')
+            self.assertEqual((code, error), (0, ''))
+            self.assertEqual((args.gi_ray_query, args.walk_route), ('on', None))
+
+            walk = ('--walk-route', str(WALK_ROUTE), '--effects', '1', '--gi-ray-query', 'on')
+            code, args, error = run('walk', '--explore', '--scene', 'ratchet', *walk)
+            self.assertEqual((code, error), (0, ''))
+            self.assertEqual(args.spawn, tuple(json.loads(WALK_ROUTE.read_text())['spawn']))
+            self.assertEqual(args.spawn_map, fixture.parse_spawn_map('Kalimdor'))
+            self.assertEqual(args.walk_route['sha256'], bench.live.digest(WALK_ROUTE))
+            broken = root / 'broken.json'
+            broken.write_text('{}', encoding='ascii')
+            for index, (options, message) in enumerate((
+                    (('--scene', 'ratchet', *walk), 'requires --explore'),
+                    (('--explore', '--scene', 'ratchet', *walk, '--case', 'stock-vulkan'), 'x64-vklayer case'),
+                    (('--explore', '--scene', 'crowd8', *walk), 'needs --scene ratchet'),
+                    (('--explore', '--scene', 'ratchet', 'crowd8', *walk), 'needs --scene ratchet'),
+                    (('--explore', '--scene', 'ratchet', *walk, '--spawn=1,2,3,4'), 'Remove --spawn'),
+                    (('--explore', '--scene', 'ratchet', *walk, '--spawn-map', '1'), 'Remove --spawn'),
+                    (('--explore', '--scene', 'ratchet', '--walk-route', str(broken)), 'exactly the fields'),
+                    (('--explore', '--scene', 'ratchet', '--walk-route', str(root / 'none.json')), 'none.json'))):
+                with self.subTest(options=options):
+                    code, _, error = run(f'walk-rejected-{index}', *options)
+                    self.assertEqual(code, 2)
+                    self.assertIn(message, error)
+
     def test_explore_logs_in_once_then_waits_for_the_player_to_close_the_game(self):
         with TemporaryDirectory() as tmp:
             log = Path(tmp) / 'server.log'
@@ -2999,6 +3027,213 @@ class StressRouteTests(unittest.TestCase):
                 server.poll.return_value = 1
                 with self.assertRaisesRegex(ValueError, 'loopback fixture stopped'):
                     bench.explore_client(process, server, log, 'GxWindowClass', 180)
+
+    def test_walk_route_covers_two_minutes_and_bad_routes_are_refused(self):
+        route = bench.load_walk_route(WALK_ROUTE)
+        self.assertEqual(route['events'][-1]['seconds'], 120)
+        good = json.loads(WALK_ROUTE.read_text())
+        press, *_, release = good['events']
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'route.json'
+            for change, message in (
+                    ({'scene': 'harbour'}, 'walking scene'), ({'scene': 'nowhere'}, 'walking scene'),
+                    ({'scene': 'stress-route'}, 'walking scene'), ({'scene': ['ratchet']}, 'walking scene'),
+                    ({'map': 'Draenor'}, 'expected 0/Azeroth'), ({'spawn': [1, 2, 3]}, 'expected 4 numbers'),
+                    ({'warmup_seconds': -1}, 'not a time'), ({'warmup_seconds': True}, 'not a time'),
+                    ({'extra': 1}, 'exactly the fields'), ({'events': []}, 'press and release'),
+                    ({'events': [press]}, 'press and release'), ({'events': [release]}, 'unexpected forward up'),
+                    ({'events': [press, press, release]}, 'unexpected forward down'),
+                    ({'events': [{**press, 'key': 'jump'}, release]}, 'unexpected jump'),
+                    ({'events': [{**press, 'seconds': 130}, release]}, 'time order'),
+                    ({'checkpoints': [120]}, 'inside the walk'), ({'checkpoints': [60, 30]}, 'time order'),
+                    ({'checkpoints': []}, 'time order')):
+                with self.subTest(change=change):
+                    path.write_text(json.dumps({**good, **change}), encoding='ascii')
+                    with self.assertRaisesRegex(ValueError, message):
+                        bench.load_walk_route(path)
+
+    def walk(self, *, focus=lambda now: 11, exits=lambda now: None, server_exits=lambda now: None):
+        """Play the shipped route on a fake clock. Returns the walk record, the posted keys and the error."""
+        clock = [5_000_000_000]
+        posted, walk = [], {}
+
+        def now():
+            return (clock[0] - 5_000_000_000) / 1e9
+
+        def sleep(seconds):
+            clock[0] += max(int(seconds * 1e9), 1000)
+
+        process, server = Mock(pid=7), Mock()
+        process.poll.side_effect = lambda: exits(now())
+        server.poll.side_effect = lambda: server_exits(now())
+        with (patch.object(bench.fixture, 'benchmark_clock_ns', side_effect=lambda: clock[0]),
+              patch.object(bench.time, 'sleep', side_effect=sleep),
+              patch.object(bench, 'foreground_window', side_effect=lambda: focus(now())),
+              patch.object(bench, 'post_walk_key', side_effect=lambda *key: posted.append((round(now(), 3), *key)))):
+            try:
+                bench.walk_client(process, server, 11, bench.load_walk_route(WALK_ROUTE), walk)
+            except ValueError as error:
+                return walk, posted, str(error)
+        return walk, posted, None
+
+    def test_walk_sends_timed_keys_to_its_own_window(self):
+        walk, posted, error = self.walk()
+        self.assertIsNone(error)
+        self.assertEqual(walk['status'], 'COMPLETE')
+        self.assertEqual(posted, [(45, 11, 'forward', 'down'), (145, 11, 'turn-left', 'down'),
+                                  (145.2, 11, 'turn-left', 'up'), (165, 11, 'forward', 'up')])
+        self.assertEqual([(event['seconds'], round(event['actual_seconds'], 3)) for event in walk['events']],
+                         [(0, 0), (100, 100), (100.2, 100.2), (120, 120)])
+        self.assertEqual(walk['start']['tick_ns'], 50_000_000_000)
+        self.assertRegex(walk['start']['log_time'], r'^\d\d:\d\d:\d\d\.\d{3}$')
+        self.assertAlmostEqual((walk['end']['tick_ns'] - walk['start']['tick_ns']) / 1e9, 120, places=3)
+
+    def test_walk_stops_and_releases_keys_when_the_window_loses_focus(self):
+        walk, posted, error = self.walk(focus=lambda now: 11 if now < 75 else 12)
+        self.assertIn('lost focus', error)
+        self.assertEqual((walk['status'], len(walk['events'])), ('INTERRUPTED', 1))
+        self.assertNotIn('end', walk)
+        self.assertEqual([key[1:] for key in posted], [(11, 'forward', 'down'), (11, 'forward', 'up')])
+        self.assertLess(posted[-1][0], 75.1)
+        for options, message in (({'focus': lambda now: None}, 'lost focus'), ({'exits': lambda now: 0}, 'client closed'),
+                                 ({'server_exits': lambda now: 1 if now > 10 else None}, 'fixture stopped')):
+            with self.subTest(message=message):
+                walk, posted, error = self.walk(**options)
+                self.assertIn(message, error)
+                self.assertEqual((walk['status'], posted), ('INTERRUPTED', []))
+
+    @unittest.skipUnless(sys.platform == 'win32', 'Windows key messages required')
+    def test_walk_keys_are_posted_to_one_window(self):
+        with patch.object(bench.ctypes, 'windll') as windll:
+            windll.user32.MapVirtualKeyW.return_value = 0x11
+            bench.post_walk_key(11, 'forward', 'down')
+            bench.post_walk_key(11, 'forward', 'up')
+            self.assertEqual([call.args for call in windll.user32.PostMessageW.call_args_list],
+                             [(11, 0x100, 0x57, 0x110001), (11, 0x101, 0x57, 0xc0110001)])
+            windll.user32.PostMessageW.return_value = 0
+            with self.assertRaisesRegex(ValueError, 'did not accept'):
+                bench.post_walk_key(11, 'forward', 'down')
+
+    def test_explore_starts_the_walk_after_the_spawn(self):
+        with TemporaryDirectory() as tmp:
+            log = Path(tmp) / 'server.log'
+            log.write_text('CHAR_LIST\nPLAYER_SPAWN map=1\n', encoding='ascii')
+            process, server, walk = Mock(pid=7), Mock(), {}
+            process.poll.return_value = server.poll.return_value = None
+            route = bench.load_walk_route(WALK_ROUTE)
+            with (patch.object(bench.live, 'process_windows', return_value=[11]), patch.object(bench, 'walk_client') as play,
+                  patch.object(sys, 'stdout', new_callable=StringIO)):
+                bench.explore_client(process, server, log, 'GxWindowClass', 180, route=route, walk=walk)
+            play.assert_called_once_with(process, server, 11, route, walk)
+
+    def walk_attempt(self, root, *, walk=None, stop_at=None, device=True, moves=True):
+        """Run one attempt with a fake client and server. Returns the report, manifest, server command and client environment."""
+        second = 1_000_000_000
+        root.mkdir()
+        graphics = root / 'graphics.wtf'
+        graphics.write_text('SET extShadowQuality "5"\n', encoding='ascii')
+        (root / 'manifest.txt').write_text('manifest\n', encoding='ascii')
+        route = bench.load_walk_route(WALK_ROUTE)
+        args = Namespace(case='x64-vklayer', output=root / 'run', resolution='1280x720', msaa=1, locale='enUS', desktop='foreground',
+                         render_profile=False, effects=1, evidence_family='1', keep_client=True, d3d11_direct_composite=None,
+                         dxvk_adapter=None, validation=False, vulkan_shaders=root, graphics=graphics, client=root, maximize=False,
+                         explore=True, gi_ray_query='on', walk_route=route, spawn=route['spawn'],
+                         spawn_map=fixture.parse_spawn_map(route['map']), timeout=180)
+        launched = []
+
+        def stage(_, scene, client, report):
+            (client / 'northlight').mkdir(parents=True)
+            report.update(runtime_sha256={'northlight/northlight.vulkan.dll': 'b' * 64}, client_sha256={'installed': 'c' * 64},
+                          settings={'quality': {'GI': '1'}})
+            (client / 'northlight/northlight.vulkan.log').write_text(
+                '12:00:00.000 [    1] DEVICE 1a gpu="Test GPU" vendor=10de device=2206 driver=94c50000 api=1.3.1\n' if device
+                else 'nothing\n', encoding='ascii')
+
+        def launch(command, **options):
+            launched.append((command, options.get('env')))
+            if '--auth-port' in command:
+                lines = ['READY auth=1 world=2', 'PLAYER_SPAWN map=1 position=(-1176.0, -3448.0, 93.5, 1.1868)']
+                if moves:
+                    lines += [f'PLAYER_MOVE tick_ns={100 * second + tick * second // 2} map=1 position={tick * 3.5:.3f},0.000,93.000 '
+                              f'facing=1.2000 flags={int(tick < 240):08x} opcode=0ee' for tick in range(241)]
+                options['stdout'].write(('\n'.join(lines) + '\n').encode())
+                options['stdout'].flush()
+            return Mock(pid=7, poll=Mock(return_value=None))
+
+        def play(process, server, hwnd, route, record):
+            record.update(walk or {'status': 'COMPLETE', 'start': {'log_time': '12:00:00.000', 'tick_ns': 100 * second},
+                                   'events': [], 'end': {'log_time': '12:02:00.000', 'tick_ns': 220 * second}})
+            if stop_at:
+                raise ValueError(stop_at)
+
+        with (patch.object(bench, 'stage', side_effect=stage), patch.object(bench, 'write_runtime'),
+              patch.object(bench, 'verify_launched_client'), patch.object(bench, 'walk_client', side_effect=play),
+              patch.object(bench, 'stop_server'), patch.object(bench.live, 'close_client') as close,
+              patch.object(bench.live, 'process_windows', return_value=[11]),
+              patch.object(bench.live, 'graphics_profile', return_value='SET gxApi "d3d9"\n'),
+              patch.object(bench.live, 'runtime_client_config', return_value=b''),
+              patch.object(bench.live, 'realmlist_path', return_value='realmlist.wtf'),
+              patch.object(bench.live, 'realmlist_config', return_value=''),
+              patch.object(bench.subprocess, 'Popen', side_effect=launch), patch.object(sys, 'stdout', new_callable=StringIO)):
+            report = bench.attempt(args, 'ratchet')
+        close.assert_called_once()
+        manifest = json.loads((root / 'run/x64-vklayer/ratchet/walk-manifest.json').read_text())
+        return report, manifest, launched[0][0], launched[1][1]
+
+    @unittest.skipUnless(sys.platform == 'win32', 'Windows process flags required')
+    def test_walk_passes_the_route_and_saves_a_manifest_beside_the_logs(self):
+        with TemporaryDirectory(dir=bench.live.fp.output_dir()) as temporary:
+            root = Path(temporary)
+            report, manifest, command, environment = self.walk_attempt(root / 'good')
+            self.assertEqual(report['status'], 'EXPLORED', report.get('error'))
+            self.assertIn('--spawn=-1176.0,-3448.0,93.5,1.1868', command)
+            self.assertEqual(command[command.index('--spawn-map') + 1], '1')
+            self.assertNotIn('--flying', command)
+            self.assertEqual(environment['NORTHLIGHT_VKLAYER_GI_RAY_QUERY'], '1')
+            self.assertTrue((root / 'good/run/x64-vklayer/ratchet/northlight.vulkan.log').is_file())
+            self.assertEqual(manifest['status'], 'COMPLETE')
+            self.assertEqual((manifest['build_id'], manifest['driver'], manifest['hardware']['gpu'], manifest['resolution']),
+                             ('b' * 64, '94c50000', 'Test GPU', '1280x720'))
+            self.assertEqual(manifest['route_sha256'], bench.live.digest(WALK_ROUTE))
+            self.assertEqual(manifest['settings'], {'quality': {'GI': '1'}})
+            self.assertEqual([(row['checkpoint'], row['position'][0]) for row in manifest['positions']],
+                             [('start', 0), ('30', 210), ('60', 420), ('90', 630), ('110', 770), ('end', 840)])
+
+            stopped = {'status': 'INTERRUPTED', 'reason': 'the game window lost focus', 'events': [],
+                       'start': {'log_time': '12:00:00.000', 'tick_ns': 100_000_000_000}}
+            report, manifest, *_ = self.walk_attempt(root / 'stopped', walk=stopped, stop_at='The walk was interrupted: focus')
+            self.assertEqual((report['status'], manifest['status'], manifest['reason']),
+                             ('FAIL', 'INTERRUPTED', 'the game window lost focus'))
+            self.assertEqual(report['error'], 'The walk was interrupted: focus')
+            for name, options, missing in (('still', {'moves': False}, 'player movement'), ('unknown', {'device': False}, 'driver')):
+                with self.subTest(name=name):
+                    report, manifest, *_ = self.walk_attempt(root / name, **options)
+                    self.assertEqual((report['status'], manifest['status']), ('FAIL', 'FAILED'))
+                    self.assertIn(missing, manifest['reason'])
+
+    @unittest.skipUnless(sys.platform == 'win32', 'Windows process flags required')
+    def test_walk_client_starts_with_the_movement_keys_bound(self):
+        with TemporaryDirectory(dir=bench.live.fp.output_dir()) as temporary:
+            root = Path(temporary) / 'walk'
+            self.walk_attempt(root)
+            bindings = {path.parent.relative_to(path.parents[2]).as_posix(): path.read_bytes()
+                        for path in root.rglob('bindings-cache.wtf')}
+            self.assertEqual(bindings, {'Account/NORTHLIGHT': b'BINDINGMODE 0\r\nbind W MOVEFORWARD\r\nbind A TURNLEFT\r\n'
+                                                              b'bind D TURNRIGHT\r\n'})
+
+    def test_walk_position_reads_between_moves_and_refuses_gaps(self):
+        moves = bench.walk_moves([
+            'PLAYER_SPAWN map=1 position=(1.0, 2.0, 3.0, 0.5)',
+            'PLAYER_MOVE tick_ns=1000000000 map=1 position=0.000,0.000,0.000 facing=0.5000 flags=00000001 opcode=0b5',
+            'PLAYER_MOVE_MALFORMED tick_ns=1200000000 opcode=0ee size=3',
+            'PLAYER_MOVE tick_ns=1500000000 map=1 position=4.000,0.000,0.000 facing=0.5000 flags=00000001 opcode=0ee',
+            'PLAYER_MOVE tick_ns=4000000000 map=1 position=9.000,0.000,0.000 facing=0.7000 flags=00000000 opcode=0b7'])
+        self.assertEqual(bench.walk_position(moves, 500_000_000), {'position': [1, 2, 3], 'facing': .5})
+        self.assertEqual(bench.walk_position(moves, 1_250_000_000), {'position': [2, 0, 0], 'facing': .5})
+        self.assertIsNone(bench.walk_position(moves, 2_000_000_000))
+        self.assertEqual(bench.walk_position(moves, 9_000_000_000), {'position': [9, 0, 0], 'facing': .7})
+        self.assertIsNone(bench.walk_position(moves[:-1], 1_600_000_000))
+        self.assertIsNone(bench.walk_position([], 0))
 
     def test_explore_server_keeps_the_scene_characters(self):
         self.assertEqual(bench.server_mode(Namespace(explore=True)), ['--photo-mode', '--photo-crowd'])

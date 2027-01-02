@@ -29,8 +29,8 @@ struct ProbeGi {
     using Atlas=std::vector<NorthlightGI::ProbeAtlasEntry>;
 
     using Request=ProbeRequest;
-    // A probe solved with hits from the GPU, followed until a frame draws from it.
-    struct TracedProbe {uint64_t pass=0;V position;unsigned hits=0;uint64_t serial=0;bool uploaded=false;};
+    // A probe solved on the GPU, followed until a frame draws from it.
+    struct TracedProbe {uint64_t pass=0;V position;unsigned gpuRays=0;uint64_t serial=0;bool uploaded=false;};
     // One published solve: the near atlas, the coarse bank and the window origin they belong to.
     struct Snapshot {
         std::string map;

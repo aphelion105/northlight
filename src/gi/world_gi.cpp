@@ -13,7 +13,7 @@
 #include "probe_moment_pack.h"
 #include "gi_trig.h"
 #include "mesh_page_key.h"
-#include "probe_first_hit_measure.h"
+#include "probe_solve_measure.h"
 #include "../core/sha256_digest.h" // shared SHA-256 implementation for FGL source identity
 #include <algorithm>
 #include <atomic>
@@ -298,10 +298,38 @@ std::pair<int,int> terrainChunk(Vec3 a,Vec3 b,Vec3 c){
     return {int(x),int(y)};
 }
 struct TerrainRun {int x=-1,y=-1;uint32_t first=0,count=0;uint64_t membership[2]={};bool complete=false;NorthlightMeshPageKey::Hasher hash;};
+using CacheClock=std::chrono::steady_clock;
+double milliseconds(CacheClock::time_point a){return std::chrono::duration<double,std::milli>(CacheClock::now()-a).count();}
+#if defined(_M_X64)||defined(__x86_64__)
+// Simplified materials per source model. Averaged once, then reused until the source changes.
+struct SimplifiedModels {
+    struct Model {uint64_t sourceIdentity=0;std::vector<WorldMaterial> values;std::vector<uint8_t> state;double convertMs=0;};
+    enum : uint8_t {Unread,Simplified,Refused};
+    std::map<std::string,Model> models;
+    Model& model(const std::string& hash,uint64_t sourceIdentity,size_t count){
+        auto& m=models[hash];
+        if(!sourceIdentity||m.sourceIdentity!=sourceIdentity||m.values.size()!=count)
+            m={sourceIdentity,std::vector<WorldMaterial>(count),std::vector<uint8_t>(count,Unread)};
+        return m;
+    }
+    static const WorldMaterial& material(Model& m,uint32_t index,const WorldMaterial& source){
+        if(m.state[index]==Unread){
+            const auto start=CacheClock::now();
+            m.state[index]=simplifyStaticMaterial(source,m.values[index])?Simplified:Refused;
+            m.convertMs+=milliseconds(start);
+        }
+        return m.state[index]==Simplified?m.values[index]:source;
+    }
+};
+#endif
 // hintVertices/hintTriangles (0 = not hinted): result was pre-reserved to these counts; only the first overflow past that reserve grows +1/4, then x2.
 bool appendInstance(const WorldScene& model,const Instance& instance,Vec3 low,Vec3 high,WorldScene& result,
                     std::vector<uint32_t>& materialRemap,uint64_t& textureBytes,std::string& error,const AllocationAdmission& admit,const std::function<bool(Vec3,Vec3)>& terrainChunkFilter = {},size_t hintVertices = 0,size_t hintTriangles = 0,bool copyTextures=true,uint64_t* membership=nullptr,std::vector<TerrainRun>* terrainRuns=nullptr,bool completeTerrainRuns=true,const std::string* modelKey=nullptr,
-                    const MaterialProjection* project=nullptr){
+                    const MaterialProjection* project=nullptr
+#if defined(_M_X64)||defined(__x86_64__)
+                    ,SimplifiedModels::Model* simplified=nullptr
+#endif
+                    ){
     float normal[9];if(!normalMatrix(instance.matrix,normal)){error="FGS3 singular instance transform";return false;}
     AdaptiveGeometryArray<uint32_t> remap;
     if(model.vertices.chunked()||result.vertices.chunked()||(admit&&!admit(model.vertices.size()*sizeof(uint32_t))))remap.chunks(&admit);
@@ -355,7 +383,11 @@ bool appendInstance(const WorldScene& model,const Instance& instance,Vec3 low,Ve
             *target[j]=remap[source[j]];
         }
         if(materialRemap[t.material]==UINT32_MAX){
+#if defined(_M_X64)||defined(__x86_64__)
+            const auto& m=simplified?SimplifiedModels::material(*simplified,t.material,model.materials[t.material]):model.materials[t.material];
+#else
             const auto& m=model.materials[t.material];
+#endif
             if(result.materials.size()>=65536||textureBytes+(copyTextures?m.texels().size():0)>256ull*1024*1024){error="FGS3 local region material limit exceeded";return false;}
             if(!reserve(result.materials,result.materials.size()+1)||(admit&&!admit(copyTextures?m.texels().size():0))){error="Geometry allocation deferred";return false;}
             materialRemap[t.material]=uint32_t(result.materials.size());
@@ -472,7 +504,11 @@ bool selectInstances(const std::vector<std::string>& files,Vec3 low,Vec3 high,ui
 
 static bool loadInstances(const std::vector<std::string>& files,const std::string& modelDirectory,
                          Vec3 low,Vec3 high,WorldScene& output,std::string& error,uint32_t categoryMask,const AllocationAdmission& admission,const std::function<bool(Vec3,Vec3)>& instanceFilter,const std::function<bool(Vec3,Vec3)>& terrainChunkFilter,SceneSizeHint* sizeHint,const SceneSourceProvider& sourceProvider,bool terrainChunkProvenance,bool chunkedTerrain,bool spooledTerrain,PointTransmissionBudget* pointBudget,const SceneBuildCheck& current,
-                         const MaterialProjection* project=nullptr){
+                         const MaterialProjection* project=nullptr
+#if defined(_M_X64)||defined(__x86_64__)
+                         ,const InstanceGroups* selected=nullptr,StaticSelection* capture=nullptr,SimplifiedModels* simplified=nullptr
+#endif
+                         ){
     AllocationAdmission bounded;
     if(pointBudget){
         *pointBudget=PointTransmissionBudget{pointBudget->limit};
@@ -485,11 +521,20 @@ static bool loadInstances(const std::vector<std::string>& files,const std::strin
     const auto& admit=pointBudget?bounded:admission;
     error.clear();if(sizeHint)sizeHint->hinted=false;
     if(files.size()>((categoryMask==1&&instanceFilter)?256u:64u)||!finite(low)||!finite(high)||low.x>high.x||low.y>high.y||low.z>high.z){error="Invalid FGS3 region or tile count";return false;}
-    std::map<std::string,std::vector<Instance>> groups;
+    InstanceGroups localGroups;
+#if defined(_M_X64)||defined(__x86_64__)
+    const auto& groups=selected?*selected:localGroups;
+    size_t modelIndex=0;
+#else
+    const auto& groups=localGroups;
+#endif
     WorldScene result;uint64_t textureBytes=0;bool hinted=false;size_t hintV=0,hintT=0;
     try{
         if(spooledTerrain){result.vertices.spool(&admit);result.triangles.spool(&admit);}else if(chunkedTerrain){result.vertices.chunks(&admit);result.triangles.chunks(&admit);}
-        if(!selectInstances(files,low,high,categoryMask,groups,error,instanceFilter,pointBudget,current))return false;
+#if defined(_M_X64)||defined(__x86_64__)
+        if(!selected)
+#endif
+        if(!selectInstances(files,low,high,categoryMask,localGroups,error,instanceFilter,pointBudget,current))return false;
         uint64_t descriptors=0;
         if(pointBudget)for(const auto& group:groups)
             descriptors+=group.second.capacity()*sizeof(Instance)+group.first.capacity()+1+sizeof(group)+4*sizeof(void*);
@@ -516,6 +561,12 @@ static bool loadInstances(const std::vector<std::string>& files,const std::strin
             if(sourceProvider){shared=sourceProvider(path,error,admit);if(!shared&&!error.empty())return false;}
             if(!shared&&!readScene(path.c_str(),loaded,error,admit,false,spooledTerrain&&!sourceProvider)){error="FGS3 model "+group.first+": "+error;return false;}
             const WorldScene& model=shared?*shared:loaded;
+#if defined(_M_X64)||defined(__x86_64__)
+            // A fallback reload may have a newer source revision.
+            if(capture&&capture->reason==StaticSelection::Ready)
+                capture->models[modelIndex++].sourceIdentity=model.sourceIdentity;
+            auto* simplifiedModel=simplified?&simplified->model(group.first,model.sourceIdentity,model.materials.size()):nullptr;
+#endif
             // A shared model hash can legally appear as terrain and as another
             // category. Keep terrain, WMO and other metadata distinct;
             // one descriptor must not relabel earlier materials.
@@ -533,7 +584,11 @@ static bool loadInstances(const std::vector<std::string>& files,const std::strin
                 auto& materials=materialRemap[instance.terrain?1:instance.wmo?2:0];
                 for(size_t m=0;m<model.materials.size();++m)if(model.materials[m].lampLocalId)materials[m]=UINT32_MAX;
                 if(!appendInstance(model,instance,low,high,result,materialRemap[instance.terrain?1:instance.wmo?2:0],textureBytes,error,admit,terrainChunkFilter,hintV,hintT,
-                                   !project,model.sourceIdentity?membership:nullptr,chunks?&terrainRuns:nullptr,false,&group.first,project))return false;
+                                   !project,model.sourceIdentity?membership:nullptr,chunks?&terrainRuns:nullptr,false,&group.first,project
+#if defined(_M_X64)||defined(__x86_64__)
+                                   ,simplifiedModel
+#endif
+                                   ))return false;
                 if(model.sourceIdentity&&result.triangles.size()>before){
                     // Provenance is optional: refusal must retain every accepted triangle.
                     const auto publish=[&](bool chunkRanges){
@@ -1486,6 +1541,47 @@ template<bool Color> Sample materialSample(const WorldMaterial& material,float u
 }
 }
 
+#if defined(_M_X64)||defined(__x86_64__)
+bool summarizeStaticMaterial(const WorldMaterial& m,StaticMaterialSummary& output){
+    if(m.probeCombiner||!finite(m.albedo)||!finite(m.roomDiffuse)||
+       !std::isfinite(m.alphaCutoff)||m.alphaCutoff<0||m.alphaCutoff>1||
+       m.width>4096||m.height>4096||(!m.width)!=(!m.height)||
+       uint64_t(m.width)*m.height*4!=m.texelBytes())return false;
+    StaticMaterialSummary result{reflectance(m.albedo),m.roomDiffuse,false,m.pointOnly};
+    if(m.width){
+        const auto pixels=m.texels();
+        const auto& linear=srgbTable();
+        double r=0,g=0,b=0;
+        uint32_t passing=0;
+        for(size_t i=0;i<pixels.size();i+=4){
+            if(float(pixels[i+3])/255.f<m.alphaCutoff)continue;
+            r+=linear[pixels[i]];g+=linear[pixels[i+1]];b+=linear[pixels[i+2]];
+            ++passing;
+        }
+        result.reflectance=passing?reflectance(m.albedo*Vec3(float(r/passing),float(g/passing),float(b/passing))):Vec3{};
+        result.cutout=!passing||(m.alphaCutoff>0&&!alphaNeverCut(m));
+    }
+    output=result;
+    return true;
+}
+bool simplifyStaticMaterial(const WorldMaterial& m,WorldMaterial& output){
+    StaticMaterialSummary summary;
+    if(!summarizeStaticMaterial(m,summary))return false;
+    WorldMaterial result;
+    result.albedo=summary.reflectance;result.roomDiffuse=m.roomDiffuse;result.alphaCutoff=m.alphaCutoff;
+    result.addressU=m.addressU;result.addressV=m.addressV;result.pointOnly=m.pointOnly;
+    result.terrain=m.terrain;result.wmo=m.wmo;result.lampLocalId=m.lampLocalId;result.lampSourceId=m.lampSourceId;
+    if(summary.cutout){
+        // no texture means alpha 1, which always passes, so this needs a transparent texel
+        static const uint8_t transparent[4]={};
+        result.sharedTexels=std::shared_ptr<const uint8_t>(std::shared_ptr<const uint8_t>{},transparent);
+        result.sharedTexelBytes=sizeof(transparent);result.width=result.height=1;result.alphaCutoff=1;
+    }
+    output=std::move(result);
+    return true;
+}
+#endif
+
 template<bool PlaneOnly> void BVH::shadeHit(RayHit& hit,Vec3 origin,Vec3 direction,uint32_t ti,float u,float v,float distance)const{
         const auto&t=scene_.triangles[ti];
         const auto&a=scene_.vertices[t.v0];const auto&b=scene_.vertices[t.v1];const auto&c=scene_.vertices[t.v2];
@@ -1589,35 +1685,6 @@ RayHit BVH::traceImpl(Vec3 origin,Vec3 direction,float minT,float maxT,bool norm
     return hit;
 }
 const WorldMaterial& BVH::material(size_t index)const{return materialBank_?materialBank_->values[materialSources_[index]]:scene_.materials[index];}
-#ifdef NORTHLIGHT_PROBE_FIRST_HITS
-bool BVH::traceable(uint32_t triangle)const{
-    const auto& t=scene_.triangles[triangle];
-    const Vec3 a=scene_.vertices[t.v0].position,n=cross(scene_.vertices[t.v1].position-a,scene_.vertices[t.v2].position-a);
-    return dot(n,n)>1e-16f;
-}
-std::vector<uint8_t> BVH::opaqueMaterials()const{
-    std::vector<uint8_t> out(scene_.materials.size());
-    for(size_t i=0;i<out.size();++i)out[i]=alphaNeverCut(material(i));
-    return out;
-}
-// Must stay float for float the same as traceImpl's leaf test.
-bool BVH::surfaceHit(uint32_t triangle,Vec3 origin,Vec3 direction,float minT,float maxT,const std::vector<uint8_t>& alwaysOpaque,RayHit& hit)const{
-    hit={};
-    if(triangle>=scene_.triangles.size())return false;
-    direction=normalized(direction);
-    const auto& t=scene_.triangles[triangle];
-    if(!alwaysOpaque[t.material])return false;
-    const auto& a=scene_.vertices[t.v0];const auto& b=scene_.vertices[t.v1];const auto& c=scene_.vertices[t.v2];
-    Vec3 ab=b.position-a.position,ac=c.position-a.position,h=cross(direction,ac);
-    float determinant=dot(ab,h);if(!(std::fabs(determinant)>=1e-10f))return false;
-    float inv=1.f/determinant;Vec3 s=origin-a.position;float u=dot(s,h)*inv;if(!(u>=0&&u<=1))return false;
-    Vec3 q=cross(s,ab);float v=dot(direction,q)*inv;if(!(v>=0&&u+v<=1))return false;
-    float distance=dot(ac,q)*inv;if(!(distance>=minT&&distance<maxT))return false;
-    hit.hit=true;hit.distance=distance;
-    shadeHit<false>(hit,origin,direction,triangle,u,v,distance);
-    return true;
-}
-#endif
 void BVH::exportRayTree(std::vector<RayNode>& boxes,std::vector<uint32_t>& triangles)const{
     boxes.clear();
     triangles.clear();
@@ -1823,8 +1890,6 @@ std::string pieceKey(const std::string& model,const Instance& instance){
     std::string key=model;key.append(reinterpret_cast<const char*>(&instance.category),sizeof(instance.category));key.append(reinterpret_cast<const char*>(&instance.uid),sizeof(instance.uid));key.append(reinterpret_cast<const char*>(instance.matrix),sizeof(instance.matrix));key.append(reinterpret_cast<const char*>(&instance.translation),sizeof(instance.translation));return key;
 }
 uint64_t sceneBytes(const WorldScene& s){return s.retainedBytes()-sizeof(s); }
-using CacheClock=std::chrono::steady_clock;
-double milliseconds(CacheClock::time_point a){return std::chrono::duration<double,std::milli>(CacheClock::now()-a).count();}
 }
 
 struct LocalSceneCache::Impl {
@@ -1840,6 +1905,10 @@ struct LocalSceneCache::Impl {
     Limits limits;Stats stats;std::string map,directory;bool accelerated=false;
     std::shared_ptr<SceneMemoryBudget> budget;
     std::map<std::string,std::shared_ptr<Piece>> pieces,chunks;
+#if defined(_M_X64)||defined(__x86_64__)
+    bool simplified=false;
+    SimplifiedModels simplifiedModels;
+#endif
     // Size of the last assembled flat scene and its region: consecutive regions overlap heavily, so it
     // sizes the next vertex/triangle block once instead of a doubling chain (old+new coexisting).
     bool sized=false;uint64_t sizedVertices=0,sizedTriangles=0;Vec3 sizedLow,sizedHigh;
@@ -1862,6 +1931,12 @@ void LocalSceneCache::accountMemory(NorthlightMemoryFootprint::Counter& memory)c
         if(piece.geometry)piece.geometry->accountMemory(memory);
     }};
     account(cache.pieces);account(cache.chunks);
+#if defined(_M_X64)||defined(__x86_64__)
+    for(const auto& entry:cache.simplifiedModels.models){
+        memory.allocation(Metadata,&entry,sizeof(entry));memory.string(entry.first);
+        memory.vector(Metadata,entry.second.values);memory.vector(Metadata,entry.second.state);
+    }
+#endif
 }
 
 // A sample only selects candidates. Verify every byte before sharing storage.
@@ -1925,12 +2000,29 @@ public:
     }
 };
 
-bool LocalSceneCache::build(const std::vector<std::string>& files,const std::string& directory,const std::string& map,Vec3 low,Vec3 high,BVH& output,std::string& error,const AllocationAdmission& admit,bool fast,const SceneSourceProvider& sourceProvider,const SceneSourceRevision& sourceRevision,bool chunked,const BVH* reuseTexels,const SceneInstanceFilter& keep,const SceneBuildCheck& current){
+bool LocalSceneCache::build(const std::vector<std::string>& files,const std::string& directory,const std::string& map,Vec3 low,Vec3 high,BVH& output,std::string& error,const AllocationAdmission& admit,bool fast,const SceneSourceProvider& sourceProvider,const SceneSourceRevision& sourceRevision,bool chunked,const BVH* reuseTexels,const SceneInstanceFilter& keep,const SceneBuildCheck& current
+#if defined(_M_X64)||defined(__x86_64__)
+                            ,StaticSelection* selection,bool simplified
+#endif
+                            ){
+#if defined(_M_X64)||defined(__x86_64__)
+    StaticSelection pending;
+    if(selection)*selection={};
+#endif
     const auto begin=CacheClock::now();error.clear();
     if(files.size()>64||!finite(low)||!finite(high)||low.x>high.x||low.y>high.y||low.z>high.z){error="Invalid incremental FGS3 region or tile count";return false;}
     try{
     const bool accelerate=TraceSah&&fast&&bool(sourceProvider)&&!keep;   // the legacy fallback loads every instance
-    if(impl_->map!=map||impl_->directory!=directory||impl_->accelerated!=accelerate){reset();impl_->map=map;impl_->directory=directory;impl_->accelerated=accelerate;}
+#if defined(_M_X64)||defined(__x86_64__)
+    const bool sameSurfaces=impl_->simplified==simplified;
+#else
+    constexpr bool sameSurfaces=true;
+#endif
+    if(!sameSurfaces||impl_->map!=map||impl_->directory!=directory||impl_->accelerated!=accelerate){reset();impl_->map=map;impl_->directory=directory;impl_->accelerated=accelerate;
+#if defined(_M_X64)||defined(__x86_64__)
+        impl_->simplified=simplified;
+#endif
+    }
     auto& cache=*impl_;cache.stats=Stats{};auto& stats=cache.stats;
     auto allowed=[&](uint64_t bytes){if(!admit||admit(bytes))return true;error="Geometry allocation deferred";return false;};
     auto pieceBytes=[](const Impl::Piece& p){return uint64_t(sizeof(Impl::Piece)+(p.geometry?0:sceneBytes(p.scene))+p.materialSources.capacity()*4+p.terrainRuns.capacity()*sizeof(TerrainRun)+p.parentKey.capacity());};
@@ -1938,18 +2030,43 @@ bool LocalSceneCache::build(const std::vector<std::string>& files,const std::str
     auto trimCache=[&](){if(accelerate)return;for(auto it=cache.pieces.begin();it!=cache.pieces.end()&&stats.retainedBytes>cache.limits.retainedBytes;){stats.retainedBytes-=pieceBytes(*it->second)+it->first.capacity()+96;it=cache.pieces.erase(it);}};
 
     struct AccelerationUnavailable {};
+#if defined(_M_X64)||defined(__x86_64__)
+    InstanceGroups retainedGroups;
+#endif
     try {
-        InstanceGroups groups;if(!selectInstances(files,low,high,15,groups,error,{},nullptr,current))return false;
+#if defined(_M_X64)||defined(__x86_64__)
+        InstanceGroups localGroups;
+        auto& groups=selection?retainedGroups:localGroups;
+#else
+        InstanceGroups groups;
+#endif
+        if(!selectInstances(files,low,high,15,groups,error,{},nullptr,current))return false;
         if(keep)for(auto group=groups.begin();group!=groups.end();){
             auto& placed=group->second;
             placed.erase(std::remove_if(placed.begin(),placed.end(),[&](const Instance& i){return !keep(i.category,i.low,i.high);}),placed.end());
             group=placed.empty()?groups.erase(group):std::next(group);
         }
+#if defined(_M_X64)||defined(__x86_64__)
+        if(selection){
+            const auto captureStart=CacheClock::now();
+            pending.reason=StaticSelection::FastDisabled;
+            if(fast)try{
+                if(admit&&!admit(groups.size()*sizeof(StaticSelection::Model)))throw std::bad_alloc{};
+                pending.models.reserve(groups.size());
+                pending.map=map;pending.low=low;pending.high=high;
+                pending.reason=StaticSelection::Ready;
+            }catch(...){pending.reason=StaticSelection::CaptureFailed;}
+            stats.captureMs+=milliseconds(captureStart);
+        }
+#endif
         std::set<std::string> wanted;for(const auto& group:groups)for(const auto& instance:group.second)wanted.insert(pieceKey(group.first,instance));
         // Keep only useful pieces. Published flat snapshots independently own
         // their geometry; cache eviction cannot invalidate a GI solve.
         for(auto it=cache.pieces.begin();it!=cache.pieces.end();)if(!wanted.count(it->first))it=cache.pieces.erase(it);else++it;
         for(auto it=cache.chunks.begin();it!=cache.chunks.end();)if(!wanted.count(it->second->parentKey))it=cache.chunks.erase(it);else++it;
+#if defined(_M_X64)||defined(__x86_64__)
+        for(auto it=cache.simplifiedModels.models.begin();it!=cache.simplifiedModels.models.end();)if(!groups.count(it->first))it=cache.simplifiedModels.models.erase(it);else++it;
+#endif
         stats.retainedBytes=cacheBytes();trimCache();
         WorldScene next;if(chunked){next.vertices.chunks(&admit);next.triangles.chunks(&admit);}std::vector<BVH::PieceReference> references;if(sourceProvider){if(!allowed(uint64_t(wanted.size())*sizeof(SourcePieceRange)))return false;next.sourcePieces.reserve(wanted.size());}if(accelerate){if(!allowed(uint64_t(wanted.size())*sizeof(BVH::PieceReference)))return false;references.reserve(wanted.size());}
         uint64_t textureBytes=0;
@@ -2002,6 +2119,21 @@ bool LocalSceneCache::build(const std::vector<std::string>& files,const std::str
                 if(!sharedSource&&!readScene(path.c_str(),loaded,error,admit,!geometryNeeded&&!sourceProvider,chunked&&!cache.limits.retainedBytes&&!sourceProvider,SceneTexels::All,packSmallTexels)){error="Incremental FGS3 model "+group.first+": "+error;return false;}
                 sourceIdentity=(sharedSource?*sharedSource:loaded).sourceIdentity;++stats.modelReads;
             }
+#if defined(_M_X64)||defined(__x86_64__)
+            const auto captureStart=CacheClock::now();
+            if(pending.reason==StaticSelection::Ready)try{
+                if(admit&&!admit(group.second.size()*sizeof(StaticPlacement)))throw std::bad_alloc{};
+                auto& model=pending.models.emplace_back();
+                model.hash=group.first;model.path=path;model.sourceIdentity=sourceIdentity;
+                model.placements.reserve(group.second.size());
+                for(const auto& i:group.second){
+                    auto& p=model.placements.emplace_back();
+                    p.uid=i.uid;p.category=i.category;p.low=i.low;p.high=i.high;p.translation=i.translation;
+                    std::copy_n(i.matrix,p.matrix.size(),p.matrix.begin());
+                }
+            }catch(...){pending={};pending.reason=StaticSelection::CaptureFailed;}
+            if(selection)stats.captureMs+=milliseconds(captureStart);
+#endif
             // Pressure candidates have no retained piece/source cache. Share
             // decoded texels before copying placement materials, so duplicates
             // never raise the allocator's address-space high-water mark.
@@ -2019,6 +2151,9 @@ bool LocalSceneCache::build(const std::vector<std::string>& files,const std::str
                 }
             }
             const WorldScene& source=sharedSource?*sharedSource:loaded;const auto& materials=warmBank?warmBank->values:source.materials;
+#if defined(_M_X64)||defined(__x86_64__)
+            auto* simplifiedModel=simplified&&!warmBank?&cache.simplifiedModels.model(group.first,sourceIdentity,materials.size()):nullptr;
+#endif
             stats.loadMs+=milliseconds(stamp);
             // Drop obsolete cache-only generations before reserving their
             // replacements. Published immutable owners keep their own leases.
@@ -2029,6 +2164,9 @@ bool LocalSceneCache::build(const std::vector<std::string>& files,const std::str
                 for(const auto& instance:group.second){auto old=cache.pieces.find(pieceKey(group.first,instance));if(old!=cache.pieces.end()&&old->second->sourceIdentity==sourceIdentity&&old->second->geometry){bank=old->second->geometry->materialBank_;break;}}
                 if(!bank){
                     uint64_t required=uint64_t(materials.size())*sizeof(WorldMaterial);
+#if defined(_M_X64)||defined(__x86_64__)
+                    if(!simplified)
+#endif
                     for(const auto& material:materials)required+=material.texels().size();
                     // A bank is shared by this model's placements. In dense regions
                     // reserve space for groups covering more triangles per byte.
@@ -2036,7 +2174,13 @@ bool LocalSceneCache::build(const std::vector<std::string>& files,const std::str
                     const uint64_t triangleBytes=uint64_t(source.triangles.size())*sizeof(WorldTriangle);
                     const uint64_t allowance=std::max(perPlacement,triangleBytes)*group.second.size();
                     if(required<=allowance&&required<=cache.budget->limit-cache.budget->used.load(std::memory_order_relaxed)&&allowed(required)){
-                    auto nextBank=std::make_shared<BVH::MaterialBank>();nextBank->values=materials;uint64_t bytes=sizeof(BVH::MaterialBank)+sizeof(SceneMemoryCharge)+64+nextBank->values.capacity()*sizeof(WorldMaterial);
+                    auto nextBank=std::make_shared<BVH::MaterialBank>();
+#if defined(_M_X64)||defined(__x86_64__)
+                    if(simplifiedModel){nextBank->values.reserve(materials.size());for(uint32_t i=0;i<materials.size();++i)nextBank->values.push_back(SimplifiedModels::material(*simplifiedModel,i,materials[i]));}
+                    else
+#endif
+                    nextBank->values=materials;
+                    uint64_t bytes=sizeof(BVH::MaterialBank)+sizeof(SceneMemoryCharge)+64+nextBank->values.capacity()*sizeof(WorldMaterial);
                     for(auto& material:nextBank->values){material.albedo=reflectance(material.albedo);bytes+=material.texelCapacity();}
                     nextBank->charge=SceneMemoryCharge::acquire(cache.budget,bytes);if(nextBank->charge)bank=std::move(nextBank);
                     }else error.clear();
@@ -2086,7 +2230,12 @@ bool LocalSceneCache::build(const std::vector<std::string>& files,const std::str
                 next.vertices.insert(next.vertices.end(),scene.vertices.begin(),scene.vertices.end());
                 for(const auto& triangle:scene.triangles){auto t=triangle;uint32_t original=p.materialSources[t.material];
                     if(remap[original]==UINT32_MAX){
-                        const auto& m=materials[original];const auto pixels=m.texels();
+#if defined(_M_X64)||defined(__x86_64__)
+                        const auto& m=simplifiedModel?SimplifiedModels::material(*simplifiedModel,original,materials[original]):materials[original];
+#else
+                        const auto& m=materials[original];
+#endif
+                        const auto pixels=m.texels();
                         uint32_t identical=texelRemap[original];
                         if(identical==UINT32_MAX&&!pixels.empty()){
                             auto owner=texelOwners.find(pixels,[&](uint32_t index){return next.materials[index].texels();});
@@ -2194,14 +2343,25 @@ bool LocalSceneCache::build(const std::vector<std::string>& files,const std::str
             stats.fallbackTriangles=output.fallbackTriangleCount();stats.mandatoryTreeBytes=output.ownBytes()-sizeof(BVH)-output.scene().retainedBytes();stats.tlasBytes=stats.mandatoryTreeBytes-output.order_.capacity()*sizeof(uint32_t)-output.pairs_.capacity()*sizeof(BVH::Pair)-output.opaque_.capacity();stats.compatibilityBytes=output.scene().retainedBytes();stats.sharedLiveBytes=cache.budget->used.load(std::memory_order_relaxed);
         }else if(!output.build(std::move(next),error,fast,admit))return false;
         stats.retainedBytes=cache.budget->used.load(std::memory_order_relaxed);if(!accelerate)stats.retainedBytes=cacheBytes();
-        stats.bvhMs=milliseconds(stamp);stats.peakBytes=std::max(stats.peakBytes,stats.retainedBytes+stats.flatBytes+stats.bvhBytes);stats.totalMs=milliseconds(begin);return true;
+        stats.bvhMs=milliseconds(stamp);stats.peakBytes=std::max(stats.peakBytes,stats.retainedBytes+stats.flatBytes+stats.bvhBytes);stats.totalMs=milliseconds(begin);
     }catch(const AccelerationUnavailable&){
         cache.pieces.clear();cache.chunks.clear();stats.retainedBytes=cache.budget->used.load(std::memory_order_relaxed);stats.sharedLiveBytes=stats.retainedBytes;++stats.legacyFallbacks;
-        WorldScene legacy;error.clear();if(!loadInstancedScenes(files,directory,low,high,legacy,error,15,admit,{}, {},nullptr,sourceProvider,false,false,false,current))return false;
+        WorldScene legacy;error.clear();
+#if defined(_M_X64)||defined(__x86_64__)
+        if(!loadInstances(files,directory,low,high,legacy,error,15,admit,{},{},nullptr,sourceProvider,false,false,false,nullptr,current,nullptr,
+                          selection?&retainedGroups:nullptr,&pending,simplified?&cache.simplifiedModels:nullptr))return false;
+#else
+        if(!loadInstancedScenes(files,directory,low,high,legacy,error,15,admit,{},{},nullptr,sourceProvider,false,false,false,current))return false;
+#endif
         const uint64_t triangles=legacy.triangles.size();const uint64_t tree=triangles*sizeof(uint32_t)+(fast?uint64_t(double(triangles)*TraceSahPairsPerTriangle)*sizeof(BVH::Pair):2*(triangles/2+1)*sizeof(BVH::Node));
         if(!allowed(tree)||(fast&&!allowed(BVH::buildScratchBytes(triangles))))return false;
-        if(!output.build(std::move(legacy),error,fast))return false;stats.retainedBytes=stats.sharedLiveBytes=cache.budget->used.load(std::memory_order_relaxed);stats.compatibilityBytes=output.scene().retainedBytes();stats.totalMs=milliseconds(begin);return true;
+        if(!output.build(std::move(legacy),error,fast))return false;stats.retainedBytes=stats.sharedLiveBytes=cache.budget->used.load(std::memory_order_relaxed);stats.compatibilityBytes=output.scene().retainedBytes();stats.totalMs=milliseconds(begin);
     }catch(...){error="Cannot allocate incremental local world region";return false;}
+#if defined(_M_X64)||defined(__x86_64__)
+    for(auto& model:cache.simplifiedModels.models)stats.convertMs+=std::exchange(model.second.convertMs,0.);
+    if(selection)*selection=std::move(pending);
+#endif
+    return true;
     }catch(...){error="Cannot allocate incremental local world metadata";return false;}
 }
 
@@ -2383,38 +2543,18 @@ Probe accumulateProbe(Vec3 position,const Lighting& l,unsigned rays,uint32_t see
     return out;
 }
 }
-#ifdef NORTHLIGHT_PROBE_FIRST_HITS
-void probeFirstHitDirections(uint32_t seed,unsigned rays,std::array<Vec3,64>& out){
-    static const Lighting unused;
-    accumulateProbe({},unused,std::min(rays,64u),seed,[&](unsigned i,Vec3 direction,RNG&,float& distance,bool& backFace){
-        out[i]=direction;distance=1;backFace=false;return Vec3{};});
-}
-#endif
-Probe solveProbePrepared(const BVH& bvh,Vec3 position,const PreparedLighting& prepared,unsigned rays,uint32_t seed,const BVH* movingGeometry
-#ifdef NORTHLIGHT_PROBE_FIRST_HITS
-    ,const ProbeFirstHits* supplied
-#endif
-    ){
+Probe solveProbePrepared(const BVH& bvh,Vec3 position,const PreparedLighting& prepared,unsigned rays,uint32_t seed,const BVH* movingGeometry){
     if(!prepared.valid()||!finite(position)||rays<6||rays>1048576){Probe out;out.position=position;return out;}
     const Lighting& l=prepared.values();
     const auto clouds=cloudTransmission(l,position);
     std::array<RayHit,64> firstHits;
     const bool preflight=ProbeRejectBeforeTransport&&!movingGeometry&&rays<=firstHits.size();
 #ifdef NORTHLIGHT_PROBE_MEASURE
-    if(!movingGeometry&&probeFirstHitSample)probeFirstHitSample->traced=true;
+    if(!movingGeometry&&probeSolveSample)probeSolveSample->traced=true;
 #endif
     if(preflight){
-#ifdef NORTHLIGHT_PROBE_FIRST_HITS
-        if(supplied&&!supplied->matches(position,seed,rays,l.maxDistance))supplied=nullptr;
-#endif
-#ifdef NORTHLIGHT_PROBE_MEASURE
-        const ProbeFirstHitTimer timer(rays);
-#endif
         const auto geometry=accumulateProbe(position,l,rays,seed,[&](unsigned i,Vec3 direction,RNG&,float& distance,bool& backFace){
             auto& h=firstHits[i];
-#ifdef NORTHLIGHT_PROBE_FIRST_HITS
-            if(supplied&&(supplied->ready>>i&1))h=supplied->hits[i];else
-#endif
             h=bvh.trace(position,direction,.0005f,l.maxDistance);
             distance=h.hit?h.distance:l.maxDistance;backFace=h.hit&&h.backFace;return Vec3{};});
         if(!geometry.valid)return geometry;
@@ -2422,38 +2562,21 @@ Probe solveProbePrepared(const BVH& bvh,Vec3 position,const PreparedLighting& pr
     return accumulateProbe(position,l,rays,seed,[&](unsigned i,Vec3 direction,RNG& rng,float& distance,bool& backFace){
         return transport(bvh,position,direction,l,movingGeometry,rng,distance,backFace,clouds,nullptr,nullptr,nullptr,preflight?&firstHits[i]:nullptr);});
 }
-Probe solveProbeResponse(const BVH& bvh,Vec3 position,const PreparedLighting& prepared,unsigned rays,uint32_t seed,ProbeResponse& response,AngularSkyResponse* angular
-#ifdef NORTHLIGHT_PROBE_FIRST_HITS
-    ,const ProbeFirstHits* supplied
-#endif
-    ){
+Probe solveProbeResponse(const BVH& bvh,Vec3 position,const PreparedLighting& prepared,unsigned rays,uint32_t seed,ProbeResponse& response,AngularSkyResponse* angular){
     response={};
     if(angular)*angular={};
     if(!prepared.valid()||prepared.values().additionalDirections.size()>1||!finite(position)||rays<6||rays>1048576)
-        return solveProbePrepared(bvh,position,prepared,rays,seed,nullptr
-#ifdef NORTHLIGHT_PROBE_FIRST_HITS
-            ,supplied
-#endif
-            );
+        return solveProbePrepared(bvh,position,prepared,rays,seed,nullptr);
     Vec3 fixed[4];const auto& l=prepared.values();
     const auto clouds=cloudTransmission(l,position);
     std::array<RayHit,64> firstHits;
     const bool preflight=ProbeRejectBeforeTransport&&rays<=firstHits.size();
 #ifdef NORTHLIGHT_PROBE_MEASURE
-    if(probeFirstHitSample)probeFirstHitSample->traced=true;
+    if(probeSolveSample)probeSolveSample->traced=true;
 #endif
     if(preflight){
-#ifdef NORTHLIGHT_PROBE_FIRST_HITS
-        if(supplied&&!supplied->matches(position,seed,rays,l.maxDistance))supplied=nullptr;
-#endif
-#ifdef NORTHLIGHT_PROBE_MEASURE
-        const ProbeFirstHitTimer timer(rays);
-#endif
         const auto geometry=accumulateProbe(position,l,rays,seed,[&](unsigned i,Vec3 direction,RNG&,float& distance,bool& backFace){
             auto& h=firstHits[i];
-#ifdef NORTHLIGHT_PROBE_FIRST_HITS
-            if(supplied&&(supplied->ready>>i&1))h=supplied->hits[i];else
-#endif
             h=bvh.trace(position,direction,.0005f,l.maxDistance);
             distance=h.hit?h.distance:l.maxDistance;backFace=h.hit&&h.backFace;return Vec3{};});
         if(!geometry.valid){response.fixed=geometry;return geometry;}

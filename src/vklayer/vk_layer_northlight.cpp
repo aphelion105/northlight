@@ -227,7 +227,9 @@
 #include "../world/screen_neutral.h"
 #include "receiver_marks_state.h"
 #include "probe_gi_state.h"
-#include "probe_tracer.h"
+#include "gpu_static_world_scene.h"
+#include "gpu_static_world_scene.inl"
+#include "gpu_probe_queue.h"
 #include "native_shadow_state.h"
 #include "../world/native_shadow_x64.h"
 #include "static_sun_cascades.h"
@@ -452,6 +454,7 @@ struct WallStartup {
 WallStartup wallStartup;
 bool stockMaterialsStartup=false;
 unsigned stockGeometryKinds=0;
+bool rayQueryStartup=false;
 
 // Device-owned images outlive the recording that produced them, including
 // command-buffer resets between submission and presentation.
@@ -637,8 +640,9 @@ struct Device {
     std::atomic<int> localLightsLogKey{-1};
     nlvk::CatalogueLamps catalogueLamps;
     nlvk::PointShadowCubes pointCubes;
-    nlvk::ProbeBatchMailbox<nlvk::ProbeIndex<Device>> probeBatches;   // both before probeGi, whose solver thread uses them
-    nlvk::ProbeTracer<Device> probeTracer;
+    uint64_t deviceGeneration=0;
+    std::unique_ptr<nlvk::GpuStaticWorldScene<Device>> staticScene;   // before probeGi, whose solver thread uses them
+    nlvk::GpuProbeQueue<Device> probeQueue;
     nlvk::ProbeGi probeGi;
     bool staticSunFormat=false;
     std::mutex wakeLock;
@@ -1248,7 +1252,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical,const VkDe
             createInfo=&patchedInfo;
         }
     }
-    const nlvk::RayQuerySupport raySupport=rayQuerySupport(*inst,physical,*createInfo,nextI);
+    const nlvk::RayQuerySupport raySupport=rayQuerySupport(*inst,physical,*createInfo,nextI,rayQueryStartup);
     nlvk::RayQueryRequest rayRequest;
     const char* rayRefusal=nlvk::rayQueryRefusal(raySupport);
     if(!rayRefusal)rayRefusal=rayRequest.extend(*createInfo);
@@ -1303,6 +1307,8 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical,const VkDe
     if(raySupport.requested||NorthlightDiagnostics::enabled())
         logf("GIRAYQUERY %s%s%s",dev->rayQuery.ready?"available":"off: ",made.enabled&&rayRefusal?"missing ":"",rayRefusal?rayRefusal:"");
     inst->GetPhysicalDeviceMemoryProperties(physical,&dev->memory);
+    dev->deviceGeneration=deviceEpoch.load(std::memory_order_relaxed)+1;
+    dev->staticScene=std::make_unique<nlvk::GpuStaticWorldScene<Device>>(*dev);
     {std::lock_guard<std::mutex> g(dispatchLock);devices[key(*out)]=dev;}
     deviceEpoch.fetch_add(1,std::memory_order_release);
     initShadowHandoff(dev);
@@ -1337,7 +1343,8 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical,const VkDe
             graphicsCompute=(family[f].queueFlags&VK_QUEUE_COMPUTE_BIT)!=0;
             if(!info->pQueueCreateInfos[i].flags)dev->hdrWsi.family=f;
         }
-        logf("  queue family=%u count=%u timestamp bits=%u",f,info->pQueueCreateInfos[i].queueCount,f<families?family[f].timestampValidBits:0u);
+        logf("  queue family=%u count=%u flags=0x%x timestamp bits=%u",f,info->pQueueCreateInfos[i].queueCount,
+             f<families?family[f].queueFlags:0u,f<families?family[f].timestampValidBits:0u);
     }
     dev->host.temporal.configure(graphicsFamilies,graphicsQueues,timeline);
     const VkDeviceSize spellAlign=std::max<VkDeviceSize>(SpellFogConsumerState::SlotBytes,p.limits.minStorageBufferOffsetAlignment);
@@ -1442,14 +1449,14 @@ VKAPI_ATTR void VKAPI_CALL GetDeviceQueue(VkDevice device,uint32_t family,uint32
     Device* dev=deviceOf(device);
     dev->GetDeviceQueue(device,family,index,queue);
     overlayQueue(dev,*queue,family);
-    dev->probeTracer.addQueue(dev,*queue,family);
+    dev->probeQueue.addQueue(dev,*queue,family);
     logf("QUEUE %llx family=%u index=%u",hid(*queue),family,index);
 }
 VKAPI_ATTR void VKAPI_CALL GetDeviceQueue2(VkDevice device,const VkDeviceQueueInfo2* info,VkQueue* queue){
     Device* dev=deviceOf(device);
     dev->GetDeviceQueue2(device,info,queue);
     overlayQueue(dev,*queue,info->queueFamilyIndex);
-    if(!info->flags)dev->probeTracer.addQueue(dev,*queue,info->queueFamilyIndex);
+    if(!info->flags)dev->probeQueue.addQueue(dev,*queue,info->queueFamilyIndex);
     logf("QUEUE %llx family=%u index=%u (2)",hid(*queue),info->queueFamilyIndex,info->queueIndex);
 }
 
@@ -2831,7 +2838,7 @@ void replayBegin(Device* dev,VkCommandBuffer cb,const VkCommandBufferBeginInfo* 
     l->conditionalRendering=l->transformFeedback=false;
     l->activeQueries=0;l->dynamicTopology=VK_PRIMITIVE_TOPOLOGY_MAX_ENUM;
     l->aurora={};
-    l->set3=VK_NULL_HANDLE;l->modelCount=l->buildingCount=l->buildingBatchCount=0;l->rainPrimitives=l->snowPrimitives=l->sandPrimitives=0;
+    l->set3=VK_NULL_HANDLE;l->modelCount=l->modelBatchCount=l->buildingCount=l->buildingBatchCount=0;l->rainPrimitives=l->snowPrimitives=l->sandPrimitives=0;
     l->active=(info->flags&VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT)&&info->pInheritanceInfo;
     const auto* inherited=l->active?info->pInheritanceInfo:nullptr;
     const bool legacy=inherited&&inherited->renderPass&&!inherited->pNext&&inherited->subpass==0;
@@ -2856,66 +2863,84 @@ bool readHazeCandidate(Device* dev,const OpenPass& pass,nlvk::HazeInputs& found,
     bool hasFog=false;
     unsigned cameraCandidates=0;
     std::scoped_lock guard(replayLock,objectLock);
-    for(VkCommandBuffer cb:pass.secondaries){
-        const auto it=dev->replayLists.find(cb);
-        if(it==dev->replayLists.end()||!it->second->active||it->second->broken)continue;
-        const auto& list=*it->second;
-        for(unsigned n=0;n<std::min(list.modelCount,4u);++n){
-            if(camera&&!camera->valid&&cameraCandidates++==16){
-                camera=nullptr;
-                if(hasFog)return true;
-            }
-            const HazeDraw& draw=list.models[(list.modelCount-1-n)%4];
-            const auto set=dev->sets.find(draw.set);
-            if(set==dev->sets.end())continue;
-            const SetBinding *records=nullptr,*rows=nullptr;
-            for(const auto& b:set->second){
-                if(b.type!=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER)continue;
-                if(b.binding==0)records=&b;
-                if(b.binding==1)rows=&b;
-            }
-            if(!records||!rows)continue;
-            auto bytes=[&](const SetBinding& b,VkDeviceSize at,VkDeviceSize size){
-                if(at>b.range||size>b.range-at||at>UINT64_MAX-b.offset)return static_cast<const unsigned char*>(nullptr);
-                return bufferBytes(dev,b.buffer,b.offset+at,size);
-            };
-            const auto* record=bytes(*records,VkDeviceSize(draw.instance)*160+152,4);
-            if(!record)continue;
-            uint32_t block;std::memcpy(&block,record,sizeof block);
-            if(!block)continue;
-            const auto row=[&](uint32_t index,size_t size){return bytes(*rows,(VkDeviceSize(block)+index)*16,size);};
-            const auto* matrix=row(ProjectionRow,64);
-            if(!matrix)continue;
-            float projection[16];
-            std::memcpy(projection,matrix,sizeof projection);
-            nlvk::Projection p;
-            if(!projectionAt(projection,p))continue;
-            if(camera&&!camera->valid){
-                if(const auto* view=row(ProjectionRow-2,sizeof camera->rows)){
-                    std::memcpy(camera->rows,view,sizeof camera->rows);
-                    if(nlvk::drawRowsHoldCamera(camera->rows,p)){
-                        camera->projection=p;
-                        camera->valid=true;
-                    }
-                }
-            }
-            if(!hasFog){
-                const auto* ramp=row(FogRampRow,16);
-                const auto* colour=row(FogColourRow,16);
-                if(ramp&&colour){
-                    float fog[4],rgb[4];
-                    std::memcpy(fog,ramp,sizeof fog);std::memcpy(rgb,colour,sizeof rgb);
-                    nlvk::Fog f;
-                    if(nlvk::fogFromRows(fog,rgb,f)&&f.on&&f.y>0){
-                        found.projection=p;found.fog=f;
-                        std::memcpy(found.rows,projection,sizeof projection);
-                        hasFog=true;
-                    }
-                }
-            }
-            if(hasFog&&(!camera||camera->valid))return true;
+    // Returns false once nothing is left to find.
+    const auto read=[&](VkDescriptorSet handle,uint32_t instance){
+        if(camera&&!camera->valid&&cameraCandidates++==16){
+            camera=nullptr;
+            if(hasFog)return false;
         }
-    }
+        const auto set=dev->sets.find(handle);
+        if(set==dev->sets.end())return true;
+        const SetBinding *records=nullptr,*rows=nullptr;
+        for(const auto& b:set->second){
+            if(b.type!=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER)continue;
+            if(b.binding==0)records=&b;
+            if(b.binding==1)rows=&b;
+        }
+        if(!records||!rows)return true;
+        auto bytes=[&](const SetBinding& b,VkDeviceSize at,VkDeviceSize size){
+            if(at>b.range||size>b.range-at||at>UINT64_MAX-b.offset)return static_cast<const unsigned char*>(nullptr);
+            return bufferBytes(dev,b.buffer,b.offset+at,size);
+        };
+        const auto* record=bytes(*records,VkDeviceSize(instance)*160+152,4);
+        if(!record)return true;
+        uint32_t block;std::memcpy(&block,record,sizeof block);
+        if(!block)return true;
+        const auto row=[&](uint32_t index,size_t size){return bytes(*rows,(VkDeviceSize(block)+index)*16,size);};
+        const auto* matrix=row(ProjectionRow,64);
+        if(!matrix)return true;
+        float projection[16];
+        std::memcpy(projection,matrix,sizeof projection);
+        nlvk::Projection p;
+        if(!projectionAt(projection,p))return true;
+        if(camera&&!camera->valid){
+            if(const auto* view=row(ProjectionRow-2,sizeof camera->rows)){
+                std::memcpy(camera->rows,view,sizeof camera->rows);
+                if(nlvk::drawRowsHoldCamera(camera->rows,p)){
+                    camera->projection=p;
+                    camera->valid=true;
+                }
+            }
+        }
+        if(!hasFog){
+            const auto* ramp=row(FogRampRow,16);
+            const auto* colour=row(FogColourRow,16);
+            if(ramp&&colour){
+                float fog[4],rgb[4];
+                std::memcpy(fog,ramp,sizeof fog);std::memcpy(rgb,colour,sizeof rgb);
+                nlvk::Fog f;
+                if(nlvk::fogFromRows(fog,rgb,f)&&f.on&&f.y>0){
+                    found.projection=p;found.fog=f;
+                    std::memcpy(found.rows,projection,sizeof projection);
+                    hasFog=true;
+                }
+            }
+        }
+        return !hasFog||(camera&&!camera->valid);
+    };
+    const auto lists=[&](auto&& each){
+        for(VkCommandBuffer cb:pass.secondaries){
+            const auto it=dev->replayLists.find(cb);
+            if(it!=dev->replayLists.end()&&it->second->active&&!it->second->broken&&!each(*it->second))return false;
+        }
+        return true;
+    };
+    const bool open=lists([&](const auto& list){
+        for(unsigned n=0;n<std::min(list.modelCount,4u);++n){
+            const HazeDraw& draw=list.models[(list.modelCount-1-n)%4];
+            if(!read(draw.set,draw.instance))return false;
+        }
+        return true;
+    });
+    if(!open||hasFog)return hasFog;
+    // With no building or character in view the client may draw every model from batches.
+    FirstBatchDraws batches;
+    const bool more=lists([&](const auto& list){
+        for(unsigned n=0;n<std::min(list.modelBatchCount,4u);++n)
+            if(!batches.add(dev,list.modelBatches[(list.modelBatchCount-1-n)%4],read))return false;
+        return true;
+    });
+    if(more)batches.addCulled(dev,read);
     return hasFog;
 }
 // The world x view rows of recent building draws in this pass.
@@ -2939,32 +2964,16 @@ unsigned readBuildingRows(Device* dev,const OpenPass& pass,nlvk::BuildingRows (&
         const auto* matrix=actorBinding(dev,*rows,(VkDeviceSize(blocks[1])+BuildingRow)*16,sizeof out[0]);
         if(matrix)std::memcpy(&out[count++],matrix,sizeof out[0]);
     };
-    constexpr uint32_t BatchDraws=2;
-    std::vector<CulledDraws> culled;
-    std::vector<VkDescriptorSet> culledSets;
+    FirstBatchDraws batches;
+    const auto addBatched=[&](VkDescriptorSet set,uint32_t instance){add(set,instance);return count<std::size(out);};
     for(VkCommandBuffer cb:pass.secondaries){
         const auto it=dev->replayLists.find(cb);
         if(it==dev->replayLists.end()||!it->second->active||it->second->broken)continue;
         const auto& list=*it->second;
         for(unsigned n=0;n<std::min(list.buildingCount,4u);++n)add(list.buildings[n].set,list.buildings[n].instance);
-        for(unsigned n=0;n<list.buildingBatchCount;++n){
-            const auto& [set,call]=list.buildingBatches[n];
-            if(culledOnGpu(dev,call)){culled.push_back({&call,BatchDraws});culledSets.push_back(set);continue;}
-            uint32_t written;
-            if(!readIndirectCount(dev,call,written))continue;
-            for(uint32_t i=0;i<std::min(written,BatchDraws);++i){
-                VkDrawIndexedIndirectCommand draw;
-                const auto* bytes=bufferBytes(dev,call.args,call.argsOffset+VkDeviceSize(i)*call.stride,sizeof draw);
-                if(!bytes)break;
-                std::memcpy(&draw,bytes,sizeof draw);
-                if(draw.indexCount&&draw.instanceCount)add(set,draw.firstInstance);
-            }
-        }
+        for(unsigned n=0;n<list.buildingBatchCount;++n)batches.add(dev,list.buildingBatches[n],addBatched);
     }
-    for(size_t i=0;i<culled.size()&&count<std::size(out);++i){
-        if(!culled[i].searched)readCulledDraws(dev,culled,i);
-        for(const auto& draw:culled[i].draws)add(culledSets[i],draw.firstInstance);
-    }
+    if(count<std::size(out))batches.addCulled(dev,addBatched);
     return count;
 }
 void useHazeInputs(nlvk::FrameState& state,const nlvk::HazeInputs& in){
@@ -5802,7 +5811,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     LocalLightingStats localStats;
     PointShadowStats pointShadowStats;
     if(worldLighting&&!r.broken&&!r.missing&&drawWorldLighting(dev,cb,*f,state,s,sunShadows,
-                                                                   probeGiFrame(dev,cb,state,s,float(GetTickCount64()%1000000ull)*.001f),
+                                                                   probeGiFrame(dev,cb,state,s,probeGiSeconds()),
                                                                    skyFrame,climate,underwaterScale,moonClouds,*water,lighting)){
         record(cb,"NORTHLIGHT_WORLD_LIGHTING_PASS");
         if(!activeLightsView&&!activeShadowsView)drawLightHistory(dev,cb,*f,state,s,skyFrame,lighting);
@@ -6274,7 +6283,7 @@ void passBegun(Device* dev,VkCommandBuffer cb,const VkRenderPassBeginInfo* b,boo
         std::lock_guard<std::mutex> g(replayLock);
         auto& l=dev->replayLists[cb];
         if(!l)l=std::make_unique<ReplayList>();
-        l->ops=l->primaryState;l->broken=!l->primaryJournal||l->primaryBroken;l->primaryStateLost=false;l->actorDraws=0;l->grassDraws=0;l->terrainDraws=0;l->actorCaptured=actorReplayWanted.load(std::memory_order_relaxed);l->terrainCaptured=terrainReplayWanted.load(std::memory_order_relaxed);l->skyLayerDraws=0;l->felDraws=0;l->receiverDraws=0;l->sceneDraws=l->surfaceDraws=l->hdrDraws=l->hdrLightDraws=0;l->skyFlashDraws=l->particleLightDraws=l->skyEmitterDraws=0;l->nativeCelestial=l->skyPreserveNative=l->skyDomeSeen=l->skyForegroundSeen=false;l->dynamicTopology=VK_PRIMITIVE_TOPOLOGY_MAX_ENUM;l->modelCount=l->buildingCount=l->buildingBatchCount=0;
+        l->ops=l->primaryState;l->broken=!l->primaryJournal||l->primaryBroken;l->primaryStateLost=false;l->actorDraws=0;l->grassDraws=0;l->terrainDraws=0;l->actorCaptured=actorReplayWanted.load(std::memory_order_relaxed);l->terrainCaptured=terrainReplayWanted.load(std::memory_order_relaxed);l->skyLayerDraws=0;l->felDraws=0;l->receiverDraws=0;l->sceneDraws=l->surfaceDraws=l->hdrDraws=l->hdrLightDraws=0;l->skyFlashDraws=l->particleLightDraws=l->skyEmitterDraws=0;l->nativeCelestial=l->skyPreserveNative=l->skyDomeSeen=l->skyForegroundSeen=false;l->dynamicTopology=VK_PRIMITIVE_TOPOLOGY_MAX_ENUM;l->modelCount=l->modelBatchCount=l->buildingCount=l->buildingBatchCount=0;
         l->rainPrimitives=l->snowPrimitives=l->sandPrimitives=0;l->aurora={};l->viewport={};l->waterDraw=l->waterViewportChanged=l->waterUnsupported=false;
         l->directWater=contents==VK_SUBPASS_CONTENTS_INLINE&&!b->pNext&&!blocked&&dev->waterSceneDevice&&waterJournalWanted.load(std::memory_order_relaxed);
         l->inheritedPass=b->renderPass;l->inheritedFramebuffer=b->framebuffer;
@@ -7452,10 +7461,13 @@ VKAPI_ATTR void VKAPI_CALL CmdDrawIndexed(VkCommandBuffer cb,uint32_t n,uint32_t
         }
     }else skipBoundaryDraw(cb,n&&inst);
 }
-// The first batches are enough: a placed building in any of them gives the camera away.
-void noteBuildingBatch(VkCommandBuffer cb,nlvk::DrawClass cls,const ReplayIndirect& call){
-    if(!call.max||cls!=nlvk::DrawClass::Wmo||boundCb!=cb)return;
-    if(auto* l=replayOf(cb);l&&l->set3&&l->buildingBatchCount<std::size(l->buildingBatches))l->buildingBatches[l->buildingBatchCount++]={l->set3,call};
+// The first building batches are enough: a placed building in any of them gives the camera away.
+void noteBatch(VkCommandBuffer cb,nlvk::DrawClass cls,const ReplayIndirect& call){
+    if(!call.max||boundCb!=cb||(!boundFogSource&&cls!=nlvk::DrawClass::Wmo))return;
+    auto* l=replayOf(cb);
+    if(!l||!l->set3)return;
+    if(boundFogSource)l->modelBatches[l->modelBatchCount++%std::size(l->modelBatches)]={l->set3,call};
+    else if(l->buildingBatchCount<std::size(l->buildingBatches))l->buildingBatches[l->buildingBatchCount++]={l->set3,call};
 }
 VKAPI_ATTR void VKAPI_CALL CmdDrawIndirect(VkCommandBuffer cb,VkBuffer b,VkDeviceSize o,uint32_t n,uint32_t s){
     auto* dev=deviceOf(cb);
@@ -7481,7 +7493,7 @@ VKAPI_ATTR void VKAPI_CALL CmdDrawIndexedIndirect(VkCommandBuffer cb,VkBuffer b,
             [=](Device* d,VkCommandBuffer c){d->CmdDrawIndexedIndirect(c,b,o,n,s);}))return;
         drawStockEffects(dev,cb,cls,[&]{dev->CmdDrawIndexedIndirect(cb,b,o,n,s);});
         const auto draw=[=](Device* d,VkCommandBuffer c){d->CmdDrawIndexedIndirect(c,b,o,n,s);};
-        noteBuildingBatch(cb,cls,{b,VK_NULL_HANDLE,o,0,n,s,true});
+        noteBatch(cb,cls,{b,VK_NULL_HANDLE,o,0,n,s,true});
         replayDraw(cb,cls,draw);
         if(n)replayActorDraw(cb,0,0,0,ReplayIndirect{b,VK_NULL_HANDLE,o,0,n,s,true},draw);
         if(n)replayTerrainDraw(cb,cls,draw);
@@ -7498,7 +7510,7 @@ VKAPI_ATTR void VKAPI_CALL CmdDrawIndexedIndirectCount(VkCommandBuffer cb,VkBuff
     if(keep){
         const auto draw=[=](Device* d,VkCommandBuffer c){d->CmdDrawIndexedIndirectCount(c,b,o,cbuf,co,max,s);};
         if(cls==nlvk::DrawClass::Model&&max&&questMarkerDraw(dev,cb,{},{b,cbuf,o,co,max,s,true},draw))return;
-        noteBuildingBatch(cb,cls,{b,cbuf,o,co,max,s,true});
+        noteBatch(cb,cls,{b,cbuf,o,co,max,s,true});
         drawStockEffects(dev,cb,cls,[&]{auroraIndirectCount(dev,cb,cls,{b,cbuf,o,co,max,s},draw);},"indirect",0,cls==nlvk::DrawClass::Terrain&&max);
         if(max)replayTerrainDraw(cb,cls,draw);
     }else skipBoundaryDraw(cb,max);
@@ -7513,7 +7525,7 @@ VKAPI_ATTR void VKAPI_CALL CmdDrawIndexedIndirectCountKHR(VkCommandBuffer cb,VkB
     if(keep){
         const auto draw=[=](Device* d,VkCommandBuffer c){d->CmdDrawIndexedIndirectCountKHR(c,b,o,cbuf,co,max,s);};
         if(cls==nlvk::DrawClass::Model&&max&&questMarkerDraw(dev,cb,{},{b,cbuf,o,co,max,s,true},draw))return;
-        noteBuildingBatch(cb,cls,{b,cbuf,o,co,max,s,true});
+        noteBatch(cb,cls,{b,cbuf,o,co,max,s,true});
         drawStockEffects(dev,cb,cls,[&]{auroraIndirectCount(dev,cb,cls,{b,cbuf,o,co,max,s,VK_NULL_HANDLE,true},draw);},"indirect",0,cls==nlvk::DrawClass::Terrain&&max);
         if(max)replayTerrainDraw(cb,cls,draw);
     }else skipBoundaryDraw(cb,max);
@@ -8201,7 +8213,7 @@ VKAPI_ATTR VkResult VKAPI_CALL QueueSubmit(VkQueue queue,uint32_t count,const Vk
         tideglassRipplesOnSubmit(dev,hasCommand,result);
         tideglassSkyOnSubmit(dev,hasCommand,result);
         probeAtlasOnSubmit(dev,hasCommand,result);
-        probeTracerOnSubmit(dev,queue,result);
+        probeQueueOnSubmit(dev,queue,result);
         return result;
     };
     return blobSubmit(dev,count,submits,[&]{
@@ -8243,7 +8255,7 @@ VkResult submit2(PFN_vkQueueSubmit2 next,VkQueue queue,uint32_t count,const VkSu
         tideglassRipplesOnSubmit(dev,hasCommand,result);
         tideglassSkyOnSubmit(dev,hasCommand,result);
         probeAtlasOnSubmit(dev,hasCommand,result);
-        probeTracerOnSubmit(dev,queue,result);
+        probeQueueOnSubmit(dev,queue,result);
         return result;
     };
     return blobSubmit(dev,count,submits,[&]{
@@ -8504,6 +8516,7 @@ NL_EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkNegotiateLoaderLayerInterfaceVersion(
         clientThread=NorthlightTideglassX64::currentThreadBlock();
         layerDir=moduleDir();
         layerSettingsStartup();
+        rayQueryStartup=nlvk::rayQueryRequested(getenv("NORTHLIGHT_VKLAYER_GI_RAY_QUERY"),layerSettings.quality.giRayQuery!=0);
         readAoSettings(aoSettings);
         localAoSettings=aoSettings;
         TerrainWeatherOptions startupWeather=layerTerrainWeather();

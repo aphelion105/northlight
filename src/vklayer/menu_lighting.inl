@@ -89,7 +89,7 @@ unsigned draw(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::AoSettings
     ProbeGiFrame gi;
     if(probes){
         probeGiRequest(dev,state,s,1.f,{},sky,clouds,{},mesh->bvh);
-        gi=probeGiFrame(dev,cb,state,s,float(GetTickCount64()%1000000ull)*.001f);
+        gi=probeGiFrame(dev,cb,state,s,probeGiSeconds());
     }
     const auto* pre=ao||gi.ready?hostSceneCopy(dev,cb,f,nlvk::Family::Other,"menu scene"):nullptr;
     StaticSunFrame sun;

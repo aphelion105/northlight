@@ -335,7 +335,7 @@ inline std::weak_ptr<Service> activeService;
 inline std::shared_ptr<Service> acquire(const std::filesystem::path& root,std::optional<bool> water=std::nullopt,bool embedded=false,bool drawDistanceSupported=true){
     std::lock_guard<std::mutex> lock(serviceMutex);auto s=activeService.lock();
     if(s)s->attach();else{
-        s=std::make_shared<Service>(root,water,[drawDistanceSupported](Field& f){return drawDistanceSupported||f.key!=NativeFarClipOverride;},
+        s=std::make_shared<Service>(root,water,[drawDistanceSupported](Field& f){return f.key!="GIRayQuery"&&(drawDistanceSupported||f.key!=NativeFarClipOverride);},
             WaterSettings::External,embedded);activeService=s;
     }
     return s;

@@ -336,35 +336,6 @@ struct RayHit {
     uint32_t triangle = UINT32_MAX;
 };
 
-#if defined(_M_X64)||defined(__x86_64__)
-#define NORTHLIGHT_PROBE_FIRST_HITS 1
-// First hits of one static probe along the solver's own ray directions for seed, over
-// .0005..maxDistance. The solver traces every ray whose ready bit is clear.
-struct ProbeFirstHits {
-    Vec3 position;
-    uint32_t seed = 0;
-    unsigned rays = 0;
-    float maxDistance = 0;
-    uint64_t ready = 0;
-    std::array<RayHit,64> hits;
-    bool matches(Vec3 p,uint32_t key,unsigned count,float reach)const{
-        return seed==key&&rays==count&&maxDistance==reach&&std::memcmp(&position,&p,sizeof position)==0;
-    }
-};
-// The solver's own directions for one static probe's rays.
-void probeFirstHitDirections(uint32_t seed,unsigned rays,std::array<Vec3,64>& out);
-// Hits from another request or geometry revision must never reach a solve.
-struct ProbeFirstHitBatch {
-    uint64_t request = 0, geometry = 0;
-    std::vector<ProbeFirstHits> probes;
-    const ProbeFirstHits* find(uint64_t wantedRequest,uint64_t wantedGeometry,Vec3 p,uint32_t seed,unsigned rays,float maxDistance)const{
-        if(request!=wantedRequest||geometry!=wantedGeometry)return nullptr;
-        for(const auto& probe:probes)if(probe.matches(p,seed,rays,maxDistance))return &probe;
-        return nullptr;
-    }
-};
-#endif
-
 #if defined(NORTHLIGHT_WINDOWS_GI_WORKERS)
 class SolvePool;
 #endif
@@ -402,18 +373,6 @@ public:
     const WorldScene& scene() const { return scene_; }
     const std::vector<PieceReference>& pieces()const{return pieces_;}
     const WorldMaterial& material(size_t index)const;
-#ifdef NORTHLIGHT_PROBE_FIRST_HITS
-    // trace()'s answer when this triangle is known to win. False when trace() would reject the triangle
-    // or has to test its alpha. alwaysOpaque comes from opaqueMaterials().
-    bool surfaceHit(uint32_t triangle,Vec3 origin,Vec3 direction,float minDistance,float maxDistance,
-                    const std::vector<uint8_t>& alwaysOpaque,RayHit& hit)const;
-    // Per scene material: 1 when no texel can fail the alpha test.
-    std::vector<uint8_t> opaqueMaterials()const;
-    // The median tree (GIFastBVH=0) can miss surfaces at its unpadded boxes; the fast one cannot.
-    bool fast()const{return sah_;}
-    // False for the near-zero-area triangles the tree leaves out.
-    bool traceable(uint32_t triangle)const;
-#endif
     size_t triangleCount() const { return region_?regionTriangles_:order_.size(); }
     size_t fallbackTriangleCount()const{return region_?order_.size():0;}
     // Preorder boxes skip to 'end' on a miss. Leaves index global scene triangles,
@@ -495,6 +454,37 @@ private:
     uint32_t makePair(uint32_t start, uint32_t count, Vec3& low, Vec3& high);
 };
 
+#if defined(_M_X64)||defined(__x86_64__)
+struct StaticMaterialSummary {
+    Vec3 reflectance,roomDiffuse;
+    bool cutout=false,pointOnly=false;
+};
+bool summarizeStaticMaterial(const WorldMaterial&,StaticMaterialSummary&);
+// What the GPU probe solver sees: cutouts never get hit, the rest is one mean colour.
+// Returns false and leaves output alone if the material can't be summarized.
+bool simplifyStaticMaterial(const WorldMaterial&,WorldMaterial& output);
+
+// Full model references, independent of the triangles retained by the CPU crop.
+struct StaticPlacement {
+    uint64_t uid=0;
+    uint32_t category=0;
+    Vec3 low,high,translation;
+    std::array<float,9> matrix{};
+};
+struct StaticSelection {
+    struct Model {
+        std::string hash,path;
+        uint64_t sourceIdentity=0;
+        std::vector<StaticPlacement> placements;
+    };
+    enum Reason { Empty, Ready, FastDisabled, CaptureFailed } reason=Empty;
+    std::string map;
+    Vec3 low,high;
+    uint64_t revision=0; // Stamped by the worker when it installs the crop.
+    std::vector<Model> models;
+};
+#endif
+
 // Worker-owned incremental local geometry. Immutable placement pieces share
 // transformed geometry between adjacent crops.
 // Fast regions reuse admitted piece BLAS and build a TLAS plus a flat fallback
@@ -513,6 +503,10 @@ public:
         uint64_t blasBuilds=0,blasReuses=0,blasTrianglesBuilt=0,blasTrianglesReused=0,tlasPieces=0,legacyFallbacks=0;
         uint64_t sharedLiveBytes=0,compatibilityBytes=0,tlasBytes=0,fallbackTriangles=0,mandatoryTreeBytes=0;
         uint64_t chunkBuilds=0,chunkReuses=0,chunkTrianglesBuilt=0,chunkTrianglesReused=0;
+#if defined(_M_X64)||defined(__x86_64__)
+        // Spent only for the GPU scene, already part of totalMs.
+        double captureMs=0,convertMs=0;
+#endif
     };
     LocalSceneCache();
     explicit LocalSceneCache(Limits);
@@ -523,7 +517,11 @@ public:
                const std::string& map,Vec3 low,Vec3 high,BVH& output,
                std::string& error,const AllocationAdmission& admit={},bool fast=true,
                const SceneSourceProvider& sourceProvider={},const SceneSourceRevision& sourceRevision={},bool chunked=false,const BVH* reuseTexels=nullptr,
-               const SceneInstanceFilter& keep={},const SceneBuildCheck& current={});
+               const SceneInstanceFilter& keep={},const SceneBuildCheck& current={}
+#if defined(_M_X64)||defined(__x86_64__)
+               ,StaticSelection* selection=nullptr,bool simplified=false
+#endif
+               );
     void reset();
     const Stats& stats() const;
 private:
@@ -636,11 +634,7 @@ Probe solveProbe(const BVH& bvh, Vec3 position, const Lighting& lighting,
                  unsigned rays = 32, uint32_t seed = 1);
 Probe solveProbePrepared(const BVH& bvh, Vec3 position, const PreparedLighting& lighting,
                          unsigned rays = 32, uint32_t seed = 1,
-                         const BVH* movingGeometry = nullptr
-#ifdef NORTHLIGHT_PROBE_FIRST_HITS
-                         ,const ProbeFirstHits* supplied = nullptr
-#endif
-                         );
+                         const BVH* movingGeometry = nullptr);
 // Colour-independent transport for the renderer's sun, sky and one secondary
 // direction. Point-light irradiance is fixed by the cache's geometry signature.
 // Relighting changes only floating-point grouping, not paths or sample counts.
@@ -648,11 +642,7 @@ struct ProbeResponse { Probe fixed; Vec3 sources[3][4]; };
 // Optional sidecar: ordinary environments retain the original cache layout.
 struct AngularSkyResponse { Vec3 sectors[NorthlightAuroraSource::SectorCount][4]; };
 Probe solveProbeResponse(const BVH& bvh,Vec3 position,const PreparedLighting& lighting,
-                         unsigned rays,uint32_t seed,ProbeResponse& response,AngularSkyResponse* angular=nullptr
-#ifdef NORTHLIGHT_PROBE_FIRST_HITS
-                         ,const ProbeFirstHits* supplied=nullptr
-#endif
-                         );
+                         unsigned rays,uint32_t seed,ProbeResponse& response,AngularSkyResponse* angular=nullptr);
 // Without an angular sidecar, that source is fixed at solve time.
 Probe relightProbe(const ProbeResponse& response,const PreparedLighting& lighting,const AngularSkyResponse* angular=nullptr);
 // Static-only paths of one probe's rays, stored as the exact moving-geometry

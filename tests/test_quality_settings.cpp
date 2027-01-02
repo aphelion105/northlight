@@ -250,6 +250,10 @@ int main(){
     s=parse("[Quality]\nPreset=Balanced\nFarShadowInterval=17\nLocalLightLimit=-1\nPointShadows=yes\nMinSkinnedTriangles=50abc\nShadowDirectionSteps=\nBogus=1\nnoequals\n[broken\n",nullptr,problems);
     assert(s==preset(Preset::Balanced)&&problems.size()==8);
     problems.clear();s=parse("[Quality]\nPreset=Ultra\n",nullptr,problems);assert(s==d&&problems.size()==1);
+    for(const char* name:{"Quality","Balanced","Performance"}){
+        const std::string head=std::string("[Quality]\nPreset=")+name+"\n";
+        assert(parse(head.c_str()).giRayQuery==0&&parse((head+"GIRayQuery=1\n").c_str()).giRayQuery==1);
+    }
     for(const auto& k:Keys){ /* range edges */
         std::string lo="[Quality]\n"+std::string(k.name)+"="+std::to_string(k.low)+"\n",hi="[Quality]\n"+std::string(k.name)+"="+std::to_string(k.high)+"\n";
         assert(k.get(parse(lo.c_str()))==k.low&&k.get(parse(hi.c_str()))==(k.field==&Settings::skyClouds?0:k.high));

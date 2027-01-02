@@ -16,7 +16,7 @@ work=source[source.index('    void work()'):source.index('    bool buildingScree
 assert 'quality.gi)' not in work and 'if(!r.giEnabled)' in work
 assert 'r.giEnabled=giWorkEnabled()' in source
 assert 'setEffects(requestedEffects)' in method and 'effects.gi=' not in method and 'requestedEffects=requested' in source[source.index('    void setEffects('):][:200]  # GI toggles go through setEffects with the hotkey state and 'settingsRequestDirty?256u' in source
-for field in ('giRays','giFastBVH','giThreads'):assert '"'+{'giRays':'GIRays','giFastBVH':'GIFastBVH','giThreads':'GIThreads'}[field]+'"' in fp.src('settings_schema.h').read_text()
+for field in ('giRays','giFastBVH','giRayQuery','giThreads'):assert '"'+{'giRays':'GIRays','giFastBVH':'GIFastBVH','giRayQuery':'GIRayQuery','giThreads':'GIThreads'}[field]+'"' in fp.src('settings_schema.h').read_text()
 # Every Device member copied from the world at creation is either refreshed in the frame-boundary block or its key is restart-only ("R").
 renderer=fp.src('renderer.cpp').read_text(encoding='utf-8');block=renderer[renderer.index('settingsService->after(settingsRevision)'):][:2200]
 for refreshed in ('contactAO=world->contactAO()','aoStrength=world->aoStrength()','aoRadius=world->aoRadius()','selectAO(world->aoMethod(),world->aoQuality())','frameDrawGates=world->frameDrawGates()','zFuncAware=world->depthFuncAware()','nameMask.debug=','setStrength(world->blobShadowStrength())'):assert refreshed in block,refreshed

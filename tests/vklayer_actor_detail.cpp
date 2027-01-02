@@ -128,7 +128,7 @@ struct VkFramebufferCreateInfo {
     unsigned sType,renderPass=0,attachmentCount=0,width=0,height=0,layers=0;
     const VkImageView* pAttachments=nullptr;
 };
-struct HostTarget {VkImageView view=0;unsigned w=SunMapSize,h=SunMapSize;};
+struct HostTarget {VkImageView view=0;uint32_t w=0,h=0;};
 struct HostFrame {
     bool regs=true;
     struct Fb {VkRenderPass pass;std::vector<VkImageView> views;VkFramebuffer fb;};
@@ -149,8 +149,8 @@ struct Device {
         *out=creates;return VK_SUCCESS;
     }
 };
-bool hostImage(Device* dev,unsigned,unsigned,unsigned,HostTarget& target,unsigned,unsigned,unsigned){
-    target.view=++dev->images;return !dev->failImage;
+bool hostImage(Device* dev,unsigned w,unsigned h,unsigned,HostTarget& target,unsigned,unsigned,unsigned){
+    target.view=++dev->images;target.w=w;target.h=h;return !dev->failImage;
 }
 void hostFreeImage(Device* dev,HostTarget& target){++dev->freed;target={};}
 bool actorReplaySet(Device*,HostFrame&){return true;}

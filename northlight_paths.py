@@ -110,13 +110,13 @@ def client_root(required=True):
     return p
 
 
-def world_cache(required=True):
+def world_cache(required=True, *, map_name='Azeroth'):
     """The client's world cache (<client>/world-cache, built by scripts/install_world_cache.py)."""
     client = client_root(required)
     p = client / 'world-cache' if client else None
-    if p is None or not (p / 'Azeroth').is_dir():
+    if p is None or not (p / map_name).is_dir():
         if required:
-            _missing('world cache (<client>/world-cache/Azeroth; build it with scripts/install_world_cache.py)', 'client')
+            _missing(f'world cache (<client>/world-cache/{map_name}; build it with scripts/install_world_cache.py)', 'client')
         return None
     return p
 

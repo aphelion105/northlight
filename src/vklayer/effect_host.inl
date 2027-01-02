@@ -1674,7 +1674,7 @@ void freeShot(Device* dev);
 void probeGiFree(Device* dev);   // probe_gi.inl
 void pointCubesFree(Device* dev);   // point_shadow_cubes.inl
 void lampMergeFree(Device* dev);    // lamp_actor_shadow.inl
-void probeTracerFree(Device* dev);
+void probeQueueFree(Device* dev);
 void hostDeviceGone(Device* dev){
     auto& host=dev->host;
     const VkDevice device=dev->handle;
@@ -1690,8 +1690,9 @@ void hostDeviceGone(Device* dev){
     hostFreeImage(dev,host.tideglassSky.sky);hostFreeImage(dev,host.tideglassSky.update);
     for(auto& slot:host.sunFarHistory)for(auto& image:slot)hostFreeImage(dev,image);
     host.magmaPatterns.reset();
+    dev->probeQueue.closeAdmission();
     dev->probeGi.stopSolver();
-    probeTracerFree(dev);
+    probeQueueFree(dev);
     probeGiFree(dev);
     {
         auto& cubes=dev->pointCubes;

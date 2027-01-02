@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # northlight-test: requires=zig,vulkan-headers
-"""Exercise the Vulkan GI solver and request submission on two tiny CPU-only maps."""
+"""Exercise the Vulkan GI solver and request submission on two tiny maps, with and without a mock ray query device."""
 from pathlib import Path
+import platform
 from struct import pack
 import subprocess
 import sys
@@ -15,10 +16,15 @@ out = fp.output_dir()
 vk = fp.SRC / 'vklayer'
 source = (vk / 'probe_gi.inl').read_text(encoding='utf-8')
 worker = source[:source.index('void run(Device*')]
-# Without ray queries the solver never prepares a GPU index, so its Vulkan half is not needed.
-start = worker.index('void updateIndex(Worker& w){')
-worker = worker[:start] + 'void updateIndex(Worker&){std::abort();}' + worker[worker.index('\n}\n', start) + 2:]
-worker = worker.replace('#include "probe_first_hit_comp.h"\n', '')
+worker = worker.replace('#include "gpu_probe_solve_comp.h"\n', '')
+if platform.machine().lower() in ('amd64', 'x86_64'):
+    logic = (fp.TESTS / 'vklayer_logic.cpp').read_text(encoding='utf-8')
+    mocks = [logic[logic.index(f'struct {name}'):] for name in ('IndexDevice {', 'StaticDevice:', 'ProbeQueueDevice:')]
+    (out / 'probe_worker_mock.inc').write_text('\n'.join(mock[:mock.index('\n};') + 3] for mock in mocks) + '\n', encoding='utf-8')
+else:
+    # The GPU scene is x64 only.
+    start = worker.index('template<class Superseded,class Publish>\nvoid dispatchGpuBatch(')
+    worker = worker[:start] + 'template<class... Args> void dispatchGpuBatch(Args&&...){}' + worker[worker.index('\n}\n', start) + 2:]
 worker = worker.replace('    Lighting light;', '    failLightAllocation();\n    Lighting light;')
 worker = worker.replace('    nlvk::ProbeGi::Atlas fallback;', '    CheckedFallback fallback;')
 worker = worker.replace('std::make_shared<BVH>()', 'actorAllocation()')
@@ -49,7 +55,7 @@ for name, z in (('A', -64), ('B', -2)):
     (cache / name / '32_32.fg3').write_bytes(pack('<4sII', b'FGS3', 3, 1) + instance)
 
 exe = out / ('probe-worker' + ('.exe' if sys.platform == 'win32' else ''))
-fp.build_fixture([str(fp.zig()), 'c++', '-std=c++17', '-O0', '-Wall', '-Werror', '-UNDEBUG',
+fp.build_fixture([str(fp.zig()), 'c++', '-std=c++20', '-O0', '-Wall', '-Werror', '-UNDEBUG',
                   '-DNORTHLIGHT_WINDOWS_GI_WORKERS=1', '-I', out, '-I', vk, '-I', layer.headers(None),
                   *fp.test_include_flags(), fp.TESTS / 'vklayer_probe_worker.cpp', fp.src('world_gi.cpp'), '-o', exe])
 subprocess.run([str(exe)], cwd=out, check=True, timeout=30)

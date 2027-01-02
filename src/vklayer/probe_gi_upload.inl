@@ -213,7 +213,7 @@ bool probeGiUpload(Device* dev,VkCommandBuffer cb,const std::shared_ptr<const nl
         };
         const auto state=retire(a);
         if(!a.uploaded){
-            if(state==VK_EVENT_SET){published.pending=false;a.traced.uploaded=a.traced.hits!=0;}
+            if(state==VK_EVENT_SET){published.pending=false;a.traced.uploaded=a.traced.gpuRays!=0;}
             else invalidate();
         }else{
             if(unsigned(presents.load(std::memory_order_relaxed))-unsigned(published.pendingSince)<=300)

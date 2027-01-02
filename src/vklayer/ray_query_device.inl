@@ -1,14 +1,16 @@
-// What CreateDevice needs to know before it asks for ray queries. NORTHLIGHT_VKLAYER_GI_RAY_QUERY=1 opts in.
+// What CreateDevice needs to know before it asks for ray queries.
 
-nlvk::RayQuerySupport rayQuerySupport(const Instance& inst,VkPhysicalDevice physical,const VkDeviceCreateInfo& info,PFN_vkGetInstanceProcAddr next){
+nlvk::RayQuerySupport rayQuerySupport(const Instance& inst,VkPhysicalDevice physical,const VkDeviceCreateInfo& info,PFN_vkGetInstanceProcAddr next,bool requested){
     nlvk::RayQuerySupport s;
-    const char* knob=getenv("NORTHLIGHT_VKLAYER_GI_RAY_QUERY");
-    s.requested=knob&&!std::strcmp(knob,"1");
+    s.requested=requested;
     if(!s.requested)return s;
     s.instanceApi=inst.apiVersion;
     VkPhysicalDeviceProperties basic{};
     inst.GetPhysicalDeviceProperties(physical,&basic);
     s.deviceApi=basic.apiVersion;
+#if defined(_M_X64)||defined(__x86_64__)
+    s.limits=basic.limits;
+#endif
     if(s.instanceApi<VK_API_VERSION_1_2||s.deviceApi<VK_API_VERSION_1_2)return s;
 
     const auto enumerate=reinterpret_cast<PFN_vkEnumerateDeviceExtensionProperties>(next(inst.handle,"vkEnumerateDeviceExtensionProperties"));

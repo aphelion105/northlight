@@ -99,3 +99,33 @@ bool culledOnGpu(Device* dev,const ReplayIndirect& call){
     if(const auto* bytes=call.count?bufferBytes(dev,call.count,call.countOffset,4):nullptr)std::memcpy(&count,bytes,4);
     return !count;
 }
+
+// Hands the first draws of recorded batches to each(set,instance) until it returns false. Under objectLock.
+struct FirstBatchDraws {
+    static constexpr uint32_t PerBatch=2;
+    template<class F> bool add(Device* dev,const DrawBatch& batch,F&& each){
+        const auto& call=batch.call;
+        if(culledOnGpu(dev,call)){culled.push_back({&call,PerBatch});sets.push_back(batch.set);return true;}
+        uint32_t written;
+        if(!readIndirectCount(dev,call,written))return true;
+        for(uint32_t i=0;i<std::min(written,PerBatch);++i){
+            VkDrawIndexedIndirectCommand draw;
+            const auto* bytes=bufferBytes(dev,call.args,call.argsOffset+VkDeviceSize(i)*call.stride,sizeof draw);
+            if(!bytes)break;
+            std::memcpy(&draw,bytes,sizeof draw);
+            if(draw.indexCount&&draw.instanceCount&&!each(batch.set,draw.firstInstance))return false;
+        }
+        return true;
+    }
+    // Once every batch is added, so they share one search of the culling input.
+    template<class F> bool addCulled(Device* dev,F&& each){
+        for(size_t i=0;i<culled.size();++i){
+            if(!culled[i].searched)readCulledDraws(dev,culled,i);
+            for(const auto& draw:culled[i].draws)if(!each(sets[i],draw.firstInstance))return false;
+        }
+        return true;
+    }
+private:
+    std::vector<CulledDraws> culled;
+    std::vector<VkDescriptorSet> sets;
+};

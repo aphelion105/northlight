@@ -24,9 +24,27 @@ struct RayQuerySupport {
     uint32_t stageIndexes=0,setIndexes=0;   // acceleration structures per stage and per descriptor set
     uint32_t scratchAlignment=0;
     uint32_t queueFamily=UINT32_MAX;
+#if defined(_M_X64)||defined(__x86_64__)
+    VkPhysicalDeviceLimits limits{};
+#endif
 };
 
-// Null when the device can run probe_first_hit.comp, otherwise the first reason it can't.
+// NORTHLIGHT_VKLAYER_GI_RAY_QUERY: exactly "1" or "0" wins over the saved GIRayQuery setting.
+inline bool rayQueryRequested(const char* environment,bool saved){
+    if(environment&&!std::strcmp(environment,"1"))return true;
+    if(environment&&!std::strcmp(environment,"0"))return false;
+    return saved;
+}
+
+#if defined(_M_X64)||defined(__x86_64__)
+inline bool probeSolveLimitsMet(const VkPhysicalDeviceLimits& limits){
+    return limits.maxPerStageDescriptorStorageBuffers>=7&&limits.maxDescriptorSetStorageBuffers>=7&&
+           limits.maxPerStageResources>=8&&limits.maxComputeWorkGroupInvocations>=64&&
+           limits.maxComputeWorkGroupSize[0]>=64&&limits.maxComputeSharedMemorySize>=16384;
+}
+#endif
+
+// Null when the device can run gpu_probe_solve.comp, otherwise the first reason it can't.
 inline const char* rayQueryRefusal(const RayQuerySupport& s){
     if(!s.requested)return "not requested";
     if(s.instanceApi<VK_API_VERSION_1_2)return "instance is older than Vulkan 1.2";
@@ -38,10 +56,13 @@ inline const char* rayQueryRefusal(const RayQuerySupport& s){
     if(!s.rayQuery)return "no rayQuery feature";
     if(!s.bufferDeviceAddress)return "no bufferDeviceAddress feature";
     if(!s.vertexFormat)return "no 32-bit float triangle vertices";
-    // One instance of an index with two geometries: ordinary triangles and needles.
+    // One BLAS per model with up to two geometries: opaque and cutout triangles.
     if(s.maxGeometry<2||!s.maxInstance||!s.maxPrimitive||!s.stageIndexes||!s.setIndexes||!s.scratchAlignment)
         return "acceleration structure limits are too low";
     if(s.queueFamily==UINT32_MAX)return "no unprotected compute queue requested";
+#if defined(_M_X64)||defined(__x86_64__)
+    if(!probeSolveLimitsMet(s.limits))return "probe shader storage or compute limits are too low";
+#endif
     return nullptr;
 }
 
@@ -201,7 +222,12 @@ inline RayQueryCreate createRayQueryDevice(const VkDeviceCreateInfo& base,const 
     return {create(&base,out),false,first};
 }
 
-#define NL_RAY_QUERY_FUNCS(X) X(CreateAccelerationStructureKHR) X(DestroyAccelerationStructureKHR) \
+#if defined(_M_X64)||defined(__x86_64__)
+#define NL_STATIC_WORLD_FUNCS(X) X(CmdCopyBuffer) X(FlushMappedMemoryRanges)
+#else
+#define NL_STATIC_WORLD_FUNCS(X)
+#endif
+#define NL_RAY_QUERY_FUNCS(X) NL_STATIC_WORLD_FUNCS(X) X(CreateAccelerationStructureKHR) X(DestroyAccelerationStructureKHR) \
     X(GetAccelerationStructureBuildSizesKHR) X(GetAccelerationStructureDeviceAddressKHR) \
     X(CmdBuildAccelerationStructuresKHR) X(GetBufferDeviceAddress)
 
@@ -210,6 +236,13 @@ struct RayQueryDevice {
     bool ready=false;
     uint32_t queueFamily=UINT32_MAX;
     uint64_t maxPrimitives=0;
+#if defined(_M_X64)||defined(__x86_64__)
+    uint64_t maxGeometry=0,maxInstance=0;
+    VkPhysicalDeviceLimits limits{};
+    bool supportsProbeSolve()const{
+        return ready&&probeSolveLimitsMet(limits);
+    }
+#endif
     uint32_t scratchAlignment=0;
 #define NL_RAY_QUERY_MEMBER(name) PFN_vk##name name=nullptr;
     NL_RAY_QUERY_FUNCS(NL_RAY_QUERY_MEMBER)
@@ -224,6 +257,11 @@ struct RayQueryDevice {
         if(missing){*this={};return missing;}
         queueFamily=support.queueFamily;
         maxPrimitives=support.maxPrimitive;
+#if defined(_M_X64)||defined(__x86_64__)
+        limits=support.limits;
+        maxGeometry=support.maxGeometry;
+        maxInstance=support.maxInstance;
+#endif
         scratchAlignment=support.scratchAlignment;
         ready=true;
         return nullptr;

@@ -120,7 +120,11 @@ int main() {
     // Hard work bound even when an observed large draw overlaps every slot.
     WorldScene huge;huge.materials.push_back({});quad(huge,{-1000,-1000,0},{1000,-1000,0},{1000,1000,0},{-1000,1000,0});
     layer.reset(&huge);world.clear();for(int z=-1;z<=1;++z)for(int y=0;y<16;++y)for(int x=0;x<16;++x)world.put({x,y,z},probe({x,y,z}));
-    auto many=world.atlas();hits=misses=0;assert(layer.apply(many,solve,[]{return false;},hits,misses));assert(misses==DynamicSolveBudget&&hits==0);
+    DynamicProbeLayer::ApplyStats stats;
+    auto many=world.atlas();hits=misses=0;
+    assert(layer.apply(many,solve,[]{return false;},hits,misses,DynamicSolveBudget,&stats));
+    assert(misses==DynamicSolveBudget&&hits==0);
+    assert(stats.bounds==1&&stats.candidates==3*16*16&&stats.selected==DynamicCandidateCeiling);
     // Progressive fill: later publications solve the remaining candidates by
     // budget while keeping the already solved corrections; once the 512
     // ceiling is solved, an unchanged actor scene costs no solves at all.

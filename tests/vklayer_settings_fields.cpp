@@ -129,11 +129,15 @@ int main() {
         auto f = field(0, key);
         CHECK(nlvk::availableLayerSetting(f, nlvk::Evidence{}));   // accepted family: available without evidence
     }
-    for (const char* key : {"GI", "GIStrength", "GIRays", "GIBounces", "GIFastBVH", "GIBrightness", "GIChunkRadius", "GIDistance",
+    for (const char* key : {"GI", "GIStrength", "GIRays", "GIBounces", "GIFastBVH", "GIRayQuery", "GIBrightness", "GIChunkRadius", "GIDistance",
                             "GIDynamicProbes", "GIPrelitMix", "GIPreserveRigidRoomLight", "GIProbeAhead", "GIProbeMoveStep", "GIThreads"}) {
         auto f = field(0, key);
         CHECK(nlvk::availableLayerSetting(f, nlvk::Evidence{}));   // accepted family: available without evidence
     }
+    auto rayQuery = field(0, "GIRayQuery");
+    const nlvk::Evidence gi{1u << unsigned(nlvk::Family::Gi)};
+    CHECK(!nlvk::availableLayerSetting(rayQuery, {0, gi.families}));
+    CHECK(!NorthlightSettings::liveQuality("GIRayQuery"));
     auto rainLens = field(0, "RainLens");
     const nlvk::Evidence screenWeather{1u << unsigned(nlvk::Family::ScreenWeather)};
     CHECK(nlvk::availableLayerSetting(rainLens, nlvk::Evidence{}));   // running either way

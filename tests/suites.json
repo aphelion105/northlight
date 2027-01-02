@@ -336,7 +336,8 @@
       "test_vklayer_hdr_sky_gpu.py",
       "test_vklayer_gpu_water.py",
       "test_vklayer_dynamic_depth.py",
-      "test_vklayer_probe_first_hit_gpu.py"
+      "test_vklayer_probe_solve_gpu.py",
+      "test_vklayer_static_scene_gpu.py"
     ]
   },
   "shadow-experiments": {
@@ -500,7 +501,8 @@
       "test_vklayer_hdr_sky_gpu.py",
       "test_vklayer_gpu_water.py",
       "test_vklayer_dynamic_depth.py",
-      "test_vklayer_probe_first_hit_gpu.py",
+      "test_vklayer_probe_solve_gpu.py",
+      "test_vklayer_static_scene_gpu.py",
       "test_vklayer_loader.py"
     ]
   }

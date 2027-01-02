@@ -199,6 +199,86 @@ public:
         return result;
     }
 };
+struct ProbeRelightEpochs {
+    uint64_t epoch=0,geometryEpoch=0;
+    bool ready=false,angular=false;
+    bool valid()const{return ready&&epoch!=0&&geometryEpoch!=0;}
+    bool operator==(const ProbeRelightEpochs& other)const{
+        return epoch==other.epoch&&geometryEpoch==other.geometryEpoch&&ready==other.ready&&angular==other.angular;
+    }
+};
+
+struct CompletedProbe {
+    ProbeGridKey key{};
+    Vec3 position{};
+    uint32_t seed=0;
+    unsigned rays=0;
+    float reach=0;
+    ProbeRelightEpochs epochs{};
+    ProbeResponse response{};
+    std::optional<AngularSkyResponse> angular;
+};
+
+struct PreservedProbeHit {
+    unsigned cursor=0;
+    ProbeGridKey key{};
+    Vec3 position{};
+    uint32_t seed=0;
+    unsigned rays=0;
+    float reach=0;
+    ProbeRelightEpochs epochs{};
+    Probe probe{};
+    bool invalidGeometry=false;
+};
+
+// Immutable lookup of pre-solved static probes for one batch, safe to share across SolvePool threads.
+class CompletedProbeBatch {
+    struct Hash {
+        size_t operator()(ProbeGridKey key)const noexcept{return probeSeed(key);}
+    };
+    std::vector<CompletedProbe> probes_;
+    std::unordered_map<ProbeGridKey,size_t,Hash> index_;
+    std::vector<PreservedProbeHit> preserved_;
+    std::unordered_map<ProbeGridKey,size_t,Hash> preservedIndex_;
+    uint64_t batchId_=0,elapsedNs_=0;
+public:
+    static constexpr size_t MaxPreservedBytes=256u*1024u;
+    CompletedProbeBatch()=default;
+    explicit CompletedProbeBatch(std::vector<CompletedProbe> probes,uint64_t batchId=0,uint64_t elapsedNs=0,
+                                 std::vector<PreservedProbeHit> preserved={})
+        :probes_(std::move(probes)),preserved_(std::move(preserved)),batchId_(batchId),elapsedNs_(elapsedNs){
+        index_.reserve(probes_.size());
+        for(size_t i=0;i<probes_.size();++i)index_.emplace(probes_[i].key,i);
+        if(!preserved_.empty()){
+            preservedIndex_.reserve(preserved_.size());
+            for(size_t i=0;i<preserved_.size();++i)preservedIndex_.emplace(preserved_[i].key,i);
+        }
+    }
+    const CompletedProbe* find(ProbeGridKey key,Vec3 position,unsigned rays,uint32_t seed,float reach)const{
+        const auto it=index_.find(key);
+        if(it==index_.end())return nullptr;
+        const auto& p=probes_[it->second];
+        if(!(p.key==key)||p.seed!=seed||p.rays!=rays||p.reach!=reach||
+           p.position.x!=position.x||p.position.y!=position.y||p.position.z!=position.z)return nullptr;
+        return &p;
+    }
+    const PreservedProbeHit* findPreserved(ProbeGridKey key,Vec3 position,unsigned rays,uint32_t seed,float reach)const{
+        if(preservedIndex_.empty())return nullptr;
+        const auto it=preservedIndex_.find(key);
+        if(it==preservedIndex_.end())return nullptr;
+        const auto& p=preserved_[it->second];
+        if(!(p.key==key)||p.seed!=seed||p.rays!=rays||p.reach!=reach||
+           p.position.x!=position.x||p.position.y!=position.y||p.position.z!=position.z)return nullptr;
+        return &p;
+    }
+    size_t size()const{return probes_.size();}
+    bool empty()const{return probes_.empty();}
+    size_t preservedCount()const{return preserved_.size();}
+    size_t preservedBytes()const{return preserved_.capacity()*sizeof(PreservedProbeHit);}
+    uint64_t batchId()const{return batchId_;}
+    uint64_t elapsedNs()const{return elapsedNs_;}
+};
+
 // Fixed world slots retain transport across colour changes. Exact geometry /
 // direction / light-layout changes invalidate them; there is no brightness
 // quantization. Bounded storage and per-access locking also cover GIThreads>1.
@@ -221,8 +301,10 @@ class ProbeRelightCache {
     }
 public:
     static constexpr size_t BudgetBytes=4u*1024u*1024u;
+    using Epochs=ProbeRelightEpochs;
     struct Stats {uint64_t hits=0,misses=0,resets=0,invalidHits=0;size_t bytes=0;};
 private:
+    enum class HitKind { None, Valid, InvalidGeometry };
     Stats stats_;
     size_t slotIndex(ProbeGridKey key)const{
         // The default 16-wide atlas wraps signed keys with a low-bit mask.
@@ -232,6 +314,45 @@ private:
         if(index<size)return index;
         if(size&&(size&(size-1))==0)return index&(size-1);
         return index%size;
+    }
+    HitKind checkHitLocked(ProbeGridKey key,Vec3 position,unsigned rays,uint32_t seed,float maxDistance,size_t& slot)const{
+        if(!ready_||entries_.empty())return HitKind::None;
+        slot=slotIndex(key);
+        const auto& e=entries_[slot];const auto& f=e.response.fixed;
+        if(!(e.key==key)||e.seed!=seed||!same(f.position,position))return HitKind::None;
+        if(e.epoch==epoch_)return HitKind::Valid;
+        // Rejection depends only on first-hit geometry, ray lattice
+        // and reach. Sun/lamps/sky changes cannot make a buried probe
+        // valid. Keep its exact moments without tracing it again.
+        if(e.geometryEpoch==geometryEpoch_&&!f.valid&&f.samples==rays&&f.maxDistance==maxDistance)return HitKind::InvalidGeometry;
+        return HitKind::None;
+    }
+    bool hitResultLocked(ProbeGridKey key,Vec3 position,const PreparedLighting& prepared,unsigned rays,uint32_t seed,Probe& out){
+        size_t slot=0;
+        const auto kind=checkHitLocked(key,position,rays,seed,prepared.values().maxDistance,slot);
+        if(kind==HitKind::Valid){
+            ++stats_.hits;
+            out=relightProbe(entries_[slot].response,prepared,angularStorage_?&angular_[slot]:nullptr);
+            return true;
+        }
+        if(kind==HitKind::InvalidGeometry){
+            ++stats_.hits;++stats_.invalidHits;
+            out=entries_[slot].response.fixed;
+            return true;
+        }
+        return false;
+    }
+    bool storeLocked(ProbeGridKey key,uint32_t seed,uint64_t expectedEpoch,uint64_t expectedGeometryEpoch,
+                     const ProbeResponse& response,const AngularSkyResponse* angular){
+        // An in-flight trace belongs to its original configuration only.
+        // A trim may also have freed every slot before this lock was taken.
+        if(!ready_||entries_.empty()||epoch_!=expectedEpoch||geometryEpoch_!=expectedGeometryEpoch)return false;
+        if(angularStorage_&&(!angular||angular_.size()!=entries_.size()))return false;
+        const auto slot=slotIndex(key);
+        auto& e=entries_[slot];
+        e.key=key;e.seed=seed;e.response=response;e.epoch=epoch_;e.geometryEpoch=geometryEpoch_;
+        if(angularStorage_)angular_[slot]=*angular;
+        return true;
     }
 public:
     void reset(){std::lock_guard<std::mutex> lock(mutex_);ready_=false;++epoch_;++geometryEpoch_;}
@@ -286,62 +407,100 @@ private:
     }
 public:
 #endif
-#ifdef NORTHLIGHT_PROBE_FIRST_HITS
-    // True when solve() would answer from this cache instead of tracing.
-    bool reusable(ProbeGridKey key,Vec3 position,unsigned rays,uint32_t seed,float maxDistance)const{
+    // Capture both epochs before launching asynchronous probe solves.
+    Epochs epochs()const{
         std::lock_guard<std::mutex> lock(mutex_);
-        if(!ready_)return false;
-        const auto& e=entries_[slotIndex(key)];const auto& f=e.response.fixed;
-        if(!(e.key==key)||e.seed!=seed||!same(f.position,position))return false;
-        return e.epoch==epoch_||(e.geometryEpoch==geometryEpoch_&&!f.valid&&f.samples==rays&&f.maxDistance==maxDistance);
+        return {epoch_,geometryEpoch_,ready_,angularStorage_};
     }
-#endif
-    Probe solve(const BVH& bvh,ProbeGridKey key,Vec3 position,const PreparedLighting& prepared,unsigned rays,uint32_t seed
-#ifdef NORTHLIGHT_PROBE_FIRST_HITS
-        ,const ProbeFirstHits* supplied=nullptr
-#endif
-        ){
-#if defined(NORTHLIGHT_WINDOWS_GI_WORKERS)
-        uint64_t generation=0;bool needsAngular=false;
-#endif
+    // Read-only miss query: true when solve() would trace instead of answering from this cache.
+    bool isMiss(ProbeGridKey key,Vec3 position,unsigned rays,uint32_t seed,float reach)const{
+        std::lock_guard<std::mutex> lock(mutex_);
+        size_t slot=0;
+        return checkHitLocked(key,position,rays,seed,reach,slot)==HitKind::None;
+    }
+    size_t slotCount()const{
+        std::lock_guard<std::mutex> lock(mutex_);
+        return ready_?entries_.size():0;
+    }
+    size_t slotFor(ProbeGridKey key)const{
+        std::lock_guard<std::mutex> lock(mutex_);
+        return (!ready_||entries_.empty())?0:slotIndex(key);
+    }
+    // Snapshot a currently cached hit under the lock without changing counters,
+    // so a conflicting batch admission cannot force a redundant CPU trace.
+    bool capturePreserved(ProbeGridKey key,Vec3 position,const PreparedLighting& prepared,unsigned rays,
+                          uint32_t seed,ProbeRelightEpochs expectedEpochs,Probe& out,bool& invalidGeometry)const{
+        if(!prepared.valid()||!rays||!expectedEpochs.valid())return false;
+        std::lock_guard<std::mutex> lock(mutex_);
+        if(!ready_||entries_.empty())return false;
+        if(epoch_!=expectedEpochs.epoch||geometryEpoch_!=expectedEpochs.geometryEpoch||angularStorage_!=expectedEpochs.angular)return false;
+        if(rays_!=rays||shape_.maxDistance!=prepared.values().maxDistance)return false;
+        if(angularStorage_&&angular_.size()!=entries_.size())return false;
+        size_t slot=0;
+        const auto kind=checkHitLocked(key,position,rays,seed,prepared.values().maxDistance,slot);
+        if(kind==HitKind::Valid){
+            out=relightProbe(entries_[slot].response,prepared,angularStorage_?&angular_[slot]:nullptr);
+            invalidGeometry=false;
+            return true;
+        }
+        if(kind==HitKind::InvalidGeometry){
+            out=entries_[slot].response.fixed;
+            invalidGeometry=true;
+            return true;
+        }
+        return false;
+    }
+    // Consume a previously captured hit after validating epochs and configuration.
+    bool consumePreserved(const PreservedProbeHit& preserved,const PreparedLighting& prepared,Probe& out){
+        if(!prepared.valid()||!preserved.rays||!preserved.epochs.valid())return false;
+        if(prepared.values().maxDistance!=preserved.reach)return false;
+        std::lock_guard<std::mutex> lock(mutex_);
+        if(!ready_||entries_.empty())return false;
+        if(epoch_!=preserved.epochs.epoch||geometryEpoch_!=preserved.epochs.geometryEpoch||angularStorage_!=preserved.epochs.angular)return false;
+        if(rays_!=preserved.rays||shape_.maxDistance!=preserved.reach)return false;
+        ++stats_.hits;
+        if(preserved.invalidGeometry)++stats_.invalidHits;
+        out=preserved.probe;
+        return true;
+    }
+    // Admit a pre-solved static probe response for the captured epochs.
+    // Returns false when stale, trimmed, disabled, mismatched or missing required angular data.
+    bool admit(const CompletedProbe& completed,const PreparedLighting& prepared,Probe& out,bool* cacheHit=nullptr){
+        if(cacheHit)*cacheHit=false;
+        if(!prepared.valid()||!completed.rays||!completed.epochs.valid())return false;
+        const auto& fixed=completed.response.fixed;
+        if(fixed.samples!=completed.rays||!same(fixed.position,completed.position)||fixed.maxDistance!=completed.reach)return false;
+        std::lock_guard<std::mutex> lock(mutex_);
+        if(!ready_||entries_.empty())return false;
+        if(completed.epochs.epoch!=epoch_||completed.epochs.geometryEpoch!=geometryEpoch_)return false;
+        if(completed.rays!=rays_||completed.reach!=shape_.maxDistance)return false;
+        if(completed.angular.has_value()!=angularStorage_)return false;
+        if(angularStorage_&&angular_.size()!=entries_.size())return false;
+        if(hitResultLocked(completed.key,completed.position,prepared,completed.rays,completed.seed,out)){
+            if(cacheHit)*cacheHit=true;
+            return true;
+        }
+        ++stats_.misses;
+        if(!storeLocked(completed.key,completed.seed,completed.epochs.epoch,completed.epochs.geometryEpoch,
+                        completed.response,angularStorage_?&*completed.angular:nullptr))return false;
+        out=relightProbe(completed.response,prepared,angularStorage_?&*completed.angular:nullptr);
+        return true;
+    }
+    Probe solve(const BVH& bvh,ProbeGridKey key,Vec3 position,const PreparedLighting& prepared,unsigned rays,uint32_t seed){
+        uint64_t expectedEpoch=0,expectedGeometryEpoch=0;bool needsAngular=false;
         bool cached=false;
-        {std::lock_guard<std::mutex> lock(mutex_);cached=ready_;
-         if(cached){const auto& e=entries_[slotIndex(key)];
-             if(e.key==key&&e.seed==seed&&same(e.response.fixed.position,position)){
-                 if(e.epoch==epoch_){++stats_.hits;return relightProbe(e.response,prepared,angularStorage_?&angular_[slotIndex(key)]:nullptr);}
-                 // Rejection depends only on first-hit geometry, ray lattice
-                 // and reach. Sun/lamps/sky changes cannot make a buried probe
-                 // valid. Keep its exact moments without tracing it again.
-                 if(e.geometryEpoch==geometryEpoch_&&!e.response.fixed.valid&&e.response.fixed.samples==rays&&
-                    e.response.fixed.maxDistance==prepared.values().maxDistance){++stats_.hits;++stats_.invalidHits;return e.response.fixed;}
-             }
-#if defined(NORTHLIGHT_WINDOWS_GI_WORKERS)
-             generation=epoch_;needsAngular=angularStorage_;
-#endif
-         }++stats_.misses;}
-        if(!cached)return solveProbePrepared(bvh,position,prepared,rays,seed
-#ifdef NORTHLIGHT_PROBE_FIRST_HITS
-            ,nullptr,supplied
-#endif
-            );
-        ProbeResponse response;std::optional<AngularSkyResponse> angular;
-#if defined(NORTHLIGHT_WINDOWS_GI_WORKERS)
-        if(needsAngular)angular.emplace();
-#else
-        if(angularStorage_)angular.emplace();
-#endif
-        Probe result=solveProbeResponse(bvh,position,prepared,rays,seed,response,angular?&*angular:nullptr
-#ifdef NORTHLIGHT_PROBE_FIRST_HITS
-            ,supplied
-#endif
-            );
         {std::lock_guard<std::mutex> lock(mutex_);
-#if defined(NORTHLIGHT_WINDOWS_GI_WORKERS)
-         // An in-flight trace belongs to its original configuration only.
-         // A trim may also have freed every slot before this lock was taken.
-         if(!ready_||epoch_!=generation)return result;
-#endif
-         const auto slot=slotIndex(key);auto& e=entries_[slot];e.key=key;e.seed=seed;e.response=response;e.epoch=epoch_;e.geometryEpoch=geometryEpoch_;if(angular)angular_[slot]=*angular;}
+         Probe hit;
+         if(hitResultLocked(key,position,prepared,rays,seed,hit))return hit;
+         cached=ready_;
+         if(cached){expectedEpoch=epoch_;expectedGeometryEpoch=geometryEpoch_;needsAngular=angularStorage_;}
+         ++stats_.misses;}
+        if(!cached)return solveProbePrepared(bvh,position,prepared,rays,seed);
+        ProbeResponse response;std::optional<AngularSkyResponse> angular;
+        if(needsAngular)angular.emplace();
+        Probe result=solveProbeResponse(bvh,position,prepared,rays,seed,response,angular?&*angular:nullptr);
+        {std::lock_guard<std::mutex> lock(mutex_);
+         storeLocked(key,seed,expectedEpoch,expectedGeometryEpoch,response,angular?&*angular:nullptr);}
         return result;
     }
     void accountMemory(NorthlightMemoryFootprint::Counter& memory)const{

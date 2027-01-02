@@ -1,6 +1,8 @@
 #pragma once
 #include "gi_solve_pool.h"
 #include "probe_local_visibility.h"
+#include <chrono>
+#include <type_traits>
 
 namespace NorthlightGI {
 // A covered passage can be narrower than one regular cell. Refine only
@@ -68,6 +70,13 @@ struct DetailProbeVolume {
 };
 
 class DetailProbeLayer {
+public:
+    struct RefineStats {
+        unsigned checks=0,reused=0,solved=0,remaining=0;
+        unsigned gpuConsumed=0,gpuUnused=0;
+        double beginMs=0,visibilityMs=0;
+    };
+private:
     using Volume=DetailProbeVolume;
     using Bank=std::shared_ptr<const Volume>;
     std::string map_;
@@ -78,7 +87,7 @@ class DetailProbeLayer {
     std::shared_ptr<Volume> building_;
     std::vector<unsigned> pending_;
 
-    template<class Covered> void begin(ProbeGridKey origin,uint64_t generation,const std::string& map,const Covered& covered){
+    template<class Covered> void begin(ProbeGridKey origin,uint64_t generation,const std::string& map,const Covered& covered,RefineStats* stats){
         if(map_!=map)displayed_.reset();
         started_=false;map_=map;generation_=generation;origin_=origin;
         building_.reset();pending_.clear();
@@ -92,7 +101,7 @@ class DetailProbeLayer {
         for(unsigned i=0;i<Volume::Count;++i)if(needed[i]){
             if(!building_)building_=std::make_shared<Volume>(origin,generation,displayed_?displayed_->origin:origin);
             const auto* old=displayed_&&displayed_->generation==generation?displayed_->find(building_->key(i)):nullptr;
-            if(old)building_->write(i,old,nullptr);
+            if(old){building_->write(i,old,nullptr);if(stats)++stats->reused;}
             else pending_.push_back(i);
         }
         if(pending_.empty())displayed_=std::move(building_);
@@ -107,25 +116,59 @@ public:
     }
     // Interrupted slices keep their work private. Only complete windows are
     // published, so the shader can address tiles relative to one exact origin.
-    template<class Covered,class Solve,class Cancel>
+    template<class Covered,class Solve,class Cancel,class Batch=std::nullptr_t>
     Bank run(Vec3 camera,uint64_t generation,const std::string& map,SolvePool* pool,
-             const Covered& covered,const Solve& solve,const Cancel& cancel,unsigned budget=Volume::Count) try {
+             const Covered& covered,const Solve& solve,const Cancel& cancel,unsigned budget=Volume::Count,RefineStats* stats=nullptr,Batch batch=nullptr) try {
+        if(stats)*stats={};
         // Outside this range adjacent cells are indistinguishable as floats.
         for(float v:{camera.x,camera.y,camera.z})if(!(std::abs(v)<16777216.f))return {};
         const auto origin=Volume::start(camera);
-        if(!started_||generation!=generation_||map_!=map||!(origin==origin_))begin(origin,generation,map,covered);
+        if(!started_||generation!=generation_||map_!=map||!(origin==origin_)){
+            using Clock=std::chrono::steady_clock;
+            const auto start=stats?Clock::now():Clock::time_point{};
+            begin(origin,generation,map,covered,stats);
+            if(stats){
+                stats->checks=Volume::Count;
+                stats->beginMs=std::chrono::duration<double,std::milli>(Clock::now()-start).count();
+            }
+        }
+        // A batch can supply a prefix of the pending stack. Commit it in
+        // the same cancellable groups as the ordinary per-cell solver.
+        std::vector<Probe> ready;
+        unsigned next=0;
         while(!pending_.empty()&&budget&&!cancel()){
-            const unsigned count=std::min({unsigned(pending_.size()),budget,64u});
+            unsigned count=std::min({unsigned(pending_.size()),budget,64u});
+            if constexpr(!std::is_same_v<Batch,std::nullptr_t>){
+                if(next==ready.size()){
+                    ready.clear();next=0;
+                    if(!batch(*building_,pending_,budget,ready))break;
+                }
+                if(!ready.empty())count=std::min(count,unsigned(ready.size())-next);
+            }
             const auto work=[&](size_t j){
                 const unsigned i=pending_[pending_.size()-1-j];
                 const auto key=building_->key(i);
-                const auto probe=solve(key,Volume::position(key));
+                const auto probe=[&]{
+                    if constexpr(std::is_same_v<Batch,std::nullptr_t>)return solve(key,Volume::position(key));
+                    else return solve(key,Volume::position(key),ready.empty()?nullptr:&ready[next+j]);
+                }();
                 building_->write(i,displayed_?displayed_->find(key):nullptr,&probe);
             };
+            const auto workStart=stats?std::chrono::steady_clock::now():std::chrono::steady_clock::time_point{};
             if(pool)pool->run(count,work);
             else for(unsigned j=0;j<count;++j)work(j);
+            if(stats)stats->visibilityMs+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-workStart).count();
+            if(!ready.empty()){
+                next+=count;
+                if(stats)stats->gpuConsumed+=count;
+            }
+            if(stats)stats->solved+=count;
             pending_.resize(pending_.size()-count);budget-=count;
             if(pending_.empty())displayed_=std::move(building_);
+        }
+        if(stats){
+            if(next<ready.size())stats->gpuUnused+=unsigned(ready.size()-next);
+            stats->remaining=unsigned(pending_.size());
         }
         return displayed_;
     }catch(const std::bad_alloc&){
@@ -136,19 +179,19 @@ public:
         started_=true;
         return {};
     }
-    template<class Cancel>
+    template<class Cancel,class Batch=std::nullptr_t>
     Bank refine(Vec3 camera,uint64_t generation,const std::string& map,SolvePool* pool,
-                const BVH& geometry,const PreparedLighting& lighting,unsigned rays,const Cancel& cancel,unsigned budget){
+                const BVH& geometry,const PreparedLighting& lighting,unsigned rays,const Cancel& cancel,unsigned budget,RefineStats* stats=nullptr,Batch batch=nullptr){
         const auto covered=[&](Vec3 p){
             const auto h=geometry.trace(p,Vec3(0,0,1),.02f,LocalProbeVisibility::Reach);
             return h.hit&&!h.backFace;
         };
-        const auto solve=[&](ProbeGridKey key,Vec3 p){
-            auto probe=solveProbePrepared(geometry,p,lighting,rays,probeSeed(key));
+        const auto solve=[&](ProbeGridKey key,Vec3 p,const Probe* supplied=nullptr){
+            auto probe=supplied?*supplied:solveProbePrepared(geometry,p,lighting,rays,probeSeed(key));
             if(probe.valid)probe.localVisibility=LocalProbeVisibility::build(geometry,p);
             return probe;
         };
-        return run(camera,generation,map,pool,covered,solve,cancel,budget);
+        return run(camera,generation,map,pool,covered,solve,cancel,budget,stats,batch);
     }
 };
 }

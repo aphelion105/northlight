@@ -299,6 +299,8 @@ def probe(name):
     if name == 'reshade-sdk':
         sdk = Path(os.environ.get('RESHADE_INCLUDE', fp.REPO / '.local/reshade-sdk-6.8.0/include'))
         return None if (sdk / 'reshade.hpp').is_file() else 'ReShade SDK headers not found: set RESHADE_INCLUDE or populate .local/reshade-sdk-6.8.0/include'
+    if name in ('world-cache-northrend', 'world-cache-kalimdor'):
+        return found(lambda: fp.world_cache(map_name=name.rsplit('-', 1)[1].title()))
     if name == 'patch-d-lamps':
         return patch_d_lamps(fp.client_root())
     if name == 'base':
@@ -610,6 +612,8 @@ def run_tests(argv, cleanup):
         return 0
 
     required = {r for r in args.require.split(',') if r}
+    if 'world-cache' in required:
+        required.update(('world-cache-northrend', 'world-cache-kalimdor'))
     run_id = time.strftime('%Y%m%d-%H%M%S') + '-' + uuid.uuid4().hex[:8]
     out_root = (fp.RECORDS / f'validation-{args.record}' / run_id if args.record else
                 fp.protect_output(args.output.resolve()) if args.output else fp.out() / 'test-output' / run_id)

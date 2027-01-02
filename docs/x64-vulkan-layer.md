@@ -79,7 +79,8 @@ Menus without a world capture use the UI transfer throughout.
 
 The layer takes its feature settings from the same files as the x64 D3D9
 proxy, through the same settings service, and no longer from `northlight.debug.ini` or
-`NORTHLIGHT_VKLAYER_*` variables.
+`NORTHLIGHT_VKLAYER_*` variables. Only `GIRayQuery` has a
+[launch override](#ray-query-probe-gi).
 
 - **Shared files.** `northlight-quality.ini`, `northlight-renderer.ini`,
   `water.ini` and the other shared files are read from the folder of the host
@@ -99,7 +100,7 @@ proxy, through the same settings service, and no longer from `northlight.debug.i
 - **When changes apply.** The layer reads the files once at start. Changes made
   in the in-game panel apply live, except the keys the schema lists as
   restart-only (`liveQuality` in `src/settings/settings_schema.h`, for example
-  `GIRays`, `GIThreads` and `SpellLayer`), and the keys the layer reads once at
+  `GIRays`, `GIRayQuery`, `GIThreads` and `SpellLayer`), and the keys the layer reads once at
   startup (for example `AutoCavity`, `ActorShadows` and the terrain-weather part
   of `Weather`, see their feature bullets); these apply at the next start. Edits to the ini files while the game runs apply at
   the next start.
@@ -164,11 +165,11 @@ proxy, through the same settings service, and no longer from `northlight.debug.i
   `MARKER`, `CAPTURE_AT`, `NEAR`, `FAR`, `FOV`, `DEPTH_MAX`, `AO_DEBUG`, `MASKS`,
   `HIDE`, `LIVE_PROJECTION`, `SCAN_PROJECTION`, `AURORA_CAPTURE`,
   `EQUIPMENT_FOG_TRACE`, `SPELL_FOG_TRACE`, `TIDEGLASS_REFLECTION_VIEW`,
-  `TIDEGLASS_MAGMA_BRACKET`, `WATER_SNAPSHOT`, `NO_BLOOM`, `EFFECT_TIMING_PERIOD`, `GI_MEASURE` (`1` = log static GI first-hit cost and how
-  long requested probes take to reach a frame), `GI_RAY_QUERY` (`1` = create the device with ray query support for probe GI when
-  the graphics card has it, anything else = CPU only, see [ray-query probe GI](#ray-query-probe-gi); one `GIRAYQUERY` log line per device says whether it's
-  available or why not, and one `GIRAYINDEX` line per loaded area gives the memory its triangle index takes or why the area
-  stays on the CPU. Each static pass that offered probes to the graphics card logs one `GIRAYBATCH` line with how many it
+  `TIDEGLASS_MAGMA_BRACKET`, `WATER_SNAPSHOT`, `NO_BLOOM`, `EFFECT_TIMING_PERIOD`, `GI_MEASURE` (`1` = log static GI solve cost and how
+  long requested probes take to reach a frame; with `Diagnostics=1`, `LOCALPROBEGI measure` also appends GPU sub-timers `reclaim`, `submitWait`, `gpuWait`, `decode` and `vis`), `GI_RAY_QUERY` (`1` = solve static probes on the
+  graphics card when it supports ray queries, `0` = CPU only, other values use the saved setting, see [ray-query probe GI](#ray-query-probe-gi); one `GIRAYQUERY` log line per device says whether it's
+  available or why not, and one `GIRAYINDEX` line per prepared area gives the models built and reused, the placements, the GPU scene's memory
+  and the preparation times, or why the area stays on the CPU. Each static pass that offered probes to the graphics card logs one `GIRAYBATCH` line with how many it
   offered and how many answers it used. `GIRAYLIT` marks the first frame lit by a probe that used such an answer, and
   `GIRAYTRACE` says why tracing stopped, or at shutdown how many batches were traced) and `EVIDENCE`.
   `NORTHLIGHT_VKLAYER_GPU_FIXTURE` and `NORTHLIGHT_VKLAYER_POINT_ATLAS` are
@@ -726,13 +727,15 @@ diagnostics only (see "Settings").
 
 ## Ray-query probe GI
 
-With `NORTHLIGHT_VKLAYER_GI_RAY_QUERY=1` the graphics card finds the first surface
-each static probe ray hits. The CPU does the rest of the solve, and every ray the
-card can't answer in time or with certainty. It stays opt-in: unset the variable,
-or set it to `0`, to force the CPU.
+**Hardware ray-traced GI** (`GIRayQuery` in `northlight-quality.ini`, off by default) lets
+the graphics card solve static GI probes with Vulkan ray queries. A compute shader calculates
+the whole probe: direct light, shadows and every bounce. Turn the setting on in the settings
+panel (Ctrl+Shift+F11) or the file, then restart the game.
 
-The layer reads the variable when the game creates its Vulkan device, so set it before
-launch, in the game folder:
+`NORTHLIGHT_VKLAYER_GI_RAY_QUERY` overrides the saved setting for one launch: `1` turns
+ray queries on and `0` keeps every probe on the CPU. With any other value, or none, the layer
+uses the saved setting. It reads the variable when it loads, so set it before launch, in the
+game folder:
 
 ```powershell
 $env:NORTHLIGHT_VKLAYER_GI_RAY_QUERY='1'
@@ -740,51 +743,187 @@ $env:NORTHLIGHT_VKLAYER_GI_RAY_QUERY='1'
 ```
 
 With GI on, `northlight.vulkan.log` shows `GIRAYQUERY available` when the card supports it
-and `GIRAYLIT` once its answers light a frame. No `GIRAYQUERY` line, or `off: not requested`,
-means the game didn't get the variable.
+and `GIRAYLIT` once its answers light a frame. The message `off: not requested`
+means the saved setting and launch override resolved to CPU mode.
 
-A batch holds 392 (`ProbeBatchMinimum`) to 512 probes. With fewer left to trace in
-a pass, they go to the CPU and no index is built. Solve time saved per batch in
-`test_vklayer_probe_first_hit_gpu.py` (RTX 3080, 48 rays, 3 bounces, seven recorded
-places, index already built, negative = slower):
+The GPU scene stores each model once, however many times the area places it. When the player
+moves, the layer builds only the models it has not stored yet and reuses the rest.
 
-| Probes | 1 solver thread | 4 solver threads |
-| --- | --- | --- |
-| 8 | -62 to 26% | -242 to -27% |
-| 32 | 1 to 24% | -55 to 9% |
-| 128 | 14 to 29% | -7 to 20% |
-| 392 (two places) | 19 to 27% | 16 to 20% |
-| 512 (five places) | 14 to 22% | 9 to 15% |
+The first static batch uses up to 512 probes or 32,768 rays. Follow-up batches
+can use up to 1,024 probes or 65,536 rays, subject to device and memory limits.
+With a matching scene, the GPU can also solve batches of at least 256 fine
+detail probes. These use the same simplified surfaces as static GPU probes.
+During long refinements the layer can show corrected base lighting after
+16 ms while keeping the unfinished detail window private.
+
+The CPU still solves:
+
+- the first eight probes of an area whose GPU scene is not ready
+- the dynamic and coarse layers, small detail batches and captured login scenes
+- the visibility checks between probes and nearby surfaces
+- every probe the graphics card cannot solve, and all probes with `GIFastBVH=0`
+
+### Simplified surfaces
+
+The GPU solver gives each material one average colour and ignores cutout surfaces such as
+leaves, so they cast no shadow in GI. Forests therefore look brighter than with the setting
+off. When GPU solving is available as an area loads, the CPU uses the same simplified surfaces
+there, so lighting stays consistent where their results meet. Captured login scenes keep full
+textures, as do areas loaded with `GIFastBVH=0` or without a registered compute queue.
+
+The CPU also keeps the simplified surfaces when the graphics card then refuses the area, for
+example because the scene exceeds the memory limit. If the log shows `GIRAYINDEX ... on the CPU`
+for every area, turn the setting off: it costs texture detail and leaf shadows and gains
+nothing. Unsupported materials, such as some that combine multiple textures, can also cause
+a refusal and keep their original shading.
+
+To restore full texture detail and leaf shadows, turn off **Hardware ray-traced GI**,
+remove any launch override that enables it, and restart the game.
+
+### Accuracy limits
+
+`tests/probe_gi_tolerances.json` holds the largest accepted differences between GPU and CPU
+probes. They were measured on an RTX 3080 and frozen before the final test scenes ran.
+
+- Against a CPU solve with full textures, each kind of scene has its own limits. Those for
+  textured and cutout scenes are wide, because the GPU simplifies those surfaces.
+- Against a CPU solve with the same simplified surfaces, at most 5% of a scene's probes may
+  differ by more than 1%. The median difference may be at most 0.1%, and at most 0.5% of
+  probes may be valid in only one solver.
+
+### Measurements
 
 `scripts/compare_gi_ray_query.py` plays an automated route in alternating ray-query and
 CPU runs. It rejects runs that don't match, and counts a gap only from 2% up and when the
-two modes' ranges don't overlap. Medians of three runs per mode (RTX 3080, 1920x1080, with
-`Diagnostics=1`):
+two modes' ranges don't overlap. It can also compare two builds from saved runs:
 
-| | Ray query | CPU |
-| --- | --- | --- |
-| First lighting, median | 72 ms | 70 ms (ranges overlap) |
-| Complete lighting, median | 106 ms | 146 ms |
-| Complete lighting, 90th percentile | 389 ms | 524 ms |
-| Solve per probe, without the CPU work around each batch | 0.132 ms | 0.164 ms |
-| Elapsed pass time per probe, with that work, several solver threads | 0.076 ms | 0.099 ms |
-| Frame time, 99th percentile | 10.2 ms | 10.3 ms (ranges overlap) |
+- `--compare-only --baseline <folder>` compares the automated route.
+- `--walk-compare --baseline <folder>` compares how long the solver thread prepares each
+  geometry update on timed walks. Record each walk with:
 
-Why it isn't automatic:
+  ```powershell
+  python scripts/benchmark_gameplay.py --explore --case x64-vklayer --effects 1 --gi-ray-query on --scene ratchet --walk-route scripts/fixtures/gameplay-benchmark/gi-walk-route.json --runtime <unpacked-runtime> --output <new-folder>
+  ```
 
-- No AMD card has been measured.
-- The route teleports between stops and never walks, so it prepares only about 11 indexes.
-  A two-minute played session prepared 69, each taking the solver thread 16 to 94 ms.
+#### GPU detail and larger follow-up batches
+
+The table shows median run statistics in milliseconds from three matched
+runs per mode at 1920x1080 with far water reflections and diagnostics enabled.
+The baseline is `17acfe19`. The GPU detail build has layer DLL SHA-256 prefix
+`c491f1097522`. Pairs with different actor shadow or solar glare settings were
+replaced before comparison.
+
+| Metric | Baseline GPU | GPU detail | CPU on the same build |
+| --- | ---: | ---: | ---: |
+| First lighting, median | 60.85 | 53.60 | 63.85 |
+| First lighting, 90th percentile | 178.7 | 111.9 | 246.7 |
+| Complete lighting, median | 64.90 | 58.90 | 64.20 |
+| Complete lighting, 90th percentile | 283.7 | 151.6 | 268.4 |
+| Solve per probe | 0.019 | 0.014 | 0.121 |
+| Static pass per probe | 0.021 | 0.016 | 0.056 |
+| Frame time, median | 4.019 | 4.034 | 3.922 |
+| Frame time, 95th percentile | 12.354 | 12.435 | 12.431 |
+| Frame time, 99th percentile | 17.585 | 17.306 | 17.323 |
+
+Across the three GPU runs, 1,528 of 2,093 first arrivals reached complete
+lighting (73.0%), up from 1,303 of 2,030 (64.2%). The build comparison
+passed on median complete lighting and found no clear frame time change.
+The 90th percentile lighting times are descriptive. The changes were
+measured together, so these runs cannot separate their contributions.
+
+Ray queries remain opt-in. Median frame time was 0.112 ms slower than CPU
+mode. AMD hardware still needs evaluation.
+
+#### Timed walks
+
+Time the solver thread spends preparing each geometry update, without GPU execution, on three
+matched two-minute walks per build from Ratchet. "Previous" is the first-hit implementation
+(`00214e24`), "current" is `ae51d3cf`. Every walk had 25 updates. Times are in ms:
+
+| Walk | Previous, median | Previous, 90th percentile | Current, median | Current, 90th percentile |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 16.90 | 19.90 | 11.23 | 16.91 |
+| 2 | 17.70 | 21.40 | 10.72 | 16.38 |
+| 3 | 17.90 | 20.70 | 10.59 | 16.10 |
+| All | 17.50 | 21.40 | 10.74 | 17.15 |
+
+The current build passes: its median preparation time is 39% lower. Its slowest update took
+32.2 ms against 31.2 ms. The previous build does not log the time it takes to record its build
+commands, so the comparison slightly favours it. No walk fell back to the CPU.
+
+Setup: RTX 3080, driver 621.01, 1920x1080, no MSAA, `Effects=1`, `Diagnostics=1`, ray queries
+forced on, visible desktop, builds alternating. Validation was off for timing. Layer DLL SHA-256
+prefixes: previous `4b016e8966fd`, current `34b59009138c`. These walks measure preparation time
+only. They do not compare image quality or frame times.
+
+#### Historical first-hit comparison
+
+Medians of three runs per mode and build, with the range across runs in brackets. "Previous" is
+the first-hit implementation (`00214e24`), "current" is `7c2dd8db`, which also contains
+unrelated renderer changes, so frame times do not isolate GI. Times are in ms:
+
+| | Previous, ray query | Previous, CPU | Current, ray query | Current, CPU |
+| --- | --- | --- | --- | --- |
+| First lighting, median | 75.3 (74.6-75.3) | 76.7 (75.6-77.4) | 91.4 (91.2-95.3) | 73.4 (72.9-77.0) |
+| First lighting, 90th percentile | 254 (253-257) | 256 (255-256) | 258 (248-261) | 253 (252-254) |
+| Complete lighting, median | 110.5 (101.4-111.6) | 100.2 (96.3-111.9) | 122.6 (121.5-124.0) | 95.5 (86.8-104.1) |
+| Complete lighting, 90th percentile | 380 (369-409) | 345 (333-374) | 348 (295-354) | 347 (320-354) |
+| Solve per probe, without the CPU work around each batch | 0.124 | 0.138 | 0.030 | 0.138 |
+| Elapsed pass time per probe, with that work, several solver threads | 0.069 | 0.068 | 0.071 | 0.068 |
+| Frame time, median | 5.22 (5.19-5.26) | 5.09 (5.06-5.22) | 4.92 (4.70-5.00) | 4.77 (4.63-4.88) |
+| Frame time, 95th percentile | 10.9 (10.9-11.1) | 10.7 (10.6-10.8) | 10.4 (10.2-10.6) | 10.4 (10.1-10.4) |
+| Frame time, 99th percentile | 13.4 (13.0-13.7) | 12.7 (12.6-13.0) | 12.4 (11.9-15.8) | 12.2 (11.7-12.2) |
+| Peak committed memory, highest run | 6.75 GB | 6.64 GB | 6.75 GB | 6.47 GB |
+
+Script verdicts:
+
+- **Previous, ray query against CPU:** solves each probe faster; 95th and 99th percentile frame
+  times are slower; no clear difference elsewhere.
+- **Current, ray query against CPU:** solves each probe faster; median first and complete lighting
+  are slower; no clear difference elsewhere.
+- **Current against previous, both with ray queries:** fails. Median complete lighting is slower.
+  Median and 95th percentile frame times are faster, with no clear difference at the 99th.
+
+Each run measured 598 to 649 first and 223 to 295 complete arrivals. Setup: RTX 3080, driver
+621.01, 1920x1080, no MSAA, `Diagnostics=1`, `GIRayQuery` forced per run, inactive desktop with
+DXVK 2.7.1 for the client's adapter probe only. Validation was off for timing. The GPU tests of
+the current build pass with synchronization validation and no messages.
+
+### Reading probe timings
+
+With `Diagnostics=1` and `NORTHLIGHT_VKLAYER_GI_MEASURE=1`, join these lines
+by `pass` within one worker. `GICACHE` links that pass to request and arrival IDs.
+
+- `GICACHE` counts CPU traces in the initial group before a scene is available
+  and in deliberately small tails. `initialGroup` is elapsed time for the
+  nearest group. `lostHits` counts probes that hit the relight cache during
+  GPU batch collection but needed CPU tracing inside the accepted range.
+  `lostCpu` sums their solve times across threads, which can overlap.
+- `GIPREP` breaks down successful CPU scene preparation. `reserve` includes
+  staging buffer allocation and `copy` fills those buffers. `blas` prepares
+  per-model ray indexes and `tlas` prepares the index over model instances
+  and reserves scratch space. GPU execution happens later. The earlier
+  geometry conversion is separate.
+- `GIACTOR` reports nearby probes before and after the candidate limit,
+  selection time, correction reuse and the number of paths recorded,
+  replayed or retraced. An interrupted correction has `applied=0`.
+- `GIDETAIL` reports ceiling checks, reused cells, finished solves and work
+  left in the private window. `gpu` counts returned detail answers, including
+  any unused when interrupted. `begin` includes coverage checks, neighbour
+  selection and reuse. Resuming a window skips that setup.
+
+### CPU fallback
 
 The CPU takes over, with the reason in the log, when:
 
 - `GIRAYQUERY off`: Vulkan 1.2, an extension, a feature, a limit or a compute queue
   is missing, or the driver refused the extended device.
-- `GIRAYINDEX ... on the CPU`: the area can't be searched on the card, has too many
-  triangles, needs more than 256 MiB or an eighth of video memory, or memory for the
-  index could not be allocated.
-- `GIRAYTRACE off`: setup, a fence or readback failed, the device was lost, or three
-  submits in a row failed. This lasts until the device is recreated.
+- `GIRAYINDEX ... on the CPU`: `GIFastBVH=0`, static geometry is unavailable, the
+  scene exceeds the 256 MiB / one-eighth video memory cap or fails to allocate,
+  readback/decode fails, or a batch times out or waits on an in-flight solve. The CPU
+  handles that geometry revision and retries on the next one.
+- `GIRAYTRACE off`: command setup, recording, a queue submit or a fence wait failed,
+  or the device was lost. This lasts until the device is recreated.
 
 ## Crowds and texture uploads
 
@@ -1149,7 +1288,9 @@ The unfinished window is logged with `(device destroyed)` when the device goes.
 
 Time stamps share the host's `wow_client.log` clock: match a spike to its
 `FRAME-HISTORY interval_ms` row, whose `slot_wait` says the render thread waited
-for the GPU. `LOCALPROBEGI solve` lines give each probe GI solve's duration.
+for the GPU. `LOCALPROBEGI solve` lines (logged with `Diagnostics=1`) give each
+probe GI solve's duration along with `dyn` (moving-actor correction) and `detail`
+(detail-probe refinement) sub-timers.
 `LOCALPROBEGI upload patch|full repack` lines give the atlas pack time (logged
 for full repacks and patches of 1 ms or more) with the reason for a full repack:
 no atlas yet, map changed, or serial gap. Packing runs on a worker thread, so the
@@ -1810,6 +1951,10 @@ family that gets no class.
   behind, and each frame dropped data whose GPU work was still pending. On one queue, a later
   frame may read it as soon as that work is submitted. Wait for completion only before the CPU
   rewrites it.
+- **Trees flickered while the camera turned near a shore.** Each time water entered or left
+  the view, light history restarted for the whole screen and characters lost their model
+  normals. Keep both: the shaders already reject them per pixel where depth disagrees. Many
+  `LIGHTHISTORY reset` lines in the log point to this kind of flicker.
 - **GPU pass times fell to 0 at high frame rates.** A frame has up to three timed
   recordings and the GPU can be three frames behind, so `TimerSlots` must cover more
   than four frames. `GpuBudgetMs` reads the same times.
@@ -1826,6 +1971,12 @@ family that gets no class.
   water, even though its scene copy succeeded. Look for passes that drew water but
   got no effects. Two water passes in one frame share the first copy: a second one
   already holds the first water and hides it.
+- **Fog, haze, shadows or Tideglass vanished at some camera angles.** Two causes:
+  - Where no model is drawn singly, `readHazeCandidate` found no fog or projection
+    rows. It must fall back to model batches, GPU-culled ones included.
+  - Where the client draws the world into the primary, the terrain shadow variant
+    voided the unused-stencil proof, so the water copy was refused as
+    `stencil-store`. The proof must accept that variant in every command buffer.
 - **Torches carried by NPCs lit the ground only now and then.** The layer finds them only
   in the constants of nearby model draws, so skipping a kind of draw loses the light.
   Read inline and secondary world passes, direct and indirect (GPU-culled) draws, and

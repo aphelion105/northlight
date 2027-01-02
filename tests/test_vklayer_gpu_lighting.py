@@ -1174,6 +1174,8 @@ dyn_options = dict(directory=probe_lamp_layer, haze_scene='static-sun-actor', ao
 ray_query_fixtures = ['', 'unsupported', 'missing-function', 'no-budget']
 if not os.environ.get(vk_validation.KNOB):   # validation reports the feature this one asks for on purpose
     ray_query_fixtures.append('refused')
+# Saved GIRayQuery, launch override, and whether the device is asked for ray queries.
+ray_query_settings = [(1, None, True), (1, '0', False), (1, 'true', True), (0, '1', True), (0, 'true', False), (0, None, False)]
 
 ((clear, clear_log), (lit, probe_log), (off, off_log), (strong, _),
  (direct_only, _), (point_bounce, point_log),
@@ -1190,9 +1192,17 @@ if not os.environ.get(vk_validation.KNOB):   # validation reports the feature th
              test_env={'NORTHLIGHT_TEST_PROBE_RETRY_MS': '30', 'NORTHLIGHT_TEST_EXTRA_FRAME_SLEEP_MS': '15'},
              **dict(lamp_options, directory=no_cache_layer))),
     # The actor scene passes its own Vulkan 1.2 features, so the layer has to extend a copy of them.
-    *[(3, dict(probe_gi=1, test_env={'NORTHLIGHT_VKLAYER_GI_RAY_QUERY': '1', 'NORTHLIGHT_TEST_RAY_QUERY': fixture}, **options))
+    *[(3, dict(probe_gi=1,
+               test_env={'NORTHLIGHT_VKLAYER_GI_RAY_QUERY': '1', 'NORTHLIGHT_TEST_RAY_QUERY': fixture,
+                         'NORTHLIGHT_VKLAYER_GI_MEASURE': '1', 'NORTHLIGHT_TEST_WAIT_LOG': 'complete lighting after'},
+               **dict(options, extra_frames=max(options.get('extra_frames', 0), 120))))
       for fixture in ray_query_fixtures for options in (probe_options, dict(dyn_options, gi_dynamic_probes=1))],
+    *[(3, dict(probe_gi=1, quality={'GIRayQuery': saved},
+               test_env={} if override is None else {'NORTHLIGHT_VKLAYER_GI_RAY_QUERY': override}, **options))
+      for saved, override, _ in ray_query_settings for options in (probe_options, dict(dyn_options, gi_dynamic_probes=1))],
 ])
+ray_query_setting_runs = ray_query_runs[2 * len(ray_query_fixtures):]
+ray_query_runs = ray_query_runs[:2 * len(ray_query_fixtures)]
 
 assert 'LOCALPROBEGI active' not in clear_log
 assert re.search(r'LOCALPROBEGI active map=Kalimdor n=\d+ valid=[1-9]\d* ', probe_log), probe_log[-2000:]
@@ -1229,15 +1239,26 @@ for fixture, static_run, actor_run in zip(ray_query_fixtures, ray_query_runs[::2
     assert reasons[0] == reasons[1] and len(reasons[0]) == 1, (fixture, reasons)
     ray_query_reasons[fixture] = reasons[0][0].strip()
     assert all('LOCALPROBEGI active map=Kalimdor' in log for _, log in (static_run, actor_run)), fixture
-    assert static_run[0] == lit, f'ray query case "{fixture}" changed probe GI'
-    # One triangle index per geometry, and only on a device that can use it.
+    gpu_active = ray_query_reasons[fixture] == 'available' and fixture != 'no-budget'
+    if gpu_active:
+        worst = max(abs(p[i] - q[i]) for row, other in zip(static_run[0], lit) for p, q in zip(row, other) for i in range(3))
+        assert worst <= 1, f'ray query case "{fixture}" differed from CPU probe GI by {worst}'
+    else:
+        assert static_run[0] == lit, f'ray query fallback case "{fixture}" changed probe GI'
+    # One GPU static scene per geometry revision, and only on a device that can use it.
     for _, log in (static_run, actor_run):
-        indexes = re.findall(r'GIRAYINDEX revision=(\d+) (prepared|on the CPU: over the memory budget)', log)
+        indexes = re.findall(r'GIRAYINDEX revision=(\d+) (prepared|on the CPU: Static slice exceeds memory budget)', log)
         assert log.count('GIRAYINDEX') == len(indexes) == (reasons[0][0].strip() == 'available'), (fixture, log[-1500:])
-        assert indexes in ([], [('1', 'on the CPU: over the memory budget' if fixture == 'no-budget' else 'prepared')]), (fixture, indexes)
-        # Probes are offered to the GPU only with an index.
-        batches = re.findall(r'GIRAYBATCH pass=\d+ offered=[1-9]\d* probes=[1-9]\d* supplied=\d+ ', log)
+        assert indexes in ([], [('1', 'on the CPU: Static slice exceeds memory budget' if fixture == 'no-budget' else 'prepared')]), (fixture, indexes)
+        # Probes are offered to the GPU only with a prepared scene, and actual GPU solves complete.
+        batches = re.findall(r'GIRAYBATCH pass=\d+ offered=[1-9]\d* probes=[1-9]\d* supplied=[1-9]\d* ', log)
         assert log.count('GIRAYBATCH') == len(batches) and bool(batches) == (('1', 'prepared') in indexes), (fixture, log[-1500:])
+        if ('1', 'prepared') in indexes:
+            times = re.search(r'GIRAYINDEX revision=1 prepared .* in [\d.]+ ms capture=([\d.]+) convert=([\d.]+) record=([\d.]+) ms', log)
+            assert times and float(times[1]) > 0 and float(times[3]) > 0, (fixture, log[-1500:])
+            print(times[0])
+            ended = re.search(r'GIRAYTRACE ended builds=([1-9]\d*) submitted=([1-9]\d*) answered=([1-9]\d*)', log)
+            assert ended, (fixture, log[-1500:])
         assert 'GIRAYTRACE off' not in log, (fixture, log[-1500:])
 if ray_query_reasons[''] == 'available':
     assert ray_query_reasons['unsupported'] == 'off: no rayQuery feature', ray_query_reasons
@@ -1247,6 +1268,66 @@ if ray_query_reasons[''] == 'available':
 else:
     assert all(reason.startswith('off: ') for reason in ray_query_reasons.values()), ray_query_reasons
 print(f'optional ray queries: {ray_query_reasons}; probe GI is the same in each')
+for index, (_, log) in enumerate(ray_query_setting_runs):
+    saved, override, requested = ray_query_settings[index // 2]
+    expected = ray_query_reasons[''] if requested else 'off: not requested'
+    found = [reason.strip() for reason in re.findall(r'GIRAYQUERY (.+)', log)]
+    assert found == [expected], (saved, override, found)
+print(f'GIRayQuery setting and launch override: {len(ray_query_settings)} combinations, with and without features the game asks for')
+
+
+def check_foliage_actor():
+    directory, cache = private_layer('probe-foliage-actor')
+    # Keep the tile bounds around the hall, then supply a two-material model.
+    write_world_geometry([(-60, -60, -20), (60, 60, 30), (0, 0, 0)], [(0, 1, 2, 0)], cache_root=cache)
+
+    def horizontal(z):
+        return [(-60, -60, z), (60, -60, z), (60, 60, z), (-60, 60, z)]
+
+    wall = [(-60, -60, -20), (-60, 60, -20), (-60, 60, 30), (-60, -60, 30)]
+    quads = [(horizontal(-20), (0, 0, 1), 0), (wall, (1, 0, 0), 0),
+             (horizontal(8), (0, 0, -1), 1), (horizontal(14), (0, 0, -1), 1)]
+    vertices, faces = bytearray(), bytearray()
+    for i, (corners, normal, material) in enumerate(quads):
+        for point, uv in zip(corners, [(0, 0), (8, 0), (8, 8), (0, 8)]):
+            vertices.extend(struct.pack('<8f', *point, *normal, *uv))
+        base = 4 * i
+        faces.extend(struct.pack('<8I', base, base+1, base+2, material, base, base+2, base+3, material))
+    model = struct.pack('<4s4I', b'FGS2', 2, 4 * len(quads), 2 * len(quads), 2) + vertices + faces
+    model += struct.pack('<3fIIfI', .5, .5, .45, 0, 0, 0, 0)
+    leaves = bytes((52, 118, 44, 255)) * 2 + bytes((52, 118, 44, 0)) * 2
+    model += struct.pack('<3fIIfI', 1, 1, 1, 4, 1, .5, len(leaves)) + leaves
+    (cache / 'models' / ('0' * 64 + '.fgs')).write_bytes(model)
+
+    options = dict(directory=directory, haze_scene='static-sun-actor-indirect-indexed', ao_strength=0,
+                   haze=0, static_shadows=0, catalogue_lamps=0, probe_gi=1, probe_gi_strength=100,
+                   gi_rays=64, gi_bounces=3, extra_frames=300)
+    roots = ('0,0,22', '-8,3,24')
+    cases = [(root, gpu, dynamic) for root in roots for gpu in (0, 1) for dynamic in (0, 1)]
+    jobs = [(3, dict(options, gi_dynamic_probes=dynamic, test_env=dict(
+        NORTHLIGHT_VKLAYER_GI_MEASURE='1', NORTHLIGHT_TEST_WAIT_LOG='complete lighting after',
+        NORTHLIGHT_TEST_EQUIPMENT_FOG_BANK='indirect', NORTHLIGHT_VKLAYER_GI_RAY_QUERY=str(gpu),
+        NORTHLIGHT_TEST_PROBE_GROUP_MS='1', NORTHLIGHT_TEST_ACTOR_ROOT=root))) for root, gpu, dynamic in cases]
+    frames = {}
+    for key, (frame, log) in zip(cases, run_parallel(jobs)):
+        assert 'complete lighting after' in log, (key, log[-1500:])
+        if key[1]:
+            assert re.search(r'GIRAYTRACE ended builds=\d+ submitted=\d+ answered=[1-9]', log), (key, log[-1500:])
+        frames[key] = frame
+    # Compare the signed actor corrections, allowing the base lighting itself to differ.
+    for root in roots:
+        rows = zip(frames[root, 0, 0], frames[root, 0, 1], frames[root, 1, 0], frames[root, 1, 1])
+        errors = [sum(abs((gpu_on[c] - gpu_off[c]) - (cpu_on[c] - cpu_off[c])) for c in range(3))
+                  for row in rows for cpu_off, cpu_on, gpu_off, gpu_on in zip(*row)]
+        assert len(errors) == W * H
+        print(f'foliage actor {root}: maximum mean channel error {max(errors)/3:.3f}/255')
+        assert max(errors) <= 6, (root, sum(e > 6 for e in errors), 'pixels exceed 2/255')
+
+
+if ray_query_reasons[''] == 'available':
+    check_foliage_actor()
+else:
+    print('no ray query support: foliage actor comparison pending')
 check_ray_query_gi(run_parallel)
 
 # Lights-gi step 16 (AC-6): with both gates off the output equals the build from before the Lights/Gi split.

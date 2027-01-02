@@ -22,10 +22,12 @@ def section(text, start, end):
 
 (out / 'projection_device.inc').write_text(
     section(state, 'struct SetBinding {', 'struct ModuleClass {') +
-    section(state, 'struct OpenPass {', '// An indirect actor draw'), encoding='utf-8')
+    section(state, 'struct OpenPass {', 'using ReplayRun='), encoding='utf-8')
 (out / 'projection_frame.inc').write_text(
     section(source, 'constexpr uint32_t ProjectionRow=', '// Readable bytes of a mapping') +
     section(source, 'const unsigned char* actorBinding(Device* dev,', '// Count buffers') +
+    section(source, 'bool readIndirectCount(', '// Runs use(bytes)') +
+    '#include "culled_draws.inl"\n' +
     section(source, 'bool updateLiveProjection(', 'void noteFogDraw(') +
     section(source, 'struct OpaqueDrawCamera {', 'void requireDryFogCamera(') +
     section(source, 'nlvk::FrameState updateFrameState(', '// ---- draw classes') +

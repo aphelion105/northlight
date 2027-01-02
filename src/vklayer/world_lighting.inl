@@ -74,7 +74,7 @@ const HostTarget* worldLightingNormals(Device* dev,VkCommandBuffer cb,HostFrame&
     NorthlightEffectRegisters::cameraRows({width,height,projection.px,projection.py,projection.nearZ,
                                           projection.farZ,0.f,settings.depthMax},state.inverseView,rows);
     std::copy_n(state.position,3,rows[6]);
-    const HostTarget* model=lighting.bottom?nullptr:sun.modelNormals;
+    const HostTarget* model=sun.modelNormals;
     rows[79][0]=model?1.f:0.f;
     HostPass pass;
     pass.name="world normals";pass.code=world_normals_frag_spv;pass.bytes=sizeof world_normals_frag_spv;
@@ -129,7 +129,7 @@ bool drawWorldLighting(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlv
     }
     rows[23][0]=state.position[0];rows[23][1]=state.position[1];rows[23][2]=state.position[2];
     rows[24][0]=NorthlightWorldMath::ShadowBiasWorld*NorthlightWorldMath::InverseShadowDepth;rows[24][1]=2.f;
-    rows[24][3]=float(GetTickCount64()%1000000ull)*.001f;
+    rows[24][3]=probeGiSeconds();
     rows[27][2]=rows[24][3];
     const float* legacyDir=skyDual?state.lightDirection:(sun.sources[0].mapsReady&&sun.visibility?sun.sources[0].direction:state.lightDirection);
     std::copy_n(legacyDir,3,rows[28]);std::copy_n(state.direct,3,rows[29]);

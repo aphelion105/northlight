@@ -193,7 +193,7 @@ def compile_shaders(tool, generated):
             compile_celestial_veil(tool, generated)
             compile_celestial_sky(tool, generated)
             compile_aurora(tool, generated)
-            compile_probe_first_hit(tool, generated)
+            compile_gpu_probe_solve(tool, generated)
             compile_sky_clouds(tool, generated)
             compile_tideglass(tool, generated)
             for fut in _shader_futures:
@@ -1106,13 +1106,13 @@ def compile_world_lighting(tool, generated):
     ]), encoding='utf-8')
 
 
-def compile_probe_first_hit(tool, generated):
+def compile_gpu_probe_solve(tool, generated):
     """The optional GI ray query. It needs SPIR-V 1.4 or later, so keep this shader's target at Vulkan 1.2 or newer."""
     _submit_shader(
         _run_glslang,
-        [str(tool), '-V', '--target-env', 'vulkan1.2', '--spirv-val', '--vn', 'probe_first_hit_comp_spv',
-         '-o', str(generated / 'probe_first_hit_comp.h'), str(northlight_paths.SRC / 'vklayer/probe_first_hit.comp')],
-        'probe_first_hit.comp',
+        [str(tool), '-V', '--target-env', 'vulkan1.2', '--spirv-val', '--vn', 'gpu_probe_solve_comp_spv',
+         '-o', str(generated / 'gpu_probe_solve_comp.h'), str(northlight_paths.SRC / 'vklayer/gpu_probe_solve.comp')],
+        'gpu_probe_solve.comp',
     )
 
 

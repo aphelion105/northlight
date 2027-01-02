@@ -472,7 +472,6 @@ test_probe_cache_recycling.py
 test_probe_cascade.py
 test_probe_centre.py
 test_probe_detail_volume.py
-test_probe_first_hit_replay.py
 test_probe_grid_math.py
 test_probe_local_visibility.py
 test_probe_local_visibility_gpu.py
@@ -749,7 +748,7 @@ test_vklayer_manifest.py
 test_vklayer_menu_geometry.py
 test_vklayer_parity_inventory.py
 test_vklayer_point_resources.py
-test_vklayer_probe_first_hit_gpu.py
+test_vklayer_probe_solve_gpu.py
 test_vklayer_probe_upload.py
 test_vklayer_probe_worker.py
 test_vklayer_projection_history.py
@@ -757,6 +756,7 @@ test_vklayer_region_refresh.py
 test_vklayer_settings_fields.py
 test_vklayer_sky_readbacks.py
 test_vklayer_spell_fog_publication.py
+test_vklayer_static_scene_gpu.py
 test_vklayer_sun_publication.py
 test_vklayer_switches.py
 test_vklayer_temporal_publication.py
