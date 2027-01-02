@@ -178,7 +178,7 @@ template<class D> const char* GpuStaticWorldScene<D>::reserveIndex(Index& index,
     return index.address?nullptr:"Missing static index device address";
 }
 
-template<class D> const char* GpuStaticWorldScene<D>::storeModel(Model& model,const static_world::PackedModel& packed){
+template<class D> const char* GpuStaticWorldScene<D>::storeModel(Model& model,const static_world::PackedModel& packed,static_world::PrepareTimes* times){
     using namespace static_world;
     if(packed.triangles.size()>dev_.rayQuery.maxPrimitives)return "Static primitive count exceeds device limit";
     model.key=packed.key;
@@ -195,6 +195,7 @@ template<class D> const char* GpuStaticWorldScene<D>::storeModel(Model& model,co
     if(auto reason=reserve(model.data,Kind::Geometry,size,96))return reason;
     uint8_t* ptr=nullptr;
     if(auto reason=upload(model.data,ptr))return reason;
+    if(times)times->lap(times->reserve);
     std::memset(ptr,0,size);
     std::memcpy(ptr,packed.vertices.data(),packed.vertices.size()*sizeof(Vertex));
     std::memcpy(ptr+model.materialOffset,packed.materials.data(),packed.materials.size()*sizeof(Material));
@@ -205,6 +206,7 @@ template<class D> const char* GpuStaticWorldScene<D>::storeModel(Model& model,co
         std::memcpy(ids,&triangle.material,4);
         indices+=12;ids+=4;
     }
+    if(times)times->lap(times->copy);
     auto& bottom=model.bottom;
     for(unsigned part=0;part<2;++part){
         const auto count=part?model.triangles-model.solid:model.solid;
@@ -269,6 +271,8 @@ std::string GpuStaticWorldScene<D>::populate(Generation& gen,const static_world:
     if(placements.empty())return "Invalid static scene selection";
     const uint32_t count=uint32_t(placements.size());
 
+    auto* times=r.times;
+    if(times)times->lap(times->placements);
     // Pin every cache hit before allocating for any miss. An early miss
     // must never evict a later hit from the same selection.
     std::vector<std::shared_ptr<Model>> slots(r.selection.models.size());
@@ -283,17 +287,22 @@ std::string GpuStaticWorldScene<D>::populate(Generation& gen,const static_world:
         // Coalesce identical model keys appearing multiple times in the same selection.
         for(auto& m:cache_)if(m->key==resolvedKeys[i]){slots[i]=m;break;}
         if(slots[i])continue;
+        if(times)times->lap(times->lookup);
         PackedModel packed{};
         std::string error;
         if(!packModel(r.selection.models[i],r.sources,packed,error))
             return error.empty()?"Static model packing failed":error;
+        if(times)times->lap(times->pack);
         for(auto& m:cache_)if(m->key==packed.key){slots[i]=m;break;}
         if(slots[i])continue;
         slots[i]=std::make_shared<Model>();
-        if(auto reason=storeModel(*slots[i],packed))return reason;
+        if(times)times->lap(times->lookup);
+        if(auto reason=storeModel(*slots[i],packed,times))return reason;
+        if(times)times->lap(times->bottom);
         cache_.push_back(slots[i]);
     }
 
+    if(times)times->lap(times->lookup);
     // Deduplicate gen.models and build exact placement records.
     for(auto& s:slots){
         if(!s)continue;
@@ -324,6 +333,7 @@ std::string GpuStaticWorldScene<D>::populate(Generation& gen,const static_world:
                 }
             }
             if(same){
+                if(times)times->lap(times->instances);
                 gen.reused=true;
                 gen.view=g.view;
                 return {};
@@ -372,6 +382,7 @@ std::string GpuStaticWorldScene<D>::populate(Generation& gen,const static_world:
         std::memcpy(ptr+i*sizeof(Placement),&lookup,sizeof(lookup));
         std::memcpy(ptr+placementBytes+i*sizeof(Instance),&inst,sizeof(inst));
     }
+    if(times)times->lap(times->instances);
     auto& top=gen.top;
     top.build.geometryCount=1;
     top.counts[0]=count;
@@ -383,6 +394,7 @@ std::string GpuStaticWorldScene<D>::populate(Generation& gen,const static_world:
     if(auto reason=reserveIndex(top,true))return reason;
     view.top=top.handle;
     if(auto reason=reserveScratch(gen.scratch))return reason;
+    if(times)times->lap(times->top);
     return {};
 }
 
@@ -396,6 +408,10 @@ static_world::Ticket GpuStaticWorldScene<D>::prepare(const static_world::Request
     std::string reason;
     try{
         pending_=&generations_.emplace_back();
+        if(request.times){
+            *request.times={};
+            request.times->last=static_world::PrepareTimes::Clock::now();
+        }
         reason=populate(*pending_,request);
         if(reason.empty()){
             static_world::Ticket ticket{};

@@ -749,10 +749,17 @@ means the saved setting and launch override resolved to CPU mode.
 The GPU scene stores each model once, however many times the area places it. When the player
 moves, the layer builds only the models it has not stored yet and reuses the rest.
 
+The first static batch uses up to 512 probes or 32,768 rays. Follow-up batches
+can use up to 1,024 probes or 65,536 rays, subject to device and memory limits.
+With a matching scene, the GPU can also solve batches of at least 256 fine
+detail probes. These use the same simplified surfaces as static GPU probes.
+During long refinements the layer can show corrected base lighting after
+16 ms while keeping the unfinished detail window private.
+
 The CPU still solves:
 
 - the first eight probes of an area whose GPU scene is not ready
-- the dynamic, detail and coarse layers, and captured login scenes
+- the dynamic and coarse layers, small detail batches and captured login scenes
 - the visibility checks between probes and nearby surfaces
 - every probe the graphics card cannot solve, and all probes with `GIFastBVH=0`
 
@@ -798,6 +805,37 @@ two modes' ranges don't overlap. It can also compare two builds from saved runs:
   python scripts/benchmark_gameplay.py --explore --case x64-vklayer --effects 1 --gi-ray-query on --scene ratchet --walk-route scripts/fixtures/gameplay-benchmark/gi-walk-route.json --runtime <unpacked-runtime> --output <new-folder>
   ```
 
+#### GPU detail and larger follow-up batches
+
+The table shows median run statistics in milliseconds from three matched
+runs per mode at 1920x1080 with far water reflections and diagnostics enabled.
+The baseline is `17acfe19`. The GPU detail build has layer DLL SHA-256 prefix
+`c491f1097522`. Pairs with different actor shadow or solar glare settings were
+replaced before comparison.
+
+| Metric | Baseline GPU | GPU detail | CPU on the same build |
+| --- | ---: | ---: | ---: |
+| First lighting, median | 60.85 | 53.60 | 63.85 |
+| First lighting, 90th percentile | 178.7 | 111.9 | 246.7 |
+| Complete lighting, median | 64.90 | 58.90 | 64.20 |
+| Complete lighting, 90th percentile | 283.7 | 151.6 | 268.4 |
+| Solve per probe | 0.019 | 0.014 | 0.121 |
+| Static pass per probe | 0.021 | 0.016 | 0.056 |
+| Frame time, median | 4.019 | 4.034 | 3.922 |
+| Frame time, 95th percentile | 12.354 | 12.435 | 12.431 |
+| Frame time, 99th percentile | 17.585 | 17.306 | 17.323 |
+
+Across the three GPU runs, 1,528 of 2,093 first arrivals reached complete
+lighting (73.0%), up from 1,303 of 2,030 (64.2%). The build comparison
+passed on median complete lighting and found no clear frame time change.
+The 90th percentile lighting times are descriptive. The changes were
+measured together, so these runs cannot separate their contributions.
+
+Ray queries remain opt-in. Median frame time was 0.112 ms slower than CPU
+mode. Walks and AMD hardware still need evaluation.
+
+#### Historical first-hit comparison
+
 Medians of three runs per mode and build, with the range across runs in brackets. "Previous" is
 the first-hit implementation (`00214e24`), "current" is `7c2dd8db`, which also contains
 unrelated renderer changes, so frame times do not isolate GI. Times are in ms:
@@ -829,14 +867,28 @@ Each run measured 598 to 649 first and 223 to 295 complete arrivals. Setup: RTX 
 DXVK 2.7.1 for the client's adapter probe only. Validation was off for timing. The GPU tests of
 the current build pass with synchronization validation and no messages.
 
-Why it isn't automatic:
+### Reading probe timings
 
-- On the automated route, the current solver completes lighting later than both the CPU and the
-  previous solver.
-- No AMD card has been measured.
-- The current solver has not been compared with the previous one on walks. Walking matters because
-  the previous one prepared 69 indexes in a two-minute played session, each taking the solver
-  thread 16 to 94 ms, but only about 11 on the route.
+With `Diagnostics=1` and `NORTHLIGHT_VKLAYER_GI_MEASURE=1`, join these lines
+by `pass` within one worker. `GICACHE` links that pass to request and arrival IDs.
+
+- `GICACHE` counts CPU traces in the initial group before a scene is available
+  and in deliberately small tails. `initialGroup` is elapsed time for the
+  nearest group. `lostHits` counts probes that hit the relight cache during
+  GPU batch collection but needed CPU tracing inside the accepted range.
+  `lostCpu` sums their solve times across threads, which can overlap.
+- `GIPREP` breaks down successful CPU scene preparation. `reserve` includes
+  staging buffer allocation and `copy` fills those buffers. `blas` prepares
+  per-model ray indexes and `tlas` prepares the index over model instances
+  and reserves scratch space. GPU execution happens later. The earlier
+  geometry conversion is separate.
+- `GIACTOR` reports nearby probes before and after the candidate limit,
+  selection time, correction reuse and the number of paths recorded,
+  replayed or retraced. An interrupted correction has `applied=0`.
+- `GIDETAIL` reports ceiling checks, reused cells, finished solves and work
+  left in the private window. `gpu` counts returned detail answers, including
+  any unused when interrupted. `begin` includes coverage checks, neighbour
+  selection and reuse. Resuming a window skips that setup.
 
 ### CPU fallback
 

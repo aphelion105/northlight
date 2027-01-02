@@ -162,6 +162,38 @@ static void checkCompletedProbeBatchAndPool(){
     order.push_back(fullOrder[0]); // repeated key in a later group
     order.push_back(fullOrder[2]); // repeated key in the same group as [20]
 
+#ifdef NORTHLIGHT_PROBE_MEASURE
+    // A hit skipped during collection is displaced by a different world key
+    // in the same cache slot. Only a real trace inside the accepted range counts.
+    {
+        ProbeRelightCache relight;ProbeVisibilityCache vis;
+        relight.configure(light,rays);
+        StaticProbeSolve<ProbeRelightCache> solver{relight,vis,floor,light,rays};
+        const auto p=probeWindowPosition(origin,order[0]);
+        ProbeGridKey k;assert(probeGridKey(p,k));
+        auto alias=k;alias.x+=int(probeLayout().atlas);
+        auto other=p;other.x+=8.f*probeLayout().atlas;
+        solver(k,p);
+        assert(!relight.isMiss(k,p,rays,probeSeed(k),l.maxDistance));
+        ProbeSolveTotals totals;
+        totals.detailed=true;
+        totals.batch.hitCursor.resize(probeLayout().atlasSize());
+        totals.batch.hitCursor[probeAtlasIndex(k)]=2;
+        totals.batch.end=2;
+        solver.solveMeasure=&totals;
+        solver(k,p);
+        assert(!totals.traced()&&!totals.batch.lostHits);
+        // Evict from outside the measured window, whose own atlas slots are unique.
+        const auto evict=[&]{relight.solve(floor,alias,other,light,rays,probeSeed(alias));};
+        evict();
+        solver(k,p);
+        assert(totals.traced()==1&&totals.batch.lostHits==1);
+        totals.batch.end=1;
+        evict();
+        solver(k,p);
+        assert(totals.traced()==2&&totals.batch.lostHits==1);
+    }
+#endif
     // Reference CPU run (serial, plain solver).
     ProbeRelightCache refRelight;ProbeVisibilityCache refVis;ProbeCache refProbes;
     refRelight.configure(light,rays);

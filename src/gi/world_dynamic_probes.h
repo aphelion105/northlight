@@ -1,6 +1,7 @@
 #pragma once
 #include "world_probe_cache.h"
 #include "moving_probe_group.h"
+#include <chrono>
 #include <type_traits>
 #if defined(__SSE2__)
 #include <emmintrin.h>
@@ -219,13 +220,17 @@ public:
         for(const auto& b:bounds_)if(boxDistanceSquared(b,p)<DynamicSignatureDistance*DynamicSignatureDistance)h+=b.hash;
         return mix(h);
     }
+    struct ApplyStats {
+        unsigned bounds=0,candidates=0,selected=0;
+        double selectionMs=0;
+    };
     // Modify a private export only; cancellation never changes a published
     // snapshot. Full-key cache lookup prevents modulo aliases crossing regions.
     // Retained solved corrections remain reusable after a camera-only cancel.
     template<class Solve,class Cancel>
     bool apply(std::vector<ProbeAtlasEntry>& atlas,Solve solve,Cancel cancel,
-               unsigned& reused,unsigned& computed,unsigned budget=DynamicSolveBudget) {
-        return applyBudget<true>(atlas,solve,cancel,reused,computed,std::min(budget,DynamicSolveBudget));
+               unsigned& reused,unsigned& computed,unsigned budget=DynamicSolveBudget,ApplyStats* stats=nullptr) {
+        return applyBudget<true>(atlas,solve,cancel,reused,computed,std::min(budget,DynamicSolveBudget),nullptr,stats);
     }
     // A partial export spends a slice of this request's existing budget.
     // Keep the full pass's actor support, signature and candidate ceiling.
@@ -261,7 +266,10 @@ private:
     }
     template<bool WithBudget,class Solve,class Cancel>
     bool applyBudget(std::vector<ProbeAtlasEntry>& atlas,Solve solve,Cancel cancel,
-                     unsigned& reused,unsigned& computed,unsigned budget,const Vec3* center=nullptr) {
+                     unsigned& reused,unsigned& computed,unsigned budget,const Vec3* center=nullptr,ApplyStats* stats=nullptr) {
+        using Clock=std::chrono::steady_clock;
+        const auto start=stats?Clock::now():Clock::time_point{};
+        if(stats)*stats={unsigned(bounds_.size())};
         // Without valid actor bounds, every probe has zero dynamic weight.
         if(bounds_.empty())return !cancel();
         struct Candidate {ProbeAtlasEntry* entry;float distance,amount;uint32_t signature,solvedGeneration;bool fresh,chosen;Solved* solved=nullptr;};
@@ -275,6 +283,7 @@ private:
             float amount=weightDistance(distance);if(amount<1.f/64)continue;
             candidates.push_back({&entry,distance,amount,0,0,false,false});
         }
+        if(stats)stats->candidates=unsigned(candidates.size());
         // Hard ceiling of moving-object probes per publication. Selection is
         // actor-distance/world-key ordered, never camera ordered, so the
         // probes an actor stands on are refreshed first.
@@ -313,6 +322,10 @@ private:
         // Cached-only publication cannot choose a solve, so ordering is unused.
         if constexpr(WithBudget)if(budget)std::stable_sort(mismatched.begin(),mismatched.end(),[](const Candidate* a,const Candidate* b){return a->solvedGeneration<b->solvedGeneration;});
         for(auto* c:mismatched){if(!budget)break;if(!c->chosen){c->chosen=true;--budget;}}
+        if(stats){
+            stats->selected=unsigned(candidates.size());
+            stats->selectionMs=std::chrono::duration<double,std::milli>(Clock::now()-start).count();
+        }
         unsigned visited=0;
         for(const auto& candidate:candidates) {
             auto& entry=*candidate.entry;

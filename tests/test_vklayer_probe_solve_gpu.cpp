@@ -639,7 +639,9 @@ void queueLifetime(Gpu& gpu){
         const auto request=[&](uint64_t revision){
             Queue::BatchRequest r{};
             r.map="Fixture";r.geometryRevision=revision;r.lighting=&prepared;r.rays=64;r.reach=32;
-            for(int i=0;i<512;++i){
+            static_assert(nlvk::gpu_probe::batchLimit(64,false)==512);
+            static_assert(nlvk::gpu_probe::batchLimit(128,true)==512);
+            for(int i=0;i<1024;++i){
                 r.inputs.push_back({{float(i%32),float(i/32),1},unsigned(i+1)});
                 r.keys.push_back({i%32,i/32,0});
             }
@@ -649,7 +651,7 @@ void queueLifetime(Gpu& gpu){
         const auto enqueue=[&](Queue::BatchRequest r){
             uint32_t accepted=0;
             std::string reason;
-            REQUIRE(queue.enqueue(&dev,scene,std::move(r),accepted,reason)&&accepted==512,"enqueue: %s",reason.c_str());
+            REQUIRE(queue.enqueue(&dev,scene,std::move(r),accepted,reason)&&accepted==1024,"enqueue: %s",reason.c_str());
             queue.onSubmit(&dev,gpu.queue(),VK_SUCCESS);
             REQUIRE(queue.state()==Queue::State::Pending,"batch not submitted");
         };
@@ -669,7 +671,7 @@ void queueLifetime(Gpu& gpu){
         enqueue(std::move(next));
         Queue::PollResult result;
         while((result=queue.poll(&dev,scene,0)).status==Queue::PollResult::Status::Waiting)queue.waitBriefly(std::chrono::milliseconds(1));
-        REQUIRE(result.status==Queue::PollResult::Status::Ready&&result.answers.size()==512&&result.answers[0].response.fixed.valid,
+        REQUIRE(result.status==Queue::PollResult::Status::Ready&&result.answers.size()==1024&&result.answers[0].response.fixed.valid,
                 "batch after a cancelled one: %s",result.reason.c_str());
         completions+=unsigned(result.answers.size());
 

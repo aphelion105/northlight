@@ -22,7 +22,7 @@ def section(text, start, end):
 
 (out / 'projection_device.inc').write_text(
     section(state, 'struct SetBinding {', 'struct ModuleClass {') +
-    section(state, 'struct OpenPass {', '// A journaled command.'), encoding='utf-8')
+    section(state, 'struct OpenPass {', 'using ReplayRun='), encoding='utf-8')
 (out / 'projection_frame.inc').write_text(
     section(source, 'constexpr uint32_t ProjectionRow=', '// Readable bytes of a mapping') +
     section(source, 'const unsigned char* actorBinding(Device* dev,', '// Count buffers') +

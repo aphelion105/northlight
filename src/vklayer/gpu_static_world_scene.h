@@ -3,6 +3,7 @@
 #include "gpu_static_world_data.h"
 #include "ray_query_device.h"
 #include <array>
+#include <chrono>
 #include <list>
 #include <mutex>
 #include <set>
@@ -33,6 +34,18 @@ struct View {
     std::array<VkDescriptorBufferInfo,GeometryPages> geometry{};
 };
 
+// CPU preparation only. Buffer copies and acceleration structure builds execute later on the GPU.
+struct PrepareTimes {
+    using Clock=std::chrono::steady_clock;
+    Clock::time_point last{};
+    double placements=0,lookup=0,pack=0,reserve=0,copy=0,bottom=0,instances=0,top=0;
+    void lap(double& ms){
+        const auto now=Clock::now();
+        ms+=std::chrono::duration<double,std::milli>(now-last).count();
+        last=now;
+    }
+};
+
 template<class Selection> struct Request {
     std::string_view map;
     Bounds bounds;
@@ -40,6 +53,7 @@ template<class Selection> struct Request {
     const Selection& selection;
     bool complete;
     const Sources& sources;
+    PrepareTimes* times=nullptr;
 };
 
 struct Ticket {
@@ -255,7 +269,7 @@ private:
     const char* reserveIndex(Index&,bool);
     const char* reserveScratch(Bytes);
     const char* upload(const Slice&,uint8_t*&);
-    const char* storeModel(Model&,const static_world::PackedModel&);
+    const char* storeModel(Model&,const static_world::PackedModel&,static_world::PrepareTimes*);
     template<class Selection> std::string populate(Generation&,const static_world::Request<Selection>&);
 };
 }

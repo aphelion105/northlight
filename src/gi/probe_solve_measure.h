@@ -3,7 +3,9 @@
 #if defined(_M_X64)||defined(__x86_64__)
 #include <atomic>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
+#include <vector>
 
 namespace NorthlightGI {
 #ifndef NORTHLIGHT_PROBE_MEASURE
@@ -25,11 +27,29 @@ struct ProbeSolveScope {
     ~ProbeSolveScope(){probeSolveSample=previous;}
 };
 
+// Only the worker changes these ranges, between groups. The pool reads them
+// while solving. Atlas slots are unique within one probe window.
+struct ProbeBatchMeasure {
+    std::vector<unsigned> hitCursor; // one-based cursor of a hit skipped when collecting GPU misses
+    unsigned begin=0,end=0;
+    bool initial=false,tail=false;
+    std::atomic<uint64_t> initialCpu{0},tailCpu{0},lostHits{0},lostHitNs{0};
+    void trace(std::size_t slot,uint64_t ns){
+        if(initial)++initialCpu;
+        else if(tail)++tailCpu;
+        else if(slot<hitCursor.size()&&hitCursor[slot]>begin&&hitCursor[slot]<=end){
+            ++lostHits;
+            lostHitNs+=ns;
+        }
+    }
+};
+
 // Totals of one static pass. Index 1 holds timed CPU solves, 0 the uninstrumented CPU control.
 // GPU counts and elapsed batch time are kept distinct from CPU solve timing.
 struct ProbeSolveTotals {
     std::atomic<bool> timing{true};
     bool detailed=false;
+    ProbeBatchMeasure batch;
     std::atomic<uint64_t> probes[2]{},solveNs[2]{};
     std::atomic<uint64_t> gpuProbes{0},gpuBatches{0},gpuNs{0};
     std::atomic<uint64_t> gpuVisNs{0},gpuReclaimNs{0},gpuSubmitWaitNs{0},gpuWaitNs{0},gpuDecodeNs{0};

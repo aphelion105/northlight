@@ -131,7 +131,11 @@ template<class Cache> struct StaticProbeSolve {
             bool fromGpu=false;
             auto value=solve(key,p,&fromGpu);
             const auto elapsed=probeMeasureNs()-start;
-            if(!fromGpu)solveMeasure->addCpu(solveSample,elapsed);
+            if(!fromGpu){
+                solveMeasure->addCpu(solveSample,elapsed);
+                if(solveMeasure->detailed&&solveSample.traced)
+                    solveMeasure->batch.trace(probeAtlasIndex(key),elapsed);
+            }
             return value;
         }
 #endif

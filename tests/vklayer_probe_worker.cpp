@@ -261,6 +261,7 @@ void preparationTimes(GI::Request r){
         for(const auto& line:logged)if(line.find(" prepared built=")!=std::string::npos)lines.push_back(line);
         return lines;
     };
+    r.measure.id=71;
     w.captureMs=w.convertMs=-1;
     CHECK(probegi::loadGeometry(w,r,session.device.probeGi.stopFlag,[]{return true;})&&w.captureMs>=0&&w.convertMs>=0);
     w.captureMs=12.5;w.convertMs=3.25;
@@ -269,6 +270,9 @@ void preparationTimes(GI::Request r){
     CHECK(lines.size()==1&&lines[0].find("GIRAYINDEX revision=1 prepared built=1 reused=0 instances=1 total=")==0);
     CHECK(lines.size()==1&&lines[0].find(" ms capture=12.500 convert=3.250 record=")!=std::string::npos);
     CHECK(!w.captureMs&&!w.convertMs);
+    CHECK(has("GIPREP revision=1 pass=1 ")&&has(" blas=")&&has(" tlas="));
+    CHECK(has("GICACHE request=71 arrival=71 pass=1 angular=0 initialCpu=8 ")&&has(" tailCpu=0 lostHits=0 "));
+    CHECK(has("GIACTOR pass=1 applied=1 ")&&has("GIDETAIL pass=1 checks=4000 "));
 
     // More probes on the published scene prepare nothing.
     r.rays*=2;
@@ -443,11 +447,37 @@ int main(){
         CHECK(starts==2&&startup.published&&startup.published->map=="A"&&!startup.pending);
     }
 #if defined(_M_X64)||defined(__x86_64__)
+    {
+        Session tiny;
+        auto measured=r;measured.measure.id=70;
+        CHECK(tiny.solve(measured)&&tiny.complete());
+        CHECK(has("initialCpu=8 initialGroup=")&&!has("initialGroup=0.000ms"));
+    }
     // The CPU takes the eight nearest probes, the GPU gets the other 56.
     assert(NorthlightGI::configureProbeLayout({4,4,6}));
     loginBackdrop(r);
     equalSceneRevisions(r);
     preparationTimes(r);
+    {
+        // A measured request with diagnostics off keeps just the standard timings.
+        Session silent;
+        auto quiet=r;quiet.measure.id=72;
+        NorthlightDiagnostics::configure(false);
+        CHECK(silent.solve(quiet)&&silent.complete());
+        NorthlightDiagnostics::configure(true);
+        CHECK(has("LOCALPROBEGI measure ")&&!has("GIPREP ")&&!has("GICACHE ")&&!has("GIACTOR ")&&!has("GIDETAIL "));
+    }
+    {
+        Session toggled;
+        auto measured=r;measured.measure.id=73;
+        toggled.whenReady=[&]{
+            NorthlightDiagnostics::configure(false);
+            toggled.device.probeQueue.onSubmit(&toggled.device,GameQueue,VK_SUCCESS);
+        };
+        CHECK(toggled.solve(measured)&&toggled.complete());
+        NorthlightDiagnostics::configure(true);
+        CHECK(!has("GIACTOR ")&&!has("GIDETAIL "));
+    }
     gpuFailures(r);
     assert(NorthlightGI::configureProbeLayout({2,2,4}));
 #endif

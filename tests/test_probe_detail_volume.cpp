@@ -34,11 +34,14 @@ int main(){
     assert(tests==Volume::Count&&!solves);
     const auto roof=[&](Vec3 p){++tests;return p.x==0&&p.y==0&&p.z==0;};
     SolvePool pool(2,[]{});
-    assert(!layer.run({},2,"World",&pool,roof,solve,never,8));
+    DetailProbeLayer::RefineStats stats;
+    assert(!layer.run({},2,"World",&pool,roof,solve,never,8,&stats));
+    assert(stats.checks==Volume::Count&&stats.solved==8&&stats.remaining==19&&!stats.reused);
     assert(solves==8&&!layer.atlas("World"));
     assert(!layer.run({},2,"World",&pool,roof,solve,[]{return true;}));
     assert(solves==8);
-    auto a=layer.run({},2,"World",&pool,roof,solve,never);
+    auto a=layer.run({},2,"World",&pool,roof,solve,never,Volume::Count,&stats);
+    assert(!stats.checks&&!stats.beginMs&&stats.solved==19&&!stats.remaining);
     assert(a&&solves==27&&tests==Volume::Count*2);
     assert(layer.run({7,7,3},2,"World",nullptr,roof,solve,never)==a);
     assert(tests==Volume::Count*2&&solves==27);
@@ -58,6 +61,30 @@ int main(){
         assert(tile[8*Volume::Width+8][0]==LocalProbeVisibility::half(key.x*2.f));
     }
     // Same world keys remain fully activated when the window moves.
+    {
+        DetailProbeLayer batched;
+        unsigned calls=0,fallback=0;
+        const auto prefix=[&](const Volume& volume,const auto& pending,unsigned budget,std::vector<Probe>& ready){
+            if(++calls==2)return false; // cancel after a short accepted prefix
+            if(calls==3)return true;   // unavailable on resume
+            assert(budget>=11);
+            for(unsigned j=0;j<11;++j){
+                const auto k=volume.key(pending[pending.size()-1-j]);
+                ready.push_back(solve(k,Volume::position(k)));
+            }
+            return true;
+        };
+        const auto finish=[&](ProbeGridKey key,Vec3 p,const Probe* supplied){
+            if(supplied)return *supplied;
+            ++fallback;
+            return solve(key,p);
+        };
+        const auto resume=[&]{return batched.run({},2,"World",nullptr,roof,finish,never,27,&stats,prefix);};
+        assert(!resume()&&stats.solved==11&&stats.remaining==16&&!batched.atlas("World"));
+        auto result=resume();
+        assert(result&&result->pixels==a->pixels&&fallback==16&&calls==3);
+        solves=27;
+    }
     auto b=layer.run({8,0,0},2,"World",&pool,roof,solve,never);
     assert(b&&b!=a&&solves==27&&b->find({})[row+3][3]==one);
     assert(b->previousOrigin==a->origin&&!(b->origin==b->previousOrigin));

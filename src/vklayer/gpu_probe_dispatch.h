@@ -169,7 +169,7 @@ public:
         const Bytes free=budget.cap-otherUsed;
         if(free<=fixed){releaseBuffers();return 0;}
         const Bytes capacity=(free-fixed)/(sizeof(Request)+2*step);
-        uint32_t count=uint32_t(std::min<Bytes>({512,32768/rays,probes.size(),limits.maxComputeWorkGroupCount[0],
+        uint32_t count=uint32_t(std::min<Bytes>({batchLimit(rays,true),probes.size(),limits.maxComputeWorkGroupCount[0],
                                                 capacity,(range-fixed)/sizeof(Request),range/step}));
         if(!count)return 0;
         for(auto& p:probes.first(count))if(!pack(p.position).finite())return 0;

@@ -6,6 +6,11 @@
 
 namespace nlvk::gpu_probe {
 using NorthlightGI::Vec3;
+constexpr unsigned MaxBatch=1024;
+// Keep the first response short. Later batches amortize the wait for submission.
+constexpr unsigned batchLimit(unsigned rays,bool expanded){
+    return std::min(expanded?MaxBatch:512u,(expanded?65536u:32768u)/std::max(1u,rays));
+}
 struct Input { Vec3 position; uint32_t seed; };
 struct Answer {
     Input key{};
@@ -42,7 +47,7 @@ inline uint32_t stride(bool angular){return sizeof(Result)+(angular?Sectors*4*si
 
 inline bool decode(std::span<const std::byte> data,std::span<const Input> keys,const Header& h,
                    uint32_t serial,std::vector<Answer>& answers){
-    if((h.sectors&&h.sectors!=Sectors)||keys.empty()||keys.size()>512||
+    if((h.sectors&&h.sectors!=Sectors)||keys.empty()||keys.size()>MaxBatch||
        data.size()!=keys.size()*stride(h.sectors!=0))return false;
     std::vector<Answer> batch(keys.size());
     for(size_t i=0;i<keys.size();++i){

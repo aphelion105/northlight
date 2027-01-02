@@ -163,6 +163,76 @@ struct GpuBatchCounts {
     uint32_t prefetchProbes=0;
 };
 
+using ProbeQueue=nlvk::GpuProbeQueue<Device>;
+
+ProbeQueue::BatchRequest probeRequest(Worker& w,const nlvk::ProbeGi::Request& r){
+    ProbeQueue::BatchRequest req{};
+    req.map=r.map;
+    req.deviceGeneration=w.dev->deviceGeneration;
+    req.geometryRevision=w.geometryRevision;
+    req.pass=w.staticPasses;
+    req.epochs=w.relight.epochs();
+    req.lighting=&w.prepared;
+    req.rays=r.rays;
+    req.reach=w.prepared.values().maxDistance;
+    req.angular=w.prepared.values().aurora!=nullptr;
+    req.shaderCode=gpu_probe_solve_comp_spv;
+    req.shaderBytes=sizeof gpu_probe_solve_comp_spv;
+    req.pipelineCache=w.dev->northlightPipelineCache;
+    return req;
+}
+
+// Fine cells use a different grid spacing. Keep their answers out of the
+// static relight cache and consume only the accepted prefix, in stack order.
+template<class Cancel>
+bool solveDetailBatch(Worker& w,const nlvk::ProbeGi::Request& r,const Cancel& cancel,
+                      const NorthlightGI::DetailProbeVolume& volume,const std::vector<unsigned>& pending,
+                      unsigned budget,std::vector<NorthlightGI::Probe>& ready,bool& enabled){
+    using namespace NorthlightGI;
+    const auto count=std::min({unsigned(pending.size()),budget,nlvk::gpu_probe::batchLimit(r.rays,true)});
+    if(!enabled||count<256)return true;
+    auto& scene=*w.dev->staticScene;
+    auto& queue=w.dev->probeQueue;
+    auto req=probeRequest(w,r);
+    req.sceneLease=scene.acquire(w.gpuSceneGeneration);
+    if(!req.sceneLease){enabled=false;return true;}
+    req.inputs.reserve(count);req.keys.reserve(count);
+    for(unsigned j=0;j<count;++j){
+        const auto key=volume.key(pending[pending.size()-1-j]);
+        req.keys.push_back(key);
+        req.inputs.push_back({DetailProbeVolume::position(key),probeSeed(key)});
+    }
+    uint32_t accepted=0;
+    std::string reason;
+    const auto start=GetTickCount64();
+    req.startNs=nlvk::FramePacing::nowNs();
+    if(queue.enqueue(w.dev,scene,std::move(req),accepted,reason)){
+        using Status=ProbeQueue::PollResult::Status;
+        for(;;){
+            // Publishing a snapshot can allocate. Release the queue on failure.
+            try {if(cancel()){queue.cancel(w.dev,scene);return false;}}
+            catch(...){queue.cancel(w.dev,scene);throw;}
+            const bool pendingFence=queue.state()==ProbeQueue::State::Pending;
+            auto result=queue.poll(w.dev,scene,nlvk::FramePacing::nowNs(),pendingFence?2000000ull:0ull);
+            if(result.status==Status::Ready&&result.answers.size()==accepted){
+                ready.reserve(accepted);
+                for(const auto& a:result.answers)
+                    ready.push_back(relightProbe(a.response,w.prepared,a.angular.get()));
+                return true;
+            }
+            if(result.status!=Status::Waiting)break;
+            if(GetTickCount64()-start>=250){queue.cancel(w.dev,scene);break;}
+            if(!pendingFence)queue.waitBriefly(std::chrono::milliseconds(2));
+        }
+    }
+    enabled=false;
+    if(queue.faulted()&&!w.gpuFaultLogged){
+        logf("GIRAYTRACE off: revision=%llu %s",(unsigned long long)w.geometryRevision,queue.faultReason());
+        w.gpuFaultLogged=true;
+    }
+    return true; // finish this bank on the CPU
+}
+
 // Prepare the GPU static scene (when needed) and dispatch a whole-probe GPU batch for misses starting at `cursor`.
 // Pipelines the next GPU batch so the GPU submit/execute round-trip overlaps with CPU admission and visibility traces.
 template<class Superseded,class Publish>
@@ -213,10 +283,12 @@ void dispatchGpuBatch(Worker& w,const nlvk::ProbeGi::Request& r,V origin,const s
     if(!groupNeedsGpu)return;
 
     auto& scene=*w.dev->staticScene;
-    const unsigned maxProbes=std::min(512u,32768u/std::max(1u,r.rays));
     const auto collectMisses=[&](unsigned startCursor,std::vector<nlvk::gpu_probe::Input>& inputs,
                                  std::vector<ProbeGridKey>& keys,std::vector<unsigned>& missCursors){
         inputs.clear();keys.clear();missCursors.clear();
+        const auto maxProbes=nlvk::gpu_probe::batchLimit(r.rays,counts.supplied!=0);
+        if(totals.detailed&&totals.batch.hitCursor.empty())
+            totals.batch.hitCursor.resize(probeLayout().atlasSize());
         if(startCursor>=order.size())return;
         const size_t cap=std::min<size_t>(maxProbes,order.size()-startCursor);
         inputs.reserve(cap);keys.reserve(cap);missCursors.reserve(cap);
@@ -229,7 +301,11 @@ void dispatchGpuBatch(Worker& w,const nlvk::ProbeGi::Request& r,V origin,const s
             ProbeGridKey key;
             if(!probeGridKey(p,key)||w.probeCache.contains(key))continue;
             const uint32_t seed=probeSeed(key);
-            if(!w.relight.isMiss(key,p,r.rays,seed,reach))continue;
+            const bool miss=w.relight.isMiss(key,p,r.rays,seed,reach);
+            // A hit that later needs a CPU trace under this same batch was displaced.
+            // Keep the cursor so lookahead beyond the accepted prefix cannot count.
+            if(totals.detailed)totals.batch.hitCursor[probeAtlasIndex(key)]=miss?0:i+1;
+            if(!miss)continue;
             if(completedBatch.find(key,p,r.rays,seed,reach))continue;
             if(!seen.insert(packKey(key)).second)continue;
             inputs.push_back({p,seed});
@@ -257,7 +333,10 @@ void dispatchGpuBatch(Worker& w,const nlvk::ProbeGi::Request& r,V origin,const s
         auto lease=scene.acquire(w.gpuSceneGeneration);
         const bool havePublished=bool(lease);
         // Until this crop's scene is published, solve the nearest group of 8 on the CPU first.
-        if(cursor==0&&!havePublished)return;
+        if(cursor==0&&!havePublished){
+            if(totals.detailed)totals.batch.initial=true;
+            return;
+        }
         if(!w.dev->probeQueue.hasQueue())return;
 
         if(!havePublished&&(w.selection.reason!=StaticSelection::Ready||w.selection.revision!=w.geometryRevision||w.selection.models.empty())){
@@ -274,6 +353,7 @@ void dispatchGpuBatch(Worker& w,const nlvk::ProbeGi::Request& r,V origin,const s
         if(inputs.empty())return;
         // On a full probe window with a published scene, small miss tails finish faster on the CPU pool than a GPU submit round-trip.
         if(havePublished&&order.size()>=128&&inputs.size()<GpuProbeBatchMinimum){
+            if(totals.detailed)totals.batch.tail=true;
             counts.batchEndCursor=unsigned(order.size());
             return;
         }
@@ -307,8 +387,7 @@ void dispatchGpuBatch(Worker& w,const nlvk::ProbeGi::Request& r,V origin,const s
             if(w.dev->probeQueue.faulted()){discardPendingScene(w);logFault();return;}
         }
 
-        typename nlvk::GpuProbeQueue<Device>::BatchRequest req{};
-        req.map=r.map;
+        auto req=probeRequest(w,r);
         nlvk::static_world::Ticket sceneTicket{};
         double prepMs=0,totalMb=0;
         bool sceneAlreadyLogged=false;
@@ -332,13 +411,14 @@ void dispatchGpuBatch(Worker& w,const nlvk::ProbeGi::Request& r,V origin,const s
                     [&](const std::string& path){return w.sources.findIdentity(path);},
                     [&](uint64_t bytes){return !stop.load(std::memory_order_relaxed)&&bytes<=96u*1024u*1024u;}
                 };
+                nlvk::static_world::PrepareTimes phases;
                 const nlvk::static_world::Request<StaticSelection> sceneReq{
                     w.selection.map,
                     {{w.selection.low.x,w.selection.low.y,w.selection.low.z},{w.selection.high.x,w.selection.high.y,w.selection.high.z}},
                     w.geometryRevision,
                     w.selection,
                     true,
-                    sources
+                    sources,totals.detailed?&phases:nullptr
                 };
                 const auto start=nlvk::FramePacing::nowNs();
                 sceneTicket=scene.prepare(sceneReq);
@@ -348,6 +428,11 @@ void dispatchGpuBatch(Worker& w,const nlvk::ProbeGi::Request& r,V origin,const s
                     w.gpuRefusedRevision=w.geometryRevision;
                     return;
                 }
+                if(totals.detailed)
+                    logf("GIPREP revision=%llu pass=%llu total=%.3fms placements=%.3fms lookup=%.3fms pack=%.3fms "
+                         "reserve=%.3fms copy=%.3fms blas=%.3fms instances=%.3fms tlas=%.3fms",
+                         (unsigned long long)w.geometryRevision,(unsigned long long)w.staticPasses,prepMs,
+                         phases.placements,phases.lookup,phases.pack,phases.reserve,phases.copy,phases.bottom,phases.instances,phases.top);
                 w.gpuSceneGeneration=sceneTicket.generation;
                 totalMb=double(scene.budget().used)/1048576.;
                 // Keep the prepared scene across same-revision cancellations instead of rebuilding it on the next request.
@@ -368,22 +453,11 @@ void dispatchGpuBatch(Worker& w,const nlvk::ProbeGi::Request& r,V origin,const s
         }
         const uint32_t built=sceneTicket.blasBuilds,reused=sceneTicket.blasReuses,instances=sceneTicket.instances;
 
-        req.deviceGeneration=w.dev->deviceGeneration;
-        req.geometryRevision=w.geometryRevision;
-        req.pass=w.staticPasses;
-        req.epochs=w.relight.epochs();
-        req.lighting=&w.prepared;
         req.inputs=std::move(inputs);
         req.keys=std::move(keys);
-        req.rays=r.rays;
-        req.reach=reach;
-        req.angular=w.prepared.values().aurora!=nullptr;
         req.hasBuild=!havePublished;
         req.sceneTicket=std::move(sceneTicket);
         req.sceneLease=std::move(lease);
-        req.shaderCode=gpu_probe_solve_comp_spv;
-        req.shaderBytes=sizeof gpu_probe_solve_comp_spv;
-        req.pipelineCache=w.dev->northlightPipelineCache;
         req.startNs=nlvk::FramePacing::nowNs();
 
         std::string enqueueErr;
@@ -446,6 +520,7 @@ void dispatchGpuBatch(Worker& w,const nlvk::ProbeGi::Request& r,V origin,const s
             completedBatch=CompletedProbeBatch(std::move(batch),++w.gpuBatchSerial,res.elapsedNs);
             counts.supplied+=uint32_t(res.answers.size());
             counts.batchEndCursor=batchNextCursor;
+            if(totals.detailed){totals.batch.begin=cursor;totals.batch.end=batchNextCursor;}
 
             // Pipeline the next batch so GPU submit/execution overlaps with CPU admission and localVisibility traces.
             if(!superseded()&&!stop.load(std::memory_order_relaxed)&&batchNextCursor<order.size()){
@@ -456,23 +531,10 @@ void dispatchGpuBatch(Worker& w,const nlvk::ProbeGi::Request& r,V origin,const s
                     collectMisses(batchNextCursor,nextInputs,nextKeys,nextMissCursors);
                     const unsigned minNext=order.size()>=128?GpuProbeBatchMinimum:1u;
                     if(nextInputs.size()>=minNext){
-                        typename nlvk::GpuProbeQueue<Device>::BatchRequest nextReq{};
-                        nextReq.map=r.map;
-                        nextReq.deviceGeneration=w.dev->deviceGeneration;
-                        nextReq.geometryRevision=w.geometryRevision;
-                        nextReq.pass=w.staticPasses;
-                        nextReq.epochs=w.relight.epochs();
-                        nextReq.lighting=&w.prepared;
+                        auto nextReq=probeRequest(w,r);
                         nextReq.inputs=std::move(nextInputs);
                         nextReq.keys=std::move(nextKeys);
-                        nextReq.rays=r.rays;
-                        nextReq.reach=reach;
-                        nextReq.angular=w.prepared.values().aurora!=nullptr;
-                        nextReq.hasBuild=false;
                         nextReq.sceneLease=std::move(nextLease);
-                        nextReq.shaderCode=gpu_probe_solve_comp_spv;
-                        nextReq.shaderBytes=sizeof gpu_probe_solve_comp_spv;
-                        nextReq.pipelineCache=w.dev->northlightPipelineCache;
                         nextReq.startNs=nlvk::FramePacing::nowNs();
                         uint32_t nextAccepted=0;
                         std::string nextErr;
@@ -652,6 +714,7 @@ bool solve(nlvk::ProbeGi& gi,Worker& w,const nlvk::ProbeGi::Request& r,std::atom
         totals.detailed=NorthlightDiagnostics::enabled();
         solveStatic.solveMeasure=&totals;
     }
+    uint64_t firstStart=0,firstNs=0;
     const auto passStart=nlvk::FramePacing::nowNs();
     const auto report=[&](const char* outcome){
         if(!r.measure.id)return;
@@ -669,6 +732,10 @@ bool solve(nlvk::ProbeGi& gi,Worker& w,const nlvk::ProbeGi::Request& r,std::atom
                  (unsigned long long)totals.probes[0].load(),average(0),w.cancellations,unsigned(w.geometryRevision-1),
                  double(totals.gpuReclaimNs.load())/1e6,double(totals.gpuSubmitWaitNs.load())/1e6,
                  double(totals.gpuWaitNs.load())/1e6,double(totals.gpuDecodeNs.load())/1e6,double(totals.gpuVisNs.load())/1e6);
+            logf("GICACHE %s pass=%llu angular=%u initialCpu=%llu initialGroup=%.3fms tailCpu=%llu lostHits=%llu lostCpu=%.3fms",
+                 nlvk::measureIds(r.measure.id,tag).c_str(),(unsigned long long)w.staticPasses,unsigned(w.prepared.values().aurora!=nullptr),
+                 (unsigned long long)totals.batch.initialCpu.load(),double(firstNs)/1e6,(unsigned long long)totals.batch.tailCpu.load(),
+                 (unsigned long long)totals.batch.lostHits.load(),double(totals.batch.lostHitNs.load())/1e6);
         }else{
             logf("LOCALPROBEGI measure %s %s%s new=%u traced=%llu relit=%llu gpuProbes=%llu gpuBatches=%llu gpu=%.1fms pass=%.1fms "
                  "timed probes=%llu solve=%.3fms per probe, control probes=%llu solve=%.3fms per probe, "
@@ -686,11 +753,17 @@ bool solve(nlvk::ProbeGi& gi,Worker& w,const nlvk::ProbeGi::Request& r,std::atom
     };
     solveProbePass(w.pool.get(),w.probeCache,origin,order,solveStatic,
         [&](unsigned cursor){
+            if(firstStart){
+                firstNs=probeMeasureNs()-firstStart;
+                totals.batch.initial=false;
+                firstStart=0;
+            }
             totals.timing.store((cursor/8)%2==0,std::memory_order_relaxed);
             if(superseded()){cancelled=true;return false;}
             publishPartial();
             dispatchGpuBatch(w,r,origin,order,cursor,superseded,publishPartial,completedBatch,traced,batchCounts,totals,cancelled,stop);
             if(cancelled)return false;
+            if(totals.batch.initial)firstStart=probeMeasureNs();
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
             // Room for a few frames per batch, however fast this CPU is.
             static const unsigned groupMs=[]{const char* v=getenv("NORTHLIGHT_TEST_PROBE_GROUP_MS");return v?unsigned(std::atoi(v)):0u;}();
@@ -703,6 +776,7 @@ bool solve(nlvk::ProbeGi& gi,Worker& w,const nlvk::ProbeGi::Request& r,std::atom
             if(!cached)++newProbes;
             if(valid){++validCount;if(!cached)++tag.solved;}
         });
+    if(firstStart)firstNs=probeMeasureNs()-firstStart;
     if(batchCounts.prefetched&&w.dev&&w.dev->staticScene){
         w.dev->probeQueue.cancel(w.dev,*w.dev->staticScene);
         batchCounts.prefetched=false;
@@ -718,19 +792,51 @@ bool solve(nlvk::ProbeGi& gi,Worker& w,const nlvk::ProbeGi::Request& r,std::atom
     unsigned dynamicReused=0,dynamicSolved=0;
     MovingProbeGroup moving(geometry,w.actorBvh.get(),w.prepared,r.rays,w.generation,w.moving,w.pool.get());
     const bool diagTiming=NorthlightDiagnostics::enabled();
+    const bool postStats=diagTiming&&totals.detailed;
+    DynamicProbeLayer::ApplyStats actor;
+    const auto pathsBefore=w.moving;
     const uint64_t dynStart=diagTiming?nlvk::FramePacing::nowNs():0ull;
     const bool applied=w.dynamic.apply(corrected,std::ref(moving),
         [&]{
             std::lock_guard<std::mutex> lock(gi.mutex);
             return gi.stopping||(gi.pending&&(!gi.request.sameSolve(r)||gi.request.actorHash!=r.actorHash));
         },
-        dynamicReused,dynamicSolved);
+        dynamicReused,dynamicSolved,DynamicSolveBudget,postStats?&actor:nullptr);
     if(diagTiming)w.lastDynMs=double(nlvk::FramePacing::nowNs()-dynStart)/1e6;
+    if(postStats)
+        logf("GIACTOR pass=%llu applied=%u bounds=%u candidates=%u selected=%u reused=%u solved=%u selection=%.3fms total=%.3fms "
+             "recorded=%llu replayed=%llu retraced=%llu",
+             (unsigned long long)w.staticPasses,unsigned(applied),actor.bounds,actor.candidates,actor.selected,dynamicReused,dynamicSolved,
+             actor.selectionMs,w.lastDynMs,(unsigned long long)(w.moving.recorded-pathsBefore.recorded),
+             (unsigned long long)(w.moving.replayed-pathsBefore.replayed),(unsigned long long)(w.moving.retraced-pathsBefore.retraced));
     if(!applied){publish(false,w.coarse.atlas(r.map));remember();return true;}   // the newer request solves the corrections it needs
     haveCorrected=true;
+    DetailProbeLayer::RefineStats detail;
     const uint64_t detailStart=diagTiming?nlvk::FramePacing::nowNs():0ull;
-    w.detail.refine(r.camera,w.generation,r.map,w.pool.get(),geometry,w.prepared,r.rays,superseded,DetailProbeVolume::Count);
+    bool gpuDetail=order.size()>=128&&r.fast&&!r.backdrop&&w.dev&&w.dev->staticScene&&w.gpuSceneGeneration&&
+                   w.gpuRefusedRevision!=w.geometryRevision&&w.dev->probeQueue.usable(w.dev);
+    const auto refineStart=GetTickCount64();
+    bool early=gpuDetail&&newProbes&&tag.solved&&lastPublish==started;
+    const auto cancelDetail=[&]{
+        if(superseded())return true;
+        if(early&&GetTickCount64()-refineStart>=16){
+            early=false;
+            publish(false,w.coarse.atlas(r.map));
+        }
+        return false;
+    };
+    unsigned supplied=0;
+    const auto batch=[&](const auto& volume,const auto& pending,unsigned budget,auto& ready){
+        const bool keep=solveDetailBatch(w,r,cancelDetail,volume,pending,budget,ready,gpuDetail);
+        supplied+=unsigned(ready.size());
+        return keep;
+    };
+    w.detail.refine(r.camera,w.generation,r.map,w.pool.get(),geometry,w.prepared,r.rays,cancelDetail,
+                    DetailProbeVolume::Count,postStats?&detail:nullptr,batch);
     if(diagTiming)w.lastDetailMs=double(nlvk::FramePacing::nowNs()-detailStart)/1e6;
+    if(postStats)
+        logf("GIDETAIL pass=%llu checks=%u reused=%u solved=%u remaining=%u begin=%.3fms total=%.3fms gpu=%u",
+             (unsigned long long)w.staticPasses,detail.checks,detail.reused,detail.solved,detail.remaining,detail.beginMs,w.lastDetailMs,supplied);
     tag.complete=true;
     remember();
     publish(true,w.coarse.atlas(r.map));
