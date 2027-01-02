@@ -68,6 +68,7 @@ public:
         uint32_t rays=0;
         float reach=0.f;
         uint64_t elapsedNs=0;
+        uint64_t submitWaitNs=0,gpuWaitNs=0,decodeNs=0;
         std::string reason;
         bool permanentFault=false;
     };
@@ -129,6 +130,7 @@ public:
         info.sType=VK_STRUCTURE_TYPE_SUBMIT_INFO;
         info.commandBufferCount=1;
         info.pCommandBuffers=&cmd_;
+        ticket_.submitNs=steadyNs();
         const VkResult sr=probeFault("submit")?VK_ERROR_OUT_OF_DEVICE_MEMORY:dev->QueueSubmit(queue,1,&info,fence_);
         submitResult_=sr;
         if(sr==VK_SUCCESS){
@@ -149,7 +151,7 @@ public:
     }
 
     // Reclaim any detached or failed ticket if finished. Returns true when Idle.
-    bool reclaim(Device* dev,Scene& scene,bool block=false){
+    bool reclaim(Device* dev,Scene& scene,bool block=false,uint64_t waitTimeoutNs=0){
         for(;;){
             const State s=state_.load(std::memory_order_acquire);
             if(s==State::Idle)return true;
@@ -158,7 +160,7 @@ public:
                 if(state_.compare_exchange_strong(expected,State::Discarded,
                                                   std::memory_order_acq_rel,std::memory_order_acquire)){
                     if(ticket_.hasBuild)scene.complete(ticket_.sceneTicket,VK_ERROR_UNKNOWN,false);
-                    if(dispatch_)dispatch_->discard();
+                    if(dispatch_)dispatch_->discard(false);
                     ticket_={};
                     state_.store(State::Idle,std::memory_order_release);
                     return true;
@@ -171,14 +173,14 @@ public:
                 continue;
             }
             if(s==State::Pending){
-                const VkResult wr=block?dev->WaitForFences(dev->handle,1,&fence_,VK_TRUE,UINT64_MAX):fenceStatus(dev);
+                const VkResult wr=block?dev->WaitForFences(dev->handle,1,&fence_,VK_TRUE,UINT64_MAX):fenceStatus(dev,waitTimeoutNs);
                 if(wr==VK_TIMEOUT)return false;
                 if(wr==VK_SUCCESS){
                     resetCompletedFence(dev);
                     if(ticket_.hasBuild)scene.complete(ticket_.sceneTicket,VK_SUCCESS,false);
                     answeredCount_.fetch_add(1,std::memory_order_relaxed);
                     discardedCount_.fetch_add(1,std::memory_order_relaxed);
-                    if(dispatch_)dispatch_->discard();
+                    if(dispatch_)dispatch_->discard(false);
                     ticket_={};
                     state_.store(State::Idle,std::memory_order_release);
                     return true;
@@ -323,14 +325,16 @@ public:
         ticket_.sceneTicket=std::move(req.sceneTicket);
         ticket_.sceneLease=std::move(req.sceneLease);
         ticket_.startNs=req.startNs;
+        ticket_.enqueueNs=steadyNs();
+        ticket_.submitNs=0;
         ticket_.detached=false;
 
         state_.store(State::Ready,std::memory_order_release);
         return true;
     }
 
-    // Worker-only: non-blocking poll of the active ticket.
-    PollResult poll(Device* dev,Scene& scene,uint64_t nowNs){
+    // Worker-only: poll of the active ticket (optionally waiting up to waitTimeoutNs on the fence when Pending).
+    PollResult poll(Device* dev,Scene& scene,uint64_t nowNs,uint64_t waitTimeoutNs=0){
         PollResult out;
         const State s=state_.load(std::memory_order_acquire);
         if(s==State::Ready||s==State::Submitting){
@@ -348,12 +352,13 @@ public:
             out.status=PollResult::Status::Detached;
             return out;
         }
-        const VkResult wr=fenceStatus(dev);
+        const VkResult wr=fenceStatus(dev,waitTimeoutNs);
         if(wr==VK_TIMEOUT){
             out.status=PollResult::Status::Waiting;
             return out;
         }
         if(wr==VK_SUCCESS){
+            const uint64_t fenceNs=steadyNs();
             state_.store(State::Completed,std::memory_order_release);
             answeredCount_.fetch_add(1,std::memory_order_relaxed);
             const bool reset=resetCompletedFence(dev);
@@ -361,7 +366,7 @@ public:
                 const bool detached=ticket_.detached;
                 if(ticket_.hasBuild)scene.complete(ticket_.sceneTicket,VK_SUCCESS,false);
                 discardedCount_.fetch_add(1,std::memory_order_relaxed);
-                if(dispatch_)dispatch_->discard();
+                if(dispatch_)dispatch_->discard(!reset);
                 ticket_={};
                 state_.store(State::Idle,std::memory_order_release);
                 out.status=detached?PollResult::Status::Detached:PollResult::Status::Failed;
@@ -373,12 +378,16 @@ public:
             }
             std::vector<gpu_probe::Answer> answers;
             const bool decoded=dispatch_->decodeCompleted(answers);
+            const uint64_t decodeEndNs=steadyNs();
             if(ticket_.hasBuild)scene.complete(ticket_.sceneTicket,VK_SUCCESS,decoded);
             out.keys=std::move(ticket_.keys);
             out.epochs=ticket_.epochs;
             out.rays=ticket_.rays;
             out.reach=ticket_.reach;
             out.elapsedNs=nowNs>=ticket_.startNs?(nowNs-ticket_.startNs):0;
+            out.submitWaitNs=ticket_.submitNs>=ticket_.enqueueNs?(ticket_.submitNs-ticket_.enqueueNs):0;
+            out.gpuWaitNs=ticket_.submitNs&&fenceNs>=ticket_.submitNs?(fenceNs-ticket_.submitNs):0;
+            out.decodeNs=decodeEndNs>=fenceNs?(decodeEndNs-fenceNs):0;
             ticket_={};
             if(decoded){
                 out.answers=std::move(answers);
@@ -412,12 +421,21 @@ public:
 
     // Worker-only: cancel an active ticket. Reclaims immediately only if proven unsubmitted;
     // otherwise detaches it so resources stay alive until fence completion or teardown.
-    bool cancel(Device*,Scene& scene){
+    // When `rescuedScene` is provided and an unsubmitted build ticket is reclaimed, returns the
+    // unrecorded scene ticket to the caller so the next pass on the same revision skips prepare().
+    bool cancel(Device*,Scene& scene,static_world::Ticket* rescuedScene=nullptr){
         State expected=State::Ready;
         if(state_.compare_exchange_strong(expected,State::Discarded,
                                           std::memory_order_acq_rel,std::memory_order_acquire)){
-            if(ticket_.hasBuild)scene.complete(ticket_.sceneTicket,VK_ERROR_UNKNOWN,false);
-            if(dispatch_)dispatch_->discard();
+            if(ticket_.hasBuild){
+                if(rescuedScene){
+                    scene.unrecord(ticket_.sceneTicket);
+                    *rescuedScene=std::move(ticket_.sceneTicket);
+                }else{
+                    scene.complete(ticket_.sceneTicket,VK_ERROR_UNKNOWN,false);
+                }
+            }
+            if(dispatch_)dispatch_->discard(false);
             ticket_={};
             state_.store(State::Idle,std::memory_order_release);
             return true;
@@ -493,13 +511,19 @@ private:
         static_world::Ticket sceneTicket{};
         Lease sceneLease;
         uint64_t startNs=0;
+        uint64_t enqueueNs=0,submitNs=0;
         bool detached=false;
     };
 
-    VkResult fenceStatus(Device* dev){
+    static uint64_t steadyNs(){
+        return uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count());
+    }
+
+    VkResult fenceStatus(Device* dev,uint64_t timeoutNs=0){
         if(probeFault("pending-fence"))return VK_TIMEOUT;
         if(probeFault("fence-error"))return VK_ERROR_OUT_OF_HOST_MEMORY;
-        return dev->WaitForFences(dev->handle,1,&fence_,VK_TRUE,0);
+        return dev->WaitForFences(dev->handle,1,&fence_,VK_TRUE,timeoutNs);
     }
 
     bool resetCompletedFence(Device* dev){

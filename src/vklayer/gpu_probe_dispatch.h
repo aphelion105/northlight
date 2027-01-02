@@ -30,7 +30,7 @@ template<class Device> class GpuProbeDispatch {
         VkBuffer buffer{};
         VkDeviceMemory memory{};
         void* mapped{};
-        Bytes size{},charge{};
+        Bytes size{},capacity{},charge{};
         bool coherent{};
         ~Buffer(){clear();}
         void clear(){
@@ -38,9 +38,18 @@ template<class Device> class GpuProbeDispatch {
             if(buffer)dev.DestroyBuffer(dev.handle,buffer,nullptr);
             if(memory)dev.FreeMemory(dev.handle,memory,nullptr);
             if(charge)budget.release(charge);
-            mapped=nullptr;buffer={};memory={};charge=size=0;
+            mapped=nullptr;buffer={};memory={};charge=capacity=size=0;coherent=false;
         }
-        bool allocate(Bytes bytes,VkBufferUsageFlags usage,bool host){
+        bool ensure(Bytes bytes,VkBufferUsageFlags usage,bool host,bool cached=false){
+            if(probeFault("allocation"))return false;
+            if(buffer&&capacity>=bytes){
+                size=bytes;
+                return true;
+            }
+            clear();
+            return allocate(bytes,usage,host,cached);
+        }
+        bool allocate(Bytes bytes,VkBufferUsageFlags usage,bool host,bool cached=false){
             if(probeFault("allocation"))return false;
             VkBufferCreateInfo info{};
             info.sType=VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;info.size=bytes;info.usage=usage;
@@ -48,18 +57,22 @@ template<class Device> class GpuProbeDispatch {
             VkMemoryRequirements req{};
             dev.GetBufferMemoryRequirements(dev.handle,buffer,&req);
             if(req.size<bytes||!budget.charge(req.size))return false;
-            charge=req.size;size=bytes;
+            charge=req.size;capacity=bytes;size=bytes;
             VkMemoryAllocateInfo alloc{};
             alloc.sType=VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;alloc.allocationSize=req.size;
-            const auto flag=host?VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT:VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
-            for(uint32_t i=0;i<dev.memory.memoryTypeCount;++i){
-                const auto flags=dev.memory.memoryTypes[i].propertyFlags;
-                if(!(req.memoryTypeBits&(1u<<i))||!(flags&flag))continue;
-                coherent=(flags&VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)!=0;
-                alloc.memoryTypeIndex=i;
-                if(dev.AllocateMemory(dev.handle,&alloc,nullptr,&memory)!=VK_SUCCESS)return false;
-                if(dev.BindBufferMemory(dev.handle,buffer,memory,0)!=VK_SUCCESS)return false;
-                return !host||dev.MapMemory(dev.handle,memory,0,VK_WHOLE_SIZE,0,&mapped)==VK_SUCCESS;
+            const VkMemoryPropertyFlags required=host?VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT:VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+            const VkMemoryPropertyFlags preferred=host&&cached?(VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_CACHED_BIT):required;
+            for(uint32_t pass=0;pass<(preferred!=required?2u:1u);++pass){
+                const VkMemoryPropertyFlags need=pass==0?preferred:required;
+                for(uint32_t i=0;i<dev.memory.memoryTypeCount;++i){
+                    const auto flags=dev.memory.memoryTypes[i].propertyFlags;
+                    if(!(req.memoryTypeBits&(1u<<i))||(flags&need)!=need)continue;
+                    coherent=(flags&VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)!=0;
+                    alloc.memoryTypeIndex=i;
+                    if(dev.AllocateMemory(dev.handle,&alloc,nullptr,&memory)!=VK_SUCCESS)return false;
+                    if(dev.BindBufferMemory(dev.handle,buffer,memory,0)!=VK_SUCCESS)return false;
+                    return !host||dev.MapMemory(dev.handle,memory,0,VK_WHOLE_SIZE,0,&mapped)==VK_SUCCESS;
+                }
             }
             return false;
         }
@@ -113,9 +126,12 @@ template<class Device> class GpuProbeDispatch {
         dev.DestroyShaderModule(dev.handle,module,nullptr);
         return status==VK_SUCCESS;
     }
+    void resetBatch(){
+        keys.clear();lease.reset();recorded=false;
+    }
     void releaseBuffers(){
         input.clear();output.clear();readback.clear();
-        keys.clear();lease.reset();recorded=false;
+        resetBatch();
     }
 public:
     GpuProbeDispatch(Device& d,Scene& scene):dev(d),budget(scene.budget()){}
@@ -147,18 +163,22 @@ public:
         const Bytes step=stride(angular);
         // Account for both the device output and the mapped copy. Allocation alignment
         // can still reduce this upper bound when the scene is close to the cap.
-        const Bytes free=budget.cap-budget.used;
-        if(free<=fixed)return 0;
+        const Bytes held=input.charge+output.charge+readback.charge;
+        const Bytes otherUsed=budget.used>=held?budget.used-held:0;
+        if(budget.cap<=otherUsed){releaseBuffers();return 0;}
+        const Bytes free=budget.cap-otherUsed;
+        if(free<=fixed){releaseBuffers();return 0;}
         const Bytes capacity=(free-fixed)/(sizeof(Request)+2*step);
         uint32_t count=uint32_t(std::min<Bytes>({512,32768/rays,probes.size(),limits.maxComputeWorkGroupCount[0],
                                                 capacity,(range-fixed)/sizeof(Request),range/step}));
         if(!count)return 0;
         for(auto& p:probes.first(count))if(!pack(p.position).finite())return 0;
         if(!pipeline&&!create(code,bytes,cache)){drain();return 0;}
+        if(budget.used>budget.cap)releaseBuffers();
         while(count){
-            if(input.allocate(fixed+count*sizeof(Request),VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,true)&&
-               output.allocate(count*step,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_SRC_BIT,false)&&
-               readback.allocate(count*step,VK_BUFFER_USAGE_TRANSFER_DST_BIT,true))break;
+            if(input.ensure(fixed+count*sizeof(Request),VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,true,false)&&
+               output.ensure(count*step,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_SRC_BIT,false,false)&&
+               readback.ensure(count*step,VK_BUFFER_USAGE_TRANSFER_DST_BIT,true,true))break;
             releaseBuffers();count/=2;
         }
         if(!count)return 0;
@@ -195,9 +215,10 @@ public:
         return ticket.pending&&recordView(cmd,*ticket.pending);
     }
     void submitted(VkFence completion){fence=completion;}
-    void discard(){
+    void discard(bool releaseMemory=true){
         if(fence)return;
-        releaseBuffers();
+        if(releaseMemory)releaseBuffers();
+        else resetBatch();
     }
     bool decode(std::vector<gpu_probe::Answer>& answers){
         if(!recorded||!fence||dev.WaitForFences(dev.handle,1,&fence,VK_TRUE,0)!=VK_SUCCESS)return false;
@@ -216,7 +237,8 @@ public:
                                      keys,header,serial,answers);
             }catch(const std::bad_alloc&){}
         }
-        releaseBuffers();
+        if(ok)resetBatch();
+        else releaseBuffers();
         return ok;
     }
 private:

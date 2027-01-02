@@ -262,7 +262,7 @@ void preparationTimes(GI::Request r){
         return lines;
     };
     w.captureMs=w.convertMs=-1;
-    CHECK(probegi::loadGeometry(w,r,session.device.probeGi.stopFlag)&&w.captureMs>=0&&w.convertMs>=0);
+    CHECK(probegi::loadGeometry(w,r,session.device.probeGi.stopFlag,[]{return true;})&&w.captureMs>=0&&w.convertMs>=0);
     w.captureMs=12.5;w.convertMs=3.25;
     CHECK(session.solve(r)&&session.complete());
     auto lines=prepared();

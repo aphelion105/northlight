@@ -153,7 +153,16 @@ template<class Cache> struct StaticProbeSolve {
                         }
 #endif
                     }
-                    if(value.valid)value.localVisibility=visibility.get(bvh,key,p);
+                    if(value.valid){
+#ifdef NORTHLIGHT_PROBE_MEASURE
+                        if(solveMeasure&&solveMeasure->detailed&&!cacheHit){
+                            const auto visStart=probeMeasureNs();
+                            value.localVisibility=visibility.get(bvh,key,p);
+                            solveMeasure->addGpuVis(probeMeasureNs()-visStart);
+                        }else
+#endif
+                        value.localVisibility=visibility.get(bvh,key,p);
+                    }
                     return value;
                 }
             }

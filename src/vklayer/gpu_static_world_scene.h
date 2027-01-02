@@ -215,6 +215,7 @@ public:
     // including completion after the submission fence and drain after idle.
     template<class Selection> Ticket prepare(const static_world::Request<Selection>& request);
     const char* record(VkCommandBuffer commandBuffer);
+    void unrecord(const Ticket& ticket);
     bool complete(const Ticket& ticket,VkResult result,bool publish=true);
     Lease acquire()const{
         std::lock_guard lock(mutex_);

@@ -29,14 +29,24 @@ struct ProbeSolveScope {
 // GPU counts and elapsed batch time are kept distinct from CPU solve timing.
 struct ProbeSolveTotals {
     std::atomic<bool> timing{true};
+    bool detailed=false;
     std::atomic<uint64_t> probes[2]{},solveNs[2]{};
     std::atomic<uint64_t> gpuProbes{0},gpuBatches{0},gpuNs{0};
+    std::atomic<uint64_t> gpuVisNs{0},gpuReclaimNs{0},gpuSubmitWaitNs{0},gpuWaitNs{0},gpuDecodeNs{0};
     void addCpu(const ProbeSolveSample& s,uint64_t ns){
         if(!s.traced)return;
         ++probes[s.timed];solveNs[s.timed]+=ns;
     }
     void addGpuProbe(uint64_t count=1){
         gpuProbes+=count;
+    }
+    void addGpuVis(uint64_t ns){
+        gpuVisNs+=ns;
+    }
+    void addGpuTiming(uint64_t submitWaitNs,uint64_t waitNs,uint64_t decodeNs){
+        gpuSubmitWaitNs+=submitWaitNs;
+        gpuWaitNs+=waitNs;
+        gpuDecodeNs+=decodeNs;
     }
     void addGpuBatch(uint64_t elapsedNs){
         ++gpuBatches;gpuNs+=elapsedNs;

@@ -501,6 +501,11 @@ template<class D> const char* GpuStaticWorldScene<D>::record(VkCommandBuffer com
     return nullptr;
 }
 
+template<class D> void GpuStaticWorldScene<D>::unrecord(const Ticket& ticket){
+    if(pending_&&ticket.requestId==serial_&&ticket.generation==pending_->view->generation&&ticket.pending==pending_->view.get())
+        pending_->recorded=false;
+}
+
 template<class D> bool GpuStaticWorldScene<D>::complete(const Ticket& ticket,VkResult result,bool publish){
     if(!pending_||ticket.requestId!=serial_||ticket.generation!=pending_->view->generation||ticket.pending!=pending_->view.get()||
        result==VK_TIMEOUT||result==VK_NOT_READY)return false;

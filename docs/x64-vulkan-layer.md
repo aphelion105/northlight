@@ -166,7 +166,7 @@ proxy, through the same settings service, and no longer from `northlight.debug.i
   `HIDE`, `LIVE_PROJECTION`, `SCAN_PROJECTION`, `AURORA_CAPTURE`,
   `EQUIPMENT_FOG_TRACE`, `SPELL_FOG_TRACE`, `TIDEGLASS_REFLECTION_VIEW`,
   `TIDEGLASS_MAGMA_BRACKET`, `WATER_SNAPSHOT`, `NO_BLOOM`, `EFFECT_TIMING_PERIOD`, `GI_MEASURE` (`1` = log static GI solve cost and how
-  long requested probes take to reach a frame), `GI_RAY_QUERY` (`1` = solve static probes on the
+  long requested probes take to reach a frame; with `Diagnostics=1`, `LOCALPROBEGI measure` also appends GPU sub-timers `reclaim`, `submitWait`, `gpuWait`, `decode` and `vis`), `GI_RAY_QUERY` (`1` = solve static probes on the
   graphics card when it supports ray queries, `0` = CPU only, other values use the saved setting, see [ray-query probe GI](#ray-query-probe-gi); one `GIRAYQUERY` log line per device says whether it's
   available or why not, and one `GIRAYINDEX` line per prepared area gives the models built and reused, the placements, the GPU scene's memory
   and the preparation times, or why the area stays on the CPU. Each static pass that offered probes to the graphics card logs one `GIRAYBATCH` line with how many it
@@ -798,24 +798,45 @@ two modes' ranges don't overlap. It can also compare two builds from saved runs:
   python scripts/benchmark_gameplay.py --explore --case x64-vklayer --effects 1 --gi-ray-query on --scene ratchet --walk-route scripts/fixtures/gameplay-benchmark/gi-walk-route.json --runtime <unpacked-runtime> --output <new-folder>
   ```
 
-These historical results cover the previous first-hit implementation, not the current solver.
-Medians of three runs per mode (RTX 3080, 1920x1080, with `Diagnostics=1`):
+Medians of three runs per mode and build, with the range across runs in brackets. "Previous" is
+the first-hit implementation (`00214e24`), "current" is `7c2dd8db`, which also contains
+unrelated renderer changes, so frame times do not isolate GI. Times are in ms:
 
-| | Ray query | CPU |
-| --- | --- | --- |
-| First lighting, median | 72 ms | 70 ms (ranges overlap) |
-| Complete lighting, median | 106 ms | 146 ms |
-| Complete lighting, 90th percentile | 389 ms | 524 ms |
-| Solve per probe, without the CPU work around each batch | 0.132 ms | 0.164 ms |
-| Elapsed pass time per probe, with that work, several solver threads | 0.076 ms | 0.099 ms |
-| Frame time, 99th percentile | 10.2 ms | 10.3 ms (ranges overlap) |
+| | Previous, ray query | Previous, CPU | Current, ray query | Current, CPU |
+| --- | --- | --- | --- | --- |
+| First lighting, median | 75.3 (74.6-75.3) | 76.7 (75.6-77.4) | 91.4 (91.2-95.3) | 73.4 (72.9-77.0) |
+| First lighting, 90th percentile | 254 (253-257) | 256 (255-256) | 258 (248-261) | 253 (252-254) |
+| Complete lighting, median | 110.5 (101.4-111.6) | 100.2 (96.3-111.9) | 122.6 (121.5-124.0) | 95.5 (86.8-104.1) |
+| Complete lighting, 90th percentile | 380 (369-409) | 345 (333-374) | 348 (295-354) | 347 (320-354) |
+| Solve per probe, without the CPU work around each batch | 0.124 | 0.138 | 0.030 | 0.138 |
+| Elapsed pass time per probe, with that work, several solver threads | 0.069 | 0.068 | 0.071 | 0.068 |
+| Frame time, median | 5.22 (5.19-5.26) | 5.09 (5.06-5.22) | 4.92 (4.70-5.00) | 4.77 (4.63-4.88) |
+| Frame time, 95th percentile | 10.9 (10.9-11.1) | 10.7 (10.6-10.8) | 10.4 (10.2-10.6) | 10.4 (10.1-10.4) |
+| Frame time, 99th percentile | 13.4 (13.0-13.7) | 12.7 (12.6-13.0) | 12.4 (11.9-15.8) | 12.2 (11.7-12.2) |
+| Peak committed memory, highest run | 6.75 GB | 6.64 GB | 6.75 GB | 6.47 GB |
+
+Script verdicts:
+
+- **Previous, ray query against CPU:** solves each probe faster; 95th and 99th percentile frame
+  times are slower; no clear difference elsewhere.
+- **Current, ray query against CPU:** solves each probe faster; median first and complete lighting
+  are slower; no clear difference elsewhere.
+- **Current against previous, both with ray queries:** fails. Median complete lighting is slower.
+  Median and 95th percentile frame times are faster, with no clear difference at the 99th.
+
+Each run measured 598 to 649 first and 223 to 295 complete arrivals. Setup: RTX 3080, driver
+621.01, 1920x1080, no MSAA, `Diagnostics=1`, `GIRayQuery` forced per run, inactive desktop with
+DXVK 2.7.1 for the client's adapter probe only. Validation was off for timing. The GPU tests of
+the current build pass with synchronization validation and no messages.
 
 Why it isn't automatic:
 
+- On the automated route, the current solver completes lighting later than both the CPU and the
+  previous solver.
 - No AMD card has been measured.
-- The current solver has not been compared with the previous one yet, neither on the automated
-  route nor on walks. Walking matters because the previous one prepared 69 indexes in a two-minute
-  played session, each taking the solver thread 16 to 94 ms, but only about 11 on the route.
+- The current solver has not been compared with the previous one on walks. Walking matters because
+  the previous one prepared 69 indexes in a two-minute played session, each taking the solver
+  thread 16 to 94 ms, but only about 11 on the route.
 
 ### CPU fallback
 
@@ -1193,7 +1214,9 @@ The unfinished window is logged with `(device destroyed)` when the device goes.
 
 Time stamps share the host's `wow_client.log` clock: match a spike to its
 `FRAME-HISTORY interval_ms` row, whose `slot_wait` says the render thread waited
-for the GPU. `LOCALPROBEGI solve` lines give each probe GI solve's duration.
+for the GPU. `LOCALPROBEGI solve` lines (logged with `Diagnostics=1`) give each
+probe GI solve's duration along with `dyn` (moving-actor correction) and `detail`
+(detail-probe refinement) sub-timers.
 `LOCALPROBEGI upload patch|full repack` lines give the atlas pack time (logged
 for full repacks and patches of 1 ms or more) with the reason for a full repack:
 no atlas yet, map changed, or serial gap. Packing runs on a worker thread, so the
